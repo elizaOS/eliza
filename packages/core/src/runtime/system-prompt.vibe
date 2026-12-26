@@ -9,21 +9,46 @@ type MessageLike = {
   content?: unknown
 }
 
-function trimmedStrings(value: unknown): string[] {
+const MISSING = Symbol("missing")
+
+function ownDataField(value: unknown, key: string): unknown {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return MISSING
+  }
+  const descriptor = Object.getOwnPropertyDescriptor(value, key)
+  return descriptor && "value" in descriptor ? descriptor.value : MISSING
+}
+
+function ownDataEntries(value: unknown): unknown[] {
   if (!Array.isArray(value)) {
     return []
   }
-  return value
-    .map((entry) => (typeof entry === "string" ? entry.trim() : ""))
+  const entries: unknown[] = []
+  for (let index = 0; index < value.length; index += 1) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, String(index))
+    entries.push(
+      descriptor && "value" in descriptor ? descriptor.value : MISSING,
+    )
+  }
+  return entries
+}
+
+function genuineText(value: unknown): string | undefined {
+  if (typeof value !== "string") {
+    return undefined
+  }
+  const trimmed = value.trim()
+  return trimmed ? trimmed : undefined
+}
+
+function trimmedStrings(value: unknown): string[] {
+  return ownDataEntries(value)
+    .map((entry) => genuineText(entry) ?? "")
     .filter(Boolean)
 }
 
-function characterName(
-  character: { name?: unknown } | null | undefined,
-): string {
-  return typeof character?.name === "string" && character.name.trim()
-    ? character.name.trim()
-    : "the agent"
+function characterName(character: unknown): string {
+  return genuineText(ownDataField(character, "name")) ?? "the agent"
 }
 
 export function renderSystemPromptBio(value: unknown): string {
@@ -35,8 +60,10 @@ export function renderSystemPromptBio(value: unknown): string {
 export function normalizeSystemPromptRole(
   role: RoleGateRole | string | null | undefined,
 ): string | undefined {
-  const normalized = typeof role === "string" ? role.trim().toUpperCase() : ""
-  return normalized || undefined
+  const normalized = genuineText(role)?.toUpperCase()
+  return normalized && !/[\s\p{Cc}]/u.test(normalized)
+    ? normalized
+    : undefined
 }
 
 function roleDescription(role: string): string {
@@ -61,14 +88,19 @@ export function buildCanonicalSystemPrompt(args: {
   character?: Pick<Character, "name" | "system" | "bio"> | null
   userRole?: RoleGateRole | string | null
 }): string {
-  const character = args.character
+  const character = ownDataField(args, "character")
   const name = characterName(character)
   const system = replaceNameTokens(
-    typeof character?.system === "string" ? character.system.trim() : "",
+    genuineText(ownDataField(character, "system")) ?? "",
     name,
   )
-  const bio = replaceNameTokens(renderSystemPromptBio(character?.bio), name)
-  const role = normalizeSystemPromptRole(args.userRole)
+  const bio = replaceNameTokens(
+    renderSystemPromptBio(ownDataField(character, "bio")),
+    name,
+  )
+  const role = normalizeSystemPromptRole(
+    ownDataField(args, "userRole") as RoleGateRole | string | null | undefined,
+  )
   return [
     system,
     bio ? `# About ${name}\n${bio}` : "",
@@ -82,12 +114,12 @@ export function buildCanonicalSystemPrompt(args: {
 export function buildCharacterStyleDirections(args: {
   character?: Pick<Character, "name" | "style"> | null
 }): string {
-  const character = args.character
+  const character = ownDataField(args, "character")
   const name = characterName(character)
-  const style = character?.style
+  const style = ownDataField(character, "style")
   const rules = [
-    ...trimmedStrings(style?.all),
-    ...trimmedStrings(style?.chat),
+    ...trimmedStrings(ownDataField(style, "all")),
+    ...trimmedStrings(ownDataField(style, "chat")),
   ].map((rule) => replaceNameTokens(rule, name))
   if (rules.length === 0) {
     return ""
@@ -99,33 +131,39 @@ export function textFromChatMessageContent(content: unknown): string {
   if (typeof content === "string") {
     return content.trim()
   }
-  if (!Array.isArray(content)) {
-    return ""
-  }
-  return content
+  return ownDataEntries(content)
     .map((part) => {
-      if (!part || typeof part !== "object" || Array.isArray(part)) {
+      const type = ownDataField(part, "type")
+      if (
+        type !== MISSING
+        && genuineText(type)?.toLowerCase() !== "text"
+      ) {
         return ""
       }
-      const text = (part as { text?: unknown }).text
-      return typeof text === "string" ? text.trim() : ""
+      return genuineText(ownDataField(part, "text")) ?? ""
     })
     .filter(Boolean)
     .join("\n")
     .trim()
 }
 
+function messageRole(message: unknown): string | undefined {
+  const role = genuineText(ownDataField(message, "role"))?.toLowerCase()
+  return role && !/[\s\p{Cc}]/u.test(role) ? role : undefined
+}
+
+function messageContent(message: unknown): string {
+  return textFromChatMessageContent(ownDataField(message, "content"))
+}
+
 export function extractLeadingSystemPrompt(
   messages: unknown,
 ): string | undefined {
-  if (!Array.isArray(messages) || messages.length === 0) {
+  const first = ownDataEntries(messages)[0]
+  if (messageRole(first) !== "system") {
     return undefined
   }
-  const first = messages[0] as MessageLike | undefined
-  if (first?.role !== "system") {
-    return undefined
-  }
-  const content = textFromChatMessageContent(first.content)
+  const content = messageContent(first)
   return content || undefined
 }
 
@@ -133,36 +171,33 @@ export function resolveEffectiveSystemPrompt(args: {
   params?: unknown
   fallback?: string | null
 }): string | undefined {
-  const params = args.params
-      && typeof args.params === "object"
-      && !Array.isArray(args.params)
-    ? (args.params as Record<string, unknown>)
-    : null
-  if (params && Object.hasOwn(params, "system")) {
-    return typeof params.system === "string" ? params.system.trim() : undefined
+  const params = ownDataField(args, "params")
+  const system = ownDataField(params, "system")
+  if (system !== MISSING) {
+    return typeof system === "string" ? system.trim() : undefined
   }
-  const fromMessages = params
-    ? extractLeadingSystemPrompt(params.messages)
-    : undefined
+  const fromMessages = extractLeadingSystemPrompt(
+    ownDataField(params, "messages"),
+  )
   if (fromMessages) {
     return fromMessages
   }
-  const fallback = typeof args.fallback === "string" ? args.fallback.trim() : ""
-  return fallback || undefined
+  return genuineText(ownDataField(args, "fallback"))
 }
 
 export function dropDuplicateLeadingSystemMessage<T extends MessageLike>(
   messages: readonly T[] | undefined,
   systemPrompt: string | undefined,
 ): T[] | undefined {
-  if (!messages || messages.length === 0 || !systemPrompt) {
-    return messages as T[] | undefined
+  if (!Array.isArray(messages)) {
+    return undefined
   }
-  const first = messages[0]
-  if (
-    first?.role === "system"
-    && textFromChatMessageContent(first.content) === systemPrompt.trim()
-  ) {
+  const prompt = genuineText(systemPrompt)
+  if (messages.length === 0 || !prompt) {
+    return messages as T[]
+  }
+  const first = ownDataEntries(messages)[0]
+  if (messageRole(first) === "system" && messageContent(first) === prompt) {
     return messages.slice(1)
   }
   return messages as T[]
@@ -172,25 +207,21 @@ export function renderChatMessagesForPrompt(
   messages: readonly ChatMessage[] | undefined,
   options: { omitDuplicateSystem?: string } = {},
 ): string | undefined {
-  if (!messages?.length) {
+  if (!Array.isArray(messages) || messages.length === 0) {
     return undefined
   }
-  const omitSystem = options.omitDuplicateSystem?.trim()
+  const omitSystem = genuineText(ownDataField(options, "omitDuplicateSystem"))
   const blocks: string[] = []
-  for (const [index, message] of messages.entries()) {
-    const content = textFromChatMessageContent(message.content)
-    if (!content) {
-      continue
+  ownDataEntries(messages).forEach((message, index) => {
+    const role = messageRole(message)
+    const content = messageContent(message)
+    if (!role || !content) {
+      return
     }
-    if (
-      index === 0
-      && message.role === "system"
-      && omitSystem
-      && content === omitSystem
-    ) {
-      continue
+    if (index === 0 && role === "system" && omitSystem && content === omitSystem) {
+      return
     }
-    blocks.push(`${message.role}:\n${content}`)
-  }
+    blocks.push(`${role}:\n${content}`)
+  })
   return blocks.length > 0 ? blocks.join("\n\n") : undefined
 }

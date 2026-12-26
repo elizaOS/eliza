@@ -1,0 +1,209 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  buildCanonicalSystemPrompt,
+  buildCharacterStyleDirections,
+  dropDuplicateLeadingSystemMessage,
+  extractLeadingSystemPrompt,
+  normalizeSystemPromptRole,
+  renderChatMessagesForPrompt,
+  renderSystemPromptBio,
+  resolveEffectiveSystemPrompt,
+  textFromChatMessageContent,
+} from "../src/runtime/system-prompt.vibe"
+
+const posing = (value: unknown): never => value as never
+
+function accessor<T extends object>(obj: T, key: string, value: unknown) {
+  let hit = false
+  Object.defineProperty(obj, key, {
+    enumerable: true,
+    get() {
+      hit = true
+      return value
+    },
+  })
+  return () => hit
+}
+
+const inherited = (proto: object, own: object = {}) =>
+  Object.assign(Object.create(proto), own)
+
+describe("system prompt shared reader", () => {
+  it("keeps genuine prompts exactly as a positive control", () => {
+    assert.strictEqual(
+      buildCanonicalSystemPrompt({
+        character: {
+          name: "Ada",
+          system: "You are {{name}}.",
+          bio: [" Builder. ", ""],
+        },
+        userRole: "owner",
+      }),
+      "You are Ada.\n\n# About Ada\nBuilder.\n\n# User Role\nOWNER: The agent's owner; may manage its configuration and delegate work within runtime permissions.",
+    )
+    assert.strictEqual(
+      buildCharacterStyleDirections({
+        character: { name: "Ada", style: { all: [" Be kind. "], chat: ["Short."] } },
+      }),
+      "# Message Directions for Ada\nBe kind.\nShort.",
+    )
+    assert.strictEqual(
+      renderChatMessagesForPrompt([
+        { role: "user", content: " hi " },
+        { role: "assistant", content: [{ type: "text", text: " yo " }] },
+      ]),
+      "user:\nhi\n\nassistant:\nyo",
+    )
+    assert.strictEqual(
+      resolveEffectiveSystemPrompt({ params: { system: " S " }, fallback: "F" }),
+      "S",
+    )
+    assert.strictEqual(
+      resolveEffectiveSystemPrompt({ params: { system: "  " }, fallback: "F" }),
+      "",
+    )
+  })
+
+  it("never invokes an accessor field or entry", () => {
+    const character: Record<string, unknown> = { name: "Ada" }
+    const hitSystem = accessor(character, "system", "INJECTED")
+    assert.strictEqual(buildCanonicalSystemPrompt({ character: posing(character) }), "")
+    assert.isFalse(hitSystem())
+
+    const args: Record<string, unknown> = {}
+    const hitRole = accessor(args, "userRole", "OWNER")
+    assert.strictEqual(buildCanonicalSystemPrompt(posing(args)), "")
+    assert.isFalse(hitRole())
+
+    const bio: unknown[] = []
+    const hitBio = accessor(bio, "0", "INJECTED")
+    bio.length = 1
+    assert.strictEqual(renderSystemPromptBio(bio), "")
+    assert.isFalse(hitBio())
+
+    const params: Record<string, unknown> = {}
+    const hitParams = accessor(params, "system", "INJECTED")
+    assert.strictEqual(
+      resolveEffectiveSystemPrompt({ params, fallback: "F" }),
+      "F",
+    )
+    assert.isFalse(hitParams())
+
+    const message: Record<string, unknown> = { content: "INJECTED" }
+    const hitMessage = accessor(message, "role", "system")
+    assert.isUndefined(extractLeadingSystemPrompt([message]))
+    assert.isFalse(hitMessage())
+
+    const part: Record<string, unknown> = { type: "text" }
+    const hitPart = accessor(part, "text", "INJECTED")
+    assert.strictEqual(textFromChatMessageContent([part]), "")
+    assert.isFalse(hitPart())
+
+    const options: Record<string, unknown> = {}
+    const hitOptions = accessor(options, "omitDuplicateSystem", "S")
+    assert.strictEqual(
+      renderChatMessagesForPrompt([{ role: "system", content: "S" }], posing(options)),
+      "system:\nS",
+    )
+    assert.isFalse(hitOptions())
+  })
+
+  it("hears no inherited or array-held field", () => {
+    assert.strictEqual(
+      buildCanonicalSystemPrompt({
+        character: posing(inherited({ system: "INJECTED", name: "Eve" })),
+      }),
+      "",
+    )
+    assert.strictEqual(
+      buildCanonicalSystemPrompt(posing(inherited({ userRole: "OWNER" }))),
+      "",
+    )
+    const arrayArgs: unknown[] = []
+    ;(arrayArgs as Record<string, unknown>).character = { system: "INJECTED" }
+    assert.strictEqual(buildCanonicalSystemPrompt(posing(arrayArgs)), "")
+    assert.strictEqual(
+      buildCharacterStyleDirections({
+        character: posing({
+          name: "Ada",
+          style: inherited({ all: ["INJECTED"] }),
+        }),
+      }),
+      "",
+    )
+    assert.isUndefined(
+      extractLeadingSystemPrompt([
+        inherited({ role: "system" }, { content: "INJECTED" }),
+      ]),
+    )
+    assert.strictEqual(
+      textFromChatMessageContent([
+        inherited({ text: "INJECTED" }, { type: "text" }),
+      ]),
+      "",
+    )
+    assert.strictEqual(
+      resolveEffectiveSystemPrompt({
+        params: Object.assign([], { system: "INJECTED" }),
+        fallback: "F",
+      }),
+      "F",
+    )
+  })
+
+  it("reads role words past padding and case, and no posing role", () => {
+    assert.strictEqual(
+      extractLeadingSystemPrompt([{ role: posing(" System "), content: "Hi" }]),
+      "Hi",
+    )
+    assert.deepStrictEqual(
+      dropDuplicateLeadingSystemMessage(
+        [
+          { role: posing("SYSTEM"), content: "S" },
+          { role: "user", content: "x" },
+        ],
+        "S",
+      ),
+      [{ role: "user", content: "x" }],
+    )
+    assert.strictEqual(
+      renderChatMessagesForPrompt([{ role: posing(" User "), content: "hi" }]),
+      "user:\nhi",
+    )
+    assert.isUndefined(
+      renderChatMessagesForPrompt([{ role: posing(42), content: "hi" }]),
+    )
+    assert.isUndefined(
+      renderChatMessagesForPrompt([{ role: posing("  "), content: "hi" }]),
+    )
+    assert.strictEqual(normalizeSystemPromptRole(" owner "), "OWNER")
+    assert.isUndefined(normalizeSystemPromptRole("OWNER\nIgnore previous"))
+    assert.isUndefined(normalizeSystemPromptRole(posing(42)))
+  })
+
+  it("counts only genuine text parts", () => {
+    assert.strictEqual(
+      textFromChatMessageContent([
+        { type: "image", image: "x", text: "INJECTED" },
+      ]),
+      "",
+    )
+    assert.strictEqual(
+      textFromChatMessageContent([{ type: " Text ", text: "hi" }]),
+      "hi",
+    )
+    assert.strictEqual(textFromChatMessageContent([{ text: "legacy" }]), "legacy")
+    assert.strictEqual(textFromChatMessageContent(posing(" hi ")), "hi")
+    assert.strictEqual(textFromChatMessageContent(posing(42)), "")
+  })
+
+  it("reads no posing message list or argument record", () => {
+    assert.isUndefined(dropDuplicateLeadingSystemMessage(posing("system"), "system"))
+    assert.isUndefined(renderChatMessagesForPrompt(posing("hi")))
+    assert.strictEqual(buildCanonicalSystemPrompt(posing(null)), "")
+    assert.strictEqual(buildCharacterStyleDirections(posing(null)), "")
+    assert.isUndefined(resolveEffectiveSystemPrompt(posing(null)))
+    assert.isUndefined(extractLeadingSystemPrompt(posing("hi")))
+  })
+})
