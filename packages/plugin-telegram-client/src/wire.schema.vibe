@@ -92,38 +92,6 @@ export const WebPageWire = Schema.Struct({
   photo: Schema.optionalKey(MessageMediaWire),
 })
 
-export const InlineButtonWire = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("callback"), text: Text, data: Text }),
-  Schema.Struct({ kind: Schema.Literal("url"), text: Text, url: Text }),
-  Schema.Struct({ kind: Schema.Literal("webApp"), text: Text, url: Text }),
-  Schema.Struct({ kind: Schema.Literal("switchInline"), text: Text, query: Text, samePeer: Schema.optionalKey(Schema.Boolean) }),
-])
-
-export const ReplyMarkupWire = Schema.Union([
-  Schema.Struct({
-    kind: Schema.Literal("inline"),
-    rows: Schema.Array(Schema.Array(InlineButtonWire)),
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("keyboard"),
-    rows: Schema.Array(Schema.Array(Text)),
-    resize: Schema.optionalKey(Schema.Boolean),
-    singleUse: Schema.optionalKey(Schema.Boolean),
-    selective: Schema.optionalKey(Schema.Boolean),
-    placeholder: Schema.optionalKey(Text),
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("hide"),
-    selective: Schema.optionalKey(Schema.Boolean),
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("forceReply"),
-    singleUse: Schema.optionalKey(Schema.Boolean),
-    selective: Schema.optionalKey(Schema.Boolean),
-    placeholder: Schema.optionalKey(Text),
-  }),
-])
-
 module urlHost {
   /** @throws {never} */
   export function parseUrl(raw: string): URL | undefined {
@@ -156,6 +124,38 @@ export const HttpsUrlWire = Schema.String.check(
     },
   }),
 )
+
+export const InlineButtonWire = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("callback"), text: Text, data: Text }),
+  Schema.Struct({ kind: Schema.Literal("url"), text: Text, url: Text }),
+  Schema.Struct({ kind: Schema.Literal("webApp"), text: Text, url: HttpsUrlWire }),
+  Schema.Struct({ kind: Schema.Literal("switchInline"), text: Text, query: Text, samePeer: Schema.optionalKey(Schema.Boolean) }),
+])
+
+export const ReplyMarkupWire = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("inline"),
+    rows: Schema.Array(Schema.Array(InlineButtonWire)),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("keyboard"),
+    rows: Schema.Array(Schema.Array(Text)),
+    resize: Schema.optionalKey(Schema.Boolean),
+    singleUse: Schema.optionalKey(Schema.Boolean),
+    selective: Schema.optionalKey(Schema.Boolean),
+    placeholder: Schema.optionalKey(Text),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("hide"),
+    selective: Schema.optionalKey(Schema.Boolean),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("forceReply"),
+    singleUse: Schema.optionalKey(Schema.Boolean),
+    selective: Schema.optionalKey(Schema.Boolean),
+    placeholder: Schema.optionalKey(Text),
+  }),
+])
 
 export const BotCallbackDataWire = Schema.String.check(
   Schema.isMinLength(4),
