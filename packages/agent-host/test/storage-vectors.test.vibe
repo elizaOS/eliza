@@ -81,6 +81,20 @@ module node {
       .then(async (opened) => { await opened.adapter.close(); return "opened" }, () => "refused")
   }
 
+  export async function orderJourney(directory: string) {
+    const opened = await openDeviceStorage({ stateDirectory: directory, persistMemory: false, account: null, embeddingDimensions: 0 })
+    try {
+      const first = randomUUID() as UUID
+      const second = randomUUID() as UUID
+      await opened.adapter.createEntities([
+        { id: first, agentId: opened.agentId, names: ["first"] },
+        { id: second, agentId: opened.agentId, names: ["second"] },
+      ])
+      const found = await opened.adapter.getEntitiesByIds([second, first, second])
+      return found.map((entity) => entity.names[0])
+    } finally { await opened.adapter.close() }
+  }
+
   export async function offJourney(directory: string) {
     const { adapter } = await openDeviceStorage({ stateDirectory: directory, persistMemory: false, account: null, embeddingDimensions: 0 })
     try {
@@ -88,7 +102,7 @@ module node {
     } finally { await adapter.close() }
   }
 }
-import { historyJourney, offJourney, otherSize, reopenJourney, searchJourney } from node
+import { historyJourney, offJourney, orderJourney, otherSize, reopenJourney, searchJourney } from node
 
 it.effect('Local embeddings are searched by cosine within the room, above the threshold, in one embedding size; no embeddings means no search (spec/agent/storage/database.md, "A data directory serves only the agent, account and embedding size it was created for")', effect () => {
   const state = try scratch("storage-vectors")
@@ -118,4 +132,10 @@ it.effect('A bounded room message page and its count agree with the full query (
     unbounded: ["last-tie", "first-tie", "older"], filtered: ["older"],
     noEmbedding: true, empty: 0, counted: 3,
   })
+})
+
+it.effect('By-id reads answer in the order the ids were asked, repeats included (spec/agent/storage/database.md, "Story: Keep the agent\'s records in one store that never loses a committed write")', effect () => {
+  const state = try scratch("storage-order")
+  const found = try host("by-id order", () => orderJourney(state.path))
+  assert.deepStrictEqual(found, ["second", "first", "second"])
 })
