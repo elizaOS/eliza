@@ -1,0 +1,27 @@
+import { assert, it } from "@effect/vitest"
+import { validateDecisionParams } from "../src/validation.vibe"
+
+it.live("choice and score criteria name each option once, with a description", () => effect {
+  const duplicateChoice = try Effect.exit(validateDecisionParams(
+    { state: {}, questions: { c1: { type: "choice", instructions: "pick", criteria: { yes: "Yes", " yes ": "Also yes" } } } },
+    "test",
+  ))
+  assert.isTrue(Exit.isFailure(duplicateChoice))
+
+  const blankChoice = try Effect.exit(validateDecisionParams(
+    { state: {}, questions: { c1: { type: "choice", instructions: "pick", criteria: { yes: "  ", no: "No" } } } },
+    "test",
+  ))
+  assert.isTrue(Exit.isFailure(blankChoice))
+
+  const duplicateScore = try Effect.exit(validateDecisionParams(
+    { state: {}, questions: { s1: { type: "score", instructions: "rate", criteria: ["low", " low ", "high"] } } },
+    "test",
+  ))
+  assert.isTrue(Exit.isFailure(duplicateScore))
+
+  try validateDecisionParams(
+    { state: {}, questions: { c1: { type: "choice", instructions: "pick", criteria: { yes: "Yes", no: "No" } } } },
+    "test",
+  )
+})

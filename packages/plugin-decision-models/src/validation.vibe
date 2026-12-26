@@ -173,19 +173,33 @@ export effect function validateDecisionParams(params: DecisionParams, provider: 
           retryable: false,
         })
       }
+      const seenOptionKeys = new Set<string>()
       for (const optionKey of keys) {
-        if (optionKey.trim().length === 0) {
+        const trimmedKey = optionKey.trim()
+        const optionValue = question.criteria[optionKey]
+        if (trimmedKey.length === 0 || seenOptionKeys.has(trimmedKey) ||
+            (typeof optionValue === "string" && optionValue.trim().length === 0)) {
           throw new DecisionModelFailed({
             provider,
             stage: "validation",
             status: 400,
-            detail: `Choice question "${id}" contains an empty option key.`,
+            detail: `Choice question "${id}" contains an empty, duplicate or undescribed option key.`,
             retryable: false,
           })
         }
+        seenOptionKeys.add(trimmedKey)
       }
     } else if (question.type === "score") {
-      if (!Array.isArray(question.criteria) || question.criteria.length < MIN_SCORE_LEVELS || question.criteria.length > MAX_SCORE_LEVELS) {
+      const levels = Array.isArray(question.criteria) ? question.criteria : []
+      const seenLevels = new Set<string>()
+      const blankOrDuplicateLevel = levels.some((level) => {
+        if (typeof level !== "string") return false
+        const trimmedLevel = level.trim()
+        if (trimmedLevel.length === 0 || seenLevels.has(trimmedLevel)) return true
+        seenLevels.add(trimmedLevel)
+        return false
+      })
+      if (!Array.isArray(question.criteria) || question.criteria.length < MIN_SCORE_LEVELS || question.criteria.length > MAX_SCORE_LEVELS || blankOrDuplicateLevel) {
         throw new DecisionModelFailed({
           provider,
           stage: "validation",
