@@ -1,0 +1,32 @@
+// spec/calendar/actions.md, "A lookup finds the events that hold the most asked words, preferring their titles"
+import { assert, it } from "@effect/vitest"
+import { lookupMatches } from "../src/plugin/lookup.vibe"
+
+const event = (id: string, title: string) => ({
+  id,
+  externalId: id,
+  agentId: "agent",
+  provider: "google" as const,
+  side: "owner" as const,
+  calendarId: "calendar",
+  title,
+  description: "",
+  location: "",
+  status: "confirmed",
+  startAt: "2026-12-21T09:00:00.000Z",
+  endAt: "2026-12-21T10:00:00.000Z",
+  isAllDay: false,
+  timezone: "UTC",
+  htmlLink: null,
+  conferenceLink: null,
+  organizer: null,
+  attendees: [],
+  metadata: {},
+  syncedAt: "2026-12-20T00:00:00.000Z",
+  updatedAt: "2026-12-20T00:00:00.000Z",
+})
+
+it("counts a repeated lookup word once when ranking events", () => {
+  const matches = lookupMatches([event("dentist", "Dentist"), event("lunch", "Lunch")], "dentist dentist lunch")
+  assert.deepStrictEqual(matches.map((match) => match.id), ["dentist", "lunch"])
+})
