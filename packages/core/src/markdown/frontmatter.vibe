@@ -76,40 +76,51 @@ export function parseFrontmatterDocument(
     return { kind: "none", body: document }
   }
   const lines = document.split("\n")
-  let closingLine = -1
+  const closingLines: number[] = []
   for (let index = 1; index < lines.length; index += 1) {
-    if (/^---[ \t]*$/.test(lines[index])) {
-      closingLine = index
-      break
-    }
+    if (/^---[ \t]*$/.test(lines[index])) closingLines.push(index)
   }
-  if (closingLine === -1) {
+  if (closingLines.length === 0) {
     return { kind: "invalid", code: "invalid-delimiter", body: document }
   }
-  const raw = lines.slice(1, closingLine).join("\n")
-  const body = lines.slice(closingLine + 1).join("\n")
-  if (raw.includes("\0")) {
-    return { kind: "invalid", code: "nul-byte", body, raw }
+  const firstRaw = lines.slice(1, closingLines[0]).join("\n")
+  const firstBody = lines.slice((closingLines[0] ?? 0) + 1).join("\n")
+  if (firstRaw.includes("\0")) {
+    return { kind: "invalid", code: "nul-byte", body: firstBody, raw: firstRaw }
   }
   const maxDepth = options.maxDepth ?? DEFAULT_FRONTMATTER_MAX_DEPTH
   if (!Number.isInteger(maxDepth) || maxDepth < 1) {
-    return { kind: "invalid", code: "nest-bound", body, raw }
+    return { kind: "invalid", code: "nest-bound", body: firstBody, raw: firstRaw }
   }
-  let parsed: unknown
-  try {
-    const preflightError = preflightFrontmatter(raw, maxDepth)
-    if (preflightError) {
-      return { kind: "invalid", code: preflightError, body, raw }
+  // A delimiter line can fall inside a multiline quoted scalar or flow
+  // collection, where it is content rather than the closing delimiter.
+  // Such a candidate leaves the YAML unterminated, so keep scanning for a
+  // later delimiter whose frontmatter parses; if none does, report the
+  // first candidate's failure exactly as before.
+  let firstFailure: FrontmatterDocumentResult | undefined
+  for (const closingLine of closingLines) {
+    const raw = lines.slice(1, closingLine).join("\n")
+    const body = lines.slice(closingLine + 1).join("\n")
+    if (raw.includes("\0")) break
+    let parsed: unknown
+    try {
+      const preflightError = preflightFrontmatter(raw, maxDepth)
+      if (preflightError) {
+        firstFailure ??= { kind: "invalid", code: preflightError, body, raw }
+        continue
+      }
+      parsed = YAML.parse(raw, { maxAliasCount: 100, uniqueKeys: true })
+    } catch (cause) {
+      firstFailure ??= { kind: "invalid", code: "invalid-yaml", body, raw, cause }
+      continue
     }
-    parsed = YAML.parse(raw, { maxAliasCount: 100, uniqueKeys: true })
-  } catch (cause) {
-    return { kind: "invalid", code: "invalid-yaml", body, raw, cause }
+    if (parsed == null) {
+      return { kind: "parsed", frontmatter: {}, body, raw }
+    }
+    if (!isPlainObject(parsed)) {
+      return { kind: "invalid", code: "invalid-root", body, raw }
+    }
+    return { kind: "parsed", frontmatter: parsed, body, raw }
   }
-  if (parsed == null) {
-    return { kind: "parsed", frontmatter: {}, body, raw }
-  }
-  if (!isPlainObject(parsed)) {
-    return { kind: "invalid", code: "invalid-root", body, raw }
-  }
-  return { kind: "parsed", frontmatter: parsed, body, raw }
+  return firstFailure ?? { kind: "invalid", code: "invalid-yaml", body: firstBody, raw: firstRaw }
 }
