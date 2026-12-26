@@ -608,7 +608,7 @@ function walletSpend(base: WalletCustody) {
     let reservedToday = 0n
     let autonomousTradesToday = 0
     for (const row of rows) {
-      if (row.reservedAt < dayStart) continue
+      if (row.reservedAt < dayStart || row.reservedAt >= dayStart + dayMs) continue
       if (row.autonomous === true) autonomousTradesToday += 1
       if (row.family !== net.name || row.chainId !== net.chainId || row.asset !== asset || row.status === "failed") continue
       const amount = try parseAtomic(row.atomicUnits, "A journaled spend amount could not be read.")

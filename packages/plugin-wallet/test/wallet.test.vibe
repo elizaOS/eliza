@@ -26,7 +26,7 @@ module node {
   import { attestAuthenticatedApiDeliveryAudience, ChannelType, executePlannedToolCall, stringToUuid } from "@elizaos/core"
   import { Effect, Redacted, Schema } from "effect"
   import { createHmac, randomBytes, randomUUID } from "node:crypto"
-  import { chmod, stat, writeFile } from "node:fs/promises"
+  import { chmod, readdir, readFile, stat, writeFile } from "node:fs/promises"
   import { connect } from "node:net"
   import { join } from "node:path"
   import { Keypair } from "@solana/web3.js"
@@ -61,6 +61,16 @@ module node {
   function importedPath(directory: string, target?: { family: WalletFamilyName; address: string }) {
     const imports = join(directory, "wallet", "imported")
     return target === undefined ? imports : join(imports, `${target.family}.${target.address}.sealed`, "payload")
+  }
+
+  export async function futureDateWalletTerms(directory: string, agentId: string, reservedAt: number): Promise<void> {
+    const journal = join(directory, "wallet", walletDigest([agentId]))
+    for (const name of await readdir(journal)) {
+      if (!name.endsWith(".terms.json")) continue
+      const payload = join(journal, name, "payload")
+      const terms = JSON.parse(await readFile(payload, "utf8")) as Record<string, unknown>
+      await writeFile(payload, JSON.stringify({ ...terms, reservedAt, autonomous: true }))
+    }
   }
 
   export function damageWalletRecord(directory: string, target?: { family: WalletFamilyName; address: string }) {
@@ -162,7 +172,7 @@ module node {
     return { start, call, loseReply, preview, finish, revealAt, askOnTurn }
   }
 }
-import { canDenyWalletRecordRead, damageWalletRecord, denyWalletImportRead, importedFixtures, nativeWalletHost, rederived } from node
+import { canDenyWalletRecordRead, damageWalletRecord, denyWalletImportRead, futureDateWalletTerms, importedFixtures, nativeWalletHost, rederived } from node
 
 effect function reveal(routes: readonly WalletRoute[], body: WalletNativeExport) {
   const endpoint = routes.find((entry) => entry.method === "POST" && entry.path === walletPaths.nativeExport)
@@ -1140,6 +1150,8 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
     const staleAutoRefused = try wallet.admitAutonomousTrade({
       family: "EvmWallet", asset: "native", service: "inference", atomicUnits: "400000000000000", policyAllows: true, quoteObservedAt: now - 120000,
     })
+    try promise(() => futureDateWalletTerms(files.directory, AGENT, now + 2 * 86_400_000))
+    const futureRoom = try wallet.spendRoom({ family: "EvmWallet", asset: "native", service: "inference" })
 
     const swapSim = try wallet.previewOperation({
       family: "EvmWallet", chainId: "31337", backend: "RemoteSigner", operation: "TokenSwap", intentMode: "WalletSimulation",
@@ -1195,6 +1207,7 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
       roomRoute: [roomRoute.status, roomRoute.body.remaining.serviceDay, badRoomRoute.status],
       secondOverDaily: secondOverDaily.status,
       auto: [freshAutoAllowed, staleAutoRefused],
+      futureRoom: [futureRoom.spentToday, futureRoom.reservedToday, futureRoom.remaining.globalDay, futureRoom.remaining.serviceDay, futureRoom.autonomousTradesToday],
       swapSim: [swapSim.run.phase, swapSim.requiresReview],
       previewRoute: [previewRoute.status, previewRoute.body.operation, previewRoute.body.requiresReview, previewRoute.body.simulationOk, badPreviewRoute.status],
       remoteDenied: deniedDecision._tag,
@@ -1211,6 +1224,7 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
       roomRoute: [200, "400000000000000", 400],
       secondOverDaily: 409,
       auto: [true, false],
+      futureRoom: ["0", "0", "2000000000000000", "1200000000000000", 0],
       swapSim: ["WalletPreview", false],
       previewRoute: [200, "TokenSwap", false, true, 400],
       remoteDenied: "WalletRefused",
