@@ -74,15 +74,17 @@ export function makeManualActivityGuide(): ManualActivityGuide {
   }
 
   function refresh(input: ActivityRefreshInput): ActivityRefreshOutcome {
-    const consumedPoint = consumePointedForm()
     if (input.waiting !== undefined && shouldWithdrawHostAnswer(input.waiting)) {
       hostAnswers.clear()
     }
     const parsed = parseBrowserActivity(input.rawActivity)
     const activity: ManualActivityRecord = parsed.record
     if (!activity.present) {
+      // No activity record yet is not an observation of the pointed form:
+      // keep it so the first real gap observation can still be explained.
       return { decision: "continue", attributedByWindow: false, hostCoveredLanding: false }
     }
+    const consumedPoint = consumePointedForm()
     if (!parsed.valid) {
       pointedForm = undefined
       return { decision: "invalid-evidence" }
