@@ -139,7 +139,7 @@ export function resolveTargetSession(
   fallback: "single-or-ambiguous" | "most-recent",
 ): MeetingSession | "ambiguous" | null {
   const sessionId = optionString(options, "sessionId")
-  if (sessionId) return sessions.find((s) => s.id === sessionId) ?? null
+  if (sessionId) return sessions.find((s) => s.id.toLowerCase() === sessionId.toLowerCase()) ?? null
   const parsed = resolveMeetingUrl(message, options)
   if (parsed) {
     return (
