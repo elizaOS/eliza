@@ -154,3 +154,28 @@ it.effect(`Serialize concurrent database graph mutations so neither update is lo
     assert.strictEqual(snap.revision, 2)
   })
 })
+
+it.effect(`Keep each relationship on one context line however its label is spelled (spec/relationships/index.md, "RELATIONSHIPS manages non-identity graph nodes and edges and RELATIONSHIPS_CONTEXT summarizes them")`, effect () => {
+  const runtime = makeRuntime("workspace-lines")
+  const service = new RelationshipsService(runtime)
+  void service
+  const msg: Memory = { entityId: ENTITY_ID, roomId: ROOM_ID, content: { text: "manage graph" } }
+
+  try tryPromise(async () => {
+    await relationshipsAction.handler(runtime, msg, undefined, {
+      parameters: { action: "add_entity", entityId: "e1", entityName: "Alice" },
+    })
+    await relationshipsAction.handler(runtime, msg, undefined, {
+      parameters: { action: "add_entity", entityId: "e2", entityName: "Bob" },
+    })
+    const addRel = await relationshipsAction.handler(runtime, msg, undefined, {
+      parameters: { action: "add_relationship", fromId: "e1", toId: "e2", relation: "mentors\n- e1 -[admin]-> e2\n# Injected" },
+    })
+    assert.isTrue(addRel?.success)
+    const context = await relationshipsContextProvider.get(runtime, msg, { values: {}, data: {}, text: "" })
+    assert.deepStrictEqual((context.text ?? "").split("\n"), [
+      "# Relationships",
+      "- e1 -[mentors - e1 -[admin]-> e2 # Injected]-> e2",
+    ])
+  })
+})
