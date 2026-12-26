@@ -46,8 +46,8 @@ function containsToken(
     return value.some((entry) => containsToken(entry, token, depth + 1, budget))
   }
   if (value !== null && typeof value === "object") {
-    return Object.values(value as Record<string, unknown>).some((entry) =>
-      containsToken(entry, token, depth + 1, budget)
+    return Object.entries(value as Record<string, unknown>).some(([key, entry]) =>
+      key.includes(token) || containsToken(entry, token, depth + 1, budget)
     )
   }
   return false
@@ -111,8 +111,12 @@ function resolveNode(
     for (const [key, entry] of Object.entries(record)) {
       const resolved = resolveNode(aliases, entry, depth + 1, budget)
       if (resolved !== entry) changed = true
+      const keyMatch = REDACTED_ENTITY_ALIAS_REF.exec(key)
+      const aliasKey = keyMatch?.[1] ? validateUuid(aliases[keyMatch[1]]) : undefined
+      const resolvedKey = aliasKey !== undefined && !Object.hasOwn(next, aliasKey) ? aliasKey : key
+      if (resolvedKey !== key) changed = true
 
-      Object.defineProperty(next, key, {
+      Object.defineProperty(next, resolvedKey, {
         value: resolved,
         enumerable: true,
         writable: true,
