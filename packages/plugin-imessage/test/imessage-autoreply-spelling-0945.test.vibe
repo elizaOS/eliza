@@ -1,0 +1,11 @@
+// spec/imessage/index.md, "iMessage direct and group access differ, and passive connectors send no automatic reply"
+import { assert, it } from "@effect/vitest"
+import { settingEnabled } from "../src/service.vibe"
+
+it("the auto-reply setting counts however it is spelled", () => {
+  assert.strictEqual(settingEnabled(" True "), true)
+  assert.strictEqual(settingEnabled("true"), true)
+  assert.strictEqual(settingEnabled(true), true)
+  assert.strictEqual(settingEnabled(" false "), false)
+  assert.strictEqual(settingEnabled(undefined), false)
+})
