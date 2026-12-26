@@ -150,10 +150,13 @@ export effect function deleteRoutine(routineId: string) {
   const index = try routineIndex()
   const record = index.routines.find((routine) => routine.routineId === routineId)
   if (record === undefined) return false
+  const scheduler = try Scheduler
+  for (const taskId of taskIdsOf(record)) {
+    const answer = scheduler.answer(taskId, { tag: "Dismiss" }, `routine:${routineId}:${taskId}:delete`) catch () => undefined
+    if (answer === undefined || answer.kind === "refused") return false
+  }
   const state = stepRoutine(routineId, { type: "deleteDefinition" }) catch () => undefined
   if (state === undefined) return false
-  const scheduler = try Scheduler
-  for (const taskId of taskIdsOf(record)) scheduler.answer(taskId, { tag: "Dismiss" }, `routine:${routineId}:${taskId}:delete`) catch () => undefined
   try writeRecord(indexKey, { ...index, routines: index.routines.filter((routine) => routine.routineId !== routineId) })
   return true
 }

@@ -1,0 +1,22 @@
+// spec/assistant/routines.md, "Story: Create, change and delete a routine from my own client"
+import { assert, it } from "@effect/vitest"
+import { createRoutine, deleteRoutine, listRoutines, routineKind } from "../src/routines.vibe"
+import { ports, portsLayer, rowsOf } from "./support/ports.vibe"
+
+it.effect("A routine whose task refuses dismissal is not deleted until a retry dismisses it", effect () => {
+  const seen = ports()
+  provide portsLayer(seen) {
+    const created = try createRoutine({ idempotencyKey: "template:stretch", title: "Stretch", windows: ["afternoon"] })
+    const id = created.routine?.id ?? ""
+    assert.notStrictEqual(id, "")
+    seen.refusals = 1
+    const refused = try deleteRoutine(id)
+    assert.strictEqual(refused, false)
+    assert.strictEqual((try listRoutines()).length, 1)
+    assert.strictEqual(rowsOf(seen, routineKind)[0]?.status, "Scheduled")
+    const deleted = try deleteRoutine(id)
+    assert.strictEqual(deleted, true)
+    assert.strictEqual((try listRoutines()).length, 0)
+    assert.strictEqual(rowsOf(seen, routineKind)[0]?.status, "Dismissed")
+  }
+})
