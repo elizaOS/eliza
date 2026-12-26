@@ -1,0 +1,93 @@
+// spec/inbox/reads.md, "Story: Read my mailbox without mixing account pages or endlessly reusing a cursor"; spec/inbox/grants.md, "Story: Grant Gmail access one step at a time"; spec/inbox/drafts.md, "Recovery reads the recorded request and cannot resend it"
+const inboxWords: ReadonlyMap<string, string> = new Map([
+  ["send", "send"],
+  ["draft_create", "draft-create"],
+  ["draftcreate", "draft-create"],
+  ["draft_replace", "draft-replace"],
+  ["draftreplace", "draft-replace"],
+  ["draftdelete", "draft-delete"],
+  ["draft_delete", "draft-delete"],
+  ["archive", "archive"],
+  ["unarchive", "unarchive"],
+  ["trash", "trash"],
+  ["untrash", "untrash"],
+  ["mark_read", "mark-read"],
+  ["markread", "mark-read"],
+  ["markunread", "mark-unread"],
+  ["mark_unread", "mark-unread"],
+  ["star", "star"],
+  ["unstar", "unstar"],
+  ["prepared", "prepared"],
+  ["dispatched", "dispatched"],
+  ["succeeded", "succeeded"],
+  ["rejected", "rejected"],
+  ["outcome_unknown", "outcome-unknown"],
+  ["outcomeunknown", "outcome-unknown"],
+  ["available", "available"],
+  ["none", "none"],
+  ["too_large", "too_large"],
+  ["toolarge", "too_large"],
+  ["starred", "STARRED"],
+  ["sent", "SENT"],
+  ["draft", "DRAFT"],
+  ["google_basic_identity", "google.basic_identity"],
+  ["googlebasicidentity", "google.basic_identity"],
+  ["google_gmail_triage", "google.gmail.triage"],
+  ["googlegmailtriage", "google.gmail.triage"],
+  ["googlegmailsend", "google.gmail.send"],
+  ["google_gmail_send", "google.gmail.send"],
+  ["google_gmail_drafts", "google.gmail.drafts"],
+  ["googlegmaildrafts", "google.gmail.drafts"],
+  ["google_gmail_mailbox", "google.gmail.mailbox"],
+  ["googlegmailmailbox", "google.gmail.mailbox"],
+  ["google_gmail_manage", "google.gmail.manage"],
+  ["googlegmailmanage", "google.gmail.manage"],
+  ["compose", "compose"],
+  ["reply", "reply"],
+  ["replyall", "reply-all"],
+  ["reply_all", "reply-all"],
+  ["forward", "forward"],
+  ["owner", "owner"],
+])
+
+const inboxWordKeys: ReadonlySet<string> = new Set([
+  "kind",
+  "state",
+  "bodyHtmlStatus",
+  "mode",
+  "side",
+])
+
+const inboxWordListKeys: ReadonlySet<string> = new Set([
+  "kinds",
+  "labels",
+  "grantedCapabilities",
+  "capabilities",
+])
+
+export function readInboxWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./,+]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return inboxWords.get(folded) ?? trimmed
+}
+
+export function readInboxWords(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => readInboxWords(item))
+  if (typeof value !== "object" || value === null) return value
+  const read: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(value)) {
+    read[key] = inboxWordKeys.has(key) && typeof item === "string"
+      ? readInboxWord(item)
+      : inboxWordListKeys.has(key) && Array.isArray(item)
+        ? item.map((entry) => typeof entry === "string" ? readInboxWord(entry) : readInboxWords(entry))
+        : readInboxWords(item)
+  }
+  return read
+}

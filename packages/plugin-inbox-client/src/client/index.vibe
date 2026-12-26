@@ -13,6 +13,7 @@ import {
   AccountsWire, AttachmentWire, CapabilitiesWire, ConnectionWire, ConnectWire, DisconnectWire, DraftsWire, DraftWire, type MailCardWire, MessageWire,
   OperationWire, SearchWire, ThreadWire,
 } from "./wire.schema.vibe"
+import { readInboxWord, readInboxWords } from "./answer-words.vibe"
 
 export interface ManagedGmailTransport {
   request(path: string, options: { readonly body?: unknown; readonly timeoutMs?: number }): unknown!(MailProtocolFailed | MailUnreachable)
@@ -34,7 +35,7 @@ const attachmentFields = { MarkUnknown: {}, MarkAttached: { hasAttachments: true
 const invalid = () => new MailProtocolFailed({ code: "invalid-response", status: 0, reason: "" })
 
 effect function decoded<A, I>(schema: Schema.Codec<A, I>, value: unknown): A!MailProtocolFailed {
-  return Schema.decodeUnknownEffect(schema)(value) catch effect () => { throw invalid() }
+  return Schema.decodeUnknownEffect(schema)(readInboxWords(value)) catch effect () => { throw invalid() }
 }
 
 effect function present(value: string): string!MailProtocolFailed {
@@ -163,7 +164,7 @@ export function managedGmailClient(transport: ManagedGmailTransport) {
     },
 
     effect gmailConnect(capabilities: readonly string[], redirectUrl?: string): { readonly authUrl: string }!MailFailure {
-      return try decoded(ConnectWire, try call(`${google}/connect/initiate`, { body: { capabilities, ...(redirectUrl === undefined ? {} : { redirectUrl }) } }))
+      return try decoded(ConnectWire, try call(`${google}/connect/initiate`, { body: { capabilities: capabilities.map((capability) => readInboxWord(capability)), ...(redirectUrl === undefined ? {} : { redirectUrl }) } }))
     },
 
     effect disconnectGmail(connectionId: string): void!MailFailure {
@@ -253,13 +254,13 @@ export function managedGmailClient(transport: ManagedGmailTransport) {
     },
 
     effect gmailPrepareOperation(grantId: string, requestId: string, proposal: Readonly<Record<string, unknown>>): { readonly receipt: GmailInboxReceipt; readonly review: Readonly<Record<string, unknown>> }!MailFailure {
-      const { value, receipt } = try operation(`${inbox}/operations`, requestId, { grantId, requestId, proposal })
+      const { value, receipt } = try operation(`${inbox}/operations`, requestId, { grantId, requestId, proposal: readInboxWords(proposal) })
       if (value.review === undefined) throw invalid()
       return { receipt, review: value.review }
     },
 
     effect gmailDispatchOperation(grantId: string, requestId: string, reviewDigest: string, proposal: Readonly<Record<string, unknown>>): GmailInboxReceipt!MailFailure {
-      return (try operation(`${inbox}/operations/${encodeURIComponent(requestId)}/dispatch`, requestId, { grantId, reviewDigest, proposal }, dispatchTimeoutMs)).receipt
+      return (try operation(`${inbox}/operations/${encodeURIComponent(requestId)}/dispatch`, requestId, { grantId, reviewDigest, proposal: readInboxWords(proposal) }, dispatchTimeoutMs)).receipt
     },
 
     effect gmailOperation(grantId: string, requestId: string): GmailInboxReceipt!MailFailure {

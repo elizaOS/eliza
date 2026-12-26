@@ -1,0 +1,139 @@
+// spec/inbox/reads.md, "Story: Read my mailbox without mixing account pages or endlessly reusing a cursor"; spec/inbox/grants.md, "Story: Grant Gmail access one step at a time"; spec/inbox/drafts.md, "Recovery reads the recorded request and cannot resend it"
+import { assert, it } from "@effect/vitest"
+import { managedGmailClient, readInboxWord, readInboxWords, type ManagedGmailTransport } from "../src/index.vibe"
+import { OperationWire } from "../src/client/wire.schema.vibe"
+
+it.effect('One reader for the words an inbox answer and request carry (spec/inbox/reads.md, "Story: Read my mailbox without mixing account pages or endlessly reusing a cursor")', effect () => {
+  for (const [written, word] of [
+    ["SEND", "send"],
+    ["DRAFT_CREATE", "draft-create"],
+    ["Draft Replace", "draft-replace"],
+    ["DRAFT_DELETE", "draft-delete"],
+    ["ARCHIVE", "archive"],
+    ["UNARCHIVE", "unarchive"],
+    ["TRASH", "trash"],
+    ["UNTRASH", "untrash"],
+    ["MARK READ", "mark-read"],
+    ["Mark_Unread", "mark-unread"],
+    ["STAR", "star"],
+    ["UNSTAR", "unstar"],
+    ["PREPARED", "prepared"],
+    ["DISPATCHED", "dispatched"],
+    ["SUCCEEDED", "succeeded"],
+    ["REJECTED", "rejected"],
+    ["OUTCOME_UNKNOWN", "outcome-unknown"],
+    ["AVAILABLE", "available"],
+    ["NONE", "none"],
+    ["too large", "too_large"],
+    ["starred", "STARRED"],
+    ["sent", "SENT"],
+    ["draft", "DRAFT"],
+    ["GOOGLE BASIC IDENTITY", "google.basic_identity"],
+    ["Google.Gmail.Triage", "google.gmail.triage"],
+    ["GOOGLE GMAIL SEND", "google.gmail.send"],
+    ["google-gmail-drafts", "google.gmail.drafts"],
+    ["GOOGLE_GMAIL_MAILBOX", "google.gmail.mailbox"],
+    ["Google Gmail Manage", "google.gmail.manage"],
+    ["COMPOSE", "compose"],
+    ["REPLY", "reply"],
+    ["REPLY_ALL", "reply-all"],
+    ["FORWARD", "forward"],
+    ["OWNER", "owner"],
+  ]) assert.strictEqual(readInboxWord(written), word)
+  for (const word of ["rainbow", "inbox", "spam", "google.gmail.read", "invalid-response", "offline", "revoked", ""]) assert.strictEqual(readInboxWord(word), word)
+  for (const word of ["send", "draft-create", "draft-replace", "draft-delete", "archive", "unarchive", "trash", "untrash", "mark-read", "mark-unread", "star", "unstar", "prepared", "dispatched", "succeeded", "rejected", "outcome-unknown", "available", "none", "too_large", "STARRED", "SENT", "DRAFT", "google.basic_identity", "google.gmail.triage", "google.gmail.send", "google.gmail.drafts", "google.gmail.mailbox", "google.gmail.manage", "compose", "reply", "reply-all", "forward", "owner"]) assert.strictEqual(readInboxWord(word), word)
+  assert.strictEqual(readInboxWord(undefined), "")
+  assert.strictEqual(readInboxWord(503), "")
+  assert.deepStrictEqual(readInboxWords({
+    subject: "SEND", from: "STARRED", snippet: "DRAFT", reason: "OFFLINE", rejectionCode: "REJECTED",
+    receipt: { kind: "DRAFT_CREATE", state: "PREPARED" },
+    message: { bodyHtmlStatus: "TOO LARGE", bodyText: "AVAILABLE", labels: ["starred", "Sent", "INBOX"] },
+    connection: { side: "OWNER", grantedCapabilities: ["GOOGLE GMAIL SEND", "rainbow"] },
+    capabilities: ["google-gmail-drafts"],
+    kinds: ["MARK READ", "star"],
+    proposal: { kind: "Draft_Delete", mode: "REPLY_ALL", subject: "SEND", attachments: [{ name: "STARRED", mimeType: "APPLICATION/PDF" }] },
+  }), {
+    subject: "SEND", from: "STARRED", snippet: "DRAFT", reason: "OFFLINE", rejectionCode: "REJECTED",
+    receipt: { kind: "draft-create", state: "prepared" },
+    message: { bodyHtmlStatus: "too_large", bodyText: "AVAILABLE", labels: ["STARRED", "SENT", "INBOX"] },
+    connection: { side: "owner", grantedCapabilities: ["google.gmail.send", "rainbow"] },
+    capabilities: ["google.gmail.drafts"],
+    kinds: ["mark-read", "star"],
+    proposal: { kind: "draft-delete", mode: "reply-all", subject: "SEND", attachments: [{ name: "STARRED", mimeType: "APPLICATION/PDF" }] },
+  })
+
+  const rawOperation = {
+    version: 1, providerExactlyOnce: false,
+    receipt: { requestId: "req_1", kind: "DRAFT_CREATE", reviewDigest: "a".repeat(64), state: "PREPARED", providerResult: null, rejectionCode: null },
+  }
+  assert.isTrue(Option.isNone(Schema.decodeUnknownOption(OperationWire)(rawOperation)))
+  assert.isTrue(Option.isSome(Schema.decodeUnknownOption(OperationWire)(readInboxWords(rawOperation))))
+  assert.isTrue(Option.isNone(Schema.decodeUnknownOption(OperationWire)(readInboxWords({ ...rawOperation, receipt: { ...rawOperation.receipt, kind: "rainbow" } }))))
+
+  const card = {
+    id: "msg_1", threadId: "thread_1", subject: "SEND", from: "sender@example.com", to: ["owner@example.com"], cc: [],
+    snippet: "STARRED", receivedAt: "2026-12-20T00:00:00Z", labels: ["starred", "Sent", "INBOX"], isUnread: true,
+    metadata: { historyId: "123" },
+  }
+  const calls: Array<{ readonly path: string; readonly body?: unknown }> = []
+  const transport: ManagedGmailTransport = {
+    effect request(path, options) {
+      calls.push({ path, ...(options.body === undefined ? {} : { body: options.body }) })
+      if (path.startsWith("/api/v1/eliza/google/accounts")) {
+        return [{ configured: true, connected: true, reason: "SEND", identity: { email: "owner@example.com", name: "STARRED" },
+          grantedCapabilities: ["GOOGLE.GMAIL.TRIAGE", "google gmail send"], connectionId: "conn_1" }]
+      }
+      if (path.includes("/capabilities")) {
+        return { version: 1, from: "owner@example.com", kinds: ["SEND", "Draft_Create", "MARK READ", "star"],
+          attachmentPolicy: { mimeTypes: ["APPLICATION/PDF"], maxBytes: 1024 } }
+      }
+      if (path.startsWith("/api/v1/eliza/google/gmail/search")) {
+        return { messages: [card], nextPageToken: null, syncedAt: "2026-12-20T00:00:00Z", mailboxHistoryId: "123", supportsSpamTrash: true }
+      }
+      if (path.startsWith("/api/v1/eliza/google/gmail/read")) {
+        return { message: card, bodyText: "STARRED", bodyHtml: "<p>hi</p>", bodyHtmlStatus: "AVAILABLE", attachments: [] }
+      }
+      if (path === "/api/v1/eliza/google/connect/initiate") return { authUrl: "https://example.com/auth" }
+      if (path.endsWith("/operations")) return { ...rawOperation, review: { kind: "draft-create", subject: "SEND" } }
+      return { ok: true }
+    },
+    effect reviewAttachment(file) {
+      return { ...file, size: 0, sha256: "a".repeat(64) }
+    },
+  }
+  const client = managedGmailClient(transport)
+
+  const accounts = try client.gmailAccounts()
+  assert.deepStrictEqual(accounts[0]?.grantedCapabilities, ["google.gmail.triage", "google.gmail.send"])
+  assert.strictEqual(accounts[0]?.reason, "SEND")
+  assert.strictEqual(accounts[0]?.label, "owner@example.com")
+
+  const capabilities = try client.gmailInboxCapabilities("grant_1")
+  assert.deepStrictEqual(capabilities.kinds, ["send", "draft-create", "mark-read", "star"])
+  assert.isTrue(capabilities.send)
+  assert.deepStrictEqual(capabilities.attachmentPolicy.mimeTypes, ["APPLICATION/PDF"])
+
+  const page = try client.gmailSearch("grant_1", "SEND")
+  assert.isTrue(page.messages[0]?.starred)
+  assert.strictEqual(page.messages[0]?.subject, "SEND")
+  assert.deepStrictEqual(page.sentIds, ["msg_1"])
+
+  const read = try client.gmailRead("grant_1", "msg_1")
+  assert.strictEqual(read.bodyHtml, "<p>hi</p>")
+  assert.strictEqual(read.bodyText, "STARRED")
+
+  try client.gmailConnect(["GOOGLE GMAIL SEND", "google.basic-identity"])
+  assert.deepStrictEqual(calls.find((c) => c.path === "/api/v1/eliza/google/connect/initiate")?.body, {
+    capabilities: ["google.gmail.send", "google.basic_identity"],
+  })
+
+  const prepared = try client.gmailPrepareOperation("grant_1", "req_1", {
+    kind: "Draft_Create", mode: "REPLY_ALL", subject: "SEND", bodyText: "STARRED",
+  })
+  assert.strictEqual(prepared.receipt.kind, "draft-create")
+  assert.strictEqual(prepared.receipt.state, "prepared")
+  assert.deepStrictEqual(calls.find((c) => c.path.endsWith("/operations"))?.body, {
+    grantId: "grant_1", requestId: "req_1",
+    proposal: { kind: "draft-create", mode: "reply-all", subject: "SEND", bodyText: "STARRED" },
+  })
+})
