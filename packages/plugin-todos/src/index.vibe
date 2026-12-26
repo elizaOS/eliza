@@ -52,9 +52,18 @@ function toViewRows(ownerId: string, state: Todos): TodoViewRow[] {
   return state.todos.map((value) => ({ listOwner: ownerId, value }))
 }
 
+const MAX_TODO_CONTENT_LENGTH = 1000
+const MAX_RENDERED_TODOS = 100
+
 export function renderTodos(todos: readonly Todo[], includeClosed: boolean): string {
   const shown = todos.filter((todo) => includeClosed || todo.todoStatus === "TodoPending" || todo.todoStatus === "TodoInProgress")
-  return shown.length === 0 ? "" : ["# Current todos", ...shown.map((todo) => `- ${statusMarks[todo.todoStatus]} ${todo.content} (t-${todo.todoId})`)].join("\n")
+  if (shown.length === 0) return ""
+  const lines = shown.slice(0, MAX_RENDERED_TODOS).map((todo) => {
+    const content = todo.content.length > MAX_TODO_CONTENT_LENGTH ? `${todo.content.slice(0, MAX_TODO_CONTENT_LENGTH)}…` : todo.content
+    return `- ${statusMarks[todo.todoStatus]} ${content} (t-${todo.todoId})`
+  })
+  if (shown.length > MAX_RENDERED_TODOS) lines.push(`- … and ${shown.length - MAX_RENDERED_TODOS} more to-dos`)
+  return ["# Current todos", ...lines].join("\n")
 }
 
 const loosePunctuation = /(?<![\p{L}\p{N}])#|#(?=[\p{L}\p{N}])|(?!#)\p{P}/gu
@@ -168,6 +177,9 @@ export effect function findTodo(ownerId: string, todoId: number) {
 }
 
 export effect function createTodoItem(ownerId: string, key: string, content: string, affirmed = false) {
+  if (content.trim().length > MAX_TODO_CONTENT_LENGTH) {
+    throw new TodoMutationRejected({ ownerId, reason: `To-do content exceeds ${MAX_TODO_CONTENT_LENGTH} characters` })
+  }
   const store = try TodoStore
   return try store.mutate(ownerId, { type: "createTodo", key, content: content.trim(), affirmed })
 }
@@ -178,6 +190,9 @@ export effect function setTodoItemStatus(ownerId: string, key: string, target: s
 }
 
 export effect function renameTodoItem(ownerId: string, key: string, target: string, todoId: number, renamed: string) {
+  if (renamed.trim().length > MAX_TODO_CONTENT_LENGTH) {
+    throw new TodoMutationRejected({ ownerId, reason: `To-do content exceeds ${MAX_TODO_CONTENT_LENGTH} characters` })
+  }
   const store = try TodoStore
   return try store.mutate(ownerId, { type: "renameTodo", key, content: target, todoId, renamed: renamed.trim() })
 }
@@ -357,6 +372,7 @@ export const todosAction = defineAction(todoActionInstance, {
       withOwnerTodos(tools.runtime, async (service, ownerId) => {
         const content = input.content.trim()
         if (content === "") return { refused: "To-do content cannot be blank." }
+        if (content.length > MAX_TODO_CONTENT_LENGTH) return { refused: `To-do content cannot exceed ${MAX_TODO_CONTENT_LENGTH} characters.` }
         const key = `${tools.message.id ?? "msg"}:create:${content}`
         const affirmed = isAffirmativeConfirmationReply(tools.message)
         const after = await service.create(ownerId, key, content, affirmed)
@@ -405,6 +421,7 @@ export const todosAction = defineAction(todoActionInstance, {
     Rename: (input, tools) => {
       const renamed = input.content.trim()
       if (renamed === "") return Promise.resolve({ refused: "New to-do text cannot be blank." })
+      if (renamed.length > MAX_TODO_CONTENT_LENGTH) return Promise.resolve({ refused: `New to-do text cannot exceed ${MAX_TODO_CONTENT_LENGTH} characters.` })
       return runTodoTargetMutation(
         tools.runtime,
         tools.message.id,

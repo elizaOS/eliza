@@ -13,6 +13,7 @@ import {
   makeMemoryTodoStoreLayer,
   normalizeTodoText,
   previewClearTodos,
+  renderTodos,
   renameTodoItem,
   setTodoItemStatus,
   todosAction,
@@ -204,4 +205,27 @@ it.effect(`Keep symbols significant in to-do text matching (spec/assistant/todos
     assert.strictEqual(normalizeTodoText("#1 task"), normalizeTodoText("1 task"))
     assert.strictEqual(normalizeTodoText("Upgrade to C#11"), normalizeTodoText("Upgrade to C 11"))
   })
+})
+
+it.effect(`Bound to-do content and the rendered list the provider offers (spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them")`, effect () => {
+  provide makeMemoryTodoStoreLayer() {
+    const createErr = try Effect.flip(createTodoItem("owner-a", "long-1", "x".repeat(1001)))
+    try createTodoItem("owner-a", "ok-1", "Buy milk")
+    const renameErr = try Effect.flip(renameTodoItem("owner-a", "long-2", "Buy milk", 0, "y".repeat(1001)))
+    const rows = try listTodos("owner-a", { tag: "EveryTodo" })
+    try Effect.try(() => {
+      assert.strictEqual(createErr._tag, "TodoMutationRejected")
+      assert.strictEqual(renameErr._tag, "TodoMutationRejected")
+      assert.deepStrictEqual(rows.map((row) => row.value.content), ["Buy milk"])
+      const legacy = Array.from({ length: 105 }, (_, index) => ({
+        todoId: index + 1,
+        todoStatus: "TodoPending" as const,
+        content: "z".repeat(1500),
+      }))
+      const rendered = renderTodos(legacy as never, false)
+      assert.strictEqual(rendered.split("\n").length, 102)
+      assert.include(rendered, "and 5 more to-dos")
+      assert.isBelow(rendered.length, 110000)
+    })
+  }
 })
