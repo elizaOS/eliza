@@ -1,0 +1,27 @@
+// spec/files/pdfInterpretation.md, "The PDF service reads a copied byte array and checks every rendered page"
+import { assert, it } from "@effect/vitest"
+import { interpretPdf, type ParsedPage, type PdfPorts } from "../src/documents/pdf-interpretation.vibe"
+
+const pdfBytes = new TextEncoder().encode("%PDF-1.7\n1 0 obj<<>>endobj\n%%EOF\n")
+const held = { ownerCurrent: true, notAborted: true, outboundAllowed: true, exactAuthority: true, ambientAttribution: false }
+
+function ports(rendered: string): PdfPorts {
+  const page = (): ParsedPage => ({
+    width: 612, height: 792, nativeText: "", nativePositionedText: [], operatorCount: 1, hasVisualContent: false,
+    render: effect () => rendered,
+  })
+  return {
+    open: effect () => ({ pageCount: 1, page: effect () => page() }),
+    describe: effect () => "vision text",
+    scope: () => held,
+    lifecycle: effect () => {},
+  }
+}
+
+it.effect('a rendered page with no image bytes is refused, not transcribed (spec/files/pdfInterpretation.md, "checks every rendered page")', effect () => {
+  const refusal = (rendered: string) => map(Effect.flip(interpretPdf("application/pdf", pdfBytes, ports(rendered), 1, effect () => "mapped")), ({ reason, pageNumber }) => [reason, pageNumber])
+  assert.deepEqual(try refusal("data:image/png;base64,"), ["page-failed", 1])
+  assert.deepEqual(try refusal("data:image/;base64,AAAA"), ["page-failed", 1])
+  assert.deepEqual(try refusal("data:image/png;base64,A"), ["page-failed", 1])
+  assert.equal(try interpretPdf("application/pdf", pdfBytes, ports("data:image/png;base64,iVBORw0KGgo="), 1, effect () => "mapped"), "mapped")
+})
