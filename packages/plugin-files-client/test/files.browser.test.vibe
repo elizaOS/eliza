@@ -48,6 +48,9 @@ it.effect('Keep my browser files and change each only as I last saw it (spec/fil
   try Effect.provide(effect {
     const volume = try FilesVolume
     assert.equal(try volume.createFolder("", "Download"), "Download")
+    assert.equal(try status(volume.createFolder("", "Download")), "exists")
+    assert.equal(try status(volume.createFolder("", "download")), "exists")
+    assert.deepEqual((try volume.list("")).entries.map((entry) => entry.name), ["Download"])
     assert.equal(try importLibraryFile("Download", { name: "lease.pdf", mimeType: "application/pdf", bytes: bytes("%PDF-1.7") }), "Download/lease.pdf")
     assert.equal(try importLibraryFile("Download", { name: "memo.txt", mimeType: "text/plain", bytes: bytes("memo") }), "Download/memo.txt")
     assert.equal(try status(importLibraryFile("Download", { name: "memo.txt", mimeType: "text/plain", bytes: bytes("again") })), "exists")
