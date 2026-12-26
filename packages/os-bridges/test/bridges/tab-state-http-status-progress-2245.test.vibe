@@ -1,0 +1,16 @@
+// spec/os/browser/tabHost/document.md, "Only a later event from this live tab replaces its document"
+import { assert, it } from "@effect/vitest"
+import { BrowserTabSession } from "../../src/bridges/tab-host.vibe"
+
+it.live("no tab is read answered outside HTTP or loading backwards", () => effect {
+  const tabs = new BrowserTabSession({ session: "session-1" })
+  try promise(() => tabs.ensure("t1", false, async () => undefined))
+  let sequence = 0
+  const state = (fields: Record<string, unknown>) => ({ session: "session-1", id: "t1", sequence: ++sequence, url: "https://example.test/a", navigation: "2", committed: true, loading: false, error: "", ...fields })
+  assert.strictEqual(tabs.applyState(state({ httpStatus: 200, progress: 0 }))?.info.httpStatus, 200)
+  for (const bad of [{ httpStatus: 99 }, { httpStatus: 600 }, { httpStatus: 200.5 }, { progress: -1 }]) {
+    assert.strictEqual(tabs.applyState(state(bad)), undefined)
+  }
+  assert.strictEqual(tabs.info("t1")?.httpStatus, 200)
+  assert.strictEqual(tabs.applyState(state({ httpStatus: 404, progress: 50 }))?.info.progress, 50)
+})
