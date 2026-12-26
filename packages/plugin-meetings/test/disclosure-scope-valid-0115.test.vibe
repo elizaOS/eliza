@@ -1,0 +1,14 @@
+// spec/meetings/disclosure.md, "Story: Enforce fail-closed transcript disclosure on session reads"
+import { assert, it } from "@effect/vitest"
+import type { Memory } from "@elizaos/core"
+import { transcriptScopeFromRow } from "../src/disclosure.vibe"
+
+const rowWith = (transcript: string): Memory =>
+  ({ content: { transcript } }) as unknown as Memory
+
+it("a transcript row naming no known scope is invalid, not silently scoped (spec/meetings/disclosure.md, \"Story: Enforce fail-closed transcript disclosure on session reads\")", () => {
+  assert.deepStrictEqual(transcriptScopeFromRow(rowWith("[]")), { scope: "owner-private", valid: false })
+  assert.deepStrictEqual(transcriptScopeFromRow(rowWith("{}")), { scope: "owner-private", valid: false })
+  assert.deepStrictEqual(transcriptScopeFromRow(rowWith('{"scope":"everyone"}')), { scope: "owner-private", valid: false })
+  assert.deepStrictEqual(transcriptScopeFromRow(rowWith('{"scope":"global"}')), { scope: "global", valid: true })
+})

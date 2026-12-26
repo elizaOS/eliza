@@ -49,10 +49,12 @@ export function transcriptScopeFromRow(row: Memory): { readonly scope: Transcrip
   if (typeof raw !== "string") return { scope: "owner-private", valid: false }
   try {
     const parsed: unknown = JSON.parse(raw)
-    if (!parsed || typeof parsed !== "object") return { scope: "owner-private", valid: false }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { scope: "owner-private", valid: false }
+    const named = (parsed as { readonly scope?: unknown }).scope
+    const known = named === "owner-private" || named === "user-private" || named === "global" || named === "agent-private"
     return {
-      scope: normalizeTranscriptScope((parsed as { readonly scope?: unknown }).scope),
-      valid: true,
+      scope: normalizeTranscriptScope(named),
+      valid: known,
     }
   } catch {
     return { scope: "owner-private", valid: false }
