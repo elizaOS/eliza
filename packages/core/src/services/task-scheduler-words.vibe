@@ -1,0 +1,191 @@
+// spec/core/processScheduler.md, "Process task names are unique only while registered and stale disposers preserve replacements"
+// spec/core/queryDrain.md, "Queries capture every selected registration and their adapter ownership"
+//
+// One shared reader for the core task-scheduler words: the process
+// task name and callback, the runtime agent identifier with its
+// error reporter, the task service and database adapter handles, the
+// dirty and unregister agent identifiers, and the scope words of
+// each task an adapter returns. These are internal producer words
+// with no shipped respelling, so identifiers read as exact tokens
+// only: a padded, blank or invisible-character name or agent
+// identifier stays unreadable instead of being trimmed or folded
+// into a registration it did not name, and a clean exact token is a
+// name or agent of its own. Handles are kept by reference, as their
+// identity owns registrations, pending queries and handoffs; only
+// the entry point each handle must answer is checked. A returned
+// task is likewise kept by reference for dispatch, and only its
+// scope words are read here: the agent identifier it claims and,
+// when present, its task identifier. Its remaining words stay with
+// the task service that validates them before execution.
+//
+// Each site used to read these words bare. A blank or padded process
+// name registered beside the clean one and a non-function callback
+// registered to fail on every tick. A blank or padded runtime agent
+// identifier, a runtime with no error reporter and a service with
+// no tick entry registered and queued a query for an agent no exact
+// lookup would match, and a malformed registration could replace a
+// working one. A padded dirty mark for a clean registration was
+// deleted by the next tick snapshot without dispatching anything,
+// losing the wakeup. A malformed adapter start detached the
+// running scheduler, and a handoff to a malformed replacement
+// retired the working adapter. A returned task list that was not an
+// array, a null task or a throwing agent getter poisoned the whole
+// tick after the dirty marks were already taken, an in-scope task
+// with a blank or non-string identifier dispatched as written, and
+// a string task list was read character by character.
+//
+// Every word now reads once, from its own field, before any
+// registration, dirty mark, adapter change or dispatch. An
+// unreadable process registration refuses with the same error shape
+// as a duplicate name; an unreadable runtime, adapter start or
+// handoff replacement refuses the whole call instead of replacing
+// or detaching what already works; an unreadable dirty or
+// unregister identifier matches nothing, exactly as an unknown
+// clean identifier already did, while a supplied service still
+// drains by identity. A non-array task list fails the query, so
+// the captured registrations are marked dirty and reported instead
+// of losing their wakeup, and one unreadable returned task is a
+// scope violation that no longer poisons the readable tasks beside
+// it.
+
+export type ProcessTaskRun = (signal: AbortSignal) => Promise<void>
+
+export interface ProcessTaskRegistrationWords {
+  readonly name: string
+  readonly run: ProcessTaskRun
+}
+
+export interface TaskSchedulerRuntimeWords {
+  readonly agentId: string
+  readonly runtime: object
+  readonly taskService: object
+}
+
+export interface ReturnedTaskWords {
+  readonly task: unknown
+  readonly agentId: string | undefined
+  readonly taskId: string | undefined
+  readonly reportedAgentId: string | null
+  readonly reportedTaskId: unknown
+  readonly readable: boolean
+}
+
+// eslint-disable-next-line no-control-regex -- Identifiers refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean identifier.
+const refusedTokenCharacter = /[\u0000-\u001f\u007f-\u009f\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readTaskSchedulerToken(value: unknown): string | undefined {
+  if (typeof value !== "string" || value === "") return undefined
+  if (value.trim() !== value || /\s/.test(value)) return undefined
+  return refusedTokenCharacter.test(value) ? undefined : value
+}
+
+function isTaskSchedulerHandle(value: unknown): value is object {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+const unreadableField = Symbol("unreadableField")
+type UnreadableField = typeof unreadableField
+
+function readHandleField(
+  handle: object,
+  key: string,
+): unknown | UnreadableField {
+  try {
+    return (handle as Record<string, unknown>)[key]
+  } catch {
+    return unreadableField
+  }
+}
+
+function answersEntryPoint(handle: object, key: string): boolean {
+  return typeof readHandleField(handle, key) === "function"
+}
+
+export function readProcessTaskRegistration(
+  name: unknown,
+  run: unknown,
+): ProcessTaskRegistrationWords | undefined {
+  const word = readTaskSchedulerToken(name)
+  if (!word || typeof run !== "function") return undefined
+  return { name: word, run: run as ProcessTaskRun }
+}
+
+export function readTaskSchedulerService(
+  value: unknown,
+): object | undefined {
+  if (!isTaskSchedulerHandle(value)) return undefined
+  return answersEntryPoint(value, "runTick") ? value : undefined
+}
+
+export function readTaskSchedulerAdapter(
+  value: unknown,
+): object | undefined {
+  if (!isTaskSchedulerHandle(value)) return undefined
+  return answersEntryPoint(value, "getTasks") ? value : undefined
+}
+
+export function readTaskSchedulerRuntime(
+  runtime: unknown,
+  taskService: unknown,
+): TaskSchedulerRuntimeWords | undefined {
+  if (!isTaskSchedulerHandle(runtime)) return undefined
+  const agentId = readTaskSchedulerToken(
+    readHandleField(runtime, "agentId"),
+  )
+  if (!agentId || !answersEntryPoint(runtime, "reportError")) {
+    return undefined
+  }
+  const service = readTaskSchedulerService(taskService)
+  if (!service) return undefined
+  return { agentId, runtime, taskService: service }
+}
+
+export function readReturnedTaskWords(value: unknown): ReturnedTaskWords {
+  if (!isTaskSchedulerHandle(value)) {
+    return {
+      task: value,
+      agentId: undefined,
+      taskId: undefined,
+      reportedAgentId: null,
+      reportedTaskId: undefined,
+      readable: false,
+    }
+  }
+  const agentRaw = readHandleField(value, "agentId")
+  const idRaw = readHandleField(value, "id")
+  const agentId = readTaskSchedulerToken(agentRaw)
+  const taskId = readTaskSchedulerToken(idRaw)
+  const idAbsent = idRaw === undefined
+  return {
+    task: value,
+    agentId,
+    taskId,
+    reportedAgentId:
+      typeof agentRaw === "string" && agentRaw !== "" ? agentRaw : null,
+    reportedTaskId: idRaw === unreadableField ? undefined : idRaw,
+    readable: agentId !== undefined && (idAbsent || taskId !== undefined),
+  }
+}
+
+export function readReturnedTasks(
+  value: unknown,
+): ReturnedTaskWords[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  let length: number
+  try {
+    length = value.length
+  } catch {
+    return undefined
+  }
+  const words: ReturnedTaskWords[] = []
+  for (let index = 0; index < length; index += 1) {
+    let item: unknown
+    try {
+      item = value[index]
+    } catch {
+      item = undefined
+    }
+    words.push(readReturnedTaskWords(item))
+  }
+  return words
+}

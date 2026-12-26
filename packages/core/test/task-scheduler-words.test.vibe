@@ -1,0 +1,174 @@
+// spec/core/processScheduler.md, "Process task names are unique only while registered and stale disposers preserve replacements"
+// spec/core/queryDrain.md, "Queries capture every selected registration and their adapter ownership"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  readProcessTaskRegistration,
+  readReturnedTaskWords,
+  readReturnedTasks,
+  readTaskSchedulerAdapter,
+  readTaskSchedulerRuntime,
+  readTaskSchedulerService,
+  readTaskSchedulerToken,
+} from "../src/services/task-scheduler-words.vibe"
+
+describe("task scheduler words", () => {
+  it("reads process names and agent identifiers as clean exact tokens without folding", () => {
+    assert.strictEqual(readTaskSchedulerToken("heartbeat"), "heartbeat")
+    assert.strictEqual(readTaskSchedulerToken("agent-1"), "agent-1")
+    assert.strictEqual(readTaskSchedulerToken("Agent_2"), "Agent_2")
+    for (const value of ["", " ", " heartbeat", "heartbeat ", "heart beat", "heart\u200bbeat", "\ufeffheartbeat", "agent\u00a01", 42, null, undefined, {}, ["agent-1"]]) {
+      assert.strictEqual(readTaskSchedulerToken(value), undefined, JSON.stringify(value))
+    }
+  })
+
+  it("reads a process registration snapshot, callback kept by reference", () => {
+    const run = async () => {}
+    const words = readProcessTaskRegistration("heartbeat", run)
+    assert.strictEqual(words?.name, "heartbeat")
+    assert.strictEqual(words?.run, run)
+    for (const [name, callback] of [
+      ["", run],
+      [" heartbeat ", run],
+      ["heart\u200bbeat", run],
+      [42, run],
+      [null, run],
+      ["heartbeat", "not-a-function"],
+      ["heartbeat", null],
+      ["heartbeat", undefined],
+      ["heartbeat", {}],
+    ] as const) {
+      assert.strictEqual(readProcessTaskRegistration(name, callback), undefined, JSON.stringify(name))
+    }
+  })
+
+  it("reads a runtime registration, handles kept by reference", () => {
+    const runtime = { agentId: "agent-1", reportError: () => {} }
+    const taskService = { runTick: async () => {} }
+    const words = readTaskSchedulerRuntime(runtime, taskService)
+    assert.strictEqual(words?.agentId, "agent-1")
+    assert.strictEqual(words?.runtime, runtime)
+    assert.strictEqual(words?.taskService, taskService)
+    assert.strictEqual(readTaskSchedulerService(taskService), taskService)
+    for (const value of [null, undefined, "service", {}, { runTick: "tick" }, [], 42]) {
+      assert.strictEqual(readTaskSchedulerService(value), undefined, JSON.stringify(value))
+    }
+    for (const [candidate, service] of [
+      [null, taskService],
+      [undefined, taskService],
+      ["runtime", taskService],
+      [{ agentId: "", reportError: () => {} }, taskService],
+      [{ agentId: " agent-1 ", reportError: () => {} }, taskService],
+      [{ agentId: "agent\u200b1", reportError: () => {} }, taskService],
+      [{ agentId: 42, reportError: () => {} }, taskService],
+      [{ agentId: "agent-1" }, taskService],
+      [{ agentId: "agent-1", reportError: "report" }, taskService],
+      [runtime, null],
+      [runtime, {}],
+      [runtime, { runTick: "tick" }],
+    ] as const) {
+      assert.strictEqual(readTaskSchedulerRuntime(candidate, service), undefined)
+    }
+  })
+
+  it("reads the runtime agent identifier once and refuses a throwing getter", () => {
+    const taskService = { runTick: async () => {} }
+    let reads = 0
+    const changing = {
+      get agentId() {
+        reads += 1
+        return reads === 1 ? "agent-a" : "agent-b"
+      },
+      reportError: () => {},
+    }
+    assert.strictEqual(readTaskSchedulerRuntime(changing, taskService)?.agentId, "agent-a")
+    assert.strictEqual(reads, 1)
+    const throwing = {
+      get agentId(): string {
+        throw new Error("boom")
+      },
+      reportError: () => {},
+    }
+    assert.strictEqual(readTaskSchedulerRuntime(throwing, taskService), undefined)
+  })
+
+  it("reads an adapter handle by its query entry point, kept by reference", () => {
+    const adapter = { getTasks: async () => [] }
+    assert.strictEqual(readTaskSchedulerAdapter(adapter), adapter)
+    for (const value of [null, undefined, "not-an-adapter", {}, { getTasks: "query" }, [], 42]) {
+      assert.strictEqual(readTaskSchedulerAdapter(value), undefined, JSON.stringify(value))
+    }
+  })
+
+  it("reads returned task scope words, task kept by reference", () => {
+    const task = { id: "task-1", agentId: "agent-1", name: "queued" }
+    const words = readReturnedTaskWords(task)
+    assert.strictEqual(words.task, task)
+    assert.strictEqual(words.agentId, "agent-1")
+    assert.strictEqual(words.taskId, "task-1")
+    assert.strictEqual(words.reportedAgentId, "agent-1")
+    assert.strictEqual(words.reportedTaskId, "task-1")
+    assert.strictEqual(words.readable, true)
+    const withoutId = readReturnedTaskWords({ agentId: "agent-1", name: "queued" })
+    assert.strictEqual(withoutId.taskId, undefined)
+    assert.strictEqual(withoutId.readable, true)
+  })
+
+  it("refuses unreadable returned scope words but keeps the reported words", () => {
+    for (const value of [null, undefined, "task", 42, [], {}]) {
+      const words = readReturnedTaskWords(value)
+      assert.strictEqual(words.readable, false, JSON.stringify(value))
+      assert.strictEqual(words.agentId, undefined)
+      assert.strictEqual(words.reportedAgentId, null)
+    }
+    const padded = readReturnedTaskWords({ id: "task-1", agentId: " agent-1 " })
+    assert.strictEqual(padded.readable, false)
+    assert.strictEqual(padded.agentId, undefined)
+    assert.strictEqual(padded.reportedAgentId, " agent-1 ")
+    assert.strictEqual(padded.reportedTaskId, "task-1")
+    for (const id of ["", " task-1 ", "task\u200b1", 42, null]) {
+      const words = readReturnedTaskWords({ id, agentId: "agent-1" })
+      assert.strictEqual(words.readable, false, JSON.stringify(id))
+      assert.strictEqual(words.agentId, "agent-1")
+      assert.strictEqual(words.taskId, undefined)
+      assert.strictEqual(words.reportedTaskId, id)
+    }
+    const throwing = readReturnedTaskWords({
+      id: "task-1",
+      get agentId(): string {
+        throw new Error("boom")
+      },
+    })
+    assert.strictEqual(throwing.readable, false)
+    assert.strictEqual(throwing.reportedAgentId, null)
+    assert.strictEqual(throwing.reportedTaskId, "task-1")
+  })
+
+  it("reads a returned task list whole, one unreadable task beside readable ones", () => {
+    const first = { id: "task-1", agentId: "agent-1" }
+    const second = { id: "task-2", agentId: "agent-1" }
+    const words = readReturnedTasks([first, null, second])
+    assert.strictEqual(words?.length, 3)
+    assert.strictEqual(words?.[0].task, first)
+    assert.strictEqual(words?.[0].readable, true)
+    assert.strictEqual(words?.[1].readable, false)
+    assert.strictEqual(words?.[2].task, second)
+    assert.strictEqual(words?.[2].readable, true)
+    assert.deepStrictEqual(readReturnedTasks([]), [])
+    for (const value of [null, undefined, "ab", 42, {}, { 0: first, length: 1 }]) {
+      assert.strictEqual(readReturnedTasks(value), undefined, JSON.stringify(value))
+    }
+    const sparse = readReturnedTasks([first, , second])
+    assert.strictEqual(sparse?.length, 3)
+    assert.strictEqual(sparse?.[1].readable, false)
+    const throwingElement = [first]
+    Object.defineProperty(throwingElement, "1", {
+      get() {
+        throw new Error("boom")
+      },
+    })
+    throwingElement.length = 2
+    const survived = readReturnedTasks(throwingElement)
+    assert.strictEqual(survived?.[0].readable, true)
+    assert.strictEqual(survived?.[1].readable, false)
+  })
+})
