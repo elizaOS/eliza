@@ -112,10 +112,11 @@ function qualified(name: string, namespace: string | undefined): string {
 
 function manifestNodes(text: string, namespace: string | undefined): ManifestNodes {
   const plain = text.replace(/<!--[\s\S]*?-->/g, "")
-  const permissions = [...plain.matchAll(/<uses-permission(?:-sdk-23)?\b[^>]*?android:name\s*=\s*"([^"]+)"/g)].map((found) => found[1] ?? "")
+  const permissions = [...plain.matchAll(/<uses-permission(?:-sdk-23)?\b[^>]*?android:name\s*=\s*(?:"([^"]+)"|'([^']+)')/g)].map((found) => found[1] ?? found[2] ?? "")
   const components = [...plain.matchAll(/<(activity-alias|activity|service|receiver|provider)\b([^>]*)>/g)].flatMap((found) => {
-    const name = /android:name\s*=\s*"([^"]+)"/.exec(found[2] ?? "")?.[1]
-    return name === undefined ? [] : [{ tag: found[1] as ComponentTag, name: qualified(name, namespace), exported: /android:exported\s*=\s*"true"/.test(found[2] ?? "") }]
+    const nameMatch = /android:name\s*=\s*(?:"([^"]+)"|'([^']+)')/.exec(found[2] ?? "")
+    const name = nameMatch?.[1] ?? nameMatch?.[2]
+    return name === undefined ? [] : [{ tag: found[1] as ComponentTag, name: qualified(name, namespace), exported: /android:exported\s*=\s*(?:"true"|'true')/.test(found[2] ?? "") }]
   })
   return {
     permissions,
