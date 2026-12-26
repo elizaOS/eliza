@@ -64,6 +64,8 @@ import {
   isEvoLinkMode,
   isOpenCodeGoEndpoint,
   isOpenCodeGoMode,
+  readOpenAiTranscriptionFormat,
+  readOpenAiTtsFormat,
   resolveOpenAIBaseURL,
   shouldEnable,
   warnWhenApiKeyIsMissing,
@@ -279,12 +281,14 @@ function invokeImageDescription(
   return handleImageDescription(runtime, parsed)
 }
 
-function isTtsFormat(value: unknown): value is TTSOutputFormat {
-  return value === "mp3" || value === "opus" || value === "aac" || value === "flac" || value === "wav" || value === "pcm"
+function ttsFormatOf(value: unknown): TTSOutputFormat | undefined {
+  return typeof value === "string" ? readOpenAiTtsFormat(value) : undefined
 }
 
-function isTranscriptionResponseFormat(value: unknown): value is LocalTranscriptionParams["responseFormat"] {
-  return value === "json" || value === "text" || value === "srt" || value === "verbose_json" || value === "vtt"
+function transcriptionFormatOf(
+  value: unknown,
+): LocalTranscriptionParams["responseFormat"] | undefined {
+  return typeof value === "string" ? readOpenAiTranscriptionFormat(value) : undefined
 }
 
 function invokeTranscription(
@@ -294,7 +298,10 @@ function invokeTranscription(
   const common = {
     ...(typeof params.model === "string" ? { model: params.model } : {}),
     ...(typeof params.language === "string" ? { language: params.language } : {}),
-    ...(isTranscriptionResponseFormat(params.responseFormat) ? { responseFormat: params.responseFormat } : {}),
+    ...(() => {
+      const responseFormat = transcriptionFormatOf(params.responseFormat)
+      return responseFormat === undefined ? {} : { responseFormat }
+    })(),
     ...(typeof params.prompt === "string" ? { prompt: params.prompt } : {}),
     ...(typeof params.temperature === "number" ? { temperature: params.temperature } : {}),
     ...(typeof params.mimeType === "string" ? { mimeType: params.mimeType } : {}),
@@ -321,7 +328,10 @@ function invokeTextToSpeech(
     text: typeof params.text === "string" ? params.text : "",
     ...(typeof params.voice === "string" ? { voice: params.voice } : {}),
     ...(typeof params.model === "string" ? { model: params.model } : {}),
-    ...(isTtsFormat(params.format) ? { format: params.format } : {}),
+    ...(() => {
+      const format = ttsFormatOf(params.format)
+      return format === undefined ? {} : { format }
+    })(),
     ...(typeof params.instructions === "string" ? { instructions: params.instructions } : {}),
     ...(typeof params.speed === "number" ? { speed: params.speed } : {}),
     ...(params.signal instanceof AbortSignal ? { signal: params.signal } : {}),
