@@ -1,0 +1,10 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { extractEntities } from "../src/account/rich-content.vibe"
+
+it.effect("custom emoji entities with no positive document id are dropped (spec/telegram/conversation.md, \"Story: Read and write a Telegram conversation\")", () => effect {
+  const raw = (documentId: bigint) => ({ message: "hi", entities: [{ _: "messageEntityCustomEmoji", offset: 0, length: 2, documentId }] }) as never
+  assert.isUndefined(extractEntities(raw(0n)))
+  assert.isUndefined(extractEntities(raw(-5n)))
+  assert.deepStrictEqual(extractEntities(raw(42n)), [{ type: "customEmoji", offset: 0, length: 2, documentId: "42" }])
+})
