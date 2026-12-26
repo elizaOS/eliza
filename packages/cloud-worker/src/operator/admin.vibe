@@ -10,6 +10,7 @@ import { migrate, observeIdentity, parseStoreLocation, readIdentity, Store, stor
 import { commands as accounts } from "./accounts.vibe"
 import { commands as clients, seedClients } from "./clients.vibe"
 import { commands as deletion } from "./deletion.vibe"
+import { operatorIdentifierFlags, readOperatorIdentifierWord } from "./flag-words.vibe"
 import { commands as grants } from "./grants.vibe"
 import { commands as prices, seedPrices } from "./prices.vibe"
 
@@ -97,6 +98,8 @@ effect function parseFlags(args: ReadonlyArray<string>, handler: OperatorCommand
       const value = args[index + 1]
       if (!repeats && !handler.valued.includes(name) && !shared.includes(name)) throw new OperatorUsageInvalid({ problem: `${command} takes no --${name}` })
       if (value === undefined) throw new OperatorUsageInvalid({ problem: `--${name} needs a value` })
+      if (operatorIdentifierFlags.includes(name) && readOperatorIdentifierWord(value) === undefined)
+        throw new OperatorUsageInvalid({ problem: `--${name} must be given exactly, with no padding or invisible characters` })
       valued.set(name, [...(given ?? []), value])
       index += 2
     }

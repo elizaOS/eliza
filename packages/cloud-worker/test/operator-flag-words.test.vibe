@@ -1,0 +1,27 @@
+// spec/cloud/operator.md, "Story: Operate the deployment without reading secrets"; spec/cloud/billing/funds.md, "A fresh request id adds credits, a replay with the same amount answers the first entry, and any other replay is refused"
+import { assert, describe, it } from "@effect/vitest"
+import { operatorIdentifierFlags, readOperatorIdentifierWord } from "../src/operator/flag-words.vibe"
+
+describe("cloud-worker operator flag identifier words", () => {
+  it("names every identifier flag the operator commands bind", () => {
+    assert.deepStrictEqual([...operatorIdentifierFlags], [
+      "organization", "user", "request", "client-id", "android-package",
+      "cert", "family", "code", "grant-id", "model"
+    ])
+  })
+
+  it("reads shipped identifier words exactly, keeping case and punctuation", () => {
+    for (const word of ["com.example.fixture", "sponsored-chat", "sponsored-views", "pro_monthly", "org-1", "user_42", "req-2026-12-23", "AA:BB:CC:DD", "grant-9f2", "gpt-5.2", "Claude-Opus-4.5"]) {
+      assert.strictEqual(readOperatorIdentifierWord(word), word)
+    }
+  })
+
+  it("refuses blank, padded, spaced and invisible spellings instead of aliasing a clean word", () => {
+    for (const word of ["", " ", " org-1", "org-1 ", "\tuser_42", "sponsored chat", "\u00a0sponsored-chat", "sponsored-chat\ufeff", "com.example\u200b.fixture", "grant-9f2\u202e", "code\u0001x", "model\u2060-id", "\u200b"]) {
+      assert.strictEqual(readOperatorIdentifierWord(word), undefined, JSON.stringify(word))
+    }
+    assert.strictEqual(readOperatorIdentifierWord(42), undefined)
+    assert.strictEqual(readOperatorIdentifierWord(null), undefined)
+    assert.strictEqual(readOperatorIdentifierWord(undefined), undefined)
+  })
+})
