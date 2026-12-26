@@ -86,7 +86,8 @@ it.effect('observeActivity rejects unsupported platform or empty binary and surf
     const unsupported = Stream.runCollect(observeActivity("/bin/cat", [], "OtherCollector")) catch (error) => error instanceof CollectorUnavailable ? "unavailable" : "other"
     const emptyPath = Stream.runCollect(observeActivity("", [], "MacCollector")) catch (error) => error instanceof CollectorUnavailable ? "empty" : "other"
     const failedExit = Stream.runCollect(observeActivity("/bin/sh", ["-c", "exit 7"], "MacCollector")) catch (error) => error instanceof CollectorExited ? error.exitCode : -1
+    const missingBinary = Stream.runCollect(observeActivity("/nonexistent/eliza-activity-collector", [], "MacCollector")) catch (error) => error instanceof CollectorUnavailable ? error.binaryPath : "other"
 
-    try equal({ unsupported, emptyPath, failedExit }, { unsupported: "unavailable", emptyPath: "empty", failedExit: 7 })
+    try equal({ unsupported, emptyPath, failedExit, missingBinary }, { unsupported: "unavailable", emptyPath: "empty", failedExit: 7, missingBinary: "/nonexistent/eliza-activity-collector" })
   }
 })

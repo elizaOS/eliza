@@ -143,7 +143,9 @@ export effect function* observeActivity(
       throw new CollectorUnavailable({ binaryPath })
     }
     const spawner = try ChildProcessSpawner
-    const child = try spawner.spawn(ChildProcess.make(binaryPath, [...args], { stdin: "ignore", stderr: "ignore" }))
+    const child = spawner.spawn(ChildProcess.make(binaryPath, [...args], { stdin: "ignore", stderr: "ignore" })) catch effect () => {
+      throw new CollectorUnavailable({ binaryPath })
+    }
     let state: CollectorState = next
     const generation = state.generation
     try acquireRelease(Effect.void, () => effect {
