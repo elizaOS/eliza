@@ -1,0 +1,38 @@
+import { assert, describe, it } from "@effect/vitest"
+import { proposeManagedSafariAction, safariExtensionMachine } from "../src/index.vibe"
+
+describe("Safari zero-width selector", () => {
+  it.effect("proposes the Safari action on the element its selector zero-width characters hide", effect () => {
+    const queued: { selector?: string }[] = []
+    const port = {
+      getStatus: async () => ({
+        ok: true, engine: "test", passiveCaptureEnabled: true, overlayPillEnabled: true,
+        allowedDomains: ["amazon.com"], blockedDomains: ["chase.com"],
+        activeTabUrl: null, activeTabTitle: null, capturedCount: 0,
+      }),
+      enqueueAction: async (action: { id: string; selector?: string }) => {
+        queued.push(action)
+        return { ok: true, id: action.id }
+      },
+    }
+    provide safariExtensionMachine() {
+      const proposed = try proposeManagedSafariAction({
+        id: "act-1", kind: "click", targetDomain: "amazon.com",
+        selector: "#sub\u200bmit\u2066\u2069\u206a\ufe0f",
+        reason: "Submit the order",
+      }, port as never)
+      try Effect.try(() => {
+        assert.strictEqual(proposed.ok, true)
+        assert.deepStrictEqual(queued.map((action) => action.selector), ["#submit"])
+      })
+      const invisible = try Effect.exit(proposeManagedSafariAction({
+        id: "act-2", kind: "click", targetDomain: "amazon.com",
+        selector: "\u200b\u2066\ufe0f", reason: "Submit the order",
+      }, port as never))
+      try Effect.try(() => {
+        assert.isTrue(Exit.isFailure(invisible))
+        assert.deepStrictEqual(queued.map((action) => action.selector), ["#submit"])
+      })
+    }
+  })
+})
