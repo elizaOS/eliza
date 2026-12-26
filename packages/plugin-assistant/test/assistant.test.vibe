@@ -17,9 +17,9 @@ import { followupIndex, followupTick } from "../src/followups.vibe"
 import { changeGoal, goalCheckinKind, listGoals, deliverGoalCheckin } from "../src/goals.vibe"
 import { answerReminder, checkOriginalMessage, createReminder, deliverReminder, escalateReminder, listReminders, moveReminder, ownerRemindersAction, reminderKind, reminderReply, remindersContext, renameReminder, retractRecentSave, setReminderIntensity } from "../src/reminders.vibe"
 import type { ReminderDue } from "../src/requests.schema.vibe"
-import { Calendar, CalendarUnavailable, Model, Scheduler, issueReminderPresentation, onAgent, writeRecord } from "../src/host.vibe"
+import { Calendar, CalendarUnavailable, Model, Scheduler, SchedulerUnavailable, issueReminderPresentation, onAgent, writeRecord } from "../src/host.vibe"
 import { deliverEscalation, escalationKind } from "../src/escalation.vibe"
-import { changeRoutine, createRoutine, deleteRoutine, deliverRoutine, deliverRoutineNudge, listRoutines, routineKind, routineNudgeKind, routineRoutes, updateRoutine } from "../src/routines.vibe"
+import { changeRoutine, createRoutine, deleteRoutine, deliverRoutine, deliverRoutineNudge, listRoutines, routineKind, routineNudgeKind, routineRoutes, seedStarter, updateRoutine } from "../src/routines.vibe"
 import { ownerCalendarZone, ownerClockAt, ownerFacts, recordTravel, stateOwnerZone } from "../src/timezone.vibe"
 import { normalizeClockTimeZone } from "../src/clock.vibe"
 import { changeTodos, currentTodos } from "../src/todos.vibe"
@@ -1141,6 +1141,20 @@ it.effect('A routine created twice with one key is created once, reached by its 
     const repeatAfterPause = try createRoutine({ idempotencyKey: "template:stretch", title: "Stretch", windows: ["afternoon"] })
     const deleted = try deleteRoutine(id)
     try equal([first.created, repeat.created, rowsOf(seen, "personal-assistant.routine").length, paused?.status, repeatAfterPause.routine?.status, deleted], [true, false, 1, "paused", "paused", true])
+  }
+})
+
+it.effect('A starter routine whose first creation fails can still be seeded, and is then created at most once (spec/assistant/routines.md, "A starter routine is created at most once for each template")', effect () => {
+  const seen = ports()
+  seen.schedulerFailures = 1
+  provide portsLayer(seen) {
+    const failed = try Effect.flip(seedStarter("brush-teeth"))
+    const seeded = try seedStarter("brush-teeth")
+    const again = try seedStarter("brush-teeth")
+    try equal(
+      [failed instanceof SchedulerUnavailable, seeded?.created, seeded?.routine?.title, again, rowsOf(seen, "personal-assistant.routine").length],
+      [true, true, "Brush teeth", undefined, 1],
+    )
   }
 })
 
