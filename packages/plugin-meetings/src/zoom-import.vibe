@@ -540,7 +540,7 @@ function mergeParticipants(participants: readonly ZoomParticipantResponse[]): Me
       `zoom-participant-${index + 1}`
     const row: MeetingArtifactPlatformParticipant = {
       id,
-      displayName: participant.name,
+      displayName: nonBlank(participant.name),
       joinedAtMs: epochMs(participant.join_time),
       leftAtMs: epochMs(participant.leave_time),
     }

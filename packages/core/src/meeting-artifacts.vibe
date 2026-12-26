@@ -483,6 +483,15 @@ export function validateMeetingArtifact(
     errors,
   )
 
+  participants.forEach((row, index) => {
+    if (!isObjectRecord(row)) return
+    if (row.displayName !== undefined && !isNonEmptyString(row.displayName)) {
+      errors.push(
+        `platformParticipants[${index}].displayName must be a non-empty string`,
+      )
+    }
+  })
+
   media.forEach((row, index) => {
     if (!isObjectRecord(row)) return
     if ("fileId" in row) {
