@@ -46,6 +46,12 @@ function sampled<Wire extends Schema.Constraint, Seed extends Schema.Constraint>
   return Schema.decodeTo(domain)(wire)
 }
 
+function orderedInstants(earlier: string, later: string): boolean {
+  const start = Date.parse(earlier)
+  const end = Date.parse(later)
+  return !Number.isFinite(start) || !Number.isFinite(end) || start <= end
+}
+
 const NoteWire = Schema.Struct({
   id: NoteId,
   title: Schema.String.check(Schema.isMaxLength(noteLimits.title)),
@@ -54,12 +60,17 @@ const NoteWire = Schema.Struct({
   format: Schema.optionalKey(Format),
   createdAt: Instant,
   updatedAt: Instant,
-}).check(Schema.makeFilter((note) => (note.title + note.body).trim() !== "" || authoredNoteText(note.format).trim() !== ""))
+}).check(
+  Schema.makeFilter((note) => (note.title + note.body).trim() !== "" || authoredNoteText(note.format).trim() !== ""),
+  Schema.makeFilter((note) => orderedInstants(note.createdAt, note.updatedAt)),
+)
 
 const NoteSeed = Schema.Struct({
   ...NoteWire.fields,
   title: FormatText,
   body: FormatText,
+  createdAt: Schema.Literal("2026-12-01T00:00:00.000Z"),
+  updatedAt: Schema.Literal("2026-12-01T00:00:00.000Z"),
   contentIn: Schema.Literals(["title", "body", "format"]),
   words: FormatText.check(Schema.isPattern(/\S/)),
 })
@@ -70,7 +81,13 @@ export const NoteRow = sampled(NoteWire, NoteSeed, ({ contentIn, words, ...note 
   return { ...note, title: "", body: "", format: { kind: "list", data: { items: [{ t: words, done: false }] } } }
 })
 
-export const TrashRow = Schema.Struct({ note: NoteRow, deletedAt: Instant })
+const TrashWire = Schema.Struct({ note: NoteRow, deletedAt: Instant }).check(
+  Schema.makeFilter((entry) => orderedInstants(entry.note.updatedAt, entry.deletedAt)),
+)
+
+const TrashSeed = Schema.Struct({ note: NoteRow, deletedAt: Instant })
+
+export const TrashRow = sampled(TrashWire, TrashSeed, ({ note }) => ({ note, deletedAt: note.updatedAt }))
 
 export const CleanupReceipt = Schema.Struct({
   operationId: Schema.String.check(Schema.isPattern(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/)),
