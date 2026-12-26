@@ -459,8 +459,8 @@ async function list(round: Round, key: string, listed: readonly PackRef[], mine:
   let held = listed;
   for (let write = 0; write < SLOT_WRITES; write++) {
     const packs = union([mine, held.filter((ref) => !retired.has(ref.sha256))], now).slice(-SLOT_REFS);
-    const there = new Set(held.map((ref) => ref.sha256));
-    if (packs.length === held.length && packs.every((ref) => there.has(ref.sha256))) return;
+    const same = (a: PackRef, b: PackRef | undefined) => b !== undefined && a.sha256 === b.sha256 && a.bytes === b.bytes && a.entries === b.entries && a.at === b.at;
+    if (packs.length === held.length && packs.every((ref, at) => same(ref, held[at]))) return;
     if (write > 0) await pause(round, SETTLE_MS * 2 ** write * Math.random());
     const put = await send(round, "PUT", `/${key}`, Buffer.from(JSON.stringify({ v: 1, packs })));
     if (put?.status !== 200) {
