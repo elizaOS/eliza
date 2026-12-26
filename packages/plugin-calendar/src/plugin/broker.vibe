@@ -37,7 +37,8 @@ function brokerReasonOf(status: number, body: unknown): string | undefined {
 }
 
 function safeReadPath(path: string): boolean {
-  if (!path.startsWith(googlePrefix) || path.startsWith("//")) return false
+  const pathname = path.split(/[?#]/, 1)[0] ?? ""
+  if (!path.startsWith(googlePrefix) || path.startsWith("//") || /%2f|%5c|\\/i.test(pathname)) return false
   const parsed = URL.parse(path, "http://127.0.0.1")
   return parsed !== null && parsed.origin === "http://127.0.0.1" && parsed.pathname.startsWith(googlePrefix)
 }

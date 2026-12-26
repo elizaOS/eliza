@@ -625,6 +625,8 @@ it.effect(`Read managed calendars through the device's loopback broker when name
     assert.deepEqual(readOnlyWrite, editsOff)
     const escapedPath = try tryPromise(() => readOnlyBroker.request({ method: "GET", path: "/api/v1/models" }))
     assert.deepEqual(escapedPath, { kind: "refused", status: 400, body: { reason: "not-brokered" } })
+    const encodedPath = try tryPromise(() => readOnlyBroker.request({ method: "GET", path: "/api/v1/eliza/google/..%2f..%2fadmin" }))
+    assert.deepEqual(encodedPath, { kind: "refused", status: 400, body: { reason: "not-brokered" } })
     assert.strictEqual(fake.sent.length, sentBeforeWrite)
   })
 })
