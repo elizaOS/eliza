@@ -36,13 +36,18 @@ const ImportGoalBody = Schema.Struct({
 
 const decodeImportBody = Schema.decodeUnknownOption(ImportGoalBody, { onExcessProperty: "error" })
 
-const filterAliases: Readonly<Record<string, GoalViewFilter>> = {
+type GoalRouteFilter = GoalViewFilter | "PausedGoals"
+
+const filterAliases: Readonly<Record<string, GoalRouteFilter>> = {
   active: "ActiveGoals",
   active_goals: "ActiveGoals",
   ActiveGoals: "ActiveGoals",
   archived: "ArchivedGoals",
   archived_goals: "ArchivedGoals",
   ArchivedGoals: "ArchivedGoals",
+  paused: "PausedGoals",
+  paused_goals: "PausedGoals",
+  PausedGoals: "PausedGoals",
   all: "AllGoals",
   all_goals: "AllGoals",
   AllGoals: "AllGoals",
@@ -50,7 +55,7 @@ const filterAliases: Readonly<Record<string, GoalViewFilter>> = {
 
 const refused = (status: number, code: string, error: string): GoalRouteReply => ({ status, body: { code, error } })
 
-function parseFilter(raw: string | undefined): GoalViewFilter | undefined {
+function parseFilter(raw: string | undefined): GoalRouteFilter | undefined {
   if (raw === undefined || raw.trim() === "") return "AllGoals"
   return Object.hasOwn(filterAliases, raw.trim()) ? filterAliases[raw.trim()] : undefined
 }
@@ -71,13 +76,14 @@ export function goalRoutes(resolveContext: () => Promise<GoalRouteContext | unde
       query: [{ key: "filter", accepts: { kind: "any" } }],
       handler: (input) => withContext(async ({ ownerId, directory }) => {
         const filter = parseFilter(input.query.get("filter"))
-        if (filter === undefined) return refused(400, "GOALS_FILTER_INVALID", "Filter must be active, archived, or all.")
-        const goals = await runPromise(Effect.orElseSucceed(effect {
+        if (filter === undefined) return refused(400, "GOALS_FILTER_INVALID", "Filter must be active, archived, paused, or all.")
+        const listed = await runPromise(Effect.orElseSucceed(effect {
           provide GoalDirectory = directory {
-            return try listGoals(ownerId, filter)
+            return try listGoals(ownerId, filter === "PausedGoals" ? "AllGoals" : filter)
           }
         }, () => undefined))
-        if (goals === undefined) return refused(503, "GOALS_READ_FAILED", "Could not read goals from the directory.")
+        if (listed === undefined) return refused(503, "GOALS_READ_FAILED", "Could not read goals from the directory.")
+        const goals = filter === "PausedGoals" ? listed.filter((goal) => goal.goalStatus === "GoalPaused") : listed
         return { status: 200, body: { ownerId, filter, goals } }
       }),
     },
