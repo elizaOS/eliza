@@ -1,0 +1,14 @@
+// spec/core/protocols.md, "Story: Match catalog keywords without changing their authored identity or order"
+import { assert, it } from "@effect/vitest"
+import { collectKeywordTermMatches, prepareKeywordTerms } from "../src/i18n/keyword-matching.vibe"
+
+it("prepares each keyword once however its case or padding is spelled", () => {
+  assert.deepStrictEqual(
+    collectKeywordTermMatches(["money here"], ["Money", " money ", "MONEY"]),
+    new Set(["Money"]),
+  )
+  assert.deepStrictEqual(
+    prepareKeywordTerms(["Money", " money ", "wallet"]).map((entry) => entry.term),
+    ["Money", "wallet"],
+  )
+})
