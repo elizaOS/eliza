@@ -19,7 +19,7 @@ export function isForegroundReviewOperation(value: unknown): value is Foreground
   return readForegroundReviewOperation(value) !== undefined
 }
 
-const offered = (capabilities: readonly string[] | undefined) => negotiation(true, (capabilities ?? []).join(","))
+const offered = (capabilities: readonly string[] | undefined) => negotiation(true, (capabilities ?? []).filter((capability) => !/[,\r\n]/.test(capability)).join(","))
 
 export function foregroundReviewOperationAvailable(operation: ForegroundReviewOperation, capabilities: readonly string[] | undefined): boolean {
   return validate(operation, offered(capabilities), "NoBinding") !== undefined
