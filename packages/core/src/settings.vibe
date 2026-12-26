@@ -59,8 +59,9 @@ function selectedSalt(keys: SaltKeys, state: KeyCache): string {
 }
 
 function saltKind(envSalt: string): SaltKind {
-  if (envSalt === "") return "UnsetSalt"
-  return envSalt === PUBLICLY_KNOWN_SECRET_SALT ? "PublicSalt" : "PrivateSalt"
+  const normalized = envSalt.trim()
+  if (normalized === "") return "UnsetSalt"
+  return normalized === PUBLICLY_KNOWN_SECRET_SALT ? "PublicSalt" : "PrivateSalt"
 }
 
 function elapsedTicks(elapsed: number): number {
@@ -81,7 +82,7 @@ export effect function getSalt() {
 
   getEnvironment().clearCache()
   const envSalt = getEnv("SECRET_SALT", "") || ""
-  const production = (getEnv("NODE_ENV", "") || "").toLowerCase() === "production"
+  const production = (getEnv("NODE_ENV", "") || "").trim().toLowerCase() === "production"
   const kind = saltKind(envSalt)
   const configured = try orDie(saltKeys.step(
     { type: "configure", production, kind, keyId: kind === "PrivateSalt" ? PRIVATE_KEY : 0 },
