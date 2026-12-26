@@ -397,11 +397,19 @@ function scanXmlElements(
     if (visits > MAX_XML_CLOSE_VISITS) return null
     const openIdx = input.indexOf("<", i)
     if (openIdx === -1) break
-    if (
-      input.startsWith("</", openIdx)
-      || input.startsWith("<!--", openIdx)
-      || input.startsWith("<?", openIdx)
-    ) {
+    if (input.startsWith("<!--", openIdx)) {
+      const commentEnd = input.indexOf("-->", openIdx + 4)
+      if (commentEnd === -1) break
+      i = commentEnd + 3
+      continue
+    }
+    if (input.startsWith("<?", openIdx)) {
+      const piEnd = input.indexOf("?>", openIdx + 2)
+      if (piEnd === -1) break
+      i = piEnd + 2
+      continue
+    }
+    if (input.startsWith("</", openIdx)) {
       i = openIdx + 1
       continue
     }
