@@ -1,0 +1,57 @@
+// spec/calendar/mutationLedger.md, "Story: Run a reviewed Calendar change at most once and know what happened"
+import { assert, it } from "@effect/vitest"
+import { Effect } from "effect"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { calendarMutationLedger, type CalendarMutationReceipt, type CalendarMutationRequest } from "../src/mutations/ledger.vibe"
+
+const source = { provider: "google" as const, side: "owner" as const, grantId: "grant", connectorAccountId: "owner@example.com", calendarId: "primary" }
+const fields = {
+  title: "Dentist", description: "", location: "", startAt: "2030-03-04T09:00:00.000Z", endAt: "2030-03-04T10:00:00.000Z",
+  isAllDay: false, timeZone: "UTC",
+}
+const receipt: CalendarMutationReceipt = {
+  operation: "schedule_event", source, eventId: "evt-1", providerVersion: "v1", target: null,
+  acceptedAt: "2030-03-01T00:00:00.000Z",
+  event: {
+    id: "evt-1", externalId: "evt-1", agentId: "agent", provider: "google", side: "owner", calendarId: "primary",
+    title: "Dentist", description: "", location: "", status: "confirmed", startAt: fields.startAt, endAt: fields.endAt,
+    isAllDay: false, timezone: "UTC", htmlLink: null, conferenceLink: null, organizer: { self: true }, attendees: [],
+    metadata: { etag: "v1" }, syncedAt: "2030-03-01T00:00:00.000Z", updatedAt: "2030-03-01T00:00:00.000Z",
+  },
+}
+
+it("a different reviewed change under a succeeded approval id is not answered with the first receipt", async () => {
+  const rows = new Map<string, string>()
+  const store = KeyValueStore.makeStringOnly({
+    get: (key) => Effect.succeed(rows.get(key)),
+    set: (key, value) => Effect.sync(() => { rows.set(key, value) }),
+    remove: (key) => Effect.sync(() => { rows.delete(key) }),
+    clear: Effect.sync(() => { rows.clear() }),
+    size: Effect.sync(() => rows.size),
+    keys: Effect.sync(() => [...rows.keys()]),
+  })
+  const ledger = await Effect.runPromise(calendarMutationLedger())
+  let executions = 0
+  const port = {
+    preflight: () => Effect.succeed({ target: null }),
+    execute: () => Effect.sync(() => { executions += 1; return receipt }),
+  }
+  const run = (request: CalendarMutationRequest) =>
+    Effect.runPromise(Effect.provideService(ledger.run(request, port), KeyValueStore.KeyValueStore, store))
+  const reviewed: CalendarMutationRequest = {
+    id: "approval-1", digest: "digest-1",
+    payload: { action: "schedule_event", account: "owner@example.com", source, fields, recurrence: null },
+  }
+  const first = await run(reviewed)
+  assert.strictEqual(first.kind, "succeeded")
+  const replay = await run(reviewed)
+  assert.strictEqual(replay.kind, "succeeded")
+  if (replay.kind === "succeeded") assert.strictEqual(replay.replayed, true)
+  const changed = await run({
+    id: "approval-1", digest: "digest-2",
+    payload: { action: "schedule_event", account: "owner@example.com", source, fields: { ...fields, title: "Orthodontist" }, recurrence: null },
+  })
+  assert.strictEqual(changed.kind, "invalidated")
+  if (changed.kind === "invalidated") assert.strictEqual(changed.failure.code, "CALENDAR_MUTATION_REQUEST_CHANGED")
+  assert.strictEqual(executions, 1)
+})
