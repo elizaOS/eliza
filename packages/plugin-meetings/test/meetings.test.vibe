@@ -255,6 +255,9 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
       if (releaseAdapter) (releaseAdapter as (r: MeetingEndReason) => void)("requested_stop")
       const completed = try Effect.tryPromise(() => service.waitForSessionCompletion(session.id as UUID))
       try Effect.try(() => assert.strictEqual(completed.status, "ended"))
+      try Effect.try(() => assert.deepStrictEqual(service.listSessions({ active: false }).map((s) => s.id), [session.id]))
+      try Effect.try(() => assert.deepStrictEqual(service.listSessions({ active: true }), []))
+      try Effect.try(() => assert.strictEqual(service.listSessions().length, 1))
       try Effect.try(() => assert.strictEqual(service.pendingSessionWorkCount(), 0))
       try Effect.try(() => assert.ok(capturedBotSession !== null))
       try Effect.try(() => assert.ok(broadcasts.length > 0))
@@ -500,6 +503,18 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
       const offlineList = offlineRoutes.find((r) => r.method === "GET" && r.path === "/api/meetings")
       const svcDown = try Effect.tryPromise(async () => await offlineList!.handler(makeRouteInput({})))
       try Effect.try(() => assert.strictEqual((svcDown as { status: number }).status, 503))
+      const listFilters: Array<boolean | undefined> = []
+      Object.assign(service, {
+        listSessions: (options?: { active?: boolean }) => {
+          listFilters.push(options?.active)
+          return []
+        },
+      })
+      const listRoute = routes.find((r) => r.method === "GET" && r.path === "/api/meetings")
+      for (const active of ["false", "0", " TRUE "]) {
+        try Effect.tryPromise(async () => await listRoute!.handler(makeRouteInput({ query: { active } })))
+      }
+      try Effect.try(() => assert.deepStrictEqual(listFilters, [false, false, true]))
     },
   )
 
