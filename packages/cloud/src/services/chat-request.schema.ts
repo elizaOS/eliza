@@ -34,7 +34,12 @@ export const ChatMessage = Schema.Union([
     name,
     tool_calls: Schema.optionalKey(Schema.NonEmptyArray(ToolCall)),
     reasoning: Schema.optionalKey(Schema.String),
-  }),
+  }).check(
+    Schema.makeFilter(
+      (message: { readonly content?: unknown; readonly tool_calls?: unknown }) =>
+        (message.content !== undefined && message.content !== null) || message.tool_calls !== undefined,
+    ),
+  ),
   Schema.Struct({ role: Schema.Literal("tool"), tool_call_id: Schema.String.check(Schema.isMinLength(1)), content: Schema.Union([Schema.String, Schema.NonEmptyArray(TextPart)]) }),
 ]);
 export type ChatMessage = typeof ChatMessage.Type;
