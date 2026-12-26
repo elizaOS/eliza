@@ -860,6 +860,7 @@ it.effect(`Validate manual activity evidence, explain pointed gaps once, attribu
 
   const gapId = "00000000-0000-4000-8000-00000000000a"
   guide.recordPointedForm({ epoch: 2, documentId: "doc-1", address: "https://site.example/form#top", gapAlreadyOpen: false })
+  guide.refresh({ rawActivity: undefined, origin: "https://site.example", taskOrigin: "https://site.example", epoch: 2, documentId: "doc-1" })
   const explained = guide.refresh({
     rawActivity: { events: [], overflow: false, captureGap: true, gapIds: [gapId] },
     origin: "https://site.example",
