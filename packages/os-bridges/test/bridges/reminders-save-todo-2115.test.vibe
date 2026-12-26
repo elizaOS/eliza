@@ -1,0 +1,30 @@
+// spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"
+import { assert, it } from "@effect/vitest"
+import { remindersClient } from "../../src/bridges/reminders.vibe"
+import type { AndroidReminderScheduleInput, AndroidReminderTarget, AndroidRemindersPlugin } from "../../src/bridges/definitions/reminders.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no todo is saved under a blank or whitespace-carrying id or with a blank title", () => effect {
+  const asked: string[] = []
+  const target: AndroidReminderTarget = { sourceId: "s-1", sourceRevision: "sr-1", reminderId: "t-1", occurrenceId: "o-1", revision: "rev-1" }
+  const plugin = {
+    saveTodo: async (input: { id: string; title: string }) => { asked.push(input.id); return { id: input.id, status: "saved", mode: "none", target, message: "ok" } },
+  } as unknown as AndroidRemindersPlugin
+  const reminders = remindersClient({ plugin })
+
+  for (const input of [
+    { id: "", title: "Tea" },
+    { id: " t-1", title: "Tea" },
+    { id: "t 1", title: "Tea" },
+    { id: "t-1", title: "" },
+    { id: "t-1", title: "   " },
+    { id: "t-1", title: "\tt" },
+  ]) {
+    assert.strictEqual(try promise(() => failureOf(reminders.saveTodo(input))), "MalformedReply")
+  }
+  assert.deepStrictEqual(asked, [])
+
+  assert.deepStrictEqual(try promise(() => reminders.saveTodo({ id: "t-1", title: "Tea" })), { id: "t-1", status: "saved", mode: "none", target, message: "ok" })
+  assert.deepStrictEqual(asked, ["t-1"])
+})
