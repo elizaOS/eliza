@@ -47,6 +47,11 @@ export error SigningRefused { reason: string }
 export const keyName = /^[a-z][a-z0-9_]{0,62}$/
 const name = Schema.String.check(Schema.isPattern(keyName))
 const digest = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))
+export function consumerWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
+const Written = Schema.String.check(Schema.isMinLength(1), Schema.makeFilter(consumerWritten))
 const manifest = Schema.Struct({
   schemaVersion: Schema.Literal(1),
   reviewedAt: Schema.optionalKey(Schema.String),
@@ -54,10 +59,10 @@ const manifest = Schema.Struct({
     name,
     kind: Schema.Literals(["x509-pk8", "avb-rsa", "ed25519"]),
     bits: Schema.optionalKey(Schema.Number),
-    consumer: Schema.optionalKey(Schema.String),
+    consumer: Schema.optionalKey(Written),
     storage: Schema.optionalKey(Schema.Literals(["offline-encrypted", "hsm", "cloud-hsm"])),
     rotatable: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.String])),
-    subject: Schema.optionalKey(Schema.String),
+    subject: Schema.optionalKey(Written),
     certificateSha256: Schema.optionalKey(digest),
   })),
 })
