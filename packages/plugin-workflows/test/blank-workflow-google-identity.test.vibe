@@ -1,0 +1,29 @@
+// spec/workflow/hostedDigest.md, "Source freshness and newer results determine whether a retry offer is visible"; spec/cloud/services/google/connection.md, "Story: Connect my Google account with the access I chose"
+import { assert, it } from "@effect/vitest"
+import { workflowGoogleId, workflowGoogleIdentity, workflowGoogleText } from "../src/service/google.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(workflowGoogleText("\u200b"), undefined)
+  assert.strictEqual(workflowGoogleText("\u11A7"), undefined)
+  assert.strictEqual(workflowGoogleText("\u11FF"), undefined)
+  assert.strictEqual(workflowGoogleText("\u2800"), undefined)
+  assert.strictEqual(workflowGoogleText("\uFFFC"), undefined)
+  assert.strictEqual(workflowGoogleText("\u{16FE4}"), undefined)
+  assert.strictEqual(workflowGoogleText("\u0301"), undefined)
+  assert.strictEqual(workflowGoogleText("\uFFFF"), undefined)
+  assert.strictEqual(workflowGoogleText("\uD800"), undefined)
+  assert.strictEqual(workflowGoogleText("\uE000"), undefined)
+  assert.strictEqual(workflowGoogleText("\u0378"), undefined)
+  assert.strictEqual(workflowGoogleText("e\u0301"), "e\u0301")
+  assert.strictEqual(workflowGoogleText("report\u200b"), "report")
+  assert.strictEqual(workflowGoogleText("Ana \u0301"), "Ana")
+})
+
+it("no hosted Google source is selected by a blank-rendering identity", () => {
+  assert.strictEqual(workflowGoogleIdentity("\u200b"), false)
+  assert.strictEqual(workflowGoogleIdentity("acct\u200b-1"), false)
+  assert.strictEqual(workflowGoogleIdentity(" acct-1 "), false)
+  assert.strictEqual(workflowGoogleIdentity("acct-1"), true)
+  assert.strictEqual(workflowGoogleId("cal\uFE0F-1"), undefined)
+  assert.strictEqual(workflowGoogleId(" cal-1 "), "cal-1")
+})

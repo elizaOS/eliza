@@ -7,6 +7,40 @@ import { WorkflowRefused } from "./workflows.vibe"
 export type ManagedGoogleReads = Pick<CloudClient, "googleStatus" | "calendarCalendars" | "gmailSearch" | "calendarFeed">
 export interface LiveGoogleAccount { readonly accountId: string; readonly accountRevision: string; readonly label: string; readonly kinds: readonly ("email" | "calendar")[] }
 
+
+const WORKFLOW_GOOGLE_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu
+const WORKFLOW_GOOGLE_BLANK_EDGE =
+  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\p{M}\s]+|[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\s]+$/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls, lone surrogates, private-use or
+// unassigned code points, noncharacters) name nothing here: a value made only
+// of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; blank edges are stripped and a
+// visible value is otherwise returned unmutated. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible. A lone mark
+// dangling after whitespace at the trailing edge is stripped with it.
+export function workflowGoogleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const cleaned = value.trim().replace(WORKFLOW_GOOGLE_BLANK_EDGE, "").replace(/\s[\p{M}\s]*$/u, "")
+  return cleaned.replace(WORKFLOW_GOOGLE_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. A combining mark at the start has no base
+// character, so a mark-prefixed id is refused too; marks after a base stay
+// accepted. Only a clean, visible id is returned, trimmed of whitespace.
+export function workflowGoogleId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
+  if (workflowGoogleText(trimmed) === undefined) return undefined
+  return trimmed.replace(WORKFLOW_GOOGLE_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
 type Bag = Record<string, unknown>
 const unavailableText = "Selected hosted Google source is unavailable; reconnect or review its owner and read grant"
 const readTimeout = "30 seconds"
@@ -15,8 +49,10 @@ effect function unavailable(): never!WorkflowRefused {
   throw new WorkflowRefused({ status: 409, message: unavailableText, code: "HOSTED_SOURCE_NOT_SAVED" })
 }
 
-function identity(value: unknown, maximum = 256): value is string {
-  return typeof value === "string" && value.length > 0 && value.length <= maximum && Array.from(value).every((char) => char.charCodeAt(0) >= 32 && char.charCodeAt(0) !== 127)
+export function workflowGoogleIdentity(value: unknown, maximum = 256): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= maximum
+    && Array.from(value).every((char) => char.charCodeAt(0) >= 32 && char.charCodeAt(0) !== 127)
+    && workflowGoogleId(value) === value
 }
 
 effect function call<A>(work: () => Promise<A>): A!WorkflowRefused {
@@ -29,10 +65,10 @@ export effect function validateHostedGoogleSelection(value: unknown): HostedLive
   const window = v.windowHours
   const items = v.maxItems
   const valid = Object.keys(v).every((key) => ["provider", "accountId", "accountRevision", "kind", "windowHours", "maxItems", "calendarId"].includes(key))
-    && v.provider === "google" && identity(v.accountId) && v.accountId !== "default" && typeof v.accountRevision === "string" && /^[a-f0-9]{64}$/.test(v.accountRevision)
+    && v.provider === "google" && workflowGoogleIdentity(v.accountId) && v.accountId !== "default" && typeof v.accountRevision === "string" && /^[a-f0-9]{64}$/.test(v.accountRevision)
     && (v.kind === "email" || v.kind === "calendar") && typeof window === "number" && Number.isInteger(window) && window >= 1 && window <= 168
     && typeof items === "number" && Number.isInteger(items) && items >= 1 && items <= 25
-    && (v.kind === "calendar" ? identity(v.calendarId) && v.calendarId !== "primary" : v.calendarId === undefined)
+    && (v.kind === "calendar" ? workflowGoogleIdentity(v.calendarId) && v.calendarId !== "primary" : v.calendarId === undefined)
   if (!valid) return try unavailable()
   return {
     provider: "google", accountId: v.accountId as string, accountRevision: v.accountRevision as string, kind: v.kind as "email" | "calendar",
@@ -50,7 +86,9 @@ export effect function liveGoogleAccounts(google: ManagedGoogleReads): LiveGoogl
   ]
   if (kinds.length === 0) return []
   const accountRevision = try workflowSha({ connectionId: status.connectionId, email: status.identity?.email ?? null, capabilities, linkedAt: status.linkedAt, mode: status.mode })
-  return [{ accountId: `cloud:${status.connectionId ?? "google"}`, accountRevision, label: status.identity?.email ?? "Selected Google account", kinds }]
+  const accountId = `cloud:${status.connectionId ?? "google"}`
+  if (!workflowGoogleIdentity(accountId)) return []
+  return [{ accountId, accountRevision, label: workflowGoogleText(status.identity?.email) ?? "Selected Google account", kinds }]
 }
 
 export effect function assertHostedGoogleSource(google: ManagedGoogleReads, selection: HostedLiveSelection): HostedLiveSelection!WorkflowRefused {
@@ -64,9 +102,9 @@ export effect function liveGoogleCalendars(google: ManagedGoogleReads, input: un
   const v = input as Bag
   const selection = try validateHostedGoogleSelection({ provider: "google", accountId: v.accountId, accountRevision: v.accountRevision, kind: "calendar", calendarId: "calendar-list", windowHours: 1, maxItems: 1 })
   try assertHostedGoogleSource(google, selection)
-  const rows = (try call(() => google.calendarCalendars())).filter((row) => row.read && identity(row.calendarId) && row.calendarId !== "primary")
+  const rows = (try call(() => google.calendarCalendars())).filter((row) => row.read && workflowGoogleIdentity(row.calendarId) && row.calendarId !== "primary")
   try assertHostedGoogleSource(google, selection)
-  return { truncated: rows.length > 50, calendars: rows.slice(0, 50).map((row) => ({ calendarId: row.calendarId, label: row.label.slice(0, 256) || "Calendar", timeZone: "" })) }
+  return { truncated: rows.length > 50, calendars: rows.slice(0, 50).map((row) => ({ calendarId: row.calendarId, label: workflowGoogleText(row.label.slice(0, 256)) ?? "Calendar", timeZone: "" })) }
 }
 
 effect function field(value: unknown, maximum: number): string!WorkflowRefused {
