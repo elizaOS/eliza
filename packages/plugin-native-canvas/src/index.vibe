@@ -1,6 +1,7 @@
 // spec/nativeCanvas/index.md, "Story: Render and interact with the current canvas only"
 import { nativeCall, nativeReply } from "@elizaos/os-bridges"
 import { mayUseCanvas, validCanvasSize, type CanvasFrame, type CanvasOperation } from "../gen/nativeCanvas.effect.vibe"
+import { canvasIdentifierWordsValid, readCanvasIdentifierWord } from "./identifier-words.vibe"
 import type {
   A2UIPushOptions,
   CanvasDrawBatchCommand,
@@ -12,6 +13,7 @@ import type {
 } from "./native-contract.vibe"
 
 export type * from "./native-contract.vibe"
+export { canvasIdentifierWordsValid, readCanvasIdentifierWord }
 export { mayUseCanvas, validCanvasSize, type CanvasFrame, type CanvasOperation } from "../gen/nativeCanvas.effect.vibe"
 
 module capacitor {
@@ -65,17 +67,36 @@ function hasValidFrameDimensions(frame: CanvasFrame): boolean {
   return Number.isSafeInteger(frame.widthPx) && Number.isSafeInteger(frame.heightPx) && validCanvasSize(frame.widthPx, frame.heightPx)
 }
 
+const CANVAS_WORD_LIMIT = 128
+
+function canvasWordsValid(frame: CanvasFrame, canvasId: string, layerId?: string): boolean {
+  return canvasIdentifierWordsValid([
+    [frame.canvasId, CANVAS_WORD_LIMIT],
+    [canvasId, CANVAS_WORD_LIMIT],
+    [layerId, CANVAS_WORD_LIMIT],
+  ])
+}
+
+function commandLayerId(command: CanvasDrawBatchCommand): string | undefined {
+  return command.type === "clear" ? command.args.layerId : command.args.drawOptions?.layerId
+}
+
 function targetsLayer(command: CanvasDrawBatchCommand, layerId: string): boolean {
   return command.type === "clear" ? command.args.layerId === layerId : command.args.drawOptions?.layerId === layerId
 }
 
 export effect function drawCanvasLayer(input: { frame: CanvasFrame; canvasId: string; layerId: string; commands: readonly CanvasDrawBatchCommand[] }, port: CanvasPlugin = Canvas) {
   const { canvasId, layerId, commands } = input
+  if (!canvasWordsValid(input.frame, canvasId, layerId) ||
+      !commands.every((command) => canvasIdentifierWordsValid([[commandLayerId(command), CANVAS_WORD_LIMIT]]))) {
+    throw new CanvasLayerUnavailable({ canvasId, layerId })
+  }
   if (!hasValidFrameDimensions(input.frame)) {
     throw new CanvasLayerUnavailable({ canvasId, layerId })
   }
   const layers = try nativeReply("ElizaCanvas", "getLayers", Layers, () => port.getLayers({ canvasId }))
-  const layerExists = layerId !== "" && layers.layers.some((layer) => layer.id === layerId)
+  const layerExists = layers.layers.some((layer) => layer.id === layerId &&
+    canvasIdentifierWordsValid([[layer.id, CANVAS_WORD_LIMIT]]))
   if (!mayUseCanvas(input.frame, canvasId, "DrawCanvas", layerExists) || !commands.every((command) => targetsLayer(command, layerId))) {
     throw new CanvasLayerUnavailable({ canvasId, layerId })
   }
@@ -84,11 +105,13 @@ export effect function drawCanvasLayer(input: { frame: CanvasFrame; canvasId: st
 
 export effect function clearCanvas(input: { frame: CanvasFrame; canvasId: string; rect?: CanvasRect; layerId?: string }, port: CanvasPlugin = Canvas) {
   const { frame, canvasId, rect, layerId } = input
+  if (!canvasWordsValid(frame, canvasId, layerId)) throw new CanvasOperationRefused({ canvasId, operation: "ClearCanvas" })
   if (!hasValidFrameDimensions(frame)) throw new CanvasOperationRefused({ canvasId, operation: "ClearCanvas" })
   let layerExists = true
   if (layerId !== undefined) {
     const layers = try nativeReply("ElizaCanvas", "getLayers", Layers, () => port.getLayers({ canvasId }))
-    layerExists = layerId !== "" && layers.layers.some((layer) => layer.id === layerId)
+    layerExists = layers.layers.some((layer) => layer.id === layerId &&
+      canvasIdentifierWordsValid([[layer.id, CANVAS_WORD_LIMIT]]))
   }
   if (!layerExists || !mayUseCanvas(frame, canvasId, "ClearCanvas", layerExists)) {
     throw new CanvasOperationRefused({ canvasId, operation: "ClearCanvas" })
@@ -102,7 +125,7 @@ export effect function clearCanvas(input: { frame: CanvasFrame; canvasId: string
 
 export effect function snapshotCanvas(input: { frame: CanvasFrame; canvasId: string; options?: SnapshotOptions }, port: CanvasPlugin = Canvas) {
   const { frame, canvasId, options } = input
-  if (!hasValidFrameDimensions(frame) || !mayUseCanvas(frame, canvasId, "ReadCanvasPixels", true)) {
+  if (!canvasWordsValid(frame, canvasId) || !hasValidFrameDimensions(frame) || !mayUseCanvas(frame, canvasId, "ReadCanvasPixels", true)) {
     throw new CanvasOperationRefused({ canvasId, operation: "ReadCanvasPixels" })
   }
   if (options?.maxWidth !== undefined && (!Number.isSafeInteger(options.maxWidth) || !validCanvasSize(options.maxWidth, frame.heightPx))) {
@@ -113,7 +136,7 @@ export effect function snapshotCanvas(input: { frame: CanvasFrame; canvasId: str
 
 export effect function pushCanvasUi(input: { frame: CanvasFrame; canvasId: string; options: A2UIPushOptions }, port: CanvasPlugin = Canvas) {
   const { frame, canvasId, options } = input
-  if (!hasValidFrameDimensions(frame) || !mayUseCanvas(frame, canvasId, "PushCanvasUi", true)) {
+  if (!canvasWordsValid(frame, canvasId) || !hasValidFrameDimensions(frame) || !mayUseCanvas(frame, canvasId, "PushCanvasUi", true)) {
     throw new CanvasOperationRefused({ canvasId, operation: "PushCanvasUi" })
   }
   try nativeCall("ElizaCanvas", "a2uiPush", () => port.a2uiPush(options))
@@ -121,7 +144,7 @@ export effect function pushCanvasUi(input: { frame: CanvasFrame; canvasId: strin
 
 export effect function resetCanvasUi(input: { frame: CanvasFrame; canvasId: string }, port: CanvasPlugin = Canvas) {
   const { frame, canvasId } = input
-  if (!hasValidFrameDimensions(frame) || !mayUseCanvas(frame, canvasId, "ResetCanvasUi", true)) {
+  if (!canvasWordsValid(frame, canvasId) || !hasValidFrameDimensions(frame) || !mayUseCanvas(frame, canvasId, "ResetCanvasUi", true)) {
     throw new CanvasOperationRefused({ canvasId, operation: "ResetCanvasUi" })
   }
   try nativeCall("ElizaCanvas", "a2uiReset", () => port.a2uiReset())
@@ -129,14 +152,14 @@ export effect function resetCanvasUi(input: { frame: CanvasFrame; canvasId: stri
 
 export effect function observeCanvasTouch(frame: () => CanvasFrame, canvasId: string, forward: (event: CanvasTouchEvent) => void, port: CanvasPlugin = Canvas) {
   const initial = frame()
-  if (!hasValidFrameDimensions(initial) || !mayUseCanvas(initial, canvasId, "ObserveCanvasTouch", true)) {
+  if (!canvasWordsValid(initial, canvasId) || !hasValidFrameDimensions(initial) || !mayUseCanvas(initial, canvasId, "ObserveCanvasTouch", true)) {
     throw new CanvasOperationRefused({ canvasId, operation: "ObserveCanvasTouch" })
   }
   let retired = false
   uninterruptible {
     return try acquireRelease(tryPromise(() => port.addListener("touch", (raw) => {
       const current = frame()
-      if (retired || !hasValidFrameDimensions(current) || !mayUseCanvas(current, canvasId, "ObserveCanvasTouch", true)) return
+      if (retired || !canvasWordsValid(current, canvasId) || !hasValidFrameDimensions(current) || !mayUseCanvas(current, canvasId, "ObserveCanvasTouch", true)) return
       const parsed = Schema.decodeUnknownOption(TouchEventPayload)(raw)
       if (Option.isNone(parsed)) return
       const event = parsed.value
@@ -156,14 +179,14 @@ export effect function observeCanvasTouch(frame: () => CanvasFrame, canvasId: st
 
 export effect function observeCanvasRender(frame: () => CanvasFrame, canvasId: string, forward: (event: CanvasRenderEvent) => void, port: CanvasPlugin = Canvas) {
   const initial = frame()
-  if (!hasValidFrameDimensions(initial) || !mayUseCanvas(initial, canvasId, "ReadCanvasPixels", true)) {
+  if (!canvasWordsValid(initial, canvasId) || !hasValidFrameDimensions(initial) || !mayUseCanvas(initial, canvasId, "ReadCanvasPixels", true)) {
     throw new CanvasOperationRefused({ canvasId, operation: "ReadCanvasPixels" })
   }
   let retired = false
   uninterruptible {
     return try acquireRelease(tryPromise(() => port.addListener("render", (raw) => {
       const current = frame()
-      if (retired || !hasValidFrameDimensions(current) || !mayUseCanvas(current, canvasId, "ReadCanvasPixels", true)) return
+      if (retired || !canvasWordsValid(current, canvasId) || !hasValidFrameDimensions(current) || !mayUseCanvas(current, canvasId, "ReadCanvasPixels", true)) return
       const parsed = Schema.decodeUnknownOption(RenderEventPayload)(raw)
       if (Option.isNone(parsed)) return
       const event = parsed.value
