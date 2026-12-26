@@ -1,0 +1,16 @@
+// spec/workflow/screen/schedule.md, "Story: Say when it runs"
+import { assert, it } from "@effect/vitest"
+import { nextClock } from "../src/screen/when.vibe"
+
+it("the next run of a daily clock that spring-forward skips is the following day (spec/workflow/screen/schedule.md, \"Story: Say when it runs\")", () => {
+  assert.deepStrictEqual(
+    {
+      gapDay: nextClock("30 2 * * *", "America/New_York", Date.UTC(2026, 2, 8, 5, 0)),
+      ordinaryDay: nextClock("30 2 * * *", "America/New_York", Date.UTC(2026, 2, 7, 5, 0)),
+    },
+    {
+      gapDay: Date.UTC(2026, 2, 9, 6, 30),
+      ordinaryDay: Date.UTC(2026, 2, 7, 7, 30),
+    },
+  )
+})
