@@ -88,5 +88,9 @@ export const ChatRequest = Schema.Struct({
   frequency_penalty: Schema.optionalKey(penalty),
   presence_penalty: Schema.optionalKey(penalty),
   prompt_cache_key: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024))),
-});
+}).check(Schema.makeFilter((request) => {
+  const choice = request.tool_choice;
+  return choice === undefined || typeof choice === "string"
+    || (request.tools ?? []).some((tool) => tool.function.name === choice.function.name);
+}));
 export type ChatRequest = typeof ChatRequest.Type;
