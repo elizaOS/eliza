@@ -1,0 +1,31 @@
+// spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"
+import { assert, it } from "@effect/vitest"
+import { remindersClient } from "../../src/bridges/reminders.vibe"
+import type { AndroidReminderTarget, AndroidRemindersPlugin } from "../../src/bridges/definitions/reminders.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+const target: AndroidReminderTarget = { sourceId: "s-1", sourceRevision: "sr-1", reminderId: "r-1", occurrenceId: "o-1", revision: "rev-1" }
+const badTargets: AndroidReminderTarget[] = [
+  { ...target, sourceId: "" },
+  { ...target, sourceRevision: " sr-1" },
+  { ...target, reminderId: "r 1" },
+  { ...target, occurrenceId: "o\tt1" },
+  { ...target, revision: "" },
+]
+
+it.live("no selected reminder is handed over under a target naming it by a blank or whitespace-carrying field", () => effect {
+  const replies: AndroidReminderTarget[] = []
+  const plugin = {
+    selectedReminder: async () => replies.shift(),
+  } as unknown as AndroidRemindersPlugin
+  const reminders = remindersClient({ plugin })
+
+  for (const bad of badTargets) {
+    replies.push(bad)
+    assert.strictEqual(try promise(() => failureOf(reminders.selected("r-1"))), "MalformedReply")
+  }
+
+  replies.push(target)
+  assert.deepStrictEqual(try promise(() => reminders.selected("r-1")), target)
+})
