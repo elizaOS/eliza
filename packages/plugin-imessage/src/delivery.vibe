@@ -606,9 +606,13 @@ export async function executeOutboundDelivery(
     return { success: false, error: "Invalid iMessage target" }
   }
   const mediaUrls = [
-    ...(options?.mediaUrl ? [options.mediaUrl] : []),
-    ...(options?.mediaUrls ?? []),
-  ].map((u) => u.trim()).filter(Boolean)
+    ...new Set(
+      [
+        ...(options?.mediaUrl ? [options.mediaUrl] : []),
+        ...(options?.mediaUrls ?? []),
+      ].map((u) => u.trim()).filter(Boolean),
+    ),
+  ]
   const chunks = text.length > 0 ? splitMessageForIMessage(text) : []
   const maxBytes = options?.maxBytes !== undefined
     ? normalizeOutboundMediaMaxBytes(options.maxBytes)
