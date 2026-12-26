@@ -1,0 +1,40 @@
+// spec/maps/routing.md, "A Maps screen selection asks the planner to name the place"; spec/maps/routing.md, "Only the owner's next turn answers an open question, with a listed place's id the model passes, within ten minutes"
+import { assert, describe, it } from "@effect/vitest"
+import { mapsService, type MapsCloudLink } from "../src/service.vibe"
+
+const ferry = { latitude: 37.7955, longitude: -122.3937 }
+const tower = { latitude: 37.8024, longitude: -122.4058 }
+
+const placeOf = (id: string, name: string) => ({
+  providerId: "google", id, name, coordinate: ferry, attribution: "Google", fetchedAt: Date.now(),
+})
+
+const routeOf = (id: string, minutes: number) => ({
+  providerId: "google", id, from: ferry, to: tower, mode: "walk" as const, geometry: [ferry, tower],
+  distanceMeters: minutes * 80, durationSeconds: minutes * 60, attribution: "Google", fetchedAt: Date.now(), traffic: "none" as const,
+  steps: [{ instruction: "Head north", coordinate: ferry, distanceMeters: minutes * 80, maneuver: "depart" as const }],
+})
+
+describe("maps service answer lists", () => {
+  it.effect("offers each place and each route once, however often an answer repeats its id", effect () => {
+    const link: MapsCloudLink = {
+      async request(request) {
+        const body = request.path.endsWith("/places/search")
+          ? { providerId: "google", attribution: "Google", places: [placeOf("ferry", "Ferry Building"), placeOf("ferry", "Ferry Building (again)"), placeOf("tower", "Coit Tower")] }
+          : { providerId: "google", attribution: "Google", routes: [routeOf("route-1", 10), routeOf("route-1", 12), routeOf("route-2", 15)] }
+        return { kind: "answered", status: 200, body }
+      },
+    }
+    const service = mapsService(link)
+
+    const found = try service.search("ferry")
+    const planned = try service.routes(ferry, tower, "walk", true)
+
+    try Effect.try(() => {
+      assert.deepStrictEqual(found.places.map((item) => item.id), ["ferry", "tower"])
+      assert.deepStrictEqual(found.places.map((item) => item.name), ["Ferry Building", "Coit Tower"])
+      assert.deepStrictEqual(planned.routes.map((item) => item.id), ["route-1", "route-2"])
+      assert.deepStrictEqual(planned.routes.map((item) => item.durationSeconds), [600, 900])
+    })
+  })
+})
