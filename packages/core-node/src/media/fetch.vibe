@@ -100,7 +100,7 @@ function stripQuotes(value: string): string {
   return value.replace(/^["']|["']$/g, "")
 }
 
-function sanitizeFileName(raw: string): string | undefined {
+export function sanitizeFileName(raw: string): string | undefined {
   let out = ""
   for (let i = 0; i < raw.length; i += 1) {
     const code = raw.charCodeAt(i)
@@ -109,7 +109,10 @@ function sanitizeFileName(raw: string): string | undefined {
     }
   }
   const base = (out.split(/[\\/]/).pop() || "").trim()
-  if (!base || base === "." || base === "..") {
+  if (!base || base === "." || base === ".." || base.endsWith(".")) {
+    return undefined
+  }
+  if (/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])[\s.]*(?:\.|$)/i.test(base)) {
     return undefined
   }
   return base

@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { sanitizeFileName } from "../src/media/fetch.vibe"
+
+it("No fetched media saves under a name windows reserves", () => {
+  assert.strictEqual(sanitizeFileName("CON"), undefined)
+  assert.strictEqual(sanitizeFileName("nul.txt"), undefined)
+  assert.strictEqual(sanitizeFileName("photo."), undefined)
+  assert.strictEqual(sanitizeFileName("con .txt"), undefined)
+  assert.strictEqual(sanitizeFileName("aux .png"), undefined)
+  assert.strictEqual(sanitizeFileName("lpt1 .txt"), undefined)
+  assert.strictEqual(sanitizeFileName("photo.png"), "photo.png")
+  assert.strictEqual(sanitizeFileName("console.png"), "console.png")
+})
