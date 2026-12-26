@@ -345,6 +345,20 @@ describe("Cloudflare Workers AI Clef adapter", () => {
     assert.isTrue(sizeError.includes("oversized response"))
   })
 
+  it.live("marks a decision HTTP 408 or 425 as retryable and a 401 as not", () => effect {
+    const params: DecisionParams = {
+      state: { msg: "test" },
+      questions: { q1: { type: "noul", instructions: "Check?" } },
+    }
+    for (const [status, retryable] of [[408, true], [425, true], [401, false]] as const) {
+      const adapter = createTypeSafeJevAdapter({ apiKey: "ts-key", fetchFn: rawResponseFetch("transient", status) })
+      const failure = try runAsync(() => adapter.decide(params).then(() => undefined, (error: unknown) => error))
+      const failed = failure as { readonly status?: unknown; readonly retryable?: unknown }
+      assert.strictEqual(failed.status, status)
+      assert.strictEqual(failed.retryable, retryable)
+    }
+  })
+
   it.live("parses live Cloudflare continuous float score answers, entropy confidence, and zero-output usage", () => effect {
     const { fetchFn } = captureFetch(() =>
       makeJsonResponse({

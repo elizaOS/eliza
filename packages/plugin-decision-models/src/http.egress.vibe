@@ -118,7 +118,7 @@ export effect function requestDecision(input: {
       stage: "http",
       status: response.status,
       detail: `Decision model HTTP ${response.status}`,
-      retryable: response.status === 429 || response.status >= 500,
+      retryable: response.status === 408 || response.status === 425 || response.status === 429 || response.status >= 500,
     })
   }
   const parsed = try Effect.tryPromise({
