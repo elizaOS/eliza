@@ -193,12 +193,12 @@ module walk {
         ) {
           defineOwnValue(
             params,
-            paramName,
+            toWellFormedUnicode(paramName),
             toActionParameterValueInner(paramValue, 0, ctx, true),
           )
         }
         if (Object.keys(params).length > 0) {
-          const normalizedName = actionName.trim().toUpperCase()
+          const normalizedName = toWellFormedUnicode(actionName).trim().toUpperCase()
 
           if (normalizedName === "") continue
 
@@ -257,7 +257,10 @@ module walk {
         const out = new Array<ActionParameters[string]>(length)
         for (let index = 0; index < length; index += 1) {
           const descriptor = ownDescriptor(value, String(index))
-          if (!descriptor) continue
+          if (!descriptor) {
+            out[index] = null
+            continue
+          }
           if (!("value" in descriptor)) {
             failUnbounded({ accessor: true, side: "array", index })
           }
@@ -271,12 +274,30 @@ module walk {
         return out as ActionParameters[string]
       }
 
+      if (inspectRecord("instanceofString", () => value instanceof String)) {
+        return toWellFormedUnicode(
+          inspectRecord("stringValueOf", () => String.prototype.valueOf.call(value)),
+        )
+      }
+      if (inspectRecord("instanceofNumber", () => value instanceof Number)) {
+        return inspectRecord("numberValueOf", () => Number.prototype.valueOf.call(value))
+      }
+      if (inspectRecord("instanceofBoolean", () => value instanceof Boolean)) {
+        return inspectRecord("booleanValueOf", () => Boolean.prototype.valueOf.call(value))
+      }
+      if (inspectRecord("instanceofDate", () => value instanceof Date)) {
+        const time = inspectRecord("dateGetTime", () => Date.prototype.getTime.call(value))
+        return Number.isFinite(time)
+          ? inspectRecord("dateToISOString", () => Date.prototype.toISOString.call(value))
+          : null
+      }
+
       const entries = ownEnumerableStringDataEntries(value, ctx)
       const normalized: ActionParameters = {}
       for (const [key, entry] of entries) {
         defineOwnValue(
           normalized,
-          key,
+          toWellFormedUnicode(key),
           toActionParameterValueInner(entry, depth + 1, ctx, true),
         )
       }
