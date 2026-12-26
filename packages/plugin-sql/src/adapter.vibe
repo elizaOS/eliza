@@ -553,20 +553,26 @@ module node {
     }
 
     async updateAgents(updates: Array<{ agentId: UUID; agent: Partial<Agent> }>): Promise<boolean> {
-      const client = this.requireOpen()
-      let updated = false
-      for (const entry of updates) {
-        const id = this.own(entry.agentId)
-        const [existing] = await this.getAgentsByIds([id])
-        if (!existing) continue
-        const merged = { ...existing, ...entry.agent, id, updatedAt: Date.now() }
-        await client.query(
-          "UPDATE eliza_agents SET data = $1::jsonb WHERE tenant_id = $2 AND agent_id = $3 AND id = $4",
-          [JSON.stringify(merged), this.actor.tenantId, id, id],
-        )
-        updated = true
-      }
-      return updated
+      return this.transaction(async (tx) => {
+        const client = await tx.getConnection()
+        let updated = false
+        for (const entry of updates) {
+          const id = this.own(entry.agentId)
+          const res = await client.query<ScopedDataRow<Agent>>(
+            "SELECT tenant_id, agent_id, data FROM eliza_agents WHERE tenant_id = $1 AND agent_id = $2 AND id = $3 FOR UPDATE",
+            [this.actor.tenantId, this.actor.agentId, id],
+          )
+          const [existing] = this.filterVisible(res.rows)
+          if (!existing) continue
+          const merged = { ...existing, ...entry.agent, id, updatedAt: Date.now() }
+          await client.query(
+            "UPDATE eliza_agents SET data = $1::jsonb WHERE tenant_id = $2 AND agent_id = $3 AND id = $4",
+            [JSON.stringify(merged), this.actor.tenantId, id, id],
+          )
+          updated = true
+        }
+        return updated
+      })
     }
 
     async upsertAgents(agents: Partial<Agent>[]): Promise<void> {
@@ -824,8 +830,13 @@ module node {
 
     async patchComponents(updates: Array<{ componentId: UUID; ops: PatchOp[] }>): Promise<void> {
       await this.transaction(async (tx) => {
+        const client = await tx.getConnection()
         for (const item of updates) {
-          const [existing] = await tx.getComponentsByIds([item.componentId])
+          const res = await client.query<ScopedDataRow<Component>>(
+            "SELECT tenant_id, agent_id, data FROM eliza_components WHERE tenant_id = $1 AND agent_id = $2 AND id = $3 FOR UPDATE",
+            [this.actor.tenantId, this.actor.agentId, item.componentId],
+          )
+          const [existing] = this.filterVisible(res.rows)
           if (!existing) continue
           const patched = applyPatchOps((existing.data ?? {}) as Record<string, unknown>, item.ops) as Component["data"]
           await tx.updateComponents([{ ...existing, data: patched }])
@@ -1177,7 +1188,7 @@ module node {
         const client = await tx.getConnection()
         for (const patch of memories) {
           const res = await client.query<ScopedDataRow<Memory> & { table_name: string }>(
-            "SELECT tenant_id, agent_id, table_name, data FROM eliza_memories WHERE tenant_id = $1 AND agent_id = $2 AND id = $3",
+            "SELECT tenant_id, agent_id, table_name, data FROM eliza_memories WHERE tenant_id = $1 AND agent_id = $2 AND id = $3 FOR UPDATE",
             [this.actor.tenantId, this.actor.agentId, patch.id],
           )
           const row = res.rows[0]
@@ -1608,7 +1619,11 @@ module node {
       await this.transaction(async (tx) => {
         const client = await tx.getConnection()
         for (const item of updates) {
-          const [existing] = await tx.getTasksByIds([item.id])
+          const res = await client.query<ScopedDataRow<Task>>(
+            "SELECT tenant_id, agent_id, data FROM eliza_tasks WHERE tenant_id = $1 AND agent_id = $2 AND id = $3 FOR UPDATE",
+            [this.actor.tenantId, this.actor.agentId, item.id],
+          )
+          const [existing] = this.filterVisible(res.rows)
           if (!existing) continue
           const merged: Task = { ...existing, ...item.task, id: item.id, agentId: this.actor.agentId as UUID }
           await client.query(
@@ -1673,16 +1688,23 @@ module node {
     }
 
     async updateLogs(logs: Array<{ id: UUID; updates: Partial<Log> }>): Promise<void> {
-      const client = this.requireOpen()
-      for (const item of logs) {
-        const [existing] = await this.getLogsByIds([item.id])
-        if (!existing) continue
-        const nextCreatedAt = (item.updates.createdAt ?? existing.createdAt).toISOString()
-        await client.query(
-          "UPDATE eliza_logs SET data = $1::jsonb WHERE tenant_id = $2 AND agent_id = $3 AND id = $4",
-          [JSON.stringify({ ...existing, ...item.updates, id: item.id, createdAt: nextCreatedAt }), this.actor.tenantId, this.actor.agentId, item.id],
-        )
-      }
+      await this.transaction(async (tx) => {
+        const client = await tx.getConnection()
+        for (const item of logs) {
+          const res = await client.query<ScopedDataRow<Omit<Log, "createdAt"> & { createdAt: string }>>(
+            "SELECT tenant_id, agent_id, data FROM eliza_logs WHERE tenant_id = $1 AND agent_id = $2 AND id = $3 FOR UPDATE",
+            [this.actor.tenantId, this.actor.agentId, item.id],
+          )
+          const [row] = this.filterVisible(res.rows)
+          if (!row) continue
+          const existing: Log = { ...row, createdAt: new Date(row.createdAt) }
+          const nextCreatedAt = (item.updates.createdAt ?? existing.createdAt).toISOString()
+          await client.query(
+            "UPDATE eliza_logs SET data = $1::jsonb WHERE tenant_id = $2 AND agent_id = $3 AND id = $4",
+            [JSON.stringify({ ...existing, ...item.updates, id: item.id, createdAt: nextCreatedAt }), this.actor.tenantId, this.actor.agentId, item.id],
+          )
+        }
+      })
     }
 
     async deleteLogs(logIds: UUID[]): Promise<void> {
