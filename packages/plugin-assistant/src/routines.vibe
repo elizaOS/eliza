@@ -55,7 +55,10 @@ const statusNames = { active: "DefinitionActive", paused: "DefinitionPaused", ar
 const wireStatus: Readonly<Record<DefinitionStatus, string>> = { DefinitionActive: "active", DefinitionPaused: "paused", DefinitionArchived: "archived", DefinitionAbsent: "deleted" }
 
 effect function routineIndex() {
-  return (try readRecord(indexKey, decodeIndex)) ?? { routines: [], keys: {} }
+  const index = (try readRecord(indexKey, decodeIndex)) ?? { routines: [], keys: {} }
+  // Null-prototype keys: an idempotency key like "__proto__" must stay an
+  // own entry, never a prototype mutation that hasOwn then misses.
+  return { routines: index.routines, keys: Object.assign(Object.create(null), index.keys) as Record<string, string> }
 }
 
 function wireRoutine(record: RoutineRecord, state: Routines) {
@@ -93,7 +96,7 @@ effect function routineState(routineId: string) {
 
 export effect function createRoutine(input: RoutineCreate) {
   const index = try routineIndex()
-  const known = index.keys[input.idempotencyKey]
+  const known = Object.hasOwn(index.keys, input.idempotencyKey) ? index.keys[input.idempotencyKey] : undefined
   const routineId = known ?? `routine-${try Effect.orDie(Effect.try(() => stringToUuid(input.idempotencyKey)))}`
   if (known === undefined) {
     const crons = routineCrons(input)
@@ -113,7 +116,7 @@ export effect function createRoutine(input: RoutineCreate) {
       routineId, title: input.title, windows: input.windows ?? [], taskId,
       ...(input.times === undefined ? {} : { times: input.times }), ...(input.days === undefined ? {} : { days: input.days }), ...(moreTaskIds.length === 0 ? {} : { moreTaskIds }),
     }
-    try writeRecord(indexKey, { routines: [...index.routines, record], keys: { ...index.keys, [input.idempotencyKey]: routineId } })
+    try writeRecord(indexKey, { routines: [...index.routines, record], keys: Object.defineProperty({ ...index.keys }, input.idempotencyKey, { value: routineId, enumerable: true, writable: true, configurable: true }) })
   }
   const state = try stepRoutine(routineId, { type: "createDefinition", idempotencyKey: input.idempotencyKey })
   const record = (try routineIndex()).routines.find((routine) => routine.routineId === routineId)
@@ -128,7 +131,7 @@ effect function offerTemplate(templateKey: string) {
 }
 
 effect function seedStarter(templateKey: string) {
-  const template = starterRoutines[templateKey]
+  const template = Object.hasOwn(starterRoutines, templateKey) ? starterRoutines[templateKey] : undefined
   if (template === undefined) return undefined
   if (!(try offerTemplate(templateKey))) return undefined
   return try createRoutine({ idempotencyKey: `template:${templateKey}`, title: template.title, windows: [...template.windows] })
