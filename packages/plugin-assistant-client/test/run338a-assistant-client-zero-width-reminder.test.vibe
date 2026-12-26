@@ -1,0 +1,20 @@
+import { assert, describe, it } from "@effect/vitest"
+import { ReminderPresentationInvalid, reminderPresentationAuthority, reminderPresentationValid } from "../src/index.vibe"
+
+describe("reminderPresentationValid zero-width text", () => {
+  it.effect("issues no reminder whose body or title renders as nothing", effect () => {
+    const authority = try reminderPresentationAuthority()
+    const refused = authority.issue("id-1", "\u200c", "\u200c Take vitamins", "Reminder") catch (error) =>
+      error instanceof ReminderPresentationInvalid ? "refused" : "unexpected"
+    try Effect.try(() => {
+      assert.isFalse(reminderPresentationValid("\u200b", "\u200b Take vitamins", "Reminder"))
+      assert.isFalse(reminderPresentationValid("Take vitamins", "Take vitamins now", "\ufeff"))
+      assert.isFalse(reminderPresentationValid("\u200c", "\u200c Take vitamins", "Reminder"))
+      assert.isFalse(reminderPresentationValid("\u200d", "\u200d Take vitamins", "Reminder"))
+      assert.isFalse(reminderPresentationValid("Take vitamins", "Take vitamins now", "\u00ad"))
+      assert.isFalse(reminderPresentationValid("Take vitamins", "Take vitamins now", "\ufe0f"))
+      assert.isTrue(reminderPresentationValid("Take vitamins", "Take vitamins now", "Reminder"))
+      assert.strictEqual(refused, "refused")
+    })
+  })
+})
