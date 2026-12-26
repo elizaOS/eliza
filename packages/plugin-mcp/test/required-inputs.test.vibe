@@ -1,0 +1,31 @@
+// spec/mcp/index.md, "A tool's parameters keep the nested shape of its input schema down to a fixed depth"
+import { assert, it } from "@effect/vitest"
+import { mcpToolParameters } from "../src/index.vibe"
+
+it.effect('A required input not declared in properties is still offered (spec/mcp/index.md, "A tool\'s parameters keep the nested shape of its input schema down to a fixed depth")', effect () => {
+  const parameters = mcpToolParameters({
+    type: "object",
+    properties: { q: { type: "string" } },
+    required: ["q", "tenant"],
+  })
+  assert.deepStrictEqual(parameters.map((parameter) => [parameter.name, parameter.required]), [["q", true], ["tenant", true]])
+
+  const requiredOnly = mcpToolParameters({ type: "object", properties: {}, required: ["apiKey"] })
+  assert.deepStrictEqual(requiredOnly.map((parameter) => [parameter.name, parameter.required]), [["apiKey", true]])
+
+  const nested = mcpToolParameters({
+    type: "object",
+    properties: {
+      filter: { type: "object", properties: { term: { type: "string" } }, required: ["term", "locale"] },
+    },
+    required: ["filter"],
+  })
+  assert.deepStrictEqual(nested[0]?.schema.required, ["term", "locale"])
+
+  const declared = mcpToolParameters({
+    type: "object",
+    properties: { a: { type: "string" }, b: { type: "string" } },
+    required: ["a"],
+  })
+  assert.deepStrictEqual(declared.map((parameter) => [parameter.name, parameter.required]), [["a", true], ["b", false]])
+})
