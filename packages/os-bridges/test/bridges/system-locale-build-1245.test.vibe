@@ -1,0 +1,24 @@
+// spec/os/android/system.md, "A fact is reported only as Android answered it, and unknown is never off"
+import { assert, it } from "@effect/vitest"
+import { systemClient } from "../../src/bridges/system.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no locale or build version is read with no name", () => effect {
+  let build: unknown
+  let locale: unknown
+  const system = systemClient({ getBuildInfo: async () => build, getLocaleInfo: async () => locale } as unknown as Parameters<typeof systemClient>[0])
+
+  for (const bad of [{ launcher: true, version: "" }, { launcher: false, version: "   " }]) {
+    build = bad
+    assert.strictEqual(try promise(() => failureOf(system.getBuildInfo())), "MalformedReply")
+  }
+  for (const bad of [{ locale: "", hour24: true }, { locale: "  ", hour24: false }]) {
+    locale = bad
+    assert.strictEqual(try promise(() => failureOf(system.getLocaleInfo())), "MalformedReply")
+  }
+  build = { launcher: true, version: "1.2.3" }
+  assert.strictEqual((try promise(() => system.getBuildInfo())).version, "1.2.3")
+  locale = { locale: "en-US", hour24: false }
+  assert.strictEqual((try promise(() => system.getLocaleInfo())).locale, "en-US")
+})
