@@ -1,8 +1,10 @@
 // spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request"; spec/cloud/identity/requestAuth.md, "A read-only deployment returns inference before accounting and revalidates verified accounts after idle time"
 import { Deployment } from "@elizaos/cloud"
 import { decisionAccountLimit, decisionOrganizationLimit, decisionContinuationLimit, decisionFundingOf } from "../../gen/cloud.effect.vibe"
+import { initial as unopenedPeriod } from "../../gen/cloud__billing__allowance.effect.vibe"
 import { inferenceFundingEnd, includesUsage, accountServiceLane, laneOf, mapsFundingLane, meteredAllowance } from "../../gen/cloud__billing__entitlements.effect.vibe"
 import { cacheMaxAgeMs, cacheCourse, cachedCredentialLive, cachedProviderStartAllowed, readOnlyCacheCourse } from "../../gen/cloud__identity__requestAuth.effect.vibe"
+import { admitPrincipal, admitRequest, type RequestAccountStatus, type RequestAdmission } from "../../gen/cloud__identity__sessions.effect.vibe"
 import { utcDayStart, Schemas } from "../../gen/cloud__billing__plans.effect.vibe"
 import { unavailableRefusal } from "../../gen/cloud__shared__rateLimit.effect.vibe"
 import { creditAvailable, readFunds } from "../billing/funds.vibe"
@@ -10,10 +12,11 @@ import { activateSponsoredAssignments } from "../billing/grant-codes.vibe"
 import { isPaid, planRpm, type RateClass } from "../billing/plans.vibe"
 import { hasAccountCompute, mapsFundingOf, readLatestPeriod, readPolicy, type Policy } from "../billing/policy.vibe"
 import { Refused, refused, type Refusal } from "../http/refusal.vibe"
-import { authenticateCredential, deviceKeyPerMinute, inferenceCredential, type InferenceCredential } from "../http/request-auth.vibe"
+import { deviceKeyPerMinute, inferenceCredential, type InferenceCredential } from "../http/request-auth.vibe"
+import { inspectKey } from "../native-clients/grants.vibe"
 import { minute, windowEndOf } from "../shared/rate-limit.vibe"
 import { newId, tokenDigest } from "../shared/sealing.vibe"
-import { Store, toInt, toText, type Tx } from "../store/connection.vibe"
+import { Store, type StoreFailure, toInt, toText, type Row, type Tx } from "../store/connection.vibe"
 import { readPriceRows } from "./models.vibe"
 import type { InferenceCache } from "./inference-cache.vibe"
 
@@ -79,26 +82,96 @@ effect function readObservedFunds(tx: Tx, signed: { readonly userId: string; rea
     expiresAt: inferenceFundingEnd(credentialEnd, policy.ends, period, now), speechUsedToday: daily === undefined ? 0 : toInt(daily.used_ms) }
 }
 
-export effect function loadInferenceGrantFor(credential: InferenceCredential, readOnly = false) {
-  const result = authenticateCredential(credential, "ServiceAccess", false) catch effect (failure) => {
-    if (failure instanceof Refused && (failure.refusal.code === "AuthenticationRequired" || failure.refusal.code === "AccessDenied")) return denial(failure.refusal)
-    throw failure
+effect function admissionVerdict(decided: RequestAdmission): void!Refused {
+  if (decided.tag === "RequestRefused") throw new Refused({ refusal: decided.refusal })
+}
+
+function accountStatusOf(row: Row | undefined): RequestAccountStatus {
+  return row?.status === "active" ? "RequestAccountActive" : "RequestAccountInactive"
+}
+
+type InferenceCaller = Extract<InferenceGrant["caller"], { readonly kind: "deviceKey" | "session" }>
+
+effect function verifyInferenceCredentialIn(
+  tx: Tx,
+  credential: { readonly kind: "deviceKey" | "session"; readonly digest: string },
+  now: number,
+  lock: boolean
+): InferenceCaller!(Refused | StoreFailure) {
+  if (credential.kind === "deviceKey") {
+    const row = (try tx.query(
+      `SELECT g.key, g.state, g.phase, g.key_expires_at, g.device_epoch AS grant_epoch, g.user_id, g.credential_id, a.organization_id, a.status, a.device_epoch AS account_epoch
+       FROM device_grants g JOIN accounts a ON a.key = g.user_id WHERE g.secret_digest = $1${lock ? " FOR SHARE OF a, g" : ""}`,
+      [credential.digest]
+    ))[0]
+    if (row === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
+    const key = inspectKey(row, now) catch effect () => { throw refused("ServiceUnavailable") }
+    if (key.reason !== "NoReason") throw refused("AuthenticationRequired", key.reason)
+    try admissionVerdict(admitPrincipal({ accountStatus: accountStatusOf(row), credential: { tag: "DevicePrincipal" } }, "ServiceAccess", now))
+    const grantKey = toText(row.key)
+    if (!grantKey) throw refused("ServiceUnavailable")
+    return {
+      kind: "deviceKey",
+      userId: toText(row.user_id) ?? "",
+      organizationId: toText(row.organization_id) ?? "",
+      credentialScope: toText(row.credential_id) || `recorded-grant:${grantKey}`,
+      grantKey,
+      expiresAt: key.expiresAt
+    }
   }
-  if ("refusal" in result) return result
-  if (!("userId" in result) || result.kind === "lease") return unknownCredential()
-  const signed = result
-  const now = try Clock.currentTimeMillis
+  const row = (try tx.query(
+    `SELECT s.key, s.user_id, s.live, (s.state->>'epoch')::bigint AS epoch, s.access_expires_at, s.refresh_expires_at, s.auth_at, s.step_up_at, s.mfa_at, a.organization_id, a.status, a.sessions_revoked_before
+     FROM sessions s JOIN accounts a ON a.key = s.user_id WHERE s.access_digest = $1${lock ? " FOR SHARE OF a, s" : ""}`,
+    [credential.digest]
+  ))[0]
+  try admissionVerdict(admitRequest({
+    kind: "RequestSession",
+    found: row !== undefined && now < toInt(row.refresh_expires_at),
+    live: row?.live === true && toInt(row.epoch) === toInt(row.sessions_revoked_before),
+    expiresAt: toInt(row?.access_expires_at ?? 0),
+    issuedAt: toInt(row?.auth_at ?? 0),
+    revokedBefore: 0,
+    accountStatus: accountStatusOf(row),
+    authAt: toInt(row?.auth_at ?? 0),
+    stepUpAt: toInt(row?.step_up_at ?? 0),
+    mfaAt: toInt(row?.mfa_at ?? 0)
+  }, "ServiceAccess", now))
+  if (row === undefined || !(now < toInt(row.refresh_expires_at))) throw refused("AuthenticationRequired", "CredentialUnknown")
+  return {
+    kind: "session",
+    userId: toText(row.user_id) ?? "",
+    organizationId: toText(row.organization_id) ?? "",
+    sessionKey: toText(row.key) ?? "",
+    authAt: toInt(row.auth_at),
+    stepUpAt: toInt(row.step_up_at),
+    mfaAt: toInt(row.mfa_at),
+    accessExpiresAt: toInt(row.access_expires_at)
+  }
+}
+
+export effect function loadInferenceGrantFor(credential: InferenceCredential, readOnly = false) {
+  if (credential.kind === "lease") return unknownCredential()
+  const verifiedCredential = { kind: credential.kind, digest: credential.digest } as const
   const deployment = try Deployment
   const store = try Store
-  const grant = try store.transaction(effect (tx) => {
-    try activateSponsoredAssignments(tx, signed, now, { processGrantCodes: deployment.settings.capabilities.includes("billing") })
-    const policy = try readPolicy(tx, signed.organizationId, now)
-    const included = includesUsage(deployment.settings.billing?.planIncludesUsage === true, policy, now)
-    const complimentary = try hasAccountCompute(tx, signed, now)
-    const day = utcDayStart(now)
+  const loaded = store.transaction(effect (tx) => {
+    const now = try Clock.currentTimeMillis
+    const initialCaller = try verifyInferenceCredentialIn(tx, verifiedCredential, now, false)
+    try activateSponsoredAssignments(tx, initialCaller, now, { processGrantCodes: deployment.settings.capabilities.includes("billing") })
+    const recheckedAt = try Clock.currentTimeMillis
+    const signed = try verifyInferenceCredentialIn(tx, verifiedCredential, recheckedAt, true)
+    if (signed.userId !== initialCaller.userId || signed.organizationId !== initialCaller.organizationId ||
+      (signed.kind === "deviceKey" ? initialCaller.kind !== "deviceKey" || signed.grantKey !== initialCaller.grantKey
+        : initialCaller.kind !== "session" || signed.sessionKey !== initialCaller.sessionKey)) {
+      throw refused("AuthenticationRequired", "CredentialUnknown")
+    }
+    const policy = try readPolicy(tx, signed.organizationId, recheckedAt)
+    const included = includesUsage(deployment.settings.billing?.planIncludesUsage === true, policy, recheckedAt)
+    const complimentary = try hasAccountCompute(tx, signed, recheckedAt)
+    const day = utcDayStart(recheckedAt)
     const credentialEnd = signed.kind === "deviceKey" ? signed.expiresAt : signed.accessExpiresAt
-    const usableUntil = included && policy.ends.tag === "PlanEndsAt" ? Math.min(credentialEnd, policy.ends.endsAtMs) : credentialEnd
-    const balances = readOnly ? try readObservedFunds(tx, signed, policy, usableUntil, now) : { expiresAt: usableUntil }
+    const usableUntil = inferenceFundingEnd(credentialEnd, policy.ends, unopenedPeriod, recheckedAt)
+    const balances = readOnly ? try readObservedFunds(tx, signed, policy, usableUntil, recheckedAt) : { expiresAt: usableUntil }
     const counters = (try tx.query(
       `SELECT
          (SELECT COALESCE(SUM(amount), 0) FROM credit_entries WHERE organization_id = $1 AND kind = 'add') AS added,
@@ -115,8 +188,12 @@ export effect function loadInferenceGrantFor(credential: InferenceCredential, re
       ...balances,
       deviceClientId: toText(counters?.client) || null, clefFunding: decisionFundingOf(subscribedRpm, toInt(counters?.added)), speechUsageDay: day,
     }
-  })
-  return { kind: "allowed", grant: try Schema.decodeUnknownEffect(grantSchema)(grant) } as const
+  }) catch effect (failure) => {
+    if (failure instanceof Refused && (failure.refusal.code === "AuthenticationRequired" || failure.refusal.code === "AccessDenied")) return denial(failure.refusal)
+    throw failure
+  }
+  if ("refusal" in loaded) return loaded
+  return { kind: "allowed", grant: try Schema.decodeUnknownEffect(grantSchema)(loaded) } as const
 }
 
 export effect function loadInferenceGrant(authorization: string | undefined, readOnly = false) {
