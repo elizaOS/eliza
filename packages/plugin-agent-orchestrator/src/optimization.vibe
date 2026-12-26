@@ -327,11 +327,12 @@ export effect function pollSessionsBatched<S, E>(
   maxRounds = 10,
   intervalMs = 250,
 ): readonly S[]!E {
+  const rounds = Number.isFinite(maxRounds) ? Math.max(1, Math.trunc(maxRounds)) : 10
   let latest: S[] = []
-  for (let round = 0; round < maxRounds; round += 1) {
+  for (let round = 0; round < rounds; round += 1) {
     latest = try Effect.forEach(sessionIds, (id) => readSession(id), { concurrency: "unbounded" })
     if (latest.every((item) => isDone(item))) return latest
-    if (round + 1 < maxRounds && intervalMs > 0) {
+    if (round + 1 < rounds && intervalMs > 0) {
       try sleep(Duration.millis(intervalMs))
     }
   }
