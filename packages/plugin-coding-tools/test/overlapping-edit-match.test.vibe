@@ -1,0 +1,11 @@
+// spec/codingTools/fileSession.md, "Editing or overwriting requires a fresh read, unambiguous match, and clean content"
+import { assert, it } from "@effect/vitest"
+import { countOccurrences } from "../src/actions/file-ops.vibe"
+
+it.effect('an edit match is ambiguous at every position it can start (spec/codingTools/fileSession.md, "Editing or overwriting requires a fresh read, unambiguous match, and clean content")', effect () => {
+  assert.strictEqual(countOccurrences("aaa", "aa", true), 2)
+  assert.strictEqual(countOccurrences("aaaa", "aa", true), 3)
+  assert.strictEqual(countOccurrences("aaa", "aa"), 1)
+  assert.strictEqual(countOccurrences("abcabc", "abc", true), 2)
+  assert.strictEqual(countOccurrences("abc", "", true), 0)
+})

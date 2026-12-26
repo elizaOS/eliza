@@ -268,7 +268,7 @@ function unsafeGlobPattern(pattern: string): string | undefined {
   return undefined
 }
 
-function countOccurrences(haystack: string, needle: string): number {
+export function countOccurrences(haystack: string, needle: string, overlapping = false): number {
   if (needle.length === 0) return 0
   let count = 0
   let pos = 0
@@ -276,7 +276,7 @@ function countOccurrences(haystack: string, needle: string): number {
     const idx = haystack.indexOf(needle, pos)
     if (idx === -1) break
     count += 1
-    pos = idx + needle.length
+    pos = idx + (overlapping ? 1 : needle.length)
   }
   return count
 }
@@ -867,7 +867,7 @@ async function editFile(runtime: IAgentRuntime, message: Memory, edit: EditReque
         { path: resolved },
       )
     }
-    const count = countOccurrences(working, hunk.old_string)
+    const count = countOccurrences(working, hunk.old_string, !hunk.replace_all)
     if (count === 0) {
       return failureToActionResult({ reason: "no_match", message: `old_string not found in ${resolved} (hunk ${i})` }, { path: resolved })
     }
