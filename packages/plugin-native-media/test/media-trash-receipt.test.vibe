@@ -1,0 +1,40 @@
+// spec/nativeMedia/index.md, "Media bytes and mutations need the same selection fence as the review"
+import { assert, it } from "@effect/vitest"
+import {
+  MediaSelectionRefused,
+  trashReviewedMedia,
+  type MediaFence,
+  type MediaId,
+  type MediaRevision,
+  type PhotosClient,
+} from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+const mediaId = Brand.nominal<MediaId>()
+const mediaRevision = Brand.nominal<MediaRevision>()
+const fence: MediaFence = { itemId: "photo42", userScope: "owner", volumeId: "primary", providerRevision: 3, accessEpoch: 7 }
+const item = { id: mediaId("photo42"), revision: mediaRevision("rev-3") }
+
+function client(receipt: { id: string; trashed: boolean }) {
+  return {
+    libraryAccess: async () => ({ scope: "full", images: "full", videos: "full" }),
+    setTrashed: async () => ({
+      id: receipt.id, kind: "image", width: 1200, height: 800, date: 1700000000000,
+      size: 123456, revision: "rev-3", trashed: receipt.trashed, status: "trashed",
+    }),
+  } as unknown as PhotosClient
+}
+
+it.effect('a trash receipt for another item, or one that leaves the reviewed item untrashed, is refused (spec/nativeMedia/index.md, "Media bytes and mutations need the same selection fence as the review")', effect () => {
+  const other = trashReviewedMedia({ reviewed: fence, observed: { ...fence }, item }, client({ id: "photo99", trashed: true })) catch (error) =>
+    error instanceof MediaSelectionRefused ? error.operation : "unexpected"
+  const untrashed = trashReviewedMedia({ reviewed: fence, observed: { ...fence }, item }, client({ id: "photo42", trashed: false })) catch (error) =>
+    error instanceof MediaSelectionRefused ? error.operation : "unexpected"
+  const confirmed = try trashReviewedMedia({ reviewed: fence, observed: { ...fence }, item }, client({ id: "photo42", trashed: true }))
+  try equal({ other, untrashed, confirmedId: confirmed.id, confirmedTrashed: confirmed.trashed }, {
+    other: "TrashMedia",
+    untrashed: "TrashMedia",
+    confirmedId: item.id,
+    confirmedTrashed: true,
+  })
+})
