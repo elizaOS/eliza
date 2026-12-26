@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { bodyOf } from "../src/client/answer.vibe"
+
+it("An answer opening with a byte order mark is read", async () => {
+  const body = await bodyOf({ headers: { get: () => null }, text: async () => "\uFEFF{\"ok\":true}", arrayBuffer: async () => new ArrayBuffer(0) })
+  assert.deepStrictEqual(body, { ok: true })
+})
