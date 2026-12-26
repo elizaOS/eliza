@@ -19,12 +19,21 @@ type Value = boolean | number | string | Value[];
 /** The conjuncts of a guard: what its top-level `and`s join. */
 const conjuncts = (e: Json): Json[] => (e.kind === "app" && e.opcode === "and" ? e.args.flatMap(conjuncts) : [e]);
 
-/** Whether an expression names one of `params`, wherever it does. */
-const reads = (e: Json, params: ReadonlySet<string>): boolean =>
-  e.kind === "name" ? params.has(e.name)
-  : e.kind === "app" ? e.args.some((arg: Json) => reads(arg, params))
-  : e.kind === "lambda" ? reads(e.expr, params)
-  : e.kind === "let" && (reads(e.opdef.expr, params) || reads(e.expr, params));
+/** Whether an expression names one of `params` free: a lambda parameter or a `let` binding of that name shadows it. */
+const reads = (e: Json, params: ReadonlySet<string>): boolean => {
+  if (!params.size) return false;
+  if (e.kind === "name") return params.has(e.name);
+  if (e.kind === "app") return e.args.some((arg: Json) => reads(arg, params));
+  if (e.kind === "lambda") {
+    const bound = new Set<string>(e.params.map((param: Json) => param.name as string));
+    return reads(e.expr, new Set([...params].filter((name) => !bound.has(name))));
+  }
+  if (e.kind === "let") {
+    return reads(e.opdef.expr, params)
+      || reads(e.expr, new Set([...params].filter((name) => name !== e.opdef.name)));
+  }
+  return false;
+};
 
 /**
  * How a condition is evaluated on names bound to variants: `funs` and `vals` are the module's own definitions, which
