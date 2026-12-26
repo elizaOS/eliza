@@ -210,9 +210,9 @@ function dueOf(asked: Dated, now: number, timeZone: string) {
 }
 
 // spec/reminders/editor.md, "Due time and recurrence always require a due date, due minutes stay in range, list id is valid and subtasks stay bounded"
-export function hasRequiredDueDate(edit: Pick<ItemPatch, "dueDate" | "dueMinute" | "recurrence">, existingDueDate: ReminderItem["dueDate"] = null): boolean {
+export function hasRequiredDueDate(edit: Pick<ItemPatch, "dueDate" | "dueMinute" | "alertMinutes" | "recurrence">, existingDueDate: ReminderItem["dueDate"] = null): boolean {
   const dueDate = edit.dueDate === undefined ? existingDueDate : edit.dueDate
-  return dueDate !== null || (edit.dueMinute == null && (edit.recurrence ?? "none") === "none")
+  return dueDate !== null || (edit.dueMinute == null && edit.alertMinutes == null && (edit.recurrence ?? "none") === "none")
 }
 
 export effect function serially<A>(book: Book, work: A!RemindersUnavailable): (A | Refused)!! {
