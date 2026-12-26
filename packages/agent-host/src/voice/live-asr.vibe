@@ -162,7 +162,7 @@ export function liveAsrRoutes(runtime: AgentRuntime, now: () => number = Date.no
 
   async function recognise(sessionId: string, segment: Segment, endedAt: number, signal: AbortSignal): Promise<Final> {
     const heard = await transcribe(segment.chunks, "final", signal)
-    const final: Final = { turnId: segment.turnId, ...heard, mode: "batch", asrFinalFromSpeechEndMs: Math.max(0, now() - endedAt) }
+    const final: Final = { turnId: segment.turnId, ...heard, mode: "batch", asrFinalFromSpeechEndMs: boundedSpeechEndMs(now(), endedAt) }
     publish(sessionId, { phase: "final", turnId: final.turnId, text: final.text, mode: final.mode, asrFinalFromSpeechEndMs: final.asrFinalFromSpeechEndMs })
     return final
   }
@@ -268,4 +268,8 @@ export function liveAsrRoutes(runtime: AgentRuntime, now: () => number = Date.no
       },
     },
   ]
+}
+
+export function boundedSpeechEndMs(now: number | undefined, endedAt: number | undefined): number {
+  return typeof now === "number" && Number.isFinite(now) && typeof endedAt === "number" && Number.isFinite(endedAt) ? Math.max(0, now - endedAt) : 0
 }
