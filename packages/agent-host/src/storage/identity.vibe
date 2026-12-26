@@ -2,7 +2,8 @@
 module node {
   import { isError, processAlive, processOwnerUid, processStart } from "../host/process-owner.vibe"
   import { randomUUID } from "node:crypto"
-  import { lstat, mkdir, open, readFile, readdir, rename, rm } from "node:fs/promises"
+  import { constants as fsConstants } from "node:fs"
+  import { lstat, mkdir, open, readdir, rename, rm } from "node:fs/promises"
   import { join, resolve } from "node:path"
   import { logger, validateUuid, type UUID } from "@elizaos/core"
   import { StoreFailed } from "./fault.vibe"
@@ -25,10 +26,11 @@ module node {
     try {
       for (const name of await readdir(directory)) {
         if (name === ownName) continue
-        const claimed = /^(\d+)(?:\.(\d+))?-[a-f0-9-]{36}$/.exec(name)
+        const claimed = /^(\d+)(?:\.(\d+))?-([a-f0-9-]{36})$/.exec(name)
         const pid = Number(claimed?.[1])
         const start = claimed?.[2]
-        if (!Number.isSafeInteger(pid) || pid < 1) throw new Error("Invalid storage owner claim")
+        const claimId = claimed?.[3]
+        if (!Number.isSafeInteger(pid) || pid < 1 || claimId === undefined || validateUuid(claimId) === null) throw new Error("Invalid storage owner claim")
         if (processAlive(pid, start)) {
           throw new StoreFailed({ fault: "DirectoryInUse" })
         }
@@ -41,16 +43,37 @@ module node {
     }
   }
 
+  const maxIdentityBytes = 38
+
+  async function readBounded(handle: Awaited<ReturnType<typeof open>>, limit: number): Promise<string | undefined> {
+    const buffer = Buffer.allocUnsafe(limit + 1)
+    let offset = 0
+    while (offset < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, offset)
+      if (bytesRead === 0) break
+      offset += bytesRead
+    }
+    return offset <= limit ? buffer.subarray(0, offset).toString("utf8") : undefined
+  }
+
   async function publishedIdentity(file: string): Promise<UUID | undefined> {
+    let handle: Awaited<ReturnType<typeof open>> | undefined
     try {
-      const status = await lstat(file)
-      if (status.isFile() && status.nlink === 1 && (status.mode & 0o077) === 0 && status.uid === processOwnerUid() && status.size <= 38) {
-        const id = validateUuid((await readFile(file, "utf8")).trim())
+      const flags = fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | (fsConstants.O_NONBLOCK ?? 0)
+      handle = await open(file, flags)
+      const status = await handle.stat()
+      if (status.isFile() && status.nlink === 1 && (status.mode & 0o077) === 0 && status.uid === processOwnerUid() && status.size <= maxIdentityBytes) {
+        const text = await readBounded(handle, maxIdentityBytes)
+        const id = text === undefined ? null : validateUuid(text.trim())
         if (id !== null) return id
       }
     } catch (error) {
       if (isError(error, "ENOENT")) return undefined
-      logger.error({ src: "agent:storage", error: String(error) }, "The agent identity file could not be read")
+      if (!isError(error, "ELOOP")) {
+        logger.error({ src: "agent:storage", error: String(error) }, "The agent identity file could not be read")
+      }
+    } finally {
+      await handle?.close().catch(() => undefined)
     }
     throw new StoreFailed({ fault: "IdentityUnusable" })
   }
@@ -70,7 +93,7 @@ module node {
         await handle.close()
       }
       await rename(temporary, file)
-      const parent = await open(directory, "r")
+      const parent = await open(directory, fsConstants.O_RDONLY)
       try {
         await parent.sync()
       } finally {
