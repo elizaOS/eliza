@@ -22,6 +22,7 @@ import {
   readJsonFileSyncSafe,
   safeResolveChildPath,
 } from "./native.vibe"
+import { setOwnDiscordEntry } from "./record-entries.vibe"
 import {
   asRecord,
   DISCORD_OWNER_PAIRING_SERVICE_TYPE,
@@ -190,7 +191,7 @@ export function loadCredentials(presetName: string, stateDir = defaultDiscordSta
   if (!raw) return null
   const out: Record<string, string> = {}
   for (const [k, v] of Object.entries(raw)) {
-    if (typeof v === "string") out[k] = v
+    if (typeof v === "string") setOwnDiscordEntry(out, k, v)
   }
   return out
 }

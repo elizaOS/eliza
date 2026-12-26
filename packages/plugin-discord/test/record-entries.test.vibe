@@ -1,0 +1,45 @@
+// spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"
+import { assert, it } from "@effect/vitest"
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { loadCredentials } from "../src/commands.vibe"
+import { setOwnDiscordEntry } from "../src/record-entries.vibe"
+
+const inheritedNames = ["__proto__", "constructor", "prototype", "toString", "hasOwnProperty", "valueOf", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString", "__defineGetter__", "__lookupGetter__"]
+
+it("lands every inherited name as an own enumerable entry", () => {
+  const record: Record<string, unknown> = {}
+  for (const name of inheritedNames) setOwnDiscordEntry(record, name, { name })
+  setOwnDiscordEntry(record, "query", { name: "query" })
+  assert.deepStrictEqual(Object.keys(record).sort(), [...inheritedNames, "query"].sort())
+  for (const name of inheritedNames) {
+    assert.strictEqual(Object.hasOwn(record, name), true, name)
+    assert.deepStrictEqual(record[name], { name }, name)
+  }
+  assert.strictEqual(Object.getPrototypeOf(record), Object.prototype)
+  assert.strictEqual(JSON.parse(JSON.stringify(record))["__proto__"].name, "__proto__")
+})
+
+it("overwrites an existing own entry under the exact name only", () => {
+  const record: Record<string, unknown> = {}
+  setOwnDiscordEntry(record, "__proto__", "first")
+  setOwnDiscordEntry(record, "__proto__", "second")
+  setOwnDiscordEntry(record, " __proto__ ", "spaced")
+  setOwnDiscordEntry(record, "__PROTO__", "upper")
+  assert.deepStrictEqual(Object.keys(record).sort(), [" __proto__ ", "__PROTO__", "__proto__"])
+  assert.strictEqual(record["__proto__"], "second")
+  assert.strictEqual(Object.getPrototypeOf(record), Object.prototype)
+})
+
+it("keeps a __proto__ credential entry when loading a credential file", () => {
+  const stateDir = mkdtempSync(join(tmpdir(), "discord-record-entries-"))
+  mkdirSync(join(stateDir, "credentials"), { recursive: true })
+  writeFileSync(join(stateDir, "credentials", "custom.json"), '{"__proto__":"secret-value","API_KEY":"key-value","constructor":"other"}')
+  const loaded = loadCredentials("custom", stateDir)
+  assert.notStrictEqual(loaded, null)
+  assert.deepStrictEqual(Object.keys(loaded as Record<string, string>).sort(), ["API_KEY", "__proto__", "constructor"])
+  assert.strictEqual((loaded as Record<string, string>)["__proto__"], "secret-value")
+  assert.strictEqual((loaded as Record<string, string>).API_KEY, "key-value")
+  assert.strictEqual(Object.getPrototypeOf(loaded), Object.prototype)
+})

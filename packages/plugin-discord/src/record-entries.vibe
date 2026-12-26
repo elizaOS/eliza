@@ -1,0 +1,10 @@
+// Discord records are rebuilt entry by entry from names the owner or the
+// gateway chose: credential-file keys, slash-command option names and
+// permission-patch names. A slash option may literally be named "__proto__"
+// (it matches Discord's option-name pattern), and a plain assignment drops
+// that entry instead of landing it, so the handler never sees the option the
+// user supplied. Every rebuilt record lands through this one writer, which
+// always creates an own, enumerable data entry under the exact name given.
+export function setOwnDiscordEntry<T>(record: Record<string, T>, name: string, value: T): void {
+  Object.defineProperty(record, name, { value, enumerable: true, writable: true, configurable: true })
+}
