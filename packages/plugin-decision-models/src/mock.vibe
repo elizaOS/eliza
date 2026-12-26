@@ -158,7 +158,7 @@ export function createCalibratedMockDecisionModel(options: CalibratedMockOptions
         stage: "timeout",
         status: 0,
         detail: "Decision request was aborted before evaluation.",
-        retryable: true,
+        retryable: false,
       })
     }
     try validateDecisionParams(params, provider)
