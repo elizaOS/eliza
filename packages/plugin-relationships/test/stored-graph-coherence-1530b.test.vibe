@@ -1,0 +1,49 @@
+// spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges"
+import { assert, it } from "@effect/vitest"
+import {
+  makeDatabaseGraphStore,
+  type GraphCacheAdapter,
+} from "../src/index.vibe"
+
+it.effect(`Refuse a stored graph whose rows cannot belong together (spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges")`, effect () => {
+  const backing = new Map<string, unknown>()
+  const adapter: GraphCacheAdapter = {
+    getCaches: <T,>(keys: string[]) =>
+      Promise.resolve(new Map(keys.filter((k) => backing.has(k)).map((k) => [k, backing.get(k) as T]))),
+    setCaches: <T,>(entries: Array<{ key: string; value: T }>) => {
+      entries.forEach(({ key, value }) => backing.set(key, value))
+      return Promise.resolve(true)
+    },
+  }
+  const store = makeDatabaseGraphStore(adapter, "test:graph-coherence")
+  const entities = [
+    { space: "owner", entityId: "ada", entityName: "Ada" },
+    { space: "owner", entityId: "grace", entityName: "Grace" },
+  ]
+  const edge = { edgeSpace: "owner", fromId: "ada", toId: "grace", relation: "knows" }
+  const identity = { tenant: "owner", entity: "ada", identitySource: "email", identityValue: "ada@example.com" }
+
+  backing.set("test:graph-coherence", { revision: 2, entities, edges: [edge], identities: [identity] })
+  const good = try store.snapshot("owner")
+  try Effect.try(() => {
+    assert.strictEqual(good.entities.length, 2)
+    assert.strictEqual(good.edges.length, 1)
+  })
+
+  const incoherent = [
+    { revision: 2, entities: [...entities, entities[0]], edges: [edge], identities: [identity] },
+    { revision: 2, entities, edges: [{ edgeSpace: "owner", fromId: "ada", toId: "ada", relation: "self" }], identities: [identity] },
+    { revision: 2, entities, edges: [edge, edge], identities: [identity] },
+    { revision: 2, entities, edges: [{ edgeSpace: "owner", fromId: "ada", toId: "ghost", relation: "haunts" }], identities: [identity] },
+    { revision: 2, entities, edges: [edge], identities: [{ tenant: "owner", entity: "ghost", identitySource: "email", identityValue: "ghost@example.com" }] },
+    { revision: 2, entities, edges: [edge], identities: [identity, identity] },
+  ]
+  for (const stored of incoherent) {
+    backing.set("test:graph-coherence", stored)
+    const refused = try Effect.flip(store.snapshot("owner"))
+    try Effect.try(() => {
+      assert.strictEqual(refused._tag, "RelationshipStoreFailure")
+      assert.include(refused.reason, "coherence validation")
+    })
+  }
+})
