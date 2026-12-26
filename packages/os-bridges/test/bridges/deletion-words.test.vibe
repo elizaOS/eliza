@@ -1,0 +1,102 @@
+// spec/os/android/deletionWindow.md, "Story: Undo a reviewed deletion before it is sent"; spec/os/android/deferredDeletion.md, "Story: Keep one winner between Undo and the provider"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../../src/bridges/bridge.vibe"
+import {
+  deletionReviewRefusal,
+  parseDeletionsPending,
+  parseStagedDeletion,
+  readDeletionPendingWords,
+  readDeletionWord,
+  receiptPhase,
+  reminderDeletionRefusal,
+} from "../../src/bridges/deletion-window.vibe"
+
+it.live('One reader for the words deferred-deletion replies carry (spec/os/android/deletionWindow.md, "Story: Undo a reviewed deletion before it is sent"; spec/os/android/deferredDeletion.md, "Undo a deleted message, conversation, voicemail or contact")', () => effect {
+  for (const [written, word] of [
+    ["CALENDAR", "calendar"],
+    ["Reminder", "reminder"],
+    ["MESSAGE", "message"],
+    [" Thread ", "thread"],
+    ["VoiceMail", "voicemail"],
+    ["CONTACT", "contact"],
+    ["Queued", "queued"],
+    ["PAUSED", "paused"],
+    ["Dispatching", "dispatching"],
+    ["UNDONE", "undone"],
+    ["Deleted", "deleted"],
+    ["CONFLICT", "conflict"],
+    ["Unknown", "unknown"],
+    ["OPEN", "open"],
+    ["Expired", "expired"],
+    ["clockChanged", "clock-changed"],
+    ["Owner Changed", "owner-changed"],
+    ["OWNER_UNAVAILABLE", "owner-unavailable"],
+    ["permission.required", "permission-required"],
+    ["EVENT", "event"],
+    ["Stale", "stale"],
+    ["UNAVAILABLE", "unavailable"],
+    ["notStaged", "not-staged"],
+  ] as const) {
+    assert.strictEqual(readDeletionWord(written), word, written)
+  }
+  for (const word of ["calendar", "reminder", "message", "thread", "voicemail", "contact", "queued", "paused", "dispatching", "undone", "deleted", "conflict", "unknown", "open", "expired", "clock-changed", "owner-changed", "owner-unavailable", "permission-required", "event", "stale", "unavailable", "not-staged", "staged", "sent", "rainbow", ""]) {
+    assert.strictEqual(readDeletionWord(word), word, word)
+  }
+  assert.strictEqual(readDeletionWord(undefined), "")
+  assert.strictEqual(readDeletionWord(503), "")
+  assert.strictEqual(readDeletionWord(null), "")
+
+  assert.deepStrictEqual(
+    readDeletionPendingWords({
+      pending: [{ id: "op-1", kind: "MESSAGE", phase: "Queued", window: "OPEN", blocked: "Owner Changed", target: { id: "sms:11", row: { title: "Queued deleted thread" } } }],
+      deletedNoteOrigins: [{ kind: "EVENT", id: "op-0" }],
+    }),
+    {
+      pending: [{ id: "op-1", kind: "message", phase: "queued", window: "open", blocked: "owner-changed", target: { id: "sms:11", row: { title: "Queued deleted thread" } } }],
+      deletedNoteOrigins: [{ kind: "event", id: "op-0" }],
+    },
+  )
+  assert.strictEqual(readDeletionPendingWords("queued"), "queued")
+  assert.strictEqual(readDeletionPendingWords(null), null)
+  assert.deepStrictEqual(readDeletionPendingWords([{ kind: "MESSAGE" }]), [{ kind: "MESSAGE" }])
+
+  const pending = try parseDeletionsPending({
+    pending: [
+      { id: "op-1", kind: "MESSAGE", phase: "Queued", window: "OPEN", target: { id: "sms:11", row: { title: "Queued" } } },
+      { id: "op-2", kind: "Thread", phase: "PAUSED", window: "clockChanged", blocked: "Permission Required", target: { threadId: "thread:2" } },
+      { id: "op-3", kind: "calendar", phase: "DISPATCHING", window: "Expired", target: { row: { title: "Standup" } } },
+      { id: "op-4", kind: "CONTACT", phase: "Undone", target: { id: "1" } },
+    ],
+    deletedNoteOrigins: [{ kind: "EVENT", id: "op-0" }, { kind: "Reminder", id: "op-9" }],
+  })
+  assert.deepStrictEqual(pending.deletions.map((entry) => [entry.kind, entry.phase, entry.window, entry.hold, entry.title, entry.record]), [
+    ["MessageRecord", "Queued", "WindowOpen", "NotHeld", "Queued", "sms:11"],
+    ["ThreadRecord", "Paused", "ClockChanged", "HeldPermissionRefused", null, "thread:2"],
+    ["CalendarEvent", "Dispatching", "WindowExpired", "NotHeld", "Standup", null],
+    ["ContactRecord", "Undone", "WindowExpired", "NotHeld", null, "1"],
+  ])
+  assert.deepStrictEqual(pending.deletedOrigins, [{ kind: "event", id: "op-0" }, { kind: "reminder", id: "op-9" }])
+
+  const unknownPhase = try flip(parseDeletionsPending({ pending: [{ id: "x", kind: "calendar", phase: "sent" }] }))
+  assert.instanceOf(unknownPhase, MalformedReply)
+
+  assert.strictEqual(try receiptPhase("undo", { phase: "DELETED" }), "Deleted")
+  assert.strictEqual(try receiptPhase("undo", { phase: " undone " }), "Undone")
+  assert.strictEqual(try receiptPhase("dismiss", { phase: "Unknown" }), "UnknownOutcome")
+  const unknownReceipt = try flip(receiptPhase("undo", { phase: "rainbow" }))
+  assert.instanceOf(unknownReceipt, MalformedReply)
+
+  assert.deepStrictEqual(
+    try parseStagedDeletion("ElizaTelephony", "deleteThread", "thread", { id: "op-2", kind: "THREAD", deadline: { expiresAt: 5 } }),
+    { kind: "ThreadRecord", id: "op-2", expiresAt: 5 },
+  )
+  const otherKind = try flip(parseStagedDeletion("ElizaTelephony", "deleteThread", "thread", { id: "op-2", kind: "MESSAGE", deadline: { expiresAt: 5 } }))
+  assert.instanceOf(otherKind, MalformedReply)
+
+  assert.strictEqual(deletionReviewRefusal("STALE"), "This item changed. Review it again before deleting.")
+  assert.strictEqual(deletionReviewRefusal("Not Staged"), "Deletion was not queued. Nothing changed; review it again if you still want to delete it.")
+  assert.strictEqual(deletionReviewRefusal("UNAVAILABLE"), "Deletion review is unavailable. Open the item and try again; nothing changed.")
+  assert.strictEqual(deletionReviewRefusal("staged"), undefined)
+  assert.strictEqual(reminderDeletionRefusal(" stale "), "This reminder changed. Review it again before deleting.")
+  assert.strictEqual(reminderDeletionRefusal("notStaged"), "Deletion was not queued. Nothing changed; review it again if you still want to delete it.")
+})

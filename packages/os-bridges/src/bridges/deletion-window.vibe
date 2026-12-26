@@ -3,6 +3,9 @@ import type { DeletionHold, DeletionKind } from "../../gen/os__android__deferred
 import { clockUsable, deletionDeadline, deletionNotice, hiddenFromList, offersUndo } from "../../gen/os__android__deletionWindow.effect.vibe"
 import type { DeletionClock, DeletionDeadline, DeletionNotice, DeletionPhase, WindowState } from "../../gen/os__android__deletionWindow.ts"
 import { MalformedReply, decoded } from "./bridge.vibe"
+import { readDeletionPendingWords, readDeletionReceiptWords, readDeletionStagedWords, readDeletionWord } from "./deletion-words.vibe"
+
+export * from "./deletion-words.vibe"
 import type {
   DeferredDeletionEntry,
   DeferredDeletionsPending,
@@ -183,16 +186,16 @@ function entryOf(row: typeof WireEntry.Type): DeferredDeletionEntry {
 }
 
 export effect function parseDeletionsPending(raw: unknown): DeferredDeletionsPending!MalformedReply {
-  const read = try decoded("ElizaActionJournal", "pending", WirePending, raw)
+  const read = try decoded("ElizaActionJournal", "pending", WirePending, readDeletionPendingWords(raw))
   return { deletions: read.pending.map(entryOf), deletedOrigins: read.deletedNoteOrigins ?? [] }
 }
 
 export effect function receiptPhase(method: "undo" | "dismiss", raw: unknown): DeletionPhase!MalformedReply {
-  return PHASES[(try decoded("ElizaActionJournal", method, WireReceipt, raw)).phase]
+  return PHASES[(try decoded("ElizaActionJournal", method, WireReceipt, readDeletionReceiptWords(raw))).phase]
 }
 
 export effect function parseStagedDeletion(plugin: string, method: string, kind: StagedRecordKind, raw: unknown): StagedDeletion!MalformedReply {
-  const row = try decoded(plugin, method, WireStaged, raw)
+  const row = try decoded(plugin, method, WireStaged, readDeletionStagedWords(raw))
   if (row.kind !== kind) throw new MalformedReply({ plugin, method, issue: "The staged deletion belongs to another kind of record" })
   return { kind: KINDS[row.kind], id: row.id, expiresAt: row.deadline.expiresAt }
 }
@@ -238,7 +241,7 @@ export function deletionNoticeSignature(entries: readonly DeferredDeletionEntry[
 }
 
 export function deletionReviewRefusal(status: string): string | undefined {
-  return match (status) {
+  return match (readDeletionWord(status)) {
     when "stale": "This item changed. Review it again before deleting.";
     when "unavailable": "Deletion review is unavailable. Open the item and try again; nothing changed.";
     when "not-staged": "Deletion was not queued. Nothing changed; review it again if you still want to delete it.";
@@ -247,7 +250,7 @@ export function deletionReviewRefusal(status: string): string | undefined {
 }
 
 export function reminderDeletionRefusal(status: string): string | undefined {
-  return match (status) {
+  return match (readDeletionWord(status)) {
     when "stale": "This reminder changed. Review it again before deleting.";
     when "unavailable": "Deletion review is unavailable. Open the reminder and try again; nothing changed.";
     default: deletionReviewRefusal(status);
