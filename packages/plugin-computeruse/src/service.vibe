@@ -1173,14 +1173,29 @@ export class ComputerUseService extends Service {
         return { success: true, message: `Found ${clickables.length} clickable element(s).`, clickables, url: active?.url }
       }
       if (params.action === "wait") {
-        const html = await this.readCdpOuterHtml(wsUrl)
-        if (params.waitForText && !html.includes(params.waitForText)) {
-          return { success: false, error: `Text not present in browser DOM: ${params.waitForText}` }
+        const timeoutMs = typeof params.timeout === "number" && Number.isFinite(params.timeout)
+          ? Math.min(30_000, Math.max(0, params.timeout))
+          : 5000
+        const deadline = Date.now() + timeoutMs
+        for (;;) {
+          const html = await this.readCdpOuterHtml(wsUrl)
+          const presentOk = !params.waitForText || html.includes(params.waitForText)
+          const goneOk = !params.waitForTextGone || !html.includes(params.waitForTextGone)
+          if (presentOk && goneOk) {
+            return { success: true, message: "Browser wait condition satisfied.", url: active?.url }
+          }
+          if (signal?.aborted) {
+            return { success: false, error: "Browser wait cancelled.", url: active?.url }
+          }
+          const remainingMs = deadline - Date.now()
+          if (remainingMs <= 0) {
+            if (!presentOk) {
+              return { success: false, error: `Text not present in browser DOM: ${params.waitForText}` }
+            }
+            return { success: false, error: `Text still present in browser DOM: ${params.waitForTextGone}` }
+          }
+          await new Promise((resolve) => setTimeout(resolve, Math.min(100, remainingMs)))
         }
-        if (params.waitForTextGone && html.includes(params.waitForTextGone)) {
-          return { success: false, error: `Text still present in browser DOM: ${params.waitForTextGone}` }
-        }
-        return { success: true, message: "Browser wait condition satisfied.", url: active?.url }
       }
       return { success: false, error: `Unsupported browser action: ${String(params.action)}` }
     } catch (cause) {
