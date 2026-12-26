@@ -1,0 +1,35 @@
+// spec/core/models.md, "Admission checks the complete request without changing its source bytes"
+import { assert, describe, it } from "@effect/vitest"
+import { readClefModelSelectorWord, readDecisionAllowanceWord } from "../src/config-words.vibe"
+
+describe("One exact-literal reader for decision-model config words", () => {
+  it("reads the exact allowance and Clef selector words", () => {
+    assert.strictEqual(readDecisionAllowanceWord("true"), "allowed")
+    assert.strictEqual(readDecisionAllowanceWord(" true "), "allowed")
+    assert.strictEqual(readClefModelSelectorWord("clef-2"), "clef-2")
+    assert.strictEqual(readClefModelSelectorWord("clef-flash"), "clef-flash")
+    assert.strictEqual(readClefModelSelectorWord("clef-omni"), "clef-omni")
+    assert.strictEqual(readClefModelSelectorWord("@cf/cloudflare/clef-2"), "clef-2")
+    assert.strictEqual(readClefModelSelectorWord("@cf/cloudflare/clef-flash"), "clef-flash")
+    assert.strictEqual(readClefModelSelectorWord("@cf/cloudflare/clef-omni"), "clef-omni")
+  })
+
+  it("names nothing for a respelled, unknown or prototype word", () => {
+    assert.strictEqual(readDecisionAllowanceWord("TRUE"), undefined)
+    assert.strictEqual(readDecisionAllowanceWord("True"), undefined)
+    assert.strictEqual(readDecisionAllowanceWord("yes"), undefined)
+    assert.strictEqual(readDecisionAllowanceWord("1"), undefined)
+    assert.strictEqual(readClefModelSelectorWord("CLEF-2"), undefined)
+    assert.strictEqual(readClefModelSelectorWord("Clef-Flash"), undefined)
+    assert.strictEqual(readClefModelSelectorWord("@CF/cloudflare/clef-2"), undefined)
+    assert.strictEqual(readClefModelSelectorWord("cloudflare/clef-2"), undefined)
+    assert.strictEqual(readClefModelSelectorWord("clef_2"), undefined)
+    assert.strictEqual(readDecisionAllowanceWord("constructor"), undefined)
+    assert.strictEqual(readClefModelSelectorWord("__proto__"), undefined)
+    assert.strictEqual(readDecisionAllowanceWord(""), undefined)
+    assert.strictEqual(readDecisionAllowanceWord(undefined), undefined)
+    assert.strictEqual(readClefModelSelectorWord(null), undefined)
+    assert.strictEqual(readDecisionAllowanceWord(true), undefined)
+    assert.strictEqual(readClefModelSelectorWord(2), undefined)
+  })
+})
