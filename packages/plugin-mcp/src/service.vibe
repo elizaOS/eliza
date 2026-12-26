@@ -37,11 +37,41 @@ interface ManagedServerEntry {
   lastError?: string
 }
 
+function foldTransportWord(value: string): string {
+  return value.normalize("NFKC").trim().toLowerCase().replace(/[-_\s'/.+!?]+/gu, "")
+}
+
+// One table for every word a server config names its transport with: the
+// canonical names this plugin writes (StdioTransport, HttpTransport), the
+// type words other MCP configs write (stdio, http, streamable-http), and
+// the plain names for each (standard io, https, streamable http). A word
+// that names no transport this plugin can run -- sse and websocket
+// included, since the client speaks streamable HTTP and stdio only --
+// reads as nothing and the server is left out, as before.
+const MCP_TRANSPORT_WORDS: Readonly<Record<string, "StdioTransport" | "HttpTransport">> = {
+  stdio: "StdioTransport", stdiotransport: "StdioTransport",
+  standardio: "StdioTransport", standardinputoutput: "StdioTransport",
+  http: "HttpTransport", https: "HttpTransport",
+  httptransport: "HttpTransport", httpstransport: "HttpTransport",
+  streamablehttp: "HttpTransport", streamablehttptransport: "HttpTransport",
+}
+
+export function readMcpTransport(
+  raw: unknown,
+): "StdioTransport" | "HttpTransport" | undefined {
+  if (typeof raw !== "string") return undefined
+  const folded = foldTransportWord(raw)
+  return folded.length > 0 && Object.hasOwn(MCP_TRANSPORT_WORDS, folded)
+    ? MCP_TRANSPORT_WORDS[folded]
+    : undefined
+}
+
 function parseServerConfig(raw: unknown): McpServerConfig | undefined {
   if (!isSchemaNode(raw)) return undefined
   const enabled = typeof raw.enabled === "boolean" ? raw.enabled : true
   const serverEpoch = typeof raw.serverEpoch === "number" && Number.isSafeInteger(raw.serverEpoch) && raw.serverEpoch > 0 ? raw.serverEpoch : 1
-  if (raw.transport === "StdioTransport" || raw.type === "stdio") {
+  const transport = readMcpTransport(raw.transport) ?? readMcpTransport(raw.type)
+  if (transport === "StdioTransport") {
     if (typeof raw.command !== "string" || raw.command.trim() === "") return undefined
     const args = Array.isArray(raw.args) && raw.args.every((item): item is string => typeof item === "string") ? raw.args : []
     const env: Record<string, string> = {}
@@ -52,7 +82,7 @@ function parseServerConfig(raw: unknown): McpServerConfig | undefined {
     }
     return { transport: "StdioTransport", command: raw.command, args, env, enabled, serverEpoch }
   }
-  if (raw.transport === "HttpTransport" || raw.type === "http" || raw.type === "streamable-http") {
+  if (transport === "HttpTransport") {
     if (typeof raw.url !== "string" || raw.url.trim() === "") return undefined
     return { transport: "HttpTransport", url: raw.url, enabled, serverEpoch }
   }
