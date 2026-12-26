@@ -1,5 +1,6 @@
 // spec/codingTools/index.md, "Sandbox path policy blocks sensitive locations, pseudo-descriptors, and escapes outside configured roots"; spec/codingTools/fileSession.md, "Reading a file records its current revision and binds a resumable reference"; spec/codingTools/shellSession.md, "Background shell sessions enforce concurrency caps and monotone incremental output polling"; spec/codingTools/worktree.md, "Entering and exiting a worktree keeps the directory stack and dynamic sandbox roots in lockstep"
 import { Service, serviceContractKey, serviceOf, truncateWellFormed, type IAgentRuntime } from "@elizaos/core"
+import { isLocalYoloRuntime, isStoreBuildVariant, platformWordOf } from "../lib/coding-words.vibe"
 import { Option, Schema } from "effect"
 import { mayEditFile, mayReadFile, pathAllowed, type WorkspaceAccess } from "../../gen/codingTools.effect.vibe"
 import {
@@ -1479,12 +1480,11 @@ export class ShellService extends Service {
 }
 
 export function detectTerminalSupported(env: Readonly<Record<string, string | undefined>>): boolean {
-  const variant = (env.ELIZA_BUILD_VARIANT ?? "").trim().toLowerCase()
-  if (variant === "store") return false
-  const platform = (env.ELIZA_PLATFORM ?? "").trim().toLowerCase()
-  const mobile = platform === "android" || platform === "ios" || Boolean(env.ANDROID_ROOT || env.ANDROID_DATA)
+  if (isStoreBuildVariant(env.ELIZA_BUILD_VARIANT)) return false
+  const platform = platformWordOf(env.ELIZA_PLATFORM)
+  const mobile = platform !== undefined || Boolean(env.ANDROID_ROOT || env.ANDROID_DATA)
   if (!mobile) return true
-  return platform === "android" && (env.ELIZA_RUNTIME_MODE ?? "").trim().toLowerCase() === "local-yolo"
+  return platform === "android" && isLocalYoloRuntime(env.ELIZA_RUNTIME_MODE)
 }
 
 export const sandboxServiceKey = serviceContractKey(SANDBOX_SERVICE, (found: unknown): found is SandboxService => found instanceof SandboxService)

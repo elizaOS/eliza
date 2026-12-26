@@ -3,6 +3,7 @@ import type { ActionResult, Handled, IAgentRuntime, ProviderDataRecord, Refused 
 import { tailWellFormed, toWellFormedUnicode, truncateWellFormed } from "@elizaos/core"
 import { projectOutput } from "../../gen/codingTools.effect.vibe"
 import { FAILURE_TEXT_PREFIX, type ActionResultData, type ToolFailure } from "../types.vibe"
+import { fileOperationWordOf } from "./coding-words.vibe"
 
 export const DEFAULT_OUTPUT_MAX_LINES = 300
 export const DEFAULT_OUTPUT_MAX_BYTES = 16_384
@@ -269,7 +270,7 @@ export function preserveSummaryText(text: string): string {
 }
 
 export function summarizeFileOperation(params: Record<string, unknown>): string | undefined {
-  const action = String(params.action ?? "").toLowerCase()
+  const action = fileOperationWordOf(params.action)
   const rawPath = params.file_path ?? params.path
   const name = typeof rawPath === "string" ? basename(rawPath) : undefined
   if (!name) return undefined
