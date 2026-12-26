@@ -1,0 +1,37 @@
+// spec/drive/index.md, "Drive requests read first, upgrades to write without losing held capabilities, and scopes caches to one session and connection"
+import { assert, it } from "@effect/vitest"
+import {
+  DRIVE_READ_CAPABILITY,
+  driveCacheKey,
+  driveShouldDropCache,
+  hasDriveLink,
+  sameDriveLink,
+  type DriveAccount,
+} from "../src/index.vibe"
+
+const account: DriveAccount = {
+  configured: true,
+  connected: true,
+  reason: "connected",
+  connectionId: "conn-1",
+  googleAccountId: "owner-subject",
+  linkedAt: "2026-12-10T12:00:00.000Z",
+  grantedCapabilities: ["google.basic_identity", DRIVE_READ_CAPABILITY],
+  label: "owner@example.com",
+  email: "owner@example.com",
+}
+
+it.effect('a Drive link is the same link when linkedAt names the same instant in another ISO form (spec/drive/index.md, "Drive requests read first, upgrades to write without losing held capabilities, and scopes caches to one session and connection")', effect () => {
+  for (const linkedAt of ["2026-12-10T12:00:00Z", "2026-12-10T12:00:00+00:00", "2026-12-10T19:00:00+07:00"]) {
+    const respelled = { ...account, linkedAt }
+    assert.isTrue(hasDriveLink(respelled))
+    assert.isTrue(sameDriveLink(account, respelled))
+    assert.equal(driveCacheKey("sess-1", respelled), driveCacheKey("sess-1", account))
+    assert.isFalse(driveShouldDropCache({ sessionId: "sess-1", account }, { sessionId: "sess-1", account: respelled }))
+  }
+  const impossible = { ...account, linkedAt: "2026-02-30T12:00:00Z" }
+  assert.isFalse(hasDriveLink(impossible))
+  assert.isNull(driveCacheKey("sess-1", impossible))
+  const later = { ...account, linkedAt: "2026-12-10T12:00:01Z" }
+  assert.isFalse(sameDriveLink(account, later))
+})
