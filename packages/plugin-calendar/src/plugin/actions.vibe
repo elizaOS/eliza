@@ -572,6 +572,11 @@ function changedGuests(event: CalendarEvent, parameters: Parameters, text: strin
   const missing = removals.find(({ matched }) => matched.length === 0)
   const verdict = guestChange(unwritten === undefined, unnamed === undefined, missing === undefined)
   if (verdict !== "GuestsAsAsked") return guestsRefused(verdict, unwritten ?? unnamed?.said ?? missing?.said ?? "")
+  const ambiguous = removals.find(({ matched }) =>
+    new Set(matched.map((guest) => guest.email?.trim().toLowerCase() ?? guest.displayName ?? "")).size > 1)
+  if (ambiguous !== undefined) {
+    return { kind: "refused", text: `“${ambiguous.said}” matches more than one guest of that event, so I won't guess which one to remove. Nothing was changed.` }
+  }
   const removed = new Set(removals.flatMap(({ matched }) => matched.flatMap((guest) => guest.email === null ? [] : [guest.email.trim().toLowerCase()])))
   return { kind: "guests", attendees: [...new Set([...guestAddresses(event).filter((address) => !removed.has(address)), ...adds.map((address) => address.trim().toLowerCase())])] }
 }

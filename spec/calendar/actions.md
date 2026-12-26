@@ -437,8 +437,8 @@ hold it exactly; the agent never guesses or looks one up. A guest is removed
 only when the event has them and the owner's words name them, by their
 address, the part of it before "@", or a word of their name. A request that
 invites an address the owner did not write, removes a guest the owner did
-not name, or removes one the event does not have changes nothing and says
-which. The guests other than the owner are part of the reviewed fields and
+not name, removes one the event does not have, or names a removal that
+matches more than one guest changes nothing and says which. The guests other than the owner are part of the reviewed fields and
 their digest, and a change reads back with exactly those guests. The
 resident calendar keeps a guest's address, never their name, and emails
 nobody.
