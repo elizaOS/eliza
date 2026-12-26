@@ -11,7 +11,9 @@ import {
   readRelationships,
   recordGraphIdentity,
   relationshipsAction,
+  relationshipsContextLimit,
   relationshipsContextProvider,
+  relationshipsContextText,
   relationshipsPlugin,
   RelationshipsService,
   resolveIdentity,
@@ -152,5 +154,18 @@ it.effect(`Serialize concurrent database graph mutations so neither update is lo
   try Effect.try(() => {
     assert.strictEqual(snap.entities.length, 2)
     assert.strictEqual(snap.revision, 2)
+  })
+})
+
+it.effect(`Bound the relationships context summary to the first hundred edges (spec/relationships/index.md, "RELATIONSHIPS_CONTEXT summarizes them")`, effect () => {
+  const edges = Array.from({ length: 150 }, (_, i) => ({ edgeSpace: "owner", fromId: `e${i}`, toId: `e${i + 1}`, relation: "knows" }))
+  const text = relationshipsContextText(edges)
+  try Effect.try(() => {
+    assert.strictEqual(relationshipsContextLimit, 100)
+    assert.include(text, "- e99 -[knows]-> e100")
+    assert.notInclude(text, "- e100 -[knows]-> e101")
+    assert.include(text, "…and 50 more relationships not shown")
+    assert.strictEqual(relationshipsContextText([]), "")
+    assert.strictEqual(relationshipsContextText(edges.slice(0, 2)).split("\n").length, 3)
   })
 })

@@ -335,6 +335,16 @@ export const relationshipsAction = defineAction(relationshipsActionInstance, {
   },
 })
 
+export const relationshipsContextLimit = 100
+
+export function relationshipsContextText(edges: readonly GraphEdge[]): string {
+  if (edges.length === 0) return ""
+  const shown = edges.slice(0, relationshipsContextLimit)
+  const lines = shown.map((e) => `- ${e.fromId} -[${e.relation}]-> ${e.toId}`)
+  if (edges.length > shown.length) lines.push(`- …and ${edges.length - shown.length} more relationships not shown`)
+  return ["# Relationships", ...lines].join("\n")
+}
+
 export const relationshipsContextProvider = defineProvider(relationshipsContextProviderInstance, {
   description: "Summarizes the active tenant's entity relationships for turn planning.",
   dynamic: true,
@@ -343,10 +353,7 @@ export const relationshipsContextProvider = defineProvider(relationshipsContextP
     if (!service) return { text: "", data: { relationships: [] } }
     const tenant = tenantOf(runtime)
     const edges = await service.listRelationships(tenant)
-    const text = edges.length === 0
-      ? ""
-      : ["# Relationships", ...edges.map((e) => `- ${e.fromId} -[${e.relation}]-> ${e.toId}`)].join("\n")
-    return { text, data: { count: edges.length } }
+    return { text: relationshipsContextText(edges), data: { count: edges.length, shown: Math.min(edges.length, relationshipsContextLimit) } }
   },
 })
 
