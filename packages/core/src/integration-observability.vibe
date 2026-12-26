@@ -60,8 +60,8 @@ export interface IntegrationTelemetrySpan {
 
 const EVENT_PREFIX = "[integration]"
 
-function sanitizeToken(value: string | undefined): string | undefined {
-  if (!value) return undefined
+function sanitizeToken(value: unknown): string | undefined {
+  if (typeof value !== "string" || !value) return undefined
   const lower = value.toLowerCase()
   let normalized = ""
   let pendingUnderscore = false
@@ -85,16 +85,17 @@ function sanitizeToken(value: string | undefined): string | undefined {
 
 function inferErrorKind(error: unknown): string | undefined {
   if (error instanceof Error) {
-    const message = error.message.toLowerCase()
+    const message = typeof error.message === "string" ? error.message.toLowerCase() : ""
+    const name = typeof error.name === "string" ? error.name : ""
     if (
-      error.name === "AbortError"
-      || error.name === "TimeoutError"
+      name === "AbortError"
+      || name === "TimeoutError"
       || message.includes("timeout")
       || message.includes("timed out")
     ) {
       return "timeout"
     }
-    return sanitizeToken(error.name)
+    return sanitizeToken(name)
   }
   return typeof error === "string" ? sanitizeToken(error) : undefined
 }
@@ -122,6 +123,9 @@ export function createIntegrationTelemetrySpan(
   const now = options.now ?? Date.now
   const sink = options.sink ?? logger
   const severityForEvent = options.severityForEvent ?? defaultIntegrationSeverityPolicy
+  const boundary = meta.boundary
+  const operation = meta.operation
+  const timeoutMs = meta.timeoutMs
   const startedAt = now()
   let settled = false
 
@@ -133,12 +137,12 @@ export function createIntegrationTelemetrySpan(
     settled = true
     const event: IntegrationObservabilityEvent = {
       schema: "integration_boundary_v1",
-      boundary: meta.boundary,
-      operation: meta.operation,
+      boundary,
+      operation,
       outcome,
       durationMs: Math.max(0, now() - startedAt),
     }
-    if (typeof meta.timeoutMs === "number") event.timeoutMs = meta.timeoutMs
+    if (typeof timeoutMs === "number") event.timeoutMs = timeoutMs
     if (typeof args?.statusCode === "number") {
       event.statusCode = args.statusCode
     }
@@ -146,8 +150,14 @@ export function createIntegrationTelemetrySpan(
       const failure = args as IntegrationSpanFailureArgs | undefined
       event.errorKind = sanitizeToken(failure?.errorKind) ?? inferErrorKind(failure?.error)
     }
-    const line = `${EVENT_PREFIX} ${JSON.stringify(event)}`
-    sink[severityForEvent(event)](line)
+    const frozenEvent = Object.freeze(event)
+    const severity = severityForEvent(frozenEvent)
+    const line = `${EVENT_PREFIX} ${JSON.stringify(frozenEvent)}`
+    if (severity === "info") {
+      sink.info(line)
+    } else {
+      sink.warn(line)
+    }
   }
 
   return {
