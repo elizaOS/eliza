@@ -151,7 +151,7 @@ const USER_SERIAL = /^\d{1,19}$/
 const ICON = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/
 const isControl = (unit: number) => unit < 0x20 || unit === 0x7f
 
-schema PageOpened { status: "opened"; page: string; specific: boolean }
+const PageOpened = Schema.Struct({ status: Schema.Literal("opened"), page: Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== "")), specific: Schema.Boolean })
 schema Shade { status: "opened" | "standalone" | "permission-missing" | "unsupported" | "not-in-front" }
 schema Volume { stream: "music" | "ring" | "alarm" | "notification" | "system" | "voiceCall"; current: number; max: number }
 schema DeviceSettings { brightness: number; brightnessMode: "manual" | "automatic" | "unknown"; canWriteSettings: boolean; volumes: Volume[] }
