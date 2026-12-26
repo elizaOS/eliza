@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedPairingCodeLength } from "../src/services/pairing.vibe"
+
+it("NaN pairing code length falls back to the default", () => {
+  assert.strictEqual(boundedPairingCodeLength(Number.NaN), 8)
+  assert.strictEqual(boundedPairingCodeLength(Number.POSITIVE_INFINITY), 8)
+  assert.strictEqual(boundedPairingCodeLength(undefined), 8)
+  assert.strictEqual(boundedPairingCodeLength(6), 6)
+})
