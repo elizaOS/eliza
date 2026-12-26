@@ -328,15 +328,28 @@ export function promoteSubactionsToActions(
   parent: Action,
   options: PromoteSubactionsOptions = {},
 ): readonly Action[] {
-  const subactions = listSubactionsFromParameters(parent.parameters)
+  const declaredSubactions = listSubactionsFromParameters(parent.parameters)
+  const seenSubactions = new Set<string>()
+  const subactions = declaredSubactions.filter((sub) => {
+    const normalized = normalizeSubaction(sub)
+    if (normalized === undefined || seenSubactions.has(normalized)) return false
+    seenSubactions.add(normalized)
+    return true
+  })
   if (subactions.length === 0) return [parent]
 
   const namePrefix = options.namePrefix ?? parent.name
-  const overrides = options.overrides ?? {}
+  const overrides = new Map<string, SubactionPromotionOverrides>()
+  for (const [key, override] of Object.entries(options.overrides ?? {})) {
+    const normalized = normalizeSubaction(key)
+    if (normalized !== undefined && !overrides.has(normalized)) {
+      overrides.set(normalized, override)
+    }
+  }
 
   const virtuals: PromotedAction[] = subactions.map((sub) => {
     const subKey = sub.toLowerCase()
-    const override = overrides[subKey] ?? {}
+    const override = overrides.get(normalizeSubaction(sub) ?? subKey) ?? {}
     const virtualName = `${toUpperSnake(namePrefix)}_${toUpperSnake(sub)}`
 
     const operationDescription = override.description?.trim() || undefined
