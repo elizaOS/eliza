@@ -91,13 +91,17 @@ effect function settle(ticket: number, action: ListenerStop): Listener.Event!!Li
   const current = try (try Listener.Machine).get()
   const acting = action === "pause" ? "Pausing" : "TurningOff"
   if (!(try (try ListenerPlace).inFront()) || !Listener.canFailed(current, ticket) || current.acting !== acting) return { type: "failed", ticket }
-  return listenerReadback(ticket, try (try ImageListener).stop(action))
+  const receipt = try (try ImageListener).stop(action)
+  const latest = try (try Listener.Machine).get()
+  if (!(try (try ListenerPlace).inFront()) || !Listener.canFailed(latest, ticket) || latest.acting !== acting) return { type: "failed", ticket }
+  return listenerReadback(ticket, receipt)
 }
 
 effect function openConsent(opening: number): Listener.Event!!ListenerNeeds {
   const current = try (try Listener.Machine).get()
   const opened = Listener.canConsentAnswer(current, opening, true) && (try (try ListenerPlace).inFront()) && (try (try ImageListener).openSettings())
-  return { type: "consentAnswer", opening, opened }
+  const latest = try (try Listener.Machine).get()
+  return { type: "consentAnswer", opening, opened: opened && (try (try ListenerPlace).inFront()) && Listener.canConsentAnswer(latest, opening, true) }
 }
 
 export function listenerJob(fx: Listener.Effect): ListenerJob {

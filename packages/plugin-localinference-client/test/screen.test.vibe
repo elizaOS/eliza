@@ -296,3 +296,32 @@ it.effect(`Manage transcript consent, redaction and grants on the client machine
     ))
   }
 })
+
+it.live(`A listener answer that arrives after leaving the foreground is not shown (spec/localInference/screen/listener.md, "The screen reads the status when Privacy is opened or returns to the foreground, never during a stop, and shows only the newest answer")`, effect () => {
+  const sense: Sense = { status: listening, stops: 0, opened: true }
+  const inFront = try SubscriptionRef.make(false)
+  const place = Layer.succeed(ListenerPlace, { inFront: () => SubscriptionRef.get(inFront), inFrontChanges: SubscriptionRef.changes(inFront) })
+  const flipping: ListenerPlugin = {
+    status: () => Promise.resolve(sense.status),
+    pause: () => {
+      sense.stops += 1
+      sense.status = stoppedAs("PAUSED_USER")
+      return Effect.runPromise(SubscriptionRef.set(inFront, false)).then(() => stoppedAs("PAUSED_USER"))
+    },
+    turnOff: () => Promise.resolve(stoppedAs("OFF")),
+    openSettings: () => Effect.runPromise(SubscriptionRef.set(inFront, false)).then(() => ({ opened: sense.opened })),
+  }
+  provide Layer.provide(listenerRunning, Layer.merge(senseListener(true, flipping), place)) {
+    const listener = try VoiceListener.Machine
+    try SubscriptionRef.set(inFront, true)
+    try until(listener.changes, (state) => VoiceListener.shown(state) === "Listening")
+    try listener.send({ type: "pause" })
+    const backgrounded = try until(listener.changes, (state) => state.acting === "NoAct")
+    try Effect.try(() => assert.deepStrictEqual([VoiceListener.shown(backgrounded) === "Paused", sense.stops], [false, 1]))
+    try SubscriptionRef.set(inFront, true)
+    try until(listener.changes, (state) => VoiceListener.shown(state) === "Paused")
+    try listener.send({ type: "openConsent" })
+    const handedOff = try until(listener.changes, (state) => state.consentScreen.status !== "Loading")
+    try Effect.try(() => assert.strictEqual(handedOff.consentScreen.status, "Failed"))
+  }
+})
