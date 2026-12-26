@@ -217,10 +217,15 @@ function isPublicHttpsUrl(url: URL): boolean {
     && (literalFamily === 0 || isPublicInternetAddress(hostname, literalFamily))
 }
 
-function hasAuthorityUserinfoMarker(value: string): boolean {
-  const schemeSep = value.indexOf("://")
-  if (schemeSep < 0) return false
-  const rest = value.slice(schemeSep + 3)
+export function hasAuthorityUserinfoMarker(value: string): boolean {
+  let start = 0
+  let end = value.length
+  while (start < end && value.charCodeAt(start) <= 0x20) start += 1
+  while (end > start && value.charCodeAt(end - 1) <= 0x20) end -= 1
+  const normalized = value.slice(start, end).replace(/[\t\n\r]+/g, "")
+  const scheme = /^[a-z][a-z0-9+.-]*:[/\\]*/i.exec(normalized)
+  if (!scheme) return false
+  const rest = normalized.slice(scheme[0].length)
   const authorityEnd = rest.search(/[/?#\\]/)
   const authority = authorityEnd < 0 ? rest : rest.slice(0, authorityEnd)
   return authority.includes("@")
