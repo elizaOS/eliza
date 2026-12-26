@@ -3,6 +3,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { drainProviderEvents, webhookPath } from "../src/billing/provider-events.vibe"
 import { observeSubscription, reconcileSubscription } from "../src/billing/subscriptions.vibe"
 import { addCredits, stepFunds } from "../src/billing/funds.vibe"
+import { closePeriods, openGrantMonths } from "../src/billing/allowance.vibe"
 import { refusalBody } from "../src/http/refusal.vibe"
 import { activateFundingLease, activateSpeechDay, applyFundingReceipt, applyMapsFundingReturn, applySpeechDayReceipt, claimSpeechDay, fenceFundingLease, holdRows, issueFundingLease, lockDirectSpeechDay, markDispatched, periodRows, releaseFundingLease, releaseSpeechDay, renderHoldKey, renewFundingLease, reserve, reserveMapsFromLeaseIn, settle, sweepHolds, type FundingReceipt, type HoldOwner, type HoldKey, type MapsFundingReturn } from "../src/shared/metering.vibe"
 import { stepRow } from "../src/store/rows.vibe"
@@ -644,3 +645,26 @@ it.live('Follow the verified Checkout and scope shared charge events (spec/cloud
       [[{ status: "open" }], [{ status: "clawed_back" }], [{ status: "open" }], [{ status: "clawed_back" }], [{ status: "open" }]])
   })
 }), 90_000)
+
+it.live('A paid plan superseding a grant closes only the started month, while revoking closes every month (spec/cloud/billing/allowance.md, "A period closes early when its subscription ends, or when a paid plan supersedes or support revokes its grant")', () => scoped(effect {
+  const cloud = try testCloud()
+  const superseded = "org-grant-superseded-future"
+  const revoked = "org-grant-revoked-future"
+  try organization(cloud, superseded)
+  try organization(cloud, revoked)
+  const now = try Clock.currentTimeMillis
+  try cloud.store.transaction(effect (tx) => {
+    try openGrantMonths(tx, superseded, { id: "grant-superseded-future", planKey: "ProMonthly", effectiveFrom: now, effectiveUntil: null }, now)
+    try closePeriods(tx, superseded, { kind: "SupersededByPaid" }, now)
+  })
+  try cloud.store.transaction(effect (tx) => {
+    try openGrantMonths(tx, revoked, { id: "grant-revoked-future", planKey: "ProMonthly", effectiveFrom: now, effectiveUntil: null }, now)
+    try closePeriods(tx, revoked, { kind: "GrantRevoked", grantId: "grant-revoked-future" }, now)
+  })
+  const supersededStatuses = try sql(cloud, "SELECT status FROM allowance_periods WHERE organization_id = $1 ORDER BY period_start", [superseded])
+  const revokedStatuses = try sql(cloud, "SELECT status FROM allowance_periods WHERE organization_id = $1 ORDER BY period_start", [revoked])
+  try check(() => {
+    assert.deepStrictEqual(supersededStatuses, [{ status: "closed" }, { status: "open" }, { status: "open" }])
+    assert.deepStrictEqual(revokedStatuses, [{ status: "closed" }, { status: "closed" }, { status: "closed" }])
+  })
+}))
