@@ -1,0 +1,28 @@
+import { assert, describe, it } from "@effect/vitest"
+import { normalizeCaptionText } from "../src/index.vibe"
+
+describe("Caption timestamps with short fractions (spec/video/index.md, \"Manual English captions outrank automatic English captions and audio\")", () => {
+  it("drops cue timing lines whose fraction is centiseconds, deciseconds, or absent, keeping only spoken lines", () => {
+    const centisecondSrt = [
+      "1",
+      "00:00:01,00 --> 00:00:03,00",
+      "Hello world",
+      "",
+      "2",
+      "00:00:03,50 --> 00:00:05,00",
+      "Second line",
+      "",
+    ].join("\n")
+    assert.strictEqual(normalizeCaptionText(centisecondSrt), "Hello world Second line")
+    assert.strictEqual(normalizeCaptionText("WEBVTT\n\n00:01.0 --> 00:03.0\nHello world\n"), "Hello world")
+    assert.strictEqual(normalizeCaptionText("1\n00:00:01 --> 00:00:03\nHello world\n"), "Hello world")
+    assert.strictEqual(
+      normalizeCaptionText("1\n00:00:01,000 --> 00:00:03,000\nTurn left --> then right\n"),
+      "Turn left --> then right",
+    )
+    assert.strictEqual(
+      normalizeCaptionText("WEBVTT\n\n00:00:01.000 --> 00:00:03.000\n<00:00:01.50>Hello <00:00:02>world\n"),
+      "Hello world",
+    )
+  })
+})
