@@ -38,10 +38,14 @@ function textOf(params: unknown): string | undefined {
   return typeof params === "object" && "text" in params && typeof params.text === "string" ? params.text : undefined
 }
 
-function audioOf(params: unknown): Uint8Array | undefined {
+async function audioOf(params: unknown): Promise<Uint8Array | undefined> {
   if (params instanceof Uint8Array) return params
+  if (params instanceof Blob) return new Uint8Array(await params.arrayBuffer())
   if (typeof params !== "object" || params === null || !("audio" in params)) return undefined
-  return params.audio instanceof Uint8Array ? params.audio : params.audio instanceof ArrayBuffer ? new Uint8Array(params.audio) : undefined
+  if (params.audio instanceof Uint8Array) return params.audio
+  if (params.audio instanceof ArrayBuffer) return new Uint8Array(params.audio)
+  if (params.audio instanceof Blob) return new Uint8Array(await params.audio.arrayBuffer())
+  return undefined
 }
 
 function scrubParamsOf(params: unknown): PiiScrubParams | undefined {
@@ -90,8 +94,8 @@ function registerHandlers(runtime: IAgentRuntime, launch: LaunchDocument, models
     const text = textOf(params)
     return text === undefined ? Promise.reject(new SpeechInputRefused({ reason: "empty-text" })) : serve(speakLocally(text), params)
   }, localInferenceProvider, localPriority, { local: true })
-  runtime.registerModel(ModelType.TRANSCRIPTION, (_agent, params: unknown) => {
-    const audio = audioOf(params)
+  runtime.registerModel(ModelType.TRANSCRIPTION, async (_agent, params: unknown) => {
+    const audio = await audioOf(params)
     return audio === undefined ? Promise.reject(new SpeechInputRefused({ reason: "not-wav" })) : serve(transcribeLocally(audio), params)
   }, localInferenceProvider, localPriority, { local: true })
 }
