@@ -817,9 +817,22 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
 
   effect function page(accountId: string, channel: string, method: string, fields: Readonly<Record<string, string | number | undefined>>, scope?: HistoryScope): SlackMessagesPage!(SlackFailure | SlackNoAccount) {
     const cache = cacheOf(accountId)
-    const answer = try accounts.withToken(accountId, (account) => Effect.map(readCall(account, method, fields, MessagesPage), (found) => ({ found, owner: account.userId })), scope?.connection)
-    if (caches.get(accountId) !== cache) throw new SlackLost({ stage: "interrupted" })
-    const rows = scope === undefined ? answer.found.messages : answer.found.messages.filter(message => message.user === scope.sender && message.user !== answer.owner)
+    const wanted = typeof fields.limit === "number" ? fields.limit : pageSize
+    const collected: SlackMessageRecord[] = []
+    let owner = ""
+    let cursor = fields.cursor
+    let next: string | undefined
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      const answer = try accounts.withToken(accountId, (account) => Effect.map(readCall(account, method, scope === undefined ? fields : { ...fields, cursor, limit: pageSize }, MessagesPage), (found) => ({ found, owner: account.userId })), scope?.connection)
+      if (caches.get(accountId) !== cache) throw new SlackLost({ stage: "interrupted" })
+      owner = answer.owner
+      const batch = scope === undefined ? answer.found.messages : answer.found.messages.filter(message => message.user === scope.sender && message.user !== answer.owner)
+      collected.push(...batch)
+      next = answer.found.response_metadata?.next_cursor ?? undefined
+      if (scope === undefined || collected.length >= wanted || next === undefined || next === "" || next === cursor) break
+      cursor = next
+    }
+    const rows = scope === undefined ? collected : collected.slice(0, wanted)
     const people = try safeDirectory(accountId)
     const needsChannels = rows.some((message) =>
       hasBareChannelMention(fallbackMessageText(message))
@@ -827,8 +840,7 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
       || (message.blocks !== undefined && message.blocks !== null && message.blocks.length > 0))
     const channels = needsChannels ? try channelMap(accountId) : new Map<string, SlackConversation>()
     if (caches.get(accountId) !== cache) throw new SlackLost({ stage: "interrupted" })
-    const messages = rows.map((message) => buildMessageView(accountId, channel, answer.owner, message, people, channels))
-    const next = answer.found.response_metadata?.next_cursor ?? undefined
+    const messages = rows.map((message) => buildMessageView(accountId, channel, owner, message, people, channels))
     return { messages, ...(next === undefined || next === "" ? {} : { nextCursor: next }) }
   }
 
