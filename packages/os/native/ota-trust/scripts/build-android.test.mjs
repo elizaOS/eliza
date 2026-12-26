@@ -24,7 +24,7 @@ function fixture(t) {
     `#!${process.execPath}
 const fs=require('node:fs');
 const args=process.argv.slice(2);
-fs.appendFileSync(process.env.TRACE,JSON.stringify({args,cwd:process.cwd(),ndk:process.env.ANDROID_NDK_HOME,toolchain:process.env.GOTOOLCHAIN})+'\\n');
+fs.appendFileSync(process.env.TRACE,JSON.stringify({args,cwd:process.cwd(),ndk:process.env.ANDROID_NDK_HOME,toolchain:process.env.GOTOOLCHAIN,path:process.env.PATH})+'\\n');
 if(args[0]==='env'){console.log(process.env.GO_VERSION||'go1.27.1');process.exit(0);}
 const output=args[args.indexOf('-o')+1];
 fs.writeFileSync(output,args[0]==='build'?'gobind':'new-aar');
@@ -129,4 +129,20 @@ test("prerelease NDK revision must be explicit", (t) => {
   assert.throws(() => buildAndroidTrust(f), /requires NDK/);
   f.toolchain.ndkRevision = "29.0.13113456-beta1";
   assert.equal(buildAndroidTrust(f), f.output);
+});
+
+test("an empty PATH entry puts no current directory on the tool PATH", (t) => {
+  const f = fixture(t);
+  f.env.PATH = `${path.join(f.root, "bin")}${path.delimiter}`;
+  assert.equal(buildAndroidTrust(f), f.output);
+  const calls = fs
+    .readFileSync(f.trace, "utf8")
+    .trim()
+    .split("\n")
+    .map(JSON.parse);
+  for (const call of calls.slice(1))
+    assert.ok(
+      call.path.split(path.delimiter).every((entry) => entry !== ""),
+      call.path,
+    );
 });

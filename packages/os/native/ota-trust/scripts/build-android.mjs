@@ -66,7 +66,7 @@ export function buildAndroidTrust({
     buildEnv.PATH = [
       temporary,
       path.join(env.JAVA_HOME, "bin"),
-      env.PATH || "",
+      ...(env.PATH || "").split(path.delimiter).filter(Boolean),
     ].join(path.delimiter);
     const run = (args) =>
       execFileSync("go", args, {
