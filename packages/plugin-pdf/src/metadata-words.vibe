@@ -1,0 +1,26 @@
+// spec/pdf/index.md, "Story: Read text and metadata from a PDF"
+
+const metadataWords: ReadonlyMap<string, string> = new Map([
+  ["title", "Title"],
+  ["author", "Author"],
+  ["subject", "Subject"],
+  ["keywords", "Keywords"],
+  ["creator", "Creator"],
+  ["producer", "Producer"],
+  ["creationdate", "CreationDate"],
+  ["moddate", "ModDate"],
+  ["pdfformatversion", "PDFFormatVersion"],
+])
+
+export function readPdfMetadataWord(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./,+]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return metadataWords.get(folded) ?? metadataWords.get(folded.replace(/_/gu, "")) ?? trimmed
+}

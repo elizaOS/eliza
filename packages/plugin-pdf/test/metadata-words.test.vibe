@@ -1,0 +1,78 @@
+// spec/pdf/index.md, "Story: Read text and metadata from a PDF"
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime } from "@elizaos/core"
+import { PdfService } from "../src/index.vibe"
+import { readPdfMetadataWord } from "../src/metadata-words.vibe"
+
+module node {
+  /** @throws {never} */
+  export function buildPdf(infoEntries: string): Uint8Array {
+    const objects = [
+      "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+      "2 0 obj\n<< /Type /Pages /Kids [5 0 R] /Count 1 >>\nendobj\n",
+      "3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+      `4 0 obj\n<< ${infoEntries} >>\nendobj\n`,
+      "5 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 6 0 R >>\nendobj\n",
+    ]
+    const stream = "BT\n/F1 12 Tf\n72 720 Td\n(Hello) Tj\nET\n"
+    objects.push(`6 0 obj\n<< /Length ${Buffer.byteLength(stream, "utf8")} >>\nstream\n${stream}endstream\nendobj\n`)
+    const header = "%PDF-1.4\n"
+    let offset = Buffer.byteLength(header, "utf8")
+    const offsets = [0]
+    for (const obj of objects) {
+      offsets.push(offset)
+      offset += Buffer.byteLength(obj, "utf8")
+    }
+    const xref = `xref\n0 ${offsets.length}\n` + offsets.map((at) => `${String(at).padStart(10, "0")} 00000 n \n`).join("")
+    const trailer = `trailer\n<< /Size ${offsets.length} /Root 1 0 R /Info 4 0 R >>\nstartxref\n${offset}\n%%EOF\n`
+    return Uint8Array.from(Buffer.from(header + objects.join("") + xref + trailer, "utf8"))
+  }
+}
+import { buildPdf } from node
+
+it('One reader for the nine metadata words a PDF info dictionary carries (spec/pdf/index.md, "Story: Read text and metadata from a PDF")', async () => {
+  for (const [written, word] of [
+    ["title", "Title"],
+    ["TITLE", "Title"],
+    ["/title", "Title"],
+    ["author", "Author"],
+    ["AUTHOR", "Author"],
+    ["subject", "Subject"],
+    ["keywords", "Keywords"],
+    ["key-words", "Keywords"],
+    ["creator", "Creator"],
+    ["CREATOR", "Creator"],
+    ["producer", "Producer"],
+    ["creationDate", "CreationDate"],
+    ["creation_date", "CreationDate"],
+    ["CREATIONDATE", "CreationDate"],
+    ["modDate", "ModDate"],
+    ["mod-date", "ModDate"],
+    ["pdfFormatVersion", "PDFFormatVersion"],
+    ["pdf_format_version", "PDFFormatVersion"],
+    ["PDFFORMATVERSION", "PDFFormatVersion"],
+  ] as const) assert.strictEqual(readPdfMetadataWord(written), word)
+  for (const word of ["Title", "Author", "Subject", "Keywords", "Creator", "Producer", "CreationDate", "ModDate", "PDFFormatVersion"])
+    assert.strictEqual(readPdfMetadataWord(word), word)
+  assert.strictEqual(readPdfMetadataWord("  Title  "), "Title")
+  assert.strictEqual(readPdfMetadataWord("  sideways  "), "sideways")
+  assert.strictEqual(readPdfMetadataWord("Trapped"), "Trapped")
+  assert.strictEqual(readPdfMetadataWord("__proto__"), "__proto__")
+  assert.strictEqual(readPdfMetadataWord("constructor"), "constructor")
+  assert.strictEqual(readPdfMetadataWord(""), "")
+  assert.strictEqual(readPdfMetadataWord(undefined), undefined)
+
+  const runtime = new AgentRuntime({ enableAutonomy: false })
+  const service = await PdfService.start(runtime)
+  const pdf = buildPdf("/title (Field Guide) /AUTHOR (Ada Lovelace) /subject (Verification) /key-words (pdf,text) /creator (Fixture) /producer (Builder) /creation_date (D:20261220000000Z) /modDate (D:20261221000000Z) /Trapped (False)")
+  const extracted = await service.extractText(pdf)
+  assert.strictEqual(extracted.metadata.title, "Field Guide")
+  assert.strictEqual(extracted.metadata.author, "Ada Lovelace")
+  assert.strictEqual(extracted.metadata.subject, "Verification")
+  assert.strictEqual(extracted.metadata.keywords, "pdf,text")
+  assert.strictEqual(extracted.metadata.creator, "Fixture")
+  assert.strictEqual(extracted.metadata.producer, "Builder")
+  assert.strictEqual(extracted.metadata.creationDate, "D:20261220000000Z")
+  assert.strictEqual(extracted.metadata.modificationDate, "D:20261221000000Z")
+  assert.strictEqual(extracted.metadata.pdfFormatVersion, "1.4")
+})

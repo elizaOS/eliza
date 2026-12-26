@@ -1,6 +1,7 @@
 // spec/pdf/index.md, "Story: Read text and metadata from a PDF"; spec/pdf/index.md, "Story: Extract a complete document while my request is active"
 import { ModelType, Service, ServiceType, type IAgentRuntime, type Plugin } from "@elizaos/core"
 import { Machine, machine, normalizedPdfLast, validPdfWindow, type PdfRead, type PdfReadMode, type TextRun } from "../gen/pdf.effect.vibe"
+import { readPdfMetadataWord } from "./metadata-words.vibe"
 
 module node {
   import { getDocumentProxy, renderPageAsImage } from "unpdf"
@@ -69,20 +70,31 @@ function readInfoText(info: Record<string, unknown>, key: string): string | unde
   return trimmed === "" ? undefined : trimmed
 }
 
+function readInfoField(info: Record<string, unknown>, key: string): string | undefined {
+  const exact = readInfoText(info, key)
+  if (exact !== undefined) return exact
+  for (const [written, value] of Object.entries(info)) {
+    if (readPdfMetadataWord(written) !== key) continue
+    const read = readInfoText({ [written]: value }, written)
+    if (read !== undefined) return read
+  }
+  return undefined
+}
+
 function normalizeMetadata(raw: unknown): PdfDocumentMetadata {
   if (typeof raw !== "object" || raw === null || !("info" in raw)) return {}
   const infoValue = (raw as { readonly info?: unknown }).info
   if (typeof infoValue !== "object" || infoValue === null) return {}
   const info = infoValue as Record<string, unknown>
-  const title = readInfoText(info, "Title")
-  const author = readInfoText(info, "Author")
-  const subject = readInfoText(info, "Subject")
-  const keywords = readInfoText(info, "Keywords")
-  const creator = readInfoText(info, "Creator")
-  const producer = readInfoText(info, "Producer")
-  const creationDate = readInfoText(info, "CreationDate")
-  const modificationDate = readInfoText(info, "ModDate")
-  const pdfFormatVersion = readInfoText(info, "PDFFormatVersion")
+  const title = readInfoField(info, "Title")
+  const author = readInfoField(info, "Author")
+  const subject = readInfoField(info, "Subject")
+  const keywords = readInfoField(info, "Keywords")
+  const creator = readInfoField(info, "Creator")
+  const producer = readInfoField(info, "Producer")
+  const creationDate = readInfoField(info, "CreationDate")
+  const modificationDate = readInfoField(info, "ModDate")
+  const pdfFormatVersion = readInfoField(info, "PDFFormatVersion")
   return {
     ...(title !== undefined ? { title } : {}),
     ...(author !== undefined ? { author } : {}),
