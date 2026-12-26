@@ -16,6 +16,7 @@ import { type Columns } from "../store/rows.vibe"
 import { cancelUnleasedSuccessor, currentGrant, decodeGrant, endKey, fileCarried, inspectKey, isDirectTokenGrant, keyExpiresAt, phaseColumn, stepGrant, supersedeGrant } from "./grants.vibe"
 import { activateLease, admitLeaseRefresh, bearerToken, endLease, endLeasesOf, leaseRefreshExpiresIn, leaseRefreshPattern, leaseRefusedOr, moveLease, offerLease, type LeaseRefresh } from "../identity/sessions.vibe"
 import { admitClient, parseReturn, readRegistry, servedEnvironment } from "./registry.vibe"
+import { environmentWord, wireEnvironmentWord } from "./environment-words.vibe"
 
 const pkceText = /^[A-Za-z0-9._~-]{43,128}$/
 const challengeText = /^[A-Za-z0-9_-]{43}$/
@@ -94,8 +95,10 @@ function bindingOf(registration: Registration): ClientBinding {
 }
 
 function requestOf(body: { readonly clientId: string; readonly environment: "production" | "staging"; readonly redirectUri: string }): ClientRequest {
+  const environment = environmentWord(body.environment)
+  if (environment === undefined) throw refused("InvalidClient")
   const url = parseReturn(body.redirectUri)
-  return { clientId: body.clientId, environment: body.environment === "production" ? "Production" : "Staging", redirect: url === undefined ? { tag: "NoRedirect" } : { tag: "ClaimsReturn", purpose: "SignInPurpose", url } }
+  return { clientId: body.clientId, environment, redirect: url === undefined ? { tag: "NoRedirect" } : { tag: "ClaimsReturn", purpose: "SignInPurpose", url } }
 }
 
 effect function admission(tx: Tx, request: ClientRequest) {
@@ -315,9 +318,11 @@ export effect function acknowledgeGrant(tx: Tx, body: typeof AckBody.Type) {
   const admitted = try storedAdmission(tx, before)
   const snapshot = before.client
   if (snapshot.tag !== "BoundClient") throw refused("CredentialProofInvalid")
+  const snapshotEnvironment = wireEnvironmentWord(snapshot.environment)
+  if (snapshotEnvironment === undefined) throw refused("CredentialProofInvalid")
   const matches = bindingMatches(before, {
     clientId: body.clientId ?? snapshot.clientId,
-    environment: body.environment ?? (snapshot.environment === "Production" ? "production" : "staging"),
+    environment: body.environment ?? snapshotEnvironment,
     redirectUri: body.redirectUri ?? snapshot.signInReturn.origin + snapshot.signInReturn.path
   })
   const proofMatches = matches && sameText(tokenDigest(body.secret), toText(row.secret_digest) ?? "")

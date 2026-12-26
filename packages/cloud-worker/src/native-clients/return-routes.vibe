@@ -1,7 +1,8 @@
 // spec/cloud/returnPages.md, "Story: Bring me back to the app when its link did not open"; spec/cloud/returnPages.md, "Story: Tell a payer the checkout ended"
 import { answerAt, connectedOnCloud, pageHeaders, payerPath, readOf, type Page, type PageAnswer, type PagePurpose } from "../../gen/cloud__returnPages.effect.vibe"
 import type { ReturnPurpose } from "../../gen/cloud__nativeClients__registry.effect.vibe"
-import { Refused } from "../http/refusal.vibe"
+import { Refused, refused } from "../http/refusal.vibe"
+import { environmentWord } from "./environment-words.vibe"
 import type { Route, RouteContext } from "../http/routes.vibe"
 import { forwardScriptHash, pageFile, pageSlots, styleHashes, type PageSlot, type PageTemplate } from "../pages/forward-script.vibe"
 import { PageTemplates } from "../pages/templates.vibe"
@@ -82,7 +83,8 @@ effect function servePage(context: RouteContext) {
   const onWeb = forwardedOrigin(context) === web
   const registry = onWeb ? (try Store).transaction((tx) => readRegistry(tx)) catch () => undefined : []
   const path = new URL(context.request.url, api).pathname
-  const served = deployment.environment === "production" ? "Production" : "Staging"
+  const served = environmentWord(deployment.environment)
+  if (served === undefined) throw refused("ServiceUnavailable")
   const read = readOf(registry === undefined ? [] : [...registry], registry !== undefined)
   const answer = answerAt(rowOf(deployment.settings.name, deployment.settings), read, served, { origin: onWeb ? web : api, path }, context.query.get("outcome") ?? "")
   return try pageResponse(answer)
