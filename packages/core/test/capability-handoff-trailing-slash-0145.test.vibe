@@ -1,0 +1,9 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { capabilityHandoffTargetAgentId } from "../src/capability-catalog.vibe"
+
+it("reads a capability handoff target past its trailing slash", () => {
+  assert.strictEqual(capabilityHandoffTargetAgentId("/cloud/agents/agent-1/"), "agent-1")
+  assert.strictEqual(capabilityHandoffTargetAgentId("/cloud/agents/agent-1"), "agent-1")
+  assert.strictEqual(capabilityHandoffTargetAgentId("/cloud/agents/agent-1/extra"), null)
+})

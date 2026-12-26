@@ -131,7 +131,7 @@ function boundedHandoffText(value: unknown, maximum: number): string | null {
 }
 
 export function capabilityHandoffTargetAgentId(href: string): string | null {
-  const match = /^\/cloud\/agents\/([^/?#]+)$/.exec(href)
+  const match = /^\/cloud\/agents\/([^/?#]+)\/?$/.exec(href)
   if (!match) return null
   try {
     const decoded = decodeURIComponent(match[1])
