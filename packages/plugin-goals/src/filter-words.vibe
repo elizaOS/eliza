@@ -1,0 +1,26 @@
+// spec/goals/index.md, "Only the owner's goals are returned in the selected status group"
+import type { GoalViewFilter } from "../gen/goals.effect.vibe"
+
+export const goalFilterNames = ["active", "archived", "all"] as const
+export type GoalFilterName = typeof goalFilterNames[number]
+
+const namedFilters: Readonly<Record<string, GoalViewFilter>> = {
+  active: "ActiveGoals",
+  active_goals: "ActiveGoals",
+  activegoals: "ActiveGoals",
+  archived: "ArchivedGoals",
+  archived_goals: "ArchivedGoals",
+  archivedgoals: "ArchivedGoals",
+  all: "AllGoals",
+  all_goals: "AllGoals",
+  allgoals: "AllGoals",
+}
+
+const invisible = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/u
+
+export function readGoalFilterName(value: unknown): GoalViewFilter | undefined {
+  if (typeof value !== "string") return undefined
+  if (invisible.test(value)) return undefined
+  const word = value.trim().toLowerCase()
+  return Object.hasOwn(namedFilters, word) ? namedFilters[word] : undefined
+}
