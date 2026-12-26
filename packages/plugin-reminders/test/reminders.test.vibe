@@ -777,3 +777,30 @@ it.effect("Capping a reminder title, notes or list name does not split an astral
     ["a".repeat(239), "b".repeat(1999), "c".repeat(79)],
   ))
 })
+
+it.effect("A reminder patch that changes nothing keeps its revision (spec/reminders/lists.md, \"Story: Keep my reminder lists on the agent\")", () => effect {
+  const scheduled = scheduler()
+  const phone = phoneOver(scratch(), scheduled.port)
+  const seen = try tryPromise(async () => {
+    const list = (await phone.call("POST", "/api/reminders/lists", { name: "Errands", color: "green", icon: "shopping" })).body.list as { readonly id: string; readonly updatedAtMs: number }
+    const created = itemOf(await phone.call("POST", "/api/reminders/items", { title: "Buy milk", listId: list.id, dueDate: "2026-12-01", dueMinute: 18 * 60, alertMinutes: 0 }))
+    const before = bodySnapshot(await phone.call("GET", "/api/reminders"))
+    phone.clock.ms += 60_000
+    const empty = await phone.call("PATCH", `/api/reminders/items/${created.id}`, { expectedRevision: created.revision })
+    const sameTitle = await phone.call("PATCH", `/api/reminders/items/${created.id}`, { title: created.title, expectedRevision: created.revision })
+    const sameList = await phone.call("PATCH", `/api/reminders/lists/${list.id}`, { name: "Errands", color: "green", icon: "shopping" })
+    const after = bodySnapshot(await phone.call("GET", "/api/reminders"))
+    const changed = await phone.call("PATCH", `/api/reminders/items/${created.id}`, { title: "Buy oat milk", expectedRevision: created.revision })
+    return {
+      statuses: [empty.status, sameTitle.status, sameList.status, changed.status],
+      version: [before.version, after.version],
+      item: after.items.find((item) => item.id === created.id),
+      list: after.lists.find((entry) => entry.id === list.id),
+      changedRevision: itemOf(changed).revision,
+    }
+  })
+  try Effect.try(() => assert.deepStrictEqual(
+    [seen.statuses, seen.version, seen.item?.revision, seen.item?.updatedAtMs, seen.list?.updatedAtMs, seen.changedRevision],
+    [[200, 200, 200, 200], [seen.version[0], seen.version[0]], seen.item?.revision, start, start, (seen.item?.revision ?? 0) + 1],
+  ))
+})
