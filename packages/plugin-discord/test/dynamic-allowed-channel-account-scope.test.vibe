@@ -1,0 +1,30 @@
+import { assert, it } from "@effect/vitest"
+import { DiscordService } from "../src/index.vibe"
+
+it.effect("a dynamically allowed Discord channel is allowed only for the account it was added to", () => effect {
+  const service = new DiscordService()
+  const channelId = "800000000000000001"
+  for (const accountId of ["acct-a", "acct-b"]) {
+    service.pool.set(accountId, {
+      accountId,
+      account: {} as never,
+      client: null,
+      settings: {} as never,
+      allowedChannelIds: ["800000000000000002"],
+      dynamicChannelIds: new Set(),
+      clientReadyPromise: null,
+      loginFailed: false,
+      connected: true,
+      epoch: 0,
+    } as never)
+  }
+  assert.isFalse(service.isChannelAllowed(channelId, "acct-a"))
+  assert.isTrue(service.addAllowedChannel(channelId, "acct-a"))
+  assert.isTrue(service.isChannelAllowed(channelId, "acct-a"))
+  assert.isFalse(service.isChannelAllowed(channelId, "acct-b"))
+  assert.isFalse(service.getAllowedChannels("acct-b").includes(channelId))
+  assert.isFalse(service.removeAllowedChannel(channelId, "acct-b"))
+  assert.isTrue(service.isChannelAllowed(channelId, "acct-a"))
+  assert.isTrue(service.removeAllowedChannel(channelId, "acct-a"))
+  assert.isFalse(service.isChannelAllowed(channelId, "acct-a"))
+})
