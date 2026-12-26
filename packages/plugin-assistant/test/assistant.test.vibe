@@ -692,6 +692,10 @@ it.effect('A goal checks in on its cadence, a dismissed check-in stays gone, an 
       try changeGoal({ op: "rename", target: "Sleep by eleven", title: " " }, "g15"),
     ]
     const blank = try changeGoal({ op: "create", title: " ", cadence: "none" }, "g15b")
+    try changeGoal({ op: "create", title: "Stretch daily", cadence: "none" }, "g15c")
+    try changeGoal({ op: "rename", target: "Stretch daily", title: "Stretch nightly" }, "g15c")
+    const recreated = try changeGoal({ op: "create", title: "Stretch daily", cadence: "none" }, "g15c")
+    try equal([recreated.success, (try listGoals()).filter(({ record }) => record.title.startsWith("Stretch")).map(({ record }) => record.title).sort()], [true, ["Stretch daily", "Stretch nightly"]])
     const listed = try changeGoal({ op: "list" }, "g16")
     try equal({ both: both.map(({ success }) => success), renames: renames.map(outcomeOf).map(({ success, text, outcome }) => [success, success ? text : outcome]), blank: [outcomeOf(blank).success, outcomeOf(blank).outcome ?? null], listed: listed.text }, {
       both: [true, true],

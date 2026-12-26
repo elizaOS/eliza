@@ -217,7 +217,10 @@ export effect function changeGoal(input: unknown, messageId: string) {
         : { success: true, text: `"${same.record.title}" is already one of your goals.`, data: { goalId: same.record.goalId, outcome: "existing" } } satisfies ActionResult
     }
     const titleId = try Effect.orDie(Effect.try(() => stringToUuid(titleKey(title))))
-    const record: GoalRecord = { goalId: `goal-${messageId}-${titleId}`, title, description: request.description ?? "", cadence: request.cadence, tasks: {}, generations: {}, lastFired: 0, log: [] }
+    const kept = (try readRecord(indexKey, decodeIndex))?.goals ?? []
+    let goalId = `goal-${messageId}-${titleId}`
+    for (let suffix = 2; kept.some((goal) => goal.goalId === goalId && titleKey(goal.title) !== titleKey(title)); suffix++) goalId = `goal-${messageId}-${titleId}-${suffix}`
+    const record: GoalRecord = { goalId, title, description: request.description ?? "", cadence: request.cadence, tasks: {}, generations: {}, lastFired: 0, log: [] }
     const checkins = cadenceSlots(cadences[request.cadence]).length
     return try changed(record, { type: "createGoal", cadence: cadences[request.cadence] }, `${key}:${titleId}`,
       `Saved the goal "${title}"${checkins === 0 ? "" : request.cadence === "daily" ? ", with morning and evening check-ins" : ", with a weekly check-in"}.`,
