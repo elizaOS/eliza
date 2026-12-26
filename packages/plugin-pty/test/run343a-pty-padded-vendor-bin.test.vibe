@@ -1,0 +1,32 @@
+import { assert, describe, it } from "@effect/vitest"
+import { buildClaudeCliSpec, buildCodexCliSpec } from "../src/index.vibe"
+
+describe("vendor CLI spec padded bin path", () => {
+  it.effect("spawns the vendor CLI its padded bin path names", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(
+        buildClaudeCliSpec({ cwd: "/tmp", binPath: " /usr/local/bin/claude " }).command,
+        "/usr/local/bin/claude",
+      )
+      assert.strictEqual(
+        buildCodexCliSpec({ cwd: "/tmp", binPath: " /usr/local/bin/codex " }).command,
+        "/usr/local/bin/codex",
+      )
+      assert.strictEqual(
+        buildClaudeCliSpec({ cwd: " /tmp/work ", binPath: "/usr/local/bin/claude" }).cwd,
+        "/tmp/work",
+      )
+      assert.strictEqual(
+        buildCodexCliSpec({ cwd: " /tmp/work ", binPath: "/usr/local/bin/codex" }).cwd,
+        "/tmp/work",
+      )
+      let refused = false
+      try {
+        buildClaudeCliSpec({ cwd: "/tmp", binPath: " " })
+      } catch {
+        refused = true
+      }
+      assert.strictEqual(refused, true)
+    })
+  })
+})
