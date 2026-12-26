@@ -42,15 +42,19 @@ export interface SlackWebhookVerificationResult {
   readonly replayKey?: string
 }
 
+function copyGuardState(state: SlackReplayGuard): SlackReplayGuard {
+  return { ...state, seenKeys: [...state.seenKeys] }
+}
+
 export class SlackWebhookReplayGuard {
   private guardState: SlackReplayGuard
 
   constructor(start: SlackReplayGuard = initial) {
-    this.guardState = start
+    this.guardState = copyGuardState(start)
   }
 
   getState(): SlackReplayGuard {
-    return this.guardState
+    return copyGuardState(this.guardState)
   }
 
   stepGuard(event: Event): { readonly accepted: boolean; readonly state: SlackReplayGuard } {
@@ -67,7 +71,7 @@ export class SlackWebhookReplayGuard {
     if (next.accepted) {
       this.guardState = next.state
     }
-    return next
+    return { accepted: next.accepted, state: copyGuardState(next.state) }
   }
 
   verify(input: SlackWebhookVerificationInput): SlackWebhookVerificationResult {
