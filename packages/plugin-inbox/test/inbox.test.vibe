@@ -1358,6 +1358,20 @@ it.effect(`Enforce RFC 8058 unsubscribe method selection, explicit owner authori
     "ok",
   ) catch (err) => err.status
   assert.equal(redirectBlocked, 400)
+const notModifiedRequests: string[] = []
+const notModified = try performSsrfGuardedUnsubscribe({
+  url: "https://promo.example/unsub",
+  oneClick: true,
+  transport: {
+    fetchImpl: async (url) => {
+      notModifiedRequests.push(url)
+      return { ok: false, status: 304, headers: { get: (name) => name.toLowerCase() === "location" ? "https://other.example/confirm" : null }, body: null }
+    },
+  },
+})
+assert.equal(notModified.status, 304)
+assert.isFalse(notModified.ok)
+assert.deepEqual(notModifiedRequests, ["https://promo.example/unsub"])
   const dnsRebindBlocked = Effect.as(
     performSsrfGuardedUnsubscribe({
       url: "https://rebind.example/unsub",

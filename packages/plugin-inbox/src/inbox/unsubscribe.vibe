@@ -267,7 +267,7 @@ export effect function performSsrfGuardedUnsubscribe(args: {
       catch: () => new UnsubscribeRefused({ status: 502, reason: "Unsubscribe HTTP request failed." }),
     })
     const location = response.headers.get("location")
-    const isRedirect = response.status >= 300 && response.status < 400 && location !== null && location.trim() !== ""
+    const isRedirect = (response.status === 301 || response.status === 302 || response.status === 303 || response.status === 307 || response.status === 308) && location !== null && location.trim() !== ""
     try Effect.ignore(tryPromise({ try: () => Promise.resolve(response.body?.cancel()), catch: () => undefined }))
     if (isRedirect) {
       const nextParsed = URL.parse(location, parsed)
