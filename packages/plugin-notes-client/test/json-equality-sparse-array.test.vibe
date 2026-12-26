@@ -1,0 +1,11 @@
+// spec/notes/client.md, "A save owns the captured draft and adopts only the server's exact target"
+import { assert, it } from "@effect/vitest"
+import { canonicalJson, sameJson } from "../src/json-equality.vibe"
+
+it("a sparse array keeps its length in canonical note JSON", () => {
+  assert.strictEqual(canonicalJson([,]), "[null]")
+  assert.strictEqual(canonicalJson([1, , 3]), "[1,null,3]")
+  assert.isFalse(sameJson([,], []))
+  assert.isTrue(sameJson([1, , 3], [1, null, 3]))
+  assert.strictEqual(canonicalJson([1, 2]), "[1,2]")
+})
