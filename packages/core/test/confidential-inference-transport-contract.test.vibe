@@ -1,0 +1,208 @@
+// spec/core/confidentialInference.md, "A transport callback can authorize its attempt only once"; spec/core/confidentialInference.md, "A response escapes only after its outcome audit and redirects fail closed"
+import { assert, it } from "@effect/vitest"
+import { ElizaError } from "../src/errors.vibe"
+import {
+  type ConfidentialInferenceAuditRecord,
+  ConfidentialInferenceAuthority,
+  type ConfidentialInferenceRoute,
+  type ConfidentialInferenceTransport,
+  fetchWithConfidentialInferencePromise as fetchWithConfidentialInference,
+  runWithConfidentialInferencePromise as runWithConfidentialInference,
+} from "../src/security/confidential-inference.vibe"
+
+const VALID_DIGEST = "a".repeat(64)
+const ROUTE: ConfidentialInferenceRoute = {
+  id: "route-tee-1",
+  endpoint: "https://tee.example.test/v1/chat",
+  model: "tee-model",
+  modelTypes: ["TEXT_SMALL"],
+}
+
+function makeAuthority(
+  auditRecords: ConfidentialInferenceAuditRecord[],
+  transport: ConfidentialInferenceTransport,
+) {
+  const handler = () => Promise.resolve("ok")
+  const expiresAt = Date.now() + 60_000
+  const authority = new ConfidentialInferenceAuthority({
+    handlers: [handler],
+    currentProfile: () => ({
+      revision: "rev-1",
+      expiresAt,
+      routes: [ROUTE],
+    }),
+    audit: {
+      append: (record) => {
+        auditRecords.push(record)
+        return Promise.resolve()
+      },
+    },
+    transport,
+  })
+  return { authority, handler }
+}
+
+const unusedFetch = (() => Promise.reject(new Error("unexpected default fetch"))) as unknown as typeof fetch
+
+it("records CONFIDENTIAL_INFERENCE_TRANSPORT_CONTRACT when an unauthorized transport returns a 302 redirect", async () => {
+  const audit: ConfidentialInferenceAuditRecord[] = []
+  let cancelCalled = false
+  const { authority, handler } = makeAuthority(audit, () =>
+    Promise.resolve({
+      type: "default",
+      status: 302,
+      body: {
+        cancel: () => {
+          cancelCalled = true
+          return Promise.resolve()
+        },
+      },
+    } as unknown as Response),
+  )
+
+  let caught: unknown
+  try {
+    await runWithConfidentialInference(
+      authority,
+      { agentId: "agent-1", modelType: "TEXT_SMALL", handler },
+      () =>
+        fetchWithConfidentialInference(
+          ROUTE.endpoint,
+          { method: "POST", body: JSON.stringify({ model: ROUTE.model }) },
+          unusedFetch,
+        ),
+    )
+  } catch (err) {
+    caught = err
+  }
+
+  assert.isTrue(cancelCalled)
+  assert.isTrue(caught instanceof ElizaError)
+  assert.strictEqual((caught as ElizaError).code, "CONFIDENTIAL_INFERENCE_TRANSPORT_CONTRACT")
+  assert.strictEqual(audit.length, 1)
+  assert.strictEqual(audit[0]?.phase, "denied")
+  assert.strictEqual(audit[0]?.denialCode, "CONFIDENTIAL_INFERENCE_TRANSPORT_CONTRACT")
+})
+
+it("still records CONFIDENTIAL_INFERENCE_TRANSPORT_CONTRACT when canceling an unauthorized response body rejects", async () => {
+  const audit: ConfidentialInferenceAuditRecord[] = []
+  const { authority, handler } = makeAuthority(audit, () =>
+    Promise.resolve({
+      type: "default",
+      status: 200,
+      body: {
+        cancel: () => Promise.reject(new Error("stream cancel failed")),
+      },
+    } as unknown as Response),
+  )
+
+  let caught: unknown
+  try {
+    await runWithConfidentialInference(
+      authority,
+      { agentId: "agent-2", modelType: "TEXT_SMALL", handler },
+      () =>
+        fetchWithConfidentialInference(
+          ROUTE.endpoint,
+          { method: "POST", body: JSON.stringify({ model: ROUTE.model }) },
+          unusedFetch,
+        ),
+    )
+  } catch (err) {
+    caught = err
+  }
+
+  assert.isTrue(caught instanceof ElizaError)
+  assert.strictEqual((caught as ElizaError).code, "CONFIDENTIAL_INFERENCE_TRANSPORT_CONTRACT")
+  assert.strictEqual(audit.length, 1)
+  assert.strictEqual(audit[0]?.phase, "denied")
+  assert.strictEqual(audit[0]?.denialCode, "CONFIDENTIAL_INFERENCE_TRANSPORT_CONTRACT")
+})
+
+it("audits repeated beforeDispatch callback invocations as CONFIDENTIAL_INFERENCE_TRANSPORT_CONTRACT even if swallowed", async () => {
+  const audit: ConfidentialInferenceAuditRecord[] = []
+  let secondErrorCode: string | undefined
+  const { authority, handler } = makeAuthority(audit, async (_input, _init, context) => {
+    await context.beforeDispatch({
+      evidenceDigest: VALID_DIGEST,
+      connectionBindingDigest: VALID_DIGEST,
+    })
+    try {
+      await context.beforeDispatch({
+        evidenceDigest: VALID_DIGEST,
+        connectionBindingDigest: VALID_DIGEST,
+      })
+    } catch (err) {
+      if (err instanceof ElizaError) secondErrorCode = err.code
+    }
+    return { type: "default", status: 200, body: null } as unknown as Response
+  })
+
+  const response = await runWithConfidentialInference(
+    authority,
+    { agentId: "agent-3", modelType: "TEXT_SMALL", handler },
+    () =>
+      fetchWithConfidentialInference(
+        ROUTE.endpoint,
+        { method: "POST", body: JSON.stringify({ model: ROUTE.model }) },
+        unusedFetch,
+      ),
+  )
+
+  assert.strictEqual(response.status, 200)
+  assert.strictEqual(secondErrorCode, "CONFIDENTIAL_INFERENCE_TRANSPORT_CONTRACT")
+  const denied = audit.filter(
+    (entry) =>
+      entry.phase === "denied"
+      && entry.denialCode === "CONFIDENTIAL_INFERENCE_TRANSPORT_CONTRACT",
+  )
+  assert.strictEqual(denied.length, 1)
+  assert.strictEqual(denied[0]?.routeId, ROUTE.id)
+})
+
+it("passes a frozen copy of route into custom transport so mutations cannot corrupt the captured profile", async () => {
+  const audit: ConfidentialInferenceAuditRecord[] = []
+  let routeFrozen = false
+  let modelTypesFrozen = false
+  const { authority, handler } = makeAuthority(audit, async (_input, _init, context) => {
+    routeFrozen = Object.isFrozen(context.route)
+    modelTypesFrozen = Object.isFrozen(context.route.modelTypes)
+    try {
+      ;(context.route as { id: string }).id = "spoofed-route"
+    } catch {
+      // expected in strict mode on frozen object
+    }
+    try {
+      ;(context.route.modelTypes as string[]).push("TEXT_LARGE")
+    } catch {
+      // expected in strict mode on frozen array
+    }
+    await context.beforeDispatch({
+      evidenceDigest: VALID_DIGEST,
+      connectionBindingDigest: VALID_DIGEST,
+    })
+    return { type: "default", status: 200, body: null } as unknown as Response
+  })
+
+  const response = await runWithConfidentialInference(
+    authority,
+    { agentId: "agent-4", modelType: "TEXT_SMALL", handler },
+    () =>
+      fetchWithConfidentialInference(
+        ROUTE.endpoint,
+        { method: "POST", body: JSON.stringify({ model: ROUTE.model }) },
+        unusedFetch,
+      ),
+  )
+
+  assert.strictEqual(response.status, 200)
+  assert.isTrue(routeFrozen)
+  assert.isTrue(modelTypesFrozen)
+  assert.deepStrictEqual(
+    audit.map((entry) => [entry.phase, entry.routeId]),
+    [
+      ["dispatch_intent", ROUTE.id],
+      ["response_headers", ROUTE.id],
+    ],
+  )
+})

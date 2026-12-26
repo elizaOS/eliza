@@ -264,7 +264,7 @@ effect function authorizeDispatch(
   evidence?: ConfidentialInferenceTransportEvidence,
 ) {
   if (attempt.callbackEntered) {
-    throw rejection("CONFIDENTIAL_INFERENCE_TRANSPORT_CONTRACT")
+    return try denyAttempt(attempt, "CONFIDENTIAL_INFERENCE_TRANSPORT_CONTRACT")
   }
   attempt.callbackEntered = true
   const evidenceDigest = evidence?.evidenceDigest
@@ -308,9 +308,13 @@ effect function transmit(
   const custom = authority.transport
   let response: Response
   if (custom) {
+    const frozenRoute: ConfidentialInferenceRoute = Object.freeze({
+      ...attempt.route,
+      modelTypes: Object.freeze([...attempt.route.modelTypes]),
+    })
     response = try foreign(() =>
       custom.call(authority, endpoint.href, request, {
-        route: attempt.route,
+        route: frozenRoute,
         policyRevision: attempt.profile.revision,
         beforeDispatch: (evidence) => runDetached(authorizeDispatch(attempt, evidence)),
       })
@@ -318,6 +322,10 @@ effect function transmit(
   } else {
     try authorizeDispatch(attempt)
     response = try foreign(() => transport(endpoint.href, request))
+  }
+  if (!attempt.authorized) {
+    foreign(() => response.body?.cancel()) catch () => undefined
+    return try denyAttempt(attempt, "CONFIDENTIAL_INFERENCE_TRANSPORT_CONTRACT")
   }
   if (
     response.type === "opaqueredirect"
@@ -327,11 +335,6 @@ effect function transmit(
     throw new RedirectRefused({
       message: `Confidential inference refused a redirect (HTTP ${response.status})`,
     })
-  }
-  if (!attempt.authorized) {
-    const body = response.body
-    if (body) try foreign(() => body.cancel())
-    return try denyAttempt(attempt, "CONFIDENTIAL_INFERENCE_TRANSPORT_CONTRACT")
   }
   return response
 }
