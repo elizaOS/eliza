@@ -1,0 +1,63 @@
+// spec/nativeActivityTracker/index.md, "Story: Observe my desktop activity while my collector is running"; spec/nativeActivityTracker/index.md, "Only a valid line from the current collector is an observation"
+//
+// One reader for the collector focus words: the bundle id and
+// app name an activate/deactivate line names, and the window
+// title it may carry. The line schema accepted any strings, so
+// a padded, blank-spelled or respelled (zero-width/NBSP/bidi/
+// control) bundle id or app name was published as an
+// observation naming an app it only resembled, and a title
+// carrying control or format characters travelled with it.
+// The shipped Swift collector emits the exact bundleIdentifier
+// and localizedName (either may be empty when macOS withholds
+// it, as the shipped deactivate fixture shows) and omits an
+// empty window title, so identifier words are exact literals:
+// the shipped spelling is kept as-is (case and punctuation
+// included, app labels keep their internal single spaces),
+// never trimmed, folded or cleaned into the word they
+// resemble. A focus line whose words do not read is a
+// malformed line and is not published. Event literals and
+// idle samples keep their own handling.
+// eslint-disable-next-line no-control-regex -- Collector identifier words refuse whitespace, C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean identifier.
+const refusedIdentifierCharacter = /[\s\u0000-\u001f\u007f-\u009f\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+// eslint-disable-next-line no-control-regex -- A window title is descriptive text, so only control and format characters (the whole Cc/Cf classes, spelled out) are refused; ordinary spaces and punctuation stay.
+const refusedTitleCharacter = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]/
+
+export function readCollectorBundleWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value === "") return value
+  if (refusedIdentifierCharacter.test(value)) return undefined
+  return value
+}
+
+// App names are display labels ("Safari", "Visual Studio
+// Code"): internal single spaces stay, edge padding, repeated
+// spaces and respelled characters do not. Empty stays empty,
+// matching the collector's withheld-name fallback.
+export function readCollectorAppLabelWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value === "") return value
+  if (value !== value.trim() || value.includes("  ")) return undefined
+  for (const part of value.split(" ")) {
+    if (part === "" || refusedIdentifierCharacter.test(part)) return undefined
+  }
+  return value
+}
+
+// Window titles are descriptive ("Example — Google Search"):
+// the collector omits an empty title, so a present title must
+// name something and carry no control or format characters.
+export function readCollectorWindowTitleWord(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.trim() === "" || refusedTitleCharacter.test(value)) return undefined
+  return value
+}
+
+export function collectorFocusWordsRead(focus: {
+  readonly bundleId: string
+  readonly appName: string
+  readonly windowTitle?: string
+}): boolean {
+  if (readCollectorBundleWord(focus.bundleId) === undefined) return false
+  if (readCollectorAppLabelWord(focus.appName) === undefined) return false
+  if (focus.windowTitle !== undefined && readCollectorWindowTitleWord(focus.windowTitle) === undefined) return false
+  return true
+}

@@ -1,0 +1,83 @@
+// spec/nativeActivityTracker/index.md, "Story: Observe my desktop activity while my collector is running"; spec/nativeActivityTracker/index.md, "Only a valid line from the current collector is an observation"
+import { assert, makeMethods } from "@effect/vitest"
+import { test } from "vitest"
+import {
+  activityCollectorMachine,
+  collectorFocusWordsRead,
+  parseCollectorLine,
+  readCollectorAppLabelWord,
+  readCollectorBundleWord,
+  readCollectorWindowTitleWord,
+  startActivityCollector,
+} from "../src/index.vibe"
+
+const it = makeMethods(test)
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+it.effect('Collector focus words read exact bundle, app label and window title spellings only', effect () => {
+  try equal({
+    bundle: readCollectorBundleWord("com.apple.Safari"),
+    withheldBundle: readCollectorBundleWord(""),
+    app: readCollectorAppLabelWord("Safari"),
+    spacedApp: readCollectorAppLabelWord("Visual Studio Code"),
+    withheldApp: readCollectorAppLabelWord(""),
+    title: readCollectorWindowTitleWord("Example — Google Search"),
+    focus: collectorFocusWordsRead({ bundleId: "com.apple.TextEdit", appName: "TextEdit", windowTitle: "Untitled" }),
+    emptyFocus: collectorFocusWordsRead({ bundleId: "", appName: "" }),
+    paddedBundle: readCollectorBundleWord(" com.apple.Safari"),
+    zeroWidthBundle: readCollectorBundleWord("com.apple.Safari\u200b"),
+    nbspApp: readCollectorAppLabelWord("Visual\u00a0Studio Code"),
+    paddedApp: readCollectorAppLabelWord("Safari "),
+    doubleSpacedApp: readCollectorAppLabelWord("Visual  Studio Code"),
+    blankTitle: readCollectorWindowTitleWord("   "),
+    controlTitle: readCollectorWindowTitleWord("Untitled\u0007"),
+    bidiTitle: readCollectorWindowTitleWord("Untitled\u202e"),
+    respelledFocus: collectorFocusWordsRead({ bundleId: "com.apple.Safari\ufeff", appName: "Safari" }),
+  }, {
+    bundle: "com.apple.Safari",
+    withheldBundle: "",
+    app: "Safari",
+    spacedApp: "Visual Studio Code",
+    withheldApp: "",
+    title: "Example — Google Search",
+    focus: true,
+    emptyFocus: true,
+    paddedBundle: undefined,
+    zeroWidthBundle: undefined,
+    nbspApp: undefined,
+    paddedApp: undefined,
+    doubleSpacedApp: undefined,
+    blankTitle: undefined,
+    controlTitle: undefined,
+    bidiTitle: undefined,
+    respelledFocus: false,
+  })
+})
+
+it.effect('A focus line with unreadable bundle, app or title words is not published as an observation', effect () => {
+  provide activityCollectorMachine() {
+    const gen = try startActivityCollector("MacCollector", true)
+    const clean = try parseCollectorLine('{"ts":1714000000000,"event":"activate","bundleId":"com.apple.Safari","appName":"Safari","windowTitle":"Example — Google Search"}', gen.generation)
+    const emptyPair = try parseCollectorLine('{"ts":1714000030000,"event":"deactivate","bundleId":"","appName":""}', gen.generation)
+    const paddedBundle = try parseCollectorLine('{"ts":1714000000000,"event":"activate","bundleId":" com.apple.Safari","appName":"Safari"}', gen.generation)
+    const respelledApp = try parseCollectorLine('{"ts":1714000000000,"event":"activate","bundleId":"com.apple.Safari","appName":"Safari\\u200b"}', gen.generation)
+    const controlTitle = try parseCollectorLine('{"ts":1714000000000,"event":"activate","bundleId":"com.apple.Safari","appName":"Safari","windowTitle":"Example\\u0007"}', gen.generation)
+    const idle = try parseCollectorLine('{"ts":1714000020000,"event":"hid_idle","idleSeconds":1.25}', gen.generation)
+
+    try equal({
+      clean: Option.isSome(clean),
+      emptyPair: Option.isSome(emptyPair),
+      paddedBundle: Option.isNone(paddedBundle),
+      respelledApp: Option.isNone(respelledApp),
+      controlTitle: Option.isNone(controlTitle),
+      idle: Option.isSome(idle),
+    }, {
+      clean: true,
+      emptyPair: true,
+      paddedBundle: true,
+      respelledApp: true,
+      controlTitle: true,
+      idle: true,
+    })
+  }
+})
