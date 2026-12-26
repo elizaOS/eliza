@@ -193,8 +193,8 @@ export class DiscordGroupCoordinator {
     return slot.botRepliesSinceHuman >= slot.botReplyBudget
   }
 
-  activeLeases(): SpeakerLease[] {
-    return Array.from(this.leases.values())
+  activeLeases(now = Date.now()): SpeakerLease[] {
+    return Array.from(this.leases.values()).filter((lease) => lease.expiresAt > now)
   }
 
   recentReceipts(limit = 20): readonly CoordinationReceipt[] {
