@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { auditLineWritten } from "../../prove.ts"
+
+it("No audit line renders as nothing", () => {
+  assert.isFalse(auditLineWritten("\u200b"))
+  assert.isFalse(auditLineWritten("  "))
+  assert.isTrue(auditLineWritten("Dafny auditor completed"))
+})

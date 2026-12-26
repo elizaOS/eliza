@@ -975,6 +975,10 @@ const AUDIT_BENIGN_LINE = /^(?:$|Dafny auditor completed with \d+ findings?$|Daf
 const signalIds = new WeakMap<AbortSignal, number>();
 let nextSignalId = 1;
 
+export function auditLineWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
+}
+
 export function createBatchAuditor(): BatchAuditor {
   const buckets = new Map<string, { items: QueuedAudit[]; timer?: NodeJS.Timeout }>();
   const flush = (key: string) => {
@@ -1051,7 +1055,7 @@ export function createBatchAuditor(): BatchAuditor {
             if (owner < 0) { fallbackAll(); return; }
             const origLine = num - ranges[owner].start + 1;
             perUnit[owner].push(`${ranges[owner].item.file}(${origLine},${col}): ${kind}: ${msg}`);
-          } else if (!AUDIT_BENIGN_LINE.test(line.trim())) {
+          } else if (auditLineWritten(line) && !AUDIT_BENIGN_LINE.test(line.trim())) {
             fallbackAll();
             return;
           }
