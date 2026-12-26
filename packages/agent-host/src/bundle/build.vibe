@@ -21,7 +21,7 @@ module node {
   import { migrations } from "../storage/schema.vibe"
   import { agentCliModule, bundleEntrySource } from "./entry.vibe"
   import { groupLists, readManifest, type BundleManifest, type ProfileGroups } from "./manifest.schema.vibe"
-  import { admitPayload, BundleManifestUnreadable, BundleRefused } from "./payload.vibe"
+  import { admitPayload, BundleManifestUnreadable, BundleRefused, compareBundleText } from "./payload.vibe"
 
   export interface BuildAgentBundle {
     readonly plugins: readonly string[]
@@ -403,8 +403,8 @@ module node {
         sourceCommit,
         node: "26",
         schemaVersion: facts.schemaVersion,
-        packages: packageRows(facts).sort((a, b) => a.name.localeCompare(b.name)
-          || a.version.localeCompare(b.version) || a.sha256.localeCompare(b.sha256)),
+        packages: packageRows(facts).sort((a, b) => compareBundleText(a.name, b.name)
+          || compareBundleText(a.version, b.version) || compareBundleText(a.sha256, b.sha256)),
         plugins: [...plugins],
         ...(productPlugin === undefined ? {} : { productPlugin }),
         localInference,
@@ -432,7 +432,7 @@ export { readBundleManifest, type BuildAgentBundle } from node
 export { ProfileGroups, type BundleManifest } from "./manifest.schema.vibe"
 export type { DeviceVariant } from "../../gen/agent__plugins__bundle.ts"
 export {
-  admitPayload, BundleManifestUnreadable, BundleRefused, excludedPackages, fileAdmitted, fileExtension, modelWeightExtensions,
+  admitPayload, BundleManifestUnreadable, BundleRefused, compareBundleText, comparePayloadFiles, excludedPackages, fileAdmitted, fileExtension, modelWeightExtensions,
   payloadFile, type BuildVerdict, type PayloadAdmission, type PayloadFile,
 } from "./payload.vibe"
 

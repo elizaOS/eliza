@@ -1,0 +1,56 @@
+// spec/agent/plugins/bundle.md, "Story: Ship one agent bundle whose contents and actions are known"
+import { assert, describe, it } from "@effect/vitest"
+import { compareBundleText, comparePayloadFiles, payloadFile } from "../src/bundle/payload.vibe"
+
+function permutations<T>(items: readonly T[]): T[][] {
+  if (items.length < 2) return [[...items]]
+  return items.flatMap((item, index) =>
+    permutations([...items.slice(0, index), ...items.slice(index + 1)]).map((rest) => [item, ...rest]))
+}
+
+const pathOf = (file: { readonly name: string; readonly directories: readonly string[] }) =>
+  [...file.directories, file.name].join("/")
+
+describe("Bundle payload order", () => {
+  it("orders collator-equal payload paths by exact path, not directory listing order", () => {
+    const tied = ["K\u00e9.mjs", "Ke\u0301.mjs", "\u212a\u00e9.mjs", "\u212ae\u0301.mjs"].map((name) => payloadFile(name))
+    for (const left of tied) {
+      for (const right of tied) assert.strictEqual(pathOf(left).localeCompare(pathOf(right)), 0)
+    }
+    const expected = ["A.mjs", "Ke\u0301.mjs", "K\u00e9.mjs", "\u212ae\u0301.mjs", "\u212a\u00e9.mjs", "Z.mjs"]
+    const orders = permutations([...tied, payloadFile("A.mjs"), payloadFile("Z.mjs")])
+    assert.strictEqual(orders.length, 720)
+    for (const order of orders) {
+      const sorted = [...order].sort(comparePayloadFiles).map(pathOf)
+      assert.deepStrictEqual(sorted, expected)
+      assert.deepStrictEqual(sorted.slice(0, 2), expected.slice(0, 2))
+      assert.deepStrictEqual(sorted.slice(0, 5), expected.slice(0, 5))
+    }
+  })
+
+  it("keeps locale order ahead of exact text in both directions", () => {
+    assert.isTrue(compareBundleText("apple", "Banana") < 0)
+    assert.isTrue(compareBundleText("Banana", "apple") > 0)
+    assert.isTrue(comparePayloadFiles(payloadFile("lib/a.mjs"), payloadFile("lib/b.mjs")) < 0)
+    assert.isTrue(comparePayloadFiles(payloadFile("lib/b.mjs"), payloadFile("lib/a.mjs")) > 0)
+    assert.isTrue(comparePayloadFiles(payloadFile("a/z.mjs"), payloadFile("b/a.mjs")) < 0)
+    assert.isTrue(comparePayloadFiles(payloadFile("b/a.mjs"), payloadFile("a/z.mjs")) > 0)
+  })
+
+  it("breaks collator-equal package text by exact name, version and digest text", () => {
+    assert.strictEqual("K".localeCompare("\u212a"), 0)
+    assert.isTrue(compareBundleText("K", "\u212a") < 0)
+    assert.isTrue(compareBundleText("\u212a", "K") > 0)
+    assert.strictEqual("\u00e9".localeCompare("e\u0301"), 0)
+    assert.isTrue(compareBundleText("e\u0301", "\u00e9") < 0)
+    assert.isTrue(compareBundleText("\u00e9", "e\u0301") > 0)
+    assert.isTrue(compareBundleText("1.0.0", "2.0.0") < 0)
+    assert.isTrue(compareBundleText("2.0.0", "1.0.0") > 0)
+  })
+
+  it("orders identical payload files and text as equal", () => {
+    assert.strictEqual(comparePayloadFiles(payloadFile("lib/agent.mjs"), payloadFile("lib/agent.mjs")), 0)
+    assert.strictEqual(compareBundleText("agent.mjs", "agent.mjs"), 0)
+    assert.deepStrictEqual(payloadFile("lib/agent.mjs"), { name: "agent.mjs", extension: "mjs", directories: ["lib"] })
+  })
+})
