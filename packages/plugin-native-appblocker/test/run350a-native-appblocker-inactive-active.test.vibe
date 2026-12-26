@@ -1,0 +1,25 @@
+import { assert, describe, it } from "@effect/vitest"
+import { getStatus } from "../src/index.vibe"
+
+describe("getStatus inactive while in force", () => {
+  it.effect("reports no blocking window as inactive while it is in force", effect () => {
+    const port = {
+      getStatus: async () => ({
+        available: true, active: true, status: "inactive", platform: "android",
+        engine: "usage-stats-overlay", permissionStatus: "granted",
+        capabilities: {
+          canSelectApps: true, canBlockApps: true, canScheduleTimedBlocks: true,
+          canUnblockEarly: true, requiresFamilyControls: false,
+          requiresUsageAccess: true, requiresOverlay: true,
+        },
+        blockedCount: 1, blockedPackageNames: ["com.example.social"], endsAt: null,
+        canRequest: false, canOpenSettings: false, settingsTarget: null,
+      }),
+    }
+    const status = try getStatus(port as never)
+    try Effect.try(() => {
+      assert.strictEqual(status.active, true)
+      assert.strictEqual(status.status, "active")
+    })
+  })
+})
