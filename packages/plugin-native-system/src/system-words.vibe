@@ -1,0 +1,250 @@
+// spec/nativeSystem/index.md, "Story: Follow the device's authority for system controls"; spec/nativeSystem/index.md, "Native availability and approval belong to the requested system surface"
+
+// One exact-literal reader for the native system word family: the role and
+// settings-page words a caller asks with, the launch target it names, the
+// locale words (native and fallback), and the replies the device answers
+// with (role status rows and holders, the role-request answer, device
+// facts, the settings and shade handoffs, and the data-reset review). The
+// shipped producers send role words from the closed table below, settings
+// pages from their closed table, a package name such as ai.eliza.app, a
+// user serial of digits, and locales such as fr-FR and en-US, none of them
+// blank, padded or respelled. A word is therefore read as written: blank,
+// padded, case-respelled or invisible-carrying spellings are refused
+// instead of being cleaned into a different word, and non-strings are
+// never coerced. The reset message describes rather than names, so it may
+// carry spaces and must merely say something (or be the empty message the
+// shell itself returns) with no invisible characters.
+
+import type {
+  AndroidRoleName,
+  AndroidRoleStatus,
+  DataResetReviewResult,
+  LaunchTarget,
+  RoleAnswer,
+  RoleRequestReport,
+  SettingsHandoff,
+  ShadeHandoff,
+  SystemFacts,
+  SystemLocaleInfo,
+  SystemSettingsPage,
+  SystemStatus,
+} from "@elizaos/os-bridges"
+
+const INVISIBLE = /[\u200b-\u200d\u2060\ufeff\u202a-\u202e\u2066-\u2069]/
+const WHITESPACE = /\s/
+
+const ROLE_WORDS: readonly AndroidRoleName[] = ["home", "dialer", "sms", "assistant"]
+const PAGE_WORDS: readonly SystemSettingsPage[] = [
+  "accounts", "wifi", "bluetooth", "mobile", "airplane", "location", "display",
+  "sound", "battery", "about", "developer", "notifications", "privacy",
+  "default-apps", "dnd",
+]
+const HANDOFF_PAGE_WORDS: readonly SettingsHandoff["page"][] = [...PAGE_WORDS, "home", "write-settings"]
+const ANSWER_WORDS: readonly RoleAnswer[] = ["held", "not-held", "not-offered", "unavailable"]
+const SHADE_WORDS: readonly ShadeHandoff["status"][] = [
+  "opened", "standalone", "permission-missing", "unsupported", "not-in-front",
+]
+const FILTER_WORDS: readonly NonNullable<SystemFacts["interruptionFilter"]>[] = ["all", "priority", "alarms", "none"]
+const SWITCH_WORDS = [
+  "wifiEnabled", "bluetoothEnabled", "airplaneMode", "locationEnabled",
+  "mobileDataEnabled", "adaptiveBrightness", "wifiActive", "cellularActive",
+  "internetValidated", "charging", "plugged", "powerSave",
+] as const
+
+// A word that names a role, a page, a package, an activity, a holder, an
+// outcome or a notice. It may not be blank, padded, spaced or
+// invisible-carrying.
+export function namingWord(word: unknown): string | undefined {
+  if (typeof word !== "string") return undefined
+  if (word === "" || WHITESPACE.test(word)) return undefined
+  if (INVISIBLE.test(word)) return undefined
+  return word
+}
+
+function tableWord<T extends string>(table: readonly T[], word: unknown): T | undefined {
+  return typeof word === "string" && (table as readonly string[]).includes(word) ? (word as T) : undefined
+}
+
+export function roleWord(word: unknown): AndroidRoleName | undefined {
+  return tableWord(ROLE_WORDS, word)
+}
+
+export function pageWord(word: unknown): SystemSettingsPage | undefined {
+  return tableWord(PAGE_WORDS, word)
+}
+
+// A locale word as the native producer and Intl write it: a language
+// subtag followed by hyphenated subtags, never the underscore spelling and
+// never padded into place.
+export function localeWord(word: unknown): string | undefined {
+  if (typeof word !== "string") return undefined
+  if (!/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(word)) return undefined
+  return word
+}
+
+export function userWord(word: unknown): string | undefined {
+  if (typeof word !== "string") return undefined
+  if (!/^\d{1,19}$/.test(word)) return undefined
+  return word
+}
+
+export function batteryWord(word: unknown): number | undefined {
+  if (typeof word !== "number") return undefined
+  if (!Number.isInteger(word) || word < 0 || word > 100) return undefined
+  return word
+}
+
+// Records are read field by field, each field once through its own
+// descriptor, so an array carrying reply fields or a flipping getter
+// cannot split the verdict by read order.
+function isRecord(value: unknown): boolean {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function recordField(value: unknown, field: string): unknown {
+  if (!isRecord(value)) return undefined
+  const descriptor = Object.getOwnPropertyDescriptor(value as object, field)
+  if (descriptor === undefined || !("value" in descriptor)) return undefined
+  return descriptor.value
+}
+
+function accessorField(value: unknown, field: string): boolean {
+  if (!isRecord(value)) return false
+  const descriptor = Object.getOwnPropertyDescriptor(value as object, field)
+  return descriptor !== undefined && !("value" in descriptor)
+}
+
+function booleanField(value: unknown, field: string): boolean | undefined {
+  const read = recordField(value, field)
+  return typeof read === "boolean" ? read : undefined
+}
+
+export function readLaunchTarget(value: unknown): LaunchTarget | undefined {
+  if (!isRecord(value)) return undefined
+  const packageName = namingWord(recordField(value, "packageName"))
+  if (packageName === undefined) return undefined
+  const target: LaunchTarget = { packageName }
+  if (accessorField(value, "activityName") || accessorField(value, "user")) return undefined
+  const activityRaw = recordField(value, "activityName")
+  if (activityRaw !== undefined) {
+    const activityName = namingWord(activityRaw)
+    if (activityName === undefined) return undefined
+    target.activityName = activityName
+  }
+  const userRaw = recordField(value, "user")
+  if (userRaw !== undefined) {
+    const user = userWord(userRaw)
+    if (user === undefined) return undefined
+    target.user = user
+  }
+  return target
+}
+
+export function readLocaleInfo(value: unknown): SystemLocaleInfo | undefined {
+  if (!isRecord(value)) return undefined
+  const locale = localeWord(recordField(value, "locale"))
+  const hour24 = booleanField(value, "hour24")
+  if (locale === undefined || hour24 === undefined) return undefined
+  return { locale, hour24 }
+}
+
+function readRoleStatus(value: unknown): AndroidRoleStatus | undefined {
+  if (!isRecord(value)) return undefined
+  const role = roleWord(recordField(value, "role"))
+  const held = booleanField(value, "held")
+  const available = booleanField(value, "available")
+  if (role === undefined || held === undefined || available === undefined) return undefined
+  // The shipped status reader writes an empty androidRole when Android
+  // named none; that empty word, or a naming word, is the whole vocabulary.
+  const androidRaw = recordField(value, "androidRole")
+  const androidRole = androidRaw === "" ? "" : namingWord(androidRaw)
+  if (androidRole === undefined) return undefined
+  const holdersRaw = recordField(value, "holders")
+  if (!Array.isArray(holdersRaw)) return undefined
+  const holders: string[] = []
+  const seen = new Set<string>()
+  for (const raw of holdersRaw) {
+    const holder = namingWord(raw)
+    if (holder === undefined || seen.has(holder)) return undefined
+    seen.add(holder)
+    holders.push(holder)
+  }
+  return { role, androidRole, held, available, holders }
+}
+
+export function readSystemStatus(value: unknown): SystemStatus | undefined {
+  if (!isRecord(value)) return undefined
+  const packageName = namingWord(recordField(value, "packageName"))
+  const rolesRaw = recordField(value, "roles")
+  if (packageName === undefined || !Array.isArray(rolesRaw)) return undefined
+  const roles: AndroidRoleStatus[] = []
+  const seen = new Set<string>()
+  for (const raw of rolesRaw) {
+    const row = readRoleStatus(raw)
+    if (row === undefined || seen.has(row.role)) return undefined
+    seen.add(row.role)
+    roles.push(row)
+  }
+  return { packageName, roles }
+}
+
+export function readRoleReport(value: unknown): RoleRequestReport | undefined {
+  if (!isRecord(value)) return undefined
+  const role = roleWord(recordField(value, "role"))
+  const answer = tableWord(ANSWER_WORDS, recordField(value, "answer"))
+  if (role === undefined || answer === undefined) return undefined
+  return { role, answer }
+}
+
+export function readSystemFacts(value: unknown): SystemFacts | undefined {
+  if (!isRecord(value)) return undefined
+  const facts: SystemFacts = {}
+  for (const key of SWITCH_WORDS) {
+    if (accessorField(value, key)) return undefined
+    const raw = recordField(value, key)
+    if (raw === undefined) continue
+    if (typeof raw !== "boolean") return undefined
+    facts[key] = raw
+  }
+  if (accessorField(value, "interruptionFilter") || accessorField(value, "batteryPercent")) return undefined
+  const filterRaw = recordField(value, "interruptionFilter")
+  if (filterRaw !== undefined) {
+    const interruptionFilter = tableWord(FILTER_WORDS, filterRaw)
+    if (interruptionFilter === undefined) return undefined
+    facts.interruptionFilter = interruptionFilter
+  }
+  const batteryRaw = recordField(value, "batteryPercent")
+  if (batteryRaw !== undefined) {
+    const batteryPercent = batteryWord(batteryRaw)
+    if (batteryPercent === undefined) return undefined
+    facts.batteryPercent = batteryPercent
+  }
+  return facts
+}
+
+export function readSettingsHandoff(value: unknown): SettingsHandoff | undefined {
+  if (!isRecord(value)) return undefined
+  const outcome = namingWord(recordField(value, "outcome"))
+  const page = tableWord(HANDOFF_PAGE_WORDS, recordField(value, "page"))
+  const specific = booleanField(value, "specific")
+  if (outcome === undefined || page === undefined || specific === undefined) return undefined
+  return { outcome: outcome as SettingsHandoff["outcome"], page, specific }
+}
+
+export function readShadeHandoff(value: unknown): ShadeHandoff | undefined {
+  if (!isRecord(value)) return undefined
+  const outcome = namingWord(recordField(value, "outcome"))
+  const status = tableWord(SHADE_WORDS, recordField(value, "status"))
+  if (outcome === undefined || status === undefined) return undefined
+  return { outcome: outcome as ShadeHandoff["outcome"], status }
+}
+
+export function readResetReview(value: unknown): DataResetReviewResult | undefined {
+  if (!isRecord(value)) return undefined
+  const notice = namingWord(recordField(value, "notice"))
+  const messageRaw = recordField(value, "message")
+  if (notice === undefined || typeof messageRaw !== "string") return undefined
+  if (messageRaw !== "" && messageRaw.trim() === "") return undefined
+  if (INVISIBLE.test(messageRaw)) return undefined
+  return { notice: notice as DataResetReviewResult["notice"], message: messageRaw }
+}
