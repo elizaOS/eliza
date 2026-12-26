@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { markerRestWritten } from "../src/messaging/interaction-parse.vibe"
+
+it("No interaction marker rest renders as nothing", () => {
+  assert.isFalse(markerRestWritten("\u200b"))
+  assert.isFalse(markerRestWritten("  "))
+  assert.isTrue(markerRestWritten("id=abc"))
+})
