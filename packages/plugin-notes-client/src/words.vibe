@@ -1,0 +1,95 @@
+// spec/notes/organize.md, "Story: Organize my notes only where I can see it"; spec/notes/organize.md, "Moving, creating a folder or restoring is reviewed first; filtering and recording may run directly"; spec/notes/listFilter.md, "Story: Let the agent narrow my Notes list only after I review it"; spec/notes/read.md, "Wire and authored content have different boundaries"
+//
+// One reader for the words a Notes operation names. The organize
+// type was matched exactly in the decoder's switch, the filter
+// kind exactly against "text", "list", "voice" and "link" in two
+// places (the organize decoder through isNoteKind, the format
+// decoder through its own exact chain) -- so a filter naming
+// "Notes_Filter", "notes-list-filter" or kind "Voice" was
+// refused as naming nothing at all. The two filter types and the
+// note kinds are folded for case, camel-case humps, padding,
+// separators, trailing stops and fullwidth spellings before the
+// table lookup; invisible characters neither hide a word nor
+// invent one. Only a spelling of a word already named reads as
+// that word: no synonym or plural is widened in ("filter",
+// "checklist" and "links" still name nothing) and a negated or
+// unknown word still names nothing.
+//
+// The reviewed and consent words stay exact, deliberately:
+// "notes_move", "notes_folder_create" and "notes_restore" are
+// reviewed before they change saved notes, and "notes_record"
+// with its "start"/"stop" action is a recording consent, so a
+// mangled spelling of any of them is still refused exactly as
+// before and only the canonical spelling reaches its review or
+// its capability check. What an operation may then do is
+// unchanged: capability, context and review checks all still
+// apply to the canonical word this reader returns.
+
+export const NOTES_FILTER_TYPES = ["notes_filter", "notes_list_filter"] as const
+
+export type NotesFilterType = (typeof NOTES_FILTER_TYPES)[number]
+
+export const NOTES_STRICT_TYPES = ["notes_move", "notes_folder_create", "notes_restore", "notes_record"] as const
+
+export type NotesStrictType = (typeof NOTES_STRICT_TYPES)[number]
+
+export type NotesOrganizeWord = NotesFilterType | NotesStrictType
+
+export const NOTE_KINDS = ["text", "list", "voice", "link"] as const
+
+export type NoteKind = (typeof NOTE_KINDS)[number]
+
+export const NOTES_RECORD_ACTIONS = ["start", "stop"] as const
+
+export type NotesRecordAction = (typeof NOTES_RECORD_ACTIONS)[number]
+
+function cleanWord(value: string): string {
+  const unquoted = value
+    .normalize("NFKC")
+    .replace(/\p{Cf}/gu, "")
+    .trim()
+  const pair = unquoted.length >= 2
+    && ((unquoted.startsWith("\"") && unquoted.endsWith("\""))
+      || (unquoted.startsWith("'") && unquoted.endsWith("'"))
+      || (unquoted.startsWith("`") && unquoted.endsWith("`"))
+      || (unquoted.startsWith("“") && unquoted.endsWith("”"))
+      || (unquoted.startsWith("‘") && unquoted.endsWith("’"))
+      || (unquoted.startsWith("(") && unquoted.endsWith(")"))
+      || (unquoted.startsWith("[") && unquoted.endsWith("]")))
+  return (pair ? unquoted.slice(1, -1) : unquoted).trim()
+}
+
+export function foldNotesWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return cleanWord(value)
+    .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1 $2")
+    .toLowerCase()
+    .replace(/[-_\s'/+.]+/gu, "")
+}
+
+function tableOf<T extends string>(words: readonly T[]): ReadonlyMap<string, T> {
+  return new Map(words.map((word) => [foldNotesWord(word), word] as const))
+}
+
+const filterWords = tableOf(NOTES_FILTER_TYPES)
+const kindWords = tableOf(NOTE_KINDS)
+const strictTypes: ReadonlySet<string> = new Set(NOTES_STRICT_TYPES)
+const recordActions: ReadonlySet<string> = new Set(NOTES_RECORD_ACTIONS)
+
+// A filter type however it is written; a reviewed or consent
+// type only in its canonical spelling; anything else names no
+// organize operation at all.
+export function readNotesOrganizeType(value: unknown): NotesOrganizeWord | null {
+  if (typeof value === "string" && strictTypes.has(value)) return value as NotesStrictType
+  return filterWords.get(foldNotesWord(value)) ?? null
+}
+
+export function readNoteKind(value: unknown): NoteKind | null {
+  return kindWords.get(foldNotesWord(value)) ?? null
+}
+
+// Recording is a consent: only the canonical action reads.
+export function readNotesRecordAction(value: unknown): NotesRecordAction | null {
+  return typeof value === "string" && recordActions.has(value) ? value as NotesRecordAction : null
+}
