@@ -1,0 +1,35 @@
+// spec/core/models.md, "Admission checks the complete request without changing its source bytes"
+import { assert, it } from "@effect/vitest"
+import { DecisionModelFailed, encodeDecisionImages } from "../src/validation.vibe"
+
+const ONE_PIXEL_PNG_BASE64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+
+it.effect("an image whose data URL names another media type is refused at admission", () => effect {
+  const refused = encodeDecisionImages(
+    [{ mediaType: "image/jpeg", data: `data:image/png;base64,${ONE_PIXEL_PNG_BASE64}` }],
+    "test-provider",
+    4,
+    1024 * 1024,
+  ) catch (error) => error instanceof DecisionModelFailed ? error.detail : "unexpected"
+  assert.strictEqual(typeof refused, "string")
+  assert.strictEqual(String(refused).includes("data URL names image/png"), true)
+
+  const matching = try encodeDecisionImages(
+    [{ mediaType: "image/png", data: `data:image/png;base64,${ONE_PIXEL_PNG_BASE64}` }],
+    "test-provider",
+    4,
+    1024 * 1024,
+  )
+  assert.strictEqual(matching.length, 1)
+  assert.strictEqual(matching[0]?.mediaType, "image/png")
+
+  const jpgAlias = try encodeDecisionImages(
+    [{ mediaType: "image/jpeg", data: `data:image/jpg;base64,${ONE_PIXEL_PNG_BASE64}` }],
+    "test-provider",
+    4,
+    1024 * 1024,
+  )
+  assert.strictEqual(jpgAlias.length, 1)
+  assert.strictEqual(jpgAlias[0]?.mediaType, "image/jpeg")
+})
