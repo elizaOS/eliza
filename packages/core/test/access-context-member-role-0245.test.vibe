@@ -1,0 +1,26 @@
+// spec/core/authorization.md, "Story: Read only the authorized records"
+import { assert, it } from "@effect/vitest"
+import {
+  actorFromAccessContext,
+  canReadScope,
+} from "../src/access-control/filter.vibe"
+
+it("reads a member access context as the user role it names", () => {
+  const member = actorFromAccessContext(
+    { requesterEntityId: "member" as never, role: "MEMBER" as never },
+    "agent" as never,
+  )
+  assert.strictEqual(member.role, "USER")
+  assert.strictEqual(canReadScope("shared", undefined, member), true)
+  const admin = actorFromAccessContext(
+    { requesterEntityId: "admin" as never, role: " admin " as never },
+    "agent" as never,
+  )
+  assert.strictEqual(admin.role, "ADMIN")
+  const unknown = actorFromAccessContext(
+    { requesterEntityId: "other" as never, role: "superuser" as never },
+    "agent" as never,
+  )
+  assert.strictEqual(unknown.role, "UNRESOLVED")
+  assert.strictEqual(canReadScope("shared", undefined, unknown), false)
+})
