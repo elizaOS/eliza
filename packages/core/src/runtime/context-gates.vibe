@@ -56,6 +56,9 @@ export function filterByContextGate<T extends ContextGateCandidate>(
   userRoles?: readonly RoleGateRole[],
 ): T[] {
   return items.filter((item) => {
+    if (item.roleGate && !satisfiesRoleGate(userRoles, item.roleGate)) {
+      return false
+    }
     const explicit = item.contextGate
     const gate: ContextGate = explicit
       ? {
@@ -109,7 +112,8 @@ export function filterProvidersByContextGate<
   userRoles?: readonly RoleGateRole[],
 ): T[] {
   return providers.filter((provider) =>
-    satisfiesContextGate(
+    (!provider.roleGate || satisfiesRoleGate(userRoles, provider.roleGate))
+    && satisfiesContextGate(
       activeContexts,
       resolveProviderContextGate(provider),
       userRoles,
