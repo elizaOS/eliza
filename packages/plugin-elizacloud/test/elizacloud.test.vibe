@@ -145,7 +145,19 @@ module node {
           const parsed = JSON.parse(raw) as { input?: string; dimensions?: number }
           state.embeddingDimensions.push(parsed.dimensions)
           const len = (parsed.input ?? "").length
-          sendJson(res, 200, { data: [{ embedding: [0.25, 0.5, len / 100] }] })
+          if (parsed.input === "embed wrong index") {
+            sendJson(res, 200, { data: [{ index: 1, embedding: [0.25, 0.5] }] })
+          } else if (parsed.input === "embed extra vector") {
+            sendJson(res, 200, { data: [{ index: 0, embedding: [0.25, 0.5] }, { index: 1, embedding: [0.75, 1] }] })
+          } else if (parsed.input === "embed empty vector") {
+            sendJson(res, 200, { data: [{ index: 0, embedding: [] }] })
+          } else if (parsed.input === "embed no vector") {
+            sendJson(res, 200, { data: [] })
+          } else if (parsed.input === "embed right index") {
+            sendJson(res, 200, { data: [{ index: 0, embedding: [0.25, 0.5] }] })
+          } else {
+            sendJson(res, 200, { data: [{ embedding: [0.25, 0.5, len / 100] }] })
+          }
           return
         }
         if (req.method === "POST" && path === "/api/v1/images/generations") {
@@ -420,6 +432,41 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
         assert.strictEqual(refused, "refused")
         assert.isFalse(server.state.seenPaths.includes("/api/v1/embeddings"))
         assert.deepStrictEqual(server.state.embeddingDimensions, [])
+      })
+    }),
+  )
+
+  it.live('returns only the Cloud embedding vector that names the requested input (spec/elizaCloud/index.md, "Story: See which configured Cloud models can answer my request")', () =>
+    withLoopbackCloud((origin) => ({
+      ELIZAOS_CLOUD_BASE_URL: origin,
+      ELIZAOS_CLOUD_API_KEY: "eliza_secret_key_epoch_1",
+    }), (server, runtime) => effect {
+      const rightIndex = try tryPromise(() => handleCloudTextEmbedding(runtime, { text: "embed right index" }))
+      const omittedIndex = try tryPromise(() => handleCloudTextEmbedding(runtime, { text: "embed me" }))
+      const wrongIndex = (tryPromise({
+        try: () => handleCloudTextEmbedding(runtime, { text: "embed wrong index" }),
+        catch: (error) => error,
+      })) catch (tag) => tag
+      const extraVector = (tryPromise({
+        try: () => handleCloudTextEmbedding(runtime, { text: "embed extra vector" }),
+        catch: (error) => error,
+      })) catch (tag) => tag
+      const emptyVector = (tryPromise({
+        try: () => handleCloudTextEmbedding(runtime, { text: "embed empty vector" }),
+        catch: (error) => error,
+      })) catch (tag) => tag
+      const noVector = (tryPromise({
+        try: () => handleCloudTextEmbedding(runtime, { text: "embed no vector" }),
+        catch: (error) => error,
+      })) catch (tag) => tag
+      try Effect.try(() => {
+        assert.deepStrictEqual(rightIndex, [0.25, 0.5])
+        assert.deepStrictEqual(omittedIndex, [0.25, 0.5, 0.08])
+        for (const refused of [wrongIndex, extraVector, emptyVector, noVector]) {
+          const failure = refused as unknown as { stage: string; status: number }
+          assert.strictEqual(failure.stage, "embedding")
+          assert.strictEqual(failure.status, 502)
+        }
       })
     }),
   )
