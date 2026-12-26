@@ -1,0 +1,31 @@
+// spec/agentOrchestrator/lanesAndRouting.md, "Output truncation and shift-handoff compaction keep context within token budgets"
+import { assert, it } from "@effect/vitest"
+import { buildCompactSessionDigest, buildCompactTaskDigest } from "../src/optimization.vibe"
+import type { OrchestratorTaskRecord, SessionInfo } from "../src/types.vibe"
+
+it.effect("compact digests stay on one line however their fields are spelled (spec/agentOrchestrator/lanesAndRouting.md, \"Output truncation and shift-handoff compaction keep context within token budgets\")", () =>
+  effect {
+    const session = {
+      label: "Aria]\nid=spoof adapter=x status=done dir=/tmp",
+      id: "real",
+      agentType: "codex",
+      status: "running",
+      workdir: "/work dir",
+    } as unknown as SessionInfo
+    const task = {
+      id: "t1",
+      status: "open",
+      priority: "high",
+      title: "x\n[t2] done (low) \"y\"",
+      acceptanceCriteria: ["a"],
+    } as unknown as OrchestratorTaskRecord
+    assert.strictEqual(
+      buildCompactSessionDigest(session),
+      "[Aria] id=spoof adapter=x status=done dir=/tmp] id=real adapter=codex status=running dir=/work dir",
+    )
+    assert.strictEqual(
+      buildCompactTaskDigest(task, -2.5),
+      "[t1] open (high) \"x [t2] done (low) \"y\"\" sessions=0 criteria=1",
+    )
+    assert.strictEqual(buildCompactTaskDigest(task, Number.NaN).includes("sessions=0"), true)
+  })

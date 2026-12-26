@@ -220,12 +220,15 @@ export function buildCacheStableOrchestratorPrefix(options?: {
   ].join("\n")
 }
 
+const digestField = (value: string): string => value.replace(/[\s\u0000-\u001f\u007f]+/gu, " ").trim()
+
 export function buildCompactSessionDigest(session: SessionInfo): string {
-  return `[${session.label}] id=${session.id} adapter=${session.agentType} status=${session.status} dir=${session.workdir}`
+  return `[${digestField(session.label)}] id=${digestField(session.id)} adapter=${digestField(session.agentType)} status=${digestField(session.status)} dir=${digestField(session.workdir)}`
 }
 
 export function buildCompactTaskDigest(task: OrchestratorTaskRecord, sessionCount: number): string {
-  return `[${task.id}] ${task.status} (${task.priority}) "${task.title}" sessions=${sessionCount} criteria=${task.acceptanceCriteria.length}`
+  const sessions = Number.isFinite(sessionCount) ? Math.max(0, Math.floor(sessionCount)) : 0
+  return `[${digestField(task.id)}] ${digestField(task.status)} (${digestField(task.priority)}) "${digestField(task.title)}" sessions=${sessions} criteria=${task.acceptanceCriteria.length}`
 }
 
 export function stripAnsi(text: string): string {
