@@ -241,7 +241,7 @@ export function extractRoleIdFromMention(text: string): string | undefined {
 }
 
 export function escapeDiscordMarkdown(text: string): string {
-  return text.replace(/([\\*_~`|<>])/g, "\\$1")
+  return text.replace(/([\\*_~`|<>])/g, "\\$1").replace(/(?<![A-Za-z0-9_])@(everyone|here)(?![A-Za-z0-9_])/g, "@\u200b$1")
 }
 
 export function resolveDiscordSystemLocation(guild: Pick<Guild, "name"> | null, channelName?: string | null): string {

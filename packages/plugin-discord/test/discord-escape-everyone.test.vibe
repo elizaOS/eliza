@@ -1,0 +1,12 @@
+// spec/discord/index.md, "Outbound payload limits enforce message length and attachment bounds"
+import { assert, it } from "@effect/vitest"
+import { escapeDiscordMarkdown } from "../src/messaging.vibe"
+
+it.effect("escaped Discord text cannot ping everyone or here", () => effect {
+  try Effect.try(() => {
+    assert.strictEqual(escapeDiscordMarkdown("hi @everyone"), "hi @\u200beveryone")
+    assert.strictEqual(escapeDiscordMarkdown("hi @here"), "hi @\u200bhere")
+    assert.strictEqual(escapeDiscordMarkdown("**bold** <@123>"), "\\*\\*bold\\*\\* \\<@123\\>")
+    assert.strictEqual(escapeDiscordMarkdown("mail a@everyone.example"), "mail a@everyone.example")
+  })
+})
