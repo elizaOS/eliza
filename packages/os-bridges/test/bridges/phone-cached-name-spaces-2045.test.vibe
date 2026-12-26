@@ -1,0 +1,26 @@
+// spec/os/android/phone.md, "Story: Read my recent calls"
+import { assert, it } from "@effect/vitest"
+import { phoneClient } from "../../src/bridges/phone.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no call is listed under a cached name of only spaces", () => effect {
+  let reply: unknown
+  const status = {
+    version: 2, voiceCapable: true, smsCapable: true,
+    permissions: { contacts: "granted", phoneState: "granted", sms: "denied", sendSms: "denied", callLog: "granted" },
+    sendMode: "handoff", mmsSend: false,
+    roles: { dialer: { available: true, held: true, eligible: true }, sms: { available: true, held: false, eligible: true } },
+    defaultDialer: "ai.eliza.app", defaultSms: null, subscriptions: null, defaultSmsSubscriptionId: null,
+  }
+  const phone = phoneClient({ status: async () => status, listRecentCalls: async () => reply } as never, {} as never)
+  const call = { id: "5", number: "+15550100105", cachedName: "Ada", date: 5000, durationSeconds: 30, type: "incoming", isNew: false }
+  for (const cachedName of ["   ", "\t"]) {
+    reply = { calls: [{ ...call, cachedName }] }
+    assert.strictEqual(try promise(() => failureOf(phone.recentCalls())), "MalformedReply")
+  }
+  for (const cachedName of [null, "", "Ada"]) {
+    reply = { calls: [{ ...call, cachedName }] }
+    assert.strictEqual((try promise(() => phone.recentCalls())).calls.length, 1)
+  }
+})
