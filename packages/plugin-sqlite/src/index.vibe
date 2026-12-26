@@ -13,6 +13,7 @@ import {
   type SqliteSession,
 } from "../gen/sqlite.effect.vibe"
 import { SqliteDatabaseAdapter, SQLITE_CORE_SCHEMA_SQL } from "./adapter.vibe"
+import { readSqliteIdentifierWord } from "./identifier-words.vibe"
 
 export error SqliteFailure { reason: string }
 
@@ -20,6 +21,7 @@ module node {
   import { isAbsolute } from "node:path"
   import { DatabaseSync } from "node:sqlite"
   import type { SqliteLease } from "../gen/sqlite.ts"
+  import { readSqliteIdentifierWord } from "./identifier-words.vibe"
 
   export interface SqliteMigration {
     readonly revision: number
@@ -52,11 +54,12 @@ module node {
     database.exec("CREATE TABLE IF NOT EXISTS eliza_sqlite_owner (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), agent_id TEXT NOT NULL)")
     const row = database.prepare("SELECT agent_id FROM eliza_sqlite_owner WHERE singleton = 1").get()
     if (row === undefined) return undefined
-    if (typeof row.agent_id !== "string" || row.agent_id === "") throw new Error("Invalid SQLite owner marker")
+    if (readSqliteIdentifierWord(row.agent_id) === undefined) throw new Error("Invalid SQLite owner marker")
     return row.agent_id
   }
 
   export function bindSqliteOwner(database: DatabaseSync, agentId: string): void {
+    if (readSqliteIdentifierWord(agentId) === undefined) throw new Error("Invalid SQLite owner marker")
     database.prepare("INSERT INTO eliza_sqlite_owner (singleton, agent_id) VALUES (1, ?)").run(agentId)
   }
 
@@ -66,13 +69,14 @@ module node {
     )
     const row = database.prepare("SELECT process_key, lease_generation FROM eliza_sqlite_lease WHERE singleton = 1").get()
     if (row === undefined) return undefined
-    if (typeof row.process_key !== "string" || row.process_key === "" || typeof row.lease_generation !== "number" || !Number.isSafeInteger(row.lease_generation)) {
+    if (readSqliteIdentifierWord(row.process_key) === undefined || typeof row.lease_generation !== "number" || !Number.isSafeInteger(row.lease_generation)) {
       throw new Error("Invalid SQLite lease marker")
     }
     return { processKey: row.process_key, leaseGeneration: row.lease_generation }
   }
 
   export function saveSqliteLease(database: DatabaseSync, lease: SqliteLease): void {
+    if (readSqliteIdentifierWord(lease.processKey) === undefined) throw new Error("Invalid SQLite lease marker")
     database
       .prepare(
         "INSERT INTO eliza_sqlite_lease (singleton, process_key, lease_generation) VALUES (1, ?, ?) ON CONFLICT(singleton) DO UPDATE SET process_key = excluded.process_key, lease_generation = excluded.lease_generation",
@@ -99,6 +103,11 @@ import {
 } from node
 
 export { SqliteDatabaseAdapter, SQLITE_CORE_SCHEMA_SQL, type SqliteMigration }
+export {
+  readOptionalSqliteIdentifierWord,
+  readSqliteIdentifierWord,
+  sqliteIdentifierWordsValid,
+} from "./identifier-words.vibe"
 
 effect function openExclusiveAbsoluteSqlite(path: string) {
   const absolute = try Effect.try({
@@ -114,6 +123,9 @@ effect function openExclusiveAbsoluteSqlite(path: string) {
 }
 
 export effect function fenceSqliteLease(path: string, nextLease: SqliteLease) {
+  if (readSqliteIdentifierWord(nextLease.processKey) === undefined) {
+    throw new SqliteFailure({ reason: "lease generation must strictly increase for a non-empty process key" })
+  }
   const { database } = try openExclusiveAbsoluteSqlite(path)
   return try ensuring(effect {
     const existing = try Effect.try({
@@ -145,6 +157,9 @@ export effect function fenceSqliteLease(path: string, nextLease: SqliteLease) {
 }
 
 export effect function openSqlite(path: string, agentId: string, lease: SqliteLease, migrations: readonly SqliteMigration[]) {
+  if (readSqliteIdentifierWord(agentId) === undefined || readSqliteIdentifierWord(lease.processKey) === undefined) {
+    throw new SqliteFailure({ reason: "database belongs to another agent or the process lease is stale or invalid" })
+  }
   const { absolute, database } = try openExclusiveAbsoluteSqlite(path)
   let prepared = false
   return try ensuring(effect {
@@ -347,6 +362,7 @@ export const sqlitePlugin: Plugin = {
   adapter: async (agentId: UUID, settings: Record<string, string>): Promise<IDatabaseAdapter> => {
     const dbPath = settings.SQLITE_DATABASE_PATH ?? ""
     const processKey = settings.SQLITE_PROCESS_KEY ?? "eliza-sqlite-host"
+    if (readSqliteIdentifierWord(processKey) === undefined) throw new Error("SQLite process key is invalid")
     const parsedGen = Number(settings.SQLITE_LEASE_GENERATION ?? "1")
     const leaseGeneration = Number.isSafeInteger(parsedGen) && parsedGen > 0 ? parsedGen : 1
     return createSqliteAdapter({ path: dbPath, agentId, lease: { processKey, leaseGeneration } })

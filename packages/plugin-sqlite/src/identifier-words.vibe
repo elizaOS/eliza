@@ -1,0 +1,39 @@
+// spec/sqlite/index.md, "A file opens for its bound agent only under a current process lease"; spec/sqlite/index.md, "Story: Reopen my agent's SQLite database in the owning runtime"
+//
+// One shared reader for the identifier words this plugin binds:
+// the bound owner agent word, the lease process-key word, the
+// memory table name, cache keys, and pairing channel and sender
+// words. Each site used to accept these words on its own: the
+// owner and lease markers refused only the empty word, so a
+// non-breaking-space owner or an invisible process key bound
+// the file to its own spelling, memory table names were
+// refused only when empty, and cache keys and pairing channel
+// and sender words were forwarded verbatim, so a respelled
+// word named a distinct table, key, channel or sender instead
+// of refusing. These are granting and targeting words, so they
+// read exact-literal only against the shipped spellings: never
+// trimmed, folded or cleaned into the word they resemble, and
+// a refused word binds, leases, targets or records nothing.
+// Record ids, names, queries and message text are untouched.
+// eslint-disable-next-line no-control-regex -- SQLite identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb\uff01-\uff5e]/
+
+export function readSqliteIdentifierWord(value: unknown, limit = 256): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value.length === 0 || value.length > limit) return undefined
+  return refusedIdentifierCharacter.test(value) ? undefined : value
+}
+
+// An optional identifier word stays absent only when it is not
+// supplied; a supplied respelling reads null so the caller
+// refuses instead of dropping the word.
+export function readOptionalSqliteIdentifierWord(value: unknown, limit = 256): string | undefined | null {
+  if (value === undefined) return undefined
+  return readSqliteIdentifierWord(value, limit) ?? null
+}
+
+export function sqliteIdentifierWordsValid(
+  words: ReadonlyArray<readonly [unknown, number?]>,
+): boolean {
+  return words.every(([word, limit]) => readSqliteIdentifierWord(word, limit) !== undefined)
+}
