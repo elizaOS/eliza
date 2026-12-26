@@ -4,6 +4,7 @@ import type { ChatKind, TelegramChat, TelegramMessage } from "@elizaos/plugin-te
 import { maxReadLimit } from "../../gen/telegram__agent.effect.vibe"
 import { findChat, scrubbed, telegramContext } from "./agent.vibe"
 import type { TelegramAccount } from "./service.vibe"
+import { readTelegramPeerWord } from "../identifier-words.vibe"
 
 const targetKinds: Readonly<Record<ChatKind, MessageTargetKind>> = { DirectMessage: "user", GroupChat: "group", Supergroup: "group", BroadcastChannel: "channel" }
 
@@ -51,17 +52,18 @@ export function registerTelegramAccountConnector(runtime: IAgentRuntime, account
       return page.chats.map(targetOf)
     },
     resolveTargets: async (query) => {
-      const found = await runPromise(effect { return findChat(account, query.trim()) catch () => ({ kind: "none" as const }) })
+      const found = await runPromise(effect { return findChat(account, query) catch () => ({ kind: "none" as const }) })
       return found.kind === "found" ? [targetOf(found.chat)] : []
     },
     fetchMessages: async (_context, params) => {
       const chat = params.target.channelId
-      if (chat === undefined) return []
+      if (chat === undefined || readTelegramPeerWord(chat) === undefined) return []
       const page = await runPromise(account.history(chat, params.cursor ?? "", bounded(params.limit)))
       return page.messages.map(memoryOf)
     },
     searchMessages: async (_context, params) => {
       if (params.query.trim() === "") return []
+      if (params.target?.channelId !== undefined && readTelegramPeerWord(params.target.channelId) === undefined) return []
       const page = await runPromise(account.search(params.query.trim(), params.target?.channelId ?? "", params.cursor ?? "", bounded(params.limit)))
       return page.messages.map(memoryOf)
     },

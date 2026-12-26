@@ -10,6 +10,7 @@ import { instances as accountSettings, Schemas as AccountSchemas, telegramApiHas
 import { telegramApiHashWellFormed } from "./mtproto.egress.vibe"
 import { telegramAccountRoutes } from "./routes.vibe"
 import { openTelegramAccount, type NoticePort, type TelegramAccount } from "./service.vibe"
+import { readTelegramApiIdWord } from "../identifier-words.vibe"
 
 export const telegramAccountModuleName = "@elizaos/plugin-telegram/account"
 export const telegramAccountServiceType = "telegram_account"
@@ -25,9 +26,9 @@ function setting(runtime: IAgentRuntime, key: string): string {
 }
 
 export function configuredTelegramApi(runtime: IAgentRuntime, keptFile: string): TelegramUserApi | undefined {
-  const id = setting(runtime, "TELEGRAM_API_ID")
+  const id = readTelegramApiIdWord(runtime.getSetting("TELEGRAM_API_ID"))
   const hash = runtime.getSecret(telegramApiHash.instance, AccountSchemas.SecretTelegramApiHash)
-  if (!/^[1-9][0-9]{0,11}$/.test(id) || hash === undefined || !telegramApiHashWellFormed(hash)) return undefined
+  if (id === undefined || hash === undefined || !telegramApiHashWellFormed(hash)) return undefined
   return mtcuteTelegram({
     apiId: Number(id), apiHash: hash,
     deviceModel: setting(runtime, "TELEGRAM_DEVICE_MODEL") || "elizaOS agent",

@@ -1,0 +1,72 @@
+// spec/telegram/index.md, "Bot webhook requests require a matching secret when enabled and advance update offsets strictly monotonically"; spec/telegram/index.md, "Only the current poller can mark its claim healthy, terminated or released"
+import { assert, it } from "@effect/vitest"
+import { createTelegramPollerRegistry, createTelegramWebhookGuard } from "../src/bot-reliability.vibe"
+import { readTelegramApiIdWord, readTelegramApiRootWord, readTelegramBotChatWord, readTelegramCodeWord, readTelegramCountWord, readTelegramCursorWord, readTelegramIdentifierWord, readTelegramPeerWord, readTelegramPhoneWord, readTelegramResolveWord, readTelegramRevisionWord, readTelegramSecretWord, readTelegramTargetWord, readTelegramUsernameWord, telegramTargetResemblesIdentifier } from "../src/identifier-words.vibe"
+import * as From from "../src/senders.auth.vibe"
+
+it.effect("telegram identifier words read exact-literal through one shared reader (spec/telegram/index.md, \"The effective Telegram allowlist can deny all chats, and DMs default to pairing when no list is set\")", () => effect {
+  // Positive controls: the shipped spellings.
+  assert.strictEqual(readTelegramIdentifierWord("bot-1"), "bot-1")
+  assert.strictEqual(readTelegramPeerWord("user:42"), "user:42")
+  assert.strictEqual(readTelegramPeerWord("channel:100123"), "channel:100123")
+  assert.strictEqual(readTelegramBotChatWord("-100123"), "-100123")
+  assert.strictEqual(readTelegramUsernameWord("@bochen"), "bochen")
+  assert.strictEqual(readTelegramPhoneWord("+1 (555) 123-4567"), "+1 (555) 123-4567")
+  assert.strictEqual(readTelegramTargetWord("@bochen"), "@bochen")
+  assert.strictEqual(readTelegramResolveWord("bochen"), "bochen")
+  assert.strictEqual(readTelegramCursorWord("user:42/123/1700000000"), "user:42/123/1700000000")
+  assert.strictEqual(readTelegramCursorWord("pinned/3"), "pinned/3")
+  assert.strictEqual(readTelegramSecretWord("secret-token"), "secret-token")
+  assert.strictEqual(readTelegramApiIdWord("123456"), "123456")
+  assert.strictEqual(readTelegramCodeWord("12345"), "12345")
+  assert.strictEqual(readTelegramCountWord("25"), "25")
+  assert.strictEqual(readTelegramRevisionWord("-6006"), "-6006")
+  assert.strictEqual(readTelegramApiRootWord("https://api.telegram.org"), "https://api.telegram.org")
+  assert.isFalse(telegramTargetResemblesIdentifier("Family Chat"))
+  assert.isFalse(telegramTargetResemblesIdentifier("+1 (555) 123-4567"))
+
+  // Padded, blank, invisible or respelled words refuse; none folds
+  // into the clean word it resembles.
+  for (const word of [" bot-1", "bot-1 ", "\tbot-1\n", "", " ", "bot\u200b-1", "\u00a0bot-1", "bot-1\u202e", "\ufeffbot-1", "ｂｏｔ-1"]) {
+    assert.isUndefined(readTelegramIdentifierWord(word))
+  }
+  for (const word of [" user:42", "USER:42", "user:042", "user:0", "user\u200b:42"]) assert.isUndefined(readTelegramPeerWord(word))
+  for (const word of [" -100123", "+42", "42.0"]) assert.isUndefined(readTelegramBotChatWord(word))
+  for (const word of [" @bochen", "@bochen ", "@@bochen", "bochen", "@bo\u200bchen"]) assert.isUndefined(readTelegramUsernameWord(word))
+  for (const word of [" +15551234567", "+15551234567 "]) assert.isUndefined(readTelegramPhoneWord(word))
+  assert.isTrue(telegramTargetResemblesIdentifier(" @bochen "))
+  assert.isTrue(telegramTargetResemblesIdentifier("user\u200b:42"))
+  for (const word of [" bochen", "bochen "]) assert.isUndefined(readTelegramResolveWord(word))
+  for (const word of [" user:42/123/1700000000", "pinned/3 "]) assert.isUndefined(readTelegramCursorWord(word))
+  for (const word of [" secret-token", "secret-token ", "secret token"]) assert.isUndefined(readTelegramSecretWord(word))
+  for (const word of [" 123456", "0123456", "+123456"]) assert.isUndefined(readTelegramApiIdWord(word))
+  for (const word of [" 12345", "12345 "]) assert.isUndefined(readTelegramCodeWord(word))
+  for (const word of [" 25", "+25", "2.5"]) assert.isUndefined(readTelegramCountWord(word))
+  for (const word of [" https://api.telegram.org", "https://API.TELEGRAM.ORG", "https://api.telegram.org\t/x", "https://user:pass@api.telegram.org", "https://api\u200b.telegram.org"]) {
+    assert.isUndefined(readTelegramApiRootWord(word))
+  }
+
+  // Public operations: a padded webhook secret configures nothing
+  // grantable and never falls back to unsigned; the clean secret
+  // still verifies, and a padded account word opens no second
+  // offset state beside the clean one.
+  const guard = createTelegramWebhookGuard()
+  guard.configure("bot-1", " secret-token ")
+  assert.deepStrictEqual(guard.verifyAndAccept("bot-1", 10, "secret-token"), { accepted: false, reason: "invalid_secret" })
+  assert.deepStrictEqual(guard.verifyAndAccept(" bot-1 ", 10, "secret-token"), { accepted: false, reason: "not_configured" })
+  guard.configure("bot-1", "secret-token")
+  assert.deepStrictEqual(guard.verifyAndAccept("bot-1", 10, "secret-token"), { accepted: true, lastUpdateId: 10 })
+  assert.isFalse(guard.observeOffset(" bot-1 ", 11))
+  assert.isTrue(guard.observeOffset("bot-poll", 4))
+  assert.isFalse(guard.observeOffset(" bot-poll ", 5))
+
+  // A padded poller key or instance word claims and owns nothing;
+  // the clean claim still owns.
+  const registry = createTelegramPollerRegistry()
+  assert.isUndefined(try registry.claim(" cred-1 ", { instanceId: "p-1", ownerId: "owner", accountId: "bot", mode: "TelegramFull" }, From.host))
+  const claim = try registry.claim("cred-1", { instanceId: "p-1", ownerId: "owner", accountId: "bot", mode: "TelegramFull" }, From.host)
+  assert.isDefined(claim)
+  assert.isTrue(try registry.isOwner("cred-1", "p-1"))
+  assert.isFalse(try registry.isOwner(" cred-1 ", "p-1"))
+  assert.isFalse(try registry.isOwner("cred-1", " p-1 "))
+})
