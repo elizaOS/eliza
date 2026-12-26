@@ -186,8 +186,19 @@ export effect function searchPhotoGraph(query: string, limit = 40, port: PhotoGr
   }))
 }
 
+function validPlaceCoordinates(record: PhotoGraphRecordSchema): boolean {
+  if (record.latitude === null && record.longitude === null) return true
+  if (record.latitude === null || record.longitude === null) return false
+  return Number.isFinite(record.latitude) && record.latitude >= -90 && record.latitude <= 90 &&
+    Number.isFinite(record.longitude) && record.longitude >= -180 && record.longitude <= 180
+}
+
 export effect function listSavedPlaces(port: PhotoGraphPlugin = PhotoGraph) {
-  return try nativeReply("ElizaPhotoGraph", "getSavedPlaces", PhotoGraphPlacesReplySchema, () => port.getSavedPlaces())
+  const reply = try nativeReply("ElizaPhotoGraph", "getSavedPlaces", PhotoGraphPlacesReplySchema, () => port.getSavedPlaces())
+  if (reply.places.some((place) => !validPlaceCoordinates(place))) {
+    throw new PhotoGraphRefused({ reason: "Photo Graph returned a saved place whose coordinates cannot hold." })
+  }
+  return reply
 }
 
 export effect function listUpcomingDeadlines(withinDays = 45, port: PhotoGraphPlugin = PhotoGraph) {
