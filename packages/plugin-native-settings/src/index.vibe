@@ -49,7 +49,7 @@ export effect function applyBrightness(requestedLevel: number, device: SystemCli
 
 export effect function applyVolume(stream: SystemVolumeStream, requestedLevel: number, device: SystemClient = System) {
   const settings = try tryPromise(() => device.getDeviceSettings())
-  const selected = settings.volumes.find((entry) => entry.stream === stream)
+  const selected = settings.volumes.find((entry) => entry.stream.replace(/[\u200b-\u200d\ufeff\u2060]/gu, "") === stream)
   const limits: ControlLimit = { maxLevel: selected?.max ?? 0, canWrite: selected !== undefined }
   if (!Number.isSafeInteger(requestedLevel) || !settingsLevelAllowed(limits, requestedLevel)) {
     throw new DeviceSettingRefused({ requestedLevel })
