@@ -221,7 +221,7 @@ export function deletionNoticeOf(entry: DeferredDeletionEntry): DeletionNoticeVi
   const kind = recordKindOf(entry.kind)
   return {
     key: `${kind}:${entry.id}`,
-    title: entry.title ?? `Selected ${NOUNS[kind]}`,
+    title: entry.title?.replace(/[\s\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\ufffc\u{e0100}-\u{e01ef}]/gu, "").trim() ? entry.title : `Selected ${NOUNS[kind]}`,
     notice,
     message: messageOf(notice),
     canUndo: offersUndo(notice),
