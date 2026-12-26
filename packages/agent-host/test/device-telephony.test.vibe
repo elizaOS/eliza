@@ -2,7 +2,7 @@
 // spec/agent/deviceActions/telephony.md, "Story: Call or text the person I named, as I named them"; spec/agent/deviceActions/telephony.md, "Story: Draft my text to the person I addressed, and read the sender only as I asked"; spec/agent/deviceActions/telephony.md, "Story: Hear what my phone did with a call, text or contact change, as far as it shows"; spec/agent/deviceActions/capabilities.md, "A newer operation cannot use an older capability version"; spec/agent/deviceActions/telephony.md, "Story: Tell me about the texts on my phone"; spec/agent/deviceActions/telephony.md, "Story: Tell me about the calls on my phone"
 import { assert, it } from "@effect/vitest"
 import type { DeviceOperation } from "@elizaos/agent"
-import { phoneDialNumber, withDialNumber, writtenPhoneNumbers } from "../src/device-actions/proposal/telephony/dial-number.vibe"
+import { phoneDialNumber, withDialNumber, writesUnreadableNumber, writtenPhoneNumbers } from "../src/device-actions/proposal/telephony/dial-number.vibe"
 import { groundTelephonyTarget, telephonyTargetRefusalReply } from "../src/device-actions/proposal/telephony/grounding.vibe"
 import { emergencyServicesRequest } from "../src/device-actions/proposal/telephony/request.vibe"
 import { telephonyFamily } from "../src/device-actions/proposal/families/telephony.vibe"
@@ -1031,7 +1031,7 @@ it.effect(`An international call prefix is not counted in a dial number's 15 dig
     callReply: telephonyTargetRefusalReply(unreadable, "call 1234567890123456", call("1234567890123456"), false),
     contactReply: telephonyTargetRefusalReply(unreadable, "save Ana as 1234567890123456", contact("1234567890123456"), false),
   }, {
-    dialForms: ["0114915123456789", "0049151234567890", undefined],
+    dialForms: ["+4915123456789", "+49151234567890", undefined],
     grounded: { kind: "grounded", operation: call("0114915123456789") },
     refusedCall: unreadable,
     refusedContactInvented: { kind: "refused", verdict: "NumberNotWritten", references: [] },
@@ -1048,6 +1048,20 @@ it.effect(`An international call prefix is not counted in a dial number's 15 dig
       forModel: "The owner wrote a phone number this request cannot read as one dial number. No proposal was created; nothing was saved or changed. Ask the owner to type the number again with digits only.",
       forOwner: "I couldn't read that as one phone number, so I didn't save it. Nothing was saved. Type the number again with digits only, like 4155550100.",
     },
+  }))
+})
+it.effect(`A written date in any common ordering is not a dial number, while slash-grouped numbers still are (${telephony}, "A proposed number is the owner's own, written or spoken in this message and not only inside the text to send")`, effect () => {
+  const call = (number: string) => ({ type: "phone_call", target: { kind: "number", number } }) as DeviceOperation
+  try Effect.try(() => assert.deepStrictEqual({
+    dates: ["17/12/2026", "12/17/2026", "2026/12/17", "17.12.2026", "12.17.2026", "17-12-2026", "12/17/26"].map((written) => [written, phoneDialNumber(written)]),
+    slashNumbers: ["415/555/0132", "+44/20/7946/0958", "020/7946/0958"].map((written) => [written, phoneDialNumber(written)]),
+    unreadable: writesUnreadableNumber("call on 17/12/2026", "17122026"),
+    proposedDate: withDialNumber(call("12/17/2026")),
+  }, {
+    dates: [["17/12/2026", undefined], ["12/17/2026", undefined], ["2026/12/17", undefined], ["17.12.2026", undefined], ["12.17.2026", undefined], ["17-12-2026", undefined], ["12/17/26", undefined]],
+    slashNumbers: [["415/555/0132", "4155550132"], ["+44/20/7946/0958", "+442079460958"], ["020/7946/0958", "02079460958"]],
+    unreadable: true,
+    proposedDate: call("12/17/2026"),
   }))
 })
 it.effect(`A text keeps the recipient's name when the words to send are inside it, also when the owner asks to open Messages first (${telephony}, "A proposed contact name is one the owner wrote as whole words, outside the text to send"; ${telephony}, "A call or text to someone the owner names by a role is proposed at once, with that word as the contact query")`, effect () => {

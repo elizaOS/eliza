@@ -1,0 +1,120 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+
+export type PhoneNumberKind = "international" | "national" | "short"
+
+export interface PhoneNumberValue {
+  readonly canonical: string
+  readonly digits: string
+  readonly kind: PhoneNumberKind
+  readonly e164: string | undefined
+  readonly extension: string | undefined
+}
+
+const TRUNK_DROP: ReadonlySet<string> = new Set([
+  "31", "32", "33", "41", "43", "44", "46", "49", "61", "62", "63",
+  "64", "66", "81", "82", "84", "90", "91", "92", "94", "353", "358",
+  "380", "385", "855", "880", "886",
+])
+const TRUNK_KEEP: ReadonlySet<string> = new Set(["39", "225", "378"])
+
+const INVISIBLE = /[\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff]/g
+const SHAPE = /^\+?[\d\s()./-]+$/
+const EXTENSION = /(?:;ext=|[\s,;](?:ext\.?|extension|x)\s*|\s*#\s*)(\d{1,6})$/i
+
+function fold(value: string): string {
+  let text = value.normalize("NFKC").replace(INVISIBLE, "").trim()
+  if (text.length >= 2 && /^["'“”‘’]/.test(text) && /["'“”‘’]$/.test(text)) {
+    text = text.slice(1, -1).trim()
+  }
+  text = text.replace(/^tel:(?:\/\/)?/i, "").trim()
+  return text
+}
+
+function trunk(digits: string): string {
+  for (const length of [3, 2, 1]) {
+    const code = digits.slice(0, length)
+    if (digits[length] !== "0") continue
+    if (TRUNK_KEEP.has(code)) return digits
+    if (TRUNK_DROP.has(code)) return code + digits.slice(length + 1)
+  }
+  return digits
+}
+
+export function parsePhoneNumberValue(
+  value: unknown,
+): PhoneNumberValue | undefined {
+  if (typeof value !== "string") return undefined
+  let text = fold(value)
+  if (!text) return undefined
+
+  let extension: string | undefined
+  const ext = EXTENSION.exec(text)
+  if (ext && /\d/.test(text.slice(0, ext.index))) {
+    extension = ext[1]
+    text = text.slice(0, ext.index).trim()
+  }
+  if (!SHAPE.test(text)) return undefined
+  const opens = text.split("(").length - 1
+  const closes = text.split(")").length - 1
+  if (opens !== closes || opens > 2) return undefined
+
+  const trunkParen = /^(\+|00|011)(\d{1,3})[ .-]?\(0\)[ .-]?(.*)$/.exec(text)
+  if (trunkParen) {
+    const [, prefix, code, rest] = trunkParen as unknown as [string, string, string, string]
+    text = prefix + code + (TRUNK_KEEP.has(code) ? "0" : "") + rest
+  }
+
+  const digits = text.replace(/\D/g, "")
+  if (!digits) return undefined
+
+  const international = text.startsWith("+")
+    || /^00\d/.test(digits)
+    || /^011\d/.test(digits)
+  if (international) {
+    const rest = text.startsWith("+")
+      ? digits
+      : digits.replace(/^(?:00|011)/, "")
+    const canonicalDigits = trunk(rest)
+    if (
+      canonicalDigits.length < 7
+      || canonicalDigits.length > 15
+      || canonicalDigits.startsWith("0")
+    ) return undefined
+    return {
+      canonical: `+${canonicalDigits}`,
+      digits: canonicalDigits,
+      kind: "international",
+      e164: `+${canonicalDigits}`,
+      extension,
+    }
+  }
+
+  if (digits.length < 2 || digits.length > 15) return undefined
+  const e164 = /^[2-9]\d{9}$/.test(digits)
+    ? `+1${digits}`
+    : /^1[2-9]\d{9}$/.test(digits)
+    ? `+${digits}`
+    : undefined
+  return {
+    canonical: digits,
+    digits,
+    kind: digits.length <= 6 ? "short" : "national",
+    e164,
+    extension,
+  }
+}
+
+export function normalizePhoneNumberValue(
+  value: unknown,
+): string | undefined {
+  return parsePhoneNumberValue(value)?.canonical
+}
+
+export function samePhoneNumberValue(a: string, b: string): boolean {
+  const x = parsePhoneNumberValue(a)
+  const y = parsePhoneNumberValue(b)
+  if (!x || !y) return false
+  if (x.extension !== y.extension) return false
+  if (x.canonical === y.canonical) return true
+  return Boolean(x.e164 && x.e164 === y.e164)
+}
