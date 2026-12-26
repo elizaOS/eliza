@@ -1,0 +1,29 @@
+// spec/knowledge/index.md, "Access follows the document owner, the resolved sharing audience, and the document's removal state"
+import { assert, it } from "@effect/vitest"
+import { KnowledgeService } from "../src/index.vibe"
+
+it.effect('An empty supplied query embedding does not block the embed provider (spec/knowledge/index.md, "Access follows the document owner, the resolved sharing audience, and the document\'s removal state")', () => effect {
+  const service = new KnowledgeService()
+  try service.ingestDocumentEffect({
+    docId: "doc-semantic",
+    ownerId: "owner-1",
+    title: "Consensus Notes",
+    content: "Architecture notes about distributed consensus.",
+    scope: "OwnerDocument",
+    embed: async () => [1, 0],
+  })
+  let embedCalls = 0
+  const hits = try service.searchDocumentsEffect("owner-1", "zebra", {
+    queryEmbedding: [],
+    embed: async () => {
+      embedCalls += 1
+      return [1, 0]
+    },
+  })
+  try Effect.try(() => {
+    assert.strictEqual(embedCalls, 1)
+    assert.strictEqual(hits.length, 1)
+    assert.strictEqual(hits[0].doc.docId, "doc-semantic")
+    assert.strictEqual(hits[0].cosineScore > 0.99, true)
+  })
+})
