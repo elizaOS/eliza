@@ -38,6 +38,7 @@ export function draftFilesOf(files: readonly Attached[]): DraftFiles | undefined
   const carried = files.flatMap((file) => file.original === undefined ? [] : [{ file, source: file.original }])
   const source = carried[0]?.source
   if (source !== undefined && carried.some((part) => part.source.messageId !== source.messageId || part.source.historyId !== source.historyId)) return undefined
+  if (new Set(carried.map((part) => part.source.partId)).size !== carried.length) return undefined
   return {
     fields: {
       ...(picked.length === 0 ? {} : { attachments: picked }),
