@@ -270,6 +270,27 @@ function dispositionName(name: string): string {
   return encodeURIComponent(name).replace(/['()*]/g, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`)
 }
 
+function dispositionHeader(name: string): string {
+  const encoded = dispositionName(name)
+  const single = `Content-Disposition: attachment; filename*=UTF-8''${encoded}`
+  if (single.length <= 78) return single
+  const tokens = encoded.match(/%[0-9A-F]{2}|./g) ?? []
+  const segments: string[] = []
+  let chunk = ""
+  for (const token of tokens) {
+    const prefix = segments.length === 0 ? " filename*0*=UTF-8''" : ` filename*${segments.length}*=`
+    if (chunk !== "" && prefix.length + chunk.length + token.length + 1 > 78) {
+      segments.push(chunk)
+      chunk = ""
+    }
+    chunk += token
+  }
+  if (chunk !== "") segments.push(chunk)
+  const lines = segments.map((segment, index) =>
+    `${index === 0 ? " filename*0*=UTF-8''" : ` filename*${index}*=`}${segment}${index + 1 < segments.length ? ";" : ""}`)
+  return ["Content-Disposition: attachment;", ...lines].join("\r\n")
+}
+
 function mimeText(review: MailReview, requestId: string, binding: ReplyBinding | undefined, files: ReadonlyArray<File>): string {
   const body = folded(base64Text(review.bodyText.replace(/\r?\n/g, "\r\n")))
   const headers = [
@@ -294,7 +315,7 @@ function mimeText(review: MailReview, requestId: string, binding: ReplyBinding |
     ...files.flatMap((file) => [
       `--${boundary}`,
       `Content-Type: ${file.mimeType}`,
-      `Content-Disposition: attachment; filename*=UTF-8''${dispositionName(file.name)}`,
+      dispositionHeader(file.name),
       "Content-Transfer-Encoding: base64",
       "",
       folded(file.dataBase64)
