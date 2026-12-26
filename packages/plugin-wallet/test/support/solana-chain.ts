@@ -172,6 +172,7 @@ export async function startSolanaChain(): Promise<SolanaChain> {
     switch (call.method) {
       case "getGenesisHash": return { result: state.genesisHash }
       case "getBalance": return { result: { context, value: Number(balance(String(first))) } }
+      case "getMinimumBalanceForRentExemption": return { result: 650240 }
       case "getLatestBlockhash": return { result: { context, value: { blockhash, lastValidBlockHeight: 150 } } }
       case "getFeeForMessage": return { result: { context, value: fee(first) } }
       case "getAccountInfo": return { result: { context, value: accountInfo(String(first)) } }

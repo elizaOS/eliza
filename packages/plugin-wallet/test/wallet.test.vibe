@@ -932,6 +932,32 @@ it.live('Send SOL once, see it confirmed only when final, and see a transfer the
   ))
 })
 
+it.live('Refuse a Solana transfer that would open the recipient below the rent-exempt minimum or leave the payer holding dust (spec/wallet/index.md, "Story: Preview an exact wallet operation before executing it")', () => effect {
+  const chain = try solanaRunning()
+  const payer = chain.wallet(SOLANA_FUNDED)
+  const payee = chain.wallet(0n)
+  const fresh = try promise(() => solanaAccountOf(new Uint8Array(32).fill(9)))
+  const signer = try promise(() => openSolanaSigner(solanaNetwork(chain), payer.seed))
+  const send = (recipient: string, atomicUnits: string): AssetTransfer => ({ asset: { kind: "native" }, recipient, atomicUnits })
+  const belowMinimum = try solanaOutcome(() => signer.quote(send(fresh, "100000")))
+  const atMinimum = try promise(() => signer.quote(send(fresh, "650240")))
+  const dust = String(SOLANA_FUNDED - 5000n - 100000n)
+  const leavingDust = try solanaOutcome(() => signer.quote(send(payee.address, dust)))
+  const signingDust = try solanaOutcome(() => signer.sign(send(payee.address, dust), { maximumFee: SOLANA_FEE }))
+  const draining = try promise(() => signer.quote(send(payee.address, String(SOLANA_FUNDED - 5000n))))
+  try Effect.try(() => assert.deepStrictEqual(
+    { belowMinimum, atMinimum, leavingDust, signingDust, draining, sends: chain.sent.length },
+    {
+      belowMinimum: "The recipient is a new account and this transfer is below the rent-exempt minimum it needs to open",
+      atMinimum: { maximumFee: SOLANA_FEE },
+      leavingDust: "This transfer would leave this wallet holding less SOL than the rent-exempt minimum",
+      signingDust: "This transfer would leave this wallet holding less SOL than the rent-exempt minimum",
+      draining: { maximumFee: SOLANA_FEE },
+      sends: 0,
+    },
+  ))
+})
+
 effect function solanaTokenTransfer(chain: SolanaChain, program: TokenProgram) {
   const payer = chain.wallet(SOLANA_FUNDED)
   const payee = chain.wallet(0n)
