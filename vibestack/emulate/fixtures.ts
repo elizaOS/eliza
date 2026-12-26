@@ -90,24 +90,30 @@ export class UnmatchedCannedRequestError extends Error {
   }
 }
 
-function collectTextParts(value: unknown, out: string[]): void {
+function collectTextParts(value: unknown, out: string[], ancestors: Set<object> = new Set()): void {
   if (typeof value === "string") {
     if (value) out.push(value);
     return;
   }
-  if (Array.isArray(value)) {
-    for (const item of value) collectTextParts(item, out);
-    return;
+  if (value === null || typeof value !== "object" || ancestors.has(value)) return;
+  ancestors.add(value);
+  try {
+    if (Array.isArray(value)) {
+      for (const item of value) collectTextParts(item, out, ancestors);
+      return;
+    }
+    const obj = asRecord(value);
+    if (!obj) return;
+    for (const field of ["text", "content", "prompt", "input", "query", "message", "system"]) {
+      if (field in obj) collectTextParts(obj[field], out, ancestors);
+    }
+    if (Array.isArray(obj.messages)) {
+      for (const msg of obj.messages) collectTextParts(msg, out, ancestors);
+    }
+    if (obj.body !== undefined) collectTextParts(obj.body, out, ancestors);
+  } finally {
+    ancestors.delete(value);
   }
-  const obj = asRecord(value);
-  if (!obj) return;
-  for (const field of ["text", "content", "prompt", "input", "query", "message", "system"]) {
-    if (field in obj) collectTextParts(obj[field], out);
-  }
-  if (Array.isArray(obj.messages)) {
-    for (const msg of obj.messages) collectTextParts(msg, out);
-  }
-  if (obj.body !== undefined) collectTextParts(obj.body, out);
 }
 
 function extractRequestText(req: unknown): string {
