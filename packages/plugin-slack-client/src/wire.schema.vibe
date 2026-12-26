@@ -28,10 +28,11 @@ export const SlackConversationsWire = Schema.Struct({ conversations: Schema.Arra
 
 export const SlackReactionWire = Schema.Struct({ name: Text, count: Count, mine: Schema.Boolean })
 export const SlackBlockConfirmWire = Schema.Struct({ title: Text, text: Text, confirm: Text, deny: Text })
+const BlockButtonText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
 export const SlackBlockButtonWire = Schema.Struct({
   type: Schema.Literal("button"),
-  actionId: Text,
-  text: Text,
+  actionId: BlockButtonText,
+  text: BlockButtonText,
   value: Schema.optionalKey(Text),
   url: Schema.optionalKey(Text),
   style: Schema.optionalKey(Schema.Literals(["primary", "danger"])),

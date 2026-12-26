@@ -1,0 +1,14 @@
+// spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
+import { assert, it } from "@effect/vitest"
+import { SlackBlockButtonWire } from "../src/wire.schema.vibe"
+
+it("no Slack button is shown with a blank action or blank label", () => {
+  const button = { type: "button", actionId: "approve", text: "Approve" }
+  const decode = Schema.decodeUnknownOption(SlackBlockButtonWire)
+  assert.isTrue(Option.isNone(decode({ ...button, actionId: "" })))
+  assert.isTrue(Option.isNone(decode({ ...button, actionId: "   " })))
+  assert.isTrue(Option.isNone(decode({ ...button, text: "" })))
+  assert.isTrue(Option.isNone(decode({ ...button, text: "\t" })))
+  assert.isTrue(Option.isSome(decode(button)))
+  assert.isTrue(Option.isSome(decode({ ...button, value: "yes", url: "https://example.com" })))
+})
