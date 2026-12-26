@@ -315,9 +315,13 @@ export const driveEditAction = defineAction(driveEdit, {
 
     EditSheet: async (asked, tools): Promise<DriveOutcome> => {
       if (!isValidDriveId(asked.fileId)) return invalidIdRefusal("fileId")
-      if (parseBoundedSheetRange(asked.range) === null) return { refused: `Range "${asked.range}" exceeds 200x50 A1 bounds or is invalid.` }
+      const bounds = parseBoundedSheetRange(asked.range)
+      if (bounds === null) return { refused: `Range "${asked.range}" exceeds 200x50 A1 bounds or is invalid.` }
       const decoded = decodeSheetValues(asked.valuesJson)
       if (decoded._tag === "None") return { refused: "valuesJson must be a JSON 2D array of string, number, boolean, or null cell values." }
+      if (decoded.value.length > bounds.rows || decoded.value.some((row) => row.length > bounds.cols)) {
+        return { refused: `valuesJson does not fit range "${asked.range}" (${bounds.rows} row(s) x ${bounds.cols} column(s)).` }
+      }
       const rawOption = givenText(asked.valueInputOption)
       const valueInputOption = rawOption === "RAW" ? "RAW" : "USER_ENTERED"
       const gate = await gateDriveWrite(tools, "OpChange", asked, {
