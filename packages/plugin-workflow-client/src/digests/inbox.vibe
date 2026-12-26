@@ -10,6 +10,7 @@ import {
 } from "../contract/digest.vibe"
 import { workflowUuid, zoneOffsetMinutes } from "../contract/phone.vibe"
 import { WorkflowResponseInvalid, type WorkflowHttpError, type WorkflowRequest } from "../client/workflow-client.vibe"
+import { readWorkflowIdentifierWord } from "../identifier-words.vibe"
 
 export interface DigestSource {
   readonly id: string; readonly revision: string; readonly kind: string; readonly label: string; readonly observedAt: string; readonly expiresAt: string
@@ -66,10 +67,9 @@ effect function date(value: unknown): string!WorkflowResponseInvalid {
 }
 
 effect function boundedIdentity(value: unknown): string!WorkflowResponseInvalid {
-  if (typeof value !== "string" || value.length === 0 || value.length > 256 || Array.from(value).some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)) {
-    return try invalid("Invalid live source identity")
-  }
-  return value
+  const word = readWorkflowIdentifierWord(value, 256)
+  if (word === undefined) return try invalid("Invalid live source identity")
+  return word
 }
 
 effect function revision(value: unknown): string!WorkflowResponseInvalid {
@@ -234,6 +234,8 @@ export function hostedDigestProtocol(request: WorkflowRequest) {
   }
 
   effect function liveCalendars(account: Pick<HostedLiveAccount, "accountId" | "accountRevision">): { readonly calendars: readonly HostedLiveCalendar[]; readonly truncated: boolean }!ProtocolError {
+    try boundedIdentity(account.accountId)
+    try revision(account.accountRevision)
     const v = try object(try request("/api/workflow/hosted/live-calendars", { accountId: account.accountId, accountRevision: account.accountRevision }))
     if (!Array.isArray(v.calendars) || v.calendars.length > 50 || typeof v.truncated !== "boolean") return try invalid("Invalid live calendars")
     const calendars: HostedLiveCalendar[] = []
@@ -294,7 +296,7 @@ export function hostedDigestProtocol(request: WorkflowRequest) {
   }
 
   effect function ack(clientId: string, last: Pick<DigestResult, "cursor" | "runId">): void!ProtocolError {
-    try request("/api/workflow/hosted/results/ack", { clientId, cursor: last.cursor, runId: last.runId })
+    try request("/api/workflow/hosted/results/ack", { clientId: try id(clientId), cursor: last.cursor, runId: try id(last.runId) })
   }
 
   effect function available(): boolean!ProtocolError {
@@ -346,6 +348,7 @@ export effect function digestInbox(scope: string, afterCommit?: DigestAfterCommi
   const inbox = try machineOver(() => Ref.get(kept), (next) => Ref.set(kept, next))
   const rowKey = (run: string) => `${scope}:${run}`
   const failed = (reason: string) => new DigestInboxFailed({ reason })
+  if (readWorkflowIdentifierWord(scope, 512) === undefined) throw failed("The digest inbox scope identity refused")
 
   effect function read<A>(key: string, decode: (value: unknown) => A!WorkflowResponseInvalid): (A | undefined)!DigestInboxFailed {
     const raw = try mapError(store.get(key), () => failed("The digest inbox could not be read"))
@@ -365,11 +368,11 @@ export effect function digestInbox(scope: string, afterCommit?: DigestAfterCommi
 
   effect function decodeIndex(value: unknown): StoredIndex!WorkflowResponseInvalid {
     const v = try object(value)
-    const list = (field: unknown) => Array.isArray(field) && field.every((item) => typeof item === "string") ? field as string[] : undefined
+    const list = (field: unknown) => Array.isArray(field) && field.every((item) => readWorkflowIdentifierWord(item, 128) !== undefined) ? field as string[] : undefined
     const retained = list(v.retained)
     const noticeDue = list(v.noticeDue)
     const removalDue = list(v.removalDue)
-    if (typeof v.clientId !== "string" || retained === undefined || noticeDue === undefined || removalDue === undefined) return try invalid("Invalid digest index")
+    if (readWorkflowIdentifierWord(v.clientId) === undefined || retained === undefined || noticeDue === undefined || removalDue === undefined) return try invalid("Invalid digest index")
     return { clientId: v.clientId, retained, noticeDue, removalDue }
   }
 
@@ -499,9 +502,12 @@ export effect function retainedBriefStore() {
   return {
     changes: Stream.map(SubscriptionRef.changes(state), (value) => value.brief),
     current: map(SubscriptionRef.get(state), (value) => value.brief),
-    bind: (scope: string | undefined) => SubscriptionRef.update(state, (value) => value.scope === scope ? value : { scope, brief: undefined }),
+    bind: (scope: string | undefined) => SubscriptionRef.update(state, (value) => {
+      const exact = scope === undefined ? undefined : readWorkflowIdentifierWord(scope, 512)
+      return value.scope === exact ? value : { scope: exact, brief: undefined }
+    }),
     remember: (results: readonly DigestResult[] | undefined, options: { readonly agent?: string; readonly scope?: string } = {}) =>
-      SubscriptionRef.modify(state, (value) => value.scope !== options.scope ? [false, value] as const
+      SubscriptionRef.modify(state, (value) => (options.scope !== undefined && readWorkflowIdentifierWord(options.scope, 512) === undefined) || value.scope !== options.scope ? [false, value] as const
         : [true, { scope: value.scope, brief: results === undefined ? undefined : latestRetainedBrief(results, options.agent) }] as const),
   }
 }

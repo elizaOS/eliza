@@ -1,0 +1,125 @@
+// spec/workflow/index.md, "A saved request and an admitted execution preserve their separate identities"; spec/workflow/notices.md, "A notice opens only its own run, at its own version, of a workflow still present"; spec/workflow/intents.md, "Story: Preserve the owner’s pending action across transport uncertainty"
+import { assert, it } from "@effect/vitest"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import {
+  digestInbox, hostedDigestProtocol, keyValueIntentBackend, openWorkflowNotice, parseRemoteWorkflow, parseWorkflowApprovalReceipt,
+  parseWorkflowRun, readWorkflowDescriptiveWord, readWorkflowIdentifierWord, revalidateWorkflowResultNotice, workflowApprovalProposalId,
+  workflowClient, workflowHttpError, workflowIdentifierWordsValid, workflowIntentKey, workflowIntentOwnerPrefix, workflowIntentStore,
+  workflowNoticeOffers, workflowNoticeReads, workflowRunDeepLink,
+  type WorkflowNoticeRoute, type WorkflowRequest,
+} from "../src/index.vibe"
+
+it.effect('Workflow-client identifier words read exact-literal through one shared reader (spec/workflow/index.md, "A saved request and an admitted execution preserve their separate identities")', effect () => {
+  provide KeyValueStore.layerMemory {
+    // Positive controls: the shipped spellings.
+    assert.strictEqual(readWorkflowIdentifierWord("wf-1"), "wf-1")
+    assert.strictEqual(readWorkflowIdentifierWord("v1"), "v1")
+    assert.strictEqual(readWorkflowIdentifierWord("run-approval"), "run-approval")
+    assert.strictEqual(readWorkflowIdentifierWord("step-1:0", 256), "step-1:0")
+    assert.strictEqual(readWorkflowIdentifierWord("agent:local"), "agent:local")
+    assert.strictEqual(readWorkflowIdentifierWord("owner-a"), "owner-a")
+    assert.strictEqual(readWorkflowIdentifierWord("hosted-digest-1"), "hosted-digest-1")
+    assert.strictEqual(readWorkflowIdentifierWord("11111111-1111-4111-8111-111111111111"), "11111111-1111-4111-8111-111111111111")
+    assert.strictEqual(readWorkflowDescriptiveWord(" Morning brief "), "Morning brief")
+    assert.strictEqual(workflowIdentifierWordsValid([["wf-1"], [undefined]]), true)
+    // Padded, blank, invisible or respelled words refuse.
+    for (const word of [" wf-1", "wf-1 ", "\twf-1\n", "", " ", "wf\u200b-1", "\u00a0wf-1", "wf-1\u202e", "\ufeffwf-1", "wf 1", "wf!", "-wf-1", "ｗf-1"]) {
+      assert.isUndefined(readWorkflowIdentifierWord(word))
+    }
+    for (const word of ["", "   ", "\u00a0Morning", "Morning\u200b", "Ｍorning"]) {
+      assert.isUndefined(readWorkflowDescriptiveWord(word))
+    }
+    assert.strictEqual(workflowIdentifierWordsValid([[" wf-1"]]), false)
+
+    // Public parsers: respelled words bind nothing, clean words parse.
+    const workflow = try parseRemoteWorkflow({ id: "wf-1", name: "Morning brief", description: "", active: true, versionId: "v1", steps: [{ label: "Read supplied text" }] })
+    assert.strictEqual(workflow.id, "wf-1")
+    const paddedWorkflow = try Effect.flip(parseRemoteWorkflow({ id: " wf-1 ", name: "Morning brief", active: true, versionId: "v1", steps: [] }))
+    assert.ok(paddedWorkflow)
+    const blankName = try Effect.flip(parseRemoteWorkflow({ id: "wf-1", name: "   ", active: true, versionId: "v1", steps: [] }))
+    assert.ok(blankName)
+    const run = { id: "run-1", workflowId: "wf-1", versionId: "v1" }
+    const parsedRun = try parseWorkflowRun({
+      id: "run-1", workflowId: "wf-1", workflowVersionId: "v1", status: "waiting-approval",
+      startedAt: "2026-12-01T08:00:00.000Z", finished: false,
+      events: [{ runId: "run-1", workflowId: "wf-1", type: "step", timestamp: "2026-12-01T08:00:00.000Z", nodeId: "step-1" }],
+    })
+    assert.strictEqual(parsedRun.events[0]?.node, "step-1")
+    const paddedNode = try Effect.flip(parseWorkflowRun({
+      id: "run-1", workflowId: "wf-1", workflowVersionId: "v1", status: "waiting-approval",
+      startedAt: "2026-12-01T08:00:00.000Z", finished: false,
+      events: [{ runId: "run-1", workflowId: "wf-1", type: "step", timestamp: "2026-12-01T08:00:00.000Z", nodeId: " step-1 " }],
+    }))
+    assert.ok(paddedNode)
+    const approval = {
+      runId: "run-1", workflowId: "wf-1", workflowVersionId: "v1", nodeId: "step-1", iteration: 0,
+      requestDigest: "d".repeat(64), status: "pending", title: "Approve note", summary: "Save note",
+      operation: "Save a note", target: "Notes", account: "This phone", supported: true,
+    }
+    const receipt = try parseWorkflowApprovalReceipt(
+      { runId: "run-1", workflowId: "wf-1", workflowVersionId: "v1", finished: false, cancellationRequested: false, approvals: [approval] }, run)
+    assert.strictEqual(receipt.approvals[0]?.nodeId, "step-1")
+    const paddedApproval = try Effect.flip(parseWorkflowApprovalReceipt(
+      { runId: "run-1", workflowId: "wf-1", workflowVersionId: "v1", finished: false, cancellationRequested: false, approvals: [{ ...approval, nodeId: " step-1 " }] }, run))
+    assert.ok(paddedApproval)
+
+    // HTTP identity fields and deep links keep only exact words.
+    const httpError = workflowHttpError(409, { code: "WORKFLOW_TYPED_NOT_APPLIED", workflowId: " wf-1 ", mutationId: "mut-1" })
+    assert.isUndefined(httpError.workflowId)
+    assert.strictEqual(httpError.mutationId, "mut-1")
+    const route: WorkflowNoticeRoute = { scope: "phone", origin: "agent:local", ownerId: "owner-1", agentId: "agent-1", workflowId: "wf-1", runId: "run-1", versionId: "v1" }
+    assert.strictEqual(workflowRunDeepLink(route), "eliza://workflows/runs/run-1?workflowId=wf-1&versionId=v1")
+    assert.strictEqual(workflowRunDeepLink({ ...route, runId: " run-1 " }), "")
+    assert.strictEqual(workflowApprovalProposalId({ nodeId: "step-1", iteration: 0 }), "step-1:0")
+    assert.strictEqual(workflowApprovalProposalId({ nodeId: " step-1 ", iteration: 0 }), "")
+
+    // Notice offers drop respelled route and proposal words.
+    const noticeRequest: WorkflowRequest = () => effect {
+      return {
+        serviceStatus: "ready", nativeEpoch: "epoch-1", throughSequence: 3, nextSequence: 3, complete: true,
+        notifications: [
+          { category: "workflow", expiresAt: 9999999999999, data: { kind: "approval", workflowId: "wf-1", runId: "run-1", versionId: "v1", proposalId: "step-1:0" } },
+          { category: "workflow", expiresAt: 9999999999999, data: { kind: "approval", workflowId: " wf-1 ", runId: "run-1", versionId: "v1", proposalId: "step-1:0" } },
+          { category: "workflow", expiresAt: 9999999999999, data: { kind: "approval", workflowId: "wf-1", runId: "run-1", versionId: "v1", proposalId: " step-1:0 " } },
+        ],
+      }
+    }
+    const offers = try workflowNoticeOffers(noticeRequest)
+    assert.strictEqual(offers.approvals.length, 1)
+    assert.strictEqual(offers.approvals[0]?.workflowId, "wf-1")
+
+    // A refused route opens and offers nothing.
+    const refusingRequest: WorkflowRequest = () => effect { throw workflowHttpError(404, {}) }
+    const client = workflowClient(refusingRequest)
+    const opened = try openWorkflowNotice(client, { ...route, ownerId: " owner-1 " })
+    assert.deepStrictEqual(opened, { kind: "unavailable", reason: "unreadable" })
+    const withdrawn = try revalidateWorkflowResultNotice({ ...route, runId: " run-1 " }, workflowNoticeReads(client), () => true)
+    assert.strictEqual(withdrawn, "withdraw")
+    const paddedDetail = try Effect.flip(client.detail(" wf-1 "))
+    assert.ok(paddedDetail)
+
+    // Intent keys keep the shipped clean spelling; refused words
+    // never key or admit the clean twin's entry.
+    const owner = { origin: "agent:local", ownerId: "owner-a", agentId: "agent-a" }
+    assert.strictEqual(workflowIntentKey(owner, "wf-1"), 'eliza.workflow.pending.v1:["agent:local","owner-a","agent-a","wf-1"]')
+    assert.notStrictEqual(workflowIntentKey(owner, " wf-1 "), workflowIntentKey(owner, "wf-1"))
+    const backend = try keyValueIntentBackend(workflowIntentOwnerPrefix(owner))
+    const store = try workflowIntentStore(owner, backend)
+    const refusedAdmit = try Effect.flip(store.admit(store.key(" wf-1 "), { workflowId: "wf-1" }))
+    assert.ok(refusedAdmit)
+    const lifecycleRaw = try store.admit(`${workflowIntentKey(owner, "wf-1")}:lifecycle`, { op: "remove" })
+    assert.deepStrictEqual(try store.pendingLifecycle(), ["wf-1"])
+    try store.acknowledge(`${workflowIntentKey(owner, "wf-1")}:lifecycle`, lifecycleRaw)
+    const paddedOwner = try Effect.flip(workflowIntentStore({ ...owner, ownerId: " owner-a " }, backend))
+    assert.ok(paddedOwner)
+
+    // Hosted live identities and the digest scope refuse respellings.
+    const digestRequest: WorkflowRequest = () => effect {
+      return { accounts: [{ accountId: " acct-1 ", accountRevision: "a".repeat(64), label: "Mail", kinds: ["email"] }] }
+    }
+    const paddedAccount = try Effect.flip(hostedDigestProtocol(digestRequest).liveAccounts())
+    assert.ok(paddedAccount)
+    const paddedScope = try Effect.flip(digestInbox(" scope-1 "))
+    assert.ok(paddedScope)
+  }
+}))

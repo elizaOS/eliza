@@ -5,6 +5,7 @@ import {
   workflowCalendarRevisionInput, workflowReminderRevisionInput,
 } from "../contract/device.vibe"
 import { type PhoneCalendarRange, phoneWorkflowLocalDayBounds, workflowSha } from "../contract/phone.vibe"
+import { readWorkflowIdentifierWord } from "../identifier-words.vibe"
 
 type ReadOf<Kind extends WorkflowReadResult["kind"]> = Extract<WorkflowReadResult, { readonly kind: Kind }>
 
@@ -22,7 +23,8 @@ export interface WorkflowReminderSource {
 function selectedNotes(operation: WorkflowNotesReadOperation, notes: readonly WorkflowNoteSource[]): WorkflowNoteRow[] | undefined {
   const rows: WorkflowNoteRow[] = []
   for (const { id, revision } of operation.notes) {
-    const matches = notes.filter((note) => note.id === id)
+    if (readWorkflowIdentifierWord(id) === undefined || readWorkflowIdentifierWord(revision) === undefined) return undefined
+    const matches = notes.filter((note) => note.id === id && readWorkflowIdentifierWord(note.id) !== undefined)
     const note = matches[0]
     if (matches.length !== 1 || note === undefined) return undefined
     rows.push({ id, revision, title: note.title, text: note.text })
@@ -61,7 +63,10 @@ export effect function workflowCalendarRead(
   const reply = Schema.decodeUnknownEffect(CalendarReply)(raw) catch () => undefined
   if (reply === undefined || reply.events.length > maximumEvents) return undefined
   const events: WorkflowCalendarRow[] = []
-  for (const row of reply.events) events.push({ ...row, revision: try workflowSha(workflowCalendarRevisionInput(row)) })
+  for (const row of reply.events) {
+    if (readWorkflowIdentifierWord(row.id) === undefined || readWorkflowIdentifierWord(row.calendarId) === undefined) return undefined
+    events.push({ ...row, revision: try workflowSha(workflowCalendarRevisionInput(row)) })
+  }
   const confirmed = validateWorkflowReadResult(operation, { kind: "calendar", events }) catch () => undefined
   return confirmed?.kind === "calendar" && (try current) ? confirmed : undefined
 }
@@ -76,6 +81,7 @@ function reviewedReminders(items: readonly WorkflowReminderSource[], start: numb
     return rows.size <= maximum
   }
   for (const { id, title, dueAt, completed, completedAt, history } of items) {
+    if (readWorkflowIdentifierWord(id) === undefined) return undefined
     if (validInstant(dueAt)) {
       const due = new Date(dueAt).toISOString()
       if (!completed && dueAt < end && !add({ id, title, dueAt: due, status: "open" })) return undefined
