@@ -1,0 +1,20 @@
+// spec/workflow/hostedDigest.md, "Source freshness and newer results determine whether a retry offer is visible"
+import { assert, describe, it } from "@effect/vitest"
+import { digestSummaryText } from "../src/digests/inbox.vibe"
+
+describe("digestSummaryText", () => {
+  it("skips blank summaries for a readable one, then the fallback", () => {
+    assert.strictEqual(
+      digestSummaryText({ runId: "r1", error: "  ", output: { summary: " ", text: "Real summary" } }),
+      "Real summary",
+    )
+    assert.strictEqual(
+      digestSummaryText({ runId: "r1", error: null, output: "   " }),
+      "No readable summary was returned. Open execution details to inspect this result.",
+    )
+    assert.strictEqual(
+      digestSummaryText({ runId: "r1", error: "Source expired", output: { summary: "Real summary" } }),
+      "Source expired",
+    )
+  })
+})
