@@ -186,6 +186,9 @@ it.effect('City catalog, time zone helpers, and stopwatch laps behave accurately
     try Effect.try(() => {
       assert.isAbove(cities.length, 100)
       assert.strictEqual(nyc?.city, "New York")
+      assert.strictEqual(findCity("Saigon")?.id, 106)
+      assert.strictEqual(findCity("HCMC")?.id, 106)
+      assert.isTrue(searchCities("saigon").some((entry) => entry.id === 106))
       assert.strictEqual(tokyo?.timeZone, "Asia/Tokyo")
       assert.strictEqual(byZone?.city, "London")
       assert.isTrue(results.some((entry) => entry.city === "Tokyo"))
