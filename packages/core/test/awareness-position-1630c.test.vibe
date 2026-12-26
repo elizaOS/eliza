@@ -1,0 +1,33 @@
+// spec/core/awarenessRegistry.md, "A registry keeps one ordered contributor and one cache per ID"
+import { assert, describe, it } from "@effect/vitest"
+import { AwarenessRegistry } from "../src/awareness.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+const runtime = {} as IAgentRuntime
+const contributor = (id: string, position: number) => ({
+  id,
+  position,
+  summary: async () => id,
+})
+
+describe("awareness contributor ordering", () => {
+  it("orders a contributor whose position is NaN as position zero, wherever it registers", async () => {
+    const first = new AwarenessRegistry()
+    first.register(contributor("nan", Number.NaN))
+    first.register(contributor("zero", 0))
+    first.register(contributor("ten", 10))
+    first.register(contributor("neg", -5))
+    assert.strictEqual(
+      await first.composeSummary(runtime),
+      "[Self Status v1]\nneg\nnan\nzero\nten",
+    )
+    const second = new AwarenessRegistry()
+    second.register(contributor("ten", 10))
+    second.register(contributor("nan", Number.NaN))
+    second.register(contributor("zero", 0))
+    assert.strictEqual(
+      await second.composeSummary(runtime),
+      "[Self Status v1]\nnan\nzero\nten",
+    )
+  })
+})
