@@ -300,6 +300,8 @@ export function normalizeCaptionText(text: string): string {
         .replace(/<\d{2}:\d{2}:\d{2}\.\d{3}>/g, "")
         .replace(/\{\\[^}]*\}/g, "")
         .replace(/&nbsp;/g, " ")
+        .replace(/&lrm;/g, "\u200e")
+        .replace(/&rlm;/g, "\u200f")
         .replace(/&lt;/g, "<")
         .replace(/&gt;/g, ">")
         .replace(/&quot;/g, "\"")
