@@ -1,0 +1,23 @@
+import { assert, describe, it } from "@effect/vitest"
+import { applyWebsiteBlock } from "../src/index.vibe"
+
+describe("website blocker zero-width start result", () => {
+  it.effect("reports the started block its zero-width characters hide", effect () => {
+    const asked: unknown[] = []
+    const port = {
+      checkPermissions: async () => ({ status: "granted", engine: "content-blocker" }),
+      startBlock: async (input: unknown) => { asked.push(input); return ({
+        success: true,
+        endsAt: "2026-12-18T00:00:00\u200b\u2066\u2069\u206a\ufe0fZ",
+        request: { websites: ["exa\u200bmple.com"], durationMinutes: 60 },
+      }) },
+    }
+    const result = try applyWebsiteBlock({ domains: ["exa\u2066mple.com"], durationMinutes: 60 }, port as never)
+    try Effect.try(() => {
+      assert.strictEqual(result.success, true)
+      assert.strictEqual(result.success && result.endsAt, "2026-12-18T00:00:00Z")
+      assert.strictEqual(result.success && result.request.websites[0], "example.com")
+      assert.deepStrictEqual((asked[0] as { websites: string[] }).websites, ["example.com"])
+    })
+  })
+})
