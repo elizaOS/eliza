@@ -89,7 +89,7 @@ function timed(hrefs: readonly string[], times: VisitTime[]): { readonly visitTi
 function savedSession(record: unknown, native = false): { readonly session: SavedSession; readonly rows: readonly TitledRow[]; readonly times: VisitTime[] } {
   const rows = list(field(record, "tabs")).map((tab) => {
     const privateTab = field(tab, "private")
-    const markedPrivate = privateTab === true || (typeof privateTab === "string" && privateTab.toLowerCase() === "true")
+    const markedPrivate = privateTab === true || (typeof privateTab === "string" && privateTab.trim().toLowerCase() === "true")
     return titledRow(text(field(tab, "id")), text(field(tab, "url")), field(tab, "title"), native && markedPrivate)
   })
   return { session: { history: list(field(record, "history")).map((url) => webAddress(text(url))), tabs: rows.map((titled) => titled.row), selected: text(field(record, "cur")) }, rows, times: visitTimes(record) }
