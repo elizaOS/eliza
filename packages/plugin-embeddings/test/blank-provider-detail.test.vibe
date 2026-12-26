@@ -1,0 +1,50 @@
+// spec/embeddings/index.md, "A failed primary can use a configured fallback once"
+import { assert, it } from "@effect/vitest"
+import { embeddingProviderDetailId, embeddingProviderDetailText, embeddingProviderDetailBody, embeddingProviderDetailIdValue } from "../src/errors.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(embeddingProviderDetailText("\u200b"), undefined)
+  assert.strictEqual(embeddingProviderDetailText("\u2800"), undefined)
+  assert.strictEqual(embeddingProviderDetailText("\uFFFC"), undefined)
+  assert.strictEqual(embeddingProviderDetailText("\u{16FE4}"), undefined)
+  assert.strictEqual(embeddingProviderDetailText("\u11A7"), undefined)
+  assert.strictEqual(embeddingProviderDetailText("\u11FF"), undefined)
+  assert.strictEqual(embeddingProviderDetailText("\u0301"), undefined)
+  assert.strictEqual(embeddingProviderDetailText("\uFFFF"), undefined)
+  assert.strictEqual(embeddingProviderDetailText("\uD800"), undefined)
+  assert.strictEqual(embeddingProviderDetailText("\uE000"), undefined)
+  assert.strictEqual(embeddingProviderDetailText("\u0378"), undefined)
+  assert.strictEqual(embeddingProviderDetailText("e\u0301"), "e\u0301")
+  assert.strictEqual(embeddingProviderDetailText("report\u200b"), "report")
+  assert.strictEqual(embeddingProviderDetailText("Ana \u0301"), "Ana")
+  assert.strictEqual(embeddingProviderDetailText("status"), "status")
+  assert.strictEqual(embeddingProviderDetailText("class"), "class")
+  assert.strictEqual(embeddingProviderDetailText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(embeddingProviderDetailText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(embeddingProviderDetailText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("report no blank-rendering response body, url or code from an embedding provider failure", () => {
+  assert.strictEqual(embeddingProviderDetailText("Endpoint unreachable"), "Endpoint unreachable")
+  assert.strictEqual(embeddingProviderDetailText("\u200b"), undefined)
+  assert.strictEqual(embeddingProviderDetailId("ABORT_ERR"), "ABORT_ERR")
+  assert.strictEqual(embeddingProviderDetailBody("\u200b"), undefined)
+  assert.strictEqual(embeddingProviderDetailBody("\u200b{\"error\":\"nope\"}\u200b"), "{\"error\":\"nope\"}")
+  assert.strictEqual(embeddingProviderDetailIdValue("\u200bhttps://api.example.com/v1\u200b"), "https://api.example.com/v1")
+  assert.strictEqual(embeddingProviderDetailIdValue("https://exa\u200bmple.com"), undefined)
+  assert.strictEqual(embeddingProviderDetailIdValue("\u2800"), undefined)
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(embeddingProviderDetailText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(embeddingProviderDetailText("hello \u{E0100}"), "hello")
+  assert.strictEqual(embeddingProviderDetailText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(embeddingProviderDetailText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(embeddingProviderDetailText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(embeddingProviderDetailText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(embeddingProviderDetailText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(embeddingProviderDetailText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(embeddingProviderDetailText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(embeddingProviderDetailText("\u180B"), undefined)
+  assert.strictEqual(embeddingProviderDetailText("\u034F"), undefined)
+})
