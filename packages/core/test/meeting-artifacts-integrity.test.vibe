@@ -1,0 +1,186 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import {
+  MEETING_ARTIFACT_SCHEMA_VERSION,
+  meetingArtifactToTranscriptSegments,
+  validateMeetingArtifact,
+  type MeetingArtifact,
+} from "../src/meeting-artifacts.vibe"
+
+function validArtifact(): MeetingArtifact {
+  return {
+    schemaVersion: MEETING_ARTIFACT_SCHEMA_VERSION,
+    artifactId: "artifact-1",
+    meeting: {
+      id: "meeting-1",
+      platform: "local",
+      captureMode: "local_capture",
+      consent: { state: "granted" },
+      retentionPolicy: {
+        retainAudio: true,
+        retainTranscript: true,
+        scope: "owner-private",
+      },
+    },
+    media: [
+      {
+        id: "media-1",
+        url: "/api/media/0123456789abcdef.wav",
+        mimeType: "audio/wav",
+      },
+    ],
+    sourceStreams: [
+      {
+        id: "stream-1",
+        kind: "local_mic",
+        mediaRefId: "media-1",
+        platformParticipantId: "participant-1",
+      },
+    ],
+    platformParticipants: [{ id: "participant-1" }],
+    diarizedSpeakers: [
+      {
+        id: "speaker-1",
+        sourceStreamIds: ["stream-1"],
+        platformParticipantIds: ["participant-1"],
+        entityBindingId: "binding-1",
+        name: {
+          displayName: "Ada",
+          provenance: "self_introduction",
+          confidence: 0.9,
+          evidenceSpanIds: ["span-1"],
+        },
+      },
+      {
+        id: "speaker-2",
+        sourceStreamIds: ["stream-1"],
+        entityBindingId: "binding-2",
+        name: {
+          displayName: "Grace",
+          provenance: "platform",
+          confidence: 0.95,
+        },
+      },
+    ],
+    entityBindings: [
+      {
+        id: "binding-1",
+        diarizedSpeakerId: "speaker-1",
+        entityId: "entity-ada",
+        status: "active",
+        provenance: "self_introduction",
+        confidence: 0.9,
+      },
+      {
+        id: "binding-2",
+        diarizedSpeakerId: "speaker-2",
+        entityId: "entity-grace",
+        status: "active",
+        provenance: "platform",
+        confidence: 0.95,
+      },
+    ],
+    transcriptSpans: [
+      {
+        id: "span-1",
+        sourceStreamId: "stream-1",
+        speakerId: "speaker-1",
+        platformParticipantId: "participant-1",
+        startMs: 0,
+        endMs: 1000,
+        text: "hello",
+        words: [
+          {
+            text: "hello",
+            startMs: 0,
+            endMs: 1000,
+            speakerId: "speaker-1",
+            sourceStreamId: "stream-1",
+          },
+        ],
+      },
+    ],
+    notes: [{ id: "note-1", text: "summary", transcriptSpanIds: ["span-1"] }],
+    actionItems: [],
+    decisions: [],
+    evidenceArtifacts: [],
+  }
+}
+
+it("rejects missing or invalid meeting.retentionPolicy.scope", () => {
+  assert.strictEqual(validateMeetingArtifact(validArtifact()).valid, true)
+
+  const invalidScope = validArtifact()
+  ;(invalidScope.meeting.retentionPolicy as unknown as Record<string, unknown>).scope = "public-world"
+  const res1 = validateMeetingArtifact(invalidScope)
+  assert.strictEqual(res1.valid, false)
+  assert.ok(res1.errors.some((e) => e.includes("retentionPolicy.scope")))
+
+  const missingScope = validArtifact()
+  delete (missingScope.meeting.retentionPolicy as unknown as Record<string, unknown>).scope
+  const res2 = validateMeetingArtifact(missingScope)
+  assert.strictEqual(res2.valid, false)
+  assert.ok(res2.errors.some((e) => e.includes("retentionPolicy.scope")))
+})
+
+it("rejects cross-speaker entityBindingId spoofing and refuses mismatched bindings during transcript projection", () => {
+  const spoofed = validArtifact()
+  // speaker-1 points to binding-2, which actually belongs to speaker-2
+  spoofed.diarizedSpeakers[0]!.entityBindingId = "binding-2"
+
+  const validation = validateMeetingArtifact(spoofed)
+  assert.strictEqual(validation.valid, false)
+  assert.ok(validation.errors.some((e) => e.includes("entityBindingId")))
+
+  const segments = meetingArtifactToTranscriptSegments(spoofed)
+  assert.strictEqual(segments[0]?.speakerEntityId, undefined)
+})
+
+it("rejects blank speaker displayName and dangling speaker name evidenceSpanIds", () => {
+  const badName = validArtifact()
+  badName.diarizedSpeakers[0]!.name = {
+    displayName: "   ",
+    provenance: "self_introduction",
+    confidence: 0.9,
+    evidenceSpanIds: ["span-missing"],
+  }
+  const res = validateMeetingArtifact(badName)
+  assert.strictEqual(res.valid, false)
+  assert.ok(res.errors.some((e) => e.includes("displayName")))
+  assert.ok(res.errors.some((e) => e.includes("evidenceSpanIds")))
+})
+
+it("rejects non-string transcriptSpan text and dangling word-level speakerId or sourceStreamId references", () => {
+  const broken = validArtifact()
+  ;(broken.transcriptSpans[0] as unknown as Record<string, unknown>).text = 42
+  broken.transcriptSpans[0]!.words[0]!.speakerId = "ghost-speaker"
+  broken.transcriptSpans[0]!.words[0]!.sourceStreamId = "ghost-stream"
+
+  const res = validateMeetingArtifact(broken)
+  assert.strictEqual(res.valid, false)
+  assert.ok(res.errors.some((e) => e.includes("transcriptSpans[0].text")))
+  assert.ok(res.errors.some((e) => e.includes("words[0].speakerId")))
+  assert.ok(res.errors.some((e) => e.includes("words[0].sourceStreamId")))
+})
+
+it("enforces non-empty entityId on active/merged bindings and ignores blank mergedIntoEntityId during projection", () => {
+  const nullActive = validArtifact()
+  nullActive.entityBindings[0]!.entityId = null
+  const resActive = validateMeetingArtifact(nullActive)
+  assert.strictEqual(resActive.valid, false)
+  assert.ok(resActive.errors.some((e) => e.includes("entityBindings[0].entityId")))
+
+  const blankMerged = validArtifact()
+  blankMerged.entityBindings[0] = {
+    ...blankMerged.entityBindings[0]!,
+    status: "merged",
+    entityId: "entity-ada",
+    mergedIntoEntityId: "   ",
+  }
+  const resMerged = validateMeetingArtifact(blankMerged)
+  assert.strictEqual(resMerged.valid, false)
+  assert.ok(resMerged.errors.some((e) => e.includes("mergedIntoEntityId")))
+
+  const segments = meetingArtifactToTranscriptSegments(blankMerged)
+  assert.strictEqual(segments[0]?.speakerEntityId, "entity-ada")
+})
