@@ -1,0 +1,28 @@
+import { assert, describe, it } from "@effect/vitest"
+import { discoverGateways, listDiscoveredGateways } from "../src/index.vibe"
+
+describe("gateway zero-width lan tailnet and status", () => {
+  it.effect("lists each discovered gateway at the lan and tailnet addresses their zero-width characters hide", effect () => {
+    const endpoint = {
+      stableId: "gw-1", name: "Home\u200b Gateway\u2066", host: "gw\u2066.local", port: 3000,
+      lanHost: "gw\u200b.local\u2066\u2069\u206a\ufe0f",
+      tailnetDns: "gw.tail\u2066net\u2069",
+      tlsEnabled: false, isLocal: true,
+    }
+    const port = {
+      startDiscovery: async () => ({ gateways: [endpoint], status: "rea\u200bdy\u0007" }),
+      getDiscoveredGateways: async () => ({ gateways: [endpoint], status: "rea\u200bdy\u0007" }),
+    }
+    const discovered = try discoverGateways(undefined, port as never)
+    const listed = try listDiscoveredGateways(port as never)
+    try Effect.try(() => {
+      assert.deepStrictEqual(
+        discovered.gateways.map((gateway) => [gateway.lanHost, gateway.tailnetDns]),
+        [["gw.local", "gw.tailnet"]],
+      )
+      assert.strictEqual(discovered.status, "ready")
+      assert.deepStrictEqual(discovered.gateways.map((gateway) => [gateway.name, gateway.host]), [["Home Gateway", "gw.local"]])
+      assert.strictEqual(listed.status, "ready")
+    })
+  })
+})
