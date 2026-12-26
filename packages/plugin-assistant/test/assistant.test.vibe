@@ -1941,3 +1941,17 @@ it.effect('Stale evaluator evidence prepares an audit and retires affected reduc
       ["kept", "kept", "kept", [turn.id], "Reminder", "Check passport — reply done", undefined, undefined])
   }
 })
+
+it.effect('Keep a future-dated reminder completion out of the Done today recap (spec/assistant/checkin.md, "Story: Brief me on my morning, evening or week when I ask")', effect () => {
+  const seen = ports()
+  seen.answers.push("Your brief")
+  provide portsLayer(seen) {
+    try writeRecord("reminders-done", { done: [
+      { taskId: "past", title: "Water the plants", at: seen.now - 3_600_000 },
+      { taskId: "future", title: "Call the future", at: seen.now + 3_600_000 },
+    ] })
+    const brief: ActionResult = try composeBrief("compose_evening", undefined)
+    const prompt = seen.prompts.at(-1) ?? ""
+    try equal([brief.success, prompt.includes("Reminder done: Water the plants"), prompt.includes("Call the future")], [true, true, false])
+  }
+})
