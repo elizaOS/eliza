@@ -187,17 +187,17 @@ function timedFrameOf(line: string): TimedFrame | undefined {
   return alignment === undefined ? undefined : { audioBase64: parsed.audio_base64, alignment }
 }
 
-function spansOf(spans: ReadonlyArray<{ readonly start: number; readonly end: number }>, text: (index: number) => string): ReadonlyArray<TimedSpan> | undefined {
+function spansOf(spans: ReadonlyArray<{ readonly start: number; readonly end: number }>, duration: number, text: (index: number) => string): ReadonlyArray<TimedSpan> | undefined {
   const timed = spans.map((span, index) => ({ text: text(index).trim(), startMs: Math.round(span.start * 1000), endMs: Math.round(span.end * 1000), start: span.start, end: span.end }))
-  if (timed.some((span) => span.text.length === 0 || !Number.isFinite(span.start) || !Number.isFinite(span.end) || span.start < 0 || span.end < span.start)) return undefined
+  if (timed.some((span, index) => span.text.length === 0 || !Number.isFinite(span.start) || !Number.isFinite(span.end) || span.start < 0 || span.end < span.start || span.end > duration || (index > 0 && (span.start < (timed[index - 1]?.start ?? 0) || span.end < (timed[index - 1]?.end ?? 0))))) return undefined
   return timed.map(({ text: spoken, startMs, endMs }) => ({ text: spoken, startMs, endMs }))
 }
 
 function transcriptionOf(input: unknown): Transcription | undefined {
   const parsed = decodedWith(ProviderTranscript, input)
   if (parsed === undefined || !Number.isFinite(parsed.duration) || parsed.duration <= 0) return undefined
-  const words = parsed.words === undefined ? [] : spansOf(parsed.words, (index) => parsed.words?.[index]?.word ?? "")
-  const segments = parsed.segments === undefined ? [] : spansOf(parsed.segments, (index) => parsed.segments?.[index]?.text ?? "")
+  const words = parsed.words === undefined ? [] : spansOf(parsed.words, parsed.duration, (index) => parsed.words?.[index]?.word ?? "")
+  const segments = parsed.segments === undefined ? [] : spansOf(parsed.segments, parsed.duration, (index) => parsed.segments?.[index]?.text ?? "")
   if (words === undefined || segments === undefined) return undefined
   return {
     transcript: parsed.text,
