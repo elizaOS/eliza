@@ -241,6 +241,8 @@ function toBox(frame: Record<string, unknown>): ToBox {
 }
 
 const PHASES = new Set<string>(["seeding", "worktree", "setup", "provision", "start", "waiting"]);
+const OUTCOMES = new Set<unknown>(["exited", "oom", "cancelled", "failed"]);
+const isOutcome = (value: unknown): value is Outcome => OUTCOMES.has(value);
 
 function fromBox(frame: Record<string, unknown>): FromBox {
   switch (frame.t) {
@@ -252,7 +254,7 @@ function fromBox(frame: Record<string, unknown>): FromBox {
     case "synced": if (isSha(frame.state)) return { t: "synced", state: frame.state }; break;
     case "stay-on": if ((frame.by === "self" || frame.by === "laptop") && typeof frame.why === "string") return { t: "stay-on", by: frame.by, why: frame.why }; break;
     case "result": if (isSha(frame.base) && isSha(frame.result) && typeof frame.ref === "string") return { t: "result", base: frame.base, result: frame.result, ref: frame.ref }; break;
-    case "exit": if (isRecord(frame.record) && Number.isInteger(frame.record.exitCode)) return frame as unknown as FromBox; break;
+    case "exit": if (isRecord(frame.record) && Number.isInteger(frame.record.exitCode) && isOutcome(frame.record.outcome) && (frame.record.script === null || typeof frame.record.script === "string") && Array.isArray(frame.record.argv) && frame.record.argv.every((arg) => typeof arg === "string")) return frame as unknown as FromBox; break;
     case "fatal": if (typeof frame.message === "string") return { t: "fatal", message: frame.message }; break;
   }
   throw new Error(`unexpected frame from box: ${String(frame.t)}`);
