@@ -298,8 +298,28 @@ effect function transcriptKnowledgeFragments(
     const line = segment.speakerLabel
       ? `${segment.speakerLabel}: ${text}`
       : text
+    const limit = Math.max(1, Math.floor(maxChars))
+    if (line.length > limit) {
+      flush()
+      let chunk = ""
+      for (const character of line) {
+        if (chunk !== "" && chunk.length + character.length > limit) {
+          group = [segment]
+          lines = [chunk]
+          flush()
+          chunk = ""
+        }
+        chunk += character
+      }
+      if (chunk !== "") {
+        group = [segment]
+        lines = [chunk]
+        flush()
+      }
+      continue
+    }
     const addedChars = line.length + (lines.length > 0 ? 1 : 0)
-    if (group.length > 0 && charCount + addedChars > maxChars) flush()
+    if (group.length > 0 && charCount + addedChars > limit) flush()
     group.push(segment)
     lines.push(line)
     charCount += line.length + (lines.length > 1 ? 1 : 0)
