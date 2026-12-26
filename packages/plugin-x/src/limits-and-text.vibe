@@ -73,16 +73,21 @@ export function quoteTweetText(text: string, quotedTweetId: string): string {
   return `${text} https://twitter.com/i/status/${quotedTweetId}`
 }
 
+export function boundedTweetMaxLength(maxLength: number): number {
+  return Number.isFinite(maxLength) ? maxLength : X_TWEET_MAX_LENGTH
+}
+
 export function quoteThreadFirstChunkMaxLength(
   quotedTweetId: string,
   maxLength: number = X_TWEET_MAX_LENGTH,
 ): number {
+  const boundedMaxLength = boundedTweetMaxLength(maxLength)
   const linkOverhead = countTwitterWeightedLength(quoteTweetText("", quotedTweetId))
   const reserved = Math.max(X_QUOTE_LINK_WEIGHT, linkOverhead)
-  if (maxLength === X_TWEET_MAX_LENGTH && reserved === X_QUOTE_LINK_WEIGHT) {
+  if (boundedMaxLength === X_TWEET_MAX_LENGTH && reserved === X_QUOTE_LINK_WEIGHT) {
     return xChunkLimit(true, 0)
   }
-  return Math.max(1, maxLength - reserved)
+  return Math.max(1, boundedMaxLength - reserved)
 }
 
 export function maxResultsFor(limit: number | undefined, min: number): number {
@@ -126,14 +131,15 @@ export function splitTweetContent(
 ): string[] {
   const normalized = text.trim()
   if (normalized.length === 0) return []
-  const firstBudget = Math.max(1, Math.min(firstChunkMaxLength, maxLength))
+  const boundedMaxLength = boundedTweetMaxLength(maxLength)
+  const firstBudget = Math.max(1, Math.min(boundedTweetMaxLength(firstChunkMaxLength), boundedMaxLength))
   if (countTwitterWeightedLength(normalized) <= firstBudget) return [normalized]
 
   const tokens = normalized.split(/(\s+)/u).filter((t) => t.length > 0)
   const chunks: string[] = []
   let current = ""
 
-  const currentLimit = () => (chunks.length === 0 ? firstBudget : maxLength)
+  const currentLimit = () => (chunks.length === 0 ? firstBudget : boundedMaxLength)
   const flush = () => {
     const trimmed = current.trim()
     if (trimmed.length > 0) chunks.push(trimmed)
