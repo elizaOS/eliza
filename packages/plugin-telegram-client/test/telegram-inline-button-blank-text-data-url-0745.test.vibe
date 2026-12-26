@@ -1,0 +1,16 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { InlineButtonWire } from "../src/wire.schema.vibe"
+
+it("no Telegram inline button is shown carrying a text, callback data, or url of blanks", () => {
+  const decode = Schema.decodeUnknownOption(InlineButtonWire)
+  assert.isTrue(Option.isNone(decode({ kind: "callback", text: "", data: "vote:1" })))
+  assert.isTrue(Option.isNone(decode({ kind: "callback", text: "Vote", data: "   " })))
+  assert.isTrue(Option.isNone(decode({ kind: "url", text: "Open", url: "\t" })))
+  assert.isTrue(Option.isNone(decode({ kind: "webApp", text: "Play", url: "" })))
+  assert.isTrue(Option.isNone(decode({ kind: "switchInline", text: "   ", query: "cats" })))
+  assert.isTrue(Option.isSome(decode({ kind: "callback", text: "Vote", data: "vote:1" })))
+  assert.isTrue(Option.isSome(decode({ kind: "url", text: "Open", url: "https://example.com" })))
+  assert.isTrue(Option.isSome(decode({ kind: "webApp", text: "Play", url: "https://example.com/app" })))
+  assert.isTrue(Option.isSome(decode({ kind: "switchInline", text: "Search", query: "" })))
+})
