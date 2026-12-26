@@ -678,7 +678,7 @@ export function notesRoutes(notes: NotesCollection): LocalRoute[] {
     {
       method: "POST", path: "/api/notes/trash/erase", maxBodyBytes: 1024,
       handler: (input) => answered(effect {
-        const erased = try notes.eraseTrash(input.body)
+        const erased = try notes.eraseTrash(input.body, input.signal)
         return { erased: erased.value.erased, recordingCleanup: erased.value.recordingCleanup, state: erased.snapshot }
       }, input.signal),
     },

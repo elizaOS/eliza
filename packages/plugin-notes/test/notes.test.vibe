@@ -17,6 +17,8 @@ const start = Date.parse("2026-11-20T10:00:00.000Z")
 
 interface Fixture {
   readonly storage: NotesStorage
+  readonly writes: { count: number }
+  readonly hold: { nextGet: (() => Promise<void>) | undefined; nextSet: (() => Promise<void>) | undefined }
   readonly clock: { ms: number }
   readonly kept: { value: unknown; refuseNext: boolean; loseNext: boolean }
   readonly hostVerifier: { verify: VerifyRecordingCleanup | undefined }
@@ -26,15 +28,28 @@ interface Fixture {
 
 function fixture(): Fixture {
   const kept: Fixture["kept"] = { value: undefined, refuseNext: false, loseNext: false }
+  const writes = { count: 0 }
+  const hold: Fixture["hold"] = { nextGet: undefined, nextSet: undefined }
   return {
     kept,
+    writes,
+    hold,
     clock: { ms: start },
     hostVerifier: { verify: undefined },
     published: [],
     savedImport: { raw: undefined, reads: 0 },
     storage: {
-      get: async () => kept.value === undefined ? undefined : structuredClone(kept.value),
+      get: async () => {
+        const gate = hold.nextGet
+        hold.nextGet = undefined
+        await gate?.()
+        return kept.value === undefined ? undefined : structuredClone(kept.value)
+      },
       set: async (document) => {
+        writes.count++
+        const gate = hold.nextSet
+        hold.nextSet = undefined
+        await gate?.()
         if (kept.loseNext) {
           kept.loseNext = false
           return false
@@ -68,6 +83,19 @@ function notesOver(f: Fixture, options: { threeDayTrash?: boolean; verify?: Veri
     published: (_snapshot, mutation) => { f.published.push(mutation) },
   }
   return notesCollection(host)
+}
+
+function heldGate() {
+  const entered = Promise.withResolvers<void>()
+  const released = Promise.withResolvers<void>()
+  return {
+    enteredPromise: entered.promise,
+    release: () => released.resolve(),
+    hold: async () => {
+      entered.resolve()
+      await released.promise
+    },
+  }
 }
 
 const code = <A>(plan: A!NotesFailure) => map(Effect.flip(plan), (error) => error.code)
@@ -626,6 +654,82 @@ it.effect(`Erase only a reviewed, unshared deletion, sweep after three days and 
   assert.equal(try code(notes.restore({ id: plain.value.note.id, expectedRevision: (try notes.snapshot()).revision })), "NOTES_NOT_FOUND")
   assert.deepEqual((try notes.snapshot()).trash?.map((row) => row.note.id), [shared.value.note.id, unclear.value.note.id])
   assert.isTrue(f.published.includes("trash:expired"))
+})
+
+it.effect(`A queued Trash erase cancelled before dispatch does nothing, and cancelling after dispatch keeps the commit (spec/notes/trash.md, "A recording's cleanup is acknowledged only with the device's proof that the audio is gone"; spec/notes/trash.md, "Story: Let deleted notes expire after three days when I choose that")`, effect () => {
+  const f = fixture()
+  const notes = notesOver(f, { threeDayTrash: true })
+  const routes = notesRoutes(notes)
+  const eraseRoute = routes.find((route) => route.path === "/api/notes/trash/erase" && route.method === "POST")!
+  const stateRoute = routes.find((route) => route.path === "/api/notes/state" && route.method === "GET")!
+  const callErase = (body: unknown, signal: AbortSignal) => eraseRoute.handler({
+    parameters: new Map(), query: new Map(), headers: new Map(), body, signal,
+  }) as Promise<{ status: number; body: { success: boolean; data?: { erased: number } } }>
+  const memo = try notes.create({ content: "Receipt", format: { kind: "voice", data: { audioId: "audio-memo", durationMs: 1000 } } })
+  const trashed = try notes.delete({ id: memo.value.note.id })
+  const row = trashed.snapshot.trash![0]!
+  const review = { scope: "entry", id: row.note.id, expectedRevision: trashed.snapshot.revision, deletedAt: row.deletedAt }
+  const writesBefore = f.writes.count
+
+  const held = try sync(() => heldGate())
+  f.hold.nextGet = held.hold
+  const reading = try sync(() => ({ reply: stateRoute.handler({
+    parameters: new Map(), query: new Map(), headers: new Map(), body: undefined, signal: new AbortController().signal,
+  }) as Promise<unknown> }))
+  try promise(() => held.enteredPromise)
+  const queued = new AbortController()
+  const erasing = try sync(() => ({ reply: callErase(review, queued.signal) }))
+  try promise(async () => {
+    for (let turn = 0; turn < 20; turn++) await Promise.resolve()
+  })
+  queued.abort()
+  held.release()
+  assert.equal((try promise(() => erasing.reply)).status, 499)
+  try promise(() => reading.reply)
+  const afterQueued = try notes.snapshot()
+  assert.deepEqual(
+    [afterQueued.revision, afterQueued.trash?.map((entry) => entry.note.id), f.writes.count, f.published.includes("trash:erased"), try notes.readTrashRecordingCleanup()],
+    [trashed.snapshot.revision, [memo.value.note.id], writesBefore, false, []],
+  )
+
+  const already = new AbortController()
+  already.abort()
+  assert.equal((try promise(() => callErase(review, already.signal))).status, 499)
+  const afterAlready = try notes.snapshot()
+  assert.deepEqual(
+    [afterAlready.revision, afterAlready.trash?.map((entry) => entry.note.id), f.writes.count, f.published.includes("trash:erased"), try notes.readTrashRecordingCleanup()],
+    [trashed.snapshot.revision, [memo.value.note.id], writesBefore, false, []],
+  )
+
+  const done = try promise(() => callErase(review, new AbortController().signal))
+  assert.deepEqual([done.status, done.body.data?.erased, f.writes.count], [200, 1, writesBefore + 1])
+  const afterDone = try notes.snapshot()
+  assert.deepEqual(
+    [afterDone.revision, afterDone.trash, f.published.filter((mutation) => mutation === "trash:erased").length,
+      (try notes.readTrashRecordingCleanup()).map((entry) => entry.audioId)],
+    [trashed.snapshot.revision + 1, [], 1, ["audio-memo"]],
+  )
+
+  const g = fixture()
+  const dispatched = notesOver(g, { threeDayTrash: true })
+  const dispatchedErase = notesRoutes(dispatched).find((route) => route.path === "/api/notes/trash/erase" && route.method === "POST")!
+  const lateMemo = try dispatched.create({ content: "Receipt", format: { kind: "voice", data: { audioId: "audio-late", durationMs: 1000 } } })
+  const lateTrashed = try dispatched.delete({ id: lateMemo.value.note.id })
+  const lateRow = lateTrashed.snapshot.trash![0]!
+  const late = new AbortController()
+  g.hold.nextSet = async () => { late.abort() }
+  const lateReply = try promise(() => dispatchedErase.handler({
+    parameters: new Map(), query: new Map(), headers: new Map(),
+    body: { scope: "entry", id: lateRow.note.id, expectedRevision: lateTrashed.snapshot.revision, deletedAt: lateRow.deletedAt },
+    signal: late.signal,
+  }) as Promise<{ status: number }>)
+  assert.equal(lateReply.status, 499)
+  const afterLate = try dispatched.snapshot()
+  assert.deepEqual(
+    [afterLate.revision, afterLate.trash, g.published.filter((mutation) => mutation === "trash:erased").length,
+      (try dispatched.readTrashRecordingCleanup()).map((entry) => entry.audioId)],
+    [lateTrashed.snapshot.revision + 1, [], 1, ["audio-late"]],
+  )
 })
 
 it.effect('Offer organizing and recording only where the device advertised and can review it (spec/notes/organize.md, "Story: Organize my notes only where I can see it")', effect () => {

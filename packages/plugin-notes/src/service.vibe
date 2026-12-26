@@ -4,7 +4,7 @@ import { notesRecordingCleanupVerifierService, notesService } from "../gen/notes
 import { sourceStillExact } from "../gen/notes__records.effect.vibe"
 import { cleanupVerifier, mayAcknowledgeCleanup, verifierProvedErase, type VerifierAnswer } from "../gen/notes__trash.effect.vibe"
 import {
-  acknowledgeIn, clearIn, createIn, deleteIn, eraseIn, listIn, moveIn, NotesRefused, requireUnreferencedCleanup, restoreIn, sameCleanup, updateIn,
+  acknowledgeIn, clearIn, createIn, deleteIn, eraseIn, listIn, moveIn, NotesRefused, requireUnreferencedCleanup, restoreIn, sameCleanup, snapshotOf, updateIn,
   type DeleteTarget, type Instant, type ModelPick, type NoteTarget, type NotesQuery,
 } from "./collection.vibe"
 import { CleanupReceipt, CreateRequest, RestoreRequest, Revision, TrashErase, UpdateRequest } from "@elizaos/plugin-notes-client"
@@ -116,7 +116,7 @@ export interface NotesCollection {
   restore(input: unknown): Committed<StickyNote>!NotesFailure
   clear(expectedRevision: unknown): Committed<number>!NotesFailure
   move(target: NoteTarget, folderId: string | null): Committed<StickyNote>!NotesFailure
-  eraseTrash(input: unknown): Committed<{ erased: number; recordingCleanup: NotesTrashRecordingCleanup[] }>!NotesFailure
+  eraseTrash(input: unknown, signal?: AbortSignal): Committed<{ erased: number; recordingCleanup: NotesTrashRecordingCleanup[] }>!NotesFailure
   readTrashRecordingCleanup(): NotesTrashRecordingCleanup[]!NotesFailure
   canVerifyRecordingCleanup(receipt: NotesTrashRecordingCleanup, signal?: AbortSignal): boolean!NotesFailure
   acknowledgeTrashRecordingCleanup(input: unknown, signal?: AbortSignal): boolean!NotesFailure
@@ -263,11 +263,16 @@ export function notesCollection(host: NotesHost): NotesCollection {
       const now = try at()
       return try published(try store.transact((document) => moveIn(document, target, folderId, now)))
     },
-    eraseTrash: (input) => effect {
+    eraseTrash: (input, signal) => effect {
       try requireRetention()
       const review = try mapError(eraseRequest(input), () => invalid("Trash erase"))
+      if (signal?.aborted) {
+        return { value: { erased: 0, recordingCleanup: [] }, snapshot: snapshotOf(try store.read()), changed: false, mutation: "trash:erased" }
+      }
       const now = try at()
-      return try published(try store.transact((document) => eraseIn(document, review, now, true, host.newOperationId),
+      return try published(try store.transact((document) => signal?.aborted
+        ? succeed({ next: undefined, value: { erased: 0, recordingCleanup: [] }, mutation: "trash:erased" })
+        : eraseIn(document, review, now, true, host.newOperationId),
         (value) => value.recordingCleanup.length > 0))
     },
     readTrashRecordingCleanup: () => effect {
