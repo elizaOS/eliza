@@ -1,0 +1,41 @@
+// spec/files/reviewedOperations.md, "Story: Keep every batch outcome, including the ones I cannot be sure of"
+import { assert, it } from "@effect/vitest"
+import { undoBatch, type BatchReport } from "../src/storage/batch.vibe"
+import { FilesVolume, VolumeRefused } from "../src/storage/volume.vibe"
+
+it.effect("Keeps every batch undo outcome when one chunk refuses", effect () => {
+  const refused = () => Effect.fail(new VolumeRefused({ status: "unavailable", message: "volume unavailable" }))
+  const volume = {
+    state: refused,
+    requestAccess: refused,
+    list: refused,
+    category: refused,
+    query: refused,
+    reviewedIdentities: refused,
+    transfer: refused,
+    trash: refused,
+    trashList: refused,
+    restore: (ids: readonly string[]) => ids.includes("bad-id")
+      ? refused()
+      : Effect.succeed(ids.map((id) => ({ path: id, status: "restored" as const }))),
+    emptyTrash: refused,
+    createFolder: refused,
+    rename: refused,
+    share: refused,
+    open: refused,
+  }
+  const report: BatchReport = {
+    stopped: "finished",
+    chunks: [
+      { outcome: "ChunkConfirmed", rows: [], undo: { kind: "restore", ids: ["good-id"] } },
+      { outcome: "ChunkConfirmed", rows: [], undo: { kind: "restore", ids: ["bad-id"] } },
+    ],
+  }
+  provide Layer.succeed(FilesVolume, volume) {
+    const undone = try undoBatch(report)
+    assert.deepStrictEqual(undone, [
+      { path: "bad-id", status: "failed" },
+      { path: "good-id", status: "restored" },
+    ])
+  }
+})

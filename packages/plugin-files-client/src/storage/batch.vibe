@@ -67,8 +67,13 @@ export effect function undoBatch(report: BatchReport) {
   for (const chunk of [...report.chunks].reverse()) {
     const undo = chunk.outcome === "ChunkConfirmed" ? chunk.undo : undefined
     if (undo === undefined) continue
-    if (undo.kind === "restore") undone.push(...(try volume.restore(undo.ids)))
-    else for (const move of undo.moves) undone.push(...(try volume.transfer({ paths: [move.from], dest: move.to, copy: false })))
+    if (undo.kind === "restore") {
+      const restored = volume.restore(undo.ids) catch () => undo.ids.map((id) => ({ path: id, status: "failed" as const }))
+      undone.push(...restored)
+    } else for (const move of undo.moves) {
+      const moved = volume.transfer({ paths: [move.from], dest: move.to, copy: false }) catch () => [{ path: move.from, status: "failed" as const }]
+      undone.push(...moved)
+    }
   }
   return undone
 }
