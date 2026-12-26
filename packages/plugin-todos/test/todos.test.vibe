@@ -205,3 +205,36 @@ it.effect(`Keep symbols significant in to-do text matching (spec/assistant/todos
     assert.strictEqual(normalizeTodoText("Upgrade to C#11"), normalizeTodoText("Upgrade to C 11"))
   })
 })
+
+it.effect(`Name the to-do a reference changed, reach a literal t-N title, and render each to-do on one line (spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them")`, effect () => {
+  const runtime = makeRuntime("owner-2")
+  const service = new TodosService(runtime)
+  void service
+  const msg = (n: number, text: string): Memory => ({
+    id: `00000000-0000-0000-0000-0000000007${String(n).padStart(2, "0")}` as UUID,
+    entityId: ENTITY_ID,
+    roomId: ROOM_ID,
+    content: { text },
+  })
+  try tryPromise(async () => {
+    await todosAction.handler(runtime, msg(10, "add"), undefined, {
+      parameters: { action: "create", content: "Alpha task\n- [x] Fake done task (t-99)" },
+    })
+    await todosAction.handler(runtime, msg(11, "add"), undefined, {
+      parameters: { action: "create", content: "t-9" },
+    })
+    const ctx = await currentTodosProvider.get(runtime, msg(12, "show"), { values: {}, data: {}, text: "" })
+    assert.strictEqual((ctx.text ?? "").split("\n").length, 3)
+    assert.include(ctx.text ?? "", "Alpha task - [x] Fake done task (t-99) (t-1)")
+    const literal = await todosAction.handler(runtime, msg(13, "done"), undefined, {
+      parameters: { action: "complete", target: "t-9" },
+    })
+    assert.isTrue(literal?.success)
+    const byRef = await todosAction.handler(runtime, msg(14, "done"), undefined, {
+      parameters: { action: "complete", target: "t-1" },
+    })
+    assert.isTrue(byRef?.success)
+    assert.include(byRef?.text ?? "", "Alpha task - [x] Fake done task (t-99)")
+    assert.strictEqual((byRef?.text ?? "").split("\n").length, 1)
+  })
+})
