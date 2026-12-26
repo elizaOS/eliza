@@ -181,3 +181,26 @@ it.live(`Words heard so far come back while the segment stays open, at most ever
     pastTheBound: [200, 7, ["heard 96044 bytes", 121_000, -6, false], null],
   }))
 }, 120_000)
+
+it.live(`A speech start batched after a speech end opens the next segment (${rule})`, effect () => {
+  const heard: Uint8Array[] = []
+  const plugin = recognizerPlugin(async () => undefined, heard)
+  const agent = try startInProcess({ launch: { load: [plugin.name] }, bundled: new Map<string, AgentPlugin>([[plugin.name, plugin]]) })
+  const sessionId = "successor-1"
+  try post(agent, { sessionId, vad: [{ type: "speech-start" }], frames: [silence(1600)] })
+  const first = try post(agent, { sessionId, vad: [{ type: "speech-end" }, { type: "speech-start" }], frames: [silence(1600)] })
+  const second = try post(agent, { sessionId, vad: [{ type: "speech-end" }], frames: [silence(800)], close: true })
+  const firstFinal = (first.body as { final?: { text?: string; turnId?: string } }).final
+  const secondFinal = (second.body as { final?: { text?: string; turnId?: string } }).final
+  try Effect.try(() => assert.deepStrictEqual({
+    first: firstFinal?.text,
+    second: secondFinal?.text,
+    distinctTurns: firstFinal?.turnId !== undefined && secondFinal?.turnId !== undefined && firstFinal.turnId !== secondFinal.turnId,
+    heardLengths: heard.map((bytes) => bytes.length),
+  }, {
+    first: "heard 6444 bytes",
+    second: "heard 1644 bytes",
+    distinctTurns: true,
+    heardLengths: [6400, 1600],
+  }))
+}, 120_000)
