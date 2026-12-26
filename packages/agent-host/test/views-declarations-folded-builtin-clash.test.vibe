@@ -1,0 +1,69 @@
+// spec/agent/views.md, "Views are declared once at boot with distinct ids, paths and names, and never change after"
+import { assert, it } from "@effect/vitest"
+import type { Plugin } from "@elizaos/core"
+import { declareViews } from "../src/views/declarations.vibe"
+
+it.effect("declareViews catches case/whitespace/trailing-slash built-in clashes and rejects blank paths", effect () => {
+  const builtinPlugin: Plugin = {
+    name: "builtin-views",
+    description: "Built-in views",
+    views: [
+      { id: "settings", label: "Settings", path: "/settings", modalities: ["gui"], viewKind: "app" } as unknown as NonNullable<Plugin["views"]>[number],
+    ],
+  }
+
+  const caseIdClash = try Effect.flip(declareViews([builtinPlugin], [
+    { id: " SETTINGS ", label: "Custom Settings", path: "/custom-settings" },
+  ]))
+  const trailingSlashPathClash = try Effect.flip(declareViews([builtinPlugin], [
+    { id: "custom", label: "Custom", path: "/settings/" },
+  ]))
+  const spacedTrailingSlashPathClash = try Effect.flip(declareViews([builtinPlugin], [
+    { id: "custom-spaced", label: "Custom Spaced", path: "/settings /" },
+  ]))
+  const blankPath = try Effect.flip(declareViews([], [
+    { id: "blank", label: "Blank", path: "   " },
+  ]))
+  const duplicateTrailingSlash = try Effect.flip(declareViews([], [
+    { id: "notes", label: "Notes", path: "/notes" },
+    { id: "notes2", label: "Notes Two", path: " /notes/ " },
+  ]))
+
+  try Effect.try(() => {
+    assert.strictEqual(caseIdClash._tag, "ModuleRefused")
+    assert.strictEqual(trailingSlashPathClash._tag, "ModuleRefused")
+    assert.strictEqual(spacedTrailingSlashPathClash._tag, "ModuleRefused")
+    assert.strictEqual(blankPath._tag, "ModuleRefused")
+    assert.strictEqual(duplicateTrailingSlash._tag, "ModuleRefused")
+  })
+})
+
+it.effect("declareViews requires exact id and path to replace a preview built-in view and preserves declared path", effect () => {
+  const previewPlugin: Plugin = {
+    name: "preview-views",
+    description: "Preview views",
+    views: [
+      { id: "notes", label: "Preview Notes", path: "/notes", modalities: ["gui"], viewKind: "preview" } as unknown as NonNullable<Plugin["views"]>[number],
+    ],
+  }
+  const exact = try declareViews([previewPlugin], [
+    { id: "notes", label: "My Notes", path: "/notes" },
+  ])
+  const respelledId = try Effect.flip(declareViews([previewPlugin], [
+    { id: "Notes", label: "My Notes", path: "/notes" },
+  ]))
+  const trailingSlashPath = try Effect.flip(declareViews([previewPlugin], [
+    { id: "notes", label: "My Notes", path: "/notes/" },
+  ]))
+  const spacedSlashPath = try Effect.flip(declareViews([previewPlugin], [
+    { id: "notes", label: "My Notes", path: "/notes /" },
+  ]))
+  try Effect.try(() => {
+    assert.strictEqual(exact.views.length, 1)
+    assert.strictEqual(exact.views[0].viewId, "notes")
+    assert.strictEqual(exact.views[0].path, "/notes")
+    assert.strictEqual(respelledId._tag, "ModuleRefused")
+    assert.strictEqual(trailingSlashPath._tag, "ModuleRefused")
+    assert.strictEqual(spacedSlashPath._tag, "ModuleRefused")
+  })
+})
