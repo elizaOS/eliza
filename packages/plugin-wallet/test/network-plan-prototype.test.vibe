@@ -1,0 +1,42 @@
+// spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"
+import { assert, it } from "@effect/vitest"
+import { networkPlan } from "../src/networks.vibe"
+
+it.effect('networkPlan ignores Object.prototype keys for custom EVM and Solana chain IDs (spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope")', () => effect {
+  const protoKeys = ["toString", "constructor", "valueOf", "hasOwnProperty", "__proto__"]
+  try Effect.try(() => {
+    for (const chainId of protoKeys) {
+      const evm = networkPlan((k) =>
+        k === "WALLET_EVM_RPC_URL" ? "https://rpc.example"
+          : k === "WALLET_EVM_CHAIN_ID" ? chainId
+          : k === "WALLET_EVM_TOKENS" ? "0x1111111111111111111111111111111111111111"
+          : "",
+      "EvmWallet")
+      assert.isDefined(evm)
+      assert.strictEqual(evm?.label, `Chain ${chainId}`)
+      assert.deepStrictEqual(evm?.tokens, ["0x1111111111111111111111111111111111111111"])
+
+      const sol = networkPlan((k) =>
+        k === "WALLET_SOLANA_RPC_URL" ? "https://sol.example"
+          : k === "WALLET_SOLANA_CHAIN_ID" ? chainId
+          : "",
+      "SolanaWallet")
+      assert.isDefined(sol)
+      assert.strictEqual(sol?.label, "Solana cluster")
+      assert.deepStrictEqual(sol?.tokens, [])
+    }
+
+    const mainnet = networkPlan((k) =>
+      k === "WALLET_EVM_RPC_URL" ? "https://eth.example" : k === "WALLET_EVM_CHAIN_ID" ? "1" : "",
+    "EvmWallet")
+    assert.strictEqual(mainnet?.label, "Ethereum")
+    assert.strictEqual(mainnet?.tokens.length, 5)
+
+    const solMainnet = networkPlan((k) =>
+      k === "WALLET_SOLANA_RPC_URL" ? "https://sol.example"
+        : k === "WALLET_SOLANA_CHAIN_ID" ? "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d"
+        : "",
+    "SolanaWallet")
+    assert.strictEqual(solMainnet?.label, "Solana")
+  })
+})
