@@ -415,6 +415,9 @@ it.effect('Connection policy blocks disallowed stdio commands, dangerous flags, 
       nodeRequire: { transport: "StdioTransport", command: "node", args: ["--require=./hook.js", "server.js"] },
       pythonInline: { transport: "StdioTransport", command: "python3", args: ["-c", "print(1)"] },
       denoEval: { transport: "StdioTransport", command: "deno", args: ["eval", "1+1"] },
+      denoAllowRun: { transport: "StdioTransport", command: "deno", args: ["run", "--allow-run", "server.ts"] },
+      denoAllowFfi: { transport: "StdioTransport", command: "deno", args: ["run", "--allow-ffi=./lib.so", "server.ts"] },
+      denoAllowNet: { transport: "StdioTransport", command: "deno", args: ["run", "--allow-net", "server.ts"] },
       disabledSrv: { transport: "StdioTransport", command: "node", args: ["server.js"], enabled: false },
       plainHttp: { transport: "HttpTransport", url: "http://mcp.example.com/rpc" },
       credHttp: { transport: "HttpTransport", url: "https://user:secret@mcp.example.com/rpc" },
@@ -437,6 +440,9 @@ it.effect('Connection policy blocks disallowed stdio commands, dangerous flags, 
   const requireResult = try attempt("nodeRequire", "StdioTransport")
   const pythonResult = try attempt("pythonInline", "StdioTransport")
   const denoResult = try attempt("denoEval", "StdioTransport")
+  const denoAllowRunResult = try attempt("denoAllowRun", "StdioTransport")
+  const denoAllowFfiResult = try attempt("denoAllowFfi", "StdioTransport")
+  const denoAllowNetResult = try attempt("denoAllowNet", "StdioTransport")
   const disabledResult = try attempt("disabledSrv", "StdioTransport")
   const flagDisabledResult = try attempt("safeHttps", "HttpTransport", false)
   const plainHttpResult = try attempt("plainHttp", "HttpTransport")
@@ -454,6 +460,9 @@ it.effect('Connection policy blocks disallowed stdio commands, dangerous flags, 
     assert.strictEqual(requireResult.admitted, false)
     assert.strictEqual(pythonResult.admitted, false)
     assert.strictEqual(denoResult.admitted, false)
+    assert.strictEqual(denoAllowRunResult.admitted, false)
+    assert.strictEqual(denoAllowFfiResult.admitted, false)
+    assert.strictEqual(denoAllowNetResult.admitted, true)
     assert.strictEqual(disabledResult.admitted, false)
     assert.strictEqual(flagDisabledResult.admitted, false)
     assert.strictEqual(plainHttpResult.admitted, false)
