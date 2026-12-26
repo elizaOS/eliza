@@ -360,12 +360,20 @@ export function embeddingSessionEventId(value: string | undefined): string | und
   return trimmed.replace(EMBEDDING_SESSION_EVENT_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
 }
 
+// Dispatch is by visible content: blank-rendering edges (and surrounding
+// whitespace) are stripped before matching, so a blank-edged begin, finish,
+// fail or cancel steps the run instead of being dropped or misread. A
+// blank-only, interior-contaminated or otherwise unknown type reads as
+// undefined here and falls through to cancellation in stepEmbeddingRun,
+// as an unrecognised event always has; it never leaves the run hanging.
 export function embeddingSessionEventType(value: string): string | undefined {
-  return value === "beginEmbedding" || value === "finishEmbedding" || value === "failEmbedding" || value === "cancelEmbedding" ? value : undefined
+  const visible = embeddingSessionEventText(value)
+  return visible === "beginEmbedding" || visible === "finishEmbedding" || visible === "failEmbedding" || visible === "cancelEmbedding" ? visible : undefined
 }
 
 export function embeddingSessionEventAttempt(value: EmbeddingAttempt): EmbeddingAttempt | undefined {
-  return value === "PrimaryAttempt" || value === "FallbackAttempt" ? value : undefined
+  const visible = embeddingSessionEventText(value)
+  return visible === "PrimaryAttempt" || visible === "FallbackAttempt" ? visible : undefined
 }
 
 effect function stepEmbeddingRun(run: Machine.Shape, event: EmbeddingRunEvent) {
@@ -401,7 +409,11 @@ effect function stepEmbeddingRun(run: Machine.Shape, event: EmbeddingRunEvent) {
   if (eventType === "cancelEmbedding") {
     return try run.send({ type: "cancelEmbedding" })
   }
-  return try run.get()
+  // Blank-only/unknown type, an attempt with no visible recognised
+  // spelling, or a malformed event shape: cancel, as an unrecognised
+  // event did before, rather than returning the current state and
+  // leaving the run hanging.
+  return try run.send({ type: "cancelEmbedding" })
 }
 
 export function createEmbeddingSession(): EmbeddingRunSession {
