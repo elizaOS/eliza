@@ -306,3 +306,30 @@ it.effect('Resume sync in the foreground only from a current opt-in read (spec/c
   assert.equal(resident.rows.get("lunch")?.event.location, "Park")
   try following.stop()
 })
+
+it.effect('Keep the committed linked calendar document readable (spec/calendar/linkedSync.md, "Failed control writes preserve the previously committed row")', effect () => {
+  const storage = memoryStorage()
+  const store = try CalendarLinkedStore.open(binding, () => true, storage)
+  try store.link("seed", "1")
+  const slot = [...storage.slots.keys()][0] ?? ""
+  const document = storage.slots.get(slot) as { version: 1; owner: string; links: Record<string, unknown>[] }
+  const row = document.links[0] ?? {}
+  const limit = 4 * 1024 * 1024
+  const links: Record<string, unknown>[] = []
+  const size = () => new TextEncoder().encode(JSON.stringify({ version: 1, owner: document.owner, links })).length
+  for (let index = 0; size() < limit - 7000; index++) {
+    const id = `seed-${index}`
+    links.push({ ...row, id, localEventId: id, idempotencyKey: `calendar-sync:${store.scope}:${id}`, lastErrorMessage: "x".repeat(4096) })
+  }
+  const filler: Record<string, unknown> = { ...row, id: "filler", localEventId: "filler", idempotencyKey: `calendar-sync:${store.scope}:filler`, lastErrorMessage: "" }
+  const room = limit - 1000 - new TextEncoder().encode(JSON.stringify({ version: 1, owner: document.owner, links: [...links, filler] })).length
+  filler.lastErrorMessage = "x".repeat(Math.max(0, Math.min(4096, room)))
+  links.push(filler)
+  storage.slots.set(slot, { version: 1, owner: document.owner, links })
+  const [first] = try store.list()
+  const refusedSave = try Effect.flip(store.save(first, {
+    providerEventId: "p".repeat(1024), providerEtag: "e".repeat(1024), localRevision: "r".repeat(1024), lastErrorCode: "c".repeat(1024),
+  }))
+  assert.equal(refusedSave._tag, "CalendarSyncRefused")
+  assert.equal((try store.list()).length, links.length)
+})
