@@ -25,12 +25,21 @@ effect function firstFound(keys: ReadonlyArray<string>): (string | undefined)!!K
   return undefined
 }
 
+effect function recoveredFrom(keys: ReadonlyArray<string>) {
+  const store = try KeyValueStore.KeyValueStore
+  for (const key of keys) {
+    const raw = store.get(key) catch () => undefined
+    const kept = raw === undefined ? undefined : rememberedVoice(raw)
+    if (kept === undefined) continue
+    const recovered = Voice.decodeState({ ...Voice.initial, ...kept }) catch () => undefined
+    if (recovered !== undefined) return Voice.restart(recovered)
+  }
+  return undefined
+}
+
 export function storedVoice(key: string, fallbackKeys: ReadonlyArray<string> = []) {
   return Layer.unwrap(effect {
     if ((try firstFound([key])) !== undefined) return Voice.stored(key)
-    const raw = try firstFound(fallbackKeys)
-    const kept = raw === undefined ? undefined : rememberedVoice(raw)
-    const recovered = kept === undefined ? undefined : (Voice.decodeState({ ...Voice.initial, ...kept }) catch () => undefined)
-    return Voice.stored(key, recovered === undefined ? undefined : Voice.restart(recovered))
+    return Voice.stored(key, try recoveredFrom(fallbackKeys))
   })
 }
