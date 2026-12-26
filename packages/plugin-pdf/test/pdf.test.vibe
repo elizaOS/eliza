@@ -247,6 +247,33 @@ describe('Extract a complete document while active (spec/pdf/index.md, "Story: E
       assert.ok(visualFailed instanceof PdfExtractionFailed)
       assert.strictEqual((await failSession.state()).phase, "PdfRefused")
 
+      const ocrSession = new PdfReadSession()
+      const ocrFailed = await service
+        .extractCompleteDocument(pdf, { session: ocrSession, renderScale: 1, ocrPage: async () => 42 as never })
+        .catch((err: unknown) => err)
+      assert.ok(ocrFailed instanceof PdfExtractionFailed)
+      assert.strictEqual(ocrFailed.reason, "PDF page OCR failed.")
+      assert.strictEqual((await ocrSession.state()).phase, "PdfRefused")
+      await ocrSession.dispose()
+
+      const visionRuntime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+      visionRuntime.registerDatabaseAdapter({ createLogs: async () => undefined } as never)
+      visionRuntime.registerModel(ModelType.IMAGE_DESCRIPTION, async () => ({ title: "Page" }) as never, "pdf-no-description-test")
+      const visionService = await PdfService.start(visionRuntime)
+      const visionSession = new PdfReadSession()
+      try {
+        const visionFailed = await visionService
+          .extractCompleteDocument(pdf, { session: visionSession, renderScale: 1 })
+          .catch((err: unknown) => err)
+        assert.ok(visionFailed instanceof PdfExtractionFailed)
+        assert.strictEqual(visionFailed.reason, "PDF page visual transcription failed.")
+        assert.strictEqual((await visionSession.state()).phase, "PdfRefused")
+      } finally {
+        await visionSession.dispose()
+        await visionService.stop()
+        await visionRuntime.stop()
+      }
+
       let checks = 0
       const expired = await service
         .extractText(pdf, {

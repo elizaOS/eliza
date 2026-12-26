@@ -183,6 +183,7 @@ effect function extractPdfOnMachine(runtime: IAgentRuntime, bytes: Uint8Array, o
               try: () => ocrPage({ pageNumber, pngBytes: pngBytes(image) }),
               catch: (cause) => new PdfExtractionFailed({ reason: "PDF page OCR failed.", cause }),
             })
+            if (typeof recognized !== "string") throw new PdfExtractionFailed({ reason: "PDF page OCR failed." })
             ocrText = recognized.trim() || null
           }
           try ensureCurrent(options)
@@ -194,6 +195,7 @@ effect function extractPdfOnMachine(runtime: IAgentRuntime, bytes: Uint8Array, o
             catch: (cause) => new PdfExtractionFailed({ reason: "PDF page visual transcription failed.", cause }),
           })
           try ensureCurrent(options)
+          if (typeof observation?.description !== "string") throw new PdfExtractionFailed({ reason: "PDF page visual transcription failed." })
           visionText = observation.description.trim()
           if (visionText === "" || (visionText === "[BLANK PAGE]" && (nativeText.trim() !== "" || ocrText !== null || (operations.fnArray.length > 0 && ocrPage === undefined)))) {
             throw new PdfExtractionFailed({ reason: "PDF page visual transcription lacked matching evidence." })
