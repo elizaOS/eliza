@@ -366,5 +366,9 @@ export function stripReasoningBlocks(raw: string): string {
     afterLeadingClose,
     REASONING_TAG_ALTERNATION,
   )
-  return afterUnclosedSuffix.replace(/\/?\bno_think\b/gi, "").trim()
+  return afterUnclosedSuffix
+    .replace(/(^|\n)[ \t]*\/?no_think[ \t]*(?=\n|$)/gi, "$1")
+    .replace(/^[ \t]*\/no_think\b[ \t]*/i, "")
+    .replace(/[ \t]*\/no_think[ \t]*$/i, "")
+    .trim()
 }
