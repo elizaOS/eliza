@@ -24,11 +24,17 @@ const TOOL_TIMEOUT = 60 * 60 * 1000;
 const WATCH = 60 * 1000;
 const ACCOUNTING_TIMEOUT = 5_000;
 
+// eslint-disable-next-line no-control-regex
+export function toolBinText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+
 /** The executable named `name` that the PATH finds first. */
-export const onPath = (name: string) => (process.env.PATH ?? "").split(path.delimiter).filter(Boolean)
+export const onPath = (rawName: string) => { const name = toolBinText(rawName); return (process.env.PATH ?? "").split(path.delimiter).filter(Boolean)
   .flatMap((dir) => (WINDOWS ? [".exe", ".cmd", ""] : [""]).map((ext) => path.join(dir, name + ext))).find((file) => {
     try { fs.accessSync(file, fs.constants.X_OK); return fs.statSync(file).isFile(); } catch { return false; }
-  });
+  }); };
 
 /** The managed Dafny 4.11 cache directory (`~/.cache/vibestack/dafny/4.11`). */
 export const cachedDafnyDir = () => path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"), "vibestack", "dafny", "4.11");
@@ -76,6 +82,7 @@ export function findBin(cmd: string, root: string): string | undefined {
 }
 
 export function localBin(cmd: string, root: string): string | undefined {
+  cmd = toolBinText(cmd);
   // On Windows pnpm installs a `.cmd` shim beside the extensionless shell script, and only the shim runs there.
   const name = WINDOWS ? `${cmd}.cmd` : cmd;
   for (let dir = root; ; dir = path.dirname(dir)) {
@@ -85,6 +92,7 @@ export function localBin(cmd: string, root: string): string | undefined {
   }
 }
 export function bin(cmd: string, root: string): string {
+  cmd = toolBinText(cmd);
   const exe = findBin(cmd, root);
   if (exe) return exe;
   throw new Error(`${cmd} is not installed; run pnpm install`);
