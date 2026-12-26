@@ -1,0 +1,21 @@
+// spec/calendar/linkedReconcile.md, "The current checkpoint distinguishes clean, changed, missing and conflicting readings"
+import { assert, it } from "@effect/vitest"
+import { ProviderEventWire } from "../src/linked-sync/wire.schema.vibe"
+
+it('an all-day provider event names a civil date that exists (spec/calendar/linkedReconcile.md, "The current checkpoint distinguishes clean, changed, missing and conflicting readings")', () => {
+  const decode = Schema.decodeUnknownOption(ProviderEventWire)
+  const event = (startAt: string, endAt: string) => ({
+    eventId: "evt-1",
+    etag: "etag-1",
+    event: {
+      title: "Holiday", description: "", location: "", isAllDay: true,
+      startAt, endAt, timeZone: null, attendees: [],
+    },
+  })
+  for (const bad of ["2026-02-31", "2026-04-31", "2026-13-01", "2026-02-29"]) {
+    assert.isTrue(Option.isNone(decode(event(bad, "2026-03-04"))))
+    assert.isTrue(Option.isNone(decode(event("2026-03-02", bad))))
+  }
+  assert.isTrue(Option.isSome(decode(event("2024-02-29", "2024-03-01"))))
+  assert.isTrue(Option.isSome(decode(event("2026-02-28", "2026-03-01"))))
+})
