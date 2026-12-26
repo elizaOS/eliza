@@ -7,6 +7,7 @@ import { checkLint, checkPolyglotLintConfigs, checkPolyglotToolchainExtras, chec
 import { parseAppDirResponse, planWebDevice, renderTerminalQr, runWebDevice } from "../../device-web.ts";
 import { planPackage, runPackage } from "../../package.ts";
 import { parseInitArgs } from "../../pipeline.ts";
+import { parseUpgradeArgs } from "../../commands.ts";
 import { detectTargetPresets } from "../../remote/presets.ts";
 import {
   allCodeExtensions,
@@ -698,6 +699,11 @@ describe("init --lang, target-aware .gitignore, doctor polyglot --install, devic
     });
     expect(() => parseInitArgs(["--lang", "rust", "--mode", "vibelang"])).toThrow(/cannot be combined/);
     expect(() => parseInitArgs(["--lang", "bogus"])).toThrow(/--lang must be one of/);
+    expect(() => parseInitArgs(["--exclude", "--yes"])).toThrow(/--exclude requires a value/);
+    expect(() => parseInitArgs(["--lang", "--yes"])).toThrow(/--lang requires a value/);
+    expect(() => parseUpgradeArgs(["--from", "--force"])).toThrow(/--from requires a value/);
+    expect(() => parseUpgradeArgs(["--from-version", "--dry-run"])).toThrow(/--from-version requires a value/);
+    expect(parseUpgradeArgs(["--from=--force"]).from).toBe("--force");
 
     const rustDir = makeTempDir("vs-init-lang-rust-");
     initProject(rustDir, { lang: "rust", yes: true, warn: () => {} });

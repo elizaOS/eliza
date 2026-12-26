@@ -71,6 +71,14 @@ const COMMANDS = [
 
 export const USAGE = `usage: spec <command>\n\n${COMMANDS.map(([name, args, does]) => `  ${`${name} ${args}`.padEnd(40)}  ${does}`).join("\n")}`;
 
+function flagValue(args: string[], index: number, flag: string): string {
+  const value = args[index + 1];
+  if (value === undefined || (value.startsWith("--") && value.length > 2)) {
+    throw new Error(`${flag} requires a value`);
+  }
+  return value;
+}
+
 export function parseInitArgs(args: string[]): { dir?: string; options: InitOptions } {
   const options: InitOptions = {};
   const exclude: string[] = [];
@@ -79,19 +87,19 @@ export function parseInitArgs(args: string[]): { dir?: string; options: InitOpti
     const arg = args[i];
     if (arg === "--yes" || arg === "-y") options.yes = true;
     else if (arg === "--lang" || arg.startsWith("--lang=")) {
-      const value = arg === "--lang" ? args[++i] : arg.slice("--lang=".length);
+      const value = arg === "--lang" ? flagValue(args, i++, "--lang") : arg.slice("--lang=".length);
       if (!value || !INIT_LANGS.has(value)) {
         throw new Error(`init: --lang must be one of ${[...INIT_LANGS].join(", ")} (got ${value ?? "nothing"})`);
       }
       options.lang = value as TargetLang;
     } else if (arg === "--mode" || arg.startsWith("--mode=")) {
-      const value = arg === "--mode" ? args[++i] : arg.slice("--mode=".length);
+      const value = arg === "--mode" ? flagValue(args, i++, "--mode") : arg.slice("--mode=".length);
       if (value !== "vibelang" && value !== "typescript" && value !== "specs-only") {
         throw new Error(`init: --mode must be vibelang, typescript, or specs-only (got ${value ?? "nothing"})`);
       }
       options.mode = value as VibestackMode;
     } else if (arg === "--exclude" || arg.startsWith("--exclude=")) {
-      const value = arg === "--exclude" ? args[++i] : arg.slice("--exclude=".length);
+      const value = arg === "--exclude" ? flagValue(args, i++, "--exclude") : arg.slice("--exclude=".length);
       if (!value) throw new Error("init: --exclude requires one or more comma-separated directory names");
       exclude.push(...value.split(",").map((part) => part.trim()).filter(Boolean));
     } else if (!arg.startsWith("-") && !dir) {
@@ -131,10 +139,10 @@ export function parseUpgradeArgs(args: string[]): { version?: string; dryRun: bo
     else if (arg === "--force") force = true;
     else if (arg === "--finish") finish = true;
     else if (arg === "--from-version" || arg.startsWith("--from-version=")) {
-      fromVersion = arg === "--from-version" ? args[++i] : arg.slice("--from-version=".length);
+      fromVersion = arg === "--from-version" ? flagValue(args, i++, "--from-version") : arg.slice("--from-version=".length);
       if (!fromVersion) throw new Error("upgrade: --from-version requires a version");
     } else if (arg === "--from" || arg.startsWith("--from=")) {
-      from = arg === "--from" ? args[++i] : arg.slice("--from=".length);
+      from = arg === "--from" ? flagValue(args, i++, "--from") : arg.slice("--from=".length);
       if (!from) throw new Error("upgrade: --from requires a path");
     } else if (!arg.startsWith("-") && !version) {
       version = arg;
