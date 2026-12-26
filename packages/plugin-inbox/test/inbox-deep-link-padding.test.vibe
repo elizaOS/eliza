@@ -1,0 +1,19 @@
+// spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
+import { assert, it } from "@effect/vitest"
+import { buildDeepLink } from "../src/inbox/deep-links.vibe"
+
+it('a deep link reads its identities trimmed (spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain")', () => {
+  assert.strictEqual(
+    buildDeepLink({ source: "discord", world: { guildId: " 123 " }, room: { channelId: " 456 " }, messageId: " 789 " }),
+    "https://discord.com/channels/123/456/789",
+  )
+  assert.strictEqual(
+    buildDeepLink({ source: "gmail", room: { gmailAccountEmail: " ana@example.com ", gmailMessageId: " abc " }, messageId: "" }),
+    "https://mail.google.com/mail/u/ana%40example.com/#inbox/abc",
+  )
+  assert.strictEqual(
+    buildDeepLink({ source: "slack", world: { teamId: " T1 " }, room: { channelId: " C1 " }, messageId: " p1700000000123456 " }),
+    "https://app.slack.com/client/T1/C1/thread/C1-1700000000.123456",
+  )
+  assert.isNull(buildDeepLink({ source: "discord", room: { channelId: "   " } }))
+})
