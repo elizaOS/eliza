@@ -1,0 +1,30 @@
+// spec/relationships/index.md, "Story: Resolve people and manage the graph inside my agent"; spec/relationships/index.md, "Identity evidence is scoped by tenant and namespace before it can resolve a person"; spec/relationships/index.md, "The two endpoints of a relationship must belong to the requested tenant"; spec/relationships/index.md, "Merging duplicates retargets the edges of that tenant and preserves other tenants"; spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges"; spec/relationships/index.md, "RELATIONSHIPS manages non-identity graph nodes and edges and RELATIONSHIPS_CONTEXT summarizes them"
+import { assert, it } from "@effect/vitest"
+import { graphRelationId, graphRelationText } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(graphRelationText("\u200b"), undefined)
+  assert.strictEqual(graphRelationText("\u2800"), undefined)
+  assert.strictEqual(graphRelationText("\uFFFC"), undefined)
+  assert.strictEqual(graphRelationText("\u{16FE4}"), undefined)
+  assert.strictEqual(graphRelationText("\u11A7"), undefined)
+  assert.strictEqual(graphRelationText("\u11FF"), undefined)
+  assert.strictEqual(graphRelationText("\u0301"), undefined)
+  assert.strictEqual(graphRelationText("\uFFFF"), undefined)
+  assert.strictEqual(graphRelationText("\uD800"), undefined)
+  assert.strictEqual(graphRelationText("\uE000"), undefined)
+  assert.strictEqual(graphRelationText("\u0378"), undefined)
+  assert.strictEqual(graphRelationText("e\u0301"), "e\u0301")
+  assert.strictEqual(graphRelationText("report\u200b"), "report")
+  assert.strictEqual(graphRelationText("Ana \u0301"), "Ana")
+})
+
+it("record no relationship under a blank-rendering relation label", () => {
+  assert.strictEqual(graphRelationText("knows"), "knows")
+  assert.strictEqual(graphRelationText("\u200b"), undefined)
+  assert.strictEqual(graphRelationText("knows\u200bwell"), "knows\u200bwell")
+  assert.strictEqual(graphRelationId("knows"), "knows")
+  assert.strictEqual(graphRelationId("kno\u200bws"), undefined)
+  assert.strictEqual(graphRelationText("knows\u200b"), "knows")
+  assert.strictEqual(graphRelationText("\u200bknows"), "knows")
+})
