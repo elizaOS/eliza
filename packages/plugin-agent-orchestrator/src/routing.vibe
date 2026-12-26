@@ -401,6 +401,8 @@ export class SwarmCoordinatorService extends Service implements ISwarmCoordinato
     this.chatCallback = undefined
     this.wsBroadcast = undefined
     this.decisionCallback = undefined
+    this.completeCallback = undefined
+    this.sourceRoomId = null
   }
 }
 

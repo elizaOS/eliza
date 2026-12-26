@@ -2162,3 +2162,14 @@ it.effect('Detail lookup by task id shows an archived task while plain history s
     assert.ok(!(plain.promptData as { tasks: { id: string }[] }).tasks.some((t) => t.id === taskId), "plain history still hides archived tasks")
   })
 })
+
+it.effect('Stopping the swarm coordinator releases its completion callback and source room (spec/agentOrchestrator/lanesAndRouting.md, "Route coding tasks to authorized adapters, coordinate parallel lanes safely, and compact context within budget")', effect () => {
+  const swarm = new SwarmCoordinatorService()
+  swarm.setSwarmCompleteCallback(() => undefined)
+  swarm.sourceRoomId = "room-1"
+  try tryPromise(() => swarm.stop())
+  try Effect.try(() => {
+    assert.strictEqual(swarm.completeCallback, undefined)
+    assert.strictEqual(swarm.sourceRoomId, null)
+  })
+})
