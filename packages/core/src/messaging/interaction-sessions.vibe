@@ -5,6 +5,7 @@ import { sha256Hex } from "../runtime/trajectory-provider-attribution.vibe"
 import type { InteractionBlock, InteractionField, InteractionKind } from "../types/interactions.vibe"
 import { stableStringify } from "../utils/deterministic.vibe"
 import { utf8ByteLength } from "../utils/unicode.vibe"
+import { readInteractionSessionIdentifierWord } from "./interaction-session-words.vibe"
 import {
   type ConnectorInteractionCapabilityProfile,
   type InteractionNegotiationContext,
@@ -283,13 +284,12 @@ function sessionError(
 }
 
 effect function requiredText(value: string, path: string): string!ElizaError {
-  const normalized = value.trim()
-  if (!normalized || utf8ByteLength(normalized) > 512) {
+  if (readInteractionSessionIdentifierWord(value) === undefined || utf8ByteLength(value) > 512) {
     throw sessionError("INVALID_MESSAGE_INTERACTION_SESSION", `${path} is invalid.`, {
       path,
     })
   }
-  return normalized
+  return value
 }
 
 effect function validClock(value: number): number!ElizaError {
