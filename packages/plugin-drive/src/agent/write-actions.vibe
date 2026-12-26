@@ -319,6 +319,9 @@ export const driveEditAction = defineAction(driveEdit, {
       const decoded = decodeSheetValues(asked.valuesJson)
       if (decoded._tag === "None") return { refused: "valuesJson must be a JSON 2D array of string, number, boolean, or null cell values." }
       const rawOption = givenText(asked.valueInputOption)
+      if (rawOption !== undefined && rawOption !== "RAW" && rawOption !== "USER_ENTERED") {
+        return { refused: "valueInputOption must be RAW or USER_ENTERED." }
+      }
       const valueInputOption = rawOption === "RAW" ? "RAW" : "USER_ENTERED"
       const gate = await gateDriveWrite(tools, "OpChange", asked, {
         operation: "edit_sheet", highRisk: false, fileId: asked.fileId, range: asked.range,
