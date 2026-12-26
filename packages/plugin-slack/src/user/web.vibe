@@ -52,16 +52,21 @@ function failureOf(code: string): SlackFailure {
   return new SlackRefused({ code })
 }
 
-function waitMillisOf(header: string | undefined): number {
+export function slackRetryAfterWaitMs(header: string | undefined, nowMs: number = Date.now()): number {
   const trimmed = header?.trim() ?? ""
-  const seconds = trimmed === "" ? 1 : Number(trimmed)
-  return Number.isFinite(seconds) && seconds >= 0 ? Math.ceil(seconds * 1_000) : 1_000
+  if (trimmed === "") return 1_000
+  const seconds = Number(trimmed)
+  if (Number.isFinite(seconds) && seconds >= 0) return Math.ceil(seconds * 1_000)
+  const at = /[A-Za-z]{3}/.test(trimmed) ? Date.parse(trimmed) : Number.NaN
+  return Number.isFinite(at) ? Math.max(0, at - nowMs) : 1_000
+}
+
+function waitMillisOf(header: string | undefined): number {
+  return slackRetryAfterWaitMs(header)
 }
 
 function waitOf(header: string | undefined): number {
-  const trimmed = header?.trim() ?? ""
-  const seconds = trimmed === "" ? 1 : Number(trimmed)
-  return Number.isFinite(seconds) && seconds >= 0 ? Math.min(seconds, longestWaitSeconds) : 1
+  return Math.min(slackRetryAfterWaitMs(header) / 1_000, longestWaitSeconds)
 }
 
 effect function within<A, E>(web: SlackWeb, work: A!E!HttpClient.HttpClient): A!E {
