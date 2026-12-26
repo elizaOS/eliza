@@ -3,6 +3,7 @@ import { CloudError, networkError } from "./errors.vibe"
 
 export interface CloudAnswer {
   readonly headers: { get(name: string): string | null }
+  readonly signal?: AbortSignal
   text(): Promise<string>
   arrayBuffer(): Promise<ArrayBuffer>
 }
@@ -20,8 +21,10 @@ export async function bodyOf(answer: CloudAnswer): Promise<unknown> {
   try {
     text = await answer.text()
   } catch (cause) {
+    answer.signal?.throwIfAborted()
     throw networkError(cause)
   }
+  answer.signal?.throwIfAborted()
   try {
     const body: unknown = JSON.parse(text)
     return body
@@ -39,8 +42,11 @@ export async function answerOf<A>(answer: CloudAnswer, schema: Schema.Codec<A>):
 
 export async function bytesOf(answer: CloudAnswer): Promise<Uint8Array> {
   try {
-    return new Uint8Array(await answer.arrayBuffer())
+    const buffer = await answer.arrayBuffer()
+    answer.signal?.throwIfAborted()
+    return new Uint8Array(buffer)
   } catch (cause) {
+    answer.signal?.throwIfAborted()
     throw networkError(cause)
   }
 }
