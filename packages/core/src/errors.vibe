@@ -25,17 +25,23 @@ export class ElizaError extends Data.Error<{
     if (this !== ElizaError) {
       return Function.prototype[Symbol.hasInstance].call(this, value)
     }
+    if ((typeof value !== "object" && typeof value !== "function") || value === null) {
+      return false
+    }
+    if (value === ElizaError.prototype) return false
+    if (readDiagnosticProperty(value, ELIZA_ERROR_BRAND) !== true) return false
+    if (!(value instanceof Error)) return false
     return (
-      (typeof value === "object" || typeof value === "function")
-      && value !== null
-      && readDiagnosticProperty(value, ELIZA_ERROR_BRAND) === true
+      typeof readDiagnosticProperty(value, "code") === "string"
+      && typeof readDiagnosticProperty(value, "message") === "string"
     )
   }
 
   readonly _tag: string = "ElizaError"
 
   constructor(message: string, options: ElizaErrorOptions) {
-    super({ name: "ElizaError", code: options.code, retryAt: options.retryAt, context: options.context, severity: options.severity })
+    const frozenContext = options.context !== undefined ? Object.freeze({ ...options.context }) : undefined
+    super({ name: "ElizaError", code: options.code, retryAt: options.retryAt, context: frozenContext, severity: options.severity })
     Object.defineProperty(this, "message", { value: message, writable: true, configurable: true })
     if (options.cause !== undefined) {
       Object.defineProperty(this, "cause", { value: options.cause, writable: true, configurable: true })
