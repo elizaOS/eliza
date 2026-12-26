@@ -1,0 +1,31 @@
+// spec/core/retrieval.md, "Ranking is a total order, so the same candidates always rank the same"
+import { assert, describe, it } from "@effect/vitest"
+import { BM25 } from "../src/retrieval.vibe"
+
+describe("BM25 honours a whole-number topK bound", () => {
+  const index = new BM25([
+    { content: "alpha alpha alpha beta" },
+    { content: "alpha beta" },
+    { content: "alpha gamma delta epsilon zeta" },
+    { content: "beta gamma" },
+  ])
+
+  it("returns no hits for a bound that names no count (spec/core/retrieval.md, \"Ranking is a total order, so the same candidates always rank the same\")", () => {
+    assert.deepStrictEqual(index.search("alpha", Number.NaN), [])
+    assert.deepStrictEqual(index.searchPhrase("alpha beta", -1), [])
+    assert.deepStrictEqual(index.searchPhrase("alpha beta", Number.NaN), [])
+  })
+
+  it("floors a fractional bound and keeps hits ranked (spec/core/retrieval.md, \"Ranking is a total order, so the same candidates always rank the same\")", () => {
+    const hits = index.search("alpha", 2.5)
+    assert.strictEqual(hits.length, 2)
+    assert.ok(hits[0].score >= hits[1].score)
+    assert.strictEqual(index.searchPhrase("alpha beta", 1.5).length, 1)
+  })
+
+  it("keeps an unbounded bound returning every ranked hit (spec/core/retrieval.md, \"Ranking is a total order, so the same candidates always rank the same\")", () => {
+    const hits = index.search("alpha", Number.POSITIVE_INFINITY)
+    assert.strictEqual(hits.length, 3)
+    assert.ok(hits[0].score >= hits[1].score && hits[1].score >= hits[2].score)
+  })
+})
