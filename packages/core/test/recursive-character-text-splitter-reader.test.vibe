@@ -1,0 +1,204 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  OverlapNotBelowChunkSize,
+  splitterSettings,
+  splitWithSettings,
+} from "../src/utils/recursive-character-text-splitter.vibe"
+
+const settings = (fields: unknown) => splitterSettings(fields as never)
+const split = (value: unknown, text: unknown) =>
+  splitWithSettings(value as never, text as never)
+
+const DEFAULT_SEPARATORS = ["\n\n", "\n", " ", ""]
+
+describe("splitter fields, separators, flag, length function and text through one shared reader", () => {
+  it.effect("keeps genuine fields, separators and text exactly as a positive control", () => effect {
+    const genuine = try settings({
+      chunkSize: 10,
+      chunkOverlap: 0,
+      separators: ["\n", " "],
+      keepSeparator: false,
+    })
+    assert.strictEqual(genuine.chunkSize, 10)
+    assert.strictEqual(genuine.chunkOverlap, 0)
+    assert.deepStrictEqual(genuine.separators, ["\n", " "])
+    assert.strictEqual(genuine.keepSeparator, false)
+    assert.deepStrictEqual(try split(genuine, "a supercalifragilistic"), [
+      "a",
+      "supercalifragilistic",
+    ])
+    assert.deepStrictEqual(try split(genuine, ""), [])
+
+    const defaults = try settings(undefined)
+    assert.strictEqual(defaults.chunkSize, 1000)
+    assert.strictEqual(defaults.chunkOverlap, 200)
+    assert.deepStrictEqual(defaults.separators, DEFAULT_SEPARATORS)
+    assert.strictEqual(defaults.keepSeparator, true)
+    assert.strictEqual(defaults.lengthFunction("hello"), 5)
+    assert.deepStrictEqual((try settings(null)).separators, DEFAULT_SEPARATORS)
+
+    const nullPrototype = Object.assign(Object.create(null), {
+      chunkSize: 3,
+      chunkOverlap: 0,
+      separators: [" "],
+      keepSeparator: false,
+    })
+    assert.deepStrictEqual(try split(try settings(nullPrototype), "aa bb cc"), [
+      "aa",
+      "bb",
+      "cc",
+    ])
+
+    const emptySeparators = try settings({
+      chunkSize: 3,
+      chunkOverlap: 0,
+      separators: [],
+    })
+    assert.deepStrictEqual(emptySeparators.separators, [])
+    assert.deepStrictEqual(try split(emptySeparators, "abcdef"), ["abc", "def"])
+
+    const sparse = try settings({
+      chunkSize: 3,
+      chunkOverlap: 0,
+      separators: ["\n", ,],
+      keepSeparator: false,
+    })
+    assert.strictEqual(sparse.separators.length, 2)
+    assert.strictEqual(1 in sparse.separators, false)
+    assert.deepStrictEqual(try split(sparse, "abcdef"), ["abc", "def"])
+
+    const measured = try settings({
+      chunkSize: 2,
+      chunkOverlap: 0,
+      separators: [" "],
+      keepSeparator: false,
+      lengthFunction: (text: string) => text.length * 2,
+    })
+    assert.deepStrictEqual(try split(measured, "a b c"), ["a", "b", "c"])
+
+    const failed = try Effect.flip(settings({ chunkSize: 0, chunkOverlap: 0 }))
+    assert.instanceOf(failed, OverlapNotBelowChunkSize)
+  })
+
+  it.effect("reads a posing fields record as no fields instead of posing or crashing", () => effect {
+    const inherited = Object.create({
+      chunkSize: 10,
+      chunkOverlap: 0,
+      separators: [" "],
+      keepSeparator: false,
+    })
+    const array = Object.assign([], { chunkSize: 10, chunkOverlap: 0 })
+    const boxed = Object.assign(new String("x"), { chunkSize: 10, chunkOverlap: 0 })
+    const revoked = Proxy.revocable({}, {})
+    revoked.revoke()
+    for (const bad of [inherited, array, boxed, "fields", 42, revoked.proxy]) {
+      const read = try settings(bad)
+      assert.strictEqual(read.chunkSize, 1000)
+      assert.strictEqual(read.chunkOverlap, 200)
+      assert.deepStrictEqual(read.separators, DEFAULT_SEPARATORS)
+      assert.strictEqual(read.keepSeparator, true)
+    }
+
+    const accessor = {}
+    Object.defineProperty(accessor, "chunkSize", {
+      get() {
+        throw new Error("boom")
+      },
+    })
+    assert.strictEqual((try settings(accessor)).chunkSize, 1000)
+  })
+
+  it.effect("reads the separator list once as a whole genuine list", () => effect {
+    for (const bad of ["ab", new Set([" "]), { 0: " ", length: 1 }, 42]) {
+      assert.deepStrictEqual(
+        (try settings({ separators: bad })).separators,
+        DEFAULT_SEPARATORS,
+      )
+    }
+
+    const mixed = try settings({
+      chunkSize: 3,
+      chunkOverlap: 0,
+      separators: [123, " ", new String("\n"), null],
+      keepSeparator: false,
+    })
+    assert.strictEqual(mixed.separators.length, 4)
+    assert.strictEqual(0 in mixed.separators, false)
+    assert.strictEqual(mixed.separators[1], " ")
+    assert.strictEqual(2 in mixed.separators, false)
+    assert.strictEqual(3 in mixed.separators, false)
+    assert.deepStrictEqual(try split(mixed, "aa bb cc"), ["aa", "bb", "cc"])
+
+    const throwing = [" "]
+    Object.defineProperty(throwing, "0", {
+      get() {
+        throw new Error("boom")
+      },
+    })
+    const unreadable = try settings({
+      chunkSize: 3,
+      chunkOverlap: 0,
+      separators: throwing,
+      keepSeparator: false,
+    })
+    assert.strictEqual(0 in unreadable.separators, false)
+    assert.deepStrictEqual(try split(unreadable, "abcdef"), ["abc", "def"])
+
+    const source = [" "]
+    const snapshotted = try settings({
+      chunkSize: 3,
+      chunkOverlap: 0,
+      separators: source,
+      keepSeparator: false,
+    })
+    source[0] = "\n"
+    assert.deepStrictEqual(snapshotted.separators, [" "])
+    assert.deepStrictEqual(try split(snapshotted, "aa bb cc"), ["aa", "bb", "cc"])
+  })
+
+  it.effect("reads a non-boolean flag and a non-function length function as missing", () => effect {
+    for (const bad of [0, "", "false", "no", [], {}]) {
+      assert.strictEqual((try settings({ keepSeparator: bad })).keepSeparator, true)
+    }
+    assert.strictEqual((try settings({ keepSeparator: false })).keepSeparator, false)
+
+    for (const bad of ["len", 42, {}, []]) {
+      const read = try settings({
+        chunkSize: 3,
+        chunkOverlap: 0,
+        separators: [" "],
+        keepSeparator: false,
+        lengthFunction: bad,
+      })
+      assert.strictEqual(read.lengthFunction("hello"), 5)
+      assert.deepStrictEqual(try split(read, "aa bb cc"), ["aa", "bb", "cc"])
+    }
+  })
+
+  it.effect("reads split settings and text through the same reader", () => effect {
+    assert.deepStrictEqual(try split(null, "hello world"), ["hello world"])
+    const genuine = try settings({
+      chunkSize: 10,
+      chunkOverlap: 0,
+      separators: ["\n", " "],
+      keepSeparator: false,
+    })
+    assert.deepStrictEqual(try split(Object.create(genuine), "hello world"), [
+      "hello world",
+    ])
+
+    for (const bad of [
+      { ...genuine, chunkSize: "3" },
+      { ...genuine, chunkSize: Number.NaN },
+      { ...genuine, chunkSize: 5, chunkOverlap: 5 },
+    ]) {
+      const failed = try Effect.flip(split(bad, "aa bb cc"))
+      assert.instanceOf(failed, OverlapNotBelowChunkSize)
+    }
+
+    for (const bad of [null, undefined, 12345, true, ["hello"], new String("hello")]) {
+      assert.deepStrictEqual(try split(genuine, bad), [])
+    }
+  })
+})
