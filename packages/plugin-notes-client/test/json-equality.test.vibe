@@ -1,0 +1,31 @@
+// spec/notes/client.md, "A save owns the captured draft and adopts only the server's exact target"
+import { assert, it } from "@effect/vitest"
+import { canonicalJson, sameJson } from "../src/json-equality.vibe"
+
+it('A sparse array canonicalises with null in each hole, as JSON writes it (spec/notes/client.md, "A save owns the captured draft and adopts only the server\'s exact target")', () => {
+  const middle: unknown[] = new Array(3)
+  middle[0] = 1
+  middle[2] = 3
+  const allHoles: unknown[] = new Array(2)
+
+  assert.deepStrictEqual(
+    {
+      middle: canonicalJson(middle),
+      allHoles: canonicalJson(allHoles),
+      nested: canonicalJson({ a: allHoles }),
+      sameAsNulls: sameJson(middle, [1, null, 3]),
+      dense: canonicalJson([1, 2]),
+      presentUndefined: canonicalJson([undefined]),
+      sortedKeys: canonicalJson({ b: 1, a: 2 }),
+    },
+    {
+      middle: "[1,null,3]",
+      allHoles: "[null,null]",
+      nested: '{"a":[null,null]}',
+      sameAsNulls: true,
+      dense: "[1,2]",
+      presentUndefined: "[null]",
+      sortedKeys: '{"a":2,"b":1}',
+    },
+  )
+})
