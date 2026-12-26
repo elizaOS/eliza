@@ -148,9 +148,11 @@ export function dirsUnder(root: string, depth: number, enters: (name: string) =>
 export function turboCache(worktree: string, home = HOME): BoxCache | null {
   const cache = boxCache(home);
   if (!cache) return null;
+  const bare = (url: string) => url.replace(/\/+$/, "");
   const names = (dir: string) => {
     try {
-      return (JSON.parse(fs.readFileSync(path.join(worktree, dir, "turbo.json"), "utf8")) as { remoteCache?: { apiUrl?: unknown } }).remoteCache?.apiUrl === cache.apiUrl;
+      const apiUrl = (JSON.parse(fs.readFileSync(path.join(worktree, dir, "turbo.json"), "utf8")) as { remoteCache?: { apiUrl?: unknown } }).remoteCache?.apiUrl;
+      return typeof apiUrl === "string" && bare(apiUrl) === bare(cache.apiUrl);
     } catch { return false; }
   };
   return dirsUnder(worktree, 3).some(names) ? cache : null;
