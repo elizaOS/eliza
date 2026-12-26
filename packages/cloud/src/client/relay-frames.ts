@@ -526,8 +526,9 @@ export function readRelay(b: number[], binary: boolean): RelayWire {
   //@ ensures \result.kind === "Audio" ==> idBytesValid(\result.id) && validPcm(\result.pcm.length, maxDownlinkPcmBytes)
   //@ ensures (\result.kind === "Prepared" || \result.kind === "Flushed" || \result.kind === "Completed") ==> idBytesValid(\result.id)
   //@ ensures \result.kind === "Stt" ==> utf16Units(\result.transcript) <= maxTranscriptChars
+  //@ ensures (!binary && b.length > maxControlBytes) ==> \result.kind === "RelayRefused"
   if (binary) return readAudio(b)
-  if (!utf8Valid(b)) return { kind: "RelayRefused" }
+  if (b.length > maxControlBytes || !utf8Valid(b)) return { kind: "RelayRefused" }
   const json = readJson(b, 1)
   if (!json.ok) return { kind: "RelayRefused" }
   const f = json.fields
@@ -669,6 +670,7 @@ function reasonMembers(r: RelayReason): number[][] {
 }
 
 export function writeRelay(f: RelayWire): Written {
+  //@ ensures (\result.kind === "Written" && f.kind !== "Audio") ==> \result.bytes.length <= maxControlBytes
   //@ ensures (f.kind === "Audio" && \result.kind === "Written") ==> audioFrameFits(\result.bytes) && \result.bytes === encodeAudio(f.id, f.pcm)
   //@ ensures (f.kind === "Audio" && idBytesValid(f.id) && validPcm(f.pcm.length, maxDownlinkPcmBytes)) ==> \result.kind === "Written"
   switch (f.kind) {
@@ -676,17 +678,17 @@ export function writeRelay(f: RelayWire): Written {
     case "RelayRefused": return { kind: "Unwritable" }
     case "Ready":
       if (!utf8Valid(f.expiresAt)) return { kind: "Unwritable" }
-      return { kind: "Written", bytes: typed("ready", [member("version", decimal(relayVersion)), member("sampleRate", decimal(relaySampleRate)), member("channels", decimal(relayChannels)), member("expiresAt", quoted(f.expiresAt))]) }
+      return control(typed("ready", [member("version", decimal(relayVersion)), member("sampleRate", decimal(relaySampleRate)), member("channels", decimal(relayChannels)), member("expiresAt", quoted(f.expiresAt))])) }
     case "Extended":
       if (!utf8Valid(f.expiresAt)) return { kind: "Unwritable" }
-      return { kind: "Written", bytes: typed("extended", [member("expiresAt", quoted(f.expiresAt))]) }
+      return control(typed("extended", [member("expiresAt", quoted(f.expiresAt))])) }
     case "Stt":
-      if (f.event === "SttConnected") return { kind: "Written", bytes: typed("stt", [member("event", object([member("type", quoted(ascii("connected")))]))]) }
+      if (f.event === "SttConnected") return control(typed("stt", [member("event", object([member("type", quoted(ascii("connected")))]))]))
       if (!utf8Valid(f.transcript) || utf16Units(f.transcript) > maxTranscriptChars) return { kind: "Unwritable" }
-      return { kind: "Written", bytes: typed("stt", [member("event", object([member("type", quoted(ascii(sttWire(f.event)))), member("transcript", quoted(f.transcript))]))]) }
-    case "Failed": return { kind: "Written", bytes: typed("error", [member("code", quoted(ascii(errorWire(f.code))))].concat(reasonMembers(f.reason))) }
-    case "Prepared": return idBytesValid(f.id) ? { kind: "Written", bytes: typed("tts_prepared", [member("id", quoted(f.id))]) } : { kind: "Unwritable" }
-    case "Flushed": return idBytesValid(f.id) ? { kind: "Written", bytes: typed("flush_complete", [member("id", quoted(f.id))]) } : { kind: "Unwritable" }
-    case "Completed": return idBytesValid(f.id) ? { kind: "Written", bytes: typed("complete", [member("id", quoted(f.id))]) } : { kind: "Unwritable" }
+      return control(typed("stt", [member("event", object([member("type", quoted(ascii(sttWire(f.event)))), member("transcript", quoted(f.transcript))]))]))
+    case "Failed": return control(typed("error", [member("code", quoted(ascii(errorWire(f.code))))].concat(reasonMembers(f.reason))))
+    case "Prepared": return idBytesValid(f.id) ? control(typed("tts_prepared", [member("id", quoted(f.id))])) : { kind: "Unwritable" }
+    case "Flushed": return idBytesValid(f.id) ? control(typed("flush_complete", [member("id", quoted(f.id))])) : { kind: "Unwritable" }
+    case "Completed": return idBytesValid(f.id) ? control(typed("complete", [member("id", quoted(f.id))])) : { kind: "Unwritable" }
   }
 }
