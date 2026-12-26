@@ -22,8 +22,15 @@ export interface CompactedText {
   readonly retainedChars: number
 }
 
+export function boundedWorkflowChars(chars: number): number {
+  // NaN reads as no chars; +Infinity stays unbounded so the estimate
+  // saturates instead of pricing an unbounded input as free.
+  return Number.isNaN(chars) ? 0 : chars
+}
+
 export function estimateWorkflowTokens(chars: number): number {
-  return chars <= 0 ? 0 : Math.ceil(chars / 3.5)
+  const bounded = boundedWorkflowChars(chars)
+  return bounded <= 0 ? 0 : Math.ceil(bounded / 3.5)
 }
 
 export function estimateWorkflowCostMicros(tokens: number, tier: ModelTier): number {
