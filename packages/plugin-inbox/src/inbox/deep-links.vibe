@@ -1,5 +1,7 @@
 // spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
 
+import { readInboxPlatform } from "./choice-words.vibe"
+
 function str(value: unknown): string | null {
   if (typeof value === "string" && value.length > 0) return value
   if (typeof value === "number" && Number.isFinite(value)) return String(value)
@@ -48,7 +50,7 @@ export function buildDeepLink(args: {
 }): string | null {
   const room = args.room ?? {}
   const world = args.world ?? {}
-  const source = args.source.trim().toLowerCase()
+  const source = readInboxPlatform(args.source)
 
   if (source === "discord") {
     const guildId = str(world.guildId) ?? str(world.serverId) ?? str(room.guildId) ?? str(room.serverId)

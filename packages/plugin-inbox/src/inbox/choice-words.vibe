@@ -1,0 +1,77 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
+//
+// One reader for the choice words the inbox is asked with. The
+// subaction and the platform filter were each matched against exact
+// spellings only after trimming and lower-casing, and a deep link's
+// source was read the same way, so a subaction named "list-messages"
+// or "list messages", or a platform named "i-message" or
+// "WhatsApp.", was read as naming nothing: the request was refused
+// as naming no subaction, the platform was dropped from the filter
+// (and a filter naming only it refused as naming no supported
+// platform), or no deep link was built. Words are folded for case,
+// camel-case humps, padding, separators, trailing stops and
+// fullwidth spellings before the table lookup; invisible characters
+// neither hide a word nor invent one. Only a word naming a known
+// choice reads as that choice: an unknown or negated word still
+// names nothing, and no synonym is widened into a choice. The bare
+// word "list" keeps naming the list subaction, as it did before.
+
+import { INBOX_PLATFORMS, type InboxPlatform } from "./types.vibe"
+
+export const INBOX_SUBACTIONS = [
+  "approve",
+  "archive",
+  "list_messages",
+  "reply",
+  "search",
+  "snooze",
+  "summarize",
+  "triage",
+] as const
+
+export type InboxSubaction = (typeof INBOX_SUBACTIONS)[number]
+
+function cleanWord(value: string): string {
+  const unquoted = value
+    .normalize("NFKC")
+    .replace(/\p{Cf}/gu, "")
+    .trim()
+  const pair = unquoted.length >= 2
+    && ((unquoted.startsWith("\"") && unquoted.endsWith("\""))
+      || (unquoted.startsWith("'") && unquoted.endsWith("'"))
+      || (unquoted.startsWith("`") && unquoted.endsWith("`"))
+      || (unquoted.startsWith("“") && unquoted.endsWith("”"))
+      || (unquoted.startsWith("‘") && unquoted.endsWith("’"))
+      || (unquoted.startsWith("(") && unquoted.endsWith(")"))
+      || (unquoted.startsWith("[") && unquoted.endsWith("]")))
+  return (pair ? unquoted.slice(1, -1) : unquoted).trim()
+}
+
+export function foldInboxWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return cleanWord(value)
+    .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1 $2")
+    .toLowerCase()
+    .replace(/[-_\s'/+.]+/gu, "")
+}
+
+// One table per choice family, keyed by the folded spelling of every
+// word in it: "list_messages", "list-messages", "list messages" and
+// "listMessages" all fold to a key naming the same subaction.
+const subactionWords = new Map<string, InboxSubaction>([
+  ...INBOX_SUBACTIONS.map((word) => [foldInboxWord(word), word] as const),
+  ["list", "list_messages"],
+])
+
+const platformWords = new Map<string, InboxPlatform>(
+  INBOX_PLATFORMS.map((word) => [foldInboxWord(word), word] as const),
+)
+
+export function readInboxSubaction(value: unknown): InboxSubaction | null {
+  return subactionWords.get(foldInboxWord(value)) ?? null
+}
+
+export function readInboxPlatform(value: unknown): InboxPlatform | null {
+  return platformWords.get(foldInboxWord(value)) ?? null
+}
