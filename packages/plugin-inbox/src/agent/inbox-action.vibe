@@ -52,6 +52,12 @@ export type InboxSubaction = (typeof INBOX_SUBACTIONS)[number]
 const TRIAGE_CLASSIFICATIONS = new Set<TriageClassification>(["ignore", "info", "notify", "needs_reply", "urgent"])
 const DEFAULT_SNOOZE_MS = 24 * 60 * 60 * 1000
 const MAX_RETURNED_ITEMS = 50
+
+export function positiveIntLimit(value: unknown, fallback: number): number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0
+    ? Math.min(MAX_RETURNED_ITEMS, value)
+    : fallback
+}
 const MAX_SNIPPET_CHARS = 180
 
 export interface InboxActionParameters {
@@ -299,9 +305,7 @@ export effect function executeInboxQueueOperation(args: {
   const repo = new InboxRepository(String(args.runtime.agentId))
   switch (args.subaction) {
     case "triage": {
-      const limit = typeof args.params.limit === "number" && Number.isFinite(args.params.limit) && args.params.limit > 0
-        ? Math.min(MAX_RETURNED_ITEMS, Math.floor(args.params.limit))
-        : 20
+      const limit = positiveIntLimit(args.params.limit, 20)
       const classification = parseClassification(args.params.classification)
       const sinceParsed = canonicalSince(args.params.since)
       if (!sinceParsed.ok) throw new InboxQueueError({ status: 400, message: sinceParsed.error })
@@ -468,9 +472,7 @@ async function handleReadFanout(
   if (platforms.length === 0) {
     return { refused: "No supported platforms were specified.", data: { subaction, error: "NO_PLATFORMS" } }
   }
-  const limit = typeof params.limit === "number" && Number.isFinite(params.limit) && params.limit > 0
-    ? Math.min(MAX_RETURNED_ITEMS, Math.floor(params.limit))
-    : 25
+  const limit = positiveIntLimit(params.limit, 25)
   let query: string | undefined
   if (subaction === "search") {
     const trimmed = typeof params.query === "string" ? params.query.trim() : ""
