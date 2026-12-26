@@ -275,8 +275,8 @@ function words(table: string, scaleX = 1, scaleY = 1): VisionTextElement[] {
   })
 }
 
-function captureScale(returned: number, source: number | undefined): number {
-  return source !== undefined && source > 0 && returned > 0 ? returned / source : 1
+function captureScale(returned: number, source: number | undefined): number | undefined {
+  return source !== undefined && Number.isFinite(source) && source > 0 && Number.isFinite(returned) && returned > 0 ? returned / source : undefined
 }
 
 const activeVisionServices = new WeakMap<IAgentRuntime, VisionService>()
@@ -500,7 +500,9 @@ export class VisionService extends Service {
         throw new VisionRefused({ reason: "The capture authorization changed while the device was processing it." })
       }
 
-      const elements = words(captured.controlTable, captureScale(captured.width, captured.sourceWidth), captureScale(captured.height, captured.sourceHeight))
+      const scaleX = captureScale(captured.width, captured.sourceWidth)
+      const scaleY = captureScale(captured.height, captured.sourceHeight)
+      const elements = words(captured.controlTable, scaleX ?? scaleY ?? 1, scaleY ?? scaleX ?? 1)
       const ocr = elements.map((word) => word.text).join(" ")
 
       let title = ocr
