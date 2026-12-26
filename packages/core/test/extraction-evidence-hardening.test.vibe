@@ -1,0 +1,162 @@
+import { describe, expect, it } from "@effect/vitest"
+import {
+  hasNoPersonalExtractionSources,
+  isActiveMemoryEvidence,
+  isProtectedMemoryEvidence,
+} from "../src/utils/extraction-evidence.vibe"
+
+describe("extraction-evidence hardening", () => {
+  it("fails closed on null/non-object memory and rejects inherited or getter protection flags", () => {
+    expect(isProtectedMemoryEvidence(null as never)).toBe(false)
+    expect(isActiveMemoryEvidence(null as never)).toBe(false)
+
+    const inheritedMem = Object.create({ source: "MEMORY" })
+    expect(isProtectedMemoryEvidence(inheritedMem)).toBe(false)
+
+    const inheritedMeta = Object.create({ verificationStatus: "confirmed" })
+    expect(isProtectedMemoryEvidence({ metadata: inheritedMeta })).toBe(false)
+
+    let getterCalls = 0
+    const getterMeta = {
+      get verificationStatus() {
+        getterCalls += 1
+        return "confirmed"
+      },
+    }
+    expect(isProtectedMemoryEvidence({ metadata: getterMeta })).toBe(false)
+    expect(getterCalls).toBe(0)
+
+    expect(isProtectedMemoryEvidence({ metadata: { verificationStatus: "confirmed" } })).toBe(true)
+    expect(isActiveMemoryEvidence({ metadata: { extractionStatus: "source_invalidated" } })).toBe(false)
+  })
+
+  it("fails closed on malformed context, non-array messages, or missing entityId and avoids array element getters", () => {
+    expect(hasNoPersonalExtractionSources(null as never)).toBe(false)
+    expect(hasNoPersonalExtractionSources({ message: null, options: null } as never)).toBe(false)
+    expect(
+      hasNoPersonalExtractionSources({
+        message: { entityId: "user-1" } as never,
+        options: { extraction: { messages: "not-an-array" } } as never,
+      }),
+    ).toBe(false)
+    expect(
+      hasNoPersonalExtractionSources({
+        message: {} as never,
+        options: { extraction: { messages: [{} as never] } } as never,
+      }),
+    ).toBe(false)
+    expect(
+      hasNoPersonalExtractionSources({
+        message: { entityId: "" } as never,
+        options: { extraction: { messages: [] } } as never,
+      }),
+    ).toBe(false)
+
+    let elementGetterCalls = 0
+    const getterMessages: unknown[] = []
+    Object.defineProperty(getterMessages, "0", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        elementGetterCalls += 1
+        return { entityId: "user-1" }
+      },
+    })
+    expect(
+      hasNoPersonalExtractionSources({
+        message: { entityId: "user-1" } as never,
+        options: { extraction: { messages: getterMessages } } as never,
+      }),
+    ).toBe(false)
+    expect(elementGetterCalls).toBe(0)
+
+    // Unreadable / sparse / inherited / missing-entityId sources fail closed.
+    const sparseMessages = new Array(1)
+    expect(
+      hasNoPersonalExtractionSources({
+        message: { entityId: "user-1" } as never,
+        options: { extraction: { messages: sparseMessages } } as never,
+      }),
+    ).toBe(false)
+    expect(
+      hasNoPersonalExtractionSources({
+        message: { entityId: "user-1" } as never,
+        options: {
+          extraction: {
+            messages: [null as never],
+          },
+        } as never,
+      }),
+    ).toBe(false)
+    expect(
+      hasNoPersonalExtractionSources({
+        message: { entityId: "user-1" } as never,
+        options: {
+          extraction: {
+            messages: [Object.create({ entityId: "user-2" })],
+          },
+        } as never,
+      }),
+    ).toBe(false)
+    expect(
+      hasNoPersonalExtractionSources({
+        message: { entityId: "user-1" } as never,
+        options: {
+          extraction: {
+            messages: [{} as never],
+          },
+        } as never,
+      }),
+    ).toBe(false)
+    expect(
+      hasNoPersonalExtractionSources({
+        message: { entityId: "user-1" } as never,
+        options: {
+          extraction: {
+            messages: [{ entityId: "user-1" }],
+          },
+        } as never,
+      }),
+    ).toBe(false)
+    expect(
+      hasNoPersonalExtractionSources({
+        message: { entityId: "user-1" } as never,
+        options: {
+          extraction: {
+            messages: [{ entityId: "user-2" }],
+          },
+        } as never,
+      }),
+    ).toBe(true)
+
+    // Throwing Proxy traps (e.g. revoked proxies or hostile getOwnPropertyDescriptor) fail closed without throwing.
+    const revoked = Proxy.revocable({}, {})
+    revoked.revoke()
+    expect(isProtectedMemoryEvidence(revoked.proxy as never)).toBe(false)
+    expect(
+      hasNoPersonalExtractionSources(revoked.proxy as never),
+    ).toBe(false)
+    expect(
+      hasNoPersonalExtractionSources({
+        message: { entityId: "user-1" } as never,
+        options: { extraction: { messages: [revoked.proxy] } } as never,
+      }),
+    ).toBe(false)
+
+    const throwingTrapProxy = new Proxy(
+      {},
+      {
+        getOwnPropertyDescriptor() {
+          return (null as unknown as { boom: never }).boom
+        },
+      },
+    )
+    expect(isProtectedMemoryEvidence(throwingTrapProxy as never)).toBe(false)
+    expect(
+      hasNoPersonalExtractionSources({
+        message: { entityId: "user-1" } as never,
+        options: { extraction: { messages: [throwingTrapProxy] } } as never,
+      }),
+    ).toBe(false)
+  })
+})
