@@ -123,6 +123,8 @@ function timeFloor(now: number): number {
 export function exactNumbers(read: KeptNumbers): KeptNumbers | undefined {
   const exact = Number.isSafeInteger(read.last) && read.last > 0
     && read.numbers.every(([, id, begin]) => Number.isSafeInteger(id) && id > 0 && id <= read.last && (begin === undefined || Number.isFinite(begin)))
+    && new Set(read.numbers.map(([name]) => name)).size === read.numbers.length
+    && new Set(read.numbers.map(([, id]) => id)).size === read.numbers.length
     && (read.seen ?? []).every(([, begin]) => Number.isFinite(begin))
   return exact ? read : undefined
 }
@@ -190,6 +192,7 @@ export function createShownStore({ kept, keepNumbers, onReset }: ShownStoreOptio
   const given = new Set(numbers.values())
   const trusted = keepNumbers !== undefined
   const calendars = new Map<string, number>()
+  const numericCalendars = new Set<number>()
   const seen = new Map<string, { readonly content: string; readonly revision: number }>()
   const windows = new Map<Source, ReadonlyArray<ShownRow>>()
   const last = new Map<number, ShownRow>()
@@ -245,10 +248,14 @@ export function createShownStore({ kept, keepNumbers, onReset }: ShownStoreOptio
   function calendarNumber(source: Source, calendarId: string): number {
     if (source === "Google") return 0
     const own = Number(calendarId)
-    if (Number.isInteger(own) && own > 0) return own
+    if (Number.isInteger(own) && own > 0) {
+      numericCalendars.add(own)
+      return own
+    }
     const known = calendars.get(calendarId)
     if (known !== undefined) return known
-    const made = 1_000_000 + calendars.size
+    let made = 1_000_000 + calendars.size
+    while (numericCalendars.has(made) || [...calendars.values()].includes(made)) made += 1
     calendars.set(calendarId, made)
     return made
   }
@@ -281,7 +288,7 @@ export function createShownStore({ kept, keepNumbers, onReset }: ShownStoreOptio
     keep(source, day, read, partial = false) {
       if (partial) cut.add(source)
       else cut.delete(source)
-      const rows = read.map((one) => toRow(source, one))
+      const rows = [...new Map(read.map((one) => toRow(source, one)).map((row) => [row.id, row] as const)).values()]
       windows.set(source, [...rows].sort((a, b) => a.begin - b.begin))
       for (const row of rows) last.set(row.id, row)
       keepGiven()
@@ -318,7 +325,6 @@ export function createShownStore({ kept, keepNumbers, onReset }: ShownStoreOptio
       const prefix = `${source}:`
       for (const [id, row] of [...last]) if (row.source === source) last.delete(id)
       for (const key of [...seen.keys()]) if (key.startsWith(prefix)) seen.delete(key)
-      if (source === "Phone") calendars.clear()
       version.told()
     },
     present: () => present,
@@ -368,6 +374,7 @@ export function createShownStore({ kept, keepNumbers, onReset }: ShownStoreOptio
       named.clear()
       given.clear()
       calendars.clear()
+      numericCalendars.clear()
       seen.clear()
       windows.clear()
       last.clear()
