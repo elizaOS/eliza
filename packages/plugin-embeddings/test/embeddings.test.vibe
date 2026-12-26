@@ -311,6 +311,15 @@ describe('Plugin metadata, auto-enable, strict config, and dimension probe (spec
     assert.strictEqual(getEmbeddingModel(keyOnly), "text-embedding-3-small")
     assert.strictEqual(getEmbeddingFallbackModel(keyOnly), "text-embedding-3-small")
 
+    for (const controlModel of ["text-embed\u0007ding-3", "bge\u001b[31m-large"]) {
+      const { runtime: controlModelRuntime } = makeRuntime({ EMBEDDING_MODEL: controlModel, EMBEDDING_FALLBACK_MODEL: controlModel })
+      assert.strictEqual(getEmbeddingModel(controlModelRuntime), "text-embedding-3-small")
+      assert.strictEqual(getEmbeddingFallbackModel(controlModelRuntime), "text-embedding-3-small")
+    }
+    const { runtime: cleanModelRuntime } = makeRuntime({ EMBEDDING_MODEL: "custom-model", EMBEDDING_FALLBACK_MODEL: "fallback-model" })
+    assert.strictEqual(getEmbeddingModel(cleanModelRuntime), "custom-model")
+    assert.strictEqual(getEmbeddingFallbackModel(cleanModelRuntime), "fallback-model")
+
     const { runtime: configured } = makeRuntime({
       EMBEDDING_BASE_URL: "https://embedding.test",
       EMBEDDING_API_KEY: "",
