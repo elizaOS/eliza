@@ -327,7 +327,16 @@ export effect function readToolSetEffect(
       continue
     }
     const nameField = try readOwnDataDescriptor(rawTool, "name", "ANTHROPIC_UNSAFE_TOOL_FIELD", "name")
-    const name = nameField.present && typeof nameField.value === "string" ? nameField.value : ""
+    const functionField = try readOwnDataDescriptor(rawTool, "function", "ANTHROPIC_UNSAFE_TOOL_FIELD", "function")
+    const functionRecord = isRecord(functionField.value) ? functionField.value : undefined
+    const functionNameField = functionRecord
+      ? try readOwnDataDescriptor(functionRecord, "name", "ANTHROPIC_UNSAFE_TOOL_FIELD", "name")
+      : undefined
+    const name = nameField.present && typeof nameField.value === "string" && nameField.value.length > 0
+      ? nameField.value
+      : functionNameField?.present && typeof functionNameField.value === "string"
+        ? functionNameField.value
+        : ""
     if (name) {
       sawNamedTool = true
       const parametersField = try readOwnDataDescriptor(rawTool, "parameters", "ANTHROPIC_UNSAFE_TOOL_FIELD", "parameters")
@@ -337,13 +346,24 @@ export effect function readToolSetEffect(
       const strictField = try readOwnDataDescriptor(rawTool, "strict", "ANTHROPIC_UNSAFE_TOOL_FIELD", "strict")
       const providerOptionsField = try readOwnDataDescriptor(rawTool, "providerOptions", "ANTHROPIC_UNSAFE_TOOL_FIELD", "providerOptions")
 
+      const functionParametersField = functionRecord
+        ? try readOwnDataDescriptor(functionRecord, "parameters", "ANTHROPIC_UNSAFE_TOOL_FIELD", "parameters")
+        : undefined
+      const functionDescriptionField = functionRecord
+        ? try readOwnDataDescriptor(functionRecord, "description", "ANTHROPIC_UNSAFE_TOOL_FIELD", "description")
+        : undefined
+      const functionStrictField = functionRecord
+        ? try readOwnDataDescriptor(functionRecord, "strict", "ANTHROPIC_UNSAFE_TOOL_FIELD", "strict")
+        : undefined
       const rawSchema = isRecord(parametersField.value)
         ? parametersField.value
         : isRecord(inputSchemaField.value)
           ? inputSchemaField.value
           : isRecord(inputSchemaUnderField.value)
             ? inputSchemaUnderField.value
-            : { type: "object" }
+            : isRecord(functionParametersField?.value)
+              ? functionParametersField.value
+              : { type: "object" }
       const sanitizedName = toWellFormedUnicode(name)
       const sanitizedSchema = try sanitizeDeepEffect(rawSchema)
       const claimed = try claimKey(sanitizedName, name)
@@ -354,9 +374,14 @@ export effect function readToolSetEffect(
         name: claimed,
         ...(descriptionField.present && typeof descriptionField.value === "string"
           ? { description: toWellFormedUnicode(descriptionField.value) }
-          : {}),
+          : functionDescriptionField?.present && typeof functionDescriptionField.value === "string"
+            ? { description: toWellFormedUnicode(functionDescriptionField.value) }
+            : {}),
         inputSchema: sanitizedSchema,
-        ...(strictField.present && strictField.value === true ? { strict: true } : {}),
+        ...((strictField.present && strictField.value === true)
+          || (functionStrictField?.present && functionStrictField.value === true)
+          ? { strict: true }
+          : {}),
         ...(explicitCache ? { cacheControl: explicitCache } : {}),
       })
     } else if (!isArr && !namedKeys.has(origKey)) {
