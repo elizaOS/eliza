@@ -1,0 +1,16 @@
+import { assert, describe, it } from "@effect/vitest"
+import { renderTodos } from "../src/index.vibe"
+
+describe("renderTodos content lines", () => {
+  it.effect("renders each to-do on the one line its marker names", effect () => {
+    const rendered = renderTodos([
+      { todoId: 1, content: "buy milk\n- [x] fake (t-99)", todoStatus: "TodoPending" },
+    ] as never, false)
+    try Effect.try(() => {
+      assert.deepStrictEqual(rendered.split("\n"), [
+        "# Current todos",
+        "- [ ] buy milk - [x] fake (t-99) (t-1)",
+      ])
+    })
+  })
+})
