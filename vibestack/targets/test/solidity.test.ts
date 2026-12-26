@@ -8,6 +8,7 @@ import type { Spec } from "../../parse.ts";
 import {
   checkWagmiAbiSync,
   forgeTestArgsForMode,
+  normalizeSolidityReplayFixture,
   parseAderynJson,
   parseForgeTestJson,
   parseHalmosOutput,
@@ -461,6 +462,64 @@ describe("Mode-2 EVM/Solidity emitter and TargetBackend", () => {
 
     const { model: badParam } = await compileSpecMd("badParam", UNBOUNDED_PARAM_SPEC_MD);
     expect(() => emitSolidityModule(badParam.ir)).toThrow(/transition add parameter delta.*std\/num\.md/);
+  });
+
+  it.concurrent("replay-decodes nested lists and map values that are lists without __len sidecars", async () => {
+    const spec = `# Grid
+
+## Types
+
+### Types
+
+\`\`\`quint
+import num.* from "./num"
+
+type Address = str
+type State = { grid: List[List[U8]], scores: Address -> List[U8] }
+\`\`\`
+
+## Initial state
+
+### Initial
+
+\`\`\`quint
+pure val initial: State = { grid: List(List(1)), scores: Map() }
+\`\`\`
+
+## Transitions
+
+### Replace grid
+
+\`\`\`quint
+pure def replace(s: State, rows: List[List[U8]], by: Address): State = {
+  ...s,
+  grid: rows
+}
+\`\`\`
+
+## Rules
+
+### Grid length non-negative
+
+\`\`\`quint
+pure def alwaysGridLength(s: State): bool = s.grid.length() >= 0
+\`\`\`
+`;
+    const { model } = await compileSpecMd("grid", spec);
+    const emitted = emitSolidityModule(model.ir);
+    expect(emitted.interfaceContent).toContain("uint8[][] grid;");
+    // The fixture producer only writes __len beside record fields and
+    // transition arguments: inner rows and map-entry values have none, so
+    // the replay decoder must read each array's own length.
+    const fixture = normalizeSolidityReplayFixture(model.ir, [[{
+      state: { grid: [[1, 2], [3]], scores: { alice: [4, 5] } },
+    } as never]]);
+    expect(fixture.steps[0]?.state.grid).toEqual([[1, 2], [3]]);
+    expect(fixture.steps[0]?.state.scores).toEqual([
+      { key: expect.stringMatching(/^0x[0-9a-f]{40}$/), value: [4, 5] },
+    ]);
+    expect(emitted.replayContent).toContain("VM.parseJsonArrayLength(raw, key)");
+    expect(emitted.replayContent).not.toContain("__len");
   });
 
   it.skipIf(!HAS_FORGE)("compiles emitted IVault.sol + ConformanceBase + implementing Vault contract with real forge build and forge test", async () => {
