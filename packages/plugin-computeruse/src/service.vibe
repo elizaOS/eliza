@@ -760,9 +760,12 @@ export class ComputerUseService extends Service {
         case "scroll": {
           const rawX = params.coordinate?.[0] ?? params.x ?? Math.floor(primary.bounds.width / 2)
           const rawY = params.coordinate?.[1] ?? params.y ?? Math.floor(primary.bounds.height / 2)
-          const global = localToGlobalDefault(rawX, rawY, displays, params.displayId)
           const dir = params.scrollDirection ?? "down"
           const amount = params.scrollAmount ?? params.amount ?? 3
+          if (!Number.isFinite(rawX) || !Number.isFinite(rawY) || !Number.isFinite(amount)) {
+            return { success: false, error: "scroll requires finite coordinate and amount" }
+          }
+          const global = localToGlobalDefault(rawX, rawY, displays, params.displayId)
           await this.hostDriver.scroll(global.x, global.y, dir, amount)
           const msg = `Scrolled ${dir} by ${amount} at (${global.x}, ${global.y}).`
           this.recordHistory("scroll", true, msg)
@@ -778,6 +781,9 @@ export class ComputerUseService extends Service {
                 : []
           if (waypoints.length < 2) {
             return { success: false, error: "drag requires path (>=2 points) or startCoordinate + coordinate" }
+          }
+          if (waypoints.some((pt) => !Number.isFinite(pt[0]) || !Number.isFinite(pt[1]))) {
+            return { success: false, error: "drag requires finite waypoint coordinates" }
           }
           const globalPoints = waypoints.map((pt) => {
             const g = localToGlobalDefault(pt[0], pt[1], displays, params.displayId)

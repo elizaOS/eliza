@@ -1,0 +1,51 @@
+// spec/computerUse/observation.md, "Change detection, image attachment policy, pixel budgets, and coordinate bounds obey pure safety laws"
+import { assert, describe, it } from "@effect/vitest"
+import { ComputerUseService, type ComputerUseHostDriver } from "../src/service.vibe"
+
+function makeDriver(log: string[]): ComputerUseHostDriver {
+  return {
+    captureScreenshot: async () => "",
+    click: async () => undefined,
+    doubleClick: async () => undefined,
+    mouseMove: async () => undefined,
+    dragPath: async (waypoints) => {
+      log.push(`drag:${waypoints.map((p) => `${p[0]},${p[1]}`).join("->")}`)
+    },
+    scroll: async (x, y, direction, amount) => {
+      log.push(`scroll:${direction}:${amount}@${x},${y}`)
+    },
+    typeText: async () => undefined,
+    keyPress: async () => undefined,
+    listWindows: async () => [],
+    readClipboard: async () => "",
+    writeClipboard: async () => undefined,
+    openTarget: async () => true,
+    launchApp: async () => ({ pid: 1, launched: true }),
+    killApp: async () => true,
+  }
+}
+
+describe("plugin-computeruse drag and scroll coordinate bounds", () => {
+  it.effect("refuses a drag or scroll whose coordinate or amount is not finite", () =>
+    effect {
+      const log: string[] = []
+      const service = new ComputerUseService(undefined, {
+        config: { approvalMode: "full_control" },
+        driver: makeDriver(log),
+      })
+      const dragNaN = try promise(() => service.executeDesktopAction({ action: "drag", path: [[10, 10], [Number.NaN, 20]] }))
+      const dragInfinity = try promise(() => service.executeDesktopAction({ action: "drag", startCoordinate: [10, 10], coordinate: [Number.POSITIVE_INFINITY, 20] }))
+      const scrollNaN = try promise(() => service.executeDesktopAction({ action: "scroll", coordinate: [Number.NaN, 20], scrollAmount: 3 }))
+      const scrollAmount = try promise(() => service.executeDesktopAction({ action: "scroll", coordinate: [10, 20], scrollAmount: Number.POSITIVE_INFINITY }))
+      const dragOk = try promise(() => service.executeDesktopAction({ action: "drag", path: [[10, 10], [20, 25]] }))
+      try Effect.try(() => {
+        assert.strictEqual(dragNaN.success, false)
+        assert.strictEqual(dragInfinity.success, false)
+        assert.strictEqual(scrollNaN.success, false)
+        assert.strictEqual(scrollAmount.success, false)
+        assert.strictEqual(dragOk.success, true)
+        assert.deepStrictEqual(log.filter((entry) => entry.includes("NaN") || entry.includes("Infinity")), [])
+      })
+    },
+  )
+})
