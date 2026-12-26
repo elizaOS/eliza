@@ -465,3 +465,11 @@ journey(`A kept Clock file that cannot be read is set aside, and the agent start
   assert.deepStrictEqual((await run(again.phone.snapshot())).alarms.items.map((alarm) => alarm.hour), [9])
   await again.stop()
 })
+
+journey(`A repeating alarm named with the common tues, weds, thur and thurs spellings is set on those days (${stories.manage}; ${stories.alarmAction})`, async (dir) => {
+  const agent = await startAgent(dir)
+  const set = await agent.act(clockAlarmActionName, { action: "create", hour: 7, minute: 30, label: "Gym", days: ["tues", "weds", "thur", "thurs"] })
+  assert.isTrue(set.success, set.text)
+  assert.deepInclude((await run(agent.phone.snapshot())).alarms.items[0], { label: "Gym", daysMask: 0b0011100 })
+  await agent.stop()
+})
