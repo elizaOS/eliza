@@ -1,0 +1,49 @@
+// spec/agent/deviceActions/operations.md, "A proposal is valid only when its shape, its need and its binding all hold"; spec/agent/deviceActions/operations.md, "A receipt is admitted only when its evidence agrees with what it reports"; spec/assistant/reminderPresentation.md, "Story: Carry an exact saved reminder to its delivery"
+//
+// One reader for the Assistant client identifier words: the
+// reminder presentation identity an issuance binds, the claim
+// key a foreground review receipt binds to, and the capability
+// words a device offers for that review. Every one matched
+// exactly, so a presentation issued under a padded identity
+// was stored padded and then missed by the clean identity at
+// delivery, the same reminder could be issued twice under
+// clean and padded spellings, a blank identity issued and
+// collided with every other blank one, a padded claim key
+// refused a receipt for the very claim it named, and a
+// respelled identity or claim (zero-width, NBSP, bidi or
+// control characters) was stored or bound as-is. Identity and
+// claim words fold edge space/tab padding and preserve case
+// and interior spelling (they are issued clean); blank reads
+// as absent and is refused where one is required, and a
+// respelled word is refused rather than cleaned into the
+// clean identity or claim. Capability words are granting
+// words, so they stay exact-literal and are never folded: a
+// padded, blank, respelled or comma-carrying capability is
+// not offered at all, so one list entry can never be joined
+// into two granted capabilities. Review operation and result
+// words keep their own handling, and bodies, titles and chat
+// text stay exact.
+const asciiPadding = /^[ \t]+|[ \t]+$/g
+// eslint-disable-next-line no-control-regex -- Assistant identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean identifier.
+const refusedIdentifierCharacter = /[\u0000-\u001f\u007f-\u009f\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readAssistantIdentifierWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const word = value.replace(asciiPadding, "")
+  if (word === "" || refusedIdentifierCharacter.test(word)) return undefined
+  return word
+}
+
+export function assistantIdentifierRefused(value: unknown): boolean {
+  return typeof value === "string" && value.replace(asciiPadding, "") !== "" && readAssistantIdentifierWord(value) === undefined
+}
+
+export function readAssistantExactIdentifierWord(value: unknown): string | undefined {
+  if (typeof value !== "string" || value === "" || value.replace(asciiPadding, "") !== value) return undefined
+  if (value.includes(",") || value.includes(" ") || value.includes("\t")) return undefined
+  return refusedIdentifierCharacter.test(value) ? undefined : value
+}
+
+export function assistantExactIdentifierRefused(value: unknown): boolean {
+  return typeof value === "string" && value.replace(asciiPadding, "") !== "" && readAssistantExactIdentifierWord(value) === undefined
+}

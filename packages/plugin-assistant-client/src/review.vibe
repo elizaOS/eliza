@@ -1,5 +1,6 @@
 // spec/agent/deviceActions/operations.md, "A proposal is valid only when its shape, its need and its binding all hold"; spec/agent/deviceActions/operations.md, "A receipt is admitted only when its evidence agrees with what it reports"; spec/agent/deviceActions/operations.md, "Only a reversible local operation bound to the owner's current message may run without a review"
 import { negotiation, readOperation, receiptOutcome, validate, type DeviceOperation } from "@elizaos/agent"
+import { readAssistantExactIdentifierWord, readAssistantIdentifierWord } from "./identifier-words.vibe"
 
 export const foregroundReviewTypes = ["calendar_availability", "notes_search", "notes_named", "calendar_named", "reminder_named"] as const
 export type ForegroundReviewOperation = Extract<DeviceOperation, { readonly type: (typeof foregroundReviewTypes)[number] }>
@@ -19,7 +20,16 @@ export function isForegroundReviewOperation(value: unknown): value is Foreground
   return readForegroundReviewOperation(value) !== undefined
 }
 
-const offered = (capabilities: readonly string[] | undefined) => negotiation(true, (capabilities ?? []).join(","))
+const exactCapabilities = (capabilities: readonly string[] | undefined): string[] => {
+  const offeredWords: string[] = []
+  for (const capability of capabilities ?? []) {
+    const word = readAssistantExactIdentifierWord(capability)
+    if (word !== undefined) offeredWords.push(word)
+  }
+  return offeredWords
+}
+
+const offered = (capabilities: readonly string[] | undefined) => negotiation(true, exactCapabilities(capabilities).join(","))
 
 export function foregroundReviewOperationAvailable(operation: ForegroundReviewOperation, capabilities: readonly string[] | undefined): boolean {
   return validate(operation, offered(capabilities), "NoBinding") !== undefined
@@ -30,7 +40,9 @@ export error ReviewResultRefused { type: string; reason: string }
 export effect function foregroundReviewResult(operation: ForegroundReviewOperation, value: unknown, claimKey: string, capabilities?: readonly string[]) {
   const checked = readOperation(operation)
   if (checked === undefined) throw new ReviewResultRefused({ type: operation.type, reason: "The operation is not well formed" })
-  const verdict = receiptOutcome(checked, { outcome: "applied", result: value }, claimKey)
+  const claim = readAssistantIdentifierWord(claimKey)
+  if (claim === undefined) throw new ReviewResultRefused({ type: operation.type, reason: "The claim key is blank or respelled" })
+  const verdict = receiptOutcome(checked, { outcome: "applied", result: value }, claim)
   if (verdict.kind === "refused") throw new ReviewResultRefused({ type: operation.type, reason: "The result does not bind to the reviewed operation" })
   const result = verdict.result
   const chosen = typeof result === "object" && result !== null && "basis" in result && result.basis === "owner-chosen" && "operation" in result ? result.operation : undefined
