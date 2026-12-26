@@ -1203,6 +1203,18 @@ module node {
         if (!isCreate) {
           if (!current) return { status: "not_found" }
           if (JSON.stringify(current.content) !== JSON.stringify(input.expectedContent)) return { status: "conflict" }
+        }
+        const segmentIds = input.segments.flatMap((memory) => (memory.id ? [memory.id] : []))
+        const obsoleteIdSet = new Set<Core.UUID>(obsoleteIds)
+        if (
+          segmentIds.includes(targetId)
+          || new Set(segmentIds).size !== segmentIds.length
+          || segmentIds.some((segmentId) => !obsoleteIdSet.has(segmentId)
+            && this.openDb().prepare("SELECT 1 FROM eliza_memories WHERE id = ?").get(segmentId) !== undefined)
+        ) {
+          return { status: "conflict" }
+        }
+        if (!isCreate) {
           await this.deleteMemories(obsoleteIds)
         }
         await this.createMemories(input.segments.map((memory) => ({ memory, tableName: "message_content_segments" })))
@@ -1229,3 +1241,4 @@ module node {
 
 import { SqliteDatabaseAdapter, SQLITE_CORE_SCHEMA_SQL } from node
 export { SqliteDatabaseAdapter, SQLITE_CORE_SCHEMA_SQL }
+
