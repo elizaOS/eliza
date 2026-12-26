@@ -73,6 +73,8 @@ const polledInTurn = 4
 const frontLease = 120_000
 const countedPerTick = 5
 const drainedPerTick = 20
+const polledPage = 20
+const polledWidest = 1000
 const noticeName: Readonly<Record<Exclude<SlackNoticeKind, "SlackNoNotice">, "direct" | "mention" | "thread">> = { SlackDirectNotice: "direct", SlackMentionNotice: "mention", SlackThreadNotice: "thread" }
 
 export function slackActivity(ports: SlackActivityPorts): SlackActivity {
@@ -173,15 +175,26 @@ export function slackActivity(ports: SlackActivityPorts): SlackActivity {
     return [...all.slice(0, polledRecent), ...[...rest, ...rest].slice(turn, turn + Math.min(polledInTurn, rest.length))]
   }
 
+  effect function rawPage(accountId: string, channel: string, from: number, limit: number) {
+    return ports.workspaces.rawSince(accountId, channel, slackTsOf(from), limit) catch effect (failure) => {
+      if (failure._tag !== "SlackRefused" || failure.code === "ratelimited") throw failure
+      try logWarning("Slack refused to read a conversation's new messages", failure.code)
+      return []
+    }
+  }
+
   effect function poll(accountId: string) {
     const owner = (try ports.accounts.get(accountId)).userId
     for (const conversation of try polled(accountId)) {
       const key = `${accountId}:${conversation.id}`
       const from = seen.get(key) ?? since.get(accountId) ?? 0
-      const messages = ports.workspaces.rawSince(accountId, conversation.id, slackTsOf(from), 20) catch effect (failure) => {
-        if (failure._tag !== "SlackRefused" || failure.code === "ratelimited") throw failure
-        try logWarning("Slack refused to read a conversation's new messages", failure.code)
-        return []
+      let limit = polledPage
+      let messages = try rawPage(accountId, conversation.id, from, limit)
+      while (messages.length >= limit && limit < polledWidest) {
+        limit = Math.min(limit * 2, polledWidest)
+        const widened = try rawPage(accountId, conversation.id, from, limit)
+        if (widened.length === 0) break
+        messages = widened
       }
       for (const message of [...messages].reverse()) try arrived(accountId, owner, { ...message, channel: conversation.id })
     }

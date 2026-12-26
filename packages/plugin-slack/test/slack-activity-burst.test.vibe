@@ -1,0 +1,91 @@
+// spec/slack/activity.md, "Story: Be told when someone needs me on Slack"
+import { assert, it } from "@effect/vitest"
+import { slackActivity } from "../src/user/activity.vibe"
+
+it.live('A mention older than the newest page still raises a notice (spec/slack/activity.md, "Story: Be told when someone needs me on Slack")', effect () => {
+  const base = Math.floor(Date.now() / 1000) + 10
+  const messages = Array.from({ length: 25 }, (_, index) => ({
+    ts: `${base + index}.000001`,
+    user: "UBOB",
+    text: index === 0 ? "<@UOWNER> oldest mention" : `filler ${index}`,
+  }))
+  const notices: { body?: string }[] = []
+  const activity = slackActivity({
+    web: {} as never,
+    every: "20 seconds",
+    accounts: {
+      get: () => Effect.succeed({ userId: "UOWNER" }),
+      muted: () => Effect.succeed(false),
+      eventsUrl: () => Effect.succeed(undefined),
+    } as never,
+    workspaces: {
+      recent: () => Effect.succeed([{ id: "C1", kind: "channel", name: "general" }]),
+      rawSince: (_accountId: string, _channel: string, oldest: string, limit: number) =>
+        Effect.succeed(messages.filter((message) => Number(message.ts) > Number(oldest)).sort((a, b) => Number(b.ts) - Number(a.ts)).slice(0, limit)),
+      conversation: () => Effect.succeed({ id: "C1", kind: "channel", name: "general" }),
+      ownerInThread: () => Effect.succeed(false),
+      noteActivity: () => Effect.succeed(undefined),
+      userName: () => Effect.succeed("Owner"),
+      info: () => Effect.succeed({ title: "general" }),
+      countSome: () => Effect.succeed(0),
+      lastRead: () => Effect.succeed("0"),
+      forget: () => Effect.succeed(undefined),
+    } as never,
+    notify: (input: { body?: string }) => { notices.push(input); return Effect.succeed(undefined) },
+    withdraw: () => Effect.succeed(undefined),
+    publish: () => Effect.succeed(undefined),
+  })
+  try activity.start({ accountId: "T1" } as never)
+  try activity.tick("T1")
+  const page = try activity.page(0)
+  try activity.stop("T1")
+  try Effect.try(() => {
+    assert.strictEqual(page.events.filter((event: { kind: string }) => event.kind === "message").length, 25)
+    assert.ok(notices.some((notice) => (notice.body ?? "").includes("oldest mention")), JSON.stringify(notices))
+  })
+})
+
+it.live('A refused widened read keeps the page already fetched (spec/slack/activity.md, "Story: Be told when someone needs me on Slack")', effect () => {
+  const base = Math.floor(Date.now() / 1000) + 10
+  const messages = Array.from({ length: 25 }, (_, index) => ({
+    ts: `${base + index}.000001`,
+    user: "UBOB",
+    text: index === 24 ? "<@UOWNER> newest mention" : `filler ${index}`,
+  }))
+  const notices: { body?: string }[] = []
+  const activity = slackActivity({
+    web: {} as never,
+    every: "20 seconds",
+    accounts: {
+      get: () => Effect.succeed({ userId: "UOWNER" }),
+      muted: () => Effect.succeed(false),
+      eventsUrl: () => Effect.succeed(undefined),
+    } as never,
+    workspaces: {
+      recent: () => Effect.succeed([{ id: "C1", kind: "channel", name: "general" }]),
+      rawSince: (_accountId: string, _channel: string, oldest: string, limit: number) =>
+        limit > 20
+          ? Effect.fail({ _tag: "SlackRefused", code: "channel_not_found" })
+          : Effect.succeed(messages.filter((message) => Number(message.ts) > Number(oldest)).sort((a, b) => Number(b.ts) - Number(a.ts)).slice(0, limit)),
+      conversation: () => Effect.succeed({ id: "C1", kind: "channel", name: "general" }),
+      ownerInThread: () => Effect.succeed(false),
+      noteActivity: () => Effect.succeed(undefined),
+      userName: () => Effect.succeed("Owner"),
+      info: () => Effect.succeed({ title: "general" }),
+      countSome: () => Effect.succeed(0),
+      lastRead: () => Effect.succeed("0"),
+      forget: () => Effect.succeed(undefined),
+    } as never,
+    notify: (input: { body?: string }) => { notices.push(input); return Effect.succeed(undefined) },
+    withdraw: () => Effect.succeed(undefined),
+    publish: () => Effect.succeed(undefined),
+  })
+  try activity.start({ accountId: "T1" } as never)
+  try activity.tick("T1")
+  const page = try activity.page(0)
+  try activity.stop("T1")
+  try Effect.try(() => {
+    assert.strictEqual(page.events.filter((event: { kind: string }) => event.kind === "message").length, 20)
+    assert.ok(notices.some((notice) => (notice.body ?? "").includes("newest mention")), JSON.stringify(notices))
+  })
+})
