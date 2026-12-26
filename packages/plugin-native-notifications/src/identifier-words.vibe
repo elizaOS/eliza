@@ -1,0 +1,43 @@
+// spec/nativeNotifications/index.md, "Story: View and act on permitted notifications while the screen is current"; spec/nativeNotifications/index.md, "The mirror withholds rows when collection or the current owner's display is unavailable"
+//
+// One reader for the native notification mirror identifier
+// words: a mirrored row's id and revision handle, the list
+// scope, and the app package-name and label words a preview
+// is matched by. The surfaces disagreed: the default row
+// access counted any non-empty id and revision as a live
+// handle, so a blank-padded, zero-width or otherwise
+// respelled handle still exposed its preview and was passed
+// to open/dismiss exactly as spelled; the list scope and
+// the status app words were reported and matched unchecked,
+// so a padded or respelled scope, package name or label
+// travelled as if it named the owner or the app. Identifier
+// words are exact literals: the shipped spelling is kept
+// as-is (case and punctuation included, app labels keep
+// their internal spaces), never trimmed, folded or cleaned
+// into the word they resemble; a padded, blank or respelled
+// word is refused where a row is acted on, and a row whose
+// handle or app label does not read is listed redacted.
+// Mirror action, notice source and mirror outcome words
+// keep their own handling.
+// eslint-disable-next-line no-control-regex -- Notification identifier words refuse whitespace, C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean identifier.
+const refusedIdentifierCharacter = /[\s\u0000-\u001f\u007f-\u009f\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readNoticeIdentifierWord(value: unknown): string | undefined {
+  if (typeof value !== "string" || value === "" || refusedIdentifierCharacter.test(value)) return undefined
+  return value
+}
+
+// App labels are display words ("ChatApp", "Google Messages"):
+// internal single spaces stay, edge padding, repeated spaces
+// and respelled characters do not.
+export function readNoticeAppLabelWord(value: unknown): string | undefined {
+  if (typeof value !== "string" || value === "" || value !== value.trim() || value.includes("  ")) return undefined
+  for (const part of value.split(" ")) {
+    if (readNoticeIdentifierWord(part) === undefined) return undefined
+  }
+  return value
+}
+
+export function noticeRowHandleReads(row: { readonly id: string; readonly revision: string }): boolean {
+  return readNoticeIdentifierWord(row.id) !== undefined && readNoticeIdentifierWord(row.revision) !== undefined
+}

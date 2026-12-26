@@ -6,6 +6,9 @@ export type { MirrorListResult, NativeNoticeFence, NoticeRowAccess } from "../ge
 import { noticesClient } from "@elizaos/os-bridges"
 import type { MirrorStatus, NoticeRow, NoticesClient } from "@elizaos/os-bridges"
 import { mayExposeNoticePreview, mirrorListOutcome, type MirrorListResult, type NativeNoticeFence, type NoticeRowAccess } from "../gen/nativeNotifications.effect.vibe"
+import { noticeRowHandleReads, readNoticeAppLabelWord, readNoticeIdentifierWord } from "./identifier-words.vibe"
+
+export { noticeRowHandleReads, readNoticeAppLabelWord, readNoticeIdentifierWord } from "./identifier-words.vibe"
 
 export error MirrorActionRefused { action: "open" | "dismiss"; rowId: string }
 
@@ -36,7 +39,7 @@ function noticeFenceFromStatus(status: MirrorStatus, context: MirrorDisplayConte
 
 function defaultRowAccess(row: NoticeRow): NoticeRowAccess {
   return {
-    liveHandle: row.id.length > 0 && row.revision.length > 0,
+    liveHandle: noticeRowHandleReads(row),
     sameUser: true,
     signerMatches: true,
     ownPostingUid: true,
@@ -47,7 +50,9 @@ function defaultRowAccess(row: NoticeRow): NoticeRowAccess {
 function appAllowsPreview(status: MirrorStatus, row: NoticeRow, previewsEnabled: boolean): boolean {
   if (!previewsEnabled) return false
   if (row.source === "own") return true
-  const matched = status.apps.filter((app) => app.label === row.appLabel)
+  const rowLabel = readNoticeAppLabelWord(row.appLabel)
+  if (rowLabel === undefined) return false
+  const matched = status.apps.filter((app) => readNoticeIdentifierWord(app.packageName) !== undefined && readNoticeAppLabelWord(app.label) === rowLabel)
   return matched.length > 0 && matched.every((app) => app.available && app.preview)
 }
 
@@ -68,14 +73,17 @@ export effect function listMirroredNotifications(
   const listed = try tryPromise(() => device.list())
   const outcome = mirrorListOutcome(fence, listed.items.length)
   if (outcome !== "MirrorRows") {
-    return { outcome, items: [], scope: listed.scope, totalRows: listed.items.length }
+    return { outcome, items: [], scope: readNoticeIdentifierWord(listed.scope) ?? "", totalRows: listed.items.length }
   }
   const previewsEnabled = context.previewsEnabled !== false
   const items = listed.items.map((row) => {
+    if (!noticeRowHandleReads(row) || readNoticeAppLabelWord(row.appLabel) === undefined) {
+      return { ...row, title: "", text: "", redacted: true }
+    }
     const access = context.rowAccess === undefined ? defaultRowAccess(row) : context.rowAccess(row)
     return projectNoticePreview(row, access, appAllowsPreview(status, row, previewsEnabled))
   })
-  return { outcome, items, scope: listed.scope, totalRows: listed.items.length }
+  return { outcome, items, scope: readNoticeIdentifierWord(listed.scope) ?? "", totalRows: listed.items.length }
 }
 
 export effect function actOnMirroredNotification(
@@ -84,7 +92,7 @@ export effect function actOnMirroredNotification(
 ) {
   const status = try tryPromise(() => device.mirrorStatus())
   const fence = noticeFenceFromStatus(status, input.context)
-  if (mirrorListOutcome(fence, 1) !== "MirrorRows") {
+  if (mirrorListOutcome(fence, 1) !== "MirrorRows" || !noticeRowHandleReads(input.row)) {
     throw new MirrorActionRefused({ action: input.action, rowId: input.row.id })
   }
   const ref = { id: input.row.id, revision: input.row.revision, source: input.row.source }

@@ -1,0 +1,169 @@
+// spec/nativeNotifications/index.md, "Story: View and act on permitted notifications while the screen is current"; spec/nativeNotifications/index.md, "The mirror withholds rows when collection or the current owner's display is unavailable"
+import { assert, it } from "@effect/vitest"
+import {
+  MirrorActionRefused,
+  actOnMirroredNotification,
+  listMirroredNotifications,
+  noticeRowHandleReads,
+  noticesClient,
+  readNoticeAppLabelWord,
+  readNoticeIdentifierWord,
+  type MirrorStatus,
+  type NoticeRow,
+  type NotificationsNativePlugin,
+} from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+function makeRow(index: number, overrides: Partial<NoticeRow> = {}): NoticeRow {
+  return {
+    id: `notice-${index}`,
+    revision: `rev-${index}`,
+    source: "external",
+    appLabel: "ChatApp",
+    title: `Message ${index}`,
+    text: `Private text ${index}`,
+    at: 1700000000000 + index,
+    clearable: true,
+    canOpen: true,
+    ...overrides,
+  }
+}
+
+function createFake(options: {
+  readonly mirror?: Partial<MirrorStatus>
+  readonly rows?: readonly NoticeRow[]
+  readonly scope?: string
+} = {}) {
+  const calls = { list: 0, open: 0, dismiss: 0 }
+  const mirrorStatus: MirrorStatus = {
+    revision: "mirror-rev-1",
+    enabled: true,
+    accessGranted: true,
+    connected: true,
+    paused: false,
+    history: true,
+    historyUnavailable: false,
+    apps: [
+      { packageName: "com.chat", label: "ChatApp", preview: true, available: true },
+      { packageName: "com.google.messages", label: "Google Messages", preview: true, available: true },
+    ],
+    ...options.mirror,
+  }
+  const plugin: NotificationsNativePlugin = {
+    workflowPresentationCapabilities: async () => ({ protocol: 2 }),
+    pendingWorkflowTap: async () => ({}),
+    consumeWorkflowTap: async () => ({}),
+    postWorkflow: async () => ({ status: "posted" }),
+    workflowReceipt: async () => ({ status: "posted" }),
+    noticeOwner: async () => ({ withdrawn: 0, suspended: [] }),
+    postWorkflowApproval: async () => ({ status: "posted" }),
+    resumeWorkflowApproval: async () => ({ status: "posted" }),
+    withdrawWorkflowApproval: async () => ({}),
+    status: async () => ({ appEnabled: true, permissionGranted: true, interruption: "all", channels: [], scope: "owner" }),
+    openChannelSettings: async () => ({}),
+    crossAppStatus: async () => mirrorStatus,
+    notificationApps: async () => ({ apps: [{ packageName: "com.chat", label: "ChatApp" }] }),
+    setNotificationPolicy: async () => mirrorStatus,
+    resumeCrossApp: async () => mirrorStatus,
+    openNotificationAccess: async () => ({}),
+    notificationHistory: async () => ({ items: [] }),
+    clearNotificationHistory: async () => ({}),
+    list: async () => {
+      calls.list += 1
+      return { items: [...(options.rows ?? [])], scope: options.scope ?? "owner" }
+    },
+    open: async () => {
+      calls.open += 1
+      return {}
+    },
+    dismiss: async () => {
+      calls.dismiss += 1
+      return {}
+    },
+    clear: async ({ items }) => ({ outcomes: items.map((item) => ({ id: item.id, status: "requested" })) }),
+    addListener: async () => ({ remove: async () => undefined }),
+  }
+  return { client: noticesClient({ plugin }), calls }
+}
+
+it.effect('Notice identifier words keep their shipped spelling and refuse padded or respelled spellings (spec/nativeNotifications/index.md, "Story: View and act on permitted notifications while the screen is current")', effect () => {
+  try equal(
+    ["notice-1", "rev-1", "owner", "com.chat", "Notice_ABC.123"].map(readNoticeIdentifierWord),
+    ["notice-1", "rev-1", "owner", "com.chat", "Notice_ABC.123"],
+  )
+  try equal(
+    ["", " notice-1", "notice-1 ", "notice 1", "notice\u200b-1", "notice\u00a0-1", "notice\u202e-1", "notice\ufeff-1", "rev\t-1", undefined, null, 7].map(readNoticeIdentifierWord),
+    [undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined],
+  )
+  try equal(
+    ["ChatApp", "Google Messages"].map(readNoticeAppLabelWord),
+    ["ChatApp", "Google Messages"],
+  )
+  try equal(
+    ["", " ChatApp", "ChatApp ", "Google  Messages", "Chat\u200bApp", "Google\u00a0Messages"].map(readNoticeAppLabelWord),
+    [undefined, undefined, undefined, undefined, undefined, undefined],
+  )
+  try equal(
+    [noticeRowHandleReads(makeRow(1)), noticeRowHandleReads(makeRow(1, { id: " notice-1" })), noticeRowHandleReads(makeRow(1, { revision: "rev\u200b-1" }))],
+    [true, false, false],
+  )
+})
+
+it.effect('Rows with unreadable handles or app labels list redacted, a respelled scope is dropped, and acting on a respelled handle is refused before the native call (spec/nativeNotifications/index.md, "The mirror withholds rows when collection or the current owner\'s display is unavailable")', effect () => {
+  const rows = [
+    makeRow(1),
+    makeRow(2, { appLabel: "Google Messages" }),
+    makeRow(3, { id: " notice-3" }),
+    makeRow(4, { revision: "rev\u200b-4" }),
+    makeRow(5, { appLabel: "Chat\u200bApp" }),
+    makeRow(6, { appLabel: " ChatApp" }),
+  ]
+  const { client, calls } = createFake({ rows, scope: " owner" })
+  const listed = try listMirroredNotifications({ unlocked: true, foreground: true }, client)
+  const refusedOpen = actOnMirroredNotification({ row: rows[2]!, action: "open", context: { unlocked: true, foreground: true } }, client) catch (error) =>
+    error instanceof MirrorActionRefused ? error.action : "unexpected"
+  const refusedDismiss = actOnMirroredNotification({ row: rows[3]!, action: "dismiss", context: { unlocked: true, foreground: true } }, client) catch (error) =>
+    error instanceof MirrorActionRefused ? error.action : "unexpected"
+  const opened = try actOnMirroredNotification({ row: rows[0]!, action: "open", context: { unlocked: true, foreground: true } }, client)
+
+  try equal({
+    scope: listed.scope,
+    titles: listed.items.map((item) => item.title),
+    redactedFlags: listed.items.map((item) => item.redacted === true),
+    refusedOpen,
+    refusedDismiss,
+    openedAction: opened.action,
+    openedRow: opened.row,
+    calls,
+  }, {
+    scope: "",
+    titles: ["Message 1", "Message 2", "", "", "", ""],
+    redactedFlags: [false, false, true, true, true, true],
+    refusedOpen: "open",
+    refusedDismiss: "dismiss",
+    openedAction: "open",
+    openedRow: { id: "notice-1", revision: "rev-1", source: "external" },
+    calls: { list: 1, open: 1, dismiss: 0 },
+  })
+})
+
+it.effect('A preview is matched only by a readable package name and app label (spec/nativeNotifications/index.md, "Story: View and act on permitted notifications while the screen is current")', effect () => {
+  const paddedPackage = createFake({
+    mirror: { apps: [{ packageName: " com.chat", label: "ChatApp", preview: true, available: true }] },
+    rows: [makeRow(1)],
+  })
+  const paddedLabel = createFake({
+    mirror: { apps: [{ packageName: "com.chat", label: " ChatApp", preview: true, available: true }] },
+    rows: [makeRow(1)],
+  })
+  const clean = createFake({ rows: [makeRow(1)] })
+  const paddedPackageListed = try listMirroredNotifications({ unlocked: true, foreground: true }, paddedPackage.client)
+  const paddedLabelListed = try listMirroredNotifications({ unlocked: true, foreground: true }, paddedLabel.client)
+  const cleanListed = try listMirroredNotifications({ unlocked: true, foreground: true }, clean.client)
+
+  try equal(
+    [paddedPackageListed.items[0]?.title, paddedLabelListed.items[0]?.title, cleanListed.items[0]?.title, cleanListed.scope],
+    ["", "", "Message 1", "owner"],
+  )
+})
