@@ -11,7 +11,7 @@ function readReasoning(value: unknown): string {
 }
 
 function promptLine(value: string): string {
-  return value.length > 0 ? value : "(empty)"
+  return JSON.stringify(value.length > 0 ? value : "(empty)")
 }
 
 export effect function reflectOnSendConfirmation(
