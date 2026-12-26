@@ -394,10 +394,14 @@ export function buildGoalPrompt(input: {
   return sections.join("\n\n")
 }
 
+function identityLine(value: string, fallback: string): string {
+  return value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/gu, " ").replace(/\s+/gu, " ").trim() || fallback
+}
+
 export function buildSubAgentIdentityMd(agentLabel: string, workdir: string): string {
   return [
-    `# Sub-Agent Operating Contract (${agentLabel})`,
-    `Workdir: ${workdir}`,
+    `# Sub-Agent Operating Contract (${identityLine(agentLabel, "sub-agent")})`,
+    `Workdir: ${identityLine(workdir, ".")}`,
     "- Stay scoped to your assigned files and acceptance criteria.",
     "- Run deterministic checks before reporting completion.",
     "- Never leak secrets or unverified file paths.",
