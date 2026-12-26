@@ -112,8 +112,28 @@ export const formEvaluator: RegisteredEvaluator = defineEvaluator(formEvaluatorI
     const active = await service.getActiveSession(String(message.entityId))
     return active !== undefined
   },
-  prompt: ({ message }) => [
+  prepare: async ({ runtime, message }) => {
+    const service = serviceOf(runtime, formServiceKey)
+    if (service === null) return undefined
+    const active = await service.getActiveSession(String(message.entityId))
+    if (active === undefined) return undefined
+    return {
+      formId: active.session.formId,
+      sessionId: active.sessionId,
+      visibleFields: active.session.visibleFields,
+      requiredFields: active.session.requiredFields,
+      answers: active.session.answers,
+    }
+  },
+  prompt: ({ message, prepared }) => [
     "Read the participant's latest message and determine whether it supplies or confirms an answer for an active form.",
+    ...(prepared === undefined ? [] : [
+      `Active form: ${JSON.stringify(prepared.formId)} (session ${JSON.stringify(prepared.sessionId)})`,
+      `Visible fields: ${JSON.stringify(prepared.visibleFields)}`,
+      `Required fields: ${JSON.stringify(prepared.requiredFields)}`,
+      `Captured answers: ${JSON.stringify(prepared.answers)}`,
+      "Use a visible field name exactly as the question. Return kind \"no_form_update\" when the message answers or confirms no visible field.",
+    ]),
     "Return kind \"capture_answer\" with question, answerText, confirmed (boolean), and optional sessionId when the participant gives a field answer.",
     "Return kind \"confirm_answer\" with question and optional sessionId when the participant confirms a previously suggested answer.",
     "Return kind \"no_form_update\" otherwise.",

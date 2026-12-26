@@ -229,6 +229,14 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
     const shouldEval = try promise(() => Promise.resolve(formEvaluator.shouldRun?.({ runtime, message: msg, state: emptyState, options: {} })))
     try Effect.try(() => assert.strictEqual(shouldEval, true))
 
+    const preparedEval = try promise(() => Promise.resolve(formEvaluator.prepare?.({ runtime, message: msg, state: emptyState, options: {} })))
+    const evalPrompt = formEvaluator.prompt({ runtime, message: msg, state: emptyState, options: {}, prepared: preparedEval })
+    try Effect.try(() => {
+      assert.strictEqual(evalPrompt.includes('Active form: "intake"'), true)
+      assert.strictEqual(evalPrompt.includes('Visible fields: ["name"]'), true)
+      assert.strictEqual(evalPrompt.includes('Required fields: ["name"]'), true)
+    })
+
     const parsedCapture = formEvaluator.parse?.({ kind: "capture_answer", question: "name", answerText: "Ada", confirmed: false })
     try Effect.try(() => assert.notStrictEqual(parsedCapture, null))
     const captureProcessor = formEvaluator.processors?.[0]
