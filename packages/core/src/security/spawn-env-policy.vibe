@@ -118,12 +118,19 @@ export function sanitizeSpawnEnv(
   env: Record<string, string | undefined>,
 ): Record<string, string | undefined> {
   const out: Record<string, string | undefined> = {}
-  for (const [key, value] of Object.entries(env)) {
+  if (env === null || typeof env !== "object") {
+    return out
+  }
+  for (const key of Object.getOwnPropertyNames(env)) {
     if (isBlockedSpawnEnvKey(key)) {
       continue
     }
+    const desc = Object.getOwnPropertyDescriptor(env, key)
+    if (!desc || !desc.enumerable || !("value" in desc)) {
+      continue
+    }
     Object.defineProperty(out, key, {
-      value,
+      value: desc.value as string | undefined,
       writable: true,
       enumerable: true,
       configurable: true,
