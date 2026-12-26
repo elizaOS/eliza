@@ -860,6 +860,17 @@ it.effect(`Drive reads route through the device broker when named, never fall ba
   assert.deepEqual(sent.map((s) => [s.method, s.url, s.authorization]), [["GET", `${endpoint}${accountsPath}`, `Bearer ${bearer}`]])
   assert.isFalse(sent.some((s) => s.url.includes(bearer)), "bearer never appears in URL")
 
+  const beforeEncodedTraversal = sent.length
+  for (const traversalPath of [
+    "/api/v1/eliza/google/drive/%2e%2e%2faccounts",
+    "/api/v1/eliza/google/drive/..%5caccounts",
+    "/api/v1/eliza/google/drive/%252e%252e%252faccounts",
+  ]) {
+    const traversal = try Effect.result(driveBrokerTransport(endpoint, heldBearer, http).request(traversalPath, { method: "GET" }))
+    assert.isTrue(Result.isFailure(traversal) && traversal.failure instanceof DriveProtocolFailed, `${traversalPath} is not brokered`)
+  }
+  assert.equal(sent.length, beforeEncodedTraversal, "encoded traversal never reaches the broker")
+
   const writeWithoutCloud = try Effect.result(driveBrokerTransport(endpoint, heldBearer, http).request("/api/v1/eliza/google/drive/files", { method: "POST", body: { name: "Doc" } }))
   assert.isTrue(Result.isFailure(writeWithoutCloud) && writeWithoutCloud.failure instanceof DriveChangesDisabled)
 
