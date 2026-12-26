@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { dimensionWritten } from "../src/provisioning.vibe"
+
+it("No embedding dimension renders as nothing", () => {
+  assert.isFalse(dimensionWritten("\u200b"))
+  assert.isFalse(dimensionWritten("  "))
+  assert.isTrue(dimensionWritten("1536"))
+})
