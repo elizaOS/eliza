@@ -1,0 +1,58 @@
+// spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
+import { assert, it } from "@effect/vitest"
+import { todoListDataId, todoListDataText, todoListDataValue, todoListDataTodos } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(todoListDataText("\u200b"), undefined)
+  assert.strictEqual(todoListDataText("\u2800"), undefined)
+  assert.strictEqual(todoListDataText("\uFFFC"), undefined)
+  assert.strictEqual(todoListDataText("\u{16FE4}"), undefined)
+  assert.strictEqual(todoListDataText("\u11A7"), undefined)
+  assert.strictEqual(todoListDataText("\u11FF"), undefined)
+  assert.strictEqual(todoListDataText("\u0301"), undefined)
+  assert.strictEqual(todoListDataText("\uFFFF"), undefined)
+  assert.strictEqual(todoListDataText("\uD800"), undefined)
+  assert.strictEqual(todoListDataText("\uE000"), undefined)
+  assert.strictEqual(todoListDataText("\u0378"), undefined)
+  assert.strictEqual(todoListDataText("e\u0301"), "e\u0301")
+  assert.strictEqual(todoListDataText("report\u200b"), "report")
+  assert.strictEqual(todoListDataText("Ana \u0301"), "Ana")
+  assert.strictEqual(todoListDataText("status"), "status")
+  assert.strictEqual(todoListDataText("class"), "class")
+  assert.strictEqual(todoListDataText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(todoListDataText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(todoListDataText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("return no to-do list action data with blank-rendering edges", () => {
+  assert.strictEqual(todoListDataText("Ship"), "Ship")
+  assert.strictEqual(todoListDataText("\u200b"), undefined)
+  assert.strictEqual(todoListDataId("Ship"), "Ship")
+  assert.strictEqual(todoListDataValue("\u200bShip\u200b"), "Ship")
+  assert.strictEqual(todoListDataValue("\u2800"), "")
+  assert.strictEqual(todoListDataValue("Sh\u200bip"), "Sh\u200bip")
+  const todos = todoListDataTodos([{ todoId: 1, content: "\u200bShip it\u2800", todoStatus: "TodoPending" }] as never)
+  assert.deepStrictEqual(todos, [{ todoId: 1, content: "Ship it", todoStatus: "TodoPending" }])
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(todoListDataText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(todoListDataText("hello \u{E0100}"), "hello")
+  assert.strictEqual(todoListDataText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(todoListDataText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(todoListDataText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(todoListDataText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(todoListDataText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(todoListDataText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(todoListDataText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(todoListDataText("\u2764\uFE0F\uFE0F"), "\u2764\uFE0F\uFE0F")
+  assert.strictEqual(todoListDataText("x\u034F\u034F"), "x\u034F\u034F")
+  assert.strictEqual(todoListDataText("1\uFE0F\u20E3\uFE0F"), "1\uFE0F\u20E3\uFE0F")
+  assert.strictEqual(todoListDataText("\u180B"), undefined)
+  assert.strictEqual(todoListDataText("\u034F"), undefined)
+})
+
+it("keycap after text survives and alternating blank-mark tails strip", () => {
+  assert.strictEqual(todoListDataText("x1\uFE0F\u20E3"), "x1\uFE0F\u20E3")
+  assert.strictEqual(todoListDataText("Ship" + "\u200b\u0301".repeat(4000)), "Ship")
+})
