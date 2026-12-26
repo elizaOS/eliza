@@ -829,7 +829,11 @@ export function createXConnectorAccountProvider(
         },
         options.fetchImpl,
       )
-      if (!tokenRes.ok || typeof tokenRes.json.access_token !== "string") {
+      if (
+        !tokenRes.ok ||
+        typeof tokenRes.json.access_token !== "string" ||
+        tokenRes.json.access_token.trim().length === 0
+      ) {
         throw new ElizaError("Twitter OAuth token exchange failed", { code: "X_AUTH_REJECTED" })
       }
       const accessToken = tokenRes.json.access_token
@@ -844,8 +848,14 @@ export function createXConnectorAccountProvider(
         meRes.json.data && typeof meRes.json.data === "object"
           ? (meRes.json.data as Record<string, unknown>)
           : {}
-      const externalId = typeof meData.id === "string" ? meData.id : "unknown"
-      const username = typeof meData.username === "string" ? meData.username : externalId
+      const externalId = typeof meData.id === "string" ? meData.id.trim() : ""
+      if (!meRes.ok || externalId.length === 0) {
+        throw new ElizaError("Twitter OAuth profile lookup failed", { code: "X_AUTH_REJECTED" })
+      }
+      const username =
+        typeof meData.username === "string" && meData.username.trim().length > 0
+          ? meData.username.trim()
+          : externalId
       const name = typeof meData.name === "string" ? meData.name : username
       const accountMetadata = {
         authMethod: "oauth",
