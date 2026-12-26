@@ -178,7 +178,7 @@ export const PdfPage = Schema.Struct({
   message: Schema.String,
   page: Schema.optionalKey(Count),
   pageCount: Schema.optionalKey(Count),
-  imageUri: Schema.optionalKey(Schema.String),
+  imageUri: Schema.optionalKey(Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))),
 })
 export const DocumentText = Schema.Struct({
   status: Schema.Literals(["read", "unavailable", "unsupported", "too-large", "failed"]),
