@@ -127,9 +127,12 @@ export function readMarker(worktree: Pick<Worktree, "commonDir">): RepoMarker | 
   const raw: unknown = JSON.parse(fs.readFileSync(file, "utf8") || "{}");
   if (typeof raw !== "object" || raw === null) return {};
   const marker = raw as Record<string, unknown>;
+  const name = (value: unknown) => typeof value === "string" && value.trim() ? value.trim() : undefined;
+  const provider = name(marker.provider);
+  const box = name(marker.box);
   return {
-    ...(typeof marker.provider === "string" ? { provider: marker.provider } : {}),
-    ...(typeof marker.box === "string" ? { box: marker.box } : {}),
+    ...(provider ? { provider } : {}),
+    ...(box ? { box } : {}),
     ...(marker.project !== undefined ? { project: parseRemoteProject(marker.project, `${MARKER}: project`, "lenient") } : {}),
   };
 }
