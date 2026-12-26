@@ -1,0 +1,13 @@
+// spec/clock/alarms.md, "Story: Manage my alarms"
+import { assert, it } from "@effect/vitest"
+import { nextAlarmAt } from "../src/time.vibe"
+
+it("an alarm whose repeat mask names no weekday still rings at its own time (spec/clock/alarms.md, \"Story: Manage my alarms\")", () => {
+  const wednesdayMorning = Date.UTC(2026, 9, 14, 8, 0)
+  const nineToday = Date.UTC(2026, 9, 14, 9, 0)
+  assert.strictEqual(nextAlarmAt(9, 0, 128, wednesdayMorning, "UTC"), nineToday)
+  assert.strictEqual(nextAlarmAt(9, 0, Number.NaN, wednesdayMorning, "UTC"), nineToday)
+  assert.strictEqual(nextAlarmAt(9, 0, 1.5, wednesdayMorning, "UTC"), nineToday)
+  assert.strictEqual(nextAlarmAt(9, 0, 1 << 3, wednesdayMorning, "UTC"), nineToday)
+  assert.strictEqual(nextAlarmAt(9, 0, 1 << 4, wednesdayMorning, "UTC"), Date.UTC(2026, 9, 15, 9, 0))
+})
