@@ -73,7 +73,11 @@ export effect function saveReviewedEdit(
   const operation: MediaOperation = input.replaceOriginal === true ? "ReplaceOriginal" : "SaveEditCopy"
   const access = try tryPromise(() => device.libraryAccess())
   try requireMediaFence(input.reviewed, input.observed, operation, libraryPermits(access), input.ownerReviewed === true)
-  return try tryPromise(() => device.saveEdit({ ...input.edit, replace: input.replaceOriginal === true }))
+  const receipt = try tryPromise(() => device.saveEdit({ ...input.edit, replace: input.replaceOriginal === true }))
+  if (receipt.replaced !== undefined && receipt.replaced !== (input.replaceOriginal === true)) {
+    throw new MediaSelectionRefused({ operation, itemId: input.reviewed.itemId })
+  }
+  return receipt
 }
 
 export effect function trashReviewedMedia(

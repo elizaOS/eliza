@@ -23,7 +23,7 @@ const mediaRevision = Brand.nominal<MediaRevision>()
 const editSessionId = Brand.nominal<EditSessionId>()
 const editOperationId = Brand.nominal<EditOperationId>()
 
-function createFakePhotosBridge(access: LibraryAccess = { scope: "full", images: "full", videos: "full" }) {
+function createFakePhotosBridge(access: LibraryAccess = { scope: "full", images: "full", videos: "full" }, saveReplaced?: boolean) {
   const calls = { readPermitted: 0, saveEdit: 0, setTrashed: 0, deletePermittedTrash: 0 }
   const replaceFlags: boolean[] = []
 
@@ -75,7 +75,7 @@ function createFakePhotosBridge(access: LibraryAccess = { scope: "full", images:
         status: "saved",
         operationId: edit.sessionId,
         id: "photo42",
-        replaced: edit.replace === true,
+        replaced: saveReplaced ?? edit.replace === true,
         revision: "rev-4",
       }
     },
@@ -231,4 +231,21 @@ it.effect('Provider revision drift, user scope mismatch, missing owner review, o
     calls: { readPermitted: 0, saveEdit: 0, setTrashed: 0, deletePermittedTrash: 0 },
     deniedCalls: { readPermitted: 0, saveEdit: 0, setTrashed: 0, deletePermittedTrash: 0 },
   })
+})
+
+it.effect('A save receipt that replaced the original when only a copy was reviewed is refused instead of reported as a copy save (spec/nativeMedia/index.md, "Media bytes and mutations need the same selection fence as the review")', effect () => {
+  const { client, calls } = createFakePhotosBridge(
+    { scope: "full", images: "full", videos: "full" },
+    true,
+  )
+  const edit = { sessionId: editSessionId("op-edit-3"), rotation: 0, filter: "none" }
+
+  const copySave = saveReviewedEdit({
+    reviewed: reviewedFence,
+    observed: { ...reviewedFence },
+    edit,
+    replaceOriginal: false,
+  }, client) catch (error) => error instanceof MediaSelectionRefused ? error.operation : "unexpected"
+
+  try equal({ copySave, saveEditCalls: calls.saveEdit }, { copySave: "SaveEditCopy", saveEditCalls: 1 })
 })
