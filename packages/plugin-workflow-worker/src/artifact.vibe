@@ -307,7 +307,12 @@ module node {
   export async function dependenciesStaged(root: string, seen: ReadonlySet<string>): Promise<boolean> {
     try {
       const declared = JSON.parse(await readFile(join(root, "dependencies.json"), "utf8")) as Record<string, unknown>
-      return Object.keys(declared).every((name) => seen.has(`node_modules/${name}/package.json`))
+      for (const [name, version] of Object.entries(declared)) {
+        if (typeof version !== "string" || !seen.has(`node_modules/${name}/package.json`)) return false
+        const staged = JSON.parse(await readFile(join(root, `node_modules/${name}/package.json`), "utf8")) as { version?: unknown }
+        if (staged.version !== version) return false
+      }
+      return true
     } catch {
       return false
     }
