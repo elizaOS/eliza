@@ -90,3 +90,15 @@ it.effect('observeActivity rejects unsupported platform or empty binary and surf
     try equal({ unsupported, emptyPath, failedExit }, { unsupported: "unavailable", emptyPath: "empty", failedExit: 7 })
   }
 })
+
+it.effect('observeActivity publishes no line stamped earlier than the last published observation (spec/nativeActivityTracker/index.md, "Only a valid line from the current collector is an observation")', effect () => {
+  provide NodeServices.layer {
+    const script = "printf '%s\\n' '{\"ts\":1714000030000,\"event\":\"activate\",\"bundleId\":\"com.apple.Safari\",\"appName\":\"Safari\"}' '{\"ts\":1714000030000,\"event\":\"hid_idle\",\"idleSeconds\":1}' '{\"ts\":1714000020000,\"event\":\"hid_idle\",\"idleSeconds\":2}' '{\"ts\":1714000040000,\"event\":\"deactivate\",\"bundleId\":\"com.apple.Safari\",\"appName\":\"Safari\"}'"
+    const activity = try Stream.runCollect(observeActivity("/bin/sh", ["-c", script], "MacCollector"))
+    try equal(activity, [
+      { ts: 1714000030000, event: "activate", bundleId: "com.apple.Safari", appName: "Safari" },
+      { ts: 1714000030000, event: "hid_idle", idleSeconds: 1 },
+      { ts: 1714000040000, event: "deactivate", bundleId: "com.apple.Safari", appName: "Safari" },
+    ])
+  }
+})
