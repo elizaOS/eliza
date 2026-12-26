@@ -62,6 +62,7 @@ export interface AwarenessContributors {
   readonly ordered: AwarenessContributor[]
   readonly ids: Set<string>
   readonly cache: Map<string, WeakMap<IAgentRuntime, CacheEntry>>
+  pending?: Map<string, WeakMap<IAgentRuntime, Promise<string>>>
 }
 
 export error DuplicateAwarenessContributor { message: string }
@@ -137,8 +138,32 @@ effect function cachedSummary(
   if (cached && cached.expiresAt > now) {
     return cached.value
   }
-  const value = try foreign(() => contributor.summary(runtime))
-  cache.set(runtime, { value, expiresAt: now + ttl })
+  let pendingByContributor = contributors.pending
+  if (!pendingByContributor) {
+    pendingByContributor = new Map()
+    contributors.pending = pendingByContributor
+  }
+  let pendingByRuntime = pendingByContributor.get(contributor.id)
+  if (!pendingByRuntime) {
+    pendingByRuntime = new WeakMap()
+    pendingByContributor.set(contributor.id, pendingByRuntime)
+  }
+  const pendingMap = pendingByRuntime
+  const existing = pendingMap.get(runtime)
+  if (existing) {
+    return try foreign(() => existing)
+  }
+  const pending = Promise.resolve().then(() => contributor.summary(runtime))
+  pendingMap.set(runtime, pending)
+  const cleanup = () => {
+    if (pendingMap.get(runtime) === pending) pendingMap.delete(runtime)
+  }
+  void pending.then(cleanup, cleanup)
+  const value = try foreign(() => pending)
+  if (contributors.cache.get(contributor.id) === cache) {
+    const completedAt = try Clock.currentTimeMillis
+    cache.set(runtime, { value, expiresAt: completedAt + ttl })
+  }
   return value
 }
 
@@ -194,6 +219,7 @@ module edge {
       for (const contributor of this.#contributors.ordered) {
         if (contributor.invalidateOn?.includes(event)) {
           this.#contributors.cache.delete(contributor.id)
+          this.#contributors.pending?.delete(contributor.id)
         }
       }
     }
