@@ -52,6 +52,41 @@ function readTexts(value: MaybeTexts): string[] | undefined {
   return items.length > 0 ? items : undefined
 }
 
+function contactSearchText(value: string): string {
+  return value
+    .normalize("NFKD")
+    .replace(/\p{M}+/gu, "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "")
+}
+
+function matchesContactQuery(
+  contact: {
+    readonly name: string
+    readonly firstName: string | null
+    readonly lastName: string | null
+    readonly phones: ReadonlyArray<{ readonly value: string }>
+    readonly emails: ReadonlyArray<{ readonly value: string }>
+  },
+  query: string,
+): boolean {
+  const tokens = query
+    .split(/[^\p{L}\p{N}]+/u)
+    .map((token) => contactSearchText(token))
+    .filter((token) => token.length > 0)
+  if (tokens.length === 0) return false
+  const haystack = contactSearchText(
+    [
+      contact.name,
+      contact.firstName ?? "",
+      contact.lastName ?? "",
+      ...contact.phones.map((phone) => phone.value),
+      ...contact.emails.map((email) => email.value),
+    ].join(" "),
+  )
+  return tokens.every((token) => haystack.includes(token))
+}
+
 function previewText(text: string): string {
   if (text.length <= MAX_MESSAGE_PREVIEW_CHARS) return text
   return `${truncateWellFormed(text, MAX_MESSAGE_PREVIEW_CHARS - 1).trimEnd()}…`
@@ -261,20 +296,9 @@ export const imessageContactsAction: Action = defineAction(imessageContactsActio
       const contactOp = readText(input.contactOp) ?? "list"
       const limit = clampMessagesLimit(readInt(input.limit) ?? 25, 25, MAX_ACTION_PAGE_LIMIT)
       if (contactOp === "list" || contactOp === "search") {
-        const query = readText(input.query)?.toLowerCase() ?? ""
+        const query = readText(input.query) ?? ""
         const all = await service.listAllContacts()
-        const filtered = query
-          ? all.filter((c) => {
-              const hay = [
-                c.name,
-                c.firstName ?? "",
-                c.lastName ?? "",
-                ...c.phones.map((p) => p.value),
-                ...c.emails.map((e) => e.value),
-              ].join(" ").toLowerCase()
-              return hay.includes(query)
-            })
-          : all
+        const filtered = query ? all.filter((c) => matchesContactQuery(c, query)) : all
         const items = filtered.slice(0, limit).map((c) => ({
           id: c.id,
           name: c.name,

@@ -749,6 +749,7 @@ async function runActionsProvidersRoutesJourney(): Promise<void> {
     assert.strictEqual(isValidIMessageContactId("person/1"), false)
     assert.strictEqual((await listAllContacts()).length, 2)
     const contactsActionRes = await contactsVirtual.handler(harness.runtime, dummyMsg, dummyState, { parameters: { contactOp: "search", query: "Robert" } })
+    const contactsPhoneSearchRes = await contactsVirtual.handler(harness.runtime, dummyMsg, dummyState, { parameters: { contactOp: "search", query: "555-123-4567" } })
     const contactsUpdateRemoveRes = await contactsVirtual.handler(harness.runtime, dummyMsg, dummyState, {
       parameters: { contactOp: "update", contactId: createdId!, removePhones: ["+15557654321"] },
     })
@@ -756,6 +757,8 @@ async function runActionsProvidersRoutesJourney(): Promise<void> {
       parameters: { contactOp: "delete", contactId: "a/b" },
     })
     assert.strictEqual(contactsActionRes.success, true)
+    assert.strictEqual(contactsPhoneSearchRes.success, true)
+    assert.ok((contactsPhoneSearchRes.text ?? "").includes("Returned 1 of 1 contact(s)."))
     assert.strictEqual(contactsUpdateRemoveRes.success, true)
     assert.strictEqual(contactsSlashRes.success, false)
     assert.strictEqual(await deleteContact(createdId!), true)
