@@ -852,11 +852,13 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
       })
 
       let elemValue = "draft"
+      let elemActions: readonly string[] = ["set_value"]
+      let elemSubrole = "AXStandardWindow"
       const coordinator = new AppControlCoordinator({
         readiness: () => ({ accessibility: true, screenRecording: true }),
         listApps: async () => [{ appId: "app-notes", name: "Notes", pid: 55, windowCount: 1 }],
         captureElements: async () => ({
-          elements: [{ element_index: 0, locator: [0, 1], role: "AXTextField", label: "Body", value: elemValue, bounds: { x: 10, y: 10, width: 200, height: 40 }, actions: ["set_value"], enabled: true, secure: false }],
+          elements: [{ element_index: 0, locator: [0, 1], role: "AXTextField", subrole: elemSubrole, label: "Body", value: elemValue, bounds: { x: 10, y: 10, width: 200, height: 40 }, actions: elemActions, enabled: true, secure: false }],
           axText: elemValue,
         }),
         performAction: async (_app, req) => {
@@ -871,6 +873,14 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
         assert.strictEqual(actOutcome.changed, true)
         assert.strictEqual(actOutcome.physicalPointerMoved, false)
         assert.ok(getAppControlRouteMatrix().some((r) => r.id === "semantic_ax" && r.status === "supported"))
+      })
+      elemActions = []
+      const actionsChangedState = try promise(() => coordinator.getAppState("Notes"))
+      elemSubrole = "AXDialog"
+      const subroleChangedState = try promise(() => coordinator.getAppState("Notes"))
+      try Effect.try(() => {
+        assert.deepStrictEqual(actionsChangedState.diff?.changed, [0])
+        assert.deepStrictEqual(subroleChangedState.diff?.changed, [0])
       })
 
       const mcpServer = createComputerUseMcpServer(service)
