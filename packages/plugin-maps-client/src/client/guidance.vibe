@@ -45,7 +45,7 @@ export function advanceStep(
     const maneuver = route.steps[at]
     return maneuver !== undefined && distanceToRoute(fix.coordinate, [maneuver.coordinate]) < nearManeuverMeters
   }
-  while (index < last && near(index)) {
+  while (onRoute && index < last && near(index)) {
     current = progressStep(current, { type: "nearPosition" })
     if (current.step !== "ArrivalStep") break
     index++

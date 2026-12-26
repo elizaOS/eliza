@@ -1,0 +1,22 @@
+// spec/maps/guidanceRecovery.md, "A position off the route or behind the maneuver clears the count"
+import { assert, it } from "@effect/vitest"
+import { advanceStep } from "../src/client/guidance.vibe"
+
+it("an off-route fix near the maneuver clears the count instead of passing the maneuver (spec/maps/guidanceRecovery.md)", () => {
+  const route = {
+    geometry: [
+      { latitude: 37.7946, longitude: -122.3999 },
+      { latitude: 37.7986, longitude: -122.3999 },
+      { latitude: 37.7986, longitude: -122.3899 },
+    ],
+    steps: [
+      { instruction: "Head north", coordinate: { latitude: 37.7946, longitude: -122.3999 }, distanceMeters: 445 },
+      { instruction: "Turn right", coordinate: { latitude: 37.7986, longitude: -122.3999 }, distanceMeters: 880 },
+      { instruction: "Arrive", coordinate: { latitude: 37.7986, longitude: -122.3899 }, distanceMeters: 0 },
+    ],
+  }
+  const progress = { alongMeters: 445, maneuverAlongMeters: [0, 445, 1325] }
+  const fix = { coordinate: { latitude: 37.79887, longitude: -122.3999 }, accuracyMeters: 5 }
+  assert.deepStrictEqual(advanceStep({ index: 1, cleared: 1 }, route, progress, fix, false), { index: 1, cleared: 0 })
+  assert.deepStrictEqual(advanceStep({ index: 1, cleared: 1 }, route, progress, fix, true), { index: 2, cleared: 0 })
+})
