@@ -777,3 +777,34 @@ it.effect("Capping a reminder title, notes or list name does not split an astral
     ["a".repeat(239), "b".repeat(1999), "c".repeat(79)],
   ))
 })
+
+it.effect("A due date that states no day is refused instead of silently resolving to the first of a month (spec/reminders/lists.md, \"A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder\")", () =>
+  effect {
+  const { dir, scheduled, phone, run } = setupActionPhone()
+  const dueTime = "9am"
+  const items = "/api/reminders/items"
+  const results = try tryPromise(async () => {
+    await run({ op: "create", title: "Anchor", dueDate: "2026-12-02", dueTime })
+    const before = JSON.stringify([savedDocument(dir), [...scheduled.tasks.values()]])
+    const yearOnly = await run({ op: "create", title: "Year only", dueDate: "2026", dueTime })
+    const yearMonth = await run({ op: "create", title: "Year and month", dueDate: "2026-12", dueTime })
+    const namedMonth = await run({ op: "create", title: "Named month", dueDate: "December 2026", dueTime })
+    const monthAfterYear = await run({ op: "create", title: "Month after year", dueDate: "2026 December", dueTime })
+    const routeCreate = await phone.call("POST", items, { title: "No day, route", due: "2026/12", time: dueTime, alertMinutes: 0 })
+    const kept = before === JSON.stringify([savedDocument(dir), [...scheduled.tasks.values()]])
+    const control = await run({ op: "create", title: "Named with day", dueDate: "Dec 20, 2026", dueTime })
+    const due = (reply: Awaited<ReturnType<typeof run>>) => Option.getOrUndefined(Schema.decodeUnknownOption(ReminderItemSchema)((reply?.data as { readonly item?: unknown } | undefined)?.item))?.dueDate ?? null
+    return {
+      chat: [yearOnly?.success, yearMonth?.success, namedMonth?.success, monthAfterYear?.success],
+      api: [routeCreate.status, routeCreate.body.error],
+      kept,
+      control: [control?.success, due(control)],
+    }
+  })
+  try Effect.try(() => assert.deepStrictEqual(results, {
+    chat: [false, false, false, false],
+    api: [400, "invalid_reminder_due_date"],
+    kept: true,
+    control: [true, "2026-12-20"],
+  }))
+})

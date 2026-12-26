@@ -86,6 +86,12 @@ export function dueDateOf(params: Params, now: number, timeZone: string): string
   if (parseCivilDate(raw) !== undefined) return raw
   const dateOnly = dateOnlyOf(raw)
   if (dateOnly !== undefined) return dateOnly
+  const incomplete = /^\d{4}(?:T\d{2}:\d{2}.*|\s+\d{1,2}:\d{2}.*)?$/i.test(raw)
+    || /^\d{4}[-./]\d{1,2}(?:T\d{2}:\d{2}.*)?$/i.test(raw)
+    || /^\d{1,2}[-./]\d{4}$/.test(raw)
+    || new RegExp(`^${monthName}\\.?,?\\s+\\d{4}(?:\\s+\\d{1,2}:\\d{2}.*)?$`, "i").test(raw)
+    || new RegExp(`^\\d{4}\\s+${monthName}\\.?$`, "i").test(raw)
+  if (incomplete) return "invalid"
   const yearFirst = /^([+-]\d{6}|\d{4})[-./](\d{1,2})[-./](\d{1,2})(?!\d)/.exec(raw)
   const monthFirst = yearFirst === null ? /^(\d{1,2})[-./](\d{1,2})[-./](\d{4})(?!\d)/.exec(raw) : null
   const written = yearFirst !== null ? { year: Number(yearFirst[1]), month: Number(yearFirst[2]), day: Number(yearFirst[3]) }
@@ -95,7 +101,7 @@ export function dueDateOf(params: Params, now: number, timeZone: string): string
   const instant = Date.parse(raw)
   const dueDate = Number.isFinite(instant) ? civilDateIn(instant, timeZone) : undefined
   const civil = dueDate === undefined ? undefined : parseCivilDate(dueDate)
-  if (written !== undefined && dueDate !== undefined && (new Date(instant).getUTCFullYear() < 1 || civil === undefined)) return "invalid"
+  if (dueDate !== undefined && (new Date(instant).getUTCFullYear() < 1 || civil === undefined)) return "invalid"
   if (namedMonthDay(raw).some(({ month, day }) => day < 1 || day > daysInMonth(civil?.year ?? 2000, month))) return "invalid"
   return dueDate ?? "invalid"
 }
