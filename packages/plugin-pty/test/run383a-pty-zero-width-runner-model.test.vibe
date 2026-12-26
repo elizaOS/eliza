@@ -1,0 +1,19 @@
+import { assert, describe, it } from "@effect/vitest"
+import { buildElizaCodeCerebrasSpec } from "../src/eliza-code-spec.vibe"
+
+describe("buildElizaCodeCerebrasSpec zero-width runner and model", () => {
+  it.effect("spawns eliza-code with the runner and models their zero-width characters hide", effect () => {
+    const spec = buildElizaCodeCerebrasSpec({
+      cwd: "/tmp/work", binPath: "/bin/eliza-code.js", apiKey: "sk-test",
+      runner: "no\u200bde\u2066", fastModel: "qwen\u2069-fast\u206a", smartModel: "qwen\ufe0f-smart",
+    } as never)
+    try Effect.try(() => {
+      assert.strictEqual(spec.command, "node")
+      assert.strictEqual(spec.env?.OPENAI_SMALL_MODEL, "qwen-fast")
+      assert.strictEqual(spec.env?.OPENAI_LARGE_MODEL, "qwen-smart")
+      const spelled = buildElizaCodeCerebrasSpec({ cwd: "/tmp/work", binPath: "/bin/eliza-code.js", apiKey: "sk-test", runner: "Node_A@Home", fastModel: "Qwen-Fast_1", smartModel: "Qwen-Smart_2" } as never)
+      assert.strictEqual(spelled.command, "Node_A@Home")
+      assert.strictEqual(spelled.env?.OPENAI_SMALL_MODEL, "Qwen-Fast_1")
+    })
+  })
+})
