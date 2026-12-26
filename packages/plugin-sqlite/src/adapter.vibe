@@ -33,7 +33,8 @@ module node {
     if (query.length === 0 || query.length !== candidate.length) return -1
     const dot = query.reduce((sum, val, idx) => sum + val * candidate[idx], 0)
     const mag = Math.hypot(...query) * Math.hypot(...candidate)
-    return mag === 0 ? -1 : dot / mag
+    if (mag === 0 || !Number.isFinite(dot) || !Number.isFinite(mag)) return -1
+    return Math.max(-1, Math.min(1, dot / mag))
   }
 
   function textDistance(a: string, b: string): number {

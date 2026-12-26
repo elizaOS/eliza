@@ -1,0 +1,32 @@
+// spec/sqlite/index.md, "Story: Reopen my agent's SQLite database in the owning runtime"
+import { assert, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { ChannelType, type UUID } from "@elizaos/core"
+import { openSqliteAdapter } from "../src/index.vibe"
+
+const AGENT_A = "00000000-0000-0000-0000-000000000101" as UUID
+const WORLD_1 = "00000000-0000-0000-0000-000000000110" as UUID
+const ROOM_1 = "00000000-0000-0000-0000-000000000120" as UUID
+const ENTITY_1 = "00000000-0000-0000-0000-000000000130" as UUID
+const MEM_1 = "00000000-0000-0000-0000-000000000150" as UUID
+
+it.effect("keeps a searched similarity inside the cosine range", effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const fs = try FileSystem.FileSystem
+      const path = try Path.Path
+      const folder = try fs.makeTempDirectoryScoped()
+      const adapter = try openSqliteAdapter({ path: path.join(folder, "cosine.sqlite"), agentId: AGENT_A })
+      try ensuring(tryPromise(async () => {
+        await adapter.createWorlds([{ id: WORLD_1, agentId: AGENT_A, name: "World" }])
+        await adapter.createRooms([{ id: ROOM_1, agentId: AGENT_A, worldId: WORLD_1, name: "General", source: "cli", type: ChannelType.DM }])
+        await adapter.createEntities([{ id: ENTITY_1, agentId: AGENT_A, names: ["Ada Lovelace"] }])
+        await adapter.ensureEmbeddingDimension(3)
+        await adapter.createMemories([{ tableName: "messages", memory: { id: MEM_1, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, worldId: WORLD_1, content: { text: "alpha vector" }, embedding: [1, 1, 1], createdAt: 10 } }])
+        const ranked = await adapter.searchMemories({ tableName: "messages", embedding: [1, 1, 1], match_threshold: 0.5, count: 1 })
+        assert.strictEqual(ranked.length, 1)
+        assert.strictEqual(ranked[0]?.similarity, 1)
+      }), orDie(tryPromise(() => adapter.close())))
+    })
+  }
+})
