@@ -29,11 +29,23 @@ export function modelProviderFailureDetails(
 export function isExpectedLocalEmbeddingUnavailability(
   error: unknown,
 ): boolean {
-  const details = modelProviderFailureDetails(error)
-  return (
-    details.code === "LOCAL_INFERENCE_UNAVAILABLE"
-    && details.modelType === ModelType.TEXT_EMBEDDING
-    && details.reason !== undefined
-    && EXPECTED_UNAVAILABLE_REASONS.has(details.reason)
-  )
+  const seen = new Set<unknown>()
+  let current: unknown = error
+  for (let depth = 0; depth < 8; depth += 1) {
+    const details = modelProviderFailureDetails(current)
+    if (
+      details.code === "LOCAL_INFERENCE_UNAVAILABLE"
+      && details.modelType === ModelType.TEXT_EMBEDDING
+      && details.reason !== undefined
+      && EXPECTED_UNAVAILABLE_REASONS.has(details.reason)
+    ) {
+      return true
+    }
+    if (typeof current !== "object" || current === null || seen.has(current)) {
+      return false
+    }
+    seen.add(current)
+    current = (current as Record<string, unknown>).cause
+  }
+  return false
 }
