@@ -1476,6 +1476,10 @@ function testSummaryProblem(output: string): "failed" | "no_tests" | undefined {
       if (pytest || /^Tests\b/i.test(line)) completed ||= /\b[1-9]\d*\s+passed\b/i.test(line)
       continue
     }
+    if (/^(?:Tests:\s+0 total|Test Suites:\s+0 of 0 total)\b/i.test(line)) {
+      completed ??= false
+      continue
+    }
     if (/\b(?:no test files found|no tests (?:found|ran|collected))\b|\[(?:no test files|no tests to run)\]/i.test(line)) {
       completed ??= false
       continue
