@@ -1,0 +1,22 @@
+// spec/agentOrchestrator/verification.md, "Story: Verify subagent deliverables against concrete evidence and route fast evaluations cleanly"
+import { assert, it } from "@effect/vitest"
+import { CuratedCodingMemoryStore } from "../src/verification.vibe"
+
+it("keeps harvested lessons with their repo and inside the asked limit", () => {
+  const store = new CuratedCodingMemoryStore()
+  const first = store.harvestVerifiedTask("Owner/Repo", "task-1", "first lesson")
+  store.harvestVerifiedTask("owner/repo", "task-2", "second lesson")
+  const edited = first as { repoKey: string; lesson: string }
+  edited.repoKey = "other/repo"
+  edited.lesson = "edited lesson"
+  const retrieved = store.retrieveRelevant("owner/repo", Number.NaN)
+  assert.deepStrictEqual(retrieved.map((note) => note.lesson), ["first lesson", "second lesson"])
+  const editedRetrieved = retrieved[0] as { repoKey: string; lesson: string } | undefined
+  if (editedRetrieved !== undefined) {
+    editedRetrieved.repoKey = "other/repo"
+    editedRetrieved.lesson = "edited again"
+  }
+  assert.deepStrictEqual(store.retrieveRelevant("owner/repo", 1).map((note) => note.lesson), ["second lesson"])
+  assert.deepStrictEqual(store.retrieveRelevant("owner/repo").map((note) => note.lesson), ["first lesson", "second lesson"])
+  assert.deepStrictEqual(store.retrieveRelevant("other/repo"), [])
+})

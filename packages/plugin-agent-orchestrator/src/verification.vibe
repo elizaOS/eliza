@@ -434,12 +434,13 @@ export class CuratedCodingMemoryStore {
       createdAt: new Date().toISOString(),
     }
     this.notes.push(note)
-    return note
+    return { ...note }
   }
 
   retrieveRelevant(repoKey: string, limit = 5): readonly CuratedCodingMemoryNote[] {
     const key = repoKey.trim().toLowerCase()
-    return this.notes.filter((n) => n.repoKey === key).slice(-Math.max(1, limit))
+    const bounded = Number.isFinite(limit) ? Math.max(1, Math.trunc(limit)) : 5
+    return this.notes.filter((n) => n.repoKey === key).slice(-bounded).map((n) => ({ ...n }))
   }
 }
 
