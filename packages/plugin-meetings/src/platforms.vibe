@@ -864,13 +864,13 @@ export class GoogleSpeakerIdentity {
     this.lastAttributionMs.set(track, now)
     const state = await this.readState()
     if (!state) return
-    const { speaking } = state
+    const speaking = [...new Set(state.speaking)]
     if (speaking.length === 1 && speaking[0]) {
       this.vote(track, speaking[0], 1.0)
     } else if (speaking.length === 2) {
       for (const name of speaking) this.vote(track, name, 0.5)
     } else if (now - this.startedAt > GOOGLE_ATTRIBUTION_FALLBACK_MS) {
-      for (const name of state.names) {
+      for (const name of new Set(state.names)) {
         if (!this.table.isNameTaken(name, track)) {
           this.vote(track, name, 1.0)
           return
