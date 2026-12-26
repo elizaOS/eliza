@@ -35,22 +35,28 @@ module node {
       void next.then(() => { if (queues.get(triggerId) === next) queues.delete(triggerId) })
     }
 
+    const handling = new Set<Promise<void>>()
     const handlers = triggerEventNames.map((name) => {
-      const handler = async (payload: EventPayload) => {
-        const event = stopped ? undefined : emitted(payload)
-        if (event === undefined) return
-        try {
-          for (const triggerId of await target.eventTriggers(name))
-            enqueue(triggerId, () => target.receiveEvent(triggerId, event.eventId, name, event.byTrigger))
-        } catch (cause) {
-          runtime.reportError("triggers.events", cause, { name })
-        }
+      const handler = (payload: EventPayload) => {
+        const run = (async () => {
+          const event = stopped ? undefined : emitted(payload)
+          if (event === undefined) return
+          try {
+            for (const triggerId of await target.eventTriggers(name))
+              enqueue(triggerId, () => target.receiveEvent(triggerId, event.eventId, name, event.byTrigger))
+          } catch (cause) {
+            runtime.reportError("triggers.events", cause, { name })
+          }
+        })()
+        handling.add(run)
+        void run.then(() => handling.delete(run), () => handling.delete(run))
+        return run
       }
       runtime.registerEvent(name, handler)
       return { name, handler }
     })
 
-    const idle = async () => { while (queues.size > 0) await Promise.all(queues.values()) }
+    const idle = async () => { while (queues.size > 0 || handling.size > 0) await Promise.allSettled([...queues.values(), ...handling]) }
 
     return {
       idle,
