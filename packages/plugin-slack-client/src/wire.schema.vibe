@@ -98,9 +98,11 @@ export const SlackAttachmentWire = Schema.Struct({
   footer: Schema.optionalKey(Text),
   fields: Schema.optionalKey(Schema.Array(SlackAttachmentFieldWire)),
 })
+const FileText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
+
 export const SlackFileWire = Schema.Struct({
-  id: Text,
-  name: Text,
+  id: FileText,
+  name: FileText,
   title: Schema.optionalKey(Text),
   mimeType: Schema.optionalKey(Text),
   fileType: Schema.optionalKey(Text),
