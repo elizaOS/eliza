@@ -1702,7 +1702,7 @@ export function formatUpgradeResult(result: UpgradeResult): string {
   if (result.pinned.length) lines.push(`  aligned pins: ${result.pinned.join(", ")}`);
   if (result.conflicts.length) lines.push(`  conflicts preserved (${result.conflicts.length}): ${result.conflicts.join(", ")}`);
   if (result.linked.length) lines.push(`  linked (${result.linked.length}): ${result.linked.join(", ")}`);
-  if (!result.bumped.length && !result.added.length && !result.updated.length && !result.removed.length && !result.pinned.length && !result.conflicts.length) {
+  if (!result.bumped.length && !result.added.length && !result.updated.length && !result.removed.length && !result.pinned.length && !result.conflicts.length && !result.linked.length) {
     lines.push("  everything is already up to date");
   }
   if (result.doctor) {
