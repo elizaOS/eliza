@@ -752,4 +752,31 @@ describe('Confidential inference, bounded fallback, HTTP diagnostics, and cancel
       await server.close()
     }
   })
+
+  it('sends each distinct batch text once and expands vectors back to input order (spec/embeddings/index.md, "Story: Embed every input in the configured vector space")', async () => {
+    const server = await startEmbeddingServer((captured, _req, res) => {
+      const parsed = parseJson<{ input: string[] }>(captured.body)
+      res.writeHead(200, { "content-type": "application/json" })
+      res.end(JSON.stringify({
+        data: parsed.input.map((_text, index) => ({ index, embedding: vectorOf(384, index + 1) })),
+        usage: { prompt_tokens: 2, total_tokens: 2 },
+      }))
+    })
+    try {
+      const { runtime } = makeRuntime({
+        EMBEDDING_BASE_URL: server.baseUrl,
+        EMBEDDING_MODEL: "test-model",
+        EMBEDDING_DIMENSIONS: "384",
+        EMBEDDING_FALLBACK_BASE_URL: "",
+      })
+      const vectors = await handleBatchTextEmbedding(runtime, ["alpha", "beta", " alpha "])
+      assert.strictEqual(server.requests.length, 1)
+      assert.deepStrictEqual(parseJson<{ input: string[] }>(server.requests[0]!.body).input, ["alpha", "beta"])
+      assert.deepStrictEqual(vectors.map((v) => v[0]), [1, 2, 1])
+      vectors[2]![0] = 99
+      assert.strictEqual(vectors[0]![0], 1)
+    } finally {
+      await server.close()
+    }
+  })
 })

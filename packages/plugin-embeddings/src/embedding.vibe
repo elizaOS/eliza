@@ -343,6 +343,7 @@ effect function embed(
   let wireInput: string | string[]
   let inputCount: number
   let promptLabel: string
+  let expandVectors: (vectors: number[][]) => number[][] = (vectors) => vectors
   if (request.kind === "EmbedOne") {
     const trimmed = request.text.trim()
     if (trimmed.length === 0) {
@@ -361,9 +362,22 @@ effect function embed(
       }
       prepared.push(toWellFormedUnicode(raw.trim()))
     }
-    wireInput = prepared
-    inputCount = prepared.length
+    const uniqueIndexByText = new Map<string, number>()
+    const uniqueTexts: string[] = []
+    const slotByInput: number[] = []
+    for (const text of prepared) {
+      let slot = uniqueIndexByText.get(text)
+      if (slot === undefined) {
+        slot = uniqueTexts.length
+        uniqueIndexByText.set(text, slot)
+        uniqueTexts.push(text)
+      }
+      slotByInput.push(slot)
+    }
+    wireInput = uniqueTexts
+    inputCount = uniqueTexts.length
     promptLabel = `batch:${prepared.length}`
+    expandVectors = (vectors) => slotByInput.map((slot) => [...(vectors[slot] ?? [])])
   }
   const primaryBaseUrl = getEmbeddingBaseURL(runtime) ?? ""
   const admitted = embeddingAdmission(
@@ -433,7 +447,7 @@ effect function embed(
             totalTokens: usage.total_tokens,
           })
         }
-        return vectors
+        return expandVectors(vectors)
       }
       if (Cause.hasInterrupts(outcome.cause) || callerSignal?.aborted) {
         uninterruptible {
