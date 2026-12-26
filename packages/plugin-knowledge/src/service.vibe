@@ -343,9 +343,11 @@ export function knowledgeServiceId(value: string | undefined): string | undefine
 }
 
 export function knowledgeServiceIdentity(value: string): string | undefined {
-  // Exact-or-refuse: a blank-edged or padded viewer/actor/doc spelling is
-  // never normalised into the real identity it resembles.
-  return knowledgeServiceId(value) === value ? value : undefined
+  // Ordinary padding trims, as it always has; what remains must then be
+  // visible-exact, so a blank-edged viewer/actor/doc spelling is refused
+  // rather than normalised into the real identity it resembles.
+  const trimmed = value.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "")
+  return knowledgeServiceId(trimmed) === trimmed ? trimmed : undefined
 }
 
 export function knowledgeServiceScope(scope: DocumentScope | undefined): DocumentScope {

@@ -28,8 +28,13 @@ it("list and read no document by a blank-rendering service identity", () => {
   assert.strictEqual(knowledgeServiceText("Guide"), "Guide")
   assert.strictEqual(knowledgeServiceText("\u200b"), undefined)
   assert.strictEqual(knowledgeServiceIdentity("owner-1"), "owner-1")
-  assert.strictEqual(knowledgeServiceIdentity(" owner-1 "), undefined)
+  assert.strictEqual(knowledgeServiceIdentity(" owner-1 "), "owner-1")
+  assert.strictEqual(knowledgeServiceIdentity("\towner-1\n"), "owner-1")
   assert.strictEqual(knowledgeServiceIdentity("\u200bowner-1"), undefined)
+  assert.strictEqual(knowledgeServiceIdentity(" \u200bowner-1 "), undefined)
+  assert.strictEqual(knowledgeServiceIdentity("owner-1\u200b"), undefined)
+  assert.strictEqual(knowledgeServiceIdentity("   "), undefined)
+  assert.strictEqual(knowledgeServiceIdentity("\u200b"), undefined)
   assert.strictEqual(knowledgeServiceScope("SharedDocument" as never), "SharedDocument")
   assert.strictEqual(knowledgeServiceScope("\u200bSharedDocument" as never), "OwnerDocument")
   const doc = { docId: "doc-1", title: "\u200bGuide\u200b", documentScope: "SharedDocument", audience: ["owner-1", "\u200bowner-2", "owner-1"] }
@@ -101,7 +106,7 @@ KnowledgeService, knowledgeServiceChunks, knowledgeServiceDocument, knowledgeSer
   try Effect.try(() => {
     assert.strictEqual(exact.length, 1)
     assert.deepStrictEqual(blankEdged, [])
-    assert.deepStrictEqual(padded, [])
+    assert.strictEqual(padded.length, 1)
     assert.strictEqual(blankDoc, undefined)
     assert.strictEqual(blankViewer, undefined)
   })
