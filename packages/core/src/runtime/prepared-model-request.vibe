@@ -60,7 +60,7 @@ effect function assertFinitePositiveInteger(
       context: { field },
     })
   }
-  return Math.floor(value)
+  return Math.max(1, Math.floor(value))
 }
 
 function preparedJsonGraphViolation(value: unknown): ElizaError | undefined {
