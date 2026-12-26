@@ -9,6 +9,35 @@ export type BooleanParseOptions = {
 
 const normalize = (text: string): string => text.trim().toLowerCase()
 
+function readVocabulary(
+  options: unknown,
+  key: "truthy" | "falsy",
+  fallback: string[],
+): string[] {
+  try {
+    if (!options || typeof options !== "object" || Array.isArray(options)) {
+      return fallback
+    }
+    const prototype = Object.getPrototypeOf(options)
+    if (prototype !== Object.prototype && prototype !== null) return fallback
+    const descriptor = Object.getOwnPropertyDescriptor(options, key)
+    if (!descriptor) return fallback
+    const list = "value" in descriptor
+      ? descriptor.value
+      : descriptor.get?.call(options)
+    if (!Array.isArray(list)) return fallback
+    const words: string[] = []
+    for (let index = 0; index < list.length; index += 1) {
+      if (!(index in list)) continue
+      const entry: unknown = list[index]
+      if (typeof entry === "string") words.push(normalize(entry))
+    }
+    return words
+  } catch {
+    return fallback
+  }
+}
+
 export function parseBooleanValue(
   value: unknown,
   options: BooleanParseOptions = {},
@@ -17,8 +46,8 @@ export function parseBooleanValue(
   if (typeof value !== "string") return undefined
   const result = parseNormalizedBoolean(
     normalize(value),
-    options.truthy?.map(normalize) ?? defaultTruthy,
-    options.falsy?.map(normalize) ?? defaultFalsy,
+    readVocabulary(options, "truthy", defaultTruthy),
+    readVocabulary(options, "falsy", defaultFalsy),
   )
   return result === "BooleanAbsent" ? undefined : result === "BooleanTrue"
 }

@@ -1,0 +1,115 @@
+// spec/core/valueGuards.md, "Truthy vocabulary wins an overlapping normalized boolean match"
+import { assert, describe, it } from "@effect/vitest"
+import { parseBooleanValue } from "../src/utils/boolean.vibe"
+
+const parse = (value: unknown, options?: unknown) =>
+  parseBooleanValue(value, options as never)
+
+describe("boolean options and vocabulary lists through one shared reader", () => {
+  it("keeps genuine values and vocabularies as a positive control", () => {
+    assert.strictEqual(parse(true), true)
+    assert.strictEqual(parse(false), false)
+    assert.strictEqual(parse(" True "), true)
+    assert.strictEqual(parse("FALSE"), false)
+    assert.strictEqual(parse("maybe"), undefined)
+    assert.strictEqual(parse(42), undefined)
+    assert.strictEqual(parse("oui", { truthy: [" Oui "] }), true)
+    assert.strictEqual(parse("non", { falsy: ["NON"] }), false)
+    assert.strictEqual(parse("true", { truthy: [] }), undefined)
+    assert.strictEqual(parse("oui", { truthy: ["oui"], falsy: ["oui"] }), true)
+    const sparse: string[] = []
+    sparse[1] = "oui"
+    assert.strictEqual(parse("oui", { truthy: sparse }), true)
+    const nullProto = Object.create(null)
+    nullProto.truthy = ["oui"]
+    assert.strictEqual(parse("oui", nullProto), true)
+  })
+
+  it("lets no non-record pose as the options", () => {
+    for (const bad of [
+      null,
+      "oui",
+      42,
+      Object.assign("x", { truthy: ["oui"] }),
+      Object.assign(["oui"], { truthy: ["oui"] }),
+      Object.assign(() => {}, { truthy: ["oui"] }),
+      Object.create({ truthy: ["oui"] }),
+    ]) {
+      assert.strictEqual(parse("oui", bad), undefined)
+      assert.strictEqual(parse("true", bad), true)
+    }
+  })
+
+  it("lets no non-list pose as a vocabulary list", () => {
+    for (const bad of [
+      "oui",
+      42,
+      { 0: "oui" },
+      { map: (fn: (word: string) => string) => ["oui"].map(fn) },
+      Object.assign(() => {}, { 0: "oui" }),
+    ]) {
+      assert.strictEqual(parse("oui", { truthy: bad }), undefined)
+      assert.strictEqual(parse("true", { truthy: bad }), true)
+      assert.strictEqual(parse("oui", { falsy: bad }), undefined)
+      assert.strictEqual(parse("false", { falsy: bad }), false)
+    }
+  })
+
+  it("drops a vocabulary entry that is not a string instead of coercing it", () => {
+    for (const bad of [
+      null,
+      42,
+      Symbol("oui"),
+      new String("oui"),
+      { toString: () => "oui" },
+    ]) {
+      assert.strictEqual(parse("oui", { truthy: [bad] }), undefined)
+      assert.strictEqual(parse("oui", { truthy: ["oui", bad] }), true)
+      assert.strictEqual(parse("non", { falsy: ["non", bad] }), false)
+    }
+  })
+
+  it("reads each vocabulary once, past throwing accessors and revoked proxies", () => {
+    let reads = 0
+    const flipping = {}
+    Object.defineProperty(flipping, "truthy", {
+      get() {
+        reads += 1
+        return reads === 1 ? ["oui"] : ["non"]
+      },
+    })
+    assert.strictEqual(parse("oui", flipping), true)
+    assert.strictEqual(reads, 1)
+
+    let entryReads = 0
+    const flippingEntry = ["oui"]
+    Object.defineProperty(flippingEntry, "0", {
+      get() {
+        entryReads += 1
+        return entryReads === 1 ? "oui" : "non"
+      },
+    })
+    assert.strictEqual(parse("oui", { truthy: flippingEntry }), true)
+    assert.strictEqual(entryReads, 1)
+
+    const throwing = {}
+    Object.defineProperty(throwing, "truthy", {
+      get() {
+        throw new Error("no read")
+      },
+    })
+    assert.strictEqual(parse("true", throwing), true)
+
+    const throwingEntry = ["oui"]
+    Object.defineProperty(throwingEntry, "0", {
+      get() {
+        throw new Error("no read")
+      },
+    })
+    assert.strictEqual(parse("true", { truthy: throwingEntry }), true)
+
+    const revoked = Proxy.revocable({ truthy: ["oui"] }, {})
+    revoked.revoke()
+    assert.strictEqual(parse("true", revoked.proxy), true)
+  })
+})
