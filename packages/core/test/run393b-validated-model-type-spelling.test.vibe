@@ -1,0 +1,31 @@
+import { assert, it } from "@effect/vitest"
+import { callModelWithValidationPromise, getProviderForModelType, modelText, parseAndValidate, rerollBudgetCeilingFromSetting } from "../src/runtime/validated-model-call.vibe"
+
+it("A validated model call reads past its spelling", async () => {
+  assert.strictEqual(modelText(" TEXT\u2066 "), "TEXT")
+  const runtime = { models: new Map([["TEXT_LARGE\u2069", [{ provider: "openai\u206a" }]]]), getSetting: () => "strict\ufe0f" }
+  assert.strictEqual(getProviderForModelType(runtime as never, "TEXT_LARGE\u2066"), "openai")
+  assert.strictEqual(rerollBudgetCeilingFromSetting(runtime as never), 3)
+  const schema = { ["type\u2069"]: "object\u206a", properties: { name: { type: "string\ufe0f" } }, required: ["name\u2066"] }
+  assert.strictEqual(parseAndValidate("{\"name\u2069\":\"eliza\u206a\"}", schema as never).valid, true)
+  assert.strictEqual(rerollBudgetCeilingFromSetting({ getSetting: () => "unknown\u2066" } as never), undefined)
+  const dispatched: unknown[] = []
+  const dispatchRuntime = {
+    models: new Map([["TEXT_LARGE\u2069", [{ provider: "openai\u206a" }]]]),
+    getSetting: () => "strict",
+    useModel: async (modelType: string, _params: unknown, provider?: string) => {
+      dispatched.push(modelType, provider)
+      return "{\"name\":\"eliza\"}"
+    },
+  }
+  const called = await callModelWithValidationPromise(dispatchRuntime as never, {
+    modelType: "TEXT_LARGE\u2069", provider: "openai\u206a", params: {} as never,
+    schema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] } as never,
+  })
+  assert.deepStrictEqual(dispatched, ["TEXT_LARGE\u2069", "openai\u206a"])
+  assert.strictEqual(called.parsed.name, "eliza")
+  const literalSchema = { type: "object", properties: { name: { type: "string", enum: ["a\u200cb"], default: " x " }, code: { type: "string", pattern: "^a\u200cb$" } }, required: ["name", "code"] }
+  const literal = parseAndValidate("{\"name\":\"a\u200cb\",\"code\":\"a\u200cb\"}", literalSchema as never)
+  assert.strictEqual(literal.valid, true)
+  assert.strictEqual(literal.parsed?.name, "a\u200cb")
+})
