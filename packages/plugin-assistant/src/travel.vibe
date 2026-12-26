@@ -59,7 +59,7 @@ export effect function stateTravel({ signal, until }: TravelReading) {
   const zone = try ownerClockAt(now)
   const before = (try ownerFacts()).travel ?? { ...noTrip, zone: "" }
   const endAt = tripEndAt(statedReturn(until, now, zone), todayKey(now, zone), now)
-  const trip = { ...travelAfter(signal, before, now, endAt), zone: "" }
+  const trip = { ...travelAfter(signal, before, now, endAt), zone: before.zone }
   try keepTrip(trip)
   const travelling = travellingAt(trip, now)
   return { signal, trip, travelling, until: travelling ? new Date(trip.endAt).toISOString() : undefined }
