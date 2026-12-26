@@ -1,0 +1,167 @@
+// spec/kinds/setting.md, "A setting is a key, its aliases, whether it is a credential and whether the process may supply it"; spec/core/settings.md, "A key declared secret never reads as text"
+import { assert, it } from "@effect/vitest"
+import {
+  readSecretSettingText,
+  readSettingDeclaration,
+  readSettingName,
+  sealedBy,
+  settingNames,
+  type SettingInstance,
+} from "../src/kinds/setting.vibe"
+
+function declaration(overrides: Record<string, unknown>): SettingInstance {
+  return {
+    key: "OPENAI_API_KEY",
+    aliases: ["OPENAI_KEY"],
+    secret: true,
+    fromProcess: true,
+    ...overrides,
+  } as SettingInstance
+}
+
+it("a genuine declaration keeps its names, sealing and process grant (spec/core/settings.md, \"A key declared secret never reads as text\")", () => {
+  const setting = declaration({})
+  assert.deepStrictEqual(settingNames(setting), ["OPENAI_API_KEY", "OPENAI_KEY"])
+  const sealed = sealedBy(new Set<string>(), [setting])
+  assert.strictEqual(sealed.has("OPENAI_API_KEY"), true)
+  assert.strictEqual(sealed.has("OPENAI_KEY"), true)
+  const snapshot = readSettingDeclaration(setting)
+  assert.strictEqual(snapshot.secret, true)
+  assert.strictEqual(snapshot.fromProcess, true)
+  assert.strictEqual(readSettingName("OPENAI_API_KEY"), "OPENAI_API_KEY")
+  assert.strictEqual(readSecretSettingText("sk-123"), "sk-123")
+  const open = declaration({ key: "TIMEZONE", aliases: [], secret: false, fromProcess: false })
+  assert.strictEqual(sealedBy(new Set<string>(), [open]).has("TIMEZONE"), false)
+  assert.strictEqual(readSettingDeclaration(open).fromProcess, false)
+})
+
+it("a name declared with padding or invisible characters seals the plain name a lookup uses", () => {
+  const setting = declaration({
+    key: " OPENAI_API_KEY ",
+    aliases: ["OPENAI\u200b_KEY", "\ufeffOPENAI_API_TOKEN\t"],
+  })
+  assert.deepStrictEqual(settingNames(setting), [
+    "OPENAI_API_KEY",
+    "OPENAI_KEY",
+    "OPENAI_API_TOKEN",
+  ])
+  const sealed = sealedBy(new Set<string>(), [setting])
+  assert.strictEqual(sealed.has("OPENAI_API_KEY"), true)
+  assert.strictEqual(sealed.has("OPENAI_KEY"), true)
+  assert.strictEqual(readSettingName(" openai_api_key "), "openai_api_key")
+  assert.notStrictEqual(
+    readSettingName("openai_api_key"),
+    readSettingName("OPENAI_API_KEY"),
+  )
+})
+
+it("blank, non-string and whitespace-bearing names name no setting, and duplicates claim once", () => {
+  const setting = declaration({
+    key: "  ",
+    aliases: ["", " \u200b ", 42, null, undefined, "TWO WORDS", "REAL_KEY", "REAL_KEY"],
+  })
+  assert.deepStrictEqual(settingNames(setting), ["REAL_KEY"])
+  assert.strictEqual(readSettingName(""), null)
+  assert.strictEqual(readSettingName("\u200b\ufeff"), null)
+  assert.strictEqual(readSettingName("TWO WORDS"), null)
+  assert.strictEqual(readSettingName(42), null)
+  assert.deepStrictEqual(
+    settingNames(declaration({ aliases: ["OPENAI_API_KEY", "OPENAI_KEY", "OPENAI_KEY"] })),
+    ["OPENAI_API_KEY", "OPENAI_KEY"],
+  )
+})
+
+it("an alias list that is not an array is not spread into names", () => {
+  assert.deepStrictEqual(
+    settingNames(declaration({ aliases: "OPENAI_KEY" })),
+    ["OPENAI_API_KEY"],
+  )
+  assert.deepStrictEqual(settingNames(declaration({ aliases: undefined })), [
+    "OPENAI_API_KEY",
+  ])
+  assert.deepStrictEqual(settingNames(declaration({ aliases: null })), [
+    "OPENAI_API_KEY",
+  ])
+  const sparse = declaration({ aliases: ["A_KEY", , "B_KEY"] as unknown[] })
+  assert.deepStrictEqual(settingNames(sparse), ["OPENAI_API_KEY", "A_KEY", "B_KEY"])
+})
+
+it("the declaration is read once and materialised, so accessors cannot flip names or flags between seams", () => {
+  let keyReads = 0
+  let secretReads = 0
+  let processReads = 0
+  const flipping = {
+    get key() {
+      keyReads += 1
+      return keyReads === 1 ? "OPENAI_API_KEY" : "OTHER_KEY"
+    },
+    aliases: ["OPENAI_KEY"],
+    get secret() {
+      secretReads += 1
+      return secretReads === 1
+    },
+    get fromProcess() {
+      processReads += 1
+      return processReads === 1
+    },
+  } as unknown as SettingInstance
+  const snapshot = readSettingDeclaration(flipping)
+  assert.deepStrictEqual(snapshot.names, ["OPENAI_API_KEY", "OPENAI_KEY"])
+  assert.strictEqual(snapshot.secret, true)
+  assert.strictEqual(snapshot.fromProcess, true)
+  assert.strictEqual(keyReads, 1)
+  assert.strictEqual(secretReads, 1)
+  assert.strictEqual(processReads, 1)
+  const sealed = sealedBy(new Set<string>(), [
+    declaration({ key: "FIRST_KEY", aliases: [] }),
+  ])
+  assert.strictEqual(sealed.has("FIRST_KEY"), true)
+  assert.strictEqual(sealed.has("OTHER_KEY"), false)
+})
+
+it("the credential flag fails closed while the process flag grants only on an exact true", () => {
+  for (const secret of ["false", "true", 1, [], {}]) {
+    const snapshot = readSettingDeclaration(declaration({ secret }))
+    assert.strictEqual(snapshot.secret, true)
+    assert.strictEqual(
+      sealedBy(new Set<string>(), [declaration({ secret })]).has("OPENAI_API_KEY"),
+      true,
+    )
+  }
+  for (const secret of [false, undefined, null, 0, ""]) {
+    assert.strictEqual(readSettingDeclaration(declaration({ secret })).secret, false)
+  }
+  for (const fromProcess of ["false", "true", 1, [], {}]) {
+    assert.strictEqual(
+      readSettingDeclaration(declaration({ fromProcess })).fromProcess,
+      false,
+    )
+  }
+  assert.strictEqual(
+    readSettingDeclaration(declaration({ fromProcess: true })).fromProcess,
+    true,
+  )
+})
+
+it("secret text that renders as nothing reads as absent, genuine text is kept", () => {
+  assert.strictEqual(readSecretSettingText("\u200b\ufeff"), null)
+  assert.strictEqual(readSecretSettingText("  \u200b  "), null)
+  assert.strictEqual(readSecretSettingText(""), null)
+  assert.strictEqual(readSecretSettingText(undefined), null)
+  assert.strictEqual(readSecretSettingText(42), null)
+  assert.strictEqual(readSecretSettingText("sk-123"), "sk-123")
+  assert.strictEqual(readSecretSettingText("  sk-123  "), "sk-123")
+})
+
+it("a value that is not a declaration claims no names and grants nothing", () => {
+  for (const value of [undefined, null, "OPENAI_API_KEY", 42, []]) {
+    const snapshot = readSettingDeclaration(value)
+    assert.deepStrictEqual(snapshot.names, [])
+    assert.strictEqual(snapshot.secret, false)
+    assert.strictEqual(snapshot.fromProcess, false)
+  }
+  assert.deepStrictEqual(
+    [...sealedBy(new Set<string>(["KEPT_KEY"]), undefined as unknown as SettingInstance[])],
+    ["KEPT_KEY"],
+  )
+})
