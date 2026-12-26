@@ -1,0 +1,32 @@
+// spec/nativeFilesystem/index.md, "Story: Work with device files inside the directory I granted"
+import { assert, describe, it } from "@effect/vitest"
+import { listDeviceFiles } from "../src/index.vibe"
+
+describe("native filesystem storage availability", () => {
+  it.effect("reports unavailable storage as unavailable, not denied, without dispatching the operation", effect () => {
+    let listed = 0
+    const throwing = {
+      storageState: async () => { throw new Error("storage offline") },
+      storageList: async () => { listed += 1; return { status: "ready", entries: [] } },
+    }
+    const unavailable = {
+      storageState: async () => ({ status: "unavailable", access: "granted" }),
+      storageList: async () => { listed += 1; return { status: "ready", entries: [] } },
+    }
+    const denied = {
+      storageState: async () => ({ status: "denied", access: "denied" }),
+      storageList: async () => { listed += 1; return { status: "ready", entries: [] } },
+    }
+    const offline = try listDeviceFiles({ rootPath: "/Documents", path: "/Documents" }, throwing as never)
+    const reported = try listDeviceFiles({ rootPath: "/Documents", path: "/Documents" }, unavailable as never)
+    const escaped = try listDeviceFiles({ rootPath: "/Documents", path: "/Secrets" }, unavailable as never)
+    const refused = try listDeviceFiles({ rootPath: "/Documents", path: "/Documents" }, denied as never)
+    try Effect.try(() => {
+      assert.strictEqual(offline.outcome, "FileUnavailable")
+      assert.strictEqual(reported.outcome, "FileUnavailable")
+      assert.strictEqual(escaped.outcome, "FileDenied")
+      assert.strictEqual(refused.outcome, "FileDenied")
+      assert.strictEqual(listed, 0)
+    })
+  })
+})

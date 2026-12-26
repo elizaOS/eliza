@@ -68,15 +68,19 @@ effect function resolveDeviceFence(
   withinRoot: boolean,
   noFollowTraversal: boolean,
   writable: boolean,
-): DeviceRootFence!! {
+): { readonly fence: DeviceRootFence; readonly unavailable: boolean }!! {
   const state = tryPromise(() => device.storageState()) catch () => undefined
   const openedRoot = state !== undefined && state.status === "ready" && state.access === "granted"
+  const unavailable = state === undefined || state.status === "unavailable" || state.status === "unsupported" || state.access === "unsupported"
   return {
-    openedRoot,
-    withinRoot,
-    noFollowTraversal,
-    readable: openedRoot,
-    writable: openedRoot && writable,
+    fence: {
+      openedRoot,
+      withinRoot,
+      noFollowTraversal,
+      readable: openedRoot,
+      writable: openedRoot && writable,
+    },
+    unavailable,
   }
 }
 
@@ -88,9 +92,14 @@ effect function checkDeviceFence(
   input: DeviceRootRequest,
   withinRoot: boolean,
   op: FilesystemOperation,
-): { readonly fence: DeviceRootFence; readonly allowed: boolean }!! {
-  const fence = try resolveDeviceFence(device, withinRoot, input.noFollowTraversal ?? true, input.writable ?? true)
-  return { fence, allowed: mayUseDeviceFilesystem(fence, op) }
+): { readonly fence: DeviceRootFence; readonly allowed: boolean; readonly blockedOutcome: FileEffect }!! {
+  const { fence, unavailable } = try resolveDeviceFence(device, withinRoot, input.noFollowTraversal ?? true, input.writable ?? true)
+  const allowed = mayUseDeviceFilesystem(fence, op)
+  const blockedOutcome: FileEffect = !allowed && unavailable && withinRoot && (input.noFollowTraversal ?? true) &&
+    ((op === "DeviceList" || op === "DeviceRead") || (input.writable ?? true))
+    ? "FileUnavailable"
+    : deviceFileOutcome(fence, op, "FileDenied")
+  return { fence, allowed, blockedOutcome }
 }
 
 effect function runDeviceRowOperation(
@@ -100,9 +109,9 @@ effect function runDeviceRowOperation(
   device: ElizaFilesPlugin,
   invoke: () => Promise<{ readonly status: FilesStatus; readonly outcomes?: readonly FileOutcomeRow[] }>,
 ): { readonly outcome: FileEffect; readonly rows: readonly FileOutcomeRow[] }!! {
-  const { fence, allowed } = try checkDeviceFence(device, input, withinRoot, op)
+  const { fence, allowed, blockedOutcome } = try checkDeviceFence(device, input, withinRoot, op)
   if (!allowed) {
-    return { outcome: deviceFileOutcome(fence, op, "FileDenied"), rows: emptyRows }
+    return { outcome: blockedOutcome, rows: emptyRows }
   }
   const reply = tryPromise(invoke) catch () => undefined
   const observed: FileEffect = reply === undefined ? "FileUnavailable" : outcomeRowsToEffect(reply.status, reply.outcomes)
@@ -116,9 +125,9 @@ export effect function listDeviceFiles(
   input: DeviceRootRequest & { readonly path: string },
   device: ElizaFilesPlugin = filesClient(),
 ): { readonly outcome: FileEffect; readonly entries: readonly StorageEntry[]; readonly truncated: boolean }!! {
-  const { fence, allowed } = try checkDeviceFence(device, input, isPathWithinRoot(input.rootPath, input.path), "DeviceList")
+  const { fence, allowed, blockedOutcome } = try checkDeviceFence(device, input, isPathWithinRoot(input.rootPath, input.path), "DeviceList")
   if (!allowed) {
-    return { outcome: deviceFileOutcome(fence, "DeviceList", "FileDenied"), entries: emptyEntries, truncated: false }
+    return { outcome: blockedOutcome, entries: emptyEntries, truncated: false }
   }
   const reply = tryPromise(() => device.storageList({ path: input.path, ...(input.volume === undefined ? {} : { volume: input.volume }) })) catch () => undefined
   const observed: FileEffect = reply === undefined ? "FileUnavailable" : filesStatusToEffect(reply.status)
@@ -134,9 +143,9 @@ export effect function readDeviceFile(
   input: DeviceRootRequest & { readonly path: string },
   device: ElizaFilesPlugin = filesClient(),
 ): { readonly outcome: FileEffect; readonly selection: FilesSelection | undefined }!! {
-  const { fence, allowed } = try checkDeviceFence(device, input, isPathWithinRoot(input.rootPath, input.path), "DeviceRead")
+  const { fence, allowed, blockedOutcome } = try checkDeviceFence(device, input, isPathWithinRoot(input.rootPath, input.path), "DeviceRead")
   if (!allowed) {
-    return { outcome: deviceFileOutcome(fence, "DeviceRead", "FileDenied"), selection: undefined }
+    return { outcome: blockedOutcome, selection: undefined }
   }
   const reply = tryPromise(() => device.storageSelect({ path: input.path, ...(input.volume === undefined ? {} : { volume: input.volume }) })) catch () => undefined
   const observed: FileEffect = reply === undefined ? "FileUnavailable" : reply.status === "selected" ? "FileApplied" : filesStatusToEffect(reply.status)
@@ -152,9 +161,9 @@ export effect function makeDeviceDirectory(
   device: ElizaFilesPlugin = filesClient(),
 ): { readonly outcome: FileEffect; readonly path: string | undefined }!! {
   const withinRoot = isPathWithinRoot(input.rootPath, input.parent) && isSafeChildName(input.name)
-  const { fence, allowed } = try checkDeviceFence(device, input, withinRoot, "DeviceMakeDirectory")
+  const { fence, allowed, blockedOutcome } = try checkDeviceFence(device, input, withinRoot, "DeviceMakeDirectory")
   if (!allowed) {
-    return { outcome: deviceFileOutcome(fence, "DeviceMakeDirectory", "FileDenied"), path: undefined }
+    return { outcome: blockedOutcome, path: undefined }
   }
   const reply = tryPromise(() => device.storageCreateFolder({ parent: input.parent, name: input.name, ...(input.volume === undefined ? {} : { volume: input.volume }) })) catch () => undefined
   const observed: FileEffect = reply === undefined ? "FileUnavailable" : filesStatusToEffect(reply.status)
