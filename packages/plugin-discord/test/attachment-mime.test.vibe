@@ -1,0 +1,14 @@
+// spec/discord/index.md, "Story: Keep Discord replies useful as the conversation moves on"
+import { assert, it } from "@effect/vitest"
+import { resolveAttachmentMime } from "../src/attachments.vibe"
+
+it('an attachment without a content type is classified by its file extension (spec/discord/index.md, "Story: Keep Discord replies useful as the conversation moves on")', () => {
+  assert.strictEqual(resolveAttachmentMime(null, "photo.png", "https://cdn.discordapp.com/attachments/1/2/photo.png"), "image/png")
+  assert.strictEqual(resolveAttachmentMime(null, "voice.ogg", "https://cdn.discordapp.com/attachments/1/2/voice.ogg"), "audio/ogg")
+  assert.strictEqual(resolveAttachmentMime(undefined, "notes.txt", "https://cdn.discordapp.com/attachments/1/2/notes.txt"), "text/plain")
+  assert.strictEqual(resolveAttachmentMime("", "data.JSON", "https://cdn.discordapp.com/attachments/1/2/data.JSON"), "application/json")
+  assert.strictEqual(resolveAttachmentMime(null, null, "https://cdn.discordapp.com/attachments/1/2/clip.mp3?ex=abc&is=def"), "audio/mpeg")
+  assert.strictEqual(resolveAttachmentMime("image/png; charset=binary", "photo.txt", "https://cdn.discordapp.com/attachments/1/2/photo.txt"), "image/png")
+  assert.strictEqual(resolveAttachmentMime(null, "archive.zip", "https://cdn.discordapp.com/attachments/1/2/archive.zip"), "")
+  assert.strictEqual(resolveAttachmentMime(null, "photo.png.exe", "https://cdn.discordapp.com/attachments/1/2/photo.png.exe"), "")
+})
