@@ -1,0 +1,38 @@
+import { assert, describe, it } from "@effect/vitest"
+import { NativePhoneRefused, readNativeCallHistory } from "../src/index.vibe"
+
+describe("native phone call history page bound", () => {
+  it.effect("refuses a blank page cursor and a page holding more calls than the limit asked for", effect () => {
+    let fetched = 0
+    const device = {
+      status: async () => ({
+        voiceCapable: true,
+        roles: { dialer: { available: true, held: true } },
+        defaultDialer: "com.android.dialer",
+        permissions: { phoneState: "granted", callLog: "granted" },
+      }),
+      recentCalls: async () => {
+        fetched += 1
+        return {
+          calls: [
+            { id: "1", number: "+14155550101", cachedName: null, date: 1700000000000, durationSeconds: 10, type: "incoming", isNew: false },
+            { id: "2", number: "+14155550102", cachedName: null, date: 1699999900000, durationSeconds: 20, type: "outgoing", isNew: false },
+            { id: "3", number: "+14155550103", cachedName: null, date: 1699999800000, durationSeconds: 30, type: "missed", isNew: true },
+          ],
+          next: null,
+        }
+      },
+    }
+    const blankCursor = readNativeCallHistory({ limit: 2, after: "   " as never }, device as never)
+      catch (error) => error instanceof NativePhoneRefused ? "refused" : "unexpected"
+    const overLimit = readNativeCallHistory({ limit: 1 }, device as never)
+      catch (error) => error instanceof NativePhoneRefused ? "refused" : "unexpected"
+    const withinLimit = try readNativeCallHistory({ limit: 3 }, device as never)
+    try Effect.try(() => {
+      assert.strictEqual(blankCursor, "refused")
+      assert.strictEqual(overLimit, "refused")
+      assert.strictEqual(withinLimit.calls.length, 3)
+      assert.strictEqual(fetched, 2)
+    })
+  })
+})
