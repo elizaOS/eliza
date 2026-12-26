@@ -1,0 +1,39 @@
+// spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"
+import { assert, it } from "@effect/vitest"
+import { remindersClient } from "../../src/bridges/reminders.vibe"
+import type { AndroidReminderBoundOperation, AndroidReminderTarget, AndroidRemindersPlugin } from "../../src/bridges/definitions/reminders.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+const target: AndroidReminderTarget = { sourceId: "s-1", sourceRevision: "sr-1", reminderId: "r-1", occurrenceId: "o-1", revision: "rev-1" }
+
+const outcome = { version: 1, sourceId: "s-1", reminderId: "r-1", occurrenceId: "o-1", revision: "rev-1", status: "completed", at: 1_700_000_000_000 }
+const completed = (patch: object) => ({ status: "succeeded", result: { ...outcome, ...patch, kind: "reminder_complete" } })
+const readSelected = (patch: object) => ({ status: "succeeded", result: { ...outcome, status: "scheduled", ...patch, kind: "reminder_read_selected", fields: { title: "Tea", body: "", schedule: { at: 1_700_000_000_000, recurrence: null } } } })
+const created = { status: "succeeded", result: { ...outcome, status: "scheduled", kind: "reminder_create", fields: { title: "Tea", body: "", schedule: { at: 1_700_000_000_000, dueAt: 1_700_000_000_000, alertMinutes: 10, recurrence: null } } } }
+const complete: AndroidReminderBoundOperation = { operationId: "op-1", bindingHash: "hash-1", operation: { type: "reminder_complete", target } }
+const read: AndroidReminderBoundOperation = { operationId: "op-2", bindingHash: "hash-2", operation: { type: "reminder_read_selected", target } }
+const create: AndroidReminderBoundOperation = { operationId: "op-3", bindingHash: "hash-3", operation: { type: "reminder_create", fields: { title: "Tea", body: "", schedule: { at: 1_700_000_000_000, dueAt: 1_700_000_000_000, alertMinutes: 10, recurrence: null } } } }
+
+it.live("no bound reminder receipt is handed over whose result names another reminder or occurrence than its target", () => effect {
+  const replies: unknown[] = []
+  const plugin = {
+    operateReminder: async () => replies.shift(),
+    reminderOperationReceipt: async () => replies.shift(),
+  } as unknown as AndroidRemindersPlugin
+  const reminders = remindersClient({ plugin })
+
+  replies.push(completed({ reminderId: "r-2" }))
+  assert.strictEqual(try promise(() => failureOf(reminders.operate(complete))), "MalformedReply")
+  replies.push(completed({ occurrenceId: "o-2" }))
+  assert.strictEqual(try promise(() => failureOf(reminders.operate(complete))), "MalformedReply")
+  replies.push(readSelected({ reminderId: "r-2" }))
+  assert.strictEqual(try promise(() => failureOf(reminders.operationReceipt(read))), "MalformedReply")
+  replies.push(readSelected({ occurrenceId: "o-2" }))
+  assert.strictEqual(try promise(() => failureOf(reminders.operationReceipt(read))), "MalformedReply")
+
+  replies.push(completed({}))
+  assert.deepStrictEqual(try promise(() => reminders.operate(complete)), completed({}))
+  replies.push(created)
+  assert.deepStrictEqual(try promise(() => reminders.operate(create)), created)
+})
