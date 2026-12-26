@@ -212,11 +212,16 @@ export async function loadPersistedState(storage: SignalBackendStorage | undefin
   }
   if (raw === "") return undefined
   const plain = storage.cipher !== undefined ? storage.cipher.open(raw) : raw
+  let parsed: unknown
   try {
-    return asRecord(JSON.parse(plain))
+    parsed = JSON.parse(plain)
   } catch {
     throw new SignalWireError(500, "STORE_CORRUPT", "Local Signal state file is unreadable.")
   }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new SignalWireError(500, "STORE_CORRUPT", "Local Signal state file is unreadable.")
+  }
+  return parsed as Record<string, unknown>
 }
 
 export function savePersistedState(storage: SignalBackendStorage | undefined, payload: Record<string, unknown>): Promise<void> {
