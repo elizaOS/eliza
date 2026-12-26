@@ -1,0 +1,31 @@
+import { assert, describe, it } from "@effect/vitest"
+import { changedSpeechResults } from "../src/index.vibe"
+
+describe("changedSpeechResults null result entry", () => {
+  it.effect("forwards each speech segment past a result entry that is not there", effect () => {
+    const segments = changedSpeechResults({
+      resultIndex: 0,
+      results: { length: 3,
+        0: null,
+        1: { isFinal: true, 0: null },
+        2: { isFinal: true, 0: { transcript: "hello", confidence: 0.9 } } },
+    } as never)
+    try Effect.try(() => assert.deepStrictEqual(segments.map((segment) => segment.transcript), ["hello"]))
+    const undefinedSegments = changedSpeechResults({
+      resultIndex: 0,
+      results: { length: 3,
+        0: undefined,
+        1: { isFinal: true, 0: undefined },
+        2: { isFinal: true, 0: { transcript: "world", confidence: 0.9 } } },
+    } as never)
+    try Effect.try(() => assert.deepStrictEqual(undefinedSegments.map((segment) => segment.transcript), ["world"]))
+    const trailingNull = changedSpeechResults({
+      resultIndex: 0,
+      results: { length: 3,
+        0: { isFinal: true, 0: { transcript: "first", confidence: 0.9 } },
+        1: null,
+        2: { isFinal: true, 0: { transcript: "second", confidence: 0.9 } } },
+    } as never)
+    try Effect.try(() => assert.deepStrictEqual(trailingNull.map((segment) => segment.transcript), ["first", "second"]))
+  })
+})
