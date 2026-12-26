@@ -138,6 +138,21 @@ async function sharingTarget(
   const publicBadge = permission?.type === "anyone"
   const targetLabel = publicBadge ? "Anyone with the link" : permission?.type === "domain" ? permission.domain : permission?.emailAddress
   if (!permission || !targetLabel?.trim()) return { refused: "Could not verify the permission's recipient. Refresh the sharing settings in Drive." }
+  if (asked.tag === "UpdatePermission") {
+    // The requested role must be one the existing recipient can hold: a
+    // public-link ("anyone") permission can never be organizer/fileOrganizer
+    // (the same shape ShareFile already refuses up front). Without this the
+    // owner is asked to approve a write Drive can only reject.
+    const role = card.role as DrivePermissionRole | undefined
+    if (role === undefined || !validPermRoles.has(role) || !isPermissionTargetValid({
+      type: permission.type,
+      role,
+      ...(permission.emailAddress ? { emailAddress: permission.emailAddress } : {}),
+      ...(permission.domain ? { domain: permission.domain } : {}),
+    })) {
+      return { refused: "That permission cannot hold the requested role. Choose a role the current recipient can hold in Drive." }
+    }
+  }
   return { ...card, targetLabel, publicBadge, role: card.role ?? permission.role }
 }
 

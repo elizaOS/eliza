@@ -316,7 +316,8 @@ function createFakeDriveServer() {
     }
     if (req.path.startsWith("/api/v1/eliza/google/drive/files/file_1/permissions?") && req.method === "GET") {
       return { kind: "answered", status: 200, body: { permissions: [
-        { id: "perm_1", type: "user", emailAddress: "reviewer@example.com", role: "reader" }
+        { id: "perm_1", type: "user", emailAddress: "reviewer@example.com", role: "reader" },
+        { id: "perm_2", type: "anyone", role: "reader" }
       ] } }
     }
     if (req.path.startsWith("/api/v1/eliza/google/drive/files/file_1/access-proposals?") && req.method === "GET") {
@@ -1044,4 +1045,24 @@ it.effect(`Drive read_file falls back to Drive export when Docs/Sheets/Slides AP
   assert.equal(missing?.data?.failure, "rejected")
   assert.equal(missing?.data?.reason, "not-found")
   assert.isTrue(missing?.verifiedUserFacing)
+})
+
+it.effect(`Drive refuses to ask approval for making a public-link permission an organizer (spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action")`, effect () => {
+  const server = createFakeDriveServer()
+  const cloud = new FakeCloudLinkService(server.handler, true)
+  const runtime = try createDriveRuntime("drive-public-organizer-agent", cloud)
+  const message = ownerMessage("drive-public-organizer-agent")
+  for (const role of ["organizer", "fileOrganizer"]) {
+    const refused = try promise(() => Promise.resolve(driveShareAction.handler(runtime, message, undefined, {
+      parameters: { action: "update_permission", fileId: "file_1", permissionId: "perm_2", role },
+    })))
+    assert.isFalse(refused?.success, role)
+    assert.isUndefined(refused?.data?.approvalRequired, role)
+    assert.include(refused?.text ?? "", "cannot hold the requested role", role)
+  }
+  const allowed = try promise(() => Promise.resolve(driveShareAction.handler(runtime, message, undefined, {
+    parameters: { action: "update_permission", fileId: "file_1", permissionId: "perm_2", role: "writer" },
+  })))
+  assert.equal(allowed?.data?.approvalRequired, true)
+  assert.isFalse(server.state.calls.some((c) => c.method === "PATCH" && c.path.includes("/permissions/")))
 })
