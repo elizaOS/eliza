@@ -75,13 +75,20 @@ export function rowOnDay(row: Pick<ShownRow, "begin" | "end">, day: number): boo
   return first <= day && day <= last
 }
 
+const searchFoldLetters: Readonly<Record<string, string>> = { æ: "ae", œ: "oe", ø: "o", ß: "ss", ł: "l", đ: "d", ð: "d", þ: "th", ħ: "h", ŋ: "n" }
+
+function searchFold(value: string): string {
+  return value.normalize("NFKD").replace(/(?<=\p{Script=Latin})\p{M}+/gu, "").toLowerCase()
+    .replace(/[æœøßłđðþħŋ]/g, (letter) => searchFoldLetters[letter] ?? letter)
+}
+
 export function searchWords(query: string): ReadonlyArray<string> {
-  return query.toLocaleLowerCase().split(/\s+/).filter((word) => word !== "")
+  return searchFold(query).split(/\s+/).filter((word) => word !== "")
 }
 
 export function matchesSearch(row: Pick<ShownRow, "title" | "place" | "notes">, words: ReadonlyArray<string>): boolean {
-  const text = `${row.title} ${row.place} ${row.notes}`.toLocaleLowerCase()
-  return words.every((word) => text.includes(word))
+  const text = searchFold(`${row.title} ${row.place} ${row.notes}`)
+  return words.every((word) => text.includes(searchFold(word)))
 }
 
 export function androidWindowOf({ begin, end, allDay }: Pick<ShownRow, "begin" | "end" | "allDay">): { begin: number; end: number } {

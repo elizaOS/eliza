@@ -457,6 +457,11 @@ describe("Calendar screen navigation, presentation, isolation and refresh", () =
       const googleRows = store.keep("Google", today, [event(today, "standup", "Standup", 11, { version: "\"v1\"" })])
       const words = searchWords("dentist oak")
       expect(store.visible([], true, true).filter((row) => matchesSearch(row, words)).map((row) => row.title)).toEqual(["Dentist"])
+      const accented = { title: "Café lunch", place: "Straße", notes: "Jalapeño" }
+      expect(matchesSearch(accented, searchWords("cafe strasse jalapeno"))).toBe(true)
+      expect(matchesSearch({ title: "Cafe lunch", place: "", notes: "" }, searchWords("café"))).toBe(true)
+      expect(matchesSearch(accented, ["CAFE"])).toBe(true)
+      expect(matchesSearch(accented, searchWords("cafe dinner"))).toBe(false)
       try screen.send({ type: "openSearch" })
       try screen.send({ type: "closeOverlay" })
       try screen.send({ type: "openCalendars" })
