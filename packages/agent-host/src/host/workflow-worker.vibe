@@ -2,12 +2,13 @@
 module node {
   import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
   import { createHash } from "node:crypto"
+  import { constants as fsConstants } from "node:fs"
   import { lstat, open, realpath } from "node:fs/promises"
   import { isAbsolute, relative, resolve, sep } from "node:path"
   import { Redacted } from "effect"
   import { workflowWorkerService as workflowWorkerServiceType, type ProcessValue } from "../../gen/agent__plugins__profile.ts"
   import type { LaunchDocument, LaunchFrame } from "@elizaos/agent"
-  import { Service, type IAgentRuntime, type ServiceClass } from "@elizaos/core"
+  import { isBlockedSpawnEnvKey, Service, type IAgentRuntime, type ServiceClass } from "@elizaos/core"
 
   export type WorkflowWorkerLaunch = NonNullable<LaunchDocument["workflowWorker"]>
 
@@ -37,9 +38,33 @@ module node {
     readonly token: LaunchFrame["token"]
     readonly credential: NonNullable<LaunchFrame["credential"]>["value"] | undefined
     readonly storageKey: LaunchFrame["storageKey"]
+    readonly extraSecrets?: readonly (Redacted.Redacted<string> | undefined)[]
   }
 
   const refused = (reason: string): WorkerMeasure => ({ kind: "refused", reason })
+  const openReadNoFollow = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0)
+  const blockedWorkerEnvKeys: ReadonlySet<string> = new Set([
+    "TMPDIR",
+    "TMP",
+    "TEMP",
+    "ELECTRON_RUN_AS_NODE",
+    "V8_COMPILE_CACHE_CACHE_DIR",
+  ])
+  const blockedWorkerEnvPrefixes = [
+    "NODE_",
+    "ELECTRON_",
+    "BUN_",
+    "ELIZA_AGENT_",
+    "ELIZA_CLOUD_",
+    "ELIZA_OWN_",
+  ] as const
+
+  function isBlockedWorkerEnvKey(key: string): boolean {
+    if (isBlockedSpawnEnvKey(key) || key.includes("\r") || key.includes("\n")) return true
+    const upper = key.trim().toUpperCase()
+    if (blockedWorkerEnvKeys.has(upper)) return true
+    return blockedWorkerEnvPrefixes.some((prefix) => upper.startsWith(prefix))
+  }
 
   function within(directory: string, file: string): boolean {
     const path = relative(directory, file)
@@ -59,10 +84,12 @@ module node {
       if (!entry.isFile() || entry.nlink !== 1 || await realpath(executable) !== executable) {
         return refused("The worker executable is not one regular file")
       }
-      const handle = await open(executable, "r")
+      const handle = await open(executable, openReadNoFollow)
       try {
         const opened = await handle.stat()
-        if (opened.ino !== entry.ino || opened.dev !== entry.dev) return refused("The worker executable changed while it was read")
+        if (!opened.isFile() || opened.nlink !== 1 || opened.ino !== entry.ino || opened.dev !== entry.dev) {
+          return refused("The worker executable changed while it was read")
+        }
         const hash = createHash("sha256")
         for await (const chunk of handle.createReadStream({ autoClose: false })) hash.update(chunk)
         return { kind: "measured", worker: { runtimeDir: directory, executable, expected: launch.sha256, measured: hash.digest("hex") } }
@@ -74,10 +101,21 @@ module node {
     }
   }
 
-  function valueClass(value: string, secrets: WorkerSecrets): ProcessValue {
-    if (value.includes(Redacted.value(secrets.token))) return "LaunchToken"
-    if (secrets.credential !== undefined && value.includes(Redacted.value(secrets.credential))) return "DeviceCredential"
-    if (secrets.storageKey !== undefined && value.includes(Redacted.value(secrets.storageKey))) return "SealingKey"
+  function holdsSecret(keyLower: string, valueLower: string, secret: Redacted.Redacted<string> | undefined): boolean {
+    if (secret === undefined) return false
+    const raw = Redacted.value(secret)
+    if (raw.length === 0) return false
+    const needle = raw.toLowerCase()
+    return keyLower.includes(needle) || valueLower.includes(needle)
+  }
+
+  function entryClass(key: string, value: string, secrets: WorkerSecrets): ProcessValue {
+    const keyLower = key.toLowerCase()
+    const valueLower = value.toLowerCase()
+    if (holdsSecret(keyLower, valueLower, secrets.token)) return "LaunchToken"
+    if (holdsSecret(keyLower, valueLower, secrets.credential)) return "DeviceCredential"
+    if (holdsSecret(keyLower, valueLower, secrets.storageKey)) return "SealingKey"
+    if (secrets.extraSecrets?.some((secret) => holdsSecret(keyLower, valueLower, secret))) return "LaunchToken"
     return "PlainSetting"
   }
 
@@ -113,16 +151,39 @@ module node {
       runtimeDir: pinned.runtimeDir,
       executable: pinned.executable,
       async spawnWorker(args, options = {}) {
-        const workerSettings = { ...settings, ...options.env }
-        if (temporaryDirectory === undefined) delete workerSettings.TMPDIR
-        else workerSettings.TMPDIR = temporaryDirectory
-        const offered = Object.entries(workerSettings)
-        const classes = offered.map(([, value]) => valueClass(value, secrets))
-        const allowed = new Set(await permit([...new Set(classes)]))
-        const env = Object.fromEntries(offered.filter((_entry, index) => allowed.has(classes[index])))
         const current = await measureWorker(launch)
-        if (current.kind !== "measured" || current.worker.executable !== pinned.executable || current.worker.measured !== pinned.measured) {
+        if (
+          current.kind !== "measured"
+          || current.worker.runtimeDir !== pinned.runtimeDir
+          || current.worker.executable !== pinned.executable
+          || current.worker.measured !== pinned.measured
+          || current.worker.measured !== pinned.expected
+        ) {
           throw new Error("The workflow worker no longer matches its verified digest")
+        }
+        const merged = new Map<string, string>()
+        for (const source of [settings, options.env]) {
+          if (source === undefined) continue
+          for (const [key, value] of Object.entries(source)) {
+            if (isBlockedWorkerEnvKey(key)) continue
+            if (typeof value !== "string" || value.includes("\0")) {
+              merged.delete(key)
+              continue
+            }
+            merged.set(key, value)
+          }
+        }
+        if (temporaryDirectory !== undefined && !temporaryDirectory.includes("\0")) {
+          merged.set("TMPDIR", temporaryDirectory)
+        }
+        const offered = [...merged.entries()]
+        const classes = offered.map(([key, value]) => entryClass(key, value, secrets))
+        const allowed = new Set(await permit([...new Set(classes)]))
+        const env: Record<string, string> = {}
+        for (let index = 0; index < offered.length; index++) {
+          if (!allowed.has(classes[index])) continue
+          const [key, value] = offered[index]
+          Object.defineProperty(env, key, { value, writable: true, enumerable: true, configurable: true })
         }
         const [command, ...argv] = /\.[cm]?js$/i.test(pinned.executable)
           ? [process.execPath, pinned.executable, ...args]
