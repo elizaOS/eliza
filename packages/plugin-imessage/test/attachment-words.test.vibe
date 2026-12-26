@@ -1,0 +1,57 @@
+// spec/imessage/delivery.md, "Every attachment must be validated and bounded before the first chunk is sent"
+import { assert, it } from "@effect/vitest"
+import { attachmentUtiNames, readAttachmentKind, readAttachmentMime } from "../src/attachment-words.vibe"
+
+it("reads every named attachment UTI however it is cased or padded", () => {
+  assert.strictEqual(attachmentUtiNames.length, 28)
+  for (const [uti, mime, kind] of [
+    ["public.jpeg", "image/jpeg", "image"],
+    ["public.png", "image/png", "image"],
+    ["com.compuserve.gif", "image/gif", "image"],
+    ["public.heic", "image/heic", "image"],
+    ["public.heif", "image/heif", "image"],
+    ["public.tiff", "image/tiff", "image"],
+    ["com.microsoft.bmp", "image/bmp", "image"],
+    ["org.webmproject.webp", "image/webp", "image"],
+    ["public.svg-image", "image/svg+xml", "image"],
+    ["com.apple.quicktime-movie", "video/quicktime", "video"],
+    ["public.mpeg-4", "video/mp4", "video"],
+    ["public.3gpp", "video/3gpp", "video"],
+    ["public.3gpp2", "video/3gpp2", "video"],
+    ["org.webmproject.webm", "video/webm", "video"],
+    ["com.microsoft.avi", "video/x-msvideo", "video"],
+    ["public.mp3", "audio/mpeg", "audio"],
+    ["com.apple.m4a-audio", "audio/x-m4a", "audio"],
+    ["public.aac-audio", "audio/aac", "audio"],
+    ["com.microsoft.waveform-audio", "audio/wav", "audio"],
+    ["public.aiff-audio", "audio/aiff", "audio"],
+    ["org.xiph.flac", "audio/flac", "audio"],
+    ["org.xiph.ogg-audio", "audio/ogg", "audio"],
+    ["com.adobe.pdf", "application/pdf", "document"],
+    ["public.plain-text", "text/plain", "document"],
+    ["public.html", "text/html", "document"],
+    ["public.rtf", "application/rtf", "document"],
+    ["public.zip-archive", "application/zip", "document"],
+    ["public.json", "application/json", "document"],
+  ] as const) {
+    assert.strictEqual(readAttachmentMime(null, uti), mime)
+    assert.strictEqual(readAttachmentKind(null, uti), kind)
+    assert.strictEqual(readAttachmentMime(null, ` ${uti.toUpperCase()} `), mime)
+    assert.strictEqual(readAttachmentKind(null, ` ${uti.toUpperCase()} `), kind)
+  }
+})
+
+it("keeps an explicit mime type and reads its kind however it is padded or cased", () => {
+  assert.strictEqual(readAttachmentMime(" image/png ", "public.jpeg"), "image/png")
+  assert.strictEqual(readAttachmentKind(" IMAGE/PNG ", null), "image")
+  assert.strictEqual(readAttachmentKind("video/mp4", "public.jpeg"), "video")
+  assert.strictEqual(readAttachmentKind("application/pdf", "public.jpeg"), "image")
+})
+
+it("names nothing for unknown, prototype, non-string or invisible-char words", () => {
+  for (const value of ["public.data", "constructor", "toString", "__proto__", "public.jpeg\u200b", "\ufeffpublic.png", undefined, null, 42, true, ["public.png"]]) {
+    assert.strictEqual(readAttachmentMime(null, value), "application/octet-stream")
+    assert.strictEqual(readAttachmentKind(null, value), "document")
+  }
+  assert.strictEqual(readAttachmentKind("image/png\u200b", null), "document")
+})
