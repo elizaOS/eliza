@@ -237,6 +237,38 @@ describe("Health connectors, interval summaries, and screen-time classification 
     })
   })
 
+  it.effect("Google Fit non-activity data types do not become activity intervals (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
+    const ownerId = "owner-1"
+    const t0 = Date.UTC(2026, 2, 10, 0, 0, 0)
+    const hour = 3_600_000
+    const point = (dataTypeName: string, startHour: number, intVal?: number) => ({
+      startTimeNanos: `${t0 + startHour * hour}000000`,
+      endTimeNanos: `${t0 + (startHour + 1) * hour}000000`,
+      dataTypeName,
+      ...(intVal === undefined ? {} : { value: [{ intVal }] }),
+    })
+    const decoded = try decodeGoogleFitPayload(ownerId, {
+      dataset: [{
+        dataSourceId: "derived:com.google.heart_rate.bpm:com.google.android.gms:merge_heart_rate_bpm",
+        point: [
+          point("com.google.heart_rate.bpm", 0),
+          point("com.google.weight", 1),
+          point("com.google.step_count.delta", 2),
+          point("com.google.activity.segment", 3, 72),
+          point("com.google.activity.segment", 4, 7),
+        ],
+      }],
+    })
+    try Effect.try(() => {
+      assert.strictEqual(decoded.observations.length, 2)
+      assert.ok(decoded.observations.every((item) => item.kind === "ActivityInterval"))
+      assert.deepStrictEqual(
+        decoded.observations.map((item) => item.span.fromMs),
+        [t0 + 2 * hour, t0 + 4 * hour],
+      )
+    })
+  })
+
   it.effect("Classifies platform lock, screen-blank, inactivity placeholders, and unconfirmed signals as non-active use (spec/health/index.md, \"An inactivity signal does not count as active use\")", () => effect {
     const window = { fromMs: 1000, untilMs: 10_000 }
     const classified = {
