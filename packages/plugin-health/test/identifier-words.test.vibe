@@ -1,0 +1,73 @@
+// spec/health/index.md, "Story: Review recorded sleep and device activity"; spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range"
+import { assert, describe, it } from "@effect/vitest"
+import { createMemoryHealthCache, decodeHealthConnectorPayload, runtimeHealthStore } from "../src/connectors.vibe"
+import { readHealthIdentifierWord } from "../src/identifier-words.vibe"
+import { screenBreakdown, screenEventToObservation } from "../src/signals.vibe"
+
+describe("health identifier words", () => {
+  it("reads shipped owner, subject and source identifiers exactly, case preserved", () => {
+    assert.strictEqual(readHealthIdentifierWord("owner-1"), "owner-1")
+    assert.strictEqual(readHealthIdentifierWord("00000000-0000-4000-8000-0000000000aa"), "00000000-0000-4000-8000-0000000000aa")
+    assert.strictEqual(readHealthIdentifierWord("Ada"), "Ada")
+    assert.strictEqual(readHealthIdentifierWord("apple-health:watch"), "apple-health:watch")
+    assert.strictEqual(readHealthIdentifierWord("ios"), "ios")
+  })
+
+  it("keeps the ASCII space/tab padding the decode readings already accepted", () => {
+    assert.strictEqual(readHealthIdentifierWord(" owner-1 "), "owner-1")
+    assert.strictEqual(readHealthIdentifierWord("\towner-1\t"), "owner-1")
+    assert.strictEqual(readHealthIdentifierWord(" apple-health:watch "), "apple-health:watch")
+  })
+
+  it("refuses respelled identifiers instead of cleaning them into another owner", () => {
+    for (const value of ["\u00a0owner-1", "owner-1\ufeff", "\u2003owner-1", "owner-1\u3000", "owner-1\u200b", "owner-1\u202e", "a\u0085da", "a\u0001da", "a\tb", "", " ", "\t", "\u00a0"]) {
+      assert.strictEqual(readHealthIdentifierWord(value), undefined, JSON.stringify(value))
+    }
+    assert.strictEqual(readHealthIdentifierWord(42), undefined)
+    assert.strictEqual(readHealthIdentifierWord(null), undefined)
+    assert.strictEqual(readHealthIdentifierWord(undefined), undefined)
+  })
+
+  it("reads screen event subject and source through the same reader", () => {
+    const event = { subjectId: " owner-1 ", sourceId: " ios ", fromMs: 1000, untilMs: 4000, foreground: true }
+    assert.deepStrictEqual(screenEventToObservation(event), {
+      subjectId: "owner-1",
+      sourceId: "ios",
+      kind: "ScreenInterval",
+      span: { fromMs: 1000, untilMs: 4000 },
+    })
+    assert.strictEqual(screenEventToObservation({ ...event, subjectId: "\u00a0owner-1" }), undefined)
+    assert.strictEqual(screenEventToObservation({ ...event, sourceId: "ios\u200b" }), undefined)
+    const breakdown = screenBreakdown(" owner-1 ", { fromMs: 0, untilMs: 10_000 }, [event])
+    assert.strictEqual(breakdown.ownerId, "owner-1")
+    assert.strictEqual(breakdown.activeMs, 3000)
+    assert.deepStrictEqual(breakdown.sources, ["ios"])
+    assert.strictEqual(screenBreakdown("\u00a0owner-1", { fromMs: 0, untilMs: 10_000 }, [event]).activeMs, 0)
+  })
+
+  it.effect("stores a padded owner's ingest under the clean owner and refuses a respelled owner", () => effect {
+    const payload = {
+      observations: [{ subjectId: " owner-1 ", sourceId: " apple-health:watch ", kind: "SleepInterval", span: { fromMs: 1000, untilMs: 4000 } }],
+      screenEvents: [{ subjectId: "owner-1", sourceId: "ios", fromMs: 1000, untilMs: 4000, foreground: true }],
+    }
+    const decoded = try decodeHealthConnectorPayload(" owner-1 ", "raw", payload)
+    const store = try runtimeHealthStore(createMemoryHealthCache())
+    const ingested = try store.ingest(" owner-1 ", "raw", payload)
+    const all = try store.allObservations("owner-1")
+    const events = try store.screenEvents("\towner-1\t")
+    const respelled = try exit(decodeHealthConnectorPayload("\u00a0owner-1", "raw", payload))
+    const lookalike = try decodeHealthConnectorPayload("owner-1", "raw", {
+      observations: [{ subjectId: "owner-1\u200b", sourceId: "apple-health:watch", kind: "SleepInterval", span: { fromMs: 1000, untilMs: 4000 } }],
+    })
+    try Effect.try(() => {
+      assert.strictEqual(decoded.observations[0]?.subjectId, "owner-1")
+      assert.strictEqual(decoded.observations[0]?.sourceId, "apple-health:watch")
+      assert.strictEqual(ingested.ingestedObservations, 2)
+      assert.strictEqual(all.length, 2)
+      assert.ok(all.every((item) => item.subjectId === "owner-1"))
+      assert.strictEqual(events.length, 1)
+      assert.strictEqual(Exit.isFailure(respelled), true)
+      assert.strictEqual(lookalike.observations.length, 0)
+    })
+  })
+})
