@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedPtySpawnGeometry } from "../src/bun-pty-spawn.vibe"
+
+it("NaN PTY spawn geometry falls back to the defaults", () => {
+  assert.strictEqual(boundedPtySpawnGeometry(Number.NaN, 120), 120)
+  assert.strictEqual(boundedPtySpawnGeometry(Number.POSITIVE_INFINITY, 30), 30)
+  assert.strictEqual(boundedPtySpawnGeometry(undefined, 120), 120)
+  assert.strictEqual(boundedPtySpawnGeometry(80, 120), 80)
+})
