@@ -1,0 +1,182 @@
+// spec/agent/conversation/conversations.md, "Story: Fork a conversation at a message without changing the original"; spec/agent/conversation/conversations.md, "A fork copies every message before the chosen one, and only those, before it is listed"
+module node {
+  import { randomUUID } from "node:crypto"
+  import { AgentRuntime, stringToUuid, type Memory, type UUID } from "@elizaos/core"
+  import { conversationStore, type ConversationRecord, type ConversationStore } from "../src/conversation/conversations.vibe"
+  import { forkRoutes, forkService } from "../src/conversation/fork.vibe"
+  import { openDeviceStorage } from "../src/storage/index.vibe"
+  import { scratchDirectory } from "./support/scratch.ts"
+
+  const fresh = (): UUID => randomUUID()
+
+  async function withRuntime<A>(work: (runtime: AgentRuntime, store: ConversationStore, ownerId: UUID) => Promise<A>): Promise<A> {
+    const dir = await scratchDirectory("fork-concurrency")
+    const { adapter, agentId } = await openDeviceStorage({ stateDirectory: dir.file("memory"), persistMemory: false, account: null, embeddingDimensions: 0 })
+    try {
+      const runtime = new AgentRuntime({ agentId, character: { name: "Eliza", bio: [] } })
+      runtime.registerDatabaseAdapter(adapter)
+      await runtime.initialize({ skipMigrations: true })
+      const ownerId = stringToUuid(`device-owner:${agentId}`)
+      const store = conversationStore(runtime, { user: ownerId, world: stringToUuid(`device:${agentId}`) })
+      return await work(runtime, store, ownerId)
+    } finally {
+      await adapter.close()
+      await dir.remove()
+    }
+  }
+
+  async function seedMessages(runtime: AgentRuntime, ownerId: UUID, roomId: UUID, texts: readonly string[]): Promise<UUID[]> {
+    const base = 1_700_000_000_000
+    const memories: Memory[] = texts.map((text, index) => ({
+      id: fresh(), roomId, agentId: runtime.agentId, createdAt: base + index,
+      entityId: index % 2 === 1 ? runtime.agentId : ownerId, content: { text, source: "device" },
+    }))
+    await runtime.adapter.createMemories(memories.map((memory) => ({ memory, tableName: "messages" })))
+    return memories.map((memory) => memory.id as UUID)
+  }
+
+  export async function runConcurrentFinishTest() {
+    return withRuntime(async (runtime, store, ownerId) => {
+      const source = await store.create("Plans")
+      const [_hello, _hi, trip] = await seedMessages(runtime, ownerId, source.roomId, ["hello", "hi there", "plan a trip"])
+
+      // 1. Direct forks.finish() is idempotent when called again after publication.
+      const forks = forkService(runtime, store, ownerId)
+      const begun = await forks.begin(source, { messageId: trip, requestId: "req-idempotent", expectedText: "plan a trip" })
+      if (begun.kind !== "forked") throw new Error(`Expected forked, got ${begun.kind}`)
+      const firstFinish = await forks.finish(begun.fork.id)
+      const secondFinish = await forks.finish(begun.fork.id)
+
+      // 2. Route-level concurrent race on POST /api/conversations/{id}/fork:
+      // R1 runs begin() -> yields before publish(); R2 runs begin() -> sees ForkPending in completed() ->
+      // R1 completes publish() -> R2 enters finish(). Both must return 200 with the same fork id.
+      let releaseR1Publish!: () => void
+      const r1MayPublish = new Promise<void>((resolve) => { releaseR1Publish = resolve })
+      let r1Done!: () => void
+      const r1Finished = new Promise<void>((resolve) => { r1Done = resolve })
+      let publishCalls = 0
+      const interleavedStore: ConversationStore = {
+        ...store,
+        findPending: async (id: string) => {
+          const found = await store.findPending(id)
+          if (found !== undefined) releaseR1Publish()
+          return found
+        },
+        publish: async (id: string) => {
+          publishCalls += 1
+          if (publishCalls === 1) {
+            await r1MayPublish
+            const res = await store.publish(id)
+            r1Done()
+            return res
+          }
+          await r1Finished
+          return store.publish(id)
+        },
+      }
+
+      const [route] = forkRoutes(runtime, interleavedStore, ownerId)
+      const invoke = () => route.handler({
+        parameters: new Map([["id", source.id]]),
+        query: new Map(),
+        headers: new Map(),
+        body: { messageId: trip, requestId: "req-concurrent", expectedText: "plan a trip" },
+        signal: new AbortController().signal,
+      })
+      const [r1, r2] = await Promise.all([invoke(), invoke()])
+      if (r1 instanceof Response || r2 instanceof Response) throw new Error("Unexpected streamed response")
+      const id1 = (r1.body as { conversation?: { id?: string } }).conversation?.id
+      const id2 = (r2.body as { conversation?: { id?: string } }).conversation?.id
+      return {
+        firstFinishId: firstFinish?.id,
+        secondFinishId: secondFinish?.id,
+        r1Status: r1.status,
+        r2Status: r2.status,
+        sameRouteForkId: id1 !== undefined && id1 === id2,
+      }
+    })
+  }
+
+  export async function runIncompletePrefixGuardsTest() {
+    return withRuntime(async (runtime, store, ownerId) => {
+      const forks = forkService(runtime, store, ownerId)
+
+      // Case A: missing boundary message during interrupted pending fork recovery (boundaryId === 0)
+      const srcA = await store.create("CaseA")
+      const [_a0, _a1, boundaryA] = await seedMessages(runtime, ownerId, srcA.roomId, ["m0", "m1", "boundaryA"])
+      const begunA = await forks.begin(srcA, { messageId: boundaryA, requestId: "r-a", expectedText: "boundaryA" })
+      if (begunA.kind !== "forked") throw new Error("Expected pending fork A")
+      const copiesA = await runtime.adapter.getMemories({ roomId: begunA.fork.roomId, tableName: "messages" })
+      await runtime.adapter.deleteMemories(copiesA.map((m) => m.id as UUID))
+      await runtime.adapter.deleteMemories([boundaryA])
+      let missingBoundaryRefused = false
+      try {
+        await forks.begin(srcA, { messageId: boundaryA, requestId: "r-a", expectedText: "boundaryA" })
+      } catch {
+        missingBoundaryRefused = true
+      }
+
+      // Case B: missing prefix message during recovery so reconstructed prefix.length !== prior.copies
+      const srcB = await store.create("CaseB")
+      const [b0, _b1, boundaryB] = await seedMessages(runtime, ownerId, srcB.roomId, ["b0", "b1", "boundaryB"])
+      const begunB = await forks.begin(srcB, { messageId: boundaryB, requestId: "r-b", expectedText: "boundaryB" })
+      if (begunB.kind !== "forked") throw new Error("Expected pending fork B")
+      const copiesB = await runtime.adapter.getMemories({ roomId: begunB.fork.roomId, tableName: "messages" })
+      await runtime.adapter.deleteMemories(copiesB.map((m) => m.id as UUID))
+      await runtime.adapter.deleteMemories([b0])
+      let truncatedPrefixRefused = false
+      try {
+        await forks.begin(srcB, { messageId: boundaryB, requestId: "r-b", expectedText: "boundaryB" })
+      } catch {
+        truncatedPrefixRefused = true
+      }
+
+      // Case C: excess messages already present in pending room (held.length > prior.copies)
+      const srcC = await store.create("CaseC")
+      const [_c0, _c1, boundaryC] = await seedMessages(runtime, ownerId, srcC.roomId, ["c0", "c1", "boundaryC"])
+      const begunC = await forks.begin(srcC, { messageId: boundaryC, requestId: "r-c", expectedText: "boundaryC" })
+      if (begunC.kind !== "forked") throw new Error("Expected pending fork C")
+      await runtime.adapter.createMemories([{
+        tableName: "messages",
+        memory: { id: fresh(), roomId: begunC.fork.roomId, agentId: runtime.agentId, createdAt: 1_700_000_000_999, entityId: ownerId, content: { text: "stray", source: "device" } },
+      }])
+      let excessHeldRefused = false
+      try {
+        await forks.begin(srcC, { messageId: boundaryC, requestId: "r-c", expectedText: "boundaryC" })
+      } catch {
+        excessHeldRefused = true
+      }
+
+      return { missingBoundaryRefused, truncatedPrefixRefused, excessHeldRefused }
+    })
+  }
+}
+
+import { runConcurrentFinishTest, runIncompletePrefixGuardsTest } from node
+import { assert, it } from "@effect/vitest"
+import { host } from "./support/kernel.vibe"
+
+it.effect('Concurrent fork retries with the same requestId publish idempotently without failing (spec/agent/conversation/conversations.md, "A fork starts only at my own message whose stored text is what I saw")', effect () => {
+  const result = try host("concurrent fork finish", () => runConcurrentFinishTest())
+  try Effect.try(() => {
+    assert.deepStrictEqual(result, {
+      firstFinishId: result.firstFinishId,
+      secondFinishId: result.firstFinishId,
+      r1Status: 200,
+      r2Status: 200,
+      sameRouteForkId: true,
+    })
+    assert.isString(result.firstFinishId)
+  })
+}, 60_000)
+
+it.effect('Pending fork recovery refuses missing boundaries, truncated prefixes, and excess copied rows (spec/agent/conversation/conversations.md, "A fork copies every message before the chosen one, and only those, before it is listed")', effect () => {
+  const result = try host("incomplete prefix guards", () => runIncompletePrefixGuardsTest())
+  try Effect.try(() => {
+    assert.deepStrictEqual(result, {
+      missingBoundaryRefused: true,
+      truncatedPrefixRefused: true,
+      excessHeldRefused: true,
+    })
+  })
+}, 60_000)
