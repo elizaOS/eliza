@@ -83,6 +83,10 @@ it.effect(`Drive incremental consent preserves held capabilities and scopes cach
   assert.include(writeCaps, DRIVE_WRITE_CAPABILITY)
   assert.include(writeCaps, "google.gmail.triage")
 
+  assert.deepEqual(
+    driveConsentCapabilitiesFor("read", [" google.basic_identity ", "", "google.basic_identity", " google.drive.read "]),
+    ["google.basic_identity", DRIVE_READ_CAPABILITY],
+  )
   assert.isTrue(driveAccountIsReadable(readAccount))
   assert.isFalse(driveAccountIsWritable(readAccount))
   assert.equal(driveAccountGrantTier(readAccount), "readonly")
