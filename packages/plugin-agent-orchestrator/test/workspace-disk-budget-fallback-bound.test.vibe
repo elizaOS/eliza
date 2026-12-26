@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedWorkspaceDiskBudgetValue } from "../src/workspace.vibe"
+
+it("NaN disk budget falls back to the defaults", () => {
+  assert.strictEqual(boundedWorkspaceDiskBudgetValue(Number.NaN, 10 * 1024 * 1024 * 1024), 10 * 1024 * 1024 * 1024)
+  assert.strictEqual(boundedWorkspaceDiskBudgetValue(Number.POSITIVE_INFINITY, 1024), 1024)
+  assert.strictEqual(boundedWorkspaceDiskBudgetValue(undefined, 1024), 1024)
+  assert.strictEqual(boundedWorkspaceDiskBudgetValue(0, 1024), 0)
+  assert.strictEqual(boundedWorkspaceDiskBudgetValue(2048, 1024), 2048)
+})
