@@ -1,0 +1,15 @@
+// spec/cloud/services/google/drive.md, "Docs v1 and Slides v1 edits require native Workspace files and an exact requiredRevisionId"
+import { assert, it } from "@effect/vitest"
+import { buildDocInsertInlineImage } from "../src/drive/workspace.vibe"
+
+it('keeps a single named inline image dimension (spec/cloud/services/google/drive.md, "Docs v1 and Slides v1 edits require native Workspace files and an exact requiredRevisionId")', () => {
+  assert.deepStrictEqual(buildDocInsertInlineImage(1, "https://example.com/a.png", 120), {
+    insertInlineImage: { uri: "https://example.com/a.png", location: { index: 1 }, objectSize: { width: { magnitude: 120, unit: "PT" } } },
+  })
+  assert.deepStrictEqual(buildDocInsertInlineImage(1, "https://example.com/a.png", undefined, 80), {
+    insertInlineImage: { uri: "https://example.com/a.png", location: { index: 1 }, objectSize: { height: { magnitude: 80, unit: "PT" } } },
+  })
+  assert.deepStrictEqual(buildDocInsertInlineImage(1, "https://example.com/a.png"), {
+    insertInlineImage: { uri: "https://example.com/a.png", location: { index: 1 } },
+  })
+})
