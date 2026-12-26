@@ -33,6 +33,17 @@ export interface RuntimeCapabilityServiceOptions {
   fallback?: ElizaCapabilityRouter
 }
 
+// eslint-disable-next-line no-control-regex
+export function capStrategyText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+const CAPABILITY_ENVIRONMENTS = new Set<string>(["desktop", "node", "server", "browser", "mobile", "unknown"])
+function capStrategyEnvironment(value: string): CapabilityEnvironment {
+  const cleaned = capStrategyText(value)
+  return (CAPABILITY_ENVIRONMENTS.has(cleaned) ? cleaned : "unknown") as CapabilityEnvironment
+}
+
 export class RuntimeCapabilityService extends Service implements ElizaCapabilityRouter {
   static override serviceType = CAPABILITY_ROUTER_SERVICE_TYPE
 
@@ -48,7 +59,7 @@ export class RuntimeCapabilityService extends Service implements ElizaCapability
     options: RuntimeCapabilityServiceOptions = {},
   ) {
     super(runtime)
-    this.strategies = options.strategies ?? []
+    this.strategies = (options.strategies ?? []).map((strategy) => ({ ...strategy, id: capStrategyText(strategy.id), environment: capStrategyEnvironment(strategy.environment) }))
     this.fallback = options.fallback
       ?? new UnavailableCapabilityRouter(
         "unknown",
@@ -93,7 +104,7 @@ export class RuntimeCapabilityService extends Service implements ElizaCapability
   }
 
   setStrategies(strategies: CapabilityStrategy[]): void {
-    this.strategies = strategies
+    this.strategies = strategies.map((strategy) => ({ ...strategy, id: capStrategyText(strategy.id), environment: capStrategyEnvironment(strategy.environment) }))
   }
 
   setFallback(fallback: ElizaCapabilityRouter): void {
