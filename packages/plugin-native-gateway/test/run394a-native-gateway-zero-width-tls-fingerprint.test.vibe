@@ -1,0 +1,26 @@
+import { assert, describe, it } from "@effect/vitest"
+import { discoverGateways, listDiscoveredGateways } from "../src/index.vibe"
+
+describe("gateway zero-width tls fingerprint", () => {
+  it.effect("lists each discovered gateway with the tls fingerprint its zero-width characters hide", effect () => {
+    const endpoint = {
+      stableId: "gw\u2066-1", name: "Local\u200b Eliza\u2069", host: "127.0.0.1\u206a", port: 3000,
+      tlsEnabled: true, tlsFingerprintSha256: "ab\u200b:cd:ef\u2066\u2069\u206a\ufe0f",
+      isLocal: true,
+    }
+    const port = {
+      startDiscovery: async () => ({ gateways: [endpoint, { ...endpoint, stableId: "gw-2", tlsFingerprintSha256: "zz\u2066:ef" }], status: "done" }),
+      getDiscoveredGateways: async () => ({ gateways: [endpoint], status: "done" }),
+    }
+    const discovered = try discoverGateways(undefined, port as never)
+    const listed = try listDiscoveredGateways(port as never)
+    try Effect.try(() => assert.deepStrictEqual(
+      [discovered.gateways[0]?.tlsFingerprintSha256, listed.gateways[0]?.tlsFingerprintSha256],
+      ["ab:cd:ef", "ab:cd:ef"],
+    ))
+      assert.deepStrictEqual(
+        [discovered.gateways[0]?.stableId, discovered.gateways[0]?.name, discovered.gateways[0]?.host, discovered.gateways[1]?.tlsFingerprintSha256],
+        ["gw-1", "Local Eliza", "127.0.0.1", undefined],
+      )
+  })
+})
