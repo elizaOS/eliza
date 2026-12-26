@@ -1,0 +1,24 @@
+import { assert, describe, it } from "@effect/vitest"
+import { createWorkflowDispatchService } from "../src/dispatch.vibe"
+
+describe("createWorkflowDispatchService blank-rendering key", () => {
+  it.effect("dispatches no workflow under an idempotency key that renders as nothing", effect () => {
+    const submitted: string[] = []
+    const service = {
+      effect definitionOf() { return { row: { admission: { version: 1 } } } },
+      effect submit(_workflowId: string, submissionId: string) {
+        submitted.push(submissionId)
+        return { fresh: true, run: { id: "run-1" } }
+      },
+      effect launch() { return undefined },
+    }
+    const dispatch = createWorkflowDispatchService(() => service as never)
+    try tryPromise(() => dispatch.execute("workflow-1", {}, { idempotencyKey: "\u200b" }))
+    try tryPromise(() => dispatch.execute("workflow-1", {}, { idempotencyKey: "\u00ad\ufe0f" }))
+    try Effect.try(() => {
+      assert.strictEqual(submitted.length, 2)
+      assert.notStrictEqual(submitted[0], "dispatch:\u200b")
+      assert.notStrictEqual(submitted[1], "dispatch:\u00ad\ufe0f")
+    })
+  })
+})
