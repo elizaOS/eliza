@@ -270,16 +270,22 @@ export function normalizeDiscordMessageText(
   if (typeof input === "string") return toWellFormedUnicode(input)
   if (input === null || input === undefined) return ""
 
+  const depthLimit = Number.isSafeInteger(maxDepth) && maxDepth >= 0
+    ? Math.min(maxDepth, MAX_DISCORD_STRUCTURED_TEXT_DEPTH)
+    : MAX_DISCORD_STRUCTURED_TEXT_DEPTH
+  const nodeLimit = Number.isSafeInteger(maxNodes) && maxNodes >= 1
+    ? Math.min(maxNodes, MAX_DISCORD_STRUCTURED_TEXT_NODES)
+    : MAX_DISCORD_STRUCTURED_TEXT_NODES
   const visited = new WeakSet<object>()
   const parts: string[] = []
   let nodesSeen = 0
 
   const stack: Array<{ readonly value: unknown; readonly depth: number }> = [{ value: input, depth: 0 }]
-  while (stack.length > 0 && nodesSeen < maxNodes) {
+  while (stack.length > 0 && nodesSeen < nodeLimit) {
     const current = stack.pop()
     if (!current) break
     const { value, depth } = current
-    if (depth > maxDepth) continue
+    if (depth > depthLimit) continue
     nodesSeen += 1
 
     if (typeof value === "string") {
@@ -297,16 +303,16 @@ export function normalizeDiscordMessageText(
       continue
     }
     const rec = value as Record<string, unknown>
-    if (Array.isArray(rec.parts)) {
-      for (let i = rec.parts.length - 1; i >= 0; i -= 1) {
-        stack.push({ value: rec.parts[i], depth: depth + 1 })
-      }
+    if (typeof rec.text === "string" && rec.text.length > 0) {
+      stack.push({ value: rec.text, depth: depth + 1 })
     }
     if (rec.content !== undefined) {
       stack.push({ value: rec.content, depth: depth + 1 })
     }
-    if (typeof rec.text === "string" && rec.text.length > 0) {
-      parts.push(rec.text)
+    if (Array.isArray(rec.parts)) {
+      for (let i = rec.parts.length - 1; i >= 0; i -= 1) {
+        stack.push({ value: rec.parts[i], depth: depth + 1 })
+      }
     }
   }
 

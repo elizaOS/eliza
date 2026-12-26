@@ -1,0 +1,21 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeDiscordMessageText } from "../src/messaging.vibe"
+
+it("structured Discord text keeps field order and its safety bounds", () => {
+  assert.strictEqual(
+    normalizeDiscordMessageText({ parts: ["P1", "P2"], content: "C", text: "T" }),
+    "P1\nP2\nC\nT",
+  )
+  assert.strictEqual(normalizeDiscordMessageText({ text: "hello" }, 32, Number.NaN), "hello")
+  let deep: Record<string, unknown> = { text: "leaf" }
+  for (let i = 0; i < 60; i += 1) deep = { content: deep }
+  assert.strictEqual(normalizeDiscordMessageText(deep, Number.NaN), "")
+  assert.strictEqual(normalizeDiscordMessageText(deep, Number.POSITIVE_INFINITY), "")
+  const wide = normalizeDiscordMessageText(
+    Array.from({ length: 5000 }, () => "x"),
+    32,
+    Number.POSITIVE_INFINITY,
+  )
+  assert.isTrue(wide.split("\n").length <= 1024)
+  assert.strictEqual(normalizeDiscordMessageText({ parts: ["a", "b", "c"] }, 32, 2), "a")
+})
