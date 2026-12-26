@@ -1,0 +1,21 @@
+// spec/nativeActivityTracker/index.md, "Only a valid line from the current collector is an observation"
+import { assert, it } from "@effect/vitest"
+import {
+  activityCollectorMachine,
+  parseCollectorLine,
+  startActivityCollector,
+  stopActivityCollector,
+} from "../src/index.vibe"
+
+it.effect("a collector line stamped before the epoch or idle for negative time is no observation (spec/nativeActivityTracker/index.md, \"Only a valid line from the current collector is an observation\")", effect () => {
+  provide activityCollectorMachine() {
+    const started = try startActivityCollector("MacCollector", true)
+    const negativeIdle = try parseCollectorLine('{"ts":1714000000000,"event":"hid_idle","idleSeconds":-1}', started.generation)
+    const negativeStamp = try parseCollectorLine('{"ts":-5,"event":"activate","bundleId":"com.apple.Safari","appName":"Safari"}', started.generation)
+    const zeroIdle = try parseCollectorLine('{"ts":1714000000000,"event":"hid_idle","idleSeconds":0}', started.generation)
+    try stopActivityCollector()
+    assert.isTrue(Option.isNone(negativeIdle))
+    assert.isTrue(Option.isNone(negativeStamp))
+    assert.isTrue(Option.isSome(zeroIdle))
+  }
+})
