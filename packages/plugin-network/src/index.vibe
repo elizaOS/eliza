@@ -91,9 +91,9 @@ function isoDay(value: number): string | null { return value < 0 ? null : new Da
 function given(value: MaybeText): string | undefined { return value.tag === "SomeText" ? value.given : undefined }
 function cue(text: string): AvailabilityCue {
   if (/\b(?:travel(?:ing|ling)?|out of town|away)\b/i.test(text)) return "TravelCue"
-  if (/\b(?:pause|stop matching|take a break)\b/i.test(text)) return "PauseCue"
+  if (/\b(?:paus(?:e|ed|ing)|stop matching|tak(?:e|ing) a break)\b/i.test(text)) return "PauseCue"
   if (/\b(?:busy|swamped|booked|unavailable)\b/i.test(text)) return "BusyCue"
-  if (/\b(?:open|available|resume|back)\b/i.test(text)) return "OpenCue"
+  if (/\b(?:open|available|resum(?:e|ed|ing)|back)\b/i.test(text)) return "OpenCue"
   return "NoCue"
 }
 
