@@ -494,11 +494,15 @@ export class VideoService extends Service {
     const onDisk = await readCachedBytes(cacheDir, key)
     if (onDisk !== undefined && onDisk.byteLength > 0) {
       const existing = this.#sessions.get(key)
-      if (existing === undefined) {
+      const existingPhase = existing === undefined
+        ? undefined
+        : await existing.state().then((state) => state.phase).catch(() => undefined)
+      if (existingPhase !== "VideoArtifactReady" && existingPhase !== "ProcessingVideo") {
         const recovered = new VideoRunSession()
         await recovered.begin({ sourceRef, job, formatName, sourceAllowed: true })
         await recovered.publish({ sourceRef, job, formatName, artifactRef: key, verified: true })
         this.#sessions.set(key, recovered)
+        if (existing !== undefined) await existing.dispose().catch(() => undefined)
       }
       this.#committedBytes.set(key, onDisk)
       return Uint8Array.from(onDisk)
