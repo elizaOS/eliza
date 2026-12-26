@@ -77,24 +77,59 @@ export interface SensitiveRequestDispatchRegistry {
   list(): SensitiveRequestDeliveryAdapter[]
 }
 
+module probe {
+  export function checkSupportsChannel(
+    fn: (channelId: string | undefined, runtime: unknown) => boolean,
+    channelId: string | undefined,
+    runtime: unknown,
+  ): boolean {
+    try {
+      return fn(channelId, runtime) !== false
+    } catch {
+      return false
+    }
+  }
+}
+import { checkSupportsChannel } from probe
+
+function isValidTarget(target: unknown): target is DeliveryTarget {
+  return typeof target === "string" && target.trim().length > 0
+}
+
+function isValidAdapter(adapter: unknown): adapter is SensitiveRequestDeliveryAdapter {
+  if (typeof adapter !== "object" || adapter === null || Array.isArray(adapter)) {
+    return false
+  }
+  const candidate = adapter as Record<string, unknown>
+  if (!isValidTarget(candidate.target)) return false
+  if (typeof candidate.deliver !== "function") return false
+  if (candidate.supportsChannel !== undefined && typeof candidate.supportsChannel !== "function") {
+    return false
+  }
+  return true
+}
+
 export function createSensitiveRequestDispatchRegistry(): SensitiveRequestDispatchRegistry {
   const adapters = new Map<DeliveryTarget, SensitiveRequestDeliveryAdapter[]>()
   const emptyAdapters: readonly SensitiveRequestDeliveryAdapter[] = []
   const listFor = (
     target: DeliveryTarget,
-  ): readonly SensitiveRequestDeliveryAdapter[] => adapters.get(target) ?? emptyAdapters
+  ): readonly SensitiveRequestDeliveryAdapter[] => (isValidTarget(target) ? (adapters.get(target) ?? emptyAdapters) : emptyAdapters)
 
   return {
     register(adapter) {
-      let arr = adapters.get(adapter.target)
+      if (!isValidAdapter(adapter)) return
+      const target = adapter.target
+      let arr = adapters.get(target)
       if (!arr) {
         arr = []
-        adapters.set(adapter.target, arr)
+        adapters.set(target, arr)
       }
 
       if (!arr.includes(adapter)) arr.push(adapter)
     },
     unregister(target) {
+      if (!isValidTarget(target)) return
       adapters.delete(target)
     },
     get(target) {
@@ -104,7 +139,10 @@ export function createSensitiveRequestDispatchRegistry(): SensitiveRequestDispat
     resolve(target, channelId, runtime) {
       const arr = listFor(target)
       for (const adapter of arr) {
-        if (adapter.supportsChannel?.(channelId, runtime) !== false) {
+        if (typeof adapter.supportsChannel !== "function") {
+          return adapter
+        }
+        if (checkSupportsChannel(adapter.supportsChannel, channelId, runtime)) {
           return adapter
         }
       }
@@ -121,6 +159,7 @@ export class SensitiveRequestDispatchRegistryService extends Service implements 
   override capabilityDescription = "Sensitive-request delivery adapter registry"
 
   private readonly registry = createSensitiveRequestDispatchRegistry()
+  private readonly registeredTargets = new Set<DeliveryTarget>()
 
   static override async start(
     _runtime: IAgentRuntime,
@@ -129,17 +168,23 @@ export class SensitiveRequestDispatchRegistryService extends Service implements 
   }
 
   override async stop(): Promise<void> {
-    for (const adapter of this.registry.list()) {
-      this.registry.unregister(adapter.target)
+    for (const target of this.registeredTargets) {
+      this.registry.unregister(target)
     }
+    this.registeredTargets.clear()
   }
 
   register(adapter: SensitiveRequestDeliveryAdapter): void {
+    if (!isValidAdapter(adapter)) return
+    const target = adapter.target
     this.registry.register(adapter)
+    this.registeredTargets.add(target)
   }
 
   unregister(target: DeliveryTarget): void {
+    if (!isValidTarget(target)) return
     this.registry.unregister(target)
+    this.registeredTargets.delete(target)
   }
 
   get(target: DeliveryTarget): SensitiveRequestDeliveryAdapter | undefined {
