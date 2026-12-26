@@ -11,7 +11,7 @@ import {
 import { mapsModule, mapsPlugin } from "../src/index.vibe"
 import { addressArea, createMapsPlugin, phonePositionProvider } from "../src/plugin.vibe"
 import { mapsNavigationRelay, type MapsDeviceNavigation } from "../src/relay.vibe"
-import { AgentSavedPlace, type AgentSavedPlaceStore } from "../src/saves.vibe"
+import { agentSaves, AgentSavedPlace, type AgentSavedPlaceStore } from "../src/saves.vibe"
 import { mapsService, type MapsCloudLink } from "../src/service.vibe"
 
 const ferry = { latitude: 37.7955, longitude: -122.3937 }
@@ -765,6 +765,36 @@ it.effect('Keep my saved places safe on this phone: saving the same place again 
     try Effect.try(() => assert.deepStrictEqual({ sameId: first.id === again.id, labels: listed.map((item) => item.label), refused: refused.code, kept },
       { sameId: true, labels: ["Ferry Building", "Pin"], refused: "storage", kept: "{\"version\":2}" }))
   }
+})
+
+it.effect('Refuse a saved place that cannot be read back, so one bad save cannot make every saved place unreadable (spec/maps/savedPlaces.md, "Story: Keep my saved places safe on this phone")', effect () => {
+  const documents = new Map<string, { readonly revision: number; readonly text: string }>()
+  const store: AgentSavedPlaceStore = {
+    read: (owner) => sync(() => documents.get(owner)),
+    write: (owner, expected, text) => sync(() => {
+      const current = documents.get(owner)
+      if (current?.revision !== expected) return false
+      documents.set(owner, { revision: (current?.revision ?? 0) + 1, text })
+      return true
+    }),
+  }
+  const saves = agentSaves(store)
+  const refused = try Effect.flip(saves.save("owner", {
+    provider: "eliza-cloud", providerPlaceId: "nowhere", name: "Nowhere",
+    coordinates: { latitude: Number.NaN, longitude: 0 },
+  }))
+  try Effect.try(() => {
+    assert.strictEqual(refused.code, "invalid-response")
+    assert.strictEqual(documents.size, 0)
+  })
+  const saved = try saves.save("owner", {
+    provider: "eliza-cloud", providerPlaceId: "ferry", name: "Ferry Building", coordinates: ferry,
+  }, "Ferry")
+  const listed = try saves.list("owner")
+  try Effect.try(() => assert.deepStrictEqual(
+    { label: saved.savedPlace.label, listed: listed.map((kept) => kept.label) },
+    { label: "Ferry", listed: ["Ferry"] },
+  ))
 })
 
 function linkFake(offered: unknown = offer) {
