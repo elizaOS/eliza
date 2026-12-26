@@ -296,3 +296,53 @@ it.live('Reject corrupt manifests, symlink escapes, missing closure dependencies
     },
   ))
 })
+
+it.live('Closure tolerates a guarded dynamic import, stages the exports-array fallback Node loads, a failed build leaves no partial output, and the compiler descriptor binds by content not key order (spec/workflow/worker.md, "Producer, package and installed tree must each prove their own identity")', effect () => {
+  const dir = try acquireRelease(promise(() => scratchDir()), (made) => promise(() => made.remove()))
+  try promise(() => writeFiles(dir.path, {
+    ...baseWorkerFiles('import "./protocol.js"\nimport "arr-dep"\nimport "space-dep"\ntry { await import("missing-optional-pkg") } catch {}\n'),
+    "node_modules/arr-dep/package.json": JSON.stringify({ name: "arr-dep", version: "1.0.0", type: "module", exports: { ".": ["../outside.js", "./index.js"] } }),
+    "node_modules/arr-dep/index.js": "export const ok = 1\n",
+    "node_modules/outside.js": "export const bad = 1\n",
+    "node_modules/space-dep/package.json": JSON.stringify({ name: "space-dep", version: "1.0.0", type: "module", main: "./my file.js" }),
+    "node_modules/space-dep/my file.js": "export const spaced = 1\n",
+  }))
+  const closure = try workerArtifactClosure(dir.path)
+  const paths = closure.entries.map((entry) => entry.path)
+  const identity = { sourceStampSha256: "9".repeat(64), lockSha256: "8".repeat(64) }
+  const outDir = try Effect.try(() => childPath(dir.path, "out-retry"))
+  const failedProv = try workerProvenance()
+  const failedBuild = try Effect.flip(failedProv.build({ packageDir: dir.path, outputDir: outDir, identity, observeIdentity: () => succeed(identity) }))
+  try promise(() => writeFiles(dir.path, { "dist/src/worker/main.js": 'import "./protocol.js"\nimport "arr-dep"\ntry { await import("missing-optional-pkg") } catch {}\n' }))
+  const retryProv = try workerProvenance()
+  const built = try retryProv.build({ packageDir: dir.path, outputDir: outDir, identity, observeIdentity: () => succeed(identity) })
+  const manifestRaw = try promise(() => readText(childPath(outDir, "manifest.json")))
+  const manifest = try Effect.try(() => JSON.parse(manifestRaw) as { compiler: { compilerModule: string; engineDeclaration: string; declarationFiles: number; packages: Record<string, string> }; files: Record<string, string> })
+  const reordered = JSON.stringify({
+    packages: manifest.compiler.packages,
+    declarationFiles: manifest.compiler.declarationFiles,
+    engineDeclaration: manifest.compiler.engineDeclaration,
+    compilerModule: manifest.compiler.compilerModule,
+  }, null, 2) + "\n"
+  try promise(() => writeFiles(outDir, {
+    "compiler/compiler.json": reordered,
+    "manifest.json": JSON.stringify({ ...manifest, files: { ...manifest.files, "compiler/compiler.json": sha256Text(reordered) } }, null, 2) + "\n",
+  }))
+  const verified = try verifyWorkerArtifact(outDir, identity)
+  try Effect.try(() => assert.deepStrictEqual(
+    {
+      stagesArrayFallback: paths.includes("node_modules/arr-dep/index.js"),
+      stagesNoOutsideFile: paths.some((path) => path.includes("outside.js")),
+      failedBuildRefused: failedBuild instanceof WorkerArtifactRefused,
+      retryPhase: built.phase,
+      verifiedFiles: verified.files.length > 0,
+    },
+    {
+      stagesArrayFallback: true,
+      stagesNoOutsideFile: false,
+      failedBuildRefused: true,
+      retryPhase: "WorkerBuilt",
+      verifiedFiles: true,
+    },
+  ))
+})
