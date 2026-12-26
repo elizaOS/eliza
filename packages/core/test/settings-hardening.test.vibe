@@ -1,0 +1,147 @@
+import { assert, it } from "@effect/vitest"
+import {
+  decryptObjectValuesOrThrow,
+  decryptStringValueOrThrow,
+  encryptObjectValuesOrThrow,
+  encryptStringValueOrThrow,
+  envelopeKind,
+  saltWorldSettingsOrThrow,
+  unsaltWorldSettingsOrThrow,
+  updateWorldSettingsPromise,
+} from "../src/settings.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+import type { Setting, WorldSettings } from "../src/types/settings.vibe"
+
+module node {
+  /** @throws {never} */
+  export function makeProtoRecord<T>(key: string, value: T): Record<string, T> {
+    const obj: Record<string, T> = {}
+    Object.defineProperty(obj, key, {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
+    return obj
+  }
+
+  /** @throws {never} */
+  export function hasOwnKey(obj: object, key: string): boolean {
+    return Object.hasOwn(obj, key)
+  }
+
+  /** @throws {never} */
+  export function getOwnValue(obj: Record<string, unknown>, key: string): unknown {
+    return Object.getOwnPropertyDescriptor(obj, key)?.value
+  }
+}
+
+import { getOwnValue, hasOwnKey, makeProtoRecord } from node
+
+it.live("settings hardening: strict v2 envelope validation, own-property __proto__ keys, non-array settings extraction, and immutable world updates", () =>
+  Effect.promise(async () => {
+    const salt = "settings-hardening-test-salt-01"
+
+    // 1. Whitespace-padded or space-containing v2-like plaintext is NOT misclassified as AuthenticatedGcm
+    const spacedV2 = "v2:00 112233445566778899aabb:aabb:00112233445566778899aabbccddeeff"
+    const trailingV2 = "v2:00112233445566778899aabb:aabb:00112233445566778899aabbccddeeff   "
+    assert.strictEqual(envelopeKind(spacedV2), "Plaintext")
+    assert.strictEqual(envelopeKind(trailingV2), "Plaintext")
+
+    const encSpaced = encryptStringValueOrThrow(spacedV2, salt)
+    assert.notStrictEqual(encSpaced, spacedV2)
+    assert.strictEqual(envelopeKind(encSpaced), "AuthenticatedGcm")
+    assert.strictEqual(decryptStringValueOrThrow(encSpaced, salt), spacedV2)
+
+    const encTrailing = encryptStringValueOrThrow(trailingV2, salt)
+    assert.notStrictEqual(encTrailing, trailingV2)
+    assert.strictEqual(decryptStringValueOrThrow(encTrailing, salt), trailingV2)
+
+    // 2. __proto__ keys in encryptObjectValues/decryptObjectValues and saltWorldSettings stay own properties
+    const rawSecrets = makeProtoRecord<string | number | boolean>("__proto__", "secret-proto-value")
+    const encSecrets = encryptObjectValuesOrThrow(rawSecrets, salt)
+    assert.strictEqual(hasOwnKey(encSecrets, "__proto__"), true)
+    assert.strictEqual(Object.getPrototypeOf(encSecrets), Object.prototype)
+    const encProtoVal = getOwnValue(encSecrets as Record<string, unknown>, "__proto__")
+    assert.strictEqual(typeof encProtoVal, "string")
+    assert.notStrictEqual(encProtoVal, "secret-proto-value")
+
+    const decSecrets = decryptObjectValuesOrThrow(encSecrets, salt)
+    assert.strictEqual(hasOwnKey(decSecrets, "__proto__"), true)
+    assert.strictEqual(getOwnValue(decSecrets as Record<string, unknown>, "__proto__"), "secret-proto-value")
+
+    const protoSetting: Setting = {
+      name: "__proto__",
+      description: "proto key",
+      usageDescription: "",
+      value: "top-secret",
+      required: false,
+      secret: true,
+      dependsOn: [],
+    }
+    const worldSettings = makeProtoRecord<Setting>("__proto__", protoSetting) as unknown as WorldSettings
+    const saltedWorld = saltWorldSettingsOrThrow(worldSettings, salt)
+    assert.strictEqual(hasOwnKey(saltedWorld as object, "__proto__"), true)
+    assert.strictEqual(Object.getPrototypeOf(saltedWorld), Object.prototype)
+    const unsaltedWorld = unsaltWorldSettingsOrThrow(saltedWorld, salt)
+    const restored = getOwnValue(unsaltedWorld as unknown as Record<string, unknown>, "__proto__") as Setting
+    assert.strictEqual(restored.value, "top-secret")
+
+    // 3. Array-valued .settings wrapper does not swallow sibling Setting entries
+    const mixed = {
+      settings: ["not-a-record"],
+      API_KEY: {
+        name: "API_KEY",
+        description: "key",
+        usageDescription: "",
+        value: "live-key",
+        required: true,
+        secret: true,
+        dependsOn: [],
+      },
+    } as unknown as WorldSettings
+    const saltedMixed = saltWorldSettingsOrThrow(mixed, salt)
+    assert.strictEqual(Array.isArray((saltedMixed as Record<string, unknown>).settings), false)
+    const unsaltedMixed = unsaltWorldSettingsOrThrow(saltedMixed, salt) as unknown as Record<string, Setting>
+    assert.strictEqual(unsaltedMixed.API_KEY.value, "live-key")
+
+    // 4. updateWorldSettings does not mutate caller world.metadata in place if updateWorld fails
+    const originalMetadata: Record<string, unknown> = { untouched: true }
+    const fakeWorld = {
+      id: "00000000-0000-0000-0000-000000000001",
+      name: "TestWorld",
+      agentId: "00000000-0000-0000-0000-000000000002",
+      messageServerId: "srv-1",
+      metadata: originalMetadata,
+    }
+    let receivedSettings: unknown = undefined
+    const fakeRuntime = {
+      agentId: "00000000-0000-0000-0000-000000000002",
+      getWorld: async () => fakeWorld,
+      updateWorld: async (w: { metadata?: Record<string, unknown> }) => {
+        receivedSettings = w.metadata?.settings
+        throw new Error("persist failed")
+      },
+    } as unknown as IAgentRuntime
+
+    let threw = false
+    try {
+      await updateWorldSettingsPromise(fakeRuntime, "srv-1", {
+        TOKEN: {
+          name: "TOKEN",
+          description: "token",
+          usageDescription: "",
+          value: "abc",
+          required: false,
+          secret: true,
+          dependsOn: [],
+        },
+      } as unknown as WorldSettings)
+    } catch {
+      threw = true
+    }
+    assert.strictEqual(threw, true)
+    assert.notStrictEqual(receivedSettings, undefined)
+    assert.strictEqual(originalMetadata.settings, undefined)
+  }),
+)
