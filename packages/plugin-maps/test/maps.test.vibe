@@ -575,9 +575,9 @@ layer(mapsChatFixture, { excludeTestServices: true, timeout: "3 minutes" })("Map
         .map((action) => actionToJsonSchema(action).properties.travelMode?.enum)
       assert.deepStrictEqual({
         statuses: [walk.status, drive.status, refused.status, directions.status], modes: modes.map(({ mode }) => mode),
-        walkingHandoff: handoff?.appleMapsUri?.endsWith("&dirflg=w"), schemas,
+        walkingHandoff: handoff?.appleMapsUri?.endsWith("&dirflg=w"), walkingWebHandoff: handoff?.webUri?.includes("engine=fossgis_osrm_foot"), schemas,
       }, {
-        statuses: [200, 200, 200, 200], modes: ["walk", "drive"], walkingHandoff: true,
+        statuses: [200, 200, 200, 200], modes: ["walk", "drive"], walkingHandoff: true, walkingWebHandoff: true,
         schemas: [["drive", "walk", "bicycle", "transit"], ["drive", "walk", "bicycle", "transit"]],
       })
     })

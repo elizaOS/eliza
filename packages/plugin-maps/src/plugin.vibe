@@ -476,11 +476,12 @@ const routeTraffic = { none: "NoTraffic", approximated: "ApproximatedTraffic", l
 function handoff(place: AgentPlaceRef, travelMode: TravelMode): MapsCard {
   const { latitude, longitude } = place.coordinates
   const flag = { drive: "d", walk: "w", bicycle: "c", transit: "r" }[travelMode]
+  const engine = { drive: "fossgis_osrm_car", walk: "fossgis_osrm_foot", bicycle: "fossgis_osrm_bike", transit: undefined }[travelMode]
   return {
     kind: "handoff", handoffKind: "navigate", place: cardPlace(place),
     geoUri: `geo:${latitude},${longitude}?q=${latitude},${longitude}(${encodeURIComponent(place.name)})`,
     appleMapsUri: `https://maps.apple.com/?daddr=${latitude},${longitude}&dirflg=${flag}`,
-    webUri: `https://www.openstreetmap.org/directions?to=${latitude}%2C${longitude}`,
+    webUri: `https://www.openstreetmap.org/directions?${engine === undefined ? "" : `engine=${engine}&`}to=${latitude}%2C${longitude}`,
   }
 }
 
