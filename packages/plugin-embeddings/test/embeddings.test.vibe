@@ -752,4 +752,27 @@ describe('Confidential inference, bounded fallback, HTTP diagnostics, and cancel
       await server.close()
     }
   })
+  it('bounds an oversized successful primary reply and falls back instead of parsing it in full (spec/embeddings/index.md, "A failed primary can use a configured fallback once")', async () => {
+    const server = await startEmbeddingServer((captured, _req, res) => {
+      res.writeHead(200, { "content-type": "application/json" })
+      const vector = Array.from({ length: 384 }, (_v, i) => (i === 0 ? 1 : 0))
+      if (captured.path === "/embeddings") {
+        res.end(JSON.stringify({ data: [{ index: 0, embedding: vector }], padding: "x".repeat(8_000_000) }))
+        return
+      }
+      res.end(JSON.stringify({ data: [{ index: 0, embedding: vector }] }))
+    })
+    try {
+      const { runtime } = makeRuntime({
+        EMBEDDING_BASE_URL: server.baseUrl,
+        EMBEDDING_DIMENSIONS: "384",
+        EMBEDDING_FALLBACK_BASE_URL: `${server.baseUrl}/fallback`,
+      })
+      const vector = await handleTextEmbedding(runtime, "hello")
+      assert.strictEqual(vector[0], 1)
+      assert.deepStrictEqual(server.requests.map((r) => r.path), ["/embeddings", "/fallback/embeddings"])
+    } finally {
+      await server.close()
+    }
+  })
 })
