@@ -260,6 +260,7 @@ import {
   estimateTextTokens,
   forwardableSubAgentEnv,
   generateDefaultAcceptanceCriteria,
+  isLoopbackRemoteAddress,
   laneReadiness,
   listBuiltApps,
   looksLikePersonalAssistantTask,
@@ -661,6 +662,11 @@ it.effect('ACP session admission enforces concurrency caps, priority-FIFO aging 
     assert.strictEqual(tokenOk, true)
     assert.strictEqual(tokenBad, false)
     assert.strictEqual(ssrfBlocked, "blocked")
+    assert.strictEqual(isLoopbackRemoteAddress("127.0.0.2"), true)
+    assert.strictEqual(isLoopbackRemoteAddress("::ffff:127.0.0.2"), true)
+    assert.strictEqual(isLoopbackRemoteAddress("0:0:0:0:0:0:0:1"), true)
+    assert.strictEqual(isLoopbackRemoteAddress("::"), false)
+    assert.strictEqual(isLoopbackRemoteAddress("192.168.1.1"), false)
     assert.strictEqual(ssrfIpv6MappedBlocked, "blocked")
     assert.strictEqual(ssrfIpv6LinkLocalBlocked, "blocked")
     assert.strictEqual(ssrfNat64Blocked, "blocked")
