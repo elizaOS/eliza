@@ -60,7 +60,7 @@ export function isDeviceStepBarrier(step: PhoneStep): boolean {
 }
 
 export function nextParallelWaveIndices(steps: readonly PhoneStep[], startIndex: number, completedIds: ReadonlySet<string>): readonly number[] {
-  if (startIndex >= steps.length) return []
+  if (!Number.isSafeInteger(startIndex) || startIndex < 0 || startIndex >= steps.length) return []
   const first = steps[startIndex]
   const firstApproval = isDeviceStepBarrier(first)
   const firstControl = first.kind === "If"
