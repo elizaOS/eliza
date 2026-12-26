@@ -252,7 +252,8 @@ effect function parseTrajectorySemanticStageWithState(
   const endedAt = try requiredFiniteNumber(record, "endedAt")
   const latencyMs = try requiredFiniteNumber(record, "latencyMs")
   if (endedAt < startedAt) throw invalidSemanticStage("endedAt", endedAt)
-  if (latencyMs !== endedAt - startedAt) {
+  const elapsedMs = endedAt - startedAt
+  if (Math.abs(latencyMs - elapsedMs) > 1e-6 * Math.max(1, Math.abs(elapsedMs))) {
     throw invalidSemanticStage("latencyMs", latencyMs)
   }
   const iteration = try optionalNonNegativeInteger(record, "iteration")
