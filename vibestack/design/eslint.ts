@@ -109,7 +109,7 @@ export function designSystem<Plugin>({ tailwind, tokens, entryPoint }: { tailwin
     files: ["**/*.tsx", "**/cn.ts"],
     ignores: ["**/test/**", "**/deploy/**", "**/*.config.ts", "**/alchemy.run.ts"],
     plugins: { "better-tailwindcss": tailwind },
-    settings: { "better-tailwindcss": { entryPoint } },
+    settings: { "better-tailwindcss": { entryPoint: entryPoint.trim() } },
     rules: {
       "better-tailwindcss/no-unknown-classes": "error" as const,
       "better-tailwindcss/no-conflicting-classes": "error" as const,
