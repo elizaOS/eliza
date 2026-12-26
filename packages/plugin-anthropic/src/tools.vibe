@@ -12,6 +12,7 @@ import {
   anthropicStrictToolsAllowed,
 } from "../gen/anthropic.effect.vibe"
 import type { AnthropicCacheControl } from "./config.vibe"
+import { readAnthropicIdentifierWord } from "./identifier-words.vibe"
 
 export const ANTHROPIC_MAX_STRICT_TOOLS = 20
 export const ANTHROPIC_MAX_STRICT_TOOL_OPTIONAL_PARAMS = 24
@@ -159,8 +160,8 @@ function readExplicitCacheControl(tool: Record<string, unknown>): AnthropicCache
   const providerOptions = isRecord(tool.providerOptions) ? tool.providerOptions : undefined
   const anthropic = providerOptions && isRecord(providerOptions.anthropic) ? providerOptions.anthropic : undefined
   const cacheControl = anthropic && isRecord(anthropic.cacheControl) ? anthropic.cacheControl : undefined
-  if (!cacheControl || cacheControl.type !== "ephemeral") return undefined
-  return cacheControl.ttl === "1h" ? { type: "ephemeral", ttl: "1h" } : { type: "ephemeral" }
+  if (!cacheControl || readAnthropicIdentifierWord(cacheControl.type) !== "ephemeral") return undefined
+  return readAnthropicIdentifierWord(cacheControl.ttl) === "1h" ? { type: "ephemeral", ttl: "1h" } : { type: "ephemeral" }
 }
 
 effect function sanitizeSdkToolEffect(
@@ -299,8 +300,8 @@ export effect function readToolSetEffect(
   for (const [, rawTool] of entries) {
     if (!isRecord(rawTool)) continue
     const nameField = try readOwnDataDescriptor(rawTool, "name", "ANTHROPIC_UNSAFE_TOOL_FIELD", "name")
-    if (nameField.present && typeof nameField.value === "string" && nameField.value.length > 0) {
-      namedKeys.add(nameField.value)
+    if (nameField.present && readAnthropicIdentifierWord(nameField.value) !== undefined) {
+      namedKeys.add(nameField.value as string)
     }
   }
 
@@ -327,7 +328,7 @@ export effect function readToolSetEffect(
       continue
     }
     const nameField = try readOwnDataDescriptor(rawTool, "name", "ANTHROPIC_UNSAFE_TOOL_FIELD", "name")
-    const name = nameField.present && typeof nameField.value === "string" ? nameField.value : ""
+    const name = nameField.present ? readAnthropicIdentifierWord(nameField.value) ?? "" : ""
     if (name) {
       sawNamedTool = true
       const parametersField = try readOwnDataDescriptor(rawTool, "parameters", "ANTHROPIC_UNSAFE_TOOL_FIELD", "parameters")
@@ -359,7 +360,7 @@ export effect function readToolSetEffect(
         ...(strictField.present && strictField.value === true ? { strict: true } : {}),
         ...(explicitCache ? { cacheControl: explicitCache } : {}),
       })
-    } else if (!isArr && !namedKeys.has(origKey)) {
+    } else if (!isArr && !namedKeys.has(origKey) && readAnthropicIdentifierWord(origKey) !== undefined) {
       const sanitizedKey = toWellFormedUnicode(origKey)
       const claimed = try claimKey(sanitizedKey, origKey)
       const parsed = try sanitizeSdkToolEffect(rawTool)
@@ -423,23 +424,24 @@ export function readToolChoice(value: GenerateTextParams["toolChoice"]): Anthrop
   }
   if (!isRecord(value)) return undefined
   const rec = value as Record<string, unknown>
-  if (rec.type === "tool" && typeof rec.name === "string") {
-    return { type: "tool", name: toWellFormedUnicode(rec.name) }
+  if (rec.type === "tool") {
+    const name = readAnthropicIdentifierWord(rec.name)
+    return name !== undefined ? { type: "tool", name: toWellFormedUnicode(name) } : undefined
   }
-  if (rec.type === "function" && isRecord(rec.function) && typeof rec.function.name === "string") {
-    return { type: "tool", name: toWellFormedUnicode(rec.function.name) }
+  if (rec.type === "function" && isRecord(rec.function)) {
+    const name = readAnthropicIdentifierWord(rec.function.name)
+    return name !== undefined ? { type: "tool", name: toWellFormedUnicode(name) } : undefined
   }
-  return typeof rec.name === "string"
-    ? { type: "tool", name: toWellFormedUnicode(rec.name) }
-    : undefined
+  const name = readAnthropicIdentifierWord(rec.name)
+  return name !== undefined ? { type: "tool", name: toWellFormedUnicode(name) } : undefined
 }
 
 export function serializeToolsForWire(
   tools: readonly NormalizedAnthropicTool[],
   cacheControl: AnthropicCacheControl | undefined,
 ): Array<Record<string, unknown>> {
-  return tools.map((tool, index) => {
-    const isLast = index === tools.length - 1
+  return tools.filter((tool) => readAnthropicIdentifierWord(tool.name) !== undefined).map((tool, index, exactTools) => {
+    const isLast = index === exactTools.length - 1
     const effectiveCache = tool.cacheControl ?? (isLast ? cacheControl : undefined)
     return {
       name: tool.name,

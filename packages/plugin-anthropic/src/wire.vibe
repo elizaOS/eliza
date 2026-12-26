@@ -17,6 +17,7 @@ type ChatMessage = NonNullable<GenerateTextParams["messages"]>[number]
 import { anthropicSegmentBreakpointBudget } from "../gen/anthropic.effect.vibe"
 import type { AnthropicCacheControl } from "./config.vibe"
 import type { AnthropicCacheBreakpoint, AnthropicProviderOptions } from "./provider-options.vibe"
+import { readAnthropicConfigWord, readAnthropicDescriptiveWord, readAnthropicIdentifierWord } from "./identifier-words.vibe"
 
 export type AnthropicWireContentBlock = Record<string, unknown>
 
@@ -31,9 +32,14 @@ const DATA_TEXT_RE = /^data:(text\/plain)(?:;[^;,]+)*;base64,([\s\S]+)$/i
 const TRAJECTORY_CACHEABLE_TYPES = new Set(["text", "tool_use", "tool_result"])
 
 function normalizeImageMediaType(mediaType: string | undefined): string {
-  const base = mediaType?.split(";")[0]?.trim().toLowerCase() ?? ""
+  const base = readAnthropicConfigWord(mediaType?.split(";")[0])
   if (base === "image/jpg") return "image/jpeg"
-  return base || "image/png"
+  return base ?? "image/png"
+}
+
+function attachmentTitle(filename: string | undefined): { title: string } | Record<string, never> {
+  const title = readAnthropicDescriptiveWord(filename)
+  return title !== undefined ? { title: toWellFormedUnicode(title) } : {}
 }
 
 function stripBase64Whitespace(data: string): string {
@@ -114,7 +120,7 @@ export function imageSourceForWire(
 }
 
 function attachmentToWireBlock(attachment: GenerateTextAttachment): AnthropicWireContentBlock {
-  const mime = attachment.mediaType.split(";")[0]?.trim().toLowerCase() ?? ""
+  const mime = readAnthropicConfigWord(attachment.mediaType.split(";")[0]) ?? ""
   if (mime.startsWith("image/")) {
     return {
       type: "image",
@@ -140,7 +146,7 @@ function attachmentToWireBlock(attachment: GenerateTextAttachment): AnthropicWir
     return {
       type: "document",
       source,
-      ...(attachment.filename ? { title: toWellFormedUnicode(attachment.filename) } : {}),
+      ...attachmentTitle(attachment.filename),
     }
   }
   if (attachment.data instanceof Uint8Array) {
@@ -148,7 +154,7 @@ function attachmentToWireBlock(attachment: GenerateTextAttachment): AnthropicWir
     return {
       type: "document",
       source: { type: "text", media_type: "text/plain", data: toWellFormedUnicode(decoded) },
-      ...(attachment.filename ? { title: toWellFormedUnicode(attachment.filename) } : {}),
+      ...attachmentTitle(attachment.filename),
     }
   }
   const str = attachment.data instanceof URL ? attachment.data.toString() : attachment.data
@@ -157,13 +163,13 @@ function attachmentToWireBlock(attachment: GenerateTextAttachment): AnthropicWir
     return {
       type: "document",
       source: { type: "text", media_type: "text/plain", data: toWellFormedUnicode(decodeBase64Utf8(textMatch[2])) },
-      ...(attachment.filename ? { title: toWellFormedUnicode(attachment.filename) } : {}),
+      ...attachmentTitle(attachment.filename),
     }
   }
   return {
     type: "document",
     source: { type: "text", media_type: "text/plain", data: toWellFormedUnicode(str) },
-    ...(attachment.filename ? { title: toWellFormedUnicode(attachment.filename) } : {}),
+    ...attachmentTitle(attachment.filename),
   }
 }
 
@@ -174,16 +180,16 @@ function normalizeBreakpointCacheControl(
   if (
     breakpoint.cacheControl
     && typeof breakpoint.cacheControl === "object"
-    && breakpoint.cacheControl.type === "ephemeral"
+    && readAnthropicIdentifierWord(breakpoint.cacheControl.type) === "ephemeral"
   ) {
-    return breakpoint.cacheControl.ttl === "1h"
+    return readAnthropicIdentifierWord(breakpoint.cacheControl.ttl) === "1h"
       ? { type: "ephemeral", ttl: "1h" }
       : { type: "ephemeral" }
   }
-  if (breakpoint.ttl === "long" || breakpoint.ttl === "1h") {
+  if (readAnthropicIdentifierWord(breakpoint.ttl) === "long" || readAnthropicIdentifierWord(breakpoint.ttl) === "1h") {
     return { type: "ephemeral", ttl: "1h" }
   }
-  if (breakpoint.ttl === "short" || breakpoint.ttl === "5m") {
+  if (readAnthropicIdentifierWord(breakpoint.ttl) === "short" || readAnthropicIdentifierWord(breakpoint.ttl) === "5m") {
     return { ...fallback }
   }
   return fallback
@@ -224,7 +230,7 @@ function buildSegmentCacheControls(
   for (const index of stableIndices.slice(-budget)) {
     const seg = segments[index]
     const segCache: AnthropicCacheControl =
-      seg?.ttl === "long" ? { type: "ephemeral", ttl: "1h" } : fallbackCacheControl
+      readAnthropicIdentifierWord(seg?.ttl) === "long" ? { type: "ephemeral", ttl: "1h" } : fallbackCacheControl
     controls.set(index, segCache)
   }
   return controls
@@ -286,20 +292,15 @@ function normalizeContentPartForWire(part: unknown): AnthropicWireContentBlock |
     }
   }
   if (part.type === "tool-call" || part.type === "tool_use") {
-    const id = typeof part.toolCallId === "string" ? part.toolCallId : typeof part.id === "string" ? part.id : undefined
-    const name = typeof part.toolName === "string" ? part.toolName : typeof part.name === "string" ? part.name : undefined
+    const id = readAnthropicIdentifierWord(part.toolCallId) ?? readAnthropicIdentifierWord(part.id)
+    const name = readAnthropicIdentifierWord(part.toolName) ?? readAnthropicIdentifierWord(part.name)
     const rawInput = "input" in part ? part.input : "args" in part ? part.args : {}
     if (id && name) {
       return { type: "tool_use", id, name, input: normalizeToolUseInput(rawInput) }
     }
   }
   if (part.type === "tool-result" || part.type === "tool_result") {
-    const toolUseId =
-      typeof part.toolCallId === "string"
-        ? part.toolCallId
-        : typeof part.tool_use_id === "string"
-          ? part.tool_use_id
-          : undefined
+    const toolUseId = readAnthropicIdentifierWord(part.toolCallId) ?? readAnthropicIdentifierWord(part.tool_use_id)
     if (toolUseId) {
       const content =
         "content" in part
@@ -316,7 +317,7 @@ function normalizeContentPartForWire(part: unknown): AnthropicWireContentBlock |
       }
     }
   }
-  return part as AnthropicWireContentBlock
+  return readAnthropicIdentifierWord(part.type) !== undefined ? part as AnthropicWireContentBlock : undefined
 }
 
 function toWireMessage(message: ChatMessage): AnthropicWireMessage | undefined {
@@ -328,12 +329,14 @@ function toWireMessage(message: ChatMessage): AnthropicWireMessage | undefined {
         .filter((b: AnthropicWireContentBlock | undefined): b is AnthropicWireContentBlock => b !== undefined)
       if (blocks.length > 0) return { role: "user", content: blocks }
     }
+    const toolUseId = readAnthropicIdentifierWord(message.toolCallId)
+    if (toolUseId === undefined) return undefined
     return {
       role: "user",
       content: [
         {
           type: "tool_result",
-          tool_use_id: message.toolCallId ?? "",
+          tool_use_id: toolUseId,
           content: stringifyToolResultContent(message.content),
         },
       ],
@@ -351,10 +354,13 @@ function toWireMessage(message: ChatMessage): AnthropicWireMessage | undefined {
     }
     if (message.toolCalls?.length) {
       for (const call of message.toolCalls) {
+        const id = readAnthropicIdentifierWord(call.id)
+        const name = readAnthropicIdentifierWord(call.name)
+        if (id === undefined || name === undefined) continue
         blocks.push({
           type: "tool_use",
-          id: call.id,
-          name: call.name,
+          id,
+          name,
           input: normalizeToolUseInput(call.arguments),
         })
       }
@@ -552,7 +558,7 @@ export function stripLocalAnthropicCacheOptions(
     "effort",
   ])
   for (const [key, value] of Object.entries(anthropicOptions)) {
-    if (!localKeys.has(key) && value !== undefined) {
+    if (!localKeys.has(key) && readAnthropicIdentifierWord(key) !== undefined && value !== undefined) {
       out[key] = value
     }
   }

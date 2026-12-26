@@ -112,6 +112,7 @@ import {
 } from "./wire.vibe"
 
 import { anthropicFetch } from "./request.egress.vibe"
+import { readAnthropicConfigWord, readAnthropicIdentifierWord, readAnthropicTrimmedIdentifierWord } from "./identifier-words.vibe"
 
 const ANTHROPIC_VERSION = "2023-06-01"
 const OAUTH_BETA_HEADER = "oauth-2025-04-20"
@@ -172,11 +173,12 @@ const sseFrameSchema = Schema.decodeUnknownEffect(
 )
 
 function endReason(reason: string | null): AnthropicFinish {
-  if (reason === "end_turn") return "EndTurn"
-  if (reason === "tool_use") return "EndTool"
-  if (reason === "stop_sequence") return "EndStop"
-  if (reason === "max_tokens") return "EndLimit"
-  if (reason === "refusal") return "EndRefusal"
+  const word = readAnthropicIdentifierWord(reason)
+  if (word === "end_turn") return "EndTurn"
+  if (word === "tool_use") return "EndTool"
+  if (word === "stop_sequence") return "EndStop"
+  if (word === "max_tokens") return "EndLimit"
+  if (word === "refusal") return "EndRefusal"
   return "EndFailure"
 }
 
@@ -432,7 +434,7 @@ effect function streamAnthropic(options: {
   const { runtime, response, run, modelType, modelName, maxTokens, operationName, signal } = options
   if (
     response.body === null
-    || response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !== "text/event-stream"
+    || readAnthropicConfigWord(response.headers.get("content-type")?.split(";", 1)[0]) !== "text/event-stream"
   ) {
     try Effect.ignore(tryPromise(async () => { await response.body?.cancel() }))
     throw formatModelError(
@@ -464,7 +466,7 @@ effect function streamAnthropic(options: {
           new AnthropicFailed({ reason: "Anthropic stream frame was malformed.", cause }),
         )
       }
-      if (event.event !== "message" && event.event !== frame.type) {
+      if (readAnthropicIdentifierWord(frame.type) === undefined || (event.event !== "message" && event.event !== frame.type)) {
         throw formatModelError(
           operationName,
           new AnthropicFailed({ reason: "Anthropic event and payload names differed." }),
@@ -488,7 +490,7 @@ effect function streamAnthropic(options: {
         hasUsage = true
       }
       if (frame.type === "message_delta") {
-        terminal = frame.delta?.stop_reason ?? terminal
+        terminal = readAnthropicIdentifierWord(frame.delta?.stop_reason) ?? terminal
       }
       if (frame.type !== "content_block_delta" || frame.delta?.type !== "text_delta" || !frame.delta.text) {
         continue
@@ -553,9 +555,12 @@ effect function validateToolCallsEffect(
     if (tool.validate) validatorByName.set(tool.name, tool.validate)
   }
   const calls: ToolCall[] = []
+  const seenIds = new Set<string>()
   for (const part of content) {
     if (part.type !== "tool_use") continue
-    if (!part.id || !part.name) {
+    const callId = readAnthropicIdentifierWord(part.id)
+    const callName = readAnthropicIdentifierWord(part.name)
+    if (callId === undefined || callName === undefined || seenIds.has(callId)) {
       throw new AnthropicFailed({
         reason: "Provider tool call requires an id and name",
         cause: new TypeError("Provider tool call requires an id and name"),
@@ -571,7 +576,8 @@ effect function validateToolCallsEffect(
         cause: new TypeError("Provider tool arguments must be an object or JSON string"),
       })
     }
-    const validate = validatorByName.get(part.name)
+    seenIds.add(callId)
+    const validate = validatorByName.get(callName)
     if (validate) {
       const check = validate(input)
       if (!check.success) {
@@ -583,8 +589,8 @@ effect function validateToolCallsEffect(
       }
     }
     calls.push({
-      id: part.id,
-      name: part.name,
+      id: callId,
+      name: callName,
       arguments: input as ToolCall["arguments"],
     })
   }
@@ -858,7 +864,7 @@ effect function readModelCapacity(options: ModelAccess): number!(AnthropicFailed
 
 function isFirstPartyCli(): boolean {
   const env = processEnv()
-  return (!env.ANTHROPIC_BASE_URL || env.ANTHROPIC_BASE_URL.replace(/\/+$/, "") === DEFAULT_BASE_URL)
+  return (!env.ANTHROPIC_BASE_URL || readAnthropicTrimmedIdentifierWord(env.ANTHROPIC_BASE_URL, 2048)?.replace(/\/+$/, "") === DEFAULT_BASE_URL)
     && env.CLAUDE_CODE_USE_BEDROCK !== "1"
     && env.CLAUDE_CODE_USE_VERTEX !== "1"
     && env.CLAUDE_CODE_USE_FOUNDRY !== "1"
@@ -1036,7 +1042,10 @@ effect function inference(
     modelSize,
     anthropicOpts,
   })
-  const cacheControl = anthropicOpts?.cacheControl ?? runtimeCache
+  const callerCache = anthropicOpts?.cacheControl
+  const cacheControl = callerCache && readAnthropicIdentifierWord(callerCache.type) === "ephemeral"
+    ? (readAnthropicIdentifierWord(callerCache.ttl) === "1h" ? { type: "ephemeral" as const, ttl: "1h" as const } : readAnthropicIdentifierWord(callerCache.ttl) === "5m" ? { type: "ephemeral" as const, ttl: "5m" as const } : { type: "ephemeral" as const })
+    : runtimeCache
   const cacheSystem = anthropicOpts?.cacheSystem !== false
   const cacheTools = hasTools && anthropicOpts?.cacheTools !== false
   const cacheTrajectory = anthropicOpts?.cacheTrajectory !== false
@@ -1191,7 +1200,7 @@ effect function inference(
         result: {
           text,
           toolCalls,
-          finishReason: reply.stop_reason ?? undefined,
+          finishReason: readAnthropicIdentifierWord(reply.stop_reason),
           usage,
           providerMetadata: { modelName },
         } satisfies GenerateTextResult,
@@ -1201,7 +1210,7 @@ effect function inference(
     return {
       kind: "full",
       text,
-      finishReason: reply.stop_reason ?? undefined,
+      finishReason: readAnthropicIdentifierWord(reply.stop_reason),
       usage: normalizedUsage,
       toolCalls,
       shouldReturnNative,
@@ -1367,7 +1376,7 @@ export async function handleImageDescription(
         try Effect.try({
           try: () =>
             assertModelOutputComplete({
-              finishReason: answer.stop_reason,
+              finishReason: readAnthropicIdentifierWord(answer.stop_reason) ?? "",
               provider: "anthropic",
               model: modelName,
               maxTokens: maxOutputTokens,
@@ -1431,8 +1440,8 @@ export class AnthropicVisionProvider {
 
   constructor(config: AnthropicVisionConfig) {
     this.#apiKey = anthropicApiKeyFrom(config.apiKey)
-    this.#model = config.model?.trim() || "claude-opus-4-7"
-    this.#baseUrl = (config.baseUrl?.trim() || DEFAULT_BASE_URL).replace(/\/+$/, "")
+    this.#model = readAnthropicTrimmedIdentifierWord(config.model) ?? "claude-opus-4-7"
+    this.#baseUrl = (readAnthropicTrimmedIdentifierWord(config.baseUrl, 2048) ?? DEFAULT_BASE_URL).replace(/\/+$/, "")
   }
 
   async #resolveModelMaxOutputTokens(signal?: AbortSignal): Promise<number> {
@@ -1452,7 +1461,7 @@ export class AnthropicVisionProvider {
     const imageSource = options.imageBase64
       ? {
           type: "base64",
-          media_type: options.mediaType || "image/jpeg",
+          media_type: readAnthropicConfigWord(options.mediaType?.split(";")[0]) ?? "image/jpeg",
           data: options.imageBase64,
         }
       : options.imageUrl
@@ -1520,13 +1529,13 @@ export class AnthropicVisionProvider {
         content?: Array<{ type: string; text?: string }>
         stop_reason?: string
       }
-      if (data.stop_reason === "max_tokens") {
+      if (readAnthropicIdentifierWord(data.stop_reason) === "max_tokens") {
         return {
           success: false,
           error: "Anthropic returned an incomplete vision description after reaching max_tokens",
         }
       }
-      const textBlock = data.content?.find((c) => c.type === "text")
+      const textBlock = data.content?.find((c) => readAnthropicIdentifierWord(c.type) === "text")
       if (!textBlock?.text) {
         return { success: false, error: "No description returned from Anthropic" }
       }
@@ -1790,3 +1799,10 @@ export {
   type AnthropicWireContentBlock,
   type AnthropicWireMessage,
 } from "./wire.vibe"
+export {
+  anthropicIdentifierWordsValid,
+  readAnthropicConfigWord,
+  readAnthropicDescriptiveWord,
+  readAnthropicIdentifierWord,
+  readAnthropicTrimmedIdentifierWord,
+} from "./identifier-words.vibe"

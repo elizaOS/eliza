@@ -8,6 +8,7 @@ import {
   type ModelTypeName,
   type TokenUsage,
 } from "@elizaos/core"
+import { readAnthropicTrimmedIdentifierWord } from "./identifier-words.vibe"
 
 export interface AnthropicRawUsage {
   readonly input_tokens?: number
@@ -72,7 +73,7 @@ export function emitModelUsageEvent(
   const totalTokens = canonical.totalTokens
   const cacheRead = normalizedUsage.cacheReadInputTokens
   const cacheWrite = normalizedUsage.cacheCreationInputTokens
-  const model = modelName?.trim() || String(type)
+  const model = readAnthropicTrimmedIdentifierWord(modelName) ?? String(type)
   const cacheOutcome = classifyPromptCacheUsage(cacheRead, cacheWrite)
 
   logger.debug(

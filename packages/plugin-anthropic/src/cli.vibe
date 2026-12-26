@@ -13,6 +13,7 @@ import {
 } from "@elizaos/core"
 import { AnthropicFailed } from "./errors.vibe"
 import { emitModelUsageEvent } from "./events.vibe"
+import { readAnthropicIdentifierWord } from "./identifier-words.vibe"
 
 export const CLAUDE_CLI_TIMEOUT_MS = 180_000
 export const CLAUDE_CLI_MAX_STDIO_BYTES = 8 * 1024 * 1024
@@ -31,6 +32,7 @@ interface ClaudeCliJsonOutput {
 }
 
 module node {
+  import { readAnthropicIdentifierWord } from "./identifier-words.vibe"
   import { spawn } from "node:child_process"
   import type { Readable } from "node:stream"
   import { ElizaError } from "@elizaos/core"
@@ -245,11 +247,11 @@ module node {
                 modelUsage?: Record<string, { inputTokens?: number; outputTokens?: number }>
               }
               completed = rec.subtype === "success" && rec.is_error !== true
-              const usageEntry = rec.modelUsage ? Object.values(rec.modelUsage)[0] : undefined
+              const usageEntry = rec.modelUsage ? Object.entries(rec.modelUsage).find(([key]) => readAnthropicIdentifierWord(key) !== undefined)?.[1] : undefined
               if (!usageEntry || typeof usageEntry.inputTokens !== "number" || typeof usageEntry.outputTokens !== "number") continue
               data = {
                 type: "message_delta",
-                delta: { stop_reason: typeof rec.stop_reason === "string" ? rec.stop_reason : "end_turn" },
+                delta: { stop_reason: readAnthropicIdentifierWord(rec.stop_reason) ?? "end_turn" },
                 usage: { input_tokens: usageEntry.inputTokens, output_tokens: usageEntry.outputTokens },
               }
             } else {
@@ -294,7 +296,7 @@ import { buildCliArgs, runClaudeCliWhole, spawnClaudeCliSseResponse } from node
 function parseCliUsage(
   modelUsage: Record<string, ClaudeCliModelUsage> | undefined,
 ): TokenUsage | undefined {
-  const entry = modelUsage ? Object.values(modelUsage)[0] : undefined
+  const entry = modelUsage ? Object.entries(modelUsage).find(([key]) => readAnthropicIdentifierWord(key) !== undefined)?.[1] : undefined
   if (!entry || typeof entry.inputTokens !== "number" || typeof entry.outputTokens !== "number") {
     return undefined
   }
@@ -364,6 +366,7 @@ export effect function runCliWholeEffect(options: {
   systemPrompt: string | undefined
   signal: AbortSignal | undefined
 }): { readonly text: string; readonly usage: TokenUsage | undefined; readonly stopReason: string | undefined }!(AnthropicFailed | ElizaError) {
+  if (readAnthropicIdentifierWord(options.modelName) === undefined) throw new AnthropicFailed({ reason: "The Anthropic CLI model names no exact model." })
   const args = buildCliArgs(options.prompt, options.modelName, options.systemPrompt, false)
   logger.debug(`[Anthropic CLI] ${String(options.modelType)} -> ${options.modelName}`)
   try assertCliPreparedGuard(args, options.modelName, options.maxTokens)
@@ -394,7 +397,7 @@ export effect function runCliWholeEffect(options: {
   try Effect.try({
     try: () =>
       assertModelOutputComplete({
-        finishReason: parsed.stop_reason,
+        finishReason: readAnthropicIdentifierWord(parsed.stop_reason),
         provider: "anthropic",
         model: options.modelName,
         maxTokens: options.maxTokens,
@@ -409,7 +412,7 @@ export effect function runCliWholeEffect(options: {
   if (text === "") {
     throw new AnthropicFailed({ reason: "The Anthropic CLI returned no output." })
   }
-  return { text, usage, stopReason: parsed.stop_reason }
+  return { text, usage, stopReason: readAnthropicIdentifierWord(parsed.stop_reason) }
 }
 
 export effect function openCliStreamEffect(options: {
@@ -420,6 +423,7 @@ export effect function openCliStreamEffect(options: {
   systemPrompt: string | undefined
   signal: AbortSignal | undefined
 }): Response!(AnthropicFailed | ElizaError) {
+  if (readAnthropicIdentifierWord(options.modelName) === undefined) throw new AnthropicFailed({ reason: "The Anthropic CLI model names no exact model." })
   const args = buildCliArgs(options.prompt, options.modelName, options.systemPrompt, true)
   logger.debug(`[Anthropic CLI] streaming ${String(options.modelType)} -> ${options.modelName}`)
   try assertCliPreparedGuard(args, options.modelName, options.maxTokens)
