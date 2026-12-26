@@ -1,0 +1,35 @@
+// spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"
+import { assert, it } from "@effect/vitest"
+import { remindersClient } from "../../src/bridges/reminders.vibe"
+import type { AndroidReminderBoundOperation, AndroidReminderTarget, AndroidRemindersPlugin } from "../../src/bridges/definitions/reminders.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+const target: AndroidReminderTarget = { sourceId: "s-1", sourceRevision: "sr-1", reminderId: "r-1", occurrenceId: "o-1", revision: "rev-1" }
+
+const outcome = { version: 1, sourceId: "s-1", reminderId: "r-1", occurrenceId: "o-1", revision: "rev-1", status: "scheduled", at: 1_700_000_000_000 }
+const created = (at: number) => ({ status: "succeeded", result: { ...outcome, kind: "reminder_create", fields: { title: "Tea", body: "", schedule: { at, dueAt: at, alertMinutes: 10, recurrence: null } } } })
+const readSelected = (at: number) => ({ status: "succeeded", result: { ...outcome, kind: "reminder_read_selected", fields: { title: "Tea", body: "", schedule: { at, recurrence: null } } } })
+const create: AndroidReminderBoundOperation = { operationId: "op-1", bindingHash: "hash-1", operation: { type: "reminder_create", fields: { title: "Tea", body: "", schedule: { at: 1_700_000_000_000, dueAt: 1_700_000_000_000, alertMinutes: 10, recurrence: null } } } }
+const read: AndroidReminderBoundOperation = { operationId: "op-2", bindingHash: "hash-2", operation: { type: "reminder_read_selected", target } }
+
+it.live("no bound reminder receipt is handed over whose fields schedule a different moment than its result", () => effect {
+  const replies: unknown[] = []
+  const plugin = {
+    operateReminder: async () => replies.shift(),
+    reminderOperationReceipt: async () => replies.shift(),
+  } as unknown as AndroidRemindersPlugin
+  const reminders = remindersClient({ plugin })
+
+  replies.push(created(1_700_000_060_000))
+  assert.strictEqual(try promise(() => failureOf(reminders.operate(create))), "MalformedReply")
+  replies.push(readSelected(1_699_999_940_000))
+  assert.strictEqual(try promise(() => failureOf(reminders.operate(read))), "MalformedReply")
+  replies.push(created(1_699_999_940_000))
+  assert.strictEqual(try promise(() => failureOf(reminders.operationReceipt(create))), "MalformedReply")
+
+  replies.push(created(1_700_000_000_000))
+  assert.deepStrictEqual(try promise(() => reminders.operate(create)), created(1_700_000_000_000))
+  replies.push(readSelected(1_700_000_000_000))
+  assert.deepStrictEqual(try promise(() => reminders.operationReceipt(read)), readSelected(1_700_000_000_000))
+})
