@@ -11,4 +11,16 @@ it('sentence punctuation after a scanned link does not enter the review list URL
     scannedLinks("(see https://example.com/a_(b))"),
     ["https://example.com/a_(b)"],
   )
+  assert.deepStrictEqual(
+    scannedLinks("see—https://example.com/a link:https://example.com/b =https://example.com/c |https://example.com/d"),
+    ["https://example.com/a", "https://example.com/b", "https://example.com/c", "https://example.com/d"],
+  )
+  assert.deepStrictEqual(
+    scannedLinks("_https://example.com/a_ ~https://example.com/b~ «https://example.com/c»"),
+    ["https://example.com/a", "https://example.com/b", "https://example.com/c"],
+  )
+  assert.deepStrictEqual(
+    scannedLinks("visit https://example.com/a… or https://example.com/b—"),
+    ["https://example.com/a", "https://example.com/b"],
+  )
 })
