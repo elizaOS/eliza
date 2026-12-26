@@ -107,8 +107,12 @@ effect function directRuns(): DirectRuns!! {
   return { desk, messages: new Map(), carried: 0 }
 }
 
+export function proposalTextWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 function messageOf(direct: DirectRuns, requestMessageId: string | undefined): number {
-  if (requestMessageId === undefined || requestMessageId === "") return 0
+  if (requestMessageId === undefined || !proposalTextWritten(requestMessageId)) return 0
   const known = direct.messages.get(requestMessageId)
   if (known !== undefined) return known
   direct.messages.set(requestMessageId, direct.messages.size + 1)
@@ -393,7 +397,7 @@ effect function decodeOperation<Op>(ports: DeviceExecutionPorts<Op>, operation: 
 effect function approve<Op>(ports: DeviceExecutionPorts<Op>, live: Map<string, JournaledAttempt>, direct: DirectRuns, proposal: DeviceProposal, screen: ScreenCheck): ApproveResult!! {
   const operation = ports.validate(proposal.operation)
   const encoded = operation === undefined ? undefined : try encode(operation)
-  if (operation === undefined || encoded === undefined || proposal.id === "" || proposal.digest === "") return { kind: "invalid" }
+  if (operation === undefined || encoded === undefined || !proposalTextWritten(proposal.id) || !proposalTextWritten(proposal.digest)) return { kind: "invalid" }
   if (live.has(proposal.id)) return { kind: "busy" }
   const now = try Clock.currentTimeMillis
   const check: AuthorityCheck = { ...screen, unexpired: now < proposal.expiresAt }

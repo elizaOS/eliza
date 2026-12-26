@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { proposalTextWritten } from "../src/client/device-execution.vibe"
+
+it("No device proposal identity renders as nothing", () => {
+  assert.isFalse(proposalTextWritten("\u200b"))
+  assert.isTrue(proposalTextWritten("proposal-1"))
+})
