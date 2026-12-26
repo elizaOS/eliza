@@ -182,7 +182,7 @@ function failedChange(failure: SignalAccountFailure): SignalChange {
 }
 
 function asTimer(seconds: number): SignalDisappearingTimer {
-  if (seconds === 30 || seconds === 300 || seconds === 3600 || seconds === 86400 || seconds === 604800 || seconds === 2419200) return seconds
+  if (seconds === 30 || seconds === 300 || seconds === 3600 || seconds === 28800 || seconds === 86400 || seconds === 604800 || seconds === 2419200) return seconds
   return 0
 }
 
@@ -315,3 +315,4 @@ export effect function signalConversationScreen(client: SignalAccountClient): Si
     },
   }
 }
+
