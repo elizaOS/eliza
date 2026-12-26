@@ -60,6 +60,17 @@ function sameMemoryData(left: unknown, right: unknown): boolean {
   }
 }
 
+function readOwnData(obj: unknown, key: string): unknown {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return undefined
+  const desc = Object.getOwnPropertyDescriptor(obj, key)
+  return desc && Object.hasOwn(desc, "value") ? desc.value : undefined
+}
+
+function readOwnText(content: unknown): string | undefined {
+  const text = readOwnData(content, "text")
+  return typeof text === "string" ? text : undefined
+}
+
 function renderedConversationTextsFromState(
   state: State | undefined,
 ): string[] {
@@ -70,8 +81,9 @@ function renderedConversationTextsFromState(
     }
   }
 
-  const renderedHistory = state?.values?.recentMessages
-  const composedText = (state as { text?: unknown })?.text
+  const values = readOwnData(state, "values")
+  const renderedHistory = readOwnData(values, "recentMessages")
+  const composedText = readOwnData(state, "text")
 
   if (
     typeof renderedHistory !== "string"
@@ -90,11 +102,8 @@ export function recentConversationTextsFromState(
 ): string[] {
   const collected = renderedConversationTextsFromState(state)
   for (const item of getRecentMessagesData(state)) {
-    const content = item.content
-    if (content && typeof content === "object") {
-      const text = (content as Record<string, unknown>).text
-      if (typeof text === "string") collected.push(text)
-    }
+    const text = readOwnText(readOwnData(item, "content"))
+    if (text !== undefined) collected.push(text)
   }
 
   return collected
@@ -109,35 +118,42 @@ effect function storedConversationTexts(runtime: IAgentRuntime, roomId: string, 
       orderDirection: "asc",
     })
   )
-  const stored = Array.isArray(memories) ? memories : []
-  const memoryTexts = stored
-    .map((memory) =>
-      memory.content && typeof memory.content.text === "string"
-        ? memory.content.text
-        : ""
-    )
-    .filter((text) => text.length > 0)
-
+  const stored: Memory[] = []
+  if (Array.isArray(memories)) {
+    for (let i = 0; i < memories.length; i++) {
+      if (!Object.hasOwn(memories, i)) continue
+      const entry = memories[i]
+      if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+        stored.push(entry)
+      }
+    }
+  }
+  const memoryTexts: string[] = []
   const byId = new Map<string, Memory[]>()
   for (const memory of stored) {
-    if (
-      !memory.id
-      || memory.roomId !== roomId
-      || typeof memory.content?.text !== "string"
-      || memory.content.text.length === 0
-    ) {
-      continue
+    const text = readOwnText(readOwnData(memory, "content"))
+    if (text !== undefined && text.length > 0) {
+      memoryTexts.push(text)
+      const id = readOwnData(memory, "id")
+      const memRoomId = readOwnData(memory, "roomId")
+      if (typeof id === "string" && id.length > 0 && memRoomId === roomId) {
+        const matches = byId.get(id) ?? []
+        matches.push(memory)
+        byId.set(id, matches)
+      }
     }
-    const matches = byId.get(memory.id) ?? []
-    matches.push(memory)
-    byId.set(memory.id, matches)
   }
   const stateTexts = renderedConversationTextsFromState(state)
   for (const memory of getRecentMessagesData(state)) {
-    const matches = memory.id && memory.roomId === roomId ? byId.get(memory.id) : undefined
+    const id = readOwnData(memory, "id")
+    const memRoomId = readOwnData(memory, "roomId")
+    const matches = typeof id === "string" && id.length > 0 && memRoomId === roomId
+      ? byId.get(id)
+      : undefined
     if (matches?.every((saved) => sameMemoryData(saved, memory))) continue
-    if (typeof memory.content?.text === "string") {
-      stateTexts.push(memory.content.text)
+    const text = readOwnText(readOwnData(memory, "content"))
+    if (text !== undefined) {
+      stateTexts.push(text)
     }
   }
   return [...memoryTexts, ...stateTexts]
@@ -148,9 +164,15 @@ effect function recentConversationTexts(args: {
   message?: Memory
   state: State | undefined
 }) {
-  const roomId = typeof args.message?.roomId === "string" ? args.message.roomId : ""
+  if (!args || typeof args !== "object") {
+    return []
+  }
+  const rawRoomId = readOwnData(args.message, "roomId")
+  const roomId = typeof rawRoomId === "string" && rawRoomId.trim().length > 0
+    ? rawRoomId
+    : ""
 
-  if (!roomId || typeof args.runtime.getMemories !== "function") {
+  if (!roomId || !args.runtime || typeof args.runtime.getMemories !== "function") {
     return recentConversationTextsFromState(args.state)
   }
 
