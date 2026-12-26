@@ -1,0 +1,17 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import { normalizeCharacterMessageExamples } from "../src/utils/character-message-examples.vibe"
+
+describe("normalizeCharacterMessageExamples prose brackets", () => {
+  it("finds the examples array after a bracketed prose note", () => {
+    const groups = normalizeCharacterMessageExamples(
+      'Examples [draft]: [{"name":"{{user1}}","content":{"text":"hi"}}]',
+    )
+    assert.strictEqual(groups.length, 1)
+    assert.strictEqual(groups[0]?.examples[0]?.content.text, "hi")
+  })
+
+  it("still returns no groups when no candidate parses", () => {
+    assert.deepStrictEqual(normalizeCharacterMessageExamples("Examples [draft]: none"), [])
+  })
+})
