@@ -577,3 +577,20 @@ it.effect('Concurrent transfers of same-named files keep both copies (spec/os/an
     })
   }
 })
+
+it.effect('Keep every trash outcome when the journal cannot be written (spec/files/reviewedOperations.md, "Story: Keep every batch outcome, including the ones I cannot be sure of"; spec/files/reviewedOperations.md, "Trash owns a journal entry before moving the row")', effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const { root, fs, at } = try storage({ "Download/lease.pdf": "lease", "Download/memo.txt": "memo", ".Trash-files": "not a folder" })
+      provide localVolume(root) {
+        const volume = try FilesVolume
+        const rows = try volume.trash({ paths: ["Download/lease.pdf", "Download/memo.txt"] })
+        const bodies = [try fs.readFileString(at("Download/lease.pdf")), try fs.readFileString(at("Download/memo.txt"))]
+        try check(() => {
+          assert.deepEqual(rows, [{ path: "Download/lease.pdf", status: "failed" }, { path: "Download/memo.txt", status: "failed" }])
+          assert.deepEqual(bodies, ["lease", "memo"])
+        })
+      }
+    })
+  }
+})
