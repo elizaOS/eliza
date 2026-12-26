@@ -1,0 +1,11 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { MessageWire } from "../src/wire.schema.vibe"
+
+it("no Telegram message is shown carrying a date of zero", () => {
+  const message = { id: 7, chat: "chat:42", date: 1700000000, text: "hi", out: true, mentioned: false, reactions: [] }
+  const decode = Schema.decodeUnknownOption(MessageWire)
+  assert.isTrue(Option.isNone(decode({ ...message, date: 0 })))
+  assert.isTrue(Option.isSome(decode(message)))
+  assert.isTrue(Option.isSome(decode({ ...message, editDate: 1700003600 })))
+})
