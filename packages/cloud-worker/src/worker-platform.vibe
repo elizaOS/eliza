@@ -24,7 +24,7 @@ module edge {
         const part = await reader.read()
         if (part.done) break
         length += part.value.byteLength
-        if (length > limit) {
+        if (length > limit || chunks.length > limit) {
           await reader.cancel()
           return null
         }
