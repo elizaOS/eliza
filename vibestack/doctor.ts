@@ -302,7 +302,7 @@ function catalogs(workspace: string): Map<string, Map<string, string>> {
     const entry = YAML_ENTRY.exec(line);
     const value = entry && (entry[2] ?? entry[3] ?? entry[4]);
     if (indent === 0) {
-      block = line.startsWith("catalog:") ? "catalog" : line.startsWith("catalogs:") ? "catalogs" : undefined;
+      block = /^["']?catalog["']?\s*:/.test(line) ? "catalog" : /^["']?catalogs["']?\s*:/.test(line) ? "catalogs" : undefined;
       current = block === "catalog" ? found.set("", found.get("") ?? new Map()).get("") : undefined;
       continue;
     }
