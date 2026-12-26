@@ -171,7 +171,7 @@ export function createDeterministicLanePlan(input: {
     return {
       id,
       task: part.trim(),
-      dependencies: [...(input.dependencies?.[id] ?? [])],
+      dependencies: [...new Set((input.dependencies?.[id] ?? []).map((dep) => typeof dep === "string" ? dep.trim() : dep).filter((dep) => dep !== ""))],
       scopePaths: extractScopePaths(part),
       branchName: sanitizeLaneBranchName(`orch/${id}`),
       estimatedCostCents: 1,
