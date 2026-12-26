@@ -97,17 +97,30 @@ export function sameParsed(entries: readonly ParsedStamp[], follow: boolean): bo
 export const sameFiles = (files: Stamps, links: Stamps) => sameParsed(parseStamps(files), true) && sameParsed(parseStamps(links), false);
 
 /** `credentials` is turbo-cache.json: a box's copy holds a `boxToken` in place of the machine's `writeToken`. */
+export function cacheEndpointText(endpoint: string | undefined): string {
+  const spelled = (endpoint ?? "").replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim();
+  try {
+    const url = new URL(spelled);
+    url.hostname = url.hostname.replace(/[\u3002\uff0e\uff61]/g, ".").replace(/\.$/, "").toLowerCase();
+    return url.toString().replace(/\/+$/, "");
+  } catch {
+    return spelled.replace(/\/+$/, "").toLowerCase();
+  }
+}
+
 export function cacheCredentials(env: NodeJS.ProcessEnv, args: string[], declared: string | undefined, credentials: { apiUrl: string; writeToken?: string; boxToken?: string }): NodeJS.ProcessEnv {
-  const token = credentials.writeToken ?? credentials.boxToken;
+  const tokenText = (token: string | undefined): string => (token ?? "").replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim();
+  const token = tokenText(credentials.writeToken) || tokenText(credentials.boxToken);
   const options = args.slice(0, args.includes("--") ? args.indexOf("--") : args.length);
   const supplied = (name: string) => options.some((arg) => arg === name || arg.startsWith(`${name}=`));
-  let endpoint = env.TURBO_API ?? declared;
+  let endpoint = tokenText(env.TURBO_API) || declared;
   for (const [index, arg] of options.entries()) {
     if (arg === "--api") endpoint = options[index + 1];
     else if (arg.startsWith("--api=")) endpoint = arg.slice("--api=".length);
   }
-  return { ...env, ...token !== undefined && env.TURBO_TOKEN === undefined && !supplied("--token") && endpoint === credentials.apiUrl
-    ? { TURBO_API: credentials.apiUrl, TURBO_TOKEN: token } : {} };
+  const apiUrl = cacheEndpointText(credentials.apiUrl);
+  return { ...env, ...token && !tokenText(env.TURBO_TOKEN) && !supplied("--token") && cacheEndpointText(endpoint) === apiUrl
+    ? { TURBO_API: apiUrl, TURBO_TOKEN: token } : {} };
 }
 
 const packageVersions = new Map<string, { file: string; stamp: string; version: string }>();
