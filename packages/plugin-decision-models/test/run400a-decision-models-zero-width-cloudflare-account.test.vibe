@@ -1,0 +1,42 @@
+import { assert, describe, it } from "@effect/vitest"
+import { createCloudflareClefAdapter } from "../src/index.vibe"
+
+module node {
+  /** @throws {never} */
+  export function jsonResponse(body: object): Response {
+    return Response.json(body)
+  }
+}
+import { jsonResponse } from node
+
+describe("Cloudflare zero-width account", () => {
+  it.live("calls Cloudflare for the account its zero-width characters hide", () => effect {
+    const sent: string[] = []
+    const fetchFn = async (input: string | URL | Request, _init?: RequestInit) => {
+      sent.push(String(input))
+      return jsonResponse({
+        success: true,
+        result: { model: "clef-2", answers: { q1: { type: "noul", noul: 0.5 } } },
+      })
+    }
+    const adapter = createCloudflareClefAdapter({
+      accountId: "acct-1",
+      apiToken: "cf-test-token",
+      model: "clef-2",
+      fetchFn: fetchFn as never,
+    })
+    const result = try tryPromise(() => adapter.decide({
+      state: { msg: "ok" },
+      questions: { q1: { type: "noul", instructions: "Ok?" } },
+    }))
+    try Effect.try(() => {
+      assert.deepStrictEqual(sent, [
+        "https://api.cloudflare.com/client/v4/accounts/acct-1/ai/run/@cf/cloudflare/clef-2",
+      ])
+      assert.strictEqual(result.provider, "cloudflare-workers-ai")
+      assert.ok(createCloudflareClefAdapter({ accountId: " acct-1 ", apiToken: "cf-test-token", model: "clef-2", fetchFn: fetchFn as never }))
+    assert.throws(() => createCloudflareClefAdapter({ accountId: "acct-\u200b1", apiToken: "cf-test-token", model: "clef-2", fetchFn: fetchFn as never }))
+      assert.deepStrictEqual(sent, ["https://api.cloudflare.com/client/v4/accounts/acct-1/ai/run/@cf/cloudflare/clef-2"])
+    })
+  })
+})
