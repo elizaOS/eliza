@@ -832,8 +832,8 @@ module node {
       }
       ranked.sort((left, right) => ((right.similarity ?? -1) - (left.similarity ?? -1)) || ((right.createdAt ?? 0) - (left.createdAt ?? 0)))
       const visible = this.applyReadAccess(ranked, params.tableName, params.accessContext)
-      const paged = slicePage(visible, params.offset, params.count ?? params.limit)
-      return this.stripEmbeddings(Core.rerankMemories(params.query, paged), params.includeEmbedding)
+      const reranked = Core.rerankMemories(params.query, visible)
+      return this.stripEmbeddings(slicePage(reranked, params.offset, params.count ?? params.limit), params.includeEmbedding)
     }
 
     async searchMessages(params: Parameters<Core.IDatabaseAdapter["searchMessages"]>[0]): Promise<Core.MessageSearchHit[]> {
