@@ -21,11 +21,54 @@ import {
 import { deepToWellFormedUnicode, toWellFormedUnicode } from "./utils/unicode.vibe"
 
 
+// eslint-disable-next-line no-control-regex
+export function listingText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+const LISTING_FIELDS = new Set(["name", "similes", "tags", "type"])
+
+export function listingValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string): unknown {
+  // Keys read however they are spelled; only the identifier fields above
+  // are canonicalised as values, every other string round-trips verbatim
+  // (whitespace, line breaks, ZWNJ/ZWJ included). Non-plain values pass
+  // through, cycles/shared references stay shared via the memo, colliding
+  // keys keep the first value, and __proto__ lands as an own property.
+  if (typeof value === "string") return field !== undefined && LISTING_FIELDS.has(field) ? listingText(value) : value
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(listingValue(item, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const name = listingText(key)
+      if (Object.hasOwn(plain, name)) continue
+      Object.defineProperty(plain, name, { value: listingValue(item, seen, name), enumerable: true, writable: true, configurable: true })
+    }
+    return plain
+  }
+  return value
+}
+
+export function listingName(value: unknown): string {
+  return typeof value === "string" ? listingText(value) : ""
+}
+
 export const composeActionExamples = (
   actionsData: Action[],
   count: number,
   seed = "actions",
 ): string => {
+  actionsData = listingValue(actionsData) as Action[]
+  seed = listingText(seed)
   if (!actionsData.length || count <= 0) {
     return ""
   }
@@ -85,6 +128,7 @@ export function composeActionCallExamples(
   actionsData: Action[],
   maxExamples: number,
 ): string {
+  actionsData = listingValue(actionsData) as Action[]
   if (!actionsData.length || maxExamples <= 0) return ""
 
   const blocks: string[] = []
@@ -208,12 +252,14 @@ function uniqueTrimmedStrings(values: readonly unknown[] | undefined): string[] 
     ...new Set(
       (values ?? [])
         .filter((value): value is string => typeof value === "string")
-        .map((value) => value.trim()),
+        .map((value) => listingText(value)),
     ),
   ].filter((value) => value.length > 0)
 }
 
 export function formatActionNames(actions: Action[], seed = "actions"): string {
+  actions = listingValue(actions) as Action[]
+  seed = listingText(seed)
   if (!actions.length) return ""
 
   return deterministicShuffle(actions, buildDeterministicSeed(seed, "names"))
@@ -222,6 +268,8 @@ export function formatActionNames(actions: Action[], seed = "actions"): string {
 }
 
 export function formatActions(actions: Action[], seed = "actions"): string {
+  actions = listingValue(actions) as Action[]
+  seed = listingText(seed)
   if (!actions.length) return ""
 
   const actionRows = deterministicShuffle(
@@ -242,6 +290,7 @@ export function formatActions(actions: Action[], seed = "actions"): string {
 }
 
 export function formatActionParameters(parameters: ActionParameter[]): string {
+  parameters = listingValue(parameters) as ActionParameter[]
   if (!parameters.length) return ""
 
   return parameters
@@ -304,6 +353,8 @@ effect function validateActionParams(
   action: Action,
   extractedParams: ActionParameters | undefined,
 ): { valid: boolean; params: ActionParameters | undefined; errors: string[] }!(ElizaError | Foreign) {
+  action = listingValue(action) as Action
+  extractedParams = extractedParams === undefined ? undefined : listingValue(extractedParams) as ActionParameters
   const errors: string[] = []
   const params: ActionParameters = {}
 
