@@ -1871,6 +1871,10 @@ module node {
         const parentId = input.mode === "create" ? input.parent.id : input.messageId
         const agentId = input.mode === "create" ? input.parent.agentId : input.agentId
         this.own(agentId)
+        const lockClient = await tx.getConnection()
+        await lockClient.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+          `${this.actor.tenantId}:${agentId}:${parentId}`,
+        ])
         const [existing] = await tx.getMemoriesByIds([parentId], "messages")
         if (input.mode === "create" && existing) return { status: "conflict" }
         const removed = input.mode === "replace" ? input.removeSegmentIds : []
