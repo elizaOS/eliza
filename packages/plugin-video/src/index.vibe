@@ -508,30 +508,37 @@ export class VideoService extends Service {
     if (pending !== undefined) return Uint8Array.from(await pending)
 
     const previous = this.#sessions.get(key)
-    if (previous !== undefined) {
-      await previous.dispose()
-      this.#sessions.delete(key)
-    }
     const session = new VideoRunSession()
     this.#sessions.set(key, session)
 
-    const execution = session.runEffect(
-      effect {
-        const run = try Machine
-        try run.send({ type: "beginVideo", sourceRef, job, formatName, sourceAllowed: true })
-        return try withVideoFailureCleanup(effect {
-          const produced = try produce()
-          if (produced.byteLength === 0) throw new VideoFailure({ reason: "Video artifact was empty." })
-          try tryPromise({
-            try: () => writeAndPromoteArtifact(cacheDir, key, produced),
-            catch: (cause) => new VideoFailure({ reason: "Video artifact could not be promoted to cache.", cause }),
+    const execution = (async () => {
+      if (previous !== undefined) {
+        try {
+          await previous.dispose()
+        } catch (error) {
+          if (this.#sessions.get(key) === session) this.#sessions.set(key, previous)
+          await session.dispose().catch(() => undefined)
+          throw error
+        }
+      }
+      return session.runEffect(
+        effect {
+          const run = try Machine
+          try run.send({ type: "beginVideo", sourceRef, job, formatName, sourceAllowed: true })
+          return try withVideoFailureCleanup(effect {
+            const produced = try produce()
+            if (produced.byteLength === 0) throw new VideoFailure({ reason: "Video artifact was empty." })
+            try tryPromise({
+              try: () => writeAndPromoteArtifact(cacheDir, key, produced),
+              catch: (cause) => new VideoFailure({ reason: "Video artifact could not be promoted to cache.", cause }),
+            })
+            try run.send({ type: "publishVideo", sourceRef, job, formatName, artifactRef: key, verified: true })
+            return produced
           })
-          try run.send({ type: "publishVideo", sourceRef, job, formatName, artifactRef: key, verified: true })
-          return produced
-        })
-      },
-      signal,
-    )
+        },
+        signal,
+      )
+    })()
 
     this.#inFlight.set(key, execution)
     try {
@@ -539,7 +546,7 @@ export class VideoService extends Service {
       this.#committedBytes.set(key, committed)
       return Uint8Array.from(committed)
     } finally {
-      this.#inFlight.delete(key)
+      if (this.#inFlight.get(key) === execution) this.#inFlight.delete(key)
     }
   }
 
