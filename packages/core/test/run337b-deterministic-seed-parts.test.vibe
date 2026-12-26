@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { buildDeterministicSeed } from "../src/utils/deterministic.vibe"
+
+it("Seed parts are kept apart however they are split", () => {
+  assert.notStrictEqual(buildDeterministicSeed("a::b", "c"), buildDeterministicSeed("a", "b::c"))
+  assert.strictEqual(buildDeterministicSeed("a", "b"), buildDeterministicSeed("a", "b"))
+})
