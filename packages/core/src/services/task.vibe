@@ -794,6 +794,10 @@ effect function runWorker(runner: TaskRunner, task: Task, taskId: UUID, worker: 
   try persistTaskMetadata(runtime, taskId, meta, bookkeeping, cleared)
 }
 
+export function boundedTaskMaxFailures(value: number | undefined): number {
+  return typeof value === "number" && !Number.isNaN(value) ? value : 5
+}
+
 effect function persistFailure(runner: TaskRunner, task: Task, taskId: UUID, error: unknown) {
   const runtime = runner.runtime
   if (!task.tags?.includes("repeat")) {
@@ -807,7 +811,7 @@ effect function persistFailure(runner: TaskRunner, task: Task, taskId: UUID, err
   const failureCount = (meta?.failureCount ?? 0) + 1
   const rawMax = meta?.maxFailures
   const neverPause = rawMax === Infinity || (typeof rawMax === "number" && rawMax <= 0)
-  const maxFailures = neverPause ? Infinity : (rawMax ?? 5)
+  const maxFailures = neverPause ? Infinity : boundedTaskMaxFailures(rawMax)
   const failedAt = try clockNow(runner)
   const newMeta: Partial<TaskMetadata> = {
     updatedAt: failedAt,
