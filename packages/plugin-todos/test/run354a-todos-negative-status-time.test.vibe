@@ -1,0 +1,28 @@
+import { assert, describe, it } from "@effect/vitest"
+import { TodoMutationRejected, createTodoItem, listTodos, makeMemoryTodoStoreLayer, setTodoItemStatus } from "../src/index.vibe"
+
+describe("setTodoItemStatus negative time", () => {
+  it.effect("stamps no to-do status at a time that cannot hold", effect () => {
+    provide makeMemoryTodoStoreLayer() {
+      try createTodoItem("owner-a", "k1", "Buy milk")
+      for (const at of [-1, 1.5, NaN, Infinity]) {
+        const refused = setTodoItemStatus("owner-a", "k2", "Buy milk", 0, "TodoCompleted", at) catch (error) =>
+          error instanceof TodoMutationRejected ? "refused" : "unexpected"
+        try Effect.try(() => assert.strictEqual(refused, "refused"))
+      }
+      const badId = setTodoItemStatus("owner-a", "k3", "Buy milk", 1.5, "TodoCompleted", 1700000000000) catch (error) =>
+        error instanceof TodoMutationRejected ? "refused" : "unexpected"
+      const blankTarget = setTodoItemStatus("owner-a", "k4", "  ", 0, "TodoCompleted", 1700000000000) catch (error) =>
+        error instanceof TodoMutationRejected ? "refused" : "unexpected"
+      const pending = try listTodos("owner-a", { tag: "EveryTodo" })
+      try Effect.try(() => {
+        assert.strictEqual(badId, "refused")
+        assert.strictEqual(blankTarget, "refused")
+        assert.strictEqual(pending[0]?.value.todoStatus, "TodoPending")
+      })
+      try setTodoItemStatus("owner-a", "k5", "Buy milk", 0, "TodoCompleted", 1700000000000)
+      const rows = try listTodos("owner-a", { tag: "EveryTodo" })
+      try Effect.try(() => assert.strictEqual(rows[0]?.value.todoStatus, "TodoCompleted"))
+    }
+  })
+})

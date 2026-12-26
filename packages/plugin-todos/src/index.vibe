@@ -173,6 +173,10 @@ export effect function createTodoItem(ownerId: string, key: string, content: str
 }
 
 export effect function setTodoItemStatus(ownerId: string, key: string, target: string, todoId: number, status: TodoStatus, at = Date.now()) {
+  if (!Number.isSafeInteger(at) || at < 0 || !Number.isSafeInteger(todoId) || todoId < 0 ||
+      ownerId.trim() === "" || key.trim() === "" || target.trim() === "") {
+    throw new TodoMutationRejected({ ownerId, reason: "Todo mutation refused: setTodoStatus" })
+  }
   const store = try TodoStore
   return try store.mutate(ownerId, { type: "setTodoStatus", key, content: target, todoId, status, at })
 }
