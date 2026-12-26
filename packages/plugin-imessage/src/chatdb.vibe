@@ -299,8 +299,8 @@ const DEFAULT_CHATDB_LIST_LIMIT = 200
 const POLL_SQL = `${SELECT_MESSAGE_COLUMNS} WHERE m.ROWID > ? GROUP BY m.ROWID ORDER BY m.ROWID ASC LIMIT ?`
 const RECENT_SQL = `${SELECT_MESSAGE_COLUMNS} GROUP BY m.ROWID ORDER BY m.ROWID DESC LIMIT ?`
 const RECENT_BY_CHAT_SQL = `${SELECT_MESSAGE_COLUMNS} WHERE c.chat_identifier = ? GROUP BY m.ROWID ORDER BY m.ROWID DESC LIMIT ?`
-const SEARCH_SQL = `${SELECT_MESSAGE_COLUMNS} WHERE (LOWER(COALESCE(m.text, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(h.id, '')) LIKE ? ESCAPE '\\' OR m.attributedBody IS NOT NULL) GROUP BY m.ROWID ORDER BY m.ROWID DESC LIMIT ?`
-const SEARCH_BY_CHAT_SQL = `${SELECT_MESSAGE_COLUMNS} WHERE c.chat_identifier = ? AND (LOWER(COALESCE(m.text, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(h.id, '')) LIKE ? ESCAPE '\\' OR m.attributedBody IS NOT NULL) GROUP BY m.ROWID ORDER BY m.ROWID DESC LIMIT ?`
+const SEARCH_SQL = `${SELECT_MESSAGE_COLUMNS} WHERE (LOWER(COALESCE(m.text, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(h.id, '')) LIKE ? ESCAPE '\\' OR m.attributedBody IS NOT NULL) GROUP BY m.ROWID ORDER BY m.ROWID DESC LIMIT ? OFFSET ?`
+const SEARCH_BY_CHAT_SQL = `${SELECT_MESSAGE_COLUMNS} WHERE c.chat_identifier = ? AND (LOWER(COALESCE(m.text, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(h.id, '')) LIKE ? ESCAPE '\\' OR m.attributedBody IS NOT NULL) GROUP BY m.ROWID ORDER BY m.ROWID DESC LIMIT ? OFFSET ?`
 
 function escapeSqlLikePattern(value: string): string {
   return value.replace(/[\\%_]/g, (ch) => `\\${ch}`)
@@ -580,28 +580,31 @@ export async function openChatDb(
           : 50
       const scanCap = Math.min(MAX_CHATDB_LIST_LIMIT, Math.max(limit * 4, 100))
       const pattern = `%${escapeSqlLikePattern(needle)}%`
-      let rows: RawMessageRow[]
-      try {
-        rows = chatId
-          ? (db.queryAll(SEARCH_BY_CHAT_SQL, [chatId, pattern, pattern, scanCap]) as RawMessageRow[])
-          : (db.queryAll(SEARCH_SQL, [pattern, pattern, scanCap]) as RawMessageRow[])
-      } catch (error) {
-        return runSync(
-          Effect.fail(
-            new ElizaError("iMessage chat.db search failed", {
-              code: IMESSAGE_CHATDB_READ_FAILED,
-              cause: error,
-              severity: "ephemeral",
-            }),
-          ),
-        )
-      }
       const matches: ChatDbMessage[] = []
-      for (const message of materializeMessages(rows, { skipAttachments: true })) {
-        if (message.text.toLowerCase().includes(needle) || message.handle.toLowerCase().includes(needle)) {
-          matches.push(message)
-          if (matches.length >= limit) break
+      for (let offset = 0; matches.length < limit; offset += scanCap) {
+        let rows: RawMessageRow[]
+        try {
+          rows = chatId
+            ? (db.queryAll(SEARCH_BY_CHAT_SQL, [chatId, pattern, pattern, scanCap, offset]) as RawMessageRow[])
+            : (db.queryAll(SEARCH_SQL, [pattern, pattern, scanCap, offset]) as RawMessageRow[])
+        } catch (error) {
+          return runSync(
+            Effect.fail(
+              new ElizaError("iMessage chat.db search failed", {
+                code: IMESSAGE_CHATDB_READ_FAILED,
+                cause: error,
+                severity: "ephemeral",
+              }),
+            ),
+          )
         }
+        for (const message of materializeMessages(rows, { skipAttachments: true })) {
+          if (message.text.toLowerCase().includes(needle) || message.handle.toLowerCase().includes(needle)) {
+            matches.push(message)
+            if (matches.length >= limit) break
+          }
+        }
+        if (rows.length < scanCap) break
       }
       return matches
     },
