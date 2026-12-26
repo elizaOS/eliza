@@ -105,6 +105,10 @@ function splitSingleLongLine(line: string, budget: number): string[] {
   return parts
 }
 
+export function boundedDiscordMaxBatch(value: number | undefined, cap: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(1, Math.min(value, cap)) : Math.min(5, cap)
+}
+
 export function chunkDiscordText(text: string, opts: ChunkDiscordTextOpts = {}): string[] {
   const maxChars = opts.maxChars ?? DEFAULT_MAX_CHARS
   const maxLines = opts.maxLines ?? DEFAULT_MAX_LINES
@@ -383,13 +387,14 @@ export function formatCoalescedDiscordMessages(
   maxBatch = 5,
 ): { readonly text: string; readonly meta: CoalescedDiscordMessageMeta; readonly attachments: readonly Media[] } | null {
   if (items.length === 0) return null
-  const bounded = items.slice(0, Math.max(1, maxBatch))
+  const boundedMaxBatch = boundedDiscordMaxBatch(maxBatch, items.length)
+  const bounded = items.slice(0, boundedMaxBatch)
   const batchItems: DiscordBatchItem[] = bounded.map((entry) => ({
     originalId: entry.id,
     originalChannel: channelId,
     attachments: (entry.attachments ?? []).map((a) => a.id),
   }))
-  if (!validDiscordBatch(batchItems, channelId, maxBatch)) return null
+  if (!validDiscordBatch(batchItems, channelId, boundedMaxBatch)) return null
   const originalIds = discordBatchIds(batchItems)
   const attachmentIds = discordBatchAttachments(batchItems)
   const attachments = bounded.flatMap((entry) => entry.attachments ?? [])
@@ -509,7 +514,7 @@ export function createChannelDebouncer(
   options: ChannelDebouncerOptions = {},
 ): ChannelDebouncer {
   const debounceMs = Math.max(0, options.debounceMs ?? 3_000)
-  const maxBatch = Math.max(1, Math.min(options.maxBatch ?? 5, 50))
+  const maxBatch = boundedDiscordMaxBatch(options.maxBatch, 50)
   const bufferUnaddressed = options.shouldRespondOnlyToMentions === true && options.coalesceEnabled !== true
   const bufferTtlMs = Math.max(options.bufferTtlMs ?? 90_000, debounceMs)
 

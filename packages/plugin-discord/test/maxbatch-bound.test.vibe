@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { boundedDiscordMaxBatch } from "../src/messaging.vibe"
+
+it("a NaN batch size falls back to the default", () => {
+  assert.strictEqual(boundedDiscordMaxBatch(Number.NaN, 50), 5)
+  assert.strictEqual(boundedDiscordMaxBatch(Number.POSITIVE_INFINITY, 50), 5)
+  assert.strictEqual(boundedDiscordMaxBatch(undefined, 50), 5)
+  assert.strictEqual(boundedDiscordMaxBatch(99, 50), 50)
+  assert.strictEqual(boundedDiscordMaxBatch(0, 50), 1)
+  assert.strictEqual(boundedDiscordMaxBatch(3, 50), 3)
+})
