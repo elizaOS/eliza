@@ -2162,3 +2162,14 @@ it.effect('Detail lookup by task id shows an archived task while plain history s
     assert.ok(!(plain.promptData as { tasks: { id: string }[] }).tasks.some((t) => t.id === taskId), "plain history still hides archived tasks")
   })
 })
+
+it.effect('An origin keeps its best sub-agent result when a later relay sanitizes to nothing (spec/agentOrchestrator/lanesAndRouting.md, "Route coding tasks to authorized adapters, coordinate parallel lanes safely, and compact context within budget")', effect () => {
+  const router = new SubAgentRouter()
+  router.recordOriginResult("origin-1", "Clean answer")
+  router.recordOriginResult("origin-1", "[tool output: sh]raw transcript[/tool output]")
+  router.recordOriginResult("origin-2", "[tool output: sh]raw transcript[/tool output]")
+  try Effect.try(() => {
+    assert.strictEqual(router.bestResultFor("origin-1"), "Clean answer")
+    assert.strictEqual(router.bestResultFor("origin-2"), undefined)
+  })
+})
