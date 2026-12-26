@@ -3,7 +3,7 @@ import { foreign, foreignSync, promised, runDetached, thrownValue } from "../edg
 import { ElizaError } from "../errors.vibe"
 import { serviceContractKey, serviceOf } from "../kinds/service.vibe"
 import { logger } from "../logger.vibe"
-import { checkSenderRole } from "../roles.vibe"
+import { checkSenderRole, resolveConfiguredOwnerIdForMessage } from "../roles.vibe"
 import { RuntimeRetirement } from "../runtime/retirement.vibe"
 import type { Memory } from "../types/memory.vibe"
 import { PENDING_USER_ACTION_WEIGHT, type PendingUserAction } from "../types/pending-user-action.vibe"
@@ -12,6 +12,7 @@ import type { IAgentRuntime } from "../types/runtime.vibe"
 import { Service, ServiceType } from "../types/service.vibe"
 import type { Task, TaskWorker } from "../types/task.vibe"
 import { asError } from "../utils/errors.vibe"
+import { validateUuid } from "../utils/uuid.vibe"
 
 export interface ApprovalOption {
   name: string
@@ -437,10 +438,15 @@ effect function canExecuteApproval(approvals: Approvals, request: ApprovalReques
       matchingTask.metadata?.approvalRequest as Record<string, unknown>
     )?.allowedRoles as string[] | undefined
     if (!allowedRoles || allowedRoles.length === 0) return true
-    const room = try foreign(() => runtime.getRoom(message.roomId))
-    if (!room?.worldId) return true
+    if (message.entityId === runtime.agentId) return allowedRoles.includes("OWNER")
     const senderRole = try checkSenderRole(runtime, message)
-    return senderRole ? allowedRoles.includes(senderRole.role) : false
+    if (senderRole) return allowedRoles.includes(senderRole.role)
+    const configuredOwner = try resolveConfiguredOwnerIdForMessage(runtime, message)
+    const fallbackRole =
+      configuredOwner !== null && configuredOwner === message.entityId && validateUuid(configuredOwner)
+        ? "OWNER"
+        : "GUEST"
+    return allowedRoles.includes(fallbackRole)
   })
 }
 

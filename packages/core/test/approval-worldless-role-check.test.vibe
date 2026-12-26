@@ -1,0 +1,207 @@
+import { assert, it } from "@effect/vitest"
+import {
+  ApprovalService,
+  type IAgentRuntime,
+  type Memory,
+  STANDARD_OPTIONS,
+  type State,
+  stringToUuid,
+  type Task,
+  type TaskWorker,
+  type UUID,
+} from "../src/index.vibe"
+
+const EMPTY_STATE: State = { values: {}, data: {}, text: "" }
+
+function createMockRuntime(opts: {
+  agentId: UUID
+  room: { id: UUID; worldId?: UUID } | null
+  world?: { id: UUID; metadata?: Record<string, unknown> } | null
+  settings?: Record<string, string | null>
+}) {
+  const workers = new Map<string, TaskWorker>()
+  const tasks = new Map<UUID, Task>()
+  const settings = new Map<string, string | null>(Object.entries(opts.settings ?? {}))
+  let nextTaskSeq = 0
+
+  const runtime = {
+    agentId: opts.agentId,
+    registerTaskWorker(worker: TaskWorker) {
+      workers.set(worker.name, worker)
+    },
+    getTaskWorker(name: string) {
+      return workers.get(name)
+    },
+    async createTask(task: Task): Promise<UUID> {
+      const id = stringToUuid(`approval-task-${++nextTaskSeq}`)
+      tasks.set(id, { ...task, id })
+      return id
+    },
+    async getTask(id: UUID): Promise<Task | null> {
+      return tasks.get(id) ?? null
+    },
+    async getTasks(params?: { roomId?: UUID; tags?: string[]; agentIds?: UUID[] }): Promise<Task[]> {
+      return [...tasks.values()].filter((task) => {
+        if (params?.roomId && task.roomId !== params.roomId) return false
+        if (params?.tags && !params.tags.every((tag) => task.tags?.includes(tag))) return false
+        return true
+      })
+    },
+    async deleteTask(id: UUID): Promise<void> {
+      tasks.delete(id)
+    },
+    async getRoom(roomId: UUID) {
+      if (!opts.room || opts.room.id !== roomId) return null
+      return opts.room
+    },
+    async getWorld(worldId: UUID) {
+      if (!opts.world || opts.world.id !== worldId) return null
+      return opts.world
+    },
+    getSetting(key: string) {
+      return settings.get(key) ?? null
+    },
+    getService() {
+      return null
+    },
+    async getEntityById() {
+      return null
+    },
+    async getRelationships() {
+      return []
+    },
+  } as unknown as IAgentRuntime
+
+  return { runtime, workers, settings }
+}
+
+function makeMessage(agentId: UUID, roomId: UUID, entityId: UUID, extra: Partial<Memory> = {}): Memory {
+  return {
+    id: stringToUuid(`msg-${entityId}-${roomId}`),
+    agentId,
+    roomId,
+    entityId,
+    content: { text: "approve" },
+    ...extra,
+  }
+}
+
+it("denies non-owner senders in a worldless room while allowing configured owner and agent", async () => {
+  const agentId = stringToUuid("approval-worldless-agent")
+  const roomId = stringToUuid("approval-worldless-dm")
+  const ownerId = stringToUuid("approval-worldless-owner")
+  const guestId = stringToUuid("approval-worldless-guest")
+
+  const { runtime, workers, settings } = createMockRuntime({
+    agentId,
+    room: { id: roomId },
+    settings: { ELIZA_ADMIN_ENTITY_ID: ownerId },
+  })
+
+  const service = (await ApprovalService.start(runtime)) as ApprovalService
+  const taskId = await service.requestApprovalAsync({
+    name: "DEPLOY_PROD",
+    description: "Deploy to production",
+    roomId,
+    options: STANDARD_OPTIONS.APPROVE_DENY,
+    allowedRoles: ["OWNER", "ADMIN"],
+  })
+
+  try {
+    const worker = workers.get("DEPLOY_PROD")!
+    assert.isDefined(worker.canExecute)
+
+    assert.isFalse(await worker.canExecute!(runtime, makeMessage(agentId, roomId, guestId), EMPTY_STATE))
+    assert.isTrue(await worker.canExecute!(runtime, makeMessage(agentId, roomId, ownerId), EMPTY_STATE))
+    assert.isTrue(await worker.canExecute!(runtime, makeMessage(agentId, roomId, agentId), EMPTY_STATE))
+
+    settings.set("ELIZA_ADMIN_ENTITY_ID", "not-a-uuid")
+    assert.isFalse(await worker.canExecute!(runtime, makeMessage(agentId, roomId, ownerId), EMPTY_STATE))
+  } finally {
+    await service.cancelApproval(taskId)
+    await service.stop()
+  }
+})
+
+it("denies non-owner senders when getRoom returns null while respecting explicit GUEST allowlists", async () => {
+  const agentId = stringToUuid("approval-missing-room-agent")
+  const roomId = stringToUuid("approval-missing-room")
+  const ownerId = stringToUuid("approval-missing-room-owner")
+  const guestId = stringToUuid("approval-missing-room-guest")
+
+  const { runtime, workers } = createMockRuntime({
+    agentId,
+    room: null,
+    settings: { ELIZA_ADMIN_ENTITY_ID: ownerId },
+  })
+
+  const service = (await ApprovalService.start(runtime)) as ApprovalService
+  const adminTaskId = await service.requestApprovalAsync({
+    name: "SENSITIVE_OP",
+    description: "Sensitive operation",
+    roomId,
+    options: STANDARD_OPTIONS.APPROVE_DENY,
+    allowedRoles: ["OWNER", "ADMIN"],
+  })
+  const guestTaskId = await service.requestApprovalAsync({
+    name: "OPEN_CONFIRM",
+    description: "Guest confirmation",
+    roomId,
+    options: STANDARD_OPTIONS.APPROVE_DENY,
+    allowedRoles: ["GUEST"],
+  })
+
+  try {
+    const adminWorker = workers.get("SENSITIVE_OP")!
+    const guestWorker = workers.get("OPEN_CONFIRM")!
+
+    assert.isFalse(await adminWorker.canExecute!(runtime, makeMessage(agentId, roomId, guestId), EMPTY_STATE))
+    assert.isTrue(await adminWorker.canExecute!(runtime, makeMessage(agentId, roomId, ownerId), EMPTY_STATE))
+    assert.isTrue(await guestWorker.canExecute!(runtime, makeMessage(agentId, roomId, guestId), EMPTY_STATE))
+  } finally {
+    await service.cancelApproval(adminTaskId)
+    await service.cancelApproval(guestTaskId)
+    await service.stop()
+  }
+})
+
+it("continues enforcing world roles when the room has a worldId", async () => {
+  const agentId = stringToUuid("approval-world-agent")
+  const roomId = stringToUuid("approval-world-room")
+  const worldId = stringToUuid("approval-world-id")
+  const ownerId = stringToUuid("approval-world-owner")
+  const adminId = stringToUuid("approval-world-admin")
+  const userId = stringToUuid("approval-world-user")
+
+  const { runtime, workers } = createMockRuntime({
+    agentId,
+    room: { id: roomId, worldId },
+    world: {
+      id: worldId,
+      metadata: {
+        ownership: { ownerId },
+        roles: { [ownerId]: "OWNER", [adminId]: "ADMIN", [userId]: "USER" },
+        roleSources: { [ownerId]: "owner", [adminId]: "manual", [userId]: "manual" },
+      },
+    },
+  })
+
+  const service = (await ApprovalService.start(runtime)) as ApprovalService
+  const taskId = await service.requestApprovalAsync({
+    name: "WORLD_APPROVAL",
+    description: "Approve in world",
+    roomId,
+    options: STANDARD_OPTIONS.APPROVE_DENY,
+    allowedRoles: ["OWNER", "ADMIN"],
+  })
+
+  try {
+    const worker = workers.get("WORLD_APPROVAL")!
+    assert.isTrue(await worker.canExecute!(runtime, makeMessage(agentId, roomId, ownerId), EMPTY_STATE))
+    assert.isTrue(await worker.canExecute!(runtime, makeMessage(agentId, roomId, adminId), EMPTY_STATE))
+    assert.isFalse(await worker.canExecute!(runtime, makeMessage(agentId, roomId, userId), EMPTY_STATE))
+  } finally {
+    await service.cancelApproval(taskId)
+    await service.stop()
+  }
+})
