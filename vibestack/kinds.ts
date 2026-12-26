@@ -65,14 +65,29 @@ const broken = (e: Pick<Evaluated, "spec" | "instance" | "kind">, rule: KindRule
  * instance's line with the rule's; with Quint's own errors in them; and where an instance names a step whose guard
  * says something of the sender that the table of who it admits cannot hold, since no rule could then be trusted on it.
  */
+// eslint-disable-next-line no-control-regex
+export function kindModText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function kindForModule(kinds: Map<string, Kind>, module: string): Kind | undefined {
+  const plain = kindModText(module);
+  for (const [name, kind] of kinds) if (kindModText(name) === plain) return kind;
+  return undefined;
+}
+
+export function machineInputSpecs(specs: Spec[]): Spec[] {
+  return specs.filter((s) => kindModText(s.name) === "machine");
+}
+
 export async function holding(memory: Memory, spec: Spec, specs: Spec[], model: Model, kinds: Map<string, Kind>): Promise<Held> {
-  const mine = spec.kinds.map((use) => kinds.get(use.module)!);
-  const withMachine = specs.some((s) => s.name === "machine" && s.file.startsWith("std/"));
+  const mine = spec.kinds.map((use) => kindForModule(kinds, use.module)!);
+  const withMachine = specs.some((s) => kindModText(s.name) === "machine" && s.file.startsWith("std/"));
   const { text, asked } = reflecting(spec, { sender: model.sender, steps: model.transitions.map((t) => t.name), admits: model.admits }, mine, withMachine);
-  const inputs = [spec, ...mine.map((kind) => kind.spec), ...specs.filter((s) => withMachine && s.name === "machine")].reduce((into, s) => modules(s, specs, into), {} as Record<string, Input>);
+  const inputs = [spec, ...mine.map((kind) => kind.spec), ...(withMachine ? machineInputSpecs(specs) : [])].reduce((into, s) => modules(s, specs, into), {} as Record<string, Input>);
   const lines = spec.held.split("\n").length;
   const { values, carrying } = await evaluated(memory, reflectFile(spec.name), reflectModule(spec.name), text, inputs, (source, line) => {
-    const owner = source === reflectFile(spec.name) ? spec : specs.find((s) => `${s.name}.qnt` === source);
+    const owner = source === reflectFile(spec.name) ? spec : specs.find((s) => `${kindModText(s.name)}.qnt` === kindModText(source));
     return owner === spec && (line === 0 || line >= lines) ? `${spec.file}: in what gen asks of its instances:` : `${owner?.file ?? source}:${line + 1}`;
   }, (name) => {
     const { instance, kind, rule } = asked[Number(name.slice(askedAs(0).length - 1))];
@@ -89,8 +104,8 @@ export async function holding(memory: Memory, spec: Spec, specs: Spec[], model: 
     const derived = Object.fromEntries(of.filter((a) => a.rule!.role === "derived").map((a) => [derivedField(a.rule!.name), a.answer]));
     const value = instanceValue(answer, derived);
     for (const step of model.admits?.steps ?? []) {
-      if (step.exact || !strings(value).includes(step.name)) continue;
-      const guard = model.transitions.find((t) => t.name === step.name)?.guard;
+      if (step.exact || !strings(value).map((text) => kindModText(text)).includes(kindModText(step.name))) continue;
+      const guard = model.transitions.find((t) => kindModText(t.name) === kindModText(step.name))?.guard;
       found.push(`${spec.file}:${instance.line}: ${instance.name} names the step ${step.name}, whose guard ${guard} says something of \`by\` together with the state or another parameter, so who it admits cannot be listed and no rule can be checked against it: write what depends on \`by\` alone as a conjunct of its own`);
     }
     const clash = Object.keys(derived).find((field) => Object.hasOwn(answer, field))
