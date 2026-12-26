@@ -17,6 +17,7 @@ import defaultMcpPlugin, {
   mcpToolParameters,
   projectMcpSchema,
   validateMcpHttpUrl,
+  validateStdioArgs,
 } from "../src/index.vibe"
 
 module node {
@@ -454,6 +455,13 @@ it.effect('Connection policy blocks disallowed stdio commands, dangerous flags, 
     assert.strictEqual(requireResult.admitted, false)
     assert.strictEqual(pythonResult.admitted, false)
     assert.strictEqual(denoResult.admitted, false)
+    assert.notStrictEqual(validateStdioArgs("node", ["-i"]), undefined)
+    assert.notStrictEqual(validateStdioArgs("node", ["--interactive"]), undefined)
+    assert.notStrictEqual(validateStdioArgs("python3", ["-i", "server.py"]), undefined)
+    assert.notStrictEqual(validateStdioArgs("bun", ["repl"]), undefined)
+    assert.notStrictEqual(validateStdioArgs("bun", ["--interactive"]), undefined)
+    assert.strictEqual(validateStdioArgs("node", ["server.js"]), undefined)
+    assert.strictEqual(validateStdioArgs("python3", ["server.py"]), undefined)
     assert.strictEqual(disabledResult.admitted, false)
     assert.strictEqual(flagDisabledResult.admitted, false)
     assert.strictEqual(plainHttpResult.admitted, false)
