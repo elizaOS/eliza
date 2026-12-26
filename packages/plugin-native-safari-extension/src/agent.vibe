@@ -45,11 +45,13 @@ export function createSafariMemoryProvider(port: SafariExtensionPlugin = SafariE
     get: () => runPromise(Effect.orElseSucceed(effect {
       const status = try readSafariStatus(port)
       const recent = try searchSafariMemory("", 5, port)
+      const oneLine = (value: string) => value.replace(/\s+/g, " ").trim()
+      const activeTabTitle = status.activeTabTitle === null ? "" : oneLine(status.activeTabTitle)
       const lines = [
         "# Safari Memory Graph",
-        `Engine: ${status.engine}. Captured Safari pages: ${status.capturedCount}. Passive capture: ${status.passiveCaptureEnabled ? "on" : "off"}.`,
+        `Engine: ${oneLine(status.engine)}. Captured Safari pages: ${status.capturedCount}. Passive capture: ${status.passiveCaptureEnabled ? "on" : "off"}.`,
         ...(status.activeTabUrl !== null
-          ? [`Active Safari tab: ${status.activeTabTitle ?? status.activeTabUrl} (${status.activeTabUrl})`]
+          ? [`Active Safari tab: ${activeTabTitle === "" ? oneLine(status.activeTabUrl) : activeTabTitle} (${oneLine(status.activeTabUrl)})`]
           : []),
         ...recent.pages.map((page) => `- [${page.kind}] ${page.title} (${page.domain}${page.amountText !== null ? `, ${page.amountText}` : ""}): ${page.summary}`),
       ]
