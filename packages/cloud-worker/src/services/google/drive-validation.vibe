@@ -197,8 +197,8 @@ export effect function buildDriveQuery(filters: StructuredListFilters): string!R
   if (filters.starred !== undefined) {
     clauses.push(`starred = ${filters.starred ? "true" : "false"}`)
   }
-  if (filters.sharedWithMe === true) {
-    clauses.push("sharedWithMe = true")
+  if (filters.sharedWithMe !== undefined) {
+    clauses.push(`sharedWithMe = ${filters.sharedWithMe ? "true" : "false"}`)
   }
   if (filters.modifiedAfter !== undefined) {
     if (!isoTimestampPattern.test(filters.modifiedAfter)) throw refused("InvalidRequest")
