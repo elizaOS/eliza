@@ -680,6 +680,9 @@ it.effect(`Read the managed inbox fresh for the current account, and hand a new 
   assert.match(named?.text ?? "", /never that an address was found/u)
   assert.deepEqual(emailDraftAnswer(request, { parameters: {} })?.values?.emailDraft, { version: 1, requestMessageId: request.id, to: [], subject: "", body: "" })
   assert.equal(emailDraftAnswer(request, { parameters: { toContacts: ["Bo <bo@example.com>"] } })?.data?.handoff, "incomplete")
+  const quoted = emailDraftAnswer(request, { parameters: { to: "\"Doe, John\", jane@example.com", body: "Hi" } })
+  assert.deepEqual(quoted?.values?.emailDraft, { version: 1, requestMessageId: request.id, to: ["jane@example.com"], contacts: ["Doe, John"], subject: "", body: "Hi" })
+  assert.equal(emailDraftAnswer(request, { parameters: { to: "\"Doe, John\" <john@example.com>, jane@example.com", body: "Hi" } })?.data?.handoff, "incomplete")
   const agentDraft = (to: readonly unknown[]) => emailDraftAnswer(request, { parameters: { to, body: "Noon?" } })
   assert.deepEqual([
     agentDraft(["bo@example.com", "undotted@example"]),
