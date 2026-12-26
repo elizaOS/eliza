@@ -67,10 +67,26 @@ const FRENCH_HINT_WORDS = new Set([
 const SPANISH_DIACRITICS = /[ñ¿¡áéíóúüÑÁÉÍÓÚÜ]/
 const FRENCH_DIACRITICS = /[àâäæçéèêëîïôœùûüÿÀÂÄÆÇÉÈÊËÎÏÔŒÙÛÜŸ]/
 
+const CONTROL_OR_LINE_SEP = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/
+
+function sanitizeLocaleTag(value: unknown): string | undefined {
+  if (typeof value !== "string") {
+    return undefined
+  }
+  const trimmed = value.trim()
+  if (!trimmed || CONTROL_OR_LINE_SEP.test(trimmed)) {
+    return undefined
+  }
+  return trimmed
+}
+
 export function detectLocaleFromText(
   text: string | null | undefined,
 ): SupportedLocale | null {
-  const trimmed = text?.trim()
+  if (typeof text !== "string") {
+    return null
+  }
+  const trimmed = text.trim()
   if (!trimmed) {
     return null
   }
@@ -127,10 +143,11 @@ export interface ResolveOwnerLocaleOptions {
 }
 
 export function resolveOwnerLocale(opts: ResolveOwnerLocaleOptions): string {
+  const safeOpts = opts && typeof opts === "object" ? opts : undefined
   return (
-    opts.ownerLocale?.trim()
-    || detectLocaleFromText(opts.recentMessage)
-    || opts.defaultLocale?.trim()
+    sanitizeLocaleTag(safeOpts?.ownerLocale)
+    || detectLocaleFromText(safeOpts?.recentMessage)
+    || sanitizeLocaleTag(safeOpts?.defaultLocale)
     || "en"
   )
 }
