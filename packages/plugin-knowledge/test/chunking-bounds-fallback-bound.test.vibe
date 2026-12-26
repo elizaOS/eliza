@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { boundedChunkMaxChars, boundedChunkOverlapChars } from "../src/retrieval.vibe"
+
+it("NaN chunking bounds fall back to the defaults", () => {
+  assert.strictEqual(boundedChunkMaxChars(Number.NaN), 600)
+  assert.strictEqual(boundedChunkMaxChars(Number.POSITIVE_INFINITY), 600)
+  assert.strictEqual(boundedChunkMaxChars(undefined), 600)
+  assert.strictEqual(boundedChunkMaxChars(10), 64)
+  assert.strictEqual(boundedChunkMaxChars(200.9), 200)
+  assert.strictEqual(boundedChunkOverlapChars(Number.NaN, 600), 80)
+  assert.strictEqual(boundedChunkOverlapChars(9999, 600), 300)
+  assert.strictEqual(boundedChunkOverlapChars(-1, 600), 0)
+})

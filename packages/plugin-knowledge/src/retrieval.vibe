@@ -28,6 +28,14 @@ export interface RetrievalScoringOptions {
   readonly semanticWeight?: number
 }
 
+export function boundedChunkMaxChars(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(64, Math.floor(value)) : 600
+}
+
+export function boundedChunkOverlapChars(value: number | undefined, maxChars: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.min(Math.floor(value), Math.floor(maxChars / 2))) : Math.min(80, Math.floor(maxChars / 2))
+}
+
 const tokenPattern = /[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu
 
 export function tokenizeText(text: string): string[] {
@@ -38,8 +46,8 @@ export function tokenizeText(text: string): string[] {
 export function chunkText(docId: string, text: string, options?: ChunkingOptions): KnowledgeChunk[] {
   const normalized = text.replace(/\r\n/gu, "\n").trim()
   if (normalized === "") return []
-  const maxChars = Math.max(64, Math.floor(options?.maxChars ?? 600))
-  const overlapChars = Math.max(0, Math.min(Math.floor(options?.overlapChars ?? 80), Math.floor(maxChars / 2)))
+  const maxChars = boundedChunkMaxChars(options?.maxChars)
+  const overlapChars = boundedChunkOverlapChars(options?.overlapChars, maxChars)
   const paragraphs = normalized.split(/\n{2,}/u).map((part) => part.trim()).filter((part) => part.length > 0)
   const segments: string[] = []
   let buffer = ""
