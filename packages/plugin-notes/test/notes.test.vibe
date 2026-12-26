@@ -1249,3 +1249,41 @@ it.effect('Decode a list filter only by text and kind, and refuse the rest (spec
     try refusedReason({ type: "notes_list_filter", text: "g".repeat(200) + " " }),
   ], ["Unexpected Notes field", "Invalid note kind", "Empty Notes filter", "Invalid Notes text"])
 })
+
+it.effect('Edit identical notes by name when a dropped copy has a creation ID (spec/notes/records.md, "A delete or an edit by name leaves no identical copy behind"; spec/notes/records.md, "A creation the client names is made once, and every record is one bounded note")', effect () => {
+  const f = fixture()
+  const notes = notesOver(f)
+  const kept = (try notes.create({ content: "Other\nkeep", creationId: "keep-me" })).value.note
+  try notes.delete({ id: kept.id })
+  const first = (try notes.create({ content: "Trip\nTent", forceNew: true, creationId: "draft-a" })).value.note
+  const second = (try notes.create({ content: "Trip\nTent", forceNew: true, creationId: "draft-b" })).value.note
+  const before = try notes.snapshot()
+  const edited = try notes.update({ selector: "title", value: "Trip" }, { content: "Trip\nTent and boots" }, before.revision)
+  const survivor = edited.value.id === first.id ? "draft-a" : "draft-b"
+  const stored = f.kept.value as { creations: Record<string, string> }
+  assert.deepEqual([
+    edited.snapshot.notes.filter((note) => note.title === "Trip").map((note) => [note.id, note.body]),
+    stored.creations,
+    (try notes.create({ content: "Trip\nTent", creationId: survivor })).value,
+  ], [
+    [[edited.value.id, "\nTent and boots"]],
+    { "keep-me": kept.id, [survivor]: edited.value.id },
+    { note: edited.value, replayed: true },
+  ])
+  assert.isTrue([first.id, second.id].includes(edited.value.id))
+
+  const madeIdentical = fixture()
+  const madeNotes = notesOver(madeIdentical)
+  const target = (try madeNotes.create({ content: "Pack\nTent only", creationId: "pack-a" })).value.note
+  const copy = (try madeNotes.create({ content: "Pack\nTent and boots", creationId: "pack-b" })).value.note
+  const byId = try madeNotes.update({ id: target.id }, { content: "Pack\nTent only, plus socks" }, (try madeNotes.snapshot()).revision)
+  assert.deepEqual(byId.snapshot.notes.map((note) => note.id).sort(), [copy.id, target.id].sort())
+  const merged = try madeNotes.update({ selector: "query", value: "only" }, { content: "Pack\nTent and boots" }, byId.snapshot.revision)
+  assert.deepEqual([
+    merged.snapshot.notes.map((note) => [note.id, note.body]),
+    (madeIdentical.kept.value as { creations: Record<string, string> }).creations,
+  ], [
+    [[target.id, "\nTent and boots"]],
+    { "pack-a": target.id },
+  ])
+})
