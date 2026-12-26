@@ -1,4 +1,16 @@
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+const IRREGULAR_SINGULARS: Readonly<Record<string, string>> = {
+  children: "child",
+  feet: "foot",
+  geese: "goose",
+  men: "man",
+  mice: "mouse",
+  oxen: "ox",
+  people: "person",
+  teeth: "tooth",
+  women: "woman",
+}
+
 export function inflectionTermKeys(term: string): string[] {
   const lower = term.toLowerCase()
   const keys = new Set<string>([lower])
@@ -11,6 +23,8 @@ export function inflectionTermKeys(term: string): string[] {
     base = base.slice(0, -1)
   }
   keys.add(base)
+  const irregular = Object.hasOwn(IRREGULAR_SINGULARS, lower) ? IRREGULAR_SINGULARS[lower] : undefined
+  if (irregular !== undefined) keys.add(irregular)
   for (const suffix of ["ing", "ed"]) {
     if (base.length < suffix.length + 2 || !base.endsWith(suffix)) continue
     const stem = base.slice(0, -suffix.length)
