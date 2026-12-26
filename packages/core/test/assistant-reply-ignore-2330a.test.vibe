@@ -1,0 +1,21 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { extractAssistantReplyText } from "../src/utils/assistant-text.vibe"
+
+it("extractAssistantReplyText returns no reply for an IGNORE or STOP decision (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.deepStrictEqual({
+    ignore: extractAssistantReplyText("{\"shouldRespond\":\"IGNORE\",\"replyText\":\"do not send\"}"),
+    stop: extractAssistantReplyText("{\"shouldRespond\":\"STOP\",\"replyText\":\"do not send\"}"),
+    lowercase: extractAssistantReplyText("{\"shouldRespond\":\"ignore\",\"contexts\":[],\"replyText\":\"do not send\"}"),
+    declined: extractAssistantReplyText("{\"shouldRespond\":false,\"contexts\":[],\"replyText\":\"do not send\"}"),
+    respond: extractAssistantReplyText("{\"shouldRespond\":\"RESPOND\",\"replyText\":\"send this\"}"),
+    undecided: extractAssistantReplyText("{\"contexts\":[],\"replyText\":\"send this too\"}"),
+  }, {
+    ignore: null,
+    stop: null,
+    lowercase: null,
+    declined: null,
+    respond: "send this",
+    undecided: "send this too",
+  })
+})

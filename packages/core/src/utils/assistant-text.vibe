@@ -189,6 +189,8 @@ export function extractAssistantReplyText(input: string): string | null {
     for (const candidate of candidates) {
       const parsed = tryParseObject(candidate)
       if (!parsed || !isResponseHandlerPayload(parsed)) continue
+      const decision = parsed.shouldRespond
+      if (decision === false || (typeof decision === "string" && ["IGNORE", "STOP"].includes(decision.trim().toUpperCase()))) return null
       const replyText = parsed.replyText.trim()
       if (!replyText) return null
       return stripAssistantStageDirections(replyText).trim() || null
