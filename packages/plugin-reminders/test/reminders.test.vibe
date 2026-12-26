@@ -777,3 +777,27 @@ it.effect("Capping a reminder title, notes or list name does not split an astral
     ["a".repeat(239), "b".repeat(1999), "c".repeat(79)],
   ))
 })
+
+it.effect("Patching a reminder refuses an unknown list and unreadable alert or timestamps, and keeps completed with its time (spec/reminders/lists.md, \"Story: Keep my reminder lists on the agent\")", () => effect {
+  const phone = phoneOver(scratch(), scheduler().port)
+  const said = try tryPromise(async () => {
+    const created = await phone.call("POST", "/api/reminders/items", { title: "Pay rent", dueDate: "2026-12-01", dueMinute: 9 * 60, alertMinutes: 0 })
+    const item = itemOf(created)
+    const unknownList = await phone.call("PATCH", `/api/reminders/items/${item.id}`, { listId: "no-such-list" })
+    const negativeAlert = await phone.call("PATCH", `/api/reminders/items/${item.id}`, { alertMinutes: -30 })
+    const fractionalAlert = await phone.call("PATCH", `/api/reminders/items/${item.id}`, { alertMinutes: 90.9 })
+    const badSnooze = await phone.call("PATCH", `/api/reminders/items/${item.id}`, { snoozedUntilMs: -5 })
+    const completed = await phone.call("PATCH", `/api/reminders/items/${item.id}`, { completed: true })
+    const reopened = await phone.call("PATCH", `/api/reminders/items/${item.id}`, { completed: false })
+    return {
+      refused: [unknownList.status, negativeAlert.status, fractionalAlert.status, badSnooze.status],
+      completed: { status: completed.status, completed: itemOf(completed).completed, completedAtMs: itemOf(completed).completedAtMs },
+      reopened: { status: reopened.status, completed: itemOf(reopened).completed, completedAtMs: itemOf(reopened).completedAtMs },
+    }
+  })
+  try Effect.try(() => assert.deepStrictEqual(said, {
+    refused: [400, 400, 400, 400],
+    completed: { status: 200, completed: true, completedAtMs: start },
+    reopened: { status: 200, completed: false, completedAtMs: null },
+  }))
+})
