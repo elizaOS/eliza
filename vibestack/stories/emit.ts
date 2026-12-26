@@ -42,7 +42,12 @@ interface Entry { hash: string; inputs: string[]; lookups: Lookup[]; outputs: st
 
 const COMPONENTS = ["src/**/*.tsx", "packages/*/src/**/*.tsx"];
 // Not a dot-directory: Storybook's index does not follow changes inside one (verified on 10.6.7).
-export const outOf = (root: string) => join(root, "generated", "stories");
+// eslint-disable-next-line no-control-regex
+export function storyPathText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export const outOf = (root: string) => join(storyPathText(root), "generated", "stories");
 /** What each source gave, kept in a hidden directory, which no stage's key reads: it changes when only its inputs' hashes do. */
 const MANIFEST = ".cache/manifest.json";
 const inside = (dir: string, file: string) => {
@@ -51,6 +56,7 @@ const inside = (dir: string, file: string) => {
 };
 /** An undiscovered component or workspace directory that can add sources to the catalog. */
 export const watched = (root: string, out = outOf(root)) => (file: string) => {
+  root = storyPathText(root); out = storyPathText(out); file = storyPathText(file);
   const absolute = resolve(root, file);
   const name = relative(root, absolute).split(sep).join("/");
   if (!inside(root, absolute) || inside(resolve(root, out), absolute) || /(^|\/)(node_modules|\.[^/]+)\//.test(name)) return false;
@@ -69,9 +75,19 @@ const fileStamp = (file: string): string => {
   return stat ? `${stat.dev}:${stat.ino}:${stat.mtimeNs}:${stat.ctimeNs}:${stat.size}` : "missing";
 };
 
+// Paths are canonicalised for classification and lookup, so two distinct
+// on-disk paths differing only by invisible characters would collide:
+// that is refused here instead of one silently stamping over the other.
 export function stampObserved(paths: Iterable<string>): Map<string, string> {
   const stamps = new Map<string, string>();
-  for (const file of paths) stamps.set(file, fileStamp(file));
+  const seen = new Map<string, string>();
+  for (const file of paths) {
+    const plain = storyPathText(file);
+    const prior = seen.get(plain);
+    if (prior !== undefined && prior !== file) throw new Error(`story paths collide after cleaning: ${prior} and ${file}`);
+    seen.set(plain, file);
+    stamps.set(plain, fileStamp(plain));
+  }
   return stamps;
 }
 
@@ -81,6 +97,7 @@ export function listener(
   run: (observe: (file: string) => void) => void,
   initial?: InitialObservation,
 ) {
+  root = storyPathText(root); out = out === undefined ? undefined : storyPathText(out);
   const output = resolve(root, out ?? outOf(root));
   const changes = watched(root, output);
   const subscriptions = new Map<string, { id: string; names: Set<string>; watcher: FSWatcher }>();
@@ -277,8 +294,9 @@ export function listener(
   return {
     change(file?: string) {
       if (!file) { schedule(); return; }
-      const absolute = resolve(root, file);
-      if (!inside(output, absolute) && (inputs.has(absolute) || changes(file))) schedule();
+      const plain = storyPathText(file);
+      const absolute = resolve(root, plain);
+      if (!inside(output, absolute) && (inputs.has(absolute) || changes(plain))) schedule();
     },
     close() {
       closed = true;
