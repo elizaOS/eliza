@@ -191,7 +191,7 @@ function defaultCaptureFile(service: string, method: string, rawUrl: string): st
   } catch {
     pathSlug = "endpoint";
   }
-  return path.posix.join("emulators", "captures", sanitizeFilenameSegment(service), `${method.toLowerCase()}-${pathSlug}.json`);
+  return path.posix.join("emulators", "captures", sanitizeFilenameSegment(service), `${sanitizeFilenameSegment(method)}-${pathSlug}.json`);
 }
 
 function resolveEmulatorTarget(
