@@ -144,7 +144,7 @@ export function agentsImportFor(project: string): string {
  * of `bases`, is the project's, after a space or at a line's start, in a sentence or on its own line, outside code.
  */
 function importsAgentsMd(text: string, bases: readonly string[], agents: string): boolean {
-  const prose = text.replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[^\n]*$|(?![\s\S]))/gm, "").replace(/(`+)[\s\S]*?\1/g, "");
+  const prose = text.replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[^\n]*$|(?![\s\S]))/gm, "").replace(/(`+)[\s\S]*?\1/g, "").replace(/<!--[\s\S]*?(?:-->|$)/g, "");
   const real = realPath(agents);
   return [...prose.matchAll(/(?:^|\s)@((?:[^\s@()[\]]*\/)?AGENTS\.md)(?=$|\s|[.,;:!?)\]])/gm)]
     .some(([, file]) => bases.some((base) => realPath(path.resolve(base, file!)) === real));
