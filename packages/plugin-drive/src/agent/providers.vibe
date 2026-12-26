@@ -10,6 +10,11 @@ import { agentDriveClient, driveChangesAdmitted, observeDriveGrants, withVerifie
 import { DRIVE_RECENT_MAX_ITEMS, formatStorageBytes, isOwnerAloneTurn, sanitizeDriveLabel, wrapUntrustedDriveData } from "./safety.vibe"
 
 const EMPTY_ACCESS: ProviderResult = { text: "", values: { driveTier: "none" }, data: {} }
+
+/** Whose quota DRIVE_ACCESS is reporting: the first grant's label, else its email, else a plain fallback. */
+export function driveQuotaAccountLabel(grant: { readonly label: string; readonly email: string | null }): string {
+  return sanitizeDriveLabel(grant.label || grant.email || "first connected account", 80)
+}
 const EMPTY_RECENT: ProviderResult = { text: "", values: { driveRecentCount: 0 }, data: {} }
 
 const tierSummary = {
@@ -44,7 +49,7 @@ export effect function readDriveAccessContext(runtime: IAgentRuntime): ProviderR
   }
   const quotaText = about === null
     ? ""
-    : ` Storage: ${formatStorageBytes(about.storageQuota.usage)} used${about.storageQuota.limit === null ? "" : ` of ${formatStorageBytes(about.storageQuota.limit)}`} (${formatStorageBytes(about.storageQuota.usageInDriveTrash)} in trash).`
+    : ` Storage (${driveQuotaAccountLabel(firstGrant!)}): ${formatStorageBytes(about.storageQuota.usage)} used${about.storageQuota.limit === null ? "" : ` of ${formatStorageBytes(about.storageQuota.limit)}`} (${formatStorageBytes(about.storageQuota.usageInDriveTrash)} in trash).`
   const changesText = observation.tier === "write"
     ? changesEnabled
       ? " Owner driveChanges consent is ON; every write, share, and permanent delete still requires explicit owner approval."
@@ -58,7 +63,7 @@ export effect function readDriveAccessContext(runtime: IAgentRuntime): ProviderR
       driveTier: observation.tier,
       driveChangesEnabled: changesEnabled,
       driveAccountCount: accounts.length,
-      ...(about === null ? {} : { driveQuotaUsage: about.storageQuota.usage, driveQuotaLimit: about.storageQuota.limit }),
+      ...(about === null ? {} : { driveQuotaUsage: about.storageQuota.usage, driveQuotaLimit: about.storageQuota.limit, driveQuotaAccount: firstGrant!.connectionId }),
     },
     data: {
       accounts,
