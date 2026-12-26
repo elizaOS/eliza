@@ -1,0 +1,20 @@
+// spec/clock/index.md, "Story: Hear and prioritize ringing alerts"
+import { assert, it } from "@effect/vitest"
+import { clockAlertsClient } from "../../src/bridges/clock-alerts.vibe"
+import type { ClockAlertsPlugin } from "../../src/bridges/definitions/clock-alerts.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no clock tap is consumed by a blank or space-padded token", () => effect {
+  const consumed: string[] = []
+  const plugin = { consumeTap: async ({ token }: { token: string }) => { consumed.push(token) } } as unknown as ClockAlertsPlugin
+  const clock = clockAlertsClient(plugin)
+
+  for (const token of ["", "   ", " t-1", "t-1 "]) {
+    assert.strictEqual(try promise(() => failureOf(clock.consumeTap(token))), "MalformedReply")
+  }
+  assert.deepStrictEqual(consumed, [])
+
+  try promise(() => clock.consumeTap("t-1"))
+  assert.deepStrictEqual(consumed, ["t-1"])
+})
