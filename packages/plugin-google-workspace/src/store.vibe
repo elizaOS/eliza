@@ -71,7 +71,7 @@ const URI_TO_SCOPES: Readonly<Record<string, readonly GoogleScope[]>> = {
   "https://www.googleapis.com/auth/gmail.send": ["GmailWrite"],
   "https://www.googleapis.com/auth/gmail.compose": ["GmailWrite"],
   "https://www.googleapis.com/auth/gmail.modify": ["GmailRead", "GmailWrite"],
-  "https://mail.google.com/": ["GmailRead", "GmailWrite"],
+  "https://mail.google.com": ["GmailRead", "GmailWrite"],
   "https://www.googleapis.com/auth/calendar.readonly": ["CalendarRead"],
   "https://www.googleapis.com/auth/calendar.events": ["CalendarRead", "CalendarWrite"],
   "https://www.googleapis.com/auth/calendar": ["CalendarRead", "CalendarWrite"],
@@ -87,12 +87,18 @@ export function formatGoogleScopes(scopes: readonly GoogleScope[]): string {
   return [...new Set(scopes.map((scope) => SCOPE_TO_URI[scope]))].join(" ")
 }
 
+function canonicalScopeUri(value: string): string {
+  const trimmed = value.trim().replace(/\/+$/u, "")
+  const match = /^(https?):\/\/([^/]+)(.*)$/iu.exec(trimmed)
+  return match === null ? trimmed : `${match[1]!.toLowerCase()}://${match[2]!.toLowerCase()}${match[3]!}`
+}
+
 export function parseGoogleScopes(scopeText: string): GoogleScope[] {
   const result = new Set<GoogleScope>()
   for (const part of scopeText.split(/\s+/u)) {
     const trimmed = part.trim()
     if (trimmed === "") continue
-    const mapped = URI_TO_SCOPES[trimmed]
+    const mapped = URI_TO_SCOPES[canonicalScopeUri(trimmed)]
     if (mapped !== undefined) {
       for (const scope of mapped) result.add(scope)
     }
