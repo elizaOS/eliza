@@ -169,7 +169,8 @@ function listItemSuffix(body: string, item: string): string {
   const lines = body.split(/\r?\n/).filter((line) => line.trim() !== "")
   const last = lines.at(-1) ?? ""
   const marker = listMarker.exec(last)
-  const prefix = marker?.[2] !== undefined ? `${marker[1] ?? ""}${Number(marker[2]) + 1}${marker[3] ?? ""}`
+  const nextMarker = marker?.[2] === undefined ? undefined : (BigInt(marker[2]) + 1n).toString().padStart(marker[2].length, "0")
+  const prefix = nextMarker !== undefined ? `${marker?.[1] ?? ""}${nextMarker}${marker?.[3] ?? ""}`
     : marker?.[4] !== undefined || marker?.[5] !== undefined ? `${marker[1] ?? ""}${marker[4] ?? ""}${marker[5]?.replace(/[xX]/, " ") ?? ""}`
     : ""
   const delimiter = prefix === "" && !atLineStart && lines.length === 1 ? lastListDelimiter.exec(last) : null

@@ -1249,3 +1249,21 @@ it.effect('Decode a list filter only by text and kind, and refuse the rest (spec
     try refusedReason({ type: "notes_list_filter", text: "g".repeat(200) + " " }),
   ], ["Unexpected Notes field", "Invalid note kind", "Empty Notes filter", "Invalid Notes text"])
 })
+
+it.effect(`Appending an item after a large or zero-padded numbered line advances the marker exactly (spec/notes/records.md, "Story: Keep my notes as one collection the agent edits only as I asked")`, effect () => {
+  const notes = notesOver(fixture())
+  const large = try notes.create({ title: "Steps", body: "9007199254740993. first" })
+  const largeAppended = try notes.update(
+    { id: large.value.note.id },
+    { textEdit: { action: "append", field: "item", text: "second" } },
+    large.snapshot.revision,
+  )
+  assert.equal(largeAppended.value.body, "\n9007199254740993. first\n9007199254740994. second")
+  const padded = try notes.create({ title: "Padded", body: "009. first" })
+  const paddedAppended = try notes.update(
+    { id: padded.value.note.id },
+    { textEdit: { action: "append", field: "item", text: "second" } },
+    padded.snapshot.revision,
+  )
+  assert.equal(paddedAppended.value.body, "\n009. first\n010. second")
+})
