@@ -1,0 +1,136 @@
+import { describe, expect, it } from "@effect/vitest"
+import {
+  type ConnectorTables,
+  editMessageOnTarget,
+  postToThreadOnTarget,
+  registerMessageConnector,
+  registerPostConnector,
+  sendMessageToTarget,
+  setSendHandler,
+  unregisterMessageConnector,
+} from "../src/runtime/connector-registry.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+import type { SendHandlerFunction } from "../src/types/messaging.vibe"
+
+function makeStubRuntime(): IAgentRuntime {
+  const noop = () => {}
+  return {
+    agentId: "00000000-0000-0000-0000-000000000001",
+    character: { name: "Eliza" },
+    logger: {
+      trace: noop,
+      debug: noop,
+      info: noop,
+      warn: noop,
+      error: noop,
+      fatal: noop,
+      success: noop,
+      progress: noop,
+      log: noop,
+      level: "silent",
+      clear: noop,
+      child: () => ({} as never),
+    },
+    getSetting: () => undefined,
+  } as unknown as IAgentRuntime
+}
+
+function makeTables(): ConnectorTables {
+  return {
+    runtime: makeStubRuntime(),
+    sendHandlers: new Map<string, SendHandlerFunction>(),
+    messageConnectors: new Map(),
+    postConnectors: new Map(),
+  }
+}
+
+describe("connector-registry outbound text guards and NUL route-key validation", () => {
+  it.live("sanitizes outbound reasoning tags on editMessageOnTarget and postToThreadOnTarget", () =>
+    effect {
+      const tables = makeTables()
+      const edited: string[] = []
+      const posted: string[] = []
+
+      try registerMessageConnector(tables, {
+        source: "discord",
+        editHandler: async (_rt, params) => {
+          edited.push(params.content.text ?? "")
+          return undefined
+        },
+        postToThreadHandler: async (_rt, params) => {
+          posted.push(params.content.text ?? "")
+          return undefined
+        },
+      })
+
+      try editMessageOnTarget(
+        tables,
+        { source: "discord", channelId: "ch-1" },
+        "msg-1",
+        { text: "<think>internal secret reasoning</think>Public edited reply" },
+      )
+      try postToThreadOnTarget(
+        tables,
+        { source: "discord", channelId: "ch-1" },
+        { threadId: "thread-1", parentChannelId: "ch-1" },
+        { text: "<think>hidden scratchpad</think>Public thread reply" },
+        undefined,
+      )
+
+      expect(edited).toEqual(["Public edited reply"])
+      expect(posted).toEqual(["Public thread reply"])
+    },
+  )
+
+  it.live("rejects embedded NUL route-key separators at registration, lookup, and removal boundaries", () =>
+    effect {
+      const tables = makeTables()
+      const calls: string[] = []
+      try registerMessageConnector(tables, {
+        source: "discord",
+        accountId: "acct-1",
+        sendHandler: async () => {
+          calls.push("acct-1")
+        },
+      })
+
+      const badSourceExit = try Effect.exit(
+        registerMessageConnector(tables, { source: "discord\u0000acct-1" }),
+      )
+      expect(Exit.isFailure(badSourceExit)).toBe(true)
+
+      const badAccountExit = try Effect.exit(
+        registerMessageConnector(tables, { source: "discord", accountId: "a\u0000b" }),
+      )
+      expect(Exit.isFailure(badAccountExit)).toBe(true)
+
+      const badSendHandlerExit = try Effect.exit(
+        setSendHandler(tables, "discord\u0000acct-1", async () => {}, "Send handler"),
+      )
+      expect(Exit.isFailure(badSendHandlerExit)).toBe(true)
+
+      const badPostExit = try Effect.exit(
+        registerPostConnector(tables, { source: "x\u0000acct" }),
+      )
+      expect(Exit.isFailure(badPostExit)).toBe(true)
+
+      // Lookup with NUL-forged source must not dispatch to ("discord", "acct-1")
+      const forgedLookupExit = try Effect.exit(
+        sendMessageToTarget(tables, { source: "discord\u0000acct-1" }, { text: "hello" }),
+      )
+      expect(Exit.isFailure(forgedLookupExit)).toBe(true)
+      expect(calls).toEqual([])
+
+      // Blank target.source must fail cleanly
+      const blankLookupExit = try Effect.exit(
+        sendMessageToTarget(tables, { source: "   " }, { text: "hello" }),
+      )
+      expect(Exit.isFailure(blankLookupExit)).toBe(true)
+
+      // Unregister with NUL-forged source must return false and preserve ("discord", "acct-1")
+      expect(unregisterMessageConnector(tables, "discord\u0000acct-1")).toBe(false)
+      try sendMessageToTarget(tables, { source: "discord", accountId: "acct-1" }, { text: "ok" })
+      expect(calls).toEqual(["acct-1"])
+    },
+  )
+})
