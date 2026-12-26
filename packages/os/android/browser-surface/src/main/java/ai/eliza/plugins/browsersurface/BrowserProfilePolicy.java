@@ -54,11 +54,12 @@ public final class BrowserProfilePolicy {
   }
 
   /**
-   * Whether a keyed profile is past its idle expiry. A profile with no recorded use is expired:
-   * keeping sign-ins nobody can date would outlive the promise the host made.
+   * Whether a keyed profile is past its idle expiry. A profile with no recorded use, or a
+   * last use dated in the future (clock set forward, then corrected), is expired: keeping
+   * sign-ins nobody can date would outlive the promise the host made.
    */
   public static boolean expired(Long lastUsedMs, long nowMs, long idleMs) {
-    return lastUsedMs == null || nowMs - lastUsedMs >= idleMs;
+    return lastUsedMs == null || lastUsedMs > nowMs || nowMs - lastUsedMs >= idleMs;
   }
 
   public static boolean validIdle(long idleMs) {
