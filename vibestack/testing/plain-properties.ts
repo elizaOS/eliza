@@ -81,30 +81,50 @@ function wireValue(value: unknown): unknown {
   return out;
 }
 
-function deepEqual(a: unknown, b: unknown): boolean {
+export function deepEqual(a: unknown, b: unknown): boolean {
+  return deepEqualInner(a, b, []);
+}
+
+function deepEqualInner(a: unknown, b: unknown, stack: Array<readonly [object, object]>): boolean {
+  // A pair already being compared higher up is a cycle back to the same two
+  // nodes; treating it as equal lets structurally identical cyclic values
+  // compare instead of recursing until the stack overflows.
+  if (a !== null && b !== null && typeof a === "object" && typeof b === "object") {
+    if (stack.some(([x, y]) => x === a && y === b)) return true;
+    stack.push([a, b]);
+    try {
+      return deepEqualBody(a, b, stack);
+    } finally {
+      stack.pop();
+    }
+  }
+  return deepEqualBody(a, b, stack);
+}
+
+function deepEqualBody(a: unknown, b: unknown, stack: Array<readonly [object, object]>): boolean {
   if (Object.is(a, b)) return true;
   if (typeof a !== typeof b || a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
   if (Array.isArray(a) || Array.isArray(b)) {
     if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
-    return a.every((item, idx) => deepEqual(item, b[idx]));
+    return a.every((item, idx) => deepEqualInner(item, b[idx], stack));
   }
   if (a instanceof Set || b instanceof Set) {
     if (!(a instanceof Set) || !(b instanceof Set) || a.size !== b.size) return false;
     const arrA = [...a];
     const arrB = [...b];
-    return arrA.every((item) => arrB.some((other) => deepEqual(item, other)));
+    return arrA.every((item) => arrB.some((other) => deepEqualInner(item, other, stack)));
   }
   if (a instanceof Map || b instanceof Map) {
     if (!(a instanceof Map) || !(b instanceof Map) || a.size !== b.size) return false;
     for (const [k, v] of a.entries()) {
-      if (!b.has(k) || !deepEqual(v, b.get(k))) return false;
+      if (!b.has(k) || !deepEqualInner(v, b.get(k), stack)) return false;
     }
     return true;
   }
   const keysA = Object.keys(a).sort();
   const keysB = Object.keys(b).sort();
   if (keysA.length !== keysB.length) return false;
-  return keysA.every((k, i) => k === keysB[i] && deepEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+  return keysA.every((k, i) => k === keysB[i] && deepEqualInner((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], stack));
 }
 
 function isStandardValid(schema: StandardSchemaLike, input: unknown): { ok: true; value: unknown } | { ok: false } {
