@@ -11,6 +11,9 @@ export interface Mail {
 }
 
 export effect function deliverMail(mail: Mail): void!Refused!DeliveryContext {
+  if (!mail.to.trim() || /[\r\n]/.test(mail.to) || /[\r\n]/.test(mail.subject)) {
+    throw refused("InvalidRequest")
+  }
   const deployment = try Deployment
   const adapter = deployment.settings.mail
   switch (adapter.kind) {
