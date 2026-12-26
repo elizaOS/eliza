@@ -94,6 +94,18 @@ module node {
     return false
   }
 
+  // A provider record is rebuilt entry by entry into the source evidence
+  // text: its validated URL entry, its excerpts entry and every scalar
+  // entry. A field name may literally be "__proto__" - it survives in the
+  // parsed provider JSON as an own entry - but a plain assignment drops it
+  // instead of landing it, so the evidence text silently loses that field
+  // while keeping its neighbours. Every rebuilt entry lands through this
+  // one writer, which always creates an own, enumerable data entry under
+  // the exact name given.
+  function setOwnSourceEntry(record: Record<string, unknown>, name: string, value: unknown): void {
+    Object.defineProperty(record, name, { value, enumerable: true, writable: true, configurable: true })
+  }
+
   function decodedStrings(text: string): string[] {
     const strings: string[] = []
     try {
@@ -140,7 +152,7 @@ module node {
             const parsed = publicHttpUrl(item)
             if (parsed) {
               recordUrls.add(parsed)
-              scalarRecord[key] = parsed
+              setOwnSourceEntry(scalarRecord, key, parsed)
             } else if (typeof item === "string") {
               recordContainsUnsafeUrl = true
             }
@@ -152,14 +164,14 @@ module node {
             item.length > 0 &&
             item.every((entry) => typeof entry === "string")
           ) {
-            scalarRecord[key] = item
+            setOwnSourceEntry(scalarRecord, key, item)
             if (item.some((entry) => containsUnsafeHttpUrl(entry))) {
               recordContainsUnsafeUrl = true
             }
           } else if (item && typeof item === "object") {
             pending.push(item)
           } else {
-            scalarRecord[key] = item
+            setOwnSourceEntry(scalarRecord, key, item)
             if (typeof item === "string" && containsUnsafeHttpUrl(item)) {
               recordContainsUnsafeUrl = true
             }
