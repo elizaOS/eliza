@@ -1760,7 +1760,7 @@ public actor DirectLlmCoordinator {
         lineBuffer.reserveCapacity(1024)
         var reachedDone = false
 
-        func processLine(_ line: String) async -> Bool {
+        func processLine(_ line: String) async throws -> Bool {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             guard trimmed.hasPrefix("data:") else { return false }
             var payload = String(trimmed.dropFirst(5))
@@ -1775,6 +1775,13 @@ public actor DirectLlmCoordinator {
             guard let data = payload.data(using: .utf8),
                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
                 return false
+            }
+
+            // Providers can fail mid-stream with an SSE error payload; surface
+            // it instead of returning an empty successful completion.
+            // An explicit "error": null (NSNull) on success chunks is absent.
+            if let errorValue = json["error"], !(errorValue is NSNull) {
+                throw DirectLlmWire.parseProviderError(statusCode: 500, data: data)
             }
 
             if let usageDict = json["usage"] as? [String: Any] {
@@ -1835,7 +1842,7 @@ public actor DirectLlmCoordinator {
                     }
                     let line = String(decoding: lineBuffer, as: UTF8.self)
                     lineBuffer.removeAll(keepingCapacity: true)
-                    if await processLine(line) {
+                    if try await processLine(line) {
                         reachedDone = true
                         break
                     }
@@ -1870,7 +1877,7 @@ public actor DirectLlmCoordinator {
                 lineBuffer.removeLast()
             }
             let line = String(decoding: lineBuffer, as: UTF8.self)
-            _ = await processLine(line)
+            _ = try await processLine(line)
         }
 
         var toolCalls: [DirectLlmToolCall] = toolBuffers.keys.sorted().compactMap { idx in
