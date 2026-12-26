@@ -4,6 +4,56 @@ export type CalendarProvider = "eliza" | "google" | "microsoft" | "apple_calenda
 
 export type ConnectorSide = "owner" | "agent"
 
+export type CalendarAccessRole = "none" | "freeBusyReader" | "reader" | "writer" | "owner"
+
+const accessRoleAliases: Readonly<Record<string, CalendarAccessRole>> = {
+  none: "none", noaccess: "none", norole: "none",
+  freebusyreader: "freeBusyReader", freebusy: "freeBusyReader",
+  freebusyread: "freeBusyReader", busyreader: "freeBusyReader",
+  reader: "reader", read: "reader", readonly: "reader", viewer: "reader",
+  view: "reader", canview: "reader", limitedread: "reader",
+  // Writable spellings stay narrow: writer/write/editor/edit name the
+  // permission itself, and writerWithoutPrivateAccess is Google
+  // Calendar's writer role without private-event visibility. Aliases
+  // with no provider evidence that they grant writes (contributor,
+  // canEdit, delegate*) stay unread rather than widening every gate.
+  writer: "writer", write: "writer", editor: "writer", edit: "writer",
+  writerwithoutprivateaccess: "writer",
+  owner: "owner", own: "owner", calendarowner: "owner",
+}
+
+function foldAccessRole(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  // No NFKC or invisible-character folding: a role string padded with
+  // zero-width characters or spelled full-width is not evidence of a
+  // provider role, so it stays unread instead of granting writes.
+  return value.trim().toLowerCase().replace(/[-_\s']+/g, "")
+}
+
+export function readCalendarAccessRole(value: unknown): CalendarAccessRole | undefined {
+  const folded = foldAccessRole(value)
+  return folded !== undefined && Object.hasOwn(accessRoleAliases, folded)
+    ? accessRoleAliases[folded] : undefined
+}
+
+export function calendarAccessRoleWritable(value: unknown): boolean {
+  const role = readCalendarAccessRole(value)
+  return role === "writer" || role === "owner"
+}
+
+// Merge preference for one calendar copy over another; an unread role keeps
+// ranking above an explicit none, as the merge switch ranked it before.
+export function calendarAccessRank(value: unknown): number {
+  switch (readCalendarAccessRole(value)) {
+    case "owner": return 5
+    case "writer": return 4
+    case "reader": return 3
+    case "freeBusyReader": return 2
+    case "none": return 0
+    default: return 1
+  }
+}
+
 export interface CalendarSourceKey {
   readonly provider: CalendarProvider
   readonly side: ConnectorSide

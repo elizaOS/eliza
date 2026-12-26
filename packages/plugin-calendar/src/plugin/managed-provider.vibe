@@ -1,7 +1,7 @@
 // spec/calendar/actions.md, "The managed Google calendar is read and changed as one of the active account's calendars"; spec/calendar/actions.md, "An event is shown only from a listed calendar of the active account"; spec/calendar/actions.md, "A write goes to the active account's writable calendar, at once only for the resident calendar"; spec/calendar/managedFeed.md, "Story: Read the connected Calendar and keep its source information intact"
 import type * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { managedChangeAllowed } from "../../gen/calendar__actions.effect.vibe"
-import { managedExternalId, type ManagedCalendarBroker, type ManagedCalendarSource, type ManagedCalendarTarget, CacheStoreFailed, type ImportedSourceScope, type ManagedCacheStore, managedFeed, type CalendarEvent, type CalendarSourceKey, CalendarWriteNotAccepted, EventRecord } from "@elizaos/plugin-calendar-client"
+import { calendarAccessRoleWritable, managedExternalId, type ManagedCalendarBroker, type ManagedCalendarSource, type ManagedCalendarTarget, CacheStoreFailed, type ImportedSourceScope, type ManagedCacheStore, managedFeed, type CalendarEvent, type CalendarSourceKey, CalendarWriteNotAccepted, EventRecord } from "@elizaos/plugin-calendar-client"
 import { CalendarSourceUnavailable, eventInWindow, type CalendarAccount, type CalendarProviderPort } from "./providers.vibe"
 
 const cacheKey = "calendar.managed.events"
@@ -84,7 +84,7 @@ export effect function managedGoogleCalendar(options: ManagedCalendarOptions): C
 
   effect function writable(source: CalendarSourceKey): { readonly target: ManagedCalendarTarget; readonly row: ManagedCalendarSource }!CalendarWriteNotAccepted {
     const row = try mapError(brokerRow(source), () => notAccepted("CALENDAR_MANAGED_WRITE_UNAVAILABLE", "Calendar write access could not be verified. Nothing was changed.", true))
-    if (row === undefined || (row.accessRole !== "owner" && row.accessRole !== "writer")) {
+    if (row === undefined || !calendarAccessRoleWritable(row.accessRole)) {
       throw notAccepted("CALENDAR_SOURCE_NOT_WRITABLE", "That calendar is not one this account can write.", false)
     }
     return { row, target: { grantId: row.grantId, calendarId: row.calendarId, googleAccountId: row.googleAccountId, recurrenceLines: row.recurrenceLines === true, privateCreate: row.privateCreate === true } }
