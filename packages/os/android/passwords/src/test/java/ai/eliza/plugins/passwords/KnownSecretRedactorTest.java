@@ -246,4 +246,16 @@ public final class KnownSecretRedactorTest {
     assertFalse(res.redacted().contains("1234-5678"));
     assertEquals(4, res.replacementCount());
   }
+
+  @Test
+  public void shorterDigitSecretStillRedactsWhenLongerSuffixMatchFailsBoundary() {
+    KnownSecretRedactor redactor = KnownSecretRedactor.compile(List.of("12345678", "912345678"));
+
+    KnownSecretRedactor.RedactionResult res = redactor.redact("ref 99-1234-5678 end");
+    assertEquals("ref 99-[REDACTED_SECRET] end", res.redacted());
+    assertEquals(1, res.replacementCount());
+
+    assertEquals("ref [REDACTED_SECRET] end", redactor.redact("ref 9123-45678 end").redacted());
+    assertEquals("ref 9123456780 end", redactor.redact("ref 9123456780 end").redacted());
+  }
 }
