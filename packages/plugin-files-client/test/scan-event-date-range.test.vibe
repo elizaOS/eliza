@@ -1,0 +1,17 @@
+// spec/files/scan/event.md, "A start time is suggested only when every time printed agrees, in the device's zone or in one explicit zone it converts from"
+import { assert, it } from "@effect/vitest"
+import { suggestScanEventDetails } from "../src/documents/scan-event.vibe"
+
+it('a printed named date range suggests its first day in the printed year (spec/files/scan/event.md, "A start time is suggested only when every time printed agrees, in the device\'s zone or in one explicit zone it converts from")', () => {
+  const context = { now: new Date(Date.UTC(2027, 0, 10, 12, 0, 0)), timeZone: "UTC" }
+  const monthFirst = suggestScanEventDetails("Festival\nDecember 25-27, 2026\n19:30", context)
+  assert.strictEqual(monthFirst.fields.date, "2026-12-25")
+  assert.strictEqual(monthFirst.fields.time, "19:30")
+  assert.isTrue(monthFirst.disclosures.some((note) => note.includes("spans")))
+  const dayFirst = suggestScanEventDetails("Festival\n25-27 December 2026\n19:30", context)
+  assert.strictEqual(dayFirst.fields.date, "2026-12-25")
+  const single = suggestScanEventDetails("Festival\nDecember 25, 2026\n19:30", context)
+  assert.strictEqual(single.fields.date, "2026-12-25")
+  const backwards = suggestScanEventDetails("Festival\nDecember 27-25, 2026\n19:30", context)
+  assert.strictEqual(backwards.fields.date, "")
+})
