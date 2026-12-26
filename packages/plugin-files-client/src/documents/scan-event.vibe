@@ -42,9 +42,9 @@ module edge {
   const zoneAreas = "Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific|Etc|US|Canada"
   const abbreviation = /\b(?:[ECMP](?:[DS])?T|AK[DS]T|HST|CET|CEST|BST|IST|JST|KST|MSK)\b/i
   const ianaPattern = new RegExp(`\\b(?:${zoneAreas})\\/[A-Za-z_]+(?:\\/[A-Za-z_]+)?`, "g")
-  const untaggedZoned = new RegExp(`\\b(?:UTC|GMT|[ECMP](?:[DS])?T|AK[DS]T|HST|CET|CEST|BST|IST|JST|KST|MSK|(?:${zoneAreas})\\/[A-Za-z_/-]+)\\b|\\btime\\s*zone\\s*:`, "i")
+  const untaggedZoned = new RegExp(`\\b(?:UTC|GMT|WIB|WITA|WIT|[ECMP](?:[DS])?T|AK[DS]T|HST|CET|CEST|BST|IST|JST|KST|MSK|(?:${zoneAreas})\\/[A-Za-z_/-]+)\\b|\\btime\\s*zone\\s*:`, "i")
   const isoZoned = /\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})\b/i
-  const trailingZone = new RegExp(`\\s*(\\(?\\s*(?:Z|(?:UTC|GMT)(?:\\s*[+-]\\s*\\d{1,2}(?::?\\d{2})?)?|[+-]\\d{2}:?\\d{2}|(?:${zoneAreas})\\/[A-Za-z_]+(?:\\/[A-Za-z_]+)?)\\s*\\)?)$`, "i")
+  const trailingZone = new RegExp(`\\s*(\\(?\\s*(?:Z|WIB|WITA|WIT|(?:UTC|GMT)(?:\\s*[+-]\\s*\\d{1,2}(?::?\\d{2})?)?|[+-]\\d{2}:?\\d{2}|(?:${zoneAreas})\\/[A-Za-z_]+(?:\\/[A-Za-z_]+)?)\\s*\\)?)$`, "i")
   const monthPattern = "(" + months.map((month) => month === "september" ? "sep(?:t(?:ember)?)?" : `${month.slice(0, 3)}(?:${month.slice(3)})?`).join("|") + ")\\.?"
   const DATE = /^(\d{4})-(\d{2})-(\d{2})$/
   const TIME = /^([01]\d|2[0-3]):([0-5]\d)$/
@@ -67,13 +67,14 @@ module edge {
   }
 
   function clockTime(text: string): string | undefined {
-    const clock = /^(\d{1,2})(?::([0-5]\d))?\s*(a\.?m\.?|p\.?m\.?)$/i.exec(text)
+    const clock = /^(\d{1,2})(?::([0-5]\d)(?::00)?)?\s*(a\.?m\.?|p\.?m\.?)$/i.exec(text)
     if (clock !== null) {
       const hour = Number(clock[1])
       if (hour < 1 || hour > 12) return undefined
       return `${pad((hour % 12) + (/^p/i.test(clock[3] ?? "") ? 12 : 0))}:${clock[2] || "00"}`
     }
-    return /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(text) ? text : undefined
+    const plain = /^((?:[01]\d|2[0-3]):[0-5]\d)(?::00)?$/.exec(text)
+    return plain === null ? undefined : plain[1]
   }
 
   type TimeWindow = { time: string; minutes?: number; inferredStartMeridiem?: "AM" | "PM" }
@@ -121,6 +122,8 @@ module edge {
   function fixedOffset(text: string): number | undefined {
     const value = text.replace(/\s+/g, "")
     if (/^(?:Z|UTC|GMT)$/i.test(value)) return 0
+    const indonesian = /^(WIB|WITA|WIT)$/i.exec(value)
+    if (indonesian !== null) return { WIB: 420, WITA: 480, WIT: 540 }[(indonesian[1] ?? "").toUpperCase() as "WIB" | "WITA" | "WIT"]
     const match = /^(?:UTC|GMT)?([+-])(\d{1,2})(?::?([0-5]\d))?$/i.exec(value)
     if (match === null) return undefined
     const hours = Number(match[2])
@@ -179,6 +182,7 @@ module edge {
       }
       for (const match of line.matchAll(ianaPattern)) note(match[0])
       for (const match of line.matchAll(/\b(?:UTC|GMT)(?:\s*[+-]\s*\d{1,2}(?::?\d{2})?)?(?![\w/])/gi)) note(match[0])
+      for (const match of line.matchAll(/\b(?:WIB|WITA|WIT)\b/gi)) note(match[0])
       for (const match of line.matchAll(/\d{2}:\d{2}(?::\d{2})?(Z|[+-]\d{2}:?\d{2})\b/gi)) note(match[1] ?? "")
       for (const match of line.matchAll(/(?:\d|[ap]\.?m\.?)\s+([+-]\d{2}:?\d{2})\b/gi)) note(match[1] ?? "")
       const abbreviations = line.replace(/\b(?:UTC|GMT)\b/gi, "").match(new RegExp(abbreviation.source, "gi"))
