@@ -1,0 +1,53 @@
+// spec/cloud/services/google/drive.md, "Story: Edit Docs, Sheets and Slides safely with optimistic concurrency, bounds and SSRF protection"
+import { assert, it } from "@effect/vitest"
+import { extractDocPlainText, extractSlideTextAndNotes, formatSheetValuesAsText, type DriveDocDocument, type DriveSlidePresentation } from "../src/index.vibe"
+
+const paragraph = (content: string) => ({ paragraph: { elements: [{ textRun: { content } }] } })
+const tab = (title: string, content: string, childTabs: readonly unknown[] = []) => ({
+  tabProperties: { title },
+  documentTab: { body: { content: [paragraph(content)] } },
+  childTabs,
+})
+
+it.effect('Workspace text keeps nested tabs, grouped slide text and sheet cell boundaries (spec/cloud/services/google/drive.md, "Story: Edit Docs, Sheets and Slides safely with optimistic concurrency, bounds and SSRF protection")', effect () => {
+  const doc: DriveDocDocument = {
+    documentId: "doc_1",
+    title: "Plan",
+    revisionId: "rev_1",
+    body: null,
+    tabs: [tab("Parent", "Parent text\n", [tab("Child", "Child text\n")])],
+    raw: {},
+  }
+  const docText = extractDocPlainText(doc)
+  assert.include(docText, "# Parent")
+  assert.include(docText, "Parent text")
+  assert.include(docText, "# Child")
+  assert.include(docText, "Child text")
+  const deck: DriveSlidePresentation = {
+    presentationId: "deck_1",
+    title: "Deck",
+    revisionId: "rev_1",
+    slides: [{
+      objectId: "slide_1",
+      isSkipped: false,
+      speakerNotesObjectId: null,
+      raw: {
+        pageElements: [{
+          elementGroup: {
+            children: [{ shape: { text: { textElements: [{ textRun: { content: "Grouped label" } }] } } }],
+          },
+        }],
+        slideProperties: {},
+      },
+    }],
+    layouts: [],
+    raw: {},
+  }
+  assert.include(extractSlideTextAndNotes(deck), "Grouped label")
+  const sheetText = formatSheetValuesAsText({
+    range: "Sheet1!A1:B2",
+    majorDimension: "ROWS",
+    values: [["a\tb", "c\nd"], ["e\\f", 2]],
+  })
+  assert.deepEqual(sheetText.split("\n"), ["Range: Sheet1!A1:B2", "a\\tb\tc\\nd", "e\\\\f\t2"])
+})
