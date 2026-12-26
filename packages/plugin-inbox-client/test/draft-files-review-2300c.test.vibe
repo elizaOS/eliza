@@ -1,0 +1,37 @@
+// spec/inbox/outgoing.md, "Story: Attach files and send exactly the email I reviewed"
+import { assert, it } from "@effect/vitest"
+import { draftFilesOf } from "../src/screen/operations.vibe"
+
+const reviewOf = (attachments: readonly { name: string; mimeType: string; size: number; sha256: string }[], forwardedAttachments: readonly { partId: string; name: string; mimeType: string; size: number; sha256: string }[] = []) => ({
+  from: "ana@example.com",
+  to: ["bo@example.com"],
+  cc: [],
+  bcc: [],
+  subject: "Plan",
+  bodyText: "Hello",
+  attachments,
+  forwardedAttachments,
+})
+
+it("a draft matches only the review that names its picked and forwarded files (spec/inbox/outgoing.md)", () => {
+  const picked = draftFilesOf([{ name: "a.txt", mimeType: "text/plain", data: "QUJD", size: 3 }])
+  assert.isDefined(picked)
+  assert.isTrue(picked.matches(reviewOf([{ name: "a.txt", mimeType: "text/plain", size: 3, sha256: "a".repeat(64) }])))
+  assert.isFalse(picked.matches(reviewOf([{ name: "evil.exe", mimeType: "application/octet-stream", size: 999, sha256: "f".repeat(64) }])))
+  assert.isFalse(picked.matches(reviewOf([])))
+  assert.isFalse(picked.matches(undefined))
+
+  const empty = draftFilesOf([])
+  assert.isDefined(empty)
+  assert.isTrue(empty.matches(reviewOf([])))
+  assert.isFalse(empty.matches(reviewOf([{ name: "extra.txt", mimeType: "text/plain", size: 1, sha256: "b".repeat(64) }])))
+
+  const mixed = draftFilesOf([
+    { name: "a.txt", mimeType: "text/plain", data: "QUJD", size: 3 },
+    { name: "old.pdf", mimeType: "application/pdf", size: 10, original: { messageId: "m1", historyId: "41", partId: "p1" } },
+  ])
+  assert.isDefined(mixed)
+  const forwarded = [{ partId: "p1", name: "old.pdf", mimeType: "application/pdf", size: 10, sha256: "c".repeat(64) }]
+  assert.isTrue(mixed.matches(reviewOf([{ name: "a.txt", mimeType: "text/plain", size: 3, sha256: "a".repeat(64) }], forwarded)))
+  assert.isFalse(mixed.matches(reviewOf([{ name: "a.txt", mimeType: "text/plain", size: 4, sha256: "a".repeat(64) }], forwarded)))
+})
