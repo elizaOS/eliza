@@ -330,6 +330,28 @@ function authorizeSessionAction(rec: ManagedSessionRecord, action: ComputerUseSe
   })
 }
 
+// An executor-returned verification observation becomes the gate for the next
+// consequential action, so it is adopted only when it is provably fresh for
+// this session: a new id, this target as its source, a sequence past the
+// current observation, and a capture time no earlier than the action start.
+// Anything else (a replayed, stale, or foreign-target provenance) leaves the
+// current observation in place instead of satisfying the next action.
+function isFreshVerificationObservation(
+  rec: ManagedSessionRecord,
+  observation: ComputerUseObservationProvenance,
+  actionStartedAtMs: number,
+): boolean {
+  const previous = rec.lastObservation
+  const observedAtMs = Date.parse(observation.observedAt)
+  return observation.observationId !== ""
+    && observation.observationId !== previous?.observationId
+    && observation.source === rec.target.kind
+    && Number.isSafeInteger(observation.sequence)
+    && observation.sequence > (previous?.sequence ?? 0)
+    && Number.isFinite(observedAtMs)
+    && observedAtMs >= actionStartedAtMs
+}
+
 export class ComputerUseSessionManager {
   private readonly sessions = new Map<string, ManagedSessionRecord>()
   private readonly events: ComputerUseSessionEvent[] = []
@@ -544,6 +566,7 @@ export class ComputerUseSessionManager {
       })
     }
     const activeSeq = begun.state.activeActionSeq
+    const actionStartedAtMs = this.now()
     rec.activeActionId = action.actionId
     rec.lastCommand = action.command
     this.pushEvent("action.started", rec, this.toSnapshot(rec), { actionId: action.actionId, command: action.command })
@@ -573,15 +596,19 @@ export class ComputerUseSessionManager {
         updatedAt: completedAt,
       }
     }
-    if (result.verificationObservation) {
-      rec.lastObservation = result.verificationObservation
+    const verification = result.verificationObservation
+    const adoptedVerification = verification !== undefined && isFreshVerificationObservation(rec, verification, actionStartedAtMs)
+      ? verification
+      : undefined
+    if (adoptedVerification) {
+      rec.lastObservation = adoptedVerification
     }
     const outcomeStatus: InteractionOutcomeStatus = result.outcomeStatus ?? (result.success ? "completed" : "failed")
     rec.lastOutcome = {
       actionId: action.actionId,
       status: outcomeStatus,
       completedAt,
-      ...(result.verificationObservation ? { observationId: result.verificationObservation.observationId } : {}),
+      ...(adoptedVerification ? { observationId: adoptedVerification.observationId } : {}),
       ...(result.errorCode ? { errorCode: result.errorCode } : {}),
     }
     const finalSnapshot = this.toSnapshot(rec)
@@ -668,3 +695,4 @@ export class ComputerUseSessionManager {
     }
   }
 }
+

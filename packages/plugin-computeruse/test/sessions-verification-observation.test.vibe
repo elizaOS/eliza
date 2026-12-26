@@ -1,0 +1,54 @@
+// spec/computerUse/sessions.md, "Story: Manage leased computer-use sessions with fresh observations"
+import { assert, describe, it } from "@effect/vitest"
+import { ComputerUseSessionManager, type ComputerUseObservationProvenance } from "../src/sessions.vibe"
+
+describe("computer-use session verification observation", () => {
+  it("does not let a stale or foreign verification observation satisfy the next consequential action", async () => {
+    const manager = new ComputerUseSessionManager()
+    const created = manager.create({ ownerId: "owner-1", target: { kind: "host" } })
+    const frame = await manager.captureFrame(created.id, async () => ({ mimeType: "image/png", data: "aGVsbG8=" }))
+    const current = frame.provenance
+    const click = (actionId: string, observationId: string, verification?: () => ComputerUseObservationProvenance) =>
+      manager.execute(created.id, {
+        actionId,
+        expectedSequence: manager.get(created.id)!.sequence,
+        command: "click",
+        observationId,
+        callerId: "owner-1",
+        expectedEpoch: created.generation,
+        surface: "LocalDesktop" as const,
+      }, async () => ({ success: true, ...(verification ? { verificationObservation: verification() } : {}) }))
+    const provenance = (overrides: Partial<ComputerUseObservationProvenance>): ComputerUseObservationProvenance => ({
+      observationId: "obs-verification",
+      sequence: current.sequence + 1,
+      observedAt: new Date().toISOString(),
+      sha256: "0".repeat(64),
+      mimeType: "image/png",
+      source: "host",
+      ...overrides,
+    })
+
+    // Wrong source: a browser-target provenance cannot gate a host session.
+    const foreign = await click("act-1", current.observationId, () => provenance({ observationId: "obs-foreign", source: "browser" }))
+    assert.strictEqual(foreign.snapshot.lastObservation?.observationId, current.observationId)
+    assert.strictEqual(foreign.snapshot.lastOutcome?.observationId, undefined)
+
+    // Stale sequence and capture time: a replayed provenance is not fresh.
+    const stale = await click("act-2", current.observationId, () => provenance({
+      observationId: "obs-stale",
+      sequence: current.sequence,
+      observedAt: new Date(Date.now() - 60_000).toISOString(),
+    }))
+    assert.strictEqual(stale.snapshot.lastObservation?.observationId, current.observationId)
+
+    // Neither rejected id satisfies the observation gate.
+    await assert.rejects(() => click("act-3", "obs-stale"), /requires current observationId/)
+
+    // A fresh, same-target verification observation is adopted and gates onward.
+    const fresh = await click("act-4", current.observationId, () => provenance({ observationId: "obs-fresh" }))
+    assert.strictEqual(fresh.snapshot.lastObservation?.observationId, "obs-fresh")
+    assert.strictEqual(fresh.snapshot.lastOutcome?.observationId, "obs-fresh")
+    const next = await click("act-5", "obs-fresh")
+    assert.strictEqual(next.result.success, true)
+  })
+})
