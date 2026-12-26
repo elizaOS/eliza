@@ -317,6 +317,15 @@ export {
   type OpenPermissionSettingsDeps,
 } from "./utils/permission-deep-links.vibe"
 export { hasReasoningResidue, REASONING_TAG_NAMES, stripReasoningPrefixes } from "./utils/reasoning-tags.vibe"
+export {
+  normalizeRecurrenceValue,
+  parseRecurrenceValue,
+  statedRecurrences,
+  statedUnsupportedRecurrence,
+  type RecurrenceValue,
+  type StatedRecurrence,
+  RECURRENCE_VALUES,
+} from "./utils/recurrence.vibe"
 export { containsResourceAddress, parseWebResourceAddress } from "./utils/resource-address.vibe"
 export { sleepWithAbortPromise as sleepWithAbort } from "./utils/retry.vibe"
 export {

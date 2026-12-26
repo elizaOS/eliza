@@ -1,7 +1,7 @@
 // spec/files/scan/event.md, "Story: Turn a scanned poster into a Calendar draft I review"; spec/files/scan/event.md, "A date is suggested only when every date printed agrees, and a year, weekday or relative day is inferred only from the device's clock and disclosed"; spec/files/scan/event.md, "A start time is suggested only when every time printed agrees, in the device's zone or in one explicit zone it converts from"; spec/files/scan/event.md, "A repeat is only a hint the owner turns on"; spec/files/scan/event.md, "A draft holds only reviewed fields within their bounds, timed or all day as the owner reviewed it"; spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"
 module edge {
   import { allDaySuggested, dateSuggested, repeatHinted, startWithTrailingMeridiem, timeSuggested, type ScanEventReview, type ZoneFacts } from "../../gen/files__scan__event.ts"
-  import { truncateWellFormed } from "@elizaos/core"
+  import { statedRecurrences, statedUnsupportedRecurrence, truncateWellFormed } from "@elizaos/core"
 
   export type ScanEventRepeat = "none" | "daily" | "weekdays" | "weekly"
   export type ScanEventFields = { readonly title: string; readonly date: string; readonly time: string; readonly minutes: number; readonly location: string }
@@ -198,20 +198,25 @@ module edge {
   }
 
   function recurrenceHint(text: string, disclosures: string[]): ScanEventSuggestion["recurrence"] {
+    const stated = statedRecurrences(text)
     const found = new Map<Repeat, string>()
-    const add = (repeat: Repeat, match: RegExpExecArray | null) => {
-      if (match !== null && !found.has(repeat)) found.set(repeat, match[0].trim())
+    for (const entry of stated) {
+      if (entry.recurrence === "daily" || entry.recurrence === "weekdays" || entry.recurrence === "weekly") {
+        if (!found.has(entry.recurrence)) found.set(entry.recurrence, entry.evidence)
+      }
     }
-    add("weekdays", /\b(?:every|each)\s+weekday\b|\bweekdays\b|\bmon(?:day)?s?\s*(?:-|–|—|to|through|thru)\s*fri(?:day)?s?\b/i.exec(text))
-    if (!found.has("weekdays")) {
-      add("daily", /\b(?:every|each)\s+(?:day|morning|evening|night)\b|\bdaily\b|\bnightly\b/i.exec(text))
-      add("weekly", new RegExp(`\\b(?:every|each)\\s+(?:week|${weekdays.join("|")})\\b|\\bweekly\\b|\\b(?:${weekdays.join("|")})s\\b`, "i").exec(text))
+    if (found.has("weekdays")) {
+      found.delete("daily")
+      found.delete("weekly")
     }
-    const unsupported = /\b(?:every|each)\s+(?:other\s+\w+|month|year|\d+(?:st|nd|rd|th)?\s+\w+)\b|\b(?:monthly|annually|yearly|biweekly|fortnightly)\b/i.exec(text)
-    if (unsupported !== null) disclosures.push(`Repeat “${unsupported[0].trim()}” is not a repeat this draft supports. Add it in Calendar if you need it.`)
+    const unsupportedEntry = stated.find(
+      (entry) => entry.recurrence === "weekends" || entry.recurrence === "monthly" || entry.recurrence === "yearly",
+    )
+    const unsupported = unsupportedEntry?.evidence ?? statedUnsupportedRecurrence(text)
+    if (unsupported !== undefined) disclosures.push(`Repeat “${unsupported}” is not a repeat this draft supports. Add it in Calendar if you need it.`)
     if (found.size > 1) disclosures.push("Conflicting repeat wording was found. No repeat is suggested.")
     const [hint] = [...found]
-    if (hint === undefined || !repeatHinted(true, found.size, unsupported !== null)) return null
+    if (hint === undefined || !repeatHinted(true, found.size, unsupported !== undefined)) return null
     const [repeat, evidence] = hint
     disclosures.push(`Repeat ${repeat === "weekdays" ? "on weekdays" : repeat} suggested from “${evidence}”. It is off until you turn it on.`)
     return { repeat, evidence }

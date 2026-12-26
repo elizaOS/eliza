@@ -1,0 +1,65 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import {
+  normalizeRecurrenceValue,
+  parseRecurrenceValue,
+  statedRecurrences,
+  statedUnsupportedRecurrence,
+} from "../src/utils/recurrence.vibe"
+
+it('recurrence spellings read as the cadence they name (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  assert.strictEqual(normalizeRecurrenceValue("daily"), "daily")
+  assert.strictEqual(normalizeRecurrenceValue(" Daily "), "daily")
+  assert.strictEqual(normalizeRecurrenceValue("every day"), "daily")
+  assert.strictEqual(normalizeRecurrenceValue("every afternoon"), "daily")
+  assert.strictEqual(normalizeRecurrenceValue("nightly"), "daily")
+  assert.strictEqual(normalizeRecurrenceValue("Mon-Fri"), "weekdays")
+  assert.strictEqual(normalizeRecurrenceValue("every weekend"), "weekends")
+  assert.strictEqual(normalizeRecurrenceValue("once a week"), "weekly")
+  assert.strictEqual(normalizeRecurrenceValue("annually"), "yearly")
+  assert.strictEqual(normalizeRecurrenceValue("NoRepeat"), "none")
+  assert.strictEqual(normalizeRecurrenceValue("one-off"), "none")
+})
+
+it('fullwidth and zero-width spellings canonicalise', () => {
+  assert.strictEqual(normalizeRecurrenceValue("ｄａｉｌｙ"), "daily")
+  assert.strictEqual(normalizeRecurrenceValue("dai\u200bly"), "daily")
+  assert.strictEqual(normalizeRecurrenceValue("\ufeffweekly"), "weekly")
+})
+
+it('an allowed set refuses cadences it does not hold', () => {
+  const reminders = ["none", "daily", "weekdays", "weekly", "monthly", "yearly"] as const
+  assert.strictEqual(parseRecurrenceValue("every day", reminders), "daily")
+  assert.strictEqual(parseRecurrenceValue("weekends", reminders), undefined)
+  assert.strictEqual(parseRecurrenceValue("every weekend", reminders), undefined)
+})
+
+it('ambiguous and different cadences are refused, not guessed', () => {
+  assert.strictEqual(normalizeRecurrenceValue("biweekly"), undefined)
+  assert.strictEqual(normalizeRecurrenceValue("bimonthly"), undefined)
+  assert.strictEqual(normalizeRecurrenceValue("fortnightly"), undefined)
+  assert.strictEqual(normalizeRecurrenceValue("quarterly"), undefined)
+  assert.strictEqual(normalizeRecurrenceValue("every other week"), undefined)
+  assert.strictEqual(normalizeRecurrenceValue("every two weeks"), undefined)
+  assert.strictEqual(normalizeRecurrenceValue("business days"), undefined)
+  assert.strictEqual(normalizeRecurrenceValue("constructor"), undefined)
+  assert.strictEqual(normalizeRecurrenceValue(7), undefined)
+})
+
+it('stated phrases read with their evidence, unsupported ones named', () => {
+  assert.deepStrictEqual(statedRecurrences("Yoga every afternoon"), [
+    { recurrence: "daily", evidence: "every afternoon" },
+  ])
+  assert.deepStrictEqual(statedRecurrences("Classes every Mon-Fri"), [
+    { recurrence: "weekdays", evidence: "Mon-Fri" },
+  ])
+  assert.deepStrictEqual(statedRecurrences("Market every Mon"), [
+    { recurrence: "weekly", evidence: "every Mon" },
+  ])
+  assert.deepStrictEqual(statedRecurrences("Saturdays and Sundays"), [
+    { recurrence: "weekends", evidence: "Saturdays and Sundays" },
+  ])
+  assert.strictEqual(statedUnsupportedRecurrence("Club every other Monday"), "every other Monday")
+  assert.strictEqual(statedUnsupportedRecurrence("Biweekly club"), "Biweekly")
+  assert.strictEqual(statedUnsupportedRecurrence("Weekly club"), undefined)
+})

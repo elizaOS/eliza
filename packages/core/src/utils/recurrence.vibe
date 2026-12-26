@@ -1,0 +1,96 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+
+const INVISIBLE = /[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0]/gu
+export const RECURRENCE_VALUES = ["none", "daily", "weekdays", "weekends", "weekly", "monthly", "yearly"] as const
+export type RecurrenceValue = (typeof RECURRENCE_VALUES)[number]
+
+export interface StatedRecurrence {
+  readonly recurrence: RecurrenceValue
+  readonly evidence: string
+}
+const ALIASES: Readonly<Record<string, RecurrenceValue>> = {
+  none: "none", never: "none", once: "none", "once only": "none", "one off": "none",
+  "no repeat": "none", norepeat: "none", "does not repeat": "none", "doesnt repeat": "none",
+  "non recurring": "none", nonrecurring: "none", single: "none", "no cadence": "none", nocadence: "none",
+  daily: "daily", "every day": "daily", "each day": "daily", "per day": "daily", "once a day": "daily",
+  "every single day": "daily", nightly: "daily", "every morning": "daily", "every afternoon": "daily",
+  "every evening": "daily", "every night": "daily", "each morning": "daily", "each afternoon": "daily",
+  "each evening": "daily", "each night": "daily", "daily cadence": "daily", dailycadence: "daily",
+  weekdays: "weekdays", weekday: "weekdays", "every weekday": "weekdays", "each weekday": "weekdays",
+  "week days": "weekdays", "mon fri": "weekdays", "monday friday": "weekdays",
+  "monday to friday": "weekdays", "monday through friday": "weekdays", "mon to fri": "weekdays",
+  weekends: "weekends", weekend: "weekends", "every weekend": "weekends", "each weekend": "weekends",
+  "sat sun": "weekends", "saturday sunday": "weekends", "saturday and sunday": "weekends",
+  "saturdays and sundays": "weekends",
+  weekly: "weekly", "every week": "weekly", "each week": "weekly", "per week": "weekly",
+  "once a week": "weekly", "weekly cadence": "weekly", weeklycadence: "weekly",
+  monthly: "monthly", "every month": "monthly", "each month": "monthly", "per month": "monthly",
+  "once a month": "monthly",
+  yearly: "yearly", annually: "yearly", annual: "yearly", "every year": "yearly",
+  "each year": "yearly", "per year": "yearly", "once a year": "yearly",
+}
+function cleaned(value: string): string {
+  return value
+    .normalize("NFKC")
+    .replace(INVISIBLE, "")
+    .replace(/[’‘]/gu, "'")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .replace(/^(['"])(.*)\1$/u, "$2")
+    .trim()
+    .replace(/[,;]$/u, "")
+    .trim()
+    .toLowerCase()
+    .replace(/['.]/gu, "")
+    .replace(/[-_/]+/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim()
+}
+function own<T>(table: Readonly<Record<string, T>>, key: string): T | undefined {
+  return Object.hasOwn(table, key) ? table[key] : undefined
+}
+export function parseRecurrenceValue(
+  value: unknown,
+  allowed?: readonly RecurrenceValue[],
+): RecurrenceValue | undefined {
+  if (typeof value !== "string") return undefined
+  const found = own(ALIASES, cleaned(value))
+  if (found === undefined) return undefined
+  return allowed === undefined || allowed.includes(found) ? found : undefined
+}
+export function normalizeRecurrenceValue(
+  value: unknown,
+  allowed?: readonly RecurrenceValue[],
+): RecurrenceValue | undefined {
+  return parseRecurrenceValue(value, allowed)
+}
+const WEEKDAY = "sunday|monday|tuesday|wednesday|thursday|friday|saturday|thurs|tues|weds|thur|sun|mon|tue|wed|thu|fri|sat"
+const STATED: readonly (readonly [RecurrenceValue, RegExp])[] = [
+  ["weekdays", /\b(?:every|each)\s+weekdays?\b|\bweekdays\b|\bweekday\s+(?:mornings?|afternoons?|evenings?|nights?)\b|\bmon(?:day)?s?\s*(?:-|–|—|to|through|thru)\s*fri(?:day)?s?\b/iu],
+  ["weekends", /\b(?:every|each)\s+weekends?\b|\bweekends\b|\bsat(?:urday)?s?\s*(?:-|–|—|and|&|to|through|thru)\s*sun(?:day)?s?\b|\bsaturdays\s+and\s+sundays\b/iu],
+  ["daily", /\b(?:every|each)\s+(?:single\s+)?(?:day|morning|afternoon|evening|night)\b|\bdaily\b|\bnightly\b|\bonce\s+a\s+day\b|\bper\s+day\b/iu],
+  ["weekly", new RegExp(`\\b(?:every|each)\\s+(?:week|${WEEKDAY})\\b|\\bweekly\\b|\\b(?:sundays|mondays|tuesdays|wednesdays|thursdays|fridays|saturdays)\\b|\\bonce\\s+a\\s+week\\b|\\bper\\s+week\\b`, "iu")],
+  ["monthly", /\b(?:every|each)\s+month\b|\bmonthly\b|\bonce\s+a\s+month\b|\bper\s+month\b/iu],
+  ["yearly", /\b(?:every|each)\s+year\b|\byearly\b|\bannually\b|\bannual\b|\bonce\s+a\s+year\b|\bper\s+year\b/iu],
+  ["none", /\bdoes\s+not\s+repeat\b|\bdoesn['’]?t\s+repeat\b|\bno\s+repeat\b|\bnon-?recurring\b|\bone-?off\b|\bonce\s+only\b/iu],
+]
+export function statedRecurrences(text: string): readonly StatedRecurrence[] {
+  const found: StatedRecurrence[] = []
+  const spans: (readonly [number, number])[] = []
+  for (const [recurrence, pattern] of STATED) {
+    const match = pattern.exec(text)
+    if (match === null) continue
+    const start = match.index
+    const end = start + match[0].length
+    if (spans.some(([from, to]) => start < to && from < end)) continue
+    spans.push([start, end])
+    found.push({ recurrence, evidence: match[0].trim() })
+  }
+  return found
+}
+const UNSUPPORTED =
+  /\b(?:every|each)\s+(?:other\s+\w+|\d+(?:st|nd|rd|th)?\s+\w+|two\s+(?:days|weeks|months|years))\b|\b(?:biweekly|bi-weekly|bimonthly|bi-monthly|fortnightly|quarterly|hourly|semi-?monthly)\b|\btwice\s+(?:a|per)\s+(?:day|week|month|year)\b/iu
+export function statedUnsupportedRecurrence(text: string): string | undefined {
+  const match = UNSUPPORTED.exec(text)
+  return match === null ? undefined : match[0].trim()
+}
