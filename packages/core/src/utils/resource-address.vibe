@@ -34,7 +34,7 @@ export function parseWebResourceAddress(value: string): URL | undefined {
 export function containsResourceAddress(text: string): boolean {
   return (
     /\b[a-z][a-z0-9+.-]*:\/\/\S*/iu.test(text)
-    || text
+    || text.replace(/\[[^\]]*\]\(([^)\s]+)[^)]*\)/gu, " $1 ")
       .split(/\s+/u)
       .some(
         (token) =>

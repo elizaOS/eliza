@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { containsResourceAddress } from "../src/utils/resource-address.vibe"
+
+it("sees a web address a markdown link names", () => {
+  assert.strictEqual(containsResourceAddress("See [the guide](example.com/guide) please"), true)
+  assert.strictEqual(containsResourceAddress("See [the guide](<example.com/guide>) please"), true)
+  assert.strictEqual(containsResourceAddress("See [the guide](not-a-link) please"), false)
+  assert.strictEqual(containsResourceAddress("See the guide please"), false)
+})
