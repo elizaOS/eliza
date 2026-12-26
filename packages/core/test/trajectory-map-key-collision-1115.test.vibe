@@ -1,0 +1,11 @@
+// spec/core/services.md, "Story: Acquire a declared service"
+import { assert, it } from "@effect/vitest"
+import { sanitizeTrajectoryJsonValue } from "../src/services/trajectory-json.vibe"
+
+it("a map whose keys render alike keeps every entry", () => {
+  const mixed = new Map<unknown, string>([[1, "number"], ["1", "string"], [true, "boolean"], ["true", "word"]])
+  assert.deepStrictEqual(
+    [sanitizeTrajectoryJsonValue(mixed), sanitizeTrajectoryJsonValue(new Map([["a", 1], ["b", 2]]))],
+    [{ "1": "number", "string:1": "string", "true": "boolean", "string:true": "word" }, { a: 1, b: 2 }],
+  )
+})
