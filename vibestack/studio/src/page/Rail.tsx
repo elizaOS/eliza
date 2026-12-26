@@ -9,9 +9,60 @@ import {
 } from "./studio.ts";
 import { Dot, Icon, IconButton, type Mark } from "./text.tsx";
 
+// eslint-disable-next-line no-control-regex
+export function railNameText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function railNameSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const railNameValueIdFields = new Set(["view", "verdict", "kind", "name", "source"])
+const railNameValueSourceFields = new Set([])
+export function railNameValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (railNameValueIdFields.has(field)) return railNameText(value)
+    if (railNameValueSourceFields.has(field)) return railNameSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(railNameValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = railNameText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (railNameValueIdFields.has(field) || railNameValueSourceFields.has(field)) ? field : clean
+      const cleaned = railNameValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function railNameName(value: unknown): string {
+  return typeof value === "string" ? railNameText(value) : ""
+}
+
 const DOCS = "https://vibestack.fun/docs";
 
-function StoryToc({ spec }: { spec: Working }) {
+function StoryToc({ spec: rawSpec }: { spec: Working }) {
+  const spec = railNameValue(rawSpec) as Working;
   if (!spec.outline.stories.length) return null;
   const jump = (storyId: number) => {
     const id = ui(spec.file, storyId);
@@ -38,7 +89,8 @@ function StoryToc({ spec }: { spec: Working }) {
   );
 }
 
-function StateToc({ spec }: { spec: Working }) {
+function StateToc({ spec: rawSpec }: { spec: Working }) {
+  const spec = railNameValue(rawSpec) as Working;
   const [statesOpen, setStatesOpen] = useState(true);
   const [edgesOpen, setEdgesOpen] = useState(true);
   const graph = graphOf(spec.file);
@@ -106,12 +158,13 @@ function TreeHeader({ title, open, onToggle, current, onOpen, count, children }:
   );
 }
 
-function ComponentTree({ index }: { index: ComponentIndex }) {
+function ComponentTree({ index: rawIndex }: { index: ComponentIndex }) {
+  const index = railNameValue(rawIndex) as ComponentIndex;
   const [open, setOpen] = useState(true);
   const [searching, setSearching] = useState(false);
   const [filter, setFilter] = useState("");
   const { layouts, primitives } = useMemo(() => splitComponents(index), [index]);
-  const inComponents = S.view === "components" || S.view === "split";
+  const inComponents = railNameText(S.view) === "components" || railNameText(S.view) === "split";
   const words = filter.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const matches = (c: Component) => !words.length || words.every((w) => `${c.name} ${c.package} ${c.model?.spec ?? ""}`.toLowerCase().includes(w));
   const filteredLayouts = layouts.filter(({ component }) => matches(component));
@@ -236,7 +289,7 @@ export function Rail() {
     setAdding(false);
   };
   const showNewSpec = adding || (!!S.snap && S.specs.length === 0);
-  const verdict = S.snap?.session.verdict;
+  const verdict = railNameText((railNameValue(S.snap) as typeof S.snap)?.session.verdict ?? "");
 
   return (
     <aside aria-label="Specs" className="flex w-56 flex-none flex-col overflow-hidden border-r border-border bg-card max-md:w-48 max-sm:w-full max-sm:border-r-0 max-sm:border-b">
@@ -264,8 +317,8 @@ export function Rail() {
                   : review ? ["review", `${review} to review`]
                   : verdict === "Green" ? ["ok", "all green"] : ["", ""];
                 const depth = specLabel(spec.file).split("/").length - (spec.file === `${specDir()}/index.md` ? 1 : 0);
-                const active = spec.file === S.sel && (S.view === "specs" || S.view === "states" || S.view === "split");
-                const accepts = () => dragging?.kind === "story" && !spec.deleted && find(dragging.uid)?.spec.file !== spec.file;
+                const active = spec.file === S.sel && (railNameText(S.view) === "specs" || railNameText(S.view) === "states" || railNameText(S.view) === "split");
+                const accepts = () => railNameText((railNameValue(dragging) as typeof dragging)?.kind ?? "") === "story" && !spec.deleted && find((railNameValue(dragging) as typeof dragging)!.uid)?.spec.file !== spec.file;
                 return (
                   <li key={spec.file}>
                     <div style={{ paddingLeft: 8 + 10 * depth }}
