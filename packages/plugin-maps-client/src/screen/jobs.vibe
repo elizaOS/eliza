@@ -17,8 +17,8 @@ import type { Offer, Origin } from "../../gen/maps__screen__navigation.effect.vi
 import { type Saved, maxSaved } from "../../gen/maps__screen__places.effect.vibe"
 import { Coordinate } from "../client/contracts.vibe"
 import { checkedMapsDestination, DeviceNavigationFailure } from "../client/device-navigation.vibe"
-import { Atlas, type AtlasStore, type Coverage, type Spot, type Way, withoutDetails } from "./atlas.vibe"
-import { type MapView, type Point, coordinateOf, creditedArea, measured, meters, normalizedView, pointOf, viewWithin } from "./geometry.vibe"
+import { Atlas, type AtlasStore, type Coverage, type Here, type Spot, type Way, withoutDetails } from "./atlas.vibe"
+import { type MapView, type Point, coordinateOf, creditedArea, measured, meters, normalizedView, pointOf, remainingRouteFraction, viewWithin } from "./geometry.vibe"
 import { MapsHandoff } from "./handoff.vibe"
 import { type LocationGrant, MapsGuidance, MapsScreenLocation, MapsScreenHost, type MapsScreenCloud, type Sighting } from "./host.vibe"
 import { MapsReads } from "./reads.vibe"
@@ -423,6 +423,12 @@ export effect function restoredSavedPlaces(): readonly [Ev]!!(KeyValueStore.KeyV
 }
 
 // spec/maps/screen/index.md, "The card shares the place or the arrival time, opens its website, or opens it in the phone's maps app"
+export function remainingEtaSeconds(way: Way, going: boolean, here: Here | undefined, now: number): number {
+  if (!going || here === undefined || !freshFix(now - here.taken)) return way.seconds
+  const remaining = remainingRouteFraction(here.at, way.line)
+  return remaining === undefined ? way.seconds : way.seconds * remaining
+}
+
 effect function handed(place: number, kind: HandOff): void!!(Screen.Machine | MapsScreenHost | Atlas) {
   const store = try Atlas
   const host = try MapsScreenHost
@@ -439,7 +445,8 @@ effect function handed(place: number, kind: HandOff): void!!(Screen.Machine | Ma
   const text = `${spot.name}${spot.address === undefined ? "" : `, ${spot.address}`}\n${link}`
   const { trip, chosen } = try (try Screen.Machine).get()
   const way = store.way(trip.route, chosen)
-  const arrival = way === undefined ? "" : arrivalAt((try Clock.currentTimeMillis) + way.seconds * 1000)
+  const now = try Clock.currentTimeMillis
+  const arrival = way === undefined ? "" : arrivalAt(now + remainingEtaSeconds(way, trip.guidance === "Going", store.snapshot().here, now) * 1000)
   try match (kind) {
     when "SharePlace": Effect.asVoid(host.share(spot.name, text));
     when "EmailPlace": host.open(`mailto:?subject=${encodeURIComponent(spot.name)}&body=${encodeURIComponent(text)}`);
