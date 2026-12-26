@@ -71,9 +71,10 @@ export class SlackWebhookReplayGuard {
   }
 
   verify(input: SlackWebhookVerificationInput): SlackWebhookVerificationResult {
+    const signingSecret = input.signingSecret.trim()
     const rawTs = input.timestampHeader?.trim()
     const rawSig = input.signatureHeader?.trim()
-    if (!input.signingSecret.trim() || !rawTs || !rawSig) {
+    if (!signingSecret || !rawTs || !rawSig) {
       return { verified: false, reason: "missing_headers" }
     }
     if (!/^\d+$/.test(rawTs)) {
@@ -82,7 +83,7 @@ export class SlackWebhookReplayGuard {
     const headerSec = Number.parseInt(rawTs, 10)
     const nowSec = input.nowSec ?? Math.floor(Date.now() / 1000)
     const replayKey = input.eventId?.trim() || `${rawTs}:${rawSig}`
-    const expected = computeSlackV0Signature(input.signingSecret, rawTs, input.rawBody)
+    const expected = computeSlackV0Signature(signingSecret, rawTs, input.rawBody)
     const sigValid = rawSig.startsWith("v0=") && timingSafeSignatureEqual(expected, rawSig)
 
     if (!slackTimestampFresh(nowSec, headerSec, this.guardState.maxWindowSec)) {
