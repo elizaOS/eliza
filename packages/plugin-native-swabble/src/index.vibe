@@ -124,7 +124,7 @@ export effect function startWakeListening(lease: WakeLease, options: SwabbleStar
     throw new SwabbleLeaseRefused()
   }
   const permissions = try callSwabble("checkPermissions", PermissionPayload, () => port.checkPermissions())
-  if (permissions.microphone !== "granted") {
+  if (permissions.microphone !== "granted" || permissions.speechRecognition !== "granted") {
     throw new SwabbleLeaseRefused()
   }
   return try callSwabble("start", StartResultPayload, () => port.start({
