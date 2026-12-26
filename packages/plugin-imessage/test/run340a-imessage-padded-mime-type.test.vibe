@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { ContentType } from "@elizaos/core"
+import { mimeToContentType } from "../src/index.vibe"
+
+describe("mimeToContentType padding", () => {
+  it.effect("reads the attachment kind its padded mime type names", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(mimeToContentType(" image/png ", null), ContentType.IMAGE)
+      assert.strictEqual(mimeToContentType(" audio/mpeg", null), ContentType.AUDIO)
+    })
+  })
+})
