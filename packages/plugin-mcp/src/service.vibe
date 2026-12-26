@@ -2,7 +2,7 @@
 import { defineProvider, Service, serviceKey, serviceOf, type IAgentRuntime, type Plugin, type Provider, type ProviderResult } from "@elizaos/core"
 import { mcpServersProvider, mcpServiceSpec, type McpServer } from "../gen/mcp.effect.vibe"
 import { callMcpTool, listMcpTools } from "./client.vibe"
-import { createMcpConnectionPolicy, McpConnectionPolicy, McpRefused, McpUnavailable, type McpConnectionPolicyOptions, type McpServerConfig } from "./policy.vibe"
+import { createMcpConnectionPolicy, McpConnectionPolicy, McpRefused, McpUnavailable, safeMcpHeaders, type McpConnectionPolicyOptions, type McpServerConfig } from "./policy.vibe"
 import { isSchemaNode } from "./schema.vibe"
 
 export type McpServerConnectionStatus = "disconnected" | "connected" | "error"
@@ -50,11 +50,19 @@ function parseServerConfig(raw: unknown): McpServerConfig | undefined {
         if (typeof v === "string") env[k] = v
       }
     }
-    return { transport: "StdioTransport", command: raw.command, args, env, enabled, serverEpoch }
+    const cwd = typeof raw.cwd === "string" && raw.cwd.trim() !== "" ? raw.cwd.trim() : undefined
+    return { transport: "StdioTransport", command: raw.command, args, env, ...(cwd === undefined ? {} : { cwd }), enabled, serverEpoch }
   }
   if (raw.transport === "HttpTransport" || raw.type === "http" || raw.type === "streamable-http") {
     if (typeof raw.url !== "string" || raw.url.trim() === "") return undefined
-    return { transport: "HttpTransport", url: raw.url, enabled, serverEpoch }
+    const declaredHeaders: Record<string, string> = {}
+    if (isSchemaNode(raw.headers)) {
+      for (const [name, value] of Object.entries(raw.headers)) {
+        if (typeof value === "string") declaredHeaders[name] = value
+      }
+    }
+    const headers = safeMcpHeaders(declaredHeaders)
+    return { transport: "HttpTransport", url: raw.url, ...(Object.keys(headers).length === 0 ? {} : { headers }), enabled, serverEpoch }
   }
   return undefined
 }
