@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedOpenAiPostTimeout } from "../src/authorization.egress.vibe"
+
+it("NaN OpenAI post timeout falls back to the default", () => {
+  assert.strictEqual(boundedOpenAiPostTimeout(Number.NaN, 120000), 120000)
+  assert.strictEqual(boundedOpenAiPostTimeout(Number.POSITIVE_INFINITY, 120000), 120000)
+  assert.strictEqual(boundedOpenAiPostTimeout(undefined, 120000), 120000)
+  assert.strictEqual(boundedOpenAiPostTimeout(5000, 120000), 5000)
+})

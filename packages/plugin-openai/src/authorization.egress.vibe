@@ -5,6 +5,10 @@ module node {
   import { credentialMayAuthorizeOrigin, declassifyToOpenAiAuthorization } from "../gen/openai.effect.vibe"
   import { credentialOrigin, type OpenAiCredential } from "./config.vibe"
 
+  export function boundedOpenAiPostTimeout(value: number | undefined, fallback: number): number {
+    return value !== undefined && Number.isFinite(value) ? value : fallback
+  }
+
   export function postConfidential(
     url: string,
     credential: OpenAiCredential | undefined,
@@ -16,7 +20,7 @@ module node {
     if (credential !== undefined && !credentialMayAuthorizeOrigin(credential.origin, credentialOrigin(url))) {
       throw new Error("The OpenAI API key is not configured for the selected endpoint.")
     }
-    const combinedSignal = timeoutMs === undefined ? signal : AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+    const combinedSignal = timeoutMs === undefined ? signal : AbortSignal.any([signal, AbortSignal.timeout(boundedOpenAiPostTimeout(timeoutMs, 120_000))])
     return fetchWithConfidentialInference(
       url,
       {
@@ -31,4 +35,4 @@ module node {
   }
 }
 
-export { postConfidential } from node
+export { boundedOpenAiPostTimeout, postConfidential } from node
