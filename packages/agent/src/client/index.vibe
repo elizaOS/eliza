@@ -263,7 +263,7 @@ module node {
       if (!Number.isSafeInteger(duration) || duration <= 0 || duration > 2_147_483_647) throw new RangeError("Invalid runtime client duration")
     }
     const httpOrigin = options.httpBase?.origin
-    if (options.httpBase && (!["http:", "https:"].includes(options.httpBase.protocol) || options.httpBase.username || options.httpBase.password)) {
+    if (options.httpBase && (!["http:", "https:"].includes(options.httpBase.protocol) || options.httpBase.username || options.httpBase.password || options.httpBase.pathname !== "/" || options.httpBase.search !== "" || options.httpBase.hash !== "")) {
       throw new TypeError("The runtime HTTP base must be an HTTP origin")
     }
     const coordinator = Effect.runSync(createRuntimeCoordinator())
