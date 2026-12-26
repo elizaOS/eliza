@@ -11,6 +11,7 @@ import defaultBlockerPlugin, {
   createNativeFocusBackend,
   enableFocus,
   FocusBackend,
+  FocusBackendFailed,
   reconcileFocus,
 } from "../src/index.vibe"
 import { owner } from "../src/senders.auth.vibe"
@@ -124,6 +125,46 @@ it.effect('A device refusal leaves BlockFailed visible and a later request start
     try equal(
       { refused: [refused.phase, refused.generation], retried: [retried.phase, retried.generation] },
       { refused: ["BlockFailed", 1], retried: ["Blocking", 2] },
+    )
+  }
+})
+
+it.effect('A backend failure while applying or clearing leaves a visible, retryable state instead of a stuck pending block (spec/blocker/index.md, "Observations and expiry callbacks only affect the matching generation")', effect () => {
+  let failApply = true
+  let failClear = true
+  const backend: FocusBackend.Shape = {
+    effect apply() {
+      if (failApply) throw new FocusBackendFailed({ operation: "apply", reason: "device refused" })
+      return true
+    },
+    effect read() { return true },
+    effect clear() {
+      if (failClear) throw new FocusBackendFailed({ operation: "clear", reason: "device refused" })
+      return true
+    },
+    effect installedApps() { return [] },
+  }
+  provide KeyValueStore.layerMemory, Layer.succeed(FocusBackend, backend) {
+    const request = { ownerId: owner("owner-throw"), blockKind: "WebsiteBlock" as const, targets: ["social.example"], deadline: 60_000 }
+    const refused = try enableFocus(request)
+    failApply = false
+    const retried = try enableFocus({ ...request, deadline: 120_000 })
+    const clearRefused = try clearFocus(owner("owner-throw"), "WebsiteBlock", retried.generation, false)
+    failClear = false
+    const cleared = try clearFocus(owner("owner-throw"), "WebsiteBlock", retried.generation, false)
+    try equal(
+      {
+        refused: [refused.phase, refused.generation],
+        retried: [retried.phase, retried.generation],
+        clearRefused: [clearRefused.phase, clearRefused.generation],
+        cleared: [cleared.phase, cleared.generation],
+      },
+      {
+        refused: ["BlockFailed", 1],
+        retried: ["Blocking", 2],
+        clearRefused: ["Blocking", 2],
+        cleared: ["BlockIdle", 2],
+      },
     )
   }
 })
