@@ -604,3 +604,20 @@ it.live('projectMcpSchema partitions wire and instruction constraints and McpSer
     assert.strictEqual(afterStop[0]?.status, "disconnected")
   })
 }), 30_000)
+
+it.effect('A tuple items schema is restated in the parameter description instead of dropping silently (spec/mcp/index.md, "Provider schema projections retain the meaning of omitted constraints in the prompt")', effect () => {
+  const [tuple] = mcpToolParameters({
+    type: "object",
+    properties: { pair: { type: "array", items: [{ type: "string" }, { type: "integer" }] } },
+    required: ["pair"],
+  })
+  const [plain] = mcpToolParameters({
+    type: "object",
+    properties: { names: { type: "array", items: { type: "string" } } },
+    required: ["names"],
+  })
+  try Effect.try(() => {
+    assert.strictEqual(tuple?.description, 'JSON schema: {"type":"array","items":[{"type":"string"},{"type":"integer"}]}')
+    assert.strictEqual(plain?.description, "")
+  })
+})
