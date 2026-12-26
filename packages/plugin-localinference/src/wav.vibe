@@ -21,7 +21,10 @@ module pure {
       const body = at + 8
       if (body + size > bytes.byteLength) return undefined
       if (ascii(bytes, at, "fmt ") && size >= 16) {
-        format = { encoding: view.getUint16(body, true), channels: view.getUint16(body + 2, true), sampleRate: view.getUint32(body + 4, true), bits: view.getUint16(body + 14, true) }
+        const rawEncoding = view.getUint16(body, true)
+        const pcmSubformat = [0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71]
+        const extensiblePcm = rawEncoding === 0xfffe && size >= 40 && pcmSubformat.every((byte, index) => bytes[body + 24 + index] === byte)
+        format = { encoding: extensiblePcm ? 1 : rawEncoding, channels: view.getUint16(body + 2, true), sampleRate: view.getUint32(body + 4, true), bits: view.getUint16(body + 14, true) }
       } else if (ascii(bytes, at, "data")) {
         if (format === undefined || format.encoding !== 1 || format.channels !== 1 || format.bits !== 16 || format.sampleRate === 0) return undefined
         const samples = new Float32Array(Math.floor(size / 2))
