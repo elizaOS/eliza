@@ -260,7 +260,7 @@ export function successActionResult(
 }
 
 export function basename(filePath: string): string {
-  const parts = filePath.split(/[\\/]/)
+  const parts = filePath.split(/[\\/]/).filter((part) => part !== "")
   return parts[parts.length - 1] || filePath
 }
 
