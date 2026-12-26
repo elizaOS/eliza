@@ -1,0 +1,31 @@
+// spec/os/android/deepLinks.md, "Story: Open the link I followed exactly once, even across a cold start"
+import { assert, it } from "@effect/vitest"
+import { deepLinksClient } from "../../src/bridges/deep-links.vibe"
+import type { DeepLinksNativePlugin } from "../../src/bridges/definitions/deep-links.ts"
+
+it.live("a deep-link listener stopped while it is still registering is removed and never polls", () => effect {
+  let listeners = 0
+  let removed = 0
+  let polls = 0
+  const plugin: DeepLinksNativePlugin = {
+    pending: async () => { polls += 1; return { link: null } },
+    acknowledge: async () => ({ cleared: true }),
+    addListener: async () => {
+      listeners += 1
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      return { remove: async () => { removed += 1 } }
+    },
+  }
+  const links = deepLinksClient(async () => "LinkApplied", plugin)
+
+  const starting = links.start()
+  try promise(() => new Promise((resolve) => setTimeout(resolve, 5)))
+  try promise(() => links.stop())
+  try promise(() => starting)
+  assert.deepStrictEqual([listeners, removed, polls], [1, 1, 0])
+
+  try promise(() => links.start())
+  assert.deepStrictEqual([listeners, removed, polls], [2, 1, 1])
+  try promise(() => links.stop())
+  assert.deepStrictEqual([listeners, removed, polls], [2, 2, 1])
+})

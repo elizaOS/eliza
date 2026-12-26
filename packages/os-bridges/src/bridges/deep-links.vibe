@@ -30,6 +30,7 @@ interface Session {
   readonly plugin: DeepLinksNativePlugin
   readonly open: LinkOpener
   handle: PluginListenerHandle | undefined
+  generation: number
 }
 
 effect function held() {
@@ -96,20 +97,27 @@ effect function heard(session: Session, event: unknown) {
 
 effect function start(session: Session) {
   if (session.handle === undefined) {
-    session.handle = (try nativeCall(PLUGIN, "addListener", () =>
+    const generation = session.generation
+    const handle = (try nativeCall(PLUGIN, "addListener", () =>
       session.plugin.addListener("linkCaptured", (event) => runFork(heard(session, event))))) as PluginListenerHandle
+    if (generation !== session.generation) {
+      try nativeCall(PLUGIN, "removeListener", () => handle.remove())
+      return
+    }
+    session.handle = handle
   }
   try poll(session)
 }
 
 effect function stop(session: Session) {
+  session.generation += 1
   const handle = session.handle
   session.handle = undefined
   if (handle !== undefined) try nativeCall(PLUGIN, "removeListener", () => handle.remove())
 }
 
 export function deepLinksClient(open: LinkOpener, plugin: DeepLinksNativePlugin = deepLinksPlugin()): DeepLinksClient {
-  const session: Session = { links: Effect.runSync(held()), urls: new Map(), plugin, open, handle: undefined }
+  const session: Session = { links: Effect.runSync(held()), urls: new Map(), plugin, open, handle: undefined, generation: 0 }
   return {
     start: () => settled(start(session)),
     ready: () => settled(ready(session)),
