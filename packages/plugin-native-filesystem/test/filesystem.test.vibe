@@ -132,6 +132,8 @@ it.effect('Escaped paths, link traversal, read-only roots, and ungranted storage
   const rootMove = try moveDeviceFiles({ rootPath: "/Documents", paths: ["/Documents/"], dest: "/Documents/reports" }, client)
   const rootCopy = try moveDeviceFiles({ rootPath: "/Documents", paths: ["/Documents"], dest: "/Documents/reports", copy: true }, client)
 
+  const unknownVolume = try deleteDeviceFiles({ rootPath: "/Documents", paths: ["/Documents/notes.txt"], volume: "sdcard-unknown" }, client)
+  const knownVolume = try listDeviceFiles({ rootPath: "/Documents", path: "/Documents", volume: "primary" }, client)
   const deniedStorage = createFakeFilesBridge({ access: "denied", stateStatus: "denied" })
   const ungrantedRead = try readDeviceFile({ rootPath: "/Documents", path: "/Documents/notes.txt" }, deniedStorage.client)
 
@@ -145,6 +147,8 @@ it.effect('Escaped paths, link traversal, read-only roots, and ungranted storage
     rootDelete: rootDelete.outcome,
     rootMove: rootMove.outcome,
     rootCopy: rootCopy.outcome,
+    unknownVolume: unknownVolume.outcome,
+    knownVolume: knownVolume.outcome,
     ungrantedRead: ungrantedRead.outcome,
     calls,
     deniedCalls: deniedStorage.calls,
@@ -158,8 +162,10 @@ it.effect('Escaped paths, link traversal, read-only roots, and ungranted storage
     rootDelete: "FileDenied",
     rootMove: "FileDenied",
     rootCopy: "FileDenied",
+    unknownVolume: "FileDenied",
+    knownVolume: "FileApplied",
     ungrantedRead: "FileDenied",
-    calls: { list: 1, select: 0, createFolder: 0, transfer: 0, trash: 0 },
+    calls: { list: 2, select: 0, createFolder: 0, transfer: 0, trash: 0 },
     deniedCalls: { list: 0, select: 0, createFolder: 0, transfer: 0, trash: 0 },
   })
 })
