@@ -96,7 +96,9 @@ export {
   PasswordsErrorCode,
   PasswordsStatus,
   PaymentCardSummary,
+  RedactedPassages,
   RedactedSecrets,
+  RedactionRequest,
   Rejection,
   Removed,
   Reset as PasswordResetSchema,
@@ -199,6 +201,7 @@ export type {
   PasswordGenerateOptions,
   PasswordSaveInput,
   PasswordSaveResult,
+  RedactionPassage,
 } from "./bridges/definitions/passwords.ts"
 export * from "./bridges/definitions/phone.ts"
 export * from "./bridges/definitions/reminders.ts"

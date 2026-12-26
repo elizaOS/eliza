@@ -152,6 +152,12 @@ and count usage after the window ends. Concurrent windows can see the same
 remaining minutes. A Worker that terminates before recording a window can leave
 it uncounted.
 
+The day counts the time a session is live, not the length of its audio. The
+first window of a session can also carry up to 20 s its device recorded while
+connecting. That audio is held and charged with the window but uses none of
+the 120 minutes, because the person was not yet connected. A day of 120
+one-minute sessions can therefore carry up to 160 minutes of audio.
+
 An active direct complimentary compute grant exempts its account from the cap.
 Recorded complimentary windows count toward the same day if the grant is
 revoked. Every window still checks funding and has a deadline.

@@ -1,3 +1,4 @@
+// spec/os/agentService/health.md, "A host that allows only so many restarts counts only the exits since the last stable run"
 package ai.eliza.plugins.agent.runtime;
 
 import java.io.IOException;
@@ -14,7 +15,7 @@ public final class NativeProcessSupervisor implements AutoCloseable {
         public LifecycleException(String message) { super(message); }
         public LifecycleException(String message, Throwable cause) { super(message, cause); }
     }
-    /** The children kept exiting after every restart the policy allows; only an explicit restart runs again. */
+    /** The children kept exiting, with no stable run between, after every restart the policy allows; only an explicit restart runs again. */
     public static final class RestartsExhausted extends LifecycleException {
         public RestartsExhausted() { super("Native child stopped unexpectedly"); }
     }
@@ -26,12 +27,13 @@ public final class NativeProcessSupervisor implements AutoCloseable {
             this.epoch = epoch; this.state = state; this.failure = failure;
         }
     }
+    static final long STABLE_RUN_MS = 300000;
     private volatile Thread runner;
     private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread thread = new Thread(r, "ElizaNativeProcesses"); thread.setDaemon(true); runner = thread; return thread;
     });
     private final Launcher launcher;
-    private final long monitorMs, restartDelayMs;
+    private final long monitorMs, restartDelayMs, stableRunMs;
     private final int maxRestarts;
     private volatile Snapshot snapshot = new Snapshot(0, State.STOPPED, null);
     private volatile Runnable observer = () -> {};
@@ -40,11 +42,14 @@ public final class NativeProcessSupervisor implements AutoCloseable {
     private boolean closed;
 
     public NativeProcessSupervisor(Launcher launcher, long monitorMs, long restartDelayMs, int maxRestarts) {
+        this(launcher, monitorMs, restartDelayMs, maxRestarts, STABLE_RUN_MS);
+    }
+    NativeProcessSupervisor(Launcher launcher, long monitorMs, long restartDelayMs, int maxRestarts, long stableRunMs) {
         if (launcher == null || monitorMs <= 0 || restartDelayMs <= 0 || maxRestarts < 0 ||
                 maxRestarts > 100 || monitorMs > 86400000 || restartDelayMs > 86400000)
             throw new IllegalArgumentException("Invalid native process supervision policy");
         this.launcher = launcher; this.monitorMs = monitorMs;
-        this.restartDelayMs = restartDelayMs; this.maxRestarts = maxRestarts;
+        this.restartDelayMs = restartDelayMs; this.maxRestarts = maxRestarts; this.stableRunMs = stableRunMs;
     }
     public Snapshot snapshot() { return snapshot; }
     /** Runs after every lifecycle change, under the supervisor lock: it must only hand the change on. */
@@ -93,7 +98,8 @@ public final class NativeProcessSupervisor implements AutoCloseable {
                 if (closed || current != scope) return;
                 if (!scope.alive()) throw new LifecycleException("Native child exited during startup");
                 publish(snapshot.epoch, State.RUNNING, null);
-                pending = worker.schedule(() -> monitor(scope, attempt), monitorMs, TimeUnit.MILLISECONDS);
+                long readyAt = System.nanoTime();
+                pending = worker.schedule(() -> monitor(scope, attempt, readyAt), monitorMs, TimeUnit.MILLISECONDS);
             }
         } catch (Exception failure) {
             synchronized (this) {
@@ -103,10 +109,11 @@ public final class NativeProcessSupervisor implements AutoCloseable {
             }
         }
     }
-    private synchronized void monitor(Scope scope, int attempt) {
+    private synchronized void monitor(Scope scope, int attempt, long readyAt) {
         if (closed || current != scope) return;
         if (scope.alive()) {
-            pending = worker.schedule(() -> monitor(scope, attempt), monitorMs, TimeUnit.MILLISECONDS);
+            int counted = System.nanoTime() - readyAt >= TimeUnit.MILLISECONDS.toNanos(stableRunMs) ? 0 : attempt;
+            pending = worker.schedule(() -> monitor(scope, counted, readyAt), monitorMs, TimeUnit.MILLISECONDS);
         } else if (attempt < maxRestarts) {
             begin(attempt + 1, restartDelayMs * (attempt + 1));
         } else {

@@ -1436,7 +1436,7 @@ module cachedJourney {
       try {
         await speakOnRelay(issuedRelay, issued.token, async () => {
           assert.ok(speechPermit)
-          assert.equal(speech.connections.length, beforeRealtime + 2)
+          await vi.waitFor(() => assert.equal(speech.connections.length, beforeRealtime + 2))
         }, false)
         issuedRelay.send({ t: "stop" })
         await issuedRelay.until((frame) => frame.kind === "close")
@@ -1459,16 +1459,22 @@ module cachedJourney {
       const splitHold = (direction: SpeechDirection) => grantRuntime.cache.prefix + "usage:call:" + renderHoldKey({ organizationId: org }, {
         service: "MeteredSpeech", caller: org, requestId: split.sessionId, part: { tag: "SpeechWindow", direction, window: 1 },
       })
+      const systemNow = Date.now
       const dialClock = vi.spyOn(Date, "now")
+      let speakingDials = 0
       let splitPermit: typeof livePair.Type[1] | undefined
       const provider = ProviderSockets.defaultValue()
       const splitRelay = await openSpeechRelay(split.sessionId, publicOffline, {
         open: (url, headers, beforeStart) => provider.open(url, headers, url.endsWith("/tts/websocket")
-          ? Effect.andThen(Effect.promise(() => vi.waitFor(() => {
+          ? Effect.ensuring(Effect.andThen(Effect.promise(() => vi.waitFor(() => {
             assert.equal(speech.connections.length, beforeSplit + 1)
             assert.ok(splitPermit)
-            dialClock.mockReturnValue(splitPermit.publicPermitStartsBefore)
-          })), beforeStart) : beforeStart),
+            const startsBefore = splitPermit.publicPermitStartsBefore
+            dialClock.mockImplementation(() => startsBefore)
+          })), beforeStart), Effect.sync(() => {
+            speakingDials += 1
+            dialClock.mockImplementation(systemNow)
+          })) : beforeStart),
       })
       let droppedClose = false
       afterReceipt = async (args, result) => {
@@ -1481,7 +1487,13 @@ module cachedJourney {
       try {
         splitRelay.send({ t: "hello", token: split.token, errorReasons: true })
         const frames = await splitRelay.until((frame) => frame.kind === "close" || (frame.kind === "text" && frame.frame.t === "ready"))
-        assert.deepEqual([frames.at(-1)?.kind, speech.connections.length], ["close", beforeSplit + 1])
+        assert.equal(frames.at(-1)?.kind, "text", JSON.stringify(frames))
+        await vi.waitFor(() => assert.equal(speakingDials, 1))
+        assert.equal(speech.connections.length, beforeSplit + 1)
+        splitRelay.send({ t: "tts", id: "late", text: "Too late to start", flush: true })
+        const refused = await splitRelay.until((frame) => frame.kind === "close")
+        assert.deepEqual(refused.slice(-2), [{ kind: "text", frame: { t: "error", code: "unavailable" } }, { kind: "close", code: 1008 }])
+        assert.deepEqual([speakingDials, speech.connections.length], [2, beforeSplit + 1])
         await vi.waitFor(async () => {
           assert.equal(droppedClose, true)
           assert.deepEqual(await grantRuntime.cache.command(["HMGET", splitHold("Synthesize"), "state", "settlement"]),

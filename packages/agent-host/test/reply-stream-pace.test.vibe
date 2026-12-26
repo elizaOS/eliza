@@ -1,6 +1,6 @@
 // spec/agent/conversation/planning.md, "Text that repeats the agent host's notes is never delivered or streamed, and is asked again once as a blank"
 import { assert, it } from "@effect/vitest"
-import { shownUpTo, streamable } from "../src/conversation/reply-text.vibe"
+import { shownUpTo, streamable, streamableField } from "../src/conversation/reply-text.vibe"
 
 module node {
   /** @throws {never} */
@@ -33,4 +33,41 @@ it.effect(`A long reply full of braces streams at its own pace while the screen 
   try Effect.try(() => assert.deepStrictEqual({
     whole: streamedCode.length >= code.length - "[answer] ".length - 2, fast: elapsed < 1000, echoHeld: !streamedEcho.includes("observation"), echoLead: streamedEcho,
   }, { whole: true, fast: true, echoHeld: true, echoLead: "Sure. " }))
+})
+
+// spec/agent/conversation/planning.md, "A pending-work cue is spoken only before work runs and is never the reply, and an answer is delivered whole"
+const jsonStream = (written: string, notes: readonly string[] = []) => {
+  const seen: string[] = []
+  for (let end = 1; end <= written.length; end += 1) {
+    const visible = streamableField(written.slice(0, end).slice(0, shownUpTo(written.slice(0, end), notes)), "text")
+    seen.push(visible.slice(0, shownUpTo(visible, notes, seen.at(-1)?.length ?? 0)))
+  }
+  return seen
+}
+
+it.effect(`A JSON answer split at every character streams only the start of its named field, and nothing else (${planning}, "A pending-work cue is spoken only before work runs and is never the reply, and an answer is delivered whole")`, effect () => {
+  const said = 'Tea "at" 4:00, {soon}\n<b> [the 2nd] café 🙂 \\ done.'
+  const escaped = JSON.stringify(said).replace("é", "\\u00e9").replace("🙂", "\\ud83d\\ude42")
+  const answers = [
+    JSON.stringify({ text: said, actions: [{ open: "ACTION_FIELD" }] }),
+    `[answer]{"text":${escaped},"actions":[{"text":"ACTION_FIELD"}]}`,
+    JSON.stringify({ actions: [{ text: "ACTION_FIELD", deep: ["}", "text"] }], count: -1.5e3, none: null, text: said }, undefined, 2),
+    `{"te\\u0078t":${escaped}}`,
+  ]
+  const silent = [
+    'Sure. {"text":"ACTION_FIELD"}', '["text","ACTION_FIELD"]', '{"nested":{"text":"ACTION_FIELD"}}', '{"text":["ACTION_FIELD"]}',
+    '{"text":4,"text":"ACTION_FIELD"', '{"broken":,"text":"ACTION_FIELD"}', '{"broken":[1,}],"text":"ACTION_FIELD"}', '"text":"ACTION_FIELD"', "Plain words.",
+  ]
+  const note = "Note for the model:\n" + JSON.stringify({ observation: { view: "launchers", revision: 1 } })
+  const echoes = jsonStream(JSON.stringify({ text: 'Here: {"observation":{"view":"launchers","revision":1}} end' }), [note]).at(-1)
+  try Effect.try(() => assert.deepStrictEqual({
+    whole: answers.map((answer) => jsonStream(answer).at(-1)),
+    prefixes: answers.map((answer) => jsonStream(answer).every((shown, at, all) => said.startsWith(shown) && shown.startsWith(all[at - 1] ?? "") && !/[\ud800-\udbff]$/.test(shown))),
+    silent: silent.flatMap((answer) => jsonStream(answer).filter((shown) => shown !== "")),
+    stops: jsonStream('{"text":"Good\nACTION_FIELD"}').at(-1),
+    echoes,
+    off: streamable(answers[0] ?? ""),
+  }, {
+    whole: answers.map(() => said), prefixes: answers.map(() => true), silent: [], stops: "Good", echoes: "Here: ", off: "",
+  }))
 })

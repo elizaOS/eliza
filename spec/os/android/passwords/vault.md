@@ -257,6 +257,107 @@ pure def lawRetiredEditorCannotSave(s: VaultUi, ticket: int): bool =
   (ticket != s.generation implies not(maySaveNativeCard(s, ticket, true, true)))
 ```
 
+### A held draft opens one editor once and expires
+
+A host that hears or reads a new password or card number in native code can
+place that one value in the native editor. It holds the value in memory and
+gets back a random reference. The page may pass on the reference but never
+receives the value, and cannot ask whether a reference is still good. The
+reference opens one new editor of its own kind, within two minutes, for the
+account that was current when the value was held. A newer draft, a lock, a
+sign-out, a change of the host's admission rule or the end of the two minutes
+erases it, and so does an unlock prompt that fails or is cancelled. Starting
+the prompt does not, because the owner may need to unlock before the editor
+can open. A used, expired, replaced or unknown reference, or one whose
+account has changed, opens an empty editor. Nothing is saved until the owner
+taps Save.
+
+```quint
+type DraftKind = PasswordDraft | CardNumberDraft
+type HeldDraft = { kind: DraftKind, heldForMs: int, used: bool, erased: bool, sameAccount: bool }
+pure def editorReceivesDraft(held: HeldDraft, opened: DraftKind): bool =
+  held.kind == opened and held.heldForMs >= 0 and held.heldForMs < 120000 and not(held.used) and not(held.erased) and held.sameAccount
+pure val freshDraft: HeldDraft = { kind: PasswordDraft, heldForMs: 0, used: false, erased: false, sameAccount: true }
+pure val heldValues = Set(freshDraft, { ...freshDraft, heldForMs: 120000 }, { ...freshDraft, used: true }, { ...freshDraft, erased: true },
+  { ...freshDraft, sameAccount: false }, { ...freshDraft, kind: CardNumberDraft, heldForMs: 119999 })
+pure def lawDraftOpensOnlyOnce(held: HeldDraft, opened: DraftKind): bool =
+  not(editorReceivesDraft({ ...held, used: true }, opened))
+pure def lawExpiredOrErasedDraftStaysOut(held: HeldDraft, opened: DraftKind): bool =
+  not(editorReceivesDraft({ ...held, heldForMs: 120000 }, opened)) and not(editorReceivesDraft({ ...held, erased: true }, opened))
+pure def lawAnotherAccountReceivesNoDraft(held: HeldDraft, opened: DraftKind): bool =
+  not(editorReceivesDraft({ ...held, sameAccount: false }, opened))
+```
+
+### A card security code is kept, asked for and filled only when the host opts in
+
+A saved card holds no security code unless the host's own configuration says
+to keep one. Without that, the native editor has no box for it, the store
+drops a code that any caller supplies, and Autofill leaves a page's
+security-code box for the owner to type. The page cannot change this setting.
+
+A code that an earlier version saved is taken out of every record as it is
+read, so nothing receives it. The same read tries to rewrite the encrypted
+file without it. If that write fails, for example because storage is full,
+the cards still open and the next read tries again. Moving the cards to a
+device-unlocked vault first rewrites the older file without codes, and stops
+if it cannot. An older file that was moved before codes were dropped can no
+longer be opened without its own unlock, so it and its key are deleted when
+the vault next starts.
+
+```quint
+type CardField = FieldNotSupplied | FieldSupplied({ text: str })
+type CardRecord = { number: str, code: str, street: str }
+type CardEdit = { code: CardField, street: CardField }
+pure def fieldAfterEdit(before: str, change: CardField): str =
+  match change {
+    | FieldNotSupplied => before
+    | FieldSupplied(given) => given.text
+  }
+pure def cardForHost(card: CardRecord, hostKeepsCode: bool): CardRecord =
+  if (hostKeepsCode) card else { ...card, code: "" }
+pure def cardAfterSave(card: CardRecord, edit: CardEdit, hostKeepsCode: bool): CardRecord = {
+  val held = cardForHost(card, hostKeepsCode)
+  cardForHost({ ...held, code: fieldAfterEdit(held.code, edit.code), street: fieldAfterEdit(held.street, edit.street) }, hostKeepsCode)
+}
+pure def olderCardFileStays(movedWithoutCodes: bool, hostKeepsCode: bool): bool = movedWithoutCodes or hostKeepsCode
+pure val cardValues = Set({ number: "4242", code: "737", street: "1 Main St" }, { number: "4242", code: "", street: "" })
+pure val editValues = Set({ code: FieldNotSupplied, street: FieldNotSupplied }, { code: FieldSupplied({ text: "904" }), street: FieldNotSupplied },
+  { code: FieldSupplied({ text: "" }), street: FieldSupplied({ text: "" }) })
+pure def lawNoCodeRemainsUnlessTheHostKeepsIt(card: CardRecord, edit: CardEdit): bool =
+  cardForHost(card, false).code == "" and cardAfterSave(card, edit, false).code == ""
+pure def lawKeptCodeChangesOnlyWhenSupplied(card: CardRecord, edit: CardEdit): bool =
+  cardAfterSave(card, { ...edit, code: FieldNotSupplied }, true).code == card.code
+pure def lawDroppingACodeKeepsTheRestOfTheCard(card: CardRecord, hostKeepsCode: bool): bool =
+  cardForHost(card, hostKeepsCode).number == card.number and cardForHost(card, hostKeepsCode).street == card.street
+pure def lawNoOlderFileKeepsACode(movedWithoutCodes: bool, hostKeepsCode: bool): bool =
+  (olderCardFileStays(movedWithoutCodes, hostKeepsCode) and not(hostKeepsCode)) implies movedWithoutCodes
+```
+
+### An edited card keeps the billing address left in the editor, and an expired card is kept and marked
+
+The editor shows the saved street, city, state and country, and saves exactly
+what the owner leaves there, so an emptied address stays empty. A host that
+saves a card without giving a part of the address keeps the saved part. The
+editor never shows the saved number or security code. A card is good through
+the last day of its expiry month. After that it can still be saved, edited
+and chosen, and the editor and the card picker say that it has expired.
+
+```quint
+type CardMonth = { year: int, month: int }
+pure def cardExpired(expiry: CardMonth, today: CardMonth): bool =
+  expiry.year < today.year or (expiry.year == today.year and expiry.month < today.month)
+pure val expiryValues = Set({ year: 2029, month: 12 }, { year: 2030, month: 1 }, { year: 2030, month: 2 })
+pure val todayValues = Set({ year: 2030, month: 1 })
+pure def lawCardIsGoodThroughItsMonth(expiry: CardMonth): bool = not(cardExpired(expiry, expiry))
+pure def lawExpiryIsOneWay(expiry: CardMonth, today: CardMonth): bool =
+  not(cardExpired(expiry, today) and cardExpired(today, expiry))
+pure def lawAddressNotSuppliedIsKept(card: CardRecord, edit: CardEdit, hostKeepsCode: bool): bool =
+  cardAfterSave(card, { ...edit, street: FieldNotSupplied }, hostKeepsCode).street == card.street
+pure def lawSuppliedAddressReplacesTheSavedOne(card: CardRecord, edit: CardEdit, typed: str, hostKeepsCode: bool): bool =
+  cardAfterSave(card, { ...edit, street: FieldSupplied({ text: typed }) }, hostKeepsCode).street == typed
+pure val typedValues = Set("", "2 Oak Ave")
+```
+
 ### A copied password is cleared from the clipboard only while it is still the app's own clip
 
 A copy holds a clipboard lease. Ordinary backgrounding keeps it, so the
@@ -307,6 +408,56 @@ pure def lawChangedRevisionRefusesRowAction(expected: int, presentRevision: int)
   (expected != presentRevision) implies not(mayUseSelectedVaultRecord(AtRevision({ rev: expected }), CurrentRecord({ rev: presentRevision })))
 pure def lawMissingRecordRefusesRowAction(selection: RowSelection): bool =
   not(mayUseSelectedVaultRecord(selection, MissingRecord))
+```
+
+## Story: Talk about a saved password without sending it on
+
+> As the owner, I want a saved password or card number taken out of what the
+> assistant is sent, however I happen to say it, without losing ordinary
+> words from the pages it reads for me.
+
+### Page text matches a saved secret exactly, and my own words also match it loosely near a password cue
+
+An app asks the native vault to withhold saved secrets from text before the
+text goes to an assistant. It sends one or more passages, says of each
+whether it is the owner's own words or page text, and gets back the same
+passages in the same order with a mark in place of each secret. The secrets
+stay in native code. A secret matches when it appears as saved. One of four
+to seven characters must also stand apart from the letters and digits around
+it. One of fewer than four, such as a three-digit card security code that a
+host chose to keep, is never matched, because it would take ordinary numbers
+and words out of the text. A saved number of eight or more digits matches with or without spaces,
+dashes or dots, and beside other digits it is separated from, such as an
+expiry date.
+
+The owner's own words match more. Capitals, spaces and punctuation are
+ignored when the saved secret has six or more letters and digits, what was
+said starts and ends at whole words, and a cue such as "password", "PIN" or
+"sign-in" stands outside it and no more than eight words away. A page about
+Sunshine Pharmacy is never changed because the password is "sunshine" with
+a different capital. A mark that an earlier step left in the text is never
+matched.
+
+```quint
+type PassageSource = PageText | OwnWords
+type SavedMatch = { source: PassageSource, asSaved: bool, savedCharacters: int, sameLettersAndDigits: bool, lettersAndDigits: int, wholeWords: bool, wordsFromCue: int, insideMark: bool }
+pure def looseMatch(found: SavedMatch): bool =
+  found.sameLettersAndDigits and found.lettersAndDigits >= 6 and found.wholeWords and found.wordsFromCue >= 0 and found.wordsFromCue <= 8
+pure def withholdsMatch(found: SavedMatch): bool =
+  not(found.insideMark) and found.savedCharacters >= 4 and (found.asSaved or (found.source == OwnWords and looseMatch(found)))
+pure val saidNearCue: SavedMatch = { source: OwnWords, asSaved: false, savedCharacters: 8, sameLettersAndDigits: true, lettersAndDigits: 8, wholeWords: true, wordsFromCue: 1, insideMark: false }
+pure val foundValues = Set(saidNearCue, { ...saidNearCue, source: PageText }, { ...saidNearCue, source: PageText, asSaved: true },
+  { ...saidNearCue, lettersAndDigits: 5 }, { ...saidNearCue, wordsFromCue: 9 }, { ...saidNearCue, wordsFromCue: -1 },
+  { ...saidNearCue, wholeWords: false }, { ...saidNearCue, asSaved: true, insideMark: true },
+  { ...saidNearCue, asSaved: true, savedCharacters: 3, lettersAndDigits: 3 })
+pure def lawPageTextMatchesOnlyAsSaved(found: SavedMatch): bool =
+  found.source == PageText implies (withholdsMatch(found) iff (found.asSaved and found.savedCharacters >= 4 and not(found.insideMark)))
+pure def lawAMarkOrAShortValueIsNeverMatched(found: SavedMatch): bool =
+  (found.insideMark or found.savedCharacters < 4) implies not(withholdsMatch(found))
+pure def lawOwnWordsWithholdAtLeastAsMuch(found: SavedMatch): bool =
+  withholdsMatch({ ...found, source: PageText }) implies withholdsMatch({ ...found, source: OwnWords })
+pure def lawLooseMatchNeedsACue(found: SavedMatch): bool =
+  (withholdsMatch(found) and not(found.asSaved)) implies (found.source == OwnWords and found.wordsFromCue >= 0 and found.lettersAndDigits >= 6)
 ```
 
 ## Story: Approve a password backup in the shared cloud
@@ -425,9 +576,10 @@ pure def lawDeviceVaultDeliveryNeedsCurrentOpenWindow(window: DeviceVaultWindow,
 The first access to an authentication-bound vault keeps it behind its original
 Keystore authorization. After that authorization, native code may copy the
 records into a distinct device-unlocked vault and verify the copy before
-selecting it. The original key and ciphertext survive selection. A failed
-or cancelled authorization, an unreadable source, or a different target
-leaves the original selected. An empty install can open directly. An
+selecting it. The original key and ciphertext survive selection, except an
+older card file that may still hold a security code the host does not keep.
+A failed or cancelled authorization, an unreadable source, or a different
+target leaves the original selected. An empty install can open directly. An
 unlock that cannot finish the transfer rejects with the status reason:
 `stored-key-unavailable` when the original key is gone, otherwise
 `key-authorization-required`.

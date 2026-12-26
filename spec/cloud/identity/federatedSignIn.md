@@ -402,10 +402,10 @@ pure def sometimesNativeBackupProven(a: GoogleAttempt): bool =
 
 ## Story: Connect mail and calendar from the same Google sheet
 
-> As a person who signed in on the device with its Google account, I want
-> that account to grant my mail and calendar right there, so that I never
-> sign in to Google a second time, while a code for another Google account
-> can never connect to mine.
+> As a person signed in on the device, with its Google account or with a
+> code sent to the same address, I want that Google account to grant my mail
+> and calendar right there, so that I never sign in a second time, while a
+> code for another Google account can never connect to mine.
 
 ### A native connect stores tokens only for the signed-in account's own Google identity and only the selected scopes Google granted
 
@@ -414,8 +414,8 @@ signed in with, and the cloud redeems it. After a second factor the request
 uses the device's acknowledged key, and the cloud finds its native app
 registration from that key. The connection is stored only when
 Google returned a refresh token and Google's verified subject is the Google
-sign-in subject of the account, which an account without a Google sign-in
-lacks. On the Google mount ([deployment](../deployment.md)) a
+sign-in subject of the account. An account without a Google sign-in lacks
+one, unless this connect links it under the rule below. On the Google mount ([deployment](../deployment.md)) a
 request may name the five permissions the owner selected; a request that
 names none of them selects every permission, and one that names only some
 of them is refused `400 invalid_request` before the attempt counts or a code
@@ -478,5 +478,39 @@ pure def lawSelectingEveryScopeStoresWhatGoogleGranted(signedInSubject: str, gra
   (signedInSubject != "" and signedInSubject == grantedSubject and refreshIssued) implies
     stored == { readMail: granted.readMail, sendMail: granted.readMail and granted.sendMail, trashMail: granted.readMail and granted.trashMail,
                 readCalendar: granted.readCalendar, writeCalendar: granted.readCalendar and granted.writeCalendar }
+}
+```
+
+### A native connect on the Google mount links a Google identity only to an account that has none and whose proven address Google verifies
+
+Someone who signed in with an email code may connect the Google account of
+that same address. Google must report the address verified, and `accounts`'
+first sight must accept Google's proof of it, so a Google sign-in would land
+on this account too. The identity is linked through `accounts` in the
+transaction that stores the connection, which reads the account's identity
+and address again under its lock. A later Google sign-in opens the same
+account. The answer is the connection's status with `signInMethodAdded`,
+true only when this connect linked the identity, so the client can tell the
+person that Google now signs them in too.
+
+Any other case links and stores nothing. A different address, an unverified
+one, or an account with no proven address answers `409
+google_reconnect_required`. An account that has a Google identity keeps it
+and never gains a second. An identity another account holds answers `409
+identity_in_use`, and both accounts stay as they were. Every such attempt
+counts toward the six. The server table's native connect links no identity.
+
+```quint
+pure def nativeConnectSubject(signedInSubject: str, provenAddress: str, grantedSubject: str, grantedAddress: str): str =
+  if (signedInSubject != "") signedInSubject
+  else if (provenAddress != "" and provenAddress == grantedAddress) grantedSubject
+  else ""
+pure val provenAddressValues = Set("", "a@example.com", "b@example.com")
+pure val grantedAddressValues = Set("", "a@example.com", "b@example.com")
+pure def lawANativeConnectNeverReplacesAGoogleIdentity(signedInSubject: str, provenAddress: str, grantedSubject: str, grantedAddress: str): bool =
+  signedInSubject != "" implies nativeConnectSubject(signedInSubject, provenAddress, grantedSubject, grantedAddress) == signedInSubject
+pure def lawOnlyTheProvenAddressLinksAGoogleIdentity(provenAddress: str, grantedSubject: str, grantedAddress: str): bool = {
+  val linked = nativeConnectSubject("", provenAddress, grantedSubject, grantedAddress)
+  (linked != "" iff (grantedSubject != "" and provenAddress != "" and provenAddress == grantedAddress)) and (linked != "" implies linked == grantedSubject)
 }
 ```
