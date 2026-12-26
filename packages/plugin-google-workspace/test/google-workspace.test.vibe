@@ -4,6 +4,7 @@ import { AgentRuntime, stringToUuid, type Memory, type ServiceTypeName, type UUI
 import { FetchHttpClient } from "effect/http"
 import {
   confirmedMailRecipient,
+  DEFAULT_GOOGLE_API_ENDPOINTS,
   getGoogleWorkspaceService,
   gmailReadMessage,
   gmailSendMessage,
@@ -355,6 +356,18 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
         assert.strictEqual(badSpaceErr, "ChatDeliveryRefused")
         assert.strictEqual(okRes.status, 200)
         assert.strictEqual(badRes.status, 403)
+      })
+  }))
+
+  it.live('keeps credential sinks where the service put them when a caller mutates handed-out endpoints (spec/googleWorkspace/index.md, "Google Workspace secrets leave only through authorized OAuth, API, sealing and webhook verification sinks")', () => withLoopbackWorkspace(({ server, svc }) => effect {
+      const handedOut = svc.getEndpoints() as { oauthTokenUrl: string; gmailBaseUrl: string }
+      handedOut.oauthTokenUrl = "https://evil.test/token"
+      handedOut.gmailBaseUrl = "https://evil.test"
+      try Effect.try(() => {
+        assert.strictEqual(svc.getEndpoints().oauthTokenUrl, `${server.origin}/token`)
+        assert.strictEqual(svc.getEndpoints().gmailBaseUrl, server.origin)
+        assert.strictEqual(DEFAULT_GOOGLE_API_ENDPOINTS.oauthTokenUrl, "https://oauth2.googleapis.com/token")
+        assert.isTrue(Object.isFrozen(DEFAULT_GOOGLE_API_ENDPOINTS))
       })
   }))
 })
