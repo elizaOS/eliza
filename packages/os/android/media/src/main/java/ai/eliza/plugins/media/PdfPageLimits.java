@@ -82,6 +82,8 @@ public final class PdfPageLimits {
 
   /** Byte length of an ARGB_8888 page of this size; overflow is refused. */
   public static int argbLength(int width, int height) {
+    if (width < 1 || height < 1)
+      throw new IllegalArgumentException("PDF page size outside viewer limits");
     return Math.multiplyExact(Math.multiplyExact(width, height), 4);
   }
 
