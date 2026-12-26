@@ -18,6 +18,10 @@ export function isoEpochDay(value: string | undefined): number {
   if (value === undefined || value === "") return absentDay
   const match = /^(\d{4}-\d{2}-\d{2})(?:T.*)?$/u.exec(value)
   if (match === null || typeof parseIsoInstant(`${match[1]}T00:00:00Z`) !== "object") return -2
+  // A datetime without a time zone designator is read by Date.parse in the
+  // host's local zone, so the same proposal would land on a different day on
+  // different hosts. Require Z or a numeric offset whenever a time is present.
+  if (value.length > match[1].length && !/(?:Z|[+-]\d{2}:?\d{2})$/iu.test(value)) return -2
   const parsed = Date.parse(value)
   return Number.isFinite(parsed) ? Math.floor(parsed / dayMs) : -2
 }
