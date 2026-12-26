@@ -275,6 +275,10 @@ it.effect('Send only the inspected device target and hold an uncertain write (sp
   assert.equal(try device.observeRead(read), false)
   assert.equal(try device.observeRead({ ...read, eventIds: ["row-1"] }), true)
   assert.deepStrictEqual(try device.edit(inline, fail(new DeviceBridgeFault({ invoked: true }))), { status: "sent", reply: "fault", applied: false, uncertain: true })
+  assert.equal(try device.observeRead({ ...read, eventIds: ["row-1"] }), true)
+  assert.deepStrictEqual(try device.edit(inline, effect { session.owner = "bob"; return "saved" as const }),
+    { status: "sent", reply: "saved", applied: false, uncertain: false })
+  session.owner = "alice"
 })
 
 it.effect(`Validate this_and_following start times, preserve duration on start-only moves, and prune removed attendee responses (spec/calendar/seriesScope.md, "A write names its scope: this event, this and following, or all"; spec/calendar/actions.md, "A change that moves only the start keeps the event's length")`, effect () => {
