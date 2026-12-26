@@ -1,0 +1,10 @@
+// spec/localInference/screen/index.md, "A spoken reply says a written date, clock time, range and percentage in words"
+import { assert, it } from "@effect/vitest"
+import { spokenForm } from "../src/screen/speech-text.vibe"
+
+it("a written Sept date is spoken as September", () => {
+  assert.strictEqual(spokenForm("Meet on Sept 5."), "Meet on September fifth.")
+  assert.strictEqual(spokenForm("Meet on SEPT. 5."), "Meet on September fifth.")
+  assert.strictEqual(spokenForm("Meet on Sep 5."), "Meet on September fifth.")
+  assert.strictEqual(spokenForm("Meet on September 5."), "Meet on September fifth.")
+})
