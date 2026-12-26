@@ -1,0 +1,32 @@
+// spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"
+
+// The exact typed literals this plugin's own writers emit: schedule kinds,
+// the owner_local timezone sentinel, and waiting task statuses. There is no
+// producer of respelled forms, so nothing here folds case, spacing, or
+// separator spelling into a canonical word.
+const exactAutomationWords: ReadonlySet<string> = new Set([
+  "cron",
+  "once",
+  "event",
+  "manual",
+  "owner_local",
+  "Scheduled",
+  "Fired",
+  "Acknowledged",
+])
+
+// Distinct from every known word above, so the callers' exact comparisons
+// (=== "cron" / "once" / "manual" / "owner_local", waiting.includes(status))
+// all treat it as unknown and fall through to the existing unknown handling:
+// the event/manual branch, a not-waiting status, a literal timezone.
+const unknownAutomationWord = ""
+
+export function readAutomationWord(value: unknown): string {
+  // Validate, never canonicalise: only the 8 exact literals read as
+  // themselves. A respelled, unknown, or non-string value reads as the
+  // unknown sentinel instead of being silently reinterpreted as a word the
+  // writer never emitted.
+  return typeof value === "string" && exactAutomationWords.has(value)
+    ? value
+    : unknownAutomationWord
+}
