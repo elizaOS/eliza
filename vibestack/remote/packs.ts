@@ -242,8 +242,10 @@ const oldestFirst = <R extends PackRef>(refs: readonly R[]): R[] => [...refs].so
 function parseSlot(body: Buffer): PackRef[] {
   try {
     const slot: unknown = JSON.parse(body.toString("utf8"));
-    return isRecord(slot) && slot.v === 1 && Array.isArray(slot.packs)
-      ? oldestFirst(slot.packs.filter(isPackRef).map(({ sha256, bytes, entries, at }) => ({ sha256, bytes, entries, at }))).slice(-SLOT_REFS) : [];
+    if (!isRecord(slot) || slot.v !== 1 || !Array.isArray(slot.packs)) return [];
+    const byKey = new Map<string, PackRef>();
+    for (const ref of oldestFirst(slot.packs.filter(isPackRef).map(({ sha256, bytes, entries, at }) => ({ sha256, bytes, entries, at })))) byKey.set(ref.sha256, ref);
+    return oldestFirst([...byKey.values()]).slice(-SLOT_REFS);
   } catch {
     return [];
   }
