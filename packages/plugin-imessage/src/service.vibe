@@ -929,20 +929,23 @@ function buildConnectorReadHooks(imsg: IMessageService) {
       const byKey = new Map<string, MessageConnectorTarget>()
       for (const message of await imsg.getRecentMessages(50)) {
         const handle = normalizeIMessageConnectorHandle(message.handle)
+        const group = isGroupIMessage(message)
         const target: MessageConnectorTarget = message.chatId
           ? {
               target: targetWithAccount(
                 {
                   source: "imessage",
-                  channelId: message.chatId.startsWith("chat_id:")
-                    ? message.chatId
-                    : `chat_id:${message.chatId}`,
+                  channelId: group
+                    ? message.chatId.startsWith("chat_id:")
+                      ? message.chatId
+                      : `chat_id:${message.chatId}`
+                    : handle || message.chatId,
                   entityId: handle ? (handle as UUID) : undefined,
                 },
                 IMESSAGE_LOCAL_ACCOUNT_ID,
               ),
               label: contacts.get(normalizeContactHandle(handle))?.name ?? message.handle,
-              kind: isGroupIMessage(message) ? "group" : contactKind(handle),
+              kind: group ? "group" : contactKind(handle),
               score: 0.68,
               metadata: {
                 accountId: IMESSAGE_LOCAL_ACCOUNT_ID,
