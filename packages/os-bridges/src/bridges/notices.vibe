@@ -184,7 +184,8 @@ export function revalidateWorkflowApprovalNotice<Run, Review>(notice: SuspendedA
 }
 
 schema Status { status: string }
-schema Presentation { protocol: number }
+const PresentationProtocol = Schema.Number.check(Schema.makeFilter((value: number) => Number.isSafeInteger(value) && value >= 0))
+schema Presentation { protocol: PresentationProtocol }
 schema Route { scope: string; origin: string; ownerId: string; agentId: string; workflowId: string; runId: string; versionId: string }
 schema Suspended { id: string; bindingHash: string; expiresAt: number; route: Route }
 schema OwnerFence { withdrawn: number; suspended: Suspended[] }
