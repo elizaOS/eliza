@@ -5,6 +5,7 @@ import {
   clipLongTranscript,
   createNotesClient,
   draftRecoveryMode,
+  editAuthoredNoteFormat,
   evaluateTranscriptionWindow,
   mayPublishSilence,
   mayUploadWindow,
@@ -13,6 +14,7 @@ import {
   notesListFilterSession,
   notesViewController,
   openSavedNotes,
+  parseNoteFormat,
   planAudioRetention,
   resetFixtureDraft,
   retainFailedSaveDraft,
@@ -22,6 +24,7 @@ import {
   type DraftSlotPort,
   type DraftSlotRead,
   type DraftWriteReply,
+  type NoteFormat,
   type NotesSnapshot,
   type StickyNote,
 } from "../src/index.vibe"
@@ -248,5 +251,22 @@ it.effect('Notes audio custody governs retention plans, operation receipts, tran
     assert.isTrue(mayUploadWindow(win.result, true, true, false))
     assert.isFalse(mayUploadWindow(emptyWin.result, true, true, false))
     assert.isTrue(mayPublishSilence(emptyWin.result, true, true, false))
+  })
+})
+
+it.effect('Refuses an authored edit that would exceed the bounded note format (spec/notes/read.md, "Wire and authored content have different boundaries")', () => effect {
+  const format: NoteFormat = { kind: "list", data: { items: [{ t: "milk", done: false }] } }
+  const oversize = editAuthoredNoteFormat(format, {
+    field: "checklist",
+    index: 0,
+    expectedText: "milk",
+    text: "x".repeat(262_145),
+  }) catch () => undefined
+  const appended = try editAuthoredNoteFormat(format, { action: "append", field: "checklist", text: "eggs" })
+
+  try Effect.try(() => {
+    assert.strictEqual(oversize, undefined)
+    assert.notStrictEqual(parseNoteFormat(appended), undefined)
+    assert.deepStrictEqual(appended.data.items, [{ t: "milk", done: false }, { t: "eggs", done: false }])
   })
 })
