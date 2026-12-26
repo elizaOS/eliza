@@ -96,7 +96,7 @@ module node {
   import { accessSync, constants, existsSync, statSync } from "node:fs"
   import { mkdtemp, readFile, rm } from "node:fs/promises"
   import { tmpdir } from "node:os"
-  import { delimiter, join } from "node:path"
+  import { delimiter, isAbsolute, join } from "node:path"
   import { platform } from "node:process"
   import { promisify } from "node:util"
   import sharp from "sharp"
@@ -108,7 +108,7 @@ module node {
   function findExecutable(name: string): string | undefined {
     const pathEnv = process.env.PATH ?? ""
     for (const dir of pathEnv.split(delimiter)) {
-      if (dir === "") continue
+      if (!isAbsolute(dir)) continue
       const candidate = join(dir, name)
       try {
         if (!statSync(candidate).isFile()) continue
