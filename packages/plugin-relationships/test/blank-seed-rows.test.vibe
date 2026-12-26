@@ -1,0 +1,28 @@
+// spec/relationships/index.md, "Story: Resolve people and manage the graph inside my agent"; spec/relationships/index.md, "Identity evidence is scoped by tenant and namespace before it can resolve a person"; spec/relationships/index.md, "The two endpoints of a relationship must belong to the requested tenant"; spec/relationships/index.md, "Merging duplicates retargets the edges of that tenant and preserves other tenants"; spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges"; spec/relationships/index.md, "RELATIONSHIPS manages non-identity graph nodes and edges and RELATIONSHIPS_CONTEXT summarizes them"
+import { assert, it } from "@effect/vitest"
+import { graphSeedId, graphSeedText } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(graphSeedText("\u200b"), undefined)
+  assert.strictEqual(graphSeedText("\u2800"), undefined)
+  assert.strictEqual(graphSeedText("\uFFFC"), undefined)
+  assert.strictEqual(graphSeedText("\u{16FE4}"), undefined)
+  assert.strictEqual(graphSeedText("\u11A7"), undefined)
+  assert.strictEqual(graphSeedText("\u11FF"), undefined)
+  assert.strictEqual(graphSeedText("\u0301"), undefined)
+  assert.strictEqual(graphSeedText("\uFFFF"), undefined)
+  assert.strictEqual(graphSeedText("\uD800"), undefined)
+  assert.strictEqual(graphSeedText("\uE000"), undefined)
+  assert.strictEqual(graphSeedText("\u0378"), undefined)
+  assert.strictEqual(graphSeedText("e\u0301"), "e\u0301")
+  assert.strictEqual(graphSeedText("report\u200b"), "report")
+  assert.strictEqual(graphSeedText("Ana \u0301"), "Ana")
+})
+
+it("seed no relationship graph with blank-rendering rows", () => {
+  assert.strictEqual(graphSeedId("owner"), "owner")
+  assert.strictEqual(graphSeedId("\u200b"), undefined)
+  assert.strictEqual(graphSeedId("own\u200ber"), undefined)
+  assert.strictEqual(graphSeedText("\u200bAda"), "Ada")
+  assert.strictEqual(graphSeedText("\u200b"), undefined)
+})
