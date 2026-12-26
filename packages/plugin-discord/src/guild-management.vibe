@@ -119,30 +119,66 @@ export function requiredDiscordPermissionForOperation(operation: GuildManagement
 
 const KNOWN_PERMISSIONS: Readonly<Record<string, string>> = {
   viewchannel: "ViewChannel",
+  viewchannels: "ViewChannel",
+  seechannel: "ViewChannel",
+  seechannels: "ViewChannel",
   sendmessages: "SendMessages",
+  sendmessage: "SendMessages",
   sendmessagesinthreads: "SendMessagesInThreads",
+  sendmessageinthreads: "SendMessagesInThreads",
+  sendmessagesinthread: "SendMessagesInThreads",
   createthreads: "CreatePublicThreads",
+  createthread: "CreatePublicThreads",
   createpublicthreads: "CreatePublicThreads",
+  createpublicthread: "CreatePublicThreads",
   createprivatethreads: "CreatePrivateThreads",
+  createprivatethread: "CreatePrivateThreads",
   embedlinks: "EmbedLinks",
+  embedlink: "EmbedLinks",
   attachfiles: "AttachFiles",
+  attachfile: "AttachFiles",
   readmessagehistory: "ReadMessageHistory",
+  viewmessagehistory: "ReadMessageHistory",
+  messagehistory: "ReadMessageHistory",
+  readhistory: "ReadMessageHistory",
   addreactions: "AddReactions",
+  addreaction: "AddReactions",
+  reactions: "AddReactions",
   managemessages: "ManageMessages",
+  managemessage: "ManageMessages",
   managechannels: "ManageChannels",
+  managechannel: "ManageChannels",
   manageroles: "ManageRoles",
+  managerole: "ManageRoles",
   managethreads: "ManageThreads",
+  managethread: "ManageThreads",
   createinstantinvite: "CreateInstantInvite",
+  createinstantinvites: "CreateInstantInvite",
+  instantinvite: "CreateInstantInvite",
   connect: "Connect",
+  connecttovoice: "Connect",
+  joinvoice: "Connect",
   speak: "Speak",
+  speakinvoice: "Speak",
   stream: "Stream",
+  streaming: "Stream",
+  streamvideo: "Stream",
   mutemembers: "MuteMembers",
+  mutemember: "MuteMembers",
   deafenmembers: "DeafenMembers",
+  deafenmember: "DeafenMembers",
   movemembers: "MoveMembers",
+  movemember: "MoveMembers",
   kickmembers: "KickMembers",
+  kickmember: "KickMembers",
   banmembers: "BanMembers",
+  banmember: "BanMembers",
   moderatemembers: "ModerateMembers",
+  moderatemember: "ModerateMembers",
+  timeoutmembers: "ModerateMembers",
   administrator: "Administrator",
+  administrators: "Administrator",
+  admin: "Administrator",
 }
 
 export function resolveGuildManagementGates(actions?: DiscordActionConfig): GuildManagementGates {
@@ -156,16 +192,89 @@ export function resolveGuildManagementGates(actions?: DiscordActionConfig): Guil
   }
 }
 
+function foldGuildWord(value: string): string {
+  return value.normalize("NFKC").trim().toLowerCase().replace(/[-_\s'.]+/gu, "")
+}
+
+const GUILD_OPERATION_WORDS: Readonly<Record<string, GuildManagementOperation>> = {
+  listtemplates: "list_templates",
+  listtemplate: "list_templates",
+  showtemplates: "list_templates",
+  templates: "list_templates",
+  guildtemplates: "list_templates",
+  servertemplates: "list_templates",
+  createcategory: "create_category",
+  addcategory: "create_category",
+  newcategory: "create_category",
+  makecategory: "create_category",
+  createchannel: "create_channel",
+  addchannel: "create_channel",
+  newchannel: "create_channel",
+  makechannel: "create_channel",
+  editchannel: "edit_channel",
+  updatechannel: "edit_channel",
+  modifychannel: "edit_channel",
+  renamechannel: "edit_channel",
+  deletechannel: "delete_channel",
+  removechannel: "delete_channel",
+  dropchannel: "delete_channel",
+  createrole: "create_role",
+  newrole: "create_role",
+  makerole: "create_role",
+  editrole: "edit_role",
+  updaterole: "edit_role",
+  modifyrole: "edit_role",
+  renamerole: "edit_role",
+  deleterole: "delete_role",
+  droprole: "delete_role",
+  editpermissions: "edit_permissions",
+  editpermission: "edit_permissions",
+  updatepermissions: "edit_permissions",
+  modifypermissions: "edit_permissions",
+  setpermissions: "edit_permissions",
+  permissionoverwrites: "edit_permissions",
+  setpermissionoverwrites: "edit_permissions",
+  assignrole: "assign_role",
+  giverole: "assign_role",
+  grantrole: "assign_role",
+  removerole: "remove_role",
+  unassignrole: "remove_role",
+  takerole: "remove_role",
+  revokerole: "remove_role",
+  createinvite: "create_invite",
+  makeinvite: "create_invite",
+  newinvite: "create_invite",
+  generateinvite: "create_invite",
+  invite: "create_invite",
+  kick: "kick",
+  kickmember: "kick",
+  ban: "ban",
+  banmember: "ban",
+  unban: "unban",
+  unbanmember: "unban",
+  liftban: "unban",
+  timeout: "timeout",
+  timeoutmember: "timeout",
+  mute: "timeout",
+  mutemember: "timeout",
+  applytemplate: "apply_template",
+  applyguildtemplate: "apply_template",
+  usetemplate: "apply_template",
+  loadtemplate: "apply_template",
+}
+
 export function normalizeGuildManagementOperation(raw: string): GuildManagementOperation | undefined {
-  const norm = raw.trim().toLowerCase().replace(/[\s-]+/g, "_")
-  return (GUILD_MANAGEMENT_OPERATIONS as readonly string[]).includes(norm)
-    ? (norm as GuildManagementOperation)
+  const folded = foldGuildWord(raw)
+  return folded.length > 0 && Object.hasOwn(GUILD_OPERATION_WORDS, folded)
+    ? GUILD_OPERATION_WORDS[folded]
     : undefined
 }
 
 export function normalizePermissionName(raw: string): string | undefined {
-  const key = raw.trim().toLowerCase().replace(/[\s_-]+/g, "")
-  return KNOWN_PERMISSIONS[key]
+  const folded = foldGuildWord(raw)
+  return folded.length > 0 && Object.hasOwn(KNOWN_PERMISSIONS, folded)
+    ? KNOWN_PERMISSIONS[folded]
+    : undefined
 }
 
 export function normalizePermissionList(raw: readonly string[] | undefined): {
