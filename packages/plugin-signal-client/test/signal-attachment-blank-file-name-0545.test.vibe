@@ -1,0 +1,16 @@
+// spec/signal/conversation.md, "A conversation holds its kind, membership, request and safety states, read state, disappearing timer, reply target, delete review and change attempt"
+import { assert, it } from "@effect/vitest"
+import { SignalAttachmentDataWire, SignalAttachmentWire } from "../src/wire.schema.vibe"
+
+it("no Signal attachment is shown carrying a present file name of blanks", () => {
+  const attachment = { id: "att-1", mime: "image/png", size: 4 }
+  const data = { id: "att-1", mime: "image/png", base64: "dGVzdA==" }
+  const decode = Schema.decodeUnknownOption(SignalAttachmentWire)
+  const decodeData = Schema.decodeUnknownOption(SignalAttachmentDataWire)
+  assert.isTrue(Option.isNone(decode({ ...attachment, fileName: "" })))
+  assert.isTrue(Option.isNone(decode({ ...attachment, fileName: "   " })))
+  assert.isTrue(Option.isNone(decodeData({ ...data, fileName: "\t" })))
+  assert.isTrue(Option.isSome(decode(attachment)))
+  assert.isTrue(Option.isSome(decode({ ...attachment, fileName: "cat.png", caption: "" })))
+  assert.isTrue(Option.isSome(decodeData({ ...data, fileName: "cat.png" })))
+})

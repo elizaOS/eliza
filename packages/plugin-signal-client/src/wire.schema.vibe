@@ -40,11 +40,12 @@ export const SignalAttachmentMimeWire = Schema.Literals([
   "application/octet-stream",
 ])
 
+const AttachmentFileNameText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
 export const SignalAttachmentWire = Schema.Struct({
   id: Text,
   mime: SignalAttachmentMimeWire,
   size: Count,
-  fileName: Schema.optionalKey(Text),
+  fileName: Schema.optionalKey(AttachmentFileNameText),
   width: Schema.optionalKey(Count),
   height: Schema.optionalKey(Count),
   duration: Schema.optionalKey(Count),
@@ -56,7 +57,7 @@ export const SignalAttachmentDataWire = Schema.Struct({
   id: Text,
   mime: SignalAttachmentMimeWire,
   base64: Text,
-  fileName: Schema.optionalKey(Text),
+  fileName: Schema.optionalKey(AttachmentFileNameText),
   voiceNote: Schema.optionalKey(Schema.Boolean),
   caption: Schema.optionalKey(Text),
 })
