@@ -17,7 +17,7 @@ function createFakeSettingsBridge(options: {
   readonly readbackDrift?: boolean
   readonly failHandoff?: boolean
 } = {}) {
-  const calls = { setScreenBrightness: 0, setVolume: 0, openWriteSettings: 0, openDisplaySettings: 0, openSoundSettings: 0, openSettingsPage: 0 }
+  const calls = { setScreenBrightness: 0, setVolume: 0, openWriteSettings: 0, openDisplaySettings: 0, openSoundSettings: 0, openNetworkSettings: 0, openSettingsPage: 0 }
   const noop = async () => undefined
   let getSettingsCount = 0
 
@@ -32,7 +32,10 @@ function createFakeSettingsBridge(options: {
     openSettings: async () => {
       if (options.failHandoff === true) throw new Error("UNAVAILABLE")
     },
-    openNetworkSettings: noop,
+    openNetworkSettings: async () => {
+      calls.openNetworkSettings += 1
+      if (options.failHandoff === true) throw new Error("UNAVAILABLE")
+    },
     getDeviceSettings: async () => {
       getSettingsCount += 1
       const canWrite = options.loseWriteOnApply === true && getSettingsCount > 1
@@ -134,7 +137,7 @@ it.effect('In-range brightness and volume writes confirm applied or unconfirmed 
     volumeUnconfirmed: "SettingUnconfirmed",
     brightnessFallbackToSettings: "SettingsOpened",
     revokedWriteSettingsCalls: 1,
-    okCalls: { setScreenBrightness: 1, setVolume: 1, openWriteSettings: 1, openDisplaySettings: 1, openSoundSettings: 0, openSettingsPage: 1 },
+    okCalls: { setScreenBrightness: 1, setVolume: 1, openWriteSettings: 1, openDisplaySettings: 1, openSoundSettings: 0, openNetworkSettings: 1, openSettingsPage: 0 },
   })
 })
 
@@ -163,6 +166,32 @@ it.effect('Out-of-range levels, missing write grants, and refused settings hando
     negativeVolume: -1,
     missingStream: 3,
     refusedHandoffOutcome: "SettingDenied",
-    calls: { setScreenBrightness: 0, setVolume: 0, openWriteSettings: 0, openDisplaySettings: 0, openSoundSettings: 1, openSettingsPage: 0 },
+    calls: { setScreenBrightness: 0, setVolume: 0, openWriteSettings: 0, openDisplaySettings: 0, openSoundSettings: 1, openNetworkSettings: 0, openSettingsPage: 0 },
+  })
+})
+
+it.effect('A settings handoff that opened a different page never reports the requested page as opened (spec/nativeSettings/index.md, "Story: Adjust the device settings from the local overlay")', effect () => {
+  const ok = createFakeSettingsBridge()
+  const wrongPageClient = {
+    ...ok.client,
+    openSettingsPage: async () => ({ outcome: "Opened" as const, page: "home" as const, specific: true }),
+  }
+  const wrongPageHandoff = try openProtectedSettings("battery", wrongPageClient)
+
+  const revokedClient = {
+    ...ok.client,
+    setScreenBrightness: async () => ({ reading: { kind: "not-allowed" as const } }),
+    openWriteSettings: async () => ({ outcome: "Opened" as const, page: "home" as const, specific: true }),
+  }
+  const wrongFallbackOutcome = try applyBrightness(180, revokedClient)
+
+  try equal({
+    wrongPageOutcome: wrongPageHandoff.outcome,
+    wrongPage: wrongPageHandoff.handoff.page,
+    wrongFallbackOutcome,
+  }, {
+    wrongPageOutcome: "SettingDenied",
+    wrongPage: "home",
+    wrongFallbackOutcome: "SettingDenied",
   })
 })
