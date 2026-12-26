@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedTriageExampleLimit } from "../src/inbox/repository.vibe"
+
+it("a NaN example limit falls back to the default", () => {
+  assert.strictEqual(boundedTriageExampleLimit(Number.NaN), 10)
+  assert.strictEqual(boundedTriageExampleLimit(Number.POSITIVE_INFINITY), 10)
+  assert.strictEqual(boundedTriageExampleLimit(2), 2)
+  assert.strictEqual(boundedTriageExampleLimit(-1), 0)
+})
