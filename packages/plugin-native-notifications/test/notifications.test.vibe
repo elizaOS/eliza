@@ -100,6 +100,22 @@ it.effect('Permitted mirror rows keep opted-in previews, redact secret or non-pr
     rows: [makeRow(5, { appLabel: "ChatApp", title: "Ambiguous alert", text: "Ambiguous secret" })],
   })
   const ambiguousListed = try listMirroredNotifications({ unlocked: true, foreground: true }, ambiguous.client)
+  const ambiguousOptedIn = createFakeNotificationsBridge({
+    mirror: { apps: [
+      { packageName: "com.chat", label: "ChatApp", preview: true, available: true },
+      { packageName: "com.chat.clone", label: "ChatApp", preview: true, available: true },
+    ] },
+    rows: [makeRow(6, { appLabel: "ChatApp", title: "Clone alert", text: "Clone secret" })],
+  })
+  const ambiguousOptedInListed = try listMirroredNotifications({ unlocked: true, foreground: true }, ambiguousOptedIn.client)
+  const repeatedPackage = createFakeNotificationsBridge({
+    mirror: { apps: [
+      { packageName: "com.chat", label: "ChatApp", preview: true, available: true },
+      { packageName: "com.chat", label: "ChatApp", preview: true, available: true },
+    ] },
+    rows: [makeRow(7, { appLabel: "ChatApp", title: "Repeated alert", text: "Repeated preview" })],
+  })
+  const repeatedPackageListed = try listMirroredNotifications({ unlocked: true, foreground: true }, repeatedPackage.client)
   const { client, calls } = createFakeNotificationsBridge({ rows })
 
   const listed = try listMirroredNotifications({ unlocked: true, foreground: true }, client)
@@ -110,6 +126,9 @@ it.effect('Permitted mirror rows keep opted-in previews, redact secret or non-pr
     outcome: listed.outcome,
     titles: listed.items.map((item) => item.title),
     ambiguousTitles: ambiguousListed.items.map((item) => item.title),
+    ambiguousOptedInTitles: ambiguousOptedInListed.items.map((item) => item.title),
+    ambiguousOptedInTexts: ambiguousOptedInListed.items.map((item) => item.text),
+    repeatedPackageTitles: repeatedPackageListed.items.map((item) => item.title),
     texts: listed.items.map((item) => item.text),
     redactedFlags: listed.items.map((item) => item.redacted === true),
     openedAction: opened.action,
@@ -119,6 +138,9 @@ it.effect('Permitted mirror rows keep opted-in previews, redact secret or non-pr
     outcome: "MirrorRows",
     titles: ["Message 1", "", "", ""],
     ambiguousTitles: [""],
+    ambiguousOptedInTitles: [""],
+    ambiguousOptedInTexts: [""],
+    repeatedPackageTitles: ["Repeated alert"],
     texts: ["See you at 5", "", "", ""],
     redactedFlags: [false, true, true, true],
     openedAction: "open",
