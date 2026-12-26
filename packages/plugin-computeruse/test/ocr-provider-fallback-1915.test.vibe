@@ -1,0 +1,35 @@
+// spec/computerUse/index.md, "Story: Control an authorized computer session"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  _resetOcrProvidersForTests,
+  registerOcrProvider,
+  selectOcrProvider,
+  type OcrProvider,
+} from "../src/mobile.vibe"
+
+describe("OCR provider selection", () => {
+  it("skips a provider whose availability check throws", () => {
+    const scope = {}
+    const broken: OcrProvider = {
+      name: "broken",
+      priority: 100,
+      isAvailable: () => {
+        throw new Error("native bridge unavailable")
+      },
+      recognize: async () => ({ provider: "broken", lines: [], text: "" }),
+    }
+    const fallback: OcrProvider = {
+      name: "fallback",
+      priority: 10,
+      isAvailable: () => true,
+      recognize: async () => ({ provider: "fallback", lines: [], text: "" }),
+    }
+    registerOcrProvider(broken, scope)
+    registerOcrProvider(fallback, scope)
+    try {
+      assert.strictEqual(selectOcrProvider(scope), fallback)
+    } finally {
+      _resetOcrProvidersForTests(scope)
+    }
+  })
+})
