@@ -333,8 +333,20 @@ effect function readProbabilitiesMap(value: unknown, provider: string, questionI
     })
   }
   const out: Record<string, number> = Object.create(null)
+  let total = 0
   for (const [k, v] of Object.entries(value)) {
-    out[k] = try readProbability(v, provider, `${questionId}.probabilities`)
+    const probability = try readProbability(v, provider, `${questionId}.probabilities`)
+    out[k] = probability
+    total += probability
+  }
+  if (Math.abs(total - 1) > 0.02) {
+    throw new DecisionModelFailed({
+      provider,
+      stage: "response",
+      status: 502,
+      detail: `Answer "${questionId}" probabilities sum to ${Number(total.toFixed(6))}, not 1.`,
+      retryable: false,
+    })
   }
   return out
 }
