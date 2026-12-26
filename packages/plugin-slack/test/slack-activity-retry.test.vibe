@@ -1,0 +1,129 @@
+// spec/slack/activity.md, "Story: Be told when someone needs me on Slack"
+import { assert, it } from "@effect/vitest"
+import { HttpClient, HttpClientResponse } from "effect/http"
+import { slackActivity } from "../src/user/activity.vibe"
+
+it.live('A mailbox event whose conversation read fails is retried on the next tick instead of dropped (spec/slack/activity.md, "Story: Be told when someone needs me on Slack")', effect () => {
+  const ts = `${Math.floor(Date.now() / 1000) + 10}.000001`
+  const page = { cursor: 1, events: [{ event: { channel: "C1", ts, user: "UBOB", text: "<@UOWNER> need you" } }] }
+  const http = Layer.succeed(HttpClient.HttpClient, HttpClient.make((request) =>
+    Effect.succeed(HttpClientResponse.fromWeb(request, new Response(JSON.stringify(page), { headers: { "content-type": "application/json" } })))))
+  let conversationReads = 0
+  const notices: { body?: string }[] = []
+  const activity = slackActivity({
+    web: { api: "https://slack.com/api/", authorize: "https://slack.com/oauth/v2/authorize", http },
+    every: "20 seconds",
+    accounts: {
+      get: () => Effect.succeed({ userId: "UOWNER" }),
+      muted: () => Effect.succeed(false),
+      eventsUrl: () => Effect.succeed("https://host.example/slack/events/read"),
+      withToken: (_accountId: string, work: (account: never) => unknown) => work({ userId: "UOWNER", token: Redacted.make("token") } as never),
+    } as never,
+    workspaces: {
+      recent: () => Effect.succeed([]),
+      rawSince: () => Effect.succeed([]),
+      conversation: () => {
+        conversationReads += 1
+        return conversationReads === 1
+          ? Effect.fail({ _tag: "SlackRefused", code: "ratelimited" })
+          : Effect.succeed({ id: "C1", kind: "channel", name: "general" })
+      },
+      ownerInThread: () => Effect.succeed(false),
+      noteActivity: () => Effect.succeed(undefined),
+      userName: () => Effect.succeed("Bob"),
+      info: () => Effect.succeed({ title: "general" }),
+      countSome: () => Effect.succeed(0),
+      lastRead: () => Effect.succeed("0"),
+      forget: () => Effect.succeed(undefined),
+    } as never,
+    notify: (input: { body?: string }) => { notices.push(input); return Effect.succeed(undefined) },
+    withdraw: () => Effect.succeed(undefined),
+    publish: () => Effect.succeed(undefined),
+  })
+  try activity.start({ accountId: "T1" } as never)
+  const first = try Effect.exit(activity.tick("T1"))
+  try activity.tick("T1")
+  try activity.stop("T1")
+  try Effect.try(() => {
+    assert.strictEqual(first._tag, "Failure")
+    assert.strictEqual(notices.length, 1, JSON.stringify(notices))
+    assert.ok((notices[0]?.body ?? "").includes("need you"), JSON.stringify(notices))
+  })
+})
+
+function retryHarness(overrides: { readonly page?: unknown, readonly conversation: (channel: string) => unknown, readonly recent?: unknown, readonly rawSince?: unknown }) {
+  const notices: { body?: string }[] = []
+  const http = Layer.succeed(HttpClient.HttpClient, HttpClient.make((request) =>
+    Effect.succeed(HttpClientResponse.fromWeb(request, new Response(JSON.stringify(overrides.page ?? { cursor: 1, events: [] }), { headers: { "content-type": "application/json" } })))))
+  const activity = slackActivity({
+    web: { api: "https://slack.com/api/", authorize: "https://slack.com/oauth/v2/authorize", http },
+    every: "20 seconds",
+    accounts: {
+      get: () => Effect.succeed({ userId: "UOWNER" }),
+      muted: () => Effect.succeed(false),
+      eventsUrl: () => Effect.succeed(overrides.page === undefined ? undefined : "https://host.example/slack/events/read"),
+      withToken: (_accountId: string, work: (account: never) => unknown) => work({ userId: "UOWNER", token: Redacted.make("token") } as never),
+    } as never,
+    workspaces: {
+      recent: () => Effect.succeed(overrides.recent ?? []),
+      rawSince: () => Effect.succeed(overrides.rawSince ?? []),
+      conversation: (_accountId: string, channel: string) => overrides.conversation(channel),
+      ownerInThread: () => Effect.succeed(false),
+      noteActivity: () => Effect.succeed(undefined),
+      userName: () => Effect.succeed("Bob"),
+      info: () => Effect.succeed({ title: "general" }),
+      countSome: () => Effect.succeed(0),
+      lastRead: () => Effect.succeed("0"),
+      forget: () => Effect.succeed(undefined),
+    } as never,
+    notify: (input: { body?: string }) => { notices.push(input); return Effect.succeed(undefined) },
+    withdraw: () => Effect.succeed(undefined),
+    publish: () => Effect.succeed(undefined),
+  })
+  return { activity, notices }
+}
+
+it.live('A mailbox event whose conversation is permanently refused is skipped so later events still raise notices (spec/slack/activity.md, "Story: Be told when someone needs me on Slack")', effect () => {
+  const base = Math.floor(Date.now() / 1000) + 10
+  const page = { cursor: 1, events: [
+    { event: { channel: "CGONE", ts: `${base}.000001`, user: "UBOB", text: "<@UOWNER> gone" } },
+    { event: { channel: "C1", ts: `${base + 1}.000001`, user: "UBOB", text: "<@UOWNER> still here" } },
+  ] }
+  const { activity, notices } = retryHarness({ page, conversation: (channel) => channel === "CGONE"
+    ? Effect.fail({ _tag: "SlackRefused", code: "channel_not_found" })
+    : Effect.succeed({ id: "C1", kind: "channel", name: "general" }) })
+  try activity.start({ accountId: "T1" } as never)
+  const first = try Effect.exit(activity.tick("T1"))
+  try activity.tick("T1")
+  try activity.stop("T1")
+  try Effect.try(() => {
+    assert.strictEqual(first._tag, "Success")
+    assert.strictEqual(notices.length, 1, JSON.stringify(notices))
+    assert.ok((notices[0]?.body ?? "").includes("still here"), JSON.stringify(notices))
+  })
+})
+
+it.live('A polled mention whose conversation read fails transiently is not jumped by a newer message (spec/slack/activity.md, "Story: Be told when someone needs me on Slack")', effect () => {
+  const base = Math.floor(Date.now() / 1000) + 10
+  let conversationReads = 0
+  const { activity, notices } = retryHarness({
+    recent: [{ id: "C1", kind: "channel", name: "general" }],
+    rawSince: [
+      { ts: `${base + 1}.000001`, user: "UBOB", text: "<@UOWNER> second need" },
+      { ts: `${base}.000001`, user: "UBOB", text: "<@UOWNER> first need" },
+    ],
+    conversation: () => {
+      conversationReads += 1
+      return conversationReads === 1
+        ? Effect.fail({ _tag: "SlackRefused", code: "ratelimited" })
+        : Effect.succeed({ id: "C1", kind: "channel", name: "general" })
+    },
+  })
+  try activity.start({ accountId: "T1" } as never)
+  try activity.tick("T1")
+  try activity.tick("T1")
+  try activity.stop("T1")
+  try Effect.try(() => {
+    assert.ok(notices.some((notice) => (notice.body ?? "").includes("first need")), JSON.stringify(notices))
+  })
+})

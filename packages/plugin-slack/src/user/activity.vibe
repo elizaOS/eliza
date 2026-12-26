@@ -114,8 +114,7 @@ export function slackActivity(ports: SlackActivityPorts): SlackActivity {
   }
 
   effect function arrived(accountId: string, owner: string, message: SlackMessageRecord & { readonly channel: string }) {
-    const conversation = ports.workspaces.conversation(accountId, message.channel) catch () => undefined
-    if (conversation === undefined) return
+    const conversation = try ports.workspaces.conversation(accountId, message.channel)
     const key = `${accountId}:${message.channel}`
     const at = slackTsMicros(message.ts)
     const seenThrough = seen.get(key) ?? since.get(accountId) ?? 0
@@ -159,9 +158,17 @@ export function slackActivity(ports: SlackActivityPorts): SlackActivity {
       const answer = try ports.accounts.withToken(accountId, (account) => Effect.map(slackJson(ports.web, url, cursor === undefined ? {} : { cursor }, account.token), (body) => ({ body, owner: account.userId })))
       const mailbox = Schema.decodeUnknownOption(Mailbox)(answer.body)
       if (mailbox._tag === "None") return
+      if (mailbox.value.events.length === 0) {
+        cursors.set(accountId, mailbox.value.cursor)
+        return
+      }
+      for (const item of mailbox.value.events) {
+        arrived(accountId, answer.owner, item.event) catch effect (failure) => {
+          if (failure._tag !== "SlackRefused" || failure.code === "ratelimited") throw failure
+          try logWarning("Slack refused to read a mailbox event's conversation, skipping it", failure.code)
+        }
+      }
       cursors.set(accountId, mailbox.value.cursor)
-      if (mailbox.value.events.length === 0) return
-      for (const item of mailbox.value.events) try arrived(accountId, answer.owner, item.event)
     }
   }
 
@@ -183,7 +190,15 @@ export function slackActivity(ports: SlackActivityPorts): SlackActivity {
         try logWarning("Slack refused to read a conversation's new messages", failure.code)
         return []
       }
-      for (const message of [...messages].reverse()) try arrived(accountId, owner, { ...message, channel: conversation.id })
+      let blocked = false
+      for (const message of [...messages].reverse()) {
+        arrived(accountId, owner, { ...message, channel: conversation.id }) catch effect (failure) => {
+          try logWarning("Slack could not read a conversation for a new message", failure._tag)
+          if (failure._tag === "SlackRefused" && failure.code !== "ratelimited") seen.set(key, Math.max(seen.get(key) ?? from, slackTsMicros(message.ts)))
+          else blocked = true
+        }
+        if (blocked) break
+      }
     }
   }
 
