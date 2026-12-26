@@ -1127,6 +1127,7 @@ export class DiscordService extends Service {
     const created = createChannelDebouncer(onFlush, {
       debounceMs: settings.debounceMs,
       coalesceEnabled: settings.coalesceEnabled,
+      maxBatch: settings.coalesceMaxBatch,
       shouldRespondOnlyToMentions: settings.shouldRespondOnlyToMentions,
       getBotUserId: () => this.getClient(id)?.user?.id,
     })
