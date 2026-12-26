@@ -28,21 +28,113 @@ export const DEFAULT_INBOX_TRIAGE_CONFIG: InboxTriageConfig = {
   retentionDays: 30,
 }
 
+function recordOf(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {}
+}
+
+function booleanOf(value: unknown, fallback: boolean): boolean {
+  return typeof value === "boolean" ? value : fallback
+}
+
+function stringOf(value: unknown, fallback: string): string {
+  return typeof value === "string" && value.trim().length > 0 ? value : fallback
+}
+
+function stringListOf(
+  value: unknown,
+  fallback: readonly string[],
+): readonly string[] {
+  return Array.isArray(value) && value.every((entry) => typeof entry === "string")
+    ? value
+    : fallback
+}
+
+function boundedNumberOf(
+  value: unknown,
+  fallback: number,
+  minimum: number,
+  maximum: number,
+): number {
+  return typeof value === "number"
+    && Number.isFinite(value)
+    && value >= minimum
+    && value <= maximum
+    ? value
+    : fallback
+}
+
 function deepMergeConfig(
   defaults: InboxTriageConfig,
-  overrides: Partial<InboxTriageConfig>,
+  overrides: Record<string, unknown>,
 ): InboxTriageConfig {
+  const autoReply = recordOf(overrides.autoReply)
+  const triageRules = recordOf(overrides.triageRules)
   return {
-    ...defaults,
-    ...overrides,
+    enabled: booleanOf(overrides.enabled, defaults.enabled),
+    triageCron: stringOf(overrides.triageCron, defaults.triageCron),
+    digestCron: stringOf(overrides.digestCron, defaults.digestCron),
+    digestTimezone: typeof overrides.digestTimezone === "string"
+      && overrides.digestTimezone.trim().length > 0
+      ? overrides.digestTimezone
+      : defaults.digestTimezone,
+    channels: stringListOf(overrides.channels, defaults.channels),
+    prioritySenders: stringListOf(
+      overrides.prioritySenders,
+      defaults.prioritySenders,
+    ),
+    priorityChannels: stringListOf(
+      overrides.priorityChannels,
+      defaults.priorityChannels,
+    ),
     autoReply: {
-      ...defaults.autoReply,
-      ...(overrides.autoReply ?? {}),
+      enabled: booleanOf(autoReply.enabled, defaults.autoReply.enabled),
+      confidenceThreshold: boundedNumberOf(
+        autoReply.confidenceThreshold,
+        defaults.autoReply.confidenceThreshold,
+        0,
+        1,
+      ),
+      senderWhitelist: stringListOf(
+        autoReply.senderWhitelist,
+        defaults.autoReply.senderWhitelist,
+      ),
+      channelWhitelist: stringListOf(
+        autoReply.channelWhitelist,
+        defaults.autoReply.channelWhitelist,
+      ),
+      maxAutoRepliesPerHour: boundedNumberOf(
+        autoReply.maxAutoRepliesPerHour,
+        defaults.autoReply.maxAutoRepliesPerHour,
+        0,
+        Number.MAX_SAFE_INTEGER,
+      ),
     },
     triageRules: {
-      ...defaults.triageRules,
-      ...(overrides.triageRules ?? {}),
+      alwaysUrgent: stringListOf(
+        triageRules.alwaysUrgent,
+        defaults.triageRules.alwaysUrgent,
+      ),
+      alwaysIgnore: stringListOf(
+        triageRules.alwaysIgnore,
+        defaults.triageRules.alwaysIgnore,
+      ),
+      alwaysNotify: stringListOf(
+        triageRules.alwaysNotify,
+        defaults.triageRules.alwaysNotify,
+      ),
     },
+    digestDeliveryChannel: stringOf(
+      overrides.digestDeliveryChannel,
+      defaults.digestDeliveryChannel,
+    ),
+    retentionDays: boundedNumberOf(
+      overrides.retentionDays,
+      defaults.retentionDays,
+      0,
+      Number.MAX_SAFE_INTEGER,
+    ),
   }
 }
 
@@ -54,9 +146,12 @@ export function loadInboxTriageConfig(
     : null
   if (typeof raw === "string" && raw.trim().length > 0) {
     try {
-      const parsed = JSON.parse(raw) as Partial<InboxTriageConfig>
+      const parsed: unknown = JSON.parse(raw)
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        return deepMergeConfig(DEFAULT_INBOX_TRIAGE_CONFIG, parsed)
+        return deepMergeConfig(
+          DEFAULT_INBOX_TRIAGE_CONFIG,
+          parsed as Record<string, unknown>,
+        )
       }
     } catch {
       return { ...DEFAULT_INBOX_TRIAGE_CONFIG }

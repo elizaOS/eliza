@@ -1,0 +1,54 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
+import { assert, describe, it } from "@effect/vitest"
+import { loadInboxTriageConfig } from "../src/inbox/config.vibe"
+
+const runtimeWith = (value: string) =>
+  ({ getSetting: () => value }) as never
+
+describe("loadInboxTriageConfig", () => {
+  it("does not let a string spelling switch triage or auto-reply on", () => {
+    const config = loadInboxTriageConfig(
+      runtimeWith(
+        JSON.stringify({
+          enabled: "false",
+          channels: "discord",
+          retentionDays: -1,
+          autoReply: { enabled: "true", confidenceThreshold: 2 },
+        }),
+      ),
+    )
+    assert.strictEqual(config.enabled, false)
+    assert.deepStrictEqual(config.channels, [
+      "discord",
+      "telegram",
+      "imessage",
+      "whatsapp",
+      "gmail",
+      "x_dm",
+    ])
+    assert.strictEqual(config.retentionDays, 30)
+    assert.strictEqual(config.autoReply.enabled, false)
+    assert.strictEqual(config.autoReply.confidenceThreshold, 0.85)
+  })
+
+  it("still applies overrides that carry the declared types", () => {
+    const config = loadInboxTriageConfig(
+      runtimeWith(
+        JSON.stringify({
+          enabled: true,
+          channels: ["gmail"],
+          retentionDays: 7,
+          autoReply: { enabled: true, confidenceThreshold: 0.5 },
+          triageRules: { alwaysUrgent: ["boss"] },
+        }),
+      ),
+    )
+    assert.strictEqual(config.enabled, true)
+    assert.deepStrictEqual(config.channels, ["gmail"])
+    assert.strictEqual(config.retentionDays, 7)
+    assert.strictEqual(config.autoReply.enabled, true)
+    assert.strictEqual(config.autoReply.confidenceThreshold, 0.5)
+    assert.deepStrictEqual(config.triageRules.alwaysUrgent, ["boss"])
+    assert.deepStrictEqual(config.triageRules.alwaysIgnore, [])
+  })
+})
