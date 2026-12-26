@@ -123,6 +123,8 @@ export function parseTokens(input: unknown): Tokens {
     .concat(taken.flatMap(([at, utilities, reserved]) => names(at).filter((name) => reserved.test(name))
       .map((name) => `${at}.${name}: Tailwind's ${utilities} already takes ${name}, so the class would be ambiguous; rename it`)))
     .concat(names("color.light").includes("focus") && group("focus").width !== undefined ? ["color.light.focus: also the focus ring width, so outline-focus would be ambiguous; rename one"] : [])
+    // generate.ts derives --radius-sm/md/lg/xl from `radius`; a rounded token of one of those names would redeclare it later in the same @theme block and silently override the derived value.
+    .concat(names("rounded").filter((name) => ["sm", "md", "lg", "xl"].includes(name)).map((name) => `rounded.${name}: also the derived radius-${name}, so rounded-${name} would override it; rename one`))
   if (problems.length) throw new Error(problems.join("\n"))
   const given = structuredClone(input) as Partial<Tokens>
   return { ...given, shadow: given.shadow ?? {}, dropShadow: given.dropShadow ?? {}, motion: { duration: {}, ease: {}, ...given.motion }, breakpoint: given.breakpoint ?? {}, rounded: given.rounded ?? {}, gradient: given.gradient ?? {}, text: given.text ?? {}, weight: given.weight ?? {}, leading: given.leading ?? {}, tracking: given.tracking ?? {}, z: given.z ?? {}, blur: given.blur ?? {}, keyframes: given.keyframes ?? {}, animate: given.animate ?? {} } as Tokens
