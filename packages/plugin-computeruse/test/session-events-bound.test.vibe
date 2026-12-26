@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedSessionEvents } from "../src/sessions.vibe"
+
+it("a NaN session event cap reads as the default instead of keeping every event", () => {
+  assert.strictEqual(boundedSessionEvents(Number.NaN, 200), 200)
+  assert.strictEqual(boundedSessionEvents(undefined, 100), 100)
+  assert.strictEqual(boundedSessionEvents(7, 100), 7)
+  assert.strictEqual(Array.from({ length: 30 }).slice(-Math.max(1, boundedSessionEvents(Number.NaN, 10))).length, 10)
+})
