@@ -385,8 +385,9 @@ export class MeetingTranscriptWriter {
       audioUrl,
       audioContentType,
       metadata: {
-        ...current.metadata,
         ...input.metadata,
+        ...current.metadata,
+        capture: (input.metadata?.capture ?? current.metadata.capture) as typeof current.metadata.capture,
         endReason: input.endReason,
         participants: input.participants,
         retention: { state: audioUrl ? "audio_retained" : "transcript_only", sourceAudioDeleted: false },
