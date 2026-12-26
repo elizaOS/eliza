@@ -1,0 +1,45 @@
+// spec/clock/index.md, "Story: Hear and prioritize ringing alerts"; spec/os/android/bridge.md, "Story: Report a device change only as Android confirmed it"
+
+const clockAlertsWords: ReadonlyMap<string, string> = new Map([
+  ["granted", "granted"],
+  ["denied", "denied"],
+  ["prompt", "prompt"],
+  ["prompt_with_rationale", "prompt-with-rationale"],
+  ["promptwithrationale", "prompt-with-rationale"],
+  ["alarm", "alarm"],
+  ["timer", "timer"],
+])
+
+function trimmedClockAlertsWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+}
+
+function foldedClockAlertsWord(trimmed: string): string {
+  return trimmed
+    .replace(/([a-z])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+}
+
+export function readClockAlertsWord(value: unknown): string {
+  const trimmed = trimmedClockAlertsWord(value)
+  const folded = foldedClockAlertsWord(trimmed)
+  return clockAlertsWords.get(folded) ?? clockAlertsWords.get(folded.replace(/_/gu, "")) ?? trimmed
+}
+
+const clockAlertsWordFields = ["notifications", "kind"] as const
+
+export function readClockAlertsReply(value: unknown): unknown {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return value
+  const reply: Record<string, unknown> = { ...(value as Record<string, unknown>) }
+  for (const field of clockAlertsWordFields) {
+    if (typeof reply[field] === "string") {
+      Object.defineProperty(reply, field, { value: readClockAlertsWord(reply[field]), enumerable: true, writable: true, configurable: true })
+    }
+  }
+  return reply
+}

@@ -1,6 +1,9 @@
 // spec/clock/index.md, "Story: Hear and prioritize ringing alerts"; spec/os/android/bridge.md, "Story: Report a device change only as Android confirmed it"
 import { decoded, nativeCall, nativeReply, settled } from "./bridge.vibe"
 import type { ClockAlertsAccess, ClockAlertsClient, ClockAlertsPlugin, ClockAlertTap } from "./definitions/clock-alerts.ts"
+import { readClockAlertsReply } from "./clock-alerts-words.vibe"
+
+export * from "./clock-alerts-words.vibe"
 
 export type * from "./definitions/clock-alerts.ts"
 
@@ -23,12 +26,12 @@ schema Tap { token: Schema.NonEmptyString; kind: "alarm" | "timer"; remoteId: Sc
 effect function pendingTap(name: string, plugin: ClockAlertsPlugin) {
   const raw = try nativeCall(name, "pendingTap", () => plugin.pendingTap())
   if (typeof raw === "object" && raw !== null && !("token" in raw)) return null
-  return (try decoded(name, "pendingTap", Tap, raw)) satisfies ClockAlertTap
+  return (try decoded(name, "pendingTap", Tap, readClockAlertsReply(raw))) satisfies ClockAlertTap
 }
 
 effect function openAccess(name: string, plugin: ClockAlertsPlugin, access: ClockAlertsAccess) {
   if (access === "exact") return try nativeCall(name, "openExactAlarmSettings", () => plugin.openExactAlarmSettings())
-  const grant = (try nativeReply(name, "checkPermissions", Grant, () => plugin.checkPermissions())).notifications
+  const grant = (try nativeReply(name, "checkPermissions", Grant, () => plugin.checkPermissions().then(readClockAlertsReply))).notifications
   if (grant === "granted" || grant === "denied") return try nativeCall(name, "openNotificationSettings", () => plugin.openNotificationSettings())
   return try nativeCall(name, "requestPermissions", () => plugin.requestPermissions({ permissions: ["notifications"] }))
 }

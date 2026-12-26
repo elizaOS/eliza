@@ -1,0 +1,83 @@
+// spec/clock/index.md, "Story: Hear and prioritize ringing alerts"; spec/os/android/bridge.md, "Story: Report a device change only as Android confirmed it"
+import { assert, it } from "@effect/vitest"
+import { clockAlertsClient, readClockAlertsReply, readClockAlertsWord, type ClockAlertsPlugin } from "../../src/bridges/clock-alerts.vibe"
+
+function fakeClock(grant: unknown, tapped: unknown) {
+  const opened: string[] = []
+  const plugin = {
+    reconcile: () => Promise.resolve({ notificationsEnabled: true, exact: true }),
+    pendingTap: () => Promise.resolve(tapped),
+    consumeTap: () => Promise.resolve(),
+    checkPermissions: () => Promise.resolve({ notifications: grant }),
+    requestPermissions: () => { opened.push("permission prompt"); return Promise.resolve() },
+    openNotificationSettings: () => { opened.push("notification settings"); return Promise.resolve() },
+    openExactAlarmSettings: () => { opened.push("exact alarm settings"); return Promise.resolve() },
+    addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
+  }
+  return { plugin: plugin as unknown as ClockAlertsPlugin, opened }
+}
+
+it.effect('One reader for the words clock-alert replies carry (spec/clock/index.md, "Story: Hear and prioritize ringing alerts")', () => effect {
+  for (const [written, word] of [
+    ["Granted", "granted"],
+    ["GRANTED", "granted"],
+    [" Denied ", "denied"],
+    ["PROMPT", "prompt"],
+    ["PromptWithRationale", "prompt-with-rationale"],
+    ["promptWithRationale", "prompt-with-rationale"],
+    ["prompt_with_rationale", "prompt-with-rationale"],
+    ["PROMPT WITH RATIONALE", "prompt-with-rationale"],
+    ["Alarm", "alarm"],
+    ["TIMER", "timer"],
+  ] as const) {
+    assert.strictEqual(readClockAlertsWord(written), word, written)
+  }
+  for (const word of ["granted", "denied", "prompt", "prompt-with-rationale", "alarm", "timer", "allowed", "refused", "ask", "rationale", "prompt-rationale", "stopwatch", "countdown", "notifications", "exact", "__proto__", "constructor", ""]) {
+    assert.strictEqual(readClockAlertsWord(word), word, word)
+  }
+  assert.strictEqual(readClockAlertsWord(undefined), "")
+  assert.strictEqual(readClockAlertsWord(503), "")
+  assert.strictEqual(readClockAlertsWord(null), "")
+
+  const raw = { notifications: "Granted", kind: "Alarm", token: " t-1 ", remoteId: "alarm-1" }
+  assert.deepStrictEqual(readClockAlertsReply(raw), { notifications: "granted", kind: "alarm", token: " t-1 ", remoteId: "alarm-1" })
+  assert.deepStrictEqual(raw, { notifications: "Granted", kind: "Alarm", token: " t-1 ", remoteId: "alarm-1" })
+  assert.deepStrictEqual(readClockAlertsReply({ notifications: "allowed" }), { notifications: "allowed" })
+  assert.strictEqual(readClockAlertsReply(null), null)
+  assert.strictEqual(readClockAlertsReply("granted"), "granted")
+  const protoRaw = JSON.parse('{"__proto__":{"polluted":true},"kind":"Timer"}') as Record<string, unknown>
+  const protoRead = readClockAlertsReply(protoRaw) as Record<string, unknown>
+  assert.strictEqual(protoRead.kind, "timer")
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(protoRead, "__proto__"), true)
+  assert.strictEqual(({} as Record<string, unknown>).polluted, undefined)
+
+  const granted = fakeClock("Granted", { token: "t-1", kind: "Alarm", remoteId: "alarm-1" })
+  const grantedClient = clockAlertsClient(granted.plugin)
+  const tap = try promise(() => grantedClient.pendingTap())
+  try promise(() => grantedClient.openAccess("notifications"))
+
+  const denied = fakeClock("DENIED", { token: "t-2", kind: "TIMER", remoteId: "timer-2" })
+  const deniedClient = clockAlertsClient(denied.plugin)
+  const timerTap = try promise(() => deniedClient.pendingTap())
+  try promise(() => deniedClient.openAccess("notifications"))
+
+  const rationale = fakeClock("PromptWithRationale", {})
+  try promise(() => clockAlertsClient(rationale.plugin).openAccess("notifications"))
+  const prompting = fakeClock("PROMPT", {})
+  try promise(() => clockAlertsClient(prompting.plugin).openAccess("notifications"))
+
+  const strange = fakeClock("allowed", { token: "t-3", kind: "stopwatch", remoteId: "x" })
+  const strangeGrant = try promise(() => clockAlertsClient(strange.plugin).openAccess("notifications").then(() => "read", () => "refused"))
+  const strangeTap = try promise(() => clockAlertsClient(strange.plugin).pendingTap().then(() => "read", () => "refused"))
+
+  try Effect.try(() => {
+    assert.deepStrictEqual(tap, { token: "t-1", kind: "alarm", remoteId: "alarm-1" })
+    assert.deepStrictEqual(granted.opened, ["notification settings"])
+    assert.deepStrictEqual(timerTap, { token: "t-2", kind: "timer", remoteId: "timer-2" })
+    assert.deepStrictEqual(denied.opened, ["notification settings"])
+    assert.deepStrictEqual(rationale.opened, ["permission prompt"])
+    assert.deepStrictEqual(prompting.opened, ["permission prompt"])
+    assert.strictEqual(strangeGrant, "refused")
+    assert.strictEqual(strangeTap, "refused")
+  })
+})
