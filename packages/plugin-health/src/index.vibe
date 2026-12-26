@@ -115,13 +115,12 @@ const kindLabels: Readonly<Record<ObservationKind, string>> = {
 const ownerRefused: Refused = { refused: "Only the configured owner may read health and activity observations." }
 
 function ownerIdOf(runtime: IAgentRuntime): string | undefined {
-  const owner = validateUuid(resolveCanonicalOwnerId(runtime))
-  return owner ?? undefined
+  return validateUuid(resolveCanonicalOwnerId(runtime))?.toLowerCase()
 }
 
 function isOwnerMessage(runtime: IAgentRuntime, message: Memory): string | undefined {
   const owner = ownerIdOf(runtime)
-  return owner !== undefined && message.entityId === owner ? owner : undefined
+  return owner !== undefined && message.entityId.toLowerCase() === owner.toLowerCase() ? owner : undefined
 }
 
 function formatDurationMs(ms: number): string {
