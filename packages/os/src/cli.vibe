@@ -58,6 +58,10 @@ const USAGE = [
 
 const COMPANION = /^([A-Z][A-Za-z0-9]*)=(.+)$/
 
+export function positiveIntegerFlag(raw: string): number {
+  return /^\d{1,15}$/.test(raw) ? Number(raw) : Number.NaN
+}
+
 effect function flags(argv: readonly string[], spec: FlagSpec) {
   const values: Record<string, string> = {}
   const switches = new Set<string>()
@@ -249,7 +253,7 @@ effect function releaseCommand(argv: readonly string[]) {
       })
       const [schema = "", variant = "", versionCodeRaw = "", versionName = "", apkUrl = "", apkFile = "", signer = "", hostsRaw = ""] =
         try required(found, "schema", "variant", "version-code", "version-name", "apk-url", "apk", "signer", "hosts")
-      const versionCode = Number(versionCodeRaw)
+      const versionCode = positiveIntegerFlag(versionCodeRaw)
       if (!Number.isInteger(versionCode) || versionCode <= 0) throw new UsageError({ message: "--version-code must be a positive integer" })
       const hosts = hostsRaw.split(",").map((h) => h.trim()).filter(Boolean)
       const artifact = try hashArtifactFile(apkFile)
@@ -269,7 +273,7 @@ effect function releaseCommand(argv: readonly string[]) {
       })
       const [product = "", device = "", url = "", otaFile = "", fingerprint = "", timestampRaw = "", hostsRaw = ""] =
         try required(found, "product", "device", "url", "ota", "fingerprint", "timestamp", "hosts")
-      const buildTimestamp = Number(timestampRaw)
+      const buildTimestamp = positiveIntegerFlag(timestampRaw)
       if (!Number.isInteger(buildTimestamp) || buildTimestamp <= 0) throw new UsageError({ message: "--timestamp must be a positive integer" })
       const hosts = hostsRaw.split(",").map((h) => h.trim()).filter(Boolean)
       const artifact = try hashArtifactFile(otaFile)
