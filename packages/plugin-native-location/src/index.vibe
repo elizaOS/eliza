@@ -49,6 +49,17 @@ function toSpecGrant(access: ReturnType<typeof accessOf>): LocationGrant {
       : "NoLocation"
 }
 
+function coarsenedCoords(coords: LocationResult["coords"], grant: LocationGrant): LocationResult["coords"] {
+  if (grant === "PreciseLocation") return coords
+  const roundToHundredths = (value: number) => Math.round(value * 100) / 100 || 0
+  return {
+    ...coords,
+    latitude: roundToHundredths(coords.latitude),
+    longitude: roundToHundredths(coords.longitude),
+    accuracy: Math.max(coords.accuracy, 1000),
+  }
+}
+
 function toSpecFix(coords: LocationResult["coords"], fromCache: boolean) {
   return {
     latitudeMillionths: Math.round(coords.latitude * 1000000),
@@ -104,7 +115,7 @@ export effect function readCurrentDeviceLocation(client: LocationClient, options
       !Number.isSafeInteger(maxAgeMs) || !mayUseLocation(grant, fix, nowMs, maxAgeMs)) {
     throw new NativeLocationRejected()
   }
-  return { ...reading, precise: reading.precise && grant === "PreciseLocation" }
+  return { ...reading, coords: coarsenedCoords(reading.coords, grant), precise: reading.precise && grant === "PreciseLocation" }
 }
 
 export effect function watchDeviceLocation(
@@ -143,7 +154,7 @@ export effect function watchDeviceLocation(
       if (!Number.isSafeInteger(fix.latitudeMillionths) || !Number.isSafeInteger(fix.longitudeMillionths) ||
           !Number.isSafeInteger(fix.accuracyMm) || !Number.isSafeInteger(fix.measuredAtMs) ||
           !Number.isSafeInteger(maxAgeMs) || !mayUseLocation(grant, fix, nowMs, maxAgeMs)) return
-      onFix(update, current)
+      onFix({ ...update, coords: coarsenedCoords(update.coords, grant) }, current)
     }))),
     (handle) => effect {
       tryPromise(() => handle.remove()) catch () => undefined

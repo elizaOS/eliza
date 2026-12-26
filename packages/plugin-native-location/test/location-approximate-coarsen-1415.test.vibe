@@ -1,0 +1,65 @@
+// spec/nativeLocation/index.md, "A fix is usable only with permission, valid coordinates, and allowed cache age"
+import { assert, it } from "@effect/vitest"
+import {
+  locationWatchMachine,
+  readCurrentDeviceLocation,
+  watchDeviceLocation,
+  type LocationClient,
+  type LocationPermissionStatus,
+  type LocationReading,
+  type LocationResult,
+} from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+function fakeClient(permission: LocationPermissionStatus, reading: LocationReading) {
+  let listener: ((location: LocationResult) => void) | undefined
+  const client: LocationClient = {
+    checkPermissions: async () => permission,
+    requestPermissions: async () => permission,
+    getCurrentPosition: async () => reading,
+    watchPosition: async () => ({ watchId: "watch-approx" }),
+    clearWatch: async () => undefined,
+    onLocation: async (fn) => {
+      listener = fn
+      return { remove: async () => { listener = undefined } }
+    },
+    onError: async () => ({ remove: async () => undefined }),
+  }
+  return { client, emit: (result: LocationResult) => listener?.(result) }
+}
+
+it.effect('An approximate grant returns coarsened coordinates, not the precise fix with only its flag flipped (spec/nativeLocation/index.md, "A fix is usable only with permission, valid coordinates, and allowed cache age")', effect () => {
+  const nowMs = try Clock.currentTimeMillis
+  const coords = { latitude: 37.7749, longitude: -122.4194, accuracy: 8, timestamp: nowMs }
+  const approx = fakeClient(
+    { location: "granted", accuracy: "approximate" },
+    { kind: "fix", source: "fresh", coords, precise: true },
+  )
+  const precise = fakeClient(
+    { location: "granted", accuracy: "precise" },
+    { kind: "fix", source: "fresh", coords, precise: true },
+  )
+  const approxFix = try readCurrentDeviceLocation(approx.client)
+  const preciseFix = try readCurrentDeviceLocation(precise.client)
+
+  const published: LocationResult[] = []
+  provide locationWatchMachine() {
+    try Effect.scoped(effect {
+      try watchDeviceLocation(approx.client, (result) => { published.push(result) }, { maxAge: 1000 })
+      approx.emit({ coords, cached: false })
+    })
+  }
+
+  try equal({
+    approxCoords: approxFix.kind === "fix" ? approxFix.coords : null,
+    approxPrecise: approxFix.kind === "fix" ? approxFix.precise : null,
+    preciseCoords: preciseFix.kind === "fix" ? preciseFix.coords : null,
+    publishedCoords: published.map((result) => result.coords),
+  }, {
+    approxCoords: { latitude: 37.77, longitude: -122.42, accuracy: 1000, timestamp: nowMs },
+    approxPrecise: false,
+    preciseCoords: coords,
+    publishedCoords: [{ latitude: 37.77, longitude: -122.42, accuracy: 1000, timestamp: nowMs }],
+  })
+})
