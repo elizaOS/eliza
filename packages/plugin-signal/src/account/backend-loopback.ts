@@ -33,6 +33,7 @@ import {
   asRecord,
   defaultPrivacySettings,
   delayWithAbort,
+  disappearingTimerOr,
   filterChatsPage,
   loadPersistedState,
   mergePrivacySettings,
@@ -769,7 +770,7 @@ function loopbackAccountMethods(ctx: LoopbackCtx): Pick<
           typingIndicators: readBool(body, "typingIndicators") ?? state.privacy.typingIndicators,
           linkPreviews: readBool(body, "linkPreviews") ?? state.privacy.linkPreviews,
           sealedSender: readBool(body, "sealedSender") ?? state.privacy.sealedSender,
-          defaultDisappearingSeconds: asDisappearingTimer(readNum(body, "defaultDisappearingSeconds") ?? state.privacy.defaultDisappearingSeconds),
+          defaultDisappearingSeconds: disappearingTimerOr(readNum(body, "defaultDisappearingSeconds"), state.privacy.defaultDisappearingSeconds),
           phoneNumberSharing: share === "everybody" || share === "contacts" || share === "nobody" ? share : state.privacy.phoneNumberSharing,
         }
       } catch (err) {

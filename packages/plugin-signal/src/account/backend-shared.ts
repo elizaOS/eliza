@@ -89,6 +89,11 @@ export function asDisappearingTimer(raw: number | undefined): SignalDisappearing
   return 0
 }
 
+export function disappearingTimerOr(raw: number | undefined, fallback: SignalDisappearingTimer): SignalDisappearingTimer {
+  if (raw === 0 || raw === 30 || raw === 300 || raw === 3600 || raw === 86400 || raw === 604800 || raw === 2419200) return raw
+  return fallback
+}
+
 export function defaultPrivacySettings(): SignalPrivacySettings {
   return {
     readReceipts: true,
@@ -251,7 +256,7 @@ export function mergePrivacySettings(raw: Record<string, unknown>, base: SignalP
     typingIndicators: readBool(raw, "typingIndicators") ?? base.typingIndicators,
     linkPreviews: readBool(raw, "linkPreviews") ?? base.linkPreviews,
     sealedSender: readBool(raw, "sealedSender") ?? base.sealedSender,
-    defaultDisappearingSeconds: asDisappearingTimer(readNum(raw, "defaultDisappearingSeconds") ?? base.defaultDisappearingSeconds),
+    defaultDisappearingSeconds: disappearingTimerOr(readNum(raw, "defaultDisappearingSeconds"), base.defaultDisappearingSeconds),
     phoneNumberSharing: share === "everybody" || share === "contacts" || share === "nobody" ? share : base.phoneNumberSharing,
   }
 }
