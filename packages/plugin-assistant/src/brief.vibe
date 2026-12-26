@@ -52,6 +52,7 @@ effect function hiddenSections() {
 
 const unchecked = (title: string) => `# ${title}\nThis could not be read; say it was not checked, and tell the rest.`
 const listed = (title: string, empty: string, lines: readonly string[]) => lines.length === 0 ? `# ${title}\n${empty}` : [`# ${title}`, ...lines].join("\n")
+const oneLine = (text: string) => text.replace(/\s+/gu, " ").trim()
 
 function calendarTime(event: CalendarEventFacts, zone: string): string {
   if (event.allDay === undefined) return `${wallText(event.startAt, zone)}${event.endAt === undefined ? "" : ` to ${wallText(event.endAt, zone)}`}`
@@ -72,24 +73,24 @@ effect function briefFacts(kind: BriefKind, covers: BriefPeriod, now: number, zo
   const remindersDone = remindersDoneSince(todayStart) catch () => undefined
   const timeOf = (at: number) => wallText(at, zone)
   const eventLine = (event: CalendarEventFacts) =>
-    `- ${event.title}, ${calendarTime(event, zone)}${event.location === undefined || event.location.trim() === "" ? "" : `, at ${event.location.trim()}`}`
+    `- ${oneLine(event.title)}, ${calendarTime(event, zone)}${event.location === undefined || event.location.trim() === "" ? "" : `, at ${oneLine(event.location)}`}`
   const active = goals?.filter(({ goal }) => goal.status === "GoalActive")
   const habits = routines?.filter((routine) => routine.status === "active" && !routine.muted)
   const sections: Readonly<Record<Section, string>> = {
     calendar: events === undefined ? unchecked("Calendar") : listed("Calendar", "No events.", [...events].sort((a, b) => a.startAt - b.startAt).map(eventLine)),
     todos: list === undefined ? unchecked("Open to-dos") : renderTodos(list.todos, false) || "# Current todos\nNo open to-dos.",
-    goals: active === undefined ? unchecked("Goals") : listed("Goals", "No active goals.", active.map(({ record, goal }) => `- ${record.title}: ${standingWords[goalStanding(record, goal, now)] ?? goal.reviewState}`)),
-    routines: habits === undefined ? unchecked("Routines") : listed("Routines", "No active routines.", habits.map((routine) => `- ${routine.title}, ${routineTimes(routine)}`)),
+    goals: active === undefined ? unchecked("Goals") : listed("Goals", "No active goals.", active.map(({ record, goal }) => `- ${oneLine(record.title)}: ${standingWords[goalStanding(record, goal, now)] ?? goal.reviewState}`)),
+    routines: habits === undefined ? unchecked("Routines") : listed("Routines", "No active routines.", habits.map((routine) => `- ${oneLine(routine.title)}, ${routineTimes(routine)}`)),
     reminders: reminders === undefined ? unchecked("Reminders")
-      : listed("Reminders", "None due.", reminders.filter((task) => reminderDueWithin(task, startAt, endAt)).map((task) => `- ${task.promptInstructions}, ${reminderWhen(task, zone)}`)),
+      : listed("Reminders", "None due.", reminders.filter((task) => reminderDueWithin(task, startAt, endAt)).map((task) => `- ${oneLine(task.promptInstructions)}, ${reminderWhen(task, zone)}`)),
   }
   const today = (at: number | undefined) => at !== undefined && at >= todayStart && at <= now
   const recap = [
-    ...(hidden.has("todos") ? [] : list === undefined ? ["- To-dos: could not be read; say they were not checked."] : list.todos.filter((todo) => todo.todoStatus === "TodoCompleted" && today(todo.completedAt)).map((todo) => `- To-do done: ${todo.content}`)),
-    ...(hidden.has("routines") ? [] : routines === undefined ? ["- Routines: could not be read; say they were not checked."] : routines.flatMap((routine) => routine.done.filter(today).map((at) => `- Routine done: ${routine.title}, ${timeOf(at)}`))),
-    ...(hidden.has("reminders") ? [] : remindersDone === undefined ? ["- Reminders: could not be read; say they were not checked."] : remindersDone.map(({ title, at }) => `- Reminder done: ${title}, ${timeOf(at)}`)),
+    ...(hidden.has("todos") ? [] : list === undefined ? ["- To-dos: could not be read; say they were not checked."] : list.todos.filter((todo) => todo.todoStatus === "TodoCompleted" && today(todo.completedAt)).map((todo) => `- To-do done: ${oneLine(todo.content)}`)),
+    ...(hidden.has("routines") ? [] : routines === undefined ? ["- Routines: could not be read; say they were not checked."] : routines.flatMap((routine) => routine.done.filter(today).map((at) => `- Routine done: ${oneLine(routine.title)}, ${timeOf(at)}`))),
+    ...(hidden.has("reminders") ? [] : remindersDone === undefined ? ["- Reminders: could not be read; say they were not checked."] : remindersDone.map(({ title, at }) => `- Reminder done: ${oneLine(title)}, ${timeOf(at)}`)),
     ...(hidden.has("goals") ? [] : goals === undefined ? ["- Goal check-ins: could not be read; say they were not checked."]
-      : goals.flatMap(({ record }) => record.log.filter((entry) => today(entry.at)).map(({ progress, note }) => `- Goal check-in: ${record.title}, ${progress.replace("_", " ")}${note === "" ? "" : ` (${note})`}`))),
+      : goals.flatMap(({ record }) => record.log.filter((entry) => today(entry.at)).map(({ progress, note }) => `- Goal check-in: ${oneLine(record.title)}, ${progress.replace("_", " ")}${note.trim() === "" ? "" : ` (${oneLine(note)})`}`))),
   ]
   const recapSections = ["todos", "routines", "reminders", "goals"] as const
   const visibleRecapCount = recapSections.filter((name) => !hidden.has(name)).length
