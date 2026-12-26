@@ -1,0 +1,24 @@
+import { assert, describe, it } from "@effect/vitest"
+import { TrajectoryLoggerService } from "../src/index.vibe"
+
+describe("TrajectoryLoggerService zero-width step id", () => {
+  it.effect("records a model call under the step its zero-width characters hide", effect () => {
+    const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
+    const runId = service.startTrajectory("agent-1", { trajectoryId: "turn-1", source: "chat" })
+    const stepId = service.startStep(runId)
+    service.logLlmCall({
+      stepId: stepId.replace("-", "\u200b-"),
+      model: "gpt-5",
+      systemPrompt: "sys",
+      userPrompt: "plan",
+      response: "act",
+      purpose: "reasoning",
+      promptTokens: 120,
+      completionTokens: 40,
+      latencyMs: 85,
+      runId,
+    } as never)
+    const steps = service.getTrajectory(runId)?.steps ?? []
+    try Effect.try(() => assert.strictEqual(steps[0]?.llmCalls?.length, 1))
+  })
+})
