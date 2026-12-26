@@ -9,6 +9,7 @@ import {
 import type { ModuleContext } from "@elizaos/agent-host"
 import { openWallet, walletModule, walletPlugin, type RemoteSignerBackend, type Wallet, type WalletHost, type WalletRoute } from "../src/index.vibe"
 import type { AssetTransfer, WalletNetwork } from "../src/chain.vibe"
+import { networkPlan } from "../src/networks.vibe"
 import { openSolanaAccount, openSolanaSigner, solanaAccountOf } from "../src/solana.vibe"
 import { scratch, signedHash, startChain, storageKey, type Chain, type Gateway, type Scratch } from "./support/evm-chain.ts"
 import { startSolanaChain, type SolanaChain, type SolanaGateway, type TokenProgram } from "./support/solana-chain.ts"
@@ -297,6 +298,14 @@ effect function told(wallet: Wallet, entityId: string): ProviderResult!! {
   const provider = walletPlugin(wallet, OWNER).providers?.[0]
   return provider === undefined ? {} : try promise(() => provider.get({} as IAgentRuntime, message(entityId), {} as State))
 }
+
+it('plan the EVM network its leading-zero chain id names (spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope")', () => {
+  const setting = (key: string) => ({ WALLET_EVM_RPC_URL: "https://rpc.example", WALLET_EVM_CHAIN_ID: "01" })[key] ?? ""
+  const plan = networkPlan(setting, "EvmWallet")
+  assert.strictEqual(plan?.chainId, "1")
+  assert.strictEqual(plan?.label, "Ethereum")
+  assert.ok(plan !== undefined && plan.tokens.length > 0)
+})
 
 it.live('Make the wallet once on the device, seal its keys, and serve nothing while it is off (spec/wallet/custody.md, "Story: Hold my own keys on my device"; spec/wallet/custody.md, "Only the owner makes the wallet, once, with an account for each family"; spec/wallet/custody.md, "The owner switches the wallet off and on, and off means nothing is read or signed"; spec/wallet/requests.md, "A request waits with the exact terms it was asked with")', () => effect {
   provide NodeServices.layer {
