@@ -1,0 +1,114 @@
+// spec/core/serviceInstances.md, "Story: Share starts and stop each returned object once"; spec/core/services.md, "Story: Acquire a declared service"
+import { assert, it } from "@effect/vitest"
+import { foreign } from "../src/edge.vibe"
+import { ElizaError } from "../src/errors.vibe"
+import type { ServiceTypeName } from "../src/types/service.vibe"
+
+module node {
+  import { AgentRuntime } from "../src/runtime.vibe"
+  import type { ServiceClass } from "../src/types/plugin.vibe"
+  import type { Service } from "../src/types/service.vibe"
+
+  /** @throws {never} */
+  export function makeRuntime(): AgentRuntime {
+    return new AgentRuntime({
+      character: {
+        name: "ServiceLifecycleGuardTest",
+        bio: ["test"],
+      },
+    })
+  }
+
+  /** @throws {never} */
+  export function makeDummyServiceClass(serviceType: unknown): ServiceClass {
+    return {
+      serviceType,
+      start: async () => ({ stop: async () => {} } as unknown as Service),
+    } as unknown as ServiceClass
+  }
+
+  /** @throws {never} */
+  export async function captureError(run: () => Promise<unknown>): Promise<unknown> {
+    try {
+      await run()
+      return undefined
+    } catch (err) {
+      return err
+    }
+  }
+
+  /** @throws {never} */
+  export function getOwnHealthEntry(
+    health: Record<string, unknown>,
+    key: string,
+  ): unknown {
+    return Object.getOwnPropertyDescriptor(health, key)?.value
+  }
+}
+
+import { captureError, getOwnHealthEntry, makeDummyServiceClass, makeRuntime } from node
+
+it('getServiceHealth uses own properties for prototype-named service types (spec/core/serviceInstances.md, "Story: Share starts and stop each returned object once")', () => {
+  const runtime = makeRuntime()
+  runtime.serviceRegistrationStatus.set("toString" as ServiceTypeName, "pending")
+  runtime.serviceRegistrationStatus.set("__proto__" as ServiceTypeName, "failed")
+  const health = runtime.getServiceHealth()
+  assert.strictEqual(Object.hasOwn(health, "toString"), true)
+  assert.deepStrictEqual(getOwnHealthEntry(health, "toString"), {
+    status: "pending",
+    instances: 0,
+    hasPromise: false,
+  })
+  assert.strictEqual(Object.hasOwn(health, "__proto__"), true)
+  assert.strictEqual(Object.getPrototypeOf(health), Object.prototype)
+  assert.deepStrictEqual(getOwnHealthEntry(health, "__proto__"), {
+    status: "failed",
+    instances: 0,
+    hasPromise: false,
+  })
+})
+
+it.live('registerService and registerPluginServices reject missing/blank serviceType and stopped runtimes without partial mutation (spec/core/serviceInstances.md, "Every issued identity stays unique and owned")', () => effect {
+  const runtime = makeRuntime()
+  const blankService = makeDummyServiceClass("   ")
+  const validService = makeDummyServiceClass("alpha_service")
+
+  const blankErr = try foreign(() => captureError(() => runtime.registerService(blankService)))
+  assert.ok(blankErr instanceof ElizaError)
+  assert.strictEqual(blankErr.code, "SERVICE_TYPE_MISSING")
+
+  const pluginBlankErr = try foreign(() =>
+    captureError(() =>
+      runtime.registerPlugin({
+        name: "bad-plugin",
+        description: "bad",
+        services: [validService, blankService],
+      }),
+    ),
+  )
+  assert.ok(pluginBlankErr instanceof ElizaError)
+  assert.strictEqual(pluginBlankErr.code, "SERVICE_TYPE_MISSING")
+  assert.strictEqual(runtime.hasService("alpha_service" as ServiceTypeName), false)
+
+  const stoppedRuntime = makeRuntime()
+  try foreign(() => stoppedRuntime.stop())
+  const stoppedServiceErr = try foreign(() =>
+    captureError(() => stoppedRuntime.registerService(validService)),
+  )
+  assert.ok(stoppedServiceErr instanceof ElizaError)
+  assert.strictEqual(stoppedServiceErr.code, "RUNTIME_STOPPED_DURING_SERVICE_REGISTRATION")
+  assert.strictEqual(stoppedRuntime.hasService("alpha_service" as ServiceTypeName), false)
+
+  const stoppedPluginErr = try foreign(() =>
+    captureError(() =>
+      stoppedRuntime.registerPlugin({
+        name: "late-plugin",
+        description: "late",
+        services: [validService],
+      }),
+    ),
+  )
+  assert.ok(stoppedPluginErr instanceof ElizaError)
+  assert.strictEqual(stoppedPluginErr.code, "RUNTIME_STOPPED_DURING_PLUGIN_REGISTRATION")
+  assert.strictEqual(stoppedRuntime.hasService("alpha_service" as ServiceTypeName), false)
+})

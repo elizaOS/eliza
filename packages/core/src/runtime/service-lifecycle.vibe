@@ -1,5 +1,6 @@
 // spec/core/serviceInstances.md, "Story: Share starts and stop each returned object once"; spec/core/serviceInstances.md, "Instance stop promises retain identity across every caller"
 import { formatError } from "../utils/errors.vibe"
+import { defineOwnValue } from "../utils/type-guards.vibe"
 import { toError, Foreign, foreign, foreignSync, runDetached, thrownValue } from "../edge.vibe"
 import { warnOnDuplicateServiceTypeRegistration } from "../plugin-lifecycle.vibe"
 import { ElizaError } from "../errors.vibe"
@@ -188,7 +189,11 @@ function classStart(
   const starting = runtime._runServiceStart(key, serviceType, serviceClass)
   const start = runDetached(onExit(
     toError(Error, adoptClassStart(runtime, serviceClass, starting)),
-    () => sync(() => runtime.startingServiceClasses.delete(serviceClass)),
+    () => sync(() => {
+      if (runtime.startingServiceClasses.get(serviceClass) === start) {
+        runtime.startingServiceClasses.delete(serviceClass)
+      }
+    }),
   ))
   runtime.startingServiceClasses.set(serviceClass, start)
   return start
@@ -305,6 +310,27 @@ export effect function ensureServiceStarted(serviceType: ServiceTypeName | strin
 
 export effect function registerPluginServices(pluginName: string, services: readonly ServiceClass[]): void!ServicesFailure!RuntimeKernel {
   const { runtime } = try Host
+  if (services.length === 0) return
+  if (try lifecycle.isStopRequested()) {
+    throw new ElizaError(
+      `Cannot register plugin ${pluginName} services after runtime stop was requested`,
+      {
+        code: "RUNTIME_STOPPED_DURING_SERVICE_REGISTRATION",
+        severity: "ephemeral",
+        context: { agentId: runtime.agentId, plugin: pluginName },
+      },
+    )
+  }
+  for (const service of services) {
+    const rawType: unknown = service?.serviceType
+    if (typeof rawType !== "string" || rawType.trim() === "") {
+      const serviceName = (service as { name?: string } | undefined)?.name || "Unknown"
+      throw new ElizaError("Service is missing its serviceType property", {
+        code: "SERVICE_TYPE_MISSING",
+        context: { serviceName, plugin: pluginName },
+      })
+    }
+  }
   const serviceTypesToStart = new Set<ServiceTypeName>()
   for (const service of services) {
     const serviceType = service.serviceType as ServiceTypeName
@@ -563,19 +589,19 @@ export effect function getServiceHealth(): (Record< string, { status: "pending" 
   const { runtime } = try Host
   const health: Record<string, { status: RegistrationStatus; instances: number; hasPromise: boolean }> = {}
   for (const [serviceType, instances] of runtime.services) {
-    health[serviceType] = {
+    defineOwnValue(health, serviceType, {
       status: runtime.getServiceRegistrationStatus(serviceType),
       instances: instances.length,
       hasPromise: runtime.servicePromises.has(serviceType),
-    }
+    })
   }
   for (const [serviceType, status] of runtime.serviceRegistrationStatus) {
-    if (!health[serviceType]) {
-      health[serviceType] = {
+    if (!Object.hasOwn(health, serviceType)) {
+      defineOwnValue(health, serviceType, {
         status,
         instances: 0,
         hasPromise: runtime.servicePromises.has(serviceType),
-      }
+      })
     }
   }
   return health
@@ -583,14 +609,15 @@ export effect function getServiceHealth(): (Record< string, { status: "pending" 
 
 export effect function registerService(serviceDef: ServiceClass): void!ServicesFailure!RuntimeKernel {
   const { runtime } = try Host
-  const serviceType = serviceDef.serviceType as ServiceTypeName
-  const serviceName = (serviceDef as { name?: string }).name || "Unknown"
-  if (!serviceType) {
+  const rawType: unknown = serviceDef?.serviceType
+  const serviceName = (serviceDef as { name?: string } | undefined)?.name || "Unknown"
+  if (typeof rawType !== "string" || rawType.trim() === "") {
     throw new ElizaError("Service is missing its serviceType property", {
       code: "SERVICE_TYPE_MISSING",
       context: { serviceName },
     })
   }
+  const serviceType = rawType as ServiceTypeName
   if (try lifecycle.isStopRequested()) {
     throw new ElizaError(
       `Cannot register service ${String(serviceType)} after runtime stop was requested`,
