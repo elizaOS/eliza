@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { resolveSurfaceManifest, surfaceGrants } from "../src/views/surface-manifest.vibe"
+
+it("A surface manifest reads past its spelling", () => {
+  const manifest = resolveSurfaceManifest({ surface: { background: " Shared ", header: "Immersive", isolation: "sandboxed_iframe", lifecycle: "Retained\\u2066", capabilities: ["Wallpaper", " navigate\\u2069 "], layout: { kind: "Workspace", width: "Wide", scroll: "View\\u206a", gutter: "None\\ufe0f" } } as never })
+  assert.strictEqual(manifest.background, "shared")
+  assert.strictEqual(manifest.header, "immersive")
+  assert.strictEqual(manifest.isolation, "sandboxed-iframe")
+  assert.strictEqual(manifest.lifecycle, "retained")
+  assert.isTrue(surfaceGrants(manifest, " WALLPAPER " as never))
+  assert.isTrue(surfaceGrants(manifest, "Navigate" as never))
+  assert.strictEqual(manifest.layout.kind, "workspace")
+  assert.strictEqual(manifest.layout.width, "wide")
+})
