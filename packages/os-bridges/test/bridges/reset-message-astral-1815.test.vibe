@@ -1,0 +1,18 @@
+// spec/os/android/reset.md, "The renderer hears only that nothing was reset"
+import { assert, it } from "@effect/vitest"
+import { DATA_RESET_UNCONFIRMED, reviewDataReset } from "../../src/bridges/reset.vibe"
+
+it.live("a reset sentence of 500 astral characters is shown and one of 501 is not", () => effect {
+  const unavailable = { notice: "ShellUnavailable", message: DATA_RESET_UNCONFIRMED }
+  const shown = "\u{1f600}".repeat(500)
+
+  const atLimit = try promise(() => reviewDataReset({ review: async () => ({ status: "cancelled", message: shown }) }))
+  assert.deepStrictEqual(atLimit, { notice: "NativeCancelled", message: shown })
+
+  const mixed = "a".repeat(250) + "\u{1f600}".repeat(250)
+  const mixedResult = try promise(() => reviewDataReset({ review: async () => ({ status: "cancelled", message: mixed }) }))
+  assert.deepStrictEqual(mixedResult, { notice: "NativeCancelled", message: mixed })
+
+  const overLimit = try promise(() => reviewDataReset({ review: async () => ({ status: "cancelled", message: "\u{1f600}".repeat(501) }) }))
+  assert.deepStrictEqual(overLimit, unavailable)
+})

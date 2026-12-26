@@ -23,7 +23,7 @@ export effect function reviewReset(plugin: DataResetPlugin): DataResetReviewResu
   const answer = tryPromise(() => plugin.review()) catch () => undefined
   const status = typeof answer?.status === "string" ? answer.status : ""
   const message = typeof answer?.message === "string" ? answer.message : ""
-  const notice = reviewNotice(status, message.length, message.trim() === "")
+  const notice = reviewNotice(status, [...message].length, message.trim() === "")
   return { notice, message: notice === "ShellUnavailable" ? DATA_RESET_UNCONFIRMED : message }
 }
 
