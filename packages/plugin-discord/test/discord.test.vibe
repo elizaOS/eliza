@@ -364,6 +364,27 @@ describe("Keep Discord replies useful as the conversation moves on (spec/discord
       assert.strictEqual(searchReplies[0], searchReplies[0]?.toWellFormed())
     })
   })
+
+  it.effect("Says how many cached channels list_channels leaves unshown past forty (spec/discord/index.md, \"Discord messaging and server actions and providers declare their contexts, roles, and inputs\")", () => effect {
+    const runtimeBase = try makeRuntime({ DISCORD_APPLICATION_ID: "123456789012345678" })
+    const stubService = new DiscordService(runtimeBase)
+    stubService.listConnectorRooms = async () => Array.from({ length: 45 }, (_unused, index) => ({
+      id: `8000000000000000${String(index).padStart(2, "0")}`,
+      name: `channel-${index}`,
+      type: "0",
+    }))
+    const runtime = try makeRuntime(
+      { DISCORD_APPLICATION_ID: "123456789012345678" },
+      { discord: stubService },
+    )
+    const res = try promise(() => discordServerAction.handler(runtime, makeMemory("channels"), {} as State, { parameters: { op: "list_channels" } }))
+    try Effect.try(() => {
+      assert.isTrue(res.success)
+      assert.isTrue(res.text?.includes("#channel-39"))
+      assert.isFalse(res.text?.includes("#channel-40"))
+      assert.isTrue(res.text?.includes("5 more channel(s) not shown"))
+    })
+  })
 })
 
 describe("Route Discord messages and commands through the account that received them (spec/discord/index.md, \"Story: Route Discord messages and commands through the account that received them\")", () => {
