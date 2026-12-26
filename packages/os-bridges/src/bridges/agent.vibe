@@ -16,6 +16,7 @@ import { agentPlugin } from capacitor
 export { agentPlugin }
 
 const PLUGIN = "ElizaAgent"
+const Identity = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
 
 const statusFacts = { available: Schema.Boolean, epoch: Schema.Int, requestBodyLimit: Schema.Int }
 const Status = Schema.Union([
@@ -28,21 +29,21 @@ const Status = Schema.Union([
   }),
 ])
 const Response = Schema.Struct({ status: Schema.Int, data: Schema.Unknown })
-schema CallId { id: string }
+schema CallId { id: Identity }
 schema Abort { aborted: boolean }
-const delivered = { id: Schema.String, index: Schema.Int }
-const failed = { id: Schema.String, kind: Schema.Literal("failed"), code: Schemas.FailCode }
+const delivered = { id: Identity, index: Schema.Int }
+const failed = { id: Identity, kind: Schema.Literal("failed"), code: Schemas.FailCode }
 const StreamData = Schema.Union([
   Schema.Struct({ ...delivered, kind: Schema.Literal("head"), status: Schema.Int, headers: Schema.Record(Schema.String, Schema.String) }),
   Schema.Struct({ ...delivered, kind: Schema.Literal("chunk"), dataBase64: Schema.String }),
 ])
 const StreamEnd = Schema.Union([
-  Schema.Struct({ id: Schema.String, kind: Schema.Literals(["end", "error", "aborted"]) }),
+  Schema.Struct({ id: Identity, kind: Schema.Literals(["end", "error", "aborted"]) }),
   Schema.Struct(failed),
 ])
 const AgentEvent = Schema.Union([
   Schema.Struct({ ...delivered, kind: Schema.Literal("event"), event: Schema.Record(Schema.String, Schema.Unknown) }),
-  Schema.Struct({ id: Schema.String, kind: Schema.Literal("end") }),
+  Schema.Struct({ id: Identity, kind: Schema.Literal("end") }),
   Schema.Struct(failed),
 ])
 schema Unavailable { kind: "unavailable" }

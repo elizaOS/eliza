@@ -1,0 +1,32 @@
+// spec/os/agentService/channel.md, "Story: Stream a reply and stop it"; spec/os/agentService/channel.md, "Story: Receive the agent's live events for my screen"
+import { assert, it } from "@effect/vitest"
+import { agentClient } from "../../src/bridges/agent.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no agent frame is heard under an id of only spaces", () => effect {
+  const listeners = new Map<string, (raw: unknown) => void>()
+  let callReply: unknown = { id: "   " }
+  const plugin = {
+    addListener: async (name: string, listener: (raw: unknown) => void) => {
+      listeners.set(name, listener)
+      return { remove: async () => { listeners.delete(name) } }
+    },
+    requestStream: async () => callReply,
+  }
+  const heard: string[] = []
+  const agent = agentClient(plugin as never)
+  try promise(() => agent.addListener("streamData", (frame) => heard.push(`${frame.kind}:${frame.id}`)))
+  try promise(() => agent.addListener("streamEnd", (frame) => heard.push(`${frame.kind}:${frame.id}`)))
+  try promise(() => agent.addListener("agentEvent", (frame) => heard.push(`${frame.kind}:${frame.id}`)))
+  listeners.get("streamData")?.({ id: "   ", kind: "head", index: 0, status: 200, headers: {} })
+  listeners.get("streamData")?.({ id: "\t", kind: "chunk", index: 1, dataBase64: "aGk=" })
+  listeners.get("streamEnd")?.({ id: "", kind: "end" })
+  listeners.get("agentEvent")?.({ id: "  ", kind: "event", index: 0, event: { ready: true } })
+  listeners.get("agentEvent")?.({ id: "call-1", kind: "event", index: 0, event: { ready: true } })
+  try promise(async () => { for (let step = 0; step < 20; step++) await Promise.resolve() })
+  assert.deepStrictEqual(heard, ["event:call-1"])
+  assert.strictEqual(try promise(() => failureOf(agent.requestStream({} as never))), "MalformedReply")
+  callReply = { id: "call-1" }
+  assert.strictEqual((try promise(() => agent.requestStream({} as never))).id, "call-1")
+})
