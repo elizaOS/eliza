@@ -1,0 +1,12 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { ForwardResultWire } from "../src/wire.schema.vibe"
+
+it("no Telegram forward is reported as delivered carrying no messages", () => {
+  const message = { id: 7, chat: "chat:42", date: 1700000000, text: "hi", out: true, mentioned: false, reactions: [] }
+  const decode = Schema.decodeUnknownOption(ForwardResultWire)
+  assert.isTrue(Option.isNone(decode({ outcome: "delivered", messages: [] })))
+  assert.isTrue(Option.isSome(decode({ outcome: "delivered", messages: [message] })))
+  assert.isTrue(Option.isSome(decode({ outcome: "not-delivered", messages: [], reason: "TELEGRAM_READ_ONLY_CHAT" })))
+  assert.isTrue(Option.isSome(decode({ outcome: "unknown", messages: [] })))
+})
