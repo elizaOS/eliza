@@ -1,0 +1,24 @@
+// spec/goals/index.md, "Story: Review my goals and check-in history"
+import { assert, it } from "@effect/vitest"
+import { goalRoutes, inMemoryGoalDirectory } from "../src/index.vibe"
+
+it.effect("an imported goal status counts however it is spelled (spec/goals/index.md, \"Story: Review my goals and check-in history\")", () => effect {
+  const directory = try inMemoryGoalDirectory()
+  const routes = goalRoutes(async () => ({ ownerId: "owner-1", directory }))
+  const importRoute = routes.find((route) => route.method === "POST" && route.path === "/api/goals/import")
+  const ask = (body: unknown) => Effect.tryPromise(() =>
+    importRoute!.handler({ parameters: new Map(), query: new Map(), body }))
+  const padded = try ask({ goalId: "goal-archived", title: "Finish marathon", goalStatus: " goalarchived ", goalReview: " REVIEWIDLE " })
+  const ordinary = try ask({ goalId: "goal-active", title: "Practice piano", goalStatus: "GoalActive", goalReview: "OnTrack" })
+  const unknownStatus = try ask({ goalId: "goal-done", title: "Done", goalStatus: " Done " })
+  const unknownReview = try ask({ goalId: "goal-unknown", title: "Unknown", goalReview: " Great " })
+  try Effect.try(() => {
+    assert.strictEqual(padded.status, 201)
+    assert.deepStrictEqual((padded.body as { goal: object }).goal, {
+      ownerId: "owner-1", goalId: "goal-archived", title: "Finish marathon", goalStatus: "GoalArchived", goalReview: "ReviewIdle",
+    })
+    assert.strictEqual(ordinary.status, 201)
+    assert.strictEqual(unknownStatus.status, 400)
+    assert.strictEqual(unknownReview.status, 400)
+  })
+})
