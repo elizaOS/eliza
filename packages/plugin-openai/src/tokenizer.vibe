@@ -13,6 +13,7 @@ import {
   getSmallModel,
 } from "./config.vibe"
 import { OpenAiFailure } from "./errors.vibe"
+import { readOpenAiConfigWord, readOpenAiTrimmedIdentifierWord } from "./identifier-words.vibe"
 
 export type SupportedTiktokenEncoding = "cl100k_base" | "o200k_base" | "gpt2" | "r50k_base" | "p50k_base" | "p50k_edit"
 
@@ -74,7 +75,7 @@ const VALID_ENCODINGS: ReadonlySet<string> = new Set([
 ])
 
 function isO200kModel(modelName: string): boolean {
-  const normalized = modelName.trim().toLowerCase()
+  const normalized = readOpenAiConfigWord(modelName) ?? ""
   return (
     normalized.includes("4o")
     || normalized.includes("gpt-5")
@@ -84,8 +85,10 @@ function isO200kModel(modelName: string): boolean {
 }
 
 export function resolveTokenizerEncodingName(modelName: string): SupportedTiktokenEncoding {
-  const fallback = openAiFallbackEncoding(isO200kModel(modelName))
-  const resolved = openAiTokenizerKey(lookupModelEncoding(modelName), fallback)
+  const model = readOpenAiTrimmedIdentifierWord(modelName)
+  if (model === undefined) return "cl100k_base"
+  const fallback = openAiFallbackEncoding(isO200kModel(model))
+  const resolved = openAiTokenizerKey(lookupModelEncoding(model), fallback)
   return VALID_ENCODINGS.has(resolved) ? (resolved as SupportedTiktokenEncoding) : "cl100k_base"
 }
 

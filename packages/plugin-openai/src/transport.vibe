@@ -3,6 +3,7 @@ import { logger, providerRetryAfterMs, type IAgentRuntime } from "@elizaos/core"
 import { postConfidential } from "./authorization.egress.vibe"
 import { getBaseURL, getCerebrasApiKey, getCerebrasBaseURL, hasCustomBaseURL, type OpenAiCredential } from "./config.vibe"
 import { extractErrorBodyMessage, isTransientProviderError, OpenAiFailure } from "./errors.vibe"
+import { readOpenAiIdentifierWord, readOpenAiTrimmedIdentifierWord } from "./identifier-words.vibe"
 
 module node {
   import { fetchRemoteMedia, type FetchMediaResult } from "@elizaos/core-node"
@@ -26,7 +27,7 @@ module node {
     let node: unknown = error
     for (let depth = 0; depth < 4 && node && typeof node === "object"; depth++) {
       const code = (node as { code?: unknown }).code
-      if (typeof code === "string" && code.length > 0) return code
+      if (typeof code === "string" && code.length > 0 && !/[\u0000-\u0020\u007f-\u00a0\u00ad\u2000-\u200f\u202a-\u202e\u2060-\u2064\ufeff\uff01-\uff5e]/.test(code)) return code
       node = (node as { cause?: unknown }).cause
     }
     return undefined
@@ -54,7 +55,16 @@ export interface PostOptions {
 }
 
 export effect function openAiPost(options: PostOptions) {
-  const url = options.baseURL.replace(/\/+$/, "") + options.path
+  const baseURL = readOpenAiTrimmedIdentifierWord(options.baseURL, 2048)
+  const path = readOpenAiIdentifierWord(options.path, 2048)
+  if (baseURL === undefined || path === undefined) {
+    throw new OpenAiFailure({
+      reason: "The OpenAI endpoint address could not be read.",
+      retryable: false,
+      code: "OPENAI_ENDPOINT_UNREADABLE",
+    })
+  }
+  const url = baseURL.replace(/\/+$/, "") + path
   if (options.apiKey === undefined && !options.allowKeyless) {
     throw new OpenAiFailure({
       reason: "No OpenAI API key is configured for the selected endpoint.",
@@ -151,7 +161,8 @@ export effect function cerebrasChatCompletion(runtime: IAgentRuntime, body: obje
 }
 
 export function resolveAllowKeyless(_runtime: IAgentRuntime, address: string): boolean {
-  return hasCustomBaseURL(address)
+  const endpoint = readOpenAiTrimmedIdentifierWord(address, 2048)
+  return endpoint !== undefined && hasCustomBaseURL(endpoint)
 }
 
 const providerPreconnects = new WeakMap<IAgentRuntime, { baseURL: string; attemptedAt: number }>()

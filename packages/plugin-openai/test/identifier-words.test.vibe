@@ -1,0 +1,95 @@
+// spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"; spec/openai/index.md, "A cooling route does not resend before the provider's reset"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  openAiIdentifierWordsValid, readOpenAiConfigWord, readOpenAiDescriptiveWord,
+  readOpenAiIdentifierWord, readOpenAiTrimmedIdentifierWord,
+} from "../src/identifier-words.vibe"
+import { normalizeAudioMimeType } from "../src/audio.vibe"
+import { credentialOrigin, resolveOpenAIBaseURL, shouldEnable } from "../src/config.vibe"
+import { isModelCoolingDown } from "../src/errors.vibe"
+import { parseImageDescriptionResponse } from "../src/media.vibe"
+import { normalizeWireToolChoice, parseWireToolCalls, prepareResponseFormat, repairToolMessagePairing } from "../src/schema.vibe"
+import { resolveTokenizerEncodingName } from "../src/tokenizer.vibe"
+
+describe("OpenAI identifier words", () => {
+  it('read exact-literal through one shared reader (spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability")', () => {
+    // Positive controls: the shipped spellings.
+    for (const word of ["gpt-5.6-luna", "gpt-5.6-sol", "qwen-3.8-27b", "qwen/qwen-3.8-27b", "text-embedding-3-small", "nova", "en", "1024x1024", "standard", "vivid", "READ", "math.factorial", "call_1", "image/png", "audio/wav", "https://api.openai.com/v1", "vs_1", "file_123"]) {
+      assert.strictEqual(readOpenAiIdentifierWord(word), word)
+    }
+    assert.strictEqual(readOpenAiTrimmedIdentifierWord(" gpt-5.6-luna "), "gpt-5.6-luna")
+    assert.strictEqual(readOpenAiTrimmedIdentifierWord("\tnova\t"), "nova")
+    assert.strictEqual(readOpenAiConfigWord(" AUDIO/WAV "), "audio/wav")
+    assert.strictEqual(readOpenAiConfigWord("Text/Event-Stream"), "text/event-stream")
+    assert.strictEqual(readOpenAiDescriptiveWord(" quarterly report.pdf "), "quarterly report.pdf")
+    assert.strictEqual(openAiIdentifierWordsValid([["READ"], [undefined]]), true)
+    // Padded, blank, invisible or respelled words refuse.
+    for (const word of [" READ", "READ ", "", " ", "call\u200b_1", "\u00a0READ", "READ\u202e", "\ufeffREAD", "gpt 5.6", "ＲEAD"]) {
+      assert.isUndefined(readOpenAiIdentifierWord(word))
+    }
+    for (const word of ["", "   ", "gpt 5.6", "gpt\u200b-5.6", "\u00a0gpt-5.6-luna\u00a0", "Ｇpt-5.6-luna"]) {
+      assert.isUndefined(readOpenAiTrimmedIdentifierWord(word))
+    }
+    for (const word of ["", "image\u200b/png", "image /png", "\u00a0audio/wav\u00a0", "ａudio/wav"]) {
+      assert.isUndefined(readOpenAiConfigWord(word))
+    }
+    for (const word of ["", "   ", "doc\u200b.pdf", "ｄoc.pdf"]) {
+      assert.isUndefined(readOpenAiDescriptiveWord(word))
+    }
+    assert.strictEqual(openAiIdentifierWordsValid([[" READ"]]), false)
+    assert.isUndefined(readOpenAiIdentifierWord("x".repeat(129), 128))
+
+    // Endpoint and enable words keep their shipped ASCII trim,
+    // and a refused word falls back instead of reaching the wire.
+    assert.strictEqual(resolveOpenAIBaseURL((key) => key === "OPENAI_BASE_URL" ? " https://api.openai.com/v1 " : undefined, () => false), "https://api.openai.com/v1")
+    assert.strictEqual(resolveOpenAIBaseURL((key) => key === "OPENAI_BASE_URL" ? "https://api.openai.com/v1\u200b" : undefined, () => false), "https://api.openai.com/v1")
+    assert.strictEqual(credentialOrigin("https://api.openai.com/v1"), "https://api.openai.com")
+    assert.strictEqual(credentialOrigin("https://api.openai.com\u200b/v1"), "")
+    assert.strictEqual(shouldEnable({ OPENAI_API_KEY: "k" }), true)
+    assert.strictEqual(shouldEnable({ OPENAI_API_KEY: "\u200b" }), false)
+
+    // Protective cooldown and tokenizer words fold only the
+    // shipped ASCII padding and case, never a respelling.
+    const cooling = new Map([["gpt-5.6-luna", Date.now() + 60000]])
+    assert.strictEqual(isModelCoolingDown(cooling, " gpt-5.6-luna "), true)
+    assert.strictEqual(isModelCoolingDown(cooling, "gpt\u200b-5.6-luna"), false)
+    assert.strictEqual(resolveTokenizerEncodingName("gpt-5.6-luna"), "o200k_base")
+    assert.strictEqual(resolveTokenizerEncodingName(" gpt-5.6-luna "), "o200k_base")
+    assert.strictEqual(resolveTokenizerEncodingName("\u00a0gpt-5.6-luna\u00a0"), "cl100k_base")
+
+    // Media words keep shipped trim and lowercase; a respelled
+    // media word reads as the generic type, not the clean one.
+    assert.strictEqual(normalizeAudioMimeType(" AUDIO/WAV; codecs=1"), "audio/wav")
+    assert.strictEqual(normalizeAudioMimeType("\u00a0audio/wav\u00a0"), "application/octet-stream")
+    assert.strictEqual(parseImageDescriptionResponse("Title: Quarterly Report\nDescription: A chart.").title, "Quarterly Report")
+    assert.strictEqual(parseImageDescriptionResponse("Title: Report\u200b\nDescription: A chart.").title, "Image Analysis")
+
+    // Tool words bind exact: a padded choice names no tool, a
+    // respelled or duplicate tool call is refused, and a padded
+    // tool-result id does not pair with its announcer.
+    const toolNameMap = new Map([["READ", "READ"]])
+    assert.deepStrictEqual(normalizeWireToolChoice({ type: "function", function: { name: "READ" } } as never, toolNameMap), { type: "function", function: { name: "READ" } })
+    assert.isUndefined(normalizeWireToolChoice({ type: "function", function: { name: " READ " } } as never, toolNameMap))
+    assert.strictEqual(normalizeWireToolChoice("auto" as never, toolNameMap), "auto")
+    assert.isUndefined(normalizeWireToolChoice(" auto " as never, toolNameMap))
+    const calls = parseWireToolCalls([
+      { id: "call_1", function: { name: "READ", arguments: "{}" } },
+      { id: "call_1", function: { name: "READ", arguments: "{}" } },
+      { id: " call_2 ", function: { name: "READ", arguments: "{}" } },
+      { id: "call_3", function: { name: " READ ", arguments: "{}" } },
+    ], new Map([["READ", "READ"]]))
+    assert.deepStrictEqual(calls.map((call) => call.id), ["call_1", "call_2"])
+    const paired = repairToolMessagePairing([
+      { role: "assistant", content: null, tool_calls: [{ id: "call_1", type: "function", function: { name: "READ", arguments: "{}" } }] },
+      { role: "tool", tool_call_id: "call_1", content: "done" },
+      { role: "tool", tool_call_id: " call_1 ", content: "respelled" },
+    ])
+    assert.strictEqual(paired[1]?.role, "tool")
+    assert.strictEqual(paired[2]?.role, "user")
+
+    // A respelled response-schema name falls back to the shipped
+    // default instead of reaching the wire.
+    const prepared = prepareResponseFormat({ responseSchema: { schema: { type: "object" }, name: " response " } } as never, false)
+    assert.deepStrictEqual((prepared.wireFormat as { json_schema: { name: string } }).json_schema.name, "response")
+  })
+})

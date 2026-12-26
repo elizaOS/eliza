@@ -1,5 +1,6 @@
 // spec/openai/index.md, "Confidential and capability requirements are routing constraints"; spec/openai/index.md, "An API key leaves only in the Authorization header of the endpoint it was configured for"
 import { logger, processEnv, type IAgentRuntime } from "@elizaos/core"
+import { readOpenAiIdentifierWord, readOpenAiTrimmedIdentifierWord } from "./identifier-words.vibe"
 import { cerebrasApiKey, credentialMayAuthorizeOrigin, evoLinkApiKey, instances, openAiApiKey, openAiBaseUrlAllowedForProvider, openAiEmbeddingApiKey, openAiImageDescriptionApiKey, openAiModelId, openRouterApiKey, Schemas, type OpenAiProviderMode, type SecretOpenAiKey } from "../gen/openai.effect.vibe"
 
 export const DEFAULT_CEREBRAS_TEXT_MODEL = "qwen-3.8-27b"
@@ -22,6 +23,7 @@ export interface OpenAiCredential {
 export const openAiSettings = instances.Setting
 
 export function credentialOrigin(endpoint: string): string {
+  if (readOpenAiIdentifierWord(endpoint, 2048) === undefined) return ""
   const url = URL.parse(endpoint)
   if (url === null || (url.protocol !== "https:" && url.protocol !== "http:") || url.username !== "" || url.password !== "") return ""
   return url.origin
@@ -50,8 +52,7 @@ function readProcessEnv(key: string): string | undefined {
 }
 
 function normalizeEndpointSetting(value: string | undefined): string | undefined {
-  const normalized = value?.trim()
-  return normalized ? normalized : undefined
+  return readOpenAiTrimmedIdentifierWord(value, 2048)
 }
 
 export function getSetting(runtime: IAgentRuntime, key: string, defaultValue?: string): string | undefined {
@@ -63,8 +64,7 @@ export function getSetting(runtime: IAgentRuntime, key: string, defaultValue?: s
 }
 
 export function getTrimmedSetting(runtime: IAgentRuntime, key: string): string {
-  const value = getSetting(runtime, key)
-  return value === undefined ? "" : value.trim()
+  return readOpenAiTrimmedIdentifierWord(getSetting(runtime, key), 2048) ?? ""
 }
 
 export function hasNonEmptySetting(runtime: IAgentRuntime, key: string): boolean {
@@ -139,7 +139,7 @@ export function isEvoLinkMode(runtime: IAgentRuntime): boolean {
 }
 
 export function isOpenCodeGoEndpoint(value: string | undefined): boolean {
-  if (!value) return false
+  if (readOpenAiIdentifierWord(value, 2048) === undefined) return false
   try {
     const url = new URL(value)
     return (
@@ -416,7 +416,7 @@ export function getResearchTimeout(runtime: IAgentRuntime): number {
 export function shouldEnable(env: Record<string, string | undefined>): boolean {
   return AUTO_ENABLE_ENV_KEYS.some((key) => {
     const value = env[key]
-    return typeof value === "string" && value.trim() !== ""
+    return readOpenAiTrimmedIdentifierWord(value, 8192) !== undefined
   })
 }
 

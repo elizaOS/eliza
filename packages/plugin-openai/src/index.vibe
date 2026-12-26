@@ -142,6 +142,7 @@ import {
   type SupportedTiktokenEncoding,
 } from "./tokenizer.vibe"
 import { cerebrasChatCompletion, preconnectProvider } from "./transport.vibe"
+import { readOpenAiConfigWord, readOpenAiDescriptiveWord, readOpenAiIdentifierWord, readOpenAiTrimmedIdentifierWord } from "./identifier-words.vibe"
 
 const PLUGIN_NAME = "@elizaos/plugin-openai"
 
@@ -260,7 +261,7 @@ function invokeImageGeneration(
   const parsed: ExtendedImageGenerationParams = {
     prompt: typeof params.prompt === "string" ? params.prompt : "",
     ...(typeof params.count === "number" ? { count: params.count } : {}),
-    ...(typeof params.size === "string" ? { size: params.size } : {}),
+    ...(readOpenAiIdentifierWord(params.size) !== undefined ? { size: readOpenAiIdentifierWord(params.size) } : {}),
     ...(params.quality === "standard" || params.quality === "hd" ? { quality: params.quality } : {}),
     ...(params.style === "vivid" || params.style === "natural" ? { style: params.style } : {}),
   }
@@ -272,7 +273,7 @@ function invokeImageDescription(
   params: MediaRegistrationParams,
 ): Promise<MediaRegistrationResult> {
   const parsed: ImageDescriptionParams = {
-    imageUrl: typeof params.imageUrl === "string" ? params.imageUrl : "",
+    imageUrl: readOpenAiIdentifierWord(params.imageUrl, 4096) ?? "",
     ...(typeof params.prompt === "string" ? { prompt: params.prompt } : {}),
     ...(params.signal instanceof AbortSignal ? { signal: params.signal } : {}),
   }
@@ -292,12 +293,12 @@ function invokeTranscription(
   params: MediaRegistrationParams,
 ): Promise<MediaRegistrationResult> {
   const common = {
-    ...(typeof params.model === "string" ? { model: params.model } : {}),
-    ...(typeof params.language === "string" ? { language: params.language } : {}),
+    ...(readOpenAiTrimmedIdentifierWord(params.model) !== undefined ? { model: readOpenAiTrimmedIdentifierWord(params.model) } : {}),
+    ...(readOpenAiIdentifierWord(params.language) !== undefined ? { language: readOpenAiIdentifierWord(params.language) } : {}),
     ...(isTranscriptionResponseFormat(params.responseFormat) ? { responseFormat: params.responseFormat } : {}),
     ...(typeof params.prompt === "string" ? { prompt: params.prompt } : {}),
     ...(typeof params.temperature === "number" ? { temperature: params.temperature } : {}),
-    ...(typeof params.mimeType === "string" ? { mimeType: params.mimeType } : {}),
+    ...(readOpenAiConfigWord(params.mimeType) !== undefined ? { mimeType: readOpenAiConfigWord(params.mimeType) } : {}),
     ...(params.signal instanceof AbortSignal ? { signal: params.signal } : {}),
   }
   const audio = params.audio
@@ -306,7 +307,7 @@ function invokeTranscription(
     return handleTranscription(runtime, localParams)
   }
   const urlParams: TranscriptionParams = {
-    audioUrl: typeof params.audioUrl === "string" ? params.audioUrl : "",
+    audioUrl: readOpenAiIdentifierWord(params.audioUrl, 4096) ?? "",
     ...(typeof params.prompt === "string" ? { prompt: params.prompt } : {}),
     ...(params.signal instanceof AbortSignal ? { signal: params.signal } : {}),
   }
@@ -319,8 +320,8 @@ function invokeTextToSpeech(
 ): Promise<MediaRegistrationResult> {
   const parsed: ExtendedTextToSpeechParams = {
     text: typeof params.text === "string" ? params.text : "",
-    ...(typeof params.voice === "string" ? { voice: params.voice } : {}),
-    ...(typeof params.model === "string" ? { model: params.model } : {}),
+    ...(readOpenAiTrimmedIdentifierWord(params.voice) !== undefined ? { voice: readOpenAiTrimmedIdentifierWord(params.voice) } : {}),
+    ...(readOpenAiTrimmedIdentifierWord(params.model) !== undefined ? { model: readOpenAiTrimmedIdentifierWord(params.model) } : {}),
     ...(isTtsFormat(params.format) ? { format: params.format } : {}),
     ...(typeof params.instructions === "string" ? { instructions: params.instructions } : {}),
     ...(typeof params.speed === "number" ? { speed: params.speed } : {}),
@@ -506,6 +507,10 @@ export {
   ProviderRateLimitCooldownError,
   RATE_LIMIT_MAX_HOLD_MS,
   repairToolMessagePairing,
+  readOpenAiConfigWord,
+  readOpenAiDescriptiveWord,
+  readOpenAiIdentifierWord,
+  readOpenAiTrimmedIdentifierWord,
   resolveFallbackModelName,
   resolveOpenAIBaseURL,
   resolveTokenizerEncodingName,
