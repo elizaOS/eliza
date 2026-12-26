@@ -1,0 +1,153 @@
+// spec/workflow/hostedDigest.md, "Source freshness and newer results determine whether a retry offer is visible"
+import { assert, it } from "@effect/vitest"
+import {
+  digestLoopState,
+  digestRan,
+  digestStatusLabel,
+  digestTemplateName,
+  hostedDigestProtocol,
+  isDigestNotRunStatus,
+  parseDigestResult,
+  readDigestWord,
+  validateDigestSpec,
+  workflowHttpError,
+  workflowOccurrenceNotRun,
+  type DigestLoop,
+  type WorkflowRequest,
+} from "../src/index.vibe"
+
+it.effect('One reader for the words a hosted digest carries (spec/workflow/hostedDigest.md, "Source freshness and newer results determine whether a retry offer is visible")', effect () => {
+  // A known digest word reads however it is written: case,
+  // camel-case humps, padding and separators all fold to the
+  // one canonical spelling the client knows.
+  for (const [written, word] of [
+    [" Morning ", "morning"],
+    ["EVENING", "evening"],
+    ["Native", "native"],
+    [" GOOGLE ", "google"],
+    ["Email", "email"],
+    ["CALENDAR", "calendar"],
+    ["Tasks", "tasks"],
+    [" NOTES ", "notes"],
+    ["Current", "current"],
+    ["EXPIRED", "expired"],
+    [" Revoked ", "revoked"],
+    ["MISSED", "missed"],
+    ["Overlap", "overlap"],
+    [" UNAVAILABLE ", "unavailable"],
+    ["Cancelled", "cancelled"],
+    ["FAILED", "failed"],
+    ["source-revoked", "SourceRevoked"],
+    ["source_expired", "SourceExpired"],
+    ["hosted-source-not-saved", "HOSTED_SOURCE_NOT_SAVED"],
+    ["HostedSourceNotSaved", "HOSTED_SOURCE_NOT_SAVED"],
+  ] as const) {
+    assert.strictEqual(readDigestWord(written), word, written)
+  }
+  // Exact canonical spellings, unknown words and non-words are
+  // read exactly as before: no synonym is widened in, and the
+  // approval and engine words stay exact and unread here.
+  for (const word of ["morning", "evening", "native", "google", "email", "calendar", "current", "expired", "revoked", "missed", "overlap", "unavailable", "cancelled", "failed", "SourceRevoked", "SourceExpired", "HOSTED_SOURCE_NOT_SAVED", "finished", "approved", "pending", "ready", "dawn", ""]) {
+    assert.strictEqual(readDigestWord(word), word, word)
+  }
+  assert.strictEqual(readDigestWord(undefined), "")
+  assert.strictEqual(readDigestWord(404), "")
+  assert.strictEqual(readDigestWord(null), "")
+
+  // A respelled template validates to the canonical preset,
+  // exactly as its exact spelling does; an unknown template
+  // is still refused.
+  const preset = {
+    version: 1, sourceId: "src-1", sourceRevision: "a".repeat(64),
+    timeZone: "UTC", localTime: "07:30", enabled: true,
+  }
+  const respelled = try validateDigestSpec({ ...preset, template: " Morning " })
+  const exact = try validateDigestSpec({ ...preset, template: "morning" })
+  assert.deepStrictEqual(respelled, exact)
+  assert.strictEqual(respelled.template, "morning")
+  const refusedPreset = try Effect.flip(validateDigestSpec({ ...preset, template: "dawn" }))
+  assert.strictEqual(refusedPreset._tag, "DigestRefused")
+
+  // Not-run statuses read respelled, and an unknown status
+  // still counts as one that ran under its own label.
+  for (const status of ["MISSED", " Overlap ", "Unavailable"]) {
+    assert.strictEqual(isDigestNotRunStatus(status), true, status)
+    assert.strictEqual(digestRan({ status }), false, status)
+  }
+  assert.strictEqual(digestStatusLabel(" MISSED "), digestStatusLabel("missed"))
+  assert.strictEqual(digestStatusLabel("finished"), "finished")
+  assert.strictEqual(digestRan({ status: "finished" }), true)
+  assert.strictEqual(digestTemplateName("morning"), "Morning digest")
+
+  // A respelled result status is stored canonically, with an
+  // unknown status kept exactly as written.
+  const row = {
+    cursor: 1, runId: "digest-run-1", workflowId: "wf-digest", workflowVersionId: "v1",
+    templateVersion: "hosted-digest-1", scheduledAt: "2026-12-01T08:00:00.000Z",
+    source: { id: "src-1" }, startedAt: "2026-12-01T08:00:01.000Z",
+    completedAt: "2026-12-01T08:00:05.000Z", output: null, error: null,
+  }
+  assert.strictEqual((try parseDigestResult({ ...row, status: " Cancelled " })).status, "cancelled")
+  assert.strictEqual((try parseDigestResult({ ...row, status: "finished" })).status, "finished")
+
+  // A respelled occurrence status reads as the not-run state
+  // it names; unavailable still needs the hosted-digest flag,
+  // and an unknown status still reads as no occurrence.
+  const occurrence = { text: "The scheduled time was missed.", scheduledAt: "2026-12-01T08:00:00.000Z" }
+  assert.strictEqual(workflowOccurrenceNotRun({ ...occurrence, status: " MISSED " })?.status, "missed")
+  assert.strictEqual(workflowOccurrenceNotRun({ ...occurrence, status: "Unavailable" }), undefined)
+  assert.strictEqual(workflowOccurrenceNotRun({ ...occurrence, status: "Unavailable" }, true)?.status, "unavailable")
+  assert.strictEqual(workflowOccurrenceNotRun({ ...occurrence, status: "finished" }, true), undefined)
+
+  // A respelled revoked source state pauses the loop instead
+  // of reading as current.
+  const loop: DigestLoop = {
+    id: "wf-digest", versionId: "v1", name: "Morning digest", active: true, removed: false,
+    spec: { version: 1, template: "morning", sourceId: "src-1", sourceRevision: "a".repeat(64), timeZone: "UTC", localTime: "07:30", enabled: true },
+    sourceState: "Revoked" as DigestLoop["sourceState"],
+  }
+  assert.strictEqual(digestLoopState(loop, [], Date.UTC(2026, 11, 1)), "Source revoked — renew to resume")
+
+  // The hosted protocol reads respelled provider, kind,
+  // template and source-state words canonically, and a
+  // respelled refusal code still names the unsaved source.
+  const request: WorkflowRequest = (path, body) => effect {
+    if (path === "/api/workflow/hosted/sources" && body !== undefined) {
+      throw workflowHttpError(409, { code: "hosted-source-not-saved", mutationId: "mut-1" })
+    }
+    if (path === "/api/workflow/hosted/sources") {
+      return { sources: [{
+        id: "src-1", revision: "rev-1", kind: "Tasks", label: "Tasks",
+        observedAt: "2026-12-01T00:00:00.000Z", expiresAt: "2027-01-01T00:00:00.000Z", revoked: false,
+        live: { provider: "Native", ownerId: "owner-1", agentId: "agent-1", installationId: "install-1", enrollmentId: "enroll-1", sourceId: "src-1", revision: "b".repeat(64) },
+      }, {
+        id: "src-2", revision: "rev-2", kind: "Email", label: "Mail",
+        observedAt: "2026-12-01T00:00:00.000Z", expiresAt: "2027-01-01T00:00:00.000Z", revoked: false,
+        live: { provider: "Google", accountId: "acct-1", accountRevision: "c".repeat(64), kind: "Calendar", windowHours: 24, maxItems: 10, calendarId: "cal-1" },
+      }] }
+    }
+    if (path === "/api/workflow/hosted/loops") {
+      return { loops: [{
+        id: "wf-digest", versionId: "v1", name: "Morning digest", active: true, removed: false,
+        spec: { ...preset, template: "EVENING" }, sourceState: "Revoked",
+      }] }
+    }
+    if (path === "/api/workflow/hosted/live-accounts") {
+      return { accounts: [{ accountId: "acct-1", accountRevision: "c".repeat(64), label: "Mail", kinds: ["Email", "CALENDAR"] }] }
+    }
+    throw workflowHttpError(404, { error: "not found" })
+  }
+  const protocol = hostedDigestProtocol(request)
+  const sources = try protocol.sources()
+  assert.strictEqual(sources[0]?.kind, "tasks")
+  assert.strictEqual(sources[0]?.live?.provider, "native")
+  assert.strictEqual(sources[1]?.kind, "email")
+  assert.strictEqual(sources[1]?.live?.provider, "google")
+  const loops = try protocol.loops()
+  assert.strictEqual(loops[0]?.spec.template, "evening")
+  assert.strictEqual(loops[0]?.sourceState, "revoked")
+  const accounts = try protocol.liveAccounts()
+  assert.deepStrictEqual(accounts[0]?.kinds, ["email", "calendar"])
+  const refused = try Effect.flip(protocol.mutate("sources", { id: "mut-1" }))
+  assert.strictEqual(refused._tag, "HostedSourceRejected")
+})
