@@ -604,3 +604,36 @@ it.live('projectMcpSchema partitions wire and instruction constraints and McpSer
     assert.strictEqual(afterStop[0]?.status, "disconnected")
   })
 }), 30_000)
+
+it.live('connectAll discovers independent MCP servers concurrently so one slow server does not block the rest (spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider")', () => scoped(effect {
+  const slow = try acquireRelease(tryPromise((signal) => startServer(signal)), (entry) => promise(() => entry.stop()))
+  const fast = try acquireRelease(tryPromise((signal) => startServer(signal)), (entry) => promise(() => entry.stop()))
+  let releaseSlow = (): void => undefined
+  const slowGate = new Promise<void>((resolve) => { releaseSlow = resolve })
+  const slowFetch: typeof fetch = async (...args) => {
+    await slowGate
+    return fetch(...args)
+  }
+  const service = McpService.create({
+    servers: {
+      slow: { transport: "HttpTransport", url: slow.connection.url.toString(), fetch: slowFetch },
+      fast: { transport: "HttpTransport", url: fast.connection.url.toString(), fetch: fast.connection.fetch },
+    },
+    allowLocalHttp: true,
+  })
+  const connecting = service.connectAll()
+  let fastStatus = ""
+  for (let attempt = 0; attempt < 250 && fastStatus !== "connected"; attempt++) {
+    try tryPromise(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    fastStatus = service.getServers().find((entry) => entry.server.serverId === "fast")?.status ?? ""
+  }
+  const slowStatusWhileGated = service.getServers().find((entry) => entry.server.serverId === "slow")?.status
+  releaseSlow()
+  const snapshots = try tryPromise(() => connecting)
+  try tryPromise(() => service.stop())
+  try Effect.try(() => {
+    assert.strictEqual(fastStatus, "connected")
+    assert.notStrictEqual(slowStatusWhileGated, "connected")
+    assert.deepStrictEqual(snapshots.map((entry) => [entry.server.serverId, entry.status]), [["slow", "connected"], ["fast", "connected"]])
+  })
+}), 30_000)
