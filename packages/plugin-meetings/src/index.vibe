@@ -131,14 +131,22 @@ export function createMeetingsPlugin(): AgentPlugin {
         !isMobileHostEnv(env as Record<string, string | undefined>),
     },
     init: async (_config, runtime) => {
-      const found = serviceOf(runtime, meetingsServiceKey)
-      if (found instanceof MeetingService) boundService = found
+      try {
+        const found = serviceOf(runtime, meetingsServiceKey)
+        if (found instanceof MeetingService) boundService = found
+      } catch {
+        boundService = undefined
+      }
     },
     dispose: async (runtime) => {
-      const found = serviceOf(runtime, meetingsServiceKey)
-      if (found instanceof MeetingService) {
-        await found.stop()
-        if (boundService === found) boundService = undefined
+      try {
+        const found = serviceOf(runtime, meetingsServiceKey)
+        if (found instanceof MeetingService) {
+          await found.stop()
+          if (boundService === found) boundService = undefined
+        }
+      } catch {
+        boundService = undefined
       }
     },
   }
