@@ -1,0 +1,12 @@
+// spec/health/index.md, "Story: Review recorded sleep and device activity"
+import { assert, it } from "@effect/vitest"
+import { parseKinds } from "../src/routes.vibe"
+
+it('reads a summary kind however its name is capitalised (spec/health/index.md, "Story: Review recorded sleep and device activity")', () => {
+  assert.deepStrictEqual(parseKinds("Sleep"), ["SleepInterval"])
+  assert.deepStrictEqual(parseKinds("SLEEP_INTERVAL"), ["SleepInterval"])
+  assert.deepStrictEqual(parseKinds("ActivityInterval"), ["ActivityInterval"])
+  assert.deepStrictEqual(parseKinds("screen"), ["ScreenInterval"])
+  assert.deepStrictEqual(parseKinds("ALL"), ["SleepInterval", "ScreenInterval", "ActivityInterval"])
+  assert.strictEqual(parseKinds("bogus"), undefined)
+})
