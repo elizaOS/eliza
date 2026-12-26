@@ -154,14 +154,14 @@ export effect function createScanDocument(options: ScanDocumentOptions = {}) {
     if (!allowsScanPage({ format: formats[image.type] ?? "ScanUnsupported", bytes: image.size, ...size })) throw new ScanDocumentRefused({ reason: "page" })
     const page: ScanPage = { id: try nextNumber(), image, textLayer: null }
     try edit((current) => index === undefined ? [...current, page]
-      : index >= 0 && index < current.length ? current.map((old, at) => (at === index ? page : old)) : undefined)
+      : Number.isInteger(index) && index >= 0 && index < current.length ? current.map((old, at) => (at === index ? page : old)) : undefined)
     return page
   }
 
   effect function move(index: number, delta: -1 | 1) {
     return try edit((current) => {
       const target = index + delta
-      if (index < 0 || target < 0 || index >= current.length || target >= current.length) return undefined
+      if (!Number.isInteger(index) || index < 0 || target < 0 || index >= current.length || target >= current.length) return undefined
       const next = [...current]
       next[index] = current[target]
       next[target] = current[index]
@@ -171,7 +171,7 @@ export effect function createScanDocument(options: ScanDocumentOptions = {}) {
 
   effect function remove(index: number): ScanPage!ScanDocumentRefused {
     const before = try Ref.get(pages)
-    try edit((current) => (index >= 0 && index < current.length ? current.filter((_, at) => at !== index) : undefined))
+    try edit((current) => (Number.isInteger(index) && index >= 0 && index < current.length ? current.filter((_, at) => at !== index) : undefined))
     return before[index] as ScanPage
   }
 
