@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedPostTimeout } from "../src/authorization.egress.vibe"
+
+it("NaN post timeout falls back to no bound", () => {
+  assert.strictEqual(boundedPostTimeout(Number.NaN), undefined)
+  assert.strictEqual(boundedPostTimeout(Number.POSITIVE_INFINITY), undefined)
+  assert.strictEqual(boundedPostTimeout(undefined), undefined)
+  assert.strictEqual(boundedPostTimeout(5000), 5000)
+})
