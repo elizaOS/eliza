@@ -475,9 +475,17 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
       const removed = try changed(event)
       if (piiChanged) notifyPiiChange()
       const directory = directoryOf(catalog[id])
-      for (const file of files.get(id) ?? []) (fs.remove(path.join(directory, file.path)) catch () => undefined)
+      for (const file of files.get(id) ?? []) {
+        (fs.remove(path.join(directory, file.path)) catch () => undefined)
+        (fs.remove(path.join(directory, `${file.path}.part`)) catch () => undefined)
+      }
       files.delete(id)
-      if (catalog[id].source.kind === "bundle") (fs.remove(directory, { recursive: true }) catch () => undefined)
+      const source = catalog[id].source
+      if (source.kind === "bundle") {
+        (fs.remove(directory, { recursive: true }) catch () => undefined)
+      } else {
+        for (const file of source.files) (fs.remove(path.join(directory, `${file.path}.part`)) catch () => undefined)
+      }
       return removed
     })),
     verifyAssignments: () => lock.withPermits(1)(effect {
