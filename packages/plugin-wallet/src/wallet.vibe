@@ -790,12 +790,17 @@ function walletOperations(
       const chain = try signer(open.net, intent.account)
       return try ensuring(effect {
         const asset: WalletAsset = open.terms.asset === "native" ? { kind: "native" } : { kind: "token", address: open.terms.asset }
+        const transfer: AssetTransfer = { asset, recipient: open.terms.recipient, atomicUnits: open.terms.atomicUnits }
+        const quoted = try reach(() => chain.quote(transfer))
+        if (!operationPolicyAllows(open.net, open.terms, quoted)) {
+          throw new WalletRefused({ reason: "The recipient or the network fee is outside this wallet's limits." })
+        }
         const terms: Terms = {
           facts: { asset, symbol: open.net.nativeSymbol, decimals: open.net.nativeDecimals },
-          transfer: { asset, recipient: open.terms.recipient, atomicUnits: open.terms.atomicUnits },
+          transfer,
           amount: shownUnits(open.terms.atomicUnits, open.net.nativeDecimals),
         }
-        return try submit({ net: open.net, terms, quoted: open.quoted, run: open.run, service: open.service }, chain)
+        return try submit({ net: open.net, terms, quoted, run: open.run, service: open.service }, chain)
       }, sync(() => chain.close()))
     })
   }
