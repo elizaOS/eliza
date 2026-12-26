@@ -1,6 +1,80 @@
 // spec/core/accountBridges.md, "Story: Install and clear shared account-selection contracts"; spec/core/accountBridges.md, "Each bridge slot preserves the last installed object identity"
 import { deleteAmbientSlot, getAmbientSlot, setAmbientSlot } from "./ambient-context.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function poolText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+const POOL_FIELDS = new Set(["providerId", "accountId", "sessionKey", "strategy", "agentType", "model", "exclude", "accountIds", "source", "id", "leaseId", "sessionKeyHash", "category", "fromAccountId", "toAccountId"])
+
+export function poolValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string): unknown {
+  // Keys read however they are spelled; only the identifier fields above
+  // are canonicalised as values, every other string round-trips verbatim
+  // (whitespace, line breaks, ZWNJ/ZWJ included). Non-plain values pass
+  // through, cycles/shared references stay shared via the memo, colliding keys keep the first value,
+  // and __proto__ lands as an own property. No depth cap: the memo, not a
+  // depth limit, is what bounds the walk.
+  if (typeof value === "string") return field !== undefined && POOL_FIELDS.has(field) ? poolText(value) : value
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(poolValue(item, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const name = poolText(key)
+      if (Object.hasOwn(plain, name)) continue
+      Object.defineProperty(plain, name, { value: poolValue(item, seen, name), enumerable: true, writable: true, configurable: true })
+    }
+    return plain
+  }
+  return value
+}
+
+// Identity is contractual ("Each bridge slot preserves the last installed
+// object identity"), so canonicalisation wraps the methods in place on
+// the installed object itself: no spread copy, prototype methods and
+// getters survive, and each original runs with `this` bound to the bridge.
+const wrappedBridges = new WeakSet<object>()
+
+function wrapAnthropicBridge(bridge: AnthropicAccountPoolBridge): AnthropicAccountPoolBridge {
+  if (wrappedBridges.has(bridge)) return bridge
+  wrappedBridges.add(bridge)
+  const select = bridge.selectAnthropicSubscription
+  const token = bridge.getAccessToken
+  const invalid = bridge.markInvalid
+  const limited = bridge.markRateLimited
+  bridge.selectAnthropicSubscription = async (opts) => { const found = await select.call(bridge, opts === undefined ? opts : poolValue(opts) as typeof opts); return found === null ? found : poolValue(found) as typeof found }
+  bridge.getAccessToken = (providerId, accountId) => token.call(bridge, poolText(providerId) as typeof providerId, poolText(accountId))
+  bridge.markInvalid = (accountId, detail) => invalid.call(bridge, poolText(accountId), detail)
+  bridge.markRateLimited = (accountId, untilMs, detail) => limited.call(bridge, poolText(accountId), untilMs, detail)
+  return bridge
+}
+
+function wrapCodingBridge(bridge: CodingAgentSelectorBridge): CodingAgentSelectorBridge {
+  if (wrappedBridges.has(bridge)) return bridge
+  wrappedBridges.add(bridge)
+  const describe = bridge.describe
+  const select = bridge.select
+  const limited = bridge.markRateLimited
+  const reauth = bridge.markNeedsReauth
+  const usage = bridge.recordUsage
+  bridge.describe = () => poolValue(describe.call(bridge)) as ReturnType<CodingAgentSelectorBridge["describe"]>
+  bridge.select = async (agentType, opts) => { const found = await select.call(bridge, poolText(agentType), opts === undefined ? opts : poolValue(opts) as typeof opts); return found === null ? found : poolValue(found) as typeof found }
+  bridge.markRateLimited = (providerId, accountId, untilMs, detail) => limited.call(bridge, poolText(providerId), poolText(accountId), untilMs, detail)
+  bridge.markNeedsReauth = (providerId, accountId, detail) => reauth.call(bridge, poolText(providerId), poolText(accountId), detail)
+  bridge.recordUsage = (providerId, accountId, result) => usage.call(bridge, poolText(providerId), poolText(accountId), poolValue(result) as typeof result)
+  return bridge
+}
+
 function installedBridge<B>(key: symbol): B | null {
   return (getAmbientSlot(key) as B | undefined) ?? null
 }
@@ -39,7 +113,7 @@ export function getAnthropicAccountPoolBridge(): AnthropicAccountPoolBridge | nu
 }
 
 export function setAnthropicAccountPoolBridge(bridge: AnthropicAccountPoolBridge | null): void {
-  installBridge(ANTHROPIC_ACCOUNT_POOL_BRIDGE_SYMBOL, bridge)
+  installBridge(ANTHROPIC_ACCOUNT_POOL_BRIDGE_SYMBOL, bridge === null ? bridge : wrapAnthropicBridge(bridge))
 }
 
 export const CODING_AGENT_SELECTOR_BRIDGE_SYMBOL: unique symbol = Symbol.for(
@@ -127,7 +201,7 @@ export function getCodingAgentSelectorBridge(): CodingAgentSelectorBridge | null
 }
 
 export function setCodingAgentSelectorBridge(bridge: CodingAgentSelectorBridge | null): void {
-  installBridge(CODING_AGENT_SELECTOR_BRIDGE_SYMBOL, bridge)
+  installBridge(CODING_AGENT_SELECTOR_BRIDGE_SYMBOL, bridge === null ? bridge : wrapCodingBridge(bridge))
 }
 
 export interface AccountPoolBrokerLastLease {
