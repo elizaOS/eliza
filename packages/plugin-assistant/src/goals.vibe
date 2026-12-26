@@ -8,7 +8,7 @@ import { noteOwnerAnswer } from "./escalation.vibe"
 import { liveReminders, namedAmong, reminderWhen } from "./reminders.vibe"
 import { GoalRequest } from "./requests.schema.vibe"
 import { listRoutines, routineTimes } from "./routines.vibe"
-import { currentTodos, renderTodos } from "./todos.vibe"
+import { currentTodos, plain, renderTodos } from "./todos.vibe"
 import { wallText } from "./time.vibe"
 import { ownerClockAt } from "./timezone.vibe"
 
@@ -20,7 +20,7 @@ const progresses = { on_track: "OnTrack", at_risk: "AtRisk", needs_attention: "N
 const slotNames = { morning: 1, evening: 2, weekly: 3 } as const
 const slotCron: Readonly<Record<number, string>> = { 1: "0 9 * * *", 2: "0 18 * * *", 3: "0 9 * * 1" }
 const statusWord = (status: GoalStatus) => status.replace("Goal", "").toLowerCase()
-const titleKey = (title: string) => title.trim().toLowerCase()
+const titleKey = plain
 
 schema LogEntry {
   at: number
