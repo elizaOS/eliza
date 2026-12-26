@@ -30,7 +30,8 @@ module browser {
   }
 }
 import { assert, it } from "@effect/vitest"
-import { FilesVolume } from "../src/storage/volume.vibe"
+import type { ElizaFilesPlugin } from "@elizaos/os-bridges"
+import { FilesVolume, nativeVolume } from "../src/storage/volume.vibe"
 import { deletePlan, indexedLibrary, LibraryFailed, LibraryStore, type LibraryRow } from "../src/storage/library.vibe"
 import { importLibraryFile, libraryVolume, librarySelections } from "../src/storage/library-volume.vibe"
 import { importLibraryFolder, saveWorkflowAttachment, workflowFiles } from "../src/storage/library-workflow.vibe"
@@ -281,4 +282,20 @@ it.effect('Refuse an image before it can exhaust the device (spec/files/images.m
   assert.isFalse(pageSetAdmitted(Array.from({ length: 21 }, () => ({ type: "image/png", size: 10 }))))
   assert.deepEqual(fittedSize(4096, 2048), { width: 2048, height: 1024 })
   assert.deepEqual(fittedSize(40, 20), { width: 40, height: 20 })
+})
+
+it.effect('A capped native query without a truncated flag is not complete (spec/files/requests.md, "An empty or complete claim needs a full, known listing")', effect () => {
+  const entry = (at: number) => ({ path: `Download/f${at}.txt`, name: `f${at}.txt`, directory: false, mimeType: "text/plain", size: 1, modified: 1 })
+  const replying = (count: number, truncated?: boolean) => ({
+    storageQuery: async () => ({ status: "ready", ...(truncated === undefined ? {} : { truncated }), entries: Array.from({ length: count }, (_, at) => entry(at)) }),
+  }) as unknown as ElizaFilesPlugin
+  effect function completeOf(plugin: ElizaFilesPlugin): boolean!!FilesVolume {
+    const volume = try FilesVolume
+    return (try volume.query({})).complete
+  }
+  assert.deepEqual([
+    try Effect.provide(completeOf(replying(500)), nativeVolume(replying(500))),
+    try Effect.provide(completeOf(replying(499)), nativeVolume(replying(499))),
+    try Effect.provide(completeOf(replying(500, false)), nativeVolume(replying(500, false))),
+  ], [false, true, true])
 })
