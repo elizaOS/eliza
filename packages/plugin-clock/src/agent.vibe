@@ -87,11 +87,21 @@ type AlarmOp = "update" | "toggle" | "snooze" | "dismiss" | "delete"
 
 function alarmTarget(alarms: readonly Alarm[], target: AlarmTarget, op: AlarmOp): Alarm | undefined {
   const id = givenInt(target.id)
-  if (id !== undefined) return alarms.find((alarm) => alarm.id === id)
-  if (op === "update") return alarms.length === 1 ? alarms[0] : undefined
+  if (op === "update") {
+    if (id !== undefined) return alarms.find((alarm) => alarm.id === id)
+    return alarms.length === 1 ? alarms[0] : undefined
+  }
   const label = givenText(target.label)?.toLowerCase()
   const hour = givenInt(target.hour)
   const minute = givenInt(target.minute)
+  if (id !== undefined) {
+    const named = alarms.find((alarm) => alarm.id === id)
+    if (named === undefined) return undefined
+    if (label !== undefined && named.label.toLowerCase() !== label) return undefined
+    if (hour !== undefined && (named.hour !== hour || named.minute !== (minute ?? 0))) return undefined
+    if (hour === undefined && minute !== undefined && named.minute !== minute) return undefined
+    return named
+  }
   if (hour === undefined && minute !== undefined) return undefined
   if (label !== undefined || hour !== undefined) {
     const named = alarms.filter((alarm) => (label === undefined || alarm.label.toLowerCase() === label)
@@ -117,7 +127,8 @@ function timerTarget(timers: readonly Timer[], target: TimerTarget, op: TimerOp)
   if (id !== undefined) return timers.find((timer) => timer.id === id)
   const label = givenText(target.label)?.toLowerCase()
   if (label !== undefined) {
-    const named = timers.filter((timer) => live(timer) && timer.label.toLowerCase() === label)
+    const readyOk = op === "cancel" || op === "reset" || op === "add_time"
+    const named = timers.filter((timer) => (live(timer) || readyOk) && timer.label.toLowerCase() === label)
     return named.length === 1 ? named[0] : undefined
   }
   const ringing = timers.filter((timer) => timer.status === "Ringing")
@@ -244,7 +255,11 @@ effect function pinCity<R>(keeper: ClockKeeper, asked: CityAsked & { readonly id
   const pinned = (try keeper.snapshot()).world.cities.flatMap((id) => cityById(id) ?? [])
   const query = queryOf(asked)
   const id = givenInt(asked.id)
-  const city = id !== undefined ? cityById(id) : op === "remove_city" ? pinned.find((entry) => entry.city.toLowerCase() === query.toLowerCase() || entry.timeZone.toLowerCase() === query.toLowerCase()) ?? findCity(query) : findCity(query)
+  const zoned = pinned.filter((entry) => entry.timeZone.toLowerCase() === query.toLowerCase())
+  const city = id !== undefined ? cityById(id) : op === "remove_city"
+    ? pinned.find((entry) => entry.city.toLowerCase() === query.toLowerCase())
+      ?? (zoned.length === 1 ? zoned[0] : zoned.length > 1 ? undefined : findCity(query))
+    : findCity(query)
   if (city === undefined) return refused(`Could not recognize the city "${query}" in Clock's city list.`)
   const intent: WorldIntent = { type: op === "add_city" ? "addCity" : "removeCity", cityId: city.id }
   const after = keeper.world(intent) catch () => undefined
