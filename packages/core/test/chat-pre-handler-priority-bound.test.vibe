@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedChatPreHandlerPriority } from "../src/runtime/chat-pre-handler-registry.vibe"
+
+it("NaN pre-handler priority falls back to the default", () => {
+  assert.strictEqual(boundedChatPreHandlerPriority(Number.NaN, 0), 0)
+  assert.strictEqual(boundedChatPreHandlerPriority(Number.POSITIVE_INFINITY, 0), 0)
+  assert.strictEqual(boundedChatPreHandlerPriority(undefined, 0), 0)
+  assert.strictEqual(boundedChatPreHandlerPriority(5, 0), 5)
+})

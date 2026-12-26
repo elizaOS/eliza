@@ -2,6 +2,10 @@
 import { Foreign, foreign, runDetached } from "../edge.vibe"
 import type { ChatPreHandler, ChatPreHandlerContext, ChatPreHandlerResult } from "../types/chat-pre-handler.vibe"
 
+export function boundedChatPreHandlerPriority(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 export class ChatPreHandlerRegistry {
   private readonly byId = new Map<string, ChatPreHandler>()
 
@@ -19,7 +23,7 @@ export class ChatPreHandlerRegistry {
 
   list(): ChatPreHandler[] {
     return [...this.byId.values()].sort(
-      (a, b) => (b.priority ?? 0) - (a.priority ?? 0),
+      (a, b) => boundedChatPreHandlerPriority(b.priority, 0) - boundedChatPreHandlerPriority(a.priority, 0),
     )
   }
 
