@@ -1,0 +1,56 @@
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
+import { assert, it } from "@effect/vitest"
+import { McpService, mcpConnectId, mcpConnectText } from "../src/service.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(mcpConnectText("\u200b"), undefined)
+  assert.strictEqual(mcpConnectText("\u2800"), undefined)
+  assert.strictEqual(mcpConnectText("\uFFFC"), undefined)
+  assert.strictEqual(mcpConnectText("\u{16FE4}"), undefined)
+  assert.strictEqual(mcpConnectText("\u11A7"), undefined)
+  assert.strictEqual(mcpConnectText("\u11FF"), undefined)
+  assert.strictEqual(mcpConnectText("\u0301"), undefined)
+  assert.strictEqual(mcpConnectText("\uFFFF"), undefined)
+  assert.strictEqual(mcpConnectText("\uD800"), undefined)
+  assert.strictEqual(mcpConnectText("\uE000"), undefined)
+  assert.strictEqual(mcpConnectText("\u0378"), undefined)
+  assert.strictEqual(mcpConnectText("e\u0301"), "e\u0301")
+  assert.strictEqual(mcpConnectText("report\u200b"), "report")
+  assert.strictEqual(mcpConnectText("Ana \u0301"), "Ana")
+  assert.strictEqual(mcpConnectText("status"), "status")
+  assert.strictEqual(mcpConnectText("class"), "class")
+  assert.strictEqual(mcpConnectText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(mcpConnectText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(mcpConnectText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("connect no MCP server by a blank-rendering server id", () => {
+  assert.strictEqual(mcpConnectId("server-1"), "server-1")
+  assert.strictEqual(mcpConnectId("\u200b"), undefined)
+  assert.strictEqual(mcpConnectId("server\u200b-1"), undefined)
+  assert.strictEqual(mcpConnectText("connected"), "connected")
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(mcpConnectText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(mcpConnectText("hello \u{E0100}"), "hello")
+  assert.strictEqual(mcpConnectText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(mcpConnectText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(mcpConnectText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(mcpConnectText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(mcpConnectText("\u180B"), undefined)
+  assert.strictEqual(mcpConnectText("\u034F"), undefined)
+})
+
+it("a blank-id server can still be disconnected", async () => {
+  const service = McpService.create({ servers: { "\u200bsrv": { transport: "StdioTransport", command: "node", args: [], env: {}, enabled: true, serverEpoch: 1 } } as never })
+  assert.strictEqual(await service.connect("\u200bsrv"), undefined)
+  const entries = (service as never as { entries: Map<string, { status: string; lastError?: string }> }).entries
+  const entry = entries.get("\u200bsrv")
+  assert.ok(entry)
+  entry.status = "connected"
+  entry.lastError = "boom"
+  service.disconnect("\u200bsrv")
+  assert.strictEqual(service.getServers()[0]?.status, "disconnected")
+  assert.strictEqual(service.getServers()[0]?.lastError, undefined)
+})
