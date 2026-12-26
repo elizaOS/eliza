@@ -1,0 +1,26 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { stripHtmlRawTextElements } from "../src/utils/html-raw-text.vibe"
+
+it("Markup after a plaintext element reads as the literal text it is (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.strictEqual(
+    stripHtmlRawTextElements("<p>a</p><plaintext><script>alert(1)</script>hello"),
+    "<p>a</p><plaintext><script>alert(1)</script>hello",
+  )
+  assert.strictEqual(
+    stripHtmlRawTextElements("<plaintext><!--x--><style>p{}</style>"),
+    "<plaintext><!--x--><style>p{}</style>",
+  )
+  assert.strictEqual(
+    stripHtmlRawTextElements("<p>a</p><plaintext><b>hi</b>", { readableText: true }),
+    "<p>a</p><plaintext>&lt;b>hi&lt;/b>",
+  )
+  assert.strictEqual(
+    stripHtmlRawTextElements('<plaintext class="x">a<b', { readableText: true }),
+    "<plaintext>a&lt;b",
+  )
+  assert.strictEqual(
+    stripHtmlRawTextElements("<p>a</p><script>alert(1)</script>bye"),
+    "<p>a</p> bye",
+  )
+})
