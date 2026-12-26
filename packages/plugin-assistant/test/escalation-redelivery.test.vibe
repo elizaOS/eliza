@@ -1,0 +1,30 @@
+// spec/assistant/reminderEscalation.md, "Story: Nudge me again about a reminder I did not answer, never in my quiet hours"; spec/assistant/reminderEscalation.md, "A reminder, nudge or check-in that may have reached the owner is never sent again"
+import { assert, it } from "@effect/vitest"
+import type { UUID } from "@elizaos/core"
+import { deliverReminder, escalateReminder, createReminder, reminderKind } from "../src/reminders.vibe"
+import { escalationKind } from "../src/escalation.vibe"
+import { ports, portsLayer, rowsOf } from "./support/ports.vibe"
+
+const check = (answer: object) => JSON.stringify({ requested: true, clock: "utc", destination: null, alert: "alert", important: false, ...answer })
+const plan = { title: "Call the dentist", due: { kind: "in", minutes: 20 }, destination: null, alert: null }
+
+it.effect("delivering the same firing twice schedules each escalation step once", effect () => {
+  const seen = ports()
+  seen.answers.push(check({}))
+  provide portsLayer(seen) {
+    try createReminder({ plan, messageId: "x1", text: "remind me in 20 minutes to call the dentist", roomId: "room-1" as UUID })
+    try escalateReminder({ op: "escalate", target: "call the dentist", steps: [{ channel: "in_app", afterMinutes: 10 }, { channel: "push", afterMinutes: 30 }] }, "x2")
+    const [reminder] = rowsOf(seen, reminderKind)
+    seen.now += 20 * 60_000
+    try deliverReminder(reminder)
+    seen.now += 60_000
+    try deliverReminder(reminder)
+    const steps = rowsOf(seen, escalationKind)
+    try Effect.try(() => {
+      assert.deepStrictEqual(steps.map((row) => [row.metadata.channel, row.trigger]), [
+        ["in_app", { kind: "once", atIso: new Date(seen.now - 60_000 + 10 * 60_000).toISOString() }],
+        ["push", { kind: "once", atIso: new Date(seen.now - 60_000 + 30 * 60_000).toISOString() }],
+      ])
+    })
+  }
+})

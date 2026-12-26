@@ -15,7 +15,7 @@ const isChannelName = (name: unknown): name is ChannelName => typeof name === "s
 
 const EscalationRecord = Schema.Struct({
   inAppAfter: Schema.Array(Schema.Number), pushAfter: Schema.Array(Schema.Number), quiet: Schemas.QuietHours,
-  quietZone: Schema.String, firedAt: Schema.NullOr(Schema.Number),
+  quietZone: Schema.String, firedAt: Schema.NullOr(Schema.Number), firedRevision: Schema.optionalKey(Schema.Number),
 })
 type EscalationRecord = typeof EscalationRecord.Type
 const decodeRecord = Schema.decodeUnknownOption(EscalationRecord)
@@ -134,15 +134,16 @@ export effect function scheduleEscalation(task: TaskRow) {
   const plan = followupsUnder(planOf(record), intensity, task.metadata.priority === "high")
   const steps = [...plan.inAppAfter.map((minutes) => ["in_app", minutes] as const), ...plan.pushAfter.map((minutes) => ["push", minutes] as const)]
   if (kept === undefined && steps.length === 0) return
-  const firedAt = try (try Facts).now()
-  try writeRecord(recordKey(task.taskId), { ...record, firedAt } satisfies EscalationRecord)
+  const sameFiring = record.firedAt !== null && record.firedRevision === task.revision
+  const firedAt = sameFiring ? record.firedAt : try (try Facts).now()
+  try writeRecord(recordKey(task.taskId), { ...record, firedAt, firedRevision: task.revision } satisfies EscalationRecord)
   const scheduler = try Scheduler
   for (const [channel, minutes] of steps) {
     try scheduler.create({
       kind: escalationKind, ownerVisible: false, promptInstructions: task.promptInstructions,
       trigger: { kind: "once", atIso: new Date(firedAt + minutes * 60_000).toISOString() } as const,
       metadata: { reminderTaskId: task.taskId, channel, firedAt, roomId: task.metadata.roomId ?? null },
-      idempotencyKey: `reminder-escalation:${task.taskId}:${firedAt}:${channel}:${minutes}`,
+      idempotencyKey: `reminder-escalation:${task.taskId}:${task.revision}:${firedAt}:${channel}:${minutes}`,
     })
   }
 }
