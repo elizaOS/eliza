@@ -17,6 +17,9 @@ import type {
 import type { MuteSettlement } from "../../gen/os__voice__cloudSpeech.ts"
 import { muteSettleMs, muteSettlement } from "../../gen/os__voice__cloudSpeech.effect.vibe"
 import { throwStale } from "./definitions/voice.ts"
+import { readVoiceEventWords } from "./voice-words.vibe"
+
+export * from "./voice-words.vibe"
 
 export type * from "./definitions/voice.ts"
 
@@ -365,7 +368,7 @@ export function createCloudStreamingSpeech(input: CloudStreamingSpeechOptions, p
   }
 
   const receive = (raw: CloudStreamEvent) => {
-    const decoded = Schema.decodeUnknownOption(StreamEvent)(raw)
+    const decoded = Schema.decodeUnknownOption(StreamEvent)(readVoiceEventWords(raw))
     if (Option.isNone(decoded) || retired || closingSession || decoded.value.sessionId !== sessionId) return
     const event = decoded.value
     const failure = stale()
