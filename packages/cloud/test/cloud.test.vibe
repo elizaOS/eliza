@@ -14,6 +14,7 @@ import {
   commandFromResponse,
   createCloudClient,
   creditFromSnapshot,
+  decodeClefResult,
   deltaSecondsOf,
   doneFrame,
   EntitlementInvalid,
@@ -688,4 +689,13 @@ it.effect('Speech session, SSE streaming, identity/device sign-out, error decodi
     routes: ["Listed", "/api/v1/models", true, true, true, true],
     secretLeaked: false,
   })
+})
+
+it.effect('A Clef choice answer carries probabilities that add up to the choice it made (spec/cloud/index.md, "Story: Ask for a bounded decision about a browser page")', effect () => {
+  const request = { kind: "choice" as const, goal: "Pick a page", candidates: [{ id: "a", label: "A" }, { id: "b", label: "B" }] }
+  const answer = (choice: string | null, probabilities: Record<string, number>) => ({ status: "ok", model: "clef", kind: "choice", choice, confidence: 0.9, probabilities })
+  assert.strictEqual(decodeClefResult(request, answer("a", { a: 0.9, b: 0.9 })), undefined)
+  assert.strictEqual(decodeClefResult(request, answer("a", { a: 0.6, b: 0.4 }))?.kind, "choice")
+  assert.strictEqual(decodeClefResult(request, answer(null, { a: 0.1, b: 0.1 }))?.kind, "choice")
+  assert.strictEqual(decodeClefResult(request, answer(null, { a: 0.9, b: 0.9 })), undefined)
 })
