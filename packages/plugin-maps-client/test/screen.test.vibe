@@ -4,6 +4,7 @@ import { NOT_DISPATCHED } from "@elizaos/agent"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { TestClock } from "effect/testing"
 import { savedPlaces } from "../src/client/saved-places.vibe"
+import { recognizedMapsCards } from "../src/cards.vibe"
 import { withMapsNavigationRelay } from "../src/client/device-navigation.vibe"
 import {
   Atlas, type GuidanceEnded, type Heard, type LocationGrant, MapsConnection, MapsCredits, MapsReads, cameraSettled, mapTile, MapsGuidance, MapsScreenLocation, MapsScreen, MapsScreenHost,
@@ -751,4 +752,21 @@ it.live(`See the map, show the right copyright for the view, keep only saved pla
       accountReset: ["Stopped", 0, 0],
     })
   }
+})
+
+it.effect("Recognizes a maps handoff card only with an in-range geo URI (spec/maps/navigation.md, \"A valid agent request prepares a route and never turns on guidance itself\")", () => effect {
+  const card = (geoUri: string) => "[MAPSCARD]\n" + JSON.stringify({
+    kind: "handoff",
+    handoffKind: "navigate",
+    place: { name: "Ferry Building", latitude: 37.7955, longitude: -122.3937, provider: "openstreetmap", providerPlaceId: "node/1", categories: [] },
+    geoUri,
+    appleMapsUri: "https://maps.apple.com/?q=Ferry+Building",
+    webUri: "https://www.openstreetmap.org/node/1",
+  }) + "\n[/MAPSCARD]"
+  try Effect.try(() => {
+    assert.strictEqual(recognizedMapsCards(card("geo:37.7955,-122.3937?q=Ferry%20Building")).length, 1)
+    assert.strictEqual(recognizedMapsCards(card("geo:999,999")).length, 0)
+    assert.strictEqual(recognizedMapsCards(card("geo:91,181")).length, 0)
+    assert.strictEqual(recognizedMapsCards(card("geo:1abc")).length, 0)
+  })
 })
