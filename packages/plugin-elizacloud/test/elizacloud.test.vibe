@@ -423,4 +423,25 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
       })
     }),
   )
+
+  it.live('refuses blank text-to-speech text without calling Cloud (spec/elizaCloud/index.md, "Story: See which configured Cloud models can answer my request")', () =>
+    withLoopbackCloud((origin) => ({
+      ELIZAOS_CLOUD_BASE_URL: origin,
+      ELIZAOS_CLOUD_API_KEY: "test-cloud-key",
+    }), (server, runtime) => effect {
+      const refused = (tryPromise({
+        try: () => handleCloudTextToSpeech(runtime, "   "),
+        catch: () => "refused",
+      })) catch (tag) => tag
+      const refusedObject = (tryPromise({
+        try: () => handleCloudTextToSpeech(runtime, { text: "" }),
+        catch: () => "refused",
+      })) catch (tag) => tag
+      try Effect.try(() => {
+        assert.strictEqual(refused, "refused")
+        assert.strictEqual(refusedObject, "refused")
+        assert.isFalse(server.state.seenPaths.includes("/api/v1/voice/tts"))
+      })
+    }),
+  )
 })
