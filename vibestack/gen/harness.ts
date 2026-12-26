@@ -7,8 +7,28 @@ import { fail, type Json, type Types } from "./types.ts";
 export interface Eval { name: string; params: (Param & { from: "state" | "prev" | "emitted" | "pick" })[]; result: Json }
 
 export interface WitnessStep { transition: Transition; args: string[] }
-export const witnessAction = (goal: string) => `eval_witnessStep_${goal}`;
-export const witnessFile = (model: string) => `${model}.witness.qnt`;
+// eslint-disable-next-line no-control-regex
+export function harnessText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function harnessValue(value: unknown): unknown {
+  if (typeof value === "string") return harnessText(value)
+  if (Array.isArray(value)) return value.map((item) => harnessValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[harnessText(key)] = harnessValue(item)
+    return plain
+  }
+  return value
+}
+
+export function harnessName(value: unknown): string {
+  return typeof value === "string" ? harnessText(value) : ""
+}
+
+export const witnessAction = (goal: string) => `eval_witnessStep_${harnessText(goal)}`;
+export const witnessFile = (model: string) => `${harnessText(model)}.witness.qnt`;
 const WITNESS_INDEX = "x2";
 const WITNESS_SENDER = "eval_witnessSender";
 
@@ -20,10 +40,10 @@ const VARS = ["state", "prev", "moved", "last", "lawsHold", "outcome", "emitted"
 /** Every name the harness binds itself, which a spec parameter would hide (TAKEN in gen.ts). */
 export const HARNESS = [...VARS, "fairOn", "init", "settle", "step", "probe", "inv", "Out", "Nothing"];
 
-export const positiveGuardEvaluation = (name: string) => `eval_${name}__0`;
-export const positiveGuardProbe = (name: string) => `eval_${name}__1`;
-export const refusalEvaluation = (name: string) => `eval_${name}__2`;
-export const refusalFile = (model: string) => `${model}.refusal.run.qnt`;
+export const positiveGuardEvaluation = (name: string) => `eval_${harnessText(name)}__0`;
+export const positiveGuardProbe = (name: string) => `eval_${harnessText(name)}__1`;
+export const refusalEvaluation = (name: string) => `eval_${harnessText(name)}__2`;
+export const refusalFile = (model: string) => `${harnessText(model)}.refusal.run.qnt`;
 
 /** Values the simulator tries for a parameter of each scalar type (the proof covers all values). */
 const TRIED: Record<string, string> = { int: "(-1).to(6)", bool: "Set(true, false)", str: 'Set("", "a", "b")' };
