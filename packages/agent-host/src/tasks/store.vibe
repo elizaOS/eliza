@@ -31,7 +31,7 @@ export type TaskStorageStatus = "ok" | "deferred" | "unavailable"
 
 module node {
   import { randomUUID } from "node:crypto"
-  import { closeSync, fstatSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, rmSync, unlinkSync, writeSync } from "node:fs"
+  import { closeSync, fstatSync, fsyncSync, linkSync, lstatSync, openSync, readFileSync, renameSync, rmSync, unlinkSync, writeSync } from "node:fs"
   import { DatabaseSync } from "node:sqlite"
   import { Redacted, Result } from "effect"
   import { ElizaError, validateInteractiveTask, validateTaskEvent, type InteractiveTask, type TaskEvent } from "@elizaos/core"
@@ -106,25 +106,26 @@ module node {
 
   const heldOwners = new Set<string>()
 
-  function holderGone(path: string): boolean {
+  function staleLock(path: string): { dev: number; ino: number } | undefined {
     const status = lstatSync(path)
-    if (!status.isFile()) return false
+    if (!status.isFile()) return undefined
+    const identity = { dev: status.dev, ino: status.ino }
     let holder: unknown
     try {
       holder = JSON.parse(readFileSync(path, "utf8"))
     } catch (error) {
       if (error instanceof SyntaxError) {
-        return Date.now() - status.mtimeMs >= UNPARSEABLE_LOCK_GRACE_MS
+        return Date.now() - status.mtimeMs >= UNPARSEABLE_LOCK_GRACE_MS ? identity : undefined
       }
       throw error
     }
     const field = (name: string): unknown => typeof holder === "object" && holder !== null && name in holder ? (holder as Record<string, unknown>)[name] : undefined
     const [pid, owner, start] = [field("pid"), field("owner"), field("start")]
     if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) {
-      return Date.now() - status.mtimeMs >= UNPARSEABLE_LOCK_GRACE_MS
+      return Date.now() - status.mtimeMs >= UNPARSEABLE_LOCK_GRACE_MS ? identity : undefined
     }
-    if (pid === process.pid) return typeof owner !== "string" || !heldOwners.has(owner)
-    return !processAlive(pid, typeof start === "string" ? start : undefined)
+    if (pid === process.pid) return typeof owner !== "string" || !heldOwners.has(owner) ? identity : undefined
+    return processAlive(pid, typeof start === "string" ? start : undefined) ? undefined : identity
   }
 
   function createLockFile(file: string, path: string, owner: string, payload: string): LockIdentity {
@@ -156,7 +157,7 @@ module node {
   export function takeLock(path: string): LockIdentity | undefined {
     const owner = randomUUID()
     const payload = JSON.stringify({ pid: process.pid, start: processStart(process.pid), owner })
-    for (let attempt = 0; attempt < 2; attempt += 1) {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
         const identity = createLockFile(path, path, owner, payload)
         heldOwners.add(owner)
@@ -164,22 +165,40 @@ module node {
       } catch (error) {
         if (!isError(error, "EEXIST")) throw error
       }
-      let stale: boolean
+      let stale: { dev: number; ino: number } | undefined
       try {
-        stale = holderGone(path)
+        stale = staleLock(path)
       } catch (error) {
         if (isError(error, "ENOENT")) continue
         throw error
       }
-      if (!stale) return undefined
-      const staged = `${path}.${randomUUID()}`
+      if (stale === undefined) return undefined
+      const aside = `${path}.${randomUUID()}.stale`
       try {
-        const identity = createLockFile(staged, path, owner, payload)
-        renameSync(staged, path)
+        renameSync(path, aside)
+      } catch (error) {
+        if (isError(error, "ENOENT")) continue
+        throw error
+      }
+      const moved = lstatSync(aside, { throwIfNoEntry: false })
+      if (moved === undefined || moved.dev !== stale.dev || moved.ino !== stale.ino) {
+        try {
+          linkSync(aside, path)
+        } catch (error) {
+          if (!isError(error, "EEXIST") && !isError(error, "ENOENT")) throw error
+        } finally {
+          rmSync(aside, { force: true })
+        }
+        continue
+      }
+      try {
+        const identity = createLockFile(path, path, owner, payload)
         heldOwners.add(owner)
         return identity
+      } catch (error) {
+        if (!isError(error, "EEXIST")) throw error
       } finally {
-        rmSync(staged, { force: true })
+        rmSync(aside, { force: true })
       }
     }
     return undefined
