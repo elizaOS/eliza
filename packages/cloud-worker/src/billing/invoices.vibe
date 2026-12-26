@@ -171,6 +171,23 @@ function issued(invoice: ProviderInvoiceRead): InvoiceStatus | undefined {
   return invoice.status === null || invoice.status === "draft" ? undefined : invoice.status
 }
 
+// A page that claims more rows follow must name a last row the walk has not
+// already used as its cursor; otherwise the next request repeats a page the
+// provider already answered (or names no row at all) and the walk never ends
+// or silently stops short. Returns the next cursor, null at the last page, or
+// undefined when the page cannot advance the walk.
+export function nextPageCursor(ids: readonly string[], hasMore: boolean, cursor: string | undefined, seen?: ReadonlySet<string>): string | null | undefined {
+  if (!hasMore) return null
+  const last = ids.at(-1)
+  if (last === undefined || last === cursor || seen?.has(last) === true) return undefined
+  return last
+}
+
+export function invoiceCursorHistory(cursor: string): ReadonlyArray<string> | undefined {
+  const history = cursor.split(".")
+  return history.length <= 1000 && history.every((id) => invoiceIdPattern.test(id)) ? history : undefined
+}
+
 function pageLimit(query: URLSearchParams): number | undefined {
   const given = query.get("limit")
   if (given === null) return invoicePageDefault
@@ -184,9 +201,10 @@ effect function pinned(organizationId: string): Subscription!(StoreFailure | Row
   return try store.transaction((tx) => readSubscription(tx, organizationId))
 }
 
-effect function listInvoices(organizationId: string, limit: number, cursor: string | undefined): InvoicePage!(StoreFailure | RowCorrupt | ProviderMissing | ProviderFailed)!(Store | Deployment | HttpClient.HttpClient) {
+effect function listInvoices(organizationId: string, limit: number, history: ReadonlyArray<string>): InvoicePage!(StoreFailure | RowCorrupt | ProviderMissing | ProviderFailed)!(Store | Deployment | HttpClient.HttpClient) {
   const subscription = try pinned(organizationId)
   if (!invoiceVisible(subscription, customerIdOf(subscription))) return { invoices: [], nextCursor: null }
+  const cursor = history.at(-1)
   const listed = try provider({
     method: "GET",
     path: "/v1/invoices",
@@ -196,22 +214,24 @@ effect function listInvoices(organizationId: string, limit: number, cursor: stri
     const status = issued(invoice)
     return status !== undefined && invoice.customer !== null && invoiceVisible(subscription, invoice.customer) ? [summaryOf(invoice, status)] : []
   })
-  const last = listed.data.at(-1)
-  return { invoices, nextCursor: listed.has_more && last !== undefined ? last.id : null }
+  const next = nextPageCursor(listed.data.map((invoice) => invoice.id), listed.has_more, cursor, new Set(history))
+  if (next === undefined) throw new ProviderFailed({ path: "/v1/invoices", status: 200 })
+  return { invoices, nextCursor: next === null ? null : [...history, next].join(".") }
 }
 
 effect function remainingLines(invoiceId: string, after: string): ReadonlyArray<typeof ProviderLine.Type>!(ProviderMissing | ProviderFailed)!(Deployment | HttpClient.HttpClient) {
   const lines: Array<typeof ProviderLine.Type> = []
+  const seen = new Set<string>([after])
   let cursor = after
-  let more = true
-  while (more) {
+  while (true) {
     const page: typeof ProviderLines.Type = try provider({ method: "GET", path: `/v1/invoices/${invoiceId}/lines`, params: [["limit", "100"], ["starting_after", cursor]] }, ProviderLines)
+    const next = nextPageCursor(page.data.map((line) => line.id), page.has_more, cursor, seen)
+    if (next === undefined) throw new ProviderFailed({ path: `/v1/invoices/${invoiceId}/lines`, status: 200 })
     lines.push(...page.data)
-    const last = page.data.at(-1)
-    more = page.has_more && last !== undefined
-    if (last !== undefined) cursor = last.id
+    if (next === null) return lines
+    cursor = next
+    seen.add(cursor)
   }
-  return lines
 }
 
 effect function readInvoice(organizationId: string, invoiceId: string): InvoiceDetail!(StoreFailure | RowCorrupt | ProviderFailed | Refused)!(Store | Deployment | HttpClient.HttpClient) {
@@ -225,9 +245,10 @@ effect function readInvoice(organizationId: string, invoiceId: string): InvoiceD
   const status = issued(invoice)
   if (status === undefined || invoice.customer === null || !invoiceVisible(subscription, invoice.customer)) throw refused("NotFound")
   const embedded = invoice.lines.data
-  const last = embedded.at(-1)
-  const rest = invoice.lines.has_more && last !== undefined
-    ? remainingLines(invoice.id, last.id) catch effect (failure) => match (failure) {
+  const next = nextPageCursor(embedded.map((line) => line.id), invoice.lines.has_more, undefined)
+  if (next === undefined) throw new ProviderFailed({ path: `/v1/invoices/${invoice.id}`, status: 200 })
+  const rest = next !== null
+    ? remainingLines(invoice.id, next) catch effect (failure) => match (failure) {
         when ProviderMissing: throw refused("NotFound");
         default: throw failure;
       }
@@ -259,9 +280,9 @@ function portalLocked(configuration: PortalConfigurationRead, livemode: boolean)
 }
 
 effect function ownedConfiguration(): (PortalConfigurationRead | undefined)!(ProviderMissing | ProviderFailed)!(Deployment | HttpClient.HttpClient) {
+  const seen = new Set<string>()
   let cursor: string | undefined = undefined
-  let more = true
-  while (more) {
+  while (true) {
     const page: typeof PortalConfigurations.Type = try provider({
       method: "GET",
       path: "/v1/billing_portal/configurations",
@@ -269,11 +290,12 @@ effect function ownedConfiguration(): (PortalConfigurationRead | undefined)!(Pro
     }, PortalConfigurations)
     const owned = page.data.find((configuration: PortalConfigurationRead) => configuration.metadata?.[portalConfigurationKey] === portalConfigurationVersion)
     if (owned !== undefined) return owned
-    const last = page.data.at(-1)
-    more = page.has_more && last !== undefined
-    cursor = last?.id
+    const next = nextPageCursor(page.data.map((configuration) => configuration.id), page.has_more, cursor, seen)
+    if (next === undefined) throw new ProviderFailed({ path: "/v1/billing_portal/configurations", status: 200 })
+    if (next === null) return undefined
+    cursor = next
+    seen.add(cursor)
   }
-  return undefined
 }
 
 effect function lockedConfiguration(): string!(ProviderMissing | ProviderFailed)!(Deployment | HttpClient.HttpClient) {
@@ -314,8 +336,9 @@ export const routes: ReadonlyArray<Route> = [
       if (signed === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
       const limit = pageLimit(context.query)
       const cursor = context.query.get("cursor") ?? undefined
-      if (limit === undefined || (cursor !== undefined && !invoiceIdPattern.test(cursor))) throw refused("InvalidRequest")
-      return json(try listInvoices(signed.organizationId, limit, cursor))
+      const history = cursor === undefined ? [] : invoiceCursorHistory(cursor)
+      if (limit === undefined || history === undefined) throw refused("InvalidRequest")
+      return json(try listInvoices(signed.organizationId, limit, history))
     }
   },
   {
