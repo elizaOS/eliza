@@ -30,8 +30,9 @@ export function unlinked(code: GoogleLinkFault): Extract<GoogleLink, { readonly 
   return { connected: false, code }
 }
 
-function named(text: string | undefined): string | undefined {
-  return text?.trim() || undefined
+export function named(text: string | undefined): string | undefined {
+  const trimmed = text?.trim()
+  return trimmed !== undefined && trimmed.replace(/[\u200b-\u200d\ufeff]/g, "").trim() !== "" ? trimmed : undefined
 }
 
 effect function identityOf(google: GoogleProfile, reply: typeof ServerCodeReply.Type, audience: "browser" | "native") {
