@@ -1,0 +1,35 @@
+// spec/discord/index.md, "Outbound payload limits enforce message length and attachment bounds"
+import { assert, it } from "@effect/vitest"
+import { reconcileStrandedStatusReactions } from "../src/messaging.vibe"
+
+it.effect("startup reconcile counts only reactions actually removed and scans each channel once", () => effect {
+  const now = 1_000_000
+  const failing = try promise(() => reconcileStrandedStatusReactions({
+    channelIds: ["c1", "c1"],
+    now,
+    fetchRecent: async () => [{
+      id: "m1",
+      createdTimestamp: now - 1000,
+      hasBotReaction: (emoji: string) => emoji === "👀",
+      removeBotReaction: async () => { throw new Error("missing permissions") },
+    }],
+    isPending: () => false,
+  }))
+  const removed: string[] = []
+  const succeeding = try promise(() => reconcileStrandedStatusReactions({
+    channelIds: ["c1", "c1"],
+    now,
+    fetchRecent: async () => [{
+      id: "m1",
+      createdTimestamp: now - 1000,
+      hasBotReaction: (emoji: string) => emoji === "👀",
+      removeBotReaction: async (emoji: string) => { removed.push(emoji) },
+    }],
+    isPending: () => false,
+  }))
+  try Effect.try(() => {
+    assert.deepStrictEqual(failing, { scannedChannels: 1, scannedMessages: 1, reconciledReactions: 0 })
+    assert.deepStrictEqual(succeeding, { scannedChannels: 1, scannedMessages: 1, reconciledReactions: 1 })
+    assert.deepStrictEqual(removed, ["👀"])
+  })
+})
