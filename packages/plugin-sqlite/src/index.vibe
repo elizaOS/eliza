@@ -346,7 +346,7 @@ export const sqlitePlugin: Plugin = {
   databaseBackends: ["sqlite"],
   adapter: async (agentId: UUID, settings: Record<string, string>): Promise<IDatabaseAdapter> => {
     const dbPath = settings.SQLITE_DATABASE_PATH ?? ""
-    const processKey = settings.SQLITE_PROCESS_KEY ?? "eliza-sqlite-host"
+    const processKey = settings.SQLITE_PROCESS_KEY?.trim() || "eliza-sqlite-host"
     const parsedGen = Number(settings.SQLITE_LEASE_GENERATION ?? "1")
     const leaseGeneration = Number.isSafeInteger(parsedGen) && parsedGen > 0 ? parsedGen : 1
     return createSqliteAdapter({ path: dbPath, agentId, lease: { processKey, leaseGeneration } })
