@@ -42,6 +42,30 @@ function tagRegexes(tagAlternation: string): TagPatterns {
   return cached
 }
 
+// One shared reader for the whole reasoning-tag seam: the text, the tag
+// alternation and the scan index are each read as one whole genuine value
+// before any export touches them. A non-string text reads as the empty text,
+// a non-string, empty or uncompilable alternation reads as no tag names, and
+// a non-finite or non-number index reads as no scan position, instead of
+// crashing the caller or posing through coercion.
+function readReasoningText(value: unknown): string {
+  return typeof value === "string" ? value : ""
+}
+
+function readTagAlternation(value: unknown): string | null {
+  if (typeof value !== "string" || value === "") return null
+  try {
+    tagRegexes(value)
+  } catch {
+    return null
+  }
+  return value
+}
+
+function readFromIndex(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null
+}
+
 export interface TagMatch {
   start: number
 
@@ -123,18 +147,21 @@ export function stripSelfClosingTags(
   text: string,
   tagAlternation: string,
 ): string {
+  const readableText = readReasoningText(text)
+  const alternation = readTagAlternation(tagAlternation)
+  if (alternation === null) return readableText
   let visible = ""
   let cursor = 0
   for (
-    let tag = nextOpenTag(text, 0, tagAlternation);
+    let tag = nextOpenTag(readableText, 0, alternation);
     tag;
-    tag = nextOpenTag(text, tag.end, tagAlternation)
+    tag = nextOpenTag(readableText, tag.end, alternation)
   ) {
     if (!tag.selfClosing) continue
-    visible += text.slice(cursor, tag.start)
+    visible += readableText.slice(cursor, tag.start)
     cursor = tag.end
   }
-  return visible + text.slice(cursor)
+  return visible + readableText.slice(cursor)
 }
 
 function findNextCloseTagNamed(
@@ -166,7 +193,10 @@ export function findNextOpenTag(
   from: number,
   tagAlternation: string,
 ): TagMatch | null {
-  const match = findNextOpenTagNamed(text, from, tagAlternation)
+  const alternation = readTagAlternation(tagAlternation)
+  const index = readFromIndex(from)
+  if (alternation === null || index === null) return null
+  const match = findNextOpenTagNamed(readReasoningText(text), index, alternation)
   return match ? { start: match.start, end: match.end, closing: false } : null
 }
 
@@ -175,7 +205,14 @@ export function findNextCloseTag(
   from: number,
   tagAlternation: string,
 ): TagMatch | null {
-  const match = findNextCloseTagNamed(text, from, tagRegexes(tagAlternation).close)
+  const alternation = readTagAlternation(tagAlternation)
+  const index = readFromIndex(from)
+  if (alternation === null || index === null) return null
+  const match = findNextCloseTagNamed(
+    readReasoningText(text),
+    index,
+    tagRegexes(alternation).close,
+  )
   return match ? { start: match.start, end: match.end, closing: true } : null
 }
 
@@ -231,20 +268,23 @@ export function stripPairedTagBlocks(
   text: string,
   tagAlternation: string,
 ): string {
+  const readableText = readReasoningText(text)
+  const alternation = readTagAlternation(tagAlternation)
+  if (alternation === null) return readableText
   const visible: string[] = []
   let cursor = 0
   let unclosedOuter = false
-  for (const block of tagBlocks(text, tagAlternation)) {
+  for (const block of tagBlocks(readableText, alternation)) {
     const uncovered = block.start >= cursor
     const end = block.exactEnd ?? (!unclosedOuter && uncovered ? block.aliasEnd : undefined)
     if (end === undefined) {
       if (uncovered) unclosedOuter = true
       continue
     }
-    if (uncovered) visible.push(text.slice(cursor, block.start))
+    if (uncovered) visible.push(readableText.slice(cursor, block.start))
     cursor = Math.max(cursor, end)
   }
-  visible.push(text.slice(cursor))
+  visible.push(readableText.slice(cursor))
   return visible.join("")
 }
 
@@ -252,18 +292,20 @@ export function stripUnclosedTagSuffix(
   text: string,
   tagAlternation: string,
 ): string {
-  const open = findNextOpenTag(text, 0, tagAlternation)
-  return open ? text.slice(0, open.start) : text
+  const readableText = readReasoningText(text)
+  const open = findNextOpenTag(readableText, 0, tagAlternation)
+  return open ? readableText.slice(0, open.start) : readableText
 }
 
 const reasoningTags = tagRegexes(REASONING_TAG_ALTERNATION)
 const REASONING_TAG_PREFIX_TEST_RE = new RegExp(`${reasoningTags.open.source}|${reasoningTags.close.source}`, "i")
 
 export function stripReasoningPrefixes(text: string): string {
-  const lastCloseEnd = lastCloseTagEnd(text, REASONING_TAG_ALTERNATION)
-  return lastCloseEnd >= 0 ? text.slice(lastCloseEnd) : text
+  const readableText = readReasoningText(text)
+  const lastCloseEnd = lastCloseTagEnd(readableText, REASONING_TAG_ALTERNATION)
+  return lastCloseEnd >= 0 ? readableText.slice(lastCloseEnd) : readableText
 }
 
 export function hasReasoningResidue(text: string): boolean {
-  return REASONING_TAG_PREFIX_TEST_RE.test(text)
+  return REASONING_TAG_PREFIX_TEST_RE.test(readReasoningText(text))
 }
