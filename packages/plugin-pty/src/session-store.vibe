@@ -175,10 +175,12 @@ module node {
       if (value !== undefined) env[key] = value
     }
     for (const [key, value] of Object.entries(specEnv ?? {})) {
-      if (ALLOWED_SPEC_ENV_KEYS.has(key)) env[key] = value
+      if (ALLOWED_SPEC_ENV_KEYS.has(key) && value !== undefined) env[key] = value
     }
     env.PWD = cwd
-    env.TERM = specEnv?.TERM ?? process.env.TERM ?? "xterm-256color"
+    const specTerm = specEnv?.TERM?.trim()
+    const inheritedTerm = process.env.TERM?.trim()
+    env.TERM = specTerm ? specTerm : inheritedTerm ? inheritedTerm : "xterm-256color"
     return env
   }
 
