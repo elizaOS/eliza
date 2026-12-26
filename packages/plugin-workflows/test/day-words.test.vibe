@@ -1,0 +1,10 @@
+// spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"
+import { assert, it } from "@effect/vitest"
+import { dayWords } from "../src/when.vibe"
+
+it("a day that does not exist is echoed back instead of naming a different day (spec/workflow/lifecycle.md)", () => {
+  assert.strictEqual(dayWords("2026-02-30"), "2026-02-30")
+  assert.strictEqual(dayWords("2026-13-01"), "2026-13-01")
+  assert.strictEqual(dayWords("not-a-day"), "not-a-day")
+  assert.include(dayWords("2026-01-02"), "Jan 2")
+})
