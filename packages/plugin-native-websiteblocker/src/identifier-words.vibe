@@ -1,0 +1,53 @@
+// spec/nativeWebsiteblocker/index.md, "Story: See which websites my device is actually blocking"; spec/nativeWebsiteblocker/index.md, "A block is authorized only by the selected engine and its normalized domain scope"
+//
+// One reader for the native website-blocker domain words:
+// the domains a block applies to, the candidate and rule
+// domains a block decision matches, and the website lists a
+// status, start or stop reply reports. The surfaces
+// disagreed: applying a block silently dropped a domain that
+// did not normalize while installing the rest, and the
+// normalizer itself passed comma-carrying, percent-encoded,
+// underscore, wildcard and hyphen-edged spellings through to
+// the native side (or decoded them into a different domain),
+// stripped invisible characters into the clean domain they
+// resembled, and rewrote IPv4 fragments such as 127.1 or
+// 01.2.3.4 into a different address; status, start and stop
+// replies reported their website lists unchecked, so a
+// padded, respelled or comma-carrying entry was listed as
+// blocked or allowed exactly as spelled. Domains keep the
+// shipped normalization the producer evidence shows (edge
+// space/tab padding trimmed, case folded, edge dots
+// stripped, unicode dots and IDN names read through URL
+// hostname rules), but a respelled, comma-carrying,
+// percent-encoded, wildcard, underscore or hyphen-edged
+// word is refused where a block is applied and skipped
+// where websites are only listed or matched as rules.
+// Status and permission reply words keep their own handling.
+const asciiPadding = /^[ \t]+|[ \t]+$/g
+// eslint-disable-next-line no-control-regex -- Website domain words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean domain; ZWNJ/ZWJ stay for IDN labels URL hostname rules accept.
+const refusedDomainCharacter = /[\u0000-\u001f\u007f-\u009f\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200b\u200e-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readWebsiteDomainWord(value: unknown): string | undefined {
+  if (typeof value !== "string" || refusedDomainCharacter.test(value)) return undefined
+  const trimmed = value.replace(asciiPadding, "").toLowerCase().replace(/^\.+|\.+$/g, "")
+  if (trimmed === "" || /[\s,\/%*_:?#@[\]\\]/u.test(trimmed)) return undefined
+  const parsed = URL.parse(`https://${trimmed}`)
+  if (parsed === null) return undefined
+  const domain = parsed.hostname.replace(/^\.+|\.+$/g, "")
+  if (domain === "" || domain.length > 253 || domain.includes("..")) return undefined
+  const labels = domain.split(".")
+  for (const label of labels) {
+    if (label === "" || label.length > 63 || !/^[a-z0-9-]+$/.test(label)) return undefined
+    if (label.startsWith("-") || label.endsWith("-")) return undefined
+    if (/^0x[0-9a-f]+$/.test(label)) return undefined
+  }
+  if (labels.every((label) => /^[0-9]+$/.test(label))) {
+    const canonical = labels.length === 4 && labels.every((label) => String(Number(label)) === label && Number(label) <= 255)
+    if (!canonical || domain !== trimmed) return undefined
+  }
+  return domain
+}
+
+export function websiteDomainRefused(value: unknown): boolean {
+  return typeof value === "string" && value.replace(asciiPadding, "") !== "" && readWebsiteDomainWord(value) === undefined
+}
