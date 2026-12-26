@@ -1,0 +1,25 @@
+// spec/imessage/index.md, "iMessage direct and group access differ, and passive connectors send no automatic reply"
+import { assert, it } from "@effect/vitest"
+import { resolveIMessageAccount } from "../src/index.vibe"
+
+function runtimeWith(settings: Record<string, string>, imessage?: Record<string, unknown>) {
+  return {
+    character: { settings: imessage === undefined ? {} : { imessage } },
+    getSetting: (key: string) => settings[key],
+  } as never
+}
+
+it.effect("iMessage account policy reads padded and capitalized values like the service", effect () => {
+  const fromEnv = resolveIMessageAccount(
+    runtimeWith({ IMESSAGE_DM_POLICY: " Open ", IMESSAGE_GROUP_POLICY: " Allowlist " }),
+  )
+  assert.strictEqual(fromEnv.config.dmPolicy, "open")
+  assert.strictEqual(fromEnv.config.groupPolicy, "allowlist")
+  const fromConfig = resolveIMessageAccount(
+    runtimeWith({}, { dmPolicy: "DISABLED", groupPolicy: " pairing " }),
+  )
+  assert.strictEqual(fromConfig.config.dmPolicy, "disabled")
+  assert.strictEqual(fromConfig.config.groupPolicy, undefined)
+  const garbage = resolveIMessageAccount(runtimeWith({ IMESSAGE_DM_POLICY: "everyone" }))
+  assert.strictEqual(garbage.config.dmPolicy, undefined)
+})

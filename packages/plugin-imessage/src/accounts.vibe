@@ -139,12 +139,14 @@ function filterDefined<T extends object>(obj: T): Partial<T> {
 }
 
 function parseDmPolicy(raw: unknown): IMessageAccountConfig["dmPolicy"] | undefined {
-  if (raw === "open" || raw === "allowlist" || raw === "pairing" || raw === "disabled") return raw
+  const normalized = typeof raw === "string" ? raw.trim().toLowerCase() : raw
+  if (normalized === "open" || normalized === "allowlist" || normalized === "pairing" || normalized === "disabled") return normalized
   return undefined
 }
 
 function parseGroupPolicy(raw: unknown): IMessageAccountConfig["groupPolicy"] | undefined {
-  if (raw === "open" || raw === "allowlist" || raw === "disabled") return raw
+  const normalized = typeof raw === "string" ? raw.trim().toLowerCase() : raw
+  if (normalized === "open" || normalized === "allowlist" || normalized === "disabled") return normalized
   return undefined
 }
 
@@ -158,10 +160,15 @@ function mergeIMessageAccountConfig(runtime: IAgentRuntime, accountId: string): 
     dmPolicy: parseDmPolicy(runtime.getSetting("IMESSAGE_DM_POLICY")),
     groupPolicy: parseGroupPolicy(runtime.getSetting("IMESSAGE_GROUP_POLICY")),
   }
-  return {
+  const merged: IMessageAccountConfig = {
     ...filterDefined(envConfig),
     ...filterDefined(baseConfig),
     ...filterDefined(accountConfig),
+  }
+  return {
+    ...merged,
+    dmPolicy: parseDmPolicy(merged.dmPolicy),
+    groupPolicy: parseGroupPolicy(merged.groupPolicy),
   }
 }
 
