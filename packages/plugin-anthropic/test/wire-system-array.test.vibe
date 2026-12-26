@@ -1,0 +1,47 @@
+// spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits"
+import { assert, it } from "@effect/vitest"
+import { resolveSystemAndMessages } from "../src/wire.vibe"
+
+type Options = Parameters<typeof resolveSystemAndMessages>[0]
+
+const resolve = (messages: unknown[]) =>
+  resolveSystemAndMessages({
+    runtime: { character: { name: "Ada", bio: [] } } as unknown as Options["runtime"],
+    params: { system: "Base.", messages } as unknown as Options["params"],
+    anthropicOptions: undefined,
+    cacheControl: undefined,
+    cacheSystem: false,
+    cacheTools: false,
+    cacheTrajectory: false,
+  })
+
+it("system and developer text parts reach the Anthropic system prompt (spec/anthropic/index.md)", () => {
+  const arrayForm = resolve([
+    {
+      role: "system",
+      content: [
+        { type: "text", text: "Array system." },
+        { type: "image", image: "https://example.com/x.png" },
+      ],
+    },
+    { role: "developer", content: [{ type: "text", text: "Dev array." }] },
+    { role: "user", content: "Hi" },
+  ])
+  assert.strictEqual(arrayForm.systemPrompt, "Base.\n\nArray system.\n\nDev array.")
+  assert.deepStrictEqual(arrayForm.messages, [{ role: "user", content: "Hi" }])
+
+  const stringForm = resolve([
+    { role: "system", content: "String system." },
+    { role: "user", content: "Hi" },
+  ])
+  assert.strictEqual(stringForm.systemPrompt, "Base.\n\nString system.")
+
+  const malformedParts = resolve([
+    {
+      role: "system",
+      content: [null, undefined, "loose", 42, { type: "text", text: "Kept." }, { type: "text", text: 7 }],
+    },
+    { role: "user", content: "Hi" },
+  ])
+  assert.strictEqual(malformedParts.systemPrompt, "Base.\n\nKept.")
+})
