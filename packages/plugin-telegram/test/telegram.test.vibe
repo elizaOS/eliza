@@ -312,7 +312,9 @@ it.live('Sign in with a code and the two-factor password, browse and read, send 
 
     assert.deepStrictEqual([(await run(phone.resolve("@bochen"))).id, (await run(phone.resolve("+1 555 000 2001"))).id, await refusal(phone.resolve("nobody_here"))], [2001, 2001, 404])
     assert.deepStrictEqual((await run(phone.contacts())).map((person) => person.firstName), ["Bo", "Cy", "Mom"])
-    assert.deepStrictEqual((await run(phone.search("map", "user:2001"))).messages.map((m) => m.id), [109])
+    const searchedMap = await run(phone.search("map", "user:2001"))
+    assert.deepStrictEqual(searchedMap.messages.map((m) => m.id), [109])
+    assert.deepStrictEqual(searchedMap.chats.map((chat) => [chat.chat, chat.pinned, chat.unread, chat.readInboxMaxId]), [["user:2001", true, 2, 101]])
     assert.deepStrictEqual((await run(phone.search("bring the map", "user:2001"))).messages.map((m) => m.id), [109])
     assert.isFalse((await agent.act("TELEGRAM_LIST_CHATS", { limit: 51 })).success)
     const listed = (await agent.act("TELEGRAM_LIST_CHATS", { limit: 10 })).text ?? ""
