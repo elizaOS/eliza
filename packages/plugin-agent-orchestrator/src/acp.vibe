@@ -412,14 +412,19 @@ export interface AdmissionQueueEntry extends Pick<SpawnContext, "lane" | "expect
   readonly workspaceIdentity?: string
 }
 
+export function boundedAgingIntervalMs(value: number | undefined): number {
+  return value === undefined || Number.isNaN(value) ? 30_000 : value
+}
+
 export function orderAdmissionQueue(
   entries: readonly AdmissionQueueEntry[],
   nowMs: number,
-  agingIntervalMs = 30_000,
+  agingIntervalMs?: number,
 ): readonly AdmissionQueueEntry[] {
+  const agingInterval = boundedAgingIntervalMs(agingIntervalMs)
   return [...entries].sort((a, b) => {
-    const waitedA = Math.max(0, Math.trunc((nowMs - a.enqueuedAtMs) / Math.max(1, agingIntervalMs)))
-    const waitedB = Math.max(0, Math.trunc((nowMs - b.enqueuedAtMs) / Math.max(1, agingIntervalMs)))
+    const waitedA = Math.max(0, Math.trunc((nowMs - a.enqueuedAtMs) / Math.max(1, agingInterval)))
+    const waitedB = Math.max(0, Math.trunc((nowMs - b.enqueuedAtMs) / Math.max(1, agingInterval)))
     const bandA = effectivePriorityBand(toSpecPriority(a.priority), waitedA, 1)
     const bandB = effectivePriorityBand(toSpecPriority(b.priority), waitedB, 1)
     if (bandA !== bandB) return bandB - bandA
