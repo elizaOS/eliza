@@ -120,20 +120,22 @@ module node {
   }
 
   function target(exportsField: unknown, subpath: string, mode: ModuleMode): string | undefined {
-    const pick = (value: unknown): string | undefined => {
+    const pick = (value: unknown): string | null | undefined => {
       if (typeof value === "string") return value
-      if (Array.isArray(value)) return value.map(pick).find((found) => found !== undefined)
-      if (typeof value === "object" && value !== null) for (const [condition, candidate] of Object.entries(value)) if (conditions[mode].has(condition)) {
+      if (value === null) return null
+      if (Array.isArray(value)) return value.map(pick).find((found): found is string => typeof found === "string")
+      if (typeof value === "object") for (const [condition, candidate] of Object.entries(value)) if (conditions[mode].has(condition)) {
         const found = pick(candidate)
         if (found !== undefined) return found
       }
       return undefined
     }
-    if (typeof exportsField === "string" || Array.isArray(exportsField)) return subpath === "." ? pick(exportsField) : undefined
+    const settle = (found: string | null | undefined): string | undefined => found ?? undefined
+    if (typeof exportsField === "string" || Array.isArray(exportsField)) return subpath === "." ? settle(pick(exportsField)) : undefined
     if (typeof exportsField !== "object" || exportsField === null) return undefined
     const keys = Object.keys(exportsField)
-    if (keys.every((key) => !key.startsWith("."))) return subpath === "." ? pick(exportsField) : undefined
-    if (subpath in exportsField) return pick(Reflect.get(exportsField, subpath))
+    if (keys.every((key) => !key.startsWith("."))) return subpath === "." ? settle(pick(exportsField)) : undefined
+    if (subpath in exportsField) return settle(pick(Reflect.get(exportsField, subpath)))
     const patternKeys = keys
       .filter((key) => key.includes("*"))
       .sort((left, right) => right.indexOf("*") - left.indexOf("*") || right.length - left.length)

@@ -115,6 +115,22 @@ it.live('Closure traces CommonJS .js require graphs and specific exports pattern
     "node_modules/only-overlap/dist/.js": "export const x = 1\n",
   }))
   const overlapRefused = try Effect.flip(workerArtifactClosure(overlapDir.path))
+  const blockedDir = try acquireRelease(promise(() => scratchDir()), (made) => promise(() => made.remove()))
+  try promise(() => writeFiles(blockedDir.path, {
+    "package.json": JSON.stringify({ name: "blocked-worker", type: "module" }),
+    "dist/src/worker/main.js": 'import "blocked-dep"\n',
+    "node_modules/blocked-dep/package.json": JSON.stringify({ name: "blocked-dep", version: "1.0.0", type: "module", exports: { ".": { node: null, default: "./index.js" } } }),
+    "node_modules/blocked-dep/index.js": "export const blocked = 1\n",
+  }))
+  const blockedRefused = try Effect.flip(workerArtifactClosure(blockedDir.path))
+  const arrayDir = try acquireRelease(promise(() => scratchDir()), (made) => promise(() => made.remove()))
+  try promise(() => writeFiles(arrayDir.path, {
+    "package.json": JSON.stringify({ name: "array-worker", type: "module" }),
+    "dist/src/worker/main.js": 'import "array-dep"\n',
+    "node_modules/array-dep/package.json": JSON.stringify({ name: "array-dep", version: "1.0.0", type: "module", exports: { ".": [null, "./index.js"] } }),
+    "node_modules/array-dep/index.js": "export const arrayed = 1\n",
+  }))
+  const arrayClosure = try workerArtifactClosure(arrayDir.path)
   const refusedCjsCases: boolean[] = []
   for (const cjsSnippet of [
     'require("missing-unguarded")\n',
@@ -150,6 +166,8 @@ it.live('Closure traces CommonJS .js require graphs and specific exports pattern
       cjsOptionalVersion: closure.dependencies["cjs-optional"],
       hasSpecificExport: paths.includes("node_modules/exports-dep/dist/internal/tool/tool.js"),
       overlapRejected: overlapRefused instanceof WorkerArtifactRefused,
+      blockedRejected: blockedRefused instanceof WorkerArtifactRefused,
+      arrayFallbackStaged: arrayClosure.entries.some((entry) => entry.path === "node_modules/array-dep/index.js"),
       refusedCjsCases,
       traversalPhase: traversalInstall.phase,
       traversalEnabled: traversalInstall.enabled,
@@ -161,6 +179,8 @@ it.live('Closure traces CommonJS .js require graphs and specific exports pattern
       cjsOptionalVersion: "0.1.0",
       hasSpecificExport: true,
       overlapRejected: true,
+      blockedRejected: true,
+      arrayFallbackStaged: true,
       refusedCjsCases: [true, true, true, true],
       traversalPhase: "WorkerRefused",
       traversalEnabled: false,
