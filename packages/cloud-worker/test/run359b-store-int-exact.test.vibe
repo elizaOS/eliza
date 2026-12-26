@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { toInt } from "../src/store/connection.vibe"
+
+it("A stored integer reads only at the value it names", () => {
+  assert.isTrue(Number.isNaN(toInt("9999999999999999")))
+  assert.isTrue(Number.isNaN(toInt(1.5)))
+  assert.strictEqual(toInt("1500000"), 1500000)
+  assert.strictEqual(toInt(42n), 42)
+})
