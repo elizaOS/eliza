@@ -179,7 +179,7 @@ export function linkProjectAgents(project: string, warn: (message: string) => vo
 
   if (fs.lstatSync(canonical, { throwIfNoEntry: false })?.isDirectory()) {
     const skills = fs.readdirSync(canonical, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory() && !entry.name.startsWith(".")
+      .filter((entry) => (entry.isDirectory() || entry.isSymbolicLink()) && !entry.name.startsWith(".")
         && fs.statSync(path.join(canonical, entry.name, "SKILL.md"), { throwIfNoEntry: false })?.isFile())
       .map((entry) => entry.name).sort();
     const settingsPath = path.join(project, ".agents/claude-settings.json");
