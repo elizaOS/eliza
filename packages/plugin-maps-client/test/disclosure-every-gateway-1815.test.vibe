@@ -1,0 +1,17 @@
+// spec/maps/screen/connection.md, "The disclosure names the provider and every service that receives"
+import { assert, it } from "@effect/vitest"
+import { describeLocationRecipients } from "../src/client/cloud-provider.vibe"
+
+it("the location disclosure names every gateway that receives the data (spec/maps/screen/connection.md)", () => {
+  assert.strictEqual(
+    describeLocationRecipients([
+      { role: "gateway", name: "Cloud Maps", operator: "Eliza" },
+      { role: "gateway", name: "Tile Gateway", operator: "Example" },
+    ]),
+    "Searches, search areas and route points are sent to Cloud Maps and Tile Gateway.",
+  )
+  assert.strictEqual(
+    describeLocationRecipients([], "Cloud Maps"),
+    "Searches, search areas and route points are sent to Cloud Maps.",
+  )
+})
