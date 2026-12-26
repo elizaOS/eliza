@@ -29,7 +29,7 @@ function fieldsOf(event: CalendarEvent): readonly string[] {
 function askedWords(query: string, norm: (s: string) => string): readonly string[] {
   const all = words(query, norm)
   const meaningful = all.filter((word) => !unasked.has(word))
-  return meaningful.length > 0 ? meaningful : all
+  return [...new Set(meaningful.length > 0 ? meaningful : all)]
 }
 
 function coverage(event: CalendarEvent, asked: readonly string[], whole: string, norm: (s: string) => string): { readonly found: number; readonly titleFound: number } {
