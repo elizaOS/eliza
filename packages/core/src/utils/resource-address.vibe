@@ -1,9 +1,13 @@
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
 export function parseWebResourceAddress(value: string): URL | undefined {
   const text = value.trim()
-  if (!text || /[\s<>"'`]/u.test(text)) return
+  if (!text || /[\s<>"'`\\]/u.test(text)) return
   const explicit = /^[a-z][a-z0-9+.-]*:\/\//iu.test(text)
   if (explicit && !/^https?:\/\//iu.test(text)) return
+  const afterScheme = explicit ? text.slice(text.indexOf("://") + 3) : text
+  const authorityEnd = afterScheme.search(/[/?#]/)
+  const authority = authorityEnd === -1 ? afterScheme : afterScheme.slice(0, authorityEnd)
+  if (authority.includes("@")) return
   let url: URL
   try {
     url = new URL(explicit ? text : `https://${text}`)
