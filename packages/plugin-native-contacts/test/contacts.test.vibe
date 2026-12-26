@@ -26,14 +26,20 @@ const contactsJournal: ActionJournalPlugin = {
 
 const VALID_VERSION = "a".repeat(64)
 
-function createFakeContactsBridge(status: AddressBookStatus) {
+function createFakeContactsBridge(status: AddressBookStatus, onStatus?: () => void) {
   const calls = { list: 0, save: 0 }
+  const listLimits: (number | undefined)[] = []
+  const savedNames: string[] = []
 
   const plugin: AddressBookNativePlugin = {
-    status: async () => status,
+    status: async () => {
+      onStatus?.()
+      return status
+    },
     requestPermissions: async () => status,
     list: async (options) => {
       calls.list += 1
+      listLimits.push(options.limit)
       return {
         contacts: [
           {
@@ -53,8 +59,9 @@ function createFakeContactsBridge(status: AddressBookStatus) {
     create: async () => ({ outcome: "Opened" }),
     edit: async () => ({ outcome: "Opened" }),
     get: async () => ({}),
-    save: async () => {
+    save: async (input) => {
       calls.save += 1
+      savedNames.push(input.displayName)
       return { status: "saved", id: "202", version: VALID_VERSION }
     },
     remove: async () => ({ status: "not-found" }),
@@ -62,7 +69,7 @@ function createFakeContactsBridge(status: AddressBookStatus) {
   }
 
   const client = createAddressBookClient({ install: "WritingInstall", plugin, journal: contactsJournal })
-  return { client, calls }
+  return { client, calls, listLimits, savedNames }
 }
 
 const sampleDraft: ContactDraft = {
@@ -126,5 +133,37 @@ it.effect('Read-only grants refuse contact creation and write-only or unavailabl
     readOnlyCalls: { list: 1, save: 0 },
     noGrantsCalls: { list: 0, save: 0 },
     unavailableCalls: { list: 0, save: 0 },
+  })
+})
+
+it.effect('Contacts are browsed and created as called, however the ask and draft are edited while the device answers (spec/nativeContacts/index.md, "Story: Read or add contacts only within my device permissions")', effect () => {
+  const ask: { query: string; limit: number } = { query: "", limit: 1 }
+  const draft: ContactDraft = {
+    displayName: "Grace Hopper",
+    phoneNumbers: [{ number: "+14155550199", type: "mobile" }],
+    emailAddresses: [{ address: "grace@example.com", type: "work" }],
+  }
+  let mutate = false
+  const bridge = createFakeContactsBridge({ available: true, readable: true, writable: true }, () => {
+    if (!mutate) return
+    Object.assign(ask, { query: "edited", limit: 10 })
+    Object.assign(draft, { displayName: "Edited Name" })
+  })
+  try tryPromise(() => bridge.client.open())
+  mutate = true
+  const page = try readNativeContacts(bridge.client, ask)
+  const saved = try createNativeContact(bridge.client, draft)
+  try equal({
+    hasNext: page.next !== null,
+    savedStatus: saved.status,
+    listLimits: bridge.listLimits,
+    savedNames: bridge.savedNames,
+    calls: bridge.calls,
+  }, {
+    hasNext: true,
+    savedStatus: "saved",
+    listLimits: [1],
+    savedNames: ["Grace Hopper"],
+    calls: { list: 1, save: 1 },
   })
 })
