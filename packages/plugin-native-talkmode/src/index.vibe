@@ -209,6 +209,8 @@ export effect function observeTalkTranscript(session: () => TalkSession, forward
 export effect function observeTalkAudio(session: () => TalkSession, forward: EventCallback<TalkModeAudioFrameEvent>, port: TalkModePlugin = TalkMode) {
   const id = session().conversationId
   let retired = false
+  let lastFrameIndex = -1
+  let lastTimestamp = -1
   uninterruptible {
     return try acquireRelease(tryPromise(() => port.addListener("audioFrame", (raw) => {
       if (retired || !mayPublishTalkEvent(session(), id, "TalkAudioFrame")) return
@@ -218,6 +220,10 @@ export effect function observeTalkAudio(session: () => TalkSession, forward: Eve
       if (frame.pcm16 === "" || frame.samples <= 0 || frame.sampleRate <= 0 ||
           frame.frameIndex < 0 || !Number.isFinite(frame.timestamp) || frame.timestamp < 0 ||
           !Number.isFinite(frame.rms) || frame.rms < 0 || frame.rms > 1) return
+      if (frame.timestamp < lastTimestamp || frame.frameIndex === lastFrameIndex ||
+          (frame.frameIndex < lastFrameIndex && frame.timestamp === lastTimestamp)) return
+      lastFrameIndex = frame.frameIndex
+      lastTimestamp = frame.timestamp
       forward(frame)
     })), (listener) => effect {
       retired = true
@@ -232,6 +238,8 @@ export effect function observeTalkPlaybackFrames(session: () => TalkSession, for
     throw new TalkSessionRefused({ conversationId: id, eventKind: "TalkPlaybackFrame" })
   }
   let retired = false
+  let lastFrameIndex = -1
+  let lastTimestamp = -1
   uninterruptible {
     return try acquireRelease(tryPromise(() => port.addListener("playbackFrame", (raw) => {
       if (retired || !mayPublishTalkEvent(session(), id, "TalkPlaybackFrame")) return
@@ -240,6 +248,10 @@ export effect function observeTalkPlaybackFrames(session: () => TalkSession, for
       const frame = parsed.value
       if (frame.pcm16 === "" || frame.samples <= 0 || frame.sampleRate <= 0 ||
           frame.channels <= 0 || frame.frameIndex < 0 || !Number.isFinite(frame.timestamp) || frame.timestamp < 0) return
+      if (frame.timestamp < lastTimestamp || frame.frameIndex === lastFrameIndex ||
+          (frame.frameIndex < lastFrameIndex && frame.timestamp === lastTimestamp)) return
+      lastFrameIndex = frame.frameIndex
+      lastTimestamp = frame.timestamp
       forward(frame)
     })), (listener) => effect {
       retired = true
