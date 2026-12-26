@@ -1,0 +1,26 @@
+// spec/os/android/system.md, "A volume, mute or brightness change reports only the value Android read back"
+import { assert, it } from "@effect/vitest"
+import { systemClient } from "../../src/bridges/system.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no device setting is read brighter or louder than it can be", () => effect {
+  let reply: unknown
+  const system = systemClient({ getDeviceSettings: async () => reply } as unknown as Parameters<typeof systemClient>[0])
+  const settings = { brightness: 0.5, brightnessMode: "manual", canWriteSettings: true, volumes: [{ stream: "music", current: 5, max: 15 }] }
+
+  for (const bad of [
+    { ...settings, brightness: -0.1 },
+    { ...settings, brightness: 1.5 },
+    { ...settings, volumes: [{ stream: "music", current: 16, max: 15 }] },
+    { ...settings, volumes: [{ stream: "music", current: -1, max: 15 }] },
+    { ...settings, volumes: [{ stream: "music", current: 2.5, max: 15 }] },
+  ]) {
+    reply = bad
+    assert.strictEqual(try promise(() => failureOf(system.getDeviceSettings())), "MalformedReply")
+  }
+  reply = { ...settings, brightness: 0, volumes: [{ stream: "music", current: 15, max: 15 }] }
+  assert.strictEqual((try promise(() => system.getDeviceSettings())).brightness, 0)
+  reply = { ...settings, brightness: 1 }
+  assert.strictEqual((try promise(() => system.getDeviceSettings())).brightness, 1)
+})
