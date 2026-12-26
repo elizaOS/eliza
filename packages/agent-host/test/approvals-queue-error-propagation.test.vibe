@@ -1,0 +1,87 @@
+// spec/agent/approvals.md, "Story: Resolve what I reviewed, only on the screen"
+import { assert, it } from "@effect/vitest"
+import { approvalQueue, ApprovalsUnavailable, type ApprovalsHost, type NewApproval } from "../src/approvals/queue.vibe"
+
+const sampleRow: NewApproval = {
+  id: "req-1",
+  subjectUserId: "owner-1",
+  requestedBy: "calendar-fixture",
+  action: "schedule_event",
+  payload: { title: "Demo" },
+  reason: "Scheduled demo",
+  expiresAt: "2099-01-01T00:00:00.000Z",
+}
+
+function makeHost(overrides: Partial<ApprovalsHost> = {}): ApprovalsHost {
+  let held: unknown = undefined
+  return {
+    getCache: async <T>() => held as T | undefined,
+    setCache: async (_key, value) => { held = value; return true },
+    executor: () => undefined,
+    logger: { error: () => undefined },
+    now: Effect.succeed(1_700_000_000_000),
+    ...overrides,
+  }
+}
+
+it.effect("approvalQueue propagates ApprovalsUnavailable from getCache inside machine.send() in request() and list() instead of misclassifying as duplicate or PageRefused", effect () => {
+  let reads = 0
+  const queue = approvalQueue(makeHost({
+    getCache: async <T>() => {
+      reads += 1
+      if (reads % 2 === 0) throw new Error("transient storage outage during send")
+      return undefined as T | undefined
+    },
+  }))
+  const reqExit = try Effect.exit(queue.request(sampleRow))
+  const listExit = try Effect.exit(queue.list({ phases: { tag: "AllPhases" }, limit: 10 }))
+  try Effect.try(() => {
+    assert.isTrue(Exit.isFailure(reqExit))
+    if (Exit.isFailure(reqExit)) {
+      const err = Cause.findErrorOption(reqExit.cause)
+      assert.isTrue(Option.isSome(err))
+      if (Option.isSome(err)) assert.instanceOf(err.value, ApprovalsUnavailable)
+    }
+    assert.isTrue(Exit.isFailure(listExit))
+    if (Exit.isFailure(listExit)) {
+      const err = Cause.findErrorOption(listExit.cause)
+      assert.isTrue(Option.isSome(err))
+      if (Option.isSome(err)) assert.instanceOf(err.value, ApprovalsUnavailable)
+    }
+  })
+})
+
+it.effect("approvalQueue propagates ApprovalsUnavailable as a typed error when setCache returns false in request() and resolve()", effect () => {
+  let allowWrite = false
+  let held: unknown = undefined
+  const queue = approvalQueue(makeHost({
+    getCache: async <T>() => held as T | undefined,
+    setCache: async (_key, value) => {
+      if (!allowWrite) return false
+      held = value
+      return true
+    },
+  }))
+  const reqExit = try Effect.exit(queue.request(sampleRow))
+  try Effect.try(() => {
+    assert.isTrue(Exit.isFailure(reqExit))
+    if (Exit.isFailure(reqExit)) {
+      const typed = Cause.findErrorOption(reqExit.cause)
+      assert.isTrue(Option.isSome(typed))
+      if (Option.isSome(typed)) assert.instanceOf(typed.value, ApprovalsUnavailable)
+    }
+  })
+
+  allowWrite = true
+  const created = try queue.request(sampleRow)
+  allowWrite = false
+  const resolveExit = try Effect.exit(queue.resolve(created.id, "reject", created.revision))
+  try Effect.try(() => {
+    assert.isTrue(Exit.isFailure(resolveExit))
+    if (Exit.isFailure(resolveExit)) {
+      const typed = Cause.findErrorOption(resolveExit.cause)
+      assert.isTrue(Option.isSome(typed))
+      if (Option.isSome(typed)) assert.instanceOf(typed.value, ApprovalsUnavailable)
+    }
+  })
+})
