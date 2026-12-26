@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedLocationBound } from "../src/bridges/location.vibe"
+
+it("NaN location bounds fall back to the defaults", () => {
+  assert.strictEqual(boundedLocationBound(Number.NaN, 0), 0)
+  assert.strictEqual(boundedLocationBound(Number.NaN, 10000), 10000)
+  assert.strictEqual(boundedLocationBound(undefined, 10000), 10000)
+  assert.strictEqual(boundedLocationBound(5000, 10000), 5000)
+})
