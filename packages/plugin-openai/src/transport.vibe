@@ -53,8 +53,27 @@ export interface PostOptions {
   readonly allowKeyless?: boolean
 }
 
+export function joinOpenAiUrl(baseURL: string, path: string): string {
+  const base = baseURL.trim().replace(/\/+$/, "")
+  const suffix = path.trim()
+  if (base === "" || suffix === "") {
+    throw new OpenAiFailure({
+      reason: "OpenAI request requires a non-empty base URL and path.",
+      retryable: false,
+    })
+  }
+  return base + (suffix.startsWith("/") ? suffix : `/${suffix}`)
+}
+
 export effect function openAiPost(options: PostOptions) {
-  const url = options.baseURL.replace(/\/+$/, "") + options.path
+  const url = joinOpenAiUrl(options.baseURL, options.path)
+  if (options.timeoutMs !== undefined && (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0)) {
+    throw new OpenAiFailure({
+      reason: "OpenAI request timeout must be a positive finite number of milliseconds.",
+      retryable: false,
+      url,
+    })
+  }
   if (options.apiKey === undefined && !options.allowKeyless) {
     throw new OpenAiFailure({
       reason: "No OpenAI API key is configured for the selected endpoint.",
@@ -134,7 +153,7 @@ export effect function openAiPost(options: PostOptions) {
 
 export effect function openAiJsonPost(options: PostOptions) {
   const response = try openAiPost(options)
-  const url = options.baseURL.replace(/\/+$/, "") + options.path
+  const url = joinOpenAiUrl(options.baseURL, options.path)
   return try tryPromise({
     try: (): Promise<unknown> => response.json(),
     catch: (cause) => new OpenAiFailure({
