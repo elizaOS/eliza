@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { parseXrandrMonitors } from "../src/platform.vibe"
+
+describe("parseXrandrMonitors fractional size", () => {
+  it.effect("reads no Xrandr display size from a fraction of a dimension", effect () => {
+    const displays = parseXrandrMonitors(" 0: +*DP-1 2560.5/597x1440.5/336+0+0 DP-1")
+    const real = parseXrandrMonitors(" 0: +*DP-1 2560/597x1440/336+0+0 DP-1")
+    try Effect.try(() => {
+      assert.strictEqual(displays.length, 1)
+      assert.strictEqual(displays[0]?.bounds.width, 1920)
+      assert.strictEqual(displays[0]?.bounds.height, 1080)
+      assert.strictEqual(real[0]?.bounds.width, 2560)
+    })
+  })
+})
