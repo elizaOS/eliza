@@ -1,0 +1,338 @@
+// spec/core/plugins.md, "Story: Load and roll back a plugin"
+//
+// One shared reader for the plugin words: the name a plugin is
+// registered and looked up under, the scoped spelling that names
+// the same plugin, the dependency names it waits for, the
+// description and capability fields that make it a plugin at all,
+// and the validation verdict over all of them.
+//
+// The decoding follows what each word can do. A plugin name and a
+// dependency name are identifiers, so they read trimmed, keeping
+// case, while a name that renders as nothing or carries
+// whitespace, control, bidi or invisible characters inside it is
+// refused, not rewritten into a different plugin. A description
+// is prose, so it reads trimmed with its inner spacing kept, and
+// only a real string with something visible in it counts. Fields
+// read from the plugin's own fields only, so an inherited or
+// unreadable field is not believed and cannot crash the read.
+//
+// Each site used to read these words bare. A blank, invisible or
+// non-string name validated and resolved, a padded scoped name
+// never normalised, a scoped name with a blank tail normalised
+// to blank, a blank description, an empty services list and a
+// string services field all counted as a capability, inherited
+// fields were believed, array actions and null or string
+// provider and evaluator entries passed validation, blank and
+// non-string dependencies passed validation and then crashed
+// resolution, a string dependencies field spread into characters,
+// a padded dependency was skipped so its plugin loaded after
+// the dependent, a padded duplicate registered the same plugin
+// twice, and a throwing name getter crashed validation.
+
+const PLUGIN_NAME_MAX_CHARS = 256
+
+// A word must show something: a name made only of marks, format
+// characters or invisible fillers renders as nothing.
+const PLUGIN_WORD_INVISIBLE_ONLY =
+  /^[\p{M}\p{C}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\uffa0\ufffc]*$/u
+const PLUGIN_NAME_FORBIDDEN =
+  /[\s\p{Cc}\p{Cf}\p{Cn}\p{Co}\p{Cs}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\uffa0\ufffc]/u
+const PLUGIN_DESCRIPTION_FORBIDDEN =
+  /[\p{Cc}\p{Cf}\p{Cs}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\uffa0\ufffc]/u
+const PLUGIN_SCOPED_NAME = /^@[^/\s]+\/plugin-(.*)$/
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+/** A plugin's own field, or undefined when absent, inherited or unreadable. */
+export function readPluginOwnField(
+  record: unknown,
+  key: string,
+): unknown {
+  if (!isRecord(record)) return undefined
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(record, key)
+    if (!descriptor || !("value" in descriptor)) return undefined
+    return descriptor.value
+  } catch {
+    return undefined
+  }
+}
+
+/** The name a plugin is registered under, trimmed and keeping case. */
+export function readPluginName(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  if (
+    trimmed.length === 0
+    || trimmed.length > PLUGIN_NAME_MAX_CHARS
+    || PLUGIN_WORD_INVISIBLE_ONLY.test(trimmed)
+    || PLUGIN_NAME_FORBIDDEN.test(trimmed)
+  ) {
+    return undefined
+  }
+  return trimmed
+}
+
+/**
+ * The short name a scoped plugin spelling names:
+ * "@scope/plugin-foo" reads as "foo", a plain name as itself, and
+ * a scoped spelling whose tail is not itself a readable name is
+ * refused rather than normalised to blank.
+ */
+export function normalizePluginNameWord(
+  value: unknown,
+): string | undefined {
+  const name = readPluginName(value)
+  if (!name) return undefined
+  const scoped = PLUGIN_SCOPED_NAME.exec(name)
+  if (!scoped) return name
+  const tail = readPluginName(scoped[1])
+  return tail && !tail.includes("/") ? tail : undefined
+}
+
+/** Every spelling that names the same plugin, each once. */
+export function readPluginNameAliases(value: unknown): string[] {
+  const name = readPluginName(value)
+  const normalized = normalizePluginNameWord(value)
+  if (!name || !normalized) return []
+  return [...new Set([name, normalized, `@elizaos/plugin-${normalized}`])]
+}
+
+/** A description reads trimmed; blank or invisible prose is none. */
+export function readPluginDescription(
+  value: unknown,
+): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  if (
+    trimmed.length === 0
+    || PLUGIN_WORD_INVISIBLE_ONLY.test(trimmed)
+    || PLUGIN_DESCRIPTION_FORBIDDEN.test(trimmed)
+  ) {
+    return undefined
+  }
+  return trimmed
+}
+
+/**
+ * The dependency names a plugin waits for: a real list only, each
+ * name read once, unreadable entries dropped instead of crashing
+ * or spreading a string into characters.
+ */
+export function readPluginDependencyNames(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  const names: string[] = []
+  for (const entry of value) {
+    const name = readPluginName(entry)
+    if (name && !names.includes(name)) names.push(name)
+  }
+  return names
+}
+
+function isEntryObject(value: unknown): boolean {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function hasCapabilityEntries(
+  value: unknown,
+  allowFunction: boolean,
+): boolean {
+  return Array.isArray(value)
+    && value.some(
+      (entry) => isEntryObject(entry)
+        || (allowFunction && typeof entry === "function"),
+    )
+}
+
+/**
+ * Whether the plugin carries anything at all: an init function, a
+ * real action, service, provider or evaluator entry, or a
+ * readable description. An empty list or a blank description is
+ * not a capability.
+ */
+export function hasPluginCapability(plugin: unknown): boolean {
+  if (!isRecord(plugin)) return false
+  return typeof readPluginOwnField(plugin, "init") === "function"
+    || hasCapabilityEntries(readPluginOwnField(plugin, "services"), true)
+    || hasCapabilityEntries(readPluginOwnField(plugin, "providers"), false)
+    || hasCapabilityEntries(readPluginOwnField(plugin, "actions"), false)
+    || hasCapabilityEntries(readPluginOwnField(plugin, "evaluators"), false)
+    || readPluginDescription(readPluginOwnField(plugin, "description"))
+      !== undefined
+}
+
+/** A readable own name plus a real capability. */
+export function isValidPluginShapeWords(obj: unknown): boolean {
+  return isRecord(obj)
+    && readPluginName(readPluginOwnField(obj, "name")) !== undefined
+    && hasPluginCapability(obj)
+}
+
+function entryListErrors(
+  plugin: Record<string, unknown>,
+  key: string,
+  allowFunction: boolean,
+  arrayMessage: string,
+  entryMessage: string,
+): string[] {
+  const value = readPluginOwnField(plugin, key)
+  if (value === undefined) return []
+  if (!Array.isArray(value)) return [arrayMessage]
+  const invalid = value.filter(
+    (entry) => !isEntryObject(entry)
+      && !(allowFunction && typeof entry === "function"),
+  )
+  return invalid.length > 0 ? [entryMessage] : []
+}
+
+function dependencyErrors(
+  plugin: Record<string, unknown>,
+  key: string,
+  message: string,
+): string[] {
+  const value = readPluginOwnField(plugin, key)
+  if (value === undefined) return []
+  if (
+    !Array.isArray(value)
+    || value.some((entry) => readPluginName(entry) === undefined)
+  ) {
+    return [message]
+  }
+  return []
+}
+
+/** The validation verdict over the plugin words, read once. */
+export function validatePluginWords(plugin: unknown): {
+  isValid: boolean
+  errors: string[]
+} {
+  if (!plugin) {
+    return { isValid: false, errors: ["Plugin is null or undefined"] }
+  }
+  if (!isRecord(plugin)) {
+    return { isValid: false, errors: ["Plugin must be an object"] }
+  }
+  const errors: string[] = []
+  if (readPluginName(readPluginOwnField(plugin, "name")) === undefined) {
+    errors.push("Plugin must have a name")
+  }
+  const description = readPluginOwnField(plugin, "description")
+  if (
+    description !== undefined
+    && readPluginDescription(description) === undefined
+  ) {
+    errors.push("Plugin description must be a non-empty string")
+  }
+  errors.push(
+    ...entryListErrors(
+      plugin,
+      "actions",
+      false,
+      "Plugin actions must be an array",
+      "Plugin actions must be an array of action objects",
+    ),
+    ...entryListErrors(
+      plugin,
+      "services",
+      true,
+      "Plugin services must be an array",
+      "Plugin services must be an array of service classes or objects",
+    ),
+    ...entryListErrors(
+      plugin,
+      "providers",
+      false,
+      "Plugin providers must be an array",
+      "Plugin providers must be an array of provider objects",
+    ),
+    ...entryListErrors(
+      plugin,
+      "evaluators",
+      false,
+      "Plugin evaluators must be an array",
+      "Plugin evaluators must be an array of evaluator objects",
+    ),
+    ...dependencyErrors(
+      plugin,
+      "dependencies",
+      "Plugin dependencies must be an array of plugin names",
+    ),
+    ...dependencyErrors(
+      plugin,
+      "testDependencies",
+      "Plugin testDependencies must be an array of plugin names",
+    ),
+  )
+  return { isValid: errors.length === 0, errors }
+}
+
+/**
+ * Plugins in dependency order, each canonical name once: the map
+ * key and the plugin's own name read through the same reader, so
+ * a padded duplicate registers once and a padded or scoped
+ * dependency finds its plugin before the dependent.
+ */
+export function resolvePluginDependencyOrder<T>(
+  availablePlugins: Map<string, T>,
+  isTestMode: boolean,
+  onMissing: (pluginName: string) => void,
+  onCircular: (pluginName: string) => void,
+): T[] {
+  const byCanonicalName = new Map<string, T>()
+  const lookup = new Map<string, string>()
+  for (const [key, plugin] of availablePlugins.entries()) {
+    const canonical = readPluginName(readPluginOwnField(plugin, "name"))
+      ?? readPluginName(key)
+    if (!canonical || byCanonicalName.has(canonical)) continue
+    byCanonicalName.set(canonical, plugin)
+    for (const alias of [
+      ...readPluginNameAliases(canonical),
+      ...readPluginNameAliases(key),
+    ]) {
+      if (!lookup.has(alias)) lookup.set(alias, canonical)
+    }
+  }
+
+  const resolutionOrder: string[] = []
+  const visited = new Set<string>()
+  const visiting = new Set<string>()
+
+  function visit(rawName: unknown): void {
+    const name = readPluginName(rawName)
+    const canonical = name
+      ? lookup.get(name) ?? lookup.get(normalizePluginNameWord(name) ?? "")
+      : undefined
+    if (!canonical) {
+      if (name) onMissing(name)
+      return
+    }
+    if (visited.has(canonical)) return
+    if (visiting.has(canonical)) {
+      onCircular(canonical)
+      return
+    }
+    visiting.add(canonical)
+    const plugin = byCanonicalName.get(canonical)
+    const deps = [
+      ...readPluginDependencyNames(
+        readPluginOwnField(plugin, "dependencies"),
+      ),
+      ...(isTestMode
+        ? readPluginDependencyNames(
+          readPluginOwnField(plugin, "testDependencies"),
+        )
+        : []),
+    ]
+    for (const dep of deps) visit(dep)
+    visiting.delete(canonical)
+    visited.add(canonical)
+    resolutionOrder.push(canonical)
+  }
+
+  for (const canonical of byCanonicalName.keys()) visit(canonical)
+  return resolutionOrder
+    .map((canonical) => byCanonicalName.get(canonical))
+    .filter((plugin): plugin is T => plugin !== undefined)
+}
