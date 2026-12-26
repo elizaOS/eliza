@@ -6,7 +6,7 @@ import {
   hostedDigestProtocol, keyValueIntentBackend, nextParallelWaveIndices, openWorkflowNotice, parseWorkflowRunDeepLink, revalidateWorkflowApprovalNotice,
   revalidateWorkflowResultNotice, selectWorkflowModelTier, workflowApprovalNoticeIdentity, workflowApprovalProposalId, workflowClient, workflowHttpError,
   workflowIntentKey, workflowIntentOwnerPrefix, workflowIntentStore, workflowNoticeOffers, workflowNoticeReads, workflowOccurrenceNotRun,
-  workflowRecovery, workflowResultNoticeIdentity, workflowRunDeepLink, workflowSpecDigest,
+  validatePhoneCalendarRange, workflowCalendarRangeFitsLocalDays, workflowRecovery, workflowResultNoticeIdentity, workflowRunDeepLink, workflowSpecDigest,
   type DigestResult, type PhoneStep, type PhoneWorkflowSpec, type WorkflowNoticeRoute, type WorkflowRequest,
   WorkflowIntentConflict, WorkflowIntentUnreadable,
 } from "../src/index.vibe"
@@ -372,4 +372,19 @@ it.effect('Exercise workflow-client HTTP protocol, intent store custody, and ope
       helpers: ["missed", "Workflow needs clarification: add a step", true],
     }))
   }
+})
+
+it.effect('Accept a fixed calendar range spanning seven local days across the autumn clock change (spec/workflow/runScope.md, "A relative range resolves from the run\'s own day and needs a device that understands it")', effect () => {
+  const week = { calendarIds: ["work"], start: "2026-10-26T04:00:00.000Z", end: "2026-11-02T05:00:00.000Z", timeZone: "America/New_York", maximumEvents: 100 }
+  const accepted = try validatePhoneCalendarRange(week)
+  const tooLong = try Effect.flip(validatePhoneCalendarRange({ ...week, end: "2026-11-02T06:00:00.000Z" }))
+  try Effect.try(() => assert.deepStrictEqual({
+    builderAdmits: workflowCalendarRangeFitsLocalDays(week.start, week.end, week.timeZone),
+    accepted,
+    tooLong: tooLong.message,
+  }, {
+    builderAdmits: true,
+    accepted: week,
+    tooLong: "Choose distinct calendars and a range of at most 7 days",
+  }))
 })
