@@ -1,0 +1,26 @@
+// spec/form/index.md, "Form sessions are managed by one form service, exposed in turn context, updated by the evaluator, and controlled by form actions"
+import { assert, it } from "@effect/vitest"
+import { formAgentText } from "../src/agent.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(formAgentText("\u200b"), undefined)
+  assert.strictEqual(formAgentText("\u11A7"), undefined)
+  assert.strictEqual(formAgentText("\u11FF"), undefined)
+  assert.strictEqual(formAgentText("\u2800"), undefined)
+  assert.strictEqual(formAgentText("\uFFFC"), undefined)
+  assert.strictEqual(formAgentText("\u{16FE4}"), undefined)
+  assert.strictEqual(formAgentText("\u0301"), undefined)
+  assert.strictEqual(formAgentText("\uFFFF"), undefined)
+  assert.strictEqual(formAgentText("\uD800"), undefined)
+  assert.strictEqual(formAgentText("\uE000"), undefined)
+  assert.strictEqual(formAgentText("\u0378"), undefined)
+  assert.strictEqual(formAgentText("e\u0301"), "e\u0301")
+  assert.strictEqual(formAgentText("report\u200b"), "report")
+  assert.strictEqual(formAgentText("Ana \u0301"), "Ana")
+})
+
+it("no form answer is captured or confirmed by blank-rendering text", () => {
+  assert.strictEqual(formAgentText("\u200b"), undefined)
+  assert.strictEqual(formAgentText(" \u2800 "), undefined)
+  assert.strictEqual(formAgentText(" Favourite colour\u200b "), "Favourite colour")
+})
