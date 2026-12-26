@@ -20,5 +20,5 @@ module mtproto {
 export { exportLoginToken, mtprotoClient } from mtproto
 
 export function telegramApiHashWellFormed(apiHash: Redacted.Redacted<SecretTelegramApiHash>): boolean {
-  return /^[0-9a-f]{32}$/i.test(declassifyToTelegramApiHashShape(Redacted.value(apiHash)))
+  return /^[0-9a-f]{32}$/i.test(declassifyToTelegramApiHashShape(Redacted.value(apiHash)).trim())
 }
