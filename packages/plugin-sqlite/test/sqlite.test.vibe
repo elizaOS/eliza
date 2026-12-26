@@ -144,6 +144,32 @@ it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart reco
           }
           assert.isTrue(rolledBack)
           assert.isUndefined((await adapter.getCaches<string>(["tx-key"])).get("tx-key"))
+
+          const OTHER_AGENT = "00000000-0000-0000-0000-000000000099" as UUID
+          const OTHER_ENTITY = "00000000-0000-0000-0000-0000000000a1" as UUID
+          const OTHER_WORLD = "00000000-0000-0000-0000-0000000000a2" as UUID
+          const OTHER_COMP = "00000000-0000-0000-0000-0000000000a3" as UUID
+          const OTHER_MEM = "00000000-0000-0000-0000-0000000000a4" as UUID
+          const raw = await adapter.getConnection()
+          raw.prepare("INSERT INTO eliza_entities (id, agent_id, created_at, data) VALUES (?, ?, ?, ?)").run(OTHER_ENTITY, OTHER_AGENT, 1, JSON.stringify({ id: OTHER_ENTITY, agentId: OTHER_AGENT, names: ["Other"] }))
+          raw.prepare("INSERT INTO eliza_worlds (id, agent_id, created_at, data) VALUES (?, ?, ?, ?)").run(OTHER_WORLD, OTHER_AGENT, 1, JSON.stringify({ id: OTHER_WORLD, agentId: OTHER_AGENT, name: "Other" }))
+          raw.prepare("INSERT INTO eliza_components (id, entity_id, agent_id, room_id, world_id, source_entity_id, type, created_at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(OTHER_COMP, OTHER_ENTITY, OTHER_AGENT, ROOM_1, OTHER_WORLD, OTHER_ENTITY, "profile", 1, JSON.stringify({ id: OTHER_COMP, entityId: OTHER_ENTITY, agentId: OTHER_AGENT, roomId: ROOM_1, worldId: OTHER_WORLD, sourceEntityId: OTHER_ENTITY, type: "profile", createdAt: 1, data: { visits: 9 } }))
+          raw.prepare("INSERT INTO eliza_memories (id, agent_id, entity_id, room_id, world_id, table_name, is_unique, created_at, embedding, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(OTHER_MEM, OTHER_AGENT, OTHER_ENTITY, ROOM_1, OTHER_WORLD, "messages", 0, 1, null, JSON.stringify({ id: OTHER_MEM, agentId: OTHER_AGENT, entityId: OTHER_ENTITY, roomId: ROOM_1, worldId: OTHER_WORLD, content: { text: "other" }, createdAt: 1 }))
+          assert.deepStrictEqual(await adapter.getEntitiesByIds([OTHER_ENTITY]), [])
+          assert.deepStrictEqual(await adapter.getWorldsByIds([OTHER_WORLD]), [])
+          assert.deepStrictEqual(await adapter.getComponentsByIds([OTHER_COMP]), [])
+          assert.deepStrictEqual(await adapter.getMemoriesByIds([OTHER_MEM]), [])
+          assert.strictEqual((await adapter.getEntitiesByIds([ENTITY_1])).length, 1)
+          await adapter.upsertEntities([{ id: OTHER_ENTITY, agentId: AGENT_A, names: ["Hijacked"] }])
+          await adapter.deleteEntities([OTHER_ENTITY])
+          await adapter.deleteWorlds([OTHER_WORLD])
+          await adapter.deleteComponents([OTHER_COMP])
+          await adapter.deleteMemories([OTHER_MEM])
+          const surviving = raw.prepare("SELECT data FROM eliza_entities WHERE id = ?").get(OTHER_ENTITY)
+          assert.strictEqual(JSON.parse(String(surviving?.data)).names[0], "Other")
+          assert.strictEqual(raw.prepare("SELECT COUNT(*) AS count FROM eliza_worlds WHERE id = ?").get(OTHER_WORLD)?.count, 1)
+          assert.strictEqual(raw.prepare("SELECT COUNT(*) AS count FROM eliza_components WHERE id = ?").get(OTHER_COMP)?.count, 1)
+          assert.strictEqual(raw.prepare("SELECT COUNT(*) AS count FROM eliza_memories WHERE id = ?").get(OTHER_MEM)?.count, 1)
         })
       }, orDie(tryPromise(() => adapter.close())))
 

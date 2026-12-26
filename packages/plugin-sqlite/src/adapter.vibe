@@ -168,17 +168,23 @@ module node {
       return target
     }
 
-    private selectJsonByIds<T>(table: string, ids: readonly Core.UUID[]): T[] {
-      if (ids.length === 0) return []
-      return this.openDb()
-        .prepare(`SELECT data FROM ${table} WHERE id IN (${qMarks(ids.length)})`)
-        .all(...ids)
-        .map((row) => decodeJson<T>(row.data))
-    }
-
     private deleteRowsByIds(table: string, ids: readonly Core.UUID[]): number {
       if (ids.length === 0) return 0
       const res = this.openDb().prepare(`DELETE FROM ${table} WHERE id IN (${qMarks(ids.length)})`).run(...ids)
+      return Number(res.changes)
+    }
+
+    private selectAgentJsonByIds<T>(table: string, ids: readonly Core.UUID[]): T[] {
+      if (ids.length === 0) return []
+      return this.openDb()
+        .prepare(`SELECT data FROM ${table} WHERE id IN (${qMarks(ids.length)}) AND agent_id = ?`)
+        .all(...ids, this.agentId)
+        .map((row) => decodeJson<T>(row.data))
+    }
+
+    private deleteAgentRowsByIds(table: string, ids: readonly Core.UUID[]): number {
+      if (ids.length === 0) return 0
+      const res = this.openDb().prepare(`DELETE FROM ${table} WHERE id IN (${qMarks(ids.length)}) AND agent_id = ?`).run(...ids, this.agentId)
       return Number(res.changes)
     }
 
@@ -283,11 +289,15 @@ module node {
     }
 
     async getAgents(): Promise<Partial<Core.Agent>[]> {
-      return this.openDb().prepare("SELECT data FROM eliza_agents ORDER BY created_at, id").all().map((r) => decodeJson<Core.Agent>(r.data))
+      return this.openDb().prepare("SELECT data FROM eliza_agents WHERE id = ? ORDER BY created_at, id").all(this.agentId).map((r) => decodeJson<Core.Agent>(r.data))
     }
 
     async getAgentsByIds(agentIds: Core.UUID[]): Promise<Core.Agent[]> {
-      return this.selectJsonByIds<Core.Agent>("eliza_agents", agentIds)
+      if (agentIds.length === 0) return []
+      return this.openDb()
+        .prepare(`SELECT data FROM eliza_agents WHERE id IN (${qMarks(agentIds.length)}) AND id = ?`)
+        .all(...agentIds, this.agentId)
+        .map((row) => decodeJson<Core.Agent>(row.data))
     }
 
     async createAgents(agents: Partial<Core.Agent>[]): Promise<Core.UUID[]> {
@@ -329,11 +339,13 @@ module node {
     }
 
     async deleteAgents(agentIds: Core.UUID[]): Promise<boolean> {
-      return this.deleteRowsByIds("eliza_agents", agentIds) > 0
+      if (agentIds.length === 0) return false
+      const res = this.openDb().prepare(`DELETE FROM eliza_agents WHERE id IN (${qMarks(agentIds.length)}) AND id = ?`).run(...agentIds, this.agentId)
+      return Number(res.changes) > 0
     }
 
     async countAgents(): Promise<number> {
-      const row = this.openDb().prepare("SELECT COUNT(*) AS count FROM eliza_agents").get()
+      const row = this.openDb().prepare("SELECT COUNT(*) AS count FROM eliza_agents WHERE id = ?").get(this.agentId)
       return Number(row?.count ?? 0)
     }
 
@@ -355,7 +367,7 @@ module node {
 
     async upsertEntities(entities: Core.Entity[]): Promise<void> {
       const stmt = this.openDb().prepare(
-        "INSERT INTO eliza_entities (id, agent_id, created_at, data) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data",
+        "INSERT INTO eliza_entities (id, agent_id, created_at, data) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data WHERE eliza_entities.agent_id = excluded.agent_id",
       )
       for (const entity of entities) {
         const agentId = this.assertAgent(entity.agentId)
@@ -365,7 +377,7 @@ module node {
     }
 
     async getEntitiesByIds(entityIds: Core.UUID[]): Promise<Core.Entity[]> {
-      return this.selectJsonByIds<Core.Entity>("eliza_entities", entityIds)
+      return this.selectAgentJsonByIds<Core.Entity>("eliza_entities", entityIds)
     }
 
     async updateEntities(entities: Core.Entity[]): Promise<void> {
@@ -378,7 +390,7 @@ module node {
     }
 
     async deleteEntities(entityIds: Core.UUID[]): Promise<void> {
-      this.deleteRowsByIds("eliza_entities", entityIds)
+      this.deleteAgentRowsByIds("eliza_entities", entityIds)
     }
 
     async searchEntitiesByName(params: { query: string; agentId: Core.UUID; limit?: number }): Promise<Core.Entity[]> {
@@ -448,12 +460,12 @@ module node {
     }
 
     async getComponentsByIds(componentIds: Core.UUID[]): Promise<Core.Component[]> {
-      return this.selectJsonByIds<Core.Component>("eliza_components", componentIds)
+      return this.selectAgentJsonByIds<Core.Component>("eliza_components", componentIds)
     }
 
     async getComponentsForEntities(entityIds: Core.UUID[], worldId?: Core.UUID, sourceEntityId?: Core.UUID): Promise<Core.Component[]> {
       if (entityIds.length === 0) return []
-      const { where, args } = buildFilterSql([`entity_id IN (${qMarks(entityIds.length)})`], entityIds, [
+      const { where, args } = buildFilterSql([`entity_id IN (${qMarks(entityIds.length)})`, "agent_id = ?"], [...entityIds, this.agentId], [
         ["world_id = ?", worldId],
         ["source_entity_id = ?", sourceEntityId],
       ])
@@ -465,7 +477,7 @@ module node {
     ): Promise<(Core.Component | null)[]> {
       const db = this.openDb()
       return keys.map((key) => {
-        const { where, args } = buildFilterSql(["entity_id = ?", "type = ?"], [key.entityId, key.type], [
+        const { where, args } = buildFilterSql(["entity_id = ?", "type = ?", "agent_id = ?"], [key.entityId, key.type, this.agentId], [
           ["world_id = ?", key.worldId],
           ["source_entity_id = ?", key.sourceEntityId],
         ])
@@ -484,7 +496,7 @@ module node {
 
     async upsertComponents(components: Core.Component[]): Promise<void> {
       const stmt = this.openDb().prepare(
-        "INSERT INTO eliza_components (id, entity_id, agent_id, room_id, world_id, source_entity_id, type, created_at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data, type = excluded.type",
+        "INSERT INTO eliza_components (id, entity_id, agent_id, room_id, world_id, source_entity_id, type, created_at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data, type = excluded.type WHERE eliza_components.agent_id = excluded.agent_id",
       )
       for (const comp of components) {
         const agentId = this.assertAgent(comp.agentId)
@@ -496,19 +508,19 @@ module node {
     async patchComponents(updates: Array<{ componentId: Core.UUID; ops: Core.PatchOp[] }>): Promise<void> {
       await this.transaction(async () => {
         const db = this.openDb()
-        const read = db.prepare("SELECT data FROM eliza_components WHERE id = ?")
-        const write = db.prepare("UPDATE eliza_components SET data = ? WHERE id = ?")
+        const read = db.prepare("SELECT data FROM eliza_components WHERE id = ? AND agent_id = ?")
+        const write = db.prepare("UPDATE eliza_components SET data = ? WHERE id = ? AND agent_id = ?")
         for (const item of updates) {
-          const row = read.get(item.componentId)
+          const row = read.get(item.componentId, this.agentId)
           if (!row) continue
           const comp = decodeJson<Core.Component>(row.data)
-          write.run(JSON.stringify({ ...comp, data: patchRecord((comp.data ?? {}) as Record<string, unknown>, item.ops) }), item.componentId)
+          write.run(JSON.stringify({ ...comp, data: patchRecord((comp.data ?? {}) as Record<string, unknown>, item.ops) }), item.componentId, this.agentId)
         }
       })
     }
 
     async deleteComponents(componentIds: Core.UUID[]): Promise<void> {
-      this.deleteRowsByIds("eliza_components", componentIds)
+      this.deleteAgentRowsByIds("eliza_components", componentIds)
     }
 
     async getAllWorlds(): Promise<Core.World[]> {
@@ -516,7 +528,7 @@ module node {
     }
 
     async getWorldsByIds(worldIds: Core.UUID[]): Promise<Core.World[]> {
-      return this.selectJsonByIds<Core.World>("eliza_worlds", worldIds)
+      return this.selectAgentJsonByIds<Core.World>("eliza_worlds", worldIds)
     }
 
     async createWorlds(worlds: Core.World[]): Promise<Core.UUID[]> {
@@ -532,7 +544,7 @@ module node {
 
     async upsertWorlds(worlds: Core.World[]): Promise<void> {
       const stmt = this.openDb().prepare(
-        "INSERT INTO eliza_worlds (id, agent_id, created_at, data) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data",
+        "INSERT INTO eliza_worlds (id, agent_id, created_at, data) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data WHERE eliza_worlds.agent_id = excluded.agent_id",
       )
       for (const world of worlds) {
         const agentId = this.assertAgent(world.agentId)
@@ -549,18 +561,18 @@ module node {
     }
 
     async deleteWorlds(worldIds: Core.UUID[]): Promise<void> {
-      this.deleteRowsByIds("eliza_worlds", worldIds)
+      this.deleteAgentRowsByIds("eliza_worlds", worldIds)
     }
 
     async getRoomsByIds(roomIds: Core.UUID[]): Promise<Core.Room[]> {
-      return this.selectJsonByIds<Core.Room>("eliza_rooms", roomIds)
+      return this.selectAgentJsonByIds<Core.Room>("eliza_rooms", roomIds)
     }
 
     async getRoomsByWorlds(worldIds: Core.UUID[], limit?: number, offset = 0): Promise<Core.Room[]> {
       if (worldIds.length === 0) return []
       const rooms = this.openDb()
-        .prepare(`SELECT data FROM eliza_rooms WHERE world_id IN (${qMarks(worldIds.length)}) ORDER BY created_at, id`)
-        .all(...worldIds)
+        .prepare(`SELECT data FROM eliza_rooms WHERE world_id IN (${qMarks(worldIds.length)}) AND agent_id = ? ORDER BY created_at, id`)
+        .all(...worldIds, this.agentId)
         .map((r) => decodeJson<Core.Room>(r.data))
       return slicePage(rooms, offset, limit)
     }
@@ -578,7 +590,7 @@ module node {
 
     async upsertRooms(rooms: Core.Room[]): Promise<void> {
       const stmt = this.openDb().prepare(
-        "INSERT INTO eliza_rooms (id, agent_id, world_id, created_at, data) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET world_id = excluded.world_id, data = excluded.data",
+        "INSERT INTO eliza_rooms (id, agent_id, world_id, created_at, data) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET world_id = excluded.world_id, data = excluded.data WHERE eliza_rooms.agent_id = excluded.agent_id",
       )
       for (const room of rooms) {
         const agentId = this.assertAgent(room.agentId)
@@ -595,12 +607,12 @@ module node {
     }
 
     async deleteRooms(roomIds: Core.UUID[]): Promise<void> {
-      this.deleteRowsByIds("eliza_rooms", roomIds)
+      this.deleteAgentRowsByIds("eliza_rooms", roomIds)
     }
 
     async deleteRoomsByWorldIds(worldIds: Core.UUID[]): Promise<void> {
       if (worldIds.length === 0) return
-      this.openDb().prepare(`DELETE FROM eliza_rooms WHERE world_id IN (${qMarks(worldIds.length)})`).run(...worldIds)
+      this.openDb().prepare(`DELETE FROM eliza_rooms WHERE world_id IN (${qMarks(worldIds.length)}) AND agent_id = ?`).run(...worldIds, this.agentId)
     }
 
     async createRoomParticipants(entityIds: Core.UUID[], roomId: Core.UUID): Promise<Core.UUID[]> {
@@ -699,7 +711,7 @@ module node {
 
     async upsertMemories(memories: Array<{ memory: Core.Memory; tableName: string }>): Promise<void> {
       const stmt = this.openDb().prepare(
-        "INSERT INTO eliza_memories (id, agent_id, entity_id, room_id, world_id, table_name, is_unique, created_at, embedding, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET table_name = excluded.table_name, is_unique = excluded.is_unique, embedding = excluded.embedding, data = excluded.data",
+        "INSERT INTO eliza_memories (id, agent_id, entity_id, room_id, world_id, table_name, is_unique, created_at, embedding, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET table_name = excluded.table_name, is_unique = excluded.is_unique, embedding = excluded.embedding, data = excluded.data WHERE eliza_memories.agent_id = excluded.agent_id",
       )
       for (const entry of memories) this.writeMemoryStmt(stmt, entry.memory, entry.tableName)
     }
@@ -707,10 +719,10 @@ module node {
     async updateMemories(memories: Array<Partial<Core.Memory> & { id: Core.UUID }>): Promise<void> {
       await this.transaction(async () => {
         const db = this.openDb()
-        const read = db.prepare("SELECT table_name, data FROM eliza_memories WHERE id = ?")
-        const write = db.prepare("UPDATE eliza_memories SET is_unique = ?, embedding = ?, data = ? WHERE id = ?")
+        const read = db.prepare("SELECT table_name, data FROM eliza_memories WHERE id = ? AND agent_id = ?")
+        const write = db.prepare("UPDATE eliza_memories SET is_unique = ?, embedding = ?, data = ? WHERE id = ? AND agent_id = ?")
         for (const patch of memories) {
-          const row = read.get(patch.id)
+          const row = read.get(patch.id, this.agentId)
           if (!row) continue
           const merged: Core.Memory = { ...decodeJson<Core.Memory>(row.data), ...patch, id: patch.id }
           const agentId = this.assertAgent(merged.agentId)
@@ -718,17 +730,18 @@ module node {
             throw new Core.ElizaError("Memory embedding dimension mismatch", { code: "SQLITE_EMBEDDING_DIMENSION" })
           }
           const finalRecord: Core.Memory = { ...merged, agentId }
-          write.run(finalRecord.unique ? 1 : 0, finalRecord.embedding ? JSON.stringify(finalRecord.embedding) : null, JSON.stringify(finalRecord), patch.id)
+          write.run(finalRecord.unique ? 1 : 0, finalRecord.embedding ? JSON.stringify(finalRecord.embedding) : null, JSON.stringify(finalRecord), patch.id, this.agentId)
         }
       })
     }
 
     async updateMemoryEmbedding(update: Core.MemoryEmbeddingUpdate): Promise<boolean> {
+      this.assertAgent(update.expected.agentId)
       const db = this.openDb()
       if (this.embeddingDimension !== undefined && update.embedding.length !== this.embeddingDimension) {
         throw new Core.ElizaError("Memory embedding dimension mismatch", { code: "SQLITE_EMBEDDING_DIMENSION" })
       }
-      const row = db.prepare("SELECT data FROM eliza_memories WHERE id = ?").get(update.id)
+      const row = db.prepare("SELECT data FROM eliza_memories WHERE id = ? AND agent_id = ?").get(update.id, this.agentId)
       if (!row) return false
       const cur = decodeJson<Core.Memory>(row.data)
       const matchesExpected = cur.agentId === update.expected.agentId
@@ -737,15 +750,15 @@ module node {
         && cur.content.text === update.expected.text
       if (!matchesExpected) return false
       const updated: Core.Memory = { ...cur, embedding: [...update.embedding] }
-      const res = db.prepare("UPDATE eliza_memories SET embedding = ?, data = ? WHERE id = ?").run(JSON.stringify(update.embedding), JSON.stringify(updated), update.id)
+      const res = db.prepare("UPDATE eliza_memories SET embedding = ?, data = ? WHERE id = ? AND agent_id = ?").run(JSON.stringify(update.embedding), JSON.stringify(updated), update.id, this.agentId)
       return Number(res.changes) > 0
     }
 
     async getMemoriesByIds(memoryIds: Core.UUID[], tableName?: string): Promise<Core.Memory[]> {
       if (memoryIds.length === 0) return []
       const suffix = tableName ? " AND table_name = ?" : ""
-      const params: SQLInputValue[] = tableName ? [...memoryIds, tableName] : [...memoryIds]
-      const rows = this.openDb().prepare(`SELECT id, data FROM eliza_memories WHERE id IN (${qMarks(memoryIds.length)})${suffix}`).all(...params)
+      const params: SQLInputValue[] = tableName ? [...memoryIds, this.agentId, tableName] : [...memoryIds, this.agentId]
+      const rows = this.openDb().prepare(`SELECT id, data FROM eliza_memories WHERE id IN (${qMarks(memoryIds.length)}) AND agent_id = ?${suffix}`).all(...params)
       const lookup = new Map<Core.UUID, Core.Memory>(rows.map((r) => [String(r.id) as Core.UUID, decodeJson<Core.Memory>(r.data)]))
       return memoryIds.map((id) => lookup.get(id)).filter((m): m is Core.Memory => m !== undefined)
     }
@@ -870,12 +883,12 @@ module node {
     }
 
     async deleteMemories(memoryIds: Core.UUID[]): Promise<void> {
-      this.deleteRowsByIds("eliza_memories", memoryIds)
+      this.deleteAgentRowsByIds("eliza_memories", memoryIds)
     }
 
     async deleteAllMemories(roomIds: Core.UUID[], tableName: string): Promise<void> {
       if (roomIds.length === 0) return
-      this.openDb().prepare(`DELETE FROM eliza_memories WHERE table_name = ? AND room_id IN (${qMarks(roomIds.length)})`).run(tableName, ...roomIds)
+      this.openDb().prepare(`DELETE FROM eliza_memories WHERE table_name = ? AND room_id IN (${qMarks(roomIds.length)}) AND agent_id = ?`).run(tableName, ...roomIds, this.agentId)
     }
 
     async countMemories(params: Parameters<Core.IDatabaseAdapter["countMemories"]>[0]): Promise<number> {
@@ -907,13 +920,13 @@ module node {
     async clearEmbeddingsOutsideActiveDimension(): Promise<Core.UUID[]> {
       if (this.embeddingDimension === undefined) return []
       const db = this.openDb()
-      const rows = db.prepare("SELECT id, embedding, data FROM eliza_memories WHERE embedding IS NOT NULL").all()
-      const update = db.prepare("UPDATE eliza_memories SET embedding = NULL, data = ? WHERE id = ?")
+      const rows = db.prepare("SELECT id, embedding, data FROM eliza_memories WHERE embedding IS NOT NULL AND agent_id = ?").all(this.agentId)
+      const update = db.prepare("UPDATE eliza_memories SET embedding = NULL, data = ? WHERE id = ? AND agent_id = ?")
       const removed: Core.UUID[] = []
       for (const row of rows) {
         if (decodeJson<number[]>(row.embedding).length === this.embeddingDimension) continue
         const id = String(row.id) as Core.UUID
-        update.run(JSON.stringify({ ...decodeJson<Core.Memory>(row.data), embedding: undefined }), id)
+        update.run(JSON.stringify({ ...decodeJson<Core.Memory>(row.data), embedding: undefined }), id, this.agentId)
         removed.push(id)
       }
       return removed
@@ -945,7 +958,7 @@ module node {
     }
 
     async getRelationshipsByIds(relationshipIds: Core.UUID[]): Promise<Core.Relationship[]> {
-      return this.selectJsonByIds<Core.Relationship>("eliza_relationships", relationshipIds)
+      return this.selectAgentJsonByIds<Core.Relationship>("eliza_relationships", relationshipIds)
     }
 
     async getRelationshipsByPairs(pairs: Array<{ sourceEntityId: Core.UUID; targetEntityId: Core.UUID }>): Promise<(Core.Relationship | null)[]> {
@@ -979,7 +992,7 @@ module node {
     }
 
     async deleteRelationships(relationshipIds: Core.UUID[]): Promise<void> {
-      this.deleteRowsByIds("eliza_relationships", relationshipIds)
+      this.deleteAgentRowsByIds("eliza_relationships", relationshipIds)
     }
 
     async createTasks(tasks: Core.Task[]): Promise<Core.UUID[]> {
@@ -998,7 +1011,7 @@ module node {
     }
 
     async getTasksByIds(taskIds: Core.UUID[]): Promise<Core.Task[]> {
-      return this.selectJsonByIds<Core.Task>("eliza_tasks", taskIds)
+      return this.selectAgentJsonByIds<Core.Task>("eliza_tasks", taskIds)
     }
 
     async getTasksByName(name: string): Promise<Core.Task[]> {
@@ -1033,7 +1046,7 @@ module node {
     }
 
     async deleteTasks(taskIds: Core.UUID[]): Promise<void> {
-      this.deleteRowsByIds("eliza_tasks", taskIds)
+      this.deleteAgentRowsByIds("eliza_tasks", taskIds)
     }
 
     async createLogs(params: Parameters<Core.IDatabaseAdapter["createLogs"]>[0]): Promise<void> {
