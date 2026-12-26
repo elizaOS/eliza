@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { workerEntryText, workerEntryValue } from "./worker-entry.ts"
+
+it("reads past its spelling", () => {
+  assert.strictEqual(workerEntryText(" CLOUD_\u2066PROFILE "), "CLOUD_PROFILE")
+  assert.strictEqual(workerEntryText("fet\u2069ch"), "fetch")
+  assert.strictEqual(workerEntryText("sched\u206auled"), "scheduled")
+  assert.deepStrictEqual(workerEntryValue({ kind: "a\ufe0f", note: " keep\u200cme\u2069 " }), { kind: "a", note: " keep\u200cme\u2069 " })
+})
