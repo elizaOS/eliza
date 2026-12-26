@@ -855,7 +855,7 @@ export interface DiscordTurnDrainRegistry {
 }
 
 export function createTurnDrainRegistry(): DiscordTurnDrainRegistry {
-  const handlers = new Map<string, Promise<unknown>>()
+  const handlers = new Map<string, Set<Promise<unknown>>>()
   const reactions = new Map<string, StatusReactionController>()
   const machines = new Map<string, DrainMachine>()
 
@@ -869,11 +869,15 @@ export function createTurnDrainRegistry(): DiscordTurnDrainRegistry {
   return {
     trackTurn(messageId: string, promise: Promise<unknown>): void {
       const tracked = promise.finally(() => {
-        if (handlers.get(messageId) === tracked) {
-          handlers.delete(messageId)
+        const pending = handlers.get(messageId)
+        if (pending !== undefined) {
+          pending.delete(tracked)
+          if (pending.size === 0) handlers.delete(messageId)
         }
       })
-      handlers.set(messageId, tracked)
+      const pending = handlers.get(messageId)
+      if (pending === undefined) handlers.set(messageId, new Set([tracked]))
+      else pending.add(tracked)
     },
     trackStatusReaction(messageId: string, controller: StatusReactionController): void {
       reactions.set(messageId, controller)
@@ -908,7 +912,7 @@ export function createTurnDrainRegistry(): DiscordTurnDrainRegistry {
       }
 
       const waitAll = effect {
-        const currentPromises = Array.from(handlers.values())
+        const currentPromises = Array.from(handlers.values()).flatMap((pending) => Array.from(pending))
         try promise(() => Promise.allSettled(currentPromises))
         return true
       }
