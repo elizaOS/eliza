@@ -37,7 +37,7 @@ function local(origin: Point, p: Point): readonly [number, number] {
 
 export function meters(a: Point, b: Point): number {
   const [x, y] = local(a, b)
-  return Math.round(Math.hypot(x, y))
+  return Math.hypot(x, y)
 }
 
 function toSegment(p: Point, a: Point, b: Point): { readonly away: number; readonly along: number } {
@@ -58,7 +58,7 @@ export function toLine(p: Point, line: readonly Point[]): number {
     const end = line[at]
     if (start !== undefined && end !== undefined) nearest = Math.min(nearest, toSegment(p, start, end).away)
   }
-  return Math.round(nearest)
+  return nearest
 }
 
 export function measured(p: Point, shape: RouteShape, step: number): Measured {
@@ -69,7 +69,7 @@ export function measured(p: Point, shape: RouteShape, step: number): Measured {
   const after = shape.turns[step + 2] ?? end
   const nextLeg = toSegment(p, ahead, after)
   const onNextLeg = nextLeg.along > 0 && (prev === undefined || nextLeg.away <= toSegment(p, prev, ahead).away)
-  return { toStep: meters(p, ahead), beyond: onNextLeg ? Math.round(nextLeg.along) : 0, toRoute: toLine(p, shape.line), toEnd: meters(p, end) }
+  return { toStep: meters(p, ahead), beyond: onNextLeg ? nextLeg.along : 0, toRoute: toLine(p, shape.line), toEnd: meters(p, end) }
 }
 
 export function pointIn(text: string): Point | undefined {
