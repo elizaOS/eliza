@@ -1,0 +1,28 @@
+// spec/scheduling/index.md, "The scheduling spine enforces exclusive ticks, CAS anchor claims, and typed port registries"
+import { assert, it } from "@effect/vitest"
+import { SchedulingService } from "../src/index.vibe"
+
+it.effect('registering a schedule port under an id already taken keeps the first port (spec/scheduling/index.md, "The scheduling spine enforces exclusive ticks, CAS anchor claims, and typed port registries")', effect () => {
+  const service = new SchedulingService()
+  const firstGate = service.registerGate({ id: "ready", evaluate: () => true })
+  const secondGate = service.registerGate({ id: "ready", evaluate: () => false })
+  const firstLadder = service.registerEscalationLadder({ id: "retry", delaysMs: [1_000], maxSteps: 1 })
+  const secondLadder = service.registerEscalationLadder({ id: "retry", delaysMs: [9_000], maxSteps: 1 })
+  let hooksRun = 0
+  const firstHook = service.registerTickHook({ id: "tick", onTick: () => { hooksRun += 1 } })
+  const secondHook = service.registerTickHook({ id: "tick", onTick: () => { hooksRun += 100 } })
+  const gatesPass = try tryPromise(() => service.evaluateGates("task-1", 1_000))
+  const summary = try tryPromise(() => service.runTick(1_000))
+  try Effect.try(() => {
+    assert.isTrue(firstGate)
+    assert.isFalse(secondGate)
+    assert.isTrue(firstLadder)
+    assert.isFalse(secondLadder)
+    assert.isTrue(firstHook)
+    assert.isFalse(secondHook)
+    assert.isTrue(gatesPass)
+    assert.strictEqual(service.resolveEscalationDelayMs("retry", 0), 1_000)
+    assert.strictEqual(summary?.hooksExecuted, 1)
+    assert.strictEqual(hooksRun, 1)
+  })
+})
