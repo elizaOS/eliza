@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { resolveClaudeCliBin } from "../src/vendor-cli-spec.vibe"
+
+describe("resolveClaudeCliBin relative PATH", () => {
+  it.effect("resolves no vendor CLI from a relative PATH entry", effect () => {
+    const bin = resolveClaudeCliBin({
+      env: { PATH: ".:/usr/bin" },
+      exists: (candidate) => candidate === "./claude" || candidate === "/usr/bin/claude",
+    })
+    try Effect.try(() => assert.strictEqual(bin, "/usr/bin/claude"))
+  })
+})
