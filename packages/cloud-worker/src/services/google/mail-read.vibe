@@ -170,10 +170,15 @@ function charsetOf(part: GoogleRead.MailPart): string {
   return /charset="?([^";\s]+)"?/i.exec(header(part, "content-type"))?.[1] ?? "utf-8"
 }
 
+export function boundedMailPartSize(value: number | undefined): number {
+  if (value === undefined) return 0
+  return Number.isFinite(value) ? value : Number.POSITIVE_INFINITY
+}
+
 effect function partData(grant: ReadGrant, messageId: string, part: GoogleRead.MailPart, maxBytes: number) {
   const body = part.body
   if (body === undefined) throw refused("ProviderInvalidResponse")
-  if ((body.size ?? 0) > maxBytes) throw refused("ContentTooLarge")
+  if (boundedMailPartSize(body.size) > maxBytes) throw refused("ContentTooLarge")
   if (body.data !== undefined) return body.data
   if (body.attachmentId === undefined) {
     if (body.size === 0) return ""
