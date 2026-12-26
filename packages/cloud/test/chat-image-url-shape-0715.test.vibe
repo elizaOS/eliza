@@ -1,0 +1,16 @@
+// spec/cloud/index.md, "Story: Use inference on my subscription or funded pilot account"
+import { assert, it } from "@effect/vitest"
+import { Schema } from "effect"
+import { ImagePart } from "../src/services/chat-request.schema.ts"
+
+const decode = Schema.decodeUnknownOption(ImagePart)
+const part = (url: string) => ({ type: "image_url", image_url: { url } })
+
+it("refuses a chat image that names no host or carries no whole base64", () => {
+  assert.strictEqual(decode(part("https://example.com/cat.png"))._tag, "Some")
+  assert.strictEqual(decode(part("data:image/png;base64,aGVsbG8="))._tag, "Some")
+  assert.strictEqual(decode(part("https:///cat.png"))._tag, "None")
+  assert.strictEqual(decode(part("data:image/png;base64,===="))._tag, "None")
+  assert.strictEqual(decode(part("data:image/png;base64,aGVsbG8"))._tag, "None")
+  assert.strictEqual(decode(part("data:image/png;base64,"))._tag, "None")
+})
