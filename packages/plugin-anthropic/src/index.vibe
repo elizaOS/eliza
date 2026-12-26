@@ -1321,6 +1321,10 @@ export async function handleImageDescription(
         { auth: httpAuth, baseUrl, modelName, apiKey, signal },
         undefined,
       )
+      const imageSource = imageSourceForWire(imageUrl)
+      if (imageSource === undefined) {
+        throw new AnthropicFailed({ reason: "[Anthropic] IMAGE_DESCRIPTION requires a valid image URL." })
+      }
       const serializedBody = JSON.stringify({
         model: modelName,
         max_tokens: maxOutputTokens,
@@ -1328,7 +1332,7 @@ export async function handleImageDescription(
           {
             role: "user",
             content: [
-              { type: "image", source: imageSourceForWire(imageUrl) },
+              { type: "image", source: imageSource },
               { type: "text", text: toWellFormedUnicode(promptText) },
             ],
           },
