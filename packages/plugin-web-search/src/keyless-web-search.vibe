@@ -53,6 +53,7 @@ module node {
   const DEFAULT_TIMEOUT_MS = 15_000
   const DEFAULT_FETCH_TIMEOUT_MS = 5_000
   const DEFAULT_RESPONSE_BYTES = 256 * 1024
+  const MAX_QUERY_CODE_POINTS = 2048
   const MCP_REQUEST_ID = 1
   const DEFAULT_FETCH_OBJECTIVE =
     "Return each article's own title, original publication date and opening article header. Preserve conflicting dates. Do not substitute modified, retrieval or related-article dates."
@@ -325,6 +326,9 @@ module node {
   ): Promise<KeylessWebSearchResult | undefined> {
     const normalizedQuery = query.trim()
     if (!normalizedQuery) throw new Error("Web search query is required")
+    if ([...normalizedQuery].length > MAX_QUERY_CODE_POINTS) {
+      throw new Error(`Web search queries cannot exceed ${MAX_QUERY_CODE_POINTS} characters.`)
+    }
     const transport = {
       fetchImpl:
         options.fetchImpl ?? ((input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init)),
