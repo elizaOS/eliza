@@ -260,8 +260,13 @@ export class KnowledgeService extends Service {
   }
 
   effect ingestDocumentEffect(params: IngestDocumentParams) {
+    const snapshot: IngestDocumentParams = {
+      ...params,
+      ...(params.audience === undefined ? {} : { audience: [...params.audience] }),
+      ...(params.chunking === undefined ? {} : { chunking: { ...params.chunking } }),
+    }
     return try this.serial(effect {
-      let assignedId = params.docId?.trim() ?? ""
+      let assignedId = snapshot.docId?.trim() ?? ""
       if (assignedId === "") {
         const known = new Set(try this.readIndex())
         while (true) {
@@ -269,19 +274,19 @@ export class KnowledgeService extends Service {
           if (!known.has(assignedId) && !(try this.readLifecycleRaw(assignedId)).created) break
         }
       }
-      const scope: DocumentScope = params.scope ?? "OwnerDocument"
-      const audience = normalizeAudience(scope, params.audience)
+      const scope: DocumentScope = snapshot.scope ?? "OwnerDocument"
+      const audience = normalizeAudience(scope, snapshot.audience)
       const machine = try this.machineFor(assignedId)
       const ingested = try machine.send({
         type: "ingest",
         docId: assignedId,
-        ownerId: params.ownerId.trim(),
+        ownerId: snapshot.ownerId.trim(),
         scope,
         audience,
-        title: params.title.trim(),
+        title: snapshot.title.trim(),
       })
-      try this.writePayload(assignedId, params.content, [])
-      if (params.autoIndex === false) {
+      try this.writePayload(assignedId, snapshot.content, [])
+      if (snapshot.autoIndex === false) {
         return {
           docId: assignedId,
           doc: ingested.doc,
@@ -290,7 +295,7 @@ export class KnowledgeService extends Service {
           ingested,
         } satisfies IngestDocumentResult
       }
-      const rawChunks = chunkText(assignedId, params.content, params.chunking)
+      const rawChunks = chunkText(assignedId, snapshot.content, snapshot.chunking)
       if (rawChunks.length === 0) {
         const failed = try machine.send({ type: "failIndex" })
         return {
@@ -304,14 +309,14 @@ export class KnowledgeService extends Service {
       }
       const embeddedChunks: KnowledgeChunk[] = []
       for (const chunk of rawChunks) {
-        if (params.embed !== undefined) {
-          const vector = tryPromise(() => params.embed!(chunk.text)) catch () => undefined
+        if (snapshot.embed !== undefined) {
+          const vector = tryPromise(() => snapshot.embed!(chunk.text)) catch () => undefined
           embeddedChunks.push(vector !== undefined && vector.length > 0 ? { ...chunk, embedding: vector } : chunk)
         } else {
           embeddedChunks.push(chunk)
         }
       }
-      try this.writePayload(assignedId, params.content, embeddedChunks)
+      try this.writePayload(assignedId, snapshot.content, embeddedChunks)
       const indexed = try machine.send({ type: "completeIndex", chunkCount: embeddedChunks.length })
       return {
         docId: assignedId,
