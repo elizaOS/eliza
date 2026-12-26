@@ -1,0 +1,22 @@
+// spec/agent/voice/session.md, "A report is posted at most twice, the second 1,500 ms after a lost or missing answer, and its outcomes stay distinct"; spec/agent/voice/session.md, "A barge-in is confirmed only by an accepted transcript or a 700 ms hold"
+import { assert, describe, it } from "@effect/vitest"
+import { readVoiceIdentifier, voiceIdentifierPattern } from "../src/voice/voice-words.vibe"
+
+describe("voice words", () => {
+  it("reads shipped reply, session, turn and action identifiers exactly, case preserved", () => {
+    for (const value of ["reply-1", "live-session-1", "another-session", "turn-1", "interrupt", "CALCULATE", "MAPS_SEARCH", "4f1c2b7e-8a3d-4c61-9f0e-2d5b6a7c8e91", "café-1"]) {
+      assert.strictEqual(readVoiceIdentifier(value), value)
+      assert.isTrue(voiceIdentifierPattern.test(value), value)
+    }
+  })
+
+  it("refuses identifier words that render as nothing or carry invisible characters", () => {
+    for (const value of ["\u2800", "\ufe0f", "\u034f", "\u115f", "\u3164", "\ue000", "\u0378", "\u200b", "reply\u28001", "turn-1\ue000", "a\u202eb", "a\u0001b", "", " reply-1", "reply-1 ", "turn 1", "CALCULATE\u00a0", " ", "\u00a0"]) {
+      assert.strictEqual(readVoiceIdentifier(value), undefined, JSON.stringify(value))
+      assert.isFalse(voiceIdentifierPattern.test(value), JSON.stringify(value))
+    }
+    assert.strictEqual(readVoiceIdentifier(42), undefined)
+    assert.strictEqual(readVoiceIdentifier(null), undefined)
+    assert.strictEqual(readVoiceIdentifier(undefined), undefined)
+  })
+})

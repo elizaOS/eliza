@@ -1,0 +1,8 @@
+// spec/agent/voice/session.md, "A report is posted at most twice, the second 1,500 ms after a lost or missing answer, and its outcomes stay distinct"; spec/agent/voice/session.md, "A barge-in is confirmed only by an accepted transcript or a 700 ms hold"
+// eslint-disable-next-line no-control-regex -- Voice reply, heard-report, session, turn and action identifier words must show something and refuse whitespace, control, format, unassigned, private-use and invisible filler characters instead of aliasing a clean word.
+export const voiceIdentifierPattern =
+  /^(?![\p{M}\p{C}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\uffa0\ufffc]*$)[^\s\p{Cc}\p{Cf}\p{Cn}\p{Co}\p{Cs}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\uffa0\ufffc]+$/u
+
+export function readVoiceIdentifier(value: unknown): string | undefined {
+  return typeof value === "string" && voiceIdentifierPattern.test(value) ? value : undefined
+}

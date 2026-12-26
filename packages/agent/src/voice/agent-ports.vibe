@@ -2,6 +2,7 @@
 module node {
   import { Option, Schema } from "effect"
   import { decodeEndOfTurnReply, END_OF_TURN_PATH, heardPath } from "./heuristics.vibe"
+  import { voiceIdentifierPattern } from "./voice-words.vibe"
   import type { EndOfTurnPort, HeardPort, TurnPort, VoiceSessionPorts } from "./ports.vibe"
 
   export interface JsonAnswer {
@@ -18,9 +19,10 @@ module node {
     }
   }
 
+  const identifier = Schema.String.check(Schema.isPattern(voiceIdentifierPattern))
   const decodeReply = Schema.decodeUnknownOption(Schema.Struct({
-    messageId: Schema.String, text: Schema.String,
-    action: Schema.optionalKey(Schema.Struct({ kind: Schema.String, validatedCard: Schema.Boolean })),
+    messageId: identifier, text: Schema.String,
+    action: Schema.optionalKey(Schema.Struct({ kind: identifier, validatedCard: Schema.Boolean })),
   }))
 
   export type VoiceNetworkPorts = Pick<VoiceSessionPorts, "endOfTurn" | "turns" | "heard">
