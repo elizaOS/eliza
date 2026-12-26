@@ -370,6 +370,16 @@ export class InboxUnsubscribeService {
     const senderEmail = extractAsciiEmailAddress(request.senderEmail)
     if (!senderEmail) throw new UnsubscribeRefused({ status: 400, reason: "A valid senderEmail is required." })
     const sender = this.scannedSenders.get(senderEmail)
+    const normalizeListId = (value: string | null | undefined): string | null => {
+      if (!value) return null
+      const bracketed = /<([^>]+)>/.exec(value)
+      const bare = (bracketed?.[1] ?? value).trim().toLowerCase()
+      return bare === "" ? null : bare
+    }
+    const requestedListId = normalizeListId(request.listId)
+    if (requestedListId !== null && sender !== undefined && normalizeListId(sender.listId) !== requestedListId) {
+      throw new UnsubscribeRefused({ status: 400, reason: "That list is not the scanned subscription for this sender, so no unsubscribe was sent." })
+    }
     const now = new Date().toISOString()
     const domain = senderEmail.slice(senderEmail.lastIndexOf("@") + 1).toLowerCase()
 
@@ -435,7 +445,7 @@ export class InboxUnsubscribeService {
       senderEmail,
       senderDisplay: sender?.senderDisplay ?? senderEmail,
       senderDomain: domain,
-      listId: request.listId ?? sender?.listId ?? null,
+      listId: sender?.listId ?? request.listId ?? null,
       method,
       status,
       httpStatusCode,

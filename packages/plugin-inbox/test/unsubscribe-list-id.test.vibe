@@ -1,0 +1,40 @@
+// spec/inbox/unsubscribe.md, "Story: Unsubscribe safely without SSRF or unauthorized actions"
+import { assert, it } from "@effect/vitest"
+import { InboxUnsubscribeService } from "../src/index.vibe"
+
+it.effect("refuses an unsubscribe naming a different list than the scanned subscription", effect () => {
+  const requests: Array<{ readonly url: string; readonly method: string }> = []
+  const unsub = new InboxUnsubscribeService(
+    "unsub-list-agent",
+    {
+      listPromotionalMessages: async () => [{
+        id: "p1", threadId: "pt1", from: "News <news@promo.example>", subject: "Weekly", receivedAt: "2026-11-25T10:00:00.000Z",
+        headers: {
+          "List-Id": "Weekly <weekly.promo.example>",
+          "List-Unsubscribe": "<https://promo.example/unsub-weekly>",
+          "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+        },
+      }],
+    },
+    {
+      fetchImpl: async (url, init) => {
+        requests.push({ url, method: init.method ?? "GET" })
+        return { ok: true, status: 200, headers: { get: () => null }, body: null }
+      },
+    },
+  )
+  const scan = try unsub.scan()
+  assert.equal(scan.senders[0]?.listId, "Weekly <weekly.promo.example>")
+
+  const refused = Effect.as(
+    unsub.unsubscribeEmailSender({ senderEmail: "news@promo.example", listId: "daily.promo.example", userAuthorization: true }),
+    "ok",
+  ) catch (err) => err.status
+  assert.equal(refused, 400)
+  assert.equal(requests.length, 0)
+
+  const record = try unsub.unsubscribeEmailSender({ senderEmail: "news@promo.example", listId: "<weekly.promo.example>", userAuthorization: true })
+  assert.equal(record.status, "succeeded")
+  assert.equal(record.listId, "Weekly <weekly.promo.example>")
+  assert.deepEqual(requests, [{ url: "https://promo.example/unsub-weekly", method: "POST" }])
+})
