@@ -1,0 +1,66 @@
+// spec/core/ingressSnapshots.md, "Reuse requires exact redacted content and every projected stored segment"
+import { assert, it } from "@effect/vitest"
+import {
+  attachmentTextSourceDescriptor,
+  buildMessageContentProjectionOrThrow,
+  messageContentRequiresSegments,
+  messageTextSourceDescriptor,
+} from "../src/runtime/message-content-segments.vibe"
+
+const base = {
+  id: "00000000-0000-5000-8000-000000000001",
+  entityId: "00000000-0000-5000-8000-000000000002",
+  roomId: "00000000-0000-5000-8000-000000000003",
+  createdAt: 1,
+}
+
+it("keeps a whitespace-padded attachment inside the parent inline bound (spec/core/ingressSnapshots.md, \"Reuse requires exact redacted content and every projected stored segment\")", () => {
+  const projected = buildMessageContentProjectionOrThrow({
+    ...base,
+    content: {
+      text: "see attached",
+      attachments: [{
+        id: "a1",
+        url: "https://example.com/report.pdf",
+        text: `hello${"\n".repeat(100_000)}`,
+      }],
+    },
+  })
+  assert.strictEqual(projected.segments.length, 0)
+  assert.strictEqual(projected.content.attachments?.[0]?.text, "hello")
+})
+
+it("drops segment descriptors when edited content fits inline again (spec/core/ingressSnapshots.md, \"Reuse requires exact redacted content and every projected stored segment\")", () => {
+  const large = buildMessageContentProjectionOrThrow({
+    ...base,
+    content: {
+      text: "m".repeat(70_000),
+      attachments: [{
+        id: "a1",
+        url: "https://example.com/report.pdf",
+        text: "a".repeat(70_000),
+      }],
+    },
+  })
+  assert.isNotNull(messageTextSourceDescriptor(large.content))
+  const largeAttachment = large.content.attachments?.[0]
+  assert.isDefined(largeAttachment)
+  assert.isNotNull(attachmentTextSourceDescriptor(largeAttachment))
+
+  const shrunk = buildMessageContentProjectionOrThrow({
+    ...base,
+    content: {
+      ...large.content,
+      text: "new",
+      attachments: [{ ...largeAttachment, text: "short" }],
+    },
+  })
+  assert.strictEqual(shrunk.segments.length, 0)
+  assert.strictEqual(shrunk.content.text, "new")
+  assert.isNull(messageTextSourceDescriptor(shrunk.content))
+  const shrunkAttachment = shrunk.content.attachments?.[0]
+  assert.isDefined(shrunkAttachment)
+  assert.strictEqual(shrunkAttachment.text, "short")
+  assert.isNull(attachmentTextSourceDescriptor(shrunkAttachment))
+  assert.isFalse(messageContentRequiresSegments(shrunk.content))
+})

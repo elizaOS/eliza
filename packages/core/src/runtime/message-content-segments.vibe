@@ -239,7 +239,28 @@ effect function projectAttachment(
     canonical.length === 0
     || bytes(canonical).length <= MESSAGE_CONTENT_PARENT_INLINE_MAX_BYTES
   ) {
-    return { ...attachment }
+    if (typeof attachment.text !== "string" && typeof attachment.description !== "string") {
+      return { ...attachment }
+    }
+    const projected = { ...attachment } as Media & {
+      textSource?: MessageContentSourceDescriptor
+    }
+    delete projected.textSource
+    const inlineBytes = bytes(attachment.text ?? "").length
+      + bytes(attachment.description ?? "").length
+    if (inlineBytes > MESSAGE_CONTENT_PARENT_INLINE_MAX_BYTES) {
+      if (typeof projected.text === "string") {
+        const text = projected.text.trim()
+        if (text.length > 0) projected.text = text
+        else delete projected.text
+      }
+      if (typeof projected.description === "string") {
+        const description = projected.description.trim()
+        if (description.length > 0) projected.description = description
+        else delete projected.description
+      }
+    }
+    return projected
   }
   const hash = hashAttachmentIdForLocator(attachment.id)
   const source = try buildSource({
@@ -264,6 +285,12 @@ export effect function buildMessageContentProjection(
   const segments: Memory[] = []
   const content: Content = { ...message.content }
   const messageText = content.text
+  if (
+    typeof messageText === "string"
+    && bytes(messageText).length <= MESSAGE_CONTENT_PARENT_INLINE_MAX_BYTES
+  ) {
+    delete content.messageTextSource
+  }
   if (
     typeof messageText === "string"
     && bytes(messageText).length > MESSAGE_CONTENT_PARENT_INLINE_MAX_BYTES
