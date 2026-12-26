@@ -3,7 +3,9 @@ import { assert, describe, it } from "@effect/vitest"
 import { AgentRuntime, stringToUuid, type Memory, type ServiceTypeName, type UUID } from "@elizaos/core"
 import { FetchHttpClient } from "effect/http"
 import {
+  calendarCreateEvent,
   confirmedMailRecipient,
+  driveReadFile,
   getGoogleWorkspaceService,
   gmailReadMessage,
   gmailSendMessage,
@@ -355,6 +357,29 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
         assert.strictEqual(badSpaceErr, "ChatDeliveryRefused")
         assert.strictEqual(okRes.status, 200)
         assert.strictEqual(badRes.status, 403)
+      })
+  }))
+
+  it.live('refuses blank resource identifiers and inverted calendar intervals before any request (spec/googleWorkspace/index.md, "A user-account request must match the owner, the explicit account, the current credential generation and all required scopes")', () => withLoopbackWorkspace(({ server }) => effect {
+      const principal = { ownerId: OWNER_ID, accountId: "work", seenEpoch: 2 }
+      const layers = Layer.merge(
+        FetchHttpClient.layer,
+        Layer.succeed(WorkspaceCredentials, {
+          account: () => succeed(undefined),
+        }),
+      )
+      const blankMessage = Effect.provide(gmailReadMessage(principal, "  ", loopbackEndpoints(server.origin)), layers) catch (err) => err._tag
+      const blankFile = Effect.provide(driveReadFile(principal, "", loopbackEndpoints(server.origin)), layers) catch (err) => err._tag
+      const inverted = Effect.provide(calendarCreateEvent(principal, "primary", {
+        summary: "Backwards",
+        startIso: "2026-12-06T11:00:00Z",
+        endIso: "2026-12-06T10:00:00Z",
+      }, loopbackEndpoints(server.origin)), layers) catch (err) => err._tag
+      try Effect.try(() => {
+        assert.strictEqual(blankMessage, "GoogleWorkspaceFailure")
+        assert.strictEqual(blankFile, "GoogleWorkspaceFailure")
+        assert.strictEqual(inverted, "GoogleWorkspaceFailure")
+        assert.strictEqual(server.state.createdEvents.length, 0)
       })
   }))
 })
