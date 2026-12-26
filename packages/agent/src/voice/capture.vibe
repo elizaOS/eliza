@@ -141,7 +141,7 @@ function safely(release: () => void): void {
 
 function levelOf(block: Float32Array): number {
   let sum = 0
-  for (const sample of block) sum += sample * sample
+  for (const sample of block) if (Number.isFinite(sample)) sum += sample * sample
   return block.length === 0 ? 0 : Math.sqrt(sum / block.length)
 }
 
