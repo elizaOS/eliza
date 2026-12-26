@@ -92,10 +92,16 @@ export function frameworkProtections(manifestXml: string): ReadonlyMap<string, P
       .map((flag) => flag.trim())
       .filter(Boolean)
     const base = flags[0] ?? "normal"
-    protections.set(name, flags.includes("dangerous") ? "DangerousPermission"
+    const protection: Protection = flags.includes("dangerous") ? "DangerousPermission"
       : flags.includes("signatureOrSystem") || flags.includes("privileged") ? "PrivilegedPermission"
       : flags.includes("appop") ? "AppOpPermission"
-      : base === "normal" ? "NormalPermission" : "UnverifiedFrameworkPermission")
+      : base === "normal" ? "NormalPermission" : "UnverifiedFrameworkPermission"
+    const rank: Readonly<Record<Protection, number>> = {
+      NormalPermission: 1, AppOpPermission: 2, DangerousPermission: 3,
+      UnverifiedFrameworkPermission: 4, PrivilegedPermission: 5,
+    }
+    const previous = protections.get(name)
+    if (previous === undefined || rank[protection] > rank[previous]) protections.set(name, protection)
   }
   return protections
 }
