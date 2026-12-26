@@ -136,17 +136,17 @@ effect function described(wallet: Wallet): ProviderResult!! {
   const context = try wallet.context()
   if (context === undefined) return {}
   const held = context.holdings === undefined ? ["- holdings could not be read"] : holdingLines(context.holdings, context.status)
-  const operations = context.operations.map(operationLine)
+  const operations = context.operations?.map(operationLine)
   return {
     text: [
       "The owner's wallet is on.",
       ...accountLines(context.status),
       "Holdings:", ...held,
       ...(context.requests.length === 0 ? [noneWaits] : ["Waiting for the owner's decision in the wallet:", ...context.requests.map(requestLine)]),
-      ...(operations.length === 0 ? [] : ["Recent transfers:", ...operations]),
+      ...(operations === undefined ? ["Recent transfers:", "- recent transfers could not be read"] : operations.length === 0 ? [] : ["Recent transfers:", ...operations]),
     ].join("\n"),
     values: { walletOn: true, evmAddress: context.status.accounts.find((account) => account.family === "evm")?.address ?? "", solanaAddress: context.status.accounts.find((account) => account.family === "solana")?.address ?? "" },
-    data: { accounts: [...context.status.accounts], holdings: [...(context.holdings?.holdings ?? [])], requests: [...context.requests], operations: [...context.operations] },
+    data: { accounts: [...context.status.accounts], holdings: [...(context.holdings?.holdings ?? [])], requests: [...context.requests], operations: [...(context.operations ?? [])], operationsUnread: context.operations === undefined },
   } satisfies ProviderResult
 }
 

@@ -76,7 +76,7 @@ export interface WalletContext {
   readonly status: WalletStatus
   readonly holdings: WalletHoldings | undefined
   readonly requests: readonly WalletRequestRow[]
-  readonly operations: readonly WalletOperation[]
+  readonly operations: readonly WalletOperation[] | undefined
 }
 
 interface AssetFacts {
@@ -1070,7 +1070,7 @@ function walletJournal(base: WalletCustody, journalEntry: ReturnType<typeof wall
       status: try statusOf(state),
       holdings: holdings() catch (): WalletHoldings | undefined => undefined,
       requests: (try desk.get()).waiting.map((request) => rowOf(request, state)),
-      operations: (readJournaledOperations(base, state) catch (): WalletOperation[] => []).slice(0, 5),
+      operations: (readJournaledOperations(base, state) catch (): WalletOperation[] | undefined => undefined)?.slice(0, 5),
     } satisfies WalletContext
   }
 
