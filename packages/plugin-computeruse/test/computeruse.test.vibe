@@ -854,7 +854,7 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
       let elemValue = "draft"
       const coordinator = new AppControlCoordinator({
         readiness: () => ({ accessibility: true, screenRecording: true }),
-        listApps: async () => [{ appId: "app-notes", name: "Notes", pid: 55, windowCount: 1 }],
+        listApps: async () => [{ appId: "app-notes", name: "Notes", pid: 55, windowCount: 1 }, { appId: "app-notes-pro", name: "Notes Pro", pid: 56, windowCount: 1 }],
         captureElements: async () => ({
           elements: [{ element_index: 0, locator: [0, 1], role: "AXTextField", label: "Body", value: elemValue, bounds: { x: 10, y: 10, width: 200, height: 40 }, actions: ["set_value"], enabled: true, secure: false }],
           axText: elemValue,
@@ -863,6 +863,14 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
           elemValue = req.text ?? "updated"
           return { executionMode: "semantic_ax", physicalPointerMoved: false }
         },
+      })
+      const ambiguousApp = try promise(() => coordinator.resolveApp("note"))
+      const ambiguousState = try promise(() => coordinator.getAppState("note").then(() => "resolved", (error: { readonly code?: string; readonly message?: string }) => `${error.code}: ${error.message}`))
+      const uniquePartialApp = try promise(() => coordinator.resolveApp("pro"))
+      try Effect.try(() => {
+        assert.strictEqual(ambiguousApp, undefined)
+        assert.strictEqual(ambiguousState, 'app_ambiguous: Application "note" matches "Notes", "Notes Pro"; name the full application')
+        assert.strictEqual(uniquePartialApp?.appId, "app-notes-pro")
       })
       const st1 = try promise(() => coordinator.getAppState("Notes"))
       const actOutcome = try promise(() => coordinator.executeAppAction({ app: "Notes", stateId: st1.stateId, kind: "set_value", element_index: 0, text: "final" }))

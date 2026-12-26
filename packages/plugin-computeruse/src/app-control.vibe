@@ -270,18 +270,30 @@ export class AppControlCoordinator {
   }
 
   async resolveApp(query: string): Promise<AppDescriptor | undefined> {
+    const resolved = await this.resolveAppMatches(query)
+    return resolved.length === 1 ? resolved[0] : undefined
+  }
+
+  private async resolveAppMatches(query: string): Promise<AppDescriptor[]> {
     const apps = await this.listApps()
     const needle = query.trim().toLowerCase()
-    return apps.find((a) =>
+    if (needle === "") return []
+    const exact = apps.filter((a) =>
       a.appId.toLowerCase() === needle
       || a.name.toLowerCase() === needle
       || (a.bundleId !== undefined && a.bundleId.toLowerCase() === needle)
       || String(a.pid) === needle
-    ) ?? apps.find((a) => a.name.toLowerCase().includes(needle))
+    )
+    if (exact.length > 0) return exact
+    return apps.filter((a) => a.name.toLowerCase().includes(needle))
   }
 
   async getAppState(appQuery: string, options: { readonly disableDiff?: boolean } = {}): Promise<AppState> {
-    const app = await this.resolveApp(appQuery)
+    const matches = await this.resolveAppMatches(appQuery)
+    if (matches.length > 1) {
+      throw new AppControlError({ code: "app_ambiguous", message: `Application "${appQuery}" matches ${matches.map((a) => `"${a.name}"`).join(", ")}; name the full application` })
+    }
+    const app = matches[0]
     if (!app) {
       throw new AppControlError({ code: "app_not_found", message: `Application "${appQuery}" not found` })
     }
