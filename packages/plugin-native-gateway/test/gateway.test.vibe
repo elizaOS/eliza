@@ -175,3 +175,44 @@ it.effect('Discovery stays separate from connection, RPCs isolate per-generation
     })
   }
 })
+
+it.effect('A managed gateway session connects, sends and releases the request as called, however it is edited while the device answers (spec/nativeGateway/index.md, "Story: Connect to the gateway I chose and isolate its replies")', effect () => {
+  let activeUrl: string | null = null
+  let activeSession: string | null = null
+  let disconnects = 0
+  const sent: string[] = []
+  const connectOptions = { url: "wss://gw-a.local", token: "original" }
+  const sendRequest: { method: string; params: { text: string } } = { method: "status", params: { text: "original" } }
+  const port: GatewayPlugin = {
+    async startDiscovery() { return { gateways: [], status: "scanning" } },
+    async stopDiscovery() { return undefined },
+    async getDiscoveredGateways() { return { gateways: [], status: "ready" } },
+    async connect(options) {
+      activeUrl = options.url
+      activeSession = "sess-a"
+      return { connected: true, sessionId: activeSession }
+    },
+    async disconnect() { disconnects += 1; activeUrl = null; activeSession = null },
+    async isConnected() { return { connected: activeSession !== null } },
+    async send(options) {
+      sent.push(`${options.method}:${String(options.params?.text)}`)
+      return { ok: true, payload: { echoed: options.method } }
+    },
+    async getConnectionInfo() {
+      sendRequest.method = "edited"
+      sendRequest.params.text = "edited"
+      return { url: activeUrl, sessionId: activeSession, protocol: 1, role: "owner" }
+    },
+    async addListener() { return { remove: async () => undefined } },
+    async removeAllListeners() { return undefined },
+  }
+  provide gatewayMachine() {
+    try Effect.scoped(effect {
+      const session = try openManagedGatewaySession(connectOptions, port)
+      connectOptions.url = "wss://gw-b.local"
+      const reply = try session.send(sendRequest)
+      try equal({ replyOk: reply.ok, sent }, { replyOk: true, sent: ["status:original"] })
+    })
+    try equal(disconnects, 1)
+  }
+})
