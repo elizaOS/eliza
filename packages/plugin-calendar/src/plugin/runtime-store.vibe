@@ -40,9 +40,17 @@ export effect function cacheKeyValueStore(cache: CalendarCache) {
 
   effect function set(key: string, value: string) {
     try serialize(effect {
+      const previous = try call("get", key, () => cache.getCache<unknown>(prefix + key))
       try confirmed("set", key, () => cache.setCache(prefix + key, value))
-      const keys = try index()
-      if (!keys.includes(key)) try setIndex([...keys, key])
+      try effect {
+        const keys = try index()
+        if (!keys.includes(key)) try setIndex([...keys, key])
+      } catch effect (failure) => {
+        try call("set", key, () => typeof previous === "string"
+          ? cache.setCache(prefix + key, previous)
+          : cache.deleteCache(prefix + key)) catch () => undefined
+        throw failure
+      }
     })
   }
 
