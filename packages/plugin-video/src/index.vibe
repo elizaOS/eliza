@@ -454,6 +454,7 @@ export class VideoService extends Service {
   readonly #configuredCacheDir: string | undefined
   readonly #allowedLocalRoot: string | undefined
   #ephemeralCacheDir: string | undefined
+  #ephemeralCacheDirPromise: Promise<string> | undefined
   readonly #committedBytes = new Map<string, Uint8Array>()
   readonly #inFlight = new Map<string, Promise<Uint8Array>>()
   readonly #sessions = new Map<string, VideoRunSession>()
@@ -473,10 +474,21 @@ export class VideoService extends Service {
       await ensureDir(this.#configuredCacheDir)
       return this.#configuredCacheDir
     }
-    if (this.#ephemeralCacheDir === undefined) {
-      this.#ephemeralCacheDir = await createTempCacheDir()
+    if (this.#ephemeralCacheDir !== undefined) return this.#ephemeralCacheDir
+    if (this.#ephemeralCacheDirPromise === undefined) {
+      const pending: Promise<string> = createTempCacheDir().then(
+        (directory) => {
+          this.#ephemeralCacheDir = directory
+          return directory
+        },
+        (cause: unknown) => {
+          if (this.#ephemeralCacheDirPromise === pending) this.#ephemeralCacheDirPromise = undefined
+          throw cause
+        },
+      )
+      this.#ephemeralCacheDirPromise = pending
     }
-    return this.#ephemeralCacheDir
+    return this.#ephemeralCacheDirPromise
   }
 
   async #runCachedBytes(
@@ -645,10 +657,15 @@ export class VideoService extends Service {
     this.#sessions.clear()
     this.#committedBytes.clear()
     this.#inFlight.clear()
-    if (this.#ephemeralCacheDir !== undefined) {
+    const pendingCacheDir = this.#ephemeralCacheDirPromise
+    this.#ephemeralCacheDirPromise = undefined
+    if (pendingCacheDir !== undefined) {
+      const cacheDir = await pendingCacheDir.catch(() => undefined)
+      if (cacheDir !== undefined) await removePath(cacheDir)
+    } else if (this.#ephemeralCacheDir !== undefined) {
       await removePath(this.#ephemeralCacheDir)
-      this.#ephemeralCacheDir = undefined
     }
+    this.#ephemeralCacheDir = undefined
   }
 }
 
