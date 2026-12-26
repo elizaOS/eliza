@@ -1,0 +1,27 @@
+// spec/cloud/nativeClients/registry.md, "Story: Admit only a registered native client"
+import { assert, describe, it } from "@effect/vitest"
+import { registrationText } from "../src/native-registry.vibe"
+
+const shared = {
+  androidPackage: "com.example.app",
+  certFingerprints: [],
+  signInReturn: { origin: "https://example.com", path: "/sign-in" },
+  billingReturn: { origin: "https://example.com", path: "/billing" },
+  connectReturn: { tag: "NoConnectReturn" } as const,
+  credentialTtl: 1000,
+  nativeGoogle: false,
+  enabled: true,
+}
+
+describe("registrationText", () => {
+  it("keeps registrations apart when a field carries a line break", () => {
+    const first = registrationText({ ...shared, clientId: "a\nProduction", environment: "Staging" as const, displayName: "d" })
+    const second = registrationText({ ...shared, clientId: "a", environment: "Production" as const, displayName: "Staging\nd" })
+    assert.notStrictEqual(first, second)
+  })
+
+  it("reads the same registration the same way twice", () => {
+    const registration = { ...shared, clientId: "a", environment: "Production" as const, displayName: "d" }
+    assert.strictEqual(registrationText(registration), registrationText(registration))
+  })
+})
