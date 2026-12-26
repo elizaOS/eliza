@@ -402,3 +402,11 @@ it.effect("RemindersScreen, ReminderEditor, ReminderAlerts, and shared machine e
     assert.deepStrictEqual(sharedStates, ["Idle", "Planned", "Free", "Kept"])
   })
 })
+
+it.effect("an ill-formed reminder or list id builds a request instead of throwing (spec/reminders/lists.md, \"Story: Keep my reminder lists on the agent\")", () => effect {
+  try Effect.try(() => {
+    assert.strictEqual(reminderWriteRequest({ kind: "deleteItem", id: "rem-\ud800" }, "k-ill-item").url, "/api/reminders/items/rem-%EF%BF%BD")
+    assert.strictEqual(reminderWriteRequest({ kind: "updateList", id: "\udc00-list", list: { name: "Office" } }, "k-ill-list").url, "/api/reminders/lists/%EF%BF%BD-list")
+    assert.strictEqual(reminderWriteRequest({ kind: "deleteItem", id: "rem-1" }, "k-plain").url, "/api/reminders/items/rem-1")
+  })
+})
