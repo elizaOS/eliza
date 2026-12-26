@@ -1386,3 +1386,25 @@ it.effect(`The managed Google calendar is changed only for its owner account (sp
   try managed.create(owner, source, fields, null, "owner-1")
   assert.strictEqual(writes, 1)
 })
+
+it.effect(`Kept managed events that cannot be read are kept, not silently emptied and overwritten (spec/calendar/managedFeed.md, "Story: Keep each cached copy under its own source and its provider's edit time")`, effect () => {
+  const row = { provider: "google", side: "owner", grantId: "grant", connectorAccountId: owner.accountId, calendarId: "primary", accountEmail: owner.accountId, summary: "Primary", description: null, primary: true, accessRole: "owner", timeZone: "UTC", selected: true, includeInFeed: true, googleAccountId: "google-1" } as const
+  const kept = { id: "grant:primary:g-kept", externalId: "g-kept", agentId: "agent", provider: "google", side: "owner", calendarId: "primary", title: "Kept", description: "", location: "", status: "confirmed", startAt: "2030-03-04T09:00:00.000Z", endAt: "2030-03-04T10:00:00.000Z", isAllDay: false, timezone: "UTC", htmlLink: null, conferenceLink: null, organizer: null, attendees: [], metadata: { etag: "v1" }, recurrence: null, recurringEventId: null, syncedAt: "", updatedAt: "", grantId: "grant", connectorAccountId: owner.accountId } as const
+  const fresh = { ...kept, id: "grant:primary:g-fresh", externalId: "g-fresh", title: "Fresh" }
+  const broker = {
+    acceptsGrant: () => true,
+    sources: effect () => [row],
+    feed: effect () => ({ calendarId: "primary", events: [fresh], source: "synced", state: "complete", sources: [], timeMin: "2030-03-04T00:00:00.000Z", timeMax: "2030-03-05T00:00:00.000Z", syncedAt: "2030-03-04T00:00:00.000Z" }),
+    event: effect () => fresh,
+    create: effect () => fresh,
+    change: effect () => fresh,
+  }
+  const seeded = JSON.stringify({ [kept.id]: kept, "grant:primary:g-broken": { id: 42 } })
+  const rows = new Map<string, unknown>([["calendar:kv:calendar.managed.events", seeded]])
+  const store = try cacheKeyValueStore(memoryCache(rows))
+  const managed = try Effect.scoped(managedGoogleCalendar({ broker: broker as never, owner, store }))
+  const source = { provider: "google", side: "owner", grantId: "grant", connectorAccountId: owner.accountId, calendarId: "primary" } as const
+  const read = try managed.read(owner, source, Date.parse("2030-03-04T00:00:00Z"), Date.parse("2030-03-05T00:00:00Z"))
+  assert.deepStrictEqual([read.complete, read.events.length], [false, 0])
+  assert.strictEqual(rows.get("calendar:kv:calendar.managed.events"), seeded)
+})
