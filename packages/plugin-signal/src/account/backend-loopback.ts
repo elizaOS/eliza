@@ -1095,12 +1095,15 @@ function loopbackGroupAndSafetyMethods(ctx: LoopbackCtx): Pick<
       const wire = normalizeWireChatId(id)
       const bridgeChat = toBridgeChatId(wire, state.bridgeChatIds)
       const body = await callBridgeOrUnsupported("Group invite links", () => bridgeJson("POST", `/groups/${encodeURIComponent(bridgeChat)}/invite-link`, { ...input }, signal))
-      const inviteLink = readStr(body, "inviteLink") ?? ""
+      const inviteLink = readStr(body, "inviteLink")?.trim() ?? ""
       const result: SignalGroupInviteLink = {
         chat: wire,
         inviteLink,
         enabled: readBool(body, "enabled") ?? input.enabled,
         requiresApproval: readBool(body, "requiresApproval") ?? (input.requiresApproval === true),
+      }
+      if (result.enabled && result.inviteLink === "") {
+        throw new SignalWireError(502, "BRIDGE_MALFORMED_RESPONSE", "Signal bridge enabled a group invite link without returning one.")
       }
       const existing = state.chats.get(wire)
       if (existing !== undefined) {
@@ -1622,16 +1625,25 @@ function loopbackMediaAndSyncMethods(ctx: LoopbackCtx): Pick<
       if (staged !== undefined) return toStagedAttachmentData(staged)
       const body = await bridgeJson("GET", `/attachments/${encodeURIComponent(id)}`, undefined, signal, mediaTimeout)
       const dataBase64 = readStr(body, "dataBase64")
-      if (dataBase64 === undefined) {
+      if (dataBase64 === undefined || dataBase64.trim() === "") {
         throw new SignalWireError(502, "BRIDGE_MALFORMED_RESPONSE", "Signal bridge attachment response is incomplete.")
       }
+      try {
+        decodeValidatedBase64(dataBase64, signalMaxAttachmentBytes)
+      } catch {
+        throw new SignalWireError(502, "BRIDGE_MALFORMED_RESPONSE", "Signal bridge attachment response is not valid base64 within the size limit.")
+      }
       const attRec = asRecord(body.attachment)
+      const returnedId = readStr(attRec, "id")?.trim()
+      if (returnedId !== undefined && returnedId !== "" && returnedId !== id) {
+        throw new SignalWireError(502, "BRIDGE_MALFORMED_RESPONSE", "Signal bridge returned a different attachment than requested.")
+      }
       const mime = normalizeAttachmentMime(readStr(attRec, "contentType") ?? readStr(attRec, "mime"))
       const fileName = readStr(attRec, "fileName")?.trim()
       const voiceNote = readBool(attRec, "voiceNote")
       const caption = readStr(attRec, "caption")?.trim()
       return {
-        id: readStr(attRec, "id")?.trim() || id,
+        id,
         mime,
         base64: dataBase64,
         ...(fileName !== undefined && fileName !== "" ? { fileName } : {}),

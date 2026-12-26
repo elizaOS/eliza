@@ -1084,3 +1084,38 @@ it('rejects a refused device link instead of fabricating a linked session (spec/
   assert.strictEqual(linkErr.status, 401)
   assert.strictEqual(linkErr.code, "LINK_REJECTED")
 })
+
+it('refuses a loopback invite link or attachment the bridge did not actually return (spec/signal/conversation.md, "Story: Read and write a Signal conversation safely")', async () => {
+  const server = http.createServer((req, res) => {
+    const sendJson = (payload: Record<string, unknown>) => {
+      const body = Buffer.from(JSON.stringify(payload), "utf8")
+      res.writeHead(200, { "Content-Type": "application/json", "Content-Length": body.length })
+      res.end(body)
+    }
+    const path = (req.url ?? "/").split("?")[0]
+    if (path.endsWith("/invite-link")) { sendJson({ ok: true, enabled: true }); return }
+    if (path === "/attachments/bad") { sendJson({ ok: true, attachment: { id: "bad" }, dataBase64: "!!!not-base64!!!" }); return }
+    if (path === "/attachments/empty") { sendJson({ ok: true, attachment: { id: "empty" }, dataBase64: "" }); return }
+    if (path === "/attachments/other") { sendJson({ ok: true, attachment: { id: "someone-else" }, dataBase64: "aGk=" }); return }
+    sendJson({ ok: true })
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+  try {
+    const addr = server.address()
+    const port = typeof addr === "object" && addr !== null ? addr.port : 0
+    const api = createAndroidLoopbackSignalApi(`http://127.0.0.1:${port}`, TEST_TOKEN, 10_000)
+    const signal = new AbortController().signal
+    const refused = async (run: () => Promise<unknown>) => {
+      let err: unknown
+      try { await run() } catch (e) { err = e }
+      assert.ok(err instanceof SignalWireError)
+      assert.strictEqual(err.status, 502)
+    }
+    await refused(() => api.setGroupInviteLink("group:team", { enabled: true }, signal))
+    await refused(() => api.getAttachment("bad", signal))
+    await refused(() => api.getAttachment("empty", signal))
+    await refused(() => api.getAttachment("other", signal))
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  }
+})
