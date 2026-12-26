@@ -520,6 +520,11 @@ export function validateMeetingArtifact(
         `sourceStreams[${index}].platformParticipantId references missing participant`,
       )
     }
+    if (row.label !== undefined && !isNonEmptyString(row.label)) {
+      errors.push(
+        `sourceStreams[${index}].label must be a non-empty string`,
+      )
+    }
   })
 
   speakers.forEach((row, index) => {
@@ -632,6 +637,11 @@ export function validateMeetingArtifact(
         spanIds,
         `evidenceArtifacts[${index}].transcriptSpanIds`,
         errors,
+      )
+    }
+    if (row.description !== undefined && !isNonEmptyString(row.description)) {
+      errors.push(
+        `evidenceArtifacts[${index}].description must be a non-empty string`,
       )
     }
   })
