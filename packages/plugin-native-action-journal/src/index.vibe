@@ -38,17 +38,27 @@ export effect function reserveJournalEntry(
   record: Readonly<Record<string, unknown>> = {},
 ) {
   const journal = try Machine
-  const next = journal.send({ type: "reserve", held }) catch effect (error) => {
+  const reservation: Reservation = {
+    ownerScope: held.ownerScope.trim(),
+    proposalId: held.proposalId.trim(),
+    operationId: held.operationId.trim(),
+    operationHash: held.operationHash.trim(),
+    recordDigest: held.recordDigest.trim(),
+  }
+  if (Object.values(reservation).some((identity) => identity === "")) {
+    throw new ActionJournalRefused({ reason: "Cannot reserve a journal entry under a blank identity." })
+  }
+  const next = journal.send({ type: "reserve", held: reservation }) catch effect (error) => {
     throw new ActionJournalRefused({
-      reason: `Cannot reserve proposal "${held.proposalId}" in scope "${held.ownerScope}" from phase ${error.state.tag}.`,
+      reason: `Cannot reserve proposal "${reservation.proposalId}" in scope "${reservation.ownerScope}" from phase ${error.state.tag}.`,
     })
   }
   if (client !== undefined) {
     try tryPromise(() => client.reserve({
-      scope: held.ownerScope,
-      proposalId: held.proposalId,
-      operationId: held.operationId,
-      operationHash: held.operationHash,
+      scope: reservation.ownerScope,
+      proposalId: reservation.proposalId,
+      operationId: reservation.operationId,
+      operationHash: reservation.operationHash,
       record,
     }))
   }

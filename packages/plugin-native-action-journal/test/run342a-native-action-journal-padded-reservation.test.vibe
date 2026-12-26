@@ -1,0 +1,27 @@
+import { assert, describe, it } from "@effect/vitest"
+import { reserveJournalEntry } from "../src/index.vibe"
+
+describe("reserveJournalEntry padded reservation", () => {
+  it.effect("reserves a journal entry under the identities their padding names", effect () => {
+    const reserved: string[] = []
+    const client = {
+      reserve: async (input: { scope: string; proposalId: string; operationId: string; operationHash: string }) => {
+        reserved.push(input.scope, input.proposalId, input.operationId, input.operationHash)
+        return { created: true }
+      },
+    }
+    const next = try reserveJournalEntry({
+      ownerScope: " owner-1 ", proposalId: " prop-42 ", operationId: " op-42 ",
+      operationHash: " sha256:op42 ", recordDigest: " sha256:rec42 ",
+    }, client as never)
+    const blank = reserveJournalEntry({
+      ownerScope: "   ", proposalId: "prop-43", operationId: "op-43",
+      operationHash: "sha256:op43", recordDigest: "sha256:rec43",
+    }, client as never) catch (error) => error instanceof Error ? "refused" : "unexpected"
+    try Effect.try(() => {
+      assert.deepStrictEqual(reserved, ["owner-1", "prop-42", "op-42", "sha256:op42"])
+      assert.strictEqual(next.tag === "Reserved" ? next.reserved.ownerScope : "", "owner-1")
+      assert.strictEqual(blank, "refused")
+    })
+  })
+})
