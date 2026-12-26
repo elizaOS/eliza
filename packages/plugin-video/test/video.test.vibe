@@ -1,7 +1,7 @@
 // spec/video/index.md, "Story: Read metadata and captions from a video"; spec/video/index.md, "Manual English captions outrank automatic English captions and audio"; spec/video/index.md, "Story: Transcribe a video and reuse only completed work"
 import { assert, describe, it } from "@effect/vitest"
 import { AgentRuntime, ModelType } from "@elizaos/core"
-import { normalizeCaptionText, pinVideoCaption, VideoFailure, VideoService } from "../src/index.vibe"
+import { directAudio, normalizeCaptionText, pinVideoCaption, VideoFailure, VideoService } from "../src/index.vibe"
 
 module node {
   import dns from "node:dns"
@@ -154,6 +154,29 @@ describe("Read metadata and captions from a video (spec/video/index.md, \"Story:
       { sourceUrl: timedText("en", "json3").url, formatKind: "JsonCaptions" },
       { sourceUrl: "", formatKind: "ExtractAudio" },
     ])
+  })
+
+  it("Direct audio prefers an English track over a later dub, then an unlabeled track, keeping the last listed track within each group", () => {
+    const audio = (name: string, language?: string) => ({
+      protocol: "https",
+      vcodec: "none",
+      acodec: "opus",
+      url: `https://cdn.example/${name}.m4a`,
+      ...(language === undefined ? {} : { language }),
+    })
+    assert.strictEqual(
+      directAudio({ formats: [audio("en-low", "en"), audio("en-high", "en-US"), audio("es-dub", "es")] })?.href,
+      "https://cdn.example/en-high.m4a",
+    )
+    assert.strictEqual(
+      directAudio({ formats: [audio("plain"), audio("fr-dub", "fr")] })?.href,
+      "https://cdn.example/plain.m4a",
+    )
+    assert.strictEqual(
+      directAudio({ formats: [audio("es-dub", "es"), audio("fr-dub", "fr")] })?.href,
+      "https://cdn.example/fr-dub.m4a",
+    )
+    assert.strictEqual(directAudio({ formats: [] }), undefined)
   })
 
   it("Caption text keeps only spoken lines, dropping the WebVTT header, note blocks, cue identifiers and markup while keeping numeric or arrow dialogue (spec/video/index.md, \"Manual English captions outrank automatic English captions and audio\")", () => {
