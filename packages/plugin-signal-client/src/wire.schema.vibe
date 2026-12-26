@@ -141,10 +141,11 @@ export const SignalDeviceWire = Schema.Struct({
   lastSeenAt: Count,
 })
 
+const SafetyFingerprintText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
 export const SignalSafetyNumberWire = Schema.Struct({
   chat: SignalChatIdWire,
   digits60: Text,
-  fingerprint: Text,
+  fingerprint: SafetyFingerprintText,
   state: ConversationSchemas.SafetyState,
   verifiedAt: Schema.optionalKey(Count),
 })
