@@ -284,7 +284,7 @@ export effect function ensureAgentInfrastructure(existingAgent: Agent): void!Sto
     roomReadMemo.invalidate(runtime.agentId)
   }
   const participantsResults = try foreign(() => runtime.adapter.getParticipantsForRooms([runtime.agentId]))
-  const participantIds = participantsResults[0]!.entityIds
+  const participantIds = participantsResults[0]?.entityIds ?? []
   if (!participantIds.includes(runtime.agentId)) {
     const added = try foreign(() => runtime.adapter.createRoomParticipants([runtime.agentId], runtime.agentId))
     if (!added.length) {
@@ -334,26 +334,34 @@ export effect function ensureConnections(entities: Entity[], rooms: Room[], sour
   try foreign(() => runtime.ensureWorldExists({ ...world, agentId: runtime.agentId }))
   const firstRoom = rooms[0]
 
-  const roomIds = rooms.map((room) => room.id)
+  const roomIds = [...new Set(rooms.map((room) => room.id))]
   const existingRooms = try foreign(() => runtime.getRoomsByIds(roomIds))
   const existingRoomIds = new Set(existingRooms.map((room) => room.id))
-  const roomsToCreate = roomIds.filter((id) => !existingRoomIds.has(id))
+  const seenCreateRoomIds = new Set<UUID>()
+  const roomsToCreate = rooms.filter((room) => {
+    if (existingRoomIds.has(room.id) || seenCreateRoomIds.has(room.id)) return false
+    seenCreateRoomIds.add(room.id)
+    return true
+  })
   const roomFields = { worldId: world.id, messageServerId: world.messageServerId, source, agentId: runtime.agentId }
   if (roomsToCreate.length) {
     runtime.logger.debug({ src: "agent", agentId: runtime.agentId, count: roomsToCreate.length }, "Creating rooms")
     try foreign(() =>
       runtime.createRooms(
-        rooms
-          .filter((room) => !existingRoomIds.has(room.id))
-          .map((room) => ({ ...room, ...roomFields, type: room.type || ChannelType.GROUP })),
+        roomsToCreate.map((room) => ({ ...room, ...roomFields, type: room.type || ChannelType.GROUP })),
       )
     )
   }
 
-  const entityIds = entities.map((entity) => entity.id).filter((id): id is UUID => id !== undefined)
+  const entityIds = [...new Set(entities.map((entity) => entity.id).filter((id): id is UUID => id !== undefined))]
   const existingEntities = try foreign(() => runtime.adapter.getEntitiesByIds(entityIds))
   const existingEntityIds = new Set(existingEntities.map((entity) => entity.id))
-  const entitiesToCreate = entities.filter((entity) => entity.id !== undefined && !existingEntityIds.has(entity.id))
+  const seenCreateEntityIds = new Set<UUID>()
+  const entitiesToCreate = entities.filter((entity) => {
+    if (entity.id === undefined || existingEntityIds.has(entity.id) || seenCreateEntityIds.has(entity.id)) return false
+    seenCreateEntityIds.add(entity.id)
+    return true
+  })
   if (entitiesToCreate.length) {
     runtime.logger.debug({ src: "agent", agentId: runtime.agentId, count: entitiesToCreate.length }, "Creating entities")
     const entityFields = {
@@ -425,7 +433,7 @@ export effect function ensureParticipantInRoom(entityId: UUID, roomId: UUID): vo
   const participants = participantsResults[0]?.entityIds ?? []
   if (participants.includes(entityId)) return
   const added = try foreign(() => runtime.adapter.createRoomParticipants([entityId], roomId))
-  if (!added) {
+  if (!Array.isArray(added) || added.length === 0) {
     throw new ParticipantLinkFailed({ message: `Failed to add participant ${entityId} to room ${roomId}` })
   }
   if (entityId === runtime.agentId) {
@@ -584,7 +592,7 @@ export effect function deleteAgent(agentId: UUID): boolean!StoreFailure!RuntimeK
 }
 
 function secretsOf(value: unknown): object {
-  return value && typeof value === "object" ? value : {}
+  return value && typeof value === "object" && !Array.isArray(value) ? value : {}
 }
 
 export effect function ensureAgentExists(agent: Partial<Agent>): Agent!StoreFailure!RuntimeKernel {
@@ -639,31 +647,25 @@ export effect function getEntitiesForRoom(roomId: UUID, includeComponents?: bool
 }
 
 export effect function createEntity(entity: Entity): boolean!StoreFailure!RuntimeKernel {
-  if (!entity.agentId) {
-    entity.agentId = (try Host).runtime.agentId
-  }
   const { runtime } = try Host
-  return (try foreign(() => runtime.createEntities([entity]))).length > 0
+  const scopedEntity: Entity = entity.agentId ? entity : { ...entity, agentId: runtime.agentId }
+  return (try foreign(() => runtime.createEntities([scopedEntity]))).length > 0
 }
 
 export effect function createEntities(entities: Entity[]): UUID[]!StoreFailure!RuntimeKernel {
   const { runtime } = try Host
-  entities.forEach((entity) => {
-    entity.agentId = runtime.agentId
-  })
-  const result: unknown = try foreign(() => runtime.adapter.createEntities(entities))
+  const scopedEntities: Entity[] = entities.map((entity) => ({ ...entity, agentId: runtime.agentId }))
+  const result: unknown = try foreign(() => runtime.adapter.createEntities(scopedEntities))
   invalidateTurnEntityDetails(runtime.agentId)
   if (Array.isArray(result)) return result as UUID[]
-  if (result) return entities.map((entity) => entity.id as UUID)
+  if (result) return scopedEntities.map((entity) => entity.id as UUID)
   return []
 }
 
 export effect function upsertEntities(entities: Entity[]): void!StoreFailure!RuntimeKernel {
   const { runtime } = try Host
-  entities.forEach((entity) => {
-    entity.agentId = runtime.agentId
-  })
-  try foreign(() => runtime.adapter.upsertEntities(entities))
+  const scopedEntities: Entity[] = entities.map((entity) => ({ ...entity, agentId: runtime.agentId }))
+  try foreign(() => runtime.adapter.upsertEntities(scopedEntities))
   invalidateTurnEntityDetails(runtime.agentId)
 }
 
