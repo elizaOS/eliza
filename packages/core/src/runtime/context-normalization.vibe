@@ -19,6 +19,8 @@ export const CONTEXT_ALIASES: Readonly<
 export function normalizeContextId(context: string): AgentContext {
   return context
     .trim()
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
     .toLowerCase()
     .replace(/[\s-]+/g, "_") as AgentContext
 }
