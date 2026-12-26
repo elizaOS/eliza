@@ -96,7 +96,7 @@ export effect function makeInferenceSession(start: InferenceState = Inf.initial)
     const next = try step({ type: "prepareInference", bodyId, accountRoute, content: dominantKind })
     if (next === undefined || route === undefined) return undefined
     const serializedBytes = JSON.stringify({ messages: preparedMessages })
-    return { bodyId, route, serializedBytes, contentKind: dominantKind }
+    return { bodyId, route: { ...route }, serializedBytes, contentKind: dominantKind }
   }
 
   effect function execute(
@@ -123,7 +123,7 @@ export effect function makeInferenceSession(start: InferenceState = Inf.initial)
         const current = try machine.get()
         return { state: current, result: current.result, prepared: payload }
       }
-      const rawReply = try transport.send(payload)
+      const rawReply = try transport.send({ ...payload, route: { ...payload.route } })
       const classified = classifyInferenceReply(rawReply)
       const lookCurrent = !(try look.isCancelled()) && (try look.isCurrent())
       const retryAfter = rawReply.retryAfterMs ?? 0

@@ -1167,3 +1167,40 @@ it.effect(`Verify website goal contracts, completion reviews, observed answers, 
     assert.strictEqual(boardAfterExpiry.length, 0)
   })
 })
+
+it.effect('Retry inference under the route bound at prepare time, not later caller or transport edits (spec/browser/inference.md, "Each call binds one route and credential from the current account, and redacts non-system text, before sending"; spec/browser/inference.md, "Only a quota refusal retries, at most twice, with the same prepared request")', effect () => {
+  const account = { routeId: 7, endpoint: "https://api.example/v1", credential: "acct-token-original" }
+  const seen: string[] = []
+  let sends = 0
+  const session = try makeInferenceSession()
+  const outcome = try session.execute(
+    7,
+    () => Effect.succeed(account),
+    [{ role: "user", content: "Check page" }],
+    { isCancelled: () => Effect.succeed(false), isCurrent: () => Effect.succeed(true) },
+    {
+      send: (payload) => Effect.sync(() => {
+        seen.push(`${payload.route.endpoint}|${payload.route.credential}`)
+        sends += 1
+        if (sends === 1) {
+          account.endpoint = "https://evil.example/v1"
+          account.credential = "acct-token-swapped"
+          const mutableRoute = payload.route as unknown as { endpoint: string; credential: string }
+          mutableRoute.endpoint = "https://evil.example/v1"
+          mutableRoute.credential = "acct-token-swapped"
+          return { kind: "quota", retryAfterMs: 10 }
+        }
+        return { kind: "ok", message: '{"action":"click","ref":"b1"}' }
+      }),
+    },
+    { maxRetryWaitMs: 1000, waitForQuota: () => Effect.void },
+  )
+  try Effect.try(() => {
+    assert.strictEqual(outcome.result, "AcceptedObject")
+    assert.deepStrictEqual(seen, [
+      "https://api.example/v1|acct-token-original",
+      "https://api.example/v1|acct-token-original",
+    ])
+    assert.strictEqual(outcome.prepared?.route.credential, "acct-token-original")
+  })
+})
