@@ -421,15 +421,18 @@ module node {
     private txDepth = 0
     private embeddingDimension: number | undefined
 
+    private readonly actor: SqlActor
+
     constructor(
       client: SqlQueryClient,
-      private readonly actor: SqlActor,
+      actor: SqlActor,
       private readonly ownsClient = true,
     ) {
       super()
       if (actor.tenantId === "" || actor.agentId === "") {
         throw new ElizaError("SQL adapter requires non-empty tenantId and agentId", { code: "SQL_INVALID_SCOPE" })
       }
+      this.actor = { ...actor }
       this.db = client
     }
 

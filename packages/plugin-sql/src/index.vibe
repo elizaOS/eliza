@@ -187,13 +187,14 @@ export interface EmbeddedPostgresAdapterOptions {
 }
 
 export effect function openEmbeddedPostgresAdapter(options: EmbeddedPostgresAdapterOptions) {
+  const actor = { ...options.actor }
   const client = try openPgliteClient(options.dataDir)
   let ready = false
   return try ensuring(effect {
     const desired = options.migrations ?? [CORE_SCHEMA_MIGRATION]
     const tables = options.tenantTables ?? SQL_TENANT_TABLES
     try prepareSqlClient(client, tables, desired, true)
-    const adapter = try createAndInitSqlAdapter(client, options.actor, true)
+    const adapter = try createAndInitSqlAdapter(client, actor, true)
     ready = true
     return adapter
   }, effect {
@@ -216,6 +217,7 @@ function isSqlQueryClient(value: string | Pool | Client | SqlQueryClient): value
 }
 
 export effect function openPostgresAdapter(options: PostgresAdapterOptions) {
+  const actor = { ...options.actor }
   const client = isSqlQueryClient(options.connection)
     ? options.connection
     : try Effect.try({
@@ -227,7 +229,7 @@ export effect function openPostgresAdapter(options: PostgresAdapterOptions) {
     const desired = options.migrations ?? [CORE_SCHEMA_MIGRATION]
     const tables = options.tenantTables ?? SQL_TENANT_TABLES
     try prepareSqlClient(client, tables, desired, options.ensureVectorExtension ?? true)
-    const adapter = try createAndInitSqlAdapter(client, options.actor, !isSqlQueryClient(options.connection))
+    const adapter = try createAndInitSqlAdapter(client, actor, !isSqlQueryClient(options.connection))
     ready = true
     return adapter
   }, effect {
