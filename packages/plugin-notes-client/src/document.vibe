@@ -11,7 +11,7 @@ const Records = Schema.Array(Schema.StructWithRest(
 
 const Document = Schema.Struct({
   version: Schema.Literal(2),
-  collectionId: Schema.String.check(Schema.isPattern(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/)),
+  collectionId: Schema.String.check(Schema.isPattern(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu)),
   records: Records,
   deleted: Schema.Array(Schema.Unknown),
 })
