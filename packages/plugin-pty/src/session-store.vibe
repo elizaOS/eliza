@@ -313,7 +313,8 @@ module node {
     }
 
     private get exitedSessionTtlMs(): number {
-      return this.opts.exitedSessionTtlMs ?? DEFAULT_EXITED_SESSION_TTL_MS
+      const ttl = this.opts.exitedSessionTtlMs
+      return ttl !== undefined && Number.isFinite(ttl) && ttl >= 0 ? ttl : DEFAULT_EXITED_SESSION_TTL_MS
     }
 
     get size(): number {
