@@ -66,14 +66,22 @@ const deliverers: ReadonlyArray<readonly [string, Deliverer]> = [
   }],
 ]
 
-effect function scheduleStandingTasks() {
+export effect function scheduleStandingTasks() {
   const now = try Clock.currentTimeMillis
   const zone = try followOwnerClock(`start:${now}`)
   const scheduler = try Scheduler
-  try scheduler.create({
+  const tick = (idempotencyKey: string) => scheduler.create({
     kind: followupTickKind, ownerVisible: false, promptInstructions: "Follow up on approvals left open",
-    trigger: { kind: "cron", expression: followupTickCron, tz: zone }, metadata: {}, idempotencyKey: "followups:tick",
+    trigger: { kind: "cron", expression: followupTickCron, tz: zone }, metadata: {}, idempotencyKey,
   })
+  let key = "followups:tick"
+  let made = try tick(key)
+  while (made.task.status === "Dismissed" || made.task.status === "Completed" || made.task.status === "Failed") {
+    key = `${key}:${made.task.taskId}`
+    const replacement = try tick(key)
+    if (replacement.task.taskId === made.task.taskId) break
+    made = replacement
+  }
 }
 
 export class PersonalAssistantService extends Service {
