@@ -40,6 +40,11 @@ function parseObjectCandidateWithRepairs<T extends object>(
         extent,
       )
       ?? parseObjectCandidate<T>(repairJsonStringEscapes(text), extent)
+      ?? parseObjectCandidate<T>(repairJsonPythonLiterals(text), extent)
+      ?? parseObjectCandidate<T>(
+        repairJsonPythonLiterals(repairJsonStringEscapes(text)),
+        extent,
+      )
   )
 }
 
@@ -303,6 +308,71 @@ function escapeRawJsonStringChar(char: string): string {
       return code < 0x20 ? `\\u${code.toString(16).padStart(4, "0")}` : char
     }
   }
+}
+
+// Models trained on Python often emit its literals (True, False, None)
+// where JSON requires true, false, null. Rewrite those bare literals
+// outside string values; literals inside strings and identifiers that
+// merely contain them (Truex, xTrue) are left untouched.
+const PYTHON_LITERAL_REPLACEMENTS = [
+  { source: "True", replacement: "true" },
+  { source: "False", replacement: "false" },
+  { source: "None", replacement: "null" },
+]
+
+function repairJsonPythonLiterals(raw: string): string {
+  let output = ""
+  let inString = false
+  let escaped = false
+
+  for (let index = 0; index < raw.length; index++) {
+    const char = raw[index] ?? ""
+    if (inString) {
+      output += char
+      if (escaped) {
+        escaped = false
+      } else if (char === "\\") {
+        escaped = true
+      } else if (char === "\"") {
+        inString = false
+      }
+      continue
+    }
+    if (char === "\"") {
+      inString = true
+      output += char
+      continue
+    }
+    const literal = matchPythonLiteral(raw, index)
+    if (literal) {
+      output += literal.replacement
+      index += literal.source.length - 1
+      continue
+    }
+    output += char
+  }
+
+  return output
+}
+
+function matchPythonLiteral(
+  raw: string,
+  index: number,
+): { source: string; replacement: string } | null {
+  if (isJsonWordChar(raw[index - 1])) return null
+  for (const literal of PYTHON_LITERAL_REPLACEMENTS) {
+    if (
+      raw.startsWith(literal.source, index)
+      && !isJsonWordChar(raw[index + literal.source.length])
+    ) {
+      return literal
+    }
+  }
+  return null
+}
+
+function isJsonWordChar(char: string | undefined): boolean {
+  return char !== undefined && /[A-Za-z0-9_$]/.test(char)
 }
 
 error UnserializableModelData { message: string }
