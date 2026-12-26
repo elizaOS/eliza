@@ -51,6 +51,24 @@ final class SafariAllowlistPolicyTests: XCTestCase {
         XCTAssertFalse(policy.isAllowed("accounts.google.com"))
     }
 
+    func testStoredPolicyEntriesMatchInNormalizedForm() {
+        let policy = SafariAllowlistPolicy(
+            allowedDomains: ["HTTPS://WWW.Product.Test/catalog", " spaced.test "],
+            blockedDomains: ["Chase.com", "www.bankofamerica.com", "https://accounts.google.com/signin", "  "]
+        )
+
+        XCTAssertTrue(policy.isAllowed("product.test"))
+        XCTAssertTrue(policy.isAllowed("app.product.test"))
+        XCTAssertTrue(policy.isAllowed("spaced.test"))
+        XCTAssertTrue(policy.isBlocked("chase.com"))
+        XCTAssertTrue(policy.isBlocked("secure.chase.com"))
+        XCTAssertTrue(policy.isBlocked("bankofamerica.com"))
+        XCTAssertTrue(policy.isBlocked("accounts.google.com"))
+        XCTAssertFalse(policy.isAllowed("chase.com"))
+        XCTAssertFalse(policy.isBlocked(""))
+        XCTAssertFalse(policy.isAllowed(""))
+    }
+
     func testPageCaptureUsesCurrentDomainAndPurpose() {
         var policy = SafariAllowlistPolicy(
             allowedDomains: ["allowed.test", "blocked.test"],
