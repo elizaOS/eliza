@@ -24,6 +24,7 @@ import {
   MAX_CACHED_ATTACHMENTS,
   MAX_CACHED_MESSAGES_PER_CHAT,
   MAX_RESPONSE_BYTES,
+  applyOwnReaction,
   asDisappearingTimer,
   asRecord,
   defaultPrivacySettings,
@@ -1296,8 +1297,7 @@ function httpMessageMethods(ctx: HttpServiceCtx): Pick<
       if (target === undefined) throw new SignalWireError(404, "MESSAGE_NOT_FOUND", "Message not found.")
       const res = await request("PUT", `/v1/messages/${encodeURIComponent(chat)}`, { type: "data", reaction: { targetSentTimestamp: message, emoji, remove: emoji === "" } }, signal)
       if (res.status >= 400) throw errorFromStatus(res.status, res.data, "REACT_FAILED", "Could not send reaction.")
-      const cleared = target.reactions.filter((r) => !r.chosen && r.emoji !== emoji)
-      const updated: SignalMessage = { ...target, reactions: emoji === "" ? target.reactions.filter((r) => !r.chosen) : [...cleared, { emoji, count: 1, chosen: true }] }
+      const updated: SignalMessage = { ...target, reactions: applyOwnReaction(target.reactions, emoji) }
       state.messages.set(chat, rows.map((m) => m.id === message ? updated : m))
       await persist()
       emit({ kind: "changed", chat })

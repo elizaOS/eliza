@@ -215,6 +215,10 @@ async function startMockAlphaSignalBridge(largePayloadB64: string, chatCount = 1
               text: "First hello",
               timestamp: 1700000004000,
               read: true,
+              reactions: [
+                { emoji: "👍", count: 3, chosen: false },
+                { emoji: "❤️", count: 2, chosen: true },
+              ],
             },
             {
               id: "sig-1700000005000-2",
@@ -320,6 +324,10 @@ async function startMockAlphaSignalBridge(largePayloadB64: string, chatCount = 1
           },
           dataBase64: largePayloadB64,
         })
+        return
+      }
+      if (req.method === "POST" && path === "/react") {
+        sendJson(200, { ok: true })
         return
       }
       if (req.method === "POST" && path === "/disconnect") {
@@ -564,6 +572,39 @@ it('Android loopback Signal bridge adapter a refused reaction, edit or delete-fo
     assert.notStrictEqual(page.messages[0]?.deletedForEveryone, true)
   } finally {
     globalThis.fetch = originalFetch
+  }
+})
+
+it('Android loopback Signal bridge adapter reacting keeps other peoples reaction counts (spec/signal/conversation.md, "Story: Read and write a Signal conversation safely")', async () => {
+  const bridge = await startMockAlphaSignalBridge("")
+  try {
+    bridge.state.connected = true
+    bridge.state.aci = OWNER_UUID
+    bridge.state.deviceId = 2
+    const api = createAndroidLoopbackSignalApi(bridge.baseUrl, TEST_TOKEN, 10_000)
+    const signal = new AbortController().signal
+    const chat = `aci:${PEER_UUID}`
+    await api.restore("", signal)
+    const page = await api.history(chat, "", 10, signal)
+    const target = page.messages.find((message) => message.text === "First hello")
+    assert.ok(target !== undefined)
+    assert.deepStrictEqual(target.reactions, [
+      { emoji: "👍", count: 3, chosen: false },
+      { emoji: "❤️", count: 2, chosen: true },
+    ])
+    const reacted = await api.react(chat, target.id, "👍", signal)
+    assert.deepStrictEqual(reacted.reactions, [
+      { emoji: "❤️", count: 1, chosen: false },
+      { emoji: "👍", count: 4, chosen: true },
+    ])
+    const removed = await api.react(chat, target.id, "", signal)
+    assert.deepStrictEqual(removed.reactions, [
+      { emoji: "❤️", count: 1, chosen: false },
+      { emoji: "👍", count: 3, chosen: false },
+    ])
+    await api.close()
+  } finally {
+    await bridge.close()
   }
 })
 
