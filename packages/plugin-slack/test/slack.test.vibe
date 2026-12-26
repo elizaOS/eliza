@@ -574,6 +574,32 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
     }
   }))
 
+  it.live("refuses a Slack grant whose lifetime cannot hold (spec/slack/accounts.md, \"Story: Connect my Slack account in each of my workspaces\")", () => scoped(effect {
+    const slack = try acquireRelease(promise(() => startFakeSlack()), (started) => sync(() => started.close()))
+    const host = try promise(() => hostFor(slack))
+    const { plugin } = try slackModuleWith({ api: slack.api, authorize: slack.authorize })(host.context)
+    try promise(() => Promise.resolve(plugin.init?.({}, host.runtime)))
+    const served = try acquireRelease(promise(() => serve(plugin.routes ?? [])), (started) => sync(() => started.close()))
+    const agent = slackAgent({ base: served.base }, FetchHttpClient.layer)
+    const run = <A>(work: A!SlackAgentFailed) => Effect.runPromise(work)
+    const signIn = async () => {
+      const started = await run(agent.startSignIn())
+      const asked = new URL(started.authorizeUrl)
+      return agent.finishSignIn(slack.consent(asked.searchParams.get("code_challenge") ?? "", asked.searchParams.get("redirect_uri") ?? ""), started.state)
+    }
+    try promise(async () => {
+      slack.expireGrantsIn(-30)
+      assert.equal(await refused(await signIn()), "SLACK_EXCHANGE_FAILED")
+      assert.deepEqual((await run(agent.accounts())).accounts, [])
+      slack.expireGrantsIn(43_200)
+      assert.equal((await run(await signIn())).accountId, "T1")
+      slack.expireGrantsIn(0)
+      slack.expireAccess()
+      assert.equal(await refused(agent.history("T1", "DBOB")), "invalid_refresh_token")
+      assert.deepEqual((await run(agent.accounts())).accounts, [])
+    })
+  }))
+
   it.live("reads connected workspaces in a scheduled recap and keeps interactive workspace selection (spec/slack/accounts.md, \"Slack search reports partial coverage when matching rows or message text are missing\")", () => scoped(effect {
     const slack = try acquireRelease(promise(() => startFakeSlack()), (started) => sync(() => started.close()))
     const host = try promise(() => hostFor(slack))
