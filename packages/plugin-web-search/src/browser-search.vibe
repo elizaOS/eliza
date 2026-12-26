@@ -296,6 +296,23 @@ export class WebSearchSession {
   }
 }
 
+async function resolveBrowserTarget(service: Dispatcher, targetId: string, open: Command): Promise<unknown> {
+  try {
+    return await service.resolveTarget(targetId, open)
+  } catch {
+    return undefined
+  }
+}
+
+function browserTargetReady(target: unknown, targetId: string, profileId: string, open: Command): boolean {
+  if (!isProfileTarget(target) || target.id !== targetId) return false
+  try {
+    return target.getProfileId() === profileId && target.supports(open) && target.supports({ subaction: "snapshot", url: open.url })
+  } catch {
+    return false
+  }
+}
+
 effect function searchAuthorizedBrowserOnMachine(
   runtime: IAgentRuntime,
   query: string,
@@ -319,21 +336,11 @@ effect function searchAuthorizedBrowserOnMachine(
   let target: unknown
   if (queryValid && supportsFilters && selection.tag === "Ready" && isDispatcher(service)) {
     target = try tryPromise({
-      try: () => service.resolveTarget(selection.targetId, open),
+      try: () => resolveBrowserTarget(service, selection.targetId, open),
       catch: (cause) => makeUnavailable("Unable to resolve browser search target.", { cause }),
     })
   }
-  const targetReady =
-    selection.tag === "Ready" &&
-    isProfileTarget(target) &&
-    target.id === selection.targetId &&
-    (try Effect.try({
-      try: () =>
-        target.getProfileId() === selection.profileId &&
-        target.supports(open) &&
-        target.supports({ subaction: "snapshot", url: url.href }),
-      catch: () => makeUnavailable("Unable to verify browser target capabilities."),
-    }))
+  const targetReady = selection.tag === "Ready" && browserTargetReady(target, selection.targetId, selection.profileId, open)
   const run = try Machine
   const dispatched = run.send({
     type: "dispatchSearch",
