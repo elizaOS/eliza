@@ -1234,7 +1234,16 @@ function takeYamlBlock(lines: string[], key: string): { at: number; body: string
   const start = lines.findIndex((line) => yamlBlockKey(line) === key);
   if (start < 0) return undefined;
   let end = start + 1;
-  while (end < lines.length && (/^\s/.test(lines[end]) || lines[end].trim() === "")) end++;
+  while (end < lines.length) {
+    if (/^\s/.test(lines[end]) || lines[end].trim() === "") { end++; continue; }
+    // A comment at the margin between entries still belongs to the block; one before the next key does not.
+    if (lines[end].trimStart().startsWith("#")) {
+      let next = end + 1;
+      while (next < lines.length && (lines[next].trim() === "" || lines[next].trimStart().startsWith("#"))) next++;
+      if (next < lines.length && /^\s/.test(lines[next])) { end = next; continue; }
+    }
+    break;
+  }
   while (end > start + 1 && lines[end - 1].trim() === "") end--;
   const at = start > 0 && lines[start - 1].trim() === "" ? start - 1 : start;
   return { at, body: lines.splice(at, end - at).slice(start - at + 1) };
@@ -1246,7 +1255,7 @@ const yamlName = (line: string) => /^\s+(?:-\s+)?["']?([^"':\s]+)["']?/.exec(lin
  * pnpm-workspace.yaml with an `allowBuilds:` map, which pnpm 10.24 ignores, rewritten as the lists it reads: a package allowed
  * to build joins `onlyBuiltDependencies` and one refused joins `ignoredBuiltDependencies`, beside what those lists held.
  */
-function builtDependencyLists(raw: string): string | undefined {
+export function builtDependencyLists(raw: string): string | undefined {
   const eol = raw.includes("\r\n") ? "\r\n" : "\n";
   const lines = raw.split(/\r?\n/);
   if (!lines.some((line) => yamlBlockKey(line) === "allowBuilds")) return undefined;
