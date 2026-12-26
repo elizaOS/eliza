@@ -34,6 +34,8 @@ export interface CodamaTypeNode {
   readonly format?: string;
   readonly name?: string;
   readonly item?: CodamaTypeNode;
+  readonly items?: readonly CodamaTypeNode[];
+  readonly count?: number;
   readonly type?: CodamaTypeNode;
   readonly fields?: readonly CodamaStructFieldNode[];
   readonly variants?: readonly CodamaEnumVariantNode[];
@@ -160,7 +162,14 @@ function normalizeAnchorEnumVariants(rawVariants: unknown): CodamaEnumVariantNod
     ? rawVariants.filter(isObject).map((v) => ({
       name: String(v.name ?? ""),
       ...(Array.isArray(v.fields)
-        ? { struct: { kind: "structTypeNode", fields: normalizeAnchorStructFields(v.fields) } }
+        ? {
+          struct: {
+            kind: "structTypeNode",
+            fields: v.fields.map((f, idx) => isObject(f) && typeof f.name === "string" && "type" in f
+              ? { kind: "structFieldTypeNode" as const, name: f.name, type: normalizeAnchorType(f.type) }
+              : { kind: "structFieldTypeNode" as const, name: String(idx), type: normalizeAnchorType(f) }),
+          },
+        }
         : {}),
     }))
     : [];
@@ -210,8 +219,14 @@ function normalizeAnchorType(raw: unknown): CodamaTypeNode {
     return { kind: "optionTypeNode", item: normalizeAnchorType(raw.option ?? raw.coption) };
   }
   if ("array" in raw && Array.isArray(raw.array)) {
-    const [elem] = raw.array;
-    return elem === "u8" ? { kind: "bytesTypeNode" } : { kind: "arrayTypeNode", item: normalizeAnchorType(elem) };
+    const [elem, count] = raw.array;
+    const fixed = typeof count === "number" && Number.isInteger(count) && count >= 0 ? { count } : {};
+    return elem === "u8"
+      ? { kind: "bytesTypeNode", ...fixed }
+      : { kind: "arrayTypeNode", item: normalizeAnchorType(elem), ...fixed };
+  }
+  if ("tuple" in raw && Array.isArray(raw.tuple)) {
+    return { kind: "tupleTypeNode", items: raw.tuple.map((item) => normalizeAnchorType(item)) };
   }
   if ("defined" in raw) {
     const def = raw.defined;
@@ -454,8 +469,9 @@ export function describeCodamaType(node: CodamaTypeNode): string {
   if (node.kind === "publicKeyTypeNode") return "publicKey";
   if (node.kind === "booleanTypeNode") return "bool";
   if (node.kind === "stringTypeNode") return "string";
-  if (node.kind === "bytesTypeNode") return "bytes";
-  if (node.kind === "arrayTypeNode") return `array<${node.item ? describeCodamaType(node.item) : "unknown"}>`;
+  if (node.kind === "bytesTypeNode") return typeof node.count !== "number" ? "bytes" : `bytes[${node.count}]`;
+  if (node.kind === "arrayTypeNode") return `array<${node.item ? describeCodamaType(node.item) : "unknown"}>${typeof node.count !== "number" ? "" : `[${node.count}]`}`;
+  if (node.kind === "tupleTypeNode") return `tuple<${(node.items ?? []).map(describeCodamaType).join(", ")}>`;
   if (node.kind === "definedTypeLinkNode") return node.name ?? "defined";
   return node.kind;
 }

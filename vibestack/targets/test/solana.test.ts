@@ -264,6 +264,41 @@ describe("Solana Codama IDL parity and TargetBackend", () => {
     expect(validateCodamaParity(model.ir, anchorIdl)).toEqual([]);
   });
 
+  it.concurrent("preserves Anchor fixed-array lengths, tuple types, and tuple enum variant fields", () => {
+    const makeIdl = (size: number) => ({
+      address: "11111111111111111111111111111111",
+      metadata: { name: "vault" },
+      instructions: [{
+        name: "deposit",
+        accounts: [],
+        args: [
+          { name: "seed", type: { array: ["u8", size] } },
+          { name: "keys", type: { array: ["pubkey", size] } },
+          { name: "pair", type: { tuple: ["u64", "bool"] } },
+        ],
+      }],
+      accounts: [],
+      types: [{
+        name: "Mode",
+        type: { kind: "enum", variants: [{ name: "Locked", fields: ["u64", "pubkey"] }, { name: "Open" }] },
+      }],
+      errors: [],
+    });
+    const normalized = normalizeToCodama(makeIdl(32));
+    const args = normalized.program.instructions[0]?.arguments ?? [];
+    expect(args[0]?.type).toEqual({ kind: "bytesTypeNode", count: 32 });
+    expect(args[1]?.type).toEqual({ kind: "arrayTypeNode", item: { kind: "publicKeyTypeNode" }, count: 32 });
+    expect(args[2]?.type).toEqual({
+      kind: "tupleTypeNode",
+      items: [{ kind: "numberTypeNode", format: "u64" }, { kind: "booleanTypeNode" }],
+    });
+    expect(normalized.program.definedTypes[0]?.type.variants?.[0]?.struct?.fields).toEqual([
+      { kind: "structFieldTypeNode", name: "0", type: { kind: "numberTypeNode", format: "u64" } },
+      { kind: "structFieldTypeNode", name: "1", type: { kind: "publicKeyTypeNode" } },
+    ]);
+    expect(computeIdlHash(makeIdl(32))).not.toBe(computeIdlHash(makeIdl(64)));
+  });
+
   it.concurrent("enforces all 6 failure modes: instruction, width/unbounded int, P0 signer, account fields, errors, SDK hash", async () => {
     const { model } = await compileSpecMd("vault", SOLANA_VAULT_SPEC);
 
