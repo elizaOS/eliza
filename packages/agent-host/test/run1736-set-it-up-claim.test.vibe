@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { claimsWork } from "../src/conversation/claims.vibe"
+
+it("A work claim is heard when the thing set up is named between the verb and up", () => {
+  assert.strictEqual(claimsWork("I set it up for you."), true)
+  assert.strictEqual(claimsWork("We pulled that up."), true)
+  assert.strictEqual(claimsWork("I brought this up."), true)
+  assert.strictEqual(claimsWork("I set up the reminder."), true)
+  assert.strictEqual(claimsWork("I did not set it up."), false)
+  assert.strictEqual(claimsWork("I set it down."), false)
+})
