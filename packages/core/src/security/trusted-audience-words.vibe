@@ -1,0 +1,233 @@
+// spec/core/trustedAudience.md, "Attestation binds an exact runtime and audience"; spec/core/trustedAudience.md, "Disclosure is allowed only for fresh evidence of a private audience that still matches"
+//
+// One shared reader for the words a trusted delivery audience is
+// attested, leased, renewed and disclosed by: the clock, the
+// participant and internal-actor id words, the authenticated
+// principal kind, the canonical room type, the suppression denial
+// word and the disclosure gate requirement.
+//
+// Granting words read exact-literal from own data fields, read
+// once: an inherited or accessor principal kind or room type
+// names no owner and no private room, and an unreadable principal
+// is an external one, never an owner. The gate requirement is
+// protective, so it reads exact-literal however it is carried and
+// an unreadable gate fails closed as owner-exclusive instead of
+// crashing the check open. No respelling is folded anywhere: no
+// shipped producer writes these words in another spelling.
+//
+// A clock is a finite number or it is no clock at all. Freshness
+// fails closed: a non-finite clock or attestation bound, or a
+// lifetime that does not run forwards, reads expired, never
+// fresh -- NaN comparisons are all false, so a NaN clock used to
+// allow an expired audience, install a lease on it and renew it.
+//
+// Id words are exact and untrimmed, but a blank word names
+// nobody: it is no participant and no internal actor.
+
+export type TrustedPrincipalKindWord =
+  | "owner_session"
+  | "owner_api_token"
+  | "service_gateway"
+
+export type TrustedRoomKindWord =
+  | "direct"
+  | "group"
+  | "channel"
+  | "public"
+  | "voice_private"
+  | "voice_shared"
+  | "internal_agent"
+  | "unknown"
+
+export type OwnerExclusiveDenialWord =
+  | "missing_attestation"
+  | "expired_attestation"
+  | "future_attestation"
+  | "actor_mismatch"
+  | "agent_mismatch"
+  | "room_mismatch"
+  | "runtime_mismatch"
+  | "owner_mismatch"
+  | "participant_mismatch"
+  | "destination_not_private"
+  | "audience_changed"
+  | "audience_lookup_failed"
+
+const OWNER_EXCLUSIVE_DENIAL_WORDS: ReadonlySet<string> = new Set([
+  "missing_attestation",
+  "expired_attestation",
+  "future_attestation",
+  "actor_mismatch",
+  "agent_mismatch",
+  "room_mismatch",
+  "runtime_mismatch",
+  "owner_mismatch",
+  "participant_mismatch",
+  "destination_not_private",
+  "audience_changed",
+  "audience_lookup_failed",
+])
+
+const TRUSTED_ROOM_KIND_BY_CHANNEL_WORD: ReadonlyMap<string, TrustedRoomKindWord> =
+  new Map([
+    ["DM", "direct"],
+    ["GROUP", "group"],
+    ["VOICE_DM", "voice_private"],
+    ["VOICE_GROUP", "voice_shared"],
+    ["SELF", "internal_agent"],
+    ["AUTONOMOUS", "internal_agent"],
+    ["FEED", "channel"],
+    ["FORUM", "channel"],
+    ["THREAD", "channel"],
+    ["WORLD", "channel"],
+    ["API", "public"],
+  ])
+
+/** A finite clock reading, or undefined when the value is no clock. */
+export function readTrustedClockMs(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined
+}
+
+/**
+ * The clock an attestation is issued by: the caller's finite
+ * reading, or the real clock when the caller supplied none --
+ * never a NaN bound no comparison can refuse.
+ */
+export function trustedClockMsOrNow(value: unknown): number {
+  return readTrustedClockMs(value) ?? Date.now()
+}
+
+export type TrustedAudienceFreshness =
+  | "fresh"
+  | "future_attestation"
+  | "expired_attestation"
+
+/**
+ * Whether attestation evidence is fresh at a clock reading.
+ * Non-finite bounds or clock, and a lifetime that does not run
+ * forwards, read expired; issued beyond the skew reads future.
+ */
+export function readTrustedAudienceFreshness(
+  issuedAtMs: unknown,
+  expiresAtMs: unknown,
+  nowMs: unknown,
+  maxClockSkewMs: number,
+): TrustedAudienceFreshness {
+  const issued = readTrustedClockMs(issuedAtMs)
+  const expires = readTrustedClockMs(expiresAtMs)
+  const now = readTrustedClockMs(nowMs)
+  if (issued === undefined || expires === undefined || now === undefined) {
+    return "expired_attestation"
+  }
+  if (expires <= issued) return "expired_attestation"
+  if (issued > now + maxClockSkewMs) return "future_attestation"
+  if (expires <= now) return "expired_attestation"
+  return "fresh"
+}
+
+/**
+ * An id word exactly as written, or undefined when it names
+ * nobody. No trimming: a padded id is a different id, and a
+ * blank one is no id at all.
+ */
+export function readTrustedIdWord(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.trim().length === 0) return undefined
+  return value
+}
+
+/** Participant id words deduplicated and sorted, blanks dropped. */
+export function canonicalTrustedParticipantIds(
+  participants: readonly unknown[],
+): string[] {
+  const ids = new Set<string>()
+  for (const participant of participants) {
+    const id = readTrustedIdWord(participant)
+    if (id !== undefined) ids.add(id)
+  }
+  return [...ids].sort((a, b) => a.localeCompare(b))
+}
+
+/**
+ * An own data field read once, or undefined when the carrier is
+ * not an object or the field is inherited, an accessor or
+ * unreadable. A value that merely answers when read is not a
+ * field the carrier declared.
+ */
+export function readOwnDataField(
+  carrier: unknown,
+  key: string | symbol,
+): unknown {
+  if (
+    (typeof carrier !== "object" && typeof carrier !== "function")
+    || carrier === null
+  ) {
+    return undefined
+  }
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(carrier, key)
+    if (!descriptor || !("value" in descriptor)) return undefined
+    return descriptor.value
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The authenticated principal kind word, exact-literal from an
+ * own data field. Anything else names no principal kind, so the
+ * caller treats it as external, never as an owner.
+ */
+export function readTrustedPrincipalKindWord(
+  principal: unknown,
+): TrustedPrincipalKindWord | undefined {
+  const kind = readOwnDataField(principal, "kind")
+  return kind === "owner_session"
+      || kind === "owner_api_token"
+      || kind === "service_gateway"
+    ? kind
+    : undefined
+}
+
+/**
+ * The audience kind a canonical room names, from its own exact
+ * channel type word. An inherited, accessor or unknown type
+ * names an unknown audience, never a private one.
+ */
+export function readTrustedRoomKindWord(room: unknown): TrustedRoomKindWord {
+  const type = readOwnDataField(room, "type")
+  if (typeof type !== "string") return "unknown"
+  return TRUSTED_ROOM_KIND_BY_CHANNEL_WORD.get(type) ?? "unknown"
+}
+
+/**
+ * A suppression denial word from the closed table, exact-literal.
+ * Anything else is refused, so no caller-supplied text rides
+ * into the owner-private access notice.
+ */
+export function readOwnerExclusiveDenialWord(
+  value: unknown,
+): OwnerExclusiveDenialWord | undefined {
+  return typeof value === "string" && OWNER_EXCLUSIVE_DENIAL_WORDS.has(value)
+    ? (value as OwnerExclusiveDenialWord)
+    : undefined
+}
+
+/**
+ * Whether a disclosure gate requires an owner-exclusive
+ * audience. Protective and exact-literal: the requirement reads
+ * however the gate carries it, and a gate whose requirement
+ * cannot be read fails closed instead of crashing the check.
+ * A missing gate requires nothing, as before.
+ */
+export function disclosureGateRequiresOwnerExclusive(
+  gate: unknown,
+): boolean {
+  if (gate === undefined || gate === null) return false
+  let require: unknown
+  try {
+    require = (gate as { require?: unknown }).require
+  } catch {
+    return true
+  }
+  return require === "owner_exclusive"
+}
