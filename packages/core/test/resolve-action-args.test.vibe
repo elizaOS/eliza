@@ -227,4 +227,69 @@ describe("resolve-action-args planner merge, subaction discriminators, and pinne
       assert.deepStrictEqual(unpinnedResult.missing, ["subaction"])
     }
   })
+
+  it.effect("preserves extracted optional values when planner provides null or blank placeholders and ignores prototype/NaN required values", effect () => {
+    const { runtime } = makeMockRuntime(() =>
+      JSON.stringify({
+        action: "send",
+        params: { subject: "Launch Update", cc: "bob@example.com" },
+        missing: [],
+        confidence: 0.94,
+      })
+    )
+
+    const merged = try resolveActionArgs<MailSubaction>({
+      runtime,
+      message: makeMessage("Send with subject Launch Update and cc bob@example.com"),
+      options: {
+        parameters: {
+          action: "send",
+          to: "alice@example.com",
+          cc: null,
+        },
+      } as unknown as HandlerOptions,
+      actionName: "MAIL",
+      subactions: MAIL_SUBACTIONS,
+    })
+
+    assert.deepStrictEqual(merged, {
+      ok: true,
+      subaction: "send",
+      params: {
+        to: "alice@example.com",
+        subject: "Launch Update",
+        cc: "bob@example.com",
+      },
+    })
+
+    const { runtime: protoRuntime } = makeMockRuntime(() =>
+      JSON.stringify({
+        action: "format",
+        params: { count: Number.NaN },
+        missing: [],
+        confidence: 0.95,
+      })
+    )
+    const protoSubactions: SubactionsMap<"format"> = {
+      format: {
+        description: "Format output",
+        descriptionCompressed: "format",
+        required: ["toString", "count"],
+      },
+    }
+    const protoResult = try resolveActionArgs<"format">({
+      runtime: protoRuntime,
+      message: makeMessage("Format it"),
+      options: {
+        parameters: { action: "format", count: Number.NaN },
+      } as unknown as HandlerOptions,
+      actionName: "FORMAT",
+      subactions: protoSubactions,
+    })
+
+    assert.strictEqual(protoResult.ok, false)
+    if (!protoResult.ok) {
+      assert.deepStrictEqual(protoResult.missing, ["toString", "count"])
+    }
+  })
 })

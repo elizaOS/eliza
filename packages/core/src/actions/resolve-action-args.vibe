@@ -70,6 +70,9 @@ function valueIsPresent(value: unknown, allowEmptyArray = false): boolean {
   if (typeof value === "string") {
     return value.trim().length > 0
   }
+  if (typeof value === "number") {
+    return Number.isFinite(value)
+  }
   if (Array.isArray(value)) {
     return allowEmptyArray || value.length > 0
   }
@@ -134,7 +137,10 @@ function missingRequiredKeys<TSubaction extends string>(
   const { required, allowEmptyArrays } = subactions[subaction]
   const missing: string[] = []
   for (const key of required) {
-    if (!valueIsPresent(params[key], allowEmptyArrays?.includes(key))) {
+    if (
+      !Object.hasOwn(params, key)
+      || !valueIsPresent(params[key], allowEmptyArrays?.includes(key))
+    ) {
       missing.push(key)
     }
   }
@@ -334,9 +340,12 @@ export effect function resolveActionArgs<
     intentHint,
   } = input
 
-  const plannerParams = options?.parameters && typeof options.parameters === "object"
-    ? (options.parameters as Record<string, unknown>)
-    : {}
+  const plannerParams =
+    options?.parameters
+      && typeof options.parameters === "object"
+      && !Array.isArray(options.parameters)
+      ? (options.parameters as Record<string, unknown>)
+      : {}
 
   const plannerSubaction = readKnownSubaction(plannerParams, subactions)
   if (plannerSubaction) {
@@ -403,9 +412,15 @@ export effect function resolveActionArgs<
     : {}
   const allowedExtracted = pickKnownParams(chosen, subactions, extractedParams)
   const allowedPlanner = pickKnownParams(chosen, subactions, plannerParams)
-  const mergedParams: Record<string, unknown> = {
-    ...allowedExtracted,
-    ...allowedPlanner,
+  const mergedParams: Record<string, unknown> = { ...allowedExtracted }
+  const allowEmptyArrays = subactions[chosen].allowEmptyArrays
+  for (const [key, value] of Object.entries(allowedPlanner)) {
+    if (
+      !Object.hasOwn(mergedParams, key)
+      || valueIsPresent(value, allowEmptyArrays?.includes(key))
+    ) {
+      mergedParams[key] = value
+    }
   }
 
   const finalMissing = missingRequiredKeys(chosen, subactions, mergedParams)
