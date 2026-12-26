@@ -945,7 +945,15 @@ module mtproto {
       },
       async edit(chat, message, text) {
         const c = signed()
-        return messageOf((await c.editMessage({ chatId: peerOf(chat), message, text })).raw, undefined, cacheOf(c))
+        const peer = peerOf(chat)
+        try {
+          return messageOf((await c.editMessage({ chatId: peer, message, text })).raw, undefined, cacheOf(c))
+        } catch (cause) {
+          if (!tl.RpcError.is(cause) || cause.text !== "MESSAGE_NOT_MODIFIED") throw cause
+          const current = (await c.getMessages(peer, message))[0]
+          if (current === null || current === undefined) throw cause
+          return messageOf(current.raw, undefined, cacheOf(c))
+        }
       },
       async remove(chat, messages) {
         await signed().deleteMessagesById(peerOf(chat), [...messages], { revoke: true })

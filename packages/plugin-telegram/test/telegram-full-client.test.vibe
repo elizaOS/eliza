@@ -821,3 +821,19 @@ it.live(`POST /bot-callback, GET /bot-commands, and POST /web-app enforce auth, 
   fake.setWebViewUrl("javascript:alert(1)")
   assert.deepStrictEqual(await refused(phone.requestWebApp({ chat: "user:2001", url: "https://mini.example.test/app", simple: true })), { status: 400, code: "WEB_APP_URL_INVALID" })
 }))
+
+it.live(`POST /edit to the text a message already has is delivered with the current message (spec/telegram/conversation.md, "Story: Read and write a Telegram conversation")`, () => withHost(async (host, fake) => {
+  const { phone } = host
+  await signInHost(phone)
+  await run(phone.chats({}))
+
+  const same = await run(phone.edit("user:2001", 101, "Are we still on for lunch?"))
+  assert.strictEqual(same.outcome, "delivered")
+  assert.strictEqual(same.message?.id, 101)
+  assert.strictEqual(same.message?.text, "Are we still on for lunch?")
+  assert.isAtLeast(fake.asked.get("messages.getMessages") ?? 0, 1)
+
+  const changed = await run(phone.edit("user:2001", 101, "Are we still on for dinner?"))
+  assert.strictEqual(changed.outcome, "delivered")
+  assert.strictEqual(changed.message?.text, "Are we still on for dinner?")
+}))
