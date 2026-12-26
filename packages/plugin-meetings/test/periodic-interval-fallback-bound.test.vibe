@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedPeriodicIntervalMs } from "../src/timing.vibe"
+
+it("NaN periodic interval falls back to the minimum", () => {
+  assert.strictEqual(boundedPeriodicIntervalMs(Number.NaN), 1)
+  assert.strictEqual(boundedPeriodicIntervalMs(Number.POSITIVE_INFINITY), 1)
+  assert.strictEqual(boundedPeriodicIntervalMs(undefined), 1)
+  assert.strictEqual(boundedPeriodicIntervalMs(5000), 5000)
+})
