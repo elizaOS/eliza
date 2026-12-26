@@ -158,8 +158,18 @@ export effect function deliverEscalation(task: TaskRow) {
   const clock = try ownerClockAt(now)
   const zone = record === undefined || record.quietZone === "" ? clock : record.quietZone
   const unanswered = record !== undefined && record.firedAt === firedAt && reminder?.status === "Fired"
-  const outcome = escalationOutcome(channels[channel], record?.quiet ?? noQuiet, localMinutes(now, zone) % 1440, unanswered)
-  if (outcome !== "NudgeSent") return { kind: "delivered" } satisfies DeliveryAnswer
+  const minute = localMinutes(now, zone) % 1440
+  const outcome = escalationOutcome(channels[channel], record?.quiet ?? noQuiet, minute, unanswered)
+  if (outcome !== "NudgeSent") {
+    const quiet = record?.quiet
+    if (unanswered && channel === "push" && quiet?.tag === "QuietBetween" && quiet.startMinute !== quiet.endMinute) {
+      const inside = quiet.startMinute < quiet.endMinute
+        ? minute >= quiet.startMinute && minute < quiet.endMinute
+        : minute >= quiet.startMinute || minute < quiet.endMinute
+      if (inside) return { kind: "retry", afterMs: ((quiet.endMinute - minute + 1440) % 1440) * 60_000, reason: "quiet hours" } satisfies DeliveryAnswer
+    }
+    return { kind: "delivered" } satisfies DeliveryAnswer
+  }
   const body = `${task.promptInstructions.trim()} still needs your attention`
   const presentation = try issueReminderPresentation(body, body, "Reminder")
   if (presentation === undefined) return { kind: "undeliverable", error: "The reminder has no text to present" } satisfies DeliveryAnswer
