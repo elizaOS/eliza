@@ -5,6 +5,12 @@ import { Foreign, foreign, foreignSync, runDetached, thrownValue } from "../edge
 import { ElizaError } from "../errors.vibe"
 import { AsyncContextManager } from "../utils/async-context-manager.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function roomQueueText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+
 export class RoomHandlerQueueAbortedError extends Data.TaggedError("RoomHandlerQueueAbortedError")<{ readonly roomId: string }> {
   override readonly name = "RoomHandlerQueueAbortedError"
 
@@ -296,6 +302,7 @@ effect function admitRoomWork(
   run: unknown!Foreign,
   options?: RunWithOptions,
 ): Deferred.Deferred<unknown, RoomWorkFailure>!RoomAdmissionFailure {
+  roomId = roomId.trim()
   const { limits } = table
   if (table.admissionClosedReason !== null) {
     throw new RoomHandlerQueueClosedError(table.admissionClosedReason)
@@ -395,6 +402,7 @@ export effect function runWithRoom<T>(
   run: T!Foreign,
   options?: RunWithOptions,
 ): T!(RoomAdmissionFailure | Foreign) {
+  roomId = roomId.trim()
   const done = try admitRoomWork(table, roomId, run, options)
   return (try settleRoomWork(table, roomId, done)) as T
 }
@@ -452,6 +460,7 @@ export effect function acquireRoomLease(
   roomId: string,
   signal?: AbortSignal,
 ): RoomHandlerLease!(RoomAdmissionFailure | Foreign) {
+  roomId = roomId.trim()
   const acquired = Deferred.makeUnsafe<void, RoomWorkFailure>()
   const hold = Deferred.makeUnsafe<void>()
   const holding = effect {
@@ -488,6 +497,7 @@ function liveAmbientLeases(table: RoomTable): Map<string, RoomHandlerLease> {
 }
 
 effect function assertLeaseForRoom(table: RoomTable, roomId: string, lease: RoomHandlerLease): void!ElizaError {
+  roomId = roomId.trim()
   const ownership = table.leases.get(lease)
   if (
     ownership
@@ -508,6 +518,7 @@ export effect function runInLeaseScope<T>(
   lease: RoomHandlerLease,
   fn: () => T,
 ): T!(ElizaError | Foreign) {
+  roomId = roomId.trim()
   try assertLeaseForRoom(table, roomId, lease)
   const storage = table.ownershipStorage
   if (!storage) return try foreignSync(fn)
@@ -532,6 +543,7 @@ export effect function withRoomLease<T>(
   fn: (lease: RoomHandlerLease) => Promise<T>,
   options?: WithRoomHandlerLeaseOptions,
 ): T!(RoomAdmissionFailure | ElizaError | Foreign) {
+  roomId = roomId.trim()
   if (options?.lease) {
     return try runLeased(table, roomId, options.lease, fn)
   }
@@ -553,7 +565,7 @@ export effect function withRoomLeases<T>(
   fn: (leases: ReadonlyMap<string, RoomHandlerLease>) => Promise<T>,
   options?: WithRoomHandlerLeaseOptions,
 ): T!(RoomAdmissionFailure | ElizaError | Foreign) {
-  const rooms = [...new Set(roomIds)].sort()
+  const rooms = [...new Set([...roomIds].map((roomId) => roomId.trim()))].sort()
   if (rooms.length === 0) return try foreign(() => fn(new Map()))
 
   const live = liveAmbientLeases(table)
@@ -602,6 +614,7 @@ export effect function writeUnderLease<T, E>(
   lease: RoomHandlerLease,
   write: T!E,
 ): T!(E | ElizaError) {
+  roomId = roomId.trim()
   const ownership = table.leases.get(lease)
   if (
     !ownership
