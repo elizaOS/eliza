@@ -650,6 +650,9 @@ export function computeSafetyNumber60(
 }
 
 export function decodeValidatedBase64(raw: string, maxBytes: number): Buffer {
+  if (!Number.isFinite(maxBytes) || maxBytes <= 0) {
+    throw new SignalWireError(413, "PAYLOAD_TOO_LARGE", "Attachment size limit is not a positive number of bytes.")
+  }
   const normalized = raw.replace(/\s+/g, "")
   if (normalized === "" || normalized.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(normalized)) {
     throw new SignalWireError(400, "INVALID_ATTACHMENT", "Attachment data is not valid base64.")
