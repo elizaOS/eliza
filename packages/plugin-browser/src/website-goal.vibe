@@ -265,6 +265,7 @@ export effect function makeWebsiteGoalCoordinator(start: WebsiteResultState = Go
     try sweepExpired(clock)
     const newestPerTask = new Map<string, number>()
     for (const row of rows.values()) {
+      if (row.ownerId !== ownerId) continue
       const prior = newestPerTask.get(row.taskId)
       if (prior === undefined || row.insertedSeq > prior) newestPerTask.set(row.taskId, row.insertedSeq)
     }
