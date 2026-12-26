@@ -1,0 +1,57 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import {
+  normalizeChannelPolicyValue,
+  parseChannelPolicyValue,
+} from "../src/utils/channel-policy.vibe"
+
+it('channel policy spellings read as the policy they name (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  assert.strictEqual(normalizeChannelPolicyValue("open"), "open")
+  assert.strictEqual(normalizeChannelPolicyValue(" Open "), "open")
+  assert.strictEqual(normalizeChannelPolicyValue("public"), "open")
+  assert.strictEqual(normalizeChannelPolicyValue("allowlist"), "allowlist")
+  assert.strictEqual(normalizeChannelPolicyValue("Allowlist"), "allowlist")
+  assert.strictEqual(normalizeChannelPolicyValue("allow-list"), "allowlist")
+  assert.strictEqual(normalizeChannelPolicyValue("allow_list"), "allowlist")
+  assert.strictEqual(normalizeChannelPolicyValue("whitelist"), "allowlist")
+  assert.strictEqual(normalizeChannelPolicyValue("dm policy: allowlist"), "allowlist")
+  assert.strictEqual(normalizeChannelPolicyValue("pairing"), "pairing")
+  assert.strictEqual(normalizeChannelPolicyValue(" Pairing "), "pairing")
+  assert.strictEqual(normalizeChannelPolicyValue("TelegramPairing"), "pairing")
+  assert.strictEqual(normalizeChannelPolicyValue("disabled"), "disabled")
+  assert.strictEqual(normalizeChannelPolicyValue("DISABLED"), "disabled")
+  assert.strictEqual(normalizeChannelPolicyValue("off"), "disabled")
+  assert.strictEqual(normalizeChannelPolicyValue("deny all"), "disabled")
+  assert.strictEqual(normalizeChannelPolicyValue("group policy: disabled"), "disabled")
+})
+
+it("fullwidth and zero-width spellings canonicalise", () => {
+  assert.strictEqual(normalizeChannelPolicyValue("ａｌｌｏｗｌｉｓｔ"), "allowlist")
+  assert.strictEqual(normalizeChannelPolicyValue("allow\u200blist"), "allowlist")
+  assert.strictEqual(normalizeChannelPolicyValue("ｄｉｓａｂｌｅｄ"), "disabled")
+  assert.strictEqual(normalizeChannelPolicyValue("dis\u200babled"), "disabled")
+})
+
+it("a policy outside the scale is refused, not folded into a neighbour", () => {
+  const group = ["open", "disabled", "allowlist"] as const
+  assert.strictEqual(parseChannelPolicyValue("pairing", group), undefined)
+  assert.strictEqual(parseChannelPolicyValue("Pairing", group), undefined)
+  assert.strictEqual(parseChannelPolicyValue("disabled", group), "disabled")
+  assert.strictEqual(parseChannelPolicyValue("allow-list", group), "allowlist")
+})
+
+it("ambiguous and different-policy values are refused, never widened to open", () => {
+  assert.strictEqual(normalizeChannelPolicyValue("enabled"), undefined)
+  assert.strictEqual(normalizeChannelPolicyValue("on"), undefined)
+  assert.strictEqual(normalizeChannelPolicyValue("yes"), undefined)
+  assert.strictEqual(normalizeChannelPolicyValue("private"), undefined)
+  assert.strictEqual(normalizeChannelPolicyValue("restricted"), undefined)
+  assert.strictEqual(normalizeChannelPolicyValue("owner only"), undefined)
+  assert.strictEqual(normalizeChannelPolicyValue("friends"), undefined)
+  assert.strictEqual(normalizeChannelPolicyValue("verified"), undefined)
+  assert.strictEqual(normalizeChannelPolicyValue("default"), undefined)
+  assert.strictEqual(normalizeChannelPolicyValue("constructor"), undefined)
+  assert.strictEqual(normalizeChannelPolicyValue(3), undefined)
+  assert.strictEqual(normalizeChannelPolicyValue(null), undefined)
+  assert.strictEqual(normalizeChannelPolicyValue(undefined), undefined)
+})
