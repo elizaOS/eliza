@@ -1,0 +1,30 @@
+// spec/goals/index.md, "Story: Review my goals and check-in history"; spec/goals/index.md, "Only the owner's goals are returned in the selected status group"; spec/goals/index.md, "A goal's history is scoped to the exact owner and goal identifier"
+import { assert, it } from "@effect/vitest"
+import { goalMemoryCacheId, goalMemoryCacheText } from "../src/store.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(goalMemoryCacheText("\u200b"), undefined)
+  assert.strictEqual(goalMemoryCacheText("\u2800"), undefined)
+  assert.strictEqual(goalMemoryCacheText("\uFFFC"), undefined)
+  assert.strictEqual(goalMemoryCacheText("\u{16FE4}"), undefined)
+  assert.strictEqual(goalMemoryCacheText("\u11A7"), undefined)
+  assert.strictEqual(goalMemoryCacheText("\u11FF"), undefined)
+  assert.strictEqual(goalMemoryCacheText("\u0301"), undefined)
+  assert.strictEqual(goalMemoryCacheText("\uFFFF"), undefined)
+  assert.strictEqual(goalMemoryCacheText("\uD800"), undefined)
+  assert.strictEqual(goalMemoryCacheText("\uE000"), undefined)
+  assert.strictEqual(goalMemoryCacheText("\u0378"), undefined)
+  assert.strictEqual(goalMemoryCacheText("e\u0301"), "e\u0301")
+  assert.strictEqual(goalMemoryCacheText("report\u200b"), "report")
+  assert.strictEqual(goalMemoryCacheText("Ana \u0301"), "Ana")
+})
+
+it("store no goal cache entry under a blank-rendering key", () => {
+  assert.strictEqual(goalMemoryCacheId("goals:directory:owner-1:rows"), "goals:directory:owner-1:rows")
+  assert.strictEqual(goalMemoryCacheId("\u200b"), undefined)
+  assert.strictEqual(goalMemoryCacheId("goals\u200b:rows"), undefined)
+  assert.strictEqual(goalMemoryCacheId("goals:rows \u0301"), undefined)
+  assert.strictEqual(goalMemoryCacheId("goals:directory:\u0301:rows"), undefined)
+  assert.strictEqual(goalMemoryCacheId("goals:directory:owner-1:entries:\u0301"), undefined)
+  assert.strictEqual(goalMemoryCacheId("goals:e\u0301:rows"), "goals:e\u0301:rows")
+})
