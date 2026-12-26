@@ -2,6 +2,45 @@
 // spec/os/browser/address.md, "Typed text is an address to open, words to search for, or a refusal with its reason"; spec/os/browser/address.md, "Only an HTTP or HTTPS address that parsed without credentials is ever opened"; spec/os/browser/address.md, "A search never carries an at sign to the search provider"
 import { type AddressFacts, type AddressRefusal, type DefaultProtocol, classifyAddress } from "../../gen/os__browser__address.ts";
 
+// eslint-disable-next-line no-control-regex
+export function addressNameText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+
+const addressNameValueIdFields = new Set(["tag", "reason", "kind", "typedScheme", "fallback", "source"])
+export function addressNameValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (addressNameValueIdFields.has(field)) return addressNameText(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(addressNameValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = addressNameText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) throw new Error(`Two fields clean to the same name: ${clean}`)
+      const childField = typeof item === "string" && addressNameValueIdFields.has(field) ? field : clean
+      const cleaned = addressNameValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+
 export type AddressRefusalReason = "empty" | "invalid-input" | "invalid-url" | "credentials" | "unsupported-protocol";
 
 export type BrowserAddressInput =
@@ -11,7 +50,7 @@ export type BrowserAddressInput =
 
 //@ pure
 export function refusalReason(reason: AddressRefusal): AddressRefusalReason {
-  switch (reason) {
+  switch (addressNameText(reason) as AddressRefusal) {
     case "EmptyAddress": return "empty";
     case "InvalidAddressInput": return "invalid-input";
     case "InvalidAddressUrl": return "invalid-url";
@@ -28,8 +67,8 @@ export function browserAddressInput(facts: AddressFacts, fallback: DefaultProtoc
   //@ ensures (\result.kind === "url" && !explicitScheme(facts)) ==> schemeFor(facts, fallback) === defaultScheme(fallback)
   //@ ensures (explicitScheme(facts) && facts.typedScheme === "OtherScheme") ==> \result.kind !== "url"
   //@ ensures \result.kind === "search" ==> !facts.hasAt && \result.query === facts.text
-  const result = classifyAddress(facts, fallback);
-  switch (result.tag) {
+  const result = addressNameValue(classifyAddress(addressNameValue(facts) as AddressFacts, addressNameText(fallback) as DefaultProtocol)) as ReturnType<typeof classifyAddress>;
+  switch (addressNameText(result.tag) as typeof result.tag) {
     case "AddressUrl": return { kind: "url", href: result.href };
     case "AddressSearch": return { kind: "search", query: result.query };
     case "AddressRejected": return { kind: "rejected", reason: refusalReason(result.reason) };
