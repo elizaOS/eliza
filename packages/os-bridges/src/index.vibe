@@ -3,6 +3,7 @@ export * from "./browser/address.ts"
 export { browserAddressInput, refusalReason } from "./browser/address-input.ts"
 
 export * from "./bridges/bridge.vibe"
+export * from "./bridges/browser-words.vibe"
 export * from "./bridges/action-journal.vibe"
 export * from "./bridges/agent.vibe"
 export * from "./bridges/browsing-session.vibe"

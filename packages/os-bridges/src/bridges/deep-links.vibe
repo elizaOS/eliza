@@ -2,6 +2,7 @@
 import type { PluginListenerHandle } from "@capacitor/core"
 import { Machine, machine, type DeepLinks, type LinkOutcome } from "../../gen/os__android__deepLinks.effect.vibe"
 import { MalformedReply, nativeCall, nativeReply, settled } from "./bridge.vibe"
+import { readableBrowserLink } from "./browser-words.vibe"
 import type { DeepLinksClient, DeepLinksNativePlugin, FollowedLink, LinkOpener, LinkReceipt } from "./definitions/deep-links.ts"
 
 export type * from "./definitions/deep-links.ts"
@@ -66,6 +67,7 @@ effect function begin(session: Session, before: DeepLinks, after: DeepLinks) {
 }
 
 effect function deliver(session: Session, link: FollowedLink) {
+  if (!readableBrowserLink(link.url)) return
   session.urls.set(link.receipt, link.url)
   let before = try session.links.get()
   while (before.captured < link.receipt) before = try orDie(session.links.send({ type: "capture" }))
