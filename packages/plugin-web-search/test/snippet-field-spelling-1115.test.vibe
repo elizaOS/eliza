@@ -1,0 +1,29 @@
+// spec/webSearch/edge.md, "Provider outages stay distinct from zero-hit searches and prompt projections stay bounded"
+import { assert, it } from "@effect/vitest"
+import { compactWebSearchDigest } from "../src/index.vibe"
+
+it("a snippet field counts however its key is spelled", () => {
+  const digestOf = (record: Record<string, unknown>) =>
+    compactWebSearchDigest("q", "parallel", "plain", {
+      sources: [{ url: "https://example.com/a", text: JSON.stringify(record) }],
+      sourceUrls: ["https://example.com/a"],
+    }).results
+  assert.deepStrictEqual(digestOf({ Title: " Example ", EXCERPTS: [" Hello ", "world"] }), [
+    { url: "https://example.com/a", title: "Example", snippet: "Hello world" },
+  ])
+  assert.deepStrictEqual(digestOf({ title: "T", " Text ": "Body" }), [
+    { url: "https://example.com/a", title: "T", snippet: "Body" },
+  ])
+  assert.deepStrictEqual(digestOf({ CONTENT: "Content body" }), [
+    { url: "https://example.com/a", snippet: "Content body" },
+  ])
+  assert.deepStrictEqual(digestOf({ title: "Exact", Title: "Cased", text: "Exact body", TEXT: "Cased body" }), [
+    { url: "https://example.com/a", title: "Exact", snippet: "Exact body" },
+  ])
+  assert.deepStrictEqual(digestOf({ title: "T", description: "Desc" }), [
+    { url: "https://example.com/a", title: "T", snippet: "Desc" },
+  ])
+  assert.deepStrictEqual(digestOf({ heading: "H", summary: "S" }), [
+    { url: "https://example.com/a", snippet: '{"heading":"H","summary":"S"}' },
+  ])
+})
