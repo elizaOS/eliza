@@ -72,7 +72,10 @@ export effect function mailboxFeed(): MailboxFeed!! {
       }
       if (!canAcceptPage(try feed.get(), query, receipt.load, pageToken ?? "")) return false
       if (pageToken === null) rows.clear()
-      for (const message of page.messages) if (!rows.has(message.id)) rows.set(message.id, message)
+      for (const message of page.messages) {
+        const existing = rows.get(message.id)
+        rows.set(message.id, existing === undefined ? message : { ...existing, ...message })
+      }
       try orDie(feed.send(event))
       return true
     },
