@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedFetchGuardTimeoutMs } from "../src/network/fetch-guard.vibe"
+
+it("NaN fetch guard timeout falls back to ten seconds", () => {
+  assert.strictEqual(boundedFetchGuardTimeoutMs(Number.NaN), 10_000)
+  assert.strictEqual(boundedFetchGuardTimeoutMs(Number.POSITIVE_INFINITY), 10_000)
+  assert.strictEqual(boundedFetchGuardTimeoutMs(undefined), undefined)
+  assert.strictEqual(boundedFetchGuardTimeoutMs(5_000), 5_000)
+  assert.strictEqual(boundedFetchGuardTimeoutMs(0), 0)
+})
