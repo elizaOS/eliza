@@ -15,7 +15,251 @@ function unparsable(cause: unknown): UnparsableModelJson {
 }
 
 function parseJson5(source: string) {
-  return Effect.try({ try: (): unknown => JSON5.parse(source.trim()), catch: unparsable })
+  return Effect.try({ try: (): unknown => parseJson5WithRepairs(source.trim()), catch: unparsable })
+}
+
+// Models writing JavaScript-flavoured JSON emit numbers like
+// 0b1010, 0o17, 1_000, 0xFF_FF or 1e1_0, and JSON5 rejects
+// every one of those forms, so parseJSONObjectFromText returned
+// null for payloads whose only defect is such a number. The
+// runtime parser already repairs non-canonical numbers for
+// parseJsonObject; this gives the JSON5 path the same treatment
+// for the JavaScript literal forms. Hex literals without
+// separators (0xFF) are already valid JSON5 and pass through
+// untouched. Each extended literal is rewritten to a JSON5
+// number with the same value: separators are stripped after
+// validation, binary and octal magnitudes become their exact
+// decimal form, and hex keeps its 0x form. Separators must sit
+// strictly between digits of their digit sequence (the
+// JavaScript rule), so a leading, trailing or doubled
+// underscore, or one next to a radix prefix, decimal point or
+// exponent marker, refuses. A digit outside the radix (0b102,
+// 0o18), a glued identifier character (1_000n, 1_000abc), a
+// leading-zero decimal (01, 017: legacy octal is ambiguous), a
+// fraction or exponent on a radix literal, an unterminated
+// string or comment, a raw line terminator inside a string, a
+// backtick or a curly quote delimiter outside strings and
+// comments all refuse, keeping this firing partition disjoint
+// from the sibling JSON5 repairs. The repair runs only after
+// the raw parse fails, so any source JSON5 already accepts
+// keeps its exact value. Numbers inside strings and comments
+// are content and are preserved. A payload carrying any other
+// defect (missing commas, alternate separators, a Python
+// literal) still fails to parse after conversion and stays
+// null.
+function parseJson5WithRepairs(source: string): unknown {
+  try {
+    return JSON5.parse(source)
+  } catch (error) {
+    for (const candidate of repairedJson5Sources(source)) {
+      try {
+        return JSON5.parse(candidate)
+      } catch {
+        // fall through to the next repair candidate
+      }
+    }
+    throw error
+  }
+}
+
+function repairedJson5Sources(source: string): string[] {
+  const candidates: string[] = []
+  const jsNumericLiterals = repairJson5JsNumericLiterals(source)
+  if (jsNumericLiterals !== source) candidates.push(jsNumericLiterals)
+  return candidates
+}
+
+function repairJson5JsNumericLiterals(raw: string): string {
+  let output = ""
+  let changed = false
+  let index = 0
+
+  const isDigit = (char: string): boolean => char !== "" && char >= "0" && char <= "9"
+  const isHexDigit = (char: string): boolean => char !== "" && /^[0-9A-Fa-f]$/.test(char)
+  const isTerminator = (char: string): boolean => char === "\n" || char === "\r" || char === " " || char === " "
+  const isIdentStart = (char: string): boolean => char !== "" && (/^[A-Za-z_$]$/.test(char) || char.charCodeAt(0) >= 0x80)
+  const isIdentChar = (char: string): boolean => char !== "" && (/^[0-9A-Za-z_$]$/.test(char) || char.charCodeAt(0) >= 0x80)
+
+  // Scan a digit sequence (digits of the given kind plus
+  // underscores) starting at `start`. Returns the end index and
+  // the sequence text, or null when the sequence is malformed:
+  // an underscore first or last, or a doubled underscore. An
+  // empty sequence is reported with `empty: true` so callers
+  // that allow one (the fraction of "5.") can decide.
+  const scanDigitSequence = (start: number, isRadixDigit: (char: string) => boolean): { end: number; text: string; empty: boolean } | null => {
+    let end = start
+    while (end < raw.length) {
+      const char = raw[end] ?? ""
+      if (isRadixDigit(char) || char === "_") end++
+      else break
+    }
+    const text = raw.slice(start, end)
+    if (text === "") return { end, text, empty: true }
+    if (text[0] === "_" || text[text.length - 1] === "_" || text.includes("__")) return null
+    return { end, text, empty: false }
+  }
+
+  // Exact decimal form of a binary or octal digit string, so
+  // magnitudes past the safe-integer range keep every digit
+  // (the JSON5 parse then rounds exactly like the JavaScript
+  // literal). Converted through BigInt, whose parser is not
+  // quadratic in the digit count: this runs on model output,
+  // and a hand-rolled multiply-and-add over decimal digits
+  // would spend seconds on a literal with tens of thousands
+  // of digits that JSON5.parse previously refused fast.
+  const radixDigitsToDecimal = (digits: string, radix: number): string =>
+    BigInt(radix === 2 ? "0b" + digits : "0o" + digits).toString()
+
+  // After a complete number token, a glued identifier
+  // character, digit, underscore, dollar sign or decimal point
+  // means the token was malformed (0b102, 1_000n, 1.2.3, 0x1.5).
+  const gluedAfter = (end: number): boolean => {
+    const char = raw[end] ?? ""
+    return char === "." || isIdentChar(char)
+  }
+
+  while (index < raw.length) {
+    const char = raw[index] ?? ""
+
+    if (char === '"' || char === "'") {
+      let end = index + 1
+      let closed = false
+      while (end < raw.length) {
+        const inner = raw[end] ?? ""
+        if (inner === "\\") {
+          if (end + 1 >= raw.length) return raw
+          end += raw[end + 1] === "\r" && raw[end + 2] === "\n" ? 3 : 2
+          continue
+        }
+        if (isTerminator(inner)) return raw
+        if (inner === char) {
+          closed = true
+          end++
+          break
+        }
+        end++
+      }
+      if (!closed) return raw
+      output += raw.slice(index, end)
+      index = end
+      continue
+    }
+
+    if (char === "/" && raw[index + 1] === "/") {
+      let end = index
+      while (end < raw.length && !isTerminator(raw[end] ?? "")) end++
+      output += raw.slice(index, end)
+      index = end
+      continue
+    }
+    if (char === "/" && raw[index + 1] === "*") {
+      const close = raw.indexOf("*/", index + 2)
+      if (close === -1) return raw
+      output += raw.slice(index, close + 2)
+      index = close + 2
+      continue
+    }
+
+    if (char === "`" || char === "“" || char === "”" || char === "‘" || char === "’") return raw
+
+    if (isIdentStart(char)) {
+      let end = index + 1
+      while (end < raw.length && isIdentChar(raw[end] ?? "")) end++
+      output += raw.slice(index, end)
+      index = end
+      continue
+    }
+
+    const signStart = char === "+" || char === "-"
+    const afterSign = raw[index + 1] ?? ""
+    const numberStart =
+      isDigit(char) ||
+      (char === "." && isDigit(afterSign)) ||
+      (signStart && (isDigit(afterSign) || (afterSign === "." && isDigit(raw[index + 2] ?? ""))))
+
+    if (numberStart) {
+      let cursor = index
+      let sign = ""
+      if (signStart) {
+        sign = char
+        cursor++
+      }
+      let converted = ""
+
+      const first = raw[cursor] ?? ""
+      const second = raw[cursor + 1] ?? ""
+      if (first === "0" && (second === "x" || second === "X" || second === "b" || second === "B" || second === "o" || second === "O")) {
+        const radix = second === "x" || second === "X" ? 16 : second === "b" || second === "B" ? 2 : 8
+        const isRadixDigit =
+          radix === 16 ? isHexDigit : radix === 2 ? (c: string) => c === "0" || c === "1" : (c: string) => c !== "" && c >= "0" && c <= "7"
+        const sequence = scanDigitSequence(cursor + 2, isRadixDigit)
+        if (sequence === null || sequence.empty) return raw
+        if (gluedAfter(sequence.end)) return raw
+        const digits = sequence.text.replace(/_/g, "")
+        if (radix === 16) {
+          converted = sign + "0x" + digits
+          if (sequence.text.includes("_")) changed = true
+        } else {
+          converted = sign + radixDigitsToDecimal(digits, radix)
+          changed = true
+        }
+        cursor = sequence.end
+      } else {
+        let integer = { end: cursor, text: "", empty: true }
+        if (first !== ".") {
+          const scanned = scanDigitSequence(cursor, isDigit)
+          if (scanned === null || scanned.empty) return raw
+          integer = scanned
+          cursor = integer.end
+          const stripped = integer.text.replace(/_/g, "")
+          if (stripped.length > 1 && stripped[0] === "0") return raw
+        }
+        let fraction: { end: number; text: string; empty: boolean } | null = null
+        if ((raw[cursor] ?? "") === ".") {
+          fraction = scanDigitSequence(cursor + 1, isDigit)
+          if (fraction === null) return raw
+          if (fraction.empty && integer.empty) return raw
+          cursor = fraction.end
+        }
+        let exponent: { end: number; text: string; empty: boolean } | null = null
+        let exponentMark = ""
+        let exponentSign = ""
+        const mark = raw[cursor] ?? ""
+        if (mark === "e" || mark === "E") {
+          exponentMark = mark
+          let exponentStart = cursor + 1
+          const expSign = raw[exponentStart] ?? ""
+          if (expSign === "+" || expSign === "-") {
+            exponentSign = expSign
+            exponentStart++
+          }
+          exponent = scanDigitSequence(exponentStart, isDigit)
+          if (exponent === null || exponent.empty) return raw
+          cursor = exponent.end
+        }
+        if (gluedAfter(cursor)) return raw
+        const hasSeparator =
+          integer.text.includes("_") ||
+          (fraction !== null && fraction.text.includes("_")) ||
+          (exponent !== null && exponent.text.includes("_"))
+        converted =
+          sign +
+          integer.text.replace(/_/g, "") +
+          (fraction === null ? "" : "." + fraction.text.replace(/_/g, "")) +
+          (exponent === null ? "" : exponentMark + exponentSign + exponent.text.replace(/_/g, ""))
+        if (hasSeparator) changed = true
+      }
+
+      output += converted
+      index = cursor
+      continue
+    }
+
+    output += char
+    index++
+  }
+
+  return changed ? output : raw
 }
 
 function isContainer(value: unknown, allowArray: boolean): value is JsonContainer {
