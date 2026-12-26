@@ -120,6 +120,10 @@ export const CODING_WORKSPACE_SERVICE_TYPE = "CODING_WORKSPACE_SERVICE"
 const DEFAULT_WORKSPACE_DISK_CAP_BYTES = 10 * 1024 * 1024 * 1024
 const DEFAULT_WORKSPACE_MIN_FREE_BYTES = 1 * 1024 * 1024 * 1024
 
+export function boundedDiskBudgetOption(value: number | undefined, fallback: number): number {
+  return value === undefined || Number.isNaN(value) ? fallback : value
+}
+
 export interface DiskBudgetConfig {
   readonly capBytes: number
   readonly minFreeBytes: number
@@ -140,8 +144,8 @@ export class WorkspaceRegistry {
 
   constructor(config?: Partial<DiskBudgetConfig>) {
     this.config = {
-      capBytes: config?.capBytes ?? DEFAULT_WORKSPACE_DISK_CAP_BYTES,
-      minFreeBytes: config?.minFreeBytes ?? DEFAULT_WORKSPACE_MIN_FREE_BYTES,
+      capBytes: boundedDiskBudgetOption(config?.capBytes, DEFAULT_WORKSPACE_DISK_CAP_BYTES),
+      minFreeBytes: boundedDiskBudgetOption(config?.minFreeBytes, DEFAULT_WORKSPACE_MIN_FREE_BYTES),
     }
   }
 
