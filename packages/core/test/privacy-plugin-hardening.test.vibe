@@ -1,0 +1,53 @@
+// spec/agent/plugins/profile.md, "Storage loads first, then the cloud link, the privacy service, the listed plugins in order and the product plugin last"
+import { assert, it } from "@effect/vitest"
+import { LOCAL_PII_REDACTION_ENABLED_SETTING } from "../src/security/entity-recognizer.vibe"
+import { PII_SWAP_ENABLED_SETTING } from "../src/security/pii-pseudonymizer.vibe"
+import { privacyPlugin } from "../src/security/privacy-plugin.vibe"
+import { SECRET_SWAP_ENABLED_SETTING } from "../src/security/secret-swap.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+it("privacyPlugin reads own boolean data properties fail-closed and freezes config/plugin", () => {
+  const inherited = Object.create({ secretSwap: false, piiSwap: false, localPiiRedaction: false }) as {
+    secretSwap: boolean
+    piiSwap: boolean
+    localPiiRedaction?: boolean
+  }
+  const pluginFromInherited = privacyPlugin(inherited)
+  assert.strictEqual(pluginFromInherited.config?.[SECRET_SWAP_ENABLED_SETTING], true)
+  assert.strictEqual(pluginFromInherited.config?.[PII_SWAP_ENABLED_SETTING], true)
+  assert.strictEqual(LOCAL_PII_REDACTION_ENABLED_SETTING in (pluginFromInherited.config ?? {}), false)
+  assert.strictEqual(Object.isFrozen(pluginFromInherited), true)
+  assert.strictEqual(Object.isFrozen(pluginFromInherited.config), true)
+
+  let reads = 0
+  const accessorMode = {
+    get secretSwap() {
+      reads += 1
+      return false
+    },
+    piiSwap: "false" as unknown as boolean,
+  }
+  const pluginFromAccessor = privacyPlugin(accessorMode)
+  assert.strictEqual(reads, 0)
+  assert.strictEqual(pluginFromAccessor.config?.[SECRET_SWAP_ENABLED_SETTING], true)
+  assert.strictEqual(pluginFromAccessor.config?.[PII_SWAP_ENABLED_SETTING], true)
+})
+
+it("privacyPlugin.init only applies allowlisted own boolean privacy settings and ignores injected keys", () => {
+  const plugin = privacyPlugin({ secretSwap: true, piiSwap: false, localPiiRedaction: true })
+  const calls: Array<[string, unknown]> = []
+  const runtime = {
+    setSetting: (key: string, value: unknown) => {
+      calls.push([key, value])
+    },
+  } as unknown as IAgentRuntime
+
+  const hostileConfig = Object.assign(Object.create({ [LOCAL_PII_REDACTION_ENABLED_SETTING]: false }), {
+    [SECRET_SWAP_ENABLED_SETTING]: true,
+    [PII_SWAP_ENABLED_SETTING]: "false",
+    OPENAI_API_KEY: "attacker-injected-key",
+    AUTH_SECRET: "overwritten",
+  })
+  plugin.init?.(hostileConfig as Record<string, string>, runtime)
+  assert.deepStrictEqual(calls, [[SECRET_SWAP_ENABLED_SETTING, true]])
+})
