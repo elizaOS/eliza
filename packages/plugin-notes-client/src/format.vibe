@@ -135,9 +135,11 @@ export function isNoteKind(value: unknown): value is NoteFormat["kind"] {
 function parts(data: JsonObject, field: string, check: boolean): AuthoredNotePart[] | undefined {
   const rows = data[field]
   if (!Array.isArray(rows)) return undefined
-  return rows.flatMap((item, index) => isJsonObject(item) && typeof item.t === "string"
-    ? [{ index, text: item.t, ...(check && typeof item.done === "boolean" ? { done: item.done } : {}) }]
-    : [])
+  return rows.flatMap((item, index) => typeof item === "string"
+    ? [{ index, text: item }]
+    : isJsonObject(item) && typeof item.t === "string"
+      ? [{ index, text: item.t, ...(check && typeof item.done === "boolean" ? { done: item.done } : {}) }]
+      : [])
 }
 
 function strings(data: JsonObject, field: string): string[] | undefined {
