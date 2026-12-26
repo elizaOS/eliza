@@ -370,6 +370,15 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
           { type: "image", image: new Uint8Array([137, 80, 78, 71, 13]), mediaType: "image/png" },
         ] }],
       }))
+      const chatBodiesBeforeBlank = server.state.chatBodies.length
+      const blankOnly = (tryPromise({
+        try: () => handleCloudTextSmall(runtime, { messages: [{ role: "user", content: "   " }] }),
+        catch: () => "refused",
+      })) catch (tag) => tag
+      const blankPartOnly = (tryPromise({
+        try: () => handleCloudTextSmall(runtime, { messages: [{ role: "user", content: [{ type: "text", text: " \n" }] }] }),
+        catch: () => "refused",
+      })) catch (tag) => tag
       const vector = try tryPromise(() => handleCloudTextEmbedding(runtime, { text: "embed me" }))
       const images = try tryPromise(() => handleCloudImageGeneration(runtime, { prompt: "sunrise" }))
       const speech = try tryPromise(() => handleCloudTextToSpeech(runtime, { text: "good morning", voice: "nova" }))
@@ -395,6 +404,9 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
         assert.isTrue(server.state.chatBodies.some((body) =>
           body.includes('"image_url":{"url":"data:image/png;base64,iVBORw0KGgo="}') &&
           body.includes('"image_url":{"url":"data:image/png;base64,/wCAAQ=="}')))
+        assert.strictEqual(blankOnly, "refused")
+        assert.strictEqual(blankPartOnly, "refused")
+        assert.strictEqual(server.state.chatBodies.length, chatBodiesBeforeBlank)
         assert.deepStrictEqual(vector, [0.25, 0.5, 0.08])
         assert.deepStrictEqual(server.state.embeddingDimensions, [512])
         assert.deepStrictEqual(images, [{ url: "https://cdn.elizaos.cloud/img/sunrise.png" }])
