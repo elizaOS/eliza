@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { scopeSetsOverlap } from "../src/routing.vibe"
+
+describe("scopeSetsOverlap capitalised Windows root", () => {
+  it.effect("overlaps scopes by the path its capitalised Windows root names", effect () => {
+    try Effect.try(() => {
+      assert.isTrue(scopeSetsOverlap(["Packages\\foo\\src\\x.ts"], ["packages/foo/src"]))
+      assert.isTrue(scopeSetsOverlap(["packages/foo/src"], ["Packages\\foo"]))
+      assert.isFalse(scopeSetsOverlap(["Packages\\bar"], ["packages/foo"]))
+      assert.isTrue(scopeSetsOverlap(["packages/foo/src"], ["packages/foo"]))
+    })
+  })
+})
