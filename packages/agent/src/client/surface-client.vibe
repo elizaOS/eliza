@@ -28,10 +28,10 @@ export type SurfaceFailure = SurfaceTransport | SurfaceProtocol
 
 type Reply = { readonly result: unknown } | { readonly error: { readonly code: string; readonly message: string } }
 schema Connection { readonly connectionId: Schema.NonEmptyString }
-schema Command { readonly id: string; readonly sequence: Schema.Int; readonly effect: boolean; readonly expiresAt: Schema.Int; readonly input: Schema.Unknown }
+schema Command { readonly id: Schema.String.check(Schema.isPattern(/\S/)); readonly sequence: Schema.Int; readonly effect: boolean; readonly expiresAt: Schema.Int; readonly input: Schema.Unknown }
 error HandlerRefused { cause: unknown }
 
-const Pulled = Schema.Struct({ command: Schema.NullOr(Command), cancellations: Schema.Array(Schema.String) })
+const Pulled = Schema.Struct({ command: Schema.NullOr(Command), cancellations: Schema.Array(Schema.String.check(Schema.isPattern(/\S/))) })
 const closeTimeoutMs = 3_000
 const errorCode = /^[A-Z_]{1,64}$/
 const maxMessageLength = 1024
