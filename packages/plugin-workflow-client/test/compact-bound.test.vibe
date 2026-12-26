@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedCompactChars } from "../src/contract/optimization.vibe"
+
+it("NaN compaction maximum falls back to the default", () => {
+  assert.strictEqual(boundedCompactChars(Number.NaN, 12_000), 12_000)
+  assert.strictEqual(boundedCompactChars(Number.POSITIVE_INFINITY, 12_000), 12_000)
+  assert.strictEqual(boundedCompactChars(undefined, 12_000), 12_000)
+  assert.strictEqual(boundedCompactChars(500, 12_000), 500)
+})
