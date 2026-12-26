@@ -44,6 +44,16 @@ export interface ConnectorTables {
 
 type SendHandlerKind = "Send handler" | "Internal send handler"
 
+const connectorOwnedSendHandlers = new WeakMap<Map<string, SendHandlerFunction>, Set<string>>()
+
+function ownedSendHandlerRoutes(tables: ConnectorTables): Set<string> {
+  const existing = connectorOwnedSendHandlers.get(tables.sendHandlers)
+  if (existing) return existing
+  const created = new Set<string>()
+  connectorOwnedSendHandlers.set(tables.sendHandlers, created)
+  return created
+}
+
 type ConnectorWithHook<K extends keyof MessageConnector> =
   & MessageConnector
   & Required<Pick<MessageConnector, K>>
@@ -119,6 +129,7 @@ export effect function setSendHandler(
     )
   }
   tables.sendHandlers.set(routeKey, handler)
+  ownedSendHandlerRoutes(tables).delete(routeKey)
   if (kind === "Send handler" && !tables.messageConnectors.has(routeKey)) {
     tables.messageConnectors.set(routeKey, normalizeMessageConnector(normalized))
   }
@@ -142,7 +153,10 @@ export effect function registerMessageConnector(
   }
   if (registration.sendHandler) {
     tables.sendHandlers.set(routeKey, registration.sendHandler)
+    ownedSendHandlerRoutes(tables).add(routeKey)
     logConnector(tables, "debug", source, accountId, "Send handler registered")
+  } else if (ownedSendHandlerRoutes(tables).delete(routeKey)) {
+    tables.sendHandlers.delete(routeKey)
   }
   tables.messageConnectors.set(routeKey, normalizeMessageConnector(source, { ...registration, accountId }))
 }
@@ -188,6 +202,10 @@ export function unregisterMessageConnector(
   return unregisterRoutes(tables, source, accountId, options, (exactRoute, normalized) => {
     const removedConnector = removeRoutes(tables.messageConnectors, exactRoute, (_, connector) => connector.source === normalized)
     const removedHandler = removeRoutes(tables.sendHandlers, exactRoute, (routeKey) => connectorKeySource(routeKey) === normalized)
+    const owned = ownedSendHandlerRoutes(tables)
+    for (const routeKey of Array.from(owned)) {
+      if (exactRoute !== undefined ? routeKey === exactRoute : connectorKeySource(routeKey) === normalized) owned.delete(routeKey)
+    }
     return removedConnector || removedHandler
   }, "Message connector unregistered")
 }

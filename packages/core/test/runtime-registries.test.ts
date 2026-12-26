@@ -169,3 +169,19 @@ it("isolates a failing listener and stops delivery after unsubscription", async 
   await turns.runWith("room", () => Promise.resolve("again"));
   expect(seen).toEqual(["started", "completed"]);
 });
+
+it("drops a replaced connector's send handler but keeps a separately registered one", async () => {
+  const runtime = createRuntime();
+  const sent: string[] = [];
+  runtime.registerMessageConnector({
+    source: "chat",
+    sendHandler: async () => { sent.push("connector"); },
+  });
+  runtime.registerMessageConnector({ source: "chat" });
+  await expect(runtime.sendMessageToTarget({ source: "chat" }, { text: "hi" })).rejects.toThrow();
+  expect(sent).toEqual([]);
+  runtime.registerSendHandler("chat", async () => { sent.push("separate"); });
+  runtime.registerMessageConnector({ source: "chat" });
+  await runtime.sendMessageToTarget({ source: "chat" }, { text: "hi" });
+  expect(sent).toEqual(["separate"]);
+});
