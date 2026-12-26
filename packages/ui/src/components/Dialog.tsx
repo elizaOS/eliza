@@ -27,7 +27,7 @@ export function DialogContent({ closeLabel = "Close", className, children, ...pr
       <DialogPrimitive.Overlay className="fixed inset-0 bg-foreground/50" />
       <DialogPrimitive.Content
         aria-describedby={undefined}
-        className={cn("fixed top-1/2 left-1/2 flex w-full max-w-md -translate-1/2 flex-col gap-4 rounded-lg border border-border bg-popover p-6 text-popover-foreground shadow-lg outline-none", className)}
+        className={cn("fixed top-1/2 left-1/2 flex max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md -translate-1/2 flex-col gap-4 overflow-y-auto rounded-lg border border-border bg-popover p-6 text-popover-foreground shadow-lg outline-none", className)}
         {...props}
       >
         {children}
