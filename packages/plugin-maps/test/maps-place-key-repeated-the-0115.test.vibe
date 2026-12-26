@@ -1,0 +1,9 @@
+// spec/maps/routing.md, "Only the owner's next turn answers an open question, with a listed place's id the model passes, within ten minutes"
+import { assert, it } from "@effect/vitest"
+import { placeKey } from "../src/routing.vibe"
+
+it("matches a place name past a repeated leading article", () => {
+  assert.strictEqual(placeKey("The The Cafe"), placeKey("Cafe"))
+  assert.strictEqual(placeKey("The Cafe"), "cafe")
+  assert.strictEqual(placeKey("Theatre Royal"), "theatre royal")
+})
