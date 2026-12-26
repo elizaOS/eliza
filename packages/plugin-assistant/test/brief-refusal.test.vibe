@@ -1,0 +1,18 @@
+// spec/assistant/checkin.md, "Story: Brief me on my morning, evening or week when I ask"
+import { assert, it } from "@effect/vitest"
+import { composeBrief } from "../src/brief.vibe"
+import { ports, portsLayer } from "./support/ports.vibe"
+
+it.effect("a model refusal is not delivered as the owner's brief", effect () => {
+  const seen = ports()
+  seen.answers.push("I can't write your brief today.")
+  provide portsLayer(seen) {
+    const refused = try composeBrief(undefined, undefined)
+    seen.answers.push("Good morning. Nothing is waiting on you today.")
+    const written = try composeBrief(undefined, undefined)
+    try Effect.try(() => {
+      assert.deepStrictEqual([refused.success, refused.data?.outcome, refused.verifiedUserFacing], [false, "BRIEF_MODEL_UNAVAILABLE", undefined])
+      assert.deepStrictEqual([written.success, written.text, written.verifiedUserFacing], [true, "Good morning. Nothing is waiting on you today.", true])
+    })
+  }
+})
