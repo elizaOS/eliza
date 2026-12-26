@@ -8,6 +8,7 @@ import { reminderProposalFamily } from "../src/device-proposals.vibe"
 import { attestAuthenticatedApiDeliveryAudience, canActionRun, ContextRegistry, executePlannedToolCall, loadService, readReminderPresentation, resolveActionContexts, validateToolArgs, ChannelType, ModelType, stringToUuid, type ActionResult, type IAgentRuntime, type Memory, type RegisteredEvaluator, type UUID } from "@elizaos/core"
 import { calendarHost, CalendarService, cloudCalendar, runCalendarAction } from "@elizaos/plugin-calendar"
 import { briefAction, composeBrief, recalibrateBrief } from "../src/brief.vibe"
+import { rankOwnerEntries } from "../src/owner-brief.vibe"
 import { checkinKind, checkinSchedules, collectFacts, followOwnerClock, reconcileCheckins, runCheckin, checkinReport, setCheckinTimes } from "../src/checkin.vibe"
 import { dossierControl, ownerActivity, setDossier } from "../src/dossier.vibe"
 import { restoreEarlier } from "../src/evaluators/pages.vibe"
@@ -1940,4 +1941,9 @@ it.effect('Stale evaluator evidence prepares an audit and retires affected reduc
     try equal([staged.kind, committed.kind, reconciled.kind, retiredIds, issued?.title, issued?.chatText, mismatch, blank],
       ["kept", "kept", "kept", [turn.id], "Reminder", "Check passport — reply done", undefined, undefined])
   }
+})
+
+it.effect('A whitespace owner id opens no owner brief ranking (spec/assistant/ownerBrief.md, "Story: See a private brief assembled from my connected data")', effect () => {
+  const attempt = try Effect.exit(rankOwnerEntries("   ", [], "most urgent first", 1))
+  try equal(attempt._tag, "Failure")
 })
