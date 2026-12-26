@@ -149,7 +149,7 @@ export function findReportedOptInBoxes(
     const name = rawElementName(element)
     const state = observeOptInCheckedState(element.checked)
     const box: PaymentOptInBox = {
-      choice: isSelectionField(element) || element.role === "checkbox" || element.role === "switch",
+      choice: isSelectionField(element) || ["checkbox", "switch"].includes((element.role ?? "").trim().toLowerCase()),
       enabledBox: element.disabled !== true,
       optInWords: OPT_IN_WORDS_PATTERN.test(name),
       sameForm: boundForm && element.formIndex === controlFormIndex,

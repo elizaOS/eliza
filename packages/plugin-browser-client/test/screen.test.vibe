@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest"
 import { normalizeBrowsing } from "@elizaos/os-bridges"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import {
-  classifyPaymentCommit, extractPaymentEvidence, makeArbitrationModel, makeClipboardLeaseModel, makeInferenceModel, makeRemoteBrowserModel, makeWebsiteResultModel,
+  classifyPaymentCommit, extractPaymentEvidence, findReportedOptInBoxes, makeArbitrationModel, makeClipboardLeaseModel, makeInferenceModel, makeRemoteBrowserModel, makeWebsiteResultModel,
   parseBrowserActivity, parseGoalContract, prepareInferenceContent,
 } from "../src/index.vibe"
 import {
@@ -1163,4 +1163,15 @@ it.effect(`Drive client-side browser screen kinds, page load/private/reading hel
       "https://example.com/", "Example",
     ],
   )
+})
+
+it.effect('Opt-in boxes are reported however their role case is written (spec/browser/paymentControl.md, "Opt-in boxes that are ticked or unclear are named, never called clear")', () => effect {
+  const boxes = findReportedOptInBoxes(0, [
+    { ref: "a", tag: "div", role: "Checkbox", label: "Subscribe to newsletter", formIndex: 0, checked: true },
+    { ref: "b", tag: "div", role: " switch ", label: "Auto-renew membership", formIndex: 0 },
+    { ref: "c", tag: "div", role: "button", label: "Subscribe", formIndex: 0, checked: true },
+  ])
+  try Effect.try(() => {
+    assert.deepStrictEqual(boxes.map((box) => box.ref), ["a", "b"])
+  })
 })
