@@ -22,9 +22,13 @@ function parseWidgetBody(body: string): Record<string, unknown> | null {
   }
 }
 
+export function writtenWidgetText(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 function titledLines(parsed: Record<string, unknown>, lines: readonly string[]): string | null {
   if (lines.length === 0) return null
-  const title = typeof parsed.title === "string" && parsed.title.trim().length > 0
+  const title = typeof parsed.title === "string" && writtenWidgetText(parsed.title)
     ? `${parsed.title.trim()}:\n`
     : ""
   return `${title}${lines.join("\n")}`
@@ -37,7 +41,7 @@ function checklistBodyToPlainText(body: string): string | null {
   for (const raw of parsed.items) {
     if (!isObjectRecord(raw) || typeof raw.content !== "string") continue
     const content = raw.content.trim()
-    if (!content) continue
+    if (!writtenWidgetText(content)) continue
     const glyph = typeof raw.status === "string"
       && Object.hasOwn(CHECKLIST_STATUS_GLYPHS, raw.status)
       ? CHECKLIST_STATUS_GLYPHS[raw.status]
@@ -54,8 +58,8 @@ function workflowBodyToPlainText(body: string): string | null {
   for (const raw of parsed.steps) {
     if (!isObjectRecord(raw) || typeof raw.label !== "string") continue
     const label = raw.label.trim()
-    if (!label) continue
-    const status = typeof raw.status === "string" && raw.status.trim().length > 0
+    if (!writtenWidgetText(label)) continue
+    const status = typeof raw.status === "string" && writtenWidgetText(raw.status)
       ? raw.status.trim()
       : "pending"
     lines.push(`${lines.length + 1}. ${label} — ${status}`)
