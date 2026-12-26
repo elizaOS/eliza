@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { feedText, isRefused } from "../src/access/events-port.vibe"
+
+it("An event feed refusal reads past its spelling", () => {
+  assert.strictEqual(feedText(" Refused\u2066 "), "refused")
+  assert.isTrue(isRefused({ kind: " Refused\u2069 ", reason: "busy" } as never))
+  assert.isTrue(isRefused({ kind: "refused\u206a", reason: "busy" } as never))
+  const live = { kind: "refused\ufe0f", [Symbol.asyncIterator]: async function* () {} }
+  assert.isFalse(isRefused(live as never))
+  assert.isTrue(isRefused({ kind: "denied", reason: "busy" } as never))
+  assert.isTrue(isRefused({ reason: "busy" } as never))
+})
