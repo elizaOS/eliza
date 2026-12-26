@@ -257,6 +257,7 @@ it.effect('Download, verify, assign, activate and remove models, keeping the own
     assert.strictEqual((try unreadable.view()).models[1].install, "absent")
     published.serve("https://hub.test/bge-small-en-v1.5-f16.gguf", embeddingWeights)
     assert.deepStrictEqual(try call(routes, "POST", "/api/asr/local-inference/end-of-turn", { body: { transcript: " Water the plants. " } }), { status: 200, body: { available: true, complete: true, probability: 0.9 } })
+    assert.deepStrictEqual(try call(routes, "POST", "/api/asr/local-inference/end-of-turn", { body: { transcript: "Water the plants \uD800." } }), { status: 400, body: { error: "transcript must be well-formed Unicode" } })
     try unreadable.close()
 
     const installedFile = path.join(state, "local-inference", "installed.json")
