@@ -219,19 +219,22 @@ export function clockKeeperId(value: string | undefined): string | undefined {
   return trimmed.replace(CLOCK_KEEPER_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
 }
 
-export function clockKeeperDirectory(directory: string): string | undefined {
-  const trimmed = directory.trim()
+function clockKeeperPath(path: string): string | undefined {
+  const trimmed = path.trim()
   if (clockKeeperText(trimmed) !== trimmed) return undefined
-  const segments = trimmed.split("/")
-  return segments.some((segment) => segment !== "" && segment !== "." && segment !== ".." && clockKeeperText(segment) === undefined)
+  const segments = trimmed.split(/[\\/]/)
+  return segments.some((segment) => segment !== "" && segment !== "." && segment !== ".." && clockKeeperId(segment) !== segment)
     ? undefined
     : trimmed
 }
 
+export function clockKeeperDirectory(directory: string): string | undefined {
+  return clockKeeperPath(directory)
+}
+
 export function clockKeeperImportSnapshot(file: string | undefined): string | undefined {
   if (file === undefined) return undefined
-  const trimmed = file.trim()
-  return clockKeeperText(trimmed) === trimmed ? trimmed : undefined
+  return clockKeeperPath(file)
 }
 
 export function clockKeeperZone(zone: string): string {
