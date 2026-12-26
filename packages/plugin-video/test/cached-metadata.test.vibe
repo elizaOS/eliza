@@ -1,0 +1,36 @@
+import { assert, it } from "@effect/vitest"
+import { VideoFailure, VideoService } from "../src/index.vibe"
+
+module node {
+  import { createHash } from "node:crypto"
+  import { mkdtemp, writeFile } from "node:fs/promises"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+  export async function seededCache(url: string, content: string): Promise<string> {
+    const cacheDir = await mkdtemp(join(tmpdir(), "eliza-video-cache-"))
+    const key = createHash("sha256").update(JSON.stringify([url, "InspectMetadata", "json"])).digest("hex")
+    await writeFile(join(cacheDir, key), content)
+    return cacheDir
+  }
+}
+import { seededCache } from node
+
+it("malformed cached video metadata is a VideoFailure, not a raw SyntaxError or a number", async () => {
+  const url = "https://www.youtube.com/watch?v=fixture"
+  for (const content of ["not json", "123", JSON.stringify({ title: "No id" })]) {
+    const service = new VideoService(undefined, { cacheDir: await seededCache(url, content) })
+    let failure: unknown
+    try {
+      await service.getVideoInfo(url)
+    } catch (cause) {
+      failure = cause
+    }
+    assert.instanceOf(failure, VideoFailure, content)
+  }
+  const good = new VideoService(undefined, {
+    cacheDir: await seededCache(url, JSON.stringify({ id: "fixture", title: "Offline video", uploaded: "2026-12-19" })),
+  })
+  const info = await good.getVideoInfo(url)
+  assert.strictEqual(info.title, "Offline video")
+  assert.strictEqual(info.uploaded, "2026-12-19")
+})
