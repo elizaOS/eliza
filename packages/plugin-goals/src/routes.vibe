@@ -57,7 +57,12 @@ function parseFilter(raw: string | undefined): GoalViewFilter | undefined {
 
 export function goalRoutes(resolveContext: () => Promise<GoalRouteContext | undefined>): readonly GoalRoute[] {
   async function withContext(run: (context: GoalRouteContext) => Promise<GoalRouteReply>): Promise<GoalRouteReply> {
-    const context = await resolveContext()
+    let context: GoalRouteContext | undefined
+    try {
+      context = await resolveContext()
+    } catch {
+      return refused(503, "GOALS_UNAVAILABLE", "The owner's goal directory is not ready.")
+    }
     if (context === undefined || context.ownerId === "") {
       return refused(503, "GOALS_UNAVAILABLE", "The owner's goal directory is not ready.")
     }
