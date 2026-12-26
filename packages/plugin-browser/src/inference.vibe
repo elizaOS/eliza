@@ -12,6 +12,10 @@ import {
   type RedactionContext,
 } from "@elizaos/plugin-browser-client"
 
+export function boundedRetryWaitMs(value: number | undefined): number {
+  return value === undefined || Number.isNaN(value) ? 5000 : value
+}
+
 export interface AccountRouteCredential {
   readonly routeId: number
   readonly endpoint: string
@@ -114,7 +118,7 @@ export effect function makeInferenceSession(start: InferenceState = Inf.initial)
       const current = try machine.get()
       return { state: current, result: current.result }
     }
-    const maxRetryWaitMs = options.maxRetryWaitMs ?? 5000
+    const maxRetryWaitMs = boundedRetryWaitMs(options.maxRetryWaitMs)
     let latestAdvice: Readonly<Record<string, unknown>> | undefined
     for (;;) {
       if (try look.isCancelled()) return (try cancelledOutcome(payload))!
