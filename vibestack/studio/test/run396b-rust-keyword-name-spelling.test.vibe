@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { rustCrateName, rustIdent, rustModName, rustText, rustTypeIdent, toPascalCase, toSnakeCase } from "../../gen/rust.ts"
+
+it("A Rust name reads past its spelling", () => {
+  assert.strictEqual(rustText(" ty\u2066pe "), "type")
+  assert.strictEqual(toSnakeCase("Wid\u2069getName"), "widget_name")
+  assert.strictEqual(toPascalCase("Wid\u206aget"), "Widget")
+  assert.strictEqual(rustIdent("ty\ufe0fpe"), "r#type")
+  // No truncation: the cleaned name is the whole word, not the keyword.
+  assert.strictEqual(rustModName("mod\u2066ule"), "module")
+  assert.strictEqual(rustModName("mo\u2066d"), "r#mod")
+  assert.strictEqual(rustTypeIdent("Wid\u2069get"), "Widget")
+  assert.strictEqual(rustCrateName("my-spec\u206a"), "my_spec_gen")
+  // A namespace that is only invisible characters falls back, not to "".
+  assert.strictEqual(rustCrateName("\u2066\ufe0f"), "vs_spec_gen")
+})
