@@ -6,6 +6,7 @@ import {
   evaluateTrigger,
   makeDatabaseScheduleAnchors,
   makeDatabaseScheduleAnchorsLayer,
+  makeMemoryScheduleAnchors,
   makeMemoryScheduleAnchorsLayer,
   schedulingPlugin,
   SchedulingService,
@@ -169,5 +170,37 @@ it.effect(`Persist, compare-and-swap, and validate anchors via makeDatabaseSched
   try Effect.try(() => {
     assert.strictEqual(malformedErr._tag, "AnchorStoreUnavailable")
     assert.include(malformedErr.reason, "malformed")
+  })
+})
+
+it.effect(`Memory anchors cannot be rewritten through a seed, written, read, or swapped reference (spec/scheduling/index.md, "A claimed anchor advances its revision without changing task or occurrence")`, effect () => {
+  const seedAnchor = { anchorTask: "dossier", anchorRevision: 1, anchorOccurrence: 1, eligible: true, consumed: false }
+  const store = makeMemoryScheduleAnchors({ dossier: seedAnchor })
+  seedAnchor.consumed = true
+  seedAnchor.anchorRevision = 99
+
+  const first = try store.read("dossier")
+  if (first) {
+    ;(first as { consumed: boolean }).consumed = true
+    ;(first as { anchorRevision: number }).anchorRevision = 99
+  }
+  const second = try store.read("dossier")
+
+  const written = { anchorTask: "dossier", anchorRevision: 5, anchorOccurrence: 2, eligible: true, consumed: false }
+  try store.write("dossier", written)
+  written.consumed = true
+  const afterWrite = try store.read("dossier")
+
+  const current = afterWrite ?? written
+  const replacement = { ...current, anchorRevision: 6, consumed: true }
+  const swapped = try store.compareAndSwap("dossier", 1, current, replacement)
+  replacement.anchorRevision = 99
+  const afterSwap = try store.read("dossier")
+
+  try Effect.try(() => {
+    assert.deepStrictEqual(second, { anchorTask: "dossier", anchorRevision: 1, anchorOccurrence: 1, eligible: true, consumed: false })
+    assert.deepStrictEqual(afterWrite, { anchorTask: "dossier", anchorRevision: 5, anchorOccurrence: 2, eligible: true, consumed: false })
+    assert.strictEqual(swapped, true)
+    assert.deepStrictEqual(afterSwap, { anchorTask: "dossier", anchorRevision: 6, anchorOccurrence: 2, eligible: true, consumed: true })
   })
 })
