@@ -717,6 +717,76 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
     },
   )
 
+  it.effect('Zoom import does not attribute a cue to one of two participants who share a display name (spec/meetings/import.md, "Story: Enforce byte limits, atomic validation before media persistence, and bounded transcript windows")', () => {
+    effect {
+      const stateDir = try Effect.try(() => createTempStateDir())
+      const vttBody = [
+        "WEBVTT",
+        "",
+        "1",
+        "00:00:01.000 --> 00:00:03.500",
+        "Alex: Welcome.",
+        "",
+        "2",
+        "00:00:04.000 --> 00:00:07.000",
+        "Bob: Thanks.",
+      ].join("\n")
+      const server = try Effect.tryPromise(() =>
+        startLoopbackZoomServer((req, res, baseUrl) => {
+          const url = req.url ?? ""
+          if (url.startsWith("/past_meetings/123456789/participants")) {
+            res.writeHead(200, { "content-type": "application/json" })
+            res.end(JSON.stringify({ participants: [{ id: "u1", name: "Alex" }, { id: "u2", name: "alex" }, { id: "u3", name: "Bob" }] }))
+            return
+          }
+          if (url === "/past_meetings/123456789") {
+            res.writeHead(200, { "content-type": "application/json" })
+            res.end(JSON.stringify({ id: "123456789", uuid: "uuid-123", topic: "Sync" }))
+            return
+          }
+          if (url === "/meetings/123456789/recordings") {
+            res.writeHead(200, { "content-type": "application/json" })
+            res.end(JSON.stringify({
+              id: "123456789",
+              recording_files: [
+                { id: "f-vtt", file_type: "TRANSCRIPT", file_extension: "VTT", recording_type: "audio_transcript", download_url: `${baseUrl}/files/transcript.vtt` },
+              ],
+            }))
+            return
+          }
+          if (url === "/files/transcript.vtt") {
+            res.writeHead(200, { "content-type": "text/vtt" })
+            res.end(vttBody)
+            return
+          }
+          res.writeHead(404)
+          res.end("not found")
+        }),
+      )
+      const body = effect {
+        const imported = try Effect.tryPromise(() =>
+          importZoomCloudMeeting({
+            meetingId: "123456789",
+            accessToken: "tok-secret-123",
+            apiBaseUrl: server.baseUrl,
+            fetchImpl: loopbackFetch,
+            stateDir,
+          }),
+        )
+        try Effect.try(() => assert.strictEqual(imported.artifact.transcriptSpans.length, 2))
+        try Effect.try(() => assert.strictEqual(imported.artifact.transcriptSpans[0]?.platformParticipantId, undefined))
+        try Effect.try(() => assert.strictEqual(imported.artifact.transcriptSpans[1]?.platformParticipantId, "u3"))
+      }
+      const cleanup = Effect.ignore(
+        Effect.andThen(
+          Effect.promise(() => server.close()),
+          Effect.sync(() => removeTempDir(stateDir)),
+        ),
+      )
+      try Effect.ensuring(body, cleanup)
+    },
+  )
+
   it.effect('Optimized actions, providers, URL redaction, and autoEnable mobile veto (spec/meetings/index.md, "Meetings actions and providers serve owner-only meeting capture and bounded transcripts")', () =>
     effect {
       const promoted = buildPromotedMeetingActions()

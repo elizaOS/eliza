@@ -434,10 +434,15 @@ function buildZoomSharedMeetingArtifact(input: {
 }): { ok: true; artifact: MeetingArtifact } | { ok: false; errors: string[] } {
   const nativeMeetingId = String(input.meeting.uuid ?? input.meeting.id ?? input.requestedMeetingId)
   const platformParticipants = mergeParticipants(input.participants)
+  const nameCounts = new Map<string, number>()
+  for (const participant of platformParticipants) {
+    const name = participant.displayName?.trim().toLowerCase()
+    if (name) nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1)
+  }
   const participantByName = new Map(
     platformParticipants
-      .filter((p) => p.displayName)
-      .map((p) => [p.displayName?.toLowerCase(), p]),
+      .filter((p) => p.displayName && nameCounts.get(p.displayName.trim().toLowerCase()) === 1)
+      .map((p) => [p.displayName?.trim().toLowerCase(), p]),
   )
   const sourceStreams: MeetingArtifactSourceStream[] = input.files.map((file, index) => ({
     id: `zoom-stream:${file.source.id ?? `${file.media.id}-${index}`}`,
