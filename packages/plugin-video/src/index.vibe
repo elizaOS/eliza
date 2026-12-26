@@ -36,6 +36,9 @@ module node {
 
   const run = promisify(execFile)
   const convertedAudioMaxBytes = 24 * 1024 * 1024
+  // --dump-single-json carries every format plus subtitles and automatic
+  // captions in all languages; popular videos produce multi-megabyte JSON.
+  const inspectMaxBufferBytes = 32 * 1024 * 1024
 
   /** @throws {never} */
   export function approvedVideoSource(raw: string): URL | undefined {
@@ -120,7 +123,7 @@ module node {
 
   export async function inspect(url: URL, signal: AbortSignal): Promise<unknown> {
     const { stdout } = await run("yt-dlp", ["--no-playlist", "--no-config", "--skip-download", "--dump-single-json", "--", url.href], {
-      maxBuffer: 4194304, signal, timeout: 45000,
+      maxBuffer: inspectMaxBufferBytes, signal, timeout: 45000,
     })
     return JSON.parse(stdout)
   }

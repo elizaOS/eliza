@@ -1,7 +1,7 @@
 // spec/video/index.md, "Story: Read metadata and captions from a video"; spec/video/index.md, "Manual English captions outrank automatic English captions and audio"; spec/video/index.md, "Story: Transcribe a video and reuse only completed work"
 import { assert, describe, it } from "@effect/vitest"
 import { AgentRuntime, ModelType } from "@elizaos/core"
-import { normalizeCaptionText, pinVideoCaption, VideoFailure, VideoService } from "../src/index.vibe"
+import { normalizeCaptionText, pinVideoCaption, probeVideo, VideoFailure, VideoService } from "../src/index.vibe"
 
 module node {
   import dns from "node:dns"
@@ -49,6 +49,26 @@ module node {
       Reflect.set(dns.promises, "lookup", lookup)
       Reflect.set(https, "request", request)
       syncBuiltinESMExports()
+      if (previousPath === undefined) delete process.env.PATH
+      else process.env.PATH = previousPath
+      await rm(directory, { recursive: true, force: true })
+    }
+  }
+
+  export async function usingLargeMetadata(run: () => Promise<void>): Promise<void> {
+    const directory = await mkdtemp(join(tmpdir(), "eliza-video-large-meta-"))
+    const { PATH: previousPath } = process.env
+    try {
+      const script = [
+        "#!/usr/bin/env node",
+        'if (!process.argv.includes("--skip-download")) process.exit(1);',
+        'const body = JSON.stringify({ id: "large", title: "Large metadata video", description: "x".repeat(5 * 1024 * 1024) });',
+        "process.stdout.write(body);",
+      ].join("\n")
+      await writeFile(join(directory, "yt-dlp"), script, { mode: 0o700 })
+      process.env.PATH = `${directory}${delimiter}${previousPath ?? ""}`
+      await run()
+    } finally {
       if (previousPath === undefined) delete process.env.PATH
       else process.env.PATH = previousPath
       await rm(directory, { recursive: true, force: true })
@@ -121,7 +141,7 @@ module node {
     }
   }
 }
-import { usingOversizedAudio, withFakeFfmpegAndLocalClip } from node
+import { usingLargeMetadata, usingOversizedAudio, withFakeFfmpegAndLocalClip } from node
 
 const timedText = (language: string, ext: string) => ({ ext, url: `https://www.youtube.com/api/timedtext?lang=${language}&fmt=${ext}` })
 const asrUrl = "https://www.youtube.com/api/timedtext?kind=asr&lang=en&fmt=json3"
@@ -208,6 +228,17 @@ describe("Read metadata and captions from a video (spec/video/index.md, \"Story:
         await runtime.stop()
       }
     })
+  })
+})
+
+describe("Large yt-dlp metadata (spec/video/index.md, \"Story: Read metadata and captions from a video\")", () => {
+  it.effect("reads video metadata whose yt-dlp JSON dump exceeds 4 MiB", () => effect {
+    const info = try tryPromise(() => usingLargeMetadata(async () => {
+      const probed = await Effect.runPromise(probeVideo("https://www.youtube.com/watch?v=large"))
+      assert.strictEqual(probed.id, "large")
+      assert.strictEqual(probed.title, "Large metadata video")
+    }).then(() => "read" as const))
+    try Effect.try(() => assert.strictEqual(info, "read"))
   })
 })
 
