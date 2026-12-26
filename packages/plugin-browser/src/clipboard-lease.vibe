@@ -31,18 +31,38 @@ export effect function makeClipboardLease(backends: readonly ClipboardBackendPor
   const ports = new Map<number, ClipboardBackendPort>(backends.map((backend) => [backend.port, backend]))
   let heldSecret: string | undefined
 
+  effect function eraseHeldSecret(current: ClipboardLeaseState, secret: string | undefined): void!! {
+    const bound = ports.get(current.bound)
+    if (bound !== undefined && secret !== undefined && current.available.includes(current.bound) && (try bound.isAvailable())) {
+      const existing = try bound.read()
+      if (existing === secret) {
+        try bound.clear()
+      }
+    }
+  }
+
   effect function step(event: ClipboardLeaseEvent): (ClipboardLeaseState | undefined)!! {
     return effect {
+      const current = try machine.get()
+      const secret = heldSecret
       const next = try machine.send(event)
-      if (event.type === "finishLease") heldSecret = undefined
+      if (event.type === "finishLease") {
+        heldSecret = undefined
+        try eraseHeldSecret(current, secret)
+      }
       return next
     } catch () => undefined
   }
 
   effect function receive(input: unknown): (ClipboardLeaseState | undefined)!! {
     return effect {
+      const current = try machine.get()
+      const secret = heldSecret
       const next = try machine.receive(input)
-      if (next.phase === "LeaseFinished") heldSecret = undefined
+      if (next.phase === "LeaseFinished") {
+        heldSecret = undefined
+        try eraseHeldSecret(current, secret)
+      }
       return next
     } catch () => undefined
   }
@@ -73,13 +93,7 @@ export effect function makeClipboardLease(backends: readonly ClipboardBackendPor
   effect function finish(): (ClipboardLeaseState | undefined)!! {
     const current = try machine.get()
     if (current.phase !== "LeaseActive") return undefined
-    const bound = ports.get(current.bound)
-    if (bound !== undefined && current.available.includes(current.bound) && (try bound.isAvailable())) {
-      const existing = try bound.read()
-      if (heldSecret !== undefined && existing === heldSecret) {
-        try bound.clear()
-      }
-    }
+    try eraseHeldSecret(current, heldSecret)
     heldSecret = undefined
     return try step({ type: "finishLease" })
   }
