@@ -765,6 +765,11 @@ it.effect("Wire protobuf round-trips, AttachmentPointer decode, real X25519 DH, 
     assert.strictEqual(s1.digits60, s2.digits60)
     assert.ok(/^\d{5}( \d{5}){11}$/.test(s1.digits60))
     assert.strictEqual(decodeValidatedBase64(toBase64("ok"), 1024).length, 2)
+    assert.throws(
+      () => decodeSignalEnvelope(new Uint8Array([0x28, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x02])),
+      /Protobuf varint overflow/,
+    )
+    assert.ok(decodeSignalEnvelope(new Uint8Array([0x28, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01])).timestamp > 0)
     assert.ok(parseSignalLinkUri("sgnl://linkdevice?uuid=abc&pub_key=xyz") !== undefined)
     assert.strictEqual(parseSignalLinkUri("https://evil.example/linkdevice?uuid=a&pub_key=b"), undefined)
     assert.strictEqual(signalBridgeAdmits(true, verifyBearerConstantTime("Bearer secret-token-123456", "secret-token-123456")), true)
