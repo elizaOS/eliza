@@ -78,6 +78,7 @@ export function turnLooksComplete(transcript: string): boolean {
 export function decodeClefResult(request: ClefDecisionRequest, raw: unknown): ClefDecisionResult | undefined {
   const decoded = decodeResult(raw)
   if (Option.isNone(decoded) || decoded.value.kind !== request.kind) return undefined
+  if (decoded.value.model !== "clef-flash" && decoded.value.model !== "@cf/cloudflare/clef-flash") return undefined
   if (request.kind === "choice" && decoded.value.kind === "choice") {
     const candidates = candidateFacts(request.candidates)
     const { choice, probabilities } = decoded.value
