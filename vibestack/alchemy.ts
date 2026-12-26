@@ -221,14 +221,16 @@ function sanitizeSlug(raw: string, fallback: string, maxLen = 24): string {
 }
 
 function resolveUserSlug(env: Readonly<Record<string, string | undefined>>): string {
-  const raw = env.USER ?? env.USERNAME ?? (() => {
-    try {
-      return os.userInfo().username;
-    } catch {
-      return "dev";
-    }
-  })();
-  return sanitizeSlug(raw, "dev", 20);
+  for (const raw of [env.USER, env.USERNAME]) {
+    if (raw === undefined) continue;
+    const slug = sanitizeSlug(raw, "", 20);
+    if (slug) return slug;
+  }
+  try {
+    return sanitizeSlug(os.userInfo().username, "dev", 20);
+  } catch {
+    return "dev";
+  }
 }
 
 function resolveWorktreeSlug(cwd: string): string {
