@@ -61,7 +61,8 @@ function fields(value: unknown): Readonly<Record<string, unknown>> {
 }
 
 function listenerState(value: unknown): ListenerState | undefined {
-  return LISTENER_STATES.find((candidate) => candidate === value)
+  const spelled = typeof value === "string" ? value.replace(/[-_\s]+/g, "").toUpperCase() : value
+  return LISTENER_STATES.find((candidate) => candidate.replace(/_/g, "") === spelled)
 }
 
 function absentListener(value: Readonly<Record<string, unknown>>): boolean {
