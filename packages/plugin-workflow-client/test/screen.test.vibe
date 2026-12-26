@@ -756,6 +756,25 @@ it.effect(`A schedule with an impossible clock field is shown as written, not as
   ))
 })
 
+it.effect(`An hourly schedule written with a leading zero is described as hourly, and the next run skips a daylight-saving gap while keeping both fall-back occurrences (spec/workflow/screen/list.md, "Story: Find a workflow")`, effect () => {
+  try Effect.try(() => assert.deepStrictEqual(
+    {
+      hourly: cadence("00 * * * *"),
+      gap: nextClock("30 2 * * *", "America/New_York", Date.parse("2026-03-07T17:00:00Z")),
+      gapWeekly: nextClock("30 2 * * 0", "America/New_York", Date.parse("2026-03-07T17:00:00Z")),
+      ambiguousFirst: nextClock("30 1 * * *", "America/New_York", Date.parse("2026-11-01T04:00:00Z")),
+      ambiguousSecond: nextClock("30 1 * * *", "America/New_York", Date.parse("2026-11-01T06:00:00Z")),
+    },
+    {
+      hourly: "Every hour",
+      gap: Date.parse("2026-03-09T06:30:00Z"),
+      gapWeekly: Date.parse("2026-03-15T06:30:00Z"),
+      ambiguousFirst: Date.parse("2026-11-01T05:30:00Z"),
+      ambiguousSecond: Date.parse("2026-11-01T06:30:00Z"),
+    },
+  ))
+})
+
 it.effect(`Choose when a workflow runs, adopt a generated draft on its baseline, close the prompt, and keep the builder to its owner across a restart (spec/workflow/screen/builder.md, "Story: Choose when a workflow runs"; spec/workflow/screen/builder.md, "Story: Use a draft the agent wrote"; spec/workflow/screen/builder.md, "Story: Keep the builder to its owner and through a restart"; spec/workflow/screen/generate.md, "Story: Close the prompt")`, effect () => {
   const generatedSpec = {
     version: 1,

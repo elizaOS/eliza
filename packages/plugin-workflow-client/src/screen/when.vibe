@@ -22,7 +22,7 @@ module words {
       if (minutes <= 0 || 60 % minutes !== 0) return undefined
       return minutes === 1 ? "Every minute" : `Every ${String(minutes)} minutes`
     }
-    if (minute === "0" && hour === "*" && date === "*" && weekday === "*") return "Every hour"
+    if (/^0+$/.test(minute) && hour === "*" && date === "*" && weekday === "*") return "Every hour"
     if (!/^\d+$/.test(minute) || !/^\d+$/.test(hour) || date !== "*" || Number(minute) > 59 || Number(hour) > 23) return undefined
     const time = clockWords(Number(hour), Number(minute))
     if (weekday === "*") return `Every day at ${time}`
@@ -63,12 +63,16 @@ module words {
     try {
       const today = new Date(now + offsetMinutes(now, zone) * 60000)
       const start = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate())
-      for (let day = 0; day < 8; day++) {
+      for (let day = 0; day < 15; day++) {
         const local = start + day * 86_400_000
         if (!allowed.includes(new Date(local).getUTCDay())) continue
         const wall = local + (Number(hour) * 60 + Number(minute)) * 60000
-        const at = wall - offsetMinutes(wall, zone) * 60000
-        if (at >= now) return at
+        const offsets = new Set([-48, -24, -12, 0, 12, 24, 48].map((shift) => offsetMinutes(wall + shift * 3_600_000, zone)))
+        const candidates = [...offsets]
+          .map((offset) => wall - offset * 60000)
+          .filter((at) => at + offsetMinutes(at, zone) * 60000 === wall)
+          .sort((left, right) => left - right)
+        for (const at of candidates) if (at >= now) return at
       }
     } catch {
       return undefined
