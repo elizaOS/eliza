@@ -126,10 +126,15 @@ function screenTimeDataPresent(signal: MobileSignalsSignal): boolean {
   )
 }
 
+function deviceDataPresent(signal: Pick<MobileSignalsSignal, "idleState" | "idleTimeSeconds" | "onBattery">): boolean {
+  return signal.idleState !== null || signal.idleTimeSeconds !== null || signal.onBattery !== null
+}
+
 function mayPublishSignal(monitor: MobileMonitor, generation: number, grants: SignalGrants, signal: MobileSignalsSignal): boolean {
   return mayObserveSignal(monitor, generation, grants, classifyMobileSignal(signal)) &&
     (signal.source !== "mobile_health" || !healthDataPresent(signal) || mayObserveSignal(monitor, generation, grants, "HealthSignal")) &&
-    (!screenTimeDataPresent(signal) || mayObserveSignal(monitor, generation, grants, "ScreenTimeSignal"))
+    (!screenTimeDataPresent(signal) || mayObserveSignal(monitor, generation, grants, "ScreenTimeSignal")) &&
+    (!deviceDataPresent(signal) || grants.deviceAllowed)
 }
 
 export effect function currentMobileMonitor() {
@@ -221,6 +226,9 @@ export effect function readMobileSignalSnapshot(
       throw new MobileObservationRefused()
     }
     if (healthDataPresent(reply.healthSnapshot) && !mayObserveSignal(after, before.generation, grants(), "HealthSignal")) {
+      throw new MobileObservationRefused()
+    }
+    if (deviceDataPresent(reply.healthSnapshot) && !grants().deviceAllowed) {
       throw new MobileObservationRefused()
     }
     return reply.healthSnapshot

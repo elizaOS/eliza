@@ -1,0 +1,84 @@
+// spec/nativeMobileSignals/index.md, "Story: Observe only the mobile signals I have authorized"
+import { assert, it } from "@effect/vitest"
+import {
+  MobileObservationRefused,
+  mobileSignalsMachine,
+  observeMobileSignals,
+  readMobileSignalSnapshot,
+  type MobileSignal,
+  type MobileSignalsHealthSnapshot,
+  type MobileSignalsPlugin,
+  type MobileSignalsSignal,
+  type SignalGrants,
+} from "../src/index.vibe"
+
+const healthSignal: MobileSignalsHealthSnapshot = {
+  source: "mobile_health",
+  platform: "ios",
+  state: "sleeping",
+  observedAt: 4000,
+  idleState: "idle",
+  idleTimeSeconds: 120,
+  onBattery: true,
+  healthSource: "healthkit",
+  screenTime: {
+    supported: true,
+    hostEnvironment: "device",
+    availability: "report-available",
+    requirements: {
+      entitlements: { familyControls: "com.apple.developer.family-controls" },
+      frameworks: ["FamilyControls"],
+      deviceActivityReportExtension: true,
+      deviceActivityMonitorExtension: true,
+    },
+    entitlements: { familyControls: true },
+    provisioning: { satisfied: true, status: "verified", inspected: "code-signature", reason: null },
+    authorization: { status: "approved", canRequest: false },
+    reportAvailable: true,
+    coarseSummaryAvailable: true,
+    thresholdEventsAvailable: true,
+    rawUsageExportAvailable: false,
+    reason: null,
+  },
+  permissions: { sleep: true, biometrics: true },
+  sleep: { available: true, isSleeping: true, asleepAt: 3500, awakeAt: null, durationMinutes: 60, stage: "deep" },
+  biometrics: { sampleAt: 3900, heartRateBpm: 58, restingHeartRateBpm: 54, heartRateVariabilityMs: 62, respiratoryRate: 14, bloodOxygenPercent: 98 },
+  warnings: [],
+  metadata: {},
+}
+
+it.effect("Keeps device fields in a health signal behind the device grant", effect () => {
+  let listener: ((signal: MobileSignalsSignal) => void) | undefined
+  const port: MobileSignalsPlugin = {
+    async checkPermissions() { throw new Error("unused") },
+    async requestPermissions() { throw new Error("unused") },
+    async openSettings() { return { opened: false, target: "app", actualTarget: "app", reason: null } },
+    async presentScreenTimeReport() { return { presented: false, reason: null } },
+    async startMonitoring() { return { enabled: true, supported: true, platform: "ios", snapshot: null, healthSnapshot: healthSignal } },
+    async stopMonitoring() { return { stopped: true } },
+    async getSnapshot() { return { supported: true, snapshot: null, healthSnapshot: healthSignal } },
+    async scheduleBackgroundRefresh() { return { scheduled: false } },
+    async cancelBackgroundRefresh() { return { cancelled: false } },
+    async addListener(_name, fn) {
+      listener = fn
+      return { remove: async () => { listener = undefined } }
+    },
+    async removeAllListeners() { listener = undefined },
+  }
+  const grants: SignalGrants = {
+    deviceAllowed: false,
+    screenTimeAllowed: true,
+    healthAllowed: true,
+    protectedDataAvailable: true,
+  }
+  const seen: MobileSignal[] = []
+  provide mobileSignalsMachine() {
+    try Effect.scoped(effect {
+      try observeMobileSignals(() => grants, (_signal, kind) => { seen.push(kind) }, { emitInitial: false }, port)
+      listener?.(healthSignal)
+      const snapshot = readMobileSignalSnapshot(() => grants, "HealthSignal", port) catch (error) => error instanceof MobileObservationRefused ? "refused" : "other"
+      assert.deepStrictEqual(seen, [])
+      assert.strictEqual(snapshot, "refused")
+    })
+  }
+})
