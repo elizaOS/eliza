@@ -48,7 +48,8 @@ module node {
       },
       openPrivate(path: string): number | undefined {
         try {
-          const fd = fs.openSync(path, "a", 0o600)
+          const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_APPEND | (fs.constants.O_NOFOLLOW ?? 0)
+          const fd = fs.openSync(path, flags, 0o600)
           try {
             fs.fchmodSync(fd, 0o600)
           } catch {
