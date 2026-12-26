@@ -1,0 +1,60 @@
+// spec/sqlite/index.md, "A SQLite session fences competing writers with monotonic leases and atomic transactions"
+import { assert, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import type { UUID } from "@elizaos/core"
+import { openSqliteAdapter } from "../src/index.vibe"
+
+const AGENT_A = "00000000-0000-0000-0000-000000001101" as UUID
+const ROOM_1 = "00000000-0000-0000-0000-000000001120" as UUID
+const ENTITY_1 = "00000000-0000-0000-0000-000000001130" as UUID
+const MEM_EARLY_ID = "00000000-0000-0000-0000-000000001150" as UUID
+const MEM_LATE_ID = "00000000-0000-0000-0000-000000001151" as UUID
+
+effect function tempDbPath(fileName: string) {
+  const fs = try FileSystem.FileSystem
+  const path = try Path.Path
+  const folder = try fs.makeTempDirectoryScoped()
+  return path.join(folder, fileName)
+}
+
+it.effect(`Cached embedding lookup honours its bounds and breaks distance ties by id (spec/sqlite/index.md, "A SQLite session fences competing writers with monotonic leases and atomic transactions")`, effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const databasePath = try tempDbPath("cached-embeddings.sqlite")
+      const adapter = try openSqliteAdapter({ path: databasePath, agentId: AGENT_A })
+      try ensuring(tryPromise(async () => {
+        await adapter.ensureEmbeddingDimension(2)
+        await adapter.createMemories([
+          { tableName: "messages", memory: { id: MEM_LATE_ID, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, content: { text: "alpha" }, embedding: [0, 1], createdAt: 20 } },
+          { tableName: "messages", memory: { id: MEM_EARLY_ID, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, content: { text: "alpha" }, embedding: [1, 0], createdAt: 10 } },
+        ])
+        const base = {
+          query_table_name: "messages",
+          query_field_name: "content",
+          query_field_sub_name: "text",
+          query_input: "alpha",
+          query_threshold: 0,
+          query_match_count: 1,
+        }
+        const tied = await adapter.getCachedEmbeddings(base)
+        assert.deepStrictEqual(tied, [{ embedding: [1, 0], levenshtein_score: 0 }])
+
+        let countErr: unknown
+        try {
+          await adapter.getCachedEmbeddings({ ...base, query_match_count: -1 })
+        } catch (err) {
+          countErr = err
+        }
+        assert.strictEqual((countErr as { readonly code?: string } | undefined)?.code, "SQLITE_INVALID_MATCH_COUNT")
+
+        let thresholdErr: unknown
+        try {
+          await adapter.getCachedEmbeddings({ ...base, query_threshold: Number.NaN })
+        } catch (err) {
+          thresholdErr = err
+        }
+        assert.strictEqual((thresholdErr as { readonly code?: string } | undefined)?.code, "SQLITE_INVALID_THRESHOLD")
+      }), orDie(tryPromise(() => adapter.close())))
+    })
+  }
+})
