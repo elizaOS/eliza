@@ -215,6 +215,9 @@ export effect function editAuthoredNoteFormat(format: NoteFormat | undefined, ed
     return next
   }
   const target = editTargets[edit.field]
+  if (edit.text === undefined && edit.done === undefined) {
+    throw new AuthoredEditRefused({ reason: "Authored note edit carries neither replacement text nor checklist state; nothing was edited." })
+  }
   if (format === undefined || format.kind !== target.kind) throw new AuthoredEditRefused({ reason: "Rich note format changed; re-read before editing." })
   const next = structuredClone(format)
   const rows = next.data[target.key]
@@ -235,7 +238,8 @@ export effect function editAuthoredNoteFormat(format: NoteFormat | undefined, ed
 }
 
 function checklist(rows: readonly AuthoredNotePart[]): string {
-  return rows.map((item) => `[${item.done === true ? "x" : " "}] ${item.text}`).join("\n")
+  return rows.filter((item) => item.text.trim() !== "")
+    .map((item) => `[${item.done === true ? "x" : " "}] ${item.text}`).join("\n")
 }
 
 function stringField(data: JsonObject, key: string): string {
@@ -250,17 +254,21 @@ export function noteShareText(note: StickyNote): NoteShareText {
   const body = note.body.startsWith("\n") ? note.body.slice(1) : note.body
   const kind = note.format?.kind ?? "text"
   const audio = data.audio
-  const transcript = body.trim() !== "" ? body : isJsonObject(audio) ? stringField(audio, "transcript") : ""
+  const audioTranscript = isJsonObject(audio) ? stringField(audio, "transcript") : ""
+  const transcript = body.trim() !== "" ? body : audioTranscript.trim() !== "" ? audioTranscript : ""
+  const lines = (authored?.lines ?? []).filter((line) => line.text.trim() !== "")
+  const actions = (authored?.actions ?? []).filter((action) => action.text.trim() !== "")
   const text = kind === "text" ? body
     : kind === "list" ? checklist(authored?.items ?? [])
-    : kind === "link" ? [stringField(data, "url"), ...(authored?.clips ?? [])].filter((part) => part !== "").join("\n\n")
+    : kind === "link" ? [stringField(data, "url"), ...(authored?.clips ?? [])].filter((part) => part.trim() !== "").join("\n\n")
     : [
       "Voice note text (audio not included)",
       transcript !== "" ? `Transcript\n${transcript}`
-        : (authored?.lines ?? []).length > 0 ? `Transcript\n${(authored?.lines ?? []).map((line) => line.text).join("\n")}`
+        : lines.length > 0 ? `Transcript\n${lines.map((line) => line.text).join("\n")}`
         : "No transcript saved.",
-      (authored?.summary ?? []).length > 0 ? `Summary\n${(authored?.summary ?? []).join("\n")}` : "",
-      (authored?.actions ?? []).length > 0 ? `Action items\n${checklist(authored?.actions ?? [])}` : "",
+      (authored?.summary ?? []).some((part) => part.trim() !== "")
+        ? `Summary\n${(authored?.summary ?? []).filter((part) => part.trim() !== "").join("\n")}` : "",
+      actions.length > 0 ? `Action items\n${checklist(actions)}` : "",
     ].filter((part) => part !== "").join("\n\n")
   return { title, text: [title, text].filter((part) => part !== "").join("\n\n") }
 }
