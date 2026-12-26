@@ -30,6 +30,7 @@ import {
   buildPromotedXActions,
   connectXAccount,
   countTwitterWeightedLength,
+  extractAnswer,
   createCodeChallenge,
   createCodeVerifier,
   fetchMediaDataSafe,
@@ -691,6 +692,7 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.strictEqual(mentions.length, 1)
               assert.strictEqual(getEpochMs(-5), undefined)
               assert.strictEqual(getEpochMs(Number.NaN), undefined)
+              assert.strictEqual(extractAnswer('{"post":"hello world"} note: use {curly} braces'), "hello world")
               assert.strictEqual(like1.ok, true)
               assert.strictEqual(like2.alreadyEngaged, true)
               assert.strictEqual(inbox.length, 1)

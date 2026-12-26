@@ -301,8 +301,7 @@ export function decimalDigits(value: string): number[] {
 export function extractAnswer(text: string): string {
   const cleaned = text.trim()
   const jsonStart = cleaned.indexOf("{")
-  const jsonEnd = cleaned.lastIndexOf("}")
-  if (jsonStart >= 0 && jsonEnd > jsonStart) {
+  for (let jsonEnd = cleaned.lastIndexOf("}"); jsonStart >= 0 && jsonEnd > jsonStart; jsonEnd = cleaned.lastIndexOf("}", jsonEnd - 1)) {
     try {
       const parsed: unknown = JSON.parse(cleaned.slice(jsonStart, jsonEnd + 1))
       if (parsed && typeof parsed === "object" && "post" in parsed) {
@@ -310,7 +309,7 @@ export function extractAnswer(text: string): string {
         if (typeof post === "string" && post.trim().length > 0) return post.trim()
       }
     } catch {
-      return cleaned
+      continue
     }
   }
   return cleaned
