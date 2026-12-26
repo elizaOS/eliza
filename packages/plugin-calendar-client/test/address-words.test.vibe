@@ -1,0 +1,43 @@
+import { describe, expect, it } from "@effect/vitest"
+import { addressKey, addressWrittenInWords, canonicalEmailAddress, chooseLinkDestination, linkedCalendarSemanticText } from "../src/index.vibe"
+
+const candidate = (accountEmail: string) => ({
+  connectorAccountId: "account-1", providerCalendarId: "calendar-1", side: "owner" as const,
+  accessRole: "owner", primary: true, accountEmail,
+})
+
+const event = (email: string) => ({
+  title: "Sync", description: "", location: "", startAt: "2026-12-21T09:00:00Z", endAt: "2026-12-21T10:00:00Z",
+  timeZone: "UTC", isAllDay: false, attendees: [{ email, optional: false }],
+})
+
+describe("calendar address words", () => {
+  it("keeps the local part exactly and folds only the domain", () => {
+    expect(canonicalEmailAddress("Ana.Silva@Example.COM")).toBe("Ana.Silva@example.com")
+    expect(canonicalEmailAddress("  ana@example.com  ")).toBe("ana@example.com")
+    expect(addressKey("Ana@EXAMPLE.com")).toBe(addressKey("Ana@example.com"))
+    expect(addressKey("Ana@example.com")).not.toBe(addressKey("ana@example.com"))
+  })
+
+  it("approves a link destination only for the approved local part", () => {
+    expect(chooseLinkDestination(null, [candidate("Ana@example.com")], "Ana@EXAMPLE.com").destination)
+      .toEqual({ connectorAccountId: "account-1", providerCalendarId: "calendar-1" })
+    expect(chooseLinkDestination(null, [candidate("ana@example.com")], "Ana@example.com").destination).toBeNull()
+    expect(chooseLinkDestination(null, [candidate("ana@example.com")], "ana@example.com").destination)
+      .toEqual({ connectorAccountId: "account-1", providerCalendarId: "calendar-1" })
+  })
+
+  it("tells semantic attendees apart by local part, not by domain spelling", () => {
+    expect(linkedCalendarSemanticText(event("Ana@EXAMPLE.com"))).toBe(linkedCalendarSemanticText(event("Ana@example.com")))
+    expect(linkedCalendarSemanticText(event("Ana@example.com"))).not.toBe(linkedCalendarSemanticText(event("ana@example.com")))
+    expect(linkedCalendarSemanticText(event("ana@example.com"))).toContain('"email":"ana@example.com"')
+  })
+
+  it("reads an address in words with its local part exact and domain folded", () => {
+    expect(addressWrittenInWords("Ana@example.com", "invite Ana@EXAMPLE.com please")).toBe(true)
+    expect(addressWrittenInWords("Ana@example.com", "invite ana@example.com please")).toBe(false)
+    expect(addressWrittenInWords("ana@example.com", "invite ana@example.com please")).toBe(true)
+    expect(addressWrittenInWords("ana@example.com", "invite xana@example.com please")).toBe(false)
+    expect(addressWrittenInWords("ana@localhost", "invite ana@localhost please")).toBe(false)
+  })
+})

@@ -3,6 +3,7 @@ import {
   apply, decodeState, editedMapping, initial, linkChoice, mappingEditAllowed, mappingReplay, mayWriteDestination, replayControl, syncReport,
   type ControlLedger, type ControlOp, type DestinationChoice, type DestinationEvidence, type LinkMapping, type MappingEditOp, type MappingReceipt,
 } from "../../gen/calendar__linkedSync.effect.vibe"
+import { addressKey } from "../address-words.vibe"
 import { digestText, randomId, type CalendarSyncRefused, type LinkedCalendarState } from "./linked.vibe"
 import type { LinkedCalendarRecoveryOutcome } from "./reconcile.vibe"
 import type { CalendarLinkStorage } from "./linked-store.vibe"
@@ -143,11 +144,11 @@ export function chooseLinkDestination(saved: LinkedCalendarDestination | null, c
   { readonly choice: DestinationChoice; readonly destination: LinkedCalendarDestination | null } {
   const approvedSet = new Set(
     (approvedEmail === null ? [] : typeof approvedEmail === "string" ? [approvedEmail] : approvedEmail)
-      .map((email) => email.trim().toLowerCase())
+      .map((email) => addressKey(email))
       .filter((email) => email !== "")
   )
   const eligible = candidates.filter((candidate) =>
-    eligibleDestination(candidate) && candidate.accountEmail !== null && approvedSet.has(candidate.accountEmail.trim().toLowerCase()))
+    eligibleDestination(candidate) && candidate.accountEmail !== null && approvedSet.has(addressKey(candidate.accountEmail)))
   const matches = saved === null ? [] : saved.grantId !== undefined
     ? eligible.filter((candidate) => sameDestination(candidate, saved))
     : eligible.filter((candidate) => candidate.connectorAccountId === saved.connectorAccountId && candidate.providerCalendarId === saved.providerCalendarId)

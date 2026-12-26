@@ -692,12 +692,7 @@ export function guestIs(guest: NamedGuest, said: string): boolean {
 
 const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
-export function addressWrittenInWords(address: string, text: string): boolean {
-  const asked = address.trim().toLowerCase()
-  const addressWord = String.raw`\p{L}\p{M}\p{N}_`
-  const pattern = String.raw`(?<![${addressWord}.+@-])${literal(asked)}(?![${addressWord}@+-]|\.[${addressWord}])`
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(asked) && compiled(pattern, "u").test(text.normalize("NFKC").toLowerCase())
-}
+export { addressWrittenInWords } from "./address-words.vibe"
 
 export function namedInWords(name: string, text: string): boolean {
   return folded(name) !== "" && ` ${folded(text)} `.includes(` ${folded(name)} `)
