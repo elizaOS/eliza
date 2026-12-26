@@ -405,9 +405,14 @@ export function hashAssetDirectory(dir: string): HashedAssetDirectory {
 
 function resolveProbeUrl(baseUrl: string, targetPath: string): string {
   if (/^https?:\/\//i.test(targetPath)) return targetPath;
-  const normalizedBase = baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`;
+  // A query or fragment on the base is no part of its path: left in place, the
+  // slash appended after it makes the probe resolve beside the base, not under it.
+  const base = new URL(baseUrl);
+  base.search = "";
+  base.hash = "";
+  if (!base.pathname.endsWith("/")) base.pathname += "/";
   const normalizedPath = targetPath.startsWith("/") ? targetPath.slice(1) : targetPath;
-  return new URL(normalizedPath, normalizedBase).toString();
+  return new URL(normalizedPath, base).toString();
 }
 
 function matchesStatus(status: number, expected: number | readonly number[] | undefined): boolean {
