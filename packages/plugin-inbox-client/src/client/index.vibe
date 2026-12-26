@@ -199,7 +199,8 @@ export function managedGmailClient(transport: ManagedGmailTransport) {
       return capabilitiesOf(value)
     },
 
-    effect gmailThread(grantId: string, threadId: string, cursor?: { readonly offset: number; readonly historyId: string }): GmailThreadPage!MailFailure {
+    effect gmailThread(grantId: string, threadId: string, requested?: { readonly offset: number; readonly historyId: string }): GmailThreadPage!MailFailure {
+      const cursor = requested === undefined ? undefined : { ...requested }
       const value = try decoded(ThreadWire, try call(`${inbox}/thread?${query({
         grantId, threadId, offset: cursor === undefined ? undefined : String(cursor.offset), historyId: cursor?.historyId,
       })}`))
