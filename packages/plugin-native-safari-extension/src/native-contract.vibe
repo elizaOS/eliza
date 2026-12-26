@@ -42,5 +42,5 @@ export interface SafariExtensionPlugin {
     readonly blockedDomains?: readonly string[]
   }): Promise<{ readonly ok: boolean }>
   enqueueAction(options: SafariActionPayload): Promise<{ readonly ok: boolean; readonly id: string }>
-  analyzeActiveTab(options?: { readonly question?: string }): Promise<{ readonly ok: boolean; readonly answer: string; readonly engine: string }>
+  analyzeActiveTab(options?: { readonly question?: string }): Promise<{ readonly ok: boolean; readonly answer: string; readonly engine: string; readonly url: string | null }>
 }
