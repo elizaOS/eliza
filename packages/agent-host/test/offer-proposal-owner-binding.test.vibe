@@ -1,0 +1,89 @@
+// spec/agent/deviceActions/index.md, "A proposal's identity is its request message and its operation, so a repeat returns the same request"; spec/agent/deviceActions/index.md, "A revoked enrollment retires every open offer, and nothing offered under it is served again"
+import { assert, it } from "@effect/vitest"
+
+module node {
+  import { Effect } from "effect"
+  import { stringToUuid, type IDatabaseAdapter, type Memory, type UUID } from "@elizaos/core"
+  import { negotiation, validate } from "@elizaos/agent"
+  import { initial, step } from "../gen/agent__deviceActions.ts"
+  import { deviceOwner } from "../src/device-actions/device-owner.auth.vibe"
+  import { offerProposal, proposalId } from "../src/device-actions/proposal/offer.vibe"
+
+  export async function runOwnerBindingCheck() {
+    const agentA = stringToUuid("agent-a")
+    const agentB = stringToUuid("agent-b")
+    const ownerA = deviceOwner(agentA, "owner-a")
+    const ownerB = deviceOwner(agentB, "owner-b")
+    const messageId = stringToUuid("msg-shared")
+
+    const neg = negotiation(true, "notes.local-record.v1")
+    const operation = { type: "create_note" as const, title: "Groceries", body: "Milk" }
+    const checked = validate(operation, neg, "NoBinding")
+    if (checked === undefined) throw new Error("expected create_note to validate")
+    const id = proposalId(messageId, checked.operation)
+
+    const enrolledA = step(initial, {
+      type: "registerDevice", keyHash: "a".repeat(64), capabilities: ["notes.local-record.v1"], workflowProtocol: 1,
+    }, ownerA)
+    const offeredA = step(enrolledA, {
+      type: "offer",
+      proposalId: id,
+      digest: "b".repeat(64),
+      capability: "notes.local-record.v1",
+      expiresAt: Date.now() + 600_000,
+      readBack: false,
+      origin: { requestId: "req-a", conversationId: "conv-a", inReplyTo: messageId },
+    }, ownerA)
+    const revokedA = step(offeredA, { type: "revokeEnrollment" }, ownerA)
+
+    let currentState = offeredA
+    const connection = {
+      query: async (sql: string) => {
+        if (sql.includes("FROM device_requests")) {
+          return {
+            rows: [{
+              proposal_id: id, revision: 1, state: currentState, operation: checked.operation,
+              binding: "NoBinding", binding_authority: null, wire_attempt_id: null,
+              bound_profile: { tag: "NoRevisionRead" }, need: checked.need,
+              result: null, provider_receipt: null, created_at: Date.now(), reviewed: false,
+            }],
+          }
+        }
+        return { rows: [] }
+      },
+    }
+    const adapter = {
+      transaction: async <A,>(work: (tx: IDatabaseAdapter) => Promise<A>) => work({
+        getConnection: async () => connection,
+      } as unknown as IDatabaseAdapter),
+    } as unknown as IDatabaseAdapter
+
+    const message = { id: messageId, content: { text: "Create note" } } as unknown as Memory & { id: UUID }
+
+    const sameOwner = await Effect.runPromise(offerProposal({
+      runtime: { adapter } as unknown as Parameters<typeof offerProposal>[0]["runtime"],
+      by: ownerA, negotiation: neg, message, conversationId: "conv-a", requestId: "req-a",
+    }, checked, { readBack: false }))
+
+    const foreignOwner = await Effect.runPromise(offerProposal({
+      runtime: { adapter } as unknown as Parameters<typeof offerProposal>[0]["runtime"],
+      by: ownerB, negotiation: neg, message, conversationId: "conv-b", requestId: "req-b",
+    }, checked, { readBack: false }))
+
+    currentState = revokedA
+    const revokedOwner = await Effect.runPromise(offerProposal({
+      runtime: { adapter } as unknown as Parameters<typeof offerProposal>[0]["runtime"],
+      by: ownerA, negotiation: neg, message, conversationId: "conv-a", requestId: "req-a",
+    }, checked, { readBack: false }))
+
+    return { sameKind: sameOwner.kind, foreignKind: foreignOwner.kind, revokedKind: revokedOwner.kind }
+  }
+}
+import { runOwnerBindingCheck } from node
+
+it.effect("offerProposal refuses existing proposals owned by another SessionOwner or under a revoked enrollment", effect () => {
+  const res = try Effect.promise(() => runOwnerBindingCheck())
+  assert.strictEqual(res.sameKind, "kept")
+  assert.strictEqual(res.foreignKind, "refused")
+  assert.strictEqual(res.revokedKind, "refused")
+})

@@ -2,7 +2,7 @@
 module node {
   import { Effect, Result } from "effect"
   import { hashStableJson, stringToUuid, type UUID } from "@elizaos/core"
-  import { carriesRequestMessage, type ProposalGrounding } from "../../../gen/agent__deviceActions.ts"
+  import { carriesRequestMessage, exactBinding, type ProposalGrounding } from "../../../gen/agent__deviceActions.ts"
   import { capabilityName, negotiatedHas, revisionOf, type Negotiation, type RevisionRead } from "../../../gen/agent__deviceActions__capabilities.ts"
   import { enrollmentId } from "../enrollment.vibe"
   import { bindingHash, type CheckedOperation, type DeviceOperation } from "@elizaos/agent"
@@ -40,8 +40,9 @@ module node {
     return chosen === undefined ? undefined : capabilityName(chosen)
   }
 
-  function kept(record: DeviceRequestRecord): Effect.Effect<ProposalOffer, DeviceStoreUnavailable> {
-    return Effect.map(record.machine.get(), (state): ProposalOffer => ({ kind: "kept", record, digest: state.digest }))
+  function kept(record: DeviceRequestRecord, by: OfferTurn["by"]): Effect.Effect<ProposalOffer, DeviceStoreUnavailable> {
+    return Effect.map(record.machine.get(), (state): ProposalOffer =>
+      exactBinding(state, by, state.digest) ? { kind: "kept", record, digest: state.digest } : { kind: "refused" })
   }
 
   export function offerProposal(
@@ -51,7 +52,7 @@ module node {
       const adapter = turn.runtime.adapter
       const id = proposalId(turn.message.id, checked.operation)
       const existing = yield* openRequest(adapter, id)
-      if (existing !== undefined) return yield* kept(existing)
+      if (existing !== undefined) return yield* kept(existing, turn.by)
       const capability = capabilityOf(checked, turn.negotiation, agenda !== undefined)
       if (capability === undefined) return { kind: "refused" } satisfies ProposalOffer
       const boundProfile: RevisionRead = checked.operation.type === "open_view" ? revisionOf(yield* viewProfile(adapter)) : { tag: "NoRevisionRead" }
@@ -83,7 +84,7 @@ module node {
         case "Rejected": return { kind: "refused" } satisfies ProposalOffer
         case "ProposalIdTaken": {
           const taken = yield* openRequest(adapter, id)
-          return taken === undefined ? { kind: "refused" } satisfies ProposalOffer : yield* kept(taken)
+          return taken === undefined ? { kind: "refused" } satisfies ProposalOffer : yield* kept(taken, turn.by)
         }
         case "DeviceStoreUnavailable": return yield* Effect.fail(offered.failure)
       }
