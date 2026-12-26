@@ -1541,6 +1541,10 @@ export class AnthropicVisionProvider {
   }
 }
 
+export function formatAnthropicOAuthExpiry(expiresAt: number): string {
+  return Number.isFinite(expiresAt) ? new Date(expiresAt).toISOString() : "unknown"
+}
+
 export function initializeAnthropic(_config: PluginConfig, runtime: IAgentRuntime): void {
   const authMode = getAuthMode(runtime)
   if (authMode === "cli") {
@@ -1555,7 +1559,7 @@ export function initializeAnthropic(_config: PluginConfig, runtime: IAgentRuntim
           const meta = try getClaudeOAuthMetaEffect()
           if (meta) {
             logger.log(
-              `[Anthropic] OAuth configured — subscription: ${meta.subscriptionType}, tier: ${meta.rateLimitTier}, expires: ${new Date(token.expiresAt).toISOString()}`,
+              `[Anthropic] OAuth configured — subscription: ${meta.subscriptionType}, tier: ${meta.rateLimitTier}, expires: ${formatAnthropicOAuthExpiry(token.expiresAt)}`,
             )
           } else {
             logger.log("[Anthropic] OAuth configured via CLAUDE_CODE_OAUTH_TOKEN env var")
