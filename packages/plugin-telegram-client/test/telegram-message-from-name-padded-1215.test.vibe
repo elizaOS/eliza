@@ -1,0 +1,13 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { MessageWire } from "../src/wire.schema.vibe"
+
+it("no Telegram message is shown carrying a present sender name with surrounding whitespace", () => {
+  const decode = Schema.decodeUnknownOption(MessageWire)
+  const message = { id: 7, chat: "user:123", date: 1735689600, text: "hello", out: false, mentioned: false, reactions: [] }
+  assert.isTrue(Option.isNone(decode({ ...message, fromName: " Ada" })))
+  assert.isTrue(Option.isNone(decode({ ...message, fromName: "Ada " })))
+  assert.isTrue(Option.isNone(decode({ ...message, fromName: "" })))
+  assert.isTrue(Option.isSome(decode({ ...message, fromName: "Ada" })))
+  assert.isTrue(Option.isSome(decode(message)))
+})
