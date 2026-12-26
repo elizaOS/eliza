@@ -1,0 +1,68 @@
+// spec/agent/notifications.md, "An inbox that is not durably available answers 503, never an empty list"; spec/agent/notifications.md, "Marking a notice read answers ok only when this call durably marked an unread notice"
+import { assert, it } from "@effect/vitest"
+import { host } from "./support/kernel.vibe"
+
+module node {
+  import { NotificationNativeError, NotificationService, type AgentNotification, type AgentRuntime } from "@elizaos/core"
+  import { notificationRoutes } from "../src/notifications/routes.vibe"
+
+  const noticeId = "0b7c3a52-7e1f-4c55-9a4e-2f0d8b6c1e93"
+
+  export async function runNotificationsCheck() {
+    const unread: AgentNotification = {
+      id: noticeId,
+      title: "Test",
+      category: "reminder",
+      priority: "normal",
+      createdAt: Date.now(),
+      nativeSequence: 1,
+      readAt: null,
+      expiresAt: null,
+    } as unknown as AgentNotification
+
+    let durableCalls = 0
+    let inMemoryCalls = 0
+    const fakeService = Object.assign(Object.create(NotificationService.prototype) as object, {
+      listDurableIncludingExpired: async () => {
+        durableCalls += 1
+        if (durableCalls === 1) return [unread]
+        throw new NotificationNativeError("NOTIFICATION_INBOX_UNAVAILABLE", "inbox closed", 503)
+      },
+      listIncludingExpired: () => {
+        inMemoryCalls += 1
+        return [{ ...unread, readAt: Date.now() }]
+      },
+      markRead: async () => false,
+    })
+
+    const runtime = {
+      getService: (key: string) => (key === NotificationService.serviceType ? fakeService : null),
+      hasService: (key: string) => key === NotificationService.serviceType,
+      getServiceRegistrationStatus: () => "registered",
+      reportError: () => undefined,
+    } as unknown as AgentRuntime
+
+    const routes = notificationRoutes(runtime)
+    const markRoute = routes.find((r) => r.method === "POST" && r.path === "/api/notifications/{id}/read")
+    if (markRoute === undefined) throw new Error("Missing markRead route")
+
+    const response = await markRoute.handler({
+      parameters: new Map([["id", noticeId]]),
+      query: new Map(),
+      headers: new Map(),
+      body: undefined,
+      rawBodyBytes: 0,
+      signal: new AbortController().signal,
+    })
+    const status = response instanceof Response ? response.status : response.status
+    return { status, durableCalls, inMemoryCalls }
+  }
+}
+import { runNotificationsCheck } from node
+
+it.effect('re-reads durably via inboxOf when markRead returns false and answers 503 if the inbox became non-durable (spec/agent/notifications.md, "An inbox that is not durably available answers 503, never an empty list")', effect () => {
+  const outcome = try host("notifications durable markRead check", () => runNotificationsCheck())
+  assert.strictEqual(outcome.status, 503)
+  assert.strictEqual(outcome.durableCalls, 2)
+  assert.strictEqual(outcome.inMemoryCalls, 0)
+})
