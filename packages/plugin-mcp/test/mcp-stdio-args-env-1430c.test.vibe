@@ -1,0 +1,15 @@
+// spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
+import { assert, it } from "@effect/vitest"
+import { parseMcpServersSetting } from "../src/index.vibe"
+
+it.effect("a stdio server whose args or env are malformed is not configured at all (spec/mcp/index.md, \"Configured MCP servers and discovered tools are exposed through the MCP service and provider\")", effect () => {
+  assert.deepEqual(parseMcpServersSetting({ files: { type: "stdio", command: "npx", args: "-y pkg /tmp" } }), {})
+  assert.deepEqual(parseMcpServersSetting({ files: { type: "stdio", command: "npx", args: ["-y", "pkg", 42] } }), {})
+  assert.deepEqual(parseMcpServersSetting({ files: { type: "stdio", command: "npx", args: ["-y", "pkg"], env: { PORT: 8080 } } }), {})
+  assert.deepEqual(parseMcpServersSetting({ files: { type: "stdio", command: "npx", env: "PORT=8080" } }), {})
+  const good = parseMcpServersSetting({ files: { type: "stdio", command: "npx", args: ["-y", "pkg"], env: { PORT: "8080" } }, bare: { type: "stdio", command: "node" } })
+  assert.deepEqual(good.files?.args, ["-y", "pkg"])
+  assert.deepEqual(good.files?.env, { PORT: "8080" })
+  assert.deepEqual(good.bare?.args, [])
+  assert.deepEqual(good.bare?.env, {})
+})
