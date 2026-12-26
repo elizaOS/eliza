@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { offsetInstant } from "../src/time.vibe"
+
+it("no instant is read at a UTC offset no clock holds", () => {
+  assert.strictEqual(offsetInstant("2026-12-21T10:00:00+23:59"), undefined)
+  assert.strictEqual(offsetInstant("2026-12-21T10:00:00-13:00"), undefined)
+  assert.strictEqual(offsetInstant("2026-12-21T10:00:00+14:00"), Date.parse("2026-12-20T20:00:00Z"))
+  assert.strictEqual(offsetInstant("2026-12-21T10:00:00-12:00"), Date.parse("2026-12-21T22:00:00Z"))
+  assert.strictEqual(offsetInstant("2026-12-21T10:00:00Z"), Date.parse("2026-12-21T10:00:00Z"))
+})
