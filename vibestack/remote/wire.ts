@@ -213,6 +213,9 @@ function isLifetime(value: unknown): value is Lifetime {
   return value.kind === "service" && isMs(value.orphanMs);
 }
 
+const isPositive = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value > 0;
+const isNodeVersion = (value: unknown): value is string => typeof value === "string" && /^\d+\.\d+\.\d+$/.test(value);
+
 const isStayOn = (value: unknown): value is StayOn => isRecord(value) && Array.isArray(value.argv) && value.argv.length > 0 &&
   value.argv.every((arg) => typeof arg === "string") && isMs(value.everyMs) && isMs(value.idleMs);
 
@@ -225,7 +228,9 @@ function isRunRequest(run: unknown): run is RunRequest {
     && typeof run.cwd === "string" && (run.cwd === "" || safePath(run.cwd))
     && Array.isArray(run.argv) && run.argv.length > 0 && run.argv.every((arg) => typeof arg === "string")
     && isJobKey(run.job) && (run.stayOn === null || isStayOn(run.stayOn)) && (run.packs === null || isPackRemote(run.packs))
-    && isRecord(run.needs) && isLifetime(run.needs.lifetime);
+    && isRecord(run.needs) && isLifetime(run.needs.lifetime)
+    && isNodeVersion(run.needs.node) && isPositive(run.needs.setupMemoryBytes)
+    && isPositive(run.needs.cpus) && run.needs.cpus <= 512;
 }
 
 function toBox(frame: Record<string, unknown>): ToBox {
