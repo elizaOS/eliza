@@ -19,7 +19,7 @@ effect function conversationClientUserMemoryId(
   scope: string,
   clientMessageId: string,
 ): UUID!InvalidUuidSource {
-  return try stringToUuid(`conversation-user:${scope}:${clientMessageId}`)
+  return try stringToUuid(`conversation-user:${encodeURIComponent(scope)}:${encodeURIComponent(clientMessageId)}`)
 }
 
 export const conversationClientUserMemoryIdOrThrow = thrown(failingAs(TypeError, conversationClientUserMemoryId))
