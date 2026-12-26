@@ -168,6 +168,10 @@ export type ConnectorConfig = typeof ConnectorConfigSchema.Type
 export type InteractionMode = typeof InteractionModeSchema.Type
 export type CodingAgentContext = typeof CodingAgentContextSchema.Type
 
+export function boundedMaxIterations(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 export function createCodingAgentContext(params: {
   readonly sessionId: string
   readonly taskDescription: string
@@ -184,7 +188,7 @@ export function createCodingAgentContext(params: {
     workingDirectory: params.workingDirectory,
     connector: params.connector ?? { type: "local-fs", basePath: params.workingDirectory, available: true },
     interactionMode: params.interactionMode ?? "fully-automated",
-    maxIterations: params.maxIterations ?? 10,
+    maxIterations: boundedMaxIterations(params.maxIterations, 10),
     active: true,
     iterations: [],
     allFeedback: [],
