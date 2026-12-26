@@ -138,14 +138,25 @@ function isObjectRecord(value: unknown): value is Readonly<Record<string, unknow
 export function extractTelegramRetryAfterSeconds(error: unknown): number | undefined {
   if (!isObjectRecord(error)) return undefined
   const response = isObjectRecord(error.response) ? error.response : undefined
-  const parameters = response !== undefined && isObjectRecord(response.parameters) ? response.parameters : undefined
+  const parameters = response !== undefined && isObjectRecord(response.parameters)
+    ? response.parameters
+    : isObjectRecord(error.parameters) ? error.parameters : undefined
   const retryAfter = parameters?.retry_after
-  if (response?.error_code === 429 && typeof retryAfter === "number" && Number.isFinite(retryAfter) && retryAfter >= 0) {
-    return Math.ceil(retryAfter)
+  const errorCode = response?.error_code ?? error.error_code
+  if (errorCode === 429 && typeof retryAfter === "number" && Number.isFinite(retryAfter) && retryAfter >= 0) {
+    const seconds = Math.ceil(retryAfter)
+    return Number.isSafeInteger(seconds) ? seconds : undefined
   }
-  const message = error instanceof Error ? error.message : typeof response?.description === "string" ? response.description : ""
-  const found = /retry after\s+(\d+)/i.exec(message)
-  return found === null ? undefined : Number.parseInt(found[1], 10)
+  const message = error instanceof Error
+    ? error.message
+    : typeof response?.description === "string" ? response.description
+    : typeof error.description === "string" ? error.description : ""
+  const found = /retry after\s+(\d+)(?:\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?))?/i.exec(message)
+  if (found === null) return undefined
+  const unit = (found[2] ?? "seconds").toLowerCase()
+  const multiplier = unit.startsWith("hour") || unit.startsWith("hr") ? 3600 : unit.startsWith("min") ? 60 : 1
+  const seconds = Number(found[1]) * multiplier
+  return Number.isSafeInteger(seconds) ? seconds : undefined
 }
 
 export type OutboundAcquireResult = "acquired" | "rate_limited" | "draining"
