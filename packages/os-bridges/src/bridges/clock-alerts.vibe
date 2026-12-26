@@ -1,5 +1,5 @@
 // spec/clock/index.md, "Story: Hear and prioritize ringing alerts"; spec/os/android/bridge.md, "Story: Report a device change only as Android confirmed it"
-import { decoded, nativeCall, nativeReply, settled } from "./bridge.vibe"
+import { MalformedReply, decoded, nativeCall, nativeReply, settled } from "./bridge.vibe"
 import type { ClockAlertsAccess, ClockAlertsClient, ClockAlertsPlugin, ClockAlertTap } from "./definitions/clock-alerts.ts"
 
 export type * from "./definitions/clock-alerts.ts"
@@ -27,6 +27,8 @@ effect function pendingTap(name: string, plugin: ClockAlertsPlugin) {
 }
 
 effect function openAccess(name: string, plugin: ClockAlertsPlugin, access: ClockAlertsAccess) {
+  if (access !== "exact" && access !== "notifications")
+    throw new MalformedReply({ plugin: name, method: "openAccess", issue: "A clock access name must name notifications or exact." })
   if (access === "exact") return try nativeCall(name, "openExactAlarmSettings", () => plugin.openExactAlarmSettings())
   const grant = (try nativeReply(name, "checkPermissions", Grant, () => plugin.checkPermissions())).notifications
   if (grant === "granted" || grant === "denied") return try nativeCall(name, "openNotificationSettings", () => plugin.openNotificationSettings())

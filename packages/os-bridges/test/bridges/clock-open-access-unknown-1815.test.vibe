@@ -1,0 +1,26 @@
+// spec/clock/index.md, "Story: Hear and prioritize ringing alerts"
+import { assert, it } from "@effect/vitest"
+import { clockAlertsClient } from "../../src/bridges/clock-alerts.vibe"
+import type { ClockAlertsPlugin, ClockAlertsProjection } from "../../src/bridges/definitions/clock-alerts.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no clock access is opened for an access name that is neither notifications nor exact", () => effect {
+  const asked: string[] = []
+  const plugin = {
+    checkPermissions: async () => { asked.push("checkPermissions"); return { notifications: "prompt" } },
+    requestPermissions: async () => { asked.push("requestPermissions") },
+    openNotificationSettings: async () => { asked.push("openNotificationSettings") },
+    openExactAlarmSettings: async () => { asked.push("openExactAlarmSettings") },
+  } as unknown as ClockAlertsPlugin
+  const clock = clockAlertsClient(plugin)
+
+  for (const access of ["", "exact ", "notifications ", "alarms"]) {
+    assert.strictEqual(try promise(() => failureOf(clock.openAccess(access as never))), "MalformedReply")
+  }
+  assert.deepStrictEqual(asked, [])
+
+  try promise(() => clock.openAccess("exact"))
+  try promise(() => clock.openAccess("notifications"))
+  assert.deepStrictEqual(asked, ["openExactAlarmSettings", "checkPermissions", "requestPermissions"])
+})
