@@ -1,0 +1,6 @@
+import { assert, it } from "@effect/vitest"
+import { fetchConstrained } from "../src/release/channel.vibe"
+
+it("An artifact is not fetched under a cap that is not a number", async () => {
+  await assert.rejects(fetchConstrained("http://127.0.0.1:1/artifact", () => [], { maxBytes: Number.NaN, collectBody: true }), /maxBytes/)
+})
