@@ -15,7 +15,7 @@ const KNOWN_SCHEMES: ReadonlySet<string> = new Set(["about", "blob", "chrome", "
 const HOST_PORT = /^[^\s/:]+:\d+(?:[/?#]|$)/;
 const BRACKETED_HOST = /^\[[0-9a-fA-F.%]*:[0-9a-fA-F:.%]*\](?::\d+)?(?:[/?#]|$)/;
 const SCHEME = /^[a-z][a-z\d+.-]*:(?:\S|$)/i;
-const DOTTED_DOMAIN = /^[^\s/?#]+\.[^\s/?#]+(?:[/?#].*)?$/;
+const DOTTED_DOMAIN = /^[^\s/?#.]+(?:\.[^\s/?#.]+)+\.?(?:[/?#].*)?$/;
 const AUTHORITY = /^[a-z][a-z\d+.-]*:\/\/([^/?#]*)/i;
 const SERVER = /^(?:[^@]*@)?(?:\[[^\]]+\]|[^:@]+)(?::\d*)?$/;
 const PROTOCOL: Readonly<Record<DefaultProtocol, "http:" | "https:">> = { DefaultHttp: "http:", DefaultHttps: "https:" };
@@ -26,6 +26,11 @@ function schemeOf(url: URL | null): WebScheme {
 
 function hasUserInfo(url: URL | null): boolean {
   return url !== null && (url.username !== "" || url.password !== "");
+}
+
+function emptyHostLabel(hostname: string): boolean {
+  const labels = hostname.split(".");
+  return labels.some((label, index) => label === "" && index < labels.length - 1);
 }
 
 export function addressFacts(input: string, fallback: DefaultProtocol): AddressFacts {
@@ -70,7 +75,7 @@ export function webAddress(href: string): WebAddress {
     units: href.length,
     cleanText: !UNREADABLE.test(href) && !WHITESPACE.test(href),
     scheme: schemeOf(url),
-    validHost: authority !== undefined && SERVER.test(authority) && url !== null && url.hostname !== "",
+    validHost: authority !== undefined && SERVER.test(authority) && url !== null && url.hostname !== "" && !emptyHostLabel(url.hostname),
     userInfo: authority?.includes("@") === true || hasUserInfo(url),
   };
 }
