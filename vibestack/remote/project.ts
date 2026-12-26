@@ -120,7 +120,9 @@ function strings(value: unknown, field: string, source: string, check?: (item: s
   return value as string[];
 }
 
-const relativeGlob = (item: string) => !item.startsWith("/") && !item.split("/").includes("..");
+/** A glob as `path.matchesGlob` must see it: `./gen/**` names the same files as `gen/**`, but matches none of them. */
+const cleanGlob = (item: string) => item.replace(/^(?:\.\/)+/, "");
+const relativeGlob = (item: string) => cleanGlob(item).length > 0 && item !== "." && !item.startsWith("/") && !item.split("/").includes("..");
 
 /**
  * "strict" rejects unknown keys (the repo's own config check); "lenient"
@@ -137,7 +139,7 @@ export function parseRemoteProject(raw: unknown, source: string, mode: "strict" 
     switch (key) {
       case "memoryGb": case "cpus": case "timeoutMinutes": case "stallMinutes": out[key] = positive(value, key, source, LIMITS[key]); break;
       case "detachHours": out.detachHours = positive(value, key, source, 7 * 24); break;
-      case "include": case "outputs": case "lazyOutputs": case "setupInputs": case "provisionInputs": out[key] = strings(value, key, source, relativeGlob); break;
+      case "include": case "outputs": case "lazyOutputs": case "setupInputs": case "provisionInputs": out[key] = strings(value, key, source, relativeGlob).map(cleanGlob); break;
       case "env": out.env = strings(value, key, source, (entry) => ENV_ENTRY.test(entry)); break;
       case "setup": case "provision": case "start": out[key] = strings(value, key, source); break;
       case "node":
