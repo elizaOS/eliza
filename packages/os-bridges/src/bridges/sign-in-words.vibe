@@ -1,0 +1,60 @@
+// spec/os/signIn/flow.md, "Story: Sign in with a code, Google or a second factor"; spec/os/signIn/flow.md, "Story: Cancel or resend exactly the request I mean"; spec/os/signIn/readiness.md, "Story: Show only the methods the cloud is ready for"; spec/os/signIn/readiness.md, "Story: Read the service's own terms"
+
+const signInWords: ReadonlyMap<string, string> = new Map([
+  ["code_on_its_way", "code-on-its-way"],
+  ["factor_asked", "factor-asked"],
+  ["signed_in_as", "signed-in-as"],
+  ["account_confirmed", "account-confirmed"],
+  ["try_again", "try-again"],
+  ["ended", "ended"],
+  ["cancelled", "cancelled"],
+  ["busy", "busy"],
+  ["invalid_input", "invalid-input"],
+  ["wrong_code", "wrong-code"],
+  ["expired", "expired"],
+  ["too_many_attempts", "too-many-attempts"],
+  ["unavailable", "unavailable"],
+  ["google_unavailable", "google-unavailable"],
+  ["wrong_account", "wrong-account"],
+  ["rejected", "rejected"],
+  ["not_requested", "not-requested"],
+  ["connected", "connected"],
+  ["refused", "refused"],
+  ["totp", "totp"],
+  ["sms", "sms"],
+  ["picker", "picker"],
+  ["browser", "browser"],
+  ["service_shown", "service_shown"],
+  ["service_unavailable", "service_unavailable"],
+  ["service_unknown_environment", "service_unknown_environment"],
+])
+
+const signInWordKeys: ReadonlySet<string> = new Set([
+  "verdict", "retry", "problem", "google", "googleMode", "outcome", "code",
+])
+
+export function readSignInWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return signInWords.get(folded) ?? trimmed
+}
+
+export function readSignInReplyWords(value: unknown): unknown {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return value
+  const reply: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(value)) {
+    reply[key] = signInWordKeys.has(key) && typeof item === "string"
+      ? readSignInWord(item)
+      : key === "factors" && Array.isArray(item)
+      ? item.map((factor) => typeof factor === "string" ? readSignInWord(factor) : factor)
+      : item
+  }
+  return reply
+}

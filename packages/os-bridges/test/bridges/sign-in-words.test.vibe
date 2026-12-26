@@ -1,0 +1,176 @@
+// spec/os/signIn/flow.md, "Story: Sign in with a code, Google or a second factor"; spec/os/signIn/flow.md, "Story: Cancel or resend exactly the request I mean"; spec/os/signIn/readiness.md, "Story: Show only the methods the cloud is ready for"; spec/os/signIn/readiness.md, "Story: Read the service's own terms"
+import { assert, it } from "@effect/vitest"
+import {
+  SignInRefused, readSignInReplyWords, readSignInWord, signInClient,
+} from "../../src/bridges/sign-in.vibe"
+import type { EnvironmentName, SignInAttempt, SignInCode } from "../../src/bridges/definitions/sign-in.ts"
+
+module android {
+  import type { ElizaSignInPlugin } from "../../src/bridges/definitions/sign-in.ts"
+
+  const LEGAL = { title: "Terms", revision: "1", sections: [{ title: "Use", paragraphs: ["ENDED"] }] }
+
+  /** @throws {never} */
+  export function respelled(listeners: Map<string, (event: unknown) => void>): ElizaSignInPlugin {
+    return {
+      startEmail: async () => ({ request: 1, attempt: 1, verdict: "CODE_ON_ITS_WAY", expiresAt: 1800000600000, resendAt: 1800000060000 }),
+      startPhone: async () => { throw Object.assign(new Error("WrongCode"), { code: "WrongCode" }) },
+      startGoogle: async () => ({ request: 1, attempt: 2, verdict: "FactorAsked", factors: ["TOTP", " SMS "], expiresAt: 1800000600000 }),
+      upgradeMailLease: async () => ({ request: 1, attempt: 3, verdict: "signedInAs", credentialId: "ENDED", google: "NotRequested" }),
+      cancelMailLeaseUpgrade: async () => ({ cancelled: false }),
+      reauthenticate: async () => ({ request: 1, attempt: 4, verdict: "ACCOUNT CONFIRMED" }),
+      resend: async () => ({ request: 1, attempt: 5, verdict: "tryAgain", retry: "tooManyAttempts" }),
+      verify: async () => ({ request: 1, attempt: 6, verdict: "ENDED", problem: "GoogleUnavailable" }),
+      sendFactorCode: async (options) => ({ attempt: options.attempt }),
+      cancel: async () => ({ cancelled: true }),
+      signOut: async () => ({ account: { signedIn: true, userId: "ENDED", organizationId: "org-1", credentialId: "key-1", keyExpiresAt: 1900000000000 } }),
+      status: async () => ({
+        environment: "ENDED", methodsKnown: true, email: true, sms: false, google: true, googleMode: "BROWSER",
+        account: { signedIn: false },
+      }),
+      serviceInfo: async () => ({
+        outcome: "service-shown",
+        service: { name: "ENDED", terms: LEGAL, privacy: { ...LEGAL, title: "Privacy" } },
+      }),
+      addListener: async (eventName, listener) => {
+        listeners.set(eventName, listener as (event: unknown) => void)
+        return { remove: async () => void listeners.delete(eventName) }
+      },
+    }
+  }
+}
+import { respelled } from android
+
+effect function failure(call: () => Promise<unknown>) {
+  const { cause } = try flip(tryPromise(() => call()))
+  return cause
+}
+
+it.live('One reader for the words a sign-in bridge reply carries (spec/os/signIn/flow.md, "Story: Sign in with a code, Google or a second factor")', () => effect {
+  for (const [written, word] of [
+    ["CODE_ON_ITS_WAY", "code-on-its-way"],
+    ["codeOnItsWay", "code-on-its-way"],
+    ["FactorAsked", "factor-asked"],
+    ["signed_in_as", "signed-in-as"],
+    ["signedInAs", "signed-in-as"],
+    ["ACCOUNT CONFIRMED", "account-confirmed"],
+    ["tryAgain", "try-again"],
+    ["ENDED", "ended"],
+    ["Cancelled", "cancelled"],
+    ["BUSY", "busy"],
+    ["invalid_input", "invalid-input"],
+    ["invalidInput", "invalid-input"],
+    ["WrongCode", "wrong-code"],
+    ["EXPIRED", "expired"],
+    ["tooManyAttempts", "too-many-attempts"],
+    ["too_many_attempts", "too-many-attempts"],
+    ["Unavailable", "unavailable"],
+    ["GoogleUnavailable", "google-unavailable"],
+    ["wrong_account", "wrong-account"],
+    ["REJECTED", "rejected"],
+    ["NotRequested", "not-requested"],
+    ["CONNECTED", "connected"],
+    ["Refused", "refused"],
+    ["TOTP", "totp"],
+    [" SMS ", "sms"],
+    ["Picker", "picker"],
+    ["BROWSER", "browser"],
+    ["service-shown", "service_shown"],
+    ["serviceShown", "service_shown"],
+    ["SERVICE UNAVAILABLE", "service_unavailable"],
+    ["service-unknown-environment", "service_unknown_environment"],
+    ["serviceUnknownEnvironment", "service_unknown_environment"],
+  ] as const) {
+    assert.strictEqual(readSignInWord(written), word, written)
+  }
+  for (const word of ["code-on-its-way", "factor-asked", "signed-in-as", "account-confirmed", "try-again", "ended", "cancelled", "busy", "invalid-input", "wrong-code", "expired", "too-many-attempts", "unavailable", "google-unavailable", "wrong-account", "rejected", "not-requested", "connected", "refused", "totp", "sms", "picker", "browser", "service_shown", "service_unavailable", "service_unknown_environment", "granted", "authorize", "done", "signed-in", ""]) {
+    assert.strictEqual(readSignInWord(word), word, word)
+  }
+  assert.strictEqual(readSignInWord(undefined), "")
+  assert.strictEqual(readSignInWord(503), "")
+  assert.strictEqual(readSignInWord(null), "")
+
+  assert.deepStrictEqual(
+    readSignInReplyWords({
+      verdict: "signedInAs",
+      retry: "tooManyAttempts",
+      problem: "GoogleUnavailable",
+      google: "NotRequested",
+      googleMode: "BROWSER",
+      outcome: "service-shown",
+      code: "WrongCode",
+      factors: ["TOTP", " SMS ", 503],
+      environment: "ENDED",
+      credentialId: "ENDED",
+      account: { signedIn: true, userId: "ENDED", credentialId: "key-1" },
+      service: { name: "ENDED", terms: { title: "Terms", sections: [{ title: "Use", paragraphs: ["ENDED"] }] } },
+    }),
+    {
+      verdict: "signed-in-as",
+      retry: "too-many-attempts",
+      problem: "google-unavailable",
+      google: "not-requested",
+      googleMode: "browser",
+      outcome: "service_shown",
+      code: "wrong-code",
+      factors: ["totp", "sms", 503],
+      environment: "ENDED",
+      credentialId: "ENDED",
+      account: { signedIn: true, userId: "ENDED", credentialId: "key-1" },
+      service: { name: "ENDED", terms: { title: "Terms", sections: [{ title: "Use", paragraphs: ["ENDED"] }] } },
+    },
+  )
+  assert.deepStrictEqual(readSignInReplyWords({ google: true, googleMode: "Picker" }), { google: true, googleMode: "picker" })
+  assert.deepStrictEqual(readSignInReplyWords([{ verdict: "ENDED" }]), [{ verdict: "ENDED" }])
+  assert.strictEqual(readSignInReplyWords("ENDED"), "ENDED")
+  assert.strictEqual(readSignInReplyWords(null), null)
+
+  const listeners = new Map<string, (event: unknown) => void>()
+  const client = signInClient(respelled(listeners))
+  const environment = "production" as EnvironmentName
+  const attempt = 1 as SignInAttempt
+  const sent = try promise(() => client.start({ method: "email", email: "owner@example.com", environment }))
+  const refused = try failure(() => client.start({ method: "sms", phone: "+15550100", environment }))
+  const asked = try promise(() => client.start({ method: "google", environment }))
+  const upgraded = try promise(() => client.upgradeMailLease({ environment }))
+  const confirmed = try promise(() => client.reauthenticate({ method: "email", email: "owner@example.com", environment }))
+  const retried = try promise(() => client.resend({ attempt }))
+  const ended = try promise(() => client.verify({ attempt, code: "123456" as SignInCode, factor: "totp" }))
+  const signedOut = try promise(() => client.signOut({ environment }))
+  const status = try promise(() => client.status({ environment }))
+  const document = try promise(() => client.serviceDocument({ environment }))
+  const heard: string[] = []
+  try promise(() => client.addListener("signInSettled", (event) => heard.push(event.verdict.kind === "SignedInAs" ? `settled ${event.verdict.google} ${event.verdict.credentialId}` : `settled ${event.verdict.kind}`)))
+  try promise(() => client.addListener("signInReadinessChanged", (event) => heard.push(`readiness ${event.googleMode} ${event.environment}`)))
+  listeners.get("signInSettled")?.({ request: 9, attempt: 9, verdict: "signed_in_as", credentialId: "key-9", google: "CONNECTED" })
+  listeners.get("signInReadinessChanged")?.({ environment: "production", methodsKnown: true, email: true, sms: true, google: false, googleMode: "Picker" })
+  try sleep("10 millis")
+  assert.instanceOf(refused, SignInRefused)
+  assert.deepStrictEqual(
+    [sent, (refused as SignInRefused).code, asked, upgraded, confirmed, retried, ended, signedOut, status, document, heard],
+    [
+      { request: 1, attempt: 1, verdict: { kind: "CodeOnItsWay", expiresAt: 1800000600000, resendAt: 1800000060000 } },
+      "WrongCode",
+      { request: 1, attempt: 2, verdict: { kind: "FactorAsked", factors: ["totp", "sms"], expiresAt: 1800000600000 } },
+      { request: 1, attempt: 3, verdict: { kind: "SignedInAs", credentialId: "ENDED", google: "GoogleNotRequested" } },
+      { request: 1, attempt: 4, verdict: { kind: "AccountConfirmed" } },
+      { request: 1, attempt: 5, verdict: { kind: "TryAgain", retry: "TooManyAttempts" } },
+      { request: 1, attempt: 6, verdict: { kind: "Ended", problem: "GoogleUnavailable" } },
+      { kind: "signedIn", userId: "ENDED", organizationId: "org-1", credentialId: "key-1", keyExpiresAt: 1900000000000 },
+      {
+        readiness: { environment: "ENDED", methodsKnown: true, email: true, sms: false, google: true, googleMode: "Browser" },
+        account: { kind: "signedOut" },
+      },
+      {
+        kind: "ServiceShown",
+        environment,
+        service: {
+          name: "ENDED",
+          terms: { title: "Terms", revision: "1", sections: [{ title: "Use", paragraphs: ["ENDED"] }] },
+          privacy: { title: "Privacy", revision: "1", sections: [{ title: "Use", paragraphs: ["ENDED"] }] },
+        },
+      },
+      ["settled GoogleConnected key-9", "readiness Picker production"],
+    ],
+  )
+})
