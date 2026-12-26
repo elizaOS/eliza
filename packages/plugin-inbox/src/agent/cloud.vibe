@@ -21,15 +21,19 @@ function cloudLinkOf(runtime: IAgentRuntime): CloudLinkService | undefined {
 export function cloudLinkTransport(link: CloudLinkService): ManagedGmailTransport {
   return {
     effect request(path, options) {
-      const reply = try tryPromise({
-        try: (signal) => link.request({ method: options.body === undefined ? "GET" : "POST", path, ...(options.body === undefined ? {} : { body: options.body }), signal }),
-        catch: (cause) => new MailUnreachable({ cause }),
-      })
-      switch (reply.kind) {
-        case "answered": return reply.body
-        case "refused": throw new MailProtocolFailed({ code: "http", status: reply.status, reason: refusalCode(reply.body) })
-        case "changes-off": throw new MailProtocolFailed({ code: "http", status: 403, reason: "changes_off" })
+      const exchange = effect {
+        const reply = try tryPromise({
+          try: (signal) => link.request({ method: options.body === undefined ? "GET" : "POST", path, ...(options.body === undefined ? {} : { body: options.body }), signal }),
+          catch: (cause) => new MailUnreachable({ cause }),
+        })
+        switch (reply.kind) {
+          case "answered": return reply.body
+          case "refused": throw new MailProtocolFailed({ code: "http", status: reply.status, reason: refusalCode(reply.body) })
+          case "changes-off": throw new MailProtocolFailed({ code: "http", status: 403, reason: "changes_off" })
+        }
       }
+      if (options.timeoutMs === undefined) return try exchange
+      return try timeoutOrElse(exchange, { duration: Duration.millis(options.timeoutMs), orElse: () => fail(new MailUnreachable({ cause: "timeout" })) })
     },
     reviewAttachment: effect () => { throw new AttachmentRefused({ detail: "The agent does not open attachment bytes" }) },
   }

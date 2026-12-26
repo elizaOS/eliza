@@ -14,6 +14,7 @@ import {
   buildDeepLink,
   buildInboxSummary,
   classifyUnsubscribeMethod,
+  cloudLinkTransport,
   crossChannelContextProvider,
   curateEmailCandidates,
   emailDraftAnswer,
@@ -1000,6 +1001,16 @@ it.effect(`Read managed mail through the device's broker when the host names one
   assert.strictEqual(try failureOf(200, "not json"), "unavailable")
   assert.strictEqual(try failureOf(200, JSON.stringify({ padding: "x".repeat(8_388_608) })), "unavailable")
   assert.isFalse(fake.sent.some((sent) => sent.url.includes(bearer)), "the bearer never travels in a URL")
+})
+
+it.effect(`Bound a cloud-link Gmail dispatch by the timeout the client asked for (${story.managed}; ${story.broker})`, effect () => {
+  const hanging: CloudLinkService = new TestCloudLinkService(() => new Promise<CloudLinkReply>(() => {}))
+  const fiber = fork Effect.result(cloudLinkTransport(hanging).request("/api/v1/eliza/google/gmail/inbox-v1/operations/req-1/dispatch", { body: { grantId: "grant-a" }, timeoutMs: 50 }))
+  try TestClock.adjust("50 millis")
+  const timedOut = try Fiber.join(fiber)
+  assert.deepEqual(Result.isFailure(timedOut) ? timedOut.failure : undefined, new MailUnreachable({ cause: "timeout" }))
+  const answered: CloudLinkService = new TestCloudLinkService(async () => ({ kind: "answered", status: 200, body: { ok: true } }))
+  assert.deepEqual(try cloudLinkTransport(answered).request("/api/v1/eliza/google/accounts?side=owner", { timeoutMs: 50 }), { ok: true })
 })
 
 it.effect(`Review and send a forward only when its local and original attachments fit (${story.outgoing})`, effect () => {
