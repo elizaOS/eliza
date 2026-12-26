@@ -1,0 +1,26 @@
+// spec/inbox/reads.md, "Story: Read my managed inbox fresh, and only for me"
+import { assert, it } from "@effect/vitest"
+import { AttachmentRefused, managedGmailClient, type ManagedGmailTransport } from "../src/index.vibe"
+
+const card = (id: string, from: string) => ({
+  id, threadId: `t-${id}`, subject: "Plan", from, to: ["ana@example.com"], cc: [], snippet: "Hello",
+  receivedAt: "2026-11-20T10:00:00.000Z", labels: ["INBOX"], isUnread: true, metadata: { historyId: "41" },
+})
+
+it.effect(`Read the sender address from a From header carrying a trailing comment (spec/inbox/reads.md, "Story: Read my managed inbox fresh, and only for me")`, effect () => {
+  const transport: ManagedGmailTransport = {
+    effect request() {
+      return {
+        messages: [
+          card("m1", "bo@example.com (Bo Chen)"),
+          card("m2", "Bo Chen <bo@example.com> (work)"),
+          card("m3", "Bo Chen <bo@example.com>"),
+        ],
+        nextPageToken: null, syncedAt: "2026-11-20T10:01:00.000Z", mailboxHistoryId: "41", supportsSpamTrash: true,
+      }
+    },
+    reviewAttachment: effect () => { throw new AttachmentRefused({ detail: "unused" }) },
+  }
+  const page = try managedGmailClient(transport).gmailSearch("grant-a", "in:inbox")
+  assert.deepEqual(page.messages.map((message) => message.fromEmail), ["bo@example.com", "bo@example.com", "bo@example.com"])
+})

@@ -47,7 +47,18 @@ function query(entries: Readonly<Record<string, string | undefined>>): string {
 }
 
 function senderEmail(from: string): string | null {
-  const candidate = (/<([^<>]+)>\s*$/.exec(from)?.[1] ?? from).trim()
+  let bare = from.trim()
+  while (bare.endsWith(")")) {
+    let depth = 0
+    let open = -1
+    for (let i = bare.length - 1; i >= 0; i -= 1) {
+      if (bare[i] === ")") depth += 1
+      else if (bare[i] === "(" && (depth -= 1) === 0) { open = i; break }
+    }
+    if (open < 0) break
+    bare = bare.slice(0, open).trim()
+  }
+  const candidate = (/<([^<>]+)>\s*$/.exec(bare)?.[1] ?? bare).trim()
   return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(candidate) ? candidate.toLowerCase() : null
 }
 
