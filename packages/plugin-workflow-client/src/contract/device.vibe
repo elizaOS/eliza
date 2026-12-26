@@ -99,7 +99,11 @@ effect function bound(value: unknown, maximum: number): number!WorkflowDeviceSco
 }
 
 export function workflowBytes(value: unknown): number {
-  return new TextEncoder().encode(JSON.stringify(value) ?? "").byteLength
+  try {
+    return new TextEncoder().encode(JSON.stringify(value) ?? "").byteLength
+  } catch {
+    return Number.POSITIVE_INFINITY
+  }
 }
 
 export function workflowCalendarRangeFitsLocalDays(start: string, end: string, timeZone: string, days = 7): boolean {
