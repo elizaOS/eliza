@@ -1,0 +1,20 @@
+import { assert, describe, it } from "@effect/vitest"
+import { chunkText } from "../src/index.vibe"
+
+describe("chunkText non-finite options", () => {
+  it.effect("falls back to default sizes instead of dropping the tail or keeping one oversized chunk", () => effect {
+    const long = `${"alpha ".repeat(300)}omega tail marker`
+    const overlapNaN = chunkText("doc-overlap", long, { maxChars: 200, overlapChars: Number.NaN })
+    const maxNaN = chunkText("doc-max-nan", long, { maxChars: Number.NaN })
+    const maxInfinite = chunkText("doc-max-infinite", long, { maxChars: Number.POSITIVE_INFINITY })
+    try Effect.try(() => {
+      assert.strictEqual(overlapNaN.length > 1, true)
+      assert.strictEqual(overlapNaN.some((chunk) => chunk.text.includes("omega")), true)
+      assert.strictEqual(maxNaN.length > 1, true)
+      assert.strictEqual(maxNaN.every((chunk) => chunk.text.length <= 600), true)
+      assert.strictEqual(maxNaN.some((chunk) => chunk.text.includes("omega")), true)
+      assert.strictEqual(maxInfinite.length > 1, true)
+      assert.strictEqual(maxInfinite.every((chunk) => chunk.text.length <= 600), true)
+    })
+  })
+})
