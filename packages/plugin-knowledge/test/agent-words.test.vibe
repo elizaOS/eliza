@@ -1,0 +1,46 @@
+// spec/knowledge/index.md, "Knowledge documents are managed by one knowledge service, controlled by KNOWLEDGE, and summarized by KNOWLEDGE_CONTEXT"; spec/knowledge/index.md, "Access follows the document owner, the resolved sharing audience, and the document's removal state"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  KNOWLEDGE_OPTION_TAG_WORDS,
+  KNOWLEDGE_SCOPE_INPUT_WORDS,
+  knowledgeOptionTagWord,
+  knowledgeScopeWord,
+} from "../src/agent-words.vibe"
+
+describe("Knowledge agent scope-input and option-tag words", () => {
+  it("reads the exact shipped literals through frozen tables", () => {
+    assert.equal(Object.isFrozen(KNOWLEDGE_SCOPE_INPUT_WORDS), true)
+    assert.equal(Object.isFrozen(KNOWLEDGE_OPTION_TAG_WORDS), true)
+    assert.deepEqual([...KNOWLEDGE_SCOPE_INPUT_WORDS], ["OwnerScope", "SharedScope", "PublicScope"])
+    assert.deepEqual([...KNOWLEDGE_OPTION_TAG_WORDS], ["SomeText", "SomeInt", "SomeFlag", "SomeScopeInput", "SomeAudience"])
+    assert.equal(knowledgeScopeWord("OwnerScope"), "OwnerDocument")
+    assert.equal(knowledgeScopeWord("SharedScope"), "SharedDocument")
+    assert.equal(knowledgeScopeWord("PublicScope"), "PublicDocument")
+    assert.equal(knowledgeOptionTagWord("SomeText"), "SomeText")
+    assert.equal(knowledgeOptionTagWord("SomeInt"), "SomeInt")
+    assert.equal(knowledgeOptionTagWord("SomeFlag"), "SomeFlag")
+    assert.equal(knowledgeOptionTagWord("SomeScopeInput"), "SomeScopeInput")
+    assert.equal(knowledgeOptionTagWord("SomeAudience"), "SomeAudience")
+  })
+
+  it("reads respelled, padded or invisible-carrying scope words as unknown, never owner-only", () => {
+    for (const word of ["ownerscope", "Owner", " PublicScope ", "public_scope", "public-scope", "Public", "OwnerDocument", "SharedDocument", "everyone", "", "   ", "__proto__", "constructor", "toString", "\ufeffOwnerScope", "SharedScope\u200b"]) {
+      assert.isUndefined(knowledgeScopeWord(word), word)
+    }
+    assert.isUndefined(knowledgeScopeWord(undefined))
+    assert.isUndefined(knowledgeScopeWord(null))
+    assert.isUndefined(knowledgeScopeWord(42))
+    assert.isUndefined(knowledgeScopeWord(["PublicScope"]))
+    assert.isUndefined(knowledgeScopeWord({ tag: "PublicScope" }))
+  })
+
+  it("reads respelled, padded or invisible-carrying option tags as unknown", () => {
+    for (const word of ["sometext", "Some", " SomeFlag ", "some_flag", "SomeScope", "OwnerScope", "", "__proto__", "constructor", "\ufeffSomeInt", "SomeAudience\u200b"]) {
+      assert.isUndefined(knowledgeOptionTagWord(word), word)
+    }
+    assert.isUndefined(knowledgeOptionTagWord(undefined))
+    assert.isUndefined(knowledgeOptionTagWord(null))
+    assert.isUndefined(knowledgeOptionTagWord(0))
+    assert.isUndefined(knowledgeOptionTagWord(["SomeText"]))
+  })
+})

@@ -13,43 +13,35 @@ import {
   knowledgeAction as knowledgeActionInstance,
   knowledgeContextProvider as knowledgeContextInstance,
   type DocumentScope,
-  type KnowledgeScopeInput,
   type MaybeAudience,
   type MaybeScopeInput,
 } from "../gen/knowledge.effect.vibe"
+import { knowledgeOptionTagWord, knowledgeScopeWord } from "./agent-words.vibe"
 import { knowledgeServiceKey } from "./service.vibe"
 
-function scopeFromInput(input: KnowledgeScopeInput): DocumentScope {
-  switch (input) {
-    case "OwnerScope":
-      return "OwnerDocument"
-    case "SharedScope":
-      return "SharedDocument"
-    case "PublicScope":
-      return "PublicDocument"
-  }
-}
-
 function maybeText(value: MaybeText): string | undefined {
-  if (value.tag !== "SomeText") return undefined
+  if (knowledgeOptionTagWord(value.tag) !== "SomeText") return undefined
   const trimmed = value.given.trim()
   return trimmed === "" ? undefined : trimmed
 }
 
 function maybeInt(value: MaybeInt): number | undefined {
-  return value.tag === "SomeInt" ? value.given : undefined
+  return knowledgeOptionTagWord(value.tag) === "SomeInt" ? value.given : undefined
 }
 
 function maybeFlag(value: MaybeFlag): boolean {
-  return value.tag === "SomeFlag" ? value.given : false
+  return knowledgeOptionTagWord(value.tag) === "SomeFlag" ? value.given : false
 }
 
-function maybeScope(value: MaybeScopeInput): DocumentScope {
-  return value.tag === "SomeScopeInput" ? scopeFromInput(value.given) : "OwnerDocument"
+// An absent scope option defaults to owner-only as before; a present but
+// unknown scope word reads as undefined so the caller refuses instead of
+// silently filing the document owner-only.
+function maybeScope(value: MaybeScopeInput): DocumentScope | undefined {
+  return knowledgeOptionTagWord(value.tag) === "SomeScopeInput" ? knowledgeScopeWord(value.given) : "OwnerDocument"
 }
 
 function maybeAudience(value: MaybeAudience): string[] {
-  return value.tag === "SomeAudience" ? [...value.given] : []
+  return knowledgeOptionTagWord(value.tag) === "SomeAudience" ? [...value.given] : []
 }
 
 function refused(text: string): Refused {
@@ -76,12 +68,14 @@ export const knowledgeAction: Action = defineAction(knowledgeActionInstance, {
       const service = serviceOf(runtime, knowledgeServiceKey)
       if (service === null) return refused("Knowledge service is not available.")
       const ownerId = String(message.entityId)
+      const scope = maybeScope(input.scope)
+      if (scope === undefined) return refused("Document scope is unknown.")
       const result = await service.ingestDocument({
         docId: maybeText(input.docId),
         ownerId,
         title: input.title,
         content: input.content,
-        scope: maybeScope(input.scope),
+        scope,
         audience: maybeAudience(input.audience),
       }).catch(() => undefined)
       if (result === undefined) return refused("Document could not be ingested.")
@@ -147,7 +141,8 @@ export const knowledgeAction: Action = defineAction(knowledgeActionInstance, {
       const service = serviceOf(runtime, knowledgeServiceKey)
       if (service === null) return refused("Knowledge service is not available.")
       const actorId = String(message.entityId)
-      const scope = scopeFromInput(input.scope)
+      const scope = knowledgeScopeWord(input.scope)
+      if (scope === undefined) return refused("Document scope is unknown.")
       const audience = maybeAudience(input.audience)
       const updated = await service.shareDocument(actorId, input.docId.trim(), scope, audience).catch(() => undefined)
       if (updated === undefined) return refused(`Could not update sharing for "${input.docId}".`)
