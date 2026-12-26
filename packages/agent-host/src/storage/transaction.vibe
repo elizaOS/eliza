@@ -6,8 +6,10 @@ module node {
     query<R>(text: string, params?: unknown[]): Promise<{ rows: R[]; affectedRows?: number }>
   }
 
-  export function sqlConnection(value: object, store: string): Sql {
-    if (!("query" in value) || typeof value.query !== "function") throw new TypeError(`The ${store} needs a SQL connection`)
+  export function sqlConnection(value: unknown, store: string): Sql {
+    if (typeof value !== "object" || value === null || !("query" in value) || typeof value.query !== "function") {
+      throw new TypeError(`The ${store} needs a SQL connection`)
+    }
     return value as Sql
   }
 
@@ -23,7 +25,8 @@ export effect function currentFiber() {
 
 export effect function readFirst<A>(reads: Map<number, A>, store: string) {
   const fiber = try currentFiber()
-  const read = reads.get(fiber)
+  if (!reads.has(fiber)) return try die(new Error(`A ${store} row was kept without being read first`))
+  const read = reads.get(fiber) as A
   reads.delete(fiber)
-  return read === undefined ? try die(new Error(`A ${store} row was kept without being read first`)) : read
+  return read
 }
