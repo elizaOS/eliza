@@ -200,6 +200,9 @@ export effect function openManagedGatewaySession(options: GatewayConnectOptions,
       const afterState = try gateway.get()
       if (after.sessionId !== connection || after.url !== current.url ||
           !mayRouteGatewayRpc(afterState, current.url.trim(), active.connectionGeneration)) throw new GatewaySessionRefused()
+      if ((reply.ok && reply.error !== undefined) || (!reply.ok && reply.error === undefined)) {
+        throw new GatewaySessionRefused()
+      }
       return reply
     },
     effect disconnect() {
