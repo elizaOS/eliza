@@ -1,0 +1,51 @@
+// spec/browser/control.md, "A history move has one home: the Browser control where my phone negotiated it, or else the BROWSER command"; spec/browser/inference.md, "Each call binds one route and credential from the current account, and redacts non-system text, before sending"; spec/browser/paymentControl.md, "Independently established payment evidence is money in both paths"
+//
+// One shared reader for the session and control identifier
+// words this plugin binds: the native Browser client, view and
+// capability words, the inference account-route endpoint, the
+// clipboard backend environment keys and the handed payment
+// control reference. Each site used to accept these words on
+// its own: a padded or non-breaking-space client word was
+// forwarded to the view host as its own client, an inference
+// endpoint was refused only when blank after trimming, so a
+// padded, non-breaking-space-suffixed or invisible endpoint
+// still bound the account route, clipboard environment keys
+// were kept verbatim, so a respelled key named a distinct
+// variable, and a handed payment reference granted the money
+// handoff whenever it merely equalled the control reference,
+// even when both spellings carried invisible characters.
+// These are granting and targeting words, so they read
+// exact-literal only against the shipped spellings: never
+// trimmed, folded or cleaned into the word they resemble, and
+// a refused word asks, binds, stores or grants nothing.
+// Credentials, clipboard contents, page text and message text
+// are untouched.
+// eslint-disable-next-line no-control-regex -- Browser session words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedSessionCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb\uff01-\uff5e]/
+
+export function readBrowserSessionWord(value: unknown, limit = 512): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value.length === 0 || value.length > limit) return undefined
+  return refusedSessionCharacter.test(value) ? undefined : value
+}
+
+// An optional session word stays absent only when it is not
+// supplied; a supplied respelling reads null so the caller
+// refuses instead of dropping the word.
+export function readOptionalBrowserSessionWord(value: unknown, limit = 512): string | undefined | null {
+  if (value === undefined) return undefined
+  return readBrowserSessionWord(value, limit) ?? null
+}
+
+export function browserSessionWordsValid(
+  words: ReadonlyArray<readonly [unknown, number?]>,
+): boolean {
+  return words.every(([word, limit]) => readBrowserSessionWord(word, limit) !== undefined)
+}
+
+// Two session words name the same control only when both read
+// clean and match exact; a respelled pair grants nothing.
+export function sameBrowserSessionWord(left: unknown, right: unknown, limit = 512): boolean {
+  const clean = readBrowserSessionWord(left, limit)
+  return clean !== undefined && clean === readBrowserSessionWord(right, limit)
+}

@@ -11,6 +11,7 @@ import {
   type RawInferenceReply,
   type RedactionContext,
 } from "@elizaos/plugin-browser-client"
+import { readBrowserSessionWord } from "./session-words.vibe"
 
 export interface AccountRouteCredential {
   readonly routeId: number
@@ -79,7 +80,7 @@ export effect function makeInferenceSession(start: InferenceState = Inf.initial)
     messages: readonly InferenceMessagePart[],
     redaction: RedactionContext = {},
   ): (PreparedInferencePayload | undefined)!! {
-    const accountRoute = route !== undefined && route.credential.trim().length > 0 && route.endpoint.trim().length > 0 ? route.routeId : 0
+    const accountRoute = route !== undefined && route.credential.trim().length > 0 && readBrowserSessionWord(route.endpoint, 2048) !== undefined ? route.routeId : 0
     const preparedMessages: Array<{ readonly role: InferenceMessagePart["role"]; readonly content: unknown }> = []
     let dominantKind: InferenceContentKind = "SystemText"
     for (const part of messages) {
@@ -94,7 +95,7 @@ export effect function makeInferenceSession(start: InferenceState = Inf.initial)
       preparedMessages.push({ role: part.role, content: result.value })
     }
     const next = try step({ type: "prepareInference", bodyId, accountRoute, content: dominantKind })
-    if (next === undefined || route === undefined) return undefined
+    if (next === undefined || route === undefined || accountRoute === 0) return undefined
     const serializedBytes = JSON.stringify({ messages: preparedMessages })
     return { bodyId, route, serializedBytes, contentKind: dominantKind }
   }

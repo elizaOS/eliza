@@ -1,6 +1,7 @@
 // spec/browser/clipboardLease.md, "Story: A copied credential is erased by the command that wrote it"; spec/browser/clipboardLease.md, "A lease keeps the command it was admitted with until it is cleaned up"; spec/browser/clipboardLease.md, "An active lease is always cleaned up"
 import * as Lease from "../gen/browser__clipboardLease.effect.vibe"
 import type { ClipboardLeaseEvent, ClipboardLeaseState } from "@elizaos/plugin-browser-client"
+import { readBrowserSessionWord } from "./session-words.vibe"
 
 export interface ClipboardBackendPort {
   readonly port: number
@@ -28,7 +29,9 @@ export effect function makeClipboardLease(backends: readonly ClipboardBackendPor
   const scope = try Scope.make()
   const built = try Layer.buildWithScope(Lease.machine(start), scope)
   const machine = Context.get(built, Lease.Machine)
-  const ports = new Map<number, ClipboardBackendPort>(backends.map((backend) => [backend.port, backend]))
+  const ports = new Map<number, ClipboardBackendPort>(backends
+    .filter((backend) => Object.keys(backend.env).every((key) => readBrowserSessionWord(key, 128) !== undefined))
+    .map((backend) => [backend.port, backend]))
   let heldSecret: string | undefined
 
   effect function step(event: ClipboardLeaseEvent): (ClipboardLeaseState | undefined)!! {

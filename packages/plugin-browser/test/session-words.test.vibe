@@ -1,0 +1,40 @@
+// spec/browser/control.md, "A history move has one home: the Browser control where my phone negotiated it, or else the BROWSER command"; spec/browser/inference.md, "Each call binds one route and credential from the current account, and redacts non-system text, before sending"; spec/browser/paymentControl.md, "Independently established payment evidence is money in both paths"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  browserSessionWordsValid,
+  readBrowserSessionWord,
+  readOptionalBrowserSessionWord,
+  sameBrowserSessionWord,
+} from "../src/session-words.vibe"
+
+describe("Browser session words", () => {
+  it("reads the shipped client, view, capability, endpoint, environment-key and control-reference spellings exact", () => {
+    for (const word of ["client-1", "browser", "browser-command", "https://api.example/v1", "DISPLAY", "WAYLAND_DISPLAY", "control-42", "e12"]) {
+      assert.strictEqual(readBrowserSessionWord(word), word)
+    }
+    assert.strictEqual(readBrowserSessionWord("a".repeat(512)), "a".repeat(512))
+    assert.strictEqual(readBrowserSessionWord("https://api.example/v1", 2048), "https://api.example/v1")
+    assert.isUndefined(readOptionalBrowserSessionWord(undefined))
+    assert.strictEqual(readOptionalBrowserSessionWord("browser", 128), "browser")
+    assert.strictEqual(browserSessionWordsValid([["client-1", 256], ["browser", 128], ["browser-command", 128]]), true)
+    assert.strictEqual(sameBrowserSessionWord("control-42", "control-42", 256), true)
+  })
+
+  it("refuses padded, blank, invisible and respelled words instead of asking, binding, storing or granting by them", () => {
+    for (const word of ["", " ", " client-1", "client-1 ", "\u00a0", "\u00a0client-1", "client\u200b-1", "browser\ufeff", "browser-command\u202e", "ｂrowser", "my client", "DISPLAY\u0007", "https://api.example/v1\u00a0", " https://api.example/v1", "a".repeat(513)]) {
+      assert.isUndefined(readBrowserSessionWord(word), JSON.stringify(word))
+    }
+    assert.isUndefined(readBrowserSessionWord(42))
+    assert.isUndefined(readBrowserSessionWord(null))
+    assert.isNull(readOptionalBrowserSessionWord("\u00a0browser", 128))
+    assert.isNull(readOptionalBrowserSessionWord("", 128))
+    assert.strictEqual(browserSessionWordsValid([["client-1", 256], ["\u00a0", 128]]), false)
+  })
+
+  it("grants a handed payment reference only for a clean exact match", () => {
+    assert.strictEqual(sameBrowserSessionWord("control-42", "control-43", 256), false)
+    assert.strictEqual(sameBrowserSessionWord("control\u200b-42", "control\u200b-42", 256), false)
+    assert.strictEqual(sameBrowserSessionWord(" control-42", " control-42", 256), false)
+    assert.strictEqual(sameBrowserSessionWord(undefined, undefined, 256), false)
+  })
+})

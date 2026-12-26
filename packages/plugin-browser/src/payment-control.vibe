@@ -12,6 +12,7 @@ import {
   type PaymentHandoffDecision,
   type RenderedControlElement,
 } from "@elizaos/plugin-browser-client"
+import { sameBrowserSessionWord } from "./session-words.vibe"
 
 export interface PaymentControlReviewInput {
   readonly control?: RenderedControlElement
@@ -48,7 +49,7 @@ export function evaluatePaymentControl(input: PaymentControlReviewInput): Paymen
       input.agentHandoff.convertedToPerson,
       input.agentHandoff.pressOrFollow,
       input.agentHandoff.floorMoney,
-      input.agentHandoff.handedControlRef === input.control.ref,
+      sameBrowserSessionWord(input.agentHandoff.handedControlRef, input.control.ref, 256),
     )
   )
   const guidance: PaymentGuidanceEvidence = { ...input.guidance, handedMoneyForRef }
