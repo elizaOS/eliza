@@ -1,7 +1,7 @@
 // spec/core/services.md, "Story: Acquire a declared service"
-import { type Foreign, foreign, promised } from "../edge.vibe"
+import { type Foreign, foreign, foreignSync, promised } from "../edge.vibe"
 import { serviceContractKey, serviceOf } from "../kinds/service.vibe"
-import { getPairingIdLabel, type PairingChannel } from "../types/pairing.vibe"
+import { PAIRING_ID_LABELS, type PairingChannel } from "../types/pairing.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
 import { ServiceType } from "../types/service.vibe"
 import type { PairingService } from "./pairing.vibe"
@@ -28,14 +28,112 @@ export interface PairingCheckParams {
   suppressReply?: boolean
 }
 
+const PAIRING_SERVICE_METHODS = [
+  "isAllowed",
+  "upsertRequest",
+  "claimPairingReply",
+  "addToAllowlist",
+  "removeFromAllowlist",
+  "approveCode",
+] as const
+
+function isPairingServiceContract(found: unknown): found is PairingService {
+  if (typeof found !== "object" || found === null || Array.isArray(found)) {
+    return false
+  }
+  const candidate = found as Record<string, unknown>
+  for (const method of PAIRING_SERVICE_METHODS) {
+    if (typeof candidate[method] !== "function") {
+      return false
+    }
+  }
+  return true
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0
+}
+
+function resolvePairingIdLabel(channel: unknown): string {
+  if (
+    typeof channel === "string"
+    && Object.prototype.hasOwnProperty.call(PAIRING_ID_LABELS, channel)
+  ) {
+    const label = PAIRING_ID_LABELS[channel]
+    if (typeof label === "string" && label.trim().length > 0) {
+      return label
+    }
+  }
+  return "userId"
+}
+
+function sanitizeReplyLine(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return value.replace(/[\r\n\t\u0000-\u001f\u007f]+/g, " ").replace(/ {2,}/g, " ").trim()
+}
+
+function sanitizeReplyToken(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return value.replace(/[\s\u0000-\u001f\u007f]+/g, "")
+}
+
+function cloneSafeMetadata(metadata: unknown): Record<string, string> | undefined {
+  if (typeof metadata !== "object" || metadata === null || Array.isArray(metadata)) {
+    return undefined
+  }
+  const copy: Record<string, string> = {}
+  let count = 0
+  for (const key of Object.keys(metadata)) {
+    const descriptor = Object.getOwnPropertyDescriptor(metadata, key)
+    if (!descriptor || !("value" in descriptor)) continue
+    if (typeof descriptor.value === "string") {
+      copy[key] = descriptor.value
+      count += 1
+    }
+  }
+  return count > 0 ? copy : undefined
+}
+
+function safeReportError(
+  runtime: IAgentRuntime,
+  scope: string,
+  error: Error,
+  context: Record<string, unknown>,
+): void {
+  try {
+    if (typeof runtime?.reportError === "function") {
+      runtime.reportError(scope, error, context)
+    }
+  } catch {
+    // Diagnostic hook failures must not prevent fail-closed denial.
+  }
+}
+
+function safeWarn(
+  runtime: IAgentRuntime,
+  context: Record<string, unknown>,
+  message: string,
+): void {
+  try {
+    if (typeof runtime?.logger?.warn === "function") {
+      runtime.logger.warn(context, message)
+    }
+  } catch {
+    // Diagnostic hook failures must not prevent fail-closed returns.
+  }
+}
+
 const pairingServiceKey = serviceContractKey(
   ServiceType.PAIRING,
-  (found): found is PairingService => typeof found === "object" && found !== null,
+  isPairingServiceContract,
 )
 
 export function getPairingService(
   runtime: IAgentRuntime,
 ): PairingService | null {
+  if (typeof runtime !== "object" || runtime === null) {
+    return null
+  }
   return serviceOf(runtime, pairingServiceKey)
 }
 
@@ -43,11 +141,19 @@ effect function checkPairingAllowed(
   runtime: IAgentRuntime,
   params: PairingCheckParams,
 ): PairingCheckResult!Foreign {
+  if (typeof params !== "object" || params === null) {
+    return { allowed: false }
+  }
   const { channel, senderId, metadata, suppressReply } = params
+  if (!isNonEmptyString(channel) || !isNonEmptyString(senderId)) {
+    return { allowed: false }
+  }
 
+  const idLabel = resolvePairingIdLabel(channel)
   const pairingService = getPairingService(runtime)
   if (!pairingService) {
-    runtime.reportError(
+    safeReportError(
+      runtime,
       "pairing-integration",
       new Error(
         "PairingService is not registered but the DM policy is 'pairing'; denying sender",
@@ -57,34 +163,43 @@ effect function checkPairingAllowed(
     return {
       allowed: false,
       replyMessage: "Access pairing is temporarily unavailable.",
-      idLabel: getPairingIdLabel(channel),
+      idLabel,
     }
   }
 
   const isAllowed = try foreign(() => pairingService.isAllowed(channel, senderId))
-  if (isAllowed) {
+  if (isAllowed === true) {
     return { allowed: true }
   }
 
-  if (suppressReply) {
+  if (suppressReply === true) {
     return { allowed: false }
   }
 
-  const { code, created } = try foreign(() =>
+  const safeMetadata = cloneSafeMetadata(metadata)
+  const upsertResult: unknown = try foreign(() =>
     pairingService.upsertRequest({
       channel,
       senderId,
-      metadata,
+      metadata: safeMetadata,
     })
   )
 
-  const idLabel = getPairingIdLabel(channel)
-
-  if (!code) {
+  if (typeof upsertResult !== "object" || upsertResult === null) {
     return { allowed: false, idLabel }
   }
 
-  const replyMessage = created && pairingService.claimPairingReply(channel, senderId)
+  const rawCode = (upsertResult as { code?: unknown }).code
+  const created = (upsertResult as { created?: unknown }).created === true
+
+  if (!isNonEmptyString(rawCode)) {
+    return { allowed: false, idLabel }
+  }
+  const code = rawCode
+
+  const claimed = created
+    && (try foreignSync(() => pairingService.claimPairingReply(channel, senderId))) === true
+  const replyMessage = claimed
     ? buildPairingReplyMessage({
       channel,
       senderId,
@@ -108,17 +223,20 @@ export function buildPairingReplyMessage(params: {
   code: string
   idLabel?: string
 }): string {
-  const { channel, senderId, code, idLabel = "userId" } = params
+  const safeChannel = sanitizeReplyToken(params.channel)
+  const safeSenderId = sanitizeReplyLine(params.senderId)
+  const safeCode = sanitizeReplyToken(params.code)
+  const safeIdLabel = sanitizeReplyLine(params.idLabel) || "userId"
 
   const lines = [
     "Access not configured.",
     "",
-    `Your ${idLabel}: ${senderId}`,
+    `Your ${safeIdLabel}: ${safeSenderId}`,
     "",
-    `Pairing code: ${code}`,
+    `Pairing code: ${safeCode}`,
     "",
     "Ask the bot owner to approve with:",
-    `  pairing approve ${channel} ${code}`,
+    `  pairing approve ${safeChannel} ${safeCode}`,
   ]
 
   return lines.join("\n")
@@ -130,16 +248,21 @@ effect function addToAllowlist(
   senderId: string,
   metadata?: Record<string, string>,
 ) {
+  if (!isNonEmptyString(channel) || !isNonEmptyString(senderId)) {
+    return false
+  }
   const pairingService = getPairingService(runtime)
   if (!pairingService) {
-    runtime.logger.warn(
+    safeWarn(
+      runtime,
       { src: "pairing-integration", channel },
       "PairingService not available",
     )
     return false
   }
 
-  try foreign(() => pairingService.addToAllowlist(channel, senderId, metadata))
+  const safeMetadata = cloneSafeMetadata(metadata)
+  try foreign(() => pairingService.addToAllowlist(channel, senderId, safeMetadata))
   return true
 }
 
@@ -148,12 +271,15 @@ effect function removeFromAllowlist(
   channel: PairingChannel,
   senderId: string,
 ) {
+  if (!isNonEmptyString(channel) || !isNonEmptyString(senderId)) {
+    return false
+  }
   const pairingService = getPairingService(runtime)
   if (!pairingService) {
     return false
   }
 
-  return try foreign(() => pairingService.removeFromAllowlist(channel, senderId))
+  return (try foreign(() => pairingService.removeFromAllowlist(channel, senderId))) === true
 }
 
 effect function isInAllowlist(
@@ -161,12 +287,15 @@ effect function isInAllowlist(
   channel: PairingChannel,
   senderId: string,
 ) {
+  if (!isNonEmptyString(channel) || !isNonEmptyString(senderId)) {
+    return false
+  }
   const pairingService = getPairingService(runtime)
   if (!pairingService) {
     return false
   }
 
-  return try foreign(() => pairingService.isAllowed(channel, senderId))
+  return (try foreign(() => pairingService.isAllowed(channel, senderId))) === true
 }
 
 effect function approvePairingCode(
@@ -174,13 +303,20 @@ effect function approvePairingCode(
   channel: PairingChannel,
   code: string,
 ) {
+  if (!isNonEmptyString(channel) || !isNonEmptyString(code)) {
+    return null
+  }
   const pairingService = getPairingService(runtime)
   if (!pairingService) {
     return null
   }
 
-  const result = try foreign(() => pairingService.approveCode({ channel, code }))
-  return result?.senderId ?? null
+  const result: unknown = try foreign(() => pairingService.approveCode({ channel, code }))
+  if (typeof result !== "object" || result === null) {
+    return null
+  }
+  const senderId = (result as { senderId?: unknown }).senderId
+  return isNonEmptyString(senderId) ? senderId : null
 }
 
 export const checkPairingAllowedPromise = promised(checkPairingAllowed)
