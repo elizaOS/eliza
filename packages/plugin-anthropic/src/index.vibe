@@ -40,7 +40,6 @@ import {
 } from "../gen/anthropic.effect.vibe"
 import { openCliStreamEffect, runCliWholeEffect } from "./cli.vibe"
 import {
-  ANTHROPIC_EFFORT_LEVELS,
   DEFAULT_BASE_URL,
   DEFAULT_LARGE_MODEL,
   DEFAULT_SMALL_MODEL,
@@ -77,6 +76,7 @@ import {
   type ModelSize,
   type PluginConfig,
 } from "./config.vibe"
+import { readAnthropicEffortWord } from "./config-words.vibe"
 import {
   clearTokenCache,
   getClaudeOAuthMetaEffect,
@@ -610,12 +610,7 @@ function unwrapResponseSchema(responseSchema: unknown): Record<string, unknown> 
 }
 
 function readCallerEffort(anthropicOpts: AnthropicProviderOptions | undefined): AnthropicEffortLevel | undefined {
-  const raw = anthropicOpts?.effort
-  if (typeof raw !== "string") return undefined
-  const normalized = raw.trim().toLowerCase()
-  return (ANTHROPIC_EFFORT_LEVELS as readonly string[]).includes(normalized)
-    ? (normalized as AnthropicEffortLevel)
-    : undefined
+  return readAnthropicEffortWord(anthropicOpts?.effort)
 }
 
 function readCallerThinking(anthropicOpts: AnthropicProviderOptions | undefined): {
@@ -1743,6 +1738,15 @@ export {
   type PluginConfig,
   type AnthropicApiKey,
 } from "./config.vibe"
+export {
+  readAnthropicAuthModeWord,
+  readAnthropicCacheTtlWord,
+  readAnthropicDisableStreamWord,
+  readAnthropicEffortWord,
+  type AnthropicAuthModeWord,
+  type AnthropicCacheTtlWord,
+  type AnthropicEffortWord,
+} from "./config-words.vibe"
 export {
   ANTHROPIC_PROVIDER_OPTIONS_UNBOUNDED,
   MAX_ANTHROPIC_PROVIDER_OPTIONS_DEPTH,

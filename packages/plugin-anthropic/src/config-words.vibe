@@ -1,0 +1,69 @@
+// spec/anthropic/index.md, "Transport must support the request and keeps the requested output budget"
+//
+// One shared reader for every word an Anthropic setting or caller option
+// is written with: the effort levels, the auth modes, the prompt cache
+// TTLs and the stream-disable switch. These are configuration words, so
+// the reader keeps the trim and case canonicalisation each site already
+// had: "HIGH", "CLI", "OAuth", "1H" and "TRUE" still select the same
+// effort, auth path, cache TTL and stream behaviour as their canonical
+// spellings, and an auth mode is never silently downgraded to apikey for
+// its capitalisation. What it does not fold is a separator, punctuation,
+// fullwidth or invisible-character respelling, and an unknown or
+// prototype name reads as nothing so each caller keeps its existing
+// fallback.
+
+export type AnthropicEffortWord = "low" | "medium" | "high" | "xhigh" | "max"
+export type AnthropicAuthModeWord = "cli" | "oauth" | "apikey"
+export type AnthropicCacheTtlWord = "5m" | "1h"
+
+const invisible = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/u
+
+function readConfigWord<T extends string>(
+  table: ReadonlyMap<string, T>,
+  raw: unknown,
+): T | undefined {
+  if (typeof raw !== "string") return undefined
+  if (invisible.test(raw)) return undefined
+  return table.get(raw.trim().toLowerCase())
+}
+
+const EFFORT_WORDS: ReadonlyMap<string, AnthropicEffortWord> = new Map([
+  ["low", "low"],
+  ["medium", "medium"],
+  ["high", "high"],
+  ["xhigh", "xhigh"],
+  ["max", "max"],
+])
+
+export function readAnthropicEffortWord(raw: unknown): AnthropicEffortWord | undefined {
+  return readConfigWord(EFFORT_WORDS, raw)
+}
+
+const AUTH_MODE_WORDS: ReadonlyMap<string, AnthropicAuthModeWord> = new Map([
+  ["cli", "cli"],
+  ["claude-cli", "cli"],
+  ["oauth", "oauth"],
+  ["apikey", "apikey"],
+])
+
+export function readAnthropicAuthModeWord(raw: unknown): AnthropicAuthModeWord | undefined {
+  return readConfigWord(AUTH_MODE_WORDS, raw)
+}
+
+const CACHE_TTL_WORDS: ReadonlyMap<string, AnthropicCacheTtlWord> = new Map([
+  ["5m", "5m"],
+  ["1h", "1h"],
+])
+
+export function readAnthropicCacheTtlWord(raw: unknown): AnthropicCacheTtlWord | undefined {
+  return readConfigWord(CACHE_TTL_WORDS, raw)
+}
+
+const DISABLE_STREAM_WORDS: ReadonlyMap<string, "disabled"> = new Map([
+  ["1", "disabled"],
+  ["true", "disabled"],
+])
+
+export function readAnthropicDisableStreamWord(raw: unknown): "disabled" | undefined {
+  return readConfigWord(DISABLE_STREAM_WORDS, raw)
+}

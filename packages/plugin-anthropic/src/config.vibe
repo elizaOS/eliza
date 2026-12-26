@@ -10,6 +10,12 @@ import {
   type PluginAutoEnableContext,
 } from "@elizaos/core"
 import { anthropicApiKey, Schemas, type AnthropicEffort, type SecretAnthropicApiKey } from "../gen/anthropic.effect.vibe"
+import {
+  readAnthropicAuthModeWord,
+  readAnthropicCacheTtlWord,
+  readAnthropicDisableStreamWord,
+  readAnthropicEffortWord,
+} from "./config-words.vibe"
 
 export type AnthropicApiKey = Redacted.Redacted<SecretAnthropicApiKey>
 export type ModelName = string & { readonly __brand: "ModelName" }
@@ -178,10 +184,6 @@ export function resolveRequestedModelName(params: GenerateTextParams, fallback: 
     : fallback
 }
 
-function isAnthropicEffortLevel(value: string): value is AnthropicEffortLevel {
-  return (ANTHROPIC_EFFORT_LEVELS as readonly string[]).includes(value)
-}
-
 export function getAnthropicEffort(
   runtime: IAgentRuntime,
   modelSize: ModelSize,
@@ -189,15 +191,14 @@ export function getAnthropicEffort(
   const specificKey = modelSize === "small" ? "ANTHROPIC_EFFORT_SMALL" : "ANTHROPIC_EFFORT_LARGE"
   const raw = getRawSetting(runtime, specificKey) ?? getRawSetting(runtime, "ANTHROPIC_EFFORT")
   if (raw === undefined) return undefined
-  const normalized = raw.trim().toLowerCase()
-  if (!normalized) return undefined
-  if (!isAnthropicEffortLevel(normalized)) {
+  const effort = readAnthropicEffortWord(raw)
+  if (effort === undefined) {
     logger.warn(
       `[Anthropic] ignoring invalid effort ${JSON.stringify(raw)} (expected ${ANTHROPIC_EFFORT_LEVELS.join("|")})`,
     )
     return undefined
   }
-  return normalized
+  return effort
 }
 
 export function toSpecEffort(effort: AnthropicEffortLevel | undefined): AnthropicEffort {
@@ -316,21 +317,18 @@ export function getAnthropicModelOutputLimit(modelName: string): number | undefi
 }
 
 export function getAuthMode(runtime: IAgentRuntime): AnthropicAuthMode {
-  const mode = getRawSetting(runtime, "ANTHROPIC_AUTH_MODE")?.toLowerCase()
-  if (mode === "claude-cli" || mode === "cli") return "cli"
-  if (mode === "oauth") return "oauth"
-  return "apikey"
+  return readAnthropicAuthModeWord(getRawSetting(runtime, "ANTHROPIC_AUTH_MODE")) ?? "apikey"
 }
 
 export function getRuntimeCacheControl(runtime: IAgentRuntime): AnthropicCacheControl {
   const ttlSetting = getRawSetting(runtime, "ANTHROPIC_PROMPT_CACHE_TTL")
-  if (ttlSetting && ttlSetting.toLowerCase() === "1h") {
+  if (readAnthropicCacheTtlWord(ttlSetting) === "1h") {
     return { type: "ephemeral", ttl: "1h" }
   }
   return { type: "ephemeral" }
 }
 
 export function isStreamDisabledEnv(runtime: IAgentRuntime): boolean {
-  const raw = getRawSetting(runtime, "ELIZA_ANTHROPIC_DISABLE_STREAM")?.toLowerCase()
-  return raw === "1" || raw === "true"
+  const raw = getRawSetting(runtime, "ELIZA_ANTHROPIC_DISABLE_STREAM")
+  return readAnthropicDisableStreamWord(raw) !== undefined
 }
