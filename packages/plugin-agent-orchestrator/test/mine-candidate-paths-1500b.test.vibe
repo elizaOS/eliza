@@ -1,0 +1,13 @@
+// spec/agentOrchestrator/verification.md, "Story: Verify subagent deliverables against concrete evidence and route fast evaluations cleanly"; spec/agentOrchestrator/verification.md, "Sentence-end punctuation keeps named files while longer names are never truncated"
+import { assert, it } from "@effect/vitest"
+import { mineCandidatePaths } from "../src/index.vibe"
+
+it.effect(`mineCandidatePaths keeps a file named with a line and column suffix (spec/agentOrchestrator/verification.md, "Sentence-end punctuation keeps named files while longer names are never truncated")`, effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(mineCandidatePaths("error at src/foo.ts:10:5 boom"), ["src/foo.ts"])
+    assert.deepStrictEqual(mineCandidatePaths("see packages/a/b.tsx:42 done"), ["packages/a/b.tsx"])
+    assert.deepStrictEqual(mineCandidatePaths("changed src/foo.ts today"), ["src/foo.ts"])
+    assert.deepStrictEqual(mineCandidatePaths("Wrote data/apps/echo/index.html. Also checked (src/app.ts)."), ["data/apps/echo/index.html", "src/app.ts"])
+    assert.deepStrictEqual(mineCandidatePaths("Created ./index.htmlbak"), [])
+  })
+})
