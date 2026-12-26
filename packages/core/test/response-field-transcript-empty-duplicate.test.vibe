@@ -1,0 +1,27 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import {
+  extractReplyTextFromTranscript,
+  parseFieldTranscript,
+} from "../src/runtime/response-field-transcript.vibe"
+
+it("an empty duplicate transcript field does not block the value a later field carries (spec/core/execution.md, \"Story: Settle an action before publishing its callback\")", () => {
+  const raw = [
+    "shouldRespond: RESPOND",
+    "contexts:",
+    "contexts: finance, wallet",
+    "replyText:",
+    "replyText: hello there",
+    "replyText: a later duplicate must not replace the first value",
+  ].join("\n")
+  assert.deepStrictEqual(parseFieldTranscript(raw)?.fields, {
+    shouldRespond: "RESPOND",
+    contexts: "finance, wallet",
+    replyText: "hello there",
+  })
+  assert.strictEqual(extractReplyTextFromTranscript(raw), "hello there")
+  assert.strictEqual(
+    extractReplyTextFromTranscript("replyText: only value\nreplyText:"),
+    "only value",
+  )
+})

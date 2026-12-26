@@ -104,8 +104,9 @@ export function parseFieldTranscript(
 
   const flush = () => {
     if (currentField !== null) {
-      if (fields[currentField] === undefined) {
-        fields[currentField] = buffer.join("\n").trim()
+      const value = buffer.join("\n").trim()
+      if (fields[currentField] === undefined || (fields[currentField] === "" && value !== "")) {
+        fields[currentField] = value
       }
     }
     buffer = []
