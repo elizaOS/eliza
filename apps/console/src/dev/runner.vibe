@@ -70,9 +70,22 @@ module node {
     })
 
     async function start(plugins: readonly PluginModule[]) {
+      const loaded = await Promise.all(plugins.map(async (module) => {
+        try {
+          return { packageName: module.name, plugin: await pluginOf(module) }
+        } catch (error) {
+          process.stderr.write(`${module.name} could not be imported: ${String(error)}\n`)
+          return undefined
+        }
+      }))
+      const bundled = loaded.filter((entry): entry is { packageName: string; plugin: unknown } => entry !== undefined)
+      const failed = plugins.filter((_, index) => loaded[index] === undefined)
       const reloads: ReloadChannel = {
         requests: Stream.fromQueue(requests),
-        serving: (status) => toConsole({ type: "agentUp", instance: status.serverInstanceId, epoch: status.epoch, plugins: plugins.map(({ name }) => name) }),
+        serving: (status) => {
+          toConsole({ type: "agentUp", instance: status.serverInstanceId, epoch: status.epoch, plugins: bundled.map(({ packageName }) => packageName) })
+          for (const module of failed) toConsole({ type: "notLoaded", name: module.name, loadCause: "ImportFailed" })
+        },
         report: (report) => {
           if (report.kind === "restart") return void process.send?.({ kind: "restart", cause: report.cause })
           if (report.kind === "notLoaded") return void toConsole({ type: "notLoaded", name: report.packageName, loadCause: report.cause })
@@ -80,7 +93,6 @@ module node {
         },
       }
       const host: { runAgentCli(cli: AgentCli): void } = await runner.import("@elizaos/agent-host")
-      const bundled = await Promise.all(plugins.map(async (module) => ({ packageName: module.name, plugin: await pluginOf(module) })))
       host.runAgentCli({ bundled, reloads })
     }
   }

@@ -330,3 +330,32 @@ else {
     rmSync(scratch, { recursive: true, force: true });
   }
 }, 300_000);
+
+it("A plugin that cannot be imported at boot is reported not loaded while the agent still serves its other plugins (spec/console/index.md, \"Story: See each saved change reach my running agent\")", async () => {
+  const scratch = scratchConsole();
+  const brokenName = "console-broken";
+  mkdirSync(join(scratch, "broken"));
+  writeFileSync(join(scratch, "broken/package.json"), JSON.stringify({ name: brokenName, private: true, type: "module", exports: "./index.js" }));
+  writeFileSync(join(scratch, "broken/index.js"), "export default {");
+  symlinkSync("../broken", join(scratch, "node_modules", brokenName));
+  const launch = join(scratch, "launch.json");
+  const document = JSON.parse(readFileSync(launch, "utf8")) as { policy: { plugins: { load: string[] } } };
+  document.policy.plugins.load = [brokenName];
+  writeFileSync(launch, JSON.stringify(document));
+  const port = await freePort();
+  const { server } = await serveConsole({ root: pathToFileURL(`${scratch}/`), launch: pathToFileURL(launch), port });
+  const hmr = hmrMessages(`http://localhost:${port}/`, server.config.webSocketToken);
+  try {
+    const agentData = () => hmr.seen.filter((message) => message.event === "eliza:agent").map((message) => message.data as { type: string; name?: string; loadCause?: string; plugins?: string[] });
+    await expect.poll(() => agentData().some((data) => data.type === "notLoaded"), { interval: 100, timeout: 120_000 }).toBe(true);
+    const up = agentData().find((data) => data.type === "agentUp");
+    const notLoaded = agentData().find((data) => data.type === "notLoaded");
+    expect(up?.plugins).toEqual([fixtureName]);
+    expect(notLoaded).toMatchObject({ type: "notLoaded", name: brokenName, loadCause: "ImportFailed" });
+    expect(agentData().some((data) => data.type === "agentExited")).toBe(false);
+  } finally {
+    hmr.close();
+    await server.close();
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}, 300_000);
