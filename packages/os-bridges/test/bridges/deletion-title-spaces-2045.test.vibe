@@ -1,0 +1,13 @@
+// spec/os/android/deletionWindow.md, "Story: Undo a reviewed deletion before it is sent"
+import { assert, it } from "@effect/vitest"
+import { parseDeletionsPending } from "../../src/bridges/deletion-window.vibe"
+
+it.live("no pending deletion is titled with only spaces over the name it holds", () => effect {
+  const entry = { id: "op-1", kind: "message", phase: "queued" }
+  const spaced = try parseDeletionsPending({ pending: [{ ...entry, target: { row: { title: "   " }, fields: { title: "Dinner plans" } }, original: { title: "Original" } }] })
+  assert.strictEqual(spaced.deletions[0]?.title, "Dinner plans")
+  const untitled = try parseDeletionsPending({ pending: [{ ...entry, target: { row: { title: "\t" }, fields: { title: "  " } }, original: { title: "" } }] })
+  assert.strictEqual(untitled.deletions[0]?.title, null)
+  const named = try parseDeletionsPending({ pending: [{ ...entry, target: { row: { title: "Dinner plans" }, fields: { title: "Other" } } }] })
+  assert.strictEqual(named.deletions[0]?.title, "Dinner plans")
+})
