@@ -772,3 +772,30 @@ it.effect("Wire protobuf round-trips, AttachmentPointer decode, real X25519 DH, 
     assert.strictEqual(verifyBearerConstantTime("Bearer wrong-token-123456", "secret-token-123456"), false)
   })
 })
+
+it.live("HTTP receipt with no timestamps marks no outgoing message read (spec/signal/conversation.md, \"Story: Read and write a Signal conversation safely\")", effect () => {
+  const server = try tryPromise(() => startMockSignalServer())
+  const api = try Effect.try(() => createSignalServiceHttpApi(server.baseUrl, 5000))
+  const session = JSON.stringify({
+    profile: { aci: "aci:owner-http", mode: "PrimaryDevice", deviceId: 1, displayName: "Alice", deviceName: "Phone", regLock: false },
+    password: "session-password",
+    identityPublicKey: "identity-key",
+  })
+  try tryPromise(() => api.restore(session, new AbortController().signal))
+  const unsubscribe = try tryPromise(() => api.listen(() => undefined))
+  try sleep("100 millis")
+  const sent = try tryPromise(() => api.send("aci:alice", "hello", "k-receipt", [], new AbortController().signal))
+  try Effect.try(() => server.pushWsJson({ type: "receipt", sourceAci: "aci:alice", receiptType: "read", timestamps: [] }))
+  try sleep("50 millis")
+  const afterEmpty = try tryPromise(() => api.history("aci:alice", "", 10, new AbortController().signal))
+  try Effect.try(() => server.pushWsJson({ type: "receipt", sourceAci: "aci:alice", receiptType: "read", timestamps: [sent.timestamp] }))
+  try sleep("50 millis")
+  const afterNamed = try tryPromise(() => api.history("aci:alice", "", 10, new AbortController().signal))
+  try Effect.try(() => unsubscribe())
+  try tryPromise(() => api.close())
+  try tryPromise(() => server.close())
+  try Effect.try(() => {
+    assert.strictEqual(afterEmpty.messages[0]?.receiptStatus, "sent")
+    assert.strictEqual(afterNamed.messages[0]?.receiptStatus, "read")
+  })
+})

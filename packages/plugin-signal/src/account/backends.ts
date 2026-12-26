@@ -929,7 +929,7 @@ function handleInboundWsMessage(ctx: HttpServiceCtx, raw: unknown): void {
       const rows = state.messages.get(chat)
       if (rows !== undefined) {
         const timestamps = new Set(Array.isArray(envelope.timestamps) ? envelope.timestamps.filter((v): v is number => typeof v === "number") : [])
-        state.messages.set(chat, rows.map((m) => (m.out && (timestamps.size === 0 || timestamps.has(m.timestamp) || timestamps.has(m.id)) ? { ...m, receiptStatus: nextStatus } : m)))
+        state.messages.set(chat, rows.map((m) => (m.out && (timestamps.has(m.timestamp) || timestamps.has(m.id)) ? { ...m, receiptStatus: nextStatus } : m)))
         void persist()
       }
       emit(receiptType === "read" ? { kind: "read", chat } : { kind: "changed", chat })
