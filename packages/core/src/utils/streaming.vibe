@@ -486,7 +486,7 @@ module edge {
       this.completeCurrentField()
 
       if (this.config.level >= 2) {
-        for (const field of this.config.streamFields) {
+        for (const field of this.streamFieldSet) {
           const content = this.fieldContents.get(field) || ""
           if (content) {
             this.emitFieldContent(field, content)
@@ -1101,10 +1101,19 @@ module edge {
       }
     }
 
+    private getStreamPartKinds(field: string): readonly string[] | undefined {
+      const parts = this.config.streamParts
+      if (!parts || typeof parts !== "object" || !Object.hasOwn(parts, field)) {
+        return undefined
+      }
+      const kinds = parts[field]
+      return Array.isArray(kinds) ? kinds : undefined
+    }
+
     private drainParts(final: boolean): boolean {
       const field = this.partsField
       if (!field) return true
-      const kinds = this.config.streamParts?.[field] ?? []
+      const kinds = this.getStreamPartKinds(field) ?? []
       this.buffer = this.buffer.replace(/^\s+/, "")
       if (this.buffer.length === 0) {
         if (final) this.partsField = null
@@ -1236,7 +1245,7 @@ module edge {
           return this.awaitKeyValue(final, earliest.keyStart)
         }
 
-        const partsField = this.config.streamParts?.[earliest.field] !== undefined
+        const partsField = this.getStreamPartKinds(earliest.field) !== undefined
         if (this.buffer[cursor] === "[" && partsField) {
           return {
             field: earliest.field,
