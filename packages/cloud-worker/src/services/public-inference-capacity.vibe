@@ -11,17 +11,22 @@ import { Store, toInt, type Tx } from "../store/connection.vibe"
 import { cachedGrantExpiry, type ObservedInferenceGrant } from "./inference-admission.vibe"
 import type { DeferInference } from "./inference-runtime.vibe"
 
+export function providerNameWritten(value: string): boolean {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}\u{1BCA0}-\u{1BCA3}\u{1D173}-\u{1D17A}]/gu, "").trim().length > 0
+}
+
 const money = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1_000_000_000_000 }))
-const limitsSchema = Schema.Struct({
+const Written = Schema.String.check(Schema.isMinLength(1), Schema.makeFilter(providerNameWritten))
+export const publicInferenceLimitsSchema = Schema.Struct({
   globalMicros: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 5_000_000 })),
   accountMicros: money,
-  providers: Schema.Record(Schema.String, money),
-  maximumPerCallMicros: Schema.Record(Schema.String, Schema.Record(Schema.String, money)),
+  providers: Schema.Record(Written, money),
+  maximumPerCallMicros: Schema.Record(Written, Schema.Record(Written, money)),
   batchMicrosPerSecond: Schema.optionalKey(money),
   pcmBatchMicrosPerSecond: Schema.optionalKey(money),
   reportedTokenPrices: Schema.optionalKey(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Struct({ inputPer1K: money, outputPer1K: money, router: Schema.optionalKey(Schema.Struct({ endpoint: Schema.NonEmptyString, maximumPromptPer1K: money, maximumCompletionPer1K: money })) }))))
 })
-const readLimits = Schema.decodeUnknownOption(Schema.fromJsonString(limitsSchema))
+const readLimits = Schema.decodeUnknownOption(Schema.fromJsonString(publicInferenceLimitsSchema))
 const day = 86_400_000
 const minute = 60_000
 const maximumClaims = 4
@@ -99,7 +104,7 @@ export effect function sweepPublicInferenceCapacity(env: object, now: number) {
   })
 }
 
-function permittedChatRoute(limits: typeof limitsSchema.Type | undefined, baseUrl: string, operation: PublicInferenceOperation): ReturnType<PublicInferenceCapacity["chatRoute"]> {
+function permittedChatRoute(limits: typeof publicInferenceLimitsSchema.Type | undefined, baseUrl: string, operation: PublicInferenceOperation): ReturnType<PublicInferenceCapacity["chatRoute"]> {
   if (baseUrl === "https://api.openai.com/v1") return { service_tier: "default" }
   if (baseUrl !== "https://openrouter.ai/api/v1") return {}
   const tariffs = limits?.reportedTokenPrices?.[operation.provider]?.[operation.operation]
@@ -153,7 +158,7 @@ interface StageState {
   run: <A, E>(work: A!E!Store) => Promise<A>
 }
 const stages = new Map<string, StageState>()
-const parsedLimits = new WeakMap<object, typeof limitsSchema.Type | undefined>()
+const parsedLimits = new WeakMap<object, typeof publicInferenceLimitsSchema.Type | undefined>()
 
 function retireStage(stage: StageState, defer: DeferInference) {
   const unused: string[] = []
