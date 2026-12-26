@@ -411,7 +411,7 @@ export effect function connectDiscordAccount(runtime: IAgentRuntime, config: Dis
     if (accepted === undefined) return
     const scope = `discord:${config.accountId}`
     const id = try Effect.try(() => createUniqueUuid(runtime, `${scope}:message:${message.id}`))
-    const entityId = try Effect.try(() => createUniqueUuid(runtime, `${scope}:user:${message.author.id}`))
+    const entityId = try Effect.try(() => resolveDiscordRuntimeEntityId(runtime, message.author.id, config.accountId))
     const roomId = try Effect.try(() => createUniqueUuid(runtime, `${scope}:channel:${message.channelId}`))
     const worldId = try Effect.try(() => createUniqueUuid(runtime, `${scope}:world:${message.guildId ?? message.author.id}`))
     const channelType = message.guildId === null ? ChannelType.DM : ChannelType.GROUP
