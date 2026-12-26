@@ -199,7 +199,7 @@ export class TrajectoryLoggerService extends Service {
   }
 
   getBufferState(): TrajectoryBuffer {
-    return this.bufferState
+    return structuredClone(this.bufferState)
   }
 
   effect dispatchBufferEvent(event: Event): TrajectoryBuffer!TrajectoryBufferRefused {
@@ -243,7 +243,7 @@ export class TrajectoryLoggerService extends Service {
       this.completedList.length = 0
     }
     this.bufferState = next
-    return this.bufferState
+    return structuredClone(this.bufferState)
   }
 
   private applySync(event: Event): boolean {
