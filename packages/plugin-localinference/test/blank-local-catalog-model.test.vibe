@@ -1,0 +1,18 @@
+// spec/localInference/models.md, "Only a model in the curated catalog is downloaded, and only when it is not already present"; spec/localInference/textAndEmbeddings.md, "Vectors are compared only within one vector space"
+import { assert, it } from "@effect/vitest"
+import { localCatalogText, modelNamed } from "../src/catalog.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(localCatalogText("\u200b"), undefined)
+  assert.strictEqual(localCatalogText("\u0301"), undefined)
+  assert.strictEqual(localCatalogText("\uFFFF"), undefined)
+  assert.strictEqual(localCatalogText("\uD800"), undefined)
+  assert.strictEqual(localCatalogText("\uE000"), undefined)
+  assert.strictEqual(localCatalogText("\u0378"), undefined)
+  assert.strictEqual(localCatalogText("e\u0301"), "e\u0301")
+  assert.strictEqual(localCatalogText("report\u200b"), "report")
+})
+it("no catalog model is named by blank-rendering text", () => {
+  assert.strictEqual(modelNamed("\u200b"), undefined)
+  assert.strictEqual(modelNamed(" eliza-1-2b\u200b ")?.id, "model1")
+})
