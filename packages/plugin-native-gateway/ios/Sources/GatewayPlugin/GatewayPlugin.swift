@@ -43,6 +43,7 @@ public class GatewayPlugin: CAPPlugin, CAPBridgedPlugin {
     private var backoffMs: TimeInterval = 0.8
     private var reconnectTimer: Timer?
     private var connectContinuation: CheckedContinuation<JSObject, Error>?
+    private var connectionGeneration = 0
 }
 
 extension GatewayPlugin {
@@ -229,6 +230,11 @@ extension GatewayPlugin {
         // Store options for reconnection
         options = call.jsObjectRepresentation
 
+        // A manual connect supersedes any pending reconnect timer too,
+        // or the timer would later replace this healthy connection.
+        reconnectTimer?.invalidate()
+        reconnectTimer = nil
+
         // Close existing connection
         closeConnection()
         isClosed = false
@@ -318,6 +324,18 @@ extension GatewayPlugin {
     // MARK: - Private Methods
 
     private func establishConnection(url: URL, options: JSObject) async throws -> JSObject {
+        connectionGeneration += 1
+        return try await establishConnection(url: url, options: options, generation: connectionGeneration)
+    }
+
+    private func establishConnection(url: URL, options: JSObject, generation: Int) async throws -> JSObject {
+        // A second connect before the previous handshake settles would
+        // overwrite connectContinuation and leak that promise forever
+        // (the generation guards stop its error/timeout closures from
+        // resuming it), so settle the replaced waiter first.
+        let replaced = connectContinuation
+        connectContinuation = nil
+        replaced?.resume(throwing: NSError(domain: "GatewayPlugin", code: -1, userInfo: [NSLocalizedDescriptionKey: "Connection replaced"]))
         // Create URL session with delegate
         let config = URLSessionConfiguration.default
         urlSession = URLSession(configuration: config, delegate: nil, delegateQueue: nil)
@@ -325,17 +343,21 @@ extension GatewayPlugin {
         var request = URLRequest(url: url)
         request.timeoutInterval = 30
 
-        webSocket = urlSession?.webSocketTask(with: request)
-        webSocket?.resume()
+        let task = urlSession?.webSocketTask(with: request)
+        webSocket = task
+        task?.resume()
 
-        // Start receiving messages
-        startReceiving()
+        // Start receiving messages for this generation only: a replaced
+        // socket's late failure must not tear down its replacement.
+        if let task {
+            startReceiving(generation: generation, socket: task)
+        }
 
         // Send connect frame
-        return try await sendConnectFrame(options: options)
+        return try await sendConnectFrame(options: options, generation: generation)
     }
 
-    private func sendConnectFrame(options: JSObject) async throws -> JSObject {
+    private func sendConnectFrame(options: JSObject, generation: Int) async throws -> JSObject {
         return try await withCheckedThrowingContinuation { continuation in
             let clientName = options["clientName"] as? String ?? "eliza-capacitor-ios"
             let clientVersion = options["clientVersion"] as? String ?? "1.0.0"
@@ -385,7 +407,7 @@ extension GatewayPlugin {
                 }
 
                 webSocket?.send(.string(jsonString)) { [weak self] error in
-                    if let error = error {
+                    if let error = error, self?.connectionGeneration == generation {
                         self?.connectContinuation?.resume(throwing: error)
                         self?.connectContinuation = nil
                     }
@@ -394,7 +416,7 @@ extension GatewayPlugin {
 
                 // Set timeout
                 DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
-                    if self?.connectContinuation != nil {
+                    if self?.connectionGeneration == generation, self?.connectContinuation != nil {
                         self?.connectContinuation?.resume(throwing: NSError(domain: "GatewayPlugin", code: -1, userInfo: [NSLocalizedDescriptionKey: "Connection timeout"]))
                         self?.connectContinuation = nil
                     }
@@ -448,9 +470,10 @@ extension GatewayPlugin {
         }
     }
 
-    private func startReceiving() {
-        webSocket?.receive { [weak self] result in
-            guard let self = self else { return }
+    private func startReceiving(generation: Int, socket: URLSessionWebSocketTask) {
+        socket.receive { [weak self] result in
+            guard let self = self, self.connectionGeneration == generation,
+                  self.webSocket === socket else { return }
 
             switch result {
             case .success(let message):
@@ -465,8 +488,8 @@ extension GatewayPlugin {
                     break
                 }
                 // Continue receiving
-                if self.webSocket?.state == .running {
-                    self.startReceiving()
+                if socket.state == .running {
+                    self.startReceiving(generation: generation, socket: socket)
                 }
 
             case .failure(let error):
@@ -609,17 +632,40 @@ extension GatewayPlugin {
                 return
             }
 
+            // Claim this attempt's generation up front so its failure
+            // can tell whether it is still current: a manual connect
+            // superseding an in-flight reconnect resumes this attempt
+            // with "Connection replaced", and that catch must not run
+            // handleClose against the healthy replacement.
+            self.connectionGeneration += 1
+            let generation = self.connectionGeneration
             Task {
                 do {
-                    _ = try await self.establishConnection(url: url, options: self.options ?? [:])
+                    _ = try await self.establishConnection(url: url, options: self.options ?? [:], generation: generation)
                 } catch {
-                    self.handleClose(error: error)
+                    if self.connectionGeneration == generation {
+                        self.handleClose(error: error)
+                    }
                 }
             }
         }
     }
 
     private func closeConnection() {
+        // Retire the generation first so the cancelled socket's late
+        // receive failure cannot close or reconnect over a replacement.
+        connectionGeneration += 1
+        // Settle every waiter instead of leaving connect/send promises to
+        // hang until their timeouts (or forever, if overwritten).
+        let connecting = connectContinuation
+        connectContinuation = nil
+        connecting?.resume(throwing: NSError(domain: "GatewayPlugin", code: -1, userInfo: [NSLocalizedDescriptionKey: "Connection closed"]))
+        let pending = pendingRequests
+        pendingRequests.removeAll()
+        for (_, request) in pending {
+            request.reject(NSError(domain: "GatewayPlugin", code: -1, userInfo: [NSLocalizedDescriptionKey: "Connection closed"]))
+        }
+        lastSeq = nil
         webSocket?.cancel(with: .goingAway, reason: nil)
         webSocket = nil
         urlSession?.invalidateAndCancel()
