@@ -309,6 +309,7 @@ effect function recentCalls(plugin: PhoneNativePlugin, ask: RecentCallsAsk) {
     throw failure
   }
   const calls = try parseCallLog(raw, limit)
+  if (filter !== "" && calls.some((call) => call.number !== filter)) try malformed("listRecentCalls", "A row does not match the number filter")
   const keys = calls.map((call) => callLogKey(call.date, Number(call.id)))
   if (!keys.every((key) => isAfterStart(start, key))) try malformed("listRecentCalls", "A row does not follow the cursor")
   const answer = readCallLog(declared, "PluginRegistered", facts, request, filter, limit, keys, true)
