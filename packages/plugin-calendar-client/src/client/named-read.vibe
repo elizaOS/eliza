@@ -78,13 +78,27 @@ export function namedReadWindow(startMs: number): { readonly startMs: number; re
   return { startMs: wholeSecond(startMs - 1000), endMs: wholeSecond(startMs + 1000) }
 }
 
+export const namedReadNumberLimit = 512
 const numbers = new Map<string, number>()
-function numbered(value: string): number {
+let nextNumber = 1
+export function namedReadIdentityNumber(value: string): number {
   const known = numbers.get(value)
-  if (known !== undefined) return known
-  numbers.set(value, numbers.size + 1)
-  return numbers.size
+  if (known !== undefined) {
+    numbers.delete(value)
+    numbers.set(value, known)
+    return known
+  }
+  const assigned = nextNumber
+  nextNumber += 1
+  numbers.set(value, assigned)
+  while (numbers.size > namedReadNumberLimit) {
+    const oldest = numbers.keys().next().value
+    if (oldest === undefined) break
+    numbers.delete(oldest)
+  }
+  return assigned
 }
+const numbered = namedReadIdentityNumber
 
 function modelTarget(target: CalendarTarget | undefined): EventTarget {
   return target === undefined ? { sourceId: "", sourceVersion: 0, eventId: "", eventVersion: 0 }
