@@ -21,6 +21,30 @@ import { parseBooleanValue } from "../utils/boolean.vibe"
 import { processEnv, rawEnv } from "../utils/environment.vibe"
 import { isPlainObject } from "../utils/type-guards.vibe"
 
+module node {
+  /** @throws {never} */
+  export function getOwnField(obj: unknown, key: string): unknown {
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return undefined
+    return Object.hasOwn(obj, key) ? (obj as Record<string, unknown>)[key] : undefined
+  }
+
+  /** @throws {never} */
+  export function setOwnStringField(
+    target: Record<string, string>,
+    key: string,
+    value: string,
+  ): void {
+    Object.defineProperty(target, key, {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
+  }
+}
+
+import { getOwnField, setOwnStringField } from node
+
 export type OptimizationRootDirResolver = (explicit?: string | null) => string
 
 let resolveOptimizationRootDir: OptimizationRootDirResolver = (explicit) => explicit?.trim() || ".eliza/optimization"
@@ -115,25 +139,23 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
 function getCharacterEnvSetting(character: Character, key: string): SettingValue | undefined {
   const env = asRecord((character as { env?: unknown }).env)
   if (!env) return undefined
-  return settingScalar(env[key]) ?? settingScalar(asRecord(env.vars)?.[key])
+  return settingScalar(getOwnField(env, key)) ?? settingScalar(getOwnField(asRecord(getOwnField(env, "vars")), key))
 }
 
 function getRuntimeSettingValue(runtimeSettings: RuntimeSettings, key: string): SettingValue | undefined {
-  return settingScalar(runtimeSettings[key])
+  return settingScalar(getOwnField(runtimeSettings, key))
 }
 
 function objectField(settings: Character["settings"], field: "extra" | "secrets"): Record<string, unknown> | undefined {
-  return settings && typeof settings === "object" && field in settings && typeof settings[field] === "object" && settings[field] !== null
-    ? settings[field] as Record<string, unknown>
-    : undefined
+  return asRecord(getOwnField(settings, field))
 }
 
 function resolveSetting(character: Character, runtimeSettings: RuntimeSettings, key: string): unknown {
   const settings = character.settings
-  return character.secrets?.[key]
-    ?? settings?.[key]
-    ?? objectField(settings, "extra")?.[key]
-    ?? objectField(settings, "secrets")?.[key]
+  return getOwnField(character.secrets, key)
+    ?? getOwnField(settings, key)
+    ?? getOwnField(objectField(settings, "extra"), key)
+    ?? getOwnField(objectField(settings, "secrets"), key)
     ?? getCharacterEnvSetting(character, key)
     ?? getRuntimeSettingValue(runtimeSettings, key)
 }
@@ -270,15 +292,15 @@ export effect function redactSecrets(text: string): string!!RuntimeKernel {
 export effect function getSecretsForRedaction(): Record<string, string>!!RuntimeKernel {
   const { runtime } = try Host
   const result: Record<string, string> = {}
-  for (const source of [runtime.character.settings?.secrets, runtime.character.secrets]) {
-    for (const [key, value] of Object.entries(source && typeof source === "object" ? source : {})) {
-      if (isCredentialKey(key) && typeof value === "string" && value.length > 0) result[key] = value
+  for (const source of [objectField(runtime.character.settings, "secrets"), asRecord(runtime.character.secrets)]) {
+    for (const [key, value] of Object.entries(source ?? {})) {
+      if (isCredentialKey(key) && typeof value === "string" && value.length > 0) setOwnStringField(result, key, value)
     }
   }
   for (const key of try sealedKeys()) {
     const value = storedSetting(key) catch () => null
     const text = (typeof value === "string" ? value : rawEnv(key) ?? "").trim()
-    if (text.length > 0) result[key] = text
+    if (text.length > 0) setOwnStringField(result, key, text)
   }
   return result
 }
@@ -301,8 +323,8 @@ export effect function isSecretSwapEnabled(): boolean!SettingsFailure!RuntimeKer
 
 function toSecretStrings(values: Record<string, unknown> | undefined): Record<string, string | undefined> {
   const result: Record<string, string | undefined> = {}
-  for (const [key, value] of Object.entries(values ?? {})) {
-    if (typeof value === "string" && isCredentialKey(key)) result[key] = value
+  for (const [key, value] of Object.entries(asRecord(values) ?? {})) {
+    if (typeof value === "string" && isCredentialKey(key)) setOwnStringField(result as Record<string, string>, key, value)
   }
   return result
 }
