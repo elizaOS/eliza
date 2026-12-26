@@ -28,13 +28,25 @@ function monthOf(named: string | undefined): NetworkDayMonth {
   return { tag: "InMonth", month: months.indexOf(named.slice(0, 3)) + 1 }
 }
 
+function ordinalSuffix(day: number): string {
+  if (day % 100 >= 11 && day % 100 <= 13) return "th"
+  if (day % 10 === 1) return "st"
+  if (day % 10 === 2) return "nd"
+  if (day % 10 === 3) return "rd"
+  return "th"
+}
+
 function readExpression(words: string): Reading | undefined {
   const found = expression.exec(words)
   if (found === null) return undefined
   const [, iso, weekBefore, next, named, weekAfter, the, dayOfMonth, ordinal, namedMonth] = found
   if (iso !== undefined) return { kind: "fixed", day: isoEpochDay(iso) }
   if (named !== undefined) return { kind: "weekday", weekday: weekdays.indexOf(named.slice(0, 3)), nextWeek: weekBefore !== undefined || next !== undefined || weekAfter !== undefined }
-  if (dayOfMonth !== undefined && (the !== undefined || ordinal !== undefined)) return { kind: "dayOfMonth", dayOfMonth: Number(dayOfMonth), month: monthOf(namedMonth) }
+  if (dayOfMonth !== undefined && (the !== undefined || ordinal !== undefined)) {
+    const day = Number(dayOfMonth)
+    if (ordinal !== undefined && ordinal !== ordinalSuffix(day)) return undefined
+    return { kind: "dayOfMonth", dayOfMonth: day, month: monthOf(namedMonth) }
+  }
   return undefined
 }
 
