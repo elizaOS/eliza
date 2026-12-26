@@ -54,6 +54,10 @@ export const MAX_PAGE_SOURCE_BYTES = 262_144
 export const MAX_PLAIN_SOURCE_CHARS = 20_000
 export const PAGE_SOURCE_TIMEOUT_MS = 5_000
 
+export function boundedPageSourceTimeout(timeoutMs: number | undefined): number {
+  return timeoutMs !== undefined && Number.isFinite(timeoutMs) ? timeoutMs : PAGE_SOURCE_TIMEOUT_MS
+}
+
 const BLOCKED: PageSource = { blocked: true }
 const REMOVED =
   'script,style,noscript,template,iframe,object,embed,svg,form,input,textarea,select,option,button,frame,nav,aside,header,footer,head,[contenteditable]:not([contenteditable="false"]),[role="navigation"],[role="textbox"],[role="button"],[hidden],[inert],[aria-hidden="true"]'
@@ -145,7 +149,7 @@ export async function readPublicPageSource(address: string, signal: AbortSignal,
   if (!isWebAddress(address)) return undefined
   let source: PageSource | undefined
   try {
-    const request = requestSignal(signal, ports.timeoutMs ?? PAGE_SOURCE_TIMEOUT_MS)
+    const request = requestSignal(signal, boundedPageSourceTimeout(ports.timeoutMs))
     source = await publicSource(address, request, ports)
     request.throwIfAborted()
   } catch (failure) {

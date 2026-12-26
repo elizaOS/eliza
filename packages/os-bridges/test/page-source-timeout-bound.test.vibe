@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedPageSourceTimeout } from "../src/bridges/page-source.vibe"
+
+it("NaN page source timeout falls back to the default", () => {
+  assert.strictEqual(boundedPageSourceTimeout(Number.NaN), 5000)
+  assert.strictEqual(boundedPageSourceTimeout(Number.POSITIVE_INFINITY), 5000)
+  assert.strictEqual(boundedPageSourceTimeout(undefined), 5000)
+  assert.strictEqual(boundedPageSourceTimeout(1000), 1000)
+})
