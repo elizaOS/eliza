@@ -1,0 +1,22 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { parsePseudoTagToolInvocations } from "../src/runtime/json-output.vibe"
+
+it("parses a pseudo-tag tool call whose params nest an object", () => {
+  assert.deepStrictEqual(
+    parsePseudoTagToolInvocations(
+      '<SEND_MESSAGE>{"channel":{"id":"42"},"text":"hi"}</SEND_MESSAGE>',
+    ),
+    [{ name: "SEND_MESSAGE", params: { channel: { id: "42" }, text: "hi" } }],
+  )
+  assert.deepStrictEqual(
+    parsePseudoTagToolInvocations('<PING_USER>{"id":"7"}</PING_USER>'),
+    [{ name: "PING_USER", params: { id: "7" } }],
+  )
+  assert.deepStrictEqual(
+    parsePseudoTagToolInvocations(
+      '<SEND_MESSAGE>{"text":"a } brace"}</SEND_MESSAGE>',
+    ),
+    [{ name: "SEND_MESSAGE", params: { text: "a } brace" } }],
+  )
+})

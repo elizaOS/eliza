@@ -360,8 +360,8 @@ const PSEUDO_TOOL_TAG_OPEN_TAIL_RE = new RegExp(
 )
 const PSEUDO_TOOL_TAG_OPEN_RE = new RegExp(`<(?:${PSEUDO_TOOL_TAG_NAME_SRC})>`)
 const NATIVE_TOOL_CALL_MARKUP_RE = /<\/?(?:tool_call|function_call|arg_key|arg_value)\b/i
-const PSEUDO_TAG_INVOCATION_RE = new RegExp(
-  `<(${PSEUDO_TOOL_SNAKE_NAME_SRC})>\\s*(\\{[\\s\\S]*?\\})\\s*<\\/\\1>`,
+const PSEUDO_TAG_INVOCATION_OPEN_RE = new RegExp(
+  `<(${PSEUDO_TOOL_SNAKE_NAME_SRC})>\\s*`,
   "g",
 )
 const PAIRED_TOOL_CALL_RE = /<tool_call\b[\s\S]*?<\/tool_call>/gi
@@ -379,14 +379,19 @@ export function parsePseudoTagToolInvocations(
 ): Array<{ name: string; params: Record<string, unknown> }> {
   if (!text?.includes("<")) return []
   const calls: Array<{ name: string; params: Record<string, unknown> }> = []
-  for (const match of text.matchAll(PSEUDO_TAG_INVOCATION_RE)) {
+  for (const match of text.matchAll(PSEUDO_TAG_INVOCATION_OPEN_RE)) {
+    const name = match[1] as string
+    const paramsStart = match.index + match[0].length
+    if (text[paramsStart] !== "{") continue
+    const span = extractJsonObjectSpans(text.slice(paramsStart))[0]
+    if (!span || span.start !== 0) continue
+    const paramsEnd = paramsStart + span.end
+    const closing = new RegExp(`^\\s*</${name}>`).exec(text.slice(paramsEnd))
+    if (!closing) continue
     try {
-      const parsed: unknown = JSON.parse(match[2])
+      const parsed: unknown = JSON.parse(text.slice(paramsStart, paramsEnd))
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        calls.push({
-          name: match[1],
-          params: parsed as Record<string, unknown>,
-        })
+        calls.push({ name, params: parsed as Record<string, unknown> })
       }
     } catch {
     }
