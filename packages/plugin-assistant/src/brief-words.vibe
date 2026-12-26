@@ -1,0 +1,88 @@
+// spec/assistant/checkin.md, "A brief is the kind the owner named, else the morning one before five in the evening and the evening one from then"; spec/assistant/checkin.md, "Story: Check in on me at the times I chose"
+//
+// One reader for the choice words a brief and a check-in are asked
+// with. The brief kind, its period and the section to leave out were
+// each matched against exact spellings only, and a check-in was
+// switched off only by the exact word "off" after trimming and
+// lower-casing, so a brief asked for as "compose-morning", a period
+// named "this week", a section named "Todos" or a check-in set to
+// "off." was read as naming nothing: the wrong brief was composed,
+// the section was refused, or the check-in time was rejected. Words
+// are folded for case, camel-case humps, padding, separators,
+// trailing stops and fullwidth spellings before the table lookup;
+// invisible characters neither hide a word nor invent one. Only a
+// word naming a known choice reads as that choice: an unknown or
+// negated word still names nothing, and no synonym is widened into
+// a choice.
+
+import type { BriefAsked, BriefPeriod } from "../gen/assistant__checkin.effect.vibe"
+
+function cleanWord(value: string): string {
+  const unquoted = value
+    .normalize("NFKC")
+    .replace(/\p{Cf}/gu, "")
+    .trim()
+  const pair = unquoted.length >= 2
+    && ((unquoted.startsWith("\"") && unquoted.endsWith("\""))
+      || (unquoted.startsWith("'") && unquoted.endsWith("'"))
+      || (unquoted.startsWith("`") && unquoted.endsWith("`"))
+      || (unquoted.startsWith("“") && unquoted.endsWith("”"))
+      || (unquoted.startsWith("‘") && unquoted.endsWith("’"))
+      || (unquoted.startsWith("(") && unquoted.endsWith(")"))
+      || (unquoted.startsWith("[") && unquoted.endsWith("]")))
+  return (pair ? unquoted.slice(1, -1) : unquoted).trim()
+}
+
+export function foldBriefWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return cleanWord(value)
+    .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1 $2")
+    .toLowerCase()
+    .replace(/[-_\s'/+.]+/gu, "")
+}
+
+// One table per choice family, keyed by the folded spelling of every
+// word in it: "compose_morning", "compose-morning", "compose morning"
+// and "composeMorning" all fold to a key naming the same brief.
+const askWords = new Map<string, BriefAsked>([
+  ["composemorning", "AskedMorning"],
+  ["composeevening", "AskedEvening"],
+  ["composeweekly", "AskedWeekly"],
+])
+
+const periodWords = new Map<string, BriefPeriod>([
+  ["today", "PeriodToday"],
+  ["tomorrow", "PeriodTomorrow"],
+  ["thisweek", "PeriodThisWeek"],
+])
+
+export const briefSectionNames = ["calendar", "todos", "goals", "routines", "reminders"] as const
+export type BriefSection = typeof briefSectionNames[number]
+
+const sectionWords = new Map<string, BriefSection>(
+  briefSectionNames.map((name) => [name, name] as const),
+)
+
+// A word naming no brief kind leaves the kind to the owner's clock,
+// exactly as an unnamed brief did before.
+export function readBriefAsk(value: unknown): BriefAsked {
+  return askWords.get(foldBriefWord(value)) ?? "AskedNoKind"
+}
+
+// A word naming no period leaves the period unstated, exactly as an
+// unnamed period did before.
+export function readBriefPeriod(value: unknown): BriefPeriod {
+  return periodWords.get(foldBriefWord(value)) ?? "PeriodUnstated"
+}
+
+// A word naming no section names nothing, so the caller refuses it
+// exactly as before.
+export function readBriefSection(value: unknown): BriefSection | undefined {
+  return sectionWords.get(foldBriefWord(value))
+}
+
+// The word that switches a check-in slot off, however it is written.
+export function isCheckinOffWord(value: unknown): boolean {
+  return foldBriefWord(value) === "off"
+}
