@@ -1,0 +1,79 @@
+// spec/clock/alarms.md, "Story: Manage my alarms"; spec/clock/timers.md, "Story: Run multiple countdown timers"
+import { assert, describe, it } from "@effect/vitest"
+import { readClockLabelWord, readClockLookupWord } from "../src/label-words.vibe"
+import { importClockSnapshot } from "../src/import.vibe"
+import { openClockKeeper } from "../src/keeper.vibe"
+
+module node {
+  import { mkdtempSync } from "node:fs"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+  /** @throws {never} */
+  export function scratch(): string {
+    return mkdtempSync(join(tmpdir(), "clock-labels-"))
+  }
+}
+import { scratch } from node
+
+const morning = Date.UTC(2026, 11, 1, 6, 0)
+const at = { now: morning, zone: "UTC" }
+
+describe("clock label words", () => {
+  it("reads shipped labels exactly, case and interior spacing preserved, edge padding folded", () => {
+    for (const value of ["Wake", "Gym", "Bread", "Tea", "Wake up", "St. John's", "a".repeat(199) + "\u{1F600}", ""]) {
+      assert.strictEqual(readClockLabelWord(value), value)
+    }
+    assert.strictEqual(readClockLabelWord("  Wake  "), "Wake")
+    assert.strictEqual(readClockLabelWord("\tTea\t"), "Tea")
+    assert.strictEqual(readClockLabelWord("   "), "")
+    assert.strictEqual(readClockLookupWord("  Wake  "), "Wake")
+    assert.strictEqual(readClockLookupWord("   "), undefined)
+  })
+
+  it("refuses respelled labels instead of aliasing a clean one", () => {
+    for (const value of ["Wake\u200b", "\u200b", "\u00a0Wake", "Wake\u00a0up", "Wake\u202e", "Wa\u0085ke", "Wa\u0007ke", "Wake\nup", "\ufeffWake"]) {
+      assert.strictEqual(readClockLabelWord(value), undefined, JSON.stringify(value))
+      assert.strictEqual(readClockLookupWord(value), undefined, JSON.stringify(value))
+    }
+    assert.strictEqual(readClockLabelWord(42), undefined)
+    assert.strictEqual(readClockLabelWord(null), undefined)
+    assert.strictEqual(readClockLabelWord(undefined), undefined)
+  })
+
+  it.effect("imports padded labels clean and drops respelled labels, keeping the rows", () => effect {
+    const snapshot = JSON.stringify({
+      alarms: [
+        { hour: 7, minute: 0, label: "  Gym  ", sound: "chime", enabled: true },
+        { hour: 8, minute: 0, label: "Gym\u200b", sound: "radar", enabled: true },
+        { hour: 9, minute: 0, label: "\u200b", sound: "radar", enabled: true },
+      ],
+      timers: [
+        { label: "\tBread\t", durationMs: 1_800_000, remainingMs: 720_000, status: "paused" },
+        { label: "Bre\u00a0ad", durationMs: 600_000, remainingMs: 600_000, status: "paused" },
+      ],
+      world: [],
+    })
+    const imported = try importClockSnapshot(snapshot, at)
+    try Effect.try(() => {
+      assert.deepStrictEqual(imported.alarms.items.map((alarm) => alarm.label), ["Gym", "", ""])
+      assert.deepStrictEqual(imported.timers.items.map((timer) => timer.label), ["Bread", ""])
+    })
+  })
+
+  it.effect("stores route labels through the same reader and refuses respelled ones", () => effect {
+    const keeper = try openClockKeeper({ directory: scratch(), now: morning, zone: () => "UTC", notices: { post: () => ignore(Effect.void), withdraw: () => ignore(Effect.void) } })
+    const created = try keeper.alarm({ type: "create", hour: 7, minute: 30, daysMask: 0, snoozeMinutes: 5, vibrate: true, label: "  Wake  ", sound: "Radar" })
+    const started = try keeper.timer({ type: "create", durationMs: 600_000, autoStart: true, label: "\tTea\t" })
+    const respelledAlarm = try Effect.flip(keeper.alarm({ type: "create", hour: 8, minute: 0, daysMask: 0, snoozeMinutes: 5, vibrate: true, label: "Wake\u200b", sound: "Radar" }))
+    const respelledTimer = try Effect.flip(keeper.timer({ type: "create", durationMs: 600_000, autoStart: true, label: "\u200b" }))
+    const after = try keeper.snapshot()
+    try Effect.try(() => {
+      assert.deepStrictEqual(created.alarms.items.map((alarm) => alarm.label), ["Wake"])
+      assert.deepStrictEqual(started.timers.items.map((timer) => timer.label), ["Tea"])
+      assert.strictEqual(respelledAlarm.kind, "alarm")
+      assert.strictEqual(respelledTimer.kind, "timer")
+      assert.deepStrictEqual(after.alarms.items.map((alarm) => alarm.label), ["Wake"])
+      assert.deepStrictEqual(after.timers.items.map((timer) => timer.label), ["Tea"])
+    })
+  })
+})

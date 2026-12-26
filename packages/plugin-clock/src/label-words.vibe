@@ -1,0 +1,16 @@
+// spec/clock/alarms.md, "Story: Manage my alarms"; spec/clock/timers.md, "Story: Run multiple countdown timers"
+const asciiPadding = /^[ \t]+|[ \t]+$/g
+// eslint-disable-next-line no-control-regex -- Clock label words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean label.
+const refusedLabelCharacter = /[\u0000-\u001f\u007f-\u009f\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readClockLabelWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const word = value.replace(asciiPadding, "")
+  if (refusedLabelCharacter.test(word)) return undefined
+  return word
+}
+
+export function readClockLookupWord(value: unknown): string | undefined {
+  const word = readClockLabelWord(value)
+  return word === "" ? undefined : word
+}
