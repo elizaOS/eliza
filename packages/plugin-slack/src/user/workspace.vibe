@@ -153,7 +153,7 @@ interface Cache {
   users?: WorkspaceSnapshot<UserDirectory>
   usersEpoch: number
   usersInFlight?: InFlight<UserDirectory>
-  readonly strangers: Map<string, DirectoryUser | undefined>
+  readonly strangers: Map<string, { readonly entry: DirectoryUser | undefined; readonly at: number }>
   readonly counts: Map<string, Counted>
   readonly threadReplies: Map<string, number>
 }
@@ -718,12 +718,14 @@ function workspaceDirectory(web: SlackWeb, accounts: SlackUserAccounts) {
   effect function member(accountId: string, user: string): (DirectoryUser | undefined)!(SlackFailure | SlackNoAccount) {
     const listedUser = (try safeDirectory(accountId)).byId.get(user)
     const cache = cacheOf(accountId)
-    if (listedUser !== undefined || cache.strangers.has(user)) return listedUser ?? cache.strangers.get(user)
+    const known = cache.strangers.get(user)
+    const at = try Clock.currentTimeMillis
+    if (listedUser !== undefined || (known !== undefined && at - known.at < usersLife)) return listedUser ?? known?.entry
     const found = accounts.withToken(accountId, (account) => Effect.map(readCall(account, "users.info", { user }, UserInfo), (answer) => directoryEntry(answer.user))) catch effect (failure) => {
       if (failure._tag === "SlackRefused" && unknownMember.has(failure.code)) return undefined
       throw failure
     }
-    cache.strangers.set(user, found)
+    cache.strangers.set(user, { entry: found, at })
     return found
   }
 
