@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { boundedTaskLimit } from "../src/tasks-service.vibe"
+
+it("NaN task limit falls back to the default", () => {
+  assert.strictEqual(boundedTaskLimit(Number.NaN, 20), 20)
+  assert.strictEqual(boundedTaskLimit(Number.POSITIVE_INFINITY, 50), 50)
+  assert.strictEqual(boundedTaskLimit(undefined, 50), 50)
+  assert.strictEqual(boundedTaskLimit(0, 20), 1)
+  assert.strictEqual(boundedTaskLimit(500, 20), 100)
+  assert.strictEqual(boundedTaskLimit(10, 20), 10)
+})
