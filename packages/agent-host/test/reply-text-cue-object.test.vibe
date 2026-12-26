@@ -1,0 +1,16 @@
+// spec/agent/conversation/planning.md, "A tool call the model wrote as text never reaches the owner, and its step is asked again once"
+import { assert, it } from "@effect/vitest"
+import { withoutOfferedCalls } from "../src/conversation/reply-text.vibe"
+
+it('A written object after a cue sentence is taken out however the two are spaced (spec/agent/conversation/planning.md, "A tool call the model wrote as text never reaches the owner, and its step is asked again once")', () => {
+  const offered = new Set<string>()
+  assert.strictEqual(
+    withoutOfferedCalls('I\'ll check that for you. {"foo": 1} Here is the result.', offered),
+    "I'll check that for you. Here is the result.")
+  assert.strictEqual(
+    withoutOfferedCalls('I\'ll check that for you.{"foo": 1} Here is the result.', offered),
+    "I'll check that for you. Here is the result.")
+  assert.notInclude(
+    withoutOfferedCalls("I'll check that for you.\n{\"foo\": 1}\nHere is the result.", offered),
+    '"foo"')
+})
