@@ -1,0 +1,25 @@
+import { assert, describe, it } from "@effect/vitest"
+import { handleBatchTextEmbedding, handleTextEmbedding } from "../src/embedding.vibe"
+
+describe("handleTextEmbedding zero-width text", () => {
+  it.effect("embeds no text that renders as nothing", effect () => {
+    const runtime = { getSetting: () => undefined } as never
+    const refused = try tryPromise({
+      try: () => handleTextEmbedding(runtime, "\u200b"),
+      catch: () => "refused",
+    }) catch () => "refused"
+    const refusedJoiner = try tryPromise({
+      try: () => handleTextEmbedding(runtime, "\u200c"),
+      catch: () => "refused",
+    }) catch () => "refused"
+    const refusedBatch = try tryPromise({
+      try: () => handleBatchTextEmbedding(runtime, ["ok", "\u00ad"]),
+      catch: () => "refused",
+    }) catch () => "refused"
+    try Effect.try(() => {
+      assert.strictEqual(refused, "refused")
+      assert.strictEqual(refusedJoiner, "refused")
+      assert.strictEqual(refusedBatch, "refused")
+    })
+  })
+})
