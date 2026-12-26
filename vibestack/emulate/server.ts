@@ -730,6 +730,10 @@ export function acceptWebSocket(
       pending = frameEnd === pending.byteLength ? Buffer.alloc(0) : pending.subarray(frameEnd);
 
       if (opcode === 0x8) {
+        if (payload.byteLength === 1) {
+          failClose(1002, "invalid_close_payload");
+          return;
+        }
         const closeCode = payload.byteLength >= 2 ? payload.readUInt16BE(0) : 1005;
         const closeReason = payload.byteLength > 2 ? payload.subarray(2).toString("utf8") : "";
         failClose(closeCode === 1005 ? 1000 : closeCode, closeReason);
