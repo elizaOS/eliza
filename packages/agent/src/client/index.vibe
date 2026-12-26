@@ -99,7 +99,7 @@ module node {
   }
 
   function rooted(path: string) {
-    if (!path.startsWith("/") || path.startsWith("//") || /[\\\u0000-\u0020]/.test(path)) throw new Error("InvalidPath")
+    if (!path.startsWith("/") || path.startsWith("//") || /[\\\u0000-\u0020\u007f]/.test(path)) throw new Error("InvalidPath")
   }
 
   const credentialWords = new Set(["key", "token", "secret", "password", "signature"])
@@ -375,7 +375,8 @@ module node {
           const url = new URL(input.path, httpOrigin)
           if (url.origin !== httpOrigin) throw new Error("InvalidPath")
           const response = await fetch(url, { method, signal: deadline, credentials: "omit", redirect: "manual", ...httpInit(input) })
-          const data: unknown = response.status === 204 ? null
+          if (!Number.isSafeInteger(response.status) || response.status < 100 || response.status > 599) throw new Error("TransportFailed")
+          const data: unknown = response.status === 204 || response.status === 205 ? null
             : await response.json().catch((error: unknown) => {
               if (response.ok) throw error
               return null
@@ -409,6 +410,7 @@ module node {
                 send({ type: "streamEnded", id })
                 return { done: true, value: undefined }
               } catch (error) {
+                finished = true
                 wire.close()
                 if (live.aborted) throw live.reason
                 send({ type: "transportFailed", id })
@@ -444,12 +446,20 @@ module node {
           if (current().requests.find((entry) => entry.id === id)?.stage.tag === "Streaming") wire = undefined
           return
         }
+        const maxErrorBodyBytes = 64 * 1024
         const decoder = new TextDecoder()
         let text = ""
+        let errorBytes = 0
+        let truncated = false
         for (let step = await abortable(deadline, () => connected.chunks.next()); !step.done; step = await abortable(deadline, () => connected.chunks.next())) {
+          errorBytes += step.value.byteLength
+          if (errorBytes > maxErrorBodyBytes) {
+            truncated = true
+            break
+          }
           text += decoder.decode(step.value, { stream: true })
         }
-        const data = parsedOrNull(text + decoder.decode())
+        const data = truncated ? null : parsedOrNull(text + decoder.decode())
         send({ type: "reply", id, httpStatus: wire.status, retry: retryOf(data) }, { status: wire.status, data })
       } catch {
         send({ type: "transportFailed", id })
