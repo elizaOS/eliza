@@ -1,0 +1,35 @@
+import { assert, it } from "@effect/vitest"
+import { telegramAccountRoutes } from "../src/account/routes.vibe"
+
+it.effect("Telegram route query bounds never split a surrogate pair", () => effect {
+  let seenQuery = ""
+  let seenName = ""
+  const account = {
+    chats: (query: { readonly query: string }) => effect {
+      seenQuery = query.query
+      return { chats: [] }
+    },
+    resolve: (name: string) => effect {
+      seenName = name
+      return { person: { id: 1 }, chat: "user:1" }
+    },
+  }
+  const routes = telegramAccountRoutes(account as never, {} as never)
+  const chats = routes.find((candidate) => candidate.method === "GET" && candidate.path.endsWith("/chats"))
+  const resolve = routes.find((candidate) => candidate.method === "GET" && candidate.path.endsWith("/resolve"))
+  assert.isDefined(chats)
+  assert.isDefined(resolve)
+  const input = (query: Map<string, string>) => ({
+    parameters: new Map<string, string>(),
+    query,
+    headers: new Map<string, string>(),
+    body: undefined,
+    signal: new AbortController().signal,
+  })
+  try promise(() => chats!.handler(input(new Map([["query", "x".repeat(127) + "\u{1F600}" + "y"]]))))
+  assert.strictEqual(seenQuery, "x".repeat(127))
+  assert.strictEqual(seenQuery, seenQuery.toWellFormed())
+  try promise(() => resolve!.handler(input(new Map([["name", "n".repeat(63) + "\u{1F600}" + "y"]]))))
+  assert.strictEqual(seenName, "n".repeat(63))
+  assert.strictEqual(seenName, seenName.toWellFormed())
+})

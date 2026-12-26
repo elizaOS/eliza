@@ -1,5 +1,6 @@
 // spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"; spec/telegram/notices.md, "The chat the owner opens on the device, or reads, has its notice withdrawn, and a report of the open chat holds for five minutes"; spec/telegram/agent.md, "Only the owner's approval of the revision shown sends, and it sends exactly the proposed text to the proposed chat; an approval of anything else sends nothing"
 import type { LocalRoute, RouteInput } from "@elizaos/agent-host"
+import { truncateWellFormed } from "@elizaos/core"
 import {
   BotCallbackDataWire, FilterWire, HttpsUrlWire, MediaBase64Wire, PeerKeyWire, PhotoVersionWire, ProfilePhotoUploadWire, SendMediaKindWire, SendMediaMimeWire, telegramAccountRoot, telegramUploadMaxBodyBytes,
 } from "@elizaos/plugin-telegram-client"
@@ -94,6 +95,10 @@ function queryText(input: RouteInput, key: string): string {
   return input.query.get(key)?.trim() ?? ""
 }
 
+function boundedQueryText(input: RouteInput, key: string, max: number): string {
+  return truncateWellFormed(queryText(input, key), max)
+}
+
 effect function chatQuery(input: RouteInput, key: string, required: boolean): string!RouteRefused {
   const chat = queryText(input, key)
   if (chat === "" && !required) return ""
@@ -186,7 +191,7 @@ export function telegramAccountRoutes(account: TelegramAccount, agent: TelegramA
         const folderText = queryText(input, "folder")
         const folderId = folderText === "" ? 0 : Number(folderText)
         if (filter === "folder" && (!Number.isSafeInteger(folderId) || folderId <= 0)) throw invalid("folder")
-        return try account.chats({ filter, folderId, query: queryText(input, "query").slice(0, 128), cursor: queryText(input, "cursor").slice(0, 256), limit: try limitQuery(input) })
+        return try account.chats({ filter, folderId, query: boundedQueryText(input, "query", 128), cursor: boundedQueryText(input, "cursor", 256), limit: try limitQuery(input) })
       }),
     },
     {
@@ -223,15 +228,15 @@ export function telegramAccountRoutes(account: TelegramAccount, agent: TelegramA
     {
       method: "GET", path: `${telegramAccountRoot}/history`,
       query: [{ key: "chat", accepts: { kind: "any" } }, { key: "cursor", accepts: { kind: "any" } }, { key: "limit", accepts: { kind: "any" } }],
-      handler: (input) => answer(effect { return try account.history(try chatQuery(input, "chat", true), queryText(input, "cursor").slice(0, 256), try limitQuery(input)) }),
+      handler: (input) => answer(effect { return try account.history(try chatQuery(input, "chat", true), boundedQueryText(input, "cursor", 256), try limitQuery(input)) }),
     },
     {
       method: "GET", path: `${telegramAccountRoot}/search`,
       query: [{ key: "query", accepts: { kind: "any" } }, { key: "chat", accepts: { kind: "any" } }, { key: "cursor", accepts: { kind: "any" } }, { key: "limit", accepts: { kind: "any" } }],
       handler: (input) => answer(effect {
-        const text = queryText(input, "query").slice(0, 256)
+        const text = boundedQueryText(input, "query", 256)
         if (text === "") throw invalid("search")
-        return try account.search(text, try chatQuery(input, "chat", false), queryText(input, "cursor").slice(0, 256), try limitQuery(input))
+        return try account.search(text, try chatQuery(input, "chat", false), boundedQueryText(input, "cursor", 256), try limitQuery(input))
       }),
     },
     {
@@ -359,7 +364,7 @@ export function telegramAccountRoutes(account: TelegramAccount, agent: TelegramA
       method: "GET", path: `${telegramAccountRoot}/resolve`,
       query: [{ key: "name", accepts: { kind: "any" } }],
       handler: (input) => answer(effect {
-        const name = queryText(input, "name").slice(0, 64)
+        const name = boundedQueryText(input, "name", 64)
         if (name === "") throw invalid("resolve")
         const found = try account.resolve(name)
         if (found === undefined) throw new RouteRefused({ status: 404, code: "TELEGRAM_NOT_FOUND", message: "No Telegram user has that name." })
