@@ -195,7 +195,9 @@ export function baseType(contentType: string): string {
 
 export effect function jsonBody<A>(context: Pick<RouteContext, "request">, schema: Schema.Codec<A>): A!Refused {
   if (baseType(context.request.headers["content-type"] ?? "") !== "application/json") throw refused("InvalidRequest")
-  const raw = context.request.json catch effect () => { throw refused("InvalidRequest") }
+  const raw = context.request.json catch effect (failure) => {
+    throw refused(failure.reason._tag === "RequestParseError" && failure.reason.reason === "BodyTooLarge" ? "ContentTooLarge" : "InvalidRequest")
+  }
   return Schema.decodeUnknownEffect(schema, { onExcessProperty: "error" })(raw) catch effect () => { throw refused("InvalidRequest") }
 }
 
