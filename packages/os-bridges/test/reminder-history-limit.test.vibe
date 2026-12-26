@@ -1,0 +1,45 @@
+// spec/os/android/reminderAlarms.md, "A reminder keeps its newest 32 finished occurrences"; spec/os/android/reminderAlarms.md, "The store holds at most 250 reminders, and a new one replaces only the oldest closed one"
+import { assert, it } from "@effect/vitest"
+import { remindersClient } from "../src/bridges/reminders.vibe"
+
+function row(id: string, historyLength: number) {
+  return {
+    id,
+    title: "Water plants",
+    body: "",
+    occurrenceId: `${id}-next`,
+    target: { sourceId: "phone", sourceRevision: "s1", reminderId: id, occurrenceId: `${id}-next`, revision: "r1" },
+    createdAt: 1000,
+    at: 2000,
+    dueAt: 2000,
+    alertMinutes: 0,
+    status: "scheduled",
+    mode: "inexact",
+    history: Array.from({ length: historyLength }, (_, at) => ({
+      occurrenceId: `${id}-${at}`,
+      dueAt: 1000 + at,
+      completedAt: 1000 + at,
+      skippedDates: 0,
+    })),
+  }
+}
+
+function listing(reminders: unknown[]) {
+  const plugin = { listReminders: async () => ({ reminders, notificationsEnabled: true }) }
+  return remindersClient({ plugin: plugin as never, name: "DeviceReminders" })
+}
+
+it.effect("A reminders listing stays within the store and history limits (spec/os/android/reminderAlarms.md, \"A reminder keeps its newest 32 finished occurrences\")", () => effect {
+  const listed = try promise(() => listing([row("r1", 32)]).list())
+  assert.strictEqual(listed.reminders[0]?.history.length, 32)
+  const overHistory = try promise(() => listing([row("r1", 33)]).list().then(
+    () => "listed",
+    () => "refused",
+  ))
+  assert.strictEqual(overHistory, "refused")
+  const overStore = try promise(() => listing(Array.from({ length: 251 }, (_, at) => row(`r${at}`, 0))).list().then(
+    () => "listed",
+    () => "refused",
+  ))
+  assert.strictEqual(overStore, "refused")
+})
