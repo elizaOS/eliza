@@ -127,7 +127,7 @@ const forms: readonly ProposalForm[] = [
     ["Delete a named phone note from Home/Notes via notes_named(action=delete, name); owner selects & approves."],
     "ResolvedByPhone", () => [{ type: "notes_named", action: "delete", name: "note" }]),
   form(["notes_named"], shaped("notes_named", { action: { type: "string", enum: ["update"] }, name: spoken("Note name"), fields: noFields }), [editGuidance],
-    "ResolvedByPhone", () => [{ type: "notes_named", action: "delete", name: "note" }]),
+    "ResolvedByPhone", () => [{ type: "notes_named", action: "update", name: "note", fields: { title: "", body: "" } }]),
   form(["notes_read_selected"], shaped("notes_read_selected", { target }), ["notes_read_selected shares the open phone note after approval.", editGuidance],
     "ExactPhoneNote", (open) => [{ type: "notes_read_selected", target: open }]),
   form(["notes_update"], shaped("notes_update", { target, fields: noFields }), [editGuidance],

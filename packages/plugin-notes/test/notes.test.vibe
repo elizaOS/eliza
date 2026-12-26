@@ -1026,6 +1026,15 @@ it.effect(`Ask about, delete or change a phone note only as the owner said it (s
     unobserved: ["notes_filter", "notes_folder_create", "notes_restore", "notes_record"],
   })
 
+  const namedOffered = (blocked: string) => {
+    const turn = phoneTurn(model.runtime, "", home)
+    const checked: DeviceTurn = { ...turn, admit: (operation) => typeof operation === "object" && operation !== null && "action" in operation && operation.action === blocked ? undefined : turn.admit(operation) }
+    return family.forms.filter((form) => form.types.includes("notes_named") && form.offered(checked) && (form.now?.available(checked) ?? true)).map((form) => JSON.stringify(form.schema))
+  }
+  assert.strictEqual(namedOffered("update").length, 1)
+  assert.include(namedOffered("update")[0] ?? "", "\"delete\"")
+  assert.strictEqual(namedOffered("delete").length, 1)
+  assert.include(namedOffered("delete")[0] ?? "", "\"update\"")
   const grounding = (words: string, observation: DeviceTurn["observation"], call: unknown, metadata?: Record<string, unknown>, earlier?: readonly EarlierRequest[], completesReads?: boolean) => {
     const turn = phoneTurn(model.runtime, words, observation, metadata, earlier, completesReads)
     const checked = turn.admit(family.prepare?.(call) ?? call)
