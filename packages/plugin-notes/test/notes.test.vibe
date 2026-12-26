@@ -1249,3 +1249,44 @@ it.effect('Decode a list filter only by text and kind, and refuse the rest (spec
     try refusedReason({ type: "notes_list_filter", text: "g".repeat(200) + " " }),
   ], ["Unexpected Notes field", "Invalid note kind", "Empty Notes filter", "Invalid Notes text"])
 })
+
+it.effect('A filtered list offers only the notes it returned for a shared-title choice (spec/notes/records.md, "The agent reads and changes Notes only for the owner, and changes the note the model picked")', effect () => {
+  const setup = effect () => {
+    const notes = notesOver(fixture())
+    const plugin = notesPlugin(notes)
+    const room = roomCache()
+    for (const content of ["Trip\nLondon tickets", "Trip\nRome tickets", "Packing\nLondon coat"]) try notes.create({ content })
+    return { notes, room, list: action(plugin, "NOTES_LIST", room), deleting: action(plugin, "NOTES_DELETE", room), updating: action(plugin, "NOTES_UPDATE", room) }
+  }
+  const shownIds = (result: { data?: Record<string, unknown> }) => (Array.isArray(result.data?.notes) ? result.data.notes : []).map((row) => typeof row === "object" && row !== null && "id" in row ? row.id : undefined).sort()
+  const unshown = try setup()
+  const london = try unshown.list(message("show London notes", undefined, turnId(1)), { content: "London" })
+  const guessedDelete = try unshown.deleting(message("delete the Trip note", undefined, turnId(2)), { noteId: "note-2" })
+  const afterGuess = try unshown.notes.snapshot()
+  const shownSingle = try setup()
+  try shownSingle.list(message("show London notes", undefined, turnId(1)), { content: "London" })
+  const singleDelete = try shownSingle.deleting(message("delete the Trip note", undefined, turnId(2)), { noteId: "note-1" })
+  const unshownEdit = try setup()
+  try unshownEdit.list(message("show London notes", undefined, turnId(1)), { content: "London" })
+  const guessedEdit = try unshownEdit.updating(message("change Rome to Milan in the Trip note", undefined, turnId(2)), { noteId: "note-2", textEdit: { field: "body", oldText: "Rome", newText: "Milan" } })
+  const offeredBoth = try setup()
+  const tickets = try offeredBoth.list(message("show ticket notes", undefined, turnId(1)), { content: "tickets" })
+  const chosenDelete = try offeredBoth.deleting(message("delete the Rome Trip note", undefined, turnId(2)), { noteId: "note-2" })
+  assert.deepEqual([
+    shownIds(london),
+    [guessedDelete.success, guessedDelete.data?.code, Array.isArray(guessedDelete.data?.candidateIds) ? [...guessedDelete.data.candidateIds].sort() : undefined],
+    [afterGuess.revision, afterGuess.notes.length, (afterGuess.trash ?? []).length],
+    [singleDelete.success, singleDelete.data?.code],
+    [guessedEdit.success, guessedEdit.data?.code],
+    shownIds(tickets),
+    [chosenDelete.success, chosenDelete.data?.noteId],
+  ], [
+    ["note-1", "note-3"],
+    [false, "NOTES_AMBIGUOUS_NOTE", ["note-1", "note-2"]],
+    [3, 3, 0],
+    [false, "NOTES_AMBIGUOUS_NOTE"],
+    [false, "NOTES_AMBIGUOUS_NOTE"],
+    ["note-1", "note-2"],
+    [true, "note-2"],
+  ])
+})

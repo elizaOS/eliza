@@ -198,7 +198,8 @@ effect function keepChoice(notes: NotesCollection, cache: ChoiceCache | undefine
   if (cache === undefined || messageId === undefined) return false
   const returned = returnedIds(result)
   const live: readonly StickyNote[] = returned.length < 2 ? [] : (map(notes.snapshot(), (snapshot) => snapshot.notes) catch () => [])
-  const offered = sharedTitleIds(live, live.filter((note) => returned.includes(note.id)))
+  const shown = live.filter((note) => returned.includes(note.id))
+  const offered = sharedTitleIds(shown, shown)
   const changed = result.success === true && result.data?.readOnlyOperation !== true && typeof result.data?.noteId === "string" ? result.data.noteId : undefined
   const fresh = choice === undefined || choice.usedIn !== undefined || now - choice.offeredAt > choiceLifetimeMs || !sameSet(choice.candidateIds, offered)
   const next: OwnerChoice | undefined = offered.length > 0 && fresh ? { offeredIn: messageId, offeredAt: now, candidateIds: offered }
