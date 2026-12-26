@@ -126,6 +126,16 @@ function screenTimeDataPresent(signal: MobileSignalsSignal): boolean {
   )
 }
 
+function hasSignalShape(signal: MobileSignalsSignal): boolean {
+  if (signal === null || typeof signal !== "object") return false
+  if (signal.source === "mobile_device") return true
+  if (signal.source !== "mobile_health") return false
+  return signal.screenTime !== null && typeof signal.screenTime === "object" &&
+    signal.permissions !== null && typeof signal.permissions === "object" &&
+    signal.sleep !== null && typeof signal.sleep === "object" &&
+    signal.biometrics !== null && typeof signal.biometrics === "object"
+}
+
 function mayPublishSignal(monitor: MobileMonitor, generation: number, grants: SignalGrants, signal: MobileSignalsSignal): boolean {
   return mayObserveSignal(monitor, generation, grants, classifyMobileSignal(signal)) &&
     (signal.source !== "mobile_health" || !healthDataPresent(signal) || mayObserveSignal(monitor, generation, grants, "HealthSignal")) &&
@@ -188,6 +198,7 @@ export effect function observeMobileSignals(
   const generation = acquired.state.generation
   const handle = try acquireRelease(
     tryPromise(() => port.addListener("signal", (signal) => {
+      if (!hasSignalShape(signal)) return
       const current = runSync(monitor.get())
       const kind = classifyMobileSignal(signal)
       if (mayPublishSignal(current, generation, grants(), signal)) {

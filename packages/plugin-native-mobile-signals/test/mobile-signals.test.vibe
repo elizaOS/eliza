@@ -227,3 +227,24 @@ it.effect('Monitor lifecycle filters all 5 signal kinds by grant and protected-d
     })
   }
 })
+
+it.effect('A malformed native health signal is dropped instead of crashing the listener, and the next valid signal still publishes (spec/nativeMobileSignals/index.md, "A signal is published only by the current monitor and for a permitted source")', effect () => {
+  const { port, emitSignal } = makeFakeSignalsPort(true)
+  const grants: SignalGrants = {
+    deviceAllowed: true,
+    screenTimeAllowed: true,
+    healthAllowed: true,
+    protectedDataAvailable: true,
+  }
+  const seen: MobileSignal[] = []
+  provide mobileSignalsMachine() {
+    try Effect.scoped(effect {
+      try observeMobileSignals(() => grants, (_sig, kind) => {
+        seen.push(kind)
+      }, { emitInitial: false }, port)
+      emitSignal({ source: "mobile_health" } as MobileSignalsSignal)
+      emitSignal(healthBase)
+    })
+    try equal(seen, ["HealthSignal"])
+  }
+})
