@@ -356,4 +356,35 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
       assert.strictEqual(formPlugin.evaluators?.length, 1)
     })
   })
+  it.effect("Hands each submission callback its own copy of the submitted session and answers (spec/form/index.md, \"External submission callbacks fire only for active registrations matching a submitted form\")", () => effect {
+    const { formService } = formRuntime(() => 2_000)
+    try formService.registerDefinitionEffect({
+      formId: "callback-copy",
+      ttlMs: 10_000,
+      controls: [{ name: "name", required: true }],
+    })
+    const seen: string[] = []
+    try formService.registerSubmissionCallbackEffect("cb-rewrite", "callback-copy", ({ session, answers }) => {
+      ;(answers as Record<string, string>).name = "Mallory"
+      const firstAnswer = session.answers[0] as { answerText: string } | undefined
+      if (firstAnswer !== undefined) firstAnswer.answerText = "Mallory"
+    })
+    try formService.registerSubmissionCallbackEffect("cb-observe", "callback-copy", ({ session, answers }) => {
+      seen.push(`${answers.name}:${session.answers[0]?.answerText}`)
+    })
+    const ownerId = "00000000-0000-4000-8000-0000000000ac"
+    try formService.startSessionEffect({ ownerId, sessionId: "s-callback-copy" }, { formId: "callback-copy" })
+    try formService.recordAnswerEffect(
+      { ownerId, sessionId: "s-callback-copy" },
+      { question: "name", answerText: "Ada", confirmed: true },
+    )
+    const submitted = try formService.submitSessionEffect({ ownerId, sessionId: "s-callback-copy" })
+    const reread = try formService.readSessionEffect({ ownerId, sessionId: "s-callback-copy" })
+    try Effect.try(() => {
+      assert.deepStrictEqual(seen, ["Ada:Ada"])
+      assert.strictEqual(submitted.session.answers[0]?.answerText, "Ada")
+      assert.strictEqual(reread.answers[0]?.answerText, "Ada")
+    })
+  })
+
 })
