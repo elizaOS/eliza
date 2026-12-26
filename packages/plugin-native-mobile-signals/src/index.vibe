@@ -99,7 +99,7 @@ export const mobileSignalsMachine = machine
 
 export function classifyMobileSignal(signal: MobileSignalsSignal): MobileSignal {
   if (signal.source === "mobile_health") {
-    if (signal.screenTime.reportAvailable || signal.screenTime.coarseSummaryAvailable) {
+    if (signal.screenTime.reportAvailable || signal.screenTime.coarseSummaryAvailable || signal.screenTime.thresholdEventsAvailable) {
       if (!signal.permissions.sleep && !signal.permissions.biometrics) {
         return "ScreenTimeSignal"
       }
@@ -119,9 +119,9 @@ function healthDataPresent(health: Pick<MobileSignalsHealthSnapshot, "permission
     health.biometrics.bloodOxygenPercent !== null
 }
 
-function screenTimeDataPresent(signal: MobileSignalsSignal): boolean {
+export function screenTimeDataPresent(signal: MobileSignalsSignal): boolean {
   return signal.source === "mobile_health" && (
-    signal.screenTime.reportAvailable || signal.screenTime.coarseSummaryAvailable ||
+    signal.screenTime.reportAvailable || signal.screenTime.coarseSummaryAvailable || signal.screenTime.thresholdEventsAvailable ||
     (signal.screenTime.android?.totalTimeForegroundMs ?? null) !== null
   )
 }
