@@ -130,6 +130,28 @@ export const CORE_SCHEMA_MIGRATION: SqlMigration = {
   sql: SQL_CORE_SCHEMA_SQL,
 }
 
+export const RELATIONSHIP_PAIR_MIGRATION: SqlMigration = {
+  revision: 2,
+  checksum: "eliza-sql-relationship-pair-v1",
+  sql: `
+    DELETE FROM eliza_relationships AS duplicate
+    USING eliza_relationships AS kept
+    WHERE duplicate.tenant_id = kept.tenant_id
+      AND duplicate.agent_id = kept.agent_id
+      AND duplicate.source_entity_id = kept.source_entity_id
+      AND duplicate.target_entity_id = kept.target_entity_id
+      AND (duplicate.created_at > kept.created_at
+        OR (duplicate.created_at = kept.created_at AND duplicate.id > kept.id));
+    CREATE UNIQUE INDEX IF NOT EXISTS eliza_relationships_pair_unique
+      ON eliza_relationships (tenant_id, agent_id, source_entity_id, target_entity_id);
+  `,
+}
+
+export const CORE_SCHEMA_MIGRATIONS: readonly SqlMigration[] = [
+  CORE_SCHEMA_MIGRATION,
+  RELATIONSHIP_PAIR_MIGRATION,
+]
+
 export effect function prepareSqlClient(
   client: SqlQueryClient,
   tenantTables: readonly string[],
@@ -190,7 +212,7 @@ export effect function openEmbeddedPostgresAdapter(options: EmbeddedPostgresAdap
   const client = try openPgliteClient(options.dataDir)
   let ready = false
   return try ensuring(effect {
-    const desired = options.migrations ?? [CORE_SCHEMA_MIGRATION]
+    const desired = options.migrations ?? CORE_SCHEMA_MIGRATIONS
     const tables = options.tenantTables ?? SQL_TENANT_TABLES
     try prepareSqlClient(client, tables, desired, true)
     const adapter = try createAndInitSqlAdapter(client, options.actor, true)
@@ -224,7 +246,7 @@ export effect function openPostgresAdapter(options: PostgresAdapterOptions) {
       })
   let ready = false
   return try ensuring(effect {
-    const desired = options.migrations ?? [CORE_SCHEMA_MIGRATION]
+    const desired = options.migrations ?? CORE_SCHEMA_MIGRATIONS
     const tables = options.tenantTables ?? SQL_TENANT_TABLES
     try prepareSqlClient(client, tables, desired, options.ensureVectorExtension ?? true)
     const adapter = try createAndInitSqlAdapter(client, options.actor, !isSqlQueryClient(options.connection))
