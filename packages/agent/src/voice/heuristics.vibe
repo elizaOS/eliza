@@ -33,7 +33,7 @@ export function spokenWordsOf(text: string): string[] {
 }
 
 export function isFillerWord(word: string): boolean {
-  return fillers.has(word)
+  return fillers.has(word.trim().toLowerCase())
 }
 
 export function isFillerOnly(words: readonly string[]): boolean {
