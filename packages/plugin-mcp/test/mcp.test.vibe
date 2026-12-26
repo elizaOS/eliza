@@ -487,6 +487,17 @@ it.effect('Connection policy blocks disallowed stdio commands, dangerous flags, 
     assert.deepStrictEqual(nat64Meta, { reason: "private or metadata MCP HTTP hosts are blocked" })
     assert.deepStrictEqual(nat64Loopback, { reason: "private or metadata MCP HTTP hosts are blocked" })
     assert.deepStrictEqual(nat64LocalUse, { reason: "private or metadata MCP HTTP hosts are blocked" })
+    const cgnatMeta = validateMcpHttpUrl("https://100.100.100.200/latest/meta-data")
+    assert.deepStrictEqual(cgnatMeta, { reason: "private or metadata MCP HTTP hosts are blocked" })
+    for (const blockedName of ["host.lan", "host.home", "host.corp", "host.onion", "host.test", "host.example", "metadata.goog", "db.internal"]) {
+      assert.deepStrictEqual(
+        validateMcpHttpUrl(`https://${blockedName}/mcp`),
+        { reason: "private or metadata MCP HTTP hosts are blocked" },
+        blockedName,
+      )
+    }
+    const publicName = validateMcpHttpUrl("https://example.org/mcp")
+    assert.ok("url" in publicName && publicName.url.hostname === "example.org")
   })
 })
 
