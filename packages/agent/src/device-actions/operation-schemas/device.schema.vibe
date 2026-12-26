@@ -2,7 +2,8 @@
 import {
   albumMostItems, albumNameUnits, libraryIdAdmitted, librarySearchMostItems, photosFilterUnits, photoTargets, reviewedMostItems, shareMostItems, type OperationType,
 } from "../../../gen/agent__deviceActions__operations.effect.vibe"
-import { opensTelephonyView, supportedViews } from "../capabilities.vibe"
+import { opensTelephonyView } from "../capabilities.vibe"
+import { ViewWordSchema } from "../view-words.vibe"
 import { digestOf as revisionOf } from "./digest.vibe"
 import type { Evidence, FamilySchemas, OperationSchema, WireOperation } from "./family.vibe"
 import { civilDay, day, isoInstant, knownZone, realDate, utf8Bytes, zonedWall } from "./personal.schema.vibe"
@@ -129,7 +130,7 @@ const Address = filled(4096).pipe(Schema.decodeTo(
 ))
 const CreateNote = Schema.Struct({ type: Schema.Literal("create_note"), title: filled(256), body: blank(32_000) })
 const CreateReminder = Schema.Struct({ type: Schema.Literal("create_reminder"), title: filled(200), dueAt: DueAt })
-const OpenView = Schema.Struct({ type: Schema.Literal("open_view"), view: Schema.Literals(supportedViews) })
+const OpenView = Schema.Struct({ type: Schema.Literal("open_view"), view: ViewWordSchema })
 const BrowserNavigate = Schema.Struct({
   type: Schema.Literal("browser_navigate"), url: Address, newTab: Schema.optionalKey(Schema.Boolean)
 }).pipe(Schema.decodeTo(

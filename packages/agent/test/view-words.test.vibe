@@ -1,0 +1,82 @@
+// spec/agent/deviceActions/capabilities.md, "The enabled-view profile changes only against the revision the device read"; spec/agent/deviceActions/capabilities.md, "Phone, Messages and Contacts are offered and enabled only on a request that negotiated the telephony views"; spec/agent/deviceActions/capabilities.md, "An open-view proposal runs only on the profile revision it bound and a view the profile enables"
+import { assert, describe, it } from "@effect/vitest"
+import type { ViewProfile } from "../gen/agent__deviceActions__capabilities.effect.vibe"
+import { negotiation, openViewAllowed, opensTelephonyView, readViewProfileChange, supportedViews } from "../src/device-actions/capabilities.vibe"
+import { readOperation } from "../src/device-actions/operations.schema.vibe"
+import { readDeviceView, readViewWord, viewWordOf, VIEW_WORDS, ViewWordSchema } from "../src/device-actions/view-words.vibe"
+
+const decodeViewWord = Schema.decodeUnknownOption(ViewWordSchema)
+
+describe("One canonicalising reader for supported view words", () => {
+  it("reads every canonical view word and its case and padding variants", () => {
+    assert.deepStrictEqual([...supportedViews], [...VIEW_WORDS])
+    for (const word of VIEW_WORDS) {
+      assert.strictEqual(readViewWord(word), word)
+      assert.strictEqual(readViewWord(`${word[0]?.toUpperCase()}${word.slice(1)}`), word)
+      assert.strictEqual(readViewWord(word.toUpperCase()), word)
+      assert.strictEqual(readViewWord(` ${word} `), word)
+      assert.strictEqual(readViewWord(` ${word.toUpperCase()} `), word)
+      const view = readDeviceView(` ${word.toUpperCase()} `)
+      assert.isDefined(view)
+      assert.strictEqual(viewWordOf(view), word)
+      const decoded = decodeViewWord(` ${word.toUpperCase()} `)
+      assert.strictEqual(decoded._tag, "Some")
+      assert.strictEqual(decoded._tag === "Some" ? decoded.value : undefined, word)
+    }
+  })
+
+  it("names nothing for an unknown, respelled, prototype or non-string word", () => {
+    for (const raw of ["note", "notes-app", "notes_app", "notes.", "my notes", "", "   ", "constructor", "__proto__", "toString", 42, null, undefined, ["notes"]]) {
+      assert.strictEqual(readViewWord(raw), undefined, String(raw))
+      assert.strictEqual(readDeviceView(raw), undefined, String(raw))
+      assert.strictEqual(decodeViewWord(raw)._tag, "None", String(raw))
+    }
+  })
+
+  it("classifies telephony views however the word is spelled, and no other view", () => {
+    for (const raw of ["phone", "Phone", " PHONE ", "Messages", " CONTACTS "]) {
+      assert.isTrue(opensTelephonyView(raw), raw)
+    }
+    for (const raw of ["notes", "Notes", " maps ", "mail", "phone-app", ""]) {
+      assert.isFalse(opensTelephonyView(raw), raw)
+    }
+  })
+
+  it("canonicalises profile-change view words and still refuses duplicates and unoffered views", () => {
+    const plain = negotiation(true, undefined)
+    assert.deepStrictEqual(
+      readViewProfileChange({ version: 1, expectedRevision: null, views: [" Notes ", "HOME"] }, plain),
+      { read: { tag: "NoRevisionRead" }, views: ["NotesView", "HomeView"] },
+    )
+    for (const refused of [
+      { version: 1, expectedRevision: null, views: ["notes", "Notes"] },
+      { version: 1, expectedRevision: null, views: ["mail"] },
+      { version: 1, expectedRevision: null, views: ["Phone"] },
+    ]) {
+      assert.strictEqual(readViewProfileChange(refused, plain), undefined)
+    }
+    const telephony = negotiation(true, "views.telephony.v1")
+    assert.deepStrictEqual(
+      readViewProfileChange({ version: 1, expectedRevision: null, views: ["Phone"] }, telephony),
+      { read: { tag: "NoRevisionRead" }, views: ["PhoneView"] },
+    )
+  })
+
+  it("admits an open view by its canonical word only at the bound revision of an enabling profile", () => {
+    const profile: ViewProfile = { tag: "Profile", revision: "r1", views: ["NotesView", "PhoneView"] }
+    assert.isTrue(openViewAllowed(profile, { tag: "ReadAt", revision: "r1" }, " Notes "))
+    assert.isTrue(openViewAllowed(profile, { tag: "ReadAt", revision: "r1" }, "PHONE"))
+    assert.isFalse(openViewAllowed(profile, { tag: "ReadAt", revision: "r0" }, "notes"))
+    assert.isFalse(openViewAllowed(profile, { tag: "ReadAt", revision: "r1" }, "maps"))
+    assert.isFalse(openViewAllowed({ tag: "NoProfile" }, { tag: "NoRevisionRead" }, "Phone"))
+    assert.isTrue(openViewAllowed({ tag: "NoProfile" }, { tag: "NoRevisionRead" }, " Maps "))
+  })
+
+  it("reads an open_view operation naming its view in any case or padding", () => {
+    assert.deepStrictEqual(readOperation({ type: "open_view", view: " Notes " })?.operation, { type: "open_view", view: "notes" })
+    assert.strictEqual(readOperation({ type: "open_view", view: " Phone " })?.extendedForm, true)
+    assert.strictEqual(readOperation({ type: "open_view", view: "notes" })?.extendedForm, false)
+    assert.strictEqual(readOperation({ type: "open_view", view: "mail" }), undefined)
+    assert.strictEqual(readOperation({ type: "open_view", view: "notes-app" }), undefined)
+  })
+})
