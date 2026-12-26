@@ -5,6 +5,7 @@ import { fetchRemoteMedia } from "@elizaos/core-node"
 import { instances as telegramSettings, Schemas, telegramBotToken, telegramChatAdmission, telegramMessageDisposition, telegramReplyAddress, type TelegramChatList, type TelegramCommand, type TelegramDmPolicy, type TelegramInbound, type TelegramMode, type SecretTelegramBotToken } from "../gen/telegram.effect.vibe"
 import * as From from "./senders.auth.vibe"
 import { createTelegramDeliveryGate, createTelegramPollerRegistry, createTelegramWebhookGuard, extractTelegramRetryAfterSeconds } from "./bot-reliability.vibe"
+import { readTelegramApiRoot, readTelegramChatList, readTelegramDmPolicy, readTelegramSwitch } from "./config-words.vibe"
 
 import { pollerIdentity, telegramBot } from "./bot.egress.vibe"
 
@@ -154,15 +155,6 @@ export effect function connectTelegramAccount(runtime: IAgentRuntime, config: Te
   }
 }
 
-function parseChatList(input: unknown): TelegramChatList {
-  if (input === undefined || input === null || input === "") return { tag: "TelegramNoList" }
-  try {
-    const value: unknown = typeof input === "string" ? JSON.parse(input) : input
-    if (!Schema.is(Schema.Array(Schema.String))(value) || !value.every(chat => /^-?\d+$/.test(chat))) return { tag: "TelegramInvalidList" }
-    return { tag: "TelegramConfigured", chats: [...new Set(value)] }
-  } catch { return { tag: "TelegramInvalidList" } }
-}
-
 class TelegramConnector extends Service {
   static override serviceType = "telegram"
   override capabilityDescription = "Connects authorized Telegram bot conversations to the agent"
@@ -172,9 +164,8 @@ class TelegramConnector extends Service {
   static override async start(runtime: IAgentRuntime): Promise<TelegramConnector> {
     const token = runtime.getSecret(telegramBotToken.instance, Schemas.SecretTelegramBotToken)
     if (token === undefined) return new TelegramConnector(runtime)
-    const mode = runtime.getSetting("TELEGRAM_DM_POLICY")
-    const apiRoot = runtime.getSetting("TELEGRAM_API_ROOT")
-    const connection = await runPromise(connectTelegramAccount(runtime, { accountId: "default", ownerId: runtime.agentId, token, ...(typeof apiRoot === "string" && /^https?:\/\//.test(apiRoot) ? { apiRoot } : {}), dmPolicy: mode === "open" ? "TelegramOpen" : mode === "disabled" ? "TelegramDisabled" : mode === "allowlist" ? "TelegramAllowlist" : "TelegramPairing", accountChats: new Set(), globalChats: parseChatList(runtime.getSetting("TELEGRAM_ALLOWED_CHATS")), mode: "TelegramFull", autoReply: runtime.getSetting("TELEGRAM_AUTO_REPLY") === "true", passive: runtime.getSetting("ELIZA_PASSIVE_CONNECTORS") === "true" }))
+    const apiRoot = readTelegramApiRoot(runtime.getSetting("TELEGRAM_API_ROOT"))
+    const connection = await runPromise(connectTelegramAccount(runtime, { accountId: "default", ownerId: runtime.agentId, token, ...(apiRoot === undefined ? {} : { apiRoot }), dmPolicy: readTelegramDmPolicy(runtime.getSetting("TELEGRAM_DM_POLICY")), accountChats: new Set(), globalChats: readTelegramChatList(runtime.getSetting("TELEGRAM_ALLOWED_CHATS")), mode: "TelegramFull", autoReply: readTelegramSwitch(runtime.getSetting("TELEGRAM_AUTO_REPLY")), passive: readTelegramSwitch(runtime.getSetting("ELIZA_PASSIVE_CONNECTORS")) }))
     return new TelegramConnector(runtime, () => runPromise(connection.stop()))
   }
   override stop(): Promise<void> { return this.close() }
