@@ -319,9 +319,11 @@ export type {
   WritableGate,
 }
 
-function isFeatureFlagEnabled(feature: unknown): boolean {
+export function isFeatureFlagEnabled(feature: unknown): boolean {
   if (feature === true) return true
-  return typeof feature === "object" && feature !== null && (feature as { enabled?: unknown }).enabled !== false
+  if (typeof feature !== "object" || feature === null || Array.isArray(feature)) return false
+  const enabled = (feature as { enabled?: unknown }).enabled
+  return enabled === undefined || enabled === true
 }
 
 turnNotes.set(shellAction, (runtime, message) => confirmationNote(runtime, message, "SHELL"))
