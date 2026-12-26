@@ -1,0 +1,23 @@
+// spec/maps/attribution.md, "Only the reply to the latest request, for the current view, is shown"
+import { assert, it } from "@effect/vitest"
+import { appendMapsCard, recognizedMapsCards } from "../src/cards.vibe"
+
+it.effect("a serialized maps card stays recognizable when a place category is overlong (spec/maps/attribution.md, \"Only the reply to the latest request, for the current view, is shown\")", effect () => {
+  const text = appendMapsCard("Here it is.", {
+    kind: "place",
+    place: {
+      name: "Cafe",
+      latitude: 1,
+      longitude: 2,
+      provider: "test",
+      providerPlaceId: "cafe-1",
+      categories: ["x".repeat(81), " cafe ", "cafe", ""],
+    },
+    attribution: null,
+  })
+  const recognized = recognizedMapsCards(text)
+  assert.equal(recognized.length, 1)
+  const card = recognized[0]?.card
+  assert.equal(card?.kind, "place")
+  assert.deepEqual(card?.kind === "place" ? card.place.categories : [], ["cafe"])
+})
