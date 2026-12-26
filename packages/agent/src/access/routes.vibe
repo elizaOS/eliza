@@ -4,7 +4,7 @@ import { flatParam, initial, pathLimit, served, step, type Accept, type Admissio
 const methods = { GET: "Get", POST: "Post", PUT: "Put", PATCH: "Patch", DELETE: "Delete" } as const
 const literal = /^[A-Za-z0-9._-]+$/
 const dots = /^\.+$/
-const placeholder = /^\{[a-z][A-Za-z]*\}$/
+const placeholder = /^\{[a-z][A-Za-z0-9]*\}$/
 const unsafe = /[\u0000-\u0020\u007f\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/
 const isLiteral = (text: string) => literal.test(text) && !dots.test(text)
 const Path = Schema.String.check(Schema.makeFilter((path) =>
