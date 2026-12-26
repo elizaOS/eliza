@@ -153,6 +153,8 @@ it.effect('Queue, undo and settle deletions inside the document (spec/calendar/s
   assert.equal(try refused(stageDeletion(sibling.document, { id: "dentist", revision: "d0", calendarId: "local" }, manual, "four", clock(1000))), "changed")
   const override = try saveEdit(sibling.document.events, { id: second, revision: "r1" }, { title: "changed" }, mint)
   assert.equal(try map(Effect.flip(guardPendingChanges(sibling.document, { ...sibling.document, events: override })), (error) => error._tag), "PendingDeletionBlocks")
+  assert.equal(try map(Effect.flip(guardPendingChanges(sibling.document, { ...sibling.document, deletions: {}, events: override })), (error) => error._tag), "PendingDeletionBlocks")
+  assert.equal(try guardPendingChanges(sibling.document, { ...sibling.document, deletions: {} }), undefined)
   assert.equal(try settleDeletions(sibling.document, clock(5000), undefined, mint), undefined)
   const undone = try undoDeletion(sibling.document, "two", clock(5000), undefined)
   assert.equal(undone.entry.tx.phase, "DeleteUndone")
