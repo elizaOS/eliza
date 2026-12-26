@@ -69,6 +69,7 @@ import {
   removeCommand,
   renderDiscordInteractions,
   resetPairRateLimitStateForTesting,
+  resolveDiscordAccount,
   resolveDiscordAllowListMatch,
   resolveDiscordChannelConfig,
   resolveDiscordCommandAuthorized,
@@ -471,6 +472,37 @@ describe("Route Discord messages and commands through the account that received 
       assert.isTrue(shouldEnable({ DISCORD_API_TOKEN: "tok" }, {}))
       assert.deepStrictEqual(listDiscordAccountIds(runtime), ["default"])
       assert.strictEqual(getDiscordSettings(runtime).textChunkLimit, 2000)
+    })
+  })
+
+  it.effect("A named Discord account carries neither the default account identity nor the other accounts (spec/discord/index.md, \"Story: Route Discord messages and commands through the account that received them\")", () => effect {
+    const runtime = try makeRuntime()
+    try Effect.try(() => Object.assign(runtime.character, {
+      settings: {
+        discord: {
+          name: "Main Bot",
+          token: "main-token",
+          accounts: {
+            alt: { token: "alt-token" },
+            other: { token: "other-token" },
+            tokenless: {},
+          },
+        },
+      },
+    }))
+    const alt = try Effect.try(() => resolveDiscordAccount(runtime, "alt"))
+    const tokenless = try Effect.try(() => resolveDiscordAccount(runtime, "tokenless"))
+    const main = try Effect.try(() => resolveDiscordAccount(runtime, "default"))
+    try Effect.try(() => {
+      assert.strictEqual(alt.token, "alt-token")
+      assert.strictEqual(alt.name, undefined)
+      assert.strictEqual(alt.config.token, "alt-token")
+      assert.strictEqual("accounts" in alt.config, false)
+      assert.strictEqual(tokenless.enabled, false)
+      assert.strictEqual(tokenless.config.token, undefined)
+      assert.strictEqual(main.name, "Main Bot")
+      assert.strictEqual(main.config.token, "main-token")
+      assert.strictEqual("accounts" in main.config, false)
     })
   })
 

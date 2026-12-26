@@ -199,6 +199,12 @@ export function resolveDiscordAccount(
     guilds: { ...(multi.guilds ?? {}), ...(perAccount?.guilds ?? {}) },
     actions: { ...(multi.actions ?? {}), ...(perAccount?.actions ?? {}) },
   }
+  const configRecord = mergedConfig as Record<string, unknown>
+  delete configRecord.accounts
+  if (normalizedId !== DEFAULT_ACCOUNT_ID) {
+    if (perAccount?.name === undefined) delete configRecord.name
+    if (perAccount?.token === undefined) delete configRecord.token
+  }
   const tokenRes = resolveDiscordToken(runtime, normalizedId)
   const enabled = mergedConfig.enabled !== false && (tokenRes.token.length > 0 || tokenRes.secretToken !== undefined)
   return {
