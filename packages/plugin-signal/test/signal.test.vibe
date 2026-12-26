@@ -730,6 +730,33 @@ it.live("HTTP backend wires live WS inbound -> SSE/notices, binary getAttachment
   try Effect.try(() => tmp.cleanup())
 })
 
+it.live("Sign-out clears verification, provisioning, and privacy state from the previous account", effect () => {
+  const server = try tryPromise(() => startMockSignalServer())
+  const api = try Effect.try(() => createSignalServiceHttpApi(server.baseUrl, 5000))
+  const signal = new AbortController().signal
+  const outcome = try tryPromise(async () => {
+    await api.registerStart("+15550100", "Sms", signal)
+    await api.registerVerify("123456", signal)
+    const before = await api.updatePrivacy({ readReceipts: false, phoneNumberSharing: "nobody" }, signal)
+    await api.signOut()
+    const polling = await api.pollProvisioning(signal)
+    const verifyCode = await api.registerVerify("123456", signal).then(() => "verified", (err: unknown) => (err as { code?: string }).code ?? "failed")
+    const linkCode = await api.finishLink("Alpha Phone", signal).then(() => "linked", (err: unknown) => (err as { code?: string }).code ?? "failed")
+    const after = await api.updatePrivacy({}, signal)
+    return { before, polling, verifyCode, linkCode, after }
+  })
+  try api.close()
+  try tryPromise(() => server.close())
+  try Effect.try(() => {
+    assert.strictEqual(outcome.before.readReceipts, false)
+    assert.strictEqual(outcome.polling, false)
+    assert.strictEqual(outcome.verifyCode, "EXPIRED_CODE")
+    assert.strictEqual(outcome.linkCode, "LINK_PENDING")
+    assert.strictEqual(outcome.after.readReceipts, true)
+    assert.strictEqual(outcome.after.phoneNumberSharing, "contacts")
+  })
+})
+
 it.effect("Wire protobuf round-trips, AttachmentPointer decode, real X25519 DH, safety numbers, and loopback auth", effect () => {
   const k1 = try Effect.try(() => generateEphemeralX25519())
   const k2 = try Effect.try(() => generateEphemeralX25519())
