@@ -1208,6 +1208,34 @@ it.effect('Apply color updates alongside textEdit and authoredEdit and require e
   ])
 })
 
+it.effect('Refuse an update carrying two edit forms and change nothing (spec/notes/records.md, "Every commit advances the revision once, and a replacement needs the revision it was read at")', effect () => {
+  const f = fixture()
+  const notes = notesOver(f)
+  const made = try notes.create({ content: "Groceries\n- milk" })
+  const id = made.value.note.id
+  assert.equal(try code(notes.update({ id }, { textEdit: { field: "body", oldText: "milk", newText: "oat milk" }, title: "Shopping" }, made.snapshot.revision)), "NOTES_VALIDATION_FAILED")
+  assert.equal(try code(notes.update({ id }, { textEdit: { field: "body", oldText: "milk", newText: "oat milk" }, content: "Shopping\n- oat milk" })), "NOTES_VALIDATION_FAILED")
+  assert.equal(try code(notes.update({ id }, { authoredEdit: { field: "checklist", action: "append", text: "eggs" }, content: "Groceries\n- milk\n- eggs" }, made.snapshot.revision)), "NOTES_VALIDATION_FAILED")
+  assert.equal(try code(notes.update({ id }, { content: "Shopping\n- milk", title: "Errands" }, made.snapshot.revision)), "NOTES_VALIDATION_FAILED")
+  const after = try notes.snapshot()
+  assert.deepEqual([after.revision, after.notes[0]?.title, after.notes[0]?.body], [made.snapshot.revision, "Groceries", "\n- milk"])
+  const single = try notes.update({ id }, { textEdit: { field: "body", oldText: "milk", newText: "oat milk" }, color: "green" }, made.snapshot.revision)
+  assert.deepEqual([single.value.body, single.value.color], ["\n- oat milk", "green"])
+})
+it.effect('Apply content together with format, and format on its own, as one replacement form (spec/notes/records.md, "Every commit advances the revision once, and a replacement needs the revision it was read at")', effect () => {
+  const f = fixture()
+  const notes = notesOver(f)
+  const made = try notes.create({ content: "Groceries\n- milk" })
+  const id = made.value.note.id
+  // content+format is one replacement form: applyPatch stores the new
+  // format and takes title/body from the content, so neither is dropped.
+  const both = try notes.update({ id }, { content: "Shopping\n- oat milk", format: { kind: "text", data: { source: "device-a" } } }, made.snapshot.revision)
+  assert.deepEqual([both.value.title, both.value.body, both.value.format?.kind], ["Shopping", "\n- oat milk", "text"])
+  // format on its own replaces only the format; title/body stand.
+  const formatOnly = try notes.update({ id }, { format: { kind: "text", data: { source: "device-b" } } }, both.snapshot.revision)
+  assert.deepEqual([formatOnly.value.title, formatOnly.value.body, formatOnly.value.format?.kind], ["Shopping", "\n- oat milk", "text"])
+})
+
 it.effect('NOTES_RESTORE uses tiered lookup so an exact title beats a substring match and checklist items are searchable (spec/notes/trash.md, "Story: Recover a deleted note")', effect () => {
   const f = fixture()
   const notes = notesOver(f)
