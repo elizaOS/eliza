@@ -21,6 +21,7 @@ import {
   type MaybeXReadKind,
   type XEngageVerb as SpecXEngageVerb,
 } from "../gen/x__engagement.effect.vibe"
+import { readXConfigWord, readXHandleWord, readXIdentifierWord } from "./identifier-words.vibe"
 import { xServiceKey } from "./service.vibe"
 import { SearchMode } from "./types.vibe"
 
@@ -82,7 +83,7 @@ export function modelClassForXOp(op: XOp): ActionModelClass {
 
 function normalizeXOp(params: Record<string, unknown>): XOp {
   const candidate = typeof params.action === "string" ? params.action : params.op
-  const raw = typeof candidate === "string" ? candidate.trim().toLowerCase() : ""
+  const raw = readXConfigWord(candidate, X_SUPPORTED_OPS)
   const found = X_SUPPORTED_OPS.find((item) => item === raw)
   return found ?? "status"
 }
@@ -91,6 +92,10 @@ function maybeText(value: MaybeText): string | undefined {
   if (value.tag !== "SomeText") return undefined
   const trimmed = value.given.trim()
   return trimmed.length > 0 ? trimmed : undefined
+}
+
+function maybeIdentifierText(value: MaybeText, limit: number): string | undefined {
+  return value.tag === "SomeText" ? readXIdentifierWord(value.given, limit) : undefined
 }
 
 function maybeInt(value: MaybeInt): number | undefined {
@@ -102,10 +107,7 @@ function maybeReadKind(value: MaybeXReadKind): XReadKind {
 }
 
 function strParam(params: Record<string, unknown>, key: string): string | undefined {
-  const value = params[key]
-  if (typeof value !== "string") return undefined
-  const trimmed = value.trim()
-  return trimmed.length > 0 ? trimmed : undefined
+  return readXIdentifierWord(params[key], 512)
 }
 
 function refusedResult(op: XOp, code: string, message: string): Refused {
@@ -146,17 +148,17 @@ async function runReadAction(
 ): Promise<Handled<readonly []> | Refused> {
   const service = serviceOf(runtime, xServiceKey)
   if (!service) return refusedResult("read", "X_SERVICE_UNAVAILABLE", "X service is not running.")
-  const accountId = maybeText(input.accountId)
+  const accountId = maybeIdentifierText(input.accountId, 128)
   const kind = maybeReadKind(input.readKind)
   const rawLimit = maybeInt(input.limit)
   const limit = xBoundedWindowCount(
     rawLimit !== undefined && rawLimit > 0 ? Math.floor(rawLimit) : 10,
     25,
   )
-  const cursor = maybeText(input.cursor)
+  const cursor = maybeIdentifierText(input.cursor, 512)
   try {
     if (kind === "post") {
-      const targetId = maybeText(input.targetId)
+      const targetId = maybeIdentifierText(input.targetId, 128)
       if (!targetId) return refusedResult("read", "X_TARGET_REQUIRED", "targetId is required.")
       const postService = await service.getPostService(accountId)
       const post = await postService.getPost(targetId, runtime.agentId)
@@ -171,7 +173,7 @@ async function runReadAction(
       return { text: JSON.stringify(compact), data: { post: compact }, filed: [] }
     }
     if (kind === "profile") {
-      const username = maybeText(input.username)
+      const username = input.username.tag === "SomeText" ? readXHandleWord(input.username.given) : undefined
       if (!username) return refusedResult("read", "X_USERNAME_REQUIRED", "username is required.")
       const targets = await service.resolveConnectorTargets(username, accountId)
       return { text: JSON.stringify(targets), data: { profiles: targets }, filed: [] }
@@ -202,7 +204,7 @@ async function runReadAction(
       }
     }
     if (kind === "dms") {
-      const conversationId = maybeText(input.conversationId)
+      const conversationId = maybeIdentifierText(input.conversationId, 128)
       const memories = await service.fetchDirectMessagesForAccount(accountId, {
         limit,
         conversationId,
@@ -274,7 +276,7 @@ export const xAction: Action = defineAction(xConnectorAction, {
       const service = serviceOf(runtime, xServiceKey)
       if (!service) return refusedResult("status", "X_SERVICE_UNAVAILABLE", "X service is not running.")
       try {
-        const status = await service.getAccountStatus(maybeText(given.accountId))
+        const status = await service.getAccountStatus(maybeIdentifierText(given.accountId, 128))
         return {
           text: `X(${status.accountId}): mode=${status.authMode} configured=${status.configured} connected=${status.connected} dryRun=${status.dryRun} dm=${status.dmPolicy}`,
           data: { status },
@@ -290,7 +292,7 @@ export const xAction: Action = defineAction(xConnectorAction, {
       const text = given.text.trim()
       if (!text) return refusedResult("post", "X_TEXT_REQUIRED", "Post text is required.")
       try {
-        const post = await service.createPostForAccount(maybeText(given.accountId), {
+        const post = await service.createPostForAccount(maybeIdentifierText(given.accountId, 128), {
           text,
           checkDuplicate: true,
         })
@@ -302,13 +304,13 @@ export const xAction: Action = defineAction(xConnectorAction, {
     Reply: async (given, { runtime }) => {
       const service = serviceOf(runtime, xServiceKey)
       if (!service) return refusedResult("reply", "X_SERVICE_UNAVAILABLE", "X service is not running.")
-      const targetId = given.targetId.trim()
+      const targetId = readXIdentifierWord(given.targetId, 128) ?? ""
       const text = given.text.trim()
       if (!targetId || !text) {
         return refusedResult("reply", "X_PARAMS_REQUIRED", "targetId and text are required for reply.")
       }
       try {
-        const post = await service.createPostForAccount(maybeText(given.accountId), { text, inReplyTo: targetId })
+        const post = await service.createPostForAccount(maybeIdentifierText(given.accountId, 128), { text, inReplyTo: targetId })
         return { text: `Replied ${post.id} -> ${targetId}`, data: { post }, filed: [] }
       } catch (error) {
         return refusedResult("reply", "X_ACTION_FAILED", error instanceof Error ? error.message : String(error))
@@ -317,13 +319,13 @@ export const xAction: Action = defineAction(xConnectorAction, {
     Quote: async (given, { runtime }) => {
       const service = serviceOf(runtime, xServiceKey)
       if (!service) return refusedResult("quote", "X_SERVICE_UNAVAILABLE", "X service is not running.")
-      const targetId = given.targetId.trim()
+      const targetId = readXIdentifierWord(given.targetId, 128) ?? ""
       const text = given.text.trim()
       if (!targetId || !text) {
         return refusedResult("quote", "X_PARAMS_REQUIRED", "targetId and text are required for quote.")
       }
       try {
-        const post = await service.createPostForAccount(maybeText(given.accountId), {
+        const post = await service.createPostForAccount(maybeIdentifierText(given.accountId, 128), {
           text,
           quotedPostId: targetId,
         })
@@ -336,8 +338,8 @@ export const xAction: Action = defineAction(xConnectorAction, {
       const service = serviceOf(runtime, xServiceKey)
       if (!service) return refusedResult("dm", "X_SERVICE_UNAVAILABLE", "X service is not running.")
       const text = given.text.trim()
-      const recipientId = maybeText(given.recipientId)
-      const conversationId = maybeText(given.conversationId)
+      const recipientId = maybeIdentifierText(given.recipientId, 128)
+      const conversationId = maybeIdentifierText(given.conversationId, 128)
       if (!text || (!recipientId && !conversationId)) {
         return refusedResult(
           "dm",
@@ -346,7 +348,7 @@ export const xAction: Action = defineAction(xConnectorAction, {
         )
       }
       try {
-        const sent = await service.sendDirectMessageForAccount(maybeText(given.accountId), {
+        const sent = await service.sendDirectMessageForAccount(maybeIdentifierText(given.accountId, 128), {
           participantId: recipientId,
           conversationId,
           text,
@@ -362,7 +364,7 @@ export const xAction: Action = defineAction(xConnectorAction, {
     Engage: async (given, { runtime }) => {
       const service = serviceOf(runtime, xServiceKey)
       if (!service) return refusedResult("engage", "X_SERVICE_UNAVAILABLE", "X service is not running.")
-      const targetId = given.targetId.trim()
+      const targetId = readXIdentifierWord(given.targetId, 128) ?? ""
       const verb = ENGAGE_VERB_WIRE[given.verb]
       if (!targetId) {
         return refusedResult(
@@ -372,7 +374,7 @@ export const xAction: Action = defineAction(xConnectorAction, {
         )
       }
       try {
-        const res = await service.engageTweetForAccount(maybeText(given.accountId), { verb, targetId })
+        const res = await service.engageTweetForAccount(maybeIdentifierText(given.accountId, 128), { verb, targetId })
         if (!res.ok) return refusedResult("engage", "X_ENGAGE_REFUSED", res.reason ?? "Engagement refused.")
         return {
           text: `X.${verb} ${targetId}${res.alreadyEngaged ? " (already)" : res.dryRun ? " (dry-run)" : ""}`,

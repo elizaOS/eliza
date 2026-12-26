@@ -8,6 +8,7 @@ import {
 } from "@elizaos/core"
 import { instances as xSettings, Schemas, xAccessSecret, xAccessToken, xAppKey, xAppSecret } from "../gen/x.effect.vibe"
 import { buildPromotedXActions } from "./actions.vibe"
+import { readXConfigWord } from "./identifier-words.vibe"
 import { createXConnectorAccountProvider } from "./auth.vibe"
 import { xContextProvider, xIdentityProvider } from "./providers.vibe"
 import { xRoutes } from "./routes.vibe"
@@ -62,7 +63,7 @@ export function readXAccountConfig(runtime: IAgentRuntime): XAccount | undefined
   const accessSecret = runtime.getSecret(xAccessSecret.instance, Schemas.SecretXCredential)
   if (accessToken === undefined || appKey === undefined || appSecret === undefined || accessSecret === undefined) return undefined
   const dmSetting = runtime.getSetting("TWITTER_DM_POLICY")
-  const dm = typeof dmSetting === "string" ? dmSetting.trim().toLowerCase() : undefined
+  const dm = readXConfigWord(dmSetting, ["open", "pairing", "allowlist", "disabled"])
   const flag = (key: string) => parseBooleanValue(runtime.getSetting(key), explicitBoolean)
   return {
     binding: { accountId: "default", epoch: 1, auth: "XEnvironment" },
@@ -83,6 +84,7 @@ export function readXAccountConfig(runtime: IAgentRuntime): XAccount | undefined
 export default XPlugin
 
 export * from "./actions.vibe"
+export * from "./identifier-words.vibe"
 export * from "./auth.vibe"
 export * from "./client.vibe"
 export * from "./limits-and-text.vibe"

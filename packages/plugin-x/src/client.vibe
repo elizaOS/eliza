@@ -8,6 +8,7 @@ import {
   parseIsoTimestampSec,
   quoteTweetText,
 } from "./limits-and-text.vibe"
+import { readXHandleWord } from "./identifier-words.vibe"
 import {
   assertPublicXEndpoint,
   classifyTwitterError,
@@ -539,7 +540,7 @@ export class XApiClient {
   }
 
   async getProfile(username: string): Promise<TwitterProfile | null> {
-    const handle = username.replace(/^@/u, "").trim()
+    const handle = readXHandleWord(username) ?? ""
     if (!handle) return null
     try {
       const raw: RawUserV2 | undefined = this.apiBaseUrl

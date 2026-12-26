@@ -44,6 +44,7 @@ import {
   sealXCredential,
 } from "./auth.vibe"
 import { XApiClient } from "./client.vibe"
+import { readXHandleWord, readXIdentifierWord } from "./identifier-words.vibe"
 import {
   getEpochMs,
   quoteThreadFirstChunkMaxLength,
@@ -1158,7 +1159,7 @@ export class XService extends Service {
     accountId?: string,
   ): Promise<{ readonly profile: TwitterProfile; readonly recentTweets: readonly Tweet[] } | null> {
     const handle = await this.getAccountHandle(accountId)
-    const cleaned = usernameOrId.replace(/^@/u, "").trim()
+    const cleaned = readXHandleWord(usernameOrId) ?? ""
     if (!cleaned) return null
     const profile = await handle.api.queue.add(
       () => handle.api.getProfile(cleaned),
@@ -1176,7 +1177,7 @@ export class XService extends Service {
     query: string,
     accountId?: string,
   ): Promise<readonly { readonly id: string; readonly username: string; readonly name: string }[]> {
-    const cleaned = query.replace(/^@/u, "").trim()
+    const cleaned = readXHandleWord(query) ?? ""
     if (!cleaned) return []
     const handle = await this.getAccountHandle(accountId)
     const profile = await handle.api.queue.add(
@@ -1198,12 +1199,14 @@ export class XService extends Service {
           for (const entry of parsed) {
             if (entry && typeof entry === "object" && "accountId" in entry) {
               const id = (entry as { accountId?: unknown }).accountId
-              if (typeof id === "string" && id.trim()) ids.add(id.trim())
+              const cleanId = readXIdentifierWord(id, 128)
+              if (cleanId !== undefined) ids.add(cleanId)
             }
           }
         } else if (parsed && typeof parsed === "object") {
           for (const key of Object.keys(parsed as Record<string, unknown>)) {
-            if (key.trim()) ids.add(key.trim())
+            const cleanKey = readXIdentifierWord(key, 128)
+            if (cleanKey !== undefined) ids.add(cleanKey)
           }
         }
       } catch {

@@ -28,6 +28,7 @@ import {
   type Event as XCursorEvent,
   type XCursor,
 } from "../gen/x.effect.vibe"
+import { readXIdentifierWord, readXProtectiveWord } from "./identifier-words.vibe"
 import * as From from "./senders.auth.vibe"
 import {
   apply as applyThread,
@@ -353,12 +354,12 @@ effect function handleInboundDmEvent(
   ) {
     return
   }
-  const settledKey = `${cache}/dm_settled/${event.id}`
+  const settledKey = `${cache}/dm_settled/${readXProtectiveWord(event.id) ?? event.id}`
   if (try tryPromise(() => runtime.getCache<string>(settledKey))) return
   const group = (event.participant_ids?.length ?? 0) > 2
   const conversation = event.dm_conversation_id ?? ""
   const scope = group ? "XGroupDm" : "XOneToOne"
-  const allowlisted = config.allowedSenders.has(sender)
+  const allowlisted = readXIdentifierWord(sender, 128) !== undefined && config.allowedSenders.has(sender)
   let decision = xDmDecision(scope, config.dmMode, allowlisted, false, conversation)
   if (decision === "XPairDm") {
     const pairing = try tryPromise(() => checkPairingAllowed(runtime, { channel: "x", senderId: sender }))

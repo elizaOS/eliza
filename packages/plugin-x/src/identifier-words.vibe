@@ -1,0 +1,75 @@
+// spec/x/index.md, "Direct requests, discovered items and autonomous actions use their own policy gates"; spec/x/auth.md, "Writes never retry and credentials stay confined to verified endpoints and matching OAuth state"; spec/x/index.md, "Story: Read recent X direct messages without replaying old messages on first connection"
+//
+// One shared reader for the X identifier words every plugin-x site
+// binds: the account a request acts under, the post, user, recipient
+// and conversation a mutation or direct message targets, the handle a
+// profile lookup names, the pagination cursor, the sender an allowlist
+// or pairing decision grants, the provider receipt a write is
+// confirmed by, and the OAuth flow, state, code and verifier words a
+// callback is bound to. Their producers issue them clean (shipped
+// spellings: "default", "12345", "42", "@alice", "alice"), and clean
+// words pass through unchanged. What was not shipped is respelling: a
+// padded or NBSP-padded account, target, recipient or receipt trimmed
+// into the clean word, a blank-ish account into no account at all, a
+// padded handle sent as "@alice" or folded from "@ alice", a padded
+// OAuth state trimmed into the stored clean state with a padded code
+// accepted beside it, and a respelled settled-message identifier
+// keying a fresh journal entry instead of the settled one. Granting
+// and confirmation words therefore read exact-literal only through
+// this reader and a refused word is refused rather than cleaned into
+// the clean word. The settled-message key is the one protective site:
+// it folds respelling so a respelled repeat still hits the settled
+// entry, and never grants anything. Configured policy, auth-mode and
+// operation words keep their shipped ASCII-space padding and ASCII
+// case fold (" DISABLED " is a shipped spelling) but no other
+// respelling: a tab-, newline- or NBSP-padded "open" no longer
+// grants. Descriptive text (post, reply, quote and DM bodies, search
+// queries, display names) and credential secrets are not identifier
+// words and are untouched.
+// eslint-disable-next-line no-control-regex -- X identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readXIdentifierWord(value: unknown, limit: number): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value === "" || value.length > limit || refusedIdentifierCharacter.test(value)) return undefined
+  return value
+}
+
+export function xIdentifierWordsValid(
+  identifiers: readonly (readonly [string | undefined, number])[],
+): boolean {
+  return identifiers.every(
+    ([value, limit]) => value === undefined || readXIdentifierWord(value, limit) === value,
+  )
+}
+
+// A handle is named exactly, with at most one leading "@": no padding
+// and no "@ alice" or "@@alice" respelling is folded into the clean
+// handle. Returns the bare handle the provider is queried by.
+export function readXHandleWord(value: unknown): string | undefined {
+  const word = readXIdentifierWord(value, 16)
+  if (word === undefined) return undefined
+  const bare = word.startsWith("@") ? word.slice(1) : word
+  return /^[A-Za-z0-9_]{1,15}$/.test(bare) ? bare : undefined
+}
+
+// Configured words keep only their shipped fold: ASCII-space padding
+// and ASCII case. Any other respelling is refused, never cleaned
+// into the granting word.
+export function readXConfigWord(
+  value: unknown,
+  allowed: readonly string[],
+): string | undefined {
+  if (typeof value !== "string") return undefined
+  const folded = value.replace(/^ +| +$/gu, "").replace(/[A-Z]/gu, (ch) => ch.toLowerCase())
+  return allowed.includes(folded) ? folded : undefined
+}
+
+// Protective only: folds padding and invisible respelling so a
+// respelled repeat still hits the settled entry. A blank-ish word
+// folds to nothing and the caller falls back to the exact word.
+export function readXProtectiveWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const folded = value.replace(/[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/gu, "")
+  return folded === "" ? undefined : folded
+}
