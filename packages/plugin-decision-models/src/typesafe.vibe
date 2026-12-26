@@ -73,6 +73,15 @@ export function createTypeSafeJevAdapter(options: TypeSafeJevAdapterOptions): De
   const defaultTimeoutMs = options.defaultTimeoutMs ?? DEFAULT_DECISION_TIMEOUT_MS
 
   const decideEffect = effect (params: DecisionParams): DecisionResult!DecisionModelFailed => {
+    if (params.signal?.aborted) {
+      throw new DecisionModelFailed({
+        provider: TYPESAFE_DECISION_PROVIDER,
+        stage: "timeout",
+        status: 0,
+        detail: "Decision request was aborted before evaluation.",
+        retryable: false,
+      })
+    }
     if (typeof options.apiKey === "string" && options.apiKey.trim() === "") {
       throw new DecisionModelFailed({
         provider: TYPESAFE_DECISION_PROVIDER,

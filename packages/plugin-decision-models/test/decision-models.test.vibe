@@ -681,6 +681,28 @@ describe("Validation, fail-open, origin safety, and calibrated mock", () => {
     )
     assert.strictEqual(aborted.ok, false)
   })
+
+  it.live("settles a pre-aborted decision as cancelled before config and admission checks", () => effect {
+    const controller = makeAbortController()
+    controller.abort("caller cancelled")
+    let fetches = 0
+    const countingFetch: typeof fetch = async () => {
+      fetches += 1
+      return makeJsonResponse({ answers: { q1: { noul: 1 } } })
+    }
+    // Empty questions would fail admission, and the Cloudflare account id
+    // is missing config: the observed abort must win over both.
+    const clef = createCloudflareClefAdapter({ accountId: "", apiToken: "cf-tok", fetchFn: countingFetch })
+    const jev = createTypeSafeJevAdapter({ apiKey: "ts-key", fetchFn: countingFetch })
+    const params: DecisionParams = { state: {}, questions: {}, signal: controller.signal }
+    const clefError = try runAsync(() => expectRejects(() => clef.decide(params)))
+    const jevError = try runAsync(() => expectRejects(() => jev.decide(params)))
+    try Effect.try(() => {
+      assert.isTrue(clefError.includes("aborted before evaluation"))
+      assert.isTrue(jevError.includes("aborted before evaluation"))
+      assert.strictEqual(fetches, 0)
+    })
+  })
 })
 
 describe("AgentRuntime ModelType.DECISION end-to-end SecretSwap and PII boundary", () => {

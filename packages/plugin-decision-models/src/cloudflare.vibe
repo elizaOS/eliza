@@ -92,6 +92,15 @@ export function createCloudflareClefAdapter(options: CloudflareClefAdapterOption
     : `@cf/cloudflare/${rawDefaultModel.trim() || DEFAULT_CLOUDFLARE_CLEF_MODEL}`
 
   const decideEffect = effect (params: DecisionParams): DecisionResult!DecisionModelFailed => {
+    if (params.signal?.aborted) {
+      throw new DecisionModelFailed({
+        provider: CLOUDFLARE_DECISION_PROVIDER,
+        stage: "timeout",
+        status: 0,
+        detail: "Decision request was aborted before evaluation.",
+        retryable: false,
+      })
+    }
     if (accountId === "") {
       throw new DecisionModelFailed({
         provider: CLOUDFLARE_DECISION_PROVIDER,
