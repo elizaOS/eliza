@@ -183,7 +183,8 @@ export function revalidateWorkflowApprovalNotice<Run, Review>(notice: SuspendedA
   return settled(revalidateApprovalNotice(notice, reads, valid, signal, now))
 }
 
-schema Status { status: string }
+const StatusText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
+schema Status { status: StatusText }
 schema Presentation { protocol: number }
 schema Route { scope: string; origin: string; ownerId: string; agentId: string; workflowId: string; runId: string; versionId: string }
 schema Suspended { id: string; bindingHash: string; expiresAt: number; route: Route }
