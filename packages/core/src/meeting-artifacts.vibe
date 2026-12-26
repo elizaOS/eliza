@@ -301,6 +301,25 @@ function mediaUrlIsContentAddressed(url: string): boolean {
   return /^\/api\/media\/[a-f0-9]{16,64}\.[a-z0-9]+$/i.test(url)
 }
 
+function optionalTimestampMs(
+  value: unknown,
+  path: string,
+  errors: string[],
+): number | undefined {
+  if (value === undefined) return undefined
+  const ms = typeof value === "string" ? Date.parse(value) : Number.NaN
+  if (!Number.isFinite(ms)) {
+    errors.push(`${path} must be a valid timestamp`)
+    return undefined
+  }
+  return ms
+}
+
+function silentTimestampMs(value: unknown): number | undefined {
+  const ms = typeof value === "string" ? Date.parse(value) : Number.NaN
+  return Number.isFinite(ms) ? ms : undefined
+}
+
 function validateMeetingMetadata(meeting: unknown, errors: string[]): void {
   if (!isObjectRecord(meeting)) {
     errors.push("meeting must be an object")
@@ -325,6 +344,11 @@ function validateMeetingMetadata(meeting: unknown, errors: string[]): void {
         "meeting.consent.state",
         errors,
       )
+      optionalTimestampMs(
+        consent.grantedAt,
+        "meeting.consent.grantedAt",
+        errors,
+      )
     }
     const retentionPolicy = meeting.retentionPolicy
     if (!isObjectRecord(retentionPolicy)) {
@@ -335,6 +359,23 @@ function validateMeetingMetadata(meeting: unknown, errors: string[]): void {
       }
       if (typeof retentionPolicy.retainTranscript !== "boolean") {
         errors.push("meeting.retentionPolicy.retainTranscript must be boolean")
+      }
+      const expiresAtMs = optionalTimestampMs(
+        retentionPolicy.expiresAt,
+        "meeting.retentionPolicy.expiresAt",
+        errors,
+      )
+      const meetingEndMs =
+        silentTimestampMs(meeting.endedAt)
+        ?? silentTimestampMs(meeting.startedAt)
+      if (
+        expiresAtMs !== undefined
+        && meetingEndMs !== undefined
+        && expiresAtMs < meetingEndMs
+      ) {
+        errors.push(
+          "meeting.retentionPolicy.expiresAt must not be before the meeting ends",
+        )
       }
     }
   }
@@ -596,6 +637,25 @@ export function validateMeetingArtifact(
     if (!isNumber(row.confidence) || row.confidence < 0 || row.confidence > 1) {
       errors.push(`entityBindings[${index}].confidence must be in [0,1]`)
     }
+    const deletedAtMs = optionalTimestampMs(
+      row.deletedAt,
+      `entityBindings[${index}].deletedAt`,
+      errors,
+    )
+    if (row.status === "deleted" && row.deletedAt === undefined) {
+      errors.push(
+        `entityBindings[${index}].deletedAt is required when status is deleted`,
+      )
+    }
+    if (
+      row.status !== "deleted"
+      && row.deletedAt !== undefined
+      && deletedAtMs !== undefined
+    ) {
+      errors.push(
+        `entityBindings[${index}].deletedAt is only allowed when status is deleted`,
+      )
+    }
   })
 
   validateTranscriptSpans({ rows: spans, streamIds, speakerIds, participantIds, errors })
@@ -610,6 +670,9 @@ export function validateMeetingArtifact(
         `${key}[${index}].transcriptSpanIds`,
         errors,
       )
+      if (key === "actionItems") {
+        optionalTimestampMs(row.dueAt, `${key}[${index}].dueAt`, errors)
+      }
     })
   }
 
@@ -635,6 +698,18 @@ export function validateMeetingArtifact(
       )
     }
   })
+
+  if (value.provenance !== undefined) {
+    if (!isObjectRecord(value.provenance)) {
+      errors.push("provenance must be an object")
+    } else {
+      optionalTimestampMs(
+        value.provenance.createdAt,
+        "provenance.createdAt",
+        errors,
+      )
+    }
+  }
 
   return { valid: errors.length === 0, errors }
 }
