@@ -350,7 +350,13 @@ module edge {
       /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/,
     )
     if (numberMatch) {
-      return leadingWhitespace + numberMatch[0].length
+      const after = value[numberMatch[0].length]
+      if (after === undefined) {
+        return final ? leadingWhitespace + numberMatch[0].length : null
+      }
+      return isJsonValueDelimiter(after)
+        ? leadingWhitespace + numberMatch[0].length
+        : null
     }
     return null
   }

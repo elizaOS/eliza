@@ -63,3 +63,48 @@ it("ordered ResponseSkeletonStreamExtractor does not treat identifier prefixes o
   extractor.flush()
   assert.strictEqual(streamed.join(""), "")
 })
+
+it("ordered ResponseSkeletonStreamExtractor consumes number value spans followed by delimiters", () => {
+  for (const [literal, expected] of [
+    ["123", "hello world"],
+    ["0.5", "half"],
+    ["-42", "negative"],
+    ["1.5e3", "scientific"],
+  ] as const) {
+    const streamed: string[] = []
+    const extractor = orderedExtractor("n", "number", streamed)
+    extractor.push(`{"n":${literal},"text":"${expected}"}`)
+    assert.strictEqual(streamed.join(""), expected)
+    extractor.flush()
+    assert.strictEqual(extractor.getValidatedFields().get("text"), expected)
+
+    const boundaryStreamed: string[] = []
+    const boundaryExtractor = orderedExtractor("n", "number", boundaryStreamed)
+    boundaryExtractor.push(`{"n":${literal}`)
+    boundaryExtractor.push(`,"text":"${expected}"}`)
+    assert.strictEqual(boundaryStreamed.join(""), expected)
+    boundaryExtractor.flush()
+    assert.strictEqual(boundaryExtractor.getValidatedFields().get("text"), expected)
+
+    const splitStreamed: string[] = []
+    const splitExtractor = orderedExtractor("n", "number", splitStreamed)
+    const payload = `{"n": ${literal} ,"text":"${expected}"}`
+    for (const ch of payload) {
+      splitExtractor.push(ch)
+    }
+    splitExtractor.flush()
+    assert.strictEqual(splitStreamed.join(""), expected)
+    assert.strictEqual(splitExtractor.getValidatedFields().get("text"), expected)
+  }
+})
+
+it("ordered ResponseSkeletonStreamExtractor does not treat identifier prefixes or incomplete numbers as complete values", () => {
+  for (const literal of ["12ish", "1e", "1.", "01"]) {
+    const streamed: string[] = []
+    const extractor = orderedExtractor("n", "number", streamed)
+    extractor.push(`{"n":${literal},"text":"must-not-stream"}`)
+    assert.strictEqual(streamed.join(""), "")
+    extractor.flush()
+    assert.strictEqual(streamed.join(""), "")
+  }
+})
