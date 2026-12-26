@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { decodeMailPreview } from "../src/mailbox/preview.vibe"
+
+describe("decodeMailPreview colon and comma entities", () => {
+  it.effect("reads a colon or comma entity as the punctuation it shows", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(decodeMailPreview("a&colon;b&comma;c"), "a:b,c")
+      assert.strictEqual(decodeMailPreview("a&amp;b"), "a&b")
+    })
+  })
+})
