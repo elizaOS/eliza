@@ -20,11 +20,22 @@ export interface ViewActionHandoff {
     installationId: string
   }
 }
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/
+
 function readOwnValue(value: unknown, key: string): unknown {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return undefined
   }
-  return Object.getOwnPropertyDescriptor(value, key)?.value
+  const desc = Object.getOwnPropertyDescriptor(value, key)
+  return desc && Object.hasOwn(desc, "value") ? desc.value : undefined
+}
+
+function sanitizeSafeViewPath(value: string | undefined): string | undefined {
+  if (!value || CONTROL_CHAR_PATTERN.test(value)) return undefined
+  if (!value.startsWith("/") || value.startsWith("//") || value.startsWith("/\\")) {
+    return undefined
+  }
+  return value
 }
 
 effect function findViewActionHandoff(
@@ -32,6 +43,9 @@ effect function findViewActionHandoff(
 ): (ViewActionHandoff | null)!Foreign {
   if (!Array.isArray(actionResults)) return null
   for (let index = actionResults.length - 1; index >= 0; index--) {
+    if (!Object.hasOwn(actionResults, index)) {
+      continue
+    }
     const result = actionResults[index]
     if (readOwnValue(result, "success") !== true) {
       continue
@@ -65,9 +79,11 @@ effect function findViewActionHandoff(
       && viewId
     ) {
       const actionUrl = asNonEmptyString(readOwnValue(values, "url"))
-      const declaredViewPath = asNonEmptyString(readOwnValue(values, "viewPath"))
+      const declaredViewPath = sanitizeSafeViewPath(
+        asNonEmptyString(readOwnValue(values, "viewPath")),
+      )
 
-      const viewPath = isBrowserWorkspaceHandoff && actionUrl
+      const viewPath = isBrowserWorkspaceHandoff && actionUrl && !CONTROL_CHAR_PATTERN.test(actionUrl)
         ? `/browser?browse=${try foreignSync(() => encodeURIComponent(actionUrl))}`
         : declaredViewPath
       const subview = asNonEmptyString(readOwnValue(values, "subview"))
@@ -97,26 +113,26 @@ effect function findViewActionHandoff(
         ) {
           continue
         }
-        navigationBinding = {
+        navigationBinding = Object.freeze({
           requestId,
           clientId,
           installationId,
           viewId,
-          viewType: "gui",
-        }
+          viewType: "gui" as const,
+        })
       }
-      return {
+      return Object.freeze({
         viewId,
         ...(viewPath ? { viewPath } : {}),
         ...(subview ? { subview } : {}),
         ...(readOwnValue(values, "completedActionDelivered") === true
-          ? { completedActionDelivered: true }
+          ? { completedActionDelivered: true as const }
           : {}),
         ...(completedActionHandoffId ? { completedActionHandoffId } : {}),
         ...(navigationBinding
-          ? { navigationPrepared: true, navigationBinding }
+          ? { navigationPrepared: true as const, navigationBinding }
           : {}),
-      }
+      })
     }
   }
   return null
