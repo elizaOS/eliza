@@ -114,7 +114,10 @@ export effect function currentPhotoGraphIndex() {
   return try index.get()
 }
 
-export effect function indexPhotoGraphAsset(access: PhotoAccess, assetId: string) {
+export effect function indexPhotoGraphAsset(askedAccess: PhotoAccess, assetId: string) {
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const cleanAccess = askedAccess.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+  const access = (["PhotosAuthorized", "PhotosLimited", "PhotosDenied"].includes(cleanAccess) ? cleanAccess : askedAccess) as PhotoAccess
   const index = try Machine
   return index.send({ type: "indexAsset", access, assetId }) catch effect () => {
     throw new PhotoGraphRefused({
@@ -159,8 +162,11 @@ export effect function receivePhotoGraphEvent(input: unknown) {
 export effect function scanDeviceScreenshots(
   limit = 250,
   port: PhotoGraphPlugin = PhotoGraph,
-  access: PhotoAccess = "PhotosAuthorized",
+  askedAccess: PhotoAccess = "PhotosAuthorized",
 ) {
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const cleanAccess = askedAccess.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+  const access = (["PhotosAuthorized", "PhotosLimited", "PhotosDenied"].includes(cleanAccess) ? cleanAccess : askedAccess) as PhotoAccess
   if (!Number.isSafeInteger(limit) || !mayScanPhotos(access, limit)) {
     throw new PhotoGraphRefused({
       reason: access === "PhotosDenied"

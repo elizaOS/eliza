@@ -1,0 +1,18 @@
+import { assert, describe, it } from "@effect/vitest"
+import { indexPhotoGraphAsset, photoGraphMachine, scanDeviceScreenshots } from "../src/bridge.vibe"
+
+describe("photo graph zero-width access", () => {
+  it.effect("scans and indexes under the photo access its zero-width characters hide", effect () => {
+    const port = {
+      scanScreenshots: async () => ({
+        totalAssets: 10, scannedAssets: 10, newlyIndexed: 2, statusText: "Scanned",
+      }),
+    }
+    const asked = "Photos\u200bAuthorized\u2066\u2069\u206a\ufe0f"
+    provide photoGraphMachine() {
+      try indexPhotoGraphAsset(asked as never, "asset-a")
+    }
+    const scanned = try scanDeviceScreenshots(50, port as never, asked as never)
+    try Effect.try(() => assert.strictEqual(scanned.newlyIndexed, 2))
+  })
+})
