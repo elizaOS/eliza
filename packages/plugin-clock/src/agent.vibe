@@ -114,8 +114,12 @@ type TimerOp = "pause" | "resume" | "add_time" | "reset" | "cancel" | "dismiss"
 
 function timerTarget(timers: readonly Timer[], target: TimerTarget, op: TimerOp): Timer | undefined {
   const id = givenInt(target.id)
-  if (id !== undefined) return timers.find((timer) => timer.id === id)
   const label = givenText(target.label)?.toLowerCase()
+  if (id !== undefined) {
+    const named = timers.find((timer) => timer.id === id)
+    if (named === undefined || (label !== undefined && named.label.toLowerCase() !== label)) return undefined
+    return named
+  }
   if (label !== undefined) {
     const named = timers.filter((timer) => live(timer) && timer.label.toLowerCase() === label)
     return named.length === 1 ? named[0] : undefined
@@ -246,6 +250,13 @@ effect function pinCity<R>(keeper: ClockKeeper, asked: CityAsked & { readonly id
   const id = givenInt(asked.id)
   const city = id !== undefined ? cityById(id) : op === "remove_city" ? pinned.find((entry) => entry.city.toLowerCase() === query.toLowerCase() || entry.timeZone.toLowerCase() === query.toLowerCase()) ?? findCity(query) : findCity(query)
   if (city === undefined) return refused(`Could not recognize the city "${query}" in Clock's city list.`)
+  const agrees = (text: string | undefined) => text === undefined
+    || text.toLowerCase() === city.city.toLowerCase()
+    || text.toLowerCase() === city.timeZone.toLowerCase()
+    || findCity(text)?.id === city.id
+  if (!agrees(givenText(asked.city)) || !agrees(givenText(asked.timeZone))) {
+    return refused("The id, city and time zone name different cities; name one city.")
+  }
   const intent: WorldIntent = { type: op === "add_city" ? "addCity" : "removeCity", cityId: city.id }
   const after = keeper.world(intent) catch () => undefined
   if (after === undefined) return refused(op === "add_city" ? `${city.city} is already pinned, or World Clock holds its 24 cities.` : `${city.city} is not pinned.`)
