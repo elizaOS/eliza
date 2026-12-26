@@ -322,20 +322,22 @@ export class SqliteSessionController {
   }
 
   closeIfOpen(): void {
-    if (this.database) {
+    const database = this.database
+    this.database = undefined
+    if (database) {
       try {
-        if (this.state.inTransaction) this.database.exec("ROLLBACK")
+        if (this.state.inTransaction) database.exec("ROLLBACK")
       } catch {
-        this.database = undefined
-        return
+        // A failed rollback must not skip closing the handle below.
       }
       try {
-        this.database.close()
+        database.close()
       } catch {
-        this.database = undefined
-        return
+        // The handle is dropped either way; the session is closed below.
       }
-      this.database = undefined
+    }
+    if (this.state.open || this.state.inTransaction) {
+      this.state = { ...this.state, open: false, inTransaction: false }
     }
   }
 }
