@@ -14,6 +14,10 @@ import { randomHex } from "./security.vibe"
 import { ORDERED_ADAPTER_IDS } from "./adapters.vibe"
 
 const DEFAULT_MAX_OUTPUT_LINES = 200
+
+export function boundedTailBytes(maxTailBytes: number | undefined): number {
+  return maxTailBytes !== undefined && Number.isFinite(maxTailBytes) ? maxTailBytes : 2_048
+}
 const DEFAULT_MAX_OUTPUT_BYTES = 16_384
 const PI_HARD_MAX_LINES = 2_000
 const PI_HARD_MAX_BYTES = 51_200
@@ -151,7 +155,7 @@ export function buildShiftHandoffDigest(args: {
   readonly nextAction: string
   readonly maxTailBytes?: number
 }): ShiftHandoffDigest {
-  const tail = truncateTail(args.rawHistory, 40, args.maxTailBytes ?? 2_048)
+  const tail = truncateTail(args.rawHistory, 40, boundedTailBytes(args.maxTailBytes))
   const sortedFiles = [...new Set(args.changedFiles)].sort()
   const sortedArtifacts = [...new Set(args.activeArtifacts)].sort()
   const body = {
