@@ -1,0 +1,185 @@
+// spec/cloud/identity/deletion.md, "The account's data is erased once, last, and the erased deletion never changes again"; spec/cloud/identity/deletion.md, "A failed call is tried again under a new provider key until the budget is spent, and then the step needs the operator"
+import { assert, describe, it } from "@effect/vitest"
+import { FetchHttpClient } from "effect/http"
+import { deploymentLayer, parseProfile } from "@elizaos/cloud"
+import { cancelBilling, checkoutBilling } from "../../src/identity/deletion-providers.vibe"
+import { requestDeletion, stepDeletion, sweepDeletions } from "../../src/identity/deletion.vibe"
+import { landAccount } from "../../src/identity/accounts.vibe"
+import { requestDigest } from "../../src/shared/dispatch-once.vibe"
+import { keyedDigest } from "../../src/shared/sealing.vibe"
+import type { CloudContext } from "../../src/http/routes.vibe"
+import { Store, migrate, storeLayer, type Tx } from "../../src/store/store.vibe"
+import { startFakeServer, type FakeServer } from "../support/fakes.ts"
+import { deletionProviders } from "../support/fakes/deletion.ts"
+import { secrets, testProfile } from "../support/profile.ts"
+
+interface Harness {
+  readonly fakes: FakeServer
+  readonly store: Store.Shape
+  inside<A, E>(body: A!E!CloudContext): A!E
+}
+
+effect function makeHarness(providers: ReturnType<typeof deletionProviders>) {
+  const fakes = try acquireRelease(promise(() => startFakeServer()), (server) => promise(() => server.close()))
+  try sync(() => {
+    fakes.mount("/stripe/", providers.stripe.handler)
+    providers.mount(fakes)
+  })
+  const profile = try parseProfile(try sync(() => testProfile(fakes.url)))
+  const built = try Layer.build(
+    Layer.mergeAll(
+      deploymentLayer(profile, "staging"),
+      storeLayer({ kind: "pglite", file: undefined }),
+      FetchHttpClient.layer
+    ).pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({ ...secrets }))))
+  )
+  const now = try Clock.currentTimeMillis
+  try Effect.provideContext(migrate({ digest: profile.environments.staging.databaseIdentity, environment: "staging", now }), built)
+  return {
+    fakes,
+    store: Context.get(built, Store),
+    inside: <A, E>(body: A!E!CloudContext) => Effect.provideContext(body, built)
+  } satisfies Harness
+}
+
+effect function sql(cloud: Harness, text: string, params: ReadonlyArray<unknown> = []) {
+  return try cloud.store.transaction((tx) => tx.query(text, params))
+}
+
+effect function seedActiveAccount(cloud: Harness, email: string, now: number) {
+  return try cloud.inside(cloud.store.transaction((tx: Tx) =>
+    landAccount(tx, { method: "EmailSignIn", subject: email }, email, now, "User")
+  ))
+}
+
+describe("Account deletion hardening", () => {
+  it.live("erases PII across secondary sign-in identities, case-variant destinations, and unlinked OAuth attempts without touching other users", () => scoped(effect {
+    const providers = try sync(() => deletionProviders())
+    const cloud = try makeHarness(providers)
+    const now = try Clock.currentTimeMillis
+
+    const alice = try seedActiveAccount(cloud, "alice@example.com", now)
+    const bob = try seedActiveAccount(cloud, "bob@example.com", now)
+
+    // Secondary SMS sign-in identity present in cloud_sign_in_identities while accounts.phone is NULL
+    try sql(cloud, "INSERT INTO cloud_sign_in_identities (provider, provider_subject, account_id) VALUES ('sms', $1, $2)", ["+15559990001", alice.userId])
+
+    // Unlinked Google OAuth attempt (link_user_id is NULL and google identity was previously unlinked)
+    try sql(cloud, `INSERT INTO oauth_attempts (key, state, revision, route, client_id, google_subject, verified_email, given_name, pending, expires_at, updated_at)
+      VALUES ($1, '{}'::jsonb, 1, 'browser', 'web', 'g-sub-unlinked', $2, 'Alice', false, $3, $3)`, ["oa-alice", "Alice@Example.com", now])
+    try sql(cloud, `INSERT INTO oauth_attempts (key, state, revision, route, client_id, google_subject, verified_email, given_name, pending, expires_at, updated_at)
+      VALUES ($1, '{}'::jsonb, 1, 'browser', 'web', 'g-sub-bob', $2, 'Bob', false, $3, $3)`, ["oa-bob", "bob@example.com", now])
+
+    // Code challenges & loopback messages for secondary SMS identity and mixed-case email
+    const smsDigest = try cloud.inside(keyedDigest("+15559990001"))
+    const bobDigest = try cloud.inside(keyedDigest("bob@example.com"))
+    try sql(cloud, `INSERT INTO code_challenges (key, state, revision, method, purpose_key, user_id, client_id, destination_digest, code_digest, code_challenge, phase, sent_at, expires_at)
+      VALUES ($1, '{}'::jsonb, 1, 'sms', 'sign-in', NULL, 'web', $2, 'cd1', 'ch1', 'open', $3, $4)`, ["cc-alice-sms", smsDigest, now, now + 60_000])
+    try sql(cloud, `INSERT INTO code_challenges (key, state, revision, method, purpose_key, user_id, client_id, destination_digest, code_digest, code_challenge, phase, sent_at, expires_at)
+      VALUES ($1, '{}'::jsonb, 1, 'email', 'sign-in', NULL, 'web', $2, 'cd2', 'ch2', 'open', $3, $4)`, ["cc-bob", bobDigest, now, now + 60_000])
+
+    try sql(cloud, `INSERT INTO cloud_code_challenges (provider, destination, challenge, code_hash, expires_at, tries)
+      VALUES ('email', $1, 'ch-a1', 'h1', to_timestamp($3 / 1000.0), 0), ('sms', $2, 'ch-a2', NULL, to_timestamp($3 / 1000.0), 0)`, ["Alice@Example.com", "+15559990001", now + 60_000])
+    try sql(cloud, `INSERT INTO cloud_code_challenges (provider, destination, challenge, code_hash, expires_at, tries)
+      VALUES ('email', $1, 'ch-b1', 'h3', to_timestamp($2 / 1000.0), 0)`, ["bob@example.com", now + 60_000])
+
+    try sql(cloud, "INSERT INTO loopback_messages (destination, text, created_at) VALUES ($1, 'code1', $3), ($2, 'code2', $3), ('bob@example.com', 'code3', $3)",
+      ["Alice@Example.com", "+15559990001", now])
+
+    void bob
+    try cloud.inside(cloud.store.transaction((tx) => requestDeletion(tx, alice.userId, now)))
+    try cloud.inside(sweepDeletions())
+    try cloud.inside(sweepDeletions())
+    try cloud.inside(sweepDeletions())
+
+    const aliceStatus = (try sql(cloud, "SELECT status FROM accounts WHERE key = $1", [alice.userId]))[0]?.status
+    const oauthLeft = try sql(cloud, "SELECT key FROM oauth_attempts ORDER BY key")
+    const codeLeft = try sql(cloud, "SELECT key FROM code_challenges ORDER BY key")
+    const cloudCodeLeft = try sql(cloud, "SELECT destination FROM cloud_code_challenges ORDER BY destination")
+    const loopbackLeft = try sql(cloud, "SELECT destination FROM loopback_messages ORDER BY destination")
+
+    assert.deepStrictEqual(
+      { aliceStatus, oauthLeft, codeLeft, cloudCodeLeft, loopbackLeft },
+      {
+        aliceStatus: "erased",
+        oauthLeft: [{ key: "oa-bob" }],
+        codeLeft: [{ key: "cc-bob" }],
+        cloudCodeLeft: [{ destination: "bob@example.com" }],
+        loopbackLeft: [{ destination: "bob@example.com" }]
+      }
+    )
+  }))
+
+  it.live("transitions EraseData directly to ActionNeeded once attempt budget is exhausted instead of running an extra attempt", () => scoped(effect {
+    const providers = try sync(() => deletionProviders())
+    const cloud = try makeHarness(providers)
+    const now = try Clock.currentTimeMillis
+    const owner = try seedActiveAccount(cloud, "budget@example.com", now)
+
+    try cloud.inside(cloud.store.transaction((tx) => requestDeletion(tx, owner.userId, now)))
+    try cloud.inside(cloud.store.transaction(effect (tx: Tx) => {
+      try stepDeletion(tx, owner.userId, { type: "completeStep", workLeft: false, billingBoundary: "BillingSettled" }, now)
+      try stepDeletion(tx, owner.userId, { type: "completeStep", workLeft: false, billingBoundary: "BillingSettled" }, now)
+      for (let i = 0; i < 12; i += 1) {
+        try stepDeletion(tx, owner.userId, { type: "eraseFailed" }, now)
+      }
+    }))
+
+    try cloud.inside(sweepDeletions())
+
+    const del = (try sql(cloud, "SELECT phase, step, attempts FROM deletion_requests WHERE key = $1", [owner.userId]))[0]
+    const acct = (try sql(cloud, "SELECT status FROM accounts WHERE key = $1", [owner.userId]))[0]
+    assert.deepStrictEqual({ del, acct }, {
+      del: { phase: "action_needed", step: "erase_data", attempts: 12 },
+      acct: { status: "deleting" }
+    })
+  }))
+
+  it.live("transitions a failed unresolved CancelBilling receipt to ActionNeeded once budget is spent", () => scoped(effect {
+    const providers = try sync(() => deletionProviders())
+    const cloud = try makeHarness(providers)
+    const now = try Clock.currentTimeMillis
+    const owner = try seedActiveAccount(cloud, "unresolved@example.com", now)
+
+    try cloud.inside(cloud.store.transaction((tx) => requestDeletion(tx, owner.userId, now)))
+    try cloud.inside(cloud.store.transaction(effect (tx: Tx) => {
+      for (let i = 0; i < 12; i += 1) {
+        const key = { providerKind: "SubscriptionUpdate" as const, providerId: `del_unresolved_${i}` }
+        const target = owner.organizationId
+        const digest = requestDigest({ step: "CancelBilling", userId: owner.userId, organizationId: owner.organizationId, target })
+        try stepDeletion(tx, owner.userId, {
+          type: "prepareCall", digest, providerKey: key, staleAfter: 30_000, expiresAt: now + 60_000, billingBoundary: "BillingSettled"
+        }, now, target)
+        try stepDeletion(tx, owner.userId, { type: "claimCall" }, now)
+        try stepDeletion(tx, owner.userId, { type: "sendCall", claimToken: 1 }, now)
+        try stepDeletion(tx, owner.userId, { type: "replyToCall", reply: { tag: "DefiniteRefusal", cause: "OtherRefusal" } }, now)
+      }
+    }))
+
+    try cloud.inside(sweepDeletions())
+
+    const del = (try sql(cloud, "SELECT phase, step, attempts FROM deletion_requests WHERE key = $1", [owner.userId]))[0]
+    assert.deepStrictEqual(del, { phase: "action_needed", step: "cancel_billing", attempts: 12 })
+  }))
+
+  it.live("deduplicates repeated checkout subscription IDs and refuses cancelBilling past deadline without calling Stripe", () => scoped(effect {
+    const providers = try sync(() => deletionProviders())
+    const cloud = try makeHarness(providers)
+    const now = try Clock.currentTimeMillis
+    const sub = try sync(() => providers.subscribe("price_plus"))
+    const source = { customerId: sub.customerId, subscriptionId: null }
+
+    const resolved = try cloud.inside(checkoutBilling(source, [sub.subscriptionId, sub.subscriptionId]))
+    assert.deepStrictEqual(resolved, { kind: "stripe", customerId: sub.customerId, subscriptionId: sub.subscriptionId })
+    if (resolved === undefined) return
+
+    const callsBefore = cloud.fakes.seen.filter((r) => r.path.startsWith("/stripe/v1/subscriptions")).length
+    const expiredReply = try cloud.inside(cancelBilling(resolved, now - 1))
+    const callsAfter = cloud.fakes.seen.filter((r) => r.path.startsWith("/stripe/v1/subscriptions")).length
+    const status = try Effect.try(() => providers.subscriptionStatus(sub.subscriptionId))
+
+    assert.strictEqual(expiredReply.kind, "unknown")
+    assert.strictEqual(callsAfter, callsBefore)
+    assert.strictEqual(status, "active")
+  }))
+})

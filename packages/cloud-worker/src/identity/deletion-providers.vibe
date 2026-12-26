@@ -54,6 +54,7 @@ type GoogleConnection =
 
 const notFound: ProviderReply<LookupResult> = { kind: "applied", value: { tag: "RefusalSeen", cause: "NotFoundAtProvider" } }
 const missingGoogle: ProviderReply<never> = { kind: "unknown", cause: "the recorded Google connection is unavailable" }
+const deadlinePassed: ProviderReply<never> = { kind: "unknown", cause: "the provider call deadline has passed" }
 
 export effect function billingAuthority(tx: Tx, userId: string, organizationId: string) {
   try tx.query("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", [organizationId])
@@ -109,7 +110,10 @@ export effect function identifyBilling(source: BillingSource): (BillingTarget | 
 export effect function checkoutBilling(source: BillingSource | undefined, subscriptionIds: ReadonlyArray<string>) {
   if (source === undefined) return undefined
   let active: BillingTarget | undefined
+  const seen = new Set<string>()
   for (const subscriptionId of subscriptionIds) {
+    if (seen.has(subscriptionId)) continue
+    seen.add(subscriptionId)
     const found = try identifyBilling({ ...source, subscriptionId })
     if (found === undefined) continue
     if (active !== undefined) throw new StripeInvalidResponse({ path: "/v1/subscriptions", status: 200 })
@@ -118,17 +122,23 @@ export effect function checkoutBilling(source: BillingSource | undefined, subscr
   return active
 }
 
-export effect function cancelBilling(target: BillingTarget, deadline: number) {
+export effect function cancelBilling(target: BillingTarget, deadline: number): ProviderReply<void>!!StripeContext {
   const now = try Clock.currentTimeMillis
-  return try providerReply(effect {
-    const read = { timeout: Math.max(1, deadline - now) }
-    const current = try retrieveSubscription(target.subscriptionId, read)
+  const readTimeout = deadline - now
+  if (readTimeout <= 0) return deadlinePassed
+  const currentReply = try providerReply(effect {
+    const current = try retrieveSubscription(target.subscriptionId, { timeout: readTimeout })
     try matchesStripe(current, target.customerId, target.subscriptionId)
-    if (stillLive(current)) {
-      const canceled = try cancelSubscriptionNow(target.subscriptionId, read)
-      try matchesStripe(canceled, target.customerId, target.subscriptionId)
-      if (stillLive(canceled)) throw new StripeInvalidResponse({ path: "/v1/subscriptions", status: 200 })
-    }
+    return current
+  })
+  if (currentReply.kind !== "applied") return currentReply
+  if (!stillLive(currentReply.value)) return { kind: "applied", value: undefined }
+  const cancelTimeout = deadline - (try Clock.currentTimeMillis)
+  if (cancelTimeout <= 0) return deadlinePassed
+  return try providerReply(effect {
+    const canceled = try cancelSubscriptionNow(target.subscriptionId, { timeout: cancelTimeout })
+    try matchesStripe(canceled, target.customerId, target.subscriptionId)
+    if (stillLive(canceled)) throw new StripeInvalidResponse({ path: "/v1/subscriptions", status: 200 })
   })
 }
 
@@ -146,7 +156,7 @@ export effect function googleTargetOf(tx: Tx, organizationId: string, userId: st
   const layered = toText((try tx.query("SELECT key FROM google_connections WHERE organization_id = $1 AND user_id = $2 AND tokens IS NOT NULL ORDER BY key LIMIT 1", [organizationId, userId]))[0]?.key)
   if (layered !== undefined) return { kind: "google-layered", key: layered } satisfies GoogleTarget
   const worker = toText((try tx.query(
-    "SELECT g.id::text AS key FROM cloud_google_connections g JOIN accounts a ON a.key=g.account_id WHERE g.account_id=$1 AND a.organization_id=$2",
+    "SELECT g.id::text AS key FROM cloud_google_connections g JOIN accounts a ON a.key=g.account_id WHERE g.account_id=$1 AND a.organization_id=$2 ORDER BY g.id LIMIT 1",
     [userId, organizationId]
   ))[0]?.key)
   return worker === undefined ? undefined : { kind: "google-worker", key: worker } satisfies GoogleTarget
