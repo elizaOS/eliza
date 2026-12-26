@@ -1,0 +1,13 @@
+// spec/clock/world.md, "Story: Track times around the world"
+import { assert, it } from "@effect/vitest"
+import { cityForZone, findCity, searchCities } from "../src/index.vibe"
+
+it.effect('city lookup reads a zone and a city name however their case and spacing spell them (spec/clock/world.md, "Story: Track times around the world")', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(cityForZone(" asia/tokyo ")?.city, "Tokyo")
+    assert.strictEqual(cityForZone("EUROPE/LONDON", "london")?.city, "London")
+    assert.strictEqual(findCity("New   York")?.city, "New York")
+    assert.isTrue(searchCities("new   york").some((entry) => entry.city === "New York"))
+    assert.isUndefined(cityForZone("Mars/Olympus"))
+  })
+})
