@@ -1,0 +1,92 @@
+// spec/agent/notificationSummaries.md, "Local inference requires readiness and at least 1024 MiB of free RAM, and cloud requires explicit consent and router permission"; spec/agent/notificationSummaries.md, "Disabling summarization or opting out a package immediately purges matching digest entries"
+import { assert, it } from "@effect/vitest"
+
+module node {
+  import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+  import { Effect } from "effect"
+  import { ModelType } from "@elizaos/core"
+  import { buildDeterministicNotificationSummary } from "../src/notifications/classifier.vibe"
+  import { createNotificationSummaryCoordinator, type NotificationSummaryRuntime } from "../src/notifications/summaries.vibe"
+
+  const clearNotice = {
+    id: "notice-consent-1",
+    packageName: "com.example.chat",
+    appName: "Chat",
+    sender: "Alex",
+    title: "Lunch",
+    text: "Meet at noon outside the cafe.",
+    timestampMs: 1_700_000_000_000,
+  }
+
+  export async function runConsentRevocationAndPolicyRace() {
+    const dir = mkdtempSync(join(tmpdir(), "eliza-notif-summary-test-"))
+    try {
+      let enteredCloud!: () => void
+      const cloudEntered = new Promise<void>((resolve) => { enteredCloud = resolve })
+      let releaseCloud!: (answer: string) => void
+      const cloudAnswer = new Promise<string>((resolve) => { releaseCloud = resolve })
+
+      const runtime = {
+        getModelRegistrations: () => [{
+          modelType: ModelType.TEXT_SMALL,
+          provider: "cloud-provider",
+          handler: async () => "",
+          priority: 1,
+          metadata: { local: false },
+        }],
+        useModel: async () => {
+          enteredCloud()
+          return await cloudAnswer
+        },
+      } as unknown as NotificationSummaryRuntime
+
+      const coordinator = await Effect.runPromise(createNotificationSummaryCoordinator({
+        runtime,
+        stateDirectory: dir,
+        freeRamMb: () => 512,
+        now: () => 1_700_000_000_000,
+      }))
+      await Effect.runPromise(coordinator.updatePolicy({ summarizationEnabled: true, cloudFallbackEnabled: true, optedOutPackages: [] }))
+
+      const pendingSummary = Effect.runPromise(coordinator.summarize(clearNotice))
+      await cloudEntered
+
+      await Effect.runPromise(coordinator.updatePolicy({ cloudFallbackEnabled: false }))
+      releaseCloud(JSON.stringify({ summary: "Cloud model output that was revoked" }))
+
+      const settled = await pendingSummary
+      const digest = await Effect.runPromise(coordinator.digest())
+      const deterministic = buildDeterministicNotificationSummary(clearNotice)
+
+      const p1 = Effect.runPromise(coordinator.updatePolicy({ summarizationEnabled: true, cloudFallbackEnabled: true }))
+      const p2 = Effect.runPromise(coordinator.updatePolicy({ summarizationEnabled: false, cloudFallbackEnabled: false }))
+      await Promise.all([p1, p2])
+      const finalStatus = await Effect.runPromise(coordinator.status())
+      const onDisk = JSON.parse(readFileSync(join(dir, "notification-summary-policy.json"), "utf8")) as {
+        summarizationEnabled: boolean
+        cloudFallbackEnabled: boolean
+      }
+
+      return { settled, digest, deterministic, finalStatus, onDisk }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+}
+import { runConsentRevocationAndPolicyRace } from node
+
+it.effect('revoking cloud fallback consent while cloud inference is in flight never persists or returns unconsented cloud text as fallback (spec/agent/notificationSummaries.md, "Local inference requires readiness and at least 1024 MiB of free RAM, and cloud requires explicit consent and router permission")', effect () => {
+  const res = try Effect.promise(() => runConsentRevocationAndPolicyRace())
+  try Effect.try(() => {
+    assert.strictEqual(res.settled.result.backend, "fallback")
+    assert.strictEqual(res.settled.result.redacted, false)
+    assert.strictEqual(res.settled.result.summary, res.deterministic)
+    assert.strictEqual(res.digest.entries.length, 1)
+    assert.strictEqual(res.digest.entries[0]?.backend, "fallback")
+    assert.strictEqual(res.digest.entries[0]?.summary, res.deterministic)
+    assert.strictEqual(res.onDisk.summarizationEnabled, res.finalStatus.summarizationEnabled)
+    assert.strictEqual(res.onDisk.cloudFallbackEnabled, res.finalStatus.cloudFallbackEnabled)
+  })
+})
