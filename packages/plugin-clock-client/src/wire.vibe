@@ -7,7 +7,7 @@ import { decodeState as decodeWorld, type WorldClock } from "../gen/clock__world
 
 const Id = Schema.Int.check(Schema.isGreaterThan(0))
 const hasControl = (text: string) => [...text].some((character) => { const code = character.charCodeAt(0); return code < 32 || code === 127 })
-export const ClockLabel = Schema.String.check(Schema.makeFilter((label: string) => clockLabelAdmitted(label.length, hasControl(label))))
+export const ClockLabel = Schema.String.check(Schema.makeFilter((label: string) => clockLabelAdmitted([...label].length, hasControl(label))))
 
 const wall = {
   hour: Schema.Int, minute: Schema.Int, daysMask: Schema.Int, snoozeMinutes: Schema.Int,

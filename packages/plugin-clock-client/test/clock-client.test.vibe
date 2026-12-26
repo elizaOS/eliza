@@ -44,6 +44,8 @@ const sampleSnapshot = (now = Date.UTC(2026, 11, 1, 7, 0)): ClockSnapshot => ({
 it.effect('Wire schemas and snapshot decoding validate Clock intents and reject malformed frames (spec/clock/alarms.md, "Story: Manage my alarms"; spec/clock/timers.md, "Story: Run multiple countdown timers"; spec/clock/world.md, "Story: Track times around the world")', () => effect {
   const validLabel = Schema.decodeUnknownOption(ClockLabel)("Morning run")
   const badControl = Schema.decodeUnknownOption(ClockLabel)("Bad\u0007label")
+  const astralAtBound = Schema.decodeUnknownOption(ClockLabel)("a".repeat(199) + "\u{1F600}")
+  const astralOverBound = Schema.decodeUnknownOption(ClockLabel)("a".repeat(200) + "\u{1F600}")
   const alarm = Schema.decodeUnknownOption(AlarmIntent)({
     type: "create", hour: 7, minute: 30, daysMask: 0, snoozeMinutes: 10, vibrate: true, label: "Wake", sound: "Radar",
   })
@@ -59,6 +61,8 @@ it.effect('Wire schemas and snapshot decoding validate Clock intents and reject 
   try Effect.try(() => {
     assert.isTrue(Option.isSome(validLabel))
     assert.isTrue(Option.isNone(badControl))
+    assert.isTrue(Option.isSome(astralAtBound))
+    assert.isTrue(Option.isNone(astralOverBound))
     assert.isTrue(Option.isSome(alarm))
     assert.isTrue(Option.isSome(timer))
     assert.isTrue(Option.isSome(validWorld))
