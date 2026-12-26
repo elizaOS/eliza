@@ -1,0 +1,9 @@
+// spec/telegram/account.md, "Story: Sign in to my Telegram user account"
+import { assert, it } from "@effect/vitest"
+import { configuredTelegramApi } from "../src/account/module.vibe"
+
+it("a runtime that cannot answer reads as no configured telegram api", () => {
+  assert.strictEqual(configuredTelegramApi(null as never, "account-cache.json"), undefined)
+  assert.strictEqual(configuredTelegramApi({ getSetting: () => { throw new Error("down") } } as never, "account-cache.json"), undefined)
+  assert.strictEqual(configuredTelegramApi({ getSetting: () => "", getSecret: () => undefined } as never, "account-cache.json"), undefined)
+})

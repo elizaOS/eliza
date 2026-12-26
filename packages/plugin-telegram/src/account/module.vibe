@@ -25,15 +25,19 @@ function setting(runtime: IAgentRuntime, key: string): string {
 }
 
 export function configuredTelegramApi(runtime: IAgentRuntime, keptFile: string): TelegramUserApi | undefined {
-  const id = setting(runtime, "TELEGRAM_API_ID")
-  const hash = runtime.getSecret(telegramApiHash.instance, AccountSchemas.SecretTelegramApiHash)
-  if (!/^[1-9][0-9]{0,11}$/.test(id) || hash === undefined || !telegramApiHashWellFormed(hash)) return undefined
-  return mtcuteTelegram({
-    apiId: Number(id), apiHash: hash,
-    deviceModel: setting(runtime, "TELEGRAM_DEVICE_MODEL") || "elizaOS agent",
-    appVersion: setting(runtime, "TELEGRAM_APP_VERSION") || "1.0",
-    keptFile,
-  })
+  try {
+    const id = setting(runtime, "TELEGRAM_API_ID")
+    const hash = runtime.getSecret(telegramApiHash.instance, AccountSchemas.SecretTelegramApiHash)
+    if (!/^[1-9][0-9]{0,11}$/.test(id) || hash === undefined || !telegramApiHashWellFormed(hash)) return undefined
+    return mtcuteTelegram({
+      apiId: Number(id), apiHash: hash,
+      deviceModel: setting(runtime, "TELEGRAM_DEVICE_MODEL") || "elizaOS agent",
+      appVersion: setting(runtime, "TELEGRAM_APP_VERSION") || "1.0",
+      keptFile,
+    })
+  } catch {
+    return undefined
+  }
 }
 
 function notificationsOf(runtime: IAgentRuntime): NotificationService | undefined {
