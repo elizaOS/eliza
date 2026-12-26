@@ -70,6 +70,7 @@ export function createLiveVoiceSession(options: LiveVoiceSessionOptions): LiveVo
   const recognizer: RecognizerPort = session
   const clock = ports.clock
   const finished = new Set<string>()
+  const maxFinishedTurns = 256
   let current: Turn | undefined
   let unsubscribe: (() => void) | undefined
 
@@ -101,6 +102,11 @@ export function createLiveVoiceSession(options: LiveVoiceSessionOptions): LiveVo
     const turn = ongoing(id)
     if (turn === undefined) return
     finished.add(id)
+    while (finished.size > maxFinishedTurns) {
+      const oldest = finished.values().next().value
+      if (oldest === undefined) break
+      finished.delete(oldest)
+    }
     current = undefined
     end(turn)
     recognizer.onFinal(text, turn.startedAtMs)
@@ -138,6 +144,7 @@ export function createLiveVoiceSession(options: LiveVoiceSessionOptions): LiveVo
     start(mode: InputMode = "ConversationMode", duplex: Duplex = "FullDuplex", profile: VoiceProfile = defaultVoiceProfile) {
       if (!canStart(session.state, profile)) return
       if (unsubscribe === undefined) unsubscribe = subscribe(receive)
+      finished.clear()
       current = undefined
       session.start(mode, duplex, profile)
     },
