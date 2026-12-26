@@ -718,7 +718,9 @@ export class XApiClient {
   }
 
   async searchProfiles(query: string, maxProfiles: number): Promise<QueryProfilesResponse> {
-    const page = await this.searchTweetsPage(query, Math.max(maxProfiles, X_RECENT_SEARCH_MIN_RESULTS), SearchMode.Top)
+    const limit = Number.isFinite(maxProfiles) ? Math.floor(maxProfiles) : 0
+    if (limit <= 0) return { profiles: [] }
+    const page = await this.searchTweetsPage(query, Math.max(limit, X_RECENT_SEARCH_MIN_RESULTS), SearchMode.Top)
     const seen = new Set<string>()
     const profiles: TwitterProfile[] = []
     for (const tweet of page.tweets) {
@@ -731,7 +733,7 @@ export class XApiClient {
         bio: "",
         nicknames: [],
       })
-      if (profiles.length >= maxProfiles) break
+      if (profiles.length >= limit) break
     }
     return { profiles, ...(page.next ? { next: page.next } : {}) }
   }

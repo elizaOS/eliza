@@ -1,0 +1,36 @@
+// spec/x/threads.md, "Story: Skip duplicate autonomous posts and clamp X v2 page limits"
+import { assert, it } from "@effect/vitest"
+import { sealXCredential, XApiClient } from "../src/index.vibe"
+
+it.effect("A profile search honours a zero or fractional cap without returning past it", effect () => {
+  let calls = 0
+  const sealed = sealXCredential("tok")
+  assert.ok(sealed)
+  const api = new XApiClient({
+    credentials: { kind: "oauth2", accessToken: sealed },
+    apiBaseUrl: "http://127.0.0.1:9",
+    allowLoopback: true,
+    fetchImpl: async () => {
+      calls += 1
+      return Response.json({
+        data: [
+          { id: "1", text: "hi", author_id: "7" },
+          { id: "2", text: "yo", author_id: "8" },
+        ],
+        includes: { users: [
+          { id: "7", username: "alice", name: "Alice" },
+          { id: "8", username: "bob", name: "Bob" },
+        ] },
+        meta: { next_token: "next" },
+      })
+    },
+  })
+  const zero = try promise(() => api.searchProfiles("alice", 0))
+  const negative = try promise(() => api.searchProfiles("alice", -1))
+  assert.deepStrictEqual(zero, { profiles: [] })
+  assert.deepStrictEqual(negative, { profiles: [] })
+  assert.strictEqual(calls, 0)
+  const fractional = try promise(() => api.searchProfiles("alice", 1.9))
+  assert.strictEqual(fractional.profiles.length, 1)
+  assert.strictEqual(calls, 1)
+})
