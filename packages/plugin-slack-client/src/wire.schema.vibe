@@ -195,10 +195,11 @@ export const SlackRunCommandWire = Schema.Struct({
   text: Schema.optionalKey(Text),
   threadTs: Schema.optionalKey(Text),
 })
+const CommandResultText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
 export const SlackCommandResultWire = Schema.Struct({
   ok: Schema.Literal(true),
   kind: Schema.Literals(["posted", "updated", "left", "muted"]),
-  message: Text,
+  message: CommandResultText,
   ts: Schema.optionalKey(Text),
 })
 

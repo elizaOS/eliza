@@ -1,0 +1,13 @@
+// spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
+import { assert, it } from "@effect/vitest"
+import { SlackCommandResultWire } from "../src/wire.schema.vibe"
+
+it("no Slack command is reported done with a blank message", () => {
+  const result = { ok: true, kind: "posted", message: "posted" }
+  const decode = Schema.decodeUnknownOption(SlackCommandResultWire)
+  assert.isTrue(Option.isNone(decode({ ...result, message: "" })))
+  assert.isTrue(Option.isNone(decode({ ...result, message: "   " })))
+  assert.isTrue(Option.isNone(decode({ ...result, message: "\t" })))
+  assert.isTrue(Option.isSome(decode(result)))
+  assert.isTrue(Option.isSome(decode({ ...result, ts: "1700000000.000100" })))
+})
