@@ -974,6 +974,8 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
           { mediaType: "image/jpg; name=photo.jpg", data: "AQID\r\n BAUG" },
           { mediaType: "image/jpeg", data: "data:IMAGE/JPG;name=photo.jpg;base64,AQID\r\nBAUG" },
           { mediaType: "application/pdf", data: "data:application/pdf;name=doc.pdf;base64,JVBERi0x\nLjQ=" },
+          { mediaType: "image/png", data: "data:image/png;base64,-_8" },
+          { mediaType: "application/pdf", data: "-_8", filename: "urlsafe.pdf" },
         ],
       })
       assert.strictEqual(attachReply, "attachment-ok")
@@ -985,6 +987,8 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
         { type: "image", source: { type: "base64", media_type: "image/jpeg", data: "AQIDBAUG" } },
         { type: "image", source: { type: "base64", media_type: "image/jpeg", data: "AQIDBAUG" } },
         { type: "document", source: { type: "base64", media_type: "application/pdf", data: "JVBERi0xLjQ=" } },
+        { type: "image", source: { type: "base64", media_type: "image/png", data: "+/8=" } },
+        { type: "document", source: { type: "base64", media_type: "application/pdf", data: "+/8=" }, title: "urlsafe.pdf" },
       ])
 
       const attachmentOnlyReply = await handleTextSmall(rt, {
