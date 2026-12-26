@@ -105,6 +105,93 @@ export const SUPPORTED_OPS = [
 
 export type TaskOp = (typeof SUPPORTED_OPS)[number]
 
+export type TaskControlAction = "pause" | "resume" | "continue" | "stop" | "archive" | "reopen"
+
+export type IssueAction =
+  | "list"
+  | "get"
+  | "create"
+  | "comment"
+  | "add_labels"
+  | "close"
+  | "reopen"
+  | "update"
+
+function foldTaskWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const folded = value.normalize("NFKC").trim().toLowerCase().replace(/[-_\s'.]+/gu, "")
+  return folded.length > 0 ? folded : undefined
+}
+
+function readTaskWord<T extends string>(
+  aliases: Readonly<Record<string, T>>,
+  value: unknown,
+): T | undefined {
+  const folded = foldTaskWord(value)
+  return folded !== undefined && Object.hasOwn(aliases, folded) ? aliases[folded] : undefined
+}
+
+const taskOpAliases: Readonly<Record<string, TaskOp>> = {
+  create: "create", new: "create", add: "create", newtask: "create", createtask: "create",
+  spawnagent: "spawn_agent", spawn: "spawn_agent", startagent: "spawn_agent",
+  launchagent: "spawn_agent", delegate: "spawn_agent",
+  send: "send", message: "send", sendmessage: "send", instruct: "send", prompt: "send",
+  stopagent: "stop_agent", stop: "stop_agent", haltagent: "stop_agent",
+  killagent: "stop_agent", terminateagent: "stop_agent",
+  listagents: "list_agents", list: "list_agents", agents: "list_agents", sessions: "list_agents",
+  cancel: "cancel", canceltask: "cancel", abort: "cancel", aborttask: "cancel",
+  history: "history", taskhistory: "history", past: "history", previous: "history",
+  control: "control", lifecycle: "control",
+  share: "share", sharetask: "share",
+  provisionworkspace: "provision_workspace", provision: "provision_workspace",
+  setupworkspace: "provision_workspace", createworkspace: "provision_workspace",
+  submitworkspace: "submit_workspace", submit: "submit_workspace",
+  manageissues: "manage_issues", issues: "manage_issues", issue: "manage_issues",
+  githubissues: "manage_issues",
+  archive: "archive", archivetask: "archive", shelve: "archive",
+  reopen: "reopen", unarchive: "reopen", restore: "reopen",
+}
+
+export function readTaskOp(value: unknown): TaskOp | undefined {
+  return readTaskWord(taskOpAliases, value)
+}
+
+const taskControlAliases: Readonly<Record<string, TaskControlAction>> = {
+  pause: "pause", hold: "pause", suspend: "pause",
+  resume: "resume", unpause: "resume",
+  continue: "continue", carryon: "continue", proceed: "continue",
+  stop: "stop", halt: "stop", terminate: "stop", kill: "stop",
+  archive: "archive", shelve: "archive",
+  reopen: "reopen", unarchive: "reopen", restore: "reopen",
+}
+
+export function readTaskControl(value: unknown): TaskControlAction | undefined {
+  return readTaskWord(taskControlAliases, value)
+}
+
+const issueActionAliases: Readonly<Record<string, IssueAction>> = {
+  list: "list", lists: "list",
+  get: "get", view: "get", show: "get", inspect: "get",
+  create: "create", new: "create", file: "create",
+  comment: "comment", reply: "comment",
+  addlabels: "add_labels", label: "add_labels", labels: "add_labels", tag: "add_labels",
+  close: "close", resolve: "close",
+  reopen: "reopen",
+  update: "update", edit: "update", modify: "update",
+}
+
+export function readIssueAction(value: unknown): IssueAction | undefined {
+  return readTaskWord(issueActionAliases, value)
+}
+
+const approvalPresetAliases: Readonly<Record<string, ApprovalPreset>> = {
+  readonly: "readonly",
+  standard: "standard", default: "standard", normal: "standard",
+  permissive: "permissive",
+  autonomous: "autonomous",
+  verifier: "verifier", verify: "verifier",
+}
+
 const READ_ONLY_OPS: ReadonlySet<TaskOp> = new Set(["list_agents", "history", "share"])
 
 const FAST_SMALL_OPS: ReadonlySet<TaskOp> = new Set([
@@ -174,8 +261,7 @@ export function normalizeTaskOp(bag: Bag): TaskOp | undefined {
   let operation: TaskOp | undefined
   for (const key of ["action", "op", "subaction", "operation"]) {
     if (!Object.hasOwn(bag, key)) continue
-    const normalized = strParam(bag, key)?.toLowerCase().replace(/-/gu, "_")
-    const match = SUPPORTED_OPS.find((op) => op === normalized)
+    const match = readTaskOp(strParam(bag, key))
     if (!match || (operation && operation !== match)) return undefined
     operation = match
   }
@@ -186,7 +272,7 @@ async function taskAccess(runtime: IAgentRuntime, message: Memory, op: TaskOp, b
   if (!taskOpAllowed({ isOwner: await hasOwnerAccess(runtime, message), roomId: message.roomId })) return false
   const operations: TaskOp[] = [op]
   if (op === "control") {
-    const control = strParam(bag, "controlAction")?.toLowerCase()
+    const control = readTaskControl(strParam(bag, "controlAction"))
     if (control === "archive" || control === "reopen") operations.push(control)
     if (control === "stop") operations.push("stop_agent")
     if ((control === "resume" || control === "continue") && strParam(bag, "instruction")) operations.push("send")
@@ -285,11 +371,8 @@ function resolveSessionTarget(acp: AcpService, bag: Bag, roomId: string): Sessio
   return live.length === 1 ? live[0] : undefined
 }
 
-function parseApprovalPreset(raw: string | undefined): ApprovalPreset {
-  if (raw === "readonly" || raw === "standard" || raw === "permissive" || raw === "autonomous" || raw === "verifier") {
-    return raw
-  }
-  return "standard"
+export function parseApprovalPreset(raw: string | undefined): ApprovalPreset {
+  return readTaskWord(approvalPresetAliases, raw) ?? "standard"
 }
 
 export function looksLikePersonalAssistantTask(text: string): boolean {
@@ -1005,7 +1088,7 @@ async function handleControl(
   requestText: string,
   signal?: AbortSignal,
 ): Promise<ActionResult> {
-  const controlAction = op === "archive" ? "archive" : op === "reopen" ? "reopen" : (strParam(bag, "controlAction")?.toLowerCase() ?? "")
+  const controlAction = op === "archive" ? "archive" : op === "reopen" ? "reopen" : (readTaskControl(strParam(bag, "controlAction")) ?? "")
   const taskId = strParam(bag, "taskId") ?? strParam(bag, "threadId")
   if (!["pause", "resume", "continue", "stop", "archive", "reopen"].includes(controlAction)) return failResult(op, "CONTROL_ACTION_REQUIRED", "Specify controlAction: pause|resume|continue|stop|archive|reopen.")
   if (controlAction === "stop") return handleStopOrCancel(runtime, acp, tasks, "stop_agent", bag, message, requestText)
@@ -1117,7 +1200,8 @@ async function handleManageIssuesOp(
 ): Promise<ActionResult> {
   const repo = strParam(bag, "repo") ?? extractRepositoryUrlFromText(requestText)
   if (!repo) return failResult("manage_issues", "REPO_REQUIRED", "Specify repo for manage_issues.")
-  const issueAction = (strParam(bag, "issueAction") ?? "list").toLowerCase()
+  const rawIssueAction = (strParam(bag, "issueAction") ?? "list").toLowerCase()
+  const issueAction = readIssueAction(rawIssueAction) ?? rawIssueAction
   const issueNumber = numParam(bag, "issueNumber")
   const labels = labelsParam(bag)
   if (issueAction === "list") {
