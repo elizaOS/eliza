@@ -123,7 +123,7 @@ export function providerMutationPort(providers: CalendarProviders): CalendarMuta
         const made = try port.create(account, source, payload.fields, payload.recurrence, request.id)
         const read = try readBack(port, account, source, made.id)
         const allDayZone = port.provider === "google" && payload.fields.isAllDay ? payload.fields.timeZone : undefined
-        const outcome = createOutcome(true, read !== undefined, read !== undefined && fromSource(read, source),
+        const outcome = createOutcome(true, read !== undefined, read !== undefined && read.id === made.id && fromSource(read, source),
           read !== undefined && holdsFields(read, payload.fields) && holdsRecurrence(read.recurrence, payload.recurrence, allDayZone))
         if (outcome !== "CreatedAndRead" || read === undefined) throw unconfirmed("CALENDAR_CREATE_UNCONFIRMED", "The created event did not read back from the same calendar.")
         return { operation: payload.action, source, eventId: read.id, providerVersion: eventVersion(read), event: read, target: null, acceptedAt: read.updatedAt } satisfies CalendarMutationReceipt
@@ -135,7 +135,7 @@ export function providerMutationPort(providers: CalendarProviders): CalendarMuta
         const answered = try port.respond(account, source, payload.target.eventId, payload.scope, payload.response, payload.target.expectedVersion, request.id, payload.notifyAttendees === true)
         const read = try readBack(port, account, source, answered.id)
         const version = read === undefined ? "" : eventVersion(read)
-        if (read === undefined || !fromSource(read, source) || !answeredWith(read, payload.response) || !holdsFields(read, fieldsOf(target)) || version === "") {
+        if (read === undefined || read.id !== answered.id || !fromSource(read, source) || !answeredWith(read, payload.response) || !holdsFields(read, fieldsOf(target)) || version === "") {
           throw unconfirmed("CALENDAR_RESPONSE_UNCONFIRMED", "The event did not read back with your answer.")
         }
         return { operation: payload.action, source, eventId: payload.target.eventId, providerVersion: version, event: read, target, acceptedAt: read.updatedAt } satisfies CalendarMutationReceipt
@@ -144,7 +144,7 @@ export function providerMutationPort(providers: CalendarProviders): CalendarMuta
         const changed = try port.update(account, source, payload.target.eventId, payload.scope, payload.fields, payload.target.expectedVersion, request.id, payload.notifyAttendees === true)
         const read = try readBack(port, account, source, changed.id)
         const version = read === undefined ? "" : eventVersion(read)
-        if (read === undefined || !fromSource(read, source) || !holdsFields(read, payload.fields)
+        if (read === undefined || read.id !== changed.id || !fromSource(read, source) || !holdsFields(read, payload.fields)
           || receiptVersion("UpdateChange", eventVersion(target) !== "", version !== "") !== "FromChangedEvent") {
           throw unconfirmed("CALENDAR_UPDATE_UNCONFIRMED", "The changed event did not read back with the reviewed fields.")
         }
