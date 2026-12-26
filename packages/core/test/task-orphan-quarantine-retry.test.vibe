@@ -1,0 +1,50 @@
+// spec/core/scheduling.md, "Pausing affects later selections while admitted work retains its outcome"
+import { assert, it } from "@effect/vitest"
+import { TaskService } from "../src/services/task.vibe"
+import { stringToUuid } from "../src/index.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+import type { Task } from "../src/types/task.vibe"
+
+it('A failed orphan quarantine is retried on the next tick instead of being marked done (spec/core/scheduling.md, "Pausing affects later selections while admitted work retains its outcome")', async () => {
+  let now = 1_000_000
+  let updateCalls = 0
+  const runtime = {
+    agentId: stringToUuid("task-orphan-quarantine-agent"),
+    logger: {
+      debug: () => {},
+      info: () => {},
+      warn: () => {},
+      error: () => {},
+    },
+    getTaskWorker: () => undefined,
+    updateTask: async () => {
+      updateCalls += 1
+      if (updateCalls === 1) throw new Error("task store unavailable")
+    },
+    reportError: () => {},
+  }
+  const service = new TaskService(runtime as unknown as IAgentRuntime, {
+    now: () => now,
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+  })
+  now += 61_000
+  const task: Task = {
+    id: stringToUuid("task-orphan-quarantine-task"),
+    name: "orphan-job",
+    tags: ["queue"],
+    metadata: {},
+  }
+
+  let firstTickFailed = false
+  try {
+    await service.runTick([task])
+  } catch {
+    firstTickFailed = true
+  }
+  assert.strictEqual(firstTickFailed, true)
+  assert.strictEqual(updateCalls, 1)
+
+  await service.runTick([task])
+  assert.strictEqual(updateCalls, 2)
+})
