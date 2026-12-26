@@ -330,6 +330,27 @@ function authorizeSessionAction(rec: ManagedSessionRecord, action: ComputerUseSe
   })
 }
 
+function boundedLeaseTtlMs(value: number | undefined, fallback: number): number {
+  const ttl = value !== undefined && Number.isFinite(value) ? value : fallback
+  return Math.max(5_000, Math.min(3_600_000, ttl))
+}
+
+function copySnapshot(snapshot: ComputerUseSessionSnapshot): ComputerUseSessionSnapshot {
+  return {
+    ...snapshot,
+    target: { ...snapshot.target },
+    ...(snapshot.cursor ? { cursor: { ...snapshot.cursor } } : {}),
+    ...(snapshot.targetOverlay ? { targetOverlay: { ...snapshot.targetOverlay } } : {}),
+    ...(snapshot.lastObservation ? { lastObservation: { ...snapshot.lastObservation } } : {}),
+    ...(snapshot.lastOutcome ? { lastOutcome: { ...snapshot.lastOutcome } } : {}),
+    ...(snapshot.lastReceipt ? { lastReceipt: { ...snapshot.lastReceipt } } : {}),
+  }
+}
+
+function copyEvent(event: ComputerUseSessionEvent): ComputerUseSessionEvent {
+  return { ...event, snapshot: copySnapshot(event.snapshot) }
+}
+
 export class ComputerUseSessionManager {
   private readonly sessions = new Map<string, ManagedSessionRecord>()
   private readonly events: ComputerUseSessionEvent[] = []
@@ -340,8 +361,8 @@ export class ComputerUseSessionManager {
   private readonly now: () => number
 
   constructor(options: { readonly defaultLeaseTtlMs?: number; readonly maxEvents?: number; readonly now?: () => number } = {}) {
-    this.defaultLeaseTtlMs = options.defaultLeaseTtlMs ?? 300_000
-    this.maxEvents = options.maxEvents ?? 200
+    this.defaultLeaseTtlMs = boundedLeaseTtlMs(options.defaultLeaseTtlMs, 300_000)
+    this.maxEvents = options.maxEvents !== undefined && Number.isSafeInteger(options.maxEvents) && options.maxEvents > 0 ? options.maxEvents : 200
     this.now = options.now ?? (() => Date.now())
   }
 
@@ -380,7 +401,7 @@ export class ComputerUseSessionManager {
     const ownerId = (input.ownerId ?? LOCAL_HOST_PRINCIPAL).trim() || LOCAL_HOST_PRINCIPAL
     const nowMs = this.now()
     const ts = new Date(nowMs).toISOString()
-    const clampedTtl = Math.max(5_000, Math.min(3_600_000, input.leaseTtlMs ?? this.defaultLeaseTtlMs))
+    const clampedTtl = boundedLeaseTtlMs(input.leaseTtlMs, this.defaultLeaseTtlMs)
     const openedRes = Effect.runSync(
       Effect.result(applySession(initialSessionMachine, { type: "openSession", target: toSpecTargetKind(input.target.kind) })),
     )
@@ -392,7 +413,7 @@ export class ComputerUseSessionManager {
       ownerId,
       adapterId: `computeruse-${input.target.kind}`,
       label: input.label?.trim() || `${input.target.kind} session`,
-      target: input.target,
+      target: { ...input.target },
       createdAt: ts,
       updatedAt: ts,
       leaseExpiresAtMs: nowMs + clampedTtl,
@@ -424,7 +445,7 @@ export class ComputerUseSessionManager {
     if (!rec) return undefined
     this.syncLeaseExpiry(rec)
     if (rec.machine.status === "Closed" || rec.machine.status === "Stopping") return undefined
-    const clampedTtl = Math.max(5_000, Math.min(3_600_000, ttlMs ?? this.defaultLeaseTtlMs))
+    const clampedTtl = boundedLeaseTtlMs(ttlMs, this.defaultLeaseTtlMs)
     rec.leaseExpiresAtMs = this.now() + clampedTtl
     if (!rec.machine.leaseActive) {
       this.stepMachine(sessionId, { type: "renewLease" })
@@ -486,7 +507,7 @@ export class ComputerUseSessionManager {
     const rec = await this.requireSession(sessionId)
     const pendingObservation = nextUniqueId("obs")
     const epochAtStart = rec.machine.epoch
-    const raw = await provider(rec.target, signal)
+    const raw = await provider({ ...rec.target }, signal)
     if (!acceptsComputerObservation(coreSessionOf(rec), pendingObservation, {
       observedSession: rec.id,
       observedEpoch: epochAtStart,
@@ -544,13 +565,15 @@ export class ComputerUseSessionManager {
       })
     }
     const activeSeq = begun.state.activeActionSeq
-    rec.activeActionId = action.actionId
-    rec.lastCommand = action.command
-    this.pushEvent("action.started", rec, this.toSnapshot(rec), { actionId: action.actionId, command: action.command })
+    const actionId = action.actionId
+    const command = action.command
+    rec.activeActionId = actionId
+    rec.lastCommand = command
+    this.pushEvent("action.started", rec, this.toSnapshot(rec), { actionId, command })
 
     let result: ComputerUseSessionActionResult
     try {
-      result = await executor(rec.target, action, signal)
+      result = await executor({ ...rec.target }, { ...action }, signal)
     } catch (err) {
       result = {
         success: false,
@@ -563,7 +586,7 @@ export class ComputerUseSessionManager {
     this.stepMachine(sessionId, { type: "completeAction", forEpoch: epochAtStart, forActionSeq: activeSeq })
     const completedAt = new Date(this.now()).toISOString()
     rec.activeActionId = undefined
-    rec.lastActionId = action.actionId
+    rec.lastActionId = actionId
     rec.lastError = result.success ? undefined : result.error
     if (result.cursorPosition) {
       rec.cursor = {
@@ -574,11 +597,11 @@ export class ComputerUseSessionManager {
       }
     }
     if (result.verificationObservation) {
-      rec.lastObservation = result.verificationObservation
+      rec.lastObservation = { ...result.verificationObservation }
     }
     const outcomeStatus: InteractionOutcomeStatus = result.outcomeStatus ?? (result.success ? "completed" : "failed")
     rec.lastOutcome = {
-      actionId: action.actionId,
+      actionId,
       status: outcomeStatus,
       completedAt,
       ...(result.verificationObservation ? { observationId: result.verificationObservation.observationId } : {}),
@@ -589,14 +612,15 @@ export class ComputerUseSessionManager {
       result.success ? "action.completed" : outcomeStatus === "blocked" ? "action.blocked" : "action.failed",
       rec,
       finalSnapshot,
-      { actionId: action.actionId, command: action.command, error: result.error, outcomeStatus },
+      { actionId, command, error: result.error, outcomeStatus },
     )
     return { snapshot: finalSnapshot, result }
   }
 
   getEvents(sessionId?: string, limit = 100): ComputerUseSessionEvent[] {
     const filtered = sessionId ? this.events.filter((e) => e.sessionId === sessionId) : this.events
-    return filtered.slice(-Math.max(1, limit))
+    const boundedLimit = Number.isSafeInteger(limit) && limit > 0 ? limit : 100
+    return filtered.slice(-boundedLimit).map(copyEvent)
   }
 
   subscribe(listener: (event: ComputerUseSessionEvent) => void): () => void {
@@ -620,22 +644,22 @@ export class ComputerUseSessionManager {
       adapterId: rec.adapterId,
       generation: rec.machine.epoch,
       label: rec.label,
-      target: rec.target,
+      target: { ...rec.target },
       status: fromSpecStatus(rec.machine.status),
       sequence: rec.machine.sequence,
       createdAt: rec.createdAt,
       updatedAt: rec.updatedAt,
       ...(rec.closedAt ? { closedAt: rec.closedAt } : {}),
       ...(rec.leaseExpiresAtMs !== undefined ? { leaseExpiresAt: new Date(rec.leaseExpiresAtMs).toISOString() } : {}),
-      ...(rec.cursor ? { cursor: rec.cursor } : {}),
-      ...(rec.targetOverlay ? { targetOverlay: rec.targetOverlay } : {}),
+      ...(rec.cursor ? { cursor: { ...rec.cursor } } : {}),
+      ...(rec.targetOverlay ? { targetOverlay: { ...rec.targetOverlay } } : {}),
       ...(rec.activeActionId ? { activeActionId: rec.activeActionId } : {}),
       ...(rec.lastActionId ? { lastActionId: rec.lastActionId } : {}),
       ...(rec.lastCommand ? { lastCommand: rec.lastCommand } : {}),
       ...(rec.lastError ? { lastError: rec.lastError } : {}),
-      ...(rec.lastObservation ? { lastObservation: rec.lastObservation } : {}),
-      ...(rec.lastOutcome ? { lastOutcome: rec.lastOutcome } : {}),
-      ...(rec.lastReceipt ? { lastReceipt: rec.lastReceipt } : {}),
+      ...(rec.lastObservation ? { lastObservation: { ...rec.lastObservation } } : {}),
+      ...(rec.lastOutcome ? { lastOutcome: { ...rec.lastOutcome } } : {}),
+      ...(rec.lastReceipt ? { lastReceipt: { ...rec.lastReceipt } } : {}),
     }
   }
 
@@ -659,12 +683,12 @@ export class ComputerUseSessionManager {
       snapshot,
     }
     this.nextEventId += 1
-    this.events.push(event)
+    this.events.push(copyEvent(event))
     if (this.events.length > this.maxEvents) {
       this.events.splice(0, this.events.length - this.maxEvents)
     }
     for (const listener of this.listeners) {
-      listener(event)
+      listener(copyEvent(event))
     }
   }
 }
