@@ -9,8 +9,10 @@ import {
   type AppBlockInterval,
   type BlockGrant,
 } from "../gen/nativeAppblocker.effect.vibe"
+import { readAppBlockReply, readAppBlockWord } from "./status-words.vibe"
 import type { AppBlockerPlugin } from "./native-contract.vibe"
 
+export * from "./status-words.vibe"
 export type * from "./native-contract.vibe"
 export {
   appBlockInForce,
@@ -91,12 +93,12 @@ schema SelectAppsReply {
 export error AppBlockSelectionRefused
 
 function toAppBlockEngine(engine: BlockStatus["engine"]): AppBlockEngine {
-  return engine === "family-controls" ? "FamilyControls" :
-    engine === "usage-stats-overlay" ? "UsageOverlay" : "NoAppBlock"
+  return readAppBlockWord(engine) === "family-controls" ? "FamilyControls" :
+    readAppBlockWord(engine) === "usage-stats-overlay" ? "UsageOverlay" : "NoAppBlock"
 }
 
 function toBlockGrant(status: BlockStatus): BlockGrant {
-  const granted = status.permissionStatus === "granted" && status.capabilities.canBlockApps
+  const granted = readAppBlockWord(status.permissionStatus) === "granted" && status.capabilities.canBlockApps
   return { usageAllowed: granted, overlayAllowed: granted, familyAllowed: granted }
 }
 
@@ -108,10 +110,10 @@ function deadlineInterval(endsAt: string | null): AppBlockInterval {
 }
 
 export effect function getStatus(port: AppBlockerPlugin = AppBlocker) {
-  const raw = try nativeReply("ElizaAppBlocker", "getStatus", BlockStatus, () => port.getStatus())
+  const raw = try nativeReply("ElizaAppBlocker", "getStatus", BlockStatus, () => port.getStatus().then(readAppBlockReply))
   const nowMs = try Clock.currentTimeMillis
   if (raw.active && appBlockInForce(deadlineInterval(raw.endsAt), nowMs)) return raw
-  return { ...raw, active: false, status: raw.status === "active" ? "inactive" : raw.status }
+  return { ...raw, active: false, status: readAppBlockWord(raw.status) === "active" ? "inactive" : raw.status }
 }
 
 export effect function applyAppBlock(options: Parameters<AppBlockerPlugin["blockApps"]>[0], port: AppBlockerPlugin = AppBlocker) {

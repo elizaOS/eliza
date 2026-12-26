@@ -1,0 +1,118 @@
+// spec/nativeAppblocker/index.md, "Story: Block only the apps I selected for a chosen interval"
+import { assert, it } from "@effect/vitest"
+import {
+  AppBlockSelectionRefused,
+  applyAppBlock,
+  getStatus,
+  readAppBlockReply,
+  readAppBlockWord,
+  type AppBlockerPlugin,
+} from "../src/index.vibe"
+
+it.effect('One reader for the words app-block status replies carry (spec/nativeAppblocker/index.md, "Story: Block only the apps I selected for a chosen interval")', effect () => {
+  for (const [written, word] of [
+    ["Active", "active"],
+    ["INACTIVE", "inactive"],
+    ["Unavailable", "unavailable"],
+    ["FamilyControls", "family-controls"],
+    ["family_controls", "family-controls"],
+    ["FAMILY-CONTROLS", "family-controls"],
+    ["UsageStatsOverlay", "usage-stats-overlay"],
+    ["usage_stats_overlay", "usage-stats-overlay"],
+    ["usage stats overlay", "usage-stats-overlay"],
+    ["None", "none"],
+    ["Granted", "granted"],
+    ["DENIED", "denied"],
+    ["NotDetermined", "not-determined"],
+    ["not_determined", "not-determined"],
+    ["NotApplicable", "not-applicable"],
+    ["not applicable", "not-applicable"],
+    ["ScreenTime", "screenTime"],
+    ["screen-time", "screenTime"],
+    ["screen_time", "screenTime"],
+    ["UsageAccess", "usageAccess"],
+    ["usage-access", "usageAccess"],
+    ["Overlay", "overlay"],
+    ["DeviceSettings", "deviceSettings"],
+    ["device-settings", "deviceSettings"],
+    [" DEVICE_SETTINGS ", "deviceSettings"],
+  ] as const) {
+    assert.strictEqual(readAppBlockWord(written), word, written)
+  }
+  for (const word of ["active", "inactive", "unavailable", "family-controls", "usage-stats-overlay", "none", "granted", "denied", "not-determined", "not-applicable", "screenTime", "usageAccess", "overlay", "deviceSettings", "blocked", "family", "controls", "screen", "usage", "settings", "not", "applicable", "determined", "__proto__", "constructor", ""]) {
+    assert.strictEqual(readAppBlockWord(word), word, word)
+  }
+  assert.strictEqual(readAppBlockWord(undefined), "")
+  assert.strictEqual(readAppBlockWord(503), "")
+  assert.strictEqual(readAppBlockWord(null), "")
+
+  const raw = {
+    status: "Inactive",
+    available: true,
+    active: false,
+    platform: "Android",
+    engine: "UsageStatsOverlay",
+    capabilities: { canSelectApps: true, canBlockApps: true, canScheduleTimedBlocks: true, canUnblockEarly: true, requiresFamilyControls: false, requiresUsageAccess: true, requiresOverlay: true },
+    blockedCount: 0,
+    blockedPackageNames: [],
+    endsAt: null,
+    permissionStatus: "Granted",
+    canRequest: false,
+    canOpenSettings: true,
+    settingsTarget: "UsageAccess",
+    reason: "Granted by UsageAccess settings",
+  }
+  assert.deepStrictEqual(readAppBlockReply(raw), {
+    ...raw,
+    status: "inactive",
+    engine: "usage-stats-overlay",
+    permissionStatus: "granted",
+    settingsTarget: "usageAccess",
+  })
+  assert.strictEqual(raw.status, "Inactive")
+  assert.strictEqual(raw.engine, "UsageStatsOverlay")
+  const nullTarget = { ...raw, settingsTarget: null }
+  assert.deepStrictEqual(readAppBlockReply(nullTarget), { ...nullTarget, status: "inactive", engine: "usage-stats-overlay", permissionStatus: "granted" })
+  assert.strictEqual(readAppBlockReply(null), null)
+  assert.strictEqual(readAppBlockReply("granted"), "granted")
+  const protoRaw = JSON.parse('{"__proto__":{"polluted":true},"permissionStatus":"Granted"}') as Record<string, unknown>
+  const protoRead = readAppBlockReply(protoRaw) as Record<string, unknown>
+  assert.strictEqual(protoRead.permissionStatus, "granted")
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(protoRead, "__proto__"), true)
+  assert.strictEqual(({} as Record<string, unknown>).polluted, undefined)
+
+  const port = {
+    checkPermissions: async () => ({ status: "granted", canRequest: false, canOpenSettings: false, settingsTarget: null, engine: "usage-stats-overlay", capabilities: raw.capabilities }),
+    requestPermissions: async () => ({ status: "granted", canRequest: false, canOpenSettings: false, settingsTarget: null, engine: "usage-stats-overlay", capabilities: raw.capabilities }),
+    getInstalledApps: async () => ({ apps: [] }),
+    selectApps: async () => ({ apps: [], cancelled: true }),
+    blockApps: async (options: { packageNames?: string[]; durationMinutes?: number | null }) => ({ success: true, endsAt: null, blockedCount: (options.packageNames ?? []).length }),
+    unblockApps: async () => ({ success: true }),
+    getStatus: async () => raw,
+  } as unknown as AppBlockerPlugin
+
+  const status = try getStatus(port)
+  const applied = try applyAppBlock({ packageNames: ["com.example.social"], durationMinutes: 5 }, port)
+  try Effect.try(() => {
+    assert.strictEqual(status.status, "inactive")
+    assert.strictEqual(status.engine, "usage-stats-overlay")
+    assert.strictEqual(status.permissionStatus, "granted")
+    assert.strictEqual(status.settingsTarget, "usageAccess")
+    assert.strictEqual(status.platform, "Android")
+    assert.strictEqual(applied.success, true)
+    assert.strictEqual(applied.blockedCount, 1)
+  })
+
+  const deniedPort = {
+    ...port,
+    getStatus: async () => ({ ...raw, permissionStatus: "Denied" }),
+  } as unknown as AppBlockerPlugin
+  const deniedStatus = try getStatus(deniedPort)
+  try Effect.try(() => {
+    assert.strictEqual(deniedStatus.permissionStatus, "denied")
+  })
+  const refused = applyAppBlock({ packageNames: ["com.example.social"], durationMinutes: 5 }, deniedPort) catch (error) => error instanceof AppBlockSelectionRefused ? "refused" : "unexpected"
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+  })
+})
