@@ -1,0 +1,76 @@
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "Story: Import saved reminder lists into the agent"
+import { assert, it } from "@effect/vitest"
+import { ReminderItem, RemindersSnapshot, type ReminderItem as ReminderItemRow, type ReminderList, type RemindersSnapshot as SnapshotRow } from "../src/index.vibe"
+
+const stamp = 1_700_000_000_000
+const list: ReminderList = {
+  id: "default", name: "Reminders", color: "accent", icon: "list", isDefault: true, order: 0,
+  createdAtMs: stamp, updatedAtMs: stamp,
+}
+const item: ReminderItemRow = {
+  id: "rem-1", listId: "default", title: "Pay rent", notes: "", dueDate: "2026-12-01", dueMinute: 540,
+  alertMinutes: 0, recurrence: "monthly", priority: "high", flagged: true,
+  subtasks: [{ id: "sub-1", title: "Confirm", done: false }], completed: false, completedAtMs: null,
+  history: [{ revision: 1, dueAtMs: stamp, completedAtMs: stamp, skippedDates: 2 }],
+  snoozedUntilMs: null, notifiedAtMs: null, agentTaskId: "task-1", revision: 2,
+  createdAtMs: stamp, updatedAtMs: stamp,
+}
+const snapshot: SnapshotRow = { version: 3, updatedAtMs: stamp, lists: [list], items: [item], deletedAgentTaskIds: [] }
+const decodeItem = Schema.decodeUnknownOption(ReminderItem)
+const decodeSnapshot = Schema.decodeUnknownOption(RemindersSnapshot)
+
+it.effect('Decode only reminder rows whose minutes, dates, revisions, and stamps the agent can have written (spec/reminders/lists.md, "Story: Keep my reminder lists on the agent")', effect () => {
+  for (const bad of [
+    { ...item, dueMinute: 1440 },
+    { ...item, dueMinute: -1 },
+    { ...item, dueMinute: 540.5 },
+    { ...item, alertMinutes: 1441 },
+    { ...item, alertMinutes: -5 },
+    { ...item, alertMinutes: 0.5 },
+    { ...item, dueDate: "2026-02-30" },
+    { ...item, dueDate: "2026-02-29" },
+    { ...item, dueDate: "2026-13-01" },
+    { ...item, dueDate: "tomorrow" },
+    { ...item, dueDate: "" },
+    { ...item, revision: 0 },
+    { ...item, revision: -3 },
+    { ...item, revision: 2.5 },
+    { ...item, createdAtMs: -1 },
+    { ...item, updatedAtMs: 1.5 },
+    { ...item, completed: true, completedAtMs: -1 },
+    { ...item, snoozedUntilMs: -1 },
+    { ...item, snoozedUntilMs: stamp + 0.5 },
+    { ...item, notifiedAtMs: -1 },
+    { ...item, notifiedAtMs: stamp + 0.5 },
+    { ...item, history: [{ revision: 0, dueAtMs: stamp, completedAtMs: stamp }] },
+    { ...item, history: [{ revision: 1, dueAtMs: 1.5, completedAtMs: stamp }] },
+    { ...item, history: [{ revision: 1, dueAtMs: stamp, completedAtMs: stamp, skippedDates: 0 }] },
+  ]) {
+    assert.isTrue(Option.isNone(decodeItem(bad)))
+  }
+  for (const bad of [
+    { ...snapshot, version: -1 },
+    { ...snapshot, version: 1.5 },
+    { ...snapshot, updatedAtMs: -1 },
+    { ...snapshot, lists: [{ ...list, order: -1 }] },
+    { ...snapshot, lists: [{ ...list, order: 0.5 }] },
+    { ...snapshot, lists: [{ ...list, createdAtMs: 1.5 }] },
+  ]) {
+    assert.isTrue(Option.isNone(decodeSnapshot(bad)))
+  }
+  for (const good of [
+    item,
+    { ...item, dueMinute: 0 },
+    { ...item, dueMinute: 1439 },
+    { ...item, alertMinutes: 1440 },
+    { ...item, dueDate: "2024-02-29" },
+    { ...item, dueDate: null, dueMinute: null, alertMinutes: null, recurrence: "daily" as const },
+    { ...item, snoozedUntilMs: stamp, notifiedAtMs: stamp },
+    { ...item, snoozedUntilMs: 0, notifiedAtMs: 0 },
+    { ...item, history: [{ revision: 1, dueAtMs: -86_400_000, completedAtMs: stamp }] },
+  ]) {
+    assert.isTrue(Option.isSome(decodeItem(good)))
+  }
+  assert.isTrue(Option.isSome(decodeSnapshot(snapshot)))
+  assert.isTrue(Option.isSome(decodeSnapshot({ ...snapshot, version: 0 })))
+})

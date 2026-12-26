@@ -1,4 +1,22 @@
 // spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "Story: Import saved reminder lists into the agent"
+const PositiveInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
+const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+const EpochMs = Schema.Int
+const MaybeStamp = Schema.NullOr(NonNegativeInt)
+const DueMinute = Schema.NullOr(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 1439 })))
+const AlertMinutes = Schema.NullOr(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 1440 })))
+
+function isCivilDate(text: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text)
+  if (match === null) return false
+  const year = Number(match[1]), month = Number(match[2]), day = Number(match[3])
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]
+  return days !== undefined && day >= 1 && day <= days
+}
+
+const DueDate = Schema.NullOr(Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/), Schema.makeFilter(isCivilDate)))
+
 export schema ReminderListColor = "accent" | "blue" | "green" | "amber" | "rose" | "violet"
 
 export schema ReminderListIcon = "list" | "home" | "work" | "shopping" | "heart" | "star" | "bookmark" | "bolt"
@@ -17,9 +35,9 @@ export schema ReminderList {
   readonly color: ReminderListColor
   readonly icon: ReminderListIcon
   readonly isDefault: boolean
-  readonly order: number
-  readonly createdAtMs: number
-  readonly updatedAtMs: number
+  readonly order: NonNegativeInt
+  readonly createdAtMs: NonNegativeInt
+  readonly updatedAtMs: NonNegativeInt
 }
 
 export schema ReminderSubtask {
@@ -29,10 +47,10 @@ export schema ReminderSubtask {
 }
 
 export schema ReminderCompletion {
-  readonly revision: number
-  readonly dueAtMs: number
-  readonly completedAtMs: number
-  readonly skippedDates?: number
+  readonly revision: PositiveInt
+  readonly dueAtMs: EpochMs
+  readonly completedAtMs: NonNegativeInt
+  readonly skippedDates?: PositiveInt
 }
 
 export schema ReminderItem {
@@ -40,27 +58,27 @@ export schema ReminderItem {
   readonly listId: string
   readonly title: string
   readonly notes: string
-  readonly dueDate: string | null
-  readonly dueMinute: number | null
-  readonly alertMinutes: number | null
+  readonly dueDate: DueDate
+  readonly dueMinute: DueMinute
+  readonly alertMinutes: AlertMinutes
   readonly recurrence: ReminderRecurrence
   readonly priority: ReminderPriority
   readonly flagged: boolean
   readonly subtasks: readonly ReminderSubtask[]
   readonly completed: boolean
-  readonly completedAtMs: number | null
+  readonly completedAtMs: MaybeStamp
   readonly history?: readonly ReminderCompletion[]
-  readonly snoozedUntilMs: number | null
-  readonly notifiedAtMs: number | null
+  readonly snoozedUntilMs: MaybeStamp
+  readonly notifiedAtMs: MaybeStamp
   readonly agentTaskId: string | null
-  readonly revision: number
-  readonly createdAtMs: number
-  readonly updatedAtMs: number
+  readonly revision: PositiveInt
+  readonly createdAtMs: NonNegativeInt
+  readonly updatedAtMs: NonNegativeInt
 }
 
 export schema RemindersSnapshot {
-  readonly version: number
-  readonly updatedAtMs: number
+  readonly version: NonNegativeInt
+  readonly updatedAtMs: NonNegativeInt
   readonly lists: readonly ReminderList[]
   readonly items: readonly ReminderItem[]
   readonly deletedAgentTaskIds?: readonly string[]
