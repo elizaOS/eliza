@@ -1,0 +1,553 @@
+// spec/core/runtime.md, "Story: Initialize an explicit host composition"
+//
+// One shared reader for the core character words: the identifier, name,
+// username and system prompt, the templates, bio, message and post
+// examples, topics, adjectives, documents and knowledge sources,
+// plugins, settings, secrets and style lists, and the advanced
+// planning and memory flags, as normalizeCharacterInput,
+// createCharacter, mergeCharacterDefaults and parseCharacter read them.
+//
+// The decoding follows what each word can do. Words that authorise read
+// exactly: only the exact boolean true enables advanced planning or
+// advanced memory (the flags that auto-load capabilities), only the
+// exact boolean true shares a document directory, and a document item
+// case is the exact literal "path" or "directory", so a respelled,
+// padded or stringly confirmation ("false", "true", 1) stays
+// unconfirmed instead of being folded into one. Descriptive words
+// (name, username, system, bio, examples, topics, adjectives, style)
+// read trimmed and repaired, with control, bidi and invisible
+// characters removed and a length cap, while long prose keeps its
+// line breaks and tabs. The identifier and plugin names read as clean
+// tokens, and a document path refuses the whole control/format class
+// rather than being quietly rewritten into a different file. Lists
+// read array-only, so a topics or plugins field stored as a bare
+// string is not iterated character by character downstream, and a
+// documents field stored as one bare path reads as that one document
+// instead of one document per character. Templates, settings, secrets
+// and style read as plain-record snapshots: a string or array in
+// their place no longer spreads index keys, secret values stay scalar,
+// and a secret literally named "__proto__" is kept as an own key
+// instead of polluting the snapshot's prototype.
+//
+// Each site used to read these words bare. A null character crashed
+// normalization, a string or array character normalized into a garbage
+// record, and a throwing bio getter crashed the load. A blank-padded
+// name survived mergeCharacterDefaults instead of reading as unnamed,
+// a numeric id, object name and control/bidi/huge name passed raw,
+// and a padded username and system prompt were carried verbatim. A
+// numeric bio was wrapped as [123], a bio array kept non-string and
+// blank entries by reference so later mutation rewrote the character,
+// topics and plugins stored as bare strings stayed strings for
+// character-by-character iteration, blank and newline-carrying plugin
+// names passed to the loader, and duplicate topics and plugins were
+// kept. A documents string was spread into one-character paths, a
+// non-iterable documents object crashed, blank, padded and
+// newline-carrying document paths passed, a path-form shared flag was
+// dropped, document items were returned by reference with their extra
+// keys, the same document declared in documents and knowledge was
+// kept twice, and an unknown document case fell through to whatever
+// path key sat beside it. Message examples were read by the shape of
+// the first entry alone, so a mixed list passed the other shape raw,
+// example entries were never checked for a name or content record and
+// were aliased, and a single group object was silently dropped.
+// Templates, settings and style stored as strings passed raw, secrets
+// stored as an array or holding object values passed raw, style lists
+// stored as strings stayed strings, and advancedPlanning: "false" or
+// advancedMemory: 1 read truthy and enabled the capability.
+//
+// Every word now reads once, from a snapshot of its own record, so an
+// unreadable field reads as absent instead of throwing and no
+// normalized character aliases the caller's arrays or records.
+import type {
+  CharacterSettings,
+  MessageExampleGroup,
+  TemplateType,
+} from "./types/agent.vibe"
+import type { DocumentSourceItem } from "./types/documents.vibe"
+import { isObjectRecord } from "./utils/type-guards.vibe"
+import { toWellFormedUnicode, truncateWellFormed } from "./utils/unicode.vibe"
+
+const CHARACTER_IDENTIFIER_MAX_CHARS = 512
+const CHARACTER_NAME_MAX_CHARS = 128
+const CHARACTER_WORD_MAX_CHARS = 256
+const CHARACTER_PROSE_MAX_CHARS = 4096
+const CHARACTER_LONG_PROSE_MAX_CHARS = 65_536
+const CHARACTER_PATH_MAX_CHARS = 1024
+const CHARACTER_SECRET_MAX_CHARS = 16_384
+const CHARACTER_LIST_MAX_ENTRIES = 512
+const CHARACTER_GROUP_MAX_ENTRIES = 256
+const CHARACTER_RECORD_MAX_KEYS = 512
+const CHARACTER_JSON_MAX_DEPTH = 8
+
+const CHARACTER_INVISIBLE_ALL = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]/gu
+const CHARACTER_PROSE_INVISIBLE_ALL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]/gu
+const CHARACTER_CONTROL_OR_FORMAT = /[\p{Cc}\p{Cf}]/u
+const CHARACTER_WHITESPACE = /\s/u
+
+export interface CharacterWords {
+  id?: string
+  name?: string
+  username?: string
+  system?: string
+  templates: Record<string, TemplateType>
+  bio: string[]
+  messageExamples: MessageExampleGroup[]
+  postExamples: string[]
+  topics: string[]
+  adjectives: string[]
+  documents: DocumentSourceItem[]
+  plugins: string[]
+  settings: CharacterSettings
+  secrets: Record<string, string | number | boolean>
+  style?: { all: string[]; chat: string[]; post: string[] }
+  advancedPlanning?: boolean
+  advancedMemory?: boolean
+}
+
+function defineOwn(
+  target: Record<string, unknown>,
+  key: string,
+  value: unknown,
+): void {
+  Object.defineProperty(target, key, {
+    configurable: true,
+    enumerable: true,
+    value,
+    writable: true,
+  })
+}
+
+// Reads each own enumerable field of a record exactly once. A field
+// whose getter throws reads as absent, a "__proto__" field is kept as
+// an own key rather than setting the snapshot's prototype, and a value
+// that is not a record at all reads as an empty record, so a string or
+// array in a record's place cannot spread index keys.
+export function snapshotCharacterRecord(
+  value: unknown,
+): Record<string, unknown> {
+  const snapshot: Record<string, unknown> = {}
+  if (!isObjectRecord(value)) return snapshot
+  let keys: string[]
+  try {
+    keys = Object.keys(value)
+  } catch {
+    return snapshot
+  }
+  for (const key of keys.slice(0, CHARACTER_RECORD_MAX_KEYS)) {
+    try {
+      const field: unknown = value[key]
+      if (field !== undefined) defineOwn(snapshot, key, field)
+    } catch {
+      // An unreadable field reads as absent.
+    }
+  }
+  return snapshot
+}
+
+function readList(value: unknown): unknown[] {
+  if (!Array.isArray(value)) return []
+  try {
+    return value.slice(0, CHARACTER_LIST_MAX_ENTRIES)
+  } catch {
+    return []
+  }
+}
+
+function repairWord(value: string, maxChars: number): string {
+  return truncateWellFormed(
+    toWellFormedUnicode(value.replace(CHARACTER_INVISIBLE_ALL, "")).trim(),
+    maxChars,
+  )
+}
+
+function repairProse(value: string, maxChars: number): string {
+  return truncateWellFormed(
+    toWellFormedUnicode(value.replace(CHARACTER_PROSE_INVISIBLE_ALL, ""))
+      .trim(),
+    maxChars,
+  )
+}
+
+// Descriptive single-line words: trimmed and repaired, blank reads as
+// absent.
+export function readCharacterName(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const name = repairWord(value, CHARACTER_NAME_MAX_CHARS)
+  return name.length > 0 ? name : undefined
+}
+
+// Long descriptive prose (system prompt, templates): line breaks and
+// tabs survive, control, bidi and invisible characters do not.
+export function readCharacterProse(
+  value: unknown,
+  maxChars: number = CHARACTER_LONG_PROSE_MAX_CHARS,
+): string | undefined {
+  if (typeof value !== "string") return undefined
+  const prose = repairProse(value, maxChars)
+  return prose.length > 0 ? prose : undefined
+}
+
+// Identifier words read as clean tokens: padded spellings repair to
+// the token they name, anything carrying whitespace or a control or
+// format character inside is not that token.
+export function readCharacterIdentifier(
+  value: unknown,
+): string | undefined {
+  if (typeof value !== "string") return undefined
+  const identifier = toWellFormedUnicode(value).trim()
+  if (
+    identifier.length === 0
+    || identifier.length > CHARACTER_IDENTIFIER_MAX_CHARS
+    || CHARACTER_WHITESPACE.test(identifier)
+    || CHARACTER_CONTROL_OR_FORMAT.test(identifier)
+  ) {
+    return undefined
+  }
+  return identifier
+}
+
+// Authorisation words read exactly: only the exact boolean confirms.
+export function readCharacterConfirmation(
+  value: unknown,
+): boolean | undefined {
+  return typeof value === "boolean" ? value : undefined
+}
+
+function readWordList(
+  value: unknown,
+  maxChars: number,
+  dedupeFolded: boolean,
+): string[] {
+  const words: string[] = []
+  const seen = new Set<string>()
+  for (const entry of readList(value)) {
+    if (typeof entry !== "string") continue
+    const word = maxChars > CHARACTER_WORD_MAX_CHARS
+      ? repairProse(entry, maxChars)
+      : repairWord(entry, maxChars)
+    if (word.length === 0) continue
+    const key = dedupeFolded ? word.toLowerCase() : word
+    if (seen.has(key)) continue
+    seen.add(key)
+    words.push(word)
+  }
+  return words
+}
+
+export function readCharacterBio(value: unknown): string[] {
+  if (typeof value === "string") {
+    const bio = repairProse(value, CHARACTER_PROSE_MAX_CHARS)
+    return bio.length > 0 ? [bio] : []
+  }
+  return readWordList(value, CHARACTER_PROSE_MAX_CHARS, false)
+}
+
+export function readCharacterPlugins(value: unknown): string[] {
+  const plugins: string[] = []
+  const seen = new Set<string>()
+  for (const entry of readList(value)) {
+    const plugin = readCharacterIdentifier(entry)
+    if (plugin === undefined || plugin.length > CHARACTER_WORD_MAX_CHARS) {
+      continue
+    }
+    if (seen.has(plugin)) continue
+    seen.add(plugin)
+    plugins.push(plugin)
+  }
+  return plugins
+}
+
+function readDocumentPath(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const path = toWellFormedUnicode(value).trim()
+  if (
+    path.length === 0
+    || path.length > CHARACTER_PATH_MAX_CHARS
+    || CHARACTER_CONTROL_OR_FORMAT.test(path)
+  ) {
+    return undefined
+  }
+  return path
+}
+
+function documentItem(
+  kind: "path" | "directory",
+  path: string,
+  shared: boolean | undefined,
+): DocumentSourceItem {
+  if (kind === "path") return { item: { case: "path", value: path } }
+  return {
+    item: {
+      case: "directory",
+      value: shared === undefined ? { path } : { path, shared },
+    },
+  }
+}
+
+export function readCharacterDocument(
+  value: unknown,
+): DocumentSourceItem | null {
+  if (typeof value === "string") {
+    const path = readDocumentPath(value)
+    return path === undefined ? null : documentItem("path", path, undefined)
+  }
+  const record = snapshotCharacterRecord(value)
+  if (isObjectRecord(record.item)) {
+    const item = snapshotCharacterRecord(record.item)
+    // The case word is exact-literal: an unknown or respelled case is
+    // not a document source, and never falls through to a sibling key.
+    if (item.case === "path") {
+      const path = readDocumentPath(item.value)
+      return path === undefined ? null : documentItem("path", path, undefined)
+    }
+    if (item.case === "directory") {
+      const directory = snapshotCharacterRecord(item.value)
+      const path = readDocumentPath(directory.path ?? directory.directory)
+      return path === undefined
+        ? null
+        : documentItem(
+          "directory",
+          path,
+          readCharacterConfirmation(directory.shared),
+        )
+    }
+    return null
+  }
+  const shared = readCharacterConfirmation(record.shared)
+  if (record.path !== undefined) {
+    const path = readDocumentPath(record.path)
+    return path === undefined ? null : documentItem("path", path, shared)
+  }
+  if (record.directory !== undefined) {
+    const path = readDocumentPath(record.directory)
+    return path === undefined
+      ? null
+      : documentItem("directory", path, shared)
+  }
+  return null
+}
+
+export function readCharacterDocuments(
+  documents: unknown,
+  knowledge: unknown,
+): DocumentSourceItem[] {
+  const items: DocumentSourceItem[] = []
+  const seen = new Set<string>()
+  for (const source of [documents, knowledge]) {
+    // One bare path or one bare item reads as that one document; only
+    // an array reads as a list, never a string character by character.
+    const entries = Array.isArray(source)
+      ? readList(source)
+      : source === undefined || source === null
+      ? []
+      : [source]
+    for (const entry of entries) {
+      const item = readCharacterDocument(entry)
+      if (item === null) continue
+      const key = JSON.stringify(item)
+      if (seen.has(key)) continue
+      seen.add(key)
+      items.push(item)
+    }
+  }
+  return items
+}
+
+function snapshotJsonValue(value: unknown, depth: number): unknown {
+  if (typeof value === "string") {
+    return truncateWellFormed(
+      toWellFormedUnicode(value),
+      CHARACTER_LONG_PROSE_MAX_CHARS,
+    )
+  }
+  if (typeof value === "number") return Number.isFinite(value) ? value : undefined
+  if (typeof value === "boolean" || value === null) return value
+  if (depth >= CHARACTER_JSON_MAX_DEPTH) return undefined
+  if (Array.isArray(value)) {
+    const items: unknown[] = []
+    for (const entry of readList(value)) {
+      const item = snapshotJsonValue(entry, depth + 1)
+      if (item !== undefined) items.push(item)
+    }
+    return items
+  }
+  if (isObjectRecord(value)) {
+    const record: Record<string, unknown> = {}
+    const snapshot = snapshotCharacterRecord(value)
+    for (const key of Object.keys(snapshot)) {
+      const field = snapshotJsonValue(snapshot[key], depth + 1)
+      if (field !== undefined) defineOwn(record, key, field)
+    }
+    return record
+  }
+  return undefined
+}
+
+function readExampleContent(value: unknown): Record<string, unknown> | null {
+  if (!isObjectRecord(value)) return null
+  const content = snapshotJsonValue(value, 0)
+  if (!isObjectRecord(content)) return null
+  for (const key of ["text", "thought", "source", "target", "url"]) {
+    if (content[key] !== undefined && typeof content[key] !== "string") {
+      delete content[key]
+    }
+  }
+  for (const key of ["actions", "providers"]) {
+    if (content[key] !== undefined) {
+      content[key] = readWordList(content[key], CHARACTER_WORD_MAX_CHARS, false)
+    }
+  }
+  return content
+}
+
+export function readCharacterMessageExamples(
+  value: unknown,
+): MessageExampleGroup[] {
+  const groups: MessageExampleGroup[] = []
+  // Each entry reads by its own shape, so a mixed list of groups and
+  // bare example arrays normalizes entry by entry.
+  for (const entry of readList(value).slice(0, CHARACTER_GROUP_MAX_ENTRIES)) {
+    const examples = Array.isArray(entry)
+      ? readList(entry)
+      : readList(snapshotCharacterRecord(entry).examples)
+    const group: MessageExampleGroup["examples"] = []
+    for (const example of examples.slice(0, CHARACTER_GROUP_MAX_ENTRIES)) {
+      const record = snapshotCharacterRecord(example)
+      const name = readCharacterName(record.name)
+      const content = readExampleContent(record.content)
+      if (name === undefined || content === null) continue
+      group.push({ name, content } as MessageExampleGroup["examples"][number])
+    }
+    if (group.length > 0) groups.push({ examples: group })
+  }
+  return groups
+}
+
+export function readCharacterTemplates(
+  value: unknown,
+): Record<string, TemplateType> {
+  const templates: Record<string, TemplateType> = {}
+  const snapshot = snapshotCharacterRecord(value)
+  for (const key of Object.keys(snapshot)) {
+    const name = repairWord(key, CHARACTER_NAME_MAX_CHARS)
+    if (name.length === 0) continue
+    const template = snapshot[key]
+    if (typeof template === "function") {
+      defineOwn(
+        templates as Record<string, unknown>,
+        name,
+        template as TemplateType,
+      )
+      continue
+    }
+    const prose = readCharacterProse(template)
+    if (prose !== undefined) {
+      defineOwn(templates as Record<string, unknown>, name, prose)
+    }
+  }
+  return templates
+}
+
+export function readCharacterSecrets(
+  value: unknown,
+): Record<string, string | number | boolean> {
+  const secrets: Record<string, string | number | boolean> = {}
+  const snapshot = snapshotCharacterRecord(value)
+  for (const key of Object.keys(snapshot)) {
+    const name = repairWord(key, CHARACTER_NAME_MAX_CHARS)
+    if (name.length === 0) continue
+    const secret = snapshot[key]
+    if (typeof secret === "string") {
+      // Secret values read verbatim (a PEM block keeps its line
+      // breaks), bounded only by length.
+      if (secret.length <= CHARACTER_SECRET_MAX_CHARS) {
+        defineOwn(secrets as Record<string, unknown>, name, secret)
+      }
+    } else if (typeof secret === "boolean") {
+      defineOwn(secrets as Record<string, unknown>, name, secret)
+    } else if (typeof secret === "number" && Number.isFinite(secret)) {
+      defineOwn(secrets as Record<string, unknown>, name, secret)
+    }
+  }
+  return secrets
+}
+
+export function readCharacterSettings(value: unknown): CharacterSettings {
+  const settings = snapshotJsonValue(snapshotCharacterRecord(value), 0)
+  return (isObjectRecord(settings) ? settings : {}) as CharacterSettings
+}
+
+export function readCharacterStyle(
+  value: unknown,
+): CharacterWords["style"] {
+  if (!isObjectRecord(value)) return undefined
+  const style = snapshotCharacterRecord(value)
+  return {
+    all: readWordList(style.all, CHARACTER_PROSE_MAX_CHARS, false),
+    chat: readWordList(style.chat, CHARACTER_PROSE_MAX_CHARS, false),
+    post: readWordList(style.post, CHARACTER_PROSE_MAX_CHARS, false),
+  }
+}
+
+export function snapshotCharacterWords(value: unknown): CharacterWords {
+  const record = snapshotCharacterRecord(value)
+  return {
+    id: readCharacterIdentifier(record.id),
+    name: readCharacterName(record.name),
+    username: readCharacterName(record.username),
+    system: readCharacterProse(record.system),
+    templates: readCharacterTemplates(record.templates),
+    bio: readCharacterBio(record.bio),
+    messageExamples: readCharacterMessageExamples(record.messageExamples),
+    postExamples: readWordList(
+      record.postExamples,
+      CHARACTER_PROSE_MAX_CHARS,
+      false,
+    ),
+    topics: readWordList(record.topics, CHARACTER_WORD_MAX_CHARS, true),
+    adjectives: readWordList(
+      record.adjectives,
+      CHARACTER_WORD_MAX_CHARS,
+      true,
+    ),
+    documents: readCharacterDocuments(record.documents, record.knowledge),
+    plugins: readCharacterPlugins(record.plugins),
+    settings: readCharacterSettings(record.settings),
+    secrets: readCharacterSecrets(record.secrets),
+    style: readCharacterStyle(record.style),
+    advancedPlanning: readCharacterConfirmation(record.advancedPlanning),
+    advancedMemory: readCharacterConfirmation(record.advancedMemory),
+  }
+}
+
+// Validation issues read through the same snapshot: an issue path is
+// its string/number segments, an issue message is repaired prose, and
+// anything else reads as the unknown-error line.
+export function readCharacterValidationErrors(error: unknown): string[] {
+  const record = snapshotCharacterRecord(error)
+  const issues = readList(record.issues)
+  const errors: string[] = []
+  for (const issue of issues) {
+    const issueRecord = snapshotCharacterRecord(issue)
+    const message = readCharacterProse(issueRecord.message, 512)
+    if (message === undefined) continue
+    const path = readList(issueRecord.path)
+      .filter(
+        (segment): segment is string | number =>
+          typeof segment === "string"
+          || (typeof segment === "number" && Number.isFinite(segment)),
+      )
+      .map((segment) =>
+        typeof segment === "string"
+          ? repairWord(segment, CHARACTER_NAME_MAX_CHARS)
+          : String(segment)
+      )
+      .filter((segment) => segment.length > 0)
+    errors.push(
+      path.length > 0 ? `${path.join(".")}: ${message}` : message,
+    )
+  }
+  if (errors.length > 0) return errors
+  const message = readCharacterProse(record.message, 512)
+  return [message ?? "Unknown validation error"]
+}
