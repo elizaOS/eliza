@@ -316,6 +316,22 @@ function normalizeContentPartForWire(part: unknown): AnthropicWireContentBlock |
       }
     }
   }
+  // Parts in the local dialect (tool-call/tool-result/file) and malformed
+  // native text/tool blocks that could not be converted above are not valid
+  // Anthropic wire blocks; dropping them keeps one bad part from failing
+  // the whole request. Unknown native blocks (thinking, document, an image
+  // carrying its own source, ...) still pass through unchanged.
+  if (
+    part.type === "text"
+    || part.type === "tool-call"
+    || part.type === "tool_use"
+    || part.type === "tool-result"
+    || part.type === "tool_result"
+    || part.type === "file"
+    || (part.type === "image" && !("source" in part))
+  ) {
+    return undefined
+  }
   return part as AnthropicWireContentBlock
 }
 

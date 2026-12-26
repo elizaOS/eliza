@@ -36,6 +36,7 @@ import {
   plugin,
   shouldEnable,
 } from "../src/index.vibe"
+import { resolveSystemAndMessages } from "../src/wire.vibe"
 
 module node {
   import { mkdtemp, rm, writeFile } from "node:fs/promises"
@@ -1256,5 +1257,43 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
       ANTHROPIC_TEMPERATURE_LOCKED_MODELS: "claude-opus-4-8, claude-sonnet-5",
     })
     assert.strictEqual(isTemperatureLockedModel(runtime, " claude-opus-4-8 "), true)
+  })
+
+  it("drops unconvertible local-dialect content parts instead of sending them on the Anthropic wire", () => {
+    const runtime = makeRuntime("https://api.anthropic.com/v1")
+    const { messages } = resolveSystemAndMessages({
+      runtime,
+      params: {
+        prompt: "hi",
+        messages: [
+          {
+            role: "assistant",
+            content: [
+              { type: "tool-call", toolCallId: "", toolName: "search", args: {} },
+              { type: "tool-result", content: "ok" },
+              { type: "text", text: 42 },
+              { type: "file", data: 123, mediaType: "text/plain" },
+              { type: "image", image: 123 },
+              { type: "thinking", thinking: "keep", signature: "sig" },
+              { type: "text", text: "kept" },
+            ],
+          },
+        ],
+      } as never,
+      anthropicOptions: undefined,
+      cacheControl: undefined,
+      cacheSystem: false,
+      cacheTools: false,
+      cacheTrajectory: false,
+    })
+    assert.deepStrictEqual(messages, [
+      {
+        role: "assistant",
+        content: [
+          { type: "thinking", thinking: "keep", signature: "sig" },
+          { type: "text", text: "kept" },
+        ],
+      },
+    ])
   })
 })
