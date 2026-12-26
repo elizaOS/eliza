@@ -4,6 +4,8 @@ import { Foreign, thrown } from "../edge.vibe"
 import { type RegistryKind, registryEntrySchema } from "./schema.vibe"
 
 const PACKAGE_NAME_RE = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/
+const GITHUB_OWNER_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,38}$/
+const GITHUB_REPO_RE = /^[A-Za-z0-9._-]{1,100}$/
 
 export function isValidRegistryPackageName(value: unknown): value is string {
   return (
@@ -13,7 +15,36 @@ export function isValidRegistryPackageName(value: unknown): value is string {
   )
 }
 
+function isValidGitHubRepoSlug(value: string): boolean {
+  const slash = value.indexOf("/")
+  if (slash <= 0 || slash !== value.lastIndexOf("/")) return false
+  const owner = value.slice(0, slash)
+  const repo = value.slice(slash + 1)
+  if (!GITHUB_OWNER_RE.test(owner) || !GITHUB_REPO_RE.test(repo)) return false
+  return repo !== "." && repo !== ".." && !repo.startsWith("-")
+}
+
+function isValidRegistryDirectory(value: string): boolean {
+  if (value.length === 0 || value.startsWith("/") || value.endsWith("/")) return false
+  if (value.includes("\\")) return false
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index)
+    if (code <= 0x1f || code === 0x7f) return false
+  }
+  for (const segment of value.split("/")) {
+    if (segment.length === 0 || segment === "." || segment === ".." || segment.includes(":")) {
+      return false
+    }
+  }
+  return true
+}
+
 const nullableString = z.string().nullable().optional()
+const nullableRegistryDirectory = z
+  .string()
+  .refine(isValidRegistryDirectory, "Invalid registry directory path")
+  .nullable()
+  .optional()
 const versionTargetSchema = z
   .object({ branch: nullableString, version: nullableString })
   .passthrough()
@@ -27,14 +58,14 @@ const registryKindSchema = z.union(registryEntrySchema.options.map((entry) => en
 export const runtimeRegistryEntrySchema = z
   .object({
     git: z.object({
-      repo: z.string().min(1),
+      repo: z.string().refine(isValidGitHubRepoSlug, "Invalid GitHub owner/repo slug"),
       v0: versionTargetSchema,
       v1: versionTargetSchema,
       v2: versionTargetSchema,
     }),
     npm: z
       .object({
-        repo: z.string().min(1),
+        repo: z.string().refine(isValidRegistryPackageName, "Invalid npm package name"),
         v0: nullableString,
         v1: nullableString,
         v2: nullableString,
@@ -58,7 +89,7 @@ export const runtimeRegistryEntrySchema = z
     status: z.string().optional(),
     kind: registryKindSchema.optional(),
     registryKind: registryKindSchema.optional(),
-    directory: nullableString,
+    directory: nullableRegistryDirectory,
     app: z.never().optional(),
   })
   .passthrough()
@@ -120,7 +151,7 @@ function normalizeEntry(
     directory: entry.directory ?? null,
     description: entry.description || "",
     homepage: entry.homepage ?? null,
-    topics: entry.topics ?? [],
+    topics: entry.topics ? [...entry.topics] : [],
     stars: entry.stargazers_count ?? 0,
     language: entry.language || "TypeScript",
     npm: {
@@ -137,7 +168,7 @@ function normalizeEntry(
       v1Branch: entry.git.v1.branch ?? null,
       v2Branch: entry.git.v2.branch ?? null,
     },
-    supports: entry.supports,
+    supports: { ...entry.supports },
     kind: entry.kind,
     registryKind: entry.registryKind,
     origin: entry.origin,
