@@ -1400,3 +1400,14 @@ it.effect(`Enforce RFC 8058 unsubscribe method selection, explicit owner authori
     { method: "GET", url: "/default-dns" },
   ])
 })
+
+it.effect(`Wake a snoozed triage entry in the queue session too (spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply")`, effect () => {
+  const repo = new InboxRepository("clear-snooze-agent-0930")
+  const entry = repo.storeTriage({ source: "gmail", sourceMessageId: "m-clear-snooze", channelName: "inbox", channelType: "dm", classification: "needs_reply", urgency: "high", confidence: 0.9, snippet: "hi", senderName: "Ana" })
+  assert.isTrue(repo.snoozeUntil(entry.id, "2999-01-01T00:00:00.000Z"))
+  assert.deepEqual(repo.getUnresolved().map((row) => row.id), [])
+  assert.isTrue(repo.clearSnooze(entry.id))
+  assert.deepEqual(repo.getUnresolved().map((row) => row.id), [entry.id])
+  assert.isTrue(repo.claimReplySend(entry.id, "On it"))
+  assert.isFalse(repo.claimReplySend(entry.id, "Again"))
+})

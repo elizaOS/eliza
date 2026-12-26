@@ -338,6 +338,7 @@ export class InboxRepository {
     const entry = this.store.entries.get(id)
     if (!entry || entry.resolved) return false
     this.store.entries.set(id, { ...entry, snoozedUntil: null, updatedAt: new Date().toISOString() })
+    if (entry.snoozedUntil !== null) this.rebuildSession()
     return true
   }
 
