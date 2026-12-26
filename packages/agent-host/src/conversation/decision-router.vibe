@@ -225,7 +225,7 @@ export function evaluateScoreAnswer(
   let totalProb = 0
   let probExpected = 0
   for (const [key, prob] of Object.entries(answer.probabilities)) {
-    const level = Number(key)
+    const level = /^(0|[1-9]\d*)$/.test(key) ? Number(key) : Number.NaN
     if (Number.isFinite(level) && level >= 0) {
       if (level > maxLevel) maxLevel = level
       if (Number.isFinite(prob) && prob >= 0) {
@@ -236,7 +236,7 @@ export function evaluateScoreAnswer(
     }
   }
   for (const key of Object.keys(answer.legend)) {
-    const level = Number(key)
+    const level = /^(0|[1-9]\d*)$/.test(key) ? Number(key) : Number.NaN
     if (Number.isFinite(level) && level >= 0 && level > maxLevel) maxLevel = level
   }
   if (maxLevel < 1) {
