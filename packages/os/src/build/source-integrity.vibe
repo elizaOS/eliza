@@ -342,6 +342,10 @@ export effect function exportCommittedSources(source: string, commit: string, in
   const segments = paths.map((value) => value.split("/"))
   if (exportOutcome(pin, rootExact, segments, true).tag === "ExportRefused")
     throw new ExportRefused({ source, message: rootExact ? "Export needs at least one explicit repository path" : `${source} is not the root of a Git checkout` })
+  if (try readable(destination, files.exists(destination))) {
+    const present = try readable(destination, files.readDirectory(destination))
+    if (present.length > 0) throw new ExportRefused({ source, message: `${destination} already holds ${present[0]}; export into an empty directory so the result is exactly the pinned files` })
+  }
   const extracted = try scoped(effect {
     const archive = try readable(source, files.makeTempFileScoped({ prefix: "eliza-export-", suffix: ".tar" }))
     if ((try run("git", ["--literal-pathspecs", "archive", "--format=tar", `--output=${archive}`, pin, "--", ...paths], source)).code !== 0) return false
