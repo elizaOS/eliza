@@ -1,0 +1,24 @@
+import { assert, it } from "@effect/vitest"
+import { editableCopy } from "../src/screen/words.vibe"
+
+const draft = {
+  draftId: "d1",
+  messageId: "m1",
+  providerDigest: "a".repeat(64),
+  to: ["ana@example.com"],
+  cc: [],
+  bcc: [],
+  subject: "Hi",
+  bodyText: "Hello",
+  threaded: false,
+  plainText: true,
+  attachmentCount: 0,
+}
+
+it("no editable copy is made of a draft whose attachment count cannot hold", () => {
+  assert.strictEqual(editableCopy({ ...draft, attachmentCount: Number.NaN }), undefined)
+  assert.strictEqual(editableCopy({ ...draft, attachmentCount: -1 }), undefined)
+  assert.strictEqual(editableCopy({ ...draft, attachmentCount: 0.5 }), undefined)
+  assert.strictEqual(editableCopy({ ...draft, attachmentCount: 1 }), undefined)
+  assert.deepStrictEqual(editableCopy(draft), { to: draft.to, cc: draft.cc, bcc: draft.bcc, subject: "Hi", text: "Hello" })
+})
