@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedGoogleReadMaxBytes } from "../src/google.vibe"
+
+it("NaN Google read maximum falls back to the cap", () => {
+  assert.strictEqual(boundedGoogleReadMaxBytes(Number.NaN), 65536)
+  assert.strictEqual(boundedGoogleReadMaxBytes(Number.POSITIVE_INFINITY), 65536)
+  assert.strictEqual(boundedGoogleReadMaxBytes(undefined), 65536)
+  assert.strictEqual(boundedGoogleReadMaxBytes(1024), 1024)
+})
