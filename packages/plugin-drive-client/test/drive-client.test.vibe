@@ -319,3 +319,32 @@ it.effect(`managedDriveClient calls aligned /api/v1/eliza/google/drive/* routes,
   const unconfirmedDelete = Effect.flip(client.deleteFilePermanently("file_123", { ownerConfirmed: false })) catch () => null
   assert.equal(unconfirmedDelete?._tag, "DriveValidationFailed")
 })
+
+it.effect(`Drive content reads refuse byte ranges outside the streaming window before any transport call (${story.validation})`, effect () => {
+  const calls: Array<{ readonly path: string; readonly headers?: Readonly<Record<string, string>> }> = []
+  const transport: ManagedDriveTransport = {
+    effect request(path, options) {
+      calls.push({ path, ...(options.headers === undefined ? {} : { headers: options.headers }) })
+      return { fileId: "file_123", mimeType: "application/octet-stream", size: 1024, totalBytes: 4096, rangeStart: 0, rangeEnd: 1023, partial: true, dataBase64: "AA==", sha256: "b".repeat(64) }
+    },
+  }
+  const client = managedDriveClient(transport)
+  const ranged = try client.getFileContent("file_123", { rangeStart: 0, rangeEnd: 1023 })
+  assert.equal(ranged.size, 1024)
+  assert.equal(calls[0]?.headers?.Range, "bytes=0-1023")
+  const whole = try client.getFileContent("file_123")
+  assert.equal(whole.fileId, "file_123")
+  const callsBefore = calls.length
+  for (const badRange of [
+    { rangeStart: 500, rangeEnd: 100 },
+    { rangeStart: -1, rangeEnd: 10 },
+    { rangeStart: 0, rangeEnd: 8 * 1024 * 1024 },
+    { rangeStart: 0.5, rangeEnd: 10 },
+    { rangeStart: 0 },
+    { rangeEnd: 10 },
+  ]) {
+    const refused = Effect.flip(client.getFileContent("file_123", badRange)) catch () => null
+    assert.equal(refused?._tag, "DriveValidationFailed")
+  }
+  assert.equal(calls.length, callsBefore)
+})

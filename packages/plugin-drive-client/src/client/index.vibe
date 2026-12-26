@@ -16,7 +16,7 @@ import {
   type DriveUploadChunkResult, type DriveUser, type GoogleDriveConnection,
 } from "../drive/types.vibe"
 import {
-  assertValidDriveId, chooseDriveUploadMode, isDrivePageResponseValid, isExportPairSupported,
+  assertDriveContentRange, assertValidDriveId, chooseDriveUploadMode, isDrivePageResponseValid, isExportPairSupported,
   isPermissionTargetValid, isResumableChunkValid, parseBoundedSheetRange, validateDriveListPagination, workspaceBatchIssue,
 } from "../drive/validation.vibe"
 import {
@@ -484,6 +484,7 @@ function driveAccountAndReadMethods(call: DriveCall) {
       scope?: DriveScopeContext,
     ): DriveBinaryPayload!DriveFailure {
       const id = try assertValidDriveId("fileId", fileId)
+      try assertDriveContentRange(options.rangeStart, options.rangeEnd)
       const headers = options.rangeStart !== undefined && options.rangeEnd !== undefined
         ? { Range: `bytes=${options.rangeStart}-${options.rangeEnd}` }
         : undefined
