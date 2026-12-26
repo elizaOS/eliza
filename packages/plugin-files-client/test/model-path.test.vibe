@@ -1,0 +1,12 @@
+// spec/files/requests.md, "Downloads is the Download folder with its folders, and a missing one is empty"
+import { assert, it } from "@effect/vitest"
+import { validPath } from "../src/storage/model.vibe"
+
+it('a storage path is relative, so an absolute path is refused instead of relativized (spec/files/requests.md, "Downloads is the Download folder with its folders, and a missing one is empty")', () => {
+  assert.strictEqual(validPath("/etc/passwd"), undefined)
+  assert.strictEqual(validPath("//Download/lease.pdf"), undefined)
+  assert.strictEqual(validPath("/", true), undefined)
+  assert.strictEqual(validPath("Download/lease.pdf"), "Download/lease.pdf")
+  assert.strictEqual(validPath("Download/"), "Download")
+  assert.strictEqual(validPath("", true), "")
+})
