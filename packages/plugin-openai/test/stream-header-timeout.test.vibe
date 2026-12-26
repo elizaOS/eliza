@@ -1,0 +1,82 @@
+// spec/openai/index.md, "An attempt can change upstream only before publishing any output"
+import { assert, it } from "@effect/vitest"
+import type { IAgentRuntime } from "@elizaos/core"
+import { postConfidential } from "../src/authorization.egress.vibe"
+
+module node {
+  import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
+
+  export interface CapturedRequest {
+    readonly url: string
+    readonly headers: Record<string, string | string[] | undefined>
+    readonly rawBody: string
+    readonly json: Record<string, unknown> | undefined
+  }
+
+  export async function startServer(
+    onRequest: (req: CapturedRequest, res: ServerResponse, rawReq: IncomingMessage) => void,
+  ): Promise<{ endpoint: string; requests: CapturedRequest[]; stop(): Promise<void> }> {
+    const requests: CapturedRequest[] = []
+    const server = createServer((incoming, outgoing) => {
+      const parts: Buffer[] = []
+      incoming.on("data", (buf: Buffer) => { parts.push(buf) })
+      incoming.on("end", () => {
+        const rawBody = Buffer.concat(parts).toString("utf8")
+        let json: Record<string, unknown> | undefined
+        try {
+          const parsed: unknown = JSON.parse(rawBody)
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) json = parsed as Record<string, unknown>
+        } catch { json = undefined }
+        const captured: CapturedRequest = { url: incoming.url ?? "", headers: incoming.headers, rawBody, json }
+        requests.push(captured)
+        onRequest(captured, outgoing, incoming)
+      })
+    })
+    server.listen(0, "127.0.0.1")
+    await new Promise<void>((ready) => { server.once("listening", ready) })
+    const addr = server.address()
+    const port = addr && typeof addr === "object" ? addr.port : 0
+    return { endpoint: `http://127.0.0.1:${port}/v1`, requests, stop: async () => { await new Promise<void>((closed) => { server.close(() => closed()) }) } }
+  }
+}
+import { startServer } from node
+
+function makeRuntime(settings: Record<string, string>): IAgentRuntime {
+  return {
+    getSetting: (key: string) => settings[key] ?? null,
+    getSecret: () => undefined,
+    emitEvent: async () => undefined,
+    reportError: () => undefined,
+  } as unknown as IAgentRuntime
+}
+
+it("a header timeout bounds waiting for response headers, not the streamed body (spec/openai/index.md)", async () => {
+  const server = await startServer((req, res) => {
+    const prompt = String(req.json?.prompt ?? "")
+    if (prompt === "slow-headers") {
+      setTimeout(() => {
+        res.writeHead(200, { "content-type": "text/event-stream" })
+        res.end("data: [DONE]\n\n")
+      }, 250)
+      return
+    }
+    res.writeHead(200, { "content-type": "text/event-stream" })
+    res.write("data: first\n\n")
+    setTimeout(() => res.end("data: [DONE]\n\n"), 250)
+  })
+  try {
+    const signal = new AbortController().signal
+    const slowBody = await postConfidential(
+      `${server.endpoint}/chat/completions`, undefined, { "Content-Type": "application/json" },
+      JSON.stringify({ prompt: "slow-body" }), signal, undefined, 50,
+    )
+    assert.strictEqual(await slowBody.text(), "data: first\n\ndata: [DONE]\n\n")
+    const slowHeaders = await postConfidential(
+      `${server.endpoint}/chat/completions`, undefined, { "Content-Type": "application/json" },
+      JSON.stringify({ prompt: "slow-headers" }), signal, undefined, 50,
+    ).then(() => undefined, (cause: unknown) => cause)
+    assert.ok(slowHeaders instanceof Error)
+  } finally {
+    await server.stop()
+  }
+})
