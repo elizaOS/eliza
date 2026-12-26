@@ -21,6 +21,21 @@ const filters: Readonly<Record<Filter, ChatFilter>> = {
   AllChats: "all", UnreadChats: "unread", PersonalChats: "personal", GroupChats: "groups", ChannelChats: "channels", ArchivedChats: "archived", FolderChats: "folder",
 }
 
+function mergedChatRows(shown: readonly TelegramChat[], page: readonly TelegramChat[]): readonly TelegramChat[] {
+  const rows = [...shown]
+  const at = new Map(rows.map((row, index) => [row.chat, index] as const))
+  for (const chat of page) {
+    const known = at.get(chat.chat)
+    if (known === undefined) {
+      at.set(chat.chat, rows.length)
+      rows.push(chat)
+    } else {
+      rows[known] = chat
+    }
+  }
+  return rows
+}
+
 export function failureOf(failure: TelegramAccountFailure): Failure {
   switch (failure._tag) {
     case "TelegramAccountUnreachable": return "Offline"
@@ -52,7 +67,7 @@ export effect function chatListScreen(client: TelegramAccountClient, limit = 25)
       }
       return
     }
-    try Ref.update(rows, (shown) => effect.cursor === "" ? page.chats : [...shown, ...page.chats])
+    try Ref.update(rows, (shown) => mergedChatRows(effect.cursor === "" ? [] : shown, page.chats))
     try Ref.set(folders, page.folders)
   }
 
