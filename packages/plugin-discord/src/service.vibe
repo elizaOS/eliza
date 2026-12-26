@@ -610,7 +610,8 @@ function wrapDiscordGuildBackend(guild: Guild): ManageableGuildBackend {
     },
     async deleteChannel(channelId, reason) {
       const ch = await guild.channels.fetch(channelId)
-      if (ch) await ch.delete(reason)
+      if (!ch) throw new ElizaError("Channel not found", { code: "DISCORD_CHANNEL_NOT_FOUND" })
+      await ch.delete(reason)
     },
     async createRole(input) {
       const created = await guild.roles.create({
@@ -636,7 +637,8 @@ function wrapDiscordGuildBackend(guild: Guild): ManageableGuildBackend {
     },
     async deleteRole(roleId, reason) {
       const role = await guild.roles.fetch(roleId)
-      if (role) await role.delete(reason)
+      if (!role) throw new ElizaError("Role not found", { code: "DISCORD_ROLE_NOT_FOUND" })
+      await role.delete(reason)
     },
     async editPermissions(channelId, targetId, allow, deny, reason) {
       const ch = await guild.channels.fetch(channelId)

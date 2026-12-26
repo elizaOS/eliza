@@ -1248,3 +1248,45 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
     })
   })
 })
+
+describe("Manage only the Discord server I authorized (spec/discord/index.md, \"Story: Manage only the Discord server I authorized\")", () => {
+  it.effect("Deleting a channel or role the guild does not hold is refused, not reported deleted", () => effect {
+    const runtime = try makeRuntime({ DISCORD_APPLICATION_ID: "123456789012345678" })
+    const service = new DiscordService(runtime)
+    const guild = {
+      id: "900000000000000001",
+      name: "Test Guild",
+      channels: { fetch: async () => null },
+      roles: { fetch: async () => null },
+    }
+    const client = { guilds: { fetch: async () => guild } }
+    service.attachClientForAccount("default", client as never, {
+      ...getDiscordSettings(runtime),
+      actions: { channels: true, roles: true },
+    })
+    const deleteChannel = try promise(() => service.manageConnectorServer({
+      accountId: "default",
+      guildId: guild.id,
+      requesterId: "admin-1",
+      grant: { forAccount: "default", forGuild: guild.id, requestedBy: "admin-1", operation: "DiscordManageChannels" },
+      providerAllows: true,
+      operation: "delete_channel",
+      channelId: "222222222222222222",
+      auditReason: "cleanup",
+    }).then(() => "deleted", () => "refused"))
+    const deleteRole = try promise(() => service.manageConnectorServer({
+      accountId: "default",
+      guildId: guild.id,
+      requesterId: "admin-1",
+      grant: { forAccount: "default", forGuild: guild.id, requestedBy: "admin-1", operation: "DiscordManageRoles" },
+      providerAllows: true,
+      operation: "delete_role",
+      roleId: "333333333333333333",
+      auditReason: "cleanup",
+    }).then(() => "deleted", () => "refused"))
+    try Effect.try(() => {
+      assert.strictEqual(deleteChannel, "refused")
+      assert.strictEqual(deleteRole, "refused")
+    })
+  }))
+})
