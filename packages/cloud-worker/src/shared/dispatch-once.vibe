@@ -188,7 +188,7 @@ effect function recordLookup<S, Corrupt>(tx: Tx, rows: ReceiptRows<S, Corrupt>, 
 
 export effect function bounded<A, E, R>(call: ProviderReply<A>!E!R, within: number): ProviderReply<A>!E!R {
   return try Effect.timeoutOrElse(call, {
-    duration: Duration.millis(Math.max(1, within)),
+    duration: Duration.millis(boundedDispatchWithin(within)),
     orElse: () => Effect.succeed<ProviderReply<A>>({ kind: "unknown", cause: "the provider did not answer before the stale time" })
   })
 }
@@ -225,4 +225,8 @@ export effect function resolveReceipt<S, Corrupt, E, R>(rows: ReceiptRows<S, Cor
     }
   })
   return state
+}
+
+export function boundedDispatchWithin(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(1, value) : 1
 }
