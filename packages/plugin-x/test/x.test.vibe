@@ -1134,4 +1134,17 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
       },
     )
   })
+
+  it.effect('Reads the allowed DM senders for the allowlist policy (spec/x/index.md, "Story: Respect the X account\'s direct-message and autonomous publishing policy")', effect () => {
+    const runtime = try Effect.try(() => new AgentRuntime({ character: {
+      name: "X allowlist test",
+      bio: [],
+      secrets: { TWITTER_ACCESS_TOKEN: "tok", TWITTER_API_KEY: "key", TWITTER_API_SECRET_KEY: "secret", TWITTER_ACCESS_TOKEN_SECRET: "tsec" },
+      settings: { TWITTER_DM_POLICY: "allowlist", TWITTER_ALLOWED_DM_SENDERS: "42, 99  123" },
+    } }))
+    const config = readXAccountConfig(runtime)
+    assert.ok(config !== undefined)
+    assert.strictEqual(config.dmMode, "XDmAllowlist")
+    assert.deepStrictEqual(config.allowedSenders, new Set(["42", "99", "123"]))
+  })
 })
