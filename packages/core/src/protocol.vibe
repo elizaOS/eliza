@@ -2412,6 +2412,7 @@ export {
   type WhatsAppAckReactionMode,
 } from "./utils/channel-utils.vibe"
 export { normalizeCharacterMessageExamples } from "./utils/character-message-examples.vibe"
+export { type CivilDateValue, isCivilDateSpelling, normalizeCivilDateValue, parseCivilDateValue } from "./utils/civil-date.vibe"
 export {
   type DeadlineOptions,
   rejectAtDeadline,

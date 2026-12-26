@@ -480,3 +480,12 @@ describe("Health connectors, interval summaries, and screen-time classification 
     })
   })
 })
+
+it.effect("A health day spelled compact, month-first or with a named month windows the same day as its ISO spelling, and a day-first spelling windows no day (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
+  try Effect.try(() => {
+    assert.deepStrictEqual(localDayWindow("12/25/2026", "UTC"), localDayWindow("2026-12-25", "UTC"))
+    assert.deepStrictEqual(localDayWindow("20261225", "UTC"), localDayWindow("2026-12-25", "UTC"))
+    assert.deepStrictEqual(localDayWindow("Dec 25, 2026", "UTC"), localDayWindow("2026-12-25", "UTC"))
+    assert.strictEqual(localDayWindow("25/12/2026", "UTC"), undefined)
+  })
+})

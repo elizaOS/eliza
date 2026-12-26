@@ -1,11 +1,10 @@
 // spec/assistant/travel.md, "Story: Keep my trip to the day I said I am back"; spec/assistant/travel.md, "A return ends the trip, a trip starts at the message, and anything else leaves the trip as it was"; spec/assistant/travel.md, "The return is the stated day, or the same day next year when no year was named and the day has passed"; spec/assistant/travel.md, "A trip ends at the return within thirty days, and otherwise thirty days after the message"
-import { defineEvaluator } from "@elizaos/core"
+import { defineEvaluator, parseCivilDateValue } from "@elizaos/core"
 import { noReturn, noTrip, ownerTravelEvaluator as travelInstance, travelAfter, travellingAt, tripEndAt, type StatedReturn, type TravelSignal } from "../gen/assistant__travel.effect.vibe"
 import { Facts, onAgent } from "./host.vibe"
 import { civilDate, dayStart, longDate } from "./time.vibe"
 import { isOwnerFactTurn, keepTrip, ownerClockAt, ownerFacts } from "./timezone.vibe"
 
-const isoDate = /^(\d{4})-(\d{2})-(\d{2})$/u
 const monthDay = /^(\d{2})-(\d{2})$/u
 
 export interface TravelReading {
@@ -26,14 +25,14 @@ interface ReadDate {
 }
 
 function readDate(written: string): ReadDate | undefined {
-  const iso = isoDate.exec(written)
-  if (iso !== null) return { year: Number(iso[1]), month: Number(iso[2]), day: Number(iso[3]) }
-  const short = monthDay.exec(written)
+  const full = parseCivilDateValue(written)
+  if (full !== undefined) return { year: full.year, month: full.month, day: full.day }
+  const short = monthDay.exec(written.trim())
   return short === null ? undefined : { month: Number(short[1]), day: Number(short[2]), year: undefined }
 }
 
 const dayKey = (day: CalendarDay) => day.year * 10_000 + day.month * 100 + day.day
-const dateText = (day: CalendarDay) => `${day.year}-${String(day.month).padStart(2, "0")}-${String(day.day).padStart(2, "0")}`
+const dateText = (day: CalendarDay) => `${String(day.year).padStart(4, "0")}-${String(day.month).padStart(2, "0")}-${String(day.day).padStart(2, "0")}`
 
 function todayKey(now: number, zone: string): number {
   return Number(civilDate(now, zone).replace(/-/gu, ""))
