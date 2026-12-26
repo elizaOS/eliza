@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { studioTextText } from "../src/page/text.tsx"
+
+it("reads past its spelling", () => {
+  assert.strictEqual(studioTextText(" che\u2066v "), "chev")
+  assert.strictEqual(studioTextText("bot\u2069tom"), "bottom")
+  assert.strictEqual(studioTextText("desk\u206atop"), "desktop")
+  assert.strictEqual(studioTextText("a\ufe0f"), "a")
+})
