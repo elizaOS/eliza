@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { dialSocket } from "../src/worker/sockets.vibe"
+
+it("A socket dials however its scheme is cased", async () => {
+  const original = globalThis.fetch
+  let dialed = ""
+  globalThis.fetch = (async (url: string) => { dialed = url; return { status: 101, webSocket: { accept() {} } } }) as never
+  try {
+    await dialSocket("WSS://example.test/socket", {}, new AbortController().signal)
+  } finally {
+    globalThis.fetch = original
+  }
+  assert.strictEqual(dialed, "https://example.test/socket")
+})
