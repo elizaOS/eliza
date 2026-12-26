@@ -123,11 +123,15 @@ function replyOf(port: WorkerPort, data: unknown): OcrReply {
 type Box = { readonly x0: number; readonly y0: number; readonly x1: number; readonly y1: number }
 
 effect function layoutLines(blocks: unknown, width: number, height: number): ScanTextLine[]!OcrRefused {
-  if (blocks !== null && !Array.isArray(blocks)) throw refused("no-positions")
+  if (!Array.isArray(blocks)) throw refused("no-positions")
   const lines: ScanTextLine[] = []
-  for (const block of (blocks ?? []) as readonly unknown[]) {
-    for (const paragraph of (field(block, "paragraphs") ?? []) as readonly unknown[]) {
-      for (const line of (field(paragraph, "lines") ?? []) as readonly unknown[]) {
+  for (const block of blocks as readonly unknown[]) {
+    const paragraphs = field(block, "paragraphs")
+    if (!Array.isArray(paragraphs)) throw refused("invalid-position")
+    for (const paragraph of paragraphs as readonly unknown[]) {
+      const paragraphLines = field(paragraph, "lines")
+      if (!Array.isArray(paragraphLines)) throw refused("invalid-position")
+      for (const line of paragraphLines as readonly unknown[]) {
         const text = field(line, "text"), box = field(line, "bbox") as Box | undefined
         if (typeof text !== "string" || typeof box !== "object" || box === null) throw refused("invalid-position")
         lines.push({ text: text.trim(), x: box.x0 / width, y: box.y0 / height, width: (box.x1 - box.x0) / width, height: (box.y1 - box.y0) / height })
