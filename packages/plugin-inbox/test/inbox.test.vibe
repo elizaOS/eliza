@@ -1400,3 +1400,15 @@ it.effect(`Enforce RFC 8058 unsubscribe method selection, explicit owner authori
     { method: "GET", url: "/default-dns" },
   ])
 })
+
+it.effect(`Unsubscribe record ids stay unique after the 500-record cap trims old entries (${story.unsubscribe})`, effect () => {
+  const unsub = new InboxUnsubscribeService("unsub-agent", { listPromotionalMessages: async () => [] })
+  for (let index = 1; index <= 505; index++) {
+    try unsub.unsubscribeEmailSender({ senderEmail: `sender${index}@promo.example`, userAuthorization: true })
+  }
+  const records = unsub.listRecords()
+  assert.equal(records.length, 500)
+  assert.equal(new Set(records.map((record) => record.id)).size, 500)
+  assert.equal(records[0]?.id, "unsub-6")
+  assert.equal(records.at(-1)?.id, "unsub-505")
+})
