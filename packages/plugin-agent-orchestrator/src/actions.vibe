@@ -280,7 +280,10 @@ function failWith(runtime: IAgentRuntime, op: TaskOp, fallbackCode: string, fail
 
 function resolveSessionTarget(acp: AcpService, bag: Bag, roomId: string): SessionInfo | undefined {
   const sessionId = strParam(bag, "sessionId")
-  if (sessionId) return acp.getSession(sessionId)
+  if (sessionId) {
+    const session = acp.getSession(sessionId)
+    return session && implicitTargetReachable(session.roomId ?? "", roomId) ? session : undefined
+  }
   const live = acp.listSessions().filter((s) => implicitTargetReachable(s.roomId ?? "", roomId) && !isSessionTerminal(s.status))
   return live.length === 1 ? live[0] : undefined
 }
@@ -810,7 +813,7 @@ async function handleSend(runtime: IAgentRuntime, acp: AcpService, tasks: Orches
   const sessionId = strParam(bag, "sessionId")
   if (!sessionId) return handleChildDirective(runtime, acp, message, requestText, { op: "send", input }, tasks, signal)
   const target = acp.getSession(sessionId)
-  if (!target) return failResult("send", "SESSION_NOT_FOUND", `Session ${sessionId} not found.`)
+  if (!target || !implicitTargetReachable(target.roomId ?? "", message.roomId)) return failResult("send", "SESSION_NOT_FOUND", `Session ${sessionId} not found.`)
   const sent = await runPromise(effect {
     return deliverChildPrompt(acp, target.id, input, signal) catch (failure) => ({ failure })
   })
@@ -846,7 +849,8 @@ async function handleStopOrCancel(
     return failResult(op, "INVALID_TARGET", "Choose one target only. Use a session ID, all sessions, or a task ID or search for cancellation.")
   }
   if (op === "stop_agent" && (taskId || search)) return failResult(op, "SESSION_ID_REQUIRED", "Use sessionId to stop one session. To cancel a task, use TASKS.cancel with taskId.")
-  if (sessionId && acp.admissionQueue.some((entry) => entry.id === sessionId)) {
+  if (sessionId && acp.admissionQueue.some((entry) => entry.id === sessionId
+    && implicitTargetReachable(typeof entry.spawnOptions.metadata?.roomId === "string" ? entry.spawnOptions.metadata.roomId : "", message.roomId))) {
     const dequeued = await runPromise(effect { return acp.cancelQueued(sessionId) catch (failure) => ({ failure }) })
     if (typeof dequeued === "object") return failWith(runtime, op, "CANCEL_FAILED", dequeued.failure, `Queued spawn ${sessionId} could not be cancelled`)
     if (!dequeued) return failResult(op, "SESSION_NOT_FOUND", `Spawn ${sessionId} is no longer queued.`)
@@ -875,7 +879,7 @@ async function handleStopOrCancel(
         ? roomLive.filter((s) => `${s.id} ${s.label} ${s.workdir}`.toLowerCase().includes(search))
         : (() => {
             const single = sessionId ? acp.getSession(sessionId) : undefined
-            return single && !isSessionTerminal(single.status) ? [single] : []
+            return single && implicitTargetReachable(single.roomId ?? "", message.roomId) && !isSessionTerminal(single.status) ? [single] : []
           })()
   const queuedTargets = op === "cancel" && !sessionId
     ? acp.admissionQueue.filter((entry) => {
@@ -1018,7 +1022,7 @@ async function handleControl(
       for (const entry of doc.sessions) {
         const live = acp.getSession(entry.sessionId)
         const explicit = strParam(bag, "sessionId")
-        if (live && !resumeSessionId && (explicit ? explicit === live.id : implicitTargetReachable(live.roomId ?? "", message.roomId)) && isSessionPromptable(live.status)) resumeSessionId = live.id
+        if (live && !resumeSessionId && implicitTargetReachable(live.roomId ?? "", message.roomId) && (!explicit || explicit === live.id) && isSessionPromptable(live.status)) resumeSessionId = live.id
       }
       if (tasks.canResumeTask(taskId)) {
         if (instruction && !resumeSessionId) {

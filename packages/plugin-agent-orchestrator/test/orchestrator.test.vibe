@@ -1490,6 +1490,9 @@ it.effect('Backend routing, Pi credential isolation, multi-lane waves, real git 
   const manageIssuesInvalidCreate = try tryPromise(() => tasksAction.handler(runtime, makeMessage("issue"), undefined, { parameters: { action: "manage_issues", repo: "elizaos/eliza", issueAction: "create" } }))
   const shareRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("share"), undefined, { parameters: { action: "share", taskId: (createRes.promptData as { taskId: string }).taskId } }))
   const spawnedId = (listRes.data as { sessions: { id: string }[] }).sessions[0]!.id
+  const otherRoomExplicitShare = try tryPromise(() => tasksAction.handler(runtime, otherRoomMessage, undefined, { parameters: { action: "share", sessionId: spawnedId } }))
+  const otherRoomExplicitSend = try tryPromise(() => tasksAction.handler(runtime, otherRoomMessage, undefined, { parameters: { action: "send", sessionId: spawnedId, input: "keep going" } }))
+  const otherRoomExplicitStop = try tryPromise(() => tasksAction.handler(runtime, otherRoomMessage, undefined, { parameters: { action: "stop_agent", sessionId: spawnedId } }))
   const sendRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("send"), undefined, { parameters: { action: "send", sessionId: spawnedId, input: "run checks" } }))
   const spawnedLabel = acp.getSession(spawnedId)!.label
   const namedSendRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage(`${spawnedLabel}, run the linter`), undefined, { parameters: { action: "send", input: "run the linter" } }))
@@ -1607,6 +1610,7 @@ it.effect('Backend routing, Pi credential isolation, multi-lane waves, real git 
     assert.strictEqual(strangerSpawn.error, "ACCESS_DENIED")
     assert.deepStrictEqual(strangerWorkspaces.data, {})
     assert.strictEqual(otherRoomShare.success, false)
+    assert.deepStrictEqual([otherRoomExplicitShare.success, otherRoomExplicitSend.success, otherRoomExplicitStop.success], [false, false, false])
     assert.strictEqual(strangerProvider.text, "")
     assert.strictEqual(otherRoomSend.error, "SESSION_NOT_FOUND")
     assert.strictEqual(namedSendRes.success, true)
