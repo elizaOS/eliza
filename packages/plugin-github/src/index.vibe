@@ -19,7 +19,13 @@ schema PullRequest {
   readonly title: string
   readonly html_url: string
   readonly state: string
+  readonly draft?: boolean
+  readonly merged_at?: string | null
   readonly user?: User | null
+}
+
+schema SearchPullRequestMeta {
+  readonly merged_at?: string | null
 }
 
 schema SearchPullRequestItem {
@@ -27,6 +33,8 @@ schema SearchPullRequestItem {
   readonly title: string
   readonly html_url: string
   readonly state: string
+  readonly draft?: boolean
+  readonly pull_request?: SearchPullRequestMeta | null
   readonly user?: User | null
   readonly repository_url: string
 }
@@ -202,6 +210,19 @@ effect function readableAccount(runtime: IAgentRuntime, message: Memory, account
 
 const personalReadRefused = failed("Only the configured owner may read from their personal GitHub account.")
 
+interface PullRequestState {
+  readonly state: string
+  readonly draft?: boolean
+  readonly merged_at?: string | null
+  readonly pull_request?: { readonly merged_at?: string | null } | null
+}
+
+function pullRequestStateLabel(pr: PullRequestState): string {
+  if (pr.merged_at || pr.pull_request?.merged_at) return "merged"
+  if (pr.draft === true) return "draft"
+  return pr.state
+}
+
 effect function notifications(runtime: IAgentRuntime, message: Memory, input: Extract<GithubActionInput, { readonly tag: "NotificationTriage" }>) {
   const account = accountOf(input.account, "UserAccount")
   if (!(try readableAccount(runtime, message, account))) return personalReadRefused
@@ -236,7 +257,7 @@ effect function pullRequests(runtime: IAgentRuntime, message: Memory, input: Ext
     pulls.push(...entries)
     if (entries.length < 100) break
   }
-  return { text: pulls.length === 0 ? "No matching pull requests." : pulls.map(pr => `- #${pr.number} ${pr.title} (${pr.state}) ${pr.html_url}`).join("\n"), data: { prs: pulls }, filed: [] } satisfies Handled<readonly []>
+  return { text: pulls.length === 0 ? "No matching pull requests." : pulls.map(pr => `- #${pr.number} ${pr.title} (${pullRequestStateLabel(pr)}) ${pr.html_url}`).join("\n"), data: { prs: pulls }, filed: [] } satisfies Handled<readonly []>
 }
 
 export effect function githubChange(runtime: IAgentRuntime, message: Memory, input: Mutating, by: Adapter, callback: HandlerCallback | undefined) {
