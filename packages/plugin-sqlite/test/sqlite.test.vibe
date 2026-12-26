@@ -164,3 +164,31 @@ it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart reco
     })
   }
 })
+
+it.effect(`An empty set filter matches nothing instead of everything (spec/sqlite/index.md, "A SQLite session fences competing writers with monotonic leases and atomic transactions")`, effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const databasePath = try tempDbPath("empty-set-filter.sqlite")
+      const adapter = try openSqliteAdapter({ path: databasePath, agentId: AGENT_A })
+      try ensuring(effect {
+        try tryPromise(async () => {
+          await adapter.createEntities([{ id: ENTITY_1, agentId: AGENT_A, names: ["Alice"] }])
+          await adapter.createMemories([{
+            tableName: "messages",
+            memory: { id: MEM_1, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, worldId: WORLD_1, content: { text: "alpha" }, createdAt: 10 },
+          }])
+          await adapter.createRelationships([{ sourceEntityId: ENTITY_1, targetEntityId: ENTITY_2, tags: ["colleague"] }])
+
+          assert.strictEqual(await adapter.countMemories({ roomIds: [ROOM_1] }), 1)
+          assert.strictEqual(await adapter.countMemories({ roomIds: [] }), 0)
+          assert.strictEqual((await adapter.getMemoriesByWorldId({ worldIds: [WORLD_1] })).length, 1)
+          assert.deepStrictEqual(await adapter.getMemoriesByWorldId({ worldIds: [] }), [])
+          assert.strictEqual((await adapter.queryEntities({ agentId: AGENT_A, entityIds: [ENTITY_1] })).length, 1)
+          assert.deepStrictEqual(await adapter.queryEntities({ agentId: AGENT_A, entityIds: [] }), [])
+          assert.strictEqual((await adapter.getRelationships({ entityIds: [ENTITY_1] })).length, 1)
+          assert.deepStrictEqual(await adapter.getRelationships({ entityIds: [] }), [])
+        })
+      }, orDie(tryPromise(() => adapter.close())))
+    })
+  }
+})

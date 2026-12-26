@@ -396,7 +396,7 @@ module node {
 
     async queryEntities(params: Parameters<Core.IDatabaseAdapter["queryEntities"]>[0]): Promise<Core.Entity[]> {
       this.assertAgent(params.agentId)
-      const idFilter = params.entityIds?.length ? new Set(params.entityIds) : undefined
+      const idFilter = params.entityIds !== undefined ? new Set(params.entityIds) : undefined
       let list = this.selectAgentEntities().filter((ent) => !idFilter || (ent.id !== undefined && idFilter.has(ent.id)))
       if (params.componentType || params.componentDataFilter || params.worldId || params.includeAllComponents) {
         const ids = list.flatMap((ent) => (ent.id ? [ent.id] : []))
@@ -803,6 +803,7 @@ module node {
     }
 
     async getMemoriesByWorldId(params: { worldIds?: Core.UUID[]; limit?: number; tableName?: string }): Promise<Core.Memory[]> {
+      if (params.worldIds !== undefined && params.worldIds.length === 0) return []
       const extraClauses = params.worldIds?.length ? ["agent_id = ?", `world_id IN (${qMarks(params.worldIds.length)})`] : ["agent_id = ?"]
       const extraArgs: SQLInputValue[] = params.worldIds?.length ? [this.agentId, ...params.worldIds] : [this.agentId]
       const { where, args } = buildFilterSql(extraClauses, extraArgs, [["table_name = ?", params.tableName]])
@@ -880,6 +881,7 @@ module node {
 
     async countMemories(params: Parameters<Core.IDatabaseAdapter["countMemories"]>[0]): Promise<number> {
       if (params.agentId !== undefined) this.assertAgent(params.agentId)
+      if (params.roomIds !== undefined && params.roomIds.length === 0) return 0
       const baseClauses = ["agent_id = ?"]
       const baseArgs: SQLInputValue[] = [this.agentId]
       if (params.roomIds?.length) {
@@ -957,7 +959,7 @@ module node {
     }
 
     async getRelationships(params: { entityIds?: Core.UUID[]; tags?: string[]; limit?: number; offset?: number }): Promise<Core.Relationship[]> {
-      const entityFilter = params.entityIds?.length ? new Set(params.entityIds) : undefined
+      const entityFilter = params.entityIds !== undefined ? new Set(params.entityIds) : undefined
       const tagFilter = params.tags
       const list = this.openDb()
         .prepare("SELECT data FROM eliza_relationships WHERE agent_id = ? ORDER BY created_at, id")
