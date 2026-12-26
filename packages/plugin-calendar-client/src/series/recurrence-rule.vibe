@@ -16,6 +16,14 @@ function stamp(instant: number): string {
   return new Date(Math.floor(instant / 1000) * 1000).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z")
 }
 
+// An UNTIL bound is inclusive, so flooring a sub-second bound would cut off
+// an occurrence that starts inside that same second. Round the bound up to
+// the next whole second instead; the supported strides are at least a day,
+// so this cannot pull in a further occurrence.
+function stampBound(instant: number): string {
+  return stamp(Math.ceil(instant / 1000) * 1000)
+}
+
 export function rowRecurrence(recurrence: CalendarRecurrence): RowRecurrence {
   return {
     repeat: recurrence.rule,
@@ -26,7 +34,7 @@ export function rowRecurrence(recurrence: CalendarRecurrence): RowRecurrence {
 
 export function recurrenceLines(row: RowRecurrence): string[] {
   if (row.repeat === undefined || row.repeat === "none") return []
-  const rule = rules[row.repeat] + (row.until === undefined ? "" : `;UNTIL=${stamp(row.until - 1)}`)
+  const rule = rules[row.repeat] + (row.until === undefined ? "" : `;UNTIL=${stampBound(row.until - 1)}`)
   return [rule, ...[...new Set((row.excluded ?? []).map(stamp))].sort().map((at) => `EXDATE:${at}`)]
 }
 
