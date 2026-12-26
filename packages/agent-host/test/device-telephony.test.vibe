@@ -457,6 +457,8 @@ module node {
     const nameInNumberWords = await ask("call Seven Eleven", callContact("Seven Eleven"))
     const nameInNumberWordsInvented = await askAgain("call Seven Eleven", call("6505715862"), true)
     const spokenEmergencyOtherNumber = await ask("call nine one one", call("112"))
+    const prepositionToInvented = await askAgain("send a text to 4155550142 saying hi", text(numbered("24155550142"), "hi"), true)
+    const internalHomophone = await ask("call four one five five five five zero one for two", call("4155550142"))
     const contactNumber = await askAgain("save Ana as a contact with 415-555-0199", {
       type: "contact_create", contact: { displayName: "Ana", phoneNumbers: ["6505715862"], emailAddresses: [] },
     }, true)
@@ -605,7 +607,7 @@ module node {
       recipientKind: { kindIgnored, numberCalledNamed, kindInvalid }, group: { twoRecipients, inventedExtra }, modelNumber, callMom, injectedPage, injectedPageOnce, heldCall,
       separated: { call: separatedCall, send: separatedSend, contact: separatedContact }, ownerDialForm, invented, noNumber,
       callBack, authoredSurname, inventedSurname, draftedSurname, surnameWithCourtesy, prefixCallback, unnamed, bodyNumber, bodyNumberAsRecipient,
-      keypad, keypadInvented, dialNotKeypad, dialName, emergency, needAmbulance, correctedEmergency, questionedEmergency, insistedEmergency, pressedEmergency, deniedEmergency, emergencyWithAlternatives, emergencyWithoutKeypad, emergencyWithFailure, emptyKeypad, writtenEmergency, spokenEmergency, spokenNines, spokenEmergencyByName, nameInNumberWords, nameInNumberWordsInvented, spokenEmergencyOtherNumber, contactNumber, contactEmail, draft, draftToNumber, draftAskFirst, draftReviewDefault, composedNumber,
+      keypad, keypadInvented, dialNotKeypad, dialName, emergency, needAmbulance, correctedEmergency, questionedEmergency, insistedEmergency, pressedEmergency, deniedEmergency, emergencyWithAlternatives, emergencyWithoutKeypad, emergencyWithFailure, emptyKeypad, writtenEmergency, spokenEmergency, spokenNines, spokenEmergencyByName, nameInNumberWords, nameInNumberWordsInvented, spokenEmergencyOtherNumber, prepositionToInvented, internalHomophone, contactNumber, contactEmail, draft, draftToNumber, draftAskFirst, draftReviewDefault, composedNumber,
       contactUpdate, contactAdd, contactDelete, contactNoNumber, contactBare, contactShow, contactRead, simSendToName, threadReply,
       draftToNobody, draftToTwoNumbers, callEveryone, partial, draftOnOlderPhone, senderOnly, limitedRead, overbroad, priorWeek, lastFour, compound, repeatedCall, repeatedSender,
       recentTexts: { slackbot, byId, mention, normalized, telegram, selected, smsTopic, deniedSms, pairedTopics, deliveryTopic, excluded, polite, mixedTexts, explicitSms, textsToday, textsWithNamed, textsWithInvented, textsAskFirst }, recentCalls: { missedAnyDay, missedToday }, conversationOpen, conversationDelete,
@@ -897,6 +899,8 @@ it.live(`A call, dial, keypad, text or contact change goes only to the recipient
       reply: "Opening the keypad. Dial your local emergency number (911 in the US and Canada, 112 in most of Europe) and tap Call.",
       operation: { type: "phone_keypad" },
     },
+    prepositionToInvented: { reply: numberNotWritten, operation: undefined, heard: true },
+    internalHomophone: { reply: review, operation: { type: "phone_call", target: { kind: "number", number: "4155550142" } } },
     contactNumber: { reply: numberNotSaved, operation: undefined, heard: true },
     contactEmail: {
       reply: "I didn't save that, because that email address isn't one you wrote in your message. Nothing was saved. Tell me the email address to use.",

@@ -34,7 +34,7 @@ function besideDigits(fragments: readonly Fragment[]): Fragment[][] {
   let part: Fragment[] = []
   const split = [part]
   for (const [index, fragment] of fragments.entries()) {
-    const beside = !fragment.homophone || [fragments[index - 1], fragments[index + 1]].some((neighbor) => neighbor !== undefined && !neighbor.homophone)
+    const beside = !fragment.homophone || [fragments[index - 1], fragments[index + 1]].every((neighbor) => neighbor !== undefined && !neighbor.homophone)
     if (beside) part.push(fragment)
     else {
       part = []
