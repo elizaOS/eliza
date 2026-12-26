@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { feedsOver } from "../src/access/event-feeds.vibe"
+
+it("No event feed subscribes to a stream named only by spaces", () => {
+  let asked: readonly string[] = []
+  const hub = { subscribe: (request: { streams: readonly string[] }) => { asked = request.streams; return { kind: "live", backlog: () => true, close: () => {} } } }
+  feedsOver(hub as never).subscribe({ streams: ["", "  ", "conversation", "conversation"], clientId: undefined } as never, new AbortController().signal, () => {})
+  assert.deepStrictEqual(asked, ["conversation"])
+  const refused = feedsOver(hub as never).subscribe({ streams: ["", "  "], clientId: undefined } as never, new AbortController().signal, () => {})
+  assert.deepStrictEqual(refused, { kind: "refused", reason: "No stream named" })
+  assert.deepStrictEqual(asked, ["conversation"])
+})
