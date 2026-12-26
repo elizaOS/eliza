@@ -752,3 +752,29 @@ it.live(`See the map, show the right copyright for the view, keep only saved pla
     })
   }
 })
+
+it.live('Leaving Maps while place details are still being read does not let the late answer restore the forgotten details (spec/maps/screen/index.md, "A place\'s details are read from its provider once it is on the card, and shown only while it still is")', effect () => {
+  const phone = try phoneOf()
+  const gate = try Deferred.make<void>()
+  const replies: Replies = (path) =>
+    path === "/api/v1/maps/places/details"
+      ? { status: 200, body: { providerId: provider, attribution: "OpenStreetMap contributors", place: place(true) }, wait: runPromise(Deferred.await(gate)) }
+      : undefined
+  provide running(phone, replies) {
+    try SubscriptionRef.set(phone.shown, true)
+    try until((s) => s.link.provider !== 0)
+    try sent({ type: "openSearch" })
+    try sent({ type: "search", query: "ferry", chars: 5 })
+    try until((s) => s.search.status === "Loaded" && s.results === 1)
+    const atlas = try Atlas
+    const [ferryPlace] = atlas.snapshot().results
+    try sent({ type: "pickResult", place: ferryPlace ?? 0 })
+    try eventually(() => asks(phone, "/api/v1/maps/places/details") === 1)
+    try SubscriptionRef.set(phone.shown, false)
+    try until((s) => s.trip.away)
+    try Deferred.succeed(gate, undefined)
+    try Effect.sleep("200 millis")
+    const spot = atlas.spot(ferryPlace ?? 0)
+    try checked([spot?.phone, spot?.website], [undefined, undefined])
+  }
+})

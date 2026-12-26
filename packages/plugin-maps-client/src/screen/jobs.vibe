@@ -204,8 +204,10 @@ effect function detailed(ticket: number, place: number): Ev!!(MapsScreenHost | S
   return effect {
     if (spot === undefined || spot.id === "") throw new MapsUnanswered({ cause: "a pin has no provider details" })
     if (serving?.available !== true || serving.providerId !== spot.providerId) throw new MapsUnanswered({ cause: "another provider named the place" })
+    const epoch = store.detailsEpoch()
     const found = try asked((cloud, signal) => cloud.mapsPlaceDetails({ id: spot.id }, { signal }))
     if (found.place === null) throw new MapsUnanswered({ cause: "the provider no longer knows the place" })
+    if (store.detailsEpoch() !== epoch) throw new MapsUnanswered({ cause: "the details were forgotten while they were read" })
     store.numberOf(spotOf(found.place))
     return { type: "answerDetails", ticket, ok: true }
   } catch () => ({ type: "answerDetails", ticket, ok: false })
