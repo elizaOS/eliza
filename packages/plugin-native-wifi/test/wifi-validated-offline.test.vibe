@@ -1,0 +1,24 @@
+// spec/nativeWifi/index.md, "A confirmed join names the same network and Android's observed link"
+import { assert, it } from "@effect/vitest"
+import { joinNativeWifi, wifiClient, type WiFiPlugin } from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+function bridge(online: boolean) {
+  const plugin = {
+    getCapabilities: async () => ({ sdk: 34, approvedJoin: true, internetPanel: true }),
+    openInternetPanel: async () => undefined,
+    addNetworkWithApproval: async () => ({ status: "connected" }),
+    getConnectivity: async () => ({ online, validated: true, captivePortal: false, ssid: "HomeWifi" }),
+  } as unknown as WiFiPlugin
+  return wifiClient(plugin)
+}
+
+it.effect('a validated connectivity read that says the device is offline does not confirm the join (spec/nativeWifi/index.md, "A confirmed join names the same network and Android\'s observed link")', effect () => {
+  const offline = try joinNativeWifi({ ssid: "HomeWifi" }, bridge(false))
+  const online = try joinNativeWifi({ ssid: "HomeWifi" }, bridge(true))
+  try equal({ offline: offline.report, online: online.report }, {
+    offline: "WifiJoinUnverified",
+    online: "WifiJoined",
+  })
+})
