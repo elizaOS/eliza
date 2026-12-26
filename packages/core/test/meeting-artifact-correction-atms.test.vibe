@@ -1,0 +1,109 @@
+// spec/core/protocols.md, "A store holds only values of the version it declares"
+import { assert, it } from "@effect/vitest"
+import { validateMeetingArtifact } from "../src/meeting-artifacts.vibe"
+
+function validArtifact(
+  correctionHistory: unknown,
+): Record<string, unknown> {
+  return {
+    schemaVersion: "eliza.meeting_artifact.v1",
+    artifactId: "artifact-1",
+    meeting: {
+      id: "meeting-1",
+      captureMode: "local_capture",
+      platform: "local",
+      consent: { state: "granted" },
+      retentionPolicy: {
+        retainAudio: true,
+        retainTranscript: true,
+        scope: "owner-private",
+      },
+    },
+    media: [{
+      id: "media-1",
+      url: "/api/media/0123456789abcdef.mp3",
+      mimeType: "audio/mpeg",
+    }],
+    sourceStreams: [{ id: "stream-1", kind: "local_mic", mediaRefId: "media-1" }],
+    platformParticipants: [],
+    diarizedSpeakers: [
+      { id: "speaker-1", sourceStreamIds: ["stream-1"] },
+      { id: "speaker-2", sourceStreamIds: ["stream-1"] },
+    ],
+    entityBindings: [],
+    transcriptSpans: [{
+      id: "span-1",
+      sourceStreamId: "stream-1",
+      speakerId: "speaker-1",
+      startMs: 1000,
+      endMs: 2000,
+      text: "hello",
+      words: [{ text: "hello", startMs: 1000, endMs: 2000 }],
+      correctionHistory,
+    }],
+    notes: [],
+    actionItems: [],
+    decisions: [],
+    evidenceArtifacts: [],
+  }
+}
+
+const ERROR =
+  "transcriptSpans[0].correctionHistory[0].atMs must be a non-negative number"
+
+it("rejects a correction time before the meeting-relative origin", () => {
+  for (const atMs of [-1, -0.5]) {
+    const res = validateMeetingArtifact(
+      validArtifact([{ atMs, reason: "text_edit", previousText: "helo" }]),
+    )
+    assert.strictEqual(res.valid, false)
+    assert.include(res.errors, ERROR)
+  }
+})
+
+it("rejects a correction time that is not a finite number", () => {
+  for (
+    const atMs of ["2500", "soon", null, true, NaN, Infinity, { ms: 2500 }, [2500]]
+  ) {
+    const res = validateMeetingArtifact(
+      validArtifact([{ atMs, reason: "text_edit", previousText: "helo" }]),
+    )
+    assert.strictEqual(res.valid, false)
+    assert.include(res.errors, ERROR)
+  }
+  const missing = validateMeetingArtifact(
+    validArtifact([{ reason: "text_edit", previousText: "helo" }]),
+  )
+  assert.strictEqual(missing.valid, false)
+  assert.include(missing.errors, ERROR)
+})
+
+it("names a later correction by its own index", () => {
+  const res = validateMeetingArtifact(validArtifact([
+    { atMs: 2500, reason: "text_edit", previousText: "helo" },
+    { atMs: -5, reason: "rename", previousSpeakerId: "speaker-1" },
+  ]))
+  assert.strictEqual(res.valid, false)
+  assert.include(
+    res.errors,
+    "transcriptSpans[0].correctionHistory[1].atMs must be a non-negative number",
+  )
+})
+
+it("accepts corrections at valid meeting-relative times", () => {
+  for (const atMs of [0, 1000, 2500, 2500.5, 86400000]) {
+    const res = validateMeetingArtifact(
+      validArtifact([{ atMs, reason: "text_edit", previousText: "helo" }]),
+    )
+    assert.strictEqual(res.valid, true)
+    assert.deepStrictEqual(res.errors, [])
+  }
+})
+
+it("accepts a span with no correction history", () => {
+  for (const history of [[], undefined]) {
+    const res = validateMeetingArtifact(validArtifact(history))
+    assert.strictEqual(res.valid, true)
+    assert.deepStrictEqual(res.errors, [])
+  }
+})

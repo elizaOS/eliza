@@ -405,6 +405,16 @@ function validateTranscriptSpans({
         errors,
       )
     })
+    if (Array.isArray(row.correctionHistory)) {
+      row.correctionHistory.forEach((correction, correctionIndex) => {
+        if (!isObjectRecord(correction)) return
+        if (!isNumber(correction.atMs) || correction.atMs < 0) {
+          errors.push(
+            `transcriptSpans[${index}].correctionHistory[${correctionIndex}].atMs must be a non-negative number`,
+          )
+        }
+      })
+    }
   })
 }
 
