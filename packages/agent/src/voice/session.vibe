@@ -161,7 +161,7 @@ module browser {
 
     #waitForGap(epoch: number, endedAt: number): void {
       const clock = this.ports.clock
-      const afterGap = (ms: number) => Math.max(0, endedAt + ms - clock.now())
+      const afterGap = (ms: number) => boundedVoiceGapWait(endedAt, ms, clock.now())
       const { shortGapMs, longGapMs } = this.state.profile
       clock.after(afterGap(longGapMs), () => this.#send({ type: "longGapElapsed", epoch }))
       clock.after(afterGap(shortGapMs), () => {
@@ -257,3 +257,7 @@ module browser {
   }
 }
 export { VoiceSession, advanceVoiceMachine, openVoiceMachine, type VoiceMachine } from browser
+
+export function boundedVoiceGapWait(endedAt: number | undefined, ms: number | undefined, now: number | undefined): number {
+  return typeof endedAt === "number" && Number.isFinite(endedAt) && typeof ms === "number" && Number.isFinite(ms) && typeof now === "number" && Number.isFinite(now) ? Math.max(0, endedAt + ms - now) : 0
+}
