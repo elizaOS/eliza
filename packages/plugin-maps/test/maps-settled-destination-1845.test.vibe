@@ -1,0 +1,76 @@
+// spec/maps/routing.md, "A route's settled end is kept for the owner's next turn, which may name only the other"; spec/maps/routing.md, "Only the owner's next turn answers an open question, with a listed place's id the model passes, within ten minutes"
+import { assert, it } from "@effect/vitest"
+import { ContextRegistry, type IAgentRuntime, type JsonObject, type Memory, type UUID } from "@elizaos/core"
+import { createMapsPlugin } from "../src/plugin.vibe"
+import type { MapsCloudLink } from "../src/service.vibe"
+
+const ferry = { latitude: 37.7955, longitude: -122.3937 }
+const tower = { latitude: 37.8024, longitude: -122.4058 }
+const here = { latitude: 37.7946, longitude: -122.3999 }
+
+function linkFake(): MapsCloudLink {
+  return {
+    async request(request) {
+      const at = Date.now()
+      const place = (id: string, name: string, coordinate: { readonly latitude: number; readonly longitude: number }, address?: string) =>
+        ({ providerId: "google", id, name, coordinate, attribution: "Google", fetchedAt: at, ...(address === undefined ? {} : { address }) })
+      switch (request.path) {
+        case "/api/v1/maps/capabilities":
+          return { kind: "answered", status: 200, body: { available: true, providerId: "google", attribution: "Google", capabilities: { modes: ["drive", "walk"], alternatives: true, traffic: "none" } } }
+        case "/api/v1/maps/places/search": {
+          const query = (request.body as { readonly query: string }).query
+          if (query === "Starbucks") return { kind: "answered", status: 200, body: { providerId: "google", attribution: "Google", places: [place("market", "Starbucks", ferry, "1 Market St, San Francisco, CA, USA"), place("powell", "Starbucks", here, "201 Powell St, San Francisco, CA, USA")] } }
+          if (query === "Ferry Building") return { kind: "answered", status: 200, body: { providerId: "google", attribution: "Google", places: [place("ferry", "Ferry Building", ferry)] } }
+          return { kind: "answered", status: 200, body: { providerId: "google", attribution: "Google", places: [place("tower", "Coit Tower", tower)] } }
+        }
+        case "/api/v1/maps/places/details": {
+          const id = (request.body as { readonly id: string }).id
+          const known = [place("ferry", "Ferry Building", ferry), place("tower", "Coit Tower", tower)].find((item) => item.id === id)
+          return { kind: "answered", status: 200, body: { providerId: "google", attribution: "Google", place: known ?? null } }
+        }
+        case "/api/v1/maps/routes": {
+          const mode = (request.body as { readonly mode?: string }).mode ?? "walk"
+          return { kind: "answered", status: 200, body: { providerId: "google", attribution: "Google", routes: [{ providerId: "google", id: "best", from: ferry, to: tower, mode, geometry: [ferry, tower], distanceMeters: 1600, durationSeconds: 1200, steps: [], attribution: "Google", fetchedAt: at, traffic: "none" }] } }
+        }
+        default: return { kind: "refused", status: 404, body: { error: "not_found" } }
+      }
+    },
+  }
+}
+
+function ownerTurn(text: string, roomId: UUID, id: UUID): Memory {
+  return { id, entityId: "00000000-0000-4000-8000-000000000001", roomId, content: { text, source: "device" } }
+}
+
+it.live('answering which start by name keeps the route destination and travel mode (spec/maps/routing.md, "A route\'s settled end is kept for the owner\'s next turn, which may name only the other")', effect () => {
+  const plugin = createMapsPlugin({ cloud: () => linkFake(), navigation: () => sync(() => undefined), savedPlaces: () => undefined })
+  const runtime = { contexts: try Effect.try(() => new ContextRegistry()) } as IAgentRuntime
+  try promise(async () => await plugin.init?.({}, runtime))
+  const act = (message: Memory, parameters: JsonObject) => promise(async () => {
+    const action = plugin.actions?.find((found) => found.name === "MAPS_ROUTE")
+    if (action === undefined) throw new Error("MAPS_ROUTE is not registered")
+    return await action.handler(runtime, message, undefined, { parameters })
+  })
+  const room = "00000000-0000-4000-8000-0000000000e1" as UUID
+  const askedOrigin = try act(ownerTurn("walk from Starbucks to Coit Tower", room, "00000000-0000-4000-8000-0000000000e2" as UUID),
+    { origin: "Starbucks", destination: "Coit Tower", travelMode: "walk" })
+  const answeredByName = try act(ownerTurn("from the Ferry Building", room, "00000000-0000-4000-8000-0000000000e3" as UUID),
+    { origin: "Ferry Building" })
+  const otherRoom = "00000000-0000-4000-8000-0000000000e4" as UUID
+  try act(ownerTurn("walk from Starbucks to Coit Tower", otherRoom, "00000000-0000-4000-8000-0000000000e5" as UUID),
+    { origin: "Starbucks", destination: "Coit Tower", travelMode: "walk" })
+  const newDestination = try act(ownerTurn("how far is the Ferry Building", otherRoom, "00000000-0000-4000-8000-0000000000e6" as UUID),
+    { destination: "Ferry Building" })
+  try Effect.try(() => assert.deepStrictEqual({
+    askedOrigin: [askedOrigin.success, (askedOrigin.data as { readonly choice?: string }).choice],
+    answeredByName: [answeredByName.success,
+      (answeredByName.data as { readonly origin?: { readonly providerPlaceId: string } }).origin?.providerPlaceId,
+      (answeredByName.data as { readonly destination?: { readonly providerPlaceId: string } }).destination?.providerPlaceId,
+      (answeredByName.data as { readonly travelMode?: string }).travelMode],
+    newDestination: newDestination.success,
+  }, {
+    askedOrigin: [false, "starting place"],
+    answeredByName: [true, "ferry", "tower", "walk"],
+    newDestination: false,
+  }))
+})
