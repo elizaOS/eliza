@@ -24,7 +24,7 @@ const Status = Schema.Union([
     ...statusFacts,
     state: Schema.Literal("failed"),
     failure: Schema.Literals(["payload", "storage", "config", "credential", "agent", "runtime"]),
-    error: Schema.optionalKey(Schema.String),
+    error: Schema.optionalKey(Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))),
   }),
 ])
 const Response = Schema.Struct({ status: Schema.Int, data: Schema.Unknown })
