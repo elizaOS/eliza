@@ -1,0 +1,22 @@
+// spec/os/build/sourceIntegrity.md, "Story: Build only from the committed tree I pinned"; spec/os/image/qualification.md, "Story: Qualify a device read-only"
+//
+// One shared reader for the os numeric-code tables bound from words
+// os does not mint: the git ls-tree entry-mode table and the
+// dumpsys camera autofocus-mode table. Each site used to index its
+// table directly, so a word naming an inherited Object member --
+// "constructor", "toString", "__proto__" and their kin, all plain
+// listing or dumpsys tokens -- read back as a function or the
+// prototype object instead of as the unlisted code it is: a
+// tracked entry carrying such a mode passed the unknown-mode
+// refusal with a function where its entry mode belongs, and a
+// camera autofocus token naming such a word was admitted as a
+// function where its mode name belongs instead of reading as the
+// upper-cased unlisted token. A table word reads only when the
+// table itself names it, exact-literal: never trimmed,
+// case-folded or cleaned into the word it resembles, and an
+// inherited name is an unlisted code like any other, so os
+// refuses or upper-cases it as unlisted.
+
+export function readCodeWord<Value>(table: Readonly<Record<string, Value>>, word: string): Value | undefined {
+  return Object.hasOwn(table, word) ? table[word] : undefined
+}

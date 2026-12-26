@@ -1,5 +1,6 @@
 // spec/os/image/qualification.md, "Story: Qualify a device read-only"; spec/os/image/qualification.md, "Story: Read the verdict against my requirements"
 import { normalizeVendorApiLevel, type DeviceCommand } from "../../gen/os__image__qualification.effect.vibe"
+import { readCodeWord } from "../code-words.vibe"
 
 type ReadKey = Extract<DeviceCommand, { tag: "AdbShellRead" }>["key"]
 
@@ -123,7 +124,7 @@ function parseCameras(text = "") {
       .trim()
       .split(/\s+/)
       .filter(Boolean)
-      .map((m) => AF_MODES[m] ?? m.toUpperCase())
+      .map((m) => readCodeWord(AF_MODES, m) ?? m.toUpperCase())
     const minFocus =
       /android\.lens\.info\.minimumFocusDistance \([0-9a-f]+\): float\[1\]\s*\[\s*([0-9.]+)\s*\]/i.exec(
         block,

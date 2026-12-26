@@ -15,6 +15,7 @@ import {
   type SeedFinding,
   type WorkspaceFinding,
 } from "../../gen/os__build__sourceIntegrity.effect.vibe"
+import { readCodeWord } from "../code-words.vibe"
 
 module node {
   import { Buffer } from "node:buffer"
@@ -135,7 +136,7 @@ effect function trackedEntries(directory: string, pin: Commit) {
   return listing.split("\0").filter((record) => record !== "").map((record): TrackedEntry => {
     const tab = record.indexOf("\t")
     const [mode = "", , oid = ""] = record.slice(0, tab).split(" ")
-    return { mode: ENTRY_MODES[mode], oid, name: record.slice(tab + 1) }
+    return { mode: readCodeWord(ENTRY_MODES, mode), oid, name: record.slice(tab + 1) }
   })
 }
 
