@@ -287,8 +287,13 @@ export effect function openSurfaceChannel() {
     })
   }
 
+export function boundedSurfaceRawBodyBytes(value: number | undefined): number {
+  if (value === undefined) return 0
+  return Number.isFinite(value) ? value : Number.POSITIVE_INFINITY
+}
+
   effect function answered(handle: (body: unknown) => object!SurfaceRefused, input: RouteInput, limit: number) {
-    if ((input.rawBodyBytes ?? 0) > limit) throw invalid("The surface request exceeds its size limit", 413)
+    if (boundedSurfaceRawBodyBytes(input.rawBodyBytes) > limit) throw invalid("The surface request exceeds its size limit", 413)
     return { status: 200, body: try handle(input.body) }
   }
 
