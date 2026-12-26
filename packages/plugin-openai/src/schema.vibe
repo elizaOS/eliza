@@ -79,6 +79,17 @@ function checkWireStrictSchema(schema: unknown, visiting: Set<object>): boolean 
     if (isObject) {
       if (record.additionalProperties !== false) return false
       const props = record.properties
+      const propKeys = props !== undefined && typeof props === "object" && props !== null && !Array.isArray(props)
+        ? Object.keys(props)
+        : []
+      if (record.required !== undefined) {
+        if (!Array.isArray(record.required)) return false
+        const seen = new Set<string>()
+        for (const key of record.required) {
+          if (typeof key !== "string" || seen.has(key) || !propKeys.includes(key)) return false
+          seen.add(key)
+        }
+      }
       if (props !== undefined) {
         if (typeof props !== "object" || props === null || Array.isArray(props)) return false
         const required = new Set(
