@@ -1873,6 +1873,7 @@ module node {
         this.own(agentId)
         const [existing] = await tx.getMemoriesByIds([parentId], "messages")
         if (input.mode === "create" && existing) return { status: "conflict" }
+        if (input.mode === "create" && (await tx.getMemoriesByIds([parentId])).length > 0) return { status: "conflict" }
         const removed = input.mode === "replace" ? input.removeSegmentIds : []
         if (input.mode === "replace") {
           if (!existing) return { status: "not_found" }
