@@ -30,6 +30,7 @@ import {
   type PiiScanMode,
   type PiiScanResult,
 } from "./engine.vibe"
+import { readLocalSwitch } from "./config-words.vibe"
 import type { LocalModelsApi } from "./models.vibe"
 
 export { LOCAL_PII_REDACTION_ENABLED_SETTING }
@@ -62,12 +63,7 @@ const DEFAULT_NER_THRESHOLD = 0.35
 const DEFAULT_SCAN_MODE: PiiScanMode = "recall_first"
 
 function parseOptionalBoolean(value: unknown): boolean | undefined {
-  if (typeof value === "boolean") return value
-  if (typeof value !== "string") return undefined
-  const normalized = value.trim().toLowerCase()
-  if (["1", "true", "yes"].includes(normalized)) return true
-  if (["0", "false", "no"].includes(normalized)) return false
-  return undefined
+  return readLocalSwitch(value)
 }
 
 function isSettingEnabled(runtime: IAgentRuntime, key: string): boolean {
