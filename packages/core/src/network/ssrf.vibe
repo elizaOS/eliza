@@ -232,6 +232,15 @@ function isPrivateIpv4(parts: number[]): boolean {
   if (octet1 === 192 && octet2 === 0 && octet3 === 0) {
     return true
   }
+  if (octet1 === 192 && octet2 === 0 && octet3 === 2) {
+    return true
+  }
+  if (octet1 === 198 && octet2 === 51 && octet3 === 100) {
+    return true
+  }
+  if (octet1 === 203 && octet2 === 0 && octet3 === 113) {
+    return true
+  }
   if (octet1 === 198 && (octet2 === 18 || octet2 === 19)) {
     return true
   }
@@ -337,6 +346,8 @@ function isPrivateIpv6(address: string): boolean {
 
   const hextets = parseIpv6Hextets(address)
   if (hextets) {
+    if (hextets[0] === 0x2001 && hextets[1] === 0x0db8) return true
+    if (hextets[0] === 0x0100 && hextets[1] === 0 && hextets[2] === 0 && hextets[3] === 0) return true
     if (isNat64LocalUsePrefix(hextets)) return true
     const embedded = embeddedIpv4ForPolicy(hextets)
     if (embedded && isPrivateIpv4(embedded)) {
