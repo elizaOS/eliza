@@ -281,6 +281,7 @@ effect function builtRuntime(dir: string) {
   const path = try Path.Path
   const record = try decodeJson(NodeRuntimeBuild, path.join(dir, "node-runtime.json"))
   const bytes = try files.readFile(path.join(dir, nodeLibraryName))
+  if (record.sha256 !== sha256Hex(bytes)) throw new PayloadInputInvalid({ reason: `The built Node runtime in ${dir} does not match the digest its record names` })
   const runtime: Runtime = {
     abi: record.abi,
     bytes,

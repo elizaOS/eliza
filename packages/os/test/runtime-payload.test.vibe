@@ -235,6 +235,8 @@ it.effect("Ship the agent with a pinned Node runtime and only the files my build
     const bothAbis = try stageRuntimePayload({ ...base, abi: abis, output: out("both-abis") })
     assert.deepStrictEqual(bothAbis.inventory.filter((row) => row.path === NOTICE_PATH), [{ path: NOTICE_PATH, sha256: sha256(NOTICE_TEXT), size: NOTICE_TEXT.length }])
 
+    const duplicateAbi = try lockFile(path.join(root, "duplicate-abi"), [armEntry, { ...armEntry, url: `${served.base}/elsewhere/node.zip` }])
+    assert.strictEqual(try refusal({ ...base, lock: duplicateAbi, output: out("duplicate-abi") }), "PayloadInputInvalid")
     const wrongDigest = try lockFile(path.join(root, "wrong-digest"), [{ ...armEntry, sha256: "0".repeat(64) }])
     assert.strictEqual(try refusal({ ...base, lock: wrongDigest, output: out("digest") }), "RuntimeNotPinned arm64-v8a")
     assert.strictEqual(try refusal({ ...base, runtimes: [{ kind: "fetched", abi: "arm64-v8a", url: `${served.base}/elsewhere/node.zip` }], output: out("url") }), "RuntimeNotPinned arm64-v8a")
@@ -260,6 +262,12 @@ it.effect("Ship the agent with a pinned Node runtime and only the files my build
       "node-runtime.json": JSON.stringify({ schema: 1, abi: "x86_64", version: VERSION, ndk: NDK, apiLevel: 29, sha256: sha256(x86Elf) }),
     })
     assert.strictEqual(try refusal({ ...base, runtimes: [...base.runtimes, { kind: "built", dir: builtX86 }], output: out("untargeted") }), "RuntimeLayoutInvalid x86_64")
+    const misrecorded = path.join(root, "misrecorded")
+    try writeTree(misrecorded, {
+      "libeliza_node.so": elf,
+      "node-runtime.json": JSON.stringify({ schema: 1, abi: "arm64-v8a", version: VERSION, ndk: NDK, apiLevel: 29, sha256: "0".repeat(64) }),
+    })
+    assert.strictEqual(try refusal({ ...base, runtimes: [{ kind: "built", dir: misrecorded }], output: out("misrecorded") }), "PayloadInputInvalid")
     const onlyBuilt = try stageRuntimePayload({ ...base, runtimes: [{ kind: "built", dir: built }], output: out("built") })
     assert.deepStrictEqual(onlyBuilt.inventory.filter((row) => row.path === NOTICE_PATH), [])
     assert.strictEqual(try refusal({ abi: base.abi, bundleDir, runtimes: [{ kind: "built", dir: built }], output: out("packaged-lock") }), "RuntimeNotPinned arm64-v8a")
