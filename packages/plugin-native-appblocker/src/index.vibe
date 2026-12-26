@@ -142,6 +142,12 @@ export effect function unblockApps(port: AppBlockerPlugin = AppBlocker) {
   return try nativeReply("ElizaAppBlocker", "unblockApps", UnblockResult, () => port.unblockApps())
 }
 
+function cleanedAppToken(token: string): string {
+  // tokenData is opaque native data: never rewritten. A token that
+  // renders as nothing counts as absent; exact tokens dedupe.
+  return token.replace(/[\u00ad\u034f\u061c\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufe00-\ufe0f\ufeff]/gu, "").trim() === "" ? "" : token
+}
+
 export effect function selectApps(port: AppBlockerPlugin = AppBlocker) {
   const status = try getStatus(port)
   const engine = toAppBlockEngine(status.engine)
@@ -155,10 +161,18 @@ export effect function selectApps(port: AppBlockerPlugin = AppBlocker) {
     ? [...new Set(result.apps.map((app) => app.packageName.trim()).filter((id) => id !== ""))]
     : []
   const pickedTokens = engine === "FamilyControls"
-    ? [...new Set(result.apps.map((app) => (app.tokenData ?? "").trim()).filter((token) => token !== ""))]
+    ? [...new Set(result.apps.map((app) => cleanedAppToken(app.tokenData ?? "")).filter((token) => token !== ""))]
     : []
   if (!validAppSelection(engine, { installedIds, pickedTokens })) throw new AppBlockSelectionRefused()
-  return result
+  const byToken = new Map<unknown, (typeof result.apps)[number]>()
+  for (const app of result.apps) {
+    const tokenData = app.tokenData === undefined ? undefined : cleanedAppToken(app.tokenData)
+    const cleaned = tokenData === undefined ? app : { ...app, tokenData }
+    const key = tokenData === undefined || tokenData === "" ? app : tokenData
+    if (!byToken.has(key)) byToken.set(key, cleaned)
+  }
+  const apps = [...byToken.values()]
+  return { ...result, apps }
 }
 
 export effect function getInstalledApps(port: AppBlockerPlugin = AppBlocker) {
