@@ -1,0 +1,17 @@
+// spec/calendar/actions.md, "A repeating create carries its reviewed recurrence and reads back with it"
+import { assert, it } from "@effect/vitest"
+import { reviewedGoogleRecurrenceLines } from "../src/series/recurrence-rule.vibe"
+
+it("dates all-day UNTIL and EXDATE values in the event's own zone", () => {
+  assert.deepStrictEqual(
+    reviewedGoogleRecurrenceLines(
+      { rule: "daily", until: "2026-12-20T00:30:00+09:00", excluded: ["2026-12-21T00:30:00+09:00"] },
+      "Asia/Tokyo",
+    ),
+    ["RRULE:FREQ=DAILY;UNTIL=20261220", "EXDATE;VALUE=DATE:20261221"],
+  )
+  assert.deepStrictEqual(
+    reviewedGoogleRecurrenceLines({ rule: "weekly", until: "2026-12-20T23:30:00-05:00" }, "America/New_York"),
+    ["RRULE:FREQ=WEEKLY;UNTIL=20261220"],
+  )
+})
