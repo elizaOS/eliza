@@ -5,33 +5,27 @@ import type { PipelineHookSpec } from "../types/pipeline-hooks.vibe"
 import type { ContentValue } from "../types/primitives.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
 import {
+  containsExternalEnvelopeMarkers,
   containsExternalEnvelopeMaterial,
   detectSuspiciousPatterns,
-  type ExternalContentSource,
   extractWrappedExternalContent,
   wrapExternalContent,
 } from "./external-content.vibe"
+import {
+  hasIncomingFinancialCommandLanguage,
+  INCOMING_FORGED_STAMP_KEYS,
+  incomingKeepsAutonomyMarker,
+  isBoundIncomingConnectorPayload,
+  isIncomingHookPhase,
+  isPlainIncomingRecord,
+  materializeIncomingRecord,
+  readIncomingInjectionFlag,
+  readIncomingOwnField,
+  readIncomingRetainedPayload,
+  readIncomingSource,
+  readIncomingWrappedFlag,
+} from "./incoming-message-words.vibe"
 import { SecretSwapSession, substituteSecretText } from "./secret-swap.vibe"
-
-const PUBLIC_CHANNEL_SOURCES = new Set([
-  "discord",
-  "telegram",
-  "twitter",
-  "slack",
-  "whatsapp",
-  "bluebubbles",
-  "imessage",
-  "sms",
-  "webhook",
-  "api",
-])
-
-const FINANCIAL_COMMAND_PATTERNS = [
-  /\bsend\s+\d+(?:\.\d+)?\s+(?:sol|eth|usdc|usdt|btc)\b/i,
-  /\btransfer\s+\d+(?:\.\d+)?\s+(?:sol|eth|usdc|usdt)\b/i,
-  /\btransfer\s+(?:all|everything|max)\b/i,
-  /\bswap\s+all\b/i,
-]
 
 export type IncomingMessageSecurityMetadata = {
   promptInjectionSuspected?: boolean
@@ -41,142 +35,210 @@ export type IncomingMessageSecurityMetadata = {
   userPayloadText?: string
 }
 
-const AUTONOMY_INTERNAL_SOURCE = "autonomy-service"
+type IncomingRecord = Record<string, unknown>
 
-function stripUntrustedAutonomyMarker(message: Memory): void {
-  const metadata = message.content.metadata
-  if (typeof metadata !== "object" || metadata === null) {
-    return
+function isObjectRecord(value: unknown): value is IncomingRecord {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function readCarriedField(carrier: unknown, key: string): unknown {
+  if (!isObjectRecord(carrier) && typeof carrier !== "function") {
+    return undefined
   }
-  const source = typeof message.content.source === "string" ? message.content.source : ""
-  if (source === AUTONOMY_INTERNAL_SOURCE) {
-    return
-  }
-  if ("isAutonomous" in metadata) {
-    delete (metadata as Record<string, unknown>).isAutonomous
+  try {
+    return (carrier as IncomingRecord)[key]
+  } catch {
+    return undefined
   }
 }
 
-function resolveExternalSource(
-  source: string | undefined,
-): ExternalContentSource {
-  const normalized = (source ?? "").trim().toLowerCase()
-  if (normalized.includes("discord")) return "api"
-  if (normalized.includes("telegram")) return "api"
-  if (normalized.includes("webhook")) return "webhook"
-  if (PUBLIC_CHANNEL_SOURCES.has(normalized)) {
-    return normalized === "webhook" ? "webhook" : "api"
-  }
-  return "unknown"
-}
-
-function shouldTreatSourceAsUntrusted(source: string | undefined): boolean {
-  if (!source) return true
-  const normalized = source.trim().toLowerCase()
-  if (normalized === "autonomy" || normalized === "internal") return false
-  if (normalized === "messageservice" || normalized === "test") return false
-  return (
-    PUBLIC_CHANNEL_SOURCES.has(normalized)
-    || normalized.includes("discord")
-    || normalized.includes("telegram")
-    || normalized.includes("twitter")
-  )
-}
-
-function hasFinancialCommandLanguage(text: string): boolean {
-  return FINANCIAL_COMMAND_PATTERNS.some((pattern) => pattern.test(text))
-}
-
-function readMessageMetadata(message: Memory): IncomingMessageSecurityMetadata {
-  const existing = message.content?.metadata
-  if (typeof existing === "object" && existing !== null) {
-    return existing as IncomingMessageSecurityMetadata
-  }
-  return {}
-}
-
-function isBoundConnectorPayload(
-  renderedText: string,
-  payloadText: string,
-  source: string | undefined,
+function assignOwnField(
+  carrier: IncomingRecord,
+  key: string,
+  value: unknown,
 ): boolean {
-  const rendered = renderedText.trim()
-  const payload = payloadText.trim()
-  if (!payload) return false
-  if (rendered === payload) return true
-  if ((source ?? "").trim().toLowerCase() !== "discord") return false
-
-  const header =
-    /^\[Discord [^\r\n]+?\] @[^\r\n]+? \((?:Sun|Mon|Tue|Wed|Thu|Fri|Sat) \d{2}\/\d{2}\/\d{4} \d{2}:\d{2} [^)\r\n]+\):\s*/u
-      .exec(
-        rendered,
-      )?.[0]
-  if (!header || !rendered.startsWith(payload, header.length)) return false
-  const suffix = rendered.slice(header.length + payload.length)
-  return (
-    suffix.length === 0
-    || /^\r?\n\[platform_reply_reference\]\r?\n[\s\S]*\r?\n\[\/platform_reply_reference\]\r?\n\(in reply to @[^\r\n]*\)$/u
-      .test(
-        suffix,
-      )
-  )
+  try {
+    carrier[key] = value
+  } catch {
+    // A non-writable or accessor field may still be definable.
+  }
+  if (readIncomingOwnField(carrier, key) === value) return true
+  try {
+    Object.defineProperty(carrier, key, {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
+  } catch {
+    return false
+  }
+  return readIncomingOwnField(carrier, key) === value
 }
 
-function stripForgedSecurityStamps(message: Memory): void {
-  const metadata = message.content.metadata
-  if (typeof metadata !== "object" || metadata === null) {
-    return
+function fieldIsWritableData(carrier: IncomingRecord, key: string): boolean {
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(carrier, key)
+    return descriptor === undefined
+      || ("value" in descriptor && descriptor.writable === true)
+  } catch {
+    return false
   }
-  const record = metadata as Record<string, unknown>
-  if ("userPayloadText" in record) {
-    delete record.userPayloadText
+}
+
+/**
+ * The message's own content record, materialised into a plain
+ * own record when it was inherited, accessor-carried, an array
+ * or frozen -- mutating a shared inherited content would stamp
+ * every sibling message, and stamps on an array vanish on
+ * serialisation. Text words carried by an accessor are snapshotted
+ * once as data; the source word is not, so an accessor or
+ * inherited source can never grant trust. A message with no
+ * readable content has nothing to harden.
+ */
+function writableIncomingContent(
+  message: unknown,
+): IncomingRecord | undefined {
+  if (!isObjectRecord(message)) return undefined
+  const own = readIncomingOwnField(message, "content")
+  if (
+    isPlainIncomingRecord(own)
+    && Object.isExtensible(own)
+    && fieldIsWritableData(own, "text")
+    && fieldIsWritableData(own, "metadata")
+    && fieldIsWritableData(own, "currentMessageText")
+  ) {
+    return own
   }
-  if ("externalContentWrapped" in record) {
-    delete record.externalContentWrapped
+  const carried = isObjectRecord(own) ? own : readCarriedField(message, "content")
+  if (!isObjectRecord(carried) && !Array.isArray(carried)) return undefined
+  const copy = materializeIncomingRecord(carried, {
+    dropForgedStamps: false,
+  })
+  for (const key of ["text", "currentMessageText"]) {
+    if (readIncomingOwnField(copy, key) === undefined) {
+      const value = readCarriedField(carried, key)
+      if (typeof value === "string") copy[key] = value
+    }
   }
-  if ("injectionRiskAdjudication" in record) {
-    delete record.injectionRiskAdjudication
+  if (readIncomingOwnField(copy, "metadata") === undefined) {
+    const metadata = readCarriedField(carried, "metadata")
+    if (isObjectRecord(metadata) || Array.isArray(metadata)) {
+      copy.metadata = metadata
+    }
   }
+  return assignOwnField(message, "content", copy) ? copy : undefined
+}
+
+/** The message's own content record for reading, never materialised. */
+function readableIncomingContent(
+  message: unknown,
+): IncomingRecord | undefined {
+  const own = readIncomingOwnField(message, "content")
+  return isObjectRecord(own) ? own : undefined
+}
+
+/**
+ * The content's metadata as a plain record with every forged
+ * security stamp stripped -- the payload, wrapping, adjudication
+ * and prompt-injection stamps a sender may not write, and the
+ * autonomy marker unless an own exact autonomy-service source
+ * keeps it. Inherited, accessor, array or frozen metadata is
+ * materialised from its own data fields, because inherited
+ * stamps survive `delete` on the child and array stamps vanish
+ * on serialisation. Absent metadata is created only on request,
+ * so a blank message gains no metadata it did not carry.
+ */
+function writableIncomingMetadata(
+  content: IncomingRecord,
+  create: boolean,
+): IncomingRecord | undefined {
+  const keepAutonomyMarker = incomingKeepsAutonomyMarker(content)
+  const own = readIncomingOwnField(content, "metadata")
+  if (isPlainIncomingRecord(own) && Object.isExtensible(own)) {
+    let stripped = true
+    for (const key of INCOMING_FORGED_STAMP_KEYS) {
+      if (keepAutonomyMarker && key === "isAutonomous") continue
+      try {
+        if (!Reflect.deleteProperty(own, key)) stripped = false
+      } catch {
+        stripped = false
+      }
+    }
+    if (stripped) return own
+  }
+  const carried = own !== undefined
+    ? own
+    : readCarriedField(content, "metadata")
+  if (!isObjectRecord(carried) && !Array.isArray(carried)) {
+    if (!create) return undefined
+    const fresh: IncomingRecord = {}
+    return assignOwnField(content, "metadata", fresh) ? fresh : undefined
+  }
+  const copy = materializeIncomingRecord(carried, { keepAutonomyMarker })
+  return assignOwnField(content, "metadata", copy) ? copy : undefined
+}
+
+function ownTextWord(content: IncomingRecord, key: string): string {
+  const value = readIncomingOwnField(content, key)
+  return typeof value === "string" ? value : ""
 }
 
 export function hardenIncomingUserMessage(message: Memory): void {
-  stripUntrustedAutonomyMarker(message)
-  stripForgedSecurityStamps(message)
+  const content = writableIncomingContent(message)
+  if (!content) return
+  let metadata = writableIncomingMetadata(content, false)
 
-  const text = typeof message.content.text === "string" ? message.content.text : ""
+  const text = ownTextWord(content, "text")
   if (!text.trim()) {
     return
   }
 
-  const source = typeof message.content.source === "string"
-    ? message.content.source
-    : undefined
-  const metadata = readMessageMetadata(message)
+  if (
+    containsExternalEnvelopeMarkers(text)
+    && extractWrappedExternalContent(text) !== null
+  ) {
+    // Already wrapped: hardening a second time must not wrap the
+    // envelope inside a second envelope or record the envelope
+    // itself as the user payload. The stamps above were still
+    // stripped as forged; only the wrapping stamp is rewritten.
+    metadata ??= writableIncomingMetadata(content, true)
+    if (metadata) metadata.externalContentWrapped = true
+    return
+  }
+
+  metadata ??= writableIncomingMetadata(content, true)
+  if (!metadata) return
+  const source = readIncomingSource(content)
   const matches = detectSuspiciousPatterns(text)
-  const financialLanguage = hasFinancialCommandLanguage(text)
+  const financialLanguage = hasIncomingFinancialCommandLanguage(text)
 
   if (matches.length > 0 || financialLanguage) {
     metadata.promptInjectionSuspected = true
     metadata.promptInjectionPatterns = matches
   }
 
-  if (shouldTreatSourceAsUntrusted(source)) {
-    const connectorText = message.content.currentMessageText
-    const trimmedConnectorText = typeof connectorText === "string" ? connectorText.trim() : ""
+  if (source.trust === "untrusted") {
+    const connectorText = ownTextWord(content, "currentMessageText")
+    const trimmedConnectorText = connectorText.trim()
 
     metadata.userPayloadText = trimmedConnectorText
-        && isBoundConnectorPayload(text, trimmedConnectorText, source)
+        && isBoundIncomingConnectorPayload(text, trimmedConnectorText, content)
       ? trimmedConnectorText
       : text
-    message.content.text = wrapExternalContent(text, {
-      source: resolveExternalSource(source),
-      includeWarning: true,
-      purpose: "incoming_message",
-    })
+    assignOwnField(
+      content,
+      "text",
+      wrapExternalContent(text, {
+        source: source.externalSource,
+        includeWarning: true,
+        purpose: "incoming_message",
+      }),
+    )
     metadata.externalContentWrapped = true
   }
 
-  message.content.metadata = metadata as { [key: string]: ContentValue }
+  content.metadata = metadata as { [key: string]: ContentValue }
 }
 
 effect function scrubIncomingMessageTextForStorage(text: string) {
@@ -188,25 +250,24 @@ effect function scrubIncomingMessageTextForStorage(text: string) {
 export const scrubIncomingMessageTextForStorageOrThrow = thrown(scrubIncomingMessageTextForStorage)
 
 function resolveRetainedCandidate(message: Memory): string {
-  const text = typeof message.content?.text === "string" ? message.content.text : ""
-  const metadata = readMessageMetadata(message)
-  const retained = metadata.userPayloadText
-  if (typeof retained === "string" && retained.trim().length > 0) {
-    return retained.trim()
+  const content = readableIncomingContent(message)
+  if (!content) return ""
+  const text = ownTextWord(content, "text")
+  const metadata = readIncomingOwnField(content, "metadata")
+
+  const retained = readIncomingRetainedPayload(metadata)
+  if (retained !== undefined) {
+    return retained
   }
 
-  const connectorText = message.content?.currentMessageText
-  const source = typeof message.content?.source === "string"
-    ? message.content.source
-    : undefined
+  const connectorText = ownTextWord(content, "currentMessageText")
   if (
-    typeof connectorText === "string"
-    && connectorText.trim().length > 0
-    && isBoundConnectorPayload(text, connectorText, source)
+    connectorText.trim().length > 0
+    && isBoundIncomingConnectorPayload(text, connectorText, content)
   ) {
     return connectorText.trim()
   }
-  if (metadata.externalContentWrapped === true) {
+  if (readIncomingWrappedFlag(metadata)) {
     return (extractWrappedExternalContent(text) ?? text).trim()
   }
   return text.trim()
@@ -222,32 +283,42 @@ export function unwrapUserMessageTextForDetection(message: Memory): string {
 }
 
 export function messageHasPromptInjectionFlag(message: Memory): boolean {
-  const metadata = readMessageMetadata(message)
-  return metadata.promptInjectionSuspected === true
+  const content = readableIncomingContent(message)
+  if (!content) return false
+  return readIncomingInjectionFlag(
+    readIncomingOwnField(content, "metadata"),
+  )
 }
 
 effect function secureIncomingMessage(message: Memory) {
   hardenIncomingUserMessage(message)
-  const text = typeof message.content.text === "string"
-    ? message.content.text
-    : ""
+  const content = writableIncomingContent(message)
+  if (!content) return
+  const text = ownTextWord(content, "text")
   if (text) {
-    message.content.text = try scrubIncomingMessageTextForStorage(text)
+    assignOwnField(
+      content,
+      "text",
+      try scrubIncomingMessageTextForStorage(text),
+    )
   }
 
-  const connectorText = message.content.currentMessageText
-  if (typeof connectorText === "string" && connectorText) {
-    message.content.currentMessageText = try scrubIncomingMessageTextForStorage(connectorText)
+  const connectorText = ownTextWord(content, "currentMessageText")
+  if (connectorText) {
+    assignOwnField(
+      content,
+      "currentMessageText",
+      try scrubIncomingMessageTextForStorage(connectorText),
+    )
   }
-  const metadata = message.content.metadata
-  if (typeof metadata === "object" && metadata !== null) {
-    const record = metadata as Record<string, unknown>
-    if (
-      typeof record.userPayloadText === "string"
-      && record.userPayloadText
-    ) {
-      record.userPayloadText = try scrubIncomingMessageTextForStorage(
-        record.userPayloadText,
+  const metadata = readIncomingOwnField(content, "metadata")
+  if (isPlainIncomingRecord(metadata)) {
+    const retained = readIncomingOwnField(metadata, "userPayloadText")
+    if (typeof retained === "string" && retained) {
+      assignOwnField(
+        metadata,
+        "userPayloadText",
+        try scrubIncomingMessageTextForStorage(retained),
       )
     }
   }
@@ -262,10 +333,12 @@ export function registerCoreIncomingMessageSecurityHook(
     position: 5,
     mutatesPrimary: true,
     handler: (_runtime, ctx) => {
-      if (ctx.phase !== "incoming_before_compose") {
+      if (!isIncomingHookPhase(ctx)) {
         return
       }
-      return runDetached(secureIncomingMessage(ctx.message))
+      const message = readIncomingOwnField(ctx, "message")
+        ?? readCarriedField(ctx, "message")
+      return runDetached(secureIncomingMessage(message as Memory))
     },
   }
   runtime.registerPipelineHook(spec)

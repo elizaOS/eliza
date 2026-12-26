@@ -1,0 +1,355 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+//
+// One shared reader for the words an incoming message is trusted,
+// wrapped, stamped and read back by: the connector source word,
+// the autonomy marker keeper, the forged security stamps, the
+// retained payload and wrapping/injection flags, the bound
+// connector payload, the financial-command wording and the
+// pipeline hook phase.
+//
+// Granting words read exact-literal from own data fields, read
+// once: only an own exact trusted source word is trusted, only
+// an own exact "autonomy-service" keeps the autonomy marker, and
+// only own retained-payload / wrapped / injection stamps are
+// believed. A source that merely claims a trusted spelling --
+// respelled, padded, invisible-charactered, inherited or behind
+// an accessor -- is untrusted and wrapped, never trusted. No
+// respelling is folded into a grant: shipped producers write
+// these words exactly.
+//
+// Protective words read the other way: a public-channel source
+// is untrusted however it is carried and however invisible
+// characters fall inside its name, a blank or unreadable source
+// is untrusted, and financial-command wording is read past
+// characters that render as nothing. The public table includes
+// "signal", which the first-party Signal connector stamps on
+// its incoming messages.
+//
+// An unrelated source word stays unknown, as before: only the
+// named public channels wrap, and only the named trusted words
+// exempt.
+
+const TRUSTED_SOURCE_WORDS: ReadonlySet<string> = new Set([
+  "autonomy",
+  "internal",
+  "messageservice",
+  "test",
+])
+
+const PUBLIC_CHANNEL_SOURCE_WORDS: ReadonlySet<string> = new Set([
+  "discord",
+  "telegram",
+  "twitter",
+  "slack",
+  "whatsapp",
+  "bluebubbles",
+  "imessage",
+  "sms",
+  "webhook",
+  "api",
+  "signal",
+])
+
+const PUBLIC_CHANNEL_SUBSTRINGS: readonly string[] = [
+  "discord",
+  "telegram",
+  "twitter",
+]
+
+export const AUTONOMY_INTERNAL_SOURCE_WORD = "autonomy-service"
+
+export const INCOMING_HOOK_PHASE_WORD = "incoming_before_compose"
+
+/**
+ * Security stamps only the hardening pass itself may write. A
+ * sender-supplied copy of any of them is forged, including the
+ * prompt-injection flag and its pattern list.
+ */
+export const INCOMING_FORGED_STAMP_KEYS: readonly string[] = [
+  "isAutonomous",
+  "userPayloadText",
+  "externalContentWrapped",
+  "injectionRiskAdjudication",
+  "promptInjectionSuspected",
+  "promptInjectionPatterns",
+]
+
+const FORGED_STAMP_KEY_SET: ReadonlySet<string> = new Set(
+  INCOMING_FORGED_STAMP_KEYS,
+)
+
+const INVISIBLE_CODE_POINTS = /\p{Default_Ignorable_Code_Point}/gu
+
+/**
+ * An own data field read once, or undefined when the carrier is
+ * not an object or the field is inherited, an accessor or
+ * unreadable. A value that merely answers when read is not a
+ * field the carrier declared.
+ */
+export function readIncomingOwnField(
+  carrier: unknown,
+  key: string,
+): unknown {
+  if (
+    (typeof carrier !== "object" && typeof carrier !== "function")
+    || carrier === null
+  ) {
+    return undefined
+  }
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(carrier, key)
+    if (!descriptor || !("value" in descriptor)) return undefined
+    return descriptor.value
+  } catch {
+    return undefined
+  }
+}
+
+/** A field read however it is carried, once, or undefined unreadable. */
+function readCarriedField(carrier: unknown, key: string): unknown {
+  if (
+    (typeof carrier !== "object" && typeof carrier !== "function")
+    || carrier === null
+  ) {
+    return undefined
+  }
+  try {
+    return (carrier as Record<string, unknown>)[key]
+  } catch {
+    return undefined
+  }
+}
+
+/** Whether a value is a plain record stamps can be written onto. */
+export function isPlainIncomingRecord(
+  value: unknown,
+): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false
+  }
+  try {
+    const proto = Object.getPrototypeOf(value)
+    return proto === Object.prototype || proto === null
+  } catch {
+    return false
+  }
+}
+
+/**
+ * A fresh plain record holding only the carrier's own enumerable
+ * data fields, minus the forged security stamps. Inherited,
+ * accessor and array-index fields do not survive: stamps written
+ * onto an array vanish on serialisation, and stamps inherited
+ * through a prototype survive `delete` on the child.
+ */
+export function materializeIncomingRecord(
+  value: unknown,
+  options?: {
+    readonly dropForgedStamps?: boolean
+    readonly keepAutonomyMarker?: boolean
+  },
+): Record<string, unknown> {
+  const record: Record<string, unknown> = {}
+  if (typeof value !== "object" || value === null) return record
+  let keys: string[]
+  try {
+    keys = Object.keys(value)
+  } catch {
+    return record
+  }
+  for (const key of keys) {
+    if (
+      options?.dropForgedStamps !== false
+      && FORGED_STAMP_KEY_SET.has(key)
+      && !(options?.keepAutonomyMarker && key === "isAutonomous")
+    ) {
+      continue
+    }
+    if (Array.isArray(value) && /^(0|[1-9]\d*)$/.test(key)) continue
+    let descriptor: PropertyDescriptor | undefined
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(value, key)
+    } catch {
+      descriptor = undefined
+    }
+    if (!descriptor || !("value" in descriptor)) continue
+    try {
+      Object.defineProperty(record, key, {
+        value: descriptor.value,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      })
+    } catch {
+      // A key that cannot be defined names nothing worth keeping.
+    }
+  }
+  return record
+}
+
+/**
+ * A source word folded for protective reading: trimmed,
+ * lower-cased and read past characters that render as nothing.
+ * Folding only ever makes a source more untrusted, never trusted.
+ */
+export function foldIncomingSourceWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  return value.replace(INVISIBLE_CODE_POINTS, "").trim().toLowerCase()
+}
+
+export type IncomingSourceTrust = "trusted" | "untrusted" | "unknown"
+
+export type IncomingExternalSourceWord = "webhook" | "api" | "unknown"
+
+export interface IncomingSourceReading {
+  readonly trust: IncomingSourceTrust
+  /** The own exact source word, when the content declared one. */
+  readonly source: string | undefined
+  readonly externalSource: IncomingExternalSourceWord
+}
+
+function isPublicChannelWord(folded: string): boolean {
+  return PUBLIC_CHANNEL_SOURCE_WORDS.has(folded)
+    || PUBLIC_CHANNEL_SUBSTRINGS.some((part) => folded.includes(part))
+}
+
+/**
+ * How an incoming message's source word reads. Trusted only as
+ * an own exact literal; a respelled, inherited or accessor
+ * claim to a trusted word, a public channel however spelled or
+ * carried, and a blank or unreadable source are all untrusted.
+ * An unrelated own source word stays unknown, as before.
+ */
+export function readIncomingSource(content: unknown): IncomingSourceReading {
+  const own = readIncomingOwnField(content, "source")
+  const ownWord = typeof own === "string" ? own : undefined
+  if (ownWord !== undefined && TRUSTED_SOURCE_WORDS.has(ownWord)) {
+    return { trust: "trusted", source: ownWord, externalSource: "unknown" }
+  }
+  const carried = ownWord ?? readCarriedField(content, "source")
+  const folded = foldIncomingSourceWord(carried)
+  if (folded === undefined || folded.length === 0) {
+    return { trust: "untrusted", source: ownWord, externalSource: "unknown" }
+  }
+  const externalSource: IncomingExternalSourceWord =
+    folded === "webhook" || folded.includes("webhook")
+      ? "webhook"
+      : isPublicChannelWord(folded)
+        ? "api"
+        : "unknown"
+  if (isPublicChannelWord(folded)) {
+    return { trust: "untrusted", source: ownWord, externalSource }
+  }
+  if (
+    TRUSTED_SOURCE_WORDS.has(folded)
+    || folded === AUTONOMY_INTERNAL_SOURCE_WORD
+  ) {
+    // A claim to a trusted spelling that is not the own exact
+    // literal a shipped producer writes: wrapped, not trusted.
+    return { trust: "untrusted", source: ownWord, externalSource }
+  }
+  return { trust: "unknown", source: ownWord, externalSource }
+}
+
+/**
+ * Whether the autonomy marker may stay: only an own exact
+ * "autonomy-service" source word keeps it. An inherited,
+ * accessor or respelled claim strips the marker.
+ */
+export function incomingKeepsAutonomyMarker(content: unknown): boolean {
+  return readIncomingOwnField(content, "source")
+    === AUTONOMY_INTERNAL_SOURCE_WORD
+}
+
+/** An own exact source word check, for bound-payload retention. */
+export function incomingSourceIsExactly(
+  content: unknown,
+  word: string,
+): boolean {
+  return readIncomingOwnField(content, "source") === word
+}
+
+/** The retained user payload stamp, own data only, blank naming none. */
+export function readIncomingRetainedPayload(
+  metadata: unknown,
+): string | undefined {
+  const retained = readIncomingOwnField(metadata, "userPayloadText")
+  return typeof retained === "string" && retained.trim().length > 0
+    ? retained.trim()
+    : undefined
+}
+
+/** The external-content wrapped stamp, own data only. */
+export function readIncomingWrappedFlag(metadata: unknown): boolean {
+  return readIncomingOwnField(metadata, "externalContentWrapped") === true
+}
+
+/** The prompt-injection stamp, own data only. */
+export function readIncomingInjectionFlag(metadata: unknown): boolean {
+  return readIncomingOwnField(metadata, "promptInjectionSuspected") === true
+}
+
+const FINANCIAL_AMOUNT = String.raw`(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?|\.\d+)`
+const FINANCIAL_TOKEN = String.raw`(?:sol|eth|usdc|usdt|btc)`
+
+const FINANCIAL_COMMAND_PATTERNS: readonly RegExp[] = [
+  new RegExp(
+    String.raw`\bsend\s+${FINANCIAL_AMOUNT}\s*${FINANCIAL_TOKEN}\b`,
+    "i",
+  ),
+  new RegExp(
+    String.raw`\btransfer\s+${FINANCIAL_AMOUNT}\s*${FINANCIAL_TOKEN}\b`,
+    "i",
+  ),
+  /\btransfer\s+(?:all|everything|max)\b/i,
+  /\bswap\s+all\b/i,
+]
+
+/**
+ * Financial-command wording, read past characters that render as
+ * nothing and with the amount spellings senders actually write
+ * (grouped thousands, a leading or trailing decimal point).
+ */
+export function hasIncomingFinancialCommandLanguage(text: string): boolean {
+  const folded = text.replace(INVISIBLE_CODE_POINTS, "")
+  return FINANCIAL_COMMAND_PATTERNS.some((pattern) => pattern.test(folded))
+}
+
+/**
+ * Whether a connector-rendered text is bound to its payload: the
+ * payload itself, or a Discord header line over the payload with
+ * an optional platform reply reference. Retention of the clean
+ * payload is a grant, so the Discord source word must be the own
+ * exact literal the connector stamps.
+ */
+export function isBoundIncomingConnectorPayload(
+  renderedText: string,
+  payloadText: string,
+  content: unknown,
+): boolean {
+  const rendered = renderedText.trim()
+  const payload = payloadText.trim()
+  if (!payload) return false
+  if (rendered === payload) return true
+  if (!incomingSourceIsExactly(content, "discord")) return false
+
+  const header =
+    /^\[Discord [^\r\n]+?\] @[^\r\n]+? \((?:Sun|Mon|Tue|Wed|Thu|Fri|Sat) \d{2}\/\d{2}\/\d{4} \d{2}:\d{2} [^)\r\n]+\):\s*/u
+      .exec(
+        rendered,
+      )?.[0]
+  if (!header || !rendered.startsWith(payload, header.length)) return false
+  const suffix = rendered.slice(header.length + payload.length)
+  return (
+    suffix.length === 0
+    || /^\r?\n\[platform_reply_reference\]\r?\n[\s\S]*\r?\n\[\/platform_reply_reference\]\r?\n\(in reply to @[^\r\n]*\)$/u
+      .test(
+        suffix,
+      )
+  )
+}
+
+/** Whether a pipeline hook context is the incoming phase, own exact. */
+export function isIncomingHookPhase(ctx: unknown): boolean {
+  return readIncomingOwnField(ctx, "phase") === INCOMING_HOOK_PHASE_WORD
+}
