@@ -4,6 +4,7 @@ import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { filesClient, type ElizaFilesPlugin, type FileOutcomeRow } from "@elizaos/os-bridges"
 import { decodeFilesOperation, type FilesAgentOperation } from "../src/contract.vibe"
 import { fittedSize, imageAdmitted, pageSetAdmitted } from "../src/documents/images.vibe"
+import { trashEach } from "../src/storage/trash-journal.vibe"
 import {
   type FilesAnswers, type FilesCategoryGroups, type FilesTrashing,
   FileHandles, FilesBrowsing, FilesChange, FilesDestination, FilesItems, FilesPreview, FilesRecent, FilesScreenHost, FilesSearch, FilesTrash, FilesTrashFacts,
@@ -744,4 +745,20 @@ it.effect('Refuse an image before it can exhaust the device (spec/files/images.m
     fittedSize(4096, 2048),
     fittedSize(640, 480),
   ], [true, false, false, false, true, false, false, false, { width: 2048, height: 1024 }, { width: 640, height: 480 }])
+})
+
+it.effect('Trash the reviewed selection as called, however it is edited while a row answers (spec/files/reviewedOperations.md, "Story: Act only on the file revision I reviewed")', effect () => {
+  const selected = ["Documents/a.txt", "Documents/b.txt"]
+  const reviewed = ["a".repeat(43), "b".repeat(43)]
+  const seen: [string, string | undefined][] = []
+  const outcomes = try trashEach(selected, reviewed, effect (path: string, token: string | undefined) => {
+    seen.push([path, token])
+    if (seen.length === 1) {
+      selected[1] = "Documents/edited.txt"
+      reviewed[1] = "c".repeat(43)
+    }
+    return { path, status: "trashed" as const }
+  })
+  assert.deepEqual(seen, [["Documents/a.txt", "a".repeat(43)], ["Documents/b.txt", "b".repeat(43)]])
+  assert.deepEqual(outcomes.map((outcome) => outcome.path), ["Documents/a.txt", "Documents/b.txt"])
 })
