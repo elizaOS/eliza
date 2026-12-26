@@ -1,0 +1,86 @@
+// spec/calendar/reviewedReads.md, "Story: Share only the exact current Calendar information I reviewed"; spec/calendar/reviewedReads.md, "Availability publishes only a reviewed projection with matching fresh readback"; spec/calendar/availability.md, "Choose a bounded interval and accept occupancy-only rows"
+//
+// One reader for the words an availability provider answer names.
+// The failure statuses were matched exactly in scattered
+// comparisons -- "freshness-unknown", "stale",
+// "permission-required", "changed", "timezone-changed" and
+// "too-many" in the failure reader, "unavailable" in the source
+// retry loop and "permission-required"/"timezone-changed" again
+// for the source list -- so a provider answer naming
+// "Permission_Required" or "timezone changed" fell through to the
+// generic could-not-be-read failure, and one naming
+// "Unavailable" was never retried. Those words are folded for
+// case, camel-case humps, padding, separators, trailing stops,
+// quotes and fullwidth spellings before the table lookup;
+// invisible characters neither hide a word nor invent one. Only
+// a spelling of a word already named reads as that word: no
+// synonym or plural is widened in ("denied", "old", "changes"
+// and "too-much" still name nothing) and a negated or unknown
+// word still names nothing, so it still reads exactly as before.
+// Folding a failure word only ever names the failure that
+// already stopped the check, or asks for the source list again;
+// it never reads a calendar or shares anything.
+//
+// "granted", "ready" and "local" are the admission words -- the
+// only spellings that let the check proceed towards reading --
+// so they are read exact-only through the same reader: a mangled
+// spelling ("Granted", " ready ", "LOCAL") still admits
+// nothing, exactly as before.
+
+export const AVAILABILITY_FAILURE_STATUSES = [
+  "freshness-unknown",
+  "stale",
+  "permission-required",
+  "changed",
+  "timezone-changed",
+  "too-many",
+  "unavailable",
+] as const
+
+export type AvailabilityFailureStatus = (typeof AVAILABILITY_FAILURE_STATUSES)[number]
+
+export const AVAILABILITY_ADMISSION_WORDS = ["granted", "ready", "local"] as const
+
+export type AvailabilityAdmissionWord = (typeof AVAILABILITY_ADMISSION_WORDS)[number]
+
+function cleanWord(value: string): string {
+  const unquoted = value
+    .normalize("NFKC")
+    .replace(/\p{Cf}/gu, "")
+    .trim()
+  const pair = unquoted.length >= 2
+    && ((unquoted.startsWith("\"") && unquoted.endsWith("\""))
+      || (unquoted.startsWith("'") && unquoted.endsWith("'"))
+      || (unquoted.startsWith("`") && unquoted.endsWith("`"))
+      || (unquoted.startsWith("“") && unquoted.endsWith("”"))
+      || (unquoted.startsWith("‘") && unquoted.endsWith("’"))
+      || (unquoted.startsWith("(") && unquoted.endsWith(")"))
+      || (unquoted.startsWith("[") && unquoted.endsWith("]")))
+  return (pair ? unquoted.slice(1, -1) : unquoted).trim()
+}
+
+export function foldAvailabilityWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return cleanWord(value)
+    .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1 $2")
+    .toLowerCase()
+    .replace(/[-_\s'/+.]+/gu, "")
+}
+
+function tableOf<T extends string>(words: readonly T[]): ReadonlyMap<string, T> {
+  return new Map(words.map((word) => [foldAvailabilityWord(word), word] as const))
+}
+
+const failureStatuses = tableOf(AVAILABILITY_FAILURE_STATUSES)
+
+export function readAvailabilityFailureStatus(value: unknown): AvailabilityFailureStatus | null {
+  return failureStatuses.get(foldAvailabilityWord(value)) ?? null
+}
+
+// Admission is the provider's own word: only the canonical
+// spelling reads as granted, ready or local, and a mangled
+// spelling still admits nothing, exactly as before.
+export function readAvailabilityAdmissionWord(value: unknown): AvailabilityAdmissionWord | null {
+  return value === "granted" || value === "ready" || value === "local" ? value : null
+}

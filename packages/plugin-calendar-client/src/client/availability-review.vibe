@@ -5,6 +5,7 @@ import { AvailabilityEventRow, AvailabilitySourceRow, type AvailabilityUnavailab
   type CalendarAvailabilityEvent, type CalendarAvailabilityOperation, type CalendarAvailabilityResult, type ReadAnswer,
   type SourcesAnswer } from "../availability/index.vibe"
 import { deviceTimeZone } from "../clock.vibe"
+import { readAvailabilityAdmissionWord, readAvailabilityFailureStatus } from "./words.vibe"
 
 export interface AvailabilitySource {
   readonly id: string
@@ -75,11 +76,12 @@ const zoneChanged = "This availability check used a different time zone. Ask aga
 const denied = "Calendar access was not allowed, so no calendar was read."
 
 function readFailure(status: string): AvailabilityOutcome {
-  if (status === "freshness-unknown" || status === "stale") return failed("Calendar freshness could not be verified, so your availability is unknown.")
-  if (status === "permission-required") return failed(denied)
-  if (status === "changed") return failed("A chosen calendar changed on this phone. Review the availability check again.")
-  if (status === "timezone-changed") return failed(zoneChanged)
-  if (status === "too-many") return failed(`These calendars have more than ${CALENDAR_AVAILABILITY_MAX_BUSY} events in this window. Ask about a shorter time or choose fewer calendars.`)
+  const named = readAvailabilityFailureStatus(status)
+  if (named === "freshness-unknown" || named === "stale") return failed("Calendar freshness could not be verified, so your availability is unknown.")
+  if (named === "permission-required") return failed(denied)
+  if (named === "changed") return failed("A chosen calendar changed on this phone. Review the availability check again.")
+  if (named === "timezone-changed") return failed(zoneChanged)
+  if (named === "too-many") return failed(`These calendars have more than ${CALENDAR_AVAILABILITY_MAX_BUSY} events in this window. Ask about a shorter time or choose fewer calendars.`)
   return failed("Calendars could not be read right now.")
 }
 
@@ -99,18 +101,18 @@ export effect function executeCalendarAvailability(provider: AvailabilityProvide
     if (!sameZone()) throw stopped(failed(zoneChanged))
     const permission = try provider.requestReadAccess()
     try stable()
-    if (permission.status !== "granted") throw stopped(failed(denied))
+    if (readAvailabilityAdmissionWord(permission.status) !== "granted") throw stopped(failed(denied))
     let listed = try provider.availabilitySources({ timeZone: operation.timeZone })
     try stable()
-    for (let attempt = 1; listed.status === "unavailable" && attempt < SOURCE_LIST_ATTEMPTS; attempt++) {
+    for (let attempt = 1; readAvailabilityFailureStatus(listed.status) === "unavailable" && attempt < SOURCE_LIST_ATTEMPTS; attempt++) {
       try pause(SOURCE_LIST_RETRY_MS)
       try stable()
       listed = try provider.availabilitySources({ timeZone: operation.timeZone })
       try stable()
     }
-    if (listed.status === "permission-required") throw stopped(failed(denied))
-    if (listed.status === "timezone-changed") throw stopped(failed(zoneChanged))
-    if (listed.status !== "ready") throw stopped(failed("Calendars are unavailable right now."))
+    if (readAvailabilityFailureStatus(listed.status) === "permission-required") throw stopped(failed(denied))
+    if (readAvailabilityFailureStatus(listed.status) === "timezone-changed") throw stopped(failed(zoneChanged))
+    if (readAvailabilityAdmissionWord(listed.status) !== "ready") throw stopped(failed("Calendars are unavailable right now."))
     if (listed.timeZone !== operation.timeZone || !sameZone()) throw stopped(failed(zoneChanged))
     const sources = try parseAvailabilitySources(listed.calendars)
     if (sources.length === 0) throw stopped(failed("No readable calendars were found on this phone."))
@@ -129,8 +131,8 @@ export effect function executeCalendarAvailability(provider: AvailabilityProvide
     effect function read() {
       const answer = try provider.readAvailability(request)
       try stable()
-      if (answer.status !== "ready") throw stopped(readFailure(answer.status))
-      if (answer.freshness !== "local") throw stopped(readFailure("freshness-unknown"))
+      if (readAvailabilityAdmissionWord(answer.status) !== "ready") throw stopped(readFailure(answer.status))
+      if (readAvailabilityAdmissionWord(answer.freshness) !== "local") throw stopped(readFailure("freshness-unknown"))
       if (!sameZone()) throw stopped(failed(zoneChanged))
       const rows = try parseAvailabilityEvents(answer.events)
       return try mapError(calendarAvailability(operation, chosen.length, rows), () => new ReviewStopped({ outcome: failed("Calendars could not be read right now.") }))

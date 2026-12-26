@@ -1,0 +1,92 @@
+// spec/calendar/reviewedReads.md, "Story: Share only the exact current Calendar information I reviewed"; spec/calendar/reviewedReads.md, "Availability publishes only a reviewed projection with matching fresh readback"; spec/calendar/availability.md, "Choose a bounded interval and accept occupancy-only rows"
+import { describe, expect, it } from "@effect/vitest"
+import { readAvailabilityAdmissionWord, readAvailabilityFailureStatus } from "../src/client/words.vibe"
+
+describe("One reader for availability failure and admission words", () => {
+  it("reads an availability failure status however it is written", () => {
+    for (const [value, expected] of [
+      ["freshness-unknown", "freshness-unknown"],
+      ["Freshness_Unknown", "freshness-unknown"],
+      ["freshness unknown", "freshness-unknown"],
+      [" freshness-unknown ", "freshness-unknown"],
+      ["stale", "stale"],
+      ["Stale", "stale"],
+      ["STALE.", "stale"],
+      ["ｓｔａｌｅ", "stale"],
+      ["permission-required", "permission-required"],
+      ["Permission_Required", "permission-required"],
+      ["permission required", "permission-required"],
+      ["\"permission-required\"", "permission-required"],
+      ["changed", "changed"],
+      ["Changed", "changed"],
+      [" changed ", "changed"],
+      ["timezone-changed", "timezone-changed"],
+      ["Timezone_Changed", "timezone-changed"],
+      ["timezone changed", "timezone-changed"],
+      ["timezoneChanged", "timezone-changed"],
+      ["time​zone-changed", "timezone-changed"],
+      ["too-many", "too-many"],
+      ["Too_Many", "too-many"],
+      ["too many", "too-many"],
+      ["unavailable", "unavailable"],
+      ["Unavailable", "unavailable"],
+      ["UNAVAILABLE", "unavailable"],
+      [" unavailable ", "unavailable"],
+    ] as const) {
+      expect(readAvailabilityFailureStatus(value), value).toBe(expected)
+    }
+    // No synonym or plural is widened in and a negated or
+    // unknown status still names nothing, so it still reads as
+    // the generic failure exactly as before. The admission
+    // words are not failure words.
+    for (const value of [
+      "denied",
+      "old",
+      "changes",
+      "too-much",
+      "not-stale",
+      "non-changed",
+      "freshness",
+      "permission",
+      "granted",
+      "ready",
+      "local",
+      "constructor",
+      "",
+      " ",
+      undefined,
+      null,
+      3,
+    ]) {
+      expect(readAvailabilityFailureStatus(value), String(value)).toBeNull()
+    }
+  })
+
+  it("reads the admission words exact only", () => {
+    expect(readAvailabilityAdmissionWord("granted")).toBe("granted")
+    expect(readAvailabilityAdmissionWord("ready")).toBe("ready")
+    expect(readAvailabilityAdmissionWord("local")).toBe("local")
+    // Admission is the provider's own word: a mangled spelling
+    // still admits nothing, exactly as before.
+    for (const value of [
+      "Granted",
+      "GRANTED",
+      " granted ",
+      "granted.",
+      "Ready",
+      " ready ",
+      "READY",
+      "Local",
+      "LOCAL",
+      " local ",
+      "ｇｒａｎｔｅｄ",
+      "denied",
+      "",
+      undefined,
+      null,
+      3,
+    ]) {
+      expect(readAvailabilityAdmissionWord(value), String(value)).toBeNull()
+    }
+  })
+})
