@@ -41,6 +41,7 @@ import {
   getUsageProvider,
   hasExplicitEmbeddingDimensions,
   hasExplicitEmbeddingEndpoint,
+  hasExplicitImageDescriptionEndpoint,
 } from "./config.vibe"
 import { emitModelUsageEvent, OpenAiFailure } from "./errors.vibe"
 import { openAiJsonPost, resolveAllowKeyless } from "./transport.vibe"
@@ -191,6 +192,12 @@ export function handleImageGeneration(
     if (!Number.isInteger(count) || count < 1 || count > 10) {
       throw new OpenAiFailure({ reason: "IMAGE count must be between 1 and 10.", retryable: false })
     }
+    if (!openAiSupportsCapability(getProviderMode(runtime), "CreateImage", false)) {
+      throw new ElizaError(
+        "Cerebras does not provide image generation. Select a real image provider.",
+        { code: "IMAGE_PROVIDER_UNAVAILABLE" },
+      )
+    }
     const model = getImageModel(runtime)
     const size = params.size ?? "1024x1024"
     const baseURL = getBaseURL(runtime)
@@ -266,6 +273,12 @@ export function handleImageDescription(
   return runPromise(effect {
     if (!params.imageUrl || params.imageUrl.trim().length === 0) {
       throw new OpenAiFailure({ reason: "IMAGE_DESCRIPTION requires a valid image URL.", retryable: false })
+    }
+    if (!openAiSupportsCapability(getProviderMode(runtime), "DescribeImage", hasExplicitImageDescriptionEndpoint(runtime))) {
+      throw new ElizaError(
+        "Cerebras does not provide image description. Configure OPENAI_IMAGE_DESCRIPTION_BASE_URL or select a real vision provider.",
+        { code: "IMAGE_DESCRIPTION_PROVIDER_UNAVAILABLE" },
+      )
     }
     const model = getImageDescriptionModel(runtime)
     const promptText = params.prompt ?? DEFAULT_IMAGE_DESCRIPTION_PROMPT
@@ -441,6 +454,12 @@ function convertResearchOutputItem(raw: unknown): ResearchOutputItem | null {
 
 export function handleResearch(runtime: IAgentRuntime, params: ResearchParams): Promise<ResearchResult> {
   return runPromise(effect {
+    if (!openAiSupportsCapability(getProviderMode(runtime), "RunResearch", false)) {
+      throw new ElizaError(
+        "Cerebras does not provide deep research. Select a real research provider.",
+        { code: "RESEARCH_PROVIDER_UNAVAILABLE" },
+      )
+    }
     const baseURL = getBaseURL(runtime)
     const apiKey = getApiKey(runtime)
     const allowKeyless = resolveAllowKeyless(runtime, baseURL)

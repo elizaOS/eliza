@@ -249,6 +249,10 @@ export function hasExplicitEmbeddingEndpoint(runtime: IAgentRuntime): boolean {
   return hasNonEmptySetting(runtime, "OPENAI_EMBEDDING_URL")
 }
 
+export function hasExplicitImageDescriptionEndpoint(runtime: IAgentRuntime): boolean {
+  return hasNonEmptySetting(runtime, "OPENAI_IMAGE_DESCRIPTION_BASE_URL")
+}
+
 export function hasExplicitEmbeddingDimensions(runtime: IAgentRuntime): boolean {
   return hasNonEmptySetting(runtime, "OPENAI_EMBEDDING_DIMENSIONS")
 }
