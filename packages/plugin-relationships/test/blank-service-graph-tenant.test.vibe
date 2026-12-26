@@ -1,0 +1,27 @@
+// spec/relationships/index.md, "Story: Resolve people and manage the graph inside my agent"; spec/relationships/index.md, "Identity evidence is scoped by tenant and namespace before it can resolve a person"; spec/relationships/index.md, "The two endpoints of a relationship must belong to the requested tenant"; spec/relationships/index.md, "Merging duplicates retargets the edges of that tenant and preserves other tenants"; spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges"; spec/relationships/index.md, "RELATIONSHIPS manages non-identity graph nodes and edges and RELATIONSHIPS_CONTEXT summarizes them"
+import { assert, it } from "@effect/vitest"
+import { graphServiceTenantId, graphServiceTenantText } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(graphServiceTenantText("\u200b"), undefined)
+  assert.strictEqual(graphServiceTenantText("\u2800"), undefined)
+  assert.strictEqual(graphServiceTenantText("\uFFFC"), undefined)
+  assert.strictEqual(graphServiceTenantText("\u{16FE4}"), undefined)
+  assert.strictEqual(graphServiceTenantText("\u11A7"), undefined)
+  assert.strictEqual(graphServiceTenantText("\u11FF"), undefined)
+  assert.strictEqual(graphServiceTenantText("\u0301"), undefined)
+  assert.strictEqual(graphServiceTenantText("\uFFFF"), undefined)
+  assert.strictEqual(graphServiceTenantText("\uD800"), undefined)
+  assert.strictEqual(graphServiceTenantText("\uE000"), undefined)
+  assert.strictEqual(graphServiceTenantText("\u0378"), undefined)
+  assert.strictEqual(graphServiceTenantText("e\u0301"), "e\u0301")
+  assert.strictEqual(graphServiceTenantText("report\u200b"), "report")
+  assert.strictEqual(graphServiceTenantText("Ana \u0301"), "Ana")
+})
+
+it("return no relationship graph for a blank-rendering tenant", () => {
+  assert.strictEqual(graphServiceTenantId("tenant-1"), "tenant-1")
+  assert.strictEqual(graphServiceTenantId("\u200b"), undefined)
+  assert.strictEqual(graphServiceTenantId("tenant\u200b-1"), undefined)
+  assert.strictEqual(graphServiceTenantId("tenant-1 \u0301"), undefined)
+})
