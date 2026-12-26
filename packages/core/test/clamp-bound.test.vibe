@@ -1,0 +1,19 @@
+import { assert, it } from "@effect/vitest"
+import { boundedClampMax, boundedClampMin, parseClampedFloat, parseClampedInteger } from "../src/utils/number-parsing.vibe"
+
+it("NaN clamp bounds fall back to unbounded", () => {
+  assert.strictEqual(boundedClampMin(Number.NaN), -Infinity)
+  assert.strictEqual(boundedClampMax(Number.NaN), Infinity)
+  assert.strictEqual(boundedClampMin(2), 2)
+  assert.strictEqual(boundedClampMax(9), 9)
+  assert.strictEqual(parseClampedFloat("5", { min: Number.NaN, max: Number.NaN }), 5)
+  assert.strictEqual(parseClampedInteger("5", { min: Number.NaN, max: 3 }), 3)
+  assert.strictEqual(boundedClampMin(Number.POSITIVE_INFINITY), Number.POSITIVE_INFINITY)
+  assert.strictEqual(boundedClampMax(Number.NEGATIVE_INFINITY), Number.NEGATIVE_INFINITY)
+  assert.strictEqual(parseClampedFloat("5", { min: 10, max: 3, fallback: 7 }), 7)
+  assert.strictEqual(parseClampedFloat("5", { min: Number.POSITIVE_INFINITY, fallback: 7 }), 7)
+  assert.strictEqual(parseClampedFloat("5", { max: Number.NEGATIVE_INFINITY, fallback: 7 }), 7)
+  assert.strictEqual(parseClampedInteger("5", { min: 10, max: 3, fallback: 7 }), 7)
+  assert.strictEqual(parseClampedInteger("5", { min: Number.POSITIVE_INFINITY, fallback: 7 }), 7)
+  assert.strictEqual(parseClampedInteger("5", { max: Number.NEGATIVE_INFINITY, fallback: 7 }), 7)
+})
