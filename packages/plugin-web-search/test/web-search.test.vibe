@@ -487,6 +487,10 @@ describe("Authorized browser-first web search", () => {
     expect(parsed.results[1]).toMatchObject({ url: "https://rail.example/fares", title: "Rail Fares" })
     expect(keylessMock).not.toHaveBeenCalled()
 
+    const noAnswer = await searchAuthorizedBrowser(runtime, "train schedules", { includeAnswer: false })
+    expect(noAnswer?.answer).toBeUndefined()
+    expect(noAnswer?.results[0]?.rawContent).toBeUndefined()
+
     const browserActionResult = await webSearchAction.handler(runtime, {} as Memory, undefined, {
       parameters: { query: "train schedules" },
     })
