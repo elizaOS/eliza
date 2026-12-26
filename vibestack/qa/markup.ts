@@ -21,16 +21,27 @@ export const isPrototype = (file: string) => /(?:^|\/)prototype\//.test(file);
 
 const inertElement = /^(?:head|title|link|style|script|meta|base|template|noscript)$/i;
 
-function displayNone(style: string) {
-  let hidden = false;
-  let important = false;
+function styleState(style: string) {
+  let displayNone = false;
+  let displayImportant = false;
+  let visibilityHidden: boolean | undefined;
+  let visibilityImportant = false;
   for (const declaration of style.replace(/\/\*[\s\S]*?\*\//g, " ").split(";")) {
-    const display = /^\s*display\s*:\s*([^!]+?)(?:\s*(!\s*important))?\s*$/i.exec(declaration);
-    if (!display || important && !display[2]) continue;
-    important = !!display[2];
-    hidden = display[1].trim().toLowerCase() === "none";
+    const match = /^\s*(display|visibility)\s*:\s*([^!]+?)(?:\s*(!\s*important))?\s*$/i.exec(declaration);
+    if (!match) continue;
+    const important = !!match[3];
+    const value = match[2].trim().toLowerCase();
+    if (match[1].toLowerCase() === "display") {
+      if (displayImportant && !important) continue;
+      displayImportant = important;
+      displayNone = value === "none";
+    } else {
+      if (visibilityImportant && !important) continue;
+      visibilityImportant = important;
+      visibilityHidden = value === "hidden" || value === "collapse";
+    }
   }
-  return hidden;
+  return { displayNone, visibilityHidden };
 }
 
 function bind(result: StoryMarkup, mark: StoryBinding, hidden: boolean) {
@@ -47,18 +58,22 @@ export function htmlBindings(file: string, text: string, result: StoryMarkup) {
       }
     },
   });
-  const visit = (node: DefaultTreeAdapterMap["node"], inactive = false) => {
+  const visit = (node: DefaultTreeAdapterMap["node"], inactive = false, visibilityHidden = false) => {
     if ("attrs" in node && inertElement.test(node.tagName)) return;
-    const hidden = inactive || "attrs" in node && node.attrs.some((a) =>
-      a.name === "hidden" || a.name === "style" && displayNone(a.value)
-      || (node.tagName === "input" && a.name === "type" && a.value.toLowerCase() === "hidden"));
-    if ("attrs" in node && node.sourceCodeLocation) {
-      const attrs = new Map(node.attrs.map((attr) => [attr.name, attr.value]));
+    const attrs = "attrs" in node ? new Map(node.attrs.map((attr) => [attr.name, attr.value])) : undefined;
+    const style = attrs?.get("style");
+    const state = style ? styleState(style) : undefined;
+    const ownInactive = ("attrs" in node && node.attrs.some((a) =>
+      a.name === "hidden"
+      || (node.tagName === "input" && a.name === "type" && a.value.toLowerCase() === "hidden"))) || !!state?.displayNone;
+    const ownVisibilityHidden = state?.visibilityHidden ?? visibilityHidden;
+    const hidden = inactive || ownInactive || ownVisibilityHidden;
+    if (attrs && "attrs" in node && node.sourceCodeLocation) {
       const loc = node.sourceCodeLocation.attrs;
       const mark = loc?.["data-story"] ?? loc?.["data-quint"];
       if (mark) bind(result, { file, line: mark.startLine, id: attrs.get("data-story") ?? "", quint: attrs.get("data-quint") }, hidden);
     }
-    if ("childNodes" in node) for (const child of node.childNodes) visit(child, hidden);
+    if ("childNodes" in node) for (const child of node.childNodes) visit(child, inactive || ownInactive, ownVisibilityHidden);
   };
   visit(doc);
 }
@@ -101,26 +116,33 @@ function jsxBindings(file: string, text: string, result: StoryMarkup) {
   };
   const hidden = (tag: TS.JsxOpeningLikeElement) => {
     const name = tag.tagName.getText(source);
-    if (inertElement.test(name)) return true;
+    if (inertElement.test(name)) return { inactive: true, visibilityHidden: undefined as boolean | undefined };
     const attrs = new Map<string, TS.Node>();
     props(tag.attributes, attrs);
     const flag = attrs.get("hidden");
-    if (flag && (ts.isJsxAttribute(flag) || literal(flag))) return true;
+    if (flag && (ts.isJsxAttribute(flag) || literal(flag))) return { inactive: true, visibilityHidden: undefined as boolean | undefined };
     const type = literal(attrs.get("type"));
-    if (name === "input" && typeof type === "string" && type.toLowerCase() === "hidden") return true;
+    if (name === "input" && typeof type === "string" && type.toLowerCase() === "hidden") return { inactive: true, visibilityHidden: undefined as boolean | undefined };
     const style = new Map<string, TS.Node>();
     props(attrs.get("style"), style);
     const display = literal(style.get("display"));
-    return typeof display === "string" && display.trim().toLowerCase() === "none";
+    const visibility = literal(style.get("visibility"));
+    const visibilityWord = typeof visibility === "string"
+      ? visibility.trim().toLowerCase().replace(/\s*!\s*important$/, "")
+      : undefined;
+    return {
+      inactive: typeof display === "string" && display.trim().toLowerCase() === "none",
+      visibilityHidden: visibilityWord === undefined ? undefined : visibilityWord === "hidden" || visibilityWord === "collapse",
+    };
   };
-  const visit = (node: TS.Node, inactive = false) => {
+  const visit = (node: TS.Node, inactive = false, visibilityHidden = false) => {
     if (!inactive && (ts.isConditionalExpression(node) || ts.isIfStatement(node))) {
       const condition = literal(ts.isIfStatement(node) ? node.expression : node.condition);
       if (condition !== undefined) {
         const yes = ts.isIfStatement(node) ? node.thenStatement : node.whenTrue;
         const no = ts.isIfStatement(node) ? node.elseStatement : node.whenFalse;
-        visit(yes, !condition);
-        if (no) visit(no, !!condition);
+        visit(yes, !condition, visibilityHidden);
+        if (no) visit(no, !!condition, visibilityHidden);
         return;
       }
     }
@@ -129,7 +151,14 @@ function jsxBindings(file: string, text: string, result: StoryMarkup) {
       if (left !== undefined && (node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken && !left
         || node.operatorToken.kind === ts.SyntaxKind.BarBarToken && left)) inactive = true;
     }
-    if (ts.isJsxElement(node) && hidden(node.openingElement) || ts.isJsxSelfClosingElement(node) && hidden(node)) inactive = true;
+    let childInactive = inactive;
+    let childVisibilityHidden = visibilityHidden;
+    if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node)) {
+      const state = hidden(ts.isJsxElement(node) ? node.openingElement : node);
+      childInactive ||= state.inactive;
+      if (state.visibilityHidden !== undefined) childVisibilityHidden = state.visibilityHidden;
+    }
+    const elementHidden = childInactive || childVisibilityHidden;
     if (ts.isJsxAttributes(node)) {
       const attrs = new Map<string, string>();
       let line = 0;
@@ -142,9 +171,9 @@ function jsxBindings(file: string, text: string, result: StoryMarkup) {
         if (attrs.has(name)) result.errors.push(file + ":" + line + " duplicate " + name);
         attrs.set(name, typeof value === "string" ? value : "");
       }
-      if (line) bind(result, { file, line, id: attrs.get("data-story") ?? "", quint: attrs.get("data-quint") }, inactive);
+      if (line) bind(result, { file, line, id: attrs.get("data-story") ?? "", quint: attrs.get("data-quint") }, elementHidden);
     }
-    ts.forEachChild(node, (child) => visit(child, inactive));
+    ts.forEachChild(node, (child) => visit(child, childInactive, childVisibilityHidden));
   };
   visit(source);
 }
