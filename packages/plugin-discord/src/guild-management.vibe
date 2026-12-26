@@ -371,10 +371,44 @@ export function validateGuildTemplate(template: GuildTemplate): { readonly valid
       `Template exceeds limits (max ${MAX_TEMPLATE_ROLES} roles, ${MAX_TEMPLATE_CATEGORIES} categories, ${MAX_TEMPLATE_CHANNELS} channels).`,
     )
   }
+  if (template.id.trim() === "" || template.name.trim() === "") {
+    errors.push("Template id and name must not be blank.")
+  }
   for (const role of template.roles) {
+    if (role.name.trim() === "" || role.name.trim().length > 100) {
+      errors.push(`Role "${role.name}" must have a name of 1 to 100 characters.`)
+    }
+    if (role.color !== undefined && (!Number.isInteger(role.color) || role.color < 0 || role.color > 0xffffff)) {
+      errors.push(`Role "${role.name}" has a color outside the Discord color range.`)
+    }
     const perms = normalizePermissionList(role.permissions)
     if (!perms.valid) {
       errors.push(`Role "${role.name}" has disallowed permissions (Administrator is forbidden).`)
+    }
+  }
+  const categories = new Set<string>()
+  for (const category of template.categories) {
+    if (category.trim() === "" || category.trim().length > 100) {
+      errors.push(`Category "${category}" must have a name of 1 to 100 characters.`)
+    }
+    if (categories.has(category)) {
+      errors.push(`Category "${category}" is declared more than once.`)
+    }
+    categories.add(category)
+  }
+  const channelTypes: ReadonlySet<string> = new Set(["text", "voice", "announcement", "forum", "stage"])
+  for (const channel of template.channels) {
+    if (channel.name.trim() === "" || channel.name.trim().length > 100) {
+      errors.push(`Channel "${channel.name}" must have a name of 1 to 100 characters.`)
+    }
+    if (!channelTypes.has(channel.type)) {
+      errors.push(`Channel "${channel.name}" has an unknown type "${channel.type}".`)
+    }
+    if (channel.category !== undefined && !categories.has(channel.category)) {
+      errors.push(`Channel "${channel.name}" names undeclared category "${channel.category}".`)
+    }
+    if (channel.topic !== undefined && channel.topic.length > 1024) {
+      errors.push(`Channel "${channel.name}" has a topic longer than 1024 characters.`)
     }
   }
   return { valid: errors.length === 0, errors }
