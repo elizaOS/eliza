@@ -1,0 +1,196 @@
+// spec/nativeSafariExtension/index.md, "Story: Capture allowed Safari pages while never reading blocked domains"; spec/nativeSafariExtension/index.md, "Story: Propose Safari actions that execute only after owner approval"; spec/nativeSafariExtension/index.md, "Blocked domains are never permitted or captured"
+import { assert, it } from "@effect/vitest"
+import {
+  SafariActionRefused,
+  approveManagedSafariAction,
+  canCaptureSafariDomain,
+  canExecuteApprovedSafariAction,
+  dismissManagedSafariAction,
+  evaluateSafariDomainAccess,
+  executeManagedSafariAction,
+  normalizeSafariDomain,
+  proposeManagedSafariAction,
+  safariExtensionMachine,
+  updateSafariPolicy,
+  type SafariActionPayload,
+  type SafariExtensionPlugin,
+  type SafariExtensionStatus,
+} from "../src/index.vibe"
+import { foldSafariProtectiveWord, readSafariIdentifierWord, safariIdentifierWordsValid } from "../src/identifier-words.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+function createFakePort() {
+  const queued: SafariActionPayload[] = []
+  const policyUpdates: unknown[] = []
+  const status: SafariExtensionStatus = {
+    ok: true,
+    engine: "On-Device Vision + NLTagger ($0)",
+    passiveCaptureEnabled: true,
+    overlayPillEnabled: true,
+    allowedDomains: ["amazon.com", "airbnb.com", "zillow.com"],
+    blockedDomains: ["chase.com", "bankofamerica.com", "accounts.google.com"],
+    activeTabUrl: "https://www.airbnb.com/rooms/kyoto-machia-4421",
+    activeTabTitle: "Kyoto Machiya Townhouse",
+    capturedCount: 2,
+  }
+  const port: SafariExtensionPlugin = {
+    getStatus: async () => status,
+    getCapturedPages: async () => ({ pages: [] }),
+    updatePolicy: async (options) => { policyUpdates.push(options); return { ok: true } },
+    enqueueAction: async (options) => { queued.push(options); return { ok: true, id: options.id ?? "safari-action-1" } },
+    analyzeActiveTab: async () => ({ ok: true, answer: "ok", engine: status.engine }),
+  }
+  return { port, queued, policyUpdates }
+}
+
+it.effect('Safari identifier words read exact-literal only (spec/nativeSafariExtension/index.md, "Blocked domains are never permitted or captured")', effect () => {
+  // Shipped spellings read exactly; case and interior spelling preserved.
+  try equal(readSafariIdentifierWord("amazon.com", 1024), "amazon.com")
+  try equal(readSafariIdentifierWord("https://www.Amazon.com/dp/1", 1024), "https://www.Amazon.com/dp/1")
+  try equal(readSafariIdentifierWord("act-amazon-1", 256), "act-amazon-1")
+  try equal(safariIdentifierWordsValid([["amazon.com", 1024], [undefined, 256]]), true)
+  try equal(safariIdentifierWordsValid([[" amazon.com", 1024]]), false)
+
+  // Padded, blank and respelled words are refused, never cleaned.
+  for (const word of [" amazon.com", "amazon.com ", "\tamazon.com", "", " ", "amazon\u200b.com", "\u00a0amazon.com", "amazon\u00a0.com", "amazon.com\u202e", "amazon.com\u0085", "\ufeffamazon.com", "ama\tzon.com", "act 1"]) {
+    try equal(readSafariIdentifierWord(word, 1024), undefined)
+  }
+  try equal(readSafariIdentifierWord("x".repeat(257), 256), undefined)
+  try equal(readSafariIdentifierWord(42, 256), undefined)
+  // Protective folding names the clean blocked word; it never grants.
+  try equal(foldSafariProtectiveWord("chase\u00a0.com"), "chase.com")
+})
+
+it.effect('Safari domain words keep shipped normalisation for clean words and refuse respelled grants (spec/nativeSafariExtension/index.md, "Story: Capture allowed Safari pages while never reading blocked domains")', effect () => {
+  const policy = {
+    passiveCaptureEnabled: true,
+    allowedDomains: ["amazon.com", "chase.com"],
+    blockedDomains: ["chase.com", "accounts.google.com"],
+  }
+  try equal({
+    cleanUrl: normalizeSafariDomain("https://www.Amazon.com/dp/1"),
+    cleanSubdomain: normalizeSafariDomain("smile.amazon.com"),
+    cleanTrailingDot: normalizeSafariDomain("https://chase.com./login"),
+    cleanPort: normalizeSafariDomain("https://secure.chase.com:443/login"),
+    cleanUserinfo: normalizeSafariDomain("https://amazon.com@chase.com/"),
+    blank: normalizeSafariDomain(""),
+    padded: normalizeSafariDomain(" amazon.com "),
+    zeroWidth: normalizeSafariDomain("amazon\u200b.com"),
+    nbsp: normalizeSafariDomain("amazon\u00a0.com"),
+    bidi: normalizeSafariDomain("ama\u202ezon.com"),
+    amazonPassive: canCaptureSafariDomain("https://www.Amazon.com/dp/1", policy, true),
+    respelledAmazonPassive: canCaptureSafariDomain("amazon\u200b.com", policy, true),
+    paddedAmazonPassive: canCaptureSafariDomain(" amazon.com ", policy, true),
+    respelledAmazonManual: canCaptureSafariDomain("amazon\u200b.com", policy, false),
+    chaseManual: canCaptureSafariDomain("chase.com", policy, false),
+    respelledChaseManual: canCaptureSafariDomain("chase\u200b.com", policy, false),
+    nbspChaseManual: canCaptureSafariDomain("chase\u00a0.com", policy, false),
+    amazonApproved: canExecuteApprovedSafariAction({ targetDomain: "smile.amazon.com", approvedByOwner: true }, policy),
+    respelledAmazonApproved: canExecuteApprovedSafariAction({ targetDomain: "amazon\u200b.com", approvedByOwner: true }, policy),
+    respelledChaseApproved: canExecuteApprovedSafariAction({ targetDomain: "chase\u00a0.com", approvedByOwner: true }, policy),
+  }, {
+    cleanUrl: "amazon.com",
+    cleanSubdomain: "smile.amazon.com",
+    cleanTrailingDot: "chase.com",
+    cleanPort: "secure.chase.com",
+    cleanUserinfo: "chase.com",
+    blank: "",
+    padded: "",
+    zeroWidth: "",
+    nbsp: "",
+    bidi: "",
+    amazonPassive: true,
+    respelledAmazonPassive: false,
+    paddedAmazonPassive: false,
+    respelledAmazonManual: true,
+    chaseManual: false,
+    respelledChaseManual: false,
+    nbspChaseManual: false,
+    amazonApproved: true,
+    respelledAmazonApproved: false,
+    respelledChaseApproved: false,
+  })
+  // A respelled blocked entry in a stored policy still blocks the clean
+  // domain; a respelled allowed entry grants nothing.
+  try equal(evaluateSafariDomainAccess("chase.com", {
+    allowedDomains: ["chase.com"],
+    blockedDomains: ["chase\u00a0.com"],
+  }).blocked, true)
+  try equal(evaluateSafariDomainAccess("amazon.com", {
+    allowedDomains: ["amazon\u200b.com"],
+    blockedDomains: [],
+  }).allowedMatch, false)
+})
+
+it.effect('Safari proposals, policy updates and action identifiers refuse padded or respelled words before any native call (spec/nativeSafariExtension/index.md, "Story: Propose Safari actions that execute only after owner approval")', effect () => {
+  const { port, queued, policyUpdates } = createFakePort()
+  provide safariExtensionMachine() {
+    const cleanPolicy = try updateSafariPolicy({
+      allowedDomains: ["https://www.Amazon.com/dp/1", ""],
+      blockedDomains: ["https://chase.com/login"],
+    }, port)
+    const respelledAllowed = updateSafariPolicy({ allowedDomains: ["amazon\u200b.com"] }, port)
+      catch (error) => error instanceof SafariActionRefused ? "refused" : "other"
+    const nbspBlocked = updateSafariPolicy({ blockedDomains: ["chase\u00a0.com"] }, port)
+      catch (error) => error instanceof SafariActionRefused ? "refused" : "other"
+    const paddedBlocked = updateSafariPolicy({ blockedDomains: [" chase.com "] }, port)
+      catch (error) => error instanceof SafariActionRefused ? "refused" : "other"
+
+    const respelledTarget = proposeManagedSafariAction({
+      kind: "click", targetDomain: "amazon\u200b.com", reason: "Respelled target",
+    }, port) catch (error) => error instanceof SafariActionRefused ? "refused" : "other"
+    const paddedId = proposeManagedSafariAction({
+      id: " act-1 ", kind: "click", targetDomain: "amazon.com", reason: "Padded id",
+    }, port) catch (error) => error instanceof SafariActionRefused ? "refused" : "other"
+    const respelledId = proposeManagedSafariAction({
+      id: "act\u200b-1", kind: "click", targetDomain: "amazon.com", reason: "Respelled id",
+    }, port) catch (error) => error instanceof SafariActionRefused ? "refused" : "other"
+
+    const allowed = try proposeManagedSafariAction({
+      id: "act-amazon-1", kind: "click", targetDomain: "https://www.Amazon.com/dp/B0SONYWH1000",
+      reason: "Open price history comparison panel",
+    }, port)
+    const paddedApprove = approveManagedSafariAction(" act-amazon-1 ")
+      catch (error) => error instanceof SafariActionRefused ? "refused" : "other"
+    const respelledExecute = executeManagedSafariAction("act\u200b-amazon-1")
+      catch (error) => error instanceof SafariActionRefused ? "refused" : "other"
+    const nbspDismiss = dismissManagedSafariAction("act\u00a0-amazon-1")
+      catch (error) => error instanceof SafariActionRefused ? "refused" : "other"
+    const approved = try approveManagedSafariAction("act-amazon-1")
+
+    try equal({
+      cleanPolicyOk: cleanPolicy.ok,
+      respelledAllowed,
+      nbspBlocked,
+      paddedBlocked,
+      policyUpdateCount: policyUpdates.length,
+      respelledTarget,
+      paddedId,
+      respelledId,
+      allowedId: allowed.id,
+      allowedDomain: allowed.targetDomain,
+      queuedCount: queued.length,
+      paddedApprove,
+      respelledExecute,
+      nbspDismiss,
+      approvedPhase: approved.phase,
+    }, {
+      cleanPolicyOk: true,
+      respelledAllowed: "refused",
+      nbspBlocked: "refused",
+      paddedBlocked: "refused",
+      policyUpdateCount: 1,
+      respelledTarget: "refused",
+      paddedId: "refused",
+      respelledId: "refused",
+      allowedId: "act-amazon-1",
+      allowedDomain: "amazon.com",
+      queuedCount: 1,
+      paddedApprove: "refused",
+      respelledExecute: "refused",
+      nbspDismiss: "refused",
+      approvedPhase: "ActionApproved",
+    })
+  }
+})

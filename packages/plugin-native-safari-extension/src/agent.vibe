@@ -13,6 +13,7 @@ import {
   searchSafariMemory,
 } from "./bridge.vibe"
 import type { SafariActionPayload, SafariExtensionPlugin } from "./native-contract.vibe"
+import { readSafariIdentifierWord } from "./identifier-words.vibe"
 
 export type SafariActionRuntime = ManagedRuntime.ManagedRuntime<Machine, never>
 
@@ -149,7 +150,7 @@ export function createSafariExtensionActions(
     handle: {
       Propose: (proposed) => actionRuntime.runPromise(effect {
         const kind = proposedKind[proposed.kind]
-        const targetDomain = proposed.targetDomain.trim()
+        const targetDomain = readSafariIdentifierWord(proposed.targetDomain, 1024) ?? ""
         const reason = proposed.reason.trim()
         if (targetDomain === "" || reason === "") {
           return refused("Provide a valid kind, targetDomain, and reason to propose a Safari action.", {

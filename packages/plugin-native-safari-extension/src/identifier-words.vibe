@@ -1,0 +1,49 @@
+// spec/nativeSafariExtension/index.md, "Story: Capture allowed Safari pages while never reading blocked domains"; spec/nativeSafariExtension/index.md, "Story: Propose Safari actions that execute only after owner approval"; spec/nativeSafariExtension/index.md, "Blocked domains are never permitted or captured"
+//
+// One shared reader for the Safari identifier words every native-safari
+// site binds: the target domain a capture, execution or proposal acts on,
+// the allowed and blocked domain words a policy carries, and the action
+// identifier a proposal is queued, approved, executed and dismissed
+// under. Their producers issue them clean (shipped spellings:
+// "amazon.com", "https://www.Amazon.com/dp/1", "smile.amazon.com",
+// "chase.com", "accounts.google.com", "act-amazon-1", "act-life-1"), and
+// the shipped domain normalisation (scheme, www, case, trailing dot,
+// port, userinfo and path read off a clean word) is preserved exactly.
+// What was not shipped is respelling: each site trimmed the word or let
+// the URL parser strip invisible characters out of it, so a padded or
+// respelled granting word (" amazon.com ", a zero-width or tab inside
+// "amazon.com") folded into the clean allowlisted domain and captured,
+// executed and queued, a respelled allowed-domain policy entry was sent
+// to the native side as the clean grant, a respelled blocked-domain
+// entry normalised to nothing and was silently dropped from the policy
+// update (losing the block), and a padded or respelled action identifier
+// was trimmed or stored as a different action's name. Granting words
+// therefore read exact-literal only through this reader and a refused
+// word is refused rather than cleaned into the clean word; folding is
+// kept for the protective blocklist comparison alone, where a respelled
+// blocked word must still block and can never grant.
+// eslint-disable-next-line no-control-regex -- Safari identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+// eslint-disable-next-line no-control-regex -- Protective blocklist folding strips the same refused characters so a respelled blocked word still blocks.
+const refusedIdentifierCharacters = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/g
+
+export function readSafariIdentifierWord(value: unknown, limit: number): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value === "" || value.length > limit || refusedIdentifierCharacter.test(value)) return undefined
+  return value
+}
+
+export function safariIdentifierWordsValid(
+  identifiers: readonly (readonly [string | undefined, number])[],
+): boolean {
+  return identifiers.every(
+    ([value, limit]) => value === undefined || readSafariIdentifierWord(value, limit) === value,
+  )
+}
+
+// Protective only: folds a respelled word toward the clean word it names
+// so the blocklist comparison still blocks it. Never used to grant
+// capture, execution, a proposal or an allowed-domain entry.
+export function foldSafariProtectiveWord(value: string): string {
+  return value.replace(refusedIdentifierCharacters, "")
+}

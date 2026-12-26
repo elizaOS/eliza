@@ -11,6 +11,7 @@ import {
   type SafariActionKind,
 } from "../gen/nativeSafariExtension.effect.vibe"
 import type { SafariActionPayload, SafariExtensionPlugin, SafariExtensionStatus } from "./native-contract.vibe"
+import { foldSafariProtectiveWord, readSafariIdentifierWord } from "./identifier-words.vibe"
 
 module capacitor {
   import { registerPlugin } from "@capacitor/core"
@@ -85,9 +86,13 @@ const specActionKinds = {
 } as const satisfies Record<SafariActionPayload["kind"], SafariActionKind>
 
 export function normalizeSafariDomain(raw: string): string {
-  const trimmed = raw.trim()
-  if (trimmed === "") return ""
-  const withoutScheme = trimmed.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "")
+  if (raw === "") return ""
+  // A padded or respelled domain word is refused, never trimmed or
+  // stripped into the clean domain it names; the shipped scheme, www,
+  // case, trailing-dot, port, userinfo and path reading below applies
+  // to clean words only.
+  if (readSafariIdentifierWord(raw, 1024) === undefined) return ""
+  const withoutScheme = raw.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "")
   const parsed = URL.parse(`https://${withoutScheme}`)
   if (parsed === null) return ""
   return parsed.hostname.toLowerCase().replace(/\.+$/, "").replace(/^www\./, "")
@@ -102,13 +107,25 @@ export function domainMatchesPolicyList(domain: string, list: readonly string[])
   })
 }
 
+// Protective only: a respelled target or blocked entry folds toward the
+// clean blocked domain so the block still holds; this comparison can
+// only ever refuse, never permit.
+function blockedDomainMatches(domain: string, list: readonly string[]): boolean {
+  const clean = normalizeSafariDomain(foldSafariProtectiveWord(domain))
+  if (clean === "") return false
+  return list.some((entry) => {
+    const normalized = normalizeSafariDomain(foldSafariProtectiveWord(entry))
+    return normalized !== "" && (clean === normalized || clean.endsWith(`.${normalized}`))
+  })
+}
+
 export function evaluateSafariDomainAccess(
   domain: string,
   policy: Pick<SafariExtensionStatus, "allowedDomains" | "blockedDomains">,
 ) {
   const normalized = normalizeSafariDomain(domain)
-  const blocked = domainMatchesPolicyList(normalized, policy.blockedDomains)
-  const allowedMatch = domainMatchesPolicyList(normalized, policy.allowedDomains)
+  const blocked = blockedDomainMatches(domain, policy.blockedDomains)
+  const allowedMatch = normalized !== "" && domainMatchesPolicyList(normalized, policy.allowedDomains)
   return {
     domain: normalized,
     blocked,
@@ -143,9 +160,30 @@ export effect function readSafariStatus(port: SafariExtensionPlugin = SafariExte
   return try nativeReply("ElizaSafariExtension", "getStatus", SafariStatusSchema, () => port.getStatus())
 }
 
+function readPolicyDomains(list: readonly string[] | undefined, label: string): string[] | undefined {
+  if (list === undefined) return undefined
+  const domains: string[] = []
+  for (const entry of list) {
+    if (entry === "") continue
+    const normalized = normalizeSafariDomain(entry)
+    if (normalized === "") {
+      // A padded or respelled policy word refuses the whole update
+      // before the native side is touched: sending it cleaned would
+      // grant a domain nobody wrote, and dropping it would silently
+      // lose a block the owner asked for.
+      throw new SafariActionRefused({
+        reason: `A padded or respelled Safari ${label} domain word was refused; policy was not updated.`,
+        domain: entry,
+      })
+    }
+    domains.push(normalized)
+  }
+  return domains
+}
+
 export effect function updateSafariPolicy(policy: SafariPolicyUpdate, port: SafariExtensionPlugin = SafariExtension) {
-  const normalizedAllowed = policy.allowedDomains?.map(normalizeSafariDomain).filter((entry) => entry !== "")
-  const normalizedBlocked = policy.blockedDomains?.map(normalizeSafariDomain).filter((entry) => entry !== "")
+  const normalizedAllowed = readPolicyDomains(policy.allowedDomains, "allowed")
+  const normalizedBlocked = readPolicyDomains(policy.blockedDomains, "blocked")
   return try nativeReply("ElizaSafariExtension", "updatePolicy", SafariOkReplySchema, () => port.updatePolicy({
     ...(policy.passiveCaptureEnabled === undefined ? {} : { passiveCaptureEnabled: policy.passiveCaptureEnabled }),
     ...(policy.overlayPillEnabled === undefined ? {} : { overlayPillEnabled: policy.overlayPillEnabled }),
@@ -187,14 +225,14 @@ export effect function proposeManagedSafariAction(action: SafariActionPayload, p
       domain: access.domain || action.targetDomain,
     })
   }
-  if (action.id !== undefined && action.id.trim() === "") {
+  if (action.id !== undefined && readSafariIdentifierWord(action.id, 256) === undefined) {
     throw new SafariActionRefused({
-      reason: "A non-empty Safari action identifier is required when provided.",
+      reason: "A clean Safari action identifier is required when provided; padded or respelled identifiers are refused.",
       domain: access.domain || action.targetDomain,
     })
   }
   const nowMs = try Clock.currentTimeMillis
-  const actionId = action.id !== undefined ? action.id.trim() : `safari-action-${nowMs}`
+  const actionId = action.id !== undefined ? action.id : `safari-action-${nowMs}`
   const gate = try Machine
   gate.send({
     type: "proposeAction",
@@ -225,6 +263,12 @@ export effect function proposeManagedSafariAction(action: SafariActionPayload, p
 }
 
 export effect function approveManagedSafariAction(actionId: string) {
+  if (readSafariIdentifierWord(actionId, 256) === undefined) {
+    throw new SafariActionRefused({
+      reason: "A padded or respelled Safari action identifier was refused.",
+      domain: "",
+    })
+  }
   const gate = try Machine
   return gate.send({ type: "approveAction", actionId }) catch effect (error) => {
     throw new SafariActionRefused({
@@ -235,6 +279,12 @@ export effect function approveManagedSafariAction(actionId: string) {
 }
 
 export effect function executeManagedSafariAction(actionId: string) {
+  if (readSafariIdentifierWord(actionId, 256) === undefined) {
+    throw new SafariActionRefused({
+      reason: "A padded or respelled Safari action identifier was refused.",
+      domain: "",
+    })
+  }
   const gate = try Machine
   return gate.send({ type: "executeAction", actionId }) catch effect (error) => {
     throw new SafariActionRefused({
@@ -245,6 +295,12 @@ export effect function executeManagedSafariAction(actionId: string) {
 }
 
 export effect function dismissManagedSafariAction(actionId: string) {
+  if (readSafariIdentifierWord(actionId, 256) === undefined) {
+    throw new SafariActionRefused({
+      reason: "A padded or respelled Safari action identifier was refused.",
+      domain: "",
+    })
+  }
   const gate = try Machine
   return gate.send({ type: "dismissAction", actionId }) catch effect (error) => {
     throw new SafariActionRefused({
