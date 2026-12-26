@@ -61,6 +61,59 @@ schema HealthPermissionsSchema {
   readonly biometrics: boolean
 }
 
+schema ScreenTimeRequirementsSchema {
+  readonly entitlements: { readonly familyControls: string }
+  readonly frameworks: readonly string[]
+  readonly deviceActivityReportExtension: boolean
+  readonly deviceActivityMonitorExtension: boolean
+  readonly deviceActivityReportExtensionPoint?: string
+  readonly deviceActivityMonitorExtensionPoint?: string
+  readonly android?: {
+    readonly usageStatsPermission: string
+    readonly usageAccessSettingsAction: string
+  }
+}
+
+schema ScreenTimeStatusSchema {
+  readonly supported: boolean
+  readonly hostEnvironment: "device" | "simulator" | "android" | "web"
+  readonly availability: "report-available" | "authorization-required" | "host-summary-available" | "usage-access-required" | "extension-missing" | "presenter-missing" | "provisioning-missing" | "simulator-unavailable" | "platform-unavailable"
+  readonly requirements: ScreenTimeRequirementsSchema
+  readonly entitlements: { readonly familyControls: boolean }
+  readonly provisioning: {
+    readonly satisfied: boolean
+    readonly status: "verified" | "unknown" | "missing"
+    readonly inspected: "code-signature" | "not-inspectable"
+    readonly reason: string | null
+  }
+  readonly authorization: {
+    readonly status: "approved" | "denied" | "not-determined" | "unavailable"
+    readonly canRequest: boolean
+  }
+  readonly extensions?: {
+    readonly deviceActivityReportExtension: boolean
+    readonly deviceActivityMonitorExtension: boolean
+    readonly inspected: "bundle-plug-ins"
+    readonly bundles: readonly {
+      readonly bundleIdentifier: string
+      readonly extensionPoint: string | null
+      readonly path: string
+    }[]
+  }
+  readonly reportAvailable: boolean
+  readonly coarseSummaryAvailable: boolean
+  readonly thresholdEventsAvailable: boolean
+  readonly rawUsageExportAvailable: false
+  readonly android?: {
+    readonly usageAccessGranted: boolean
+    readonly packageUsageStatsPermissionDeclared: boolean
+    readonly canOpenUsageAccessSettings: boolean
+    readonly foregroundEventsAvailable: boolean
+    readonly totalTimeForegroundMs: number | null
+  }
+  readonly reason: string | null
+}
+
 schema HealthObservation {
   readonly source: "mobile_health"
   readonly platform: "android" | "ios" | "web"
@@ -70,10 +123,12 @@ schema HealthObservation {
   readonly idleTimeSeconds: number | null
   readonly onBattery: boolean | null
   readonly healthSource: "healthkit" | "health_connect"
+  readonly screenTime: ScreenTimeStatusSchema
   readonly permissions: HealthPermissionsSchema
   readonly sleep: HealthSleepSchema
   readonly biometrics: HealthBiometricSchema
   readonly warnings: readonly string[]
+  readonly metadata: Record<string, Schema.Unknown>
 }
 
 schema Snapshot {
@@ -119,8 +174,15 @@ function healthDataPresent(health: Pick<MobileSignalsHealthSnapshot, "permission
     health.biometrics.bloodOxygenPercent !== null
 }
 
-function screenTimeDataPresent(signal: MobileSignalsSignal): boolean {
-  return signal.source === "mobile_health" && (
+function screenTimeDataPresent(signal: {
+  readonly source: string
+  readonly screenTime?: {
+    readonly reportAvailable: boolean
+    readonly coarseSummaryAvailable: boolean
+    readonly android?: { readonly totalTimeForegroundMs: number | null }
+  }
+}): boolean {
+  return signal.source === "mobile_health" && signal.screenTime !== undefined && (
     signal.screenTime.reportAvailable || signal.screenTime.coarseSummaryAvailable ||
     (signal.screenTime.android?.totalTimeForegroundMs ?? null) !== null
   )
@@ -221,6 +283,9 @@ export effect function readMobileSignalSnapshot(
       throw new MobileObservationRefused()
     }
     if (healthDataPresent(reply.healthSnapshot) && !mayObserveSignal(after, before.generation, grants(), "HealthSignal")) {
+      throw new MobileObservationRefused()
+    }
+    if (screenTimeDataPresent(reply.healthSnapshot) && !mayObserveSignal(after, before.generation, grants(), "ScreenTimeSignal")) {
       throw new MobileObservationRefused()
     }
     return reply.healthSnapshot
