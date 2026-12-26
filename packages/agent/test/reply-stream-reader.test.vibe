@@ -1,0 +1,29 @@
+// spec/agent/conversation/replyStream.md, "The acknowledgment is written at most once, before the text and progress waiting with it, and only its own frame clears it"
+import { assert, it } from "@effect/vitest"
+import { readReplyStream } from "../src/client/stream-reader.vibe"
+
+const frame = (value: unknown): string => `data: ${JSON.stringify(value)}\n\n`
+const done = { type: "done", fullText: "Hi", messageId: "m1", userMessageId: "u1", agentName: "Eliza", actionResults: [] }
+async function* bytesOf(text: string): AsyncIterable<Uint8Array> {
+  yield new TextEncoder().encode(text)
+}
+
+it.effect("Reply stream acknowledgment: a second or late acknowledgment ends the stream as a protocol failure", () => effect {
+  const shown: string[] = []
+  const hooks = { onAcknowledgment: (text: string) => { shown.push(text) } }
+  const repeated = try Effect.promise(() => readReplyStream(bytesOf(
+    frame({ type: "acknowledgment", text: "Sure." }) + frame({ type: "acknowledgment", text: "Again." }) + frame(done),
+  ), hooks))
+  const late = try Effect.promise(() => readReplyStream(bytesOf(
+    frame({ type: "token", text: "Hi" }) + frame({ type: "acknowledgment", text: "Sure." }) + frame(done),
+  ), hooks))
+  const inOrder = try Effect.promise(() => readReplyStream(bytesOf(
+    frame({ type: "acknowledgment", text: "Working." }) + frame({ type: "token", text: "Hi" }) + frame(done),
+  ), hooks))
+  try Effect.try(() => {
+    assert.deepStrictEqual(shown, ["Sure.", "Working."])
+    assert.strictEqual(repeated.kind, "Failed")
+    assert.strictEqual(late.kind, "Failed")
+    assert.strictEqual(inOrder.kind, "Done")
+  })
+})
