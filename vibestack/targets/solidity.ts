@@ -986,6 +986,8 @@ export function parseSlitherJson(stdout: string): SolidityAuditResult {
   }
   try {
     const parsed = JSON.parse(trimmed.slice(start)) as {
+      success?: boolean;
+      error?: string | null;
       results?: { detectors?: { impact?: string; check?: string; description?: string }[] };
     };
     if (!parsed || typeof parsed !== "object" || !parsed.results || typeof parsed.results !== "object") {
@@ -995,7 +997,25 @@ export function parseSlitherJson(stdout: string): SolidityAuditResult {
         findings: [{ severity: "Error", check: "parse-error", description: "Slither JSON report is missing `results`" }],
       };
     }
-    const detectors = Array.isArray(parsed.results.detectors) ? parsed.results.detectors : [];
+    if (parsed.success === false) {
+      return {
+        ok: false,
+        tool: "slither",
+        findings: [{
+          severity: "Error",
+          check: "parse-error",
+          description: `Slither reported failure${typeof parsed.error === "string" && parsed.error ? `: ${parsed.error}` : ""}`,
+        }],
+      };
+    }
+    if (!Array.isArray(parsed.results.detectors)) {
+      return {
+        ok: false,
+        tool: "slither",
+        findings: [{ severity: "Error", check: "parse-error", description: "Slither JSON report is missing `results.detectors`" }],
+      };
+    }
+    const detectors = parsed.results.detectors;
     const findings: SolidityAuditFinding[] = detectors
       .filter((d) => d.impact === "High" || d.impact === "Medium")
       .map((d) => ({

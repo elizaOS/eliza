@@ -963,6 +963,31 @@ pure def stepComplex(before: State, after: State): bool = after.items.foldl(0, (
       expect(a.findings[0]?.check).toBe("parse-error");
     }
 
+    const slitherFailed = parseSlitherJson(JSON.stringify({
+      success: false,
+      error: "compilation failed",
+      results: {},
+    }));
+    expect(slitherFailed.ok).toBe(false);
+    expect(slitherFailed.findings[0]?.check).toBe("parse-error");
+    expect(slitherFailed.findings[0]?.description).toContain("compilation failed");
+
+    const slitherNoDetectors = parseSlitherJson(JSON.stringify({
+      success: true,
+      error: null,
+      results: {},
+    }));
+    expect(slitherNoDetectors.ok).toBe(false);
+    expect(slitherNoDetectors.findings[0]?.check).toBe("parse-error");
+
+    const slitherClean = parseSlitherJson(JSON.stringify({
+      success: true,
+      error: null,
+      results: { detectors: [] },
+    }));
+    expect(slitherClean.ok).toBe(true);
+    expect(slitherClean.findings).toHaveLength(0);
+
     expect(forgeTestArgsForMode("normal")).toContain("256");
     expect(forgeTestArgsForMode("nightly")).toContain("2048");
 
