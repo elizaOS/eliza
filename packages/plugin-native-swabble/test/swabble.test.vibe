@@ -3,6 +3,7 @@ import { assert, it } from "@effect/vitest"
 import type { PluginListenerHandle } from "@capacitor/core"
 import type { SpeechRecognitionResultEvent } from "@elizaos/native-plugin-shared-types"
 import {
+  SwabbleBridgeError,
   SwabbleLeaseRefused,
   forwardBrowserWakeSpeech,
   observeWakeTranscript,
@@ -167,5 +168,47 @@ it.effect('Swabble refuses start without microphone grant or owner consent and b
     deliveredStale: 0,
     forwardedTranscripts: ["hey", "hey eliza"],
     missingRecognizer: undefined,
+  })
+})
+
+it.effect('Swabble surfaces a native start that did not start and sends the locale its padding names (spec/nativeSwabble/index.md, "Wake observations and transcripts are bound to a current microphone lease")', effect () => {
+  const grantedLease: WakeLease = { leaseId: "listener-1", enabled: true, microphoneGranted: true, ownerEnabled: true }
+  const fake = createFakeSwabble()
+  const seenLocales: string[] = []
+  const capturingPort: SwabblePlugin = {
+    ...fake.port,
+    start: async ({ config }) => {
+      seenLocales.push(config.locale ?? "default")
+      return { started: true }
+    },
+  }
+  const padded = try startWakeListening(grantedLease, { config: { triggers: ["eliza"], locale: "  en-US  " } }, capturingPort)
+  const blank = try startWakeListening(grantedLease, { config: { triggers: ["eliza"], locale: "   " } }, capturingPort)
+
+  const failingPort: SwabblePlugin = {
+    ...fake.port,
+    start: async () => ({ started: false, error: "Speech recognizer unavailable for locale en-US" }),
+  }
+  const failedStart = startWakeListening(grantedLease, { config: { triggers: ["eliza"] } }, failingPort) catch (error) =>
+    error instanceof SwabbleBridgeError ? error.method : "unexpected"
+  const contradictoryPort: SwabblePlugin = {
+    ...fake.port,
+    start: async () => ({ started: true, error: "audio session failed" }),
+  }
+  const contradictoryStart = startWakeListening(grantedLease, { config: { triggers: ["eliza"] } }, contradictoryPort) catch (error) =>
+    error instanceof SwabbleBridgeError ? error.method : "unexpected"
+
+  try equal({
+    paddedStarted: padded.started,
+    blankStarted: blank.started,
+    seenLocales,
+    failedStart,
+    contradictoryStart,
+  }, {
+    paddedStarted: true,
+    blankStarted: true,
+    seenLocales: ["en-US", "default"],
+    failedStart: "start",
+    contradictoryStart: "start",
   })
 })
