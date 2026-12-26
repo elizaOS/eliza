@@ -1,0 +1,29 @@
+// spec/calendar/managedFeed.md, "A cache write for another identity leaves the stored copy unchanged"; spec/calendar/managedFeed.md, "An event's change time is the provider's edit time, never the refresh time"
+import { assert, it } from "@effect/vitest"
+import { cacheWriteAllowed, feedCacheId, feedCacheText } from "../src/feed/cache.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(feedCacheText("\u200b"), undefined)
+  assert.strictEqual(feedCacheText("\u2800"), undefined)
+  assert.strictEqual(feedCacheText("\uFFFC"), undefined)
+  assert.strictEqual(feedCacheText("\u{16FE4}"), undefined)
+  assert.strictEqual(feedCacheText("\u11A7"), undefined)
+  assert.strictEqual(feedCacheText("\u11FF"), undefined)
+  assert.strictEqual(feedCacheText("\u0301"), undefined)
+  assert.strictEqual(feedCacheText("\uFFFF"), undefined)
+  assert.strictEqual(feedCacheText("\uD800"), undefined)
+  assert.strictEqual(feedCacheText("\uE000"), undefined)
+  assert.strictEqual(feedCacheText("\u0378"), undefined)
+  assert.strictEqual(feedCacheText("e\u0301"), "e\u0301")
+  assert.strictEqual(feedCacheText("report\u200b"), "report")
+  assert.strictEqual(feedCacheText("Ana \u0301"), "Ana")
+})
+
+it("identify no feed cache write by a blank-rendering identity", () => {
+  const event = (grantId: string) => ({ agentId: "agent-1", provider: "google", side: "owner", grantId, calendarId: "cal-1", externalId: "evt-1", connectorAccountId: "acct-1" }) as never
+  assert.strictEqual(cacheWriteAllowed(undefined, event("grant-1")), true)
+  assert.strictEqual(cacheWriteAllowed(undefined, event("\u200b")), false)
+  assert.strictEqual(feedCacheId("grant\u200b-1"), undefined)
+  assert.strictEqual(feedCacheId("grant-1"), "grant-1")
+  assert.strictEqual(feedCacheId("grant-1 \u0301"), undefined)
+})
