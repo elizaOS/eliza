@@ -122,9 +122,10 @@ export function normalizeWireChatId(raw: string): string {
 
 export function troubleFromCause(cause: unknown): SignalTrouble {
   if (cause instanceof SignalWireError) {
-    const seconds = "retryAfter" in cause && typeof (cause as { retryAfter?: unknown }).retryAfter === "number"
+    const retryAfter = "retryAfter" in cause && typeof (cause as { retryAfter?: unknown }).retryAfter === "number"
       ? (cause as { retryAfter: number }).retryAfter
       : 0
+    const seconds = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : 0
     return {
       code: cause.code,
       seconds,
