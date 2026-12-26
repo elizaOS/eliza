@@ -154,3 +154,19 @@ it.effect(`Serialize concurrent database graph mutations so neither update is lo
     assert.strictEqual(snap.revision, 2)
   })
 })
+
+it.effect(`Keep a newer relationships service registered when an older one stops (spec/relationships/index.md, "RELATIONSHIPS manages non-identity graph nodes and edges and RELATIONSHIPS_CONTEXT summarizes them")`, effect () => {
+  const runtime = makeRuntime("workspace-1")
+  const older = new RelationshipsService(runtime)
+  const newer = new RelationshipsService(runtime)
+  const msg: Memory = { entityId: ENTITY_ID, roomId: ROOM_ID, content: { text: "manage graph" } }
+  try tryPromise(async () => {
+    await newer.addEntity("workspace-1", "e1", "Alice")
+    await newer.addEntity("workspace-1", "e2", "Bob")
+    await newer.addRelationship({ edgeSpace: "workspace-1", fromId: "e1", toId: "e2", relation: "mentors" })
+    await older.stop()
+    const context = await relationshipsContextProvider.get(runtime, msg, { values: {}, data: {}, text: "" })
+    assert.include(context.text ?? "", "e1 -[mentors]-> e2")
+    await newer.stop()
+  })
+})
