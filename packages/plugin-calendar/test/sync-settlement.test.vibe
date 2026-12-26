@@ -47,3 +47,27 @@ it.effect('A stopped channel ignores a late attempt (spec/calendar/syncSettlemen
   assert.deepEqual(stopped, { channel: "ChannelStopped", pending: 0, last: 0, failures: 0, lease: 0 })
   assert.equal((try channel.runAttempt(() => succeed("late"))).kind, "not_claimed")
 })
+
+it.effect('A watch lease whose start was not kept expires instead of blocking every later attempt (spec/calendar/syncSettlement.md, "A new attempt is leased only on an active channel whose previous lease is gone or expired")', effect () => {
+  const slots = new Map<string, unknown>()
+  const storage: CalendarLinkStorage = {
+    read: async (slot) => structuredClone(slots.get(slot) ?? null),
+    async compareExchange(slot, expected, value) {
+      if (JSON.stringify(slots.get(slot) ?? null) !== JSON.stringify(expected)) return { status: "conflict" }
+      slots.set(slot, structuredClone(value))
+      return { status: "saved" }
+    },
+  }
+  const channel = try calendarWatchChannel({ storage, channelId: "watch-3", leaseMs: 1000 })
+  try channel.queueChange()
+  try channel.queueChange()
+  const late = try channel.runAttempt((attempt) => effect {
+    assert.equal(attempt, 1)
+    for (const document of slots.values()) (document as { leasedAt: number | null }).leasedAt = null
+    const newer = try channel.runAttempt(() => succeed("synced"))
+    assert.deepEqual(newer, { kind: "recorded", attempt: 2, channel: { channel: "ChannelActive", pending: 0, last: 2, failures: 0, lease: 0 } })
+    return "late"
+  })
+  assert.equal(late.kind, "ignored")
+  assert.equal(late.attempt, 1)
+})

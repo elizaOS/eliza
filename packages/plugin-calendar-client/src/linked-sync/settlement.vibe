@@ -60,7 +60,8 @@ export effect function calendarWatchChannel(ports: CalendarWatchPorts) {
   }
 
   const expired = (document: WatchDocument, now: number) =>
-    canExpireLease(document.state) && document.leasedAt !== null && now - document.leasedAt >= ports.leaseMs
+    document.state.watch.lease !== 0 && canExpireLease(document.state)
+    && (document.leasedAt === null || !Number.isFinite(document.leasedAt) || now - document.leasedAt >= ports.leaseMs)
 
   effect function settle(attempt: number, succeeded: boolean): CalendarWatchAttemptOutcome!CalendarWatchUnavailable {
     const after = try serialize(step((document) => document.state.watch.inFlight.includes(attempt)
