@@ -1,0 +1,33 @@
+// spec/blocker/index.md, "Story: Block distractions for a chosen interval"
+import { assert, it } from "@effect/vitest"
+import type { AppBlockerPlugin } from "@elizaos/capacitor-appblocker"
+import type { WebsiteBlockerPlugin } from "@elizaos/capacitor-websiteblocker"
+import { createNativeFocusBackend } from "../src/focus.vibe"
+
+it.effect('a focus block is read as applied when the device also blocks extra targets, and is still not cleared over them (spec/blocker/index.md, "Story: Block distractions for a chosen interval")', effect () => {
+  const unblocked: string[] = []
+  const app = {
+    getStatus: async () => ({ active: true, blockedPackageNames: ["com.slack", "com.whatsapp"] }),
+    unblockApps: async () => { unblocked.push("unblock"); return { success: true } },
+    getInstalledApps: async () => ({ apps: [] }),
+  } as unknown as AppBlockerPlugin
+  const backend = createNativeFocusBackend(app, {} as WebsiteBlockerPlugin)
+  const block = {
+    phase: "Blocking" as const,
+    ownerId: "owner-1",
+    blockKind: "ApplicationBlock" as const,
+    targets: ["com.slack"],
+    generation: 1,
+    expiry: 60_000,
+  }
+  const missing = { ...block, targets: ["com.slack", "org.unknown"] }
+  const seen = try backend.read(block)
+  const notSeen = try backend.read(missing)
+  const cleared = try backend.clear(block)
+  try Effect.try(() => {
+    assert.strictEqual(seen, true)
+    assert.strictEqual(notSeen, false)
+    assert.strictEqual(cleared, false)
+    assert.deepStrictEqual(unblocked, [])
+  })
+})
