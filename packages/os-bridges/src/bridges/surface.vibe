@@ -160,7 +160,13 @@ function heard<A>(shape: Schema.Codec<A>, deliver: (value: A) => void): (raw: un
 }
 
 async function listening(handles: Promise<SurfaceListeners>[]): Promise<SurfaceListeners> {
-  const held = await Promise.all(handles)
+  const settled = await Promise.allSettled(handles)
+  const held = settled.flatMap((result) => result.status === "fulfilled" ? [result.value] : [])
+  const failed = settled.find((result) => result.status === "rejected")
+  if (failed !== undefined && failed.status === "rejected") {
+    await Promise.allSettled(held.map((handle) => handle.remove()))
+    throw failed.reason
+  }
   return { remove: async () => { await Promise.all(held.map((handle) => handle.remove())) } }
 }
 
