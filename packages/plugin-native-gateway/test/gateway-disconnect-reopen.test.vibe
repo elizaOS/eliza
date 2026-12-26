@@ -1,0 +1,122 @@
+// spec/nativeGateway/index.md, "Story: Connect to the gateway I chose and isolate its replies"
+import { assert, it } from "@effect/vitest"
+import type { PluginListenerHandle } from "@capacitor/core"
+import {
+  gatewayMachine,
+  openManagedGatewaySession,
+  type GatewayDiscoveryEvent,
+  type GatewayEndpoint,
+  type GatewayErrorEvent,
+  type GatewayEvent,
+  type GatewayPlugin,
+  type GatewayStateEvent,
+} from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+interface GatewayListenerMap {
+  gatewayEvent: GatewayEvent
+  stateChange: GatewayStateEvent
+  error: GatewayErrorEvent
+  discovery: GatewayDiscoveryEvent
+}
+
+type GatewaySubscription = {
+  [K in keyof GatewayListenerMap]: [name: K, fn: (event: GatewayListenerMap[K]) => void]
+}[keyof GatewayListenerMap]
+
+function makeFakeGatewayPort() {
+  let activeUrl: string | null = null
+  let activeSession: string | null = null
+  let disconnects = 0
+  let listener: ((event: GatewayEvent) => void) | undefined
+  let listenerRemoved = 0
+  const endpoint: GatewayEndpoint = {
+    stableId: "gw-1",
+    name: "Local Eliza",
+    host: "127.0.0.1",
+    port: 3000,
+    tlsEnabled: false,
+    isLocal: true,
+  }
+  async function addListener(...args: GatewaySubscription): Promise<PluginListenerHandle> {
+    if (args[0] === "gatewayEvent") {
+      listener = args[1]
+    }
+    return {
+      remove: async () => {
+        listenerRemoved += 1
+        listener = undefined
+      },
+    }
+  }
+  const port: GatewayPlugin = {
+    async startDiscovery() {
+      return { gateways: [endpoint], status: "scanning" }
+    },
+    async stopDiscovery() {
+      return undefined
+    },
+    async getDiscoveredGateways() {
+      return { gateways: [endpoint], status: "ready" }
+    },
+    async connect(options) {
+      activeUrl = options.url
+      activeSession = `sess-${options.url}`
+      return { connected: true, sessionId: activeSession }
+    },
+    async disconnect() {
+      disconnects += 1
+      activeUrl = null
+      activeSession = null
+    },
+    async isConnected() {
+      return { connected: activeSession !== null }
+    },
+    async send(options) {
+      return { ok: true, payload: { echoed: options.method } }
+    },
+    async getConnectionInfo() {
+      return { url: activeUrl, sessionId: activeSession, protocol: 1, role: "owner" }
+    },
+    addListener,
+    async removeAllListeners() {
+      listener = undefined
+    },
+  }
+  return {
+    port,
+    emitGatewayEvent: (event: GatewayEvent) => listener?.(event),
+    hijackSession: (url: string, sessionId: string) => {
+      activeUrl = url
+      activeSession = sessionId
+    },
+    getDisconnects: () => disconnects,
+    getListenerRemoved: () => listenerRemoved,
+  }
+}
+
+
+it.effect('reopens a gateway session in the same scope after disconnect (spec/nativeGateway/index.md, "Story: Connect to the gateway I chose and isolate its replies")', effect () => {
+  const { port, getDisconnects } = makeFakeGatewayPort()
+  provide gatewayMachine() {
+    let firstGeneration = 0
+    let secondGeneration = 0
+    let rpcOk = false
+    try Effect.scoped(effect {
+      const first = try openManagedGatewaySession({ url: "wss://gw-a.local" }, port)
+      firstGeneration = first.generation
+      try first.disconnect()
+      const second = try openManagedGatewaySession({ url: "wss://gw-a.local" }, port)
+      secondGeneration = second.generation
+      const reply = try second.send({ method: "status" })
+      rpcOk = reply.ok
+    })
+    try equal({ firstGeneration, secondGeneration, rpcOk, disconnects: getDisconnects() }, {
+      firstGeneration: 1,
+      secondGeneration: 2,
+      rpcOk: true,
+      disconnects: 2,
+    })
+  }
+})

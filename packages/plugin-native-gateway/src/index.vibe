@@ -168,7 +168,14 @@ export effect function openManagedGatewaySession(options: GatewayConnectOptions,
   const endpointId = options.url.trim()
   if (endpointId === "") throw new GatewaySessionRefused()
   const permit = sessionPermit(port)
-  try acquireRelease(permit.take(1), () => permit.release(1))
+  let permitHeld = true
+  const releasePermit = effect {
+    if (permitHeld) {
+      permitHeld = false
+      try permit.release(1)
+    }
+  }
+  try acquireRelease(permit.take(1), () => releasePermit)
   const pending = try connectGatewayEndpoint(endpointId)
   const gateway = try Machine
   const connected = try acquireRelease(
@@ -203,7 +210,9 @@ export effect function openManagedGatewaySession(options: GatewayConnectOptions,
       return reply
     },
     effect disconnect() {
-      return try disconnectGatewayConnection(port)
+      const disconnected = try disconnectGatewayConnection(port)
+      try releasePermit
+      return disconnected
     },
   }
 }
