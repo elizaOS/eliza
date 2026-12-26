@@ -357,3 +357,29 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
     })
   })
 })
+
+describe("Record answer visibility overrides (spec/form/index.md, \"Story: Complete a form across several turns\")", () => {
+  it.effect("Honours a visible-only or required-only override instead of dropping both", effect () => {
+    const { formService } = formRuntime(() => 1_000)
+    try formService.startSessionEffect(
+      { ownerId: "owner-partial", sessionId: "s-partial" },
+      { formId: "survey", visible: ["name", "email"], required: ["name"], deadline: 10_000 },
+    )
+    const visibleOnly = try formService.recordAnswerEffect(
+      { ownerId: "owner-partial", sessionId: "s-partial" },
+      { question: "name", answerText: "Ada", confirmed: true, visible: ["name"] },
+    )
+    try Effect.try(() => {
+      assert.deepStrictEqual(visibleOnly.session.visibleFields, ["name"])
+      assert.deepStrictEqual(visibleOnly.session.requiredFields, ["name"])
+    })
+    const requiredOnly = try formService.recordAnswerEffect(
+      { ownerId: "owner-partial", sessionId: "s-partial" },
+      { question: "name", answerText: "Ada Lovelace", confirmed: true, required: [] },
+    )
+    try Effect.try(() => {
+      assert.deepStrictEqual(requiredOnly.session.visibleFields, ["name"])
+      assert.deepStrictEqual(requiredOnly.session.requiredFields, [])
+    })
+  })
+})
