@@ -66,10 +66,18 @@ class SeededRng {
   }
 }
 
-function wireValue(value: unknown): unknown {
+export function wireValue(value: unknown): unknown {
   if (typeof value === "bigint") return value.toString();
   if (value === null || typeof value !== "object") return value;
-  if (value instanceof Set) return [...value].map(wireValue);
+  if (value instanceof Set) {
+    const items = [...value];
+    // A Set wires as a bare array, and a Map wires as a plain object, so a
+    // Set of Maps wired as [{...}] is indistinguishable from an array (or a
+    // Set) of plain objects. Tag only that previously-ambiguous shape so
+    // ordinary Sets keep the array wire form parsers already expect.
+    if (items.some((item) => item instanceof Map)) return { $vibestackSet: items.map(wireValue) };
+    return items.map(wireValue);
+  }
   if (value instanceof Map) {
     const out: Record<string, unknown> = {};
     for (const [k, v] of value.entries()) out[String(k)] = wireValue(v);
