@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { recordedValueWritten } from "../src/conversation/tool-record.vibe"
+
+it("No recorded value renders as nothing", () => {
+  assert.isFalse(recordedValueWritten("\u200b"))
+  assert.isFalse(recordedValueWritten("  "))
+  assert.isTrue(recordedValueWritten("open"))
+})
