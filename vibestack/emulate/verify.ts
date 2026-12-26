@@ -110,7 +110,7 @@ const DEFAULT_VOLATILE_KEYS = new Set([
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$/;
-const REQUEST_ID_RE = /^(?:req|chatcmpl|cmpl|msg|evt|run|call|resp|tr|trace)[_-][A-Za-z0-9_-]{6,}$/;
+const REQUEST_ID_RE = /^(?:req|chatcmpl|cmpl|msg|evt|run|call|resp|tr|trace)[_-](?=[A-Za-z0-9_-]*[A-Za-z0-9])[A-Za-z0-9_-]{6,}$/;
 
 function classifyVolatileString(value: string, key?: string): VolatileKind | undefined {
   if (UUID_RE.test(value)) return "uuid";
