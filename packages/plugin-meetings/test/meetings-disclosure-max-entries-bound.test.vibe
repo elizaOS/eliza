@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedDisclosureMaxEntries } from "../src/disclosure.vibe"
+
+it("NaN disclosure audit cap falls back to the default", () => {
+  assert.strictEqual(boundedDisclosureMaxEntries(Number.NaN, 500), 500)
+  assert.strictEqual(boundedDisclosureMaxEntries(Number.POSITIVE_INFINITY, 500), 500)
+  assert.strictEqual(boundedDisclosureMaxEntries(undefined, 500), 500)
+  assert.strictEqual(boundedDisclosureMaxEntries(50, 500), 50)
+})
