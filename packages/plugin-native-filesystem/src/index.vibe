@@ -157,7 +157,8 @@ export effect function makeDeviceDirectory(
     return { outcome: deviceFileOutcome(fence, "DeviceMakeDirectory", "FileDenied"), path: undefined }
   }
   const reply = tryPromise(() => device.storageCreateFolder({ parent: input.parent, name: input.name, ...(input.volume === undefined ? {} : { volume: input.volume }) })) catch () => undefined
-  const observed: FileEffect = reply === undefined ? "FileUnavailable" : filesStatusToEffect(reply.status)
+  const replyPathOutsideRoot = reply?.path !== undefined && !isPathStrictlyWithinRoot(input.rootPath, reply.path)
+  const observed: FileEffect = reply === undefined ? "FileUnavailable" : replyPathOutsideRoot ? "FileUncertain" : filesStatusToEffect(reply.status)
   const outcome = deviceFileOutcome(fence, "DeviceMakeDirectory", observed)
   return {
     outcome,
