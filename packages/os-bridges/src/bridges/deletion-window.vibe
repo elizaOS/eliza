@@ -184,7 +184,12 @@ function entryOf(row: typeof WireEntry.Type): DeferredDeletionEntry {
 
 export effect function parseDeletionsPending(raw: unknown): DeferredDeletionsPending!MalformedReply {
   const read = try decoded("ElizaActionJournal", "pending", WirePending, raw)
-  return { deletions: read.pending.map(entryOf), deletedOrigins: read.deletedNoteOrigins ?? [] }
+  const origins = read.deletedNoteOrigins ?? []
+  const originKeys = origins.map((origin) => `${origin.kind}:${origin.id}`)
+  if (origins.some((origin) => origin.id.trim().length === 0) || new Set(originKeys).size !== originKeys.length) {
+    throw new MalformedReply({ plugin: "ElizaActionJournal", method: "pending", issue: "A deleted origin is named blank or listed twice" })
+  }
+  return { deletions: read.pending.map(entryOf), deletedOrigins: origins }
 }
 
 export effect function receiptPhase(method: "undo" | "dismiss", raw: unknown): DeletionPhase!MalformedReply {
