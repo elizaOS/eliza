@@ -140,7 +140,7 @@ const credentialPackages = new Set<string>([
 const credentialPackageSegmentPattern =
   /(?:^|\.)(?:authenticator|password|passkey|keychain|keepass|bitwarden|onepassword|lastpass|dashlane|protonpass|nordpass|yubico|vault|permissioncontroller)(?:\.|$)/i
 const credentialContentPattern =
-  /\b(?:password\s+reset|reset\s+your\s+password|temporary\s+password|recovery\s+(?:code|phrase|key)|seed\s+phrase|mnemonic|private\s+key|secret\s+key|api\s+key|bearer\s+token|access\s+token|refresh\s+token|passkey|magic\s+link|sign[-\s]?in\s+link|login\s+link|ssh\s+key|master\s+password|biometric\s+prompt|grant\s+permission)\b|sk-[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{20,}/i
+  /\b(?:password\s+reset|reset\s+your\s+password|temporary\s+password|recovery\s+(?:code|phrase|key)|seed\s+phrase|mnemonic|private\s+key|secret\s+key|api\s+key|bearer\s+token|access\s+token|refresh\s+token|passkey|magic\s+link|sign[-\s]?in\s+link|login\s+link|ssh\s+key|master\s+password|biometric\s+prompt|grant\s+permission)\b|sk-(?:proj|svcacct|admin|ant)-[A-Za-z0-9_-]{16,}|sk-[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}/i
 
 const financialPackages = new Set<string>([
   "com.chase.sig.android",
