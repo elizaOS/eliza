@@ -105,6 +105,8 @@ export function createActionJournalClient(plugin: ActionJournalPlugin = actionJo
     }),
     markApplying: (input) => settled(effect {
       try checkTarget(input)
+      if (typeof input.attemptId !== "string" || input.attemptId.trim().length === 0)
+        throw new InvalidJournalRequest({ problem: "invalid-operation" })
       return (try nativeReply(PLUGIN, "markApplying", Stored, () => plugin.markApplying(input))).entry
     }),
     finish: (input) => settled(effect {
