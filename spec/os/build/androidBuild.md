@@ -8,7 +8,8 @@ publishes the APK set, and on request an archive of it, by
 [atomic publication](../../core/atomicPublication.md).
 
 The shell parses the call: variant names against `[a-z][A-Za-z0-9]*`, paths
-as explicit relative segments, Gradle arguments (`-Pname=value` and
+as explicit relative segments with the output neither the project nor an
+ancestor of it, Gradle arguments (`-Pname=value` and
 `--offline` only), commands as argv with no shell, synchronous prepare
 steps, a record name that is a plain `.json` name and none of the names the
 build writes itself, and serializable metadata. It passes the result as
