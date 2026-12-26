@@ -292,7 +292,7 @@ export function libraryVolume(archiveName = "Files.zip") {
           return { ...downloadsListing("DownloadFolderListed", found, { metadataKnown: true, partial: false }), count: found.length }
         }
         const { found, partial } = try walkRows(try rows(), "", (entry) => inCategory(category, entry))
-        const sorted = [...found].sort((a, b) => b.modified - a.modified)
+        const sorted = [...found].sort(compareCategoryEntries)
         return { ...listing(sorted, { metadataKnown: true, partial, failed: false }), count: sorted.length }
       },
       effect query(filter) {
@@ -501,4 +501,20 @@ export effect function librarySelections() {
       return next
     }),
   }
+}
+
+// Category listings are newest first, but files that share a modified
+// time -- a bulk import, a restored backup, copies written in the same
+// millisecond -- compared equal, so their order was whatever order the
+// walk happened to visit storage rows in and could differ between
+// devices or after a restore. Keep newest first, then break ties by the
+// exact path in code-unit order: paths are unique in a listing, so the
+// same library always lists the same way, in any locale.
+export function compareCategoryEntries(
+  first: Pick<StorageEntry, "path" | "modified">,
+  second: Pick<StorageEntry, "path" | "modified">,
+): number {
+  const byModified = second.modified - first.modified
+  if (byModified !== 0) return byModified
+  return first.path < second.path ? -1 : first.path > second.path ? 1 : 0
 }
