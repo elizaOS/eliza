@@ -1,0 +1,66 @@
+// spec/os/android/secureStore.md, "The app view names only slots its consumer policy opens to it, and never a delegation slot"; spec/os/android/secureStore.md, "A compare-and-exchange changes a slot only when it holds exactly the expected value"; spec/os/android/secureStore.md, "A write is acknowledged only after it reads back exactly, and a removal only after every file of the slot is gone"
+
+const secureStoreWords: ReadonlyMap<string, ReadonlyMap<string, string>> = new Map([
+  ["outcome", new Map([
+    ["written", "Written"],
+    ["removed", "Removed"],
+    ["conflict", "Conflict"],
+    ["capacity_refused", "CapacityRefused"],
+    ["refused", "Refused"],
+    ["failed", "Failed"],
+    ["unconfirmed", "Unconfirmed"],
+  ])],
+  ["error", new Map([
+    ["not_found", "not_found"],
+    ["unreadable", "unreadable"],
+    ["denied", "denied"],
+    ["unavailable", "unavailable"],
+    ["conflict", "conflict"],
+    ["storage_full", "storage_full"],
+    ["native_error", "native_error"],
+    ["unconfirmed", "unconfirmed"],
+  ])],
+  ["backend", new Map([
+    ["android_keystore", "android_keystore"],
+    ["unavailable", "unavailable"],
+  ])],
+  ["accessibility", new Map([
+    ["credential_encrypted_device_only", "credential_encrypted_device_only"],
+    ["unavailable", "unavailable"],
+  ])],
+  ["accessGroup", new Map([
+    ["app_only", "app_only"],
+  ])],
+])
+
+function trimmedSecureStoreWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+}
+
+function foldedSecureStoreWord(trimmed: string): string {
+  return trimmed
+    .replace(/([a-z])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+}
+
+export function readSecureStoreWord(key: string, value: unknown): string {
+  const trimmed = trimmedSecureStoreWord(value)
+  return secureStoreWords.get(key)?.get(foldedSecureStoreWord(trimmed)) ?? trimmed
+}
+
+export function readSecureStoreReplyWords(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => readSecureStoreReplyWords(item))
+  if (typeof value !== "object" || value === null) return value
+  const reply: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(value)) {
+    reply[key] = typeof item === "string" && secureStoreWords.has(key)
+      ? readSecureStoreWord(key, item)
+      : readSecureStoreReplyWords(item)
+  }
+  return reply
+}

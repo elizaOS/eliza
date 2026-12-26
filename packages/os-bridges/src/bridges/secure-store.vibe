@@ -1,8 +1,10 @@
 // spec/os/android/secureStore.md, "The app view names only slots its consumer policy opens to it, and never a delegation slot"; spec/os/android/secureStore.md, "A compare-and-exchange changes a slot only when it holds exactly the expected value"; spec/os/android/secureStore.md, "A write is acknowledged only after it reads back exactly, and a removal only after every file of the slot is gone"
 import { nativeReply, settled } from "./bridge.vibe"
 import type { ElizaSecureStorePlugin } from "./definitions/secure-store.ts"
+import { readSecureStoreReplyWords } from "./secure-store-words.vibe"
 
 export type * from "./definitions/secure-store.ts"
+export * from "./secure-store-words.vibe"
 
 module capacitor {
   import { registerPlugin } from "@capacitor/core"
@@ -54,10 +56,10 @@ const Status = Schema.Union([
 
 export function secureStoreClient(plugin: ElizaSecureStorePlugin = secureStorePlugin(), name = "ElizaSecureStore"): ElizaSecureStorePlugin {
   return {
-    get: (options) => settled(nativeReply(name, "get", Read, () => plugin.get(options))),
-    set: (options) => settled(nativeReply(name, "set", Result, () => plugin.set(options))),
-    remove: (options) => settled(nativeReply(name, "remove", Result, () => plugin.remove(options))),
-    compareAndExchange: (options) => settled(nativeReply(name, "compareAndExchange", Result, () => plugin.compareAndExchange(options))),
-    status: () => settled(nativeReply(name, "status", Status, () => plugin.status())),
+    get: (options) => settled(nativeReply(name, "get", Read, () => plugin.get(options).then(readSecureStoreReplyWords))),
+    set: (options) => settled(nativeReply(name, "set", Result, () => plugin.set(options).then(readSecureStoreReplyWords))),
+    remove: (options) => settled(nativeReply(name, "remove", Result, () => plugin.remove(options).then(readSecureStoreReplyWords))),
+    compareAndExchange: (options) => settled(nativeReply(name, "compareAndExchange", Result, () => plugin.compareAndExchange(options).then(readSecureStoreReplyWords))),
+    status: () => settled(nativeReply(name, "status", Status, () => plugin.status().then(readSecureStoreReplyWords))),
   }
 }

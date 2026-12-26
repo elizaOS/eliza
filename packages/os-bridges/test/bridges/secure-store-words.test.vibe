@@ -1,0 +1,144 @@
+// spec/os/android/secureStore.md, "Story: Persist a value without losing a newer edit"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../../src/bridges/bridge.vibe"
+import {
+  readSecureStoreReplyWords,
+  readSecureStoreWord,
+  secureStoreClient,
+} from "../../src/bridges/secure-store.vibe"
+
+module android {
+  import type { ElizaSecureStorePlugin } from "../../src/bridges/definitions/secure-store.ts"
+
+  /** @throws {never} */
+  export function respelledSlots(replies: Map<string, string>): ElizaSecureStorePlugin {
+    const reply = (method: string) => JSON.parse(replies.get(method) ?? "{}")
+    return {
+      get: async () => reply("get"),
+      set: async () => reply("set"),
+      remove: async () => reply("remove"),
+      compareAndExchange: async () => reply("compareAndExchange"),
+      status: async () => reply("status"),
+    }
+  }
+}
+import { respelledSlots } from android
+
+effect function failure(call: () => Promise<unknown>) {
+  const { cause } = try flip(tryPromise(() => call()))
+  return cause instanceof MalformedReply ? `malformed ${cause.method}` : cause
+}
+
+it.live('One reader for the words secure-store replies carry (spec/os/android/secureStore.md, "Story: Persist a value without losing a newer edit"; spec/os/android/secureStore.md, "A compare-and-exchange changes a slot only when it holds exactly the expected value"; spec/os/android/secureStore.md, "A write is acknowledged only after it reads back exactly, and a removal only after every file of the slot is gone")', () => effect {
+  for (const [key, written, word] of [
+    ["outcome", "written", "Written"],
+    ["outcome", "REMOVED", "Removed"],
+    ["outcome", "conflict", "Conflict"],
+    ["outcome", "capacity-refused", "CapacityRefused"],
+    ["outcome", "Refused", "Refused"],
+    ["outcome", "FAILED", "Failed"],
+    ["outcome", "unconfirmed", "Unconfirmed"],
+    ["error", "NotFound", "not_found"],
+    ["error", "UNREADABLE", "unreadable"],
+    ["error", "Denied", "denied"],
+    ["error", "Unavailable", "unavailable"],
+    ["error", "CONFLICT", "conflict"],
+    ["error", "storageFull", "storage_full"],
+    ["error", "native-error", "native_error"],
+    ["error", "Unconfirmed", "unconfirmed"],
+    ["backend", "AndroidKeystore", "android_keystore"],
+    ["backend", "UNAVAILABLE", "unavailable"],
+    ["accessibility", "credentialEncryptedDeviceOnly", "credential_encrypted_device_only"],
+    ["accessibility", "Unavailable", "unavailable"],
+    ["accessGroup", "appOnly", "app_only"],
+    ["outcome", " Written ", "Written"],
+    ["error", "storage full", "storage_full"],
+  ] as const) {
+    assert.strictEqual(readSecureStoreWord(key, written), word, `${key} ${written}`)
+  }
+  for (const [key, word] of [
+    ["outcome", "Written"],
+    ["outcome", "CapacityRefused"],
+    ["outcome", "Unconfirmed"],
+    ["error", "not_found"],
+    ["error", "conflict"],
+    ["error", "unconfirmed"],
+    ["backend", "android_keystore"],
+    ["accessibility", "credential_encrypted_device_only"],
+    ["accessGroup", "app_only"],
+    ["outcome", "Saved"],
+    ["error", "rainbow"],
+    ["backend", "keychain"],
+    ["value", "Written"],
+    ["error", ""],
+  ] as const) {
+    assert.strictEqual(readSecureStoreWord(key, word), word, `${key} ${word}`)
+  }
+  assert.strictEqual(readSecureStoreWord("outcome", undefined), "")
+  assert.strictEqual(readSecureStoreWord("error", 503), "")
+  assert.strictEqual(readSecureStoreWord("backend", null), "")
+
+  assert.deepStrictEqual(
+    readSecureStoreReplyWords({
+      ok: false,
+      error: "CONFLICT",
+      outcome: "conflict",
+      value: "Written not_found app_only",
+      key: "draft",
+    }),
+    {
+      ok: false,
+      error: "conflict",
+      outcome: "Conflict",
+      value: "Written not_found app_only",
+      key: "draft",
+    },
+  )
+  assert.deepStrictEqual(readSecureStoreReplyWords([{ outcome: "written" }]), [{ outcome: "Written" }])
+  assert.strictEqual(readSecureStoreReplyWords("Written"), "Written")
+  assert.strictEqual(readSecureStoreReplyWords(null), null)
+
+  const replies = new Map<string, string>([
+    ["get", '{"ok":true,"value":"Written not_found app_only"}'],
+    ["set", '{"ok":true,"outcome":"written"}'],
+    ["remove", '{"ok":true,"outcome":"REMOVED"}'],
+    ["compareAndExchange", '{"ok":false,"error":"CONFLICT","outcome":"conflict"}'],
+    ["status", '{"ok":true,"available":true,"backend":"AndroidKeystore","accessibility":"credentialEncryptedDeviceOnly","synchronized":false,"accessGroup":"appOnly"}'],
+  ])
+  const store = secureStoreClient(respelledSlots(replies), "TestSecureStore")
+  assert.deepStrictEqual(try promise(() => store.get({ key: "draft" })), { ok: true, value: "Written not_found app_only" })
+  assert.deepStrictEqual(try promise(() => store.set({ key: "draft", value: "{}" })), { ok: true, outcome: "Written" })
+  assert.deepStrictEqual(try promise(() => store.remove({ key: "draft" })), { ok: true, outcome: "Removed" })
+  assert.deepStrictEqual(
+    try promise(() => store.compareAndExchange({ key: "draft", expected: "{}", value: null })),
+    { ok: false, error: "conflict", outcome: "Conflict" },
+  )
+  assert.deepStrictEqual(try promise(() => store.status()), {
+    ok: true,
+    available: true,
+    backend: "android_keystore",
+    accessibility: "credential_encrypted_device_only",
+    synchronized: false,
+    accessGroup: "app_only",
+  })
+
+  replies.set("get", '{"ok":false,"error":"NotFound"}')
+  assert.deepStrictEqual(try promise(() => store.get({ key: "missing" })), { ok: false, error: "not_found" })
+  replies.set("set", '{"ok":false,"error":"storageFull","outcome":"capacity-refused"}')
+  assert.deepStrictEqual(try promise(() => store.set({ key: "draft", value: "{}" })), { ok: false, error: "storage_full", outcome: "CapacityRefused" })
+  replies.set("status", '{"ok":false,"available":false,"error":"UNAVAILABLE","backend":"Unavailable","accessibility":"unavailable","synchronized":false,"accessGroup":"APP-ONLY"}')
+  assert.deepStrictEqual(try promise(() => store.status()), {
+    ok: false,
+    available: false,
+    error: "unavailable",
+    backend: "unavailable",
+    accessibility: "unavailable",
+    synchronized: false,
+    accessGroup: "app_only",
+  })
+
+  replies.set("set", '{"ok":true,"outcome":"Saved"}')
+  assert.strictEqual(try failure(() => store.set({ key: "draft", value: "{}" })), "malformed set")
+  replies.set("get", '{"ok":false,"error":"rainbow"}')
+  assert.strictEqual(try failure(() => store.get({ key: "draft" })), "malformed get")
+})
