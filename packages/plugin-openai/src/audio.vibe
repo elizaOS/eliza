@@ -124,6 +124,47 @@ function matchBytes(buffer: Uint8Array, offset: number, expected: readonly numbe
   return true
 }
 
+function ebmlVintLength(first: number): number {
+  let length = 1
+  let mask = 0x80
+  while (length <= 8 && (first & mask) === 0) {
+    length += 1
+    mask >>= 1
+  }
+  return length
+}
+
+function isWebmBytes(buffer: Uint8Array): boolean {
+  if (!matchBytes(buffer, 0, WEBM_EBML)) return false
+  let offset = WEBM_EBML.length
+  if (offset >= buffer.length) return false
+  const headerSizeLength = ebmlVintLength(buffer[offset] ?? 0)
+  if (headerSizeLength > 8 || offset + headerSizeLength > buffer.length) return false
+  let headerSize = (buffer[offset] ?? 0) & (0xff >> headerSizeLength)
+  for (let i = 1; i < headerSizeLength; i++) headerSize = headerSize * 256 + (buffer[offset + i] ?? 0)
+  offset += headerSizeLength
+  const headerEnd = Math.min(buffer.length, offset + headerSize)
+  while (offset < headerEnd) {
+    const idLength = ebmlVintLength(buffer[offset] ?? 0)
+    if (idLength > 4 || offset + idLength > headerEnd) return false
+    let id = 0
+    for (let i = 0; i < idLength; i++) id = id * 256 + (buffer[offset + i] ?? 0)
+    offset += idLength
+    if (offset >= headerEnd) return false
+    const sizeLength = ebmlVintLength(buffer[offset] ?? 0)
+    if (sizeLength > 8 || offset + sizeLength > headerEnd) return false
+    let size = (buffer[offset] ?? 0) & (0xff >> sizeLength)
+    for (let i = 1; i < sizeLength; i++) size = size * 256 + (buffer[offset + i] ?? 0)
+    offset += sizeLength
+    if (offset + size > headerEnd) return false
+    if (id === 0x4282) {
+      return size === 4 && matchBytes(buffer, offset, [0x77, 0x65, 0x62, 0x6d])
+    }
+    offset += size
+  }
+  return false
+}
+
 export function detectAudioMimeType(buffer: Uint8Array): AudioMimeType {
   if (buffer.length < MIN_DETECTION_BUFFER_SIZE) return "application/octet-stream"
   if (matchBytes(buffer, 0, WAV_HEADER) && matchBytes(buffer, 8, WAV_ID)) return "audio/wav"
@@ -135,7 +176,7 @@ export function detectAudioMimeType(buffer: Uint8Array): AudioMimeType {
   if (matchBytes(buffer, 0, OGG_HEADER)) return "audio/ogg"
   if (matchBytes(buffer, 0, FLAC_HEADER)) return "audio/flac"
   if (matchBytes(buffer, 4, FTYP_HEADER)) return "audio/mp4"
-  if (matchBytes(buffer, 0, WEBM_EBML)) return "audio/webm"
+  if (isWebmBytes(buffer)) return "audio/webm"
   logger.debug("[OpenAI] Could not detect audio format from buffer; using generic binary type")
   return "application/octet-stream"
 }
