@@ -35,6 +35,16 @@ const STATIC_X_IDENTITY_TEXT = `\`\`\`json\n${JSON.stringify(STATIC_X_IDENTITY)}
 const STATIC_X_IDENTITY_DISCOVERY =
   "X(capabilities): ops=post|reply|quote|dm|engage|read|status, maxPost=280, maxQuoteFirst=256, maxDm=10000"
 
+function cleanHandle(username: string): string {
+  return username.trim().replace(/^@+/u, "").trim()
+}
+
+function namedId(value: unknown): string | undefined {
+  if (typeof value === "string" && value.trim() !== "") return value.trim()
+  if (typeof value === "number" && Number.isFinite(value)) return String(value)
+  return undefined
+}
+
 export const xIdentityProvider: Provider = defineProvider(xIdentityProviderInstance, {
   description:
     "Static X (Twitter) connector capabilities, auth modes, weighted length limits, and supported operations.",
@@ -48,7 +58,7 @@ export const xIdentityProvider: Provider = defineProvider(xIdentityProviderInsta
       text: STATIC_X_IDENTITY_TEXT,
       discoveryText: STATIC_X_IDENTITY_DISCOVERY,
       referenceBodyDeferred: true,
-      data: { ...STATIC_X_IDENTITY },
+      data: structuredClone(STATIC_X_IDENTITY),
     }
   },
 })
@@ -70,11 +80,18 @@ export const xContextProvider: Provider = defineProvider(xContextProviderInstanc
       mode: s.authMode,
       ok: s.configured,
       connected: s.connected,
-      ...(s.profile ? { handle: `@${s.profile.username}`, userId: s.profile.id } : {}),
+      ...(s.profile
+        ? {
+            ...(cleanHandle(s.profile.username) === ""
+              ? {}
+              : { handle: `@${cleanHandle(s.profile.username)}` }),
+            userId: s.profile.id,
+          }
+        : {}),
       dryRun: s.dryRun,
       dm: s.dmPolicy,
       backoff: s.rateLimitBackoffSec,
-      caps: s.capabilities.filter((c) => c.available).map((c) => c.capability),
+      caps: [...new Set(s.capabilities.filter((c) => c.available).map((c) => c.capability))],
     }))
     const status = statuses[0] ?? (await service.getAccountStatus())
     if (!status.configured) return { text: "" }
@@ -87,13 +104,13 @@ export const xContextProvider: Provider = defineProvider(xContextProviderInstanc
       dmRows = dms
         .flatMap((m) => {
           const meta = (m.content.metadata ?? {}) as Record<string, unknown>
-          const id = typeof meta.dmEventId === "string" ? meta.dmEventId : String(m.id ?? "")
+          const id = namedId(meta.dmEventId) ?? namedId(m.id) ?? ""
           if (!id || seen.has(id)) return []
           seen.add(id)
           return [
             {
               id,
-              from: typeof meta.senderId === "string" ? meta.senderId : "unknown",
+              from: namedId(meta.senderId) ?? "unknown",
               t: truncateWellFormed((m.content.text ?? "").replace(/\s+/gu, " ").trim(), 140),
             },
           ]
