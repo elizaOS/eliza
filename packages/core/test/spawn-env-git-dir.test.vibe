@@ -1,0 +1,31 @@
+// spec/core/security.md, "A spawned process never inherits a blocked environment key"
+import { assert, it } from "@effect/vitest"
+import {
+  isBlockedSpawnEnvKey,
+  sanitizeSpawnEnv,
+} from "../src/security/spawn-env-policy.vibe"
+
+it('spawn-env-policy blocks the GIT_* keys that point git at another repository, index or object store (spec/core/security.md, "A spawned process never inherits a blocked environment key")', () => {
+  assert.deepStrictEqual(
+    [
+      isBlockedSpawnEnvKey("GIT_DIR"),
+      isBlockedSpawnEnvKey("GIT_WORK_TREE"),
+      isBlockedSpawnEnvKey("GIT_COMMON_DIR"),
+      isBlockedSpawnEnvKey("GIT_INDEX_FILE"),
+      isBlockedSpawnEnvKey("GIT_OBJECT_DIRECTORY"),
+      isBlockedSpawnEnvKey("GIT_ALTERNATE_OBJECT_DIRECTORIES"),
+      isBlockedSpawnEnvKey("GIT_NAMESPACE"),
+      isBlockedSpawnEnvKey("git_dir"),
+      isBlockedSpawnEnvKey("GIT_AUTHOR_NAME"),
+      isBlockedSpawnEnvKey("GIT_COMMITTER_EMAIL"),
+    ],
+    [true, true, true, true, true, true, true, true, false, false],
+  )
+
+  const sanitized = sanitizeSpawnEnv({
+    GIT_DIR: "/tmp/other/.git",
+    GIT_WORK_TREE: "/tmp/other",
+    GIT_AUTHOR_NAME: "Eliza",
+  })
+  assert.deepStrictEqual(Object.keys(sanitized), ["GIT_AUTHOR_NAME"])
+})
