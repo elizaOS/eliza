@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { searchKeylessWeb } from "../src/keyless-web-search.vibe"
+
+const okFetch = async () =>
+  Response.json({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "ok" }] } })
+
+it("an unusable timeout or byte cap falls back to the stated bound", async () => {
+  const nanTimeout = await searchKeylessWeb("q", { fetchImpl: okFetch, timeoutMs: Number.NaN })
+  assert.strictEqual(nanTimeout?.text, "ok")
+  const infiniteTimeout = await searchKeylessWeb("q", { fetchImpl: okFetch, timeoutMs: Number.POSITIVE_INFINITY })
+  assert.strictEqual(infiniteTimeout?.text, "ok")
+  const nanCap = await searchKeylessWeb("q", { fetchImpl: okFetch, maxResponseBytes: Number.NaN })
+  assert.strictEqual(nanCap?.text, "ok")
+})
