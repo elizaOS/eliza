@@ -1,0 +1,27 @@
+import { assert, describe, it } from "@effect/vitest"
+import { activityCollectorMachine, parseCollectorLine, startActivityCollector, stopActivityCollector } from "../src/index.vibe"
+
+describe("parseCollectorLine blank-rendering window title", () => {
+  it.effect("publishes no collector line under a window title that renders as nothing", effect () => {
+    provide activityCollectorMachine() {
+      const started = try startActivityCollector("MacCollector", true)
+      const blank = try parseCollectorLine('{"ts":1714000000000,"event":"activate","bundleId":"com.apple.Safari","appName":"Safari","windowTitle":"\\u200b"}', started.generation)
+      const titled = try parseCollectorLine('{"ts":1714000000000,"event":"activate","bundleId":"com.apple.Safari","appName":"Safari","windowTitle":"News"}', started.generation)
+      const wordJoiner = try parseCollectorLine('{"ts":1714000000000,"event":"activate","bundleId":"com.apple.Safari","appName":"Safari","windowTitle":"\\u2060"}', started.generation)
+      const control = try parseCollectorLine('{"ts":1714000000000,"event":"activate","bundleId":"com.apple.Safari","appName":"Safari","windowTitle":"\\u0001"}', started.generation)
+      const nel = try parseCollectorLine('{"ts":1714000000000,"event":"activate","bundleId":"com.apple.Safari","appName":"Safari","windowTitle":"\\u0085"}', started.generation)
+      const noncharacter = try parseCollectorLine('{"ts":1714000000000,"event":"activate","bundleId":"com.apple.Safari","appName":"Safari","windowTitle":"\\ufffe"}', started.generation)
+      const loneSurrogate = try parseCollectorLine('{"ts":1714000000000,"event":"activate","bundleId":"com.apple.Safari","appName":"Safari","windowTitle":"\\ud800"}', started.generation)
+      try stopActivityCollector()
+      try Effect.try(() => {
+        assert.strictEqual(Option.isNone(blank), true)
+        assert.strictEqual(Option.isSome(titled), true)
+        assert.strictEqual(Option.isNone(wordJoiner), true)
+        assert.strictEqual(Option.isNone(control), true)
+        assert.strictEqual(Option.isNone(nel), true)
+        assert.strictEqual(Option.isNone(noncharacter), true)
+        assert.strictEqual(Option.isNone(loneSurrogate), true)
+      })
+    }
+  })
+})
