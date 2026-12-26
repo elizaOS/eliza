@@ -16,6 +16,10 @@ export const DEFAULT_SPEAKER_LEASE_MS = 180_000
 export const DEFAULT_BOT_REPLY_BUDGET = 1
 export const DISCORD_COORDINATION_AUDIT_SCOPE = "discord:coordination.audit"
 
+export function boundedRecentReceiptsLimit(value: number | undefined): number {
+  return value === undefined || Number.isNaN(value) ? 20 : value
+}
+
 export interface GroupCoordinationConfig {
   readonly enabled: boolean
   readonly leaseMs: number
@@ -198,6 +202,6 @@ export class DiscordGroupCoordinator {
   }
 
   recentReceipts(limit = 20): readonly CoordinationReceipt[] {
-    return this.receipts.slice(-Math.max(1, limit))
+    return this.receipts.slice(-Math.max(1, boundedRecentReceiptsLimit(limit)))
   }
 }

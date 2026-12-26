@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedRecentReceiptsLimit } from "../src/coordination.vibe"
+
+it("a NaN recent-receipts limit reads as the default instead of returning every receipt", () => {
+  assert.strictEqual(boundedRecentReceiptsLimit(Number.NaN), 20)
+  assert.strictEqual(boundedRecentReceiptsLimit(undefined), 20)
+  assert.strictEqual(boundedRecentReceiptsLimit(5), 5)
+  assert.strictEqual(Array.from({ length: 30 }).slice(-Math.max(1, boundedRecentReceiptsLimit(Number.NaN))).length, 20)
+})
