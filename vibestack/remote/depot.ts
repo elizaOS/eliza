@@ -59,9 +59,13 @@ export type DepotPaths = ReturnType<typeof depotPaths>;
 export const slugOf = (dir: string) => dir.split("/").join("~");
 
 /** The worktree-relative directory a pool slug names; null for one that could leave the worktree, lies under node_modules or a hidden directory, or is not a spec cache. */
+export function slugSegmentWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
+}
+
 export function dirOfSlug(slug: string): string | null {
   const parts = slug.split("~");
-  const safe = parts.every((part) => part !== "" && !part.includes("/") && specPathPart(part));
+  const safe = parts.every((part) => slugSegmentWritten(part) && !part.includes("/") && specPathPart(part));
   return safe && parts.includes(".spec-cache") ? parts.join("/") : null;
 }
 
