@@ -297,7 +297,10 @@ effect function metered(context: RouteContext, entered: Entered, call: Call): Ti
   }
   const ticket = opened.ticket
   const dispatchedAt = try Clock.currentTimeMillis
-  const reply = try call.run
+  const reply = try Effect.onInterrupt(call.run, () => Effect.ignore(effect {
+    const settledAt = try Clock.currentTimeMillis
+    try settleAndRecord(ticket.key, { kind: "unknown" }, "lost", undefined, settledAt, !ticket.hold.sponsored)
+  }))
   const now = try Clock.currentTimeMillis
   const outcome = outcomeOf(reply)
   const keep: KeptAnswer | undefined = !keepsAnswer(call.op, outcome) ? undefined
