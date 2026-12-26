@@ -1,0 +1,54 @@
+// spec/inbox/failures.md, "A failure is classified by the client's own refusal first, then by being offline, then by Cloud's code and status"
+//
+// One reader for the failure words the inbox client classifies
+// by: the MailProtocolFailed code ("invalid-response" or
+// "http"), the Cloud reason it carries (google_reauth_required,
+// stale_revision, not_found), the failure-kind words
+// failureSaysNothingChanged and failureMayHaveLanded are asked
+// about (offline, revoked, stale, gone, unavailable, refused,
+// rejected), the read/operation context a failure is classified
+// in, and the AttachmentRefused tag a refusal is recognised by.
+// Each site read those words exactly as written, so a refusal
+// spelled "google-reauth-required", "StaleRevision",
+// " invalid response " or "NOT FOUND" reached the classifier
+// under a name it does not know and classified as some other
+// failure than the reauth, stale or gone state it named, and a
+// context spelled "Read" classified as an operation. Those
+// words are now read once, here, folded for case, camel-case
+// humps, padding and separators before any comparison. Only a
+// spelling of a word the client already knows reads as that
+// word: an unknown code, reason or kind is returned trimmed but
+// otherwise exactly as written, no synonym is widened in, and
+// the HTTP status that travels with the words stays exact and
+// untouched.
+
+const inboxFailureWords: ReadonlyMap<string, string> = new Map([
+  ["invalid_response", "invalid-response"],
+  ["http", "http"],
+  ["google_reauth_required", "google_reauth_required"],
+  ["stale_revision", "stale_revision"],
+  ["not_found", "not_found"],
+  ["offline", "offline"],
+  ["revoked", "revoked"],
+  ["stale", "stale"],
+  ["gone", "gone"],
+  ["unavailable", "unavailable"],
+  ["refused", "refused"],
+  ["rejected", "rejected"],
+  ["read", "read"],
+  ["operation", "operation"],
+  ["attachment_refused", "AttachmentRefused"],
+])
+
+export function readInboxFailureWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return inboxFailureWords.get(folded) ?? trimmed
+}

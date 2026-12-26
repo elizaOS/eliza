@@ -3,6 +3,7 @@ import {
   changeMayHaveLanded, changeSaysNothingChanged, classifyFailure, disconnectOutcome,
   type CloudCode, type DisconnectOutcome, type FailureKind, type FailureSource, type ReadBack,
 } from "../../gen/inbox__failures.effect.vibe"
+import { readInboxFailureWord } from "./failure-words.vibe"
 import type { GmailAccount } from "./types.vibe"
 
 export error MailProtocolFailed { code: "invalid-response" | "http"; status: number; reason: string }
@@ -31,35 +32,37 @@ const cloudCodes: ReadonlyMap<string, CloudCode> = new Map<string, CloudCode>([
 ])
 
 export function attachmentRefused(error: unknown): error is AttachmentRefused {
-  return error instanceof AttachmentRefused || (typeof error === "object" && error !== null && "_tag" in error && error._tag === "AttachmentRefused")
+  return error instanceof AttachmentRefused || (typeof error === "object" && error !== null && "_tag" in error && readInboxFailureWord(error._tag) === "AttachmentRefused")
 }
 
 export function protocolFailure(error: unknown): { readonly code: "invalid-response" | "http"; readonly status: number; readonly reason?: string } | null {
   if (!(error instanceof MailProtocolFailed)) return null
-  return { code: error.code, status: error.status, ...(error.reason === "" ? {} : { reason: error.reason }) }
+  const reason = readInboxFailureWord(error.reason)
+  return { code: readInboxFailureWord(error.code) as "invalid-response" | "http", status: error.status, ...(reason === "" ? {} : { reason }) }
 }
 
 function sourceOf(error: unknown): FailureSource {
   if (attachmentRefused(error)) return { tag: "AttachmentRefusal" }
   if (error instanceof MailProtocolFailed) {
-    if (error.code === "invalid-response") return { tag: "UnreadableAnswer" }
-    return { tag: "CloudRefusal", status: error.status, code: error.reason === "" ? "NoCloudCode" : cloudCodes.get(error.reason) ?? "OtherCode" }
+    if (readInboxFailureWord(error.code) === "invalid-response") return { tag: "UnreadableAnswer" }
+    const reason = readInboxFailureWord(error.reason)
+    return { tag: "CloudRefusal", status: error.status, code: reason === "" ? "NoCloudCode" : cloudCodes.get(reason) ?? "OtherCode" }
   }
   if (error instanceof MailUnreachable) return { tag: "ConnectionLost" }
   return { tag: "OtherFault" }
 }
 
 export function classifyGmailFailure(error: unknown, context: GmailFailureContext, online: boolean): GmailFailureKind {
-  return kindNames[classifyFailure(sourceOf(error), context === "read" ? "ReadContext" : "OperationContext", online)]
+  return kindNames[classifyFailure(sourceOf(error), readInboxFailureWord(context) === "read" ? "ReadContext" : "OperationContext", online)]
 }
 
 export function failureSaysNothingChanged(kind: GmailFailureKind): boolean {
-  const modelled = kindOfName.get(kind)
+  const modelled = kindOfName.get(readInboxFailureWord(kind))
   return modelled !== undefined && changeSaysNothingChanged(modelled)
 }
 
 export function failureMayHaveLanded(kind: GmailFailureKind): boolean {
-  const modelled = kindOfName.get(kind)
+  const modelled = kindOfName.get(readInboxFailureWord(kind))
   return modelled !== undefined && changeMayHaveLanded(modelled)
 }
 
