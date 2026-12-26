@@ -165,11 +165,27 @@ export effect function makeDeviceDirectory(
   }
 }
 
+// eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+const reviewedIdentityStrip = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0600-\u0605\u06dd\u070f\u08e2\u{13430}-\u{13438}\u{1bca0}-\u{1bca3}\u{1d173}-\u{1d17a}]/gu
+
 function batchRequest(input: DeviceRootRequest & { readonly paths: readonly string[]; readonly reviewed?: readonly string[] }) {
   return {
     paths: input.paths,
     ...(input.volume === undefined ? {} : { volume: input.volume }),
-    ...(input.reviewed === undefined ? {} : { reviewed: input.reviewed }),
+    ...(input.reviewed === undefined ? {} : {
+      // A reviewed identity is canonicalised only when its cleaned form
+      // matches a target path's cleaned form; otherwise it is sent raw so
+      // it cannot silently match a different clean-named file than the
+      // one that was reviewed. Paths themselves are never rewritten.
+      reviewed: input.reviewed.map((identity) => {
+        const cleaned = identity.replace(reviewedIdentityStrip, "").trim()
+        // Send the exact target path verbatim, so a native exact-match
+        // confirms the file actually being changed; a cleaned identity
+        // that matches no path is sent raw and confirms nothing.
+        const exact = input.paths.find((path) => path.replace(reviewedIdentityStrip, "").trim() === cleaned)
+        return exact ?? identity
+      }),
+    }),
   }
 }
 
