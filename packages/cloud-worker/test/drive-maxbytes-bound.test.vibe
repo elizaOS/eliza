@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedDriveMaxBytes } from "../src/services/google/drive-http.vibe"
+
+it("NaN response maximum falls back to the default", () => {
+  assert.strictEqual(boundedDriveMaxBytes(Number.NaN, 4_194_304), 4_194_304)
+  assert.strictEqual(boundedDriveMaxBytes(Number.POSITIVE_INFINITY, 4_194_304), 4_194_304)
+  assert.strictEqual(boundedDriveMaxBytes(undefined, 4_194_304), 4_194_304)
+  assert.strictEqual(boundedDriveMaxBytes(1024, 4_194_304), 1024)
+})
