@@ -4,6 +4,7 @@ import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { filesClient, type ElizaFilesPlugin, type FileOutcomeRow } from "@elizaos/os-bridges"
 import { decodeFilesOperation, type FilesAgentOperation } from "../src/contract.vibe"
 import { fittedSize, imageAdmitted, pageSetAdmitted } from "../src/documents/images.vibe"
+import { inCategory, mimeFromName } from "../src/storage/model.vibe"
 import {
   type FilesAnswers, type FilesCategoryGroups, type FilesTrashing,
   FileHandles, FilesBrowsing, FilesChange, FilesDestination, FilesItems, FilesPreview, FilesRecent, FilesScreenHost, FilesSearch, FilesTrash, FilesTrashFacts,
@@ -744,4 +745,14 @@ it.effect('Refuse an image before it can exhaust the device (spec/files/images.m
     fittedSize(4096, 2048),
     fittedSize(640, 480),
   ], [true, false, false, false, true, false, false, false, { width: 2048, height: 1024 }, { width: 640, height: 480 }])
+})
+
+it('recognize common image, video, audio and ebook extensions by name (spec/files/screen/index.md, "Story: Browse my storage")', () => {
+  assert.deepStrictEqual(
+    ["logo.svg", "photo.avif", "scan.tiff", "icon.bmp", "clip.avi", "song.aiff", "book.epub"].map(mimeFromName),
+    ["image/svg+xml", "image/avif", "image/tiff", "image/bmp", "video/x-msvideo", "audio/aiff", "application/epub+zip"],
+  )
+  assert.isTrue(inCategory("images", { path: "Pictures/logo.svg", directory: false, mimeType: mimeFromName("logo.svg") }))
+  assert.isTrue(inCategory("videos", { path: "Movies/clip.avi", directory: false, mimeType: mimeFromName("clip.avi") }))
+  assert.isTrue(inCategory("audio", { path: "Music/song.aiff", directory: false, mimeType: mimeFromName("song.aiff") }))
 })
