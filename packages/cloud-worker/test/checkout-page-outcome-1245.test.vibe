@@ -1,0 +1,11 @@
+// spec/cloud/returnPages.md, "Story: Tell a payer the checkout ended"
+import { assert, it } from "@effect/vitest"
+import { pageFile } from "../src/pages/forward-script.vibe"
+
+it("a checkout page counts however its outcome is spelled", () => {
+  assert.strictEqual(pageFile({ kind: "checkoutOutcome", outcome: "paid" }), "checkout-outcome.paid.html")
+  assert.strictEqual(pageFile({ kind: "checkoutOutcome", outcome: " Paid " } as never), "checkout-outcome.paid.html")
+  assert.strictEqual(pageFile({ kind: " CheckoutOutcome ", outcome: "CANCELED" } as never), "checkout-outcome.canceled.html")
+  assert.strictEqual(pageFile({ kind: "returnToApp", purpose: "connect" } as never), "return-to-app.html")
+  assert.strictEqual(pageFile({ kind: "returnToAppConnected" }), "return-to-app.connected.html")
+})

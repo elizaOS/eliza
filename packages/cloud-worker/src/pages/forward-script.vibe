@@ -17,13 +17,18 @@ export const pageSlots = {
 export type PageSlot = keyof typeof pageSlots
 
 export const pageFile = (template: PageTemplate): string => {
-  switch (template.kind) {
-    case "returnToApp":
-      return "return-to-app.html"
-    case "returnToAppConnected":
+  const kind = typeof template?.kind === "string" ? template.kind.trim().toLowerCase() : ""
+  switch (kind) {
+    case "returntoappconnected":
       return "return-to-app.connected.html"
-    case "checkoutOutcome":
-      return `checkout-outcome.${template.outcome}.html`
+    case "checkoutoutcome": {
+      const outcome = (template as { readonly outcome?: unknown }).outcome
+      return typeof outcome === "string" && outcome.trim().toLowerCase() === "paid"
+        ? "checkout-outcome.paid.html"
+        : "checkout-outcome.canceled.html"
+    }
+    default:
+      return "return-to-app.html"
   }
 }
 
