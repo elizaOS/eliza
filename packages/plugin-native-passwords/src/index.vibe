@@ -6,6 +6,20 @@ export type { VaultAction, VaultAuthority, VaultPayload } from "../gen/nativePas
 import { createPasswordsClient, passwordsPlugin, secretFieldIn } from "@elizaos/os-bridges"
 import type { PasswordEditorInput, PasswordEditorResult, PasswordEntrySummary, PasswordsClient, PasswordsStatus } from "@elizaos/os-bridges"
 import { mayReturnVaultPayload, mayUseVault, type VaultAction, type VaultAuthority, type VaultPayload } from "../gen/nativePasswords.effect.vibe"
+import { publicVaultPayloadWord, vaultActionWord } from "./vault-words.vibe"
+
+export {
+  PUBLIC_VAULT_PAYLOAD_WORDS,
+  VAULT_ACTION_WORDS,
+  VAULT_PAYLOAD_WORDS,
+  publicVaultPayloadWord,
+  readVaultWord,
+  vaultActionWord,
+  vaultPayloadWord,
+  type PublicVaultPayloadWord,
+  type VaultActionWord,
+  type VaultPayloadWord,
+} from "./vault-words.vibe"
 
 export const ElizaPasswords = passwordsPlugin()
 
@@ -29,15 +43,23 @@ export effect function guardPublicVaultPayload<A>(
   kind: Exclude<VaultPayload, "PlaintextPassword">,
   value: A,
 ): A!VaultOperationRefused {
-  const payload: VaultPayload = secretFieldIn(value) ? "PlaintextPassword" : kind
+  const operationWord = vaultActionWord(operation)
+  if (operationWord === undefined) {
+    throw new VaultOperationRefused({ operation, reason: "authority" })
+  }
+  const kindWord = publicVaultPayloadWord(kind)
+  if (kindWord === undefined) {
+    throw new VaultOperationRefused({ operation: operationWord, reason: "plaintext-payload" })
+  }
+  const payload: VaultPayload = secretFieldIn(value) ? "PlaintextPassword" : kindWord
   if (!mayReturnVaultPayload(payload)) {
-    throw new VaultOperationRefused({ operation, reason: "plaintext-payload" })
+    throw new VaultOperationRefused({ operation: operationWord, reason: "plaintext-payload" })
   }
   return value
 }
 
 effect function requireVaultAuthority(authority: VaultAuthority, operation: VaultAction): void!VaultOperationRefused {
-  if (!mayUseVault(authority, operation)) {
+  if (vaultActionWord(operation) === undefined || !mayUseVault(authority, operation)) {
     throw new VaultOperationRefused({ operation, reason: "authority" })
   }
 }
