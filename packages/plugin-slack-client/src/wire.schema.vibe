@@ -47,31 +47,32 @@ export const SlackBlockContextElementWire = Schema.Union([
   SlackBlockImageElementWire,
 ])
 export const SlackBlockAccessoryWire = Schema.Union([SlackBlockButtonWire, SlackBlockImageElementWire])
+const BlockIdText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
 export const SlackBlockWire = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("header"), blockId: Schema.optionalKey(Text), text: Text }),
+  Schema.Struct({ type: Schema.Literal("header"), blockId: Schema.optionalKey(BlockIdText), text: Text }),
   Schema.Struct({
     type: Schema.Literal("section"),
-    blockId: Schema.optionalKey(Text),
+    blockId: Schema.optionalKey(BlockIdText),
     text: Schema.optionalKey(Text),
     fields: Schema.optionalKey(Schema.Array(Text)),
     accessory: Schema.optionalKey(SlackBlockAccessoryWire),
   }),
-  Schema.Struct({ type: Schema.Literal("divider"), blockId: Schema.optionalKey(Text) }),
+  Schema.Struct({ type: Schema.Literal("divider"), blockId: Schema.optionalKey(BlockIdText) }),
   Schema.Struct({
     type: Schema.Literal("context"),
-    blockId: Schema.optionalKey(Text),
+    blockId: Schema.optionalKey(BlockIdText),
     elements: Schema.Array(SlackBlockContextElementWire),
   }),
   Schema.Struct({
     type: Schema.Literal("image"),
-    blockId: Schema.optionalKey(Text),
+    blockId: Schema.optionalKey(BlockIdText),
     imageUrl: Text,
     altText: Text,
     title: Schema.optionalKey(Text),
   }),
   Schema.Struct({
     type: Schema.Literal("actions"),
-    blockId: Schema.optionalKey(Text),
+    blockId: Schema.optionalKey(BlockIdText),
     elements: Schema.Array(SlackBlockButtonWire),
   }),
 ])

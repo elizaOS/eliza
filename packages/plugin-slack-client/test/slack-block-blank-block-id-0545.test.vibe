@@ -1,0 +1,15 @@
+// spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
+import { assert, it } from "@effect/vitest"
+import { SlackBlockWire } from "../src/wire.schema.vibe"
+
+it("no Slack block is shown under a present block id of blanks", () => {
+  const decode = Schema.decodeUnknownOption(SlackBlockWire)
+  assert.isTrue(Option.isNone(decode({ type: "header", blockId: "", text: "Deploy" })))
+  assert.isTrue(Option.isNone(decode({ type: "section", blockId: "   ", text: "Done" })))
+  assert.isTrue(Option.isNone(decode({ type: "divider", blockId: "\t" })))
+  assert.isTrue(Option.isNone(decode({ type: "context", blockId: "", elements: [{ type: "text", text: "ci" }] })))
+  assert.isTrue(Option.isNone(decode({ type: "image", blockId: "  ", imageUrl: "https://example.com/cat.png", altText: "A cat" })))
+  assert.isTrue(Option.isNone(decode({ type: "actions", blockId: "", elements: [{ type: "button", actionId: "go", text: "Go" }] })))
+  assert.isTrue(Option.isSome(decode({ type: "divider" })))
+  assert.isTrue(Option.isSome(decode({ type: "header", blockId: "hdr1", text: "Deploy" })))
+})
