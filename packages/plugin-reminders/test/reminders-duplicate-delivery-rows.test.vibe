@@ -1,0 +1,40 @@
+// spec/reminders/index.md, "Story: Preserve a reminder and its escalation policy"
+import { assert, it } from "@effect/vitest"
+import { TestClock } from "effect/testing"
+import { overdueReminders } from "../src/index.vibe"
+import { reminderRecordsStore } from "../src/store.vibe"
+
+module node {
+  import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+  /** @throws {never} */
+  export function deliveriesDir(rows: unknown): string {
+    const dir = mkdtempSync(join(tmpdir(), "reminders-duplicate-deliveries-"))
+    mkdirSync(join(dir, "reminders"), { recursive: true })
+    writeFileSync(join(dir, "reminders", "deliveries.json"), JSON.stringify(rows))
+    return dir
+  }
+}
+import { deliveriesDir } from node
+
+it.effect('a saved delivery file that repeats a reminder yields one record for it, the first one saved (spec/reminders/index.md, "Story: Preserve a reminder and its escalation policy")', effect () => {
+  const dir = deliveriesDir([
+    { ownerId: "owner-1", reminderId: "rem-pending", scheduledAt: 1000, escalationAt: 2000, deliveryStatus: "ReminderPending", attempt: 0 },
+    { ownerId: "owner-1", reminderId: "rem-pending", scheduledAt: 1000, escalationAt: 2000, deliveryStatus: "ReminderPending", attempt: 1 },
+    { ownerId: "owner-1", reminderId: "rem-snoozed", scheduledAt: 1000, escalationAt: 2000, deliveryStatus: "ReminderSnoozed", attempt: 0 },
+    { ownerId: "owner-2", reminderId: "rem-pending", scheduledAt: 1000, escalationAt: 2000, deliveryStatus: "ReminderPending", attempt: 0 },
+  ])
+  try TestClock.setTime(2500)
+  const overdue = try effect {
+    provide reminderRecordsStore(dir) {
+      return (try overdueReminders("owner-1")).map((row) => ({ id: row.reminderId, attempt: row.attempt }))
+    }
+  }
+  try Effect.try(() => {
+    assert.deepStrictEqual(overdue, [
+      { id: "rem-pending", attempt: 0 },
+      { id: "rem-snoozed", attempt: 0 },
+    ])
+  })
+})
