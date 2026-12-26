@@ -1,0 +1,117 @@
+// spec/elizaCloud/index.md, "Story: See which configured Cloud models can answer my request"
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime, stringToUuid, type ServiceTypeName, type UUID } from "@elizaos/core"
+import {
+  ElizaCloudService,
+  elizaCloudServiceKey,
+  handleCloudImageGeneration,
+  handleCloudTextLarge,
+  plugin,
+} from "../src/index.vibe"
+
+module node {
+  import { createServer } from "node:http"
+
+  export interface LoopbackCloudServer {
+    readonly origin: string
+    readonly state: { chatBodies: string[]; imageBodies: string[] }
+    readonly close: () => Promise<void>
+  }
+
+  /** @throws {never} */
+  export async function startLoopbackCloud(): Promise<LoopbackCloudServer> {
+    const state = { chatBodies: [] as string[], imageBodies: [] as string[] }
+    const server = createServer((req, res) => {
+      void (async () => {
+        let raw = ""
+        for await (const chunk of req) raw += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8")
+        const path = (req.url ?? "/").split("?", 1)[0] ?? "/"
+        if (req.method === "POST" && path === "/api/v1/chat/completions") {
+          state.chatBodies.push(raw)
+          const chunk = JSON.stringify({
+            id: "cmpl-1",
+            object: "chat.completion.chunk",
+            created: 1700000000,
+            model: "gpt-4.1",
+            choices: [{ index: 0, delta: { role: "assistant", content: "ok" }, finish_reason: null }],
+          })
+          res.writeHead(200, { "content-type": "text/event-stream" })
+          res.end(`data: ${chunk}\n\ndata: [DONE]\n\n`)
+          return
+        }
+        if (req.method === "POST" && path === "/api/v1/images/generations") {
+          state.imageBodies.push(raw)
+          const payload = JSON.stringify({ data: [{ url: "https://cdn.elizaos.cloud/img/art.png" }] })
+          res.writeHead(200, { "content-type": "application/json", "content-length": String(Buffer.byteLength(payload)) })
+          res.end(payload)
+          return
+        }
+        res.writeHead(404, { "content-type": "application/json" })
+        res.end(JSON.stringify({ error: { code: "not_found", message: path } }))
+      })()
+    })
+    await new Promise<void>((ready) => { server.listen(0, "127.0.0.1", () => ready()) })
+    const addr = server.address()
+    const port = typeof addr === "object" && addr !== null ? addr.port : 0
+    return {
+      origin: `http://127.0.0.1:${port}`,
+      state,
+      close: () => new Promise<void>((done) => { server.close(() => done()) }),
+    }
+  }
+}
+import { startLoopbackCloud } from node
+
+const OWNER_ID: UUID = stringToUuid("elizacloud-params-owner")
+
+it.live("omit a non-finite chat or image numeric parameter instead of sending it as JSON null, while ordinary parameters still apply", effect () => {
+  const server = try tryPromise(() => startLoopbackCloud())
+  return try ensuring(effect {
+    const runtime = new AgentRuntime({
+      character: {
+        name: "CloudParamsTestAgent",
+        bio: ["Cloud params test agent"],
+        settings: {
+          ELIZA_ADMIN_ENTITY_ID: OWNER_ID,
+          ELIZAOS_CLOUD_BASE_URL: server.origin,
+          ELIZAOS_CLOUD_API_KEY: "eliza_secret_key_params_1",
+        },
+      },
+    })
+    try tryPromise(() => runtime.registerPlugin(plugin))
+    const svc = try tryPromise(() => ElizaCloudService.start(runtime))
+    runtime.services.set(elizaCloudServiceKey.key as ServiceTypeName, [svc])
+    const reply = try tryPromise(() => handleCloudTextLarge(runtime, {
+      prompt: "hello",
+      maxTokens: Number.NaN,
+      temperature: Number.POSITIVE_INFINITY,
+      topP: Number.NEGATIVE_INFINITY,
+    }))
+    const ordinary = try tryPromise(() => handleCloudTextLarge(runtime, {
+      prompt: "hello",
+      maxTokens: 128,
+      temperature: 0.5,
+      topP: 0.9,
+    }))
+    const images = try tryPromise(() => handleCloudImageGeneration(runtime, { prompt: "art", count: Number.NaN }))
+    const ordinaryImages = try tryPromise(() => handleCloudImageGeneration(runtime, { prompt: "art", count: 2 }))
+    try Effect.try(() => {
+      assert.strictEqual(reply, "ok")
+      assert.strictEqual(ordinary, "ok")
+      const nonFinite = JSON.parse(server.state.chatBodies[0] ?? "{}") as Record<string, unknown>
+      const finite = JSON.parse(server.state.chatBodies[1] ?? "{}") as Record<string, unknown>
+      assert.isFalse("max_tokens" in nonFinite)
+      assert.isFalse("temperature" in nonFinite)
+      assert.isFalse("top_p" in nonFinite)
+      assert.strictEqual(finite.max_tokens, 128)
+      assert.strictEqual(finite.temperature, 0.5)
+      assert.strictEqual(finite.top_p, 0.9)
+      assert.strictEqual(images.length, 1)
+      assert.strictEqual(ordinaryImages.length, 1)
+      const nonFiniteImage = JSON.parse(server.state.imageBodies[0] ?? "{}") as Record<string, unknown>
+      const finiteImage = JSON.parse(server.state.imageBodies[1] ?? "{}") as Record<string, unknown>
+      assert.isFalse("n" in nonFiniteImage)
+      assert.strictEqual(finiteImage.n, 2)
+    })
+  }, promise(() => server.close()))
+})
