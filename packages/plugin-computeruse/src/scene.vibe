@@ -58,7 +58,9 @@ function readU32BE(bytes: Uint8Array, offset: number): number {
 
 export function pngDimensions(bytes: Uint8Array): { readonly width: number; readonly height: number } | undefined {
   if (bytes.length < 24) return undefined
-  if (bytes[0] !== 0x89 || bytes[1] !== 0x50 || bytes[2] !== 0x4e || bytes[3] !== 0x47) return undefined
+  if (bytes[0] !== 0x89 || bytes[1] !== 0x50 || bytes[2] !== 0x4e || bytes[3] !== 0x47
+    || bytes[4] !== 0x0d || bytes[5] !== 0x0a || bytes[6] !== 0x1a || bytes[7] !== 0x0a
+    || bytes[12] !== 0x49 || bytes[13] !== 0x48 || bytes[14] !== 0x44 || bytes[15] !== 0x52) return undefined
   const width = readU32BE(bytes, 16)
   const height = readU32BE(bytes, 20)
   if (width === 0 || height === 0) return undefined
