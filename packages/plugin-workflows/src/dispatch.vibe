@@ -1,5 +1,5 @@
 // spec/workflow/admission.md, "One owner, workflow, submission, version and input survive a retry"; spec/workflow/schedule.md, "A fresh occurrence uses the current reviewed version and exact cron instant"
-import { workflowUuid } from "@elizaos/plugin-workflow-client"
+import { workflowSha, workflowUuid } from "@elizaos/plugin-workflow-client"
 import type { IAgentRuntime } from "@elizaos/core"
 import type { WorkflowRefused, WorkflowService } from "./service/workflows.vibe"
 
@@ -57,10 +57,6 @@ function serviceRegistry(runtime: IAgentRuntime): RuntimeServiceRegistry | undef
   }
 }
 
-function dispatchSubmissionId(idempotencyKey: string): string {
-  return `dispatch:${idempotencyKey}`.slice(0, 128)
-}
-
 function dispatchFailure(error: unknown): WorkflowDispatchResult {
   const refused = typeof error === "object" && error !== null && "_tag" in error && error._tag === "WorkflowRefused"
     ? error as WorkflowRefused : undefined
@@ -86,8 +82,9 @@ export function createWorkflowDispatchService(resolveService: () => WorkflowServ
     const outcome = await runPromise(Effect.result(effect {
       const current = try service.definitionOf(workflowId)
       const version = current.row.admission.version
-      const submissionId = idempotencyKey !== undefined && idempotencyKey.trim() !== ""
-        ? dispatchSubmissionId(idempotencyKey.trim())
+      const trimmedKey = idempotencyKey?.trim()
+      const submissionId = trimmedKey !== undefined && trimmedKey !== ""
+        ? `dispatch:${trimmedKey}`.length <= 128 ? `dispatch:${trimmedKey}` : `dispatch:${try workflowSha(trimmedKey)}`
         : `dispatch:${workflowId}:${try Clock.currentTimeMillis}:${try workflowUuid()}`.slice(0, 128)
       const input: Record<string, unknown> = {
         ...triggerData,
