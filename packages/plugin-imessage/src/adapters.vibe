@@ -15,7 +15,7 @@ import {
 } from "@elizaos/core"
 import {
   DEFAULT_ACCOUNT_ID,
-  listEnabledIMessageAccounts,
+  listIMessageAccountIds,
   normalizeAccountId,
   resolveIMessageAccount,
   type ResolvedIMessageAccount,
@@ -73,9 +73,9 @@ export function createIMessageConnectorAccountProvider(
     statusAuthority: "provider",
     listAccounts: async (_manager: ConnectorAccountManager): Promise<ConnectorAccount[]> => {
       const transport = serviceOf(runtime, imessageServiceKey)?.getStatus() ?? null
-      const enabled = listEnabledIMessageAccounts(runtime)
-      if (enabled.length > 0) return enabled.map((account) => toConnectorAccount(account, transport))
-      return [toConnectorAccount(resolveIMessageAccount(runtime, DEFAULT_ACCOUNT_ID), transport)]
+      return listIMessageAccountIds(runtime).map((accountId) =>
+        toConnectorAccount(resolveIMessageAccount(runtime, accountId), transport),
+      )
     },
     createAccount: async (input: ConnectorAccountPatch) => ({
       ...input,
