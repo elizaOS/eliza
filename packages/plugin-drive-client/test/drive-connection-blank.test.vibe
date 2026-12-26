@@ -1,0 +1,33 @@
+import { assert, it } from "@effect/vitest"
+import {
+  DRIVE_READ_CAPABILITY,
+  driveAccountGrantTier,
+  driveAccountIsReadable,
+  driveCacheKey,
+  sameDriveLink,
+} from "../src/drive/grants.vibe"
+import type { DriveAccount } from "../src/drive/types.vibe"
+
+const account: DriveAccount = {
+  configured: true,
+  connected: true,
+  reason: "connected",
+  connectionId: "conn-1",
+  googleAccountId: "owner-subject",
+  linkedAt: "2026-12-10T12:00:00.000Z",
+  grantedCapabilities: [DRIVE_READ_CAPABILITY],
+  label: "owner@example.com",
+  email: "owner@example.com",
+}
+
+it.effect("a Drive connection id that is only padding names no connection", () =>
+  effect {
+    const blank = { ...account, connectionId: "   " }
+    assert.strictEqual(driveAccountIsReadable(blank), false)
+    assert.strictEqual(driveAccountGrantTier(blank), "none")
+    assert.strictEqual(driveCacheKey("sess-1", blank), null)
+    const padded = { ...account, connectionId: " conn-1 " }
+    assert.strictEqual(driveAccountIsReadable(padded), true)
+    assert.strictEqual(sameDriveLink(padded, account), true)
+    assert.strictEqual(driveCacheKey(" sess-1 ", padded), driveCacheKey("sess-1", account))
+  })

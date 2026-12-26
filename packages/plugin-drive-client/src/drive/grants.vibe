@@ -50,7 +50,7 @@ function heldDriveCapabilities(granted: readonly string[]): DriveCapability[] {
 function grantOf(account: DriveAccount | null | undefined) {
   return {
     connected: account?.connected === true,
-    hasConnection: typeof account?.connectionId === "string" && account.connectionId !== "",
+    hasConnection: typeof account?.connectionId === "string" && account.connectionId.trim() !== "",
     held: heldDriveCapabilities(account?.grantedCapabilities ?? []),
   }
 }
@@ -85,8 +85,8 @@ function linkOf(account: DriveAccount | null | undefined): DriveLink {
   const linkedAt = account?.linkedAt ?? ""
   const instant = Date.parse(linkedAt)
   return {
-    grantId: account?.connectionId ?? "",
-    subject: account?.googleAccountId ?? "",
+    grantId: account?.connectionId?.trim() ?? "",
+    subject: account?.googleAccountId?.trim() ?? "",
     linkedAt: Number.isFinite(instant) && new Date(instant).toISOString() === linkedAt ? linkedAt : "",
   }
 }
@@ -106,12 +106,12 @@ export function sameDriveLink(before: DriveAccount, after: DriveAccount): boolea
 }
 
 export function driveGrantScope(account: LinkedDriveAccount) {
-  return { grantId: account.connectionId, expectedAccountId: account.googleAccountId, expectedLinkedAt: account.linkedAt, side: "owner" } as const
+  return { grantId: account.connectionId.trim(), expectedAccountId: account.googleAccountId.trim(), expectedLinkedAt: account.linkedAt, side: "owner" } as const
 }
 
 function cacheIdentityOf(sessionId: string | null | undefined, account: DriveAccount | null | undefined): DriveCacheIdentity {
   return {
-    session: sessionId ?? "",
+    session: sessionId?.trim() ?? "",
     link: linkOf(account),
     readable: driveAccountIsReadable(account),
   }
