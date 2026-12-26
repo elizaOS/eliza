@@ -204,10 +204,11 @@ export function slackUserRoutes(ports: SlackRoutePorts): LocalRoute[] {
       const given = try bodyOf(input, SlackSendWire)
       if (given.text.trim() === "") throw new SlackBadRequest({ message: "A Slack message needs text." })
       if (slackMessageTooLong(given.text)) throw new SlackBadRequest({ message: "A Slack message over 40,000 characters cannot be posted." })
+      const threadTs = try resolveUploadThreadTs(given.threadTs)
       const since = (try Clock.currentTimeMillis) * 1000 - readBackWindow
-      const outcome = try workspaces.send(parameter(input, "accountId"), given.channel, given.text, given.threadTs, given.broadcast)
+      const outcome = try workspaces.send(parameter(input, "accountId"), given.channel, given.text, threadTs, given.broadcast)
       if (outcome.kind !== "unconfirmed") return outcome
-      const found = workspaces.findPosted(parameter(input, "accountId"), given.channel, given.text, since, given.threadTs) catch () => undefined
+      const found = workspaces.findPosted(parameter(input, "accountId"), given.channel, given.text, since, threadTs) catch () => undefined
       return found === undefined ? outcome : { kind: "sent" as const, ts: found }
     }) },
     uploadFileRoute(account, workspaces),

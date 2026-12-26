@@ -1,0 +1,30 @@
+import { assert, it } from "@effect/vitest"
+import { slackUserRoutes } from "../src/user/routes.vibe"
+
+it.effect("the Slack send route refuses a malformed thread ts before posting", () => effect {
+  let sends = 0
+  const ports = {
+    accounts: {},
+    drafts: {},
+    activity: {},
+    workspaces: {
+      send: () => effect {
+        sends += 1
+        return { kind: "sent", ts: "1700000200.000100" }
+      },
+      findPosted: () => effect { return undefined },
+    },
+  }
+  const routes = slackUserRoutes(ports as never)
+  const route = routes.find((candidate) => candidate.method === "POST" && candidate.path === "/api/slack/accounts/{accountId}/messages")
+  assert.isDefined(route)
+  const answer = try promise(() => route!.handler({
+    parameters: new Map([["accountId", "T1"]]),
+    query: new Map(),
+    headers: new Map(),
+    body: { channel: "CGENERAL", text: "hi", threadTs: "not-a-ts" },
+    signal: new AbortController().signal,
+  }))
+  assert.strictEqual(answer instanceof Response ? answer.status : answer.status, 400)
+  assert.strictEqual(sends, 0)
+})
