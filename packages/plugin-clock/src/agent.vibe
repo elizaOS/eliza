@@ -117,13 +117,16 @@ function timerTarget(timers: readonly Timer[], target: TimerTarget, op: TimerOp)
   if (id !== undefined) return timers.find((timer) => timer.id === id)
   const label = givenText(target.label)?.toLowerCase()
   if (label !== undefined) {
-    const named = timers.filter((timer) => live(timer) && timer.label.toLowerCase() === label)
-    return named.length === 1 ? named[0] : undefined
+    const named = timers.filter((timer) => timer.label.toLowerCase() === label)
+    const active = named.filter(live)
+    if (active.length !== 0) return active.length === 1 ? active[0] : undefined
+    return op === "cancel" && named.length === 1 ? named[0] : undefined
   }
   const ringing = timers.filter((timer) => timer.status === "Ringing")
   if (op === "dismiss" && ringing.length === 1) return ringing[0]
   const running = timers.filter(live)
-  return running.length === 1 ? running[0] : undefined
+  if (running.length !== 0) return running.length === 1 ? running[0] : undefined
+  return op === "cancel" && timers.length === 1 ? timers[0] : undefined
 }
 
 const secondsOf = (value: MaybeInt) => {
