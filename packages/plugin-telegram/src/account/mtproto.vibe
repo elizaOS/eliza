@@ -404,11 +404,13 @@ module mtproto {
     return { peer: peerOf(fields[0]), id: Number(fields[1]), offset: Number(fields[2]) }
   }
 
-  type DialogCursor = { readonly kind: "pinned"; readonly skip: number } | { readonly kind: "after"; readonly peer: tl.TypePeer; readonly id: number; readonly date: number }
+  type DialogCursor = { readonly kind: "pinned"; readonly skip: number } | { readonly kind: "query"; readonly skip: number } | { readonly kind: "after"; readonly peer: tl.TypePeer; readonly id: number; readonly date: number }
 
   function readDialogCursor(cursor: string): DialogCursor | undefined {
     const pinned = /^pinned\/(\d{1,4})$/.exec(cursor)
     if (pinned !== null) return { kind: "pinned", skip: Number(pinned[1]) }
+    const query = /^query\/(\d{1,4})$/.exec(cursor)
+    if (query !== null) return { kind: "query", skip: Number(query[1]) }
     const after = readCursor(cursor)
     return after === undefined ? undefined : { kind: "after", peer: after.peer, id: after.id, date: after.offset }
   }
@@ -529,9 +531,13 @@ module mtproto {
     const page: Dialog[] = []
     let next = ""
     if (query.query !== "") {
+      const cursor = readDialogCursor(query.cursor)
+      const skip = cursor?.kind === "query" ? cursor.skip : 0
       const found = await c.call({ _: "contacts.search", q: query.query, limit: 50 }, { abortSignal: signal })
       const dialogs = found.myResults.length === 0 ? [] : await c.getPeerDialogs(found.myResults)
-      page.push(...dialogs.filter((item): item is Dialog => item !== null && keep(item) && (query.filter === "archived") === item.isArchived).slice(0, limit))
+      const matches = dialogs.filter((item): item is Dialog => item !== null && keep(item) && (query.filter === "archived") === item.isArchived)
+      page.push(...matches.slice(skip, skip + limit))
+      if (skip + page.length < matches.length) next = `query/${skip + page.length}`
     } else {
       const cursor = readDialogCursor(query.cursor)
       const archived = query.filter === "archived" ? "only" : folder === undefined ? "exclude" : "keep"
