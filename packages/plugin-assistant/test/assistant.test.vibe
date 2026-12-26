@@ -582,6 +582,24 @@ it.effect('A reminder I named nudges me again on the channels I chose until I an
   }
 })
 
+it.effect('A reminder follow-up step that fails to schedule does not drop the later steps (spec/assistant/reminderEscalation.md, "Story: Nudge me again about a reminder I did not answer, never in my quiet hours")', effect () => {
+  const seen = ports()
+  seen.answers.push(check({}))
+  provide portsLayer(seen) {
+    try createReminder({ ...asked("e-retry-1"), roomId: "room-1" as UUID })
+    const target = "call the dentist"
+    try escalateReminder({ op: "escalate", target, afterMinutes: 30 }, "e-retry-2")
+    try escalateReminder({ op: "escalate", target, steps: [{ channel: "in_app", afterMinutes: 10 }] }, "e-retry-3")
+    const [reminder] = rowsOf(seen, reminderKind)
+    seen.schedulerFailures = 1
+    try deliverReminder(reminder)
+    try equal(rowsOf(seen, escalationKind).map((row) => [row.metadata.channel, row.trigger]), [
+      ["in_app", { kind: "once", atIso: new Date(seen.now + 10 * 60_000).toISOString() }],
+      ["push", { kind: "once", atIso: new Date(seen.now + 30 * 60_000).toISOString() }],
+    ])
+  }
+})
+
 it.effect(`Reminders and routines chase me only as hard as I asked: the first alert always comes, minimal drops follow-ups, a reminder's own persistent setting adds a nudge an hour after its last step, high priority comes only from my words, and a quiet owner is chased one notch less (spec/assistant/reminderEscalation.md, "Story: Chase me about my reminders only as hard as I asked"; spec/assistant/reminderEscalation.md, "A reminder's own intensity wins over the owner's, and an unset one is normal"; spec/assistant/reminderEscalation.md, "Intensity shapes only the follow-ups: minimal drops them, persistent adds one, and high priority only keeps them for a high-priority reminder"; spec/assistant/reminderEscalation.md, "A quiet owner is chased one notch less"; spec/assistant/reminders.md, "A reminder is high priority only when the owner's message says so")`, effect () => {
   const seen = ports()
   seen.answers.push(check({}), check({ important: true }))

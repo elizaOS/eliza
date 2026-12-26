@@ -1,7 +1,7 @@
 // spec/assistant/reminderEscalation.md, "Story: Nudge me again about a reminder I did not answer, never in my quiet hours"; spec/assistant/reminderEscalation.md, "A requested channel takes only the requested steps, and every other channel keeps its steps"; spec/assistant/reminderEscalation.md, "New steps keep the quiet hours of the reminder"; spec/assistant/reminderEscalation.md, "A step nudges only while its firing is unanswered, and a phone step inside quiet hours is held"; spec/assistant/reminderEscalation.md, "A reminder, nudge or check-in that may have reached the owner is never sent again"; spec/assistant/reminderEscalation.md, "Story: Chase me about my reminders only as hard as I asked"; spec/assistant/reminderEscalation.md, "A reminder's own intensity wins over the owner's, and an unset one is normal"; spec/assistant/reminderEscalation.md, "Intensity shapes only the follow-ups: minimal drops them, persistent adds one, and high priority only keeps them for a high-priority reminder"; spec/assistant/reminderEscalation.md, "A quiet owner is chased one notch less"
 import type { ActionResult, UUID } from "@elizaos/core"
 import { configureEscalation, effectiveIntensity, followupsUnder, noEscalation, ownerQuiet, quietIntensity, escalationOutcome, type EscalationPlan, type QuietHours, type ReminderChannel, type ReminderIntensity, Schemas } from "../gen/assistant__reminderEscalation.effect.vibe"
-import { Facts, Scheduler, issueReminderPresentation, presentOnce, readRecord, writeRecord, type DeliveryAnswer, type TaskRow } from "./host.vibe"
+import { Facts, Scheduler, SchedulerUnavailable, issueReminderPresentation, presentOnce, readRecord, writeRecord, type DeliveryAnswer, type TaskRow } from "./host.vibe"
 import { appliedReceipt, attributed } from "./replies.vibe"
 import type { ReminderEscalation } from "./requests.schema.vibe"
 import { hhmm, localMinutes, minuteOf } from "./time.vibe"
@@ -137,13 +137,23 @@ export effect function scheduleEscalation(task: TaskRow) {
   const firedAt = try (try Facts).now()
   try writeRecord(recordKey(task.taskId), { ...record, firedAt } satisfies EscalationRecord)
   const scheduler = try Scheduler
-  for (const [channel, minutes] of steps) {
-    try scheduler.create({
-      kind: escalationKind, ownerVisible: false, promptInstructions: task.promptInstructions,
-      trigger: { kind: "once", atIso: new Date(firedAt + minutes * 60_000).toISOString() } as const,
-      metadata: { reminderTaskId: task.taskId, channel, firedAt, roomId: task.metadata.roomId ?? null },
-      idempotencyKey: `reminder-escalation:${task.taskId}:${firedAt}:${channel}:${minutes}`,
-    })
+  let pending = steps
+  for (const round of [1, 2]) {
+    const failed: Array<readonly [ChannelName, number]> = []
+    for (const [channel, minutes] of pending) {
+      const made = scheduler.create({
+        kind: escalationKind, ownerVisible: false, promptInstructions: task.promptInstructions,
+        trigger: { kind: "once", atIso: new Date(firedAt + minutes * 60_000).toISOString() } as const,
+        metadata: { reminderTaskId: task.taskId, channel, firedAt, roomId: task.metadata.roomId ?? null },
+        idempotencyKey: `reminder-escalation:${task.taskId}:${firedAt}:${channel}:${minutes}`,
+      }) catch () => undefined
+      if (made === undefined) failed.push([channel, minutes])
+    }
+    pending = failed
+    if (pending.length === 0) break
+  }
+  if (pending.length > 0) {
+    throw new SchedulerUnavailable({ reason: "The reminder follow-up steps could not all be scheduled" })
   }
 }
 
