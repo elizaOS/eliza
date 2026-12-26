@@ -1,0 +1,34 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import { InferenceTurnTimer, inferenceTimingRegistry } from "../src/inference-timing.vibe"
+
+describe("inference timing span names", () => {
+  it("keeps spans named like Object.prototype members as own entries without polluting prototypes", () => {
+    const timer = new InferenceTurnTimer({ turnId: "turn-proto", label: "proto" })
+    timer.recordSpan("__proto__", 5)
+    timer.recordSpan("__proto__", 7)
+    timer.recordSpan("constructor", 3)
+    timer.recordSpan("toString", 2)
+
+    const summary = timer.summary()
+    assert.isTrue(Object.hasOwn(summary.byName, "__proto__"))
+    assert.deepStrictEqual(summary.byName["__proto__"], { totalMs: 12, count: 2 })
+    assert.deepStrictEqual(summary.byName["constructor"], { totalMs: 3, count: 1 })
+    assert.deepStrictEqual(summary.byName["toString"], { totalMs: 2, count: 1 })
+    assert.strictEqual(
+      (Object.prototype as Record<string, unknown>)["totalMs"],
+      undefined,
+    )
+    assert.strictEqual(
+      (Object.prototype as Record<string, unknown>)["count"],
+      undefined,
+    )
+
+    inferenceTimingRegistry.reset()
+    inferenceTimingRegistry.record(summary)
+    const histograms = inferenceTimingRegistry.spanSummaries()
+    assert.isTrue(Object.hasOwn(histograms, "__proto__"))
+    assert.strictEqual(histograms["__proto__"]?.count, 1)
+    inferenceTimingRegistry.reset()
+  })
+})
