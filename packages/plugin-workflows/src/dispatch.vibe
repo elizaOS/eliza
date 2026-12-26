@@ -3,6 +3,15 @@ import { workflowUuid } from "@elizaos/plugin-workflow-client"
 import type { IAgentRuntime } from "@elizaos/core"
 import type { WorkflowRefused, WorkflowService } from "./service/workflows.vibe"
 
+module node {
+  import { createHash } from "node:crypto"
+
+  export function submissionDigest(plain: string): string {
+    return createHash("sha256").update(plain).digest("hex")
+  }
+}
+import { submissionDigest } from node
+
 export const WORKFLOW_DISPATCH_SERVICE_TYPE = "WORKFLOW_DISPATCH" as const
 
 export interface WorkflowDispatchResult {
@@ -57,8 +66,12 @@ function serviceRegistry(runtime: IAgentRuntime): RuntimeServiceRegistry | undef
   }
 }
 
+function boundedSubmissionId(plain: string): string {
+  return plain.length <= 128 ? plain : `dispatch#${submissionDigest(plain)}`
+}
+
 function dispatchSubmissionId(idempotencyKey: string): string {
-  return `dispatch:${idempotencyKey}`.slice(0, 128)
+  return boundedSubmissionId(`dispatch:${idempotencyKey}`)
 }
 
 function dispatchFailure(error: unknown): WorkflowDispatchResult {
@@ -88,7 +101,7 @@ export function createWorkflowDispatchService(resolveService: () => WorkflowServ
       const version = current.row.admission.version
       const submissionId = idempotencyKey !== undefined && idempotencyKey.trim() !== ""
         ? dispatchSubmissionId(idempotencyKey.trim())
-        : `dispatch:${workflowId}:${try Clock.currentTimeMillis}:${try workflowUuid()}`.slice(0, 128)
+        : boundedSubmissionId(`dispatch:${workflowId}:${try Clock.currentTimeMillis}:${try workflowUuid()}`)
       const input: Record<string, unknown> = {
         ...triggerData,
         ...(triggerChainDepth === undefined ? {} : { triggerChainDepth }),
