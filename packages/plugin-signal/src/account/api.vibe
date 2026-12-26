@@ -149,7 +149,7 @@ export function troubleOf(cause: unknown): SignalTrouble {
   if (typeof cause === "object" && cause !== null) {
     const code = "code" in cause && typeof cause.code === "string" ? cause.code.toUpperCase() : undefined
     const retryAfter = "retryAfter" in cause && typeof cause.retryAfter === "number" ? cause.retryAfter : 0
-    const status = "status" in cause && typeof cause.status === "number" ? cause.status : undefined
+    const status = "status" in cause && typeof cause.status === "number" && Number.isInteger(cause.status) && cause.status >= 400 && cause.status <= 599 ? cause.status : undefined
     const message = "message" in cause && typeof cause.message === "string" && cause.message.trim() !== "" ? cause.message.trim() : undefined
     if (code !== undefined) {
       return {
