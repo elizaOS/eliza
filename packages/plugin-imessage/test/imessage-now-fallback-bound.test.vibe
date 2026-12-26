@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { boundedBlooioNowSeconds } from "../src/blooio.egress.vibe"
+
+it("NaN verification clock fails closed", () => {
+  assert.strictEqual(boundedBlooioNowSeconds(Number.NaN), Number.POSITIVE_INFINITY)
+  assert.strictEqual(boundedBlooioNowSeconds(Number.NEGATIVE_INFINITY), Number.POSITIVE_INFINITY)
+  assert.strictEqual(boundedBlooioNowSeconds(1_700_000_000), 1_700_000_000)
+})
