@@ -176,6 +176,11 @@ it.effect('City catalog, time zone helpers, and stopwatch laps behave accurately
   const newYorkFirst = nextAlarmAt(1, 30, 0, Date.UTC(2026, 10, 1, 4, 0), "America/New_York")
   const lordHoweFirst = nextAlarmAt(1, 45, 0, Date.UTC(2026, 3, 4, 13, 0), "Australia/Lord_Howe")
   const berlinGap = nextAlarmAt(2, 30, 0, Date.UTC(2026, 2, 29, 0, 45), "Europe/Berlin")
+  // Apia skipped Friday 2011-12-30 outright: a Friday-only alarm must wait
+  // for the next Friday, not ring on Saturday 2011-12-31; a daily alarm
+  // still rings on the Saturday, the first day that exists.
+  const apiaFriday = nextAlarmAt(7, 0, 32, Date.UTC(2011, 11, 29, 20, 0), "Pacific/Apia")
+  const apiaDaily = nextAlarmAt(7, 0, 0, Date.UTC(2011, 11, 29, 20, 0), "Pacific/Apia")
 
   provide StopwatchMachine.machine() {
     const sw = try StopwatchMachine.Machine
@@ -198,6 +203,8 @@ it.effect('City catalog, time zone helpers, and stopwatch laps behave accurately
       assert.strictEqual(newYorkFirst, Date.UTC(2026, 10, 1, 5, 30))
       assert.strictEqual(lordHoweFirst, Date.UTC(2026, 3, 4, 14, 45))
       assert.strictEqual(berlinGap, Date.UTC(2026, 2, 29, 1, 30))
+      assert.strictEqual(apiaFriday, Date.UTC(2012, 0, 5, 17, 0))
+      assert.strictEqual(apiaDaily, Date.UTC(2011, 11, 30, 17, 0))
       assert.strictEqual(paused.accumulatedMs, 3_000)
       assert.strictEqual(paused.laps.length, 1)
       assert.strictEqual(reset.status, "Reset")
