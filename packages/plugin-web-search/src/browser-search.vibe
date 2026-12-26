@@ -401,14 +401,33 @@ effect function searchAuthorizedBrowserOnMachine(
         throw makeUnavailable("The browser returned a different search tab.", { targetId, tabId })
       }
       const parsedFrames = parseFrames(snapshot.frames)
-      if (parsedFrames === "empty") throw makeUnavailable("The browser returned no search-page frames.")
-      if (parsedFrames === "incomplete") throw makeUnavailable("The browser search-page snapshot was incomplete.")
+      if (parsedFrames === "empty" || parsedFrames === "incomplete") {
+        if ((try Clock.currentTimeMillis) >= deadline) {
+          throw makeUnavailable(
+            parsedFrames === "empty"
+              ? "The browser returned no search-page frames."
+              : "The browser search-page snapshot was incomplete.",
+          )
+        }
+        try sleep("200 millis")
+        continue
+      }
       if (parsedFrames === "invalid_links") {
         throw makeUnavailable("The browser returned invalid search-page link metadata.")
       }
       pageFrames = parsedFrames
       const main = pageFrames.find((frame) => frame.frameId === 0)
       if (!main) throw makeUnavailable("The search page's main frame is missing.", { targetId, tabId })
+      if (main.url === "about:blank") {
+        if ((try Clock.currentTimeMillis) >= deadline) {
+          throw makeUnavailable(
+            "The browser search page did not finish loading. No fallback search was sent.",
+            { targetId, tabId },
+          )
+        }
+        try sleep("200 millis")
+        continue
+      }
       const observed = parseUrlSafe(main.url)
       if (!observed) {
         throw makeUnavailable("The browser returned an invalid search-page URL.", { targetId, tabId })

@@ -615,4 +615,60 @@ describe("Authorized browser-first web search", () => {
       await browserFailedSession.dispose()
     }
   })
+
+  it('polls past transient empty, incomplete, and about:blank snapshots (spec/webSearch/index.md, "Story: Search the web through my selected profile")', async () => {
+    const snapshots: unknown[][] = [
+      [],
+      [{ complete: false, frameId: 0, url: "about:blank", title: "", text: "", readyState: "loading", elements: [] }],
+      [{ complete: true, frameId: 0, url: "about:blank", title: "", text: "", readyState: "complete", elements: [] }],
+      [
+        {
+          complete: true,
+          frameId: 0,
+          url: "https://www.google.com/search?q=train+schedules",
+          title: "train schedules - Google Search",
+          text: "Rail Schedules departure times",
+          readyState: "complete",
+          elements: [{ href: "https://rail.example/schedules", heading: "Rail Schedules" }],
+        },
+      ],
+    ]
+    class TransientStubBrowserService extends Service {
+      static override serviceType = "browser"
+      override capabilityDescription = "Stub browser dispatcher."
+      override stop(): Promise<void> {
+        return Promise.resolve()
+      }
+      resolveTarget = async () => ({
+        id: "chromium-device",
+        getProfileId: () => "owner-profile",
+        supports: () => true,
+      })
+      execute = async (cmd: { subaction: string; url: string; id?: string }) => {
+        if (cmd.subaction === "open") {
+          return { targetId: "chromium-device", value: { profileId: "owner-profile", result: { id: "42" } } }
+        }
+        return {
+          targetId: "chromium-device",
+          value: {
+            profileId: "owner-profile",
+            result: { id: "42", frames: snapshots.shift() ?? [] },
+          },
+        }
+      }
+    }
+    const runtime = makeBrowserRuntime(
+      { targetId: "chromium-device", profileId: "owner-profile" },
+      null,
+      new TransientStubBrowserService(),
+    )
+    const keylessMock = vi.fn(async () => mcpResponse("should-not-run"))
+    setGlobalFetch(keylessMock as typeof fetch)
+    const res = await searchBrowserFirstWeb(runtime, "train schedules")
+    expect(res?.provider).toBe("browser")
+    const parsed = JSON.parse(res!.text) as { results: Array<{ url: string; title: string }> }
+    expect(parsed.results).toEqual([{ url: "https://rail.example/schedules", title: "Rail Schedules" }])
+    expect(snapshots).toHaveLength(0)
+    expect(keylessMock).not.toHaveBeenCalled()
+  })
 })
