@@ -8,20 +8,85 @@ import type {
   SurfaceManifestBearer,
 } from "../types/surface-manifest.vibe"
 
-export const SURFACE_ISOLATION_LEVELS = [
+export const SURFACE_ISOLATION_LEVELS = Object.freeze([
   "in-process",
   "sandboxed-iframe",
   "native-webview",
   "immersive",
-] as const
+] as const)
 
-export const SURFACE_CAPABILITIES = [
+export const SURFACE_CAPABILITIES = Object.freeze([
   "wallpaper",
   "background:apply",
   "navigate",
   "storage",
   "agent-surface",
-] as const
+] as const)
+
+const KNOWN_CAPABILITIES = new Set<string>(SURFACE_CAPABILITIES)
+
+function createFrozenCapabilitySet(
+  backing: Set<SurfaceCapability>,
+): ReadonlySet<SurfaceCapability> {
+  const view: ReadonlySet<SurfaceCapability> = {
+    get size() {
+      return backing.size
+    },
+    has(value: SurfaceCapability): boolean {
+      return backing.has(value)
+    },
+    forEach(
+      callbackfn: (
+        value: SurfaceCapability,
+        value2: SurfaceCapability,
+        set: ReadonlySet<SurfaceCapability>,
+      ) => void,
+      thisArg?: unknown,
+    ): void {
+      backing.forEach((value) => {
+        callbackfn.call(thisArg, value, value, view)
+      })
+    },
+    entries(): SetIterator<[SurfaceCapability, SurfaceCapability]> {
+      return backing.entries()
+    },
+    keys(): SetIterator<SurfaceCapability> {
+      return backing.keys()
+    },
+    values(): SetIterator<SurfaceCapability> {
+      return backing.values()
+    },
+    [Symbol.iterator](): SetIterator<SurfaceCapability> {
+      return backing[Symbol.iterator]()
+    },
+  }
+  return Object.freeze(view)
+}
+
+function collectCapabilities(raw: unknown): ReadonlySet<SurfaceCapability> {
+  const backing = new Set<SurfaceCapability>()
+  if (Array.isArray(raw)) {
+    for (let i = 0; i < raw.length; i += 1) {
+      if (!(i in raw)) continue
+      const item = raw[i]
+      if (typeof item === "string" && KNOWN_CAPABILITIES.has(item)) {
+        backing.add(item as SurfaceCapability)
+      }
+    }
+  } else if (
+    raw !== null
+    && raw !== undefined
+    && typeof raw === "object"
+    && typeof (raw as Iterable<unknown>)[Symbol.iterator] === "function"
+  ) {
+    for (const item of raw as Iterable<unknown>) {
+      if (typeof item === "string" && KNOWN_CAPABILITIES.has(item)) {
+        backing.add(item as SurfaceCapability)
+      }
+    }
+  }
+  return createFrozenCapabilitySet(backing)
+}
 
 const DEFAULT_PAGE_LAYOUT_MANIFEST: PageLayoutManifest = Object.freeze({
   kind: "content",
@@ -34,11 +99,9 @@ const DEFAULT_PAGE_LAYOUT_MANIFEST: PageLayoutManifest = Object.freeze({
 export function resolveSurfaceManifest(
   decl: SurfaceManifestBearer | null | undefined,
 ): ResolvedSurfaceManifest {
-  const surface = decl?.surface
+  const surface = decl && typeof decl === "object" ? decl.surface : undefined
 
-  const capabilities: ReadonlySet<SurfaceCapability> = new Set(
-    surface?.capabilities,
-  )
+  const capabilities = collectCapabilities(surface?.capabilities)
 
   const declaredBackground = surface?.background ?? "opaque"
 
@@ -46,16 +109,18 @@ export function resolveSurfaceManifest(
     ? "shared"
     : "opaque"
 
-  return {
+  const layout: PageLayoutManifest = surface?.layout && typeof surface.layout === "object"
+    ? Object.freeze({ topology: "framed", ...surface.layout })
+    : DEFAULT_PAGE_LAYOUT_MANIFEST
+
+  return Object.freeze({
     background,
     header: surface?.header ?? "normal",
     isolation: surface?.isolation ?? "in-process",
     lifecycle: surface?.lifecycle ?? "ephemeral",
-    layout: surface?.layout
-      ? { topology: "framed", ...surface.layout }
-      : DEFAULT_PAGE_LAYOUT_MANIFEST,
+    layout,
     capabilities,
-  }
+  })
 }
 
 export function resolveSurfaceBackgroundPolicy(
@@ -68,19 +133,26 @@ export function surfaceGrants(
   manifest: ResolvedSurfaceManifest,
   capability: SurfaceCapability,
 ): boolean {
-  return manifest.capabilities.has(capability)
+  if (typeof capability !== "string" || !KNOWN_CAPABILITIES.has(capability)) {
+    return false
+  }
+  const caps = manifest && typeof manifest === "object" ? manifest.capabilities : undefined
+  if (!caps || typeof caps.has !== "function") {
+    return false
+  }
+  return caps.has(capability)
 }
 
-export const IMMERSIVE_WALLPAPER_SURFACE: SurfaceManifest = {
+export const IMMERSIVE_WALLPAPER_SURFACE: SurfaceManifest = Object.freeze({
   background: "shared",
   header: "immersive",
   isolation: "immersive",
-  layout: {
+  layout: Object.freeze({
     kind: "immersive",
     topology: "ambient",
     width: "full",
     scroll: "view",
     gutter: "none",
-  },
-  capabilities: ["wallpaper", "background:apply"],
-}
+  }),
+  capabilities: Object.freeze(["wallpaper", "background:apply"] as SurfaceCapability[]),
+})
