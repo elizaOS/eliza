@@ -1,0 +1,69 @@
+// spec/wallet/index.md, "Story: Preview an exact wallet operation before executing it"; spec/wallet/requests.md, "Story: Let the agent ask, and decide myself"
+import { assert, describe, it } from "@effect/vitest"
+import { HttpClient, HttpClientResponse } from "effect/http"
+import { createWalletClient, WalletClientRefused, walletPaths } from "../src/index.vibe"
+
+module node {
+  /** @throws {never} */
+  export function jsonResponse(body: object, status: number): Response {
+    return Response.json(body, { status })
+  }
+}
+import { jsonResponse } from node
+
+describe("wallet client request targets", () => {
+  it.effect("refuses a request id or selected account that names nothing, encodes query values safely, and keeps the server refusal reason", effect () => {
+    const seen: string[] = []
+    const fakeHttp = HttpClient.make((req) => effect {
+      seen.push(`${req.method} ${req.url}`)
+      if (req.url === `https://agent.local${walletPaths.review(1)}`) {
+        return HttpClientResponse.fromWeb(req, jsonResponse({
+          family: "evm", chainId: "1", network: "Ethereum", account: "0xA1", recipient: "0xB2", asset: "native", symbol: "ETH",
+          decimals: 18, atomicUnits: "1000", maximumFee: "21000", feeSymbol: "ETH", feeDecimals: 18,
+          requestId: 1, intentId: "intent-1", commitment: "commit-1", expiresAt: 60000,
+        }, 200))
+      }
+      if (req.url === `https://agent.local${walletPaths.decide(1)}`) {
+        return HttpClientResponse.fromWeb(req, jsonResponse({ status: "declined" }, 200))
+      }
+      if (req.url === `https://agent.local${walletPaths.activity}`) {
+        return HttpClientResponse.fromWeb(req, jsonResponse({ error: "slow down", code: "rate_limited" }, 429))
+      }
+      if (req.url === `https://agent.local${walletPaths.requests}`) {
+        return HttpClientResponse.fromWeb(req, jsonResponse({ error: "", code: "refused" }, 500))
+      }
+      return HttpClientResponse.fromWeb(req, jsonResponse({ broken: true }, 200))
+    })
+    provide Layer.succeed(HttpClient.HttpClient, fakeHttp) {
+      const client = createWalletClient({ baseUrl: "https://agent.local" })
+      const refused = [
+        try Effect.flip(client.review(1.5)),
+        try Effect.flip(client.decide(Number.NaN, { decision: "decline" })),
+        try Effect.flip(client.review(0)),
+        try Effect.flip(client.decide(-2, { decision: "approve" })),
+        try Effect.flip(client.holdings({ family: "evm", address: "  " })),
+        try Effect.flip(client.holdings({ family: "evm", address: "\uD800" })),
+        try Effect.flip(client.spendRoom({ family: "evm", asset: "\uD800" })),
+      ]
+      const callsBeforeValid = seen.length
+      const reviewed = try client.review(1)
+      const decided = try client.decide(1, { decision: "decline" })
+      const rateLimited = try Effect.flip(client.activity())
+      const blankReason = try Effect.flip(client.requests())
+      try Effect.try(() => {
+        assert.isTrue(refused.every((failure) => failure instanceof WalletClientRefused && failure.code === "invalid_request"))
+        assert.strictEqual(callsBeforeValid, 0)
+        assert.strictEqual(reviewed.requestId, 1)
+        assert.strictEqual(decided.status, "declined")
+        assert.deepStrictEqual(
+          rateLimited instanceof WalletClientRefused ? [rateLimited.status, rateLimited.code, rateLimited.reason] : [],
+          [429, "refused", "slow down"],
+        )
+        assert.deepStrictEqual(
+          blankReason instanceof WalletClientRefused ? [blankReason.status, blankReason.code, blankReason.reason] : [],
+          [500, "refused", "HTTP 500"],
+        )
+      })
+    }
+  })
+})
