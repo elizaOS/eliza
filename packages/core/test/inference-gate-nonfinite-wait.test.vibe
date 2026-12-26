@@ -1,0 +1,28 @@
+// spec/core/inferenceGate.md, "Story: Prioritize interactive inference without changing requests"
+import { assert, describe, it } from "@effect/vitest"
+import { InferencePriorityGate } from "../src/utils/inference-priority-gate.vibe"
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+describe("InferencePriorityGate background waitMs", () => {
+  it("does not expire a queued background job whose waitMs is not finite", async () => {
+    for (const waitMs of [Number.NaN, Number.POSITIVE_INFINITY]) {
+      const gate = new InferencePriorityGate()
+      let releaseHolder!: () => void
+      const held = gate.runExclusive(
+        { priority: "interactive", label: "holder" },
+        () => new Promise<void>((resolve) => { releaseHolder = resolve }),
+      )
+      await sleep(5)
+      let settled = false
+      const queued = gate
+        .runExclusive({ priority: "background", label: "queued", waitMs }, async () => "ran")
+        .then((value) => { settled = true; return value })
+      await sleep(25)
+      assert.strictEqual(settled, false)
+      releaseHolder()
+      assert.strictEqual(await queued, "ran")
+      await held
+    }
+  })
+})
