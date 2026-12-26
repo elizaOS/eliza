@@ -175,7 +175,16 @@ export function validateFilePath(targetPath: string): PathValidationResult {
   if (!targetPath || targetPath.includes("\0")) {
     return { allowed: false, reason: "File path is empty or contains null bytes." }
   }
-  const normalized = lexicalPath(targetPath.replaceAll("\\", "/"))
+  const slashPath = targetPath.replaceAll("\\", "/")
+  const devicePrefix = /^\/\/[?.]\/(.*)$/s.exec(slashPath)
+  let unprefixed = slashPath
+  if (devicePrefix) {
+    const rest = devicePrefix[1]
+    if (/^UNC\//i.test(rest)) unprefixed = `//${rest.slice(4)}`
+    else if (/^[A-Za-z]:\//.test(rest)) unprefixed = rest
+    else return { allowed: false, reason: "Windows device/extended path is blocked." }
+  }
+  const normalized = lexicalPath(unprefixed)
   const baseName = normalized.split("/").pop() ?? ""
   if (WINDOWS_DEVICE_NAME.test(baseName)) {
     return { allowed: false, reason: `Reserved Windows device name "${baseName}" is blocked.` }
