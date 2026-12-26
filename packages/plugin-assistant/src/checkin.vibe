@@ -225,6 +225,12 @@ export effect function reconcileCheckins(key: string, chosen: readonly SlotName[
     tasks[name] = made.task.taskId
     generations[name] = generation
   }
+  const recorded = new Set(Object.values(tasks))
+  const live = new Set(["Scheduled", "Fired", "Acknowledged"])
+  for (const orphan of (try scheduler.list()).filter((task) => task.kind === checkinKind && !recorded.has(task.taskId) && live.has(task.status))) {
+    const answer = try scheduler.answer(orphan.taskId, { tag: "Dismiss" }, `${key}:orphan:${orphan.taskId}`)
+    if (answer.kind === "refused") throw new CheckinRefused({ reason: answer.reason })
+  }
   try writeRecord(timesKey, { ...settings, tasks, generations })
   return zone
 }
