@@ -1,6 +1,7 @@
 // spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
 import { assert, it } from "@effect/vitest"
-import { todoCreateDataId, todoCreateDataText, todoCreateDataValue } from "../src/index.vibe"
+import type { IAgentRuntime, Memory, UUID } from "@elizaos/core"
+import { todoCreateDataId, todoCreateDataText, todoCreateDataValue, todosAction, TodosService } from "../src/index.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(todoCreateDataText("\u200b"), undefined)
@@ -51,4 +52,31 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(todoCreateDataText("Ship" + "\u200b\u0301".repeat(4000)), "Ship")
   assert.strictEqual(todoCreateDataText("\u180B"), undefined)
   assert.strictEqual(todoCreateDataText("\u034F"), undefined)
+})
+
+it.effect("create stores the cleaned content and refuses all-blank content", effect () => {
+  const runtime = Object.assign(Object.create(null) as object, {
+    agentId: "00000000-0000-0000-0000-000000000601" as UUID,
+    getSetting: (key: string) => (key === "ELIZA_OWNER_ID" ? "owner-blank" : null),
+  }) as IAgentRuntime
+  const service = new TodosService(runtime)
+  const msg = (n: number): Memory => ({
+    id: `00000000-0000-0000-0000-0000000006${String(n).padStart(2, "0")}` as UUID,
+    entityId: "00000000-0000-0000-0000-000000000603" as UUID,
+    roomId: "00000000-0000-0000-0000-000000000602" as UUID,
+    content: { text: "add" },
+  })
+  try tryPromise(async () => {
+    const blank = await todosAction.handler(runtime, msg(30), undefined, {
+      parameters: { action: "create", content: "\u2800" },
+    })
+    assert.isFalse(blank?.success)
+    assert.deepStrictEqual((await service.list("owner-blank")).map((row) => row.value.content), [])
+    const created = await todosAction.handler(runtime, msg(31), undefined, {
+      parameters: { action: "create", content: "\u200bShip it\u2800" },
+    })
+    assert.isTrue(created?.success)
+    assert.include(created?.text ?? "", "Ship it")
+    assert.deepStrictEqual((await service.list("owner-blank")).map((row) => row.value.content), ["Ship it"])
+  })
 })

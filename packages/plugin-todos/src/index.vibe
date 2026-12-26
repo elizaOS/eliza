@@ -434,12 +434,12 @@ export const todosAction = defineAction(todoActionInstance, {
   handle: {
     Create: (input, tools) =>
       withOwnerTodos(tools.runtime, async (service, ownerId) => {
-        const content = input.content.trim()
+        const content = todoCreateDataValue(input.content.trim())
         if (content === "") return { refused: "To-do content cannot be blank." }
         const key = `${tools.message.id ?? "msg"}:create:${content}`
         const affirmed = isAffirmativeConfirmationReply(tools.message)
         const after = await service.create(ownerId, key, content, affirmed)
-        const shownContent = todoCreateDataValue(content)
+        const shownContent = content
         if (after.lastOutcome === "Duplicate") {
           return { asked: `"${shownContent}" is already on your list. Reply yes to add another copy.`, data: { outcome: "duplicate", content: shownContent } }
         }
