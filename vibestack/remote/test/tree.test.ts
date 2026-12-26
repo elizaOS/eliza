@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { expandInclude, pruneFlags, snapshot } from "../tree.ts";
+import { applyDelta, expandInclude, pruneFlags, snapshot } from "../tree.ts";
 import { writeFiles } from "./files.ts";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "vsr-tree-"));
@@ -78,5 +78,21 @@ describe("expandInclude", () => {
     expect(git(wt, "ls-tree", "-r", "--name-only", result.tree).split("\n").filter((file) => file.endsWith(".env"))).toEqual([
       ".env", "packages/a/.env",
     ]);
+  });
+});
+
+describe("applyDelta spare", () => {
+  it("refuses a write over a spared output instead of deleting it with its parent directory", async () => {
+    const wt = repo("spare-parent", { "out/keep.txt": "keep\n" });
+    const base = git(wt, "rev-parse", "HEAD");
+    fs.rmSync(path.join(wt, "out"), { recursive: true, force: true });
+    fs.writeFileSync(path.join(wt, "out"), "a file where the directory was\n");
+    git(wt, "add", "-A");
+    git(wt, "commit", "-qm", "file over directory");
+    const target = git(wt, "rev-parse", "HEAD");
+    git(wt, "checkout", "-q", "-f", base);
+    await expect(applyDelta(wt, base, target, "target-wins", undefined, (file) => file === "out/keep.txt"))
+      .rejects.toThrow(/spared/);
+    expect(fs.readFileSync(path.join(wt, "out/keep.txt"), "utf8")).toBe("keep\n");
   });
 });
