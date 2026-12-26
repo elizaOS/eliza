@@ -159,7 +159,7 @@ export function knowledgeRoutes(resolveService: () => Promise<KnowledgeRouteServ
       path: `${base}/documents/{docId}/pin`,
       maxBodyBytes: 4_096,
       handler: (input) => withService(input.principalId, async (service, viewer) => {
-        const docId = (input.parameters.get("docId") ?? "").trim()
+        const docId = (input.parameters.get("docId") ?? "").replace(/[\u200b\ufeff\u2060]/gu, "").trim()
         const parsed = decodePin(input.body)
         if (docId === "" || Option.isNone(parsed)) return refused(400, "KNOWLEDGE_INVALID_PIN", "Invalid pin request.")
         const updated = await service.pinDocument(viewer, docId, parsed.value.pinned).catch(() => undefined)
@@ -175,7 +175,7 @@ export function knowledgeRoutes(resolveService: () => Promise<KnowledgeRouteServ
       path: `${base}/documents/{docId}/share`,
       maxBodyBytes: 16_384,
       handler: (input) => withService(input.principalId, async (service, viewer) => {
-        const docId = (input.parameters.get("docId") ?? "").trim()
+        const docId = (input.parameters.get("docId") ?? "").replace(/[\u200b\ufeff\u2060]/gu, "").trim()
         const parsed = decodeShare(input.body)
         if (docId === "" || Option.isNone(parsed)) return refused(400, "KNOWLEDGE_INVALID_SHARE", "Invalid share request.")
         const updated = await service.shareDocument(viewer, docId, parsed.value.scope, parsed.value.audience ?? []).catch(() => undefined)
