@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { requestDigest } from "../src/shared/dispatch-once.vibe"
+
+it("A request map or set digests as what it holds", () => {
+  assert.notStrictEqual(requestDigest({ m: new Map([["a", 1]]) }), requestDigest({ m: {} }))
+  assert.notStrictEqual(requestDigest({ s: new Set([1]) }), requestDigest({ s: {} }))
+  assert.notStrictEqual(requestDigest({ m: new Map([["a", 1]]) }), requestDigest({ m: { $map: [["a", 1]] } }))
+  assert.notStrictEqual(requestDigest({ s: new Set([1]) }), requestDigest({ s: { $set: [1] } }))
+  assert.strictEqual(requestDigest({ m: new Map([["a", 1], ["b", 2]]) }), requestDigest({ m: new Map([["b", 2], ["a", 1]]) }))
+})
