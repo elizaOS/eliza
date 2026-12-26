@@ -1,5 +1,5 @@
 // spec/codingTools/index.md, "Sandbox path policy blocks sensitive locations, pseudo-descriptors, and escapes outside configured roots"; spec/codingTools/fileSession.md, "Reading a file records its current revision and binds a resumable reference"; spec/codingTools/shellSession.md, "Background shell sessions enforce concurrency caps and monotone incremental output polling"; spec/codingTools/worktree.md, "Entering and exiting a worktree keeps the directory stack and dynamic sandbox roots in lockstep"
-import { Service, serviceContractKey, serviceOf, truncateWellFormed, type IAgentRuntime } from "@elizaos/core"
+import { Service, serviceContractKey, serviceOf, tailWellFormed, truncateWellFormed, type IAgentRuntime } from "@elizaos/core"
 import { Option, Schema } from "effect"
 import { mayEditFile, mayReadFile, pathAllowed, type WorkspaceAccess } from "../../gen/codingTools.effect.vibe"
 import {
@@ -1075,9 +1075,10 @@ interface InternalBgSession {
 }
 
 function appendBounded(current: string, chunk: string): { readonly buf: string; readonly dropped: number } {
-  const room = Math.max(0, MAX_BG_BUFFER_CHARS - current.length)
-  const kept = truncateWellFormed(chunk, room)
-  return { buf: current + kept, dropped: chunk.length - kept.length }
+  const combined = current + chunk
+  if (combined.length <= MAX_BG_BUFFER_CHARS) return { buf: combined, dropped: 0 }
+  const buf = tailWellFormed(combined, MAX_BG_BUFFER_CHARS)
+  return { buf, dropped: combined.length - buf.length }
 }
 
 export class BackgroundShellService extends Service {
@@ -1238,20 +1239,22 @@ export class BackgroundShellService extends Service {
     }
   }
 
-  private pageStream(buf: string, requestedOffset: number | undefined, maxLines: number, maxBytes: number): BackgroundShellStreamPage | undefined {
-    const offset = requestedOffset ?? 0
-    const code = buf.charCodeAt(offset)
-    if (!Number.isSafeInteger(offset) || offset < 0 || offset > buf.length || (code >= 0xdc00 && code <= 0xdfff)) return undefined
-    const raw = buf.slice(offset)
+  private pageStream(buf: string, base: number, requestedOffset: number | undefined, maxLines: number, maxBytes: number): BackgroundShellStreamPage | undefined {
+    const requested = requestedOffset ?? 0
+    if (!Number.isSafeInteger(requested) || requested < 0 || requested > base + buf.length) return undefined
+    const retained = Math.min(Math.max(requested - base, 0), buf.length)
+    const code = buf.charCodeAt(retained)
+    if (code >= 0xdc00 && code <= 0xdfff) return undefined
+    const raw = buf.slice(retained)
     const window = truncateHead(raw, maxLines, maxBytes)
     const consumed = window.text.length + (window.truncated && raw[window.text.length] === "\n" ? 1 : 0)
-    const nextOffset = window.truncated ? offset + consumed : buf.length
+    const nextOffset = base + (window.truncated ? retained + consumed : buf.length)
     return {
       text: window.text,
-      offset,
+      offset: base + retained,
       nextOffset,
-      totalChars: buf.length,
-      hasMore: nextOffset < buf.length,
+      totalChars: base + buf.length,
+      hasMore: nextOffset < base + buf.length,
     }
   }
 
@@ -1276,8 +1279,8 @@ export class BackgroundShellService extends Service {
     if (!found.ok) return found
     const { session } = found
     const streams = this.streams(session)
-    const stdout = this.pageStream(streams.stdout, args.stdoutOffset, DEFAULT_OUTPUT_MAX_LINES, DEFAULT_OUTPUT_MAX_BYTES)
-    const stderr = this.pageStream(streams.stderr, args.stderrOffset, 80, 4096)
+    const stdout = this.pageStream(streams.stdout, session.stdoutDropped, args.stdoutOffset, DEFAULT_OUTPUT_MAX_LINES, DEFAULT_OUTPUT_MAX_BYTES)
+    const stderr = this.pageStream(streams.stderr, session.stderrDropped, args.stderrOffset, 80, 4096)
     if (!stdout || !stderr) return { ok: false, message: "use a valid background output offset from the preceding poll" }
     const specOffset = Math.min(stdout.offset, session.specState.bgStdoutTotal)
     if (canPollBackground(session.specState, specOffset)) {
@@ -1350,8 +1353,8 @@ export class BackgroundShellService extends Service {
       ...(session.endedAt === undefined ? {} : { endedAt: session.endedAt }),
       exitCode: session.exitCode,
       signal: session.signal,
-      stdoutTotalChars: this.streams(session).stdout.length,
-      stderrTotalChars: this.streams(session).stderr.length,
+      stdoutTotalChars: session.stdoutDropped + this.streams(session).stdout.length,
+      stderrTotalChars: session.stderrDropped + this.streams(session).stderr.length,
       stdoutDroppedChars: session.stdoutDropped,
       stderrDroppedChars: session.stderrDropped,
     }
