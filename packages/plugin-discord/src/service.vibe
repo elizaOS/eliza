@@ -590,7 +590,7 @@ function wrapDiscordGuildBackend(guild: Guild): ManageableGuildBackend {
       }
       const created = await guild.channels.create({
         name: input.name,
-        type: (typeMap[input.type] ?? DiscordJsChannelType.GuildText) as DiscordJsChannelType.GuildText,
+        type: ((Object.hasOwn(typeMap, input.type) ? typeMap[input.type] : undefined) ?? DiscordJsChannelType.GuildText) as DiscordJsChannelType.GuildText,
         ...(input.parentId ? { parent: input.parentId } : {}),
         ...(input.topic ? { topic: input.topic } : {}),
         reason: input.reason,
