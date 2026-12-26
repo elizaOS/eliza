@@ -6,6 +6,7 @@ import { PdfExtractionFailed, PdfReadSession, PdfService, plugin, type PdfReadPa
 module node {
   interface PdfFixtureSpec {
     readonly pages: readonly (readonly string[])[]
+    readonly formValue?: string
     readonly metadata?: {
       readonly title?: string
       readonly author?: string
@@ -29,7 +30,10 @@ module node {
     for (let i = 0; i < pageCount; i++) {
       pageIds.push(`${firstPageObj + i * 2} 0 R`)
     }
-    objects.push("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+    const fieldObjNum = firstPageObj + pageCount * 2
+    objects.push(spec.formValue === undefined
+      ? "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
+      : `1 0 obj\n<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [${fieldObjNum} 0 R] /NeedAppearances true >> >>\nendobj\n`)
     objects.push(`2 0 obj\n<< /Type /Pages /Kids [${pageIds.join(" ")}] /Count ${pageCount} >>\nendobj\n`)
     objects.push("3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n")
     const metaEntries: string[] = []
@@ -55,11 +59,18 @@ module node {
             "ET",
           ].join("\n")
       const streamLength = Buffer.byteLength(commands, "utf8")
+      const annots = spec.formValue !== undefined && i === 0 ? ` /Annots [${fieldObjNum} 0 R]` : ""
       objects.push(
-        `${pageObjNum} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${contentObjNum} 0 R >>\nendobj\n`,
+        `${pageObjNum} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${contentObjNum} 0 R${annots} >>\nendobj\n`,
       )
       objects.push(
         `${contentObjNum} 0 obj\n<< /Length ${streamLength} >>\nstream\n${commands}\nendstream\nendobj\n`,
+      )
+    }
+
+    if (spec.formValue !== undefined) {
+      objects.push(
+        `${fieldObjNum} 0 obj\n<< /Type /Annot /Subtype /Widget /FT /Tx /T (applicant) /V (${escapePdfString(spec.formValue)}) /Rect [200 700 400 730] /F 4 /DA (/Helv 12 Tf 0 g) >>\nendobj\n`,
       )
     }
 
@@ -146,6 +157,24 @@ describe('Read text and metadata from a PDF (spec/pdf/index.md, "Story: Read tex
         assert.ok(invalidRange instanceof PdfExtractionFailed)
         assert.strictEqual(invalidRange.reason, "PDF extraction settings are invalid.")
       }
+    } finally {
+      await service.stop()
+      await runtime.stop()
+    }
+  })
+
+  it('includes filled form field values that live in widget annotations, not the content stream (spec/pdf/index.md, "Story: Read text and metadata from a PDF")', async () => {
+    const pdf = buildMinimalPdf({
+      pages: [["Applicant name:"]],
+      formValue: "Ada Lovelace",
+    })
+    const runtime = new AgentRuntime({ enableAutonomy: false })
+    const service = await PdfService.start(runtime)
+    try {
+      const extracted = await service.extractText(pdf)
+      assert.ok(extracted.pages[0]?.nativeText.includes("Applicant name:"))
+      assert.ok(extracted.pages[0]?.nativeText.includes("applicant: Ada Lovelace"))
+      assert.ok(extracted.text.includes("Ada Lovelace"))
     } finally {
       await service.stop()
       await runtime.stop()

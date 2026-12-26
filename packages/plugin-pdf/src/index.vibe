@@ -105,6 +105,30 @@ function joinRuns(runs: readonly TextRun[]): string {
   return runs.map((run) => run.letters + (run.hardBreak ? "\n" : "")).join("")
 }
 
+function formFieldLines(annotations: readonly unknown[]): string[] {
+  return annotations.flatMap((annotation) => {
+    if (typeof annotation !== "object" || annotation === null) return []
+    const field = annotation as {
+      readonly subtype?: unknown
+      readonly fieldType?: unknown
+      readonly fieldName?: unknown
+      readonly fieldValue?: unknown
+      readonly alternativeText?: unknown
+      readonly password?: unknown
+      readonly hidden?: unknown
+    }
+    if (field.subtype !== "Widget" || (field.fieldType !== "Tx" && field.fieldType !== "Ch") || field.password === true || field.hidden === true) return []
+    const values = (Array.isArray(field.fieldValue) ? field.fieldValue : [field.fieldValue])
+      .filter((value): value is string => typeof value === "string" && value.trim() !== "")
+      .map((value) => value.trim())
+    if (values.length === 0) return []
+    const label = typeof field.alternativeText === "string" && field.alternativeText.trim() !== ""
+      ? field.alternativeText.trim()
+      : typeof field.fieldName === "string" ? field.fieldName.trim() : ""
+    return values.map((value) => label === "" ? value : `${label}: ${value}`)
+  })
+}
+
 function hasHeader(input: Uint8Array): boolean {
   const header = [37, 80, 68, 70, 45]
   return input.subarray(0, 1024).some((_byte, offset) => header.every((byte, i) => input[offset + i] === byte))
@@ -155,7 +179,10 @@ effect function extractPdfOnMachine(runtime: IAgentRuntime, bytes: Uint8Array, o
           try: () => page.getTextContent(),
           catch: (cause) => new PdfExtractionFailed({ reason: `Text on PDF page ${pageNumber} could not be read.`, cause }),
         })
-        const nativeText = joinRuns(parsed.items.flatMap(textRun))
+        const annotations = (tryPromise(() => page.getAnnotations())) catch () => []
+        const runText = joinRuns(parsed.items.flatMap(textRun))
+        const fieldLines = formFieldLines(annotations)
+        const nativeText = fieldLines.length === 0 ? runText : [runText.trimEnd(), ...fieldLines].filter((part) => part.trim() !== "").join("\n")
         const viewport = try Effect.try({
           try: () => page.getViewport({ scale: 1 }),
           catch: (cause) => new PdfExtractionFailed({ reason: "PDF page geometry was invalid.", cause }),
