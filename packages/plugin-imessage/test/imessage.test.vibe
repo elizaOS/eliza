@@ -847,6 +847,26 @@ async function runActionsProvidersRoutesJourney(): Promise<void> {
       runtime: harness.runtime,
     })
     assert.strictEqual(sensitiveRes.delivered, true)
+    const groupChannelRes = await imessageDmSensitiveRequestAdapter.deliver({
+      request: {
+        id: "req-2",
+        originUserId: "+15551234567",
+        delivery: { reason: "API token needed", linkBaseUrl: "https://app.eliza.ai/secure/2" },
+      } as never,
+      channelId: "chat_id:iMessage;+;chat123456",
+      runtime: harness.runtime,
+    })
+    assert.strictEqual(groupChannelRes.delivered, true)
+    assert.strictEqual(groupChannelRes.channelId, "+15551234567")
+    const groupOnlyRes = await imessageDmSensitiveRequestAdapter.deliver({
+      request: {
+        id: "req-3",
+        delivery: { reason: "API token needed", linkBaseUrl: "https://app.eliza.ai/secure/3" },
+      } as never,
+      channelId: "chat_id:iMessage;+;chat123456",
+      runtime: harness.runtime,
+    })
+    assert.strictEqual(groupOnlyRes.delivered, false)
     assert.strictEqual(new IMessageMessageAdapter().isAvailable(harness.runtime), true)
     assert.isTrue(shouldEnableIMessage({ env: { IMESSAGE_TRANSPORT: "blooio" }, config: {} }))
     assert.isFalse(shouldEnableIMessage({ env: { IMESSAGE_ENABLED: "false", IMESSAGE_TRANSPORT: "blooio" }, config: {} }))

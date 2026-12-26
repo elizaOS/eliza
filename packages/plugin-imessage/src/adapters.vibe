@@ -21,7 +21,7 @@ import {
   type ResolvedIMessageAccount,
 } from "./accounts.vibe"
 import { imessageServiceKey } from "./service.vibe"
-import type { IMessageServiceStatus } from "./types.vibe"
+import { hasC0Control, isEmail, isPhoneNumber, type IMessageServiceStatus } from "./types.vibe"
 
 export const IMESSAGE_PROVIDER_ID = "imessage"
 const SENSITIVE_REQUEST_DISPATCH_REGISTRY_SERVICE_NAME = "SensitiveRequestDispatchRegistry"
@@ -96,8 +96,13 @@ export function createIMessageConnectorAccountProvider(
 type IMessageDispatchRequest = DispatchSensitiveRequest & Partial<SensitiveRequest>
 
 function resolveTargetHandle(request: IMessageDispatchRequest, channelId?: string): string | undefined {
-  const candidate = channelId ?? request.requesterEntityId ?? request.originUserId
-  return typeof candidate === "string" && candidate.trim().length > 0 ? candidate.trim() : undefined
+  for (const candidate of [channelId, request.requesterEntityId, request.originUserId]) {
+    if (typeof candidate !== "string") continue
+    const trimmed = candidate.trim()
+    if (!trimmed || hasC0Control(trimmed)) continue
+    if (isPhoneNumber(trimmed) || isEmail(trimmed)) return trimmed
+  }
+  return undefined
 }
 
 function resolveLink(request: IMessageDispatchRequest): string | undefined {
@@ -126,7 +131,7 @@ async function deliverViaIMessage(args: {
     return {
       delivered: false,
       target: "dm",
-      error: "No iMessage handle available (need targetChannelId or originUserId)",
+      error: "No direct iMessage handle available (need a phone or email target, not a group chat)",
     }
   }
   const service = serviceOf(runtime, imessageServiceKey)
