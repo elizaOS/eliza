@@ -150,6 +150,7 @@ module node {
       state: await verb(reach, water.taskId, "edit", { state: { status: "fired" } }),
       instructions: ((await send(reach, "POST", `/api/scheduled-tasks/${water.taskId}/edit`, { promptInstructions: "Drink two glasses" })).json.task as WireTask).promptInstructions,
       impossible: await verb(reach, water.taskId, "edit", { trigger: { kind: "cron", expression: "0 9 30 2 *", tz: "UTC" } }),
+      impossibleCreate: (await send(reach, "POST", "/api/product/scheduled-tasks", { metadata: {}, kind: "reminder", ownerVisible: true, promptInstructions: "Never", trigger: { kind: "cron", expression: "0 9 30 2 *", tz: "UTC" } })).status !== 200,
       retainedTrigger: ((await send(reach, "GET", `/api/scheduled-tasks/${water.taskId}`)).json.task as { trigger: unknown }).trigger,
     }
 
@@ -250,6 +251,7 @@ module node {
       state: refused(400, "malformed"),
       instructions: "Drink two glasses",
       impossible: refused(400, "malformed"),
+      impossibleCreate: true,
       retainedTrigger: { kind: "manual" },
     },
     ownerRunFails: {

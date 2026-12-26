@@ -296,10 +296,12 @@ export function scheduledTaskService(host: ScheduledTaskHost) {
     effect create(task: NewTask) {
       const refusal = usable(task.trigger)
       if (refusal !== undefined) throw new TaskRefused({ reason: refusal })
-      if (task.delivery !== undefined) deliveries.set(task.kind, task.delivery)
       const now = try Clock.currentTimeMillis
+      const due = firstDue(task.trigger, now)
+      if (task.trigger.kind === "cron" && due.tag === "NoMoreOccurrences") throw new TaskRefused({ reason: "The cron expression never occurs" })
+      if (task.delivery !== undefined) deliveries.set(task.kind, task.delivery)
       const made = try createScheduledTask(adapter, {
-        taskId: newTaskId(), ownerVisible: task.ownerVisible, state: { ...initial, due: firstDue(task.trigger, now) },
+        taskId: newTaskId(), ownerVisible: task.ownerVisible, state: { ...initial, due },
         details: { kind: task.kind, promptInstructions: task.promptInstructions, trigger: task.trigger, metadata: task.metadata ?? {} },
         ...(task.idempotencyKey === undefined ? {} : { idempotencyKey: task.idempotencyKey }),
       })
