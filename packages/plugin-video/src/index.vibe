@@ -55,6 +55,7 @@ module node {
         return undefined
       }
     }
+    if (/^[a-zA-Z]:[\\/]/.test(trimmed)) return resolve(trimmed)
     if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return undefined
     return resolve(trimmed)
   }
