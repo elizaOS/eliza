@@ -170,6 +170,11 @@ export function buildShiftHandoffDigest(args: {
   }
 }
 
+export function boundedRetainTailTurns(value: number | undefined, totalTurns: number): number {
+  const requested = value === undefined || Number.isNaN(value) ? 3 : value
+  return Math.max(1, Math.min(requested, totalTurns))
+}
+
 export function compactContextWindow(args: {
   readonly turns: readonly string[]
   readonly windowTokens: number
@@ -182,7 +187,7 @@ export function compactContextWindow(args: {
     return { compacted: false, text: args.turns.join(separator), estimatedTokens: currentTokens, droppedTurns: 0 }
   }
   const budgetTokens = usableTokenBudget(args.windowTokens)
-  const keepCount = Math.max(1, Math.min(args.retainTailTurns ?? 3, args.turns.length))
+  const keepCount = boundedRetainTailTurns(args.retainTailTurns, args.turns.length)
   const dropped = args.turns.length - keepCount
   const retained = args.turns.slice(args.turns.length - keepCount)
   const olderSummary = dropped > 0

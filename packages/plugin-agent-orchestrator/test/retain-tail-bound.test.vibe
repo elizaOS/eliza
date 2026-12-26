@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedRetainTailTurns } from "../src/optimization.vibe"
+
+it("boundedRetainTailTurns reads a NaN retain count as the default instead of retaining every turn", () => {
+  assert.strictEqual(boundedRetainTailTurns(Number.NaN, 10), 3)
+  assert.strictEqual(boundedRetainTailTurns(undefined, 10), 3)
+  assert.strictEqual(boundedRetainTailTurns(99, 10), 10)
+  assert.strictEqual(boundedRetainTailTurns(0, 10), 1)
+})
