@@ -1,0 +1,25 @@
+// spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"
+import { describe, expect, it } from "@effect/vitest"
+import { createCalendarApi } from "../src/client/calendar-api.vibe"
+import { createLinkedSyncApi } from "../src/client/linked-sync-api.vibe"
+
+describe("calendar api path segments", () => {
+  it("refuses a dot segment id instead of addressing another route", async () => {
+    const paths: string[] = []
+    const fetch = async <T>(path: string): Promise<T> => {
+      paths.push(path)
+      return {} as T
+    }
+    const api = createCalendarApi(fetch)
+    const patch = { expectedProviderVersion: "1", idempotencyKey: "key-1" }
+    await expect(api.updateCalendarEvent("..", patch)).rejects.toThrow("event id")
+    await expect(api.deleteCalendarEvent(".", { ...patch, cancellationMode: "decline_invitation" })).rejects.toThrow("event id")
+    await expect(api.respondToCalendarEvent(" ", { ...patch, responseStatus: "accepted" })).rejects.toThrow("event id")
+    const linked = createLinkedSyncApi(fetch)
+    await expect(linked.disconnectLinkedCalendar({ linkId: ".." } as never, 1)).rejects.toThrow("link id")
+    await expect(linked.rebindLinkedCalendar({ linkId: "." } as never, 1, {} as never)).rejects.toThrow("link id")
+    expect(paths).toEqual([])
+    await api.updateCalendarEvent("evt/1", patch)
+    expect(paths).toEqual(["/api/calendar/events/evt%2F1"])
+  })
+})

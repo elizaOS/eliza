@@ -45,6 +45,10 @@ export interface LinkedSyncApi {
 }
 
 const base = "/api/calendar"
+const pathSegment = (value: string): string => {
+  if (value.trim() === "" || value === "." || value === "..") throw new Error("A linked calendar change requires a link id.")
+  return encodeURIComponent(value)
+}
 const post = (body: unknown) => ({ method: "POST", body: JSON.stringify(body) })
 
 export function createLinkedSyncApi(fetch: CalendarFetch): LinkedSyncApi {
@@ -56,9 +60,9 @@ export function createLinkedSyncApi(fetch: CalendarFetch): LinkedSyncApi {
     listLinkedCalendarEvents: () => fetch(`${base}/links`),
     listLinkedCalendarEventViews: () => fetch(`${base}/links?view=events`),
     linkCalendarEvent: (request) => fetch(`${base}/links`, post(request)),
-    disconnectLinkedCalendar: (reviewed, expectedRevision) =>
-      fetch<LinkedCalendarControlView>(`${base}/links/${encodeURIComponent(reviewed.linkId)}/disconnect`, post({ expectedRevision, reviewed })),
-    rebindLinkedCalendar: (reviewed, expectedRevision, destination) =>
-      fetch<LinkedCalendarControlView>(`${base}/links/${encodeURIComponent(reviewed.linkId)}/rebind`, post({ expectedRevision, reviewed, destination })),
+    disconnectLinkedCalendar: async (reviewed, expectedRevision) =>
+      fetch<LinkedCalendarControlView>(`${base}/links/${pathSegment(reviewed.linkId)}/disconnect`, post({ expectedRevision, reviewed })),
+    rebindLinkedCalendar: async (reviewed, expectedRevision, destination) =>
+      fetch<LinkedCalendarControlView>(`${base}/links/${pathSegment(reviewed.linkId)}/rebind`, post({ expectedRevision, reviewed, destination })),
   }
 }
