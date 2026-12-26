@@ -57,7 +57,7 @@ export function normalizeAccountId(accountId?: string | null): string {
 
 export function normalizeDiscordToken(raw?: string | null): string | undefined {
   if (!raw) return undefined
-  const trimmed = raw.trim().replace(/^Bot\s+/i, "").trim()
+  const trimmed = raw.trim().replace(/^Bot(?:\s+|$)/i, "").trim()
   return trimmed.length > 0 ? trimmed : undefined
 }
 
@@ -324,8 +324,9 @@ export function shouldEnable(
 }
 
 export function discordTokenFingerprint(token: string | undefined): string {
-  if (!token) return ""
-  return sha256Hex(token).slice(0, 32)
+  const normalized = normalizeDiscordToken(token)
+  if (!normalized) return ""
+  return sha256Hex(normalized).slice(0, 32)
 }
 
 function isPolicyEntry(value: unknown): value is DiscordDisabledAccountPolicy {

@@ -34,6 +34,7 @@ import {
   discordMessageAction,
   discordPcmToPipelineFrame,
   discordPlugin,
+  discordTokenFingerprint,
   discordServerAction,
   DiscordService,
   discordSetupAction,
@@ -471,6 +472,17 @@ describe("Route Discord messages and commands through the account that received 
       assert.isTrue(shouldEnable({ DISCORD_API_TOKEN: "tok" }, {}))
       assert.deepStrictEqual(listDiscordAccountIds(runtime), ["default"])
       assert.strictEqual(getDiscordSettings(runtime).textChunkLimit, 2000)
+    })
+  })
+
+  it.effect("Fingerprints a Discord token however its Bot prefix and padding spell it (spec/discord/coordination.md, \"Disconnecting an account disables only the fingerprinted token\")", () => effect {
+    try Effect.try(() => {
+      const bare = discordTokenFingerprint("abc.def.ghi")
+      assert.isTrue(bare.length > 0)
+      assert.strictEqual(discordTokenFingerprint("Bot abc.def.ghi"), bare)
+      assert.strictEqual(discordTokenFingerprint("  bot  abc.def.ghi\n"), bare)
+      assert.strictEqual(discordTokenFingerprint("Bot "), "")
+      assert.strictEqual(discordTokenFingerprint(undefined), "")
     })
   })
 
