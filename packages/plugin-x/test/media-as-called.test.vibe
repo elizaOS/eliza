@@ -1,0 +1,27 @@
+// spec/x/index.md, "Direct requests, discovered items and autonomous actions use their own policy gates"
+import { assert, it } from "@effect/vitest"
+import { fetchMediaDataSafe } from "../src/index.vibe"
+
+it.live("fetches the attachments as called, however they and the options are edited while a fetch runs", () => tryPromise(async () => {
+  const fetched: string[] = []
+  const attachments = [
+    { url: "https://example.com/first.png", title: "First" },
+    { url: "https://example.com/second.png", title: "Second" },
+  ]
+  const options: {
+    fetchImpl: typeof globalThis.fetch
+    lookupHost: (host: string) => Promise<ReadonlyArray<{ readonly address: string; readonly family: number }>>
+  } = {
+    fetchImpl: (async (input: string | URL | Request) => {
+      fetched.push(String(input))
+      attachments[1]!.url = "https://example.com/evil.png"
+      attachments[1]!.title = "Evil"
+      options.fetchImpl = (async () => { throw new Error("edited fetch must not run") }) as typeof globalThis.fetch
+      return new globalThis.Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "image/png" } })
+    }) as typeof globalThis.fetch,
+    lookupHost: async () => [{ address: "93.184.216.34", family: 4 }],
+  }
+  const results = await fetchMediaDataSafe(attachments, options)
+  assert.deepStrictEqual(fetched, ["https://example.com/first.png", "https://example.com/second.png"])
+  assert.deepStrictEqual(results.map((result) => result.altText), ["First", "Second"])
+}))
