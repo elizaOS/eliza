@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { defaultProvision, jobKey, Outage, refusesUpload, type Invocation } from "../client.ts";
+import { appliedRecord, defaultProvision, deliverApplied, jobKey, Outage, refusesUpload, trimAppliedRecord, type Invocation } from "../client.ts";
 import { boxHomeFiles, loadMachine, packRemote } from "../machine.ts";
 import { boxRequirements, isOutput, parseRemoteProject, requirementsFor, returnsToLaptop, route, scriptOf, type Requirements } from "../project.ts";
 import { writeFiles } from "./files.ts";
@@ -190,5 +190,19 @@ describe("shared spec results", () => {
       if (before === undefined) delete process.env.XDG_CONFIG_HOME;
       else process.env.XDG_CONFIG_HOME = before;
     }
+  });
+});
+
+describe("applied record recency", () => {
+  it("ages a re-delivered numeric path from its last delivery, so the trim keeps it", () => {
+    const record = appliedRecord([["42", "a"], ["old.txt", "b"], ["100", "c"]]);
+    deliverApplied(record, "42", "a2");
+    trimAppliedRecord(record, 2);
+    expect([...record]).toEqual([["100", "c"], ["42", "a2"]]);
+  });
+
+  it("loads a legacy object record in its stored order", () => {
+    expect([...appliedRecord({ "a.txt": "a", "b.txt": "b" })]).toEqual([["a.txt", "a"], ["b.txt", "b"]]);
+    expect([...appliedRecord(undefined)]).toEqual([]);
   });
 });
