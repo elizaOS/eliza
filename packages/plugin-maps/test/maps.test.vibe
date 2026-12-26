@@ -1371,6 +1371,35 @@ it.live(`Save a place with my assistant once, and answer the question Maps asked
   }))
 })
 
+it.live('Answering which place Maps meant keeps the rest of the request: naming another place keeps the travel mode or label Maps asked with, and picking a listed place takes a travel mode named with the pick (spec/maps/routing.md, "Only the owner\'s next turn answers an open question, with a listed place\'s id the model passes, within ten minutes")', effect () => {
+  const { link } = linkFake()
+  const store = memoryStore()
+  const plugin = createMapsPlugin({ cloud: () => link, navigation: () => sync(() => undefined), savedPlaces: () => store })
+  const act = actionRunner(plugin)
+  const navRoom = "00000000-0000-4000-8000-000000000011"
+  const askedNav = try act("MAPS_NAVIGATION_START", ownerTurn("walking directions to the pharmacy", navRoom, "00000000-0000-4000-8000-0000000000c1"), { destination: "pharmacy", travelMode: "walk" })
+  const namedNav = try act("MAPS_NAVIGATION_START", ownerTurn("no, Coit Tower", navRoom, "00000000-0000-4000-8000-0000000000c2"), { destination: "Coit Tower" })
+  const saveRoom = "00000000-0000-4000-8000-000000000012"
+  const askedSave = try act("MAPS_SAVE", ownerTurn("save the pharmacy as Work", saveRoom, "00000000-0000-4000-8000-0000000000c3"), { query: "pharmacy", label: "Work" })
+  const namedSave = try act("MAPS_SAVE", ownerTurn("no, Coit Tower", saveRoom, "00000000-0000-4000-8000-0000000000c4"), { query: "Coit Tower" })
+  const pickRoom = "00000000-0000-4000-8000-000000000013"
+  const askedPick = try act("MAPS_NAVIGATION_START", ownerTurn("take me to the pharmacy", pickRoom, "00000000-0000-4000-8000-0000000000c5"), { destination: "pharmacy" })
+  const picked = try act("MAPS_NAVIGATION_START", ownerTurn("the second one, walking", pickRoom, "00000000-0000-4000-8000-0000000000c6"), { placeId: "near", travelMode: "walk" })
+  try Effect.try(() => assert.deepStrictEqual({
+    asked: [askedNav.success, askedSave.success, askedPick.success],
+    namedNav: [namedNav.success, (namedNav.data as { readonly travelMode?: string }).travelMode,
+      (namedNav.data as { readonly destination?: { readonly providerPlaceId: string } }).destination?.providerPlaceId],
+    namedSave: [namedSave.success, (namedSave.data as { readonly savedPlace?: { readonly label: string } }).savedPlace?.label],
+    picked: [picked.success, (picked.data as { readonly travelMode?: string }).travelMode,
+      (picked.data as { readonly destination?: { readonly providerPlaceId: string } }).destination?.providerPlaceId],
+  }, {
+    asked: [false, false, false],
+    namedNav: [true, "walk", "tower"],
+    namedSave: [true, "Work"],
+    picked: [true, "walk", "near"],
+  }))
+})
+
 it.live(`Share a place only once I agree, and hear where Maps works: the asking turn shares nothing, my later yes shares its map links, a no shares nothing, and coverage states only what Cloud reports (spec/maps/routing.md, "Story: Share a place only once I agree, and hear where Maps works"; spec/maps/routing.md, "A place's location is shared only after the owner's own later yes to sharing that place"; spec/maps/routing.md, "Asked where Maps works, the reply states only what Cloud Maps reports")`, effect () => {
   const { link } = linkFake()
   const plugin = createMapsPlugin({ cloud: () => link, navigation: () => sync(() => undefined), savedPlaces: () => undefined })

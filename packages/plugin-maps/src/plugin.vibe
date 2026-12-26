@@ -705,6 +705,10 @@ function withoutId(params: Params, field: PlaceChoice["field"]): Params {
   return rest
 }
 
+function overParams(base: Params, over: Params): Params {
+  return { ...base, ...Object.fromEntries(Object.entries(over).filter(([, value]) => value !== undefined)) }
+}
+
 function listedIds(choice: PlaceChoice): string {
   return choice.options.map((place, index) => `${index + 1}. ${place.name}${place.formattedAddress === undefined ? "" : `, ${place.formattedAddress}`} (place id ${place.providerPlaceId})`).join("; ")
 }
@@ -739,11 +743,14 @@ function mapsActions(ports: MapsPluginPorts): Action[] {
       if (answer?.course === "SendBackToPick") return Promise.resolve(unlistedChoice(answer.choice, operation === undefined ? "" : actionOf(operation)))
       if (answer !== undefined) closeChoice(runtime, message)
       const chosen = answer?.course === "ContinueTheAskedRequest" ? answer : undefined
-      const asked = answer?.course === "SearchTheNamedPlace" ? withoutId(given, answer.choice.field) : given
+      const asked = answer?.course === "SearchTheNamedPlace"
+        ? operation === "route" ? withoutId(given, answer.choice.field)
+          : overParams(withoutId(answer.choice.params, answer.choice.field), withoutId(given, answer.choice.field))
+        : given
       const prior = operation === "route" && chosen === undefined ? (answer?.choice ?? keptRequest(runtime, message, now)) : undefined
       if (prior !== undefined && answer === undefined) closeChoice(runtime, message)
       const kept = prior === undefined ? undefined : settledRoute(prior)
-      const offered = chosen !== undefined ? { ...chosen.choice.params, [chosen.choice.field]: chosen.place.providerPlaceId }
+      const offered = chosen !== undefined ? { ...overParams(chosen.choice.params, given), [chosen.choice.field]: chosen.place.providerPlaceId }
         : kept !== undefined ? continuedRoute(kept, asked) : asked
       const prepared = operation === undefined ? { kind: "ready" as const, params: offered } : preparePlaces(operation, offered)
       if (prepared.kind === "refused") return Promise.resolve(prepared.result)
