@@ -1,0 +1,11 @@
+// spec/core/security.md, "Story: Admit content and outbound data"; spec/core/security.md, "A secret never appears in a log line"
+import { assert, it } from "@effect/vitest"
+import { redactSensitiveText } from "../src/security/redact.vibe"
+
+it("a redact mode counts however it is spelled", () => {
+  const text = '{"api key": "spaced key secret 987654"}'
+  assert.strictEqual(redactSensitiveText(text, { mode: " Off " as never }), text)
+  assert.strictEqual(redactSensitiveText(text, { mode: "off" }), text)
+  assert.isFalse(redactSensitiveText(text, { mode: " tools " as never }).includes("spaced k"))
+  assert.isFalse(redactSensitiveText(text).includes("spaced k"))
+})
