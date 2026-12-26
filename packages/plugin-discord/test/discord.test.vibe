@@ -23,6 +23,9 @@ import {
   createStatusReactionController,
   createTurnDrainRegistry,
   deterministicDiscordNonce,
+  diffMemberRoles,
+  diffOverwrites,
+  diffRolePermissions,
   DISCORD_CAPABILITY_MATRIX,
   discordAccountsProvider,
   discordCapabilitiesProvider,
@@ -46,6 +49,7 @@ import {
   formatCoalescedDiscordMessages,
   formatInboundEnvelope,
   generateAllInviteUrls,
+  generateInviteUrl,
   getDiscordActions,
   getDiscordSettings,
   getPreset,
@@ -1216,6 +1220,21 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       ["DiscordDmPairing", "DiscordGroupAllowlist", true],
       ["DiscordDmDisabled", "DiscordGroupOpen", false],
     ])
+  })
+
+  it.effect("An empty guild slug matches no entry, diffs list each change once, and invite urls stay valid (spec/discord/index.md, \"Account DM and guild rules decide admission before an agent turn\")", () => effect {
+    try Effect.try(() => {
+      assert.isNull(resolveDiscordGuildEntry({ other: { slug: "???", requireMention: false } }, { id: "222", name: "!!!" }))
+      assert.strictEqual(resolveDiscordGuildEntry({ other: { slug: "my-guild", requireMention: true } }, { id: "222", name: "My Guild" })?.requireMention, true)
+      assert.deepStrictEqual(diffRolePermissions(["ViewChannel"], ["ViewChannel", "ManageRoles", "ManageRoles"]), { added: ["ManageRoles"], removed: [] })
+      assert.deepStrictEqual(diffMemberRoles(["1", "1", "2"], ["2", "3", "3"]), { added: ["3"], removed: ["1"] })
+      assert.deepStrictEqual(
+        diffOverwrites({ allow: ["A", "A"], deny: [] }, { allow: [], deny: ["B", "B"] }),
+        { addedAllow: [], removedAllow: ["A"], addedDeny: ["B"], removedDeny: [] },
+      )
+      assert.include(generateInviteUrl("123", -8n, []), "permissions=0&scope=bot%20applications.commands")
+      assert.include(generateInviteUrl("123", 8n, ["bot", " bot ", ""]), "permissions=8&scope=bot")
+    })
   })
 
   it.effect("Clips a command-arg custom id without splitting an astral character (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
