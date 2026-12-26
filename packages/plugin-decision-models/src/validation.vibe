@@ -52,9 +52,13 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 function hasNonEmptyInstructions(value: unknown): boolean {
   if (value === undefined || value === null) return false
   if (typeof value === "string") return value.trim().length > 0
-  if (Array.isArray(value)) return value.length > 0
-  if (typeof value === "object") return Object.keys(value).length > 0
-  return true
+  if (Array.isArray(value)) return value.some((item) => hasNonEmptyInstructions(item))
+  if (typeof value === "object") return Object.values(value).some((item) => hasNonEmptyInstructions(item))
+  return false
+}
+
+function hasCriterionText(value: unknown): boolean {
+  return typeof value === "string" && value.trim().length > 0
 }
 
 function decodedBase64Length(base64: string): number {
@@ -183,6 +187,15 @@ export effect function validateDecisionParams(params: DecisionParams, provider: 
             retryable: false,
           })
         }
+        if (!hasCriterionText(question.criteria[optionKey])) {
+          throw new DecisionModelFailed({
+            provider,
+            stage: "validation",
+            status: 400,
+            detail: `Choice question "${id}" option "${optionKey}" requires a non-empty description.`,
+            retryable: false,
+          })
+        }
       }
     } else if (question.type === "score") {
       if (!Array.isArray(question.criteria) || question.criteria.length < MIN_SCORE_LEVELS || question.criteria.length > MAX_SCORE_LEVELS) {
@@ -194,7 +207,26 @@ export effect function validateDecisionParams(params: DecisionParams, provider: 
           retryable: false,
         })
       }
-    } else if (question.type !== "noul") {
+      if (!question.criteria.every((level) => hasCriterionText(level))) {
+        throw new DecisionModelFailed({
+          provider,
+          stage: "validation",
+          status: 400,
+          detail: `Score question "${id}" requires a non-empty description for every level.`,
+          retryable: false,
+        })
+      }
+    } else if (question.type === "noul") {
+      if (question.criteria !== undefined && (!isPlainRecord(question.criteria) || !hasCriterionText(question.criteria.true) || !hasCriterionText(question.criteria.false))) {
+        throw new DecisionModelFailed({
+          provider,
+          stage: "validation",
+          status: 400,
+          detail: `Noul question "${id}" criteria require non-empty true and false descriptions.`,
+          retryable: false,
+        })
+      }
+    } else {
       throw new DecisionModelFailed({
         provider,
         stage: "validation",
