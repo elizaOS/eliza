@@ -187,7 +187,7 @@ effect function resolveOutboundAttachmentBytes(
       "outbound attachment URL is empty",
     )
   }
-  const maxBytes = opts.maxBytes ?? DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES
+  const maxBytes = boundedOutboundMaxBytes(opts.maxBytes)
   const timeoutMs = opts.timeoutMs ?? DEFAULT_OUTBOUND_TIMEOUT_MS
 
   if (isDataUrl(trimmed)) {
@@ -223,3 +223,7 @@ effect function resolveOutboundAttachmentBytes(
   } satisfies ResolvedAttachmentBytes
 }
 export const resolveOutboundAttachmentBytesPromise = promised(resolveOutboundAttachmentBytes)
+
+export function boundedOutboundMaxBytes(maxBytes: number | undefined): number {
+  return maxBytes !== undefined && Number.isFinite(maxBytes) ? maxBytes : DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES
+}
