@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { replySubject } from "../src/services/google/mail-compose.vibe"
+
+it("A reply subject carries one Re", () => {
+  assert.deepStrictEqual(replySubject("Re: Re: Plan"), ["Re: Plan"])
+  assert.deepStrictEqual(replySubject("Plan"), ["Re: Plan"])
+  assert.deepStrictEqual(replySubject("[dev-list] Re: Hello"), ["Re: [dev-list] Hello"])
+  assert.deepStrictEqual(replySubject("Re : Hello"), ["Re: Hello"])
+})
