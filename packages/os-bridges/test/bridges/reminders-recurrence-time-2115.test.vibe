@@ -1,0 +1,29 @@
+// spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"
+import { assert, it } from "@effect/vitest"
+import { remindersClient } from "../../src/bridges/reminders.vibe"
+import type { AndroidReminderScheduleInput, AndroidReminderTarget, AndroidRemindersPlugin } from "../../src/bridges/definitions/reminders.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no reminder is scheduled whose recurrence time is not a time of day in hours and minutes", () => effect {
+  const asked: string[] = []
+  const plugin = {
+    listReminders: async () => { asked.push("list"); return { reminders: [], notificationsEnabled: true } },
+    scheduleReminder: async (input: AndroidReminderScheduleInput) => { asked.push("schedule"); return { id: input.id, status: "scheduled", at: input.at, mode: "inexact", message: "ok" } },
+  } as unknown as AndroidRemindersPlugin
+  const reminders = remindersClient({ plugin })
+  const base = { id: "r-1", title: "Tea", at: 1_700_000_000_000, dueAt: 1_700_000_000_000, alertMinutes: 10 }
+  const recurrence = (time: string) => ({ rule: "daily" as const, zone: "America/New_York", date: "2026-12-23", time, leadMinutes: 0 })
+
+  for (const time of ["24:00", "07:60", "7:30", "07:30:00", "07-30", " 07:30", ""]) {
+    const input = { ...base, recurrence: recurrence(time) } as AndroidReminderScheduleInput
+    assert.strictEqual(try promise(() => failureOf(reminders.schedule(input))), "MalformedReply")
+  }
+  assert.deepStrictEqual(asked, [])
+
+  for (const time of ["00:00", "23:59"]) {
+    const input = { ...base, recurrence: recurrence(time) } as AndroidReminderScheduleInput
+    assert.deepStrictEqual(try promise(() => reminders.schedule(input)), { id: "r-1", status: "scheduled", at: base.at, mode: "inexact", message: "ok" })
+  }
+  assert.deepStrictEqual(asked, ["list", "schedule", "list", "schedule"])
+})
