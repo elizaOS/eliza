@@ -855,7 +855,7 @@ module node {
     }
 
     async getCachedEmbeddings(params: Parameters<Core.IDatabaseAdapter["getCachedEmbeddings"]>[0]) {
-      const rows = this.openDb().prepare("SELECT data, embedding FROM eliza_memories WHERE table_name = ? AND embedding IS NOT NULL").all(params.query_table_name)
+      const rows = this.openDb().prepare("SELECT data, embedding FROM eliza_memories WHERE agent_id = ? AND table_name = ? AND embedding IS NOT NULL").all(this.agentId, params.query_table_name)
       const hits: Array<{ embedding: number[]; levenshtein_score: number }> = []
       for (const row of rows) {
         const mem = decodeJson<Record<string, unknown>>(row.data)
