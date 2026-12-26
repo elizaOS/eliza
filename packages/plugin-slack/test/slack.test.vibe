@@ -1163,6 +1163,28 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
     })
   }))
 
+  it.live("notices a mention buried under newer messages when activity polls instead of draining the mailbox (spec/slack/activity.md, \"A new message raises a notice for a direct message, a mention or a reply in the owner's thread\")", () => scoped(effect {
+    const slack = try acquireRelease(promise(() => startFakeSlack()), (started) => sync(() => started.close()))
+    const host = try promise(() => hostFor(slack))
+    const built = try slackModuleWith({ api: slack.api, authorize: slack.authorize, every: "30 millis" })(host.context)
+    const { routes = [], init } = built.plugin
+    try promise(() => Promise.resolve(init?.({}, host.runtime)))
+    const served = try acquireRelease(promise(() => serve(routes)), (started) => sync(() => started.close()))
+    const agent = slackAgent({ base: served.base }, FetchHttpClient.layer)
+    const run = runAgent
+    try promise(async () => {
+      const started = await run(agent.startSignIn())
+      const asked = new URL(started.authorizeUrl)
+      await run(agent.finishSignIn(slack.consent(asked.searchParams.get("code_challenge") ?? "", asked.searchParams.get("redirect_uri") ?? ""), started.state))
+      slack.refuseMailbox(true)
+      slack.post("UBOB", "CGENERAL", "<@UOWNER> buried mention")
+      for (let index = 0; index < 25; index++) slack.post("UBOB", "CGENERAL", `newer filler ${index}`)
+      await vi.waitFor(() => {
+        assert.ok(host.notices.some((notice) => notice.groupKey === "slack:T1:CGENERAL" && notice.body.includes("buried mention")))
+      })
+    })
+  }))
+
   it.effect("Upload photos and files to Slack channels and threads with strict payload, scope, and error checks (spec/slack/screen.md, \"Story: Browse my Slack workspaces from the device\"; spec/slack/accounts.md, \"Slack requests explain a missing connection and act only while a workspace is connected\")", () => effect {
     assert.include(slackUserScopes.split(","), "files:write")
     const slack = try promise(() => startFakeSlack())
