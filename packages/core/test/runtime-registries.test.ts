@@ -169,3 +169,29 @@ it("isolates a failing listener and stops delivery after unsubscription", async 
   await turns.runWith("room", () => Promise.resolve("again"));
   expect(seen).toEqual(["started", "completed"]);
 });
+
+it("removes a turn before its terminal event and spares turns started by abort listeners", async () => {
+  const turns = new TurnControllerRegistry();
+  const activeAtCompleted: boolean[] = [];
+  turns.onEvent((event) => {
+    if (event.type === "completed") activeAtCompleted.push(turns.hasActiveTurn(event.roomId));
+  });
+  await turns.runWith("room", () => Promise.resolve("reply"));
+  expect(activeAtCompleted).toEqual([false]);
+
+  let replacementSignal: AbortSignal | undefined;
+  let replacement: Promise<string> | undefined;
+  const first = turns.runWith("room", (signal) => new Promise<string>((resolve) => {
+    signal.addEventListener("abort", () => {
+      replacement = turns.runWith("room", (nextSignal) => {
+        replacementSignal = nextSignal;
+        return Promise.resolve("replacement");
+      });
+      resolve("first");
+    }, { once: true });
+  }));
+  expect(turns.abortTurn("room", "stop")).toBe(true);
+  expect(await first).toBe("first");
+  expect(await replacement).toBe("replacement");
+  expect(replacementSignal?.aborted).toBe(false);
+});

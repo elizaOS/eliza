@@ -35,6 +35,9 @@ function abortTurnController(turn: ActiveTurn, reason: string): void {
 
 function closeTurn<T>(table: TurnTable, turn: ActiveTurn, turns: ActiveTurn[], exit: Exit.Exit<T, Foreign>): void {
   const { roomId, startedAt } = turn
+  const index = turns.indexOf(turn)
+  if (index !== -1) turns.splice(index, 1)
+  if (turns.length === 0) table.active.delete(roomId)
   if (Exit.isSuccess(exit)) {
     emit(table, { type: "completed", roomId, durationMs: Date.now() - startedAt })
   } else if (turn.controller.signal.aborted) {
@@ -49,8 +52,6 @@ function closeTurn<T>(table: TurnTable, turn: ActiveTurn, turns: ActiveTurn[], e
       durationMs: Date.now() - startedAt,
     })
   }
-  turns.splice(turns.indexOf(turn), 1)
-  if (turns.length === 0) table.active.delete(roomId)
 }
 
 effect function runTurn<T>(table: TurnTable, roomId: string, fn: (signal: AbortSignal) => Promise<T>): T!Foreign {
@@ -81,7 +82,7 @@ export class TurnControllerRegistry {
   abortTurn(roomId: string, reason: string): boolean {
     const self = this.turns.storage.active()
     let aborted = false
-    for (const turn of this.turns.active.get(roomId) ?? []) {
+    for (const turn of [...(this.turns.active.get(roomId) ?? [])]) {
       if (turn === self || turn.controller.signal.aborted) continue
       abortTurnController(turn, reason)
       aborted = true
@@ -94,7 +95,7 @@ export class TurnControllerRegistry {
     const aborted: string[] = []
     for (const [roomId, turns] of Array.from(this.turns.active.entries())) {
       let roomAborted = false
-      for (const turn of turns) {
+      for (const turn of [...turns]) {
         if (turn.controller.signal.aborted) continue
         abortTurnController(turn, reason)
         roomAborted = true
