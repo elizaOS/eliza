@@ -314,4 +314,53 @@ final class OnDeviceIntelligenceTests: XCTestCase {
         XCTAssertEqual(sMid.delta, "")
         XCTAssertEqual(sMid.nextEmitted, "The slow brown fox jumps")
     }
+
+    func testExtractHeuristicallyKeywordSubstringsDoNotClassify() {
+        let barcode = OnDeviceIntelligence.extractHeuristically(
+            text: "Barcode scanner setup guide for inventory labels",
+            titleHint: nil, urlHint: nil, capturedAt: Date()
+        )
+        XCTAssertEqual(barcode.kind, .note)
+        let workshop = OnDeviceIntelligence.extractHeuristically(
+            text: "Workshop safety checklist for the garage",
+            titleHint: nil, urlHint: nil, capturedAt: Date()
+        )
+        XCTAssertEqual(workshop.kind, .note)
+        let commercial = OnDeviceIntelligence.extractHeuristically(
+            text: "Notes from amazon.commercial and a recheck-in reminder",
+            titleHint: nil, urlHint: nil, capturedAt: Date()
+        )
+        XCTAssertEqual(commercial.kind, .note)
+        let gate = OnDeviceIntelligence.extractHeuristically(
+            text: "Gate A12 now boarding",
+            titleHint: nil, urlHint: nil, capturedAt: Date()
+        )
+        XCTAssertEqual(gate.kind, .ticket)
+        let passes = OnDeviceIntelligence.extractHeuristically(
+            text: "Boarding passes for tomorrow",
+            titleHint: nil, urlHint: nil, capturedAt: Date()
+        )
+        XCTAssertEqual(passes.kind, .ticket)
+        let checkIns = OnDeviceIntelligence.extractHeuristically(
+            text: "Check-ins are open",
+            titleHint: nil, urlHint: nil, capturedAt: Date()
+        )
+        XCTAssertEqual(checkIns.kind, .ticket)
+        // The keywords themselves still classify.
+        let order = OnDeviceIntelligence.extractHeuristically(
+            text: "Order #ABC123 shipped",
+            titleHint: nil, urlHint: nil, capturedAt: Date()
+        )
+        XCTAssertEqual(order.kind, .receipt)
+        let nights = OnDeviceIntelligence.extractHeuristically(
+            text: "$120/nights for the cabin",
+            titleHint: nil, urlHint: nil, capturedAt: Date()
+        )
+        XCTAssertEqual(nights.kind, .place)
+        let bar = OnDeviceIntelligence.extractHeuristically(
+            text: "Ramen bar downtown, must try the broth",
+            titleHint: nil, urlHint: nil, capturedAt: Date()
+        )
+        XCTAssertEqual(bar.kind, .place)
+    }
 }

@@ -3301,14 +3301,42 @@ public enum OnDeviceIntelligence {
         let ticketKeywords = ["boarding pass", "flight", "confirmation code", "gate ", "departure", "check-in", "itinerary"]
         let productKeywords = ["add to cart", "buy now", "in stock", "free shipping", "reviews", "amazon.com", "shop"]
 
-        if strongReceiptKeywords.contains(where: { lower.contains($0) }) { return .receipt }
-        if ticketKeywords.contains(where: { lower.contains($0) }) { return .ticket }
-        if recipeKeywords.contains(where: { lower.contains($0) }) { return .recipe }
-        if placeKeywords.contains(where: { combined.contains($0) }) || hasAddress { return .place }
-        if productKeywords.contains(where: { combined.contains($0) }) || (hasPrice && url != nil) { return .product }
-        if softReceiptKeywords.contains(where: { lower.contains($0) }) { return .receipt }
+        if strongReceiptKeywords.contains(where: { containsClassifyKeyword(lower, $0) }) { return .receipt }
+        if ticketKeywords.contains(where: { containsClassifyKeyword(lower, $0) }) { return .ticket }
+        if recipeKeywords.contains(where: { containsClassifyKeyword(lower, $0) }) { return .recipe }
+        if placeKeywords.contains(where: { containsClassifyKeyword(combined, $0) }) || hasAddress { return .place }
+        if productKeywords.contains(where: { containsClassifyKeyword(combined, $0) }) || (hasPrice && url != nil) { return .product }
+        if softReceiptKeywords.contains(where: { containsClassifyKeyword(lower, $0) }) { return .receipt }
         if let url, !url.isEmpty { return .article }
         return .note
+    }
+
+    /// Keywords match on letter boundaries (single words also allow a
+    /// plural), so "barcode" is not a bar, "workshop" is not a shop, and
+    /// symbolic/multi-word keywords do not match inside longer words
+    /// ("amazon.commercial" is not amazon.com, "recheck-in" is not check-in).
+    private static func containsClassifyKeyword(_ text: String, _ rawKeyword: String) -> Bool {
+        // Trailing-space keywords ("gate ") are word keywords: trimming lets
+        // "Gate A12" match on the word boundary instead of requiring a
+        // non-letter after the space.
+        let keyword = rawKeyword.trimmingCharacters(in: .whitespaces)
+        let escaped = NSRegularExpression.escapedPattern(for: keyword)
+        let pattern: String
+        if keyword.allSatisfy({ $0.isLetter }) {
+            pattern = "\\b" + escaped + "(?:e?s)?\\b"
+        } else if keyword.last?.isLetter == true {
+            // Multi-word / hyphenated / symbolic keywords ending in a
+            // letter also allow a plural ending, so "boarding passes",
+            // "check-ins", and "$120/nights" still classify, while
+            // "amazon.commercial" and "recheck-in" do not.
+            pattern = "(?<![A-Za-z])" + escaped + "(?:e?s)?(?![A-Za-z])"
+        } else {
+            // Keywords ending in a symbol invite the value right after
+            // them ("order #ABC123", "total: $42"), so no trailing
+            // boundary is required.
+            pattern = "(?<![A-Za-z])" + escaped
+        }
+        return text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     private static func inferMerchant(lines: [String], url: String?) -> String? {
