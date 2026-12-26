@@ -92,10 +92,9 @@ export function createTelegramWebhookGuard(): TelegramWebhookGuard {
 
   return {
     configure(accountId, secret, options) {
-      const trimmed = secret?.trim() ?? ""
       const existing = states.get(accountId) ?? initialWebhookGuard
-      if (trimmed.length > 0) {
-        secrets.set(accountId, Redacted.make(trimmed))
+      if (secret !== undefined && secret.trim().length > 0) {
+        secrets.set(accountId, Redacted.make(secret))
         const next: TelegramWebhookGuardState = { ...existing, configured: true, requireSecret: true }
         states.set(accountId, next)
         return next
