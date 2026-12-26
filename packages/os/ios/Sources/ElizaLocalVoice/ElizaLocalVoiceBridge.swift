@@ -457,6 +457,7 @@ public actor ElizaLocalVoiceManager {
     private var currentStatusText: String = "Not downloaded"
     private var lastErrorMessage: String?
     private var activePackDownloadTask: Task<Void, Error>?
+    private var activePackDownloadId: UUID?
     private var progressListeners: [UUID: PackProgressHandler] = [:]
 
     // Actor-isolated byte ledger for smooth aggregate voice-pack progress.
@@ -723,16 +724,24 @@ public actor ElizaLocalVoiceManager {
         let task = Task<Void, Error> { [self] in
             try await self.performVoicePackDownload(preset: preset)
         }
+        let downloadId = UUID()
         activePackDownloadTask = task
+        activePackDownloadId = downloadId
 
         do {
             try await task.value
-            activePackDownloadTask = nil
-            isDownloadingPack = false
+            if activePackDownloadId == downloadId {
+                activePackDownloadTask = nil
+                activePackDownloadId = nil
+                isDownloadingPack = false
+            }
             return await status()
         } catch {
-            activePackDownloadTask = nil
-            isDownloadingPack = false
+            if activePackDownloadId == downloadId {
+                activePackDownloadTask = nil
+                activePackDownloadId = nil
+                isDownloadingPack = false
+            }
             let ttsLoaded = await ttsEngine.isLoaded
             let loadedKind = await ttsEngine.activeEngine
             if Task.isCancelled || error is CancellationError {
@@ -755,11 +764,24 @@ public actor ElizaLocalVoiceManager {
 
     /// Cancels an active voice pack download, preserving `.partial` bytes on disk for later resume.
     public func cancelDownload() async {
-        activePackDownloadTask?.cancel()
-        activePackDownloadTask = nil
+        let task = activePackDownloadTask
+        let downloadId = activePackDownloadId
+        task?.cancel()
+        // Cancel the store downloads BEFORE awaiting the manager task: the
+        // store runs unstructured tasks that do not inherit cancellation,
+        // so awaiting first would wait out the whole download.
         for asset in LocalVoiceCatalog.allAssets {
             await store.cancelDownload(assetId: asset.id)
         }
+        _ = try? await task?.value
+        if let currentId = activePackDownloadId, currentId != downloadId {
+            // A newer download started while cancelling; leave it alone.
+            return
+        }
+        // Same generation, or the download already cleaned up after itself:
+        // either way clear the downloading flag exactly here.
+        activePackDownloadTask = nil
+        activePackDownloadId = nil
         isDownloadingPack = false
         isDownloadingVoice = false
         let loaded = await ttsEngine.isLoaded
@@ -932,8 +954,28 @@ public actor ElizaLocalVoiceManager {
     /// resets `"local_neural"` preference back to `"auto"`, and deletes all downloaded files cleanly.
     @discardableResult
     public func deleteVoicePack() async throws -> ElizaLocalVoiceStatusSnapshot {
-        activePackDownloadTask?.cancel()
-        activePackDownloadTask = nil
+        // Cancel and await any in-flight download before deleting: deleting
+        // first let the still-running download recreate the pack on disk
+        // (and re-register engines) after the delete reported success.
+        while let task = activePackDownloadTask {
+            let downloadId = activePackDownloadId
+            task.cancel()
+            // Store tasks are unstructured; cancel them before awaiting the
+            // manager task or the delete waits out the full download.
+            for asset in LocalVoiceCatalog.allAssets {
+                await store.cancelDownload(assetId: asset.id)
+            }
+            _ = try? await task.value
+            if activePackDownloadTask != nil, activePackDownloadId == downloadId {
+                // The finishing download clears its own registration via the
+                // generation guard; clear a stale one here to avoid spinning.
+                // A newer download started during the await (actor
+                // reentrancy) has a different id: leave its registration
+                // alone and let the loop cancel and await it before deleting.
+                activePackDownloadTask = nil
+                activePackDownloadId = nil
+            }
+        }
         ttsEngine.cancel()
 
         OnDeviceVoiceEngine.registerLocalNeuralTTS(nil)
@@ -1013,6 +1055,8 @@ public actor ElizaLocalVoiceManager {
 
         // 2. Download & verify Kokoro-82M (155 MiB) + Misaki EN-US lexicon + selected voice (522 KB).
         let bundle = try await store.ensureKokoroBundle(voiceId: preset.id, onProgress: onStoreProgress)
+        // A cancel during the download must not load/register the pack.
+        try Task.checkCancellation()
         packBytesByAsset[LocalVoiceCatalog.misakiGoldJson.id] = LocalVoiceCatalog.misakiGoldJson.sizeBytes
         packBytesByAsset[LocalVoiceCatalog.misakiSilverJson.id] = LocalVoiceCatalog.misakiSilverJson.sizeBytes
         packBytesByAsset[voiceAsset.id] = voiceAsset.sizeBytes
