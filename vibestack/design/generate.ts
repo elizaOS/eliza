@@ -65,7 +65,8 @@ const table = (head: string[], rows: string[][]) =>
 
 /** `design.md` with its token table regenerated; prose outside the markers is kept. */
 export function syncDoc(doc: string, tokens: Tokens): string {
-  const [from, to] = [doc.indexOf(start), doc.indexOf(end)]
+  const from = doc.indexOf(start)
+  const to = from < 0 ? -1 : doc.indexOf(end, from)
   if (from < 0 || to < from) throw new Error(`design.md needs ${start} and ${end}`)
   const { color, motion, ...rest } = tokens
   const flat = leaves({ ...rest, ...motion }).map(([path, value]) => [`\`${path}\``, String(value)])
