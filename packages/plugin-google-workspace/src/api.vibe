@@ -48,8 +48,13 @@ module node {
   export function encodeBase64Url(text: string): string {
     return Buffer.from(text, "utf8").toString("base64url")
   }
+
+  /** @throws {never} */
+  export function encodeBase64Text(text: string): string {
+    return Buffer.from(text, "utf8").toString("base64")
+  }
 }
-import { encodeBase64Url } from node
+import { encodeBase64Text, encodeBase64Url } from node
 
 effect function verifyCredential(
   principal: WorkspacePrincipal,
@@ -95,7 +100,8 @@ effect function authorizedWorkspaceRequest(
 function buildRfc2822Raw(to: string, subject: string, body: string): string {
   const cleanTo = to.replace(/[\r\n]/gu, "")
   const cleanSubject = subject.replace(/[\r\n]/gu, "")
-  return encodeBase64Url(`To: ${cleanTo}\r\nSubject: ${cleanSubject}\r\nContent-Type: text/plain; charset="UTF-8"\r\n\r\n${body}`)
+  const encodedBody = encodeBase64Text(body).replace(/(.{76})/gu, "$1\r\n").replace(/\r\n$/u, "")
+  return encodeBase64Url(`To: ${cleanTo}\r\nSubject: ${cleanSubject}\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset="UTF-8"\r\nContent-Transfer-Encoding: base64\r\n\r\n${encodedBody}`)
 }
 
 export function confirmedMailRecipient(
