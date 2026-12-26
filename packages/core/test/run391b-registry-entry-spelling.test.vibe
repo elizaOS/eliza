@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import { isValidRegistryPackageName, registryText, registryValue, searchRegistryEntries } from "../src/catalog/runtime-kernel.vibe"
+
+it("A registry entry reads past its spelling", () => {
+  assert.strictEqual(registryText(" @elizaos/core\u2066 "), "@elizaos/core")
+  assert.strictEqual(isValidRegistryPackageName("@elizaos/core\u2069"), true)
+  const found = searchRegistryEntries([{ name: "core\u206a", description: "Runtime\ufe0f", topics: ["agent\u2066"], stars: 1 }], "core\u2069", 5, () => ["kernel\u2066"])
+  assert.strictEqual(found[0]?.entry.name, "core\u206a")
+  assert.deepStrictEqual(registryValue({ ["registry\u2069"]: { ["core\u206a"]: { status: "active\ufe0f" } } }), { registry: { core: { status: "active" } } })
+  assert.deepStrictEqual(searchRegistryEntries([{ name: "core", description: "", topics: [], stars: 0 }], "missing\u2066", 5), [])
+  assert.strictEqual(registryText("@elizaos/core\u2069"), "@elizaos/core")
+  assert.deepStrictEqual(registryValue({ ["core\u2069"]: { status: "decorated" }, core: { status: "exact" } }), { core: { status: "exact" } })
+  assert.deepStrictEqual(registryValue({ core: { status: "exact" }, ["core\u2069"]: { status: "decorated" } }), { core: { status: "exact" } })
+  const circular: Record<string, unknown> = { status: "active\ufe0f" }
+  circular.self = circular
+  assert.deepStrictEqual(registryValue(circular), { status: "active", self: null })
+})
