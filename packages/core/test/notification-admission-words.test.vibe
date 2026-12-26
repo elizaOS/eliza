@@ -1,0 +1,86 @@
+// spec/core/notifications/index.md, "An explicit priority wins, otherwise the category sets it"; spec/core/notifications/index.md, "A native record carries only closed presentation data, and a workflow notice its exact run route"; spec/core/notifications/startup.md, "Hydration validates every row and the complete coordinate map"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  readNotificationCategory,
+  readNotificationIdentifierWord,
+  readNotificationPriority,
+  readNotificationTitle,
+  resolveNotificationAdmissionWords,
+} from "../src/services/notification-admission-words.vibe"
+
+describe("notification admission words", () => {
+  it("reads shipped categories and folds respelled, padded and case-varied spellings", () => {
+    for (const category of ["reminder", "task", "workflow", "agent", "approval", "message", "health", "system", "general"] as const) {
+      assert.strictEqual(readNotificationCategory(category), category)
+    }
+    assert.strictEqual(readNotificationCategory("approval\u200b"), "approval")
+    assert.strictEqual(readNotificationCategory(" Approval "), "approval")
+    assert.strictEqual(readNotificationCategory("SYSTEM"), "system")
+    assert.strictEqual(readNotificationCategory("\ufeffworkflow"), "workflow")
+    assert.strictEqual(readNotificationCategory("message\u2060"), "message")
+    for (const value of ["", "  ", "approvals", "promo", "\u200b", 42, null, undefined]) {
+      assert.strictEqual(readNotificationCategory(value), undefined, JSON.stringify(value))
+    }
+  })
+
+  it("reads shipped priorities and folds respelled, padded and case-varied spellings", () => {
+    for (const priority of ["low", "normal", "high", "urgent"] as const) {
+      assert.strictEqual(readNotificationPriority(priority), priority)
+    }
+    assert.strictEqual(readNotificationPriority("low\u200b"), "low")
+    assert.strictEqual(readNotificationPriority(" Low "), "low")
+    assert.strictEqual(readNotificationPriority("URGENT"), "urgent")
+    assert.strictEqual(readNotificationPriority("\ufeffhigh"), "high")
+    for (const value of ["", "critical", "medium", "\u202e", 42, null, undefined]) {
+      assert.strictEqual(readNotificationPriority(value), undefined, JSON.stringify(value))
+    }
+  })
+
+  it("reads source and group-key identifiers, keeping case and internal spaces", () => {
+    assert.strictEqual(readNotificationIdentifierWord("signal"), "signal")
+    assert.strictEqual(readNotificationIdentifierWord("assistant"), "assistant")
+    assert.strictEqual(readNotificationIdentifierWord("signal:proposal"), "signal:proposal")
+    assert.strictEqual(readNotificationIdentifierWord("  chat-42  "), "chat-42")
+    assert.strictEqual(readNotificationIdentifierWord("My Producer"), "My Producer")
+  })
+
+  it("refuses blank-rendering, bidi and invisible identifiers", () => {
+    for (const value of ["", "   ", "\u200b", "\u00a0", "signal\u202e", "chat\u200b42", "\ufeffsignal", "a\u0007b", "a\u0085b", "group\u2060-1"]) {
+      assert.strictEqual(readNotificationIdentifierWord(value), undefined, JSON.stringify(value))
+    }
+    assert.strictEqual(readNotificationIdentifierWord(42), undefined)
+    assert.strictEqual(readNotificationIdentifierWord(null), undefined)
+    assert.strictEqual(readNotificationIdentifierWord(undefined), undefined)
+  })
+
+  it("reads titles with a visible character and refuses invisible-only titles", () => {
+    assert.strictEqual(readNotificationTitle("Deploy finished"), "Deploy finished")
+    assert.strictEqual(readNotificationTitle("  Deploy finished  "), "Deploy finished")
+    for (const value of ["", "   ", "\u200b", "\ufeff", "\u00a0", 42, null, undefined]) {
+      assert.strictEqual(readNotificationTitle(value), undefined, JSON.stringify(value))
+    }
+  })
+
+  it("resolves admission words with shipped defaults, explicit priority winning", () => {
+    assert.deepStrictEqual(resolveNotificationAdmissionWords({}), {
+      category: "general", priority: "normal", source: "agent", groupKey: undefined,
+    })
+    assert.deepStrictEqual(resolveNotificationAdmissionWords({ category: "approval\u200b" }), {
+      category: "approval", priority: "high", source: "agent", groupKey: undefined,
+    })
+    assert.deepStrictEqual(resolveNotificationAdmissionWords({ category: "system", priority: "urgent" }), {
+      category: "system", priority: "urgent", source: "agent", groupKey: undefined,
+    })
+    assert.deepStrictEqual(resolveNotificationAdmissionWords({ category: "bogus", priority: "bogus" }), {
+      category: "general", priority: "normal", source: "agent", groupKey: undefined,
+    })
+    assert.deepStrictEqual(
+      resolveNotificationAdmissionWords({ category: "message", source: " signal ", groupKey: " chat-42 " }),
+      { category: "message", priority: "normal", source: "signal", groupKey: "chat-42" },
+    )
+    assert.deepStrictEqual(
+      resolveNotificationAdmissionWords({ source: "\u200b", groupKey: "\u200b" }),
+      { category: "general", priority: "normal", source: "agent", groupKey: undefined },
+    )
+  })
+})
