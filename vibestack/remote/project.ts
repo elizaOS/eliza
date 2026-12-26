@@ -146,7 +146,7 @@ export function parseRemoteProject(raw: unknown, source: string, mode: "strict" 
         break;
       case "commands": {
         if (!isRecord(value)) throw new Error(`${source}.commands must map script names to overrides`);
-        out.commands = {};
+        const commands = new Map<string, CommandOverride>();
         for (const [name, override] of Object.entries(value)) {
           if (!isRecord(override)) throw new Error(`${source}.commands.${name} must be an object`);
           const parsed: CommandOverride = {};
@@ -157,8 +157,9 @@ export function parseRemoteProject(raw: unknown, source: string, mode: "strict" 
             } else if (isLimit(field)) parsed[field] = positive(item, `commands.${name}.${field}`, source, LIMITS[field]);
             else if (mode === "strict") throw new Error(`${source}.commands.${name}: unknown key "${field}"`);
           }
-          out.commands[name] = parsed;
+          commands.set(name, parsed);
         }
+        out.commands = Object.fromEntries(commands);
         break;
       }
     }
