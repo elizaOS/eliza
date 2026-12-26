@@ -1,0 +1,126 @@
+// spec/form/index.md, "Form sessions are managed by one form service, exposed in turn context, updated by the evaluator, and controlled by form actions"; spec/form/index.md, "Composite controls normalize nested field paths and require an acyclic dependency graph"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  evaluateFormVisibility,
+  FormService,
+  hasFormIdentityRefusedCharacter,
+  normalizeControlPath,
+  readFormFieldWord,
+  readFormFieldWords,
+  readFormOwnerWord,
+  readFormQuestionWord,
+  readFormSessionWord,
+  resolveFormDefinition,
+} from "../src/index.vibe"
+
+describe("form owner, session, question and field identifier words", () => {
+  it("reads shipped spellings, folding only ASCII padding on session, question and field words", () => {
+    assert.strictEqual(readFormOwnerWord("00000000-0000-4000-8000-0000000000aa"), "00000000-0000-4000-8000-0000000000aa")
+    assert.strictEqual(readFormOwnerWord("person"), "person")
+    assert.strictEqual(readFormSessionWord("s-1"), "s-1")
+    assert.strictEqual(readFormSessionWord(" kv-1\t"), "kv-1")
+    assert.strictEqual(readFormQuestionWord("name"), "name")
+    assert.strictEqual(readFormQuestionWord("\tcontact.email "), "contact.email")
+    assert.strictEqual(readFormFieldWord("billing.address.zip"), "billing.address.zip")
+    assert.deepStrictEqual(readFormFieldWords(["name", " contact.email ", "name"]), ["name", "contact.email"])
+    assert.deepStrictEqual(readFormFieldWords([]), [])
+  })
+
+  it("refuses respelled, blank and padded-owner words instead of aliasing the clean word", () => {
+    for (const value of [" person", "person ", "\u00a0person", "person\ufeff", "per\u200bson", "person\u202e", "per son", "\uff50erson", "", " ", "\u00a0"]) {
+      assert.strictEqual(readFormOwnerWord(value), undefined, JSON.stringify(value))
+    }
+    for (const value of ["\u00a0s-1", "s-1\ufeff", "\u2003s-1", "s\u200b-1", "s-1\u202e", "s 1", "\uff53-1", "s-1\u0007", "", " ", "\u00a0"]) {
+      assert.strictEqual(readFormSessionWord(value), undefined, JSON.stringify(value))
+    }
+    for (const value of ["\u00a0name", "name\ufeff", "na\u200bme", "name\u202e", "na me", "\uff4eame", "", " "]) {
+      assert.strictEqual(readFormQuestionWord(value), undefined, JSON.stringify(value))
+      assert.strictEqual(readFormFieldWord(value), undefined, JSON.stringify(value))
+    }
+    assert.strictEqual(readFormSessionWord(42), undefined)
+    assert.strictEqual(readFormOwnerWord(null), undefined)
+    assert.strictEqual(readFormFieldWords(["name", "email\u200b"]), undefined)
+    assert.strictEqual(readFormFieldWords("name"), undefined)
+    assert.strictEqual(hasFormIdentityRefusedCharacter("s-1"), false)
+    assert.strictEqual(hasFormIdentityRefusedCharacter("s\u200b-1"), true)
+  })
+
+  it.effect("keeps definition field paths clean and respelled answers unanswered", () => effect {
+    const normalized = try normalizeControlPath([" billing ", "address.zip"])
+    try Effect.try(() => assert.strictEqual(normalized, "billing.address.zip"))
+    const respelled = try exit(normalizeControlPath(["\u00a0billing", "address.zip"]))
+    try Effect.try(() => assert.strictEqual(Exit.isFailure(respelled), true))
+
+    const definition = try resolveFormDefinition({
+      formId: "intake",
+      controls: [
+        { name: " name ", required: true, requiresConfirmation: true },
+        { name: "contact.email", required: true, dependsOn: [" name "] },
+      ],
+    })
+    try Effect.try(() => {
+      assert.deepStrictEqual(definition.order, ["name", "contact.email"])
+      assert.deepStrictEqual(definition.fields[0]?.segments, ["name"])
+      assert.deepStrictEqual(evaluateFormVisibility(definition, [
+        { question: "\u00a0name", answerText: "Ada", certainty: "ConfirmedAnswer" },
+      ]), { visible: ["name"], required: ["name"] })
+      assert.deepStrictEqual(evaluateFormVisibility(definition, [
+        { question: "name", answerText: "Ada", certainty: "ConfirmedAnswer" },
+      ]), { visible: ["name", "contact.email"], required: ["name", "contact.email"] })
+    })
+  })
+
+  it.effect("keys sessions by clean owner and session and never confirms a respelled question", () => effect {
+    const service = new FormService()
+    const ownerId = "00000000-0000-4000-8000-0000000000aa"
+    try service.registerDefinitionEffect({
+      formId: "intake",
+      controls: [{ name: "name", required: true, requiresConfirmation: true }],
+    })
+
+    const respelledOwner = try exit(service.startSessionEffect({ ownerId: `\u00a0${ownerId}`, sessionId: "s-1" }, { formId: "intake" }))
+    const paddedOwner = try exit(service.startSessionEffect({ ownerId: ` ${ownerId} `, sessionId: "s-1" }, { formId: "intake" }))
+    const respelledSession = try exit(service.startSessionEffect({ ownerId, sessionId: "\u00a0s-1" }, { formId: "intake" }))
+    try Effect.try(() => {
+      assert.strictEqual(Exit.isFailure(respelledOwner), true)
+      assert.strictEqual(Exit.isFailure(paddedOwner), true)
+      assert.strictEqual(Exit.isFailure(respelledSession), true)
+    })
+
+    const started = try service.startSessionEffect({ ownerId, sessionId: " s-1 " }, { formId: "intake" })
+    try Effect.try(() => assert.strictEqual(started.sessionId, "s-1"))
+
+    const respelledQuestion = try exit(service.recordAnswerEffect(
+      { ownerId, sessionId: "s-1" },
+      { question: "\u00a0name", answerText: "Ada" },
+    ))
+    const invisibleQuestion = try exit(service.recordAnswerEffect(
+      { ownerId, sessionId: "s-1" },
+      { question: "name\u200b", answerText: "Ada" },
+    ))
+    const afterRefusals = try service.readSessionEffect({ ownerId, sessionId: "s-1" })
+    try Effect.try(() => {
+      assert.strictEqual(Exit.isFailure(respelledQuestion), true)
+      assert.strictEqual(Exit.isFailure(invisibleQuestion), true)
+      assert.deepStrictEqual(afterRefusals.answers, [])
+    })
+
+    const recorded = try service.recordAnswerEffect(
+      { ownerId, sessionId: "\ts-1 " },
+      { question: " name ", answerText: "Ada" },
+    )
+    try Effect.try(() => {
+      assert.strictEqual(recorded.sessionId, "s-1")
+      assert.deepStrictEqual(recorded.session.answers, [
+        { question: "name", answerText: "Ada", certainty: "SuggestedAnswer" },
+      ])
+    })
+
+    const listed = try service.listSessionsEffect(ownerId)
+    const respelledList = try service.listSessionsEffect(`\u00a0${ownerId}`)
+    try Effect.try(() => {
+      assert.deepStrictEqual(listed.map((record) => record.sessionId), ["s-1"])
+      assert.deepStrictEqual(respelledList, [])
+    })
+  })
+})

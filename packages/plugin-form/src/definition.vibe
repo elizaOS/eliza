@@ -7,6 +7,7 @@ import {
   type DependencyEdge,
   type FormAnswer,
 } from "../gen/form.effect.vibe"
+import { readFormFieldWord, readFormQuestionWord } from "./session-words.vibe"
 
 export error InvalidFormDefinition { reason: string; fieldPath?: string }
 export error CyclicFormDependency { cycle: readonly string[] }
@@ -58,17 +59,17 @@ export interface VisibilitySnapshot {
 const segmentPattern = /^[A-Za-z0-9_-]+$/
 
 function splitPathParts(raw: string): string[] {
-  return raw.split(".").map((part) => part.trim())
+  return raw.split(".")
 }
 
 export effect function normalizeControlPath(segments: readonly string[]): string!InvalidFormDefinition {
   const expanded: string[] = []
   for (const segment of segments) {
-    const trimmed = segment.trim()
-    if (trimmed === "") throw new InvalidFormDefinition({ reason: "Control path contains an empty segment." })
-    for (const part of trimmed.split(".")) {
-      const clean = part.trim()
-      if (clean === "" || !segmentPattern.test(clean)) {
+    const word = readFormFieldWord(segment)
+    if (word === undefined) throw new InvalidFormDefinition({ reason: "Control path contains an empty or respelled segment." })
+    for (const part of word.split(".")) {
+      const clean = readFormFieldWord(part)
+      if (clean === undefined || !segmentPattern.test(clean)) {
         throw new InvalidFormDefinition({ reason: `Invalid control path segment "${part}".`, fieldPath: segment })
       }
       expanded.push(clean)
@@ -90,8 +91,8 @@ effect function collectControls(
 ): void!InvalidFormDefinition {
   for (const control of controls) {
     const rawParts = splitPathParts(control.name)
-    const segments = [...prefix, ...rawParts]
-    const path = try normalizeControlPath(segments)
+    const path = try normalizeControlPath([...prefix, ...rawParts])
+    const segments = path.split(".")
     if (seen.has(path)) {
       throw new InvalidFormDefinition({ reason: `Duplicate normalized field path "${path}".`, fieldPath: path })
     }
@@ -222,7 +223,12 @@ export function evaluateFormVisibility(
   definition: ResolvedFormDefinition,
   answers: readonly FormAnswer[],
 ): VisibilitySnapshot {
-  const answered = answers.filter((a) => a.answerText.trim() !== "").map((a) => a.question)
+  const answered = answers
+    .filter((a) => a.answerText.trim() !== "")
+    .flatMap((a) => {
+      const question = readFormQuestionWord(a.question)
+      return question === undefined ? [] : [question]
+    })
   const visibleSet = new Set<string>()
   const requiredAll: string[] = []
   for (const path of definition.order) {
