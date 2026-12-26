@@ -19,13 +19,14 @@ const PLUGIN = "ElizaAgent"
 
 const statusFacts = { available: Schema.Boolean, epoch: Schema.Int, requestBodyLimit: Schema.Int }
 const Status = Schema.Union([
-  Schema.Struct({ ...statusFacts, state: Schema.Literals(["unavailable", "stopped", "starting", "running"]) }),
+  Schema.Struct({ ...statusFacts, state: Schema.Literals(["unavailable", "stopped", "starting", "running"]) })
+    .check(Schema.makeFilter((status) => status.available === (status.state !== "unavailable"))),
   Schema.Struct({
     ...statusFacts,
     state: Schema.Literal("failed"),
     failure: Schema.Literals(["payload", "storage", "config", "credential", "agent", "runtime"]),
     error: Schema.optionalKey(Schema.String),
-  }),
+  }).check(Schema.makeFilter((status) => status.available)),
 ])
 const Response = Schema.Struct({ status: Schema.Int, data: Schema.Unknown })
 schema CallId { id: string }
