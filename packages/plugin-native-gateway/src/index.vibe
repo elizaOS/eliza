@@ -149,14 +149,19 @@ export effect function observeGatewayEvents(
   port: GatewayPlugin = Gateway,
 ) {
   const gateway = try Machine
+  let lastSeq: number | undefined
   return try acquireRelease(
     tryPromise(() => port.addListener("gatewayEvent", (raw) => {
       const decoded = Schema.decodeUnknownOption(GatewayEventSchema)(raw)
       if (Option.isNone(decoded)) return
       const current = runSync(gateway.get())
-      if (mayRouteGatewayRpc(current, endpointId, generation)) {
-        onEvent(decoded.value)
+      if (!mayRouteGatewayRpc(current, endpointId, generation)) return
+      const seq = decoded.value.seq
+      if (seq !== undefined) {
+        if (!Number.isSafeInteger(seq) || seq < 0 || (lastSeq !== undefined && seq <= lastSeq)) return
+        lastSeq = seq
       }
+      onEvent(decoded.value)
     })),
     (listener) => effect {
       tryPromise(() => listener.remove()) catch () => undefined
