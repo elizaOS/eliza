@@ -1,0 +1,31 @@
+// spec/relationships/index.md, "Story: Resolve people and manage the graph inside my agent"; spec/relationships/index.md, "Identity evidence is scoped by tenant and namespace before it can resolve a person"; spec/relationships/index.md, "The two endpoints of a relationship must belong to the requested tenant"; spec/relationships/index.md, "Merging duplicates retargets the edges of that tenant and preserves other tenants"; spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges"; spec/relationships/index.md, "RELATIONSHIPS manages non-identity graph nodes and edges and RELATIONSHIPS_CONTEXT summarizes them"
+import { assert, it } from "@effect/vitest"
+import { graphIdentityClaimId, graphIdentityClaimText, graphIdentityClaimValue } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(graphIdentityClaimText("\u200b"), undefined)
+  assert.strictEqual(graphIdentityClaimText("\u2800"), undefined)
+  assert.strictEqual(graphIdentityClaimText("\uFFFC"), undefined)
+  assert.strictEqual(graphIdentityClaimText("\u{16FE4}"), undefined)
+  assert.strictEqual(graphIdentityClaimText("\u11A7"), undefined)
+  assert.strictEqual(graphIdentityClaimText("\u11FF"), undefined)
+  assert.strictEqual(graphIdentityClaimText("\u0301"), undefined)
+  assert.strictEqual(graphIdentityClaimText("\uFFFF"), undefined)
+  assert.strictEqual(graphIdentityClaimText("\uD800"), undefined)
+  assert.strictEqual(graphIdentityClaimText("\uE000"), undefined)
+  assert.strictEqual(graphIdentityClaimText("\u0378"), undefined)
+  assert.strictEqual(graphIdentityClaimText("e\u0301"), "e\u0301")
+  assert.strictEqual(graphIdentityClaimText("report\u200b"), "report")
+  assert.strictEqual(graphIdentityClaimText("Ana \u0301"), "Ana")
+})
+
+it("record no identity claim under a blank-rendering tenant", () => {
+  assert.strictEqual(graphIdentityClaimId("tenant-1"), "tenant-1")
+  assert.strictEqual(graphIdentityClaimId("\u200b"), undefined)
+  assert.strictEqual(graphIdentityClaimId("tenant\u200b-1"), undefined)
+  assert.strictEqual(graphIdentityClaimId("ada@example.com"), "ada@example.com")
+  assert.strictEqual(graphIdentityClaimId("ada\u200b@example.com"), undefined)
+  assert.strictEqual(graphIdentityClaimValue("ada@\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645.example"), "ada@\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645.example")
+  assert.strictEqual(graphIdentityClaimValue("ada@exa\u200bmple.com"), undefined)
+  assert.strictEqual(graphIdentityClaimValue("\u200b"), undefined)
+})
