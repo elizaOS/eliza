@@ -1,0 +1,25 @@
+// spec/core/retrieval.md, "Story: Ranked retrieval"
+import { assert, it } from "@effect/vitest"
+import { Tokenizer } from "../src/retrieval.vibe"
+
+const tokenizer = new Tokenizer()
+
+it('Tokenizer keeps words in non-Latin scripts whole (spec/core/retrieval.md, "Story: Ranked retrieval")', () => {
+  const cases: Array<[string, string[]]> = [
+    ["привет мир", ["привет", "мир"]],
+    ["γειά σου", ["γεια", "σου"]],
+    ["مرحبا بالعالم", ["مرحبا", "بالعالم"]],
+    ["שלום עולם", ["שלום", "עולם"]],
+    ["한국어 테스트", ["한국어", "테스트"]],
+    ["東京 テスト", ["東京", "テスト"]],
+  ]
+  for (const [input, expected] of cases) {
+    assert.deepStrictEqual(tokenizer.tokenize(input).tokens, expected)
+  }
+})
+
+it('Tokenizer keeps the Turkish dotless i inside its word (spec/core/retrieval.md, "Story: Ranked retrieval")', () => {
+  assert.deepStrictEqual(tokenizer.tokenize("kırmızı elma").tokens, ["kırmızı", "elma"])
+  assert.deepStrictEqual(tokenizer.tokenize("café résumé").tokens, ["cafe", "resume"])
+  assert.deepStrictEqual(tokenizer.tokenize("hello, world!").tokens, ["hello", "world"])
+})
