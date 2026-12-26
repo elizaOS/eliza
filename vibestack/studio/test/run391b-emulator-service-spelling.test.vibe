@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { emulatorServiceSlug, emulatorText, emulatorUrlForEntry, parseEmulatorStartCommand } from "../../emulate/runtime.ts"
+
+it("An emulator service reads past its spelling", () => {
+  assert.strictEqual(emulatorText(" api\u2066 "), "api")
+  assert.strictEqual(emulatorServiceSlug("API\u2069 Server"), "api-server")
+  assert.strictEqual(emulatorUrlForEntry({ kind: "ws\u206a" as never, port: 1234 }), "ws://127.0.0.1:1234")
+  assert.deepStrictEqual(parseEmulatorStartCommand("node\ufe0f server.ts --port 1234")?.args, ["server.ts", "--port", "1234"])
+  assert.strictEqual(emulatorUrlForEntry({ kind: "http\u2066" as never, port: 1234 }), "http://127.0.0.1:1234")
+})
