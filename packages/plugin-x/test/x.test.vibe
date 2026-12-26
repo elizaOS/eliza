@@ -670,6 +670,9 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
             const routeRes = try promise(() =>
               XPlugin.routes[0]!.handler(runtime, { method: "GET", path: "/api/x/status" }),
             )
+            const routeSlashRes = try promise(() =>
+              XPlugin.routes[0]!.handler(runtime, { method: "GET", path: "/api/x/status//" }),
+            )
 
             const parsedNoMedia = parseTweetPayload(
               { id: "9", text: "plain" },
@@ -706,6 +709,7 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.ok((idProv.discoveryText ?? "").includes("X("))
               assert.ok((ctxProv.discoveryText ?? "").includes("XContext("))
               assert.strictEqual(routeRes.status, 200)
+              assert.strictEqual(routeSlashRes.status, 200)
               assert.strictEqual(xRoutes.length, 6)
               assert.strictEqual(XPlugin.routes.length, 6)
               assert.strictEqual(XPlugin.settings?.length, 5)
