@@ -13,7 +13,7 @@ export interface TaskChoiceWidget {
   state: "pending" | "claimed" | "committed" | "completed"
   block: ChoiceInteraction
 }
-const WIDGET_FIELDS = [
+const WIDGET_FIELDS = Object.freeze([
   "schemaVersion",
   "taskId",
   "epoch",
@@ -22,23 +22,62 @@ const WIDGET_FIELDS = [
   "expiresAt",
   "state",
   "block",
-]
-const WIDGET_STATES: readonly unknown[] = [
+] as const)
+const WIDGET_STATES: readonly unknown[] = Object.freeze([
   "pending",
   "claimed",
   "committed",
   "completed",
-]
-const BLOCK_FIELDS = [
+])
+const BLOCK_FIELDS = Object.freeze([
   "kind",
   "id",
   "scope",
   "prompt",
   "options",
   "allowCustom",
-]
-const OPTION_FIELDS = ["value", "label", "description"]
+] as const)
+const OPTION_FIELDS = Object.freeze(["value", "label", "description"] as const)
 const utf8 = new TextEncoder()
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false
+  const proto = Object.getPrototypeOf(value)
+  return proto === Object.prototype || proto === null
+}
+
+function readOwnPlainDataKeys(
+  value: unknown,
+  allowedKeys: readonly string[],
+  requiredKeys?: readonly string[],
+): Record<string, unknown> | null {
+  if (!isPlainObject(value)) return null
+  const ownKeys = Reflect.ownKeys(value)
+  const snapshot: Record<string, unknown> = Object.create(null)
+  for (const key of ownKeys) {
+    if (typeof key !== "string" || !allowedKeys.includes(key)) return null
+    const desc = Object.getOwnPropertyDescriptor(value, key)
+    if (!desc || !desc.enumerable || !Object.hasOwn(desc, "value")) return null
+    snapshot[key] = desc.value
+  }
+  if (requiredKeys) {
+    for (const key of requiredKeys) {
+      if (!Object.hasOwn(snapshot, key)) return null
+    }
+  }
+  return snapshot
+}
+
+function readDenseDataArray(value: unknown): unknown[] | null {
+  if (!Array.isArray(value)) return null
+  const out: unknown[] = []
+  for (let i = 0; i < value.length; i++) {
+    const desc = Object.getOwnPropertyDescriptor(value, i)
+    if (!desc || !desc.enumerable || !Object.hasOwn(desc, "value")) return null
+    out.push(desc.value)
+  }
+  return out
+}
 
 function invalidWidget(): ElizaError {
   return new ElizaError("Invalid task choice widget", {
@@ -53,20 +92,14 @@ function invalidResponse(): ElizaError {
 }
 
 export effect function validateTaskChoiceWidget(value: unknown): void!ElizaError {
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw invalidWidget()
-  const widget = value as TaskChoiceWidget
-  if (
-    Object.keys(value).length !== WIDGET_FIELDS.length
-    || WIDGET_FIELDS.some((key) => !Object.hasOwn(value, key))
-  ) {
-    throw invalidWidget()
-  }
+  const widget = readOwnPlainDataKeys(value, WIDGET_FIELDS, WIDGET_FIELDS)
+  if (!widget) throw invalidWidget()
   if (
     widget.schemaVersion !== 1
     || typeof widget.taskId !== "string"
     || !/^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,255}$/.test(widget.taskId)
     || !Number.isSafeInteger(widget.epoch)
-    || widget.epoch < 0
+    || (widget.epoch as number) < 0
     || typeof widget.contextKey !== "string"
     || !/^[a-f0-9]{64}$/.test(widget.contextKey)
     || typeof widget.callbackData !== "string"
@@ -82,9 +115,16 @@ export effect function validateTaskChoiceWidget(value: unknown): void!ElizaError
   ) {
     throw invalidWidget()
   }
-  const block = widget.block
+  const block = readOwnPlainDataKeys(widget.block, BLOCK_FIELDS, [
+    "kind",
+    "id",
+    "scope",
+    "options",
+  ])
+  if (!block) throw invalidWidget()
+  const options = readDenseDataArray(block.options)
   if (
-    block?.kind !== "choice"
+    block.kind !== "choice"
     || typeof block.id !== "string"
     || !/^[A-Za-z0-9_.:-]{1,64}$/.test(block.id)
     || typeof block.scope !== "string"
@@ -92,15 +132,18 @@ export effect function validateTaskChoiceWidget(value: unknown): void!ElizaError
     || (block.allowCustom !== undefined && block.allowCustom !== false)
     || (block.prompt !== undefined
       && (typeof block.prompt !== "string" || block.prompt.length > 1000))
-    || !Array.isArray(block.options)
-    || block.options.length < 1
-    || block.options.length > 25
+    || !options
+    || options.length < 1
+    || options.length > 25
   ) {
     throw invalidWidget()
   }
-  if (Object.keys(block).some((key) => !BLOCK_FIELDS.includes(key))) throw invalidWidget()
   const seen = new Set<string>()
-  for (const option of block.options) {
+  for (const rawOption of options) {
+    const option = readOwnPlainDataKeys(rawOption, OPTION_FIELDS, [
+      "value",
+      "label",
+    ])
     if (
       !option
       || typeof option.value !== "string"
@@ -112,12 +155,30 @@ export effect function validateTaskChoiceWidget(value: unknown): void!ElizaError
       || (option.description !== undefined
         && (typeof option.description !== "string"
           || option.description.length > 1000))
-      || Object.keys(option).some((key) => !OPTION_FIELDS.includes(key))
     ) {
       throw invalidWidget()
     }
     seen.add(option.value)
   }
+}
+
+function readTaskIdentity(
+  task: { taskId: string; epoch: number } | undefined,
+): { taskId: string; epoch: number } | null {
+  if (!isPlainObject(task)) return null
+  const taskIdDesc = Object.getOwnPropertyDescriptor(task, "taskId")
+  const epochDesc = Object.getOwnPropertyDescriptor(task, "epoch")
+  if (
+    !taskIdDesc
+    || !Object.hasOwn(taskIdDesc, "value")
+    || typeof taskIdDesc.value !== "string"
+    || !epochDesc
+    || !Object.hasOwn(epochDesc, "value")
+    || !Number.isSafeInteger(epochDesc.value)
+  ) {
+    return null
+  }
+  return { taskId: taskIdDesc.value, epoch: epochDesc.value as number }
 }
 
 effect function admitTaskChoiceResponse(
@@ -126,20 +187,26 @@ effect function admitTaskChoiceResponse(
   maxWidgets: number,
 ): TaskChoiceWidget[]!ElizaError {
   const values = value ?? []
+  const denseValues = readDenseDataArray(values)
   if (
     !Number.isSafeInteger(maxWidgets)
     || maxWidgets < 0
-    || !Array.isArray(values)
-    || values.length > maxWidgets
+    || !denseValues
+    || denseValues.length > maxWidgets
   ) {
     throw invalidResponse()
   }
-  const detached = try Effect.try({ try: (): unknown[] => structuredClone(values), catch: invalidResponse })
+  const expectedTask = readTaskIdentity(task)
+  const detached = try Effect.try({ try: (): unknown[] => structuredClone(denseValues), catch: invalidResponse })
   const admitted: TaskChoiceWidget[] = []
   for (const widget of detached) {
     try validateTaskChoiceWidget(widget)
     const valid = widget as TaskChoiceWidget
-    if (!task || valid.taskId !== task.taskId || valid.epoch !== task.epoch) {
+    if (
+      !expectedTask
+      || valid.taskId !== expectedTask.taskId
+      || valid.epoch !== expectedTask.epoch
+    ) {
       throw new ElizaError("Task choice response does not match its request", {
         code: "TASK_CHOICES_MISMATCH",
       })
