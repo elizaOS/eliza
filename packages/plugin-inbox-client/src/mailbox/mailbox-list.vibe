@@ -186,8 +186,11 @@ export effect function mailCaches(): MailCaches!! {
     },
     effect body(key, now) {
       const entry = bodies.get(key)
-      if (entry === undefined || !freshSaved(entry.at, now)) return undefined
-      return { entry, skipsRead: bodySkipsRead(entry.at, now) }
+      if (entry === undefined) return undefined
+      if (freshSaved(entry.at, now)) return { entry, skipsRead: bodySkipsRead(entry.at, now) }
+      bodies.delete(key)
+      try Ref.update(bodyOrder, (order) => order.filter((item) => item.key !== key))
+      return undefined
     },
     effect restore(restoredLists, restoredBodies, now) {
       for (const row of restoredLists.toSorted((left, right) => left.at - right.at)) {

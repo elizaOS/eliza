@@ -403,6 +403,8 @@ it.effect(`Page a folder once per message, notice a changed mailbox, and keep ca
   try caches.rememberBody({ key: "m1", account: "grant-a", at: now, body })
   assert.isTrue((try caches.body("m1", now + 1000))?.skipsRead)
   assert.isFalse((try caches.body("m1", now + 600_000))?.skipsRead)
+  assert.isUndefined(try caches.body("m1", now + 31 * 86_400_000))
+  assert.deepEqual((try caches.contents()).bodies, [])
   assert.isUndefined(try caches.list(listKey, now + 31 * 86_400_000))
 
   const saved: Map<string, string> = new Map()
