@@ -473,11 +473,9 @@ export class FormService extends Service {
   }
 
   effect submitSessionEffect(ref: FormReference, params?: SessionStepParams) {
-    return try this.serial(effect {
-      const step = try this.runSimpleTransition("submitForm", ref, params)
-      const callbacks = try this.dispatchSubmissionCallbacks(ref.sessionId, step.session)
-      return { ...step, callbacks }
-    })
+    const step = try this.serial(this.runSimpleTransition("submitForm", ref, params))
+    const callbacks = try this.dispatchSubmissionCallbacks(ref.sessionId, step.session)
+    return { ...step, callbacks }
   }
 
   submitSession(ref: FormReference, params?: SessionStepParams) {
@@ -522,17 +520,17 @@ export class FormService extends Service {
   }
 
   effect dispatchRawEvent(sessionId: string, input: unknown, knownOwner?: string) {
-    return try this.serial(effect {
+    const accepted = try this.serial(effect {
       const event = try decodeEvent(input)
       const ownerId = knownOwner ?? (event.type === "startForm" && event.ownerId !== "" ? event.ownerId : "unstarted")
       const ref: FormReference = { ownerId, sessionId }
       const machine = try this.machineFor(ref)
-      const accepted = try machine.send(event)
-      if (accepted.formPhase === "SubmittedForm") {
-        try this.dispatchSubmissionCallbacks(sessionId, accepted)
-      }
-      return accepted
+      return try machine.send(event)
     })
+    if (accepted.formPhase === "SubmittedForm") {
+      try this.dispatchSubmissionCallbacks(sessionId, accepted)
+    }
+    return accepted
   }
 }
 
