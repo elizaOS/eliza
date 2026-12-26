@@ -93,7 +93,7 @@ module node {
       if (coded(error, "ENOENT")) return []
       throw error
     }
-    const reserved = names.filter((name) => name.endsWith(suffixes.reservation)).map((name) => join(directory, name.slice(0, -suffixes.reservation.length)))
+    const reserved = names.filter((name) => name.endsWith(suffixes.reservation)).sort().map((name) => join(directory, name.slice(0, -suffixes.reservation.length)))
     return Promise.all(reserved.map(async (stem) => ({
       reservation: await readRow(stem + suffixes.reservation),
       submission: await readRow(stem + suffixes.submission),
