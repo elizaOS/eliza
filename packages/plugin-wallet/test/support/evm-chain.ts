@@ -20,6 +20,7 @@ export interface Chain {
   gateway: Gateway;
   automine: boolean;
   symbolEncoding: "string" | "bytes32";
+  malformedCall: "none" | "trailingWord" | "wideDecimals";
   readonly sent: string[];
   readonly refusals: string[];
   /** @throws {never} */
@@ -139,10 +140,13 @@ export async function startChain(chainId = 31337n): Promise<Chain> {
       }
       return { result: erc20.encodeFunctionResult("symbol", ["TKN"]) };
     }
-    if (method === "decimals") return { result: erc20.encodeFunctionResult("decimals", [6]) };
+    if (method === "decimals") {
+      return { result: state.malformedCall === "wideDecimals" ? `0x${(262).toString(16).padStart(64, "0")}` : erc20.encodeFunctionResult("decimals", [6]) };
+    }
     if (method === "balanceOf") {
       const [account] = erc20.decodeFunctionData("balanceOf", data);
-      return { result: erc20.encodeFunctionResult("balanceOf", [fundedToken ? tokens(String(account)) : 0n]) };
+      const encoded = erc20.encodeFunctionResult("balanceOf", [fundedToken ? tokens(String(account)) : 0n]);
+      return { result: state.malformedCall === "trailingWord" ? `${encoded}${"f".repeat(64)}` : encoded };
     }
     return { error: { code: 3, message: "execution reverted" } };
   };
@@ -209,6 +213,7 @@ export async function startChain(chainId = 31337n): Promise<Chain> {
     gateway: "pass",
     automine: true,
     symbolEncoding: "string",
+    malformedCall: "none",
     sent: [],
     refusals,
     fund: (address, wei) => { balances.set(address.toLowerCase(), balance(address) + wei); },
