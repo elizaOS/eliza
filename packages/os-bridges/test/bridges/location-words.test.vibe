@@ -1,0 +1,114 @@
+// spec/os/android/system.md, "A location fix needs a grant at the time of the read, and a cached fix is never older than asked"
+import { assert, it } from "@effect/vitest"
+import { accessOf, locationClient, readLocationReply, readLocationWord, type LocationErrorEvent, type LocationPlugin, type LocationResult } from "../../src/bridges/location.vibe"
+
+function fakeLocation(grant: unknown, position: unknown) {
+  const handlers = new Map<string, (event: unknown) => void>()
+  const plugin = {
+    checkPermissions: () => Promise.resolve(grant),
+    requestPermissions: () => Promise.resolve(grant),
+    getCurrentPosition: () => typeof position === "object" && position !== null && "reject" in position
+      ? Promise.reject(Object.assign(new Error("native refusal"), { code: (position as { reject: string }).reject }))
+      : Promise.resolve(position),
+    watchPosition: () => Promise.resolve({ watchId: "w1" }),
+    clearWatch: () => Promise.resolve(),
+    addListener: (name: string, handler: (event: unknown) => void) => {
+      handlers.set(name, handler)
+      return Promise.resolve({ remove: () => Promise.resolve() })
+    },
+  }
+  return {
+    plugin: plugin as unknown as LocationPlugin,
+    emit: (name: string, event: unknown) => handlers.get(name)?.(event),
+  }
+}
+
+const coords = { latitude: 1, longitude: 2, accuracy: 3, timestamp: 0 }
+
+it.effect('One reader for the words location replies carry (spec/os/android/system.md, "A location fix needs a grant at the time of the read, and a cached fix is never older than asked")', () => effect {
+  for (const [written, word] of [
+    ["Granted", "granted"],
+    ["GRANTED", "granted"],
+    [" Denied ", "denied"],
+    ["PROMPT", "prompt"],
+    ["Precise", "precise"],
+    ["APPROXIMATE", "approximate"],
+    ["None", "none"],
+    ["permission-denied", "PERMISSION_DENIED"],
+    ["PermissionDenied", "PERMISSION_DENIED"],
+    ["permission_denied", "PERMISSION_DENIED"],
+    ["PERMISSION DENIED", "PERMISSION_DENIED"],
+    ["positionUnavailable", "POSITION_UNAVAILABLE"],
+    ["Position-Unavailable", "POSITION_UNAVAILABLE"],
+    ["position_unavailable", "POSITION_UNAVAILABLE"],
+    ["timeout", "TIMEOUT"],
+    ["TimeOut", "TIMEOUT"],
+    ["time-out", "TIMEOUT"],
+    ["unknown", "UNKNOWN"],
+    ["UnKnown", "UNKNOWN"],
+  ] as const) {
+    assert.strictEqual(readLocationWord(written), word, written)
+  }
+  for (const word of ["granted", "denied", "prompt", "precise", "approximate", "none", "PERMISSION_DENIED", "POSITION_UNAVAILABLE", "TIMEOUT", "UNKNOWN", "allowed", "refused", "ask", "exact", "coarse", "unavailable", "permission-granted", "position-available", "timed-out", "__proto__", "constructor", ""]) {
+    assert.strictEqual(readLocationWord(word), word, word)
+  }
+  assert.strictEqual(readLocationWord(undefined), "")
+  assert.strictEqual(readLocationWord(503), "")
+  assert.strictEqual(readLocationWord(null), "")
+
+  const raw = { location: "Granted", accuracy: "Precise", background: "DENIED", code: "permission-denied", message: " Permission Denied " }
+  assert.deepStrictEqual(readLocationReply(raw), { location: "granted", accuracy: "precise", background: "denied", code: "PERMISSION_DENIED", message: " Permission Denied " })
+  assert.deepStrictEqual(raw, { location: "Granted", accuracy: "Precise", background: "DENIED", code: "permission-denied", message: " Permission Denied " })
+  assert.deepStrictEqual(readLocationReply({ location: "allowed" }), { location: "allowed" })
+  assert.strictEqual(readLocationReply(null), null)
+  assert.strictEqual(readLocationReply("granted"), "granted")
+  const protoRaw = JSON.parse('{"__proto__":{"polluted":true},"location":"Granted"}') as Record<string, unknown>
+  const protoRead = readLocationReply(protoRaw) as Record<string, unknown>
+  assert.strictEqual(protoRead.location, "granted")
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(protoRead, "__proto__"), true)
+  assert.strictEqual(({} as Record<string, unknown>).polluted, undefined)
+
+  const granted = fakeLocation({ location: "Granted", accuracy: "Approximate", background: "Prompt" }, { coords, cached: false })
+  const client = locationClient(granted.plugin)
+  const checked = try promise(() => client.checkPermissions())
+  const requested = try promise(() => client.requestPermissions())
+  const fix = try promise(() => client.getCurrentPosition())
+
+  const denied = fakeLocation({ location: "Denied", accuracy: "Precise" }, { reject: "permission-denied" })
+  const deniedReading = try promise(() => locationClient(denied.plugin).getCurrentPosition())
+  const timedOut = fakeLocation({ location: "GRANTED", accuracy: "precise" }, { reject: "TimeOut" })
+  const timeoutReading = try promise(() => locationClient(timedOut.plugin).getCurrentPosition())
+  const strange = fakeLocation({ location: "allowed" }, { coords, cached: false })
+  const strangeGrant = try promise(() => locationClient(strange.plugin).checkPermissions().then(() => "read", () => "refused"))
+  const gone = fakeLocation({ location: "granted", accuracy: "precise" }, { reject: "gone" })
+  const goneReading = try promise(() => locationClient(gone.plugin).getCurrentPosition().then(() => "read", () => "refused"))
+
+  const errors: LocationErrorEvent[] = []
+  const fixes: LocationResult[] = []
+  const errorListener = try promise(() => client.onError((event) => errors.push(event)))
+  const locationListener = try promise(() => client.onLocation((event) => fixes.push(event)))
+  granted.emit("error", { code: "positionUnavailable", message: " Permission Denied " })
+  granted.emit("error", { code: "gone", message: "gone" })
+  granted.emit("locationChange", { coords, cached: true })
+  try promise(() => errorListener.remove())
+  try promise(() => locationListener.remove())
+
+  try Effect.try(() => {
+    assert.deepStrictEqual(checked, { location: "granted", accuracy: "approximate", background: "prompt" })
+    assert.deepStrictEqual(requested, checked)
+    assert.strictEqual(accessOf(checked), "ApproximateAccess")
+    assert.strictEqual(accessOf({ location: "denied", accuracy: "precise" }), "NoAccess")
+    assert.strictEqual(accessOf({ location: "granted", accuracy: "none" }), "NoAccess")
+    assert.strictEqual(fix.kind, "fix")
+    if (fix.kind === "fix") {
+      assert.strictEqual(fix.source, "fresh")
+      assert.deepStrictEqual(fix.coords, coords)
+    }
+    assert.deepStrictEqual(deniedReading, { kind: "permission-denied" })
+    assert.deepStrictEqual(timeoutReading, { kind: "timeout" })
+    assert.strictEqual(strangeGrant, "refused")
+    assert.strictEqual(goneReading, "refused")
+    assert.deepStrictEqual(errors, [{ code: "POSITION_UNAVAILABLE", message: " Permission Denied " }])
+    assert.deepStrictEqual(fixes, [{ coords, cached: true }])
+  })
+})

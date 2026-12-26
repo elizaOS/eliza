@@ -2,6 +2,9 @@
 import { readLocation, reportedPrecise, type FixFacts, type LocationAccess, type LocationAsk, type LocationRead } from "../../gen/os__android__system.effect.vibe"
 import { nativeCall, nativeReply, settled } from "./bridge.vibe"
 import type { LocationClient, LocationErrorEvent, LocationOptions, LocationPermissionStatus, LocationPlugin, LocationReading, LocationResult } from "./definitions/location.ts"
+import { readLocationReply, readLocationWord } from "./location-words.vibe"
+
+export * from "./location-words.vibe"
 
 export type * from "./definitions/location.ts"
 
@@ -53,8 +56,8 @@ effect function currentPosition(name: string, plugin: LocationPlugin, options: L
   const ask = locationAsk(options)
   const answered = try result(nativeReply(name, "getCurrentPosition", Position, () => plugin.getCurrentPosition(options)))
   if (Result.isFailure(answered) && answered.failure._tag !== "NativeRejection") throw answered.failure
-  const code = Result.isFailure(answered) && answered.failure._tag === "NativeRejection" ? answered.failure.code : undefined
-  const grant = try nativeReply(name, "checkPermissions", Grant, () => plugin.checkPermissions())
+  const code = Result.isFailure(answered) && answered.failure._tag === "NativeRejection" && answered.failure.code !== undefined ? readLocationWord(answered.failure.code) : undefined
+  const grant = try nativeReply(name, "checkPermissions", Grant, () => plugin.checkPermissions().then(readLocationReply))
   const access = accessOf(grant)
   if (Result.isFailure(answered)) {
     if (access !== "NoAccess" && (code === undefined || !LOCATION_ERRORS.has(code))) throw answered.failure
@@ -77,15 +80,15 @@ effect function currentPosition(name: string, plugin: LocationPlugin, options: L
 
 function parsedListener<A>(shape: Schema.Codec<A>, listener: (value: A) => void): (raw: unknown) => void {
   return (raw) => {
-    const decoded = Schema.decodeUnknownOption(shape)(raw)
+    const decoded = Schema.decodeUnknownOption(shape)(readLocationReply(raw))
     if (Option.isSome(decoded)) listener(decoded.value)
   }
 }
 
 export function locationClient(plugin: LocationPlugin = locationPlugin(), name = "ElizaLocation"): LocationClient {
   return {
-    checkPermissions: () => settled(nativeReply(name, "checkPermissions", Grant, () => plugin.checkPermissions())),
-    requestPermissions: () => settled(nativeReply(name, "requestPermissions", Grant, () => plugin.requestPermissions())),
+    checkPermissions: () => settled(nativeReply(name, "checkPermissions", Grant, () => plugin.checkPermissions().then(readLocationReply))),
+    requestPermissions: () => settled(nativeReply(name, "requestPermissions", Grant, () => plugin.requestPermissions().then(readLocationReply))),
     getCurrentPosition: (options) => settled(currentPosition(name, plugin, options)),
     watchPosition: (options) => settled(nativeReply(name, "watchPosition", Schema.Struct({ watchId: Schema.String }), () => plugin.watchPosition(options))),
     clearWatch: ({ watchId }) => settled(nativeCall(name, "clearWatch", () => plugin.clearWatch({ watchId }))).then(() => undefined),
