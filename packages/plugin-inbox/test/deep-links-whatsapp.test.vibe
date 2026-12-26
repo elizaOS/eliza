@@ -1,0 +1,15 @@
+// spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
+import { assert, it } from "@effect/vitest"
+import { buildDeepLink } from "../src/inbox/deep-links.vibe"
+
+it.effect("links a WhatsApp sender only by a dialable phone number (spec/inbox/display.md, \"Only an absolute web link without credentials is kept, and its shown text is plain\")", () => effect {
+  try Effect.try(() => {
+  assert.equal(buildDeepLink({ source: "whatsapp", room: { phoneNumber: "+1 (415) 555-0132" } }), "https://wa.me/14155550132")
+  assert.equal(buildDeepLink({ source: "whatsapp", room: { phoneNumber: "0044 20 7946 0958" } }), "https://wa.me/442079460958")
+  assert.equal(buildDeepLink({ source: "whatsapp", room: { jid: "14155550132@s.whatsapp.net" } }), "https://wa.me/14155550132")
+  assert.isNull(buildDeepLink({ source: "whatsapp", room: { phoneNumber: "1" } }))
+  assert.isNull(buildDeepLink({ source: "whatsapp", room: { phoneNumber: "call 4155550132" } }))
+  assert.isNull(buildDeepLink({ source: "whatsapp", room: { phoneNumber: "4155550132 x89" } }))
+  assert.isNull(buildDeepLink({ source: "whatsapp", room: { phoneNumber: "1234567890123456" } }))
+  })
+})
