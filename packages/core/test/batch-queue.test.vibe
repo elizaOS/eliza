@@ -26,3 +26,38 @@ it('A queue configured with a non-finite batch size still drains, and a fraction
   assert.deepStrictEqual(priorities.dequeueBatch(Number.NaN), [])
   assert.strictEqual(priorities.size, 1)
 })
+
+it('A priority queue bound is a whole non-negative size and its overflow warning fires once per crossing (spec/core/priorityQueue.md, "Dequeue returns a bounded prefix and selective drain preserves all other items")', () => {
+  const warnings: Array<[number, number]> = []
+  const nanBound = new PriorityQueue<string>({
+    getPriority: () => "normal",
+    maxSize: Number.NaN,
+    onOverflowWarning: (sizeAfter, maxSize) => warnings.push([sizeAfter, maxSize]),
+  })
+  nanBound.enqueue("a")
+  nanBound.enqueue("b")
+  assert.deepStrictEqual(warnings, [[1, 0]])
+
+  const fractional = new PriorityQueue<string>({
+    getPriority: () => "normal",
+    maxSize: 2.5,
+    onOverflowWarning: (sizeAfter, maxSize) => warnings.push([sizeAfter, maxSize]),
+  })
+  fractional.enqueue("a")
+  fractional.enqueue("b")
+  fractional.enqueue("c")
+  fractional.enqueue("d")
+  assert.deepStrictEqual(warnings, [[1, 0], [3, 2]])
+  assert.deepStrictEqual(fractional.dequeueBatch(3), ["a", "b", "c"])
+  fractional.enqueue("e")
+  fractional.enqueue("f")
+  assert.deepStrictEqual(warnings, [[1, 0], [3, 2], [3, 2]])
+
+  const negative = new PriorityQueue<string>({
+    getPriority: () => "normal",
+    maxSize: -1,
+    onOverflowWarning: (sizeAfter, maxSize) => warnings.push([sizeAfter, maxSize]),
+  })
+  negative.enqueue("a")
+  assert.deepStrictEqual(warnings, [[1, 0], [3, 2], [3, 2], [1, 0]])
+})

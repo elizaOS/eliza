@@ -289,6 +289,7 @@ export interface PriorityQueueOptions<T> {
 
 export class PriorityQueue<T> {
   private invalidPriorityWarned = false
+  private overflowWarned = false
   private readonly highItems: T[] = []
   private readonly normalItems: T[] = []
   private readonly lowItems: T[] = []
@@ -299,7 +300,11 @@ export class PriorityQueue<T> {
 
   constructor(options: PriorityQueueOptions<T>) {
     this.getPriority = options.getPriority
-    this.maxSize = options.maxSize
+    this.maxSize = options.maxSize === undefined || options.maxSize === Number.POSITIVE_INFINITY
+      ? undefined
+      : Number.isFinite(options.maxSize)
+        ? Math.max(0, Math.floor(options.maxSize))
+        : 0
     this.onPressure = options.onPressure
     this.onOverflowWarning = options.onOverflowWarning
   }
@@ -311,7 +316,8 @@ export class PriorityQueue<T> {
         if (!this.onPressure(this, item)) {
           return false
         }
-      } else {
+      } else if (!this.overflowWarned) {
+        this.overflowWarned = true
         this.onOverflowWarning?.(this.size + 1, max)
       }
     }
@@ -350,6 +356,9 @@ export class PriorityQueue<T> {
       result.push(...bucket.splice(0, take))
       remaining -= take
     }
+    if (this.maxSize === undefined || this.size < this.maxSize) {
+      this.overflowWarned = false
+    }
     return result
   }
 
@@ -365,6 +374,9 @@ export class PriorityQueue<T> {
       bucket.length = 0
       for (const item of kept) bucket.push(item)
     }
+    if (this.maxSize === undefined || this.size < this.maxSize) {
+      this.overflowWarned = false
+    }
     return out
   }
 
@@ -376,6 +388,7 @@ export class PriorityQueue<T> {
     this.highItems.length = 0
     this.normalItems.length = 0
     this.lowItems.length = 0
+    this.overflowWarned = false
   }
 
   stats(): PriorityQueueStats {
