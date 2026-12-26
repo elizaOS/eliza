@@ -1,0 +1,31 @@
+// spec/embeddings/index.md, "Story: Embed every input in the configured vector space"; spec/embeddings/index.md, "An endpoint's API key leaves only as the bearer of that endpoint's request"
+import { assert, it } from "@effect/vitest"
+import { embeddingErrorCodeId, embeddingErrorCodeText, embeddingErrorCodeValue } from "../src/embedding.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(embeddingErrorCodeText("\u200b"), undefined)
+  assert.strictEqual(embeddingErrorCodeText("\u2800"), undefined)
+  assert.strictEqual(embeddingErrorCodeText("\uFFFC"), undefined)
+  assert.strictEqual(embeddingErrorCodeText("\u{16FE4}"), undefined)
+  assert.strictEqual(embeddingErrorCodeText("\u11A7"), undefined)
+  assert.strictEqual(embeddingErrorCodeText("\u11FF"), undefined)
+  assert.strictEqual(embeddingErrorCodeText("\u0301"), undefined)
+  assert.strictEqual(embeddingErrorCodeText("\uFFFF"), undefined)
+  assert.strictEqual(embeddingErrorCodeText("\uD800"), undefined)
+  assert.strictEqual(embeddingErrorCodeText("\uE000"), undefined)
+  assert.strictEqual(embeddingErrorCodeText("\u0378"), undefined)
+  assert.strictEqual(embeddingErrorCodeText("e\u0301"), "e\u0301")
+  assert.strictEqual(embeddingErrorCodeText("report\u200b"), "report")
+  assert.strictEqual(embeddingErrorCodeText("Ana \u0301"), "Ana")
+})
+
+it("read no blank-rendering embedding error code", () => {
+  assert.strictEqual(embeddingErrorCodeText("CONFIDENTIAL_INFERENCE_DENIED"), "CONFIDENTIAL_INFERENCE_DENIED")
+  assert.strictEqual(embeddingErrorCodeText("\u200b"), undefined)
+  assert.strictEqual(embeddingErrorCodeText("ERR\u200bOR"), "ERR\u200bOR")
+  assert.strictEqual(embeddingErrorCodeId("E1"), "E1")
+  assert.strictEqual(embeddingErrorCodeId("E\u200b1"), undefined)
+  assert.strictEqual(embeddingErrorCodeValue("\u200bCONFIDENTIAL_INFERENCE_DENIED"), "CONFIDENTIAL_INFERENCE_DENIED")
+  assert.strictEqual(embeddingErrorCodeValue("ERR\u200bOR"), "ERROR")
+  assert.strictEqual(embeddingErrorCodeValue("\u200b"), undefined)
+})
