@@ -60,6 +60,15 @@ export {
   type InboxReplyDispatcher,
 } from "./inbox/aggregate.vibe"
 export { DEFAULT_INBOX_TRIAGE_CONFIG, loadInboxTriageConfig } from "./inbox/config.vibe"
+export {
+  readClassificationWord,
+  readConfirmationWord,
+  readPriorityCategoryWord,
+  readRouteBooleanWord,
+  readRouteFlagWord,
+  readUrgencyWord,
+  type PriorityCategoryWord,
+} from "./inbox/answer-words.vibe"
 export { buildDeepLink, resolveChannelName } from "./inbox/deep-links.vibe"
 export { extractAsciiEmailAddress, extractLooseEmailAddress, isSafeHeaderEmailAddress } from "./inbox/email-address.vibe"
 export {

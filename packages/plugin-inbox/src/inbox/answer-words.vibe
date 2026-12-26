@@ -1,0 +1,98 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
+//
+// One shared reader for every word an inbox triage answer, a safety
+// reflection, or a triage route is written with, split by what the word
+// does. Descriptive model-output words -- the classification and urgency
+// words a classifier returns and the priority category a scorer returns --
+// are canonicalised case-insensitively, as they were before this reader:
+// LLM output case is not guaranteed by the prompt, so "Urgent"/"High" must
+// still triage instead of throwing invalid-fields and "IMPORTANT" must
+// still score instead of skipping the row. The non-authorising route flag
+// `includeSnoozed` folds case the same way. Only the words that authorise
+// something -- the confirmation word a send/auto-reply safety reflection
+// returns and the route `confirmed` send authorisation -- are exact-literal
+// and fail closed: a respelled "TRUE"/"YES"/"ON" names nothing, so the
+// caller keeps its not-confirmed / not-approved / no-authorisation
+// fallback. Padding is trimmed as these answers already were; separator,
+// punctuation and fullwidth respellings are never folded, and an unknown
+// or prototype name reads as nothing for every reader.
+
+import type { TriageClassification, TriageUrgency } from "./types.vibe"
+
+export type PriorityCategoryWord = "important" | "planning" | "casual"
+
+function readExactWord<T extends string>(
+  table: ReadonlyMap<string, T>,
+  raw: unknown,
+): T | undefined {
+  if (typeof raw !== "string") return undefined
+  return table.get(raw.trim())
+}
+
+function readFoldedWord<T extends string>(
+  table: ReadonlyMap<string, T>,
+  raw: unknown,
+): T | undefined {
+  if (typeof raw !== "string") return undefined
+  return table.get(raw.trim().toLowerCase())
+}
+
+const CLASSIFICATION_WORDS: ReadonlyMap<string, TriageClassification> = new Map([
+  ["ignore", "ignore"],
+  ["info", "info"],
+  ["notify", "notify"],
+  ["needs_reply", "needs_reply"],
+  ["urgent", "urgent"],
+])
+
+export function readClassificationWord(raw: unknown): TriageClassification | undefined {
+  return readFoldedWord(CLASSIFICATION_WORDS, raw)
+}
+
+const URGENCY_WORDS: ReadonlyMap<string, TriageUrgency> = new Map([
+  ["low", "low"],
+  ["medium", "medium"],
+  ["high", "high"],
+])
+
+export function readUrgencyWord(raw: unknown): TriageUrgency | undefined {
+  return readFoldedWord(URGENCY_WORDS, raw)
+}
+
+const PRIORITY_CATEGORY_WORDS: ReadonlyMap<string, PriorityCategoryWord> = new Map([
+  ["important", "important"],
+  ["planning", "planning"],
+  ["casual", "casual"],
+])
+
+export function readPriorityCategoryWord(raw: unknown): PriorityCategoryWord | undefined {
+  return readFoldedWord(PRIORITY_CATEGORY_WORDS, raw)
+}
+
+const CONFIRMATION_WORDS: ReadonlyMap<string, "confirmed"> = new Map([
+  ["true", "confirmed"],
+])
+
+export function readConfirmationWord(raw: unknown): "confirmed" | undefined {
+  if (raw === true) return "confirmed"
+  return readExactWord(CONFIRMATION_WORDS, raw)
+}
+
+const ROUTE_BOOLEAN_WORDS: ReadonlyMap<string, "yes"> = new Map([
+  ["1", "yes"],
+  ["true", "yes"],
+  ["yes", "yes"],
+  ["on", "yes"],
+])
+
+// Authorising route word (`confirmed`): exact-literal, fails closed.
+export function readRouteBooleanWord(raw: unknown): "yes" | undefined {
+  if (raw === true) return "yes"
+  return readExactWord(ROUTE_BOOLEAN_WORDS, raw)
+}
+
+// Non-authorising route flag (`includeSnoozed`): case-insensitive, as before.
+export function readRouteFlagWord(raw: unknown): "yes" | undefined {
+  if (raw === true) return "yes"
+  return readFoldedWord(ROUTE_BOOLEAN_WORDS, raw)
+}
