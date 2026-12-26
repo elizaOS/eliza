@@ -1,0 +1,26 @@
+// spec/os/voice/cloudSpeech.md, "Story: Talk to the agent through the cloud speech relay"
+import { assert, it } from "@effect/vitest"
+import { createCloudStreamingSpeech } from "../../src/bridges/voice.vibe"
+
+it.live("no interim transcript is shown that is only spaces", () => effect {
+  let listener: ((event: unknown) => void) | undefined
+  let session = ""
+  const interim: string[] = []
+  const segments: (string | null)[] = []
+  const port = {
+    addListener: async (_name: string, receive: (event: unknown) => void) => { listener = receive; return { remove: async () => {} } },
+    startCloudSpeech: async (input: { sessionId: string }) => { session = input.sessionId; return { sessionId: input.sessionId, sampleRate: 16000, echoCancelled: false } },
+    setCloudSpeechMuted: async () => {},
+    speakCloudSpeech: async () => {},
+    cancelCloudSpeech: async () => {},
+    stopCloudSpeech: async () => {},
+  }
+  const speech = createCloudStreamingSpeech({ environment: "test", credentialId: "cred", assertCurrent: () => {}, onInterim: (text: string) => interim.push(text) } as never, port as never)
+  try promise(() => speech.listen({ signal: new AbortController().signal, onSpeechStart: () => {}, onSpeechEnd: () => {}, onSegment: (text: string | null) => segments.push(text), onEnd: () => {} } as never))
+  listener?.({ sessionId: session, type: "speech-start" })
+  for (const text of ["", "   ", "\t", "halo"]) listener?.({ sessionId: session, type: "transcript", text })
+  listener?.({ sessionId: session, type: "speech-end", text: " halo " })
+  assert.deepStrictEqual(interim, ["halo"])
+  assert.deepStrictEqual(segments, ["halo"])
+  try promise(() => speech.stop().catch(() => {}))
+})
