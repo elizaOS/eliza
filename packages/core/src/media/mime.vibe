@@ -54,17 +54,10 @@ export function getFileExtension(filePath?: string | null): string | undefined {
     candidate = filePath.split(/[?#]/, 1)[0] ?? ""
   }
 
-  let base = candidate.split(/[\\/]/).pop() ?? ""
-  if (/[?#]/.test(base)) {
-    const beforeSuffix = base.split(/[?#]/, 1)[0] ?? ""
-    const prefixDot = beforeSuffix.lastIndexOf(".")
-    if (prefixDot > 0 && prefixDot < beforeSuffix.length - 1) {
-      base = beforeSuffix
-    }
-  }
+  const base = (candidate.split(/[\\/]/).pop() ?? "").split(/[?#]/, 1)[0] ?? ""
   const dotIndex = base.lastIndexOf(".")
   if (dotIndex <= 0) return undefined
-  const ext = (base.slice(dotIndex + 1).split(/[?#]/, 1)[0] ?? "").toLowerCase()
+  const ext = base.slice(dotIndex + 1).toLowerCase()
   return ext ? `.${ext}` : undefined
 }
 

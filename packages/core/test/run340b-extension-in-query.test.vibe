@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { getFileExtension } from "../src/media/mime.vibe"
+
+it("No extension is read from a query or fragment", () => {
+  assert.strictEqual(getFileExtension("download?file=photo.png"), undefined)
+  assert.strictEqual(getFileExtension("photo.png?size=large"), ".png")
+  assert.strictEqual(getFileExtension("photos/photo#1.png"), undefined)
+  assert.strictEqual(getFileExtension("download?photo.png"), undefined)
+  assert.strictEqual(getFileExtension("file?x=.png"), undefined)
+})
