@@ -205,6 +205,10 @@ function parseTimestampMs(raw: string | number | undefined): number | undefined 
     const parsed = Number.parseInt(trimmed, 10)
     return Number.isSafeInteger(parsed) ? parsed : undefined
   }
+  if (/^-?\d+\.\d+$/.test(trimmed)) {
+    const parsed = Math.trunc(Number(trimmed))
+    return Number.isSafeInteger(parsed) ? parsed : undefined
+  }
   const parsed = Date.parse(trimmed)
   return Number.isFinite(parsed) ? Math.trunc(parsed) : undefined
 }
@@ -215,9 +219,9 @@ module nanos {
     if (raw === undefined) return undefined
     if (typeof raw === "number") return Number.isFinite(raw) ? Math.trunc(raw / 1_000_000) : undefined
     const trimmed = raw.trim()
-    if (!/^-?\d+$/.test(trimmed)) return undefined
+    if (!/^-?\d+(\.\d+)?$/.test(trimmed)) return undefined
     try {
-      const ms = Number(BigInt(trimmed) / 1_000_000n)
+      const ms = Number(BigInt(trimmed.split(".")[0]) / 1_000_000n)
       return Number.isSafeInteger(ms) ? ms : undefined
     } catch {
       return undefined

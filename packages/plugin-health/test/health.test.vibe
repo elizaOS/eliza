@@ -479,4 +479,35 @@ describe("Health connectors, interval summaries, and screen-time classification 
       assert.ok(providerResult.text?.includes("Sleep: 7h 30m"))
     })
   })
+
+  it.effect("Reads a fractional epoch timestamp spelled as a string the way the same number reads (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
+    const t0 = Date.UTC(2026, 2, 10, 0, 0, 0)
+    const hour = 3_600_000
+    const decoded = try decodeGoogleFitPayload(ownerId, {
+      dataset: [{
+        dataSourceId: "derived:com.google.sleep.segment:com.google.android.gms:estimated_sleep",
+        point: [
+          {
+            startTimeMillis: `${t0}.5`,
+            endTimeMillis: `${t0 + hour}.5`,
+            dataTypeName: "com.google.sleep.segment",
+            value: [{ intVal: 2 }],
+          },
+          {
+            startTimeNanos: `${t0 + 2 * hour}000000.5`,
+            endTimeNanos: `${t0 + 3 * hour}000000.5`,
+            dataTypeName: "com.google.sleep.segment",
+            value: [{ intVal: 4 }],
+          },
+        ],
+      }],
+    })
+    try Effect.try(() => {
+      assert.strictEqual(decoded.observations.length, 2)
+      assert.deepStrictEqual(
+        decoded.observations.map((item) => [item.span.fromMs, item.span.untilMs]),
+        [[t0, t0 + hour], [t0 + 2 * hour, t0 + 3 * hour]],
+      )
+    })
+  })
 })
