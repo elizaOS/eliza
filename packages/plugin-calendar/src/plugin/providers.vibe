@@ -110,7 +110,7 @@ function flatRow(event: CalendarEvent): CalendarRow | undefined {
 }
 
 export function importResidentDocument(raw: string): ResidentDocument | undefined {
-  const flat = decodeFlatResident(raw)
+  const flat = decodeFlatResident(raw.startsWith("\uFEFF") ? raw.slice(1) : raw)
   if (Option.isNone(flat)) return undefined
   const rows = flat.value.events.map(flatRow)
   if (rows.some((row) => row === undefined) || new Set(rows.map((row) => row?.id)).size !== rows.length) return undefined
@@ -157,7 +157,7 @@ export effect function residentCalendar(): CalendarProviderPort!!KeyValueStore.K
     const step = residentImport(saved === undefined ? "NothingSaved" : "SavedRows",
       flat === undefined ? "SourceAbsent" : flat === null ? "SourceUnreadable" : imported === undefined ? "SourceInvalid" : "SourceValid")
     switch (step) {
-      case "KeepRows": return try mapError(decodeDocument(saved ?? ""), () => new ResidentNeedsReview({ reason: "The resident calendar's saved rows are not valid" }))
+      case "KeepRows": { const kept = saved ?? ""; return try mapError(decodeDocument(kept.startsWith("\uFEFF") ? kept.slice(1) : kept), () => new ResidentNeedsReview({ reason: "The resident calendar's saved rows are not valid" })) }
       case "StartEmpty": return emptyDocument
       case "ImportNeedsReview": throw new ResidentNeedsReview({ reason: "The resident calendar's flat events could not be read or kept exactly" })
       case "ImportSource": {
