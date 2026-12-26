@@ -319,3 +319,23 @@ it.effect(`managedDriveClient calls aligned /api/v1/eliza/google/drive/* routes,
   const unconfirmedDelete = Effect.flip(client.deleteFilePermanently("file_123", { ownerConfirmed: false })) catch () => null
   assert.equal(unconfirmedDelete?._tag, "DriveValidationFailed")
 })
+
+it.effect(`A Drive write input cannot replace the pinned account scope (${story.grants})`, effect () => {
+  const bodies: unknown[] = []
+  const transport: ManagedDriveTransport = {
+    effect request(_path, options) {
+      bodies.push(options.body)
+      return { file: { id: "file_123", name: "Roadmap", mimeType: DRIVE_MIME_TYPES.doc, starred: false, trashed: false, headRevisionId: "rev_1" } }
+    },
+  }
+  const client = managedDriveClient(transport)
+  const patch = { name: "Renamed", grantId: "other-conn", expectedAccountId: "other-subject", side: "other" } as { readonly name: string }
+  try client.updateFile("file_123", patch, { grantId: "conn-1", expectedAccountId: "owner-subject", expectedLinkedAt: "2026-12-10T12:00:00.000Z" })
+  assert.deepEqual(bodies[0], {
+    name: "Renamed",
+    side: "owner",
+    grantId: "conn-1",
+    expectedAccountId: "owner-subject",
+    expectedLinkedAt: "2026-12-10T12:00:00.000Z",
+  })
+})
