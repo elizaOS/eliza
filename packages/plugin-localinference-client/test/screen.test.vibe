@@ -296,3 +296,42 @@ it.effect(`Manage transcript consent, redaction and grants on the client machine
     ))
   }
 })
+
+it.live(`A transient device failure does not end voice following (spec/localInference/screen/index.md, "Signing in, out or to another account changes the route, invalidates warmup, and ends a running conversation")`, effect () => {
+  let permissionFailures = 1
+  let accountFailures = 1
+  let callFailures = 1
+  let invalidated = 0
+  const grant: MicrophoneGrant = "denied"
+  const visible = try PubSub.unbounded<boolean>({ replay: 1 })
+  const accountChanges = try PubSub.unbounded<void>({ replay: 1 })
+  const layer = Layer.succeed(VoiceDevice, {
+    showing: () => succeed(true),
+    visible: Stream.fromPubSub(visible),
+    inCall: () => sync(() => {
+      if (callFailures-- > 0) throw new Error("call state unavailable")
+      return false
+    }),
+    checkPermission: () => sync(() => {
+      if (permissionFailures-- > 0) throw new Error("permission unavailable")
+      return grant
+    }),
+    invalidateCache: () => sync(() => { invalidated += 1 }),
+    account: () => sync(() => {
+      if (accountFailures-- > 0) throw new Error("account unavailable")
+      return { kind: "signedIn", credential: "cloud-key-flaky" } as const
+    }),
+    forgetAccount: () => sync(() => undefined),
+    accountChanges: Stream.fromPubSub(accountChanges),
+  })
+  provide KeyValueStore.layerMemory {
+    provide Layer.merge(storedVoice("voice@flaky"), layer) {
+      const voice = try VoiceScreen.Machine
+      for (const { follow } of voiceFollowers) try forkChild(follow)
+      try PubSub.publish(visible, true)
+      try PubSub.publish(accountChanges, undefined)
+      const recovered = try until(voice.changes, (state) => state.permission.grant === "Denied" && state.route.account === "CloudAccount")
+      try Effect.try(() => assert.deepStrictEqual([recovered.route.key, invalidated > 0], [keyNumber("cloud-key-flaky"), true]))
+    }
+  }
+})
