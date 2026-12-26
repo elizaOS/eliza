@@ -1,0 +1,16 @@
+// spec/clock/index.md, "The owner's Clock is offered to the owner in the Clock context"
+import { assert, it } from "@effect/vitest"
+import { clockProvider } from "../src/agent.vibe"
+
+const providerAt = (now: number) => clockProvider({
+  snapshot: () => Effect.succeed({ now, zone: "UTC", alarms: { items: [] }, timers: { items: [] }, world: { cities: [] } }),
+} as never)
+
+it("Name an unknown time instead of throwing for an instant no calendar holds (spec/clock/index.md, \"The owner's Clock is offered to the owner in the Clock context\")", async () => {
+  for (const now of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 8_640_000_000_000_001]) {
+    const result = await providerAt(now).get({} as never, {} as never, {} as never)
+    assert.include(result.text ?? "", "Current local time: unknown time")
+  }
+  const ordinary = await providerAt(Date.UTC(2026, 0, 1, 12, 0)).get({} as never, {} as never, {} as never)
+  assert.include(ordinary.text ?? "", "Jan 1")
+})
