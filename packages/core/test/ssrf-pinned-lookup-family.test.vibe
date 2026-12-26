@@ -1,0 +1,17 @@
+// spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary"
+import { assert, it } from "@effect/vitest"
+import { createPinnedLookup } from "../src/network/ssrf.vibe"
+
+it("a pinned lookup answers only in the family it was asked for (spec/core/media.md, 'Story: Fetch an attachment through its correct trust boundary')", () => {
+    const seen: unknown[] = []
+    const lookup = createPinnedLookup({ hostname: "example.com", addresses: ["2606:4700:4700::1111"] })
+    lookup("example.com", { family: 4 }, (error, address, family) => seen.push([error instanceof Error ? error.message : error, address, family]))
+    lookup("example.com", { family: 6 }, (error, address, family) => seen.push([error, address, family]))
+    const empty = createPinnedLookup({ hostname: "example.com", addresses: [] })
+    empty("example.com", (error, address, family) => seen.push([error instanceof Error ? error.message : error, address, family]))
+    assert.deepStrictEqual(seen, [
+        ["No pinned IPv4 address for example.com", [], undefined],
+        [null, "2606:4700:4700::1111", 6],
+        ["No pinned address for example.com", [], undefined],
+    ])
+})
