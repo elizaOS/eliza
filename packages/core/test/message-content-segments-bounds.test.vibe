@@ -1,0 +1,133 @@
+// spec/core/ingressSnapshots.md, "Reuse requires exact redacted content and every projected stored segment"
+import { assert, it } from "@effect/vitest"
+import { ElizaError } from "../src/errors.vibe"
+import {
+  attachmentTextSourceDescriptor,
+  buildMessageContentProjectionOrThrow,
+  collectMessageContentSegmentIds,
+  MESSAGE_CONTENT_PARENT_INLINE_MAX_BYTES,
+  messageTextSourceDescriptor,
+  readMessageContentProjectionOrThrow,
+} from "../src/runtime/message-content-segments.vibe"
+import type { Memory } from "../src/types/memory.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+
+module node {
+  import type { Memory } from "../src/types/memory.vibe"
+  import type { Media } from "../src/types/primitives.vibe"
+
+  /** @throws {never} */
+  export function captureSyncError(run: () => unknown): unknown {
+    try {
+      run()
+      return undefined
+    } catch (err) {
+      return err
+    }
+  }
+
+  /** @throws {never} */
+  export function makeSparseSegments(seg: Memory): Memory[] {
+    const arr = new Array<Memory>(2)
+    arr[1] = seg
+    return arr
+  }
+
+  /** @throws {never} */
+  export function withNullContent(seg: Memory): Memory {
+    return { ...seg, content: null as unknown as Memory["content"] }
+  }
+
+  /** @throws {never} */
+  export function nullAttachment(): Media {
+    return null as unknown as Media
+  }
+}
+
+import { captureSyncError, makeSparseSegments, nullAttachment, withNullContent } from node
+
+it('readMessageContentProjection rejects out-of-bounds ordinals, trailing/leading byte mismatch, sparse arrays, and null segment content as MESSAGE_CONTENT_CORRUPT (spec/core/ingressSnapshots.md, "Reuse requires exact redacted content and every projected stored segment")', () => {
+  const msgId = "11111111-1111-4111-8111-111111111111" as UUID
+  const agentId = "22222222-2222-4222-8222-222222222222" as UUID
+  const roomId = "33333333-3333-4333-8333-333333333333" as UUID
+  const entityId = "44444444-4444-4444-8444-444444444444" as UUID
+  const text = "a".repeat(MESSAGE_CONTENT_PARENT_INLINE_MAX_BYTES + 128)
+  const parent: Memory & { id: UUID } = {
+    id: msgId,
+    agentId,
+    roomId,
+    entityId,
+    content: { text },
+  }
+  const projection = buildMessageContentProjectionOrThrow(parent)
+  const descriptor = messageTextSourceDescriptor(projection.content)!
+  const firstSeg = projection.segments[0]!
+
+  // 1. Out-of-bounds ordinal (>= descriptor.segmentCount)
+  const oobOrdinalSeg: Memory = {
+    ...firstSeg,
+    metadata: { ...(firstSeg.metadata as Record<string, unknown>), ordinal: descriptor.segmentCount },
+  }
+  const errOob = captureSyncError(() =>
+    readMessageContentProjectionOrThrow({
+      descriptor,
+      segments: [oobOrdinalSeg],
+      messageId: msgId,
+      offset: 0,
+      limit: 16,
+    }),
+  )
+  assert.ok(errOob instanceof ElizaError)
+  assert.strictEqual(errOob.code, "MESSAGE_CONTENT_CORRUPT")
+
+  // 2. Last segment whose byteEnd disagrees with descriptor.byteLength
+  const lastSeg = projection.segments[projection.segments.length - 1]!
+  const lastMeta = lastSeg.metadata as Record<string, unknown>
+  const truncatedDescriptor = {
+    ...descriptor,
+    byteLength: (lastMeta.byteEnd as number) - 1,
+  }
+  const errEnd = captureSyncError(() =>
+    readMessageContentProjectionOrThrow({
+      descriptor: truncatedDescriptor,
+      segments: [lastSeg],
+      messageId: msgId,
+      offset: lastMeta.byteStart as number,
+      limit: 16,
+    }),
+  )
+  assert.ok(errEnd instanceof ElizaError)
+  assert.strictEqual(errEnd.code, "MESSAGE_CONTENT_CORRUPT")
+
+  // 3. Sparse segment array and null segment.content throw structured MESSAGE_CONTENT_CORRUPT instead of TypeError
+  const errSparse = captureSyncError(() =>
+    readMessageContentProjectionOrThrow({
+      descriptor,
+      segments: makeSparseSegments(firstSeg),
+      messageId: msgId,
+      offset: 0,
+      limit: 16,
+    }),
+  )
+  assert.ok(errSparse instanceof ElizaError)
+  assert.strictEqual(errSparse.code, "MESSAGE_CONTENT_CORRUPT")
+
+  const errNullContent = captureSyncError(() =>
+    readMessageContentProjectionOrThrow({
+      descriptor,
+      segments: [withNullContent(firstSeg)],
+      messageId: msgId,
+      offset: 0,
+      limit: 16,
+    }),
+  )
+  assert.ok(errNullContent instanceof ElizaError)
+  assert.strictEqual(errNullContent.code, "MESSAGE_CONTENT_CORRUPT")
+
+  // 4. Null attachment entries do not throw TypeError in attachmentTextSourceDescriptor / collectMessageContentSegmentIds
+  assert.strictEqual(attachmentTextSourceDescriptor(nullAttachment()), null)
+  assert.deepStrictEqual(
+    collectMessageContentSegmentIds(msgId, { attachments: [nullAttachment()] }),
+    [],
+  )
+})
