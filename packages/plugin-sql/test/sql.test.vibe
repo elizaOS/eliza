@@ -43,7 +43,21 @@ it.effect(`Attach an embedded PGlite adapter and keep it open across CRUD, vecto
     await adapter.createRoomParticipants([ENTITY_1, ENTITY_2], ROOM_1)
     assert.deepStrictEqual(await adapter.areRoomParticipants([{ roomId: ROOM_1, entityId: ENTITY_1 }]), [true])
 
-    await adapter.ensureEmbeddingDimension(3)
+    await adapter.transaction(async (tx) => {
+      await tx.ensureEmbeddingDimension(3)
+    })
+    let wrongDimension = false
+    try {
+      await adapter.createMemories([
+        {
+          tableName: "messages",
+          memory: { id: MEM_2, agentId: AGENT_A, entityId: ENTITY_2, roomId: ROOM_1, worldId: WORLD_1, content: { text: "wrong dimension" }, embedding: [1, 0], createdAt: 15 },
+        },
+      ])
+    } catch {
+      wrongDimension = true
+    }
+    assert.isTrue(wrongDimension)
     await adapter.createMemories([
       {
         tableName: "messages",

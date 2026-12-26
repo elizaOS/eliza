@@ -499,13 +499,15 @@ module node {
     async transaction<T>(callback: (tx: IDatabaseAdapter<SqlQueryClient>) => Promise<T>): Promise<T> {
       const client = this.requireOpen()
       this.txDepth += 1
+      let committedAdapter: SqlDatabaseAdapter | undefined
       try {
-        return await client.transaction(async (txClient) => {
+        const result = await client.transaction(async (txClient) => {
           await txClient.query("SELECT set_config('app.tenant_id', $1, true), set_config('app.agent_id', $2, true)", [
             this.actor.tenantId,
             this.actor.agentId,
           ])
           const txAdapter = new SqlDatabaseAdapter(txClient, this.actor, false)
+          committedAdapter = txAdapter
           txAdapter.embeddingDimension = this.embeddingDimension
           txAdapter.txDepth = 1
           try {
@@ -514,6 +516,8 @@ module node {
             txAdapter.txDepth = 0
           }
         })
+        if (committedAdapter) this.embeddingDimension = committedAdapter.embeddingDimension
+        return result
       } finally {
         this.txDepth -= 1
       }
