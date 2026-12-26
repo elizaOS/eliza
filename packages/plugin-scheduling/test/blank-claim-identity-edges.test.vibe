@@ -1,6 +1,6 @@
 // spec/scheduling/index.md, "Story: Automatically run an eligible task without consuming its anchor during a manual run"; spec/scheduling/index.md, "An automatic claim must match both revisions and the waiting occurrence"; spec/scheduling/index.md, "A claimed anchor advances its revision without changing task or occurrence"; spec/scheduling/index.md, "Every trigger kind evaluates due state and next fire time deterministically"; spec/scheduling/index.md, "The scheduling spine enforces exclusive ticks, CAS anchor claims, and typed port registries"
 import { assert, it } from "@effect/vitest"
-import { scheduleClaimId, scheduleClaimText, scheduleClaimAnchor, scheduleClaimKeyPrefix, scheduleClaimRequest, scheduleClaimTaskId, claimScheduledTask } from "../src/index.vibe"
+import { scheduleClaimId, scheduleClaimText, scheduleClaimAnchor, scheduleClaimKeyPrefix, scheduleClaimRequest, scheduleClaimTaskId, claimScheduledTask, makeDatabaseScheduleAnchors, makeMemoryScheduleAnchors } from "../src/index.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(scheduleClaimText("\u200b"), undefined)
@@ -33,8 +33,12 @@ it("claim no scheduled task by a blank-rendering task id", () => {
   assert.strictEqual(scheduleClaimAnchor("task-1", { ...anchor, anchorTask: "\u200btask-1" } as never), undefined)
   assert.strictEqual(scheduleClaimAnchor("task-2", anchor as never), undefined)
   assert.strictEqual(scheduleClaimKeyPrefix("eliza:scheduling:anchor:"), "eliza:scheduling:anchor:")
-  assert.strictEqual(scheduleClaimKeyPrefix("\u200b"), "eliza:scheduling:anchor:")
-  assert.strictEqual(scheduleClaimKeyPrefix("\u200bcustom:"), "eliza:scheduling:anchor:")
+  assert.strictEqual(scheduleClaimKeyPrefix("custom:"), "custom:")
+  assert.strictEqual(scheduleClaimKeyPrefix("\u200b"), undefined)
+  assert.strictEqual(scheduleClaimKeyPrefix("\u200bcustom:"), undefined)
+  assert.strictEqual(scheduleClaimKeyPrefix("custom:\u200b"), undefined)
+  assert.strictEqual(scheduleClaimKeyPrefix(" custom:"), undefined)
+  assert.strictEqual(scheduleClaimKeyPrefix("cus\u200btom:"), undefined)
   assert.strictEqual(scheduleClaimRequest({ task: {}, taskId: "\u200btask-1", taskRevision: 1, anchorRevision: 1, manual: true } as never), undefined)
   assert.strictEqual(scheduleClaimRequest({ task: {}, taskId: " task-1 ", taskRevision: 1, anchorRevision: 1, manual: true } as never)?.taskId, "task-1")
 })
@@ -90,7 +94,39 @@ scheduleClaimAnchor, scheduleClaimKeyPrefix, scheduleClaimRequest, scheduleClaim
   assert.deepStrictEqual(scheduleClaimAnchor("task-1", anchor as never), anchor)
   assert.strictEqual(scheduleClaimAnchor("task-1", { ...anchor, anchorTask: 42 } as never), undefined)
   assert.strictEqual(scheduleClaimId(null as never), undefined)
-  assert.strictEqual(scheduleClaimKeyPrefix(null as never), "eliza:scheduling:anchor:")
+  assert.strictEqual(scheduleClaimKeyPrefix(null as never), undefined)
   assert.strictEqual(await runPromise(claimScheduledTask({ task: {}, taskId: "\u200btask-1", taskRevision: 1, anchorRevision: 1, manual: true } as never)), "AnchorIneligible")
   assert.strictEqual(await runPromise(claimScheduledTask({ task: {}, taskId: 42, taskRevision: 1, anchorRevision: 1, manual: true } as never)), "AnchorIneligible")
+})
+
+;it("review follow-up: anchor stores refuse disguised prefix, task id, and anchor without touching the adapter", async () => {
+  const anchor = { anchorTask: "task-1", anchorRevision: 1, anchorOccurrence: 0, eligible: true, consumed: false }
+  const disguised = { ...anchor, anchorTask: "\u200btask-1" }
+  let calls = 0
+  const stored = new Map<string, unknown>([["custom:task-1", disguised]])
+  const adapter = {
+    getCaches: async (keys: readonly string[]) => { calls += 1; return new Map(keys.filter((key) => stored.has(key)).map((key) => [key, stored.get(key)])) },
+    setCaches: async () => { calls += 1 },
+    compareAndSetCache: async () => { calls += 1; return true },
+  }
+  const refused = async (work: unknown) => {
+    try { await runPromise(work as never); return false } catch { return true }
+  }
+  const badPrefix = makeDatabaseScheduleAnchors(adapter as never, "custom:\u200b")
+  assert.strictEqual(await refused(badPrefix.read("task-1")), true)
+  assert.strictEqual(await refused(badPrefix.write("task-1", anchor as never)), true)
+  assert.strictEqual(await refused(badPrefix.compareAndSwap("task-1", 1, anchor as never, anchor as never)), true)
+  assert.strictEqual(calls, 0)
+  const store = makeDatabaseScheduleAnchors(adapter as never, "custom:")
+  assert.strictEqual(await refused(store.read("\u200btask-1")), true)
+  assert.strictEqual(await refused(store.write("task-1", disguised as never)), true)
+  assert.strictEqual(await refused(store.compareAndSwap("task-1", 1, anchor as never, disguised as never)), true)
+  assert.strictEqual(calls, 0)
+  assert.strictEqual(await refused(store.read("task-1")), true)
+  const memory = makeMemoryScheduleAnchors({ "task-1": anchor, "\u200btask-2": { ...anchor, anchorTask: "\u200btask-2" } } as never)
+  assert.deepStrictEqual(await runPromise(memory.read("task-1")), anchor)
+  assert.strictEqual(await refused(memory.read("\u200btask-2")), true)
+  assert.strictEqual(await refused(memory.write("task-1", disguised as never)), true)
+  assert.strictEqual(await refused(memory.compareAndSwap("task-1", 1, anchor as never, disguised as never)), true)
+  assert.deepStrictEqual(await runPromise(memory.read("task-1")), anchor)
 })

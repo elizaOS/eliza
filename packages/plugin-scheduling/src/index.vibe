@@ -217,10 +217,8 @@ export function scheduleClaimAnchor(taskId: string, anchor: AnchorState): Anchor
   return anchor
 }
 
-export function scheduleClaimKeyPrefix(keyPrefix: string): string {
-  if (typeof keyPrefix !== "string") return "eliza:scheduling:anchor:"
-  const trimmed = keyPrefix.trim()
-  return scheduleClaimText(trimmed) === trimmed ? trimmed : "eliza:scheduling:anchor:"
+export function scheduleClaimKeyPrefix(keyPrefix: string): string | undefined {
+  return scheduleClaimId(keyPrefix) === keyPrefix ? keyPrefix : undefined
 }
 
 export function scheduleClaimRequest(request: AnchorClaim): AnchorClaim | undefined {
@@ -276,15 +274,29 @@ function sameAnchor(left: AnchorState, right: AnchorState): boolean {
 }
 
 export function makeMemoryScheduleAnchors(seed: Readonly<Record<string, AnchorState>> = {}): ScheduleAnchors.Shape {
-  const table = new Map<string, AnchorState>(Object.entries(seed))
+  const table = new Map<string, AnchorState>(
+    Object.entries(seed).filter(([taskId, anchor]) => scheduleClaimTaskId(taskId) === taskId && scheduleClaimAnchor(taskId, anchor) !== undefined),
+  )
   return {
     effect read(taskId: string) {
-      return table.get(taskId)
+      if (scheduleClaimTaskId(taskId) !== taskId) throw new AnchorStoreUnavailable({ reason: "Anchor task id is not visible-exact" })
+      const stored = table.get(taskId)
+      return stored === undefined ? undefined : scheduleClaimAnchor(taskId, stored)
     },
     effect write(taskId: string, anchor: AnchorState) {
+      if (scheduleClaimTaskId(taskId) !== taskId || scheduleClaimAnchor(taskId, anchor) === undefined) {
+        throw new AnchorStoreUnavailable({ reason: "Anchor identity is not visible-exact" })
+      }
       table.set(taskId, anchor)
     },
     effect compareAndSwap(taskId: string, _seenTaskRevision: number, current: AnchorState, replacement: AnchorState) {
+      if (
+        scheduleClaimTaskId(taskId) !== taskId
+        || scheduleClaimAnchor(taskId, current) === undefined
+        || scheduleClaimAnchor(taskId, replacement) === undefined
+      ) {
+        throw new AnchorStoreUnavailable({ reason: "Anchor identity is not visible-exact" })
+      }
       const existing = table.get(taskId)
       if (!existing || !sameAnchor(existing, current)) return false
       table.set(taskId, replacement)
@@ -303,9 +315,14 @@ export type ScheduleAnchorCacheAdapter = Pick<IDatabaseAdapter, "getCaches" | "s
 
 export function makeDatabaseScheduleAnchors(adapter: ScheduleAnchorCacheAdapter, rawKeyPrefix = "eliza:scheduling:anchor:"): ScheduleAnchors.Shape {
   const keyPrefix = scheduleClaimKeyPrefix(rawKeyPrefix)
+  effect function exactKey(taskId: string) {
+    if (keyPrefix === undefined) throw new AnchorStoreUnavailable({ reason: "Anchor key prefix is not visible-exact" })
+    if (scheduleClaimTaskId(taskId) !== taskId) throw new AnchorStoreUnavailable({ reason: "Anchor task id is not visible-exact" })
+    return `${keyPrefix}${taskId}`
+  }
   return {
     effect read(taskId: string) {
-      const key = `${keyPrefix}${taskId}`
+      const key = try exactKey(taskId)
       const map = try tryPromise({
         try: () => adapter.getCaches<unknown>([key]),
         catch: () => new AnchorStoreUnavailable({ reason: "Failed to read anchor from database cache" }),
@@ -314,17 +331,25 @@ export function makeDatabaseScheduleAnchors(adapter: ScheduleAnchorCacheAdapter,
       if (raw === undefined) return undefined
       const decoded = decodeAnchor(raw)
       if (Option.isNone(decoded)) throw new AnchorStoreUnavailable({ reason: "Stored anchor is malformed" })
-      return decoded.value
+      const anchor = scheduleClaimAnchor(taskId, decoded.value)
+      if (anchor === undefined) throw new AnchorStoreUnavailable({ reason: "Stored anchor identity is not visible-exact" })
+      return anchor
     },
     effect write(taskId: string, anchor: AnchorState) {
-      const key = `${keyPrefix}${taskId}`
+      const key = try exactKey(taskId)
+      if (scheduleClaimAnchor(taskId, anchor) === undefined) {
+        throw new AnchorStoreUnavailable({ reason: "Anchor identity is not visible-exact" })
+      }
       try tryPromise({
         try: () => adapter.setCaches([{ key, value: anchor }]),
         catch: () => new AnchorStoreUnavailable({ reason: "Failed to write anchor to database cache" }),
       })
     },
     effect compareAndSwap(taskId: string, _seenTaskRevision: number, current: AnchorState, replacement: AnchorState) {
-      const key = `${keyPrefix}${taskId}`
+      const key = try exactKey(taskId)
+      if (scheduleClaimAnchor(taskId, current) === undefined || scheduleClaimAnchor(taskId, replacement) === undefined) {
+        throw new AnchorStoreUnavailable({ reason: "Anchor identity is not visible-exact" })
+      }
       return try tryPromise({
         try: () => adapter.compareAndSetCache(key, current, replacement),
         catch: () => new AnchorStoreUnavailable({ reason: "Failed to compare-and-swap anchor in database cache" }),
@@ -334,7 +359,6 @@ export function makeDatabaseScheduleAnchors(adapter: ScheduleAnchorCacheAdapter,
 }
 
 export function makeDatabaseScheduleAnchorsLayer(adapter: ScheduleAnchorCacheAdapter, keyPrefix = "eliza:scheduling:anchor:") {
-  keyPrefix = scheduleClaimKeyPrefix(keyPrefix)
   return Layer.succeed(ScheduleAnchors, makeDatabaseScheduleAnchors(adapter, keyPrefix))
 }
 
