@@ -200,6 +200,9 @@ export function resolveDiscordGuildEntry(
   if (slug) {
     const bySlug = ownEntry(guilds, slug)
     if (bySlug) return bySlug
+    for (const [key, entry] of Object.entries(guilds)) {
+      if (normalizeDiscordSlug(key) === slug) return entry
+    }
   }
   for (const entry of Object.values(guilds)) {
     if (entry.slug && normalizeDiscordSlug(entry.slug) === slug) return entry
@@ -229,6 +232,11 @@ export function resolveDiscordChannelConfig(
       const bySlug = ownEntry(channels, slug)
       if (bySlug) {
         return { ...bySlug, allowed: bySlug.allow !== false && bySlug.enabled !== false, matchKey: slug, matchSource: "slug" }
+      }
+      for (const [key, entry] of Object.entries(channels)) {
+        if (normalizeDiscordSlug(key) === slug) {
+          return { ...entry, allowed: entry.allow !== false && entry.enabled !== false, matchKey: key, matchSource: "slug" }
+        }
       }
     }
   }

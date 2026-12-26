@@ -383,6 +383,14 @@ describe("Route Discord messages and commands through the account that received 
       { channels: { "general": { allow: true, requireMention: false } } },
       { id: "555555555555555555", name: "general" },
     )
+    const channelCfgByWrittenName = resolveDiscordChannelConfig(
+      { channels: { "General Chat": { allow: false, requireMention: true } } },
+      { id: "555555555555555555", name: "general-chat" },
+    )
+    const guildEntryByWrittenName = resolveDiscordGuildEntry(
+      { "My Guild": { requireMention: true } },
+      { id: "111111111111111111", name: "My Guild" },
+    )
     const autoThreadMention = resolveDiscordShouldRequireMention({
       isDirect: false,
       isThread: true,
@@ -448,6 +456,8 @@ describe("Route Discord messages and commands through the account that received 
       assert.isTrue(matchPrefixedBangMention.allowed && matchPrefixedBangMention.matchSource === "id")
       assert.isTrue(matchPrefixedPkMention.allowed && matchPrefixedPkMention.matchSource === "id")
       assert.isTrue(channelCfg?.allowed === true && channelCfg.requireMention === false)
+      assert.isTrue(channelCfgByWrittenName?.allowed === false && channelCfgByWrittenName.requireMention === true && channelCfgByWrittenName.matchKey === "General Chat")
+      assert.isTrue(guildEntryByWrittenName?.requireMention === true)
       for (const protoName of ["constructor", "toString", "valueOf", "hasOwnProperty"]) {
         assert.isNull(resolveDiscordChannelConfig({ channels: { "123456": { allow: true } } }, { id: "999999", name: protoName }))
         assert.isNull(resolveDiscordChannelConfig({ channels: { "123456": { allow: true } } }, { id: "999999", name: "other", parentId: protoName }))
