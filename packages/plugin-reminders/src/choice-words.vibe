@@ -1,0 +1,82 @@
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/recurrence.md, "A civil date is a Gregorian year, month and day, and a reminder repeats daily, on weekdays, weekly, monthly, yearly or not at all"
+//
+// One reader for every choice word a reminder request is written
+// with. The routes matched list colours, list icons, recurrences
+// and priorities against the exact lower-case spellings only, so a
+// list written "Blue" or " shopping " silently kept the accent/list
+// defaults and a reminder written "Daily" or "HIGH" silently read
+// as no recurrence and no priority; quoted, fullwidth and
+// zero-width spellings were dropped the same way. The list-removal
+// mode was the exact word "cascade" only, so "Cascade" reassigned
+// the items the caller asked to delete with the list, and a due
+// date written "next-week" or "next_week" named no relative day.
+// Words are folded for case, camel-case humps, padding, separators,
+// trailing stops and fullwidth spellings before the table lookup;
+// invisible characters neither hide a word nor invent one. Only a
+// word naming a known choice reads as that choice: an unknown,
+// negated or blank word names nothing, exactly as before, and no
+// choice is ever widened beyond the one its word names.
+
+import type {
+  ReminderListColor, ReminderListIcon, ReminderPriority, ReminderRecurrence,
+} from "@elizaos/plugin-reminders-client"
+
+function cleanWord(value: string): string {
+  const unquoted = value
+    .normalize("NFKC")
+    .replace(/\p{Cf}/gu, "")
+    .trim()
+  const pair = unquoted.length >= 2
+    && ((unquoted.startsWith("\"") && unquoted.endsWith("\""))
+      || (unquoted.startsWith("'") && unquoted.endsWith("'"))
+      || (unquoted.startsWith("`") && unquoted.endsWith("`"))
+      || (unquoted.startsWith("“") && unquoted.endsWith("”"))
+      || (unquoted.startsWith("‘") && unquoted.endsWith("’")))
+  return (pair ? unquoted.slice(1, -1) : unquoted).trim()
+}
+
+export function foldReminderWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return cleanWord(value)
+    .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1 $2")
+    .toLowerCase()
+    .replace(/[-_\s'/+.]+/gu, "")
+}
+
+// One table per choice family, keyed by the folded spelling of
+// every word in it: "weekdays", "week-days", "WEEK_DAYS" and
+// "weekDays" all fold to the key naming the same recurrence.
+function choiceReader<T extends string>(choices: readonly T[]): (value: unknown) => T | undefined {
+  const table = new Map(choices.map((choice) => [foldReminderWord(choice), choice]))
+  return (value: unknown) => table.get(foldReminderWord(value))
+}
+
+const listColors: readonly ReminderListColor[] = ["accent", "blue", "green", "amber", "rose", "violet"]
+const listIcons: readonly ReminderListIcon[] = ["list", "home", "work", "shopping", "heart", "star", "bookmark", "bolt"]
+const recurrences: readonly ReminderRecurrence[] = ["none", "daily", "weekdays", "weekly", "monthly", "yearly"]
+const priorities: readonly ReminderPriority[] = ["none", "low", "medium", "high"]
+
+export const listColorOf = choiceReader(listColors)
+export const listIconOf = choiceReader(listIcons)
+export const recurrenceOf = choiceReader(recurrences)
+export const priorityOf = choiceReader(priorities)
+
+// Deleting a list reassigns its reminders unless the word naming
+// the removal is "cascade"; any other word keeps the safer
+// reassignment, exactly as an unrecognised mode did before. This
+// reader is the single authority for the mode on both the query and
+// body paths (the route accepts any value), and it folds more
+// strictly than the other choice words: case, padding, one quote
+// pair and fullwidth spellings read as written, but separators are
+// not removed, so a separator-split "cas-cade" never deletes items.
+export function readRemovalMode(value: unknown): "reassign" | "cascade" {
+  if (typeof value !== "string") return "reassign"
+  return cleanWord(value).toLowerCase() === "cascade" ? "cascade" : "reassign"
+}
+
+const relativeDueWords = choiceReader(["today", "tomorrow", "next week"] as const)
+
+export function readRelativeDueWord(value: unknown): "today" | "tomorrow" | "next week" | undefined {
+  return relativeDueWords(value)
+}

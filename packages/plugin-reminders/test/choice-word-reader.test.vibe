@@ -1,0 +1,78 @@
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/recurrence.md, "A civil date is a Gregorian year, month and day, and a reminder repeats daily, on weekdays, weekly, monthly, yearly or not at all"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  listColorOf,
+  listIconOf,
+  priorityOf,
+  readRelativeDueWord,
+  readRemovalMode,
+  recurrenceOf,
+} from "../src/choice-words.vibe"
+
+describe("One reader for the choice words reminder requests are written with", () => {
+  it("reads a list colour and icon however they are written", () => {
+    assert.strictEqual(listColorOf("blue"), "blue")
+    assert.strictEqual(listColorOf("Blue"), "blue")
+    assert.strictEqual(listColorOf(" BLUE "), "blue")
+    assert.strictEqual(listColorOf("\"rose\""), "rose")
+    assert.strictEqual(listColorOf("ｇｒｅｅｎ"), "green")
+    assert.strictEqual(listColorOf("am\u200bber"), "amber")
+    assert.strictEqual(listIconOf("list"), "list")
+    assert.strictEqual(listIconOf("Shopping"), "shopping")
+    assert.strictEqual(listIconOf("'home'"), "home")
+    assert.strictEqual(listIconOf("BOOKMARK"), "bookmark")
+    // An unknown, negated or blank word names no colour or icon,
+    // so the caller's default stands exactly as before.
+    assert.strictEqual(listColorOf("red"), undefined)
+    assert.strictEqual(listColorOf("not-blue"), undefined)
+    assert.strictEqual(listColorOf(""), undefined)
+    assert.strictEqual(listColorOf("\u200b"), undefined)
+    assert.strictEqual(listIconOf("cart"), undefined)
+    assert.strictEqual(listIconOf(undefined), undefined)
+  })
+
+  it("reads a recurrence and priority however they are written", () => {
+    assert.strictEqual(recurrenceOf("daily"), "daily")
+    assert.strictEqual(recurrenceOf("Daily"), "daily")
+    assert.strictEqual(recurrenceOf("week-days"), "weekdays")
+    assert.strictEqual(recurrenceOf("WEEK_DAYS"), "weekdays")
+    assert.strictEqual(recurrenceOf("weekDays"), "weekdays")
+    assert.strictEqual(recurrenceOf("\"weekly\""), "weekly")
+    assert.strictEqual(recurrenceOf("ｙｅａｒｌｙ"), "yearly")
+    assert.strictEqual(priorityOf("high"), "high")
+    assert.strictEqual(priorityOf("HIGH"), "high")
+    assert.strictEqual(priorityOf(" Medium "), "medium")
+    assert.strictEqual(priorityOf("`low`"), "low")
+    // A synonym or unknown word is not widened into a choice.
+    assert.strictEqual(recurrenceOf("hourly"), undefined)
+    assert.strictEqual(recurrenceOf("every-day"), undefined)
+    assert.strictEqual(priorityOf("urgent"), undefined)
+    assert.strictEqual(priorityOf("constructor"), undefined)
+    assert.strictEqual(priorityOf(null), undefined)
+  })
+
+  it("reads the removal mode and relative due word however they are written", () => {
+    assert.strictEqual(readRemovalMode("cascade"), "cascade")
+    assert.strictEqual(readRemovalMode("Cascade"), "cascade")
+    assert.strictEqual(readRemovalMode(" cascade "), "cascade")
+    assert.strictEqual(readRemovalMode("\"cascade\""), "cascade")
+    assert.strictEqual(readRemovalMode("CASCADE"), "cascade")
+    assert.strictEqual(readRemovalMode("ｃａｓｃａｄｅ"), "cascade")
+    assert.strictEqual(readRelativeDueWord("today"), "today")
+    assert.strictEqual(readRelativeDueWord("next week"), "next week")
+    assert.strictEqual(readRelativeDueWord("next-week"), "next week")
+    assert.strictEqual(readRelativeDueWord("next_week"), "next week")
+    assert.strictEqual(readRelativeDueWord("nextWeek"), "next week")
+    // Anything else keeps the safer reassignment, and an unknown
+    // relative word names no day.
+    assert.strictEqual(readRemovalMode("reassign"), "reassign")
+    assert.strictEqual(readRemovalMode("delete"), "reassign")
+    // Separator-split spellings never name the destructive mode.
+    assert.strictEqual(readRemovalMode("cas-cade"), "reassign")
+    assert.strictEqual(readRemovalMode("c.a.s.c.a.d.e"), "reassign")
+    assert.strictEqual(readRemovalMode("cas cade"), "reassign")
+    assert.strictEqual(readRemovalMode(undefined), "reassign")
+    assert.strictEqual(readRelativeDueWord("next month"), undefined)
+    assert.strictEqual(readRelativeDueWord("yesterday"), undefined)
+  })
+})
