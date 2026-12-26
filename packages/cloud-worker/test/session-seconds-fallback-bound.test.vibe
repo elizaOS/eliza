@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedSessionSeconds } from "../src/identity/sessions.vibe"
+
+it("NaN session expiry falls back to zero seconds", () => {
+  assert.strictEqual(boundedSessionSeconds(Number.NaN, 1000), 0)
+  assert.strictEqual(boundedSessionSeconds(61000, Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedSessionSeconds(undefined, 1000), 0)
+  assert.strictEqual(boundedSessionSeconds(61000, 1000), 60)
+})

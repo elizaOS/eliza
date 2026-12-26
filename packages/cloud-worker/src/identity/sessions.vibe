@@ -285,7 +285,7 @@ export const routes: ReadonlyArray<Route> = [
 ]
 
 function seconds(until: number, now: number): number {
-  return Math.max(0, Math.floor((until - now) / 1000))
+  return boundedSessionSeconds(until, now)
 }
 
 export effect function offerLease(tx: Tx, input: { readonly userId: string; readonly grantKey: string; readonly now: number }): (LeaseRefresh & { readonly sessionKey: string })!SessionFailure {
@@ -455,3 +455,7 @@ effect function sweepFamilies(): void!!Store {
 }
 
 export const sweeps: ReadonlyArray<Sweep> = [{ name: "ended sessions", everyMs: 60 * 60_000, run: sweepFamilies() }]
+
+export function boundedSessionSeconds(until: number | undefined, now: number | undefined): number {
+  return typeof until === "number" && Number.isFinite(until) && typeof now === "number" && Number.isFinite(now) ? Math.max(0, Math.floor((until - now) / 1000)) : 0
+}
