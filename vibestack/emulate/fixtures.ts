@@ -246,7 +246,9 @@ export function createCannedMatcher<TReq, TRes>(options: CannedMatcherOptions<TR
       callHistory.length = 0;
     },
     match(req: TReq): TRes {
-      const nextCall = totalCalls + 1;
+      // Every invocation counts, including one strict mode refuses: the next
+      // call is the second call, not the first one again.
+      const nextCall = totalCalls += 1;
       const turn = extractTurn(req, nextCall);
       const reqText = extractRequestText(req);
       const reqModel = extractModel(req);
@@ -283,7 +285,6 @@ export function createCannedMatcher<TReq, TRes>(options: CannedMatcherOptions<TR
         }
         if (rule.match && !rule.match(req, ctx)) continue;
 
-        totalCalls = nextCall;
         ruleHits.set(i, priorHits + 1);
         const ruleId = describeRule(rule, i);
         callHistory.push({ callCount: nextCall, turn, ruleId, req });
@@ -303,7 +304,6 @@ export function createCannedMatcher<TReq, TRes>(options: CannedMatcherOptions<TR
         throw new UnmatchedCannedRequestError(matcherName, summarizeRequest(req, nextCall, turn), available);
       }
 
-      totalCalls = nextCall;
       const ctx: CannedMatchContext = { callCount: nextCall, turn, ruleCallCount: 1 };
       callHistory.push({ callCount: nextCall, turn, ruleId: "<fallback>", req });
       if (options.fallback) return options.fallback(req, ctx);
