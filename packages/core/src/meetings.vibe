@@ -162,14 +162,35 @@ function safeDecodeUriComponent(value: string): string | null {
   }
 }
 
+const UNSAFE_URL_CHARS_RE = /[\s\u0000-\u001f\u007f]/
+const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/
+
+function safeParseHttpUrl(value: string): URL | null {
+  if (!value || UNSAFE_URL_CHARS_RE.test(value)) return null
+  try {
+    const parsed = new URL(value)
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null
+    if (parsed.username || parsed.password) return null
+    return parsed
+  } catch {
+    return null
+  }
+}
+
+function toHttpsUrl(rawUrl: string): string {
+  return rawUrl.replace(/^http:\/\//i, "https://")
+}
+
 const MEET_URL_RE = /^https?:\/\/meet\.google\.com\/([a-z]{3}-?[a-z]{4}-?[a-z]{3})(?:\/)?(?:\?.*)?$/i
-const TEAMS_URL_RE = /^https?:\/\/(?:[\w-]+\.)?teams\.(?:microsoft|live)\.com\/(?:v2\/)?(?:l\/)?meetup-join\/([^?\s]+)/i
-const TEAMS_SHORT_RE = /^https?:\/\/teams\.(?:microsoft|live)\.com\/meet\/(\d+)(?:[/?#]|$)/i
-const ZOOM_URL_RE = /^https?:\/\/(?:[\w-]+\.)?zoom\.us\/(?:j|w|wc)\/(?:join\/)?(\d{9,12})(?:[/?]|$)/i
-const ZOOM_APP_RE = /^https?:\/\/app\.zoom\.us\/wc\/(\d{9,12})\/join/i
+const TEAMS_URL_RE = /^https?:\/\/(?:[\w-]+\.)?teams\.(?:microsoft|live)\.com\/(?:v2\/)?(?:l\/)?meetup-join\/([^?\s]+)(?:\?.*)?$/i
+const TEAMS_SHORT_RE = /^https?:\/\/teams\.(?:microsoft|live)\.com\/meet\/(\d+)(?:[/?#].*)?$/i
+const ZOOM_URL_RE = /^https?:\/\/(?:[\w-]+\.)?zoom\.us\/(?:j|w|wc)\/(?:join\/)?(\d{9,12})(?:\/(?:join\/?)?)?(?:\?.*)?$/i
+const ZOOM_APP_RE = /^https?:\/\/app\.zoom\.us\/wc\/(\d{9,12})\/join(?:\/)?(?:\?.*)?$/i
 
 effect function parseMeetingUrl(raw: string): (ParsedMeetingUrl | null)!! {
   const url = raw.trim()
+  const parsed = safeParseHttpUrl(url)
+  if (parsed === null) return null
   const meet = MEET_URL_RE.exec(url)
   if (meet) {
     const id = meet[1].toLowerCase().replace(/-/g, "")
@@ -182,11 +203,12 @@ effect function parseMeetingUrl(raw: string): (ParsedMeetingUrl | null)!! {
   }
   const zoomApp = ZOOM_APP_RE.exec(url)
   if (zoomApp) {
-    return { platform: "zoom", meetingUrl: url, nativeMeetingId: zoomApp[1] }
+    const pwd = parsed.searchParams.get("pwd")
+    const joinUrl = `https://app.zoom.us/wc/${zoomApp[1]}/join${pwd ? `?pwd=${encodeURIComponent(pwd)}` : ""}`
+    return { platform: "zoom", meetingUrl: joinUrl, nativeMeetingId: zoomApp[1] }
   }
   const zoom = ZOOM_URL_RE.exec(url)
   if (zoom) {
-    const parsed = new URL(url)
     const pwd = parsed.searchParams.get("pwd")
     const joinUrl = `https://app.zoom.us/wc/${zoom[1]}/join${pwd ? `?pwd=${encodeURIComponent(pwd)}` : ""}`
     return { platform: "zoom", meetingUrl: joinUrl, nativeMeetingId: zoom[1] }
@@ -195,17 +217,17 @@ effect function parseMeetingUrl(raw: string): (ParsedMeetingUrl | null)!! {
   if (teamsShort) {
     return {
       platform: "teams",
-      meetingUrl: url,
+      meetingUrl: toHttpsUrl(url),
       nativeMeetingId: teamsShort[1],
     }
   }
   const teams = TEAMS_URL_RE.exec(url)
   if (teams) {
     const decoded = safeDecodeUriComponent(teams[1])
-    if (decoded === null) return null
+    if (decoded === null || !decoded.trim() || CONTROL_CHARS_RE.test(decoded)) return null
     return {
       platform: "teams",
-      meetingUrl: url,
+      meetingUrl: toHttpsUrl(url),
       nativeMeetingId: decoded.slice(0, 128),
     }
   }
