@@ -289,7 +289,7 @@ module node {
     return {
       pid: child.pid,
       writeStdin: (text: string) => {
-        if (hasExited || !child.stdin?.writable || child.stdin.writableNeedDrain) return false
+        if (hasExited || !child.stdin?.writable) return false
         child.stdin.write(text, "utf8")
         return true
       },

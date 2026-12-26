@@ -2782,3 +2782,27 @@ it.effect('A ripgrep fallback search honours a path glob against the path relati
   })
   try tryPromise(() => removeDir(root))
 })
+
+it.effect('SHELL background stdin stays writable while the child pipe is backpressured (spec/codingTools/shellSession.md, "Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts")', effect () => {
+  const root = try tryPromise(() => makeTempWorkspace("ct-bg-stdin-"))
+  const env = try tryPromise(() => createTestRuntime({ CODING_TOOLS_WORKSPACE_ROOTS: root }))
+  try Effect.ensuring(
+    effect {
+      const bgSvc = env.services.get(BACKGROUND_SHELL_SERVICE) as BackgroundShellService
+      const started = bgSvc.startSession({ conversationId: "room-bg-stdin", command: "sleep 5", cwd: root })
+      assert.equal(started.ok, true)
+      const handle = started.ok ? started.snapshot.handle : ""
+      const flood = bgSvc.write({ conversationId: "room-bg-stdin", handle, stdin: "x".repeat(200_000) })
+      const queued = bgSvc.write({ conversationId: "room-bg-stdin", handle, stdin: "hello\n" })
+      try check(() => {
+        assert.equal(flood.ok, true)
+        assert.deepEqual(queued, { ok: true, bytesWritten: 6 })
+      })
+      assert.equal(bgSvc.kill({ conversationId: "room-bg-stdin", handle }).ok, true)
+    },
+    Effect.ignore(effect {
+      try tryPromise(() => env.stopAll())
+      try tryPromise(() => removeDir(root))
+    }),
+  )
+})
