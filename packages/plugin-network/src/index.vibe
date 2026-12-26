@@ -2,9 +2,9 @@
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { defineAction, type FiledOn, type Handled, type Memory, type Plugin, type Refused } from "@elizaos/core"
 import type { Sender } from "../gen/_machine.ts"
-import { isoEpochDay, statedNetworkWindow } from "./dates.vibe"
+import { isoEpochDay, networkAvailabilityCue, statedNetworkWindow } from "./dates.vibe"
 import type { MaybeText } from "../gen/core__actionInput.effect.vibe"
-import { initial, machineOver, effectiveNetworkAvailability, networkRelay, networkSetState, networkUpdates, networkUpdatesFor, networkWindow, Schemas, validNetworkAvailability, type Availability, type AvailabilityCue, type AvailabilityRequest, type MemberTurn, type NetworkAction, type NetworkOutcome, type NetworkRelayInput, type NetworkSetStateInput } from "../gen/network.effect.vibe"
+import { initial, machineOver, effectiveNetworkAvailability, networkRelay, networkSetState, networkUpdates, networkUpdatesFor, networkWindow, Schemas, validNetworkAvailability, type Availability, type AvailabilityRequest, type MemberTurn, type NetworkAction, type NetworkOutcome, type NetworkRelayInput, type NetworkSetStateInput } from "../gen/network.effect.vibe"
 import * as From from "./senders.auth.vibe"
 
 module node {
@@ -89,13 +89,6 @@ export effect function postNetwork(options: NetworkServiceOptions, path: "/inter
 function units(text: string): number[] { return Array.from({ length: text.length }, (_, index) => text.charCodeAt(index)) }
 function isoDay(value: number): string | null { return value < 0 ? null : new Date(value * 86400000).toISOString() }
 function given(value: MaybeText): string | undefined { return value.tag === "SomeText" ? value.given : undefined }
-function cue(text: string): AvailabilityCue {
-  if (/\b(?:travel(?:ing|ling)?|out of town|away)\b/i.test(text)) return "TravelCue"
-  if (/\b(?:pause|stop matching|take a break)\b/i.test(text)) return "PauseCue"
-  if (/\b(?:busy|swamped|booked|unavailable)\b/i.test(text)) return "BusyCue"
-  if (/\b(?:open|available|resume|back)\b/i.test(text)) return "OpenCue"
-  return "NoCue"
-}
 
 export effect function openNetworkOperation() {
   const kept = try Ref.make(initial)
@@ -129,7 +122,7 @@ export function createNetworkEdgePlugin(options: { readonly service: NetworkServ
     const evidence = given(input.evidence)?.trim() || host.text
     const at = try Clock.currentTimeMillis
     const localDay = isoEpochDay(new Intl.DateTimeFormat("en-CA", { timeZone: host.timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(at))
-    const request: AvailabilityRequest = { requested: availabilityOf[input.state], suggested: { begins: isoEpochDay(given(input.starts)), ends: isoEpochDay(given(input.until)) }, today: localDay, words: { bodyUnits: turn.messageUnits, quoteUnits: units(evidence), quoteOffset: host.text.indexOf(evidence), cue: cue(evidence), statedWindow: localDay < 0 ? { begins: -1, ends: -1 } : statedNetworkWindow(host.text, localDay) } }
+    const request: AvailabilityRequest = { requested: availabilityOf[input.state], suggested: { begins: isoEpochDay(given(input.starts)), ends: isoEpochDay(given(input.until)) }, today: localDay, words: { bodyUnits: turn.messageUnits, quoteUnits: units(evidence), quoteOffset: host.text.indexOf(evidence), cue: networkAvailabilityCue(evidence), statedWindow: localDay < 0 ? { begins: -1, ends: -1 } : statedNetworkWindow(host.text, localDay) } }
     const note = given(input.note)
     if ((note?.length ?? 0) > 280 || !validNetworkAvailability(request)) return failed("Those dates or that availability do not match the member's request.")
     const next: NetworkAction = { tag: "SetAvailability", availability: effectiveNetworkAvailability(request), window: networkWindow(request) }
