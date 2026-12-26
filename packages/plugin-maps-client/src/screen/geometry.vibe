@@ -109,7 +109,7 @@ export function normalizedView(view: MapView): MapView {
     south: Math.max(-90, Math.min(90, view.south)),
     east: normalizeLng(view.east),
     west: normalizeLng(view.west),
-    zoom: view.zoom,
+    zoom: Number.isFinite(view.zoom) ? Math.max(0, Math.min(22, Math.round(view.zoom))) : 0,
   }
 }
 

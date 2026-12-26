@@ -1,0 +1,15 @@
+// spec/maps/screen/credits.md, "When the camera settles outside the area the shown copyright covers, the copyright is asked for that view, and within it nothing changes"
+import { assert, it } from "@effect/vitest"
+import { creditedArea, normalizedView, viewWithin } from "../src/screen/geometry.vibe"
+
+it("reads a fractional camera zoom as the whole zoom the viewport request accepts", () => {
+  const view = { north: 37.8, south: 37.7, east: -122.3, west: -122.5 }
+  assert.strictEqual(normalizedView({ ...view, zoom: 12.6 }).zoom, 13)
+  assert.strictEqual(normalizedView({ ...view, zoom: 12.4 }).zoom, 12)
+  assert.strictEqual(normalizedView({ ...view, zoom: 99 }).zoom, 22)
+  assert.strictEqual(normalizedView({ ...view, zoom: -3 }).zoom, 0)
+  assert.strictEqual(normalizedView({ ...view, zoom: Number.NaN }).zoom, 0)
+  const credited = creditedArea({ ...view, zoom: 12.6 })
+  assert.strictEqual(credited.zoom, 13)
+  assert.strictEqual(viewWithin({ ...view, zoom: 12.6 }, credited), true)
+})
