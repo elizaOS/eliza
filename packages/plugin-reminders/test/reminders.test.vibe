@@ -9,7 +9,7 @@ import { importReminder, overdueReminders, reminderRecordsStore, ReminderRecords
 import { remindersAction, remindersProvider, remindersRoutes } from "../src/agent.vibe"
 import { remindersBook, type Book, type ReminderTasks } from "../src/follow.vibe"
 import { remindersStore } from "../src/store.vibe"
-import { createItem, createList, emptyReminders } from "../src/document.vibe"
+import { createItem, createList, emptyReminders, updateItem, updateList } from "../src/document.vibe"
 
 module node {
   import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
@@ -775,5 +775,24 @@ it.effect("Capping a reminder title, notes or list name does not split an astral
   try Effect.try(() => assert.deepStrictEqual(
     [item.title, item.notes, list.name],
     ["a".repeat(239), "b".repeat(1999), "c".repeat(79)],
+  ))
+})
+
+it.effect("Capping a reminder title, notes or list name keeps every displayed character whole (spec/reminders/lists.md, \"Story: Keep my reminder lists on the agent\")", () => effect {
+  const document = emptyReminders(start)
+  const flag = createList(document, start, { id: "list-flag", name: `${"a".repeat(78)}\u{1F1EE}\u{1F1E9}x` }).value
+  const family = createItem(document, start, { id: "rem-family", title: `${"a".repeat(238)}\u{1F468}\u200D\u{1F469}\u200D\u{1F467}x` }).value
+  const combining = createItem(document, start, { id: "rem-combining", title: "Kept", notes: `${"b".repeat(1999)}e\u0301x` }).value
+  const skin = createList(document, start, { id: "list-skin", name: `${"c".repeat(78)}\u{1F44D}\u{1F3FD}x` }).value
+  const keycap = createItem(document, start, { id: "rem-keycap", title: `${"d".repeat(239)}1\uFE0F\u20E3x` }).value
+  const renamed = updateList(document, start, document.lists[0].id, { name: `${"e".repeat(78)}\u{1F1EE}\u{1F1E9}x` }).value
+  const withItem = createItem(document, start, { id: "rem-patched", title: "Before" }).next ?? document
+  const patched = updateItem(withItem, start, "rem-patched", { title: `${"f".repeat(239)}e\u0301x`, notes: `${"g".repeat(1998)}\u{1F44D}\u{1F3FD}x` }).value
+  const fits = createItem(document, start, { id: "rem-fits", title: `${"h".repeat(236)}\u{1F1EE}\u{1F1E9}`, notes: `${"i".repeat(1998)}e\u0301` }).value
+  const plain = createList(document, start, { id: "list-plain", name: "j".repeat(100) }).value
+  const short = createItem(document, start, { id: "rem-short", title: "Buy milk \u{1F1EE}\u{1F1E9}" }).value
+  try Effect.try(() => assert.deepStrictEqual(
+    [flag.name, family.title, combining.notes, skin.name, keycap.title, renamed?.name, patched?.title, patched?.notes, fits.title, fits.notes, plain.name, short.title],
+    ["a".repeat(78), "a".repeat(238), "b".repeat(1999), "c".repeat(78), "d".repeat(239), "e".repeat(78), "f".repeat(239), "g".repeat(1998), `${"h".repeat(236)}\u{1F1EE}\u{1F1E9}`, `${"i".repeat(1998)}e\u0301`, "j".repeat(80), "Buy milk \u{1F1EE}\u{1F1E9}"],
   ))
 })
