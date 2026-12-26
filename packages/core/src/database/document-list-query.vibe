@@ -25,6 +25,10 @@ export const DOCUMENT_LIST_MAX_REQUESTER_ROOMS = 1_000
 export const DOCUMENT_REVISION_MAX_FRAGMENTS = 10_000
 export const DOCUMENT_DIRECT_GRANT_LIMIT = 1_000
 
+export function boundedDocumentFragmentBound(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 export interface DocumentListQueryCapableAdapter {
   readonly documentListQueryCapability: typeof DOCUMENT_LIST_QUERY_CAPABILITY_VERSION
   queryDocuments(
@@ -62,6 +66,7 @@ module listing {
   import type { UUID } from "../types/primitives.vibe"
   import { validateUuid } from "../utils/uuid.vibe"
   import {
+    boundedDocumentFragmentBound,
     documentSearchText,
     isDocumentVisibleToRequester,
     portableDocumentSearchTokens,
@@ -472,7 +477,7 @@ module listing {
         (memory) =>
           !params.embedding
           || (typeof memory.similarity === "number"
-            && memory.similarity >= (params.matchThreshold ?? 0)),
+            && memory.similarity >= boundedDocumentFragmentBound(params.matchThreshold, 0)),
       )
     if (params.embedding) {
       fragments.sort(
@@ -483,7 +488,7 @@ module listing {
     } else {
       fragments.sort(documentOrder)
     }
-    const offset = params.offset ?? 0
+    const offset = boundedDocumentFragmentBound(params.offset, 0)
     return fragments.slice(offset, offset + params.limit)
   }
 }
