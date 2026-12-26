@@ -241,6 +241,8 @@ export effect function dispatchDiscordInteraction(
       opts[opt.name] = opt.value
     }
   }
+  const slashName = chat.commandName.trim().toLowerCase()
+  tryPromise(() => chat.deferReply({ ephemeral: slashName === "eliza-pair" || slashName === "setup" })) catch () => undefined
   tryPromise(() => handleSlashCommand(chat.commandName, {
     runtime,
     accountId: config.accountId,
@@ -251,7 +253,9 @@ export effect function dispatchDiscordInteraction(
     role,
     options: opts,
     reply: async (text, ephemeral) => {
-      if (chat.replied || chat.deferred) {
+      if (chat.deferred && !chat.replied) {
+        await chat.editReply({ content: truncateWellFormed(text, MAX_MESSAGE_LENGTH) })
+      } else if (chat.replied || chat.deferred) {
         await chat.followUp({ content: truncateWellFormed(text, MAX_MESSAGE_LENGTH), ephemeral: ephemeral === true })
       } else {
         await chat.reply({ content: truncateWellFormed(text, MAX_MESSAGE_LENGTH), ephemeral: ephemeral === true })
