@@ -52,6 +52,9 @@ public final class CrashLoopBreaker {
  /** Unparseable entries are dropped; the store is never trusted to be well formed. */
  public static long[] decode(String text){
   if(text==null||text.isEmpty())return new long[0];
-  return Arrays.stream(text.split(",",KEEP+1)).limit(KEEP).mapToLong(part->{try{return Long.parseLong(part.trim());}catch(NumberFormatException bad){return -1;}}).filter(time->time>=0).toArray();
+  String bounded=text.length()>8192?text.substring(text.length()-8192):text;
+  String[] parts=bounded.split(",",-1);
+  long[] parsed=Arrays.stream(parts,bounded.length()<text.length()?1:0,parts.length).mapToLong(part->{try{return Long.parseLong(part.trim());}catch(NumberFormatException bad){return -1;}}).filter(time->time>=0).toArray();
+  return parsed.length>KEEP?Arrays.copyOfRange(parsed,parsed.length-KEEP,parsed.length):parsed;
  }
 }
