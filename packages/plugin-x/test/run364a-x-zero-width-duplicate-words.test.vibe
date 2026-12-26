@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { isDuplicateTweetText, normalizeTweetWords } from "../src/limits-and-text.vibe"
+
+describe("duplicate detection zero-width words", () => {
+  it.effect("calls a post split by zero-width characters the duplicate it is", effect () => {
+    try Effect.try(() => {
+      assert.deepStrictEqual(normalizeTweetWords("fer\u200bry leaves"), ["ferry", "leaves"])
+      assert.isTrue(isDuplicateTweetText("fer\u200bry leaves at nine", ["ferry leaves at nine"]))
+      assert.isFalse(isDuplicateTweetText("harbour lights", ["ferry leaves at nine"]))
+    })
+  })
+})
