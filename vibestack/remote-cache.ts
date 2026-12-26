@@ -64,6 +64,12 @@ class RequestError extends Error {
 }
 
 const json = (value: unknown, status = 200) => Response.json(value, { status, headers: { "Cache-Control": "no-store" } });
+/** A cached size/duration header as a finite non-negative number; a malformed header reads as 0, never NaN. */
+export function cachedArtifactNumber(value: string | null | undefined): number {
+  const n = Number(value ?? 0);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
 export function resolvePrefix(configured?: string): string {
   const trimmed = configured?.trim();
   if (!trimmed) return DEFAULT_PREFIX;
@@ -286,15 +292,15 @@ async function handle(request: Request, env: CacheEnvironment, ctx?: ExecutionCo
               const cached = await edge.match(edgeCacheKey(key));
               if (cached) {
                 await cached.body?.cancel();
-                const size = Number(cached.headers.get("content-length") ?? 0);
-                const duration = Number(cached.headers.get("x-artifact-duration") ?? 0);
+                const size = cachedArtifactNumber(cached.headers.get("content-length"));
+                const duration = cachedArtifactNumber(cached.headers.get("x-artifact-duration"));
                 const tag = cached.headers.get("x-artifact-tag") ?? undefined;
                 return { size, taskDurationMs: duration, ...(tag !== undefined ? { tag } : {}) };
               }
             } catch { /* fall through to R2 */ }
           }
           const artifact = await env.CACHE_BUCKET.head(key);
-          return artifact ? { size: artifact.size, taskDurationMs: Number(artifact.customMetadata?.["x-artifact-duration"] ?? 0),
+          return artifact ? { size: artifact.size, taskDurationMs: cachedArtifactNumber(artifact.customMetadata?.["x-artifact-duration"]),
             ...artifact.customMetadata?.["x-artifact-tag"] !== undefined ? { tag: artifact.customMetadata["x-artifact-tag"] } : {} } : null;
         });
         for (const hash of matchingHashes) result[hash] = info;
