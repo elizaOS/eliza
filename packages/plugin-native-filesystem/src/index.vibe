@@ -80,8 +80,14 @@ effect function resolveDeviceFence(
   }
 }
 
-const emptyEntries: readonly StorageEntry[] = []
-const emptyRows: readonly FileOutcomeRow[] = []
+function captureRequest(input: DeviceRootRequest): DeviceRootRequest {
+  return {
+    rootPath: input.rootPath,
+    ...(input.volume === undefined ? {} : { volume: input.volume }),
+    ...(input.writable === undefined ? {} : { writable: input.writable }),
+    ...(input.noFollowTraversal === undefined ? {} : { noFollowTraversal: input.noFollowTraversal }),
+  }
+}
 
 effect function checkDeviceFence(
   device: ElizaFilesPlugin,
@@ -102,13 +108,13 @@ effect function runDeviceRowOperation(
 ): { readonly outcome: FileEffect; readonly rows: readonly FileOutcomeRow[] }!! {
   const { fence, allowed } = try checkDeviceFence(device, input, withinRoot, op)
   if (!allowed) {
-    return { outcome: deviceFileOutcome(fence, op, "FileDenied"), rows: emptyRows }
+    return { outcome: deviceFileOutcome(fence, op, "FileDenied"), rows: [] }
   }
   const reply = tryPromise(invoke) catch () => undefined
   const observed: FileEffect = reply === undefined ? "FileUnavailable" : outcomeRowsToEffect(reply.status, reply.outcomes)
   return {
     outcome: deviceFileOutcome(fence, op, observed),
-    rows: reply?.outcomes ?? emptyRows,
+    rows: (reply?.outcomes ?? []).map((row) => ({ ...row })),
   }
 }
 
@@ -116,16 +122,18 @@ export effect function listDeviceFiles(
   input: DeviceRootRequest & { readonly path: string },
   device: ElizaFilesPlugin = filesClient(),
 ): { readonly outcome: FileEffect; readonly entries: readonly StorageEntry[]; readonly truncated: boolean }!! {
-  const { fence, allowed } = try checkDeviceFence(device, input, isPathWithinRoot(input.rootPath, input.path), "DeviceList")
+  const request = captureRequest(input)
+  const path = input.path
+  const { fence, allowed } = try checkDeviceFence(device, request, isPathWithinRoot(request.rootPath, path), "DeviceList")
   if (!allowed) {
-    return { outcome: deviceFileOutcome(fence, "DeviceList", "FileDenied"), entries: emptyEntries, truncated: false }
+    return { outcome: deviceFileOutcome(fence, "DeviceList", "FileDenied"), entries: [], truncated: false }
   }
-  const reply = tryPromise(() => device.storageList({ path: input.path, ...(input.volume === undefined ? {} : { volume: input.volume }) })) catch () => undefined
+  const reply = tryPromise(() => device.storageList({ path, ...(request.volume === undefined ? {} : { volume: request.volume }) })) catch () => undefined
   const observed: FileEffect = reply === undefined ? "FileUnavailable" : filesStatusToEffect(reply.status)
   const outcome = deviceFileOutcome(fence, "DeviceList", observed)
   return {
     outcome,
-    entries: outcome === "FileApplied" ? (reply?.entries ?? emptyEntries) : emptyEntries,
+    entries: outcome === "FileApplied" ? (reply?.entries ?? []).map((entry) => ({ ...entry })) : [],
     truncated: outcome === "FileApplied" && reply?.truncated === true,
   }
 }
@@ -134,16 +142,18 @@ export effect function readDeviceFile(
   input: DeviceRootRequest & { readonly path: string },
   device: ElizaFilesPlugin = filesClient(),
 ): { readonly outcome: FileEffect; readonly selection: FilesSelection | undefined }!! {
-  const { fence, allowed } = try checkDeviceFence(device, input, isPathWithinRoot(input.rootPath, input.path), "DeviceRead")
+  const request = captureRequest(input)
+  const path = input.path
+  const { fence, allowed } = try checkDeviceFence(device, request, isPathWithinRoot(request.rootPath, path), "DeviceRead")
   if (!allowed) {
     return { outcome: deviceFileOutcome(fence, "DeviceRead", "FileDenied"), selection: undefined }
   }
-  const reply = tryPromise(() => device.storageSelect({ path: input.path, ...(input.volume === undefined ? {} : { volume: input.volume }) })) catch () => undefined
+  const reply = tryPromise(() => device.storageSelect({ path, ...(request.volume === undefined ? {} : { volume: request.volume }) })) catch () => undefined
   const observed: FileEffect = reply === undefined ? "FileUnavailable" : reply.status === "selected" ? "FileApplied" : filesStatusToEffect(reply.status)
   const outcome = deviceFileOutcome(fence, "DeviceRead", observed)
   return {
     outcome,
-    selection: outcome === "FileApplied" ? reply : undefined,
+    selection: outcome === "FileApplied" && reply !== undefined ? { ...reply } : undefined,
   }
 }
 
@@ -151,12 +161,15 @@ export effect function makeDeviceDirectory(
   input: DeviceRootRequest & { readonly parent: string; readonly name: string },
   device: ElizaFilesPlugin = filesClient(),
 ): { readonly outcome: FileEffect; readonly path: string | undefined }!! {
-  const withinRoot = isPathWithinRoot(input.rootPath, input.parent) && isSafeChildName(input.name)
-  const { fence, allowed } = try checkDeviceFence(device, input, withinRoot, "DeviceMakeDirectory")
+  const request = captureRequest(input)
+  const parent = input.parent
+  const name = input.name
+  const withinRoot = isPathWithinRoot(request.rootPath, parent) && isSafeChildName(name)
+  const { fence, allowed } = try checkDeviceFence(device, request, withinRoot, "DeviceMakeDirectory")
   if (!allowed) {
     return { outcome: deviceFileOutcome(fence, "DeviceMakeDirectory", "FileDenied"), path: undefined }
   }
-  const reply = tryPromise(() => device.storageCreateFolder({ parent: input.parent, name: input.name, ...(input.volume === undefined ? {} : { volume: input.volume }) })) catch () => undefined
+  const reply = tryPromise(() => device.storageCreateFolder({ parent, name, ...(request.volume === undefined ? {} : { volume: request.volume }) })) catch () => undefined
   const observed: FileEffect = reply === undefined ? "FileUnavailable" : filesStatusToEffect(reply.status)
   const outcome = deviceFileOutcome(fence, "DeviceMakeDirectory", observed)
   return {
@@ -167,9 +180,17 @@ export effect function makeDeviceDirectory(
 
 function batchRequest(input: DeviceRootRequest & { readonly paths: readonly string[]; readonly reviewed?: readonly string[] }) {
   return {
-    paths: input.paths,
+    paths: [...input.paths],
     ...(input.volume === undefined ? {} : { volume: input.volume }),
-    ...(input.reviewed === undefined ? {} : { reviewed: input.reviewed }),
+    ...(input.reviewed === undefined ? {} : { reviewed: [...input.reviewed] }),
+  }
+}
+
+function captureBatch(input: DeviceRootRequest & { readonly paths: readonly string[]; readonly reviewed?: readonly string[] }) {
+  return {
+    ...captureRequest(input),
+    paths: [...input.paths],
+    ...(input.reviewed === undefined ? {} : { reviewed: [...input.reviewed] }),
   }
 }
 
@@ -177,10 +198,13 @@ export effect function moveDeviceFiles(
   input: DeviceRootRequest & { readonly paths: readonly string[]; readonly dest: string; readonly copy?: boolean; readonly reviewed?: readonly string[] },
   device: ElizaFilesPlugin = filesClient(),
 ) {
-  const op: FilesystemOperation = input.copy === true ? "DeviceWrite" : "DeviceMove"
-  const withinRoot = input.paths.length > 0 && input.paths.every((path) => isPathStrictlyWithinRoot(input.rootPath, path)) && isPathWithinRoot(input.rootPath, input.dest)
-  return try runDeviceRowOperation(op, input, withinRoot, device, () =>
-    device.storageTransfer({ ...batchRequest(input), dest: input.dest, copy: input.copy === true }),
+  const request = captureBatch(input)
+  const dest = input.dest
+  const copy = input.copy === true
+  const op: FilesystemOperation = copy ? "DeviceWrite" : "DeviceMove"
+  const withinRoot = request.paths.length > 0 && request.paths.every((path) => isPathStrictlyWithinRoot(request.rootPath, path)) && isPathWithinRoot(request.rootPath, dest)
+  return try runDeviceRowOperation(op, request, withinRoot, device, () =>
+    device.storageTransfer({ ...batchRequest(request), dest, copy }),
   )
 }
 
@@ -188,8 +212,9 @@ export effect function deleteDeviceFiles(
   input: DeviceRootRequest & { readonly paths: readonly string[]; readonly reviewed?: readonly string[] },
   device: ElizaFilesPlugin = filesClient(),
 ) {
-  const withinRoot = input.paths.length > 0 && input.paths.every((path) => isPathStrictlyWithinRoot(input.rootPath, path))
-  return try runDeviceRowOperation("DeviceDelete", input, withinRoot, device, () =>
-    device.storageTrash(batchRequest(input)),
+  const request = captureBatch(input)
+  const withinRoot = request.paths.length > 0 && request.paths.every((path) => isPathStrictlyWithinRoot(request.rootPath, path))
+  return try runDeviceRowOperation("DeviceDelete", request, withinRoot, device, () =>
+    device.storageTrash(batchRequest(request)),
   )
 }
