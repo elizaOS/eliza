@@ -445,12 +445,27 @@ export function reconcileAgentTasks(document: RemindersSnapshot, now: number, ta
   for (const task of tasks) {
     if (task.kind !== reminderTaskKind) continue
     const kept = current.items.find((item) => item.agentTaskId === task.taskId)
+    const leftover = kept === undefined ? current.items.find((item) => item.id === `rem-task-${task.taskId}` && item.agentTaskId === null) : undefined
     const dueMs = onceDue(task)
     const completed = task.status === "Completed"
-    if (dueMs === undefined) {
+    if (task.status === "Dismissed") {
+      const gone = kept ?? leftover
+      if (gone !== undefined) apply({ next: saved(current, now, { items: current.items.filter((item) => item !== gone) }), value: undefined })
+    } else if (dueMs === undefined) {
       if (kept !== undefined) apply(updateItem(current, now, kept.id, { agentTaskId: null, dueDate: null, snoozedUntilMs: null, notifiedAtMs: null }))
-    } else if (task.status === "Dismissed") {
-      if (kept !== undefined) apply({ next: saved(current, now, { items: current.items.filter((item) => item !== kept) }), value: undefined })
+    } else if (leftover !== undefined) {
+      apply({
+        next: saved(current, now, {
+          items: current.items.map((item) => item === leftover ? {
+            ...leftover, dueDate: civilDateIn(dueMs, timeZone), dueMinute: minuteOfDayIn(dueMs, timeZone), alertMinutes: 0, recurrence: "none" as const,
+            completed, completedAtMs: completed ? now : null, snoozedUntilMs: null, notifiedAtMs: null, agentTaskId: task.taskId,
+            revision: leftover.revision + 1, updatedAtMs: now,
+          } : item),
+          deletedAgentTaskIds: (current.deletedAgentTaskIds ?? []).filter((id) => id !== task.taskId),
+        }),
+        value: undefined,
+      })
+      tombstones.delete(task.taskId)
     } else if (kept !== undefined && completed && !kept.completed && repeats(kept)) {
       if ((apply(completeItem(current, now, kept.id, timeZone))?.nextItem ?? null) === null) continue
       apply(updateItem(current, now, kept.id, { agentTaskId: null }))
