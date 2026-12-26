@@ -271,6 +271,11 @@ export class KnowledgeService extends Service {
       }
       const scope: DocumentScope = params.scope ?? "OwnerDocument"
       const audience = normalizeAudience(scope, params.audience)
+      const existing = try this.readLifecycleRaw(assignedId)
+      const prevalidated = !existing.created && params.ownerId.trim() !== "" && params.title.trim() !== ""
+      if (prevalidated) {
+        try this.writePayload(assignedId, params.content, [])
+      }
       const machine = try this.machineFor(assignedId)
       const ingested = try machine.send({
         type: "ingest",
@@ -280,7 +285,6 @@ export class KnowledgeService extends Service {
         audience,
         title: params.title.trim(),
       })
-      try this.writePayload(assignedId, params.content, [])
       if (params.autoIndex === false) {
         return {
           docId: assignedId,
@@ -333,7 +337,7 @@ export class KnowledgeService extends Service {
       const payload = try this.readPayload(docId)
       const machine = try this.machineFor(docId)
       const current = try machine.get()
-      if (current.doc.documentState === "IndexingDocument") {
+      if (current.doc.documentState === "IndexingDocument" && chunks.length > 0) {
         try this.writePayload(docId, payload.content, chunks)
       }
       const accepted = try machine.send({ type: "completeIndex", chunkCount: chunks.length })
@@ -347,10 +351,13 @@ export class KnowledgeService extends Service {
 
   effect failDocumentIndexEffect(docId: string) {
     return try this.serial(effect {
+      const current = try this.readLifecycleRaw(docId)
+      if (current.created && current.doc.documentState === "IndexingDocument") {
+        const payload = try this.readPayload(docId)
+        try this.writePayload(docId, payload.content, [])
+      }
       const machine = try this.machineFor(docId)
       const accepted = try machine.send({ type: "failIndex" })
-      const payload = try this.readPayload(docId)
-      try this.writePayload(docId, payload.content, [])
       return { docId, doc: accepted.doc, lifecycle: accepted, accepted } satisfies KnowledgeStepResult<Extract<Event, { readonly type: "failIndex" }>>
     })
   }
@@ -386,9 +393,12 @@ export class KnowledgeService extends Service {
 
   effect removeDocumentEffect(actorId: string, docId: string) {
     return try this.serial(effect {
+      const current = try this.readLifecycleRaw(docId)
+      if (current.created && documentManageable(current.doc, actorId)) {
+        try this.writePayload(docId, "", [])
+      }
       const machine = try this.machineFor(docId)
       const accepted = try machine.send({ type: "removeDocument", actor: actorId })
-      try this.writePayload(docId, "", [])
       return { docId, doc: accepted.doc, lifecycle: accepted, accepted } satisfies KnowledgeStepResult<Extract<Event, { readonly type: "removeDocument" }>>
     })
   }
