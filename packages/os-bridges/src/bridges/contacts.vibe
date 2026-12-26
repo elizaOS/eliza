@@ -201,7 +201,7 @@ const Status = Schema.Struct({ available: Schema.Boolean, readable: Schema.Boole
 )
 const Listed = Schema.Struct({
   id: Id,
-  lookup: text(1024),
+  lookup: cleanText(1024),
   name: text(1024),
   revision: Schema.optionalKey(text(32)),
   starred: Schema.Boolean,
@@ -216,7 +216,7 @@ const Page = Schema.Struct({
 })
 const Detail = Schema.Struct({
   id: Id,
-  lookup: text(1024),
+  lookup: cleanText(1024),
   displayName: text(CONTACT_MAX_NAME),
   givenName: Schema.String.pipe(Schema.refine(namePart)),
   familyName: Schema.String.pipe(Schema.refine(namePart)),
