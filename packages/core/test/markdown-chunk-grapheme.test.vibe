@@ -1,6 +1,7 @@
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
 import { assert, it } from "@effect/vitest"
 import {
+  chunkByParagraphOrThrow,
   chunkMarkdownTextOrThrow,
   chunkTextOrThrow,
 } from "../src/markdown/chunk.vibe"
@@ -26,4 +27,19 @@ it("chunking never splits a leading grapheme cluster, even when the break falls 
   assert.strictEqual(markdownChunks.join(""), combining)
 
   assert.deepStrictEqual(chunkTextOrThrow("abcdefgh", 3), ["abc", "def", "gh"])
+})
+
+it("chunkByParagraph keeps fences balanced when a long fenced paragraph must split (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  const input = "Intro paragraph here.\n\n```ts\nconst alpha = 111111;\n\nconst beta = 222222;\n```\n\nOutro."
+  const chunks = chunkByParagraphOrThrow(input, 40)
+  // No chunk may carry an unclosed fence or a stray closing fence.
+  for (const chunk of chunks) {
+    const fenceLines = chunk.split("\n").filter((line) => line.startsWith("```")).length
+    assert.strictEqual(fenceLines % 2, 0, `unbalanced fence in chunk: ${chunk}`)
+  }
+  const joined = chunks.join("\n")
+  assert.include(joined, "Intro paragraph here.")
+  assert.include(joined, "const alpha = 111111;")
+  assert.include(joined, "const beta = 222222;")
+  assert.include(joined, "Outro.")
 })
