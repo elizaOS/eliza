@@ -423,11 +423,27 @@ function tweetToPost(
       quotes: tweet.quotes,
       views: tweet.views,
     },
-    media: tweet.photos.map((photo) => ({
-      type: "image" as const,
-      url: photo.url,
-      ...(photo.alt_text ? { altText: photo.alt_text } : {}),
-    })),
+    media: [
+      ...tweet.photos.map((photo) => ({
+        type: "image" as const,
+        url: photo.url,
+        ...(photo.alt_text ? { altText: photo.alt_text } : {}),
+      })),
+      ...tweet.videos.flatMap((video) => {
+        const url = video.url ?? (video.preview === "" ? undefined : video.preview)
+        return url === undefined
+          ? []
+          : [
+              {
+                type: "video" as const,
+                url,
+                ...(video.url !== undefined && video.preview !== ""
+                  ? { thumbnailUrl: video.preview }
+                  : {}),
+              },
+            ]
+      }),
+    ],
     metadata: {
       conversationId: tweet.conversationId,
       permanentUrl: tweet.permanentUrl,
