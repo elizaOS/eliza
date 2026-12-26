@@ -66,6 +66,9 @@ module node {
     const genesis = () => rpc("getGenesisHash", [], Schema.String)
     const chainId = await genesis()
     if (chainId !== network.chainId) throw new Error("Wallet RPC answered from a different Solana chain")
+    const guard = async (): Promise<void> => {
+      if (await genesis() !== chainId) throw new Error("Wallet RPC answered from a different Solana chain")
+    }
 
     const mintOf = async (mint: Address) => {
       const found = (await rpc("getAccountInfo", [mint, jsonParsed], Account)).value
@@ -125,12 +128,14 @@ module node {
       supportsSigning: false,
       recipient: addressOf,
       token: addressOf,
-      nativeBalance: async () => String((await rpc("getBalance", [owner, confirmed], Balance)).value),
+      nativeBalance: async () => { await guard(); return String((await rpc("getBalance", [owner, confirmed], Balance)).value) },
       tokenFacts: async (input) => {
+        await guard()
         const mint = addressOf(input)
         return factsOf(mint, (await mintOf(mint)).decimals)
       },
       tokenHoldings: async () => {
+        await guard()
         const [standard, extended] = tokenPrograms.map((programId) => rpc("getTokenAccountsByOwner", [owner, { programId }, jsonParsed], OwnedTokens))
         const unserved = (refusal: unknown) => {
           if (refusal instanceof Error && refusal.cause === invalidParams) return { value: [] }
@@ -144,8 +149,9 @@ module node {
         }
         return [...held].filter(([, { units }]) => units > 0n).map(([mint, { decimals, units }]) => ({ ...factsOf(mint, decimals), atomicUnits: String(units) }))
       },
-      quote: async (transfer) => ({ maximumFee: String(await feeOf(await unsigned(transfer))) }),
+      quote: async (transfer) => { await guard(); return { maximumFee: String(await feeOf(await unsigned(transfer))) } },
       receipt: async (signature) => {
+        await guard()
         const [status] = (await rpc("getSignatureStatuses", [[signature], { searchTransactionHistory: true }], Statuses)).value
         if (status?.confirmationStatus !== "finalized") return "unresolved"
         return status.err === null ? "confirmed" : "failed"

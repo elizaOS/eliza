@@ -18,6 +18,7 @@ export interface Chain {
   readonly recipient: string;
   readonly token: string;
   gateway: Gateway;
+  chainId: bigint;
   automine: boolean;
   symbolEncoding: "string" | "bytes32";
   readonly sent: string[];
@@ -108,7 +109,7 @@ export async function startChain(chainId = 31337n): Promise<Chain> {
   const accept = (raw: string): Answer => {
     const tx = Transaction.from(raw);
     const hash = tx.hash;
-    if (hash === null || tx.chainId !== chainId || tx.from === null || tx.to === null || tx.maxFeePerGas === null || tx.maxPriorityFeePerGas === null) return refuse("invalid transaction");
+    if (hash === null || tx.chainId !== state.chainId || tx.from === null || tx.to === null || tx.maxFeePerGas === null || tx.maxPriorityFeePerGas === null) return refuse("invalid transaction");
     if (pool.has(hash)) return refuse("already known");
     if (tx.nonce < pendingNonce(tx.from)) return refuse("nonce too low");
     if (tx.nonce > pendingNonce(tx.from)) return refuse("nonce too high");
@@ -131,7 +132,7 @@ export async function startChain(chainId = 31337n): Promise<Chain> {
     const to = typeof request === "object" && request !== null && "to" in request ? String(request.to) : "";
     const data = typeof request === "object" && request !== null && "data" in request ? String(request.data) : "";
     const fundedToken = to.toLowerCase() === token.toLowerCase();
-    if (!fundedToken && chainId !== 1n) return { result: "0x" };
+    if (!fundedToken && state.chainId !== 1n) return { result: "0x" };
     const method = erc20.getFunction(data.slice(0, 10))?.name;
     if (method === "symbol") {
       if (state.symbolEncoding === "bytes32") {
@@ -149,7 +150,7 @@ export async function startChain(chainId = 31337n): Promise<Chain> {
   const node = (call: Call): Answer => {
     const [first, second] = call.params;
     switch (call.method) {
-      case "eth_chainId": return { result: toQuantity(chainId) };
+      case "eth_chainId": return { result: toQuantity(state.chainId) };
       case "eth_blockNumber": return { result: toQuantity(blocks.length - 1) };
       case "eth_getBlockByNumber": return { result: block(first) };
       case "eth_getBalance": return { result: toQuantity(balance(String(first))) };
@@ -207,6 +208,7 @@ export async function startChain(chainId = 31337n): Promise<Chain> {
     recipient: Wallet.createRandom().address,
     token,
     gateway: "pass",
+    chainId,
     automine: true,
     symbolEncoding: "string",
     sent: [],
