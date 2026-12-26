@@ -3,6 +3,7 @@ import { assert, describe, it } from "@effect/vitest"
 import type { Memory, State, UUID } from "@elizaos/core"
 import type { GoalReviewEntry, GoalViewRow } from "../gen/goals.effect.vibe"
 import {
+  GoalDirectory,
   createGoalsPlugin,
   createMemoryGoalCache,
   goalViewsAction,
@@ -135,6 +136,28 @@ describe("Goals directory views and check-in history (spec/goals/index.md, \"Sto
           [2000, "Played scales cleanly"],
         ])
         assert.deepStrictEqual(emptyHistory, [])
+      })
+    }
+  })
+
+  it.effect("Returns no goal or check-in another owner holds from the owner's cache entries (spec/goals/index.md, \"Only the owner's goals are returned in the selected status group\")", () => effect {
+    const cache = createMemoryGoalCache()
+    try tryPromise(() => cache.setCache(`goals:directory:${ownerId}:rows`, [
+      { ownerId, goalId: "goal-mine", title: "Mine", goalStatus: "GoalActive", goalReview: "ReviewIdle" },
+      { ownerId: otherId, goalId: "goal-theirs", title: "Theirs", goalStatus: "GoalActive", goalReview: "ReviewIdle" },
+    ]))
+    try tryPromise(() => cache.setCache(`goals:directory:${ownerId}:checkins:goal-mine`, [
+      { reviewOwner: ownerId, reviewGoal: "goal-mine", recordedAt: 1000, reviewText: "Mine" },
+      { reviewOwner: otherId, reviewGoal: "goal-mine", recordedAt: 2000, reviewText: "Theirs" },
+      { reviewOwner: ownerId, reviewGoal: "goal-other", recordedAt: 3000, reviewText: "Other goal" },
+    ]))
+    provide runtimeGoalDirectoryLayer(cache) {
+      const directory = try GoalDirectory
+      const rows = try directory.listForOwner(ownerId)
+      const entries = try directory.checkinsForOwner(ownerId, "goal-mine")
+      try Effect.try(() => {
+        assert.deepStrictEqual(rows.map((row) => row.goalId), ["goal-mine"])
+        assert.deepStrictEqual(entries.map((entry) => entry.reviewText), ["Mine"])
       })
     }
   })
