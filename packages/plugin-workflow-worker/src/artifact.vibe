@@ -218,6 +218,25 @@ module node {
       const text = await readFile(current, "utf8")
       const loads = new Map<string, { specifier: string; mode: ModuleMode; optional: boolean }>()
       const commonJs = await isCommonJsModule(current)
+      const staticSpecifier = (node: SyntaxNode): string | undefined => {
+        if (ts.isStringLiteralLike(node)) return node.text
+        if (ts.isParenthesizedExpression(node)) return staticSpecifier(node.expression)
+        if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+          const left = staticSpecifier(node.left)
+          const right = staticSpecifier(node.right)
+          return left === undefined || right === undefined ? undefined : left + right
+        }
+        if (ts.isTemplateExpression(node)) {
+          let text = node.head.text
+          for (const span of node.templateSpans) {
+            const part = staticSpecifier(span.expression)
+            if (part === undefined) return undefined
+            text += part + span.literal.text
+          }
+          return text
+        }
+        return undefined
+      }
       const visit = (node: SyntaxNode, tried = false): void => {
         if (ts.isFunctionLike(node) && !ts.isSourceFile(node)) tried = false
         if (ts.isTryStatement(node)) {
@@ -236,10 +255,11 @@ module node {
             mode = "require"
           }
         }
-        if (argument !== undefined && ts.isStringLiteralLike(argument)) {
-          const key = `${mode}:${argument.text}`
+        const specifier = argument === undefined ? undefined : staticSpecifier(argument)
+        if (specifier !== undefined) {
+          const key = `${mode}:${specifier}`
           const previous = loads.get(key)
-          loads.set(key, { specifier: argument.text, mode, optional: (previous?.optional ?? true) && mode === "require" && tried })
+          loads.set(key, { specifier, mode, optional: (previous?.optional ?? true) && mode === "require" && tried })
         }
         ts.forEachChild(node, (child) => visit(child, tried))
       }
