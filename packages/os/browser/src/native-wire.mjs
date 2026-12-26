@@ -1,5 +1,8 @@
 /** Validates native commands and admits complete messages within Chromium's native-message limit. */
 export const MAX_NATIVE_BYTES = 48 * 1024;
+export const MAX_ASSEMBLED_BYTES = 4 * 1024 * 1024;
+const CHUNK_BYTES = 16 * 1024;
+const MAX_PENDING_TRANSFERS = 16;
 export class BridgeError extends Error {
   kind;
   /** Stable machine-readable cause, sent beside `kind` so callers never match `message`. */
@@ -131,10 +134,10 @@ export function encodeNativeMessage(message) {
   const bytes = new TextEncoder().encode(json);
   if (bytes.byteLength <= MAX_NATIVE_BYTES) return [message];
   const id = crypto.randomUUID();
-  const count = Math.ceil(bytes.byteLength / (16 * 1024));
+  const count = Math.ceil(bytes.byteLength / CHUNK_BYTES);
   const frames = [];
   for (let index = 0; index < count; index++) {
-    const part = bytes.subarray(index * 16 * 1024, (index + 1) * 16 * 1024);
+    const part = bytes.subarray(index * CHUNK_BYTES, (index + 1) * CHUNK_BYTES);
     let binary = "";
     for (const byte of part) binary += String.fromCharCode(byte);
     frames.push({ type: "chunk", id, index, count, data: btoa(binary) });
@@ -157,12 +160,22 @@ export class NativeMessageAssembler {
       typeof frame.data !== "string"
     )
       throw new BridgeError("INVALID_REQUEST", "Invalid native chunk framing.");
+    if (frame.count > Math.ceil(MAX_ASSEMBLED_BYTES / CHUNK_BYTES))
+      throw new BridgeError(
+        "PAYLOAD_TOO_LARGE",
+        "Native chunk count exceeds the assembled message limit.",
+      );
     let transfer = this.pending.get(frame.id);
     if (!transfer) {
       if (frame.index !== 0)
         throw new BridgeError(
           "INVALID_REQUEST",
           "Native chunks must start at zero.",
+        );
+      if (this.pending.size >= MAX_PENDING_TRANSFERS)
+        throw new BridgeError(
+          "PAYLOAD_TOO_LARGE",
+          "Too many incomplete native transfers are pending.",
         );
       transfer = { count: frame.count, parts: [], length: 0 };
       this.pending.set(frame.id, transfer);
@@ -186,8 +199,22 @@ export class NativeMessageAssembler {
       this.pending.delete(frame.id);
       throw new BridgeError("INVALID_REQUEST", "Invalid native chunk payload.");
     }
+    if (
+      part.length > CHUNK_BYTES ||
+      (frame.index < frame.count - 1 && part.length !== CHUNK_BYTES)
+    ) {
+      this.pending.delete(frame.id);
+      throw new BridgeError("INVALID_REQUEST", "Invalid native chunk size.");
+    }
     transfer.parts.push(part);
     transfer.length += part.length;
+    if (transfer.length > MAX_ASSEMBLED_BYTES) {
+      this.pending.delete(frame.id);
+      throw new BridgeError(
+        "PAYLOAD_TOO_LARGE",
+        "Assembled native message exceeds the transport limit.",
+      );
+    }
     if (transfer.parts.length !== transfer.count) return null;
     this.pending.delete(frame.id);
     const bytes = new Uint8Array(transfer.length);
