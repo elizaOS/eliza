@@ -1,0 +1,14 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { inflectionTermKeys } from "../src/utils/inflection-term-keys.vibe"
+
+it("inflection keys strip the -es plural after ch, sh, x and z (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.deepStrictEqual(inflectionTermKeys("watches"), ["watches", "watch"])
+  assert.deepStrictEqual(inflectionTermKeys("dishes"), ["dishes", "dish"])
+  assert.deepStrictEqual(inflectionTermKeys("boxes"), ["boxes", "box"])
+  assert.deepStrictEqual(inflectionTermKeys("taxes"), ["taxes", "tax"])
+  assert.deepStrictEqual(inflectionTermKeys("buzzes"), ["buzzes", "buzz"])
+  assert.deepStrictEqual(inflectionTermKeys("cases"), ["cases", "case"])
+  assert.deepStrictEqual(inflectionTermKeys("classes"), ["classes", "class"])
+  assert.deepStrictEqual(inflectionTermKeys("cats"), ["cats", "cat"])
+})
