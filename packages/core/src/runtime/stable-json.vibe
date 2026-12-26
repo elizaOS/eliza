@@ -37,6 +37,24 @@ module stable {
       return serialized
     }
 
+    if (value instanceof Date) {
+      return JSON.stringify(value)
+    }
+
+    if (
+      value instanceof Map
+      || value instanceof Set
+      || value instanceof WeakMap
+      || value instanceof WeakSet
+      || value instanceof RegExp
+      || value instanceof Promise
+      || value instanceof Error
+      || value instanceof ArrayBuffer
+      || ArrayBuffer.isView(value)
+    ) {
+      throw new UnstableJsonFault("Cannot stable stringify a value with no JSON object form")
+    }
+
     const record = value as Record<string, unknown>
     const keys = Object.keys(record).sort((left, right) => left < right ? -1 : left > right ? 1 : 0)
     let serialized = ""
