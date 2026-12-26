@@ -68,7 +68,7 @@ const failed = (text: string): Refused => ({ refused: text, continueChain: false
 function safeOrigin(value: string): string | undefined {
   try {
     const url = new URL(value)
-    const testOrigin = url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "localhost")
+    const testOrigin = url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "localhost" || url.hostname === "localhost." || url.hostname === "[::1]")
     return (url.protocol === "https:" || testOrigin) && !url.username && !url.password && !url.search && !url.hash && url.pathname === "/" ? url.origin : undefined
   } catch { return undefined }
 }
@@ -76,14 +76,14 @@ function safeOrigin(value: string): string | undefined {
 export effect function postNetwork(options: NetworkServiceOptions, path: "/internal/set-state" | "/internal/relay" | "/internal/updates", key: string, payload: object): unknown!NetworkUnavailable!HttpClient.HttpClient {
   const origin = safeOrigin(options.baseUrl)
   const secret = Redacted.value(options.secret)
-  if (origin === undefined || new TextEncoder().encode(secret).length < 32 || !key || /[\r\n]/.test(key)) throw new NetworkUnavailable({ stage: "configuration", status: 0 })
-  const body = JSON.stringify(payload)
+  if (origin === undefined || new TextEncoder().encode(secret).length < 32 || !/^[!-~]+$/.test(key)) throw new NetworkUnavailable({ stage: "configuration", status: 0 })
+  const body = try Effect.try({ try: () => { const encoded = JSON.stringify(payload); if (encoded === undefined) throw new Error("unserializable payload"); return encoded }, catch: () => new NetworkUnavailable({ stage: "configuration", status: 0 }) })
   const timestamp = Math.floor((try Clock.currentTimeMillis) / 1000)
   const signature = try Effect.try({ try: () => signNetworkRequest(secret, path, timestamp, key, body), catch: () => new NetworkUnavailable({ stage: "signature", status: 0 }) })
   const request = HttpClientRequest.post(`${origin}${path}`).pipe(HttpClientRequest.setHeaders({ "x-ntwrk-svc-ts": String(timestamp), "x-ntwrk-svc-id": key, "x-ntwrk-svc-sig": signature }), HttpClientRequest.bodyText(body, "application/json"))
   const response = timeout(Effect.provideService(HttpClient.execute(request), FetchHttpClient.RequestInit, { redirect: "error" }), "8 seconds") catch effect () => { throw new NetworkUnavailable({ stage: "request", status: 0 }) }
   if (response.status < 200 || response.status >= 300) throw new NetworkUnavailable({ stage: "http", status: response.status })
-  return response.json catch effect () => { throw new NetworkUnavailable({ stage: "response", status: response.status }) }
+  return timeout(response.json, "8 seconds") catch effect () => { throw new NetworkUnavailable({ stage: "response", status: response.status }) }
 }
 
 function units(text: string): number[] { return Array.from({ length: text.length }, (_, index) => text.charCodeAt(index)) }
