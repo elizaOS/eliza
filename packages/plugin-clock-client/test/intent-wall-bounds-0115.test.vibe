@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { AlarmIntent, TimerIntent } from "../src/wire.vibe"
+
+it("clock intents outside their wall and duration bounds are not admitted", () => {
+  const alarm = { type: "create", hour: 7, minute: 30, daysMask: 0, snoozeMinutes: 10, vibrate: true, label: "Wake", sound: "Radar" }
+  assert.isTrue(Option.isSome(Schema.decodeUnknownOption(AlarmIntent)(alarm)))
+  assert.isTrue(Option.isNone(Schema.decodeUnknownOption(AlarmIntent)({ ...alarm, hour: 24 })))
+  assert.isTrue(Option.isNone(Schema.decodeUnknownOption(AlarmIntent)({ ...alarm, minute: 60 })))
+  assert.isTrue(Option.isNone(Schema.decodeUnknownOption(AlarmIntent)({ ...alarm, daysMask: 128 })))
+  assert.isTrue(Option.isNone(Schema.decodeUnknownOption(TimerIntent)({ type: "create", durationMs: 0, autoStart: true, label: "Tea" })))
+  assert.isTrue(Option.isNone(Schema.decodeUnknownOption(TimerIntent)({ type: "create", durationMs: 86_400_001, autoStart: true, label: "Tea" })))
+  assert.isTrue(Option.isNone(Schema.decodeUnknownOption(TimerIntent)({ type: "addTime", id: 1, deltaMs: -60_000 })))
+  assert.isTrue(Option.isSome(Schema.decodeUnknownOption(TimerIntent)({ type: "addTime", id: 1, deltaMs: 60_000 })))
+})
