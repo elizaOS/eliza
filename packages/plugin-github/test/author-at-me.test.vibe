@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeGitHubAuthor } from "../src/index.vibe"
+
+it("an author written @ME or @login resolves like @me or the bare login instead of being refused", () => {
+  assert.strictEqual(normalizeGitHubAuthor("@me"), "@me")
+  assert.strictEqual(normalizeGitHubAuthor("@ME"), "@me")
+  assert.strictEqual(normalizeGitHubAuthor("@Me"), "@me")
+  assert.strictEqual(normalizeGitHubAuthor("me"), "me")
+  assert.strictEqual(normalizeGitHubAuthor("Me"), "Me")
+  assert.strictEqual(normalizeGitHubAuthor("@octocat"), "octocat")
+  assert.strictEqual(normalizeGitHubAuthor("octocat"), "octocat")
+  assert.strictEqual(normalizeGitHubAuthor(""), "")
+  assert.strictEqual(normalizeGitHubAuthor("@@x"), "@x")
+})
