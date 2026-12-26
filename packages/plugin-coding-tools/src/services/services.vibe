@@ -161,6 +161,10 @@ module node {
     return { ...env, PATH: bins.join(path.delimiter), PWD: cwd }
   }
 
+  export function boundedExecMaxBuffer(value: number | undefined): number {
+    return value === undefined || Number.isNaN(value) ? 8 * 1024 * 1024 : value
+  }
+
   export interface ExecProcessOutput {
     readonly outcome: ExecOutcome
     readonly exitCode: number
@@ -217,7 +221,7 @@ module node {
         child.stderr?.destroy()
       }
       const capture = (stream: typeof child.stdout) => {
-        let remaining = options.maxBuffer ?? 8 * 1024 * 1024
+        let remaining = boundedExecMaxBuffer(options.maxBuffer)
         const chunks: Buffer[] = []
         stream?.on("data", (chunk: Buffer) => {
           if (failure) return
@@ -427,6 +431,7 @@ module node {
 }
 
 import {
+  boundedExecMaxBuffer,
   execFileNode,
   existsDirNode,
   fallbackGrepWalkNode,
@@ -441,7 +446,7 @@ import {
   type SpawnedBgChild,
 } from node
 
-export { fallbackGrepWalkNode, runShellProcessNode, statPathNode, type ExecOutcome, type ExecProcessOutput, type FileStatInfo }
+export { boundedExecMaxBuffer, fallbackGrepWalkNode, runShellProcessNode, statPathNode, type ExecOutcome, type ExecProcessOutput, type FileStatInfo }
 
 function parseCsvList(raw: string | undefined): string[] {
   if (!raw) return []
