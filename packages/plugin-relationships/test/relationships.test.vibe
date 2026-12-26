@@ -13,6 +13,7 @@ import {
   relationshipsAction,
   relationshipsContextProvider,
   relationshipsPlugin,
+  GraphStore,
   RelationshipsService,
   resolveIdentity,
   type GraphCacheAdapter,
@@ -153,4 +154,26 @@ it.effect(`Serialize concurrent database graph mutations so neither update is lo
     assert.strictEqual(snap.entities.length, 2)
     assert.strictEqual(snap.revision, 2)
   })
+})
+
+
+it.effect(`Snapshot only the requested tenant's entities, edges, and identities (spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges")`, effect () => {
+  provide makeMemoryGraphStoreLayer() {
+    try addGraphEntity("owner", "ada", "Ada Lovelace")
+    try addGraphEntity("owner", "grace", "Grace Hopper")
+    try addGraphEntity("other", "ada", "Other Ada")
+    try addGraphEntity("other", "grace", "Other Grace")
+    try addGraphRelationship({ edgeSpace: "owner", fromId: "ada", toId: "grace", relation: "knows" })
+    try addGraphRelationship({ edgeSpace: "other", fromId: "ada", toId: "grace", relation: "knows" })
+    try recordGraphIdentity({ tenant: "owner", entity: "ada", identitySource: "email", identityValue: "ada@example.com" })
+    try recordGraphIdentity({ tenant: "other", entity: "ada", identitySource: "email", identityValue: "ada@other.test" })
+    const store = try GraphStore
+    const snap = try store.snapshot("owner")
+    try Effect.try(() => {
+      assert.deepStrictEqual(snap.entities.map((entity) => entity.entityName), ["Ada Lovelace", "Grace Hopper"])
+      assert.deepStrictEqual(snap.edges, [{ edgeSpace: "owner", fromId: "ada", toId: "grace", relation: "knows" }])
+      assert.deepStrictEqual(snap.identities.map((identity) => identity.identityValue), ["ada@example.com"])
+      assert.strictEqual(snap.revision, 8)
+    })
+  }
 })
