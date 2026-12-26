@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { isForegroundReviewType } from "../src/index.vibe"
+
+describe("isForegroundReviewType spelling", () => {
+  it.effect("reads a foreground review type however its spelling names it", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(isForegroundReviewType(" Calendar_Availability "), true)
+      assert.strictEqual(isForegroundReviewType("notes_search"), true)
+      assert.strictEqual(isForegroundReviewType("calendar-availability"), true)
+      assert.strictEqual(isForegroundReviewType("calendar availability"), true)
+      assert.strictEqual(isForegroundReviewType("notes-record"), false)
+      assert.strictEqual(isForegroundReviewType("notes_record"), false)
+    })
+  })
+})
