@@ -1,0 +1,20 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
+import { assert, it } from "@effect/vitest"
+import { loadInboxTriageConfig } from "../src/inbox/config.vibe"
+
+it("a loaded inbox triage config shares no list with the defaults", () => {
+  const loaded = loadInboxTriageConfig()
+  ;(loaded.channels as string[]).push("smoke-signal")
+  ;(loaded.autoReply.senderWhitelist as string[]).push("someone")
+  ;(loaded.triageRules.alwaysUrgent as string[]).push("everything")
+  const reloaded = loadInboxTriageConfig()
+  assert.deepStrictEqual({
+    channels: reloaded.channels,
+    senderWhitelist: reloaded.autoReply.senderWhitelist,
+    alwaysUrgent: reloaded.triageRules.alwaysUrgent,
+  }, {
+    channels: ["discord", "telegram", "imessage", "whatsapp", "gmail", "x_dm"],
+    senderWhitelist: [],
+    alwaysUrgent: [],
+  })
+})
