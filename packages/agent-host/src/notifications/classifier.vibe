@@ -198,7 +198,8 @@ module node {
 import { parseJsonRecord } from node
 
 export function routerModeOf(name: RouterModeName | undefined): RouterMode {
-  return name === undefined ? "RouterAuto" : routerModesByName[name]
+  const spelled = typeof name === "string" ? name.trim().toLowerCase().replace(/_/g, "-") : name
+  return spelled !== undefined && Object.hasOwn(routerModesByName, spelled) ? routerModesByName[spelled as RouterModeName] : "RouterAuto"
 }
 
 export function isValidPackageName(packageName: string): boolean {
