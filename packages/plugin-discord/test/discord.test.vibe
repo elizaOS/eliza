@@ -708,6 +708,7 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
   it.effect("Enforces guild management gates, Admin rejection, templates, slash commands, and pairing rate limits (spec/discord/guildManagement.md, \"Structural guild writes fail closed and Administrator permission is never granted\")", () => effect {
     resetPairRateLimitStateForTesting()
     const createdChannels: string[] = []
+    const permissionEdits: string[] = []
     const backend: ManageableGuildBackend = {
       id: "900000000000000001",
       name: "Test Guild",
@@ -718,7 +719,7 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       createRole: async (input) => ({ id: "role-1", name: input.name }),
       editRole: async (id, patch) => ({ id, name: patch.name ?? "edited" }),
       deleteRole: async () => undefined,
-      editPermissions: async () => undefined,
+      editPermissions: async (channelId, targetId, allow, deny) => { permissionEdits.push(`${channelId}:${targetId}:allow=${allow.join(",")}:deny=${deny.join(",")}`) },
       assignRole: async () => undefined,
       removeRole: async () => undefined,
       createInvite: async () => ({ code: "abc", url: "https://discord.gg/abc" }),
@@ -760,6 +761,34 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       gates: resolveGuildManagementGates({ channels: true }),
       operation: "create_channel",
       name: "ops-alerts",
+      auditReason: "Requested by server owner",
+    }))
+    const conflictingPermissions = try promise(() => executeGuildManagement(backend, {
+      accountId: "default",
+      guildId: backend.id,
+      requesterId: "admin-1",
+      grant,
+      providerAllows: true,
+      gates: resolveGuildManagementGates({ permissions: true }),
+      operation: "edit_permissions",
+      channelId: "222222222222222222",
+      targetId: "333333333333333333",
+      allowPermissions: ["ViewChannel", "SendMessages"],
+      denyPermissions: ["view_channel"],
+      auditReason: "Requested by server owner",
+    }))
+    const allowedPermissions = try promise(() => executeGuildManagement(backend, {
+      accountId: "default",
+      guildId: backend.id,
+      requesterId: "admin-1",
+      grant,
+      providerAllows: true,
+      gates: resolveGuildManagementGates({ permissions: true }),
+      operation: "edit_permissions",
+      channelId: "222222222222222222",
+      targetId: "333333333333333333",
+      allowPermissions: ["ViewChannel"],
+      denyPermissions: ["SendMessages"],
       auditReason: "Requested by server owner",
     }))
     const tplValid = BUILT_IN_GUILD_TEMPLATES.every((t) => validateGuildTemplate(t).valid)
@@ -936,6 +965,10 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       assert.isTrue(permCheck.rejectedAdmin)
       assert.isTrue(allowedCreate.ok)
       assert.deepStrictEqual(createdChannels, ["ops-alerts"])
+      assert.isFalse(conflictingPermissions.ok)
+      assert.strictEqual(conflictingPermissions.error, "DISCORD_CONFLICTING_PERMISSIONS")
+      assert.isTrue(allowedPermissions.ok)
+      assert.deepStrictEqual(permissionEdits, ["222222222222222222:333333333333333333:allow=ViewChannel:deny=SendMessages"])
       assert.isTrue(tplValid)
       assert.strictEqual(dest.serverId, backend.id)
       assert.strictEqual(operationToManagementKind("create_role"), "DiscordManageRoles")
