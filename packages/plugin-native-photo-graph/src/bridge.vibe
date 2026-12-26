@@ -94,9 +94,13 @@ export function filterUnindexedAssetIds(
   return pending
 }
 
+export function boundedGeofenceCap(value: number | undefined): number {
+  return value === undefined || Number.isNaN(value) ? 18 : value
+}
+
 export function selectGeofenceCandidates<
   T extends Pick<PhotoGraphRecord, "id" | "latitude" | "longitude">,
->(places: readonly T[], configuredCap = 18): readonly T[] {
+>(places: readonly T[], configuredCap?: number): readonly T[] {
   const uniqueIds = new Set<string>()
   const eligible: T[] = []
   for (const place of places) {
@@ -105,7 +109,7 @@ export function selectGeofenceCandidates<
     uniqueIds.add(id)
     eligible.push(place)
   }
-  const budget = geofenceBudgetCount(eligible.length, configuredCap)
+  const budget = geofenceBudgetCount(eligible.length, boundedGeofenceCap(configuredCap))
   return eligible.slice(0, budget)
 }
 
@@ -197,10 +201,11 @@ export effect function listUpcomingDeadlines(withinDays = 45, port: PhotoGraphPl
   }))
 }
 
-export effect function armManagedPhotoGraphGeofences(port: PhotoGraphPlugin = PhotoGraph, configuredCap = 18) {
+export effect function armManagedPhotoGraphGeofences(port: PhotoGraphPlugin = PhotoGraph, configuredCap?: number) {
   const saved = try listSavedPlaces(port)
-  const selected = selectGeofenceCandidates(saved.places, configuredCap)
-  const effectiveCap = Math.min(Math.max(0, configuredCap), maxGeofenceRegions)
+  const cap = boundedGeofenceCap(configuredCap)
+  const selected = selectGeofenceCandidates(saved.places, cap)
+  const effectiveCap = Math.min(Math.max(0, cap), maxGeofenceRegions)
   const targetIds = new Set(selected.map((place) => place.id))
   const current = try currentPhotoGraphIndex()
   for (const existingId of current.monitoredRegions) {
