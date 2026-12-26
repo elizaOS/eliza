@@ -154,14 +154,26 @@ export effect function observeGatewayEvents(
     throw new GatewaySessionRefused()
   }
   return try acquireRelease(
-    tryPromise(() => port.addListener("gatewayEvent", (raw) => {
-      const decoded = Schema.decodeUnknownOption(GatewayEventSchema)(raw)
-      if (Option.isNone(decoded)) return
-      const current = runSync(gateway.get())
-      if (mayRouteGatewayRpc(current, endpointId, generation)) {
-        onEvent(decoded.value)
+    effect {
+      const atSubscribe = try gateway.get()
+      if (!mayRouteGatewayRpc(atSubscribe, endpointId, generation)) {
+        throw new GatewaySessionRefused()
       }
-    })),
+      const listener = try tryPromise(() => port.addListener("gatewayEvent", (raw) => {
+        const decoded = Schema.decodeUnknownOption(GatewayEventSchema)(raw)
+        if (Option.isNone(decoded)) return
+        const current = runSync(gateway.get())
+        if (mayRouteGatewayRpc(current, endpointId, generation)) {
+          onEvent(decoded.value)
+        }
+      }))
+      const afterSubscribe = try gateway.get()
+      if (!mayRouteGatewayRpc(afterSubscribe, endpointId, generation)) {
+        tryPromise(() => listener.remove()) catch () => undefined
+        throw new GatewaySessionRefused()
+      }
+      return listener
+    },
     (listener) => effect {
       tryPromise(() => listener.remove()) catch () => undefined
     },
