@@ -1,0 +1,70 @@
+// spec/webSearch/index.md, "A citation needs a usable web destination and a heading"
+import { describe, expect, it } from "@effect/vitest"
+import { Service, type IAgentRuntime } from "@elizaos/core"
+import { searchAuthorizedBrowser } from "../src/index.vibe"
+
+module node {
+  import { AgentRuntime, type IAgentRuntime, type Service } from "@elizaos/core"
+
+  /** @throws {never} */
+  export function makeRedirectRuntime(browserService: Service): IAgentRuntime {
+    const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+    runtime.getCache = async <T,>() => ({ targetId: "chromium-device", profileId: "owner-profile" }) as T
+    runtime.getSetting = () => null
+    runtime.services.set("browser", [browserService])
+    return runtime
+  }
+}
+
+import { makeRedirectRuntime } from node
+
+describe("google redirect destination", () => {
+  it("cites the destination a Google redirect names in its url parameter when q is blank", async () => {
+    class StubBrowserService extends Service {
+      static override serviceType = "browser"
+      override capabilityDescription = "Stub browser dispatcher."
+      override stop(): Promise<void> {
+        return Promise.resolve()
+      }
+      resolveTarget = async () => ({
+        id: "chromium-device",
+        getProfileId: () => "owner-profile",
+        supports: () => true,
+      })
+      execute = async (cmd: { subaction: string; url: string; id?: string }) => {
+        if (cmd.subaction === "open") {
+          return { targetId: "chromium-device", value: { profileId: "owner-profile", result: { id: "42" } } }
+        }
+        return {
+          targetId: "chromium-device",
+          value: {
+            profileId: "owner-profile",
+            result: {
+              id: "42",
+              frames: [
+                {
+                  complete: true,
+                  frameId: 0,
+                  url: "https://www.google.com/search?q=train+schedules",
+                  title: "train schedules - Google Search",
+                  text: "Rail results",
+                  readyState: "complete",
+                  elements: [
+                    { href: "https://www.google.com/url?q=&url=https%3A%2F%2Frail.example%2Ffares", heading: "Rail Fares" },
+                    { href: "https://www.google.com/url?q=%20&url=https%3A%2F%2Frail.example%2Fmap", heading: "Rail Map" },
+                  ],
+                },
+              ],
+            },
+          },
+        }
+      }
+    }
+    const runtime: IAgentRuntime = makeRedirectRuntime(new StubBrowserService())
+    const res = await searchAuthorizedBrowser(runtime, "train schedules")
+    expect(res?.results.map(({ title, url }) => ({ title, url }))).toEqual([
+      { title: "Rail Fares", url: "https://rail.example/fares" },
+      { title: "Rail Map", url: "https://rail.example/map" },
+    ])
+  })
+})
