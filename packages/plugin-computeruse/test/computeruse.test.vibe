@@ -10,6 +10,7 @@ import {
   buildApprovalPromptContent,
   Brain,
   ComputerOperationRefused,
+  ComputerUseApprovalManager,
   ComputerUseService,
   OcrCoordinateGroundingActor,
   QEMUBackend,
@@ -468,6 +469,31 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
       })
     },
   )
+
+  it.effect('A raw approval queue event settles the pending waiter it removes and enqueues nothing untracked (spec/computerUse/approvals.md, "The pending approval queue assigns monotonic ids and cancels pending items when disabled")', () => {
+    effect {
+      const manager = new ComputerUseApprovalManager()
+      const pending = manager.requestApproval("type", { text: "hello" })
+      const rawEnqueue = manager.stepQueue({ type: "enqueueApproval", risk: "Mutating" })
+      const rawOff = manager.stepQueue({ type: "setMode", nextMode: "Off" })
+      const cancelled = try promise(() => pending)
+      const second = new ComputerUseApprovalManager()
+      const secondPending = second.requestApproval("type", { text: "again" })
+      const rawResolve = second.stepQueue({ type: "resolveApproval", approvalId: 1, approved: true })
+      const approved = try promise(() => secondPending)
+      try Effect.try(() => {
+        assert.strictEqual(rawEnqueue.accepted, false)
+        assert.deepStrictEqual(rawOff.state.pendingIds, [])
+        assert.strictEqual(rawOff.accepted, true)
+        assert.deepStrictEqual(
+          [cancelled.approved, cancelled.cancelled, cancelled.mode, manager.getSnapshot().pendingCount, manager.resolveApproval("appr_1", true)],
+          [false, true, "off", 0, null],
+        )
+        assert.strictEqual(rawResolve.accepted, true)
+        assert.deepStrictEqual([approved.approved, approved.cancelled, second.getSnapshot().pendingCount], [true, false, 0])
+      })
+    }
+  })
 
   it.effect('Execute a bounded sequence of desktop actions in a single LLM turn (spec/computerUse/batching.md, "Story: Execute a bounded sequence of desktop actions in a single LLM turn")', () =>
     effect {
