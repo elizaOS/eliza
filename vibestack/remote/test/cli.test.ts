@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { AGENT_GUIDANCE, largestBoat, stoppedToDelete, suggestLimit, turboPassesChrome, withAgentBlock, withShellBlock } from "../cli.ts";
+import { AGENT_GUIDANCE, largestBoat, main, stoppedToDelete, suggestLimit, turboPassesChrome, withAgentBlock, withShellBlock } from "../cli.ts";
 import type { RunRecord } from "../wire.ts";
 
 const GB = 1024 ** 3;
@@ -123,6 +123,30 @@ describe("withShellBlock", () => {
       const said = (shell: string, flag: string) => spawnSync(shell, [flag, `export PATH="${nvm}:$PATH"; pnpm run x`], { env, encoding: "utf8" }).stdout.trim();
       expect(shells.map(([shell, flag]) => said(shell!, flag!))).toEqual(shells.map(() => "shim run x"));
     } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("setup", () => {
+  it("makes a shim it rewrites executable again", async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "vsr-setup-"));
+    const bin = path.join(home, "bin");
+    fs.mkdirSync(bin, { recursive: true });
+    for (const name of ["vibestack-remote", "pnpm", "npx", "pnpx", "vsr"]) {
+      fs.writeFileSync(path.join(bin, name), "# vibestack remote shim\n", { mode: 0o644 });
+      fs.chmodSync(path.join(bin, name), 0o644);
+    }
+    const saved = { ...process.env };
+    Object.assign(process.env, { HOME: home, XDG_DATA_HOME: path.join(home, "share"), VIBESTACK_BIN_DIR: bin, SHELL: "/bin/sh", PATH: "/usr/bin:/bin" });
+    try {
+      expect(await main(["setup"], home)).toBe(0);
+      for (const name of ["vibestack-remote", "pnpm", "npx", "pnpx", "vsr"]) {
+        expect(fs.statSync(path.join(bin, name)).mode & 0o111, name).not.toBe(0);
+      }
+    } finally {
+      for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
+      Object.assign(process.env, saved);
       fs.rmSync(home, { recursive: true, force: true });
     }
   });
