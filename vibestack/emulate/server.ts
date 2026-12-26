@@ -345,12 +345,13 @@ export function sendJson(
   extraHeaders?: Readonly<Record<string, string>>,
 ): void {
   if (res.writableEnded || res.destroyed) return;
+  const payload = JSON.stringify(data);
   res.writeHead(status, {
     ...CORS_HEADERS,
     "content-type": "application/json; charset=utf-8",
     ...extraHeaders,
   });
-  res.end(JSON.stringify(data));
+  res.end(payload);
 }
 
 /** Write an HTML response with CORS headers. */
