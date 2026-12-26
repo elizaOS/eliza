@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { toMedia } from "../src/media/attachments.vibe"
+
+it("Blank attachment text and a fractional size are dropped", () => {
+  const media = toMedia({ url: "https://example.com/a", fileName: "   ", title: "  Report  ", size: 12.5 })
+  assert.strictEqual(media.filename, undefined)
+  assert.strictEqual(media.title, "Report")
+  assert.strictEqual(media.size, undefined)
+  assert.strictEqual(toMedia({ url: "https://example.com/a", size: 12 }).size, 12)
+  const trimmed = toMedia({ url: "https://example.com/a", description: "  Notes  ", text: "  hello  ", size: Number.MAX_SAFE_INTEGER + 1 })
+  assert.strictEqual(trimmed.description, "Notes")
+  assert.strictEqual(trimmed.text, "hello")
+  assert.strictEqual(trimmed.size, undefined)
+})
