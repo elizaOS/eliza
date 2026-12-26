@@ -21,7 +21,7 @@ export function verifyPageFiles(page: string): string[] {
   const files: unknown = JSON.parse(fs.readFileSync(manifest(page), "utf8"));
   const relativeFile = (file: unknown): file is string => typeof file === "string" && !path.win32.parse(file).root
     && !file.includes("\\") && file.split("/").every((part) => part && part !== "." && part !== "..");
-  if (!Array.isArray(files) || !files.every(relativeFile) || !files.includes("index.html")) {
+  if (!Array.isArray(files) || !files.every(relativeFile) || new Set(files).size !== files.length || !files.includes("index.html")) {
     throw new Error("Invalid Studio page build manifest: " + manifest(page));
   }
   const root = fs.realpathSync(page) + path.sep;
