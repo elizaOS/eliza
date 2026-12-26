@@ -1,0 +1,12 @@
+// spec/calendar/managedFeed.md, "The calendar broker's bearer leaves only to its shape check and the authorization header of a broker read"
+import { assert, it } from "@effect/vitest"
+import { Redacted } from "effect"
+import { calendarBrokerBearerWellFormed } from "../src/plugin/broker.egress.vibe"
+
+it("a calendar broker bearer counts however it is padded", () => {
+  assert.strictEqual(calendarBrokerBearerWellFormed(Redacted.make("a".repeat(64)) as never), true)
+  assert.strictEqual(calendarBrokerBearerWellFormed(Redacted.make(`  ${"aB0_-".repeat(12)}aB0-\n`) as never), true)
+  assert.strictEqual(calendarBrokerBearerWellFormed(Redacted.make("a".repeat(63)) as never), false)
+  assert.strictEqual(calendarBrokerBearerWellFormed(Redacted.make(`${"a".repeat(63)}!`) as never), false)
+  assert.strictEqual(calendarBrokerBearerWellFormed(Redacted.make(`${"a".repeat(32)} ${"a".repeat(31)}`) as never), false)
+})
