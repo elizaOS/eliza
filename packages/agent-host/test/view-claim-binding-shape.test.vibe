@@ -1,0 +1,29 @@
+// spec/agent/views.md, "A claim names its request's exact binding and succeeds once"
+import { assert, it } from "@effect/vitest"
+import { viewRoutes } from "../src/views/routes.vibe"
+
+const input = (body: unknown) => ({
+  parameters: new Map<string, string>(),
+  query: new Map<string, string>(),
+  headers: new Map<string, string>([["x-elizaos-client-id", "client-1"]]),
+  body,
+  signal: new AbortController().signal,
+})
+const binding = {
+  requestId: "request-1", viewId: "calendar", viewType: "gui", installationId: "install-1",
+}
+
+it("claims no view binding with fields or identities it does not name", async () => {
+  let claims = 0
+  const views = {
+    prepare: () => Effect.succeed(undefined),
+    claim: () => { claims += 1; return Effect.succeed({ claimed: true }) },
+    answer: () => Effect.succeed(true),
+  }
+  const routes = viewRoutes(views as never)
+  const claim = routes.find((route) => route.path === "/api/views/interact-claim")!
+  const extra = await claim.handler(input({ ...binding, role: "owner" })) as { status: number }
+  const blank = await claim.handler(input({ ...binding, viewId: "   " })) as { status: number }
+  const exact = await claim.handler(input(binding)) as { status: number }
+  assert.deepStrictEqual([extra.status, blank.status, exact.status, claims], [400, 400, 200, 1])
+})

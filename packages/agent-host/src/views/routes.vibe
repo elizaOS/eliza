@@ -4,7 +4,7 @@ import { replyOf, type ViewBinding, type ViewHost } from "./host.vibe"
 
 const ClientId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._-]{1,128}$/))
 const RequestId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._:-]{1,128}$/))
-const Identity = Schema.String.check(Schema.isMinLength(1))
+const Identity = Schema.String.check(Schema.isPattern(/\S/))
 
 const PrepareBody = Schema.Struct({
   clientId: Schema.optionalKey(Schema.String),
@@ -32,8 +32,8 @@ const ResultBody = Schema.Struct({
 })
 
 const prepareBody = Schema.decodeUnknownOption(PrepareBody, { onExcessProperty: "error" })
-const claimBody = Schema.decodeUnknownOption(ClaimBody)
-const resultBody = Schema.decodeUnknownOption(ResultBody)
+const claimBody = Schema.decodeUnknownOption(ClaimBody, { onExcessProperty: "error" })
+const resultBody = Schema.decodeUnknownOption(ResultBody, { onExcessProperty: "error" })
 const clientIdOf = Schema.decodeUnknownOption(ClientId)
 
 const failure = (status: number, error: string) => ({ status, body: { error } })
