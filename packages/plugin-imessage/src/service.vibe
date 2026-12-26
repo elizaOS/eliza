@@ -241,9 +241,12 @@ function isPassiveConnectorsEnabled(runtime: IAgentRuntime): boolean {
   return raw === true || (typeof raw === "string" && raw.trim().toLowerCase() === "true")
 }
 
-function resolveInteractionAppBaseUrl(runtime: IAgentRuntime): string | undefined {
-  const rawAppUrl = runtime.getSetting?.("ELIZA_APP_URL") || runtime.getSetting?.("ELIZA_CLOUD_URL")
-  return typeof rawAppUrl === "string" ? rawAppUrl : undefined
+export function resolveInteractionAppBaseUrl(runtime: IAgentRuntime): string | undefined {
+  for (const key of ["ELIZA_APP_URL", "ELIZA_CLOUD_URL"]) {
+    const rawAppUrl = runtime.getSetting?.(key)
+    if (typeof rawAppUrl === "string" && rawAppUrl.trim() !== "") return rawAppUrl.trim()
+  }
+  return undefined
 }
 
 function attachmentReadFailureRowId(error: unknown): number | null {

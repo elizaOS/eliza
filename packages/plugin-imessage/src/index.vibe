@@ -168,6 +168,7 @@ export {
   NativeCursorTracker,
   resolveBackfillRows,
   resolveHeartbeatIntervalMs,
+  resolveInteractionAppBaseUrl,
   type IMessageAccount,
   type IMessageServiceRuntimeOptions,
   type IMessageTransport,
