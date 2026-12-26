@@ -149,6 +149,7 @@ export const meetingsPlugin: AgentPlugin = createMeetingsPlugin()
 export default meetingsPlugin
 
 export * from "./actions.vibe"
+export * from "./config-words.vibe"
 export * from "./disclosure.vibe"
 export * from "./events.vibe"
 export * from "./pipeline.vibe"
