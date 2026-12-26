@@ -1,0 +1,24 @@
+// spec/core/protocols.md, "A store holds only values of the version it declares"
+import { assert, describe, it } from "@effect/vitest"
+import { readDurableConversationChatMarker } from "../src/conversation-chat-marker.vibe"
+
+describe("readDurableConversationChatMarker", () => {
+  it("reads an uppercase hex fingerprint as the digest it names", () => {
+    const marker = readDurableConversationChatMarker({
+      version: 1,
+      scope: "scope-1",
+      clientMessageId: "message-1",
+      fingerprint: "AB".repeat(32),
+    })
+    assert.strictEqual(marker?.fingerprint, "ab".repeat(32))
+    assert.strictEqual(
+      readDurableConversationChatMarker({
+        version: 1,
+        scope: "scope-1",
+        clientMessageId: "message-1",
+        fingerprint: "g".repeat(64),
+      }),
+      null,
+    )
+  })
+})

@@ -47,7 +47,7 @@ export function readDurableConversationChatMarker(
     || normalizeChatIdempotencyKey(record.clientMessageId)
       !== record.clientMessageId
     || typeof record.fingerprint !== "string"
-    || !/^[a-f0-9]{64}$/.test(record.fingerprint)
+    || !/^[a-fA-F0-9]{64}$/.test(record.fingerprint)
     || (record.outcomeJson !== undefined
       && typeof record.outcomeJson !== "string")
     || (record.replyRecoveryJson !== undefined
@@ -59,7 +59,7 @@ export function readDurableConversationChatMarker(
     version: 1,
     scope: record.scope,
     clientMessageId: record.clientMessageId,
-    fingerprint: record.fingerprint,
+    fingerprint: record.fingerprint.toLowerCase(),
     ...(typeof record.outcomeJson === "string"
       ? { outcomeJson: record.outcomeJson }
       : {}),
