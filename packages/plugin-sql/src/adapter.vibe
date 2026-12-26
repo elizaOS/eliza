@@ -1359,8 +1359,9 @@ module node {
         : scored
       const offset = params.offset ?? 0
       const limit = params.count ?? params.limit
-      const sliced = readable.slice(offset, limit === undefined ? undefined : offset + limit)
-      return rerankMemories(params.query, sliced).map((m) => (params.includeEmbedding === false ? { ...m, embedding: undefined } : m))
+      const reranked = rerankMemories(params.query, readable)
+      const sliced = reranked.slice(offset, limit === undefined ? undefined : offset + limit)
+      return sliced.map((m) => (params.includeEmbedding === false ? { ...m, embedding: undefined } : m))
     }
 
     async searchMessages(params: Parameters<IDatabaseAdapter["searchMessages"]>[0]): Promise<MessageSearchHit[]> {
