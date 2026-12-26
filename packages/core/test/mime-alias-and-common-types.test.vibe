@@ -1,0 +1,33 @@
+// spec/core/media.md, "Story: Infer media type with the established precedence"
+import { assert, it } from "@effect/vitest"
+import { detectMimePromise, extensionForMime, getFileExtension } from "../src/media/mime.vibe"
+
+it("MIME lookup canonicalizes aliases, knows common media types, and reads the extension as written (spec/core/media.md, \"Story: Infer media type with the established precedence\")", async () => {
+  assert.strictEqual(extensionForMime("image/jpg"), ".jpg")
+  assert.strictEqual(extensionForMime("image/x-png; charset=binary"), ".png")
+  assert.strictEqual(extensionForMime("audio/mp3"), ".mp3")
+  assert.strictEqual(extensionForMime("audio/x-wav"), ".wav")
+  assert.strictEqual(extensionForMime("application/x-zip-compressed"), ".zip")
+  assert.strictEqual(extensionForMime("image/svg+xml"), ".svg")
+  assert.strictEqual(extensionForMime("video/webm"), ".webm")
+  assert.strictEqual(extensionForMime("video/mpeg"), ".mpeg")
+
+  assert.strictEqual(getFileExtension("/uploads/photo.png/"), ".png")
+  assert.strictEqual(getFileExtension("/uploads/photo.png "), ".png")
+  assert.strictEqual(getFileExtension("/uploads/photo%2Epng"), ".png")
+  assert.strictEqual(getFileExtension("archive.tar."), ".tar")
+  assert.strictEqual(getFileExtension("/uploads/.env"), undefined)
+  assert.strictEqual(getFileExtension("/uploads/photo#1.png"), ".png")
+
+  assert.strictEqual(await detectMimePromise({ headerMime: "image/jpg" }), "image/jpeg")
+  assert.strictEqual(await detectMimePromise({ filePath: "/uploads/song.wav" }), "audio/wav")
+  assert.strictEqual(await detectMimePromise({ filePath: "/uploads/icon.svg" }), "image/svg+xml")
+  assert.strictEqual(await detectMimePromise({ filePath: "/uploads/page.htm" }), "text/html")
+  assert.strictEqual(
+    await detectMimePromise({
+      headerMime: "application/x-zip-compressed",
+      filePath: "/uploads/report.docx",
+    }),
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  )
+})
