@@ -299,6 +299,35 @@ pure def lawEqual(x: Choice): bool = x == x
     expect(count).not.toMatch(/\.clone\(|\.collect/);
   });
 
+  it("lets the outer spread win when a matched Rust variant field is spread twice", async () => {
+    const root = makeTempDir("vs-rust-twice-");
+    const specs = readSpecs(root, { "spec/twice.md": `# Twice
+
+## Rules
+
+### Twice state
+
+\`\`\`quint
+type Action = Deposit({ note: str }) | Reset
+type State = { balance: int, last: Action }
+pure val initial: State = { balance: 0, last: Deposit({ note: "seed" }) }
+pure def alwaysNonNeg(s: State): bool = s.balance >= 0
+pure def canBump(s: State): bool = true
+pure def bump(s: State): State = { ...s, balance: s.balance + 1 }
+pure def rename(a: Action): Action = match a {
+  | Deposit(d) => Deposit({ ...{ ...d, note: "inner" }, note: "outer" })
+  | Reset => Reset
+}
+\`\`\`
+` });
+    const models = await compileSpecs(specs);
+    const emitted = emitRustOwner({ root, ownerDir: root, namespace: "twice", owner: makeRustOwnerConfig(), specs, models, needed: ["twice"] });
+    const twice = emitted.files.find((f) => f.path === "src/twice.rs")!.content;
+    const rename = twice.split("pub fn rename(")[1].split("\n}")[0];
+    expect(rename).toContain('note: alloc::string::String::from("outer")');
+    expect(rename).not.toContain('"inner"');
+  });
+
   it.concurrent("emits a #![no_std] #![forbid(unsafe_code)] crate passing cargo check, clippy, replay + wire roundtrip, and security/numeric tests", async () => {
     const { root, orderSpec, models, owner, emitted } = await emitOrderFixture("vs-rust-order-", "acme-orders");
 
