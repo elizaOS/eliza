@@ -828,6 +828,16 @@ it.effect(`Redact non-system inference text, retry only current quota refusals w
     { send: () => Effect.succeed({ kind: "ok", message: "{}" }) },
   )
 
+  const emptySession = try makeInferenceSession()
+  let emptySent = false
+  const emptyOutcome = try emptySession.execute(
+    5,
+    () => Effect.succeed({ routeId: 1, endpoint: "https://api.example/v1", credential: "acct-token-1" }),
+    [],
+    { isCancelled: () => Effect.succeed(false), isCurrent: () => Effect.succeed(true) },
+    { send: () => Effect.sync(() => { emptySent = true; return { kind: "ok", message: "{}" } }) },
+  )
+
   try Effect.try(() => {
     assert.strictEqual(accountReads, 1)
     assert.strictEqual(outcome.result, "AcceptedObject")
@@ -844,6 +854,9 @@ it.effect(`Redact non-system inference text, retry only current quota refusals w
     assert.isFalse(cycleSent)
     assert.strictEqual(cycleOutcome.state.phase, "Unprepared")
     assert.strictEqual(noCredOutcome.state.phase, "Unprepared")
+    assert.isFalse(emptySent)
+    assert.isUndefined(emptyOutcome.prepared)
+    assert.strictEqual(emptyOutcome.state.phase, "Unprepared")
   })
 })
 

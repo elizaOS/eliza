@@ -79,6 +79,7 @@ export effect function makeInferenceSession(start: InferenceState = Inf.initial)
     messages: readonly InferenceMessagePart[],
     redaction: RedactionContext = {},
   ): (PreparedInferencePayload | undefined)!! {
+    if (messages.length === 0) return undefined
     const accountRoute = route !== undefined && route.credential.trim().length > 0 && route.endpoint.trim().length > 0 ? route.routeId : 0
     const preparedMessages: Array<{ readonly role: InferenceMessagePart["role"]; readonly content: unknown }> = []
     let dominantKind: InferenceContentKind = "SystemText"
