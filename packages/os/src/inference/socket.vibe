@@ -56,6 +56,7 @@ module node {
     connection.once("error", evict)
     connection.once("close", evict)
     connection.once("end", evict)
+    connection.once("data", evict)
     connection.unref()
     idleConnections.set(key, connection)
   }
@@ -79,6 +80,7 @@ module node {
       let headerBytes = 0
       let responseLength: number | undefined
       let received = 0
+      let surplus = false
       let settled = false
       const cleanupListeners = () => {
         signal?.removeEventListener("abort", abort)
@@ -94,7 +96,7 @@ module node {
         parts.length = 0
         cleanupListeners()
         if (fail === undefined && !retry) {
-          if (keepAlive) releaseIdleConnection(key, connection)
+          if (keepAlive && !surplus) releaseIdleConnection(key, connection)
           else connection.destroy()
           resolve({ value })
           return
@@ -118,7 +120,9 @@ module node {
           if (responseLength <= 0) return finish(new HostUnreachable("the host answered an empty frame"))
           if (responseLength > MAX_FRAME_BYTES) return finish(new HostUnreachable("the host answered an oversized frame"))
         }
-        const part = chunk.subarray(offset, offset + responseLength - received)
+        const wanted = responseLength - received
+        if (chunk.length > offset + wanted) surplus = true
+        const part = chunk.subarray(offset, offset + wanted)
         if (part.length > 0) {
           parts.push(part)
           received += part.length
