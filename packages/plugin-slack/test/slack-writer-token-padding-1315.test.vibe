@@ -1,0 +1,11 @@
+// spec/slack/index.md, "The bot and app tokens leave only to the Slack clients the connector opens"
+import { assert, it } from "@effect/vitest"
+import { Redacted } from "effect"
+import { slackWriter } from "../src/clients.egress.vibe"
+
+it("a slack writer opens however its token is padded", () => {
+  const padded = slackWriter(Redacted.make("  xoxb-123\n") as never, {})
+  assert.strictEqual((padded as { token?: string }).token, "xoxb-123")
+  const ordinary = slackWriter(Redacted.make("xoxb-456") as never, null as never)
+  assert.strictEqual((ordinary as { token?: string }).token, "xoxb-456")
+})
