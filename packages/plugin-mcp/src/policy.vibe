@@ -84,9 +84,36 @@ export function isAllowedStdioCommand(command: string, allowedCommands: readonly
   return allowedCommands.some((allowed) => normalizeMcpCommand(allowed) === normalized)
 }
 
-function findBlockedFlag(args: readonly string[], blockedFlags: ReadonlySet<string>): string | undefined {
+// Options whose next argument is a value, not the script entry: a value that
+// merely looks like a script (e.g. --env-file prod.js) must not end the scan
+// before a later blocked flag such as -e.
+const VALUE_TAKING_OPTIONS = new Set([
+  "--build-snapshot-config", "--check-hash-based-pycs", "--conditions", "-C", "--cpu-prof-dir", "--cpu-prof-interval",
+  "--cpu-prof-name", "--diagnostic-dir", "--env-file", "--env-file-if-exists", "--experimental-policy", "--heap-prof-dir",
+  "--heap-prof-interval", "--heap-prof-name", "--icu-data-dir", "--import", "--input-type", "--inspect-port", "--loader",
+  "--max-http-header-size", "--max-old-space-size", "--max-semi-space-size", "--openssl-config", "--policy-integrity",
+  "--redirect-warnings", "--require", "-r", "--snapshot-blob", "--stack-trace-limit", "--test-concurrency",
+  "--test-name-pattern", "--test-reporter", "--test-reporter-destination", "--test-shard", "--test-skip-pattern",
+  "--test-timeout", "--title", "--tls-cipher-list", "--tls-keylog", "--trace-event-categories",
+  "--trace-event-file-pattern", "--v8-pool-size", "--watch-path", "-W", "-X",
+])
+
+function findBlockedFlag(args: readonly string[], blockedFlags: ReadonlySet<string>, scriptEntry: boolean): string | undefined {
+  let entrySeen = false
+  let previous = ""
   for (const arg of args) {
     const trimmed = arg.trim()
+    if (entrySeen) break
+    // Only a bare positional is the script entry: option values (separate or
+    // flag=value) that look like a script do not count.
+    const isOptionValue = VALUE_TAKING_OPTIONS.has(previous)
+    if (
+      scriptEntry &&
+      !isOptionValue &&
+      (trimmed === "--" || previous === "-m" || (!trimmed.startsWith("-") && /\.(?:[cm]?[jt]s|py)$/iu.test(trimmed)))
+    )
+      entrySeen = true
+    previous = trimmed
     for (const flag of blockedFlags) {
       if (trimmed === flag || trimmed.startsWith(`${flag}=`)) return flag
       if (/^-[A-Za-z]$/.test(flag) && trimmed.startsWith(flag) && trimmed.length > flag.length) return flag
@@ -110,7 +137,7 @@ export function validateStdioArgs(command: string, args: readonly string[]): str
   const normalized = normalizeMcpCommand(command)
   const blockedFlags = BLOCKED_FLAGS_BY_COMMAND[normalized]
   if (blockedFlags !== undefined) {
-    const matched = findBlockedFlag(args, blockedFlags)
+    const matched = findBlockedFlag(args, blockedFlags, normalized === "node" || normalized === "python" || normalized === "python3")
     if (matched !== undefined) return `stdio argument flag "${matched}" is blocked for "${normalized}"`
   }
   const blockedPositional = BLOCKED_FIRST_POSITIONAL_BY_COMMAND[normalized]
