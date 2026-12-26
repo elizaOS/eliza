@@ -1,0 +1,24 @@
+// spec/agentOrchestrator/sessionAdmission.md, "Story: Admit coding agent sessions within concurrency and disk limits"
+import { assert, it } from "@effect/vitest"
+import { answerAcpPermission } from "../src/acp.vibe"
+
+const alwaysOnly = { options: [
+  { optionId: "always", name: "Allow always", kind: "allow_always" },
+  { optionId: "never", name: "Reject always", kind: "reject_always" },
+] }
+const onceAndAlways = { options: [
+  { optionId: "always", name: "Allow always", kind: "allow_always" },
+  { optionId: "once", name: "Allow once", kind: "allow_once" },
+  { optionId: "never", name: "Reject always", kind: "reject_always" },
+  { optionId: "no", name: "Reject once", kind: "reject_once" },
+] }
+
+it('An ACP permission offering only always options is answered by preset, and a once option still wins when offered (spec/agentOrchestrator/sessionAdmission.md, "Story: Admit coding agent sessions within concurrency and disk limits")', () => {
+  assert.deepStrictEqual(answerAcpPermission("autonomous", alwaysOnly), { outcome: { outcome: "selected", optionId: "always" } })
+  assert.deepStrictEqual(answerAcpPermission("permissive", alwaysOnly), { outcome: { outcome: "selected", optionId: "always" } })
+  assert.deepStrictEqual(answerAcpPermission("standard", alwaysOnly), { outcome: { outcome: "selected", optionId: "never" } })
+  assert.deepStrictEqual(answerAcpPermission("readonly", alwaysOnly), { outcome: { outcome: "selected", optionId: "never" } })
+  assert.deepStrictEqual(answerAcpPermission("autonomous", onceAndAlways), { outcome: { outcome: "selected", optionId: "once" } })
+  assert.deepStrictEqual(answerAcpPermission("standard", onceAndAlways), { outcome: { outcome: "selected", optionId: "no" } })
+  assert.deepStrictEqual(answerAcpPermission("autonomous", { options: [] }), { outcome: { outcome: "cancelled" } })
+})
