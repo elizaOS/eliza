@@ -1,0 +1,42 @@
+// spec/core/events.md, "Each emission captures its payload and allocates the next run sequence"; spec/core/events.md, "Heartbeat snapshots use an explicit indicator before the default"
+import { assert, it } from "@effect/vitest"
+import { AgentEventService } from "../src/services/agent-event.vibe"
+
+it("one listener cannot rewrite the event later listeners, the heartbeat snapshot, or the run context see (spec/core/events.md, \"Each emission captures its payload and allocates the next run sequence\")", () => {
+  const service = new AgentEventService({ reportError: () => undefined } as never)
+  service.registerRunContext("run-1", { sessionKey: "session-a" })
+  const context = service.getRunContext("run-1")
+  assert.ok(context)
+  if (context) context.sessionKey = "session-b"
+  assert.strictEqual(service.getRunContext("run-1")?.sessionKey, "session-a")
+
+  const seenSeq: number[] = []
+  service.subscribe((event) => {
+    event.seq = 999
+    event.sessionKey = "session-b"
+  })
+  service.subscribe((event) => {
+    seenSeq.push(event.seq)
+    assert.strictEqual(event.sessionKey, "session-a")
+  })
+  service.emit({ runId: "run-1", stream: "lifecycle", data: { type: "run_start" } })
+  assert.deepStrictEqual(seenSeq, [1])
+  assert.strictEqual(service.getCurrentSeq("run-1"), 1)
+
+  const seenStatus: string[] = []
+  service.subscribeHeartbeat((event) => {
+    event.status = "failed"
+    event.indicatorType = "error"
+  })
+  service.subscribeHeartbeat((event) => {
+    seenStatus.push(event.status)
+    assert.strictEqual(event.indicatorType, "ok")
+  })
+  service.emitHeartbeat({ status: "ok-empty" })
+  assert.deepStrictEqual(seenStatus, ["ok-empty"])
+  const snapshot = service.getLastHeartbeat()
+  assert.strictEqual(snapshot?.status, "ok-empty")
+  assert.strictEqual(snapshot?.indicatorType, "ok")
+  if (snapshot) snapshot.status = "failed"
+  assert.strictEqual(service.getLastHeartbeat()?.status, "ok-empty")
+})
