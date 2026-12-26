@@ -58,8 +58,8 @@ module node {
       args: [],
       cwd,
       env: {
-        ...(codexHome ? { CODEX_HOME: codexHome } : {}),
         ...(opts.extraEnv ?? {}),
+        ...(codexHome ? { CODEX_HOME: codexHome } : {}),
       },
       label: "codex · interactive",
       kind: "codex",
@@ -85,7 +85,7 @@ module node {
     for (const dir of pathValue.split(path.delimiter)) {
       if (!dir) continue
       const candidate = path.join(dir, binName)
-      if (exists(candidate)) return candidate
+      if (exists(candidate)) return path.resolve(candidate)
     }
     throw new Error(
       `Could not locate the ${binName} CLI on PATH. Install it (${installHint}) or set ${overrideKey} to its absolute path.`,
