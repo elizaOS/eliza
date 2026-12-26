@@ -52,6 +52,13 @@ interface MutationOwner {
 
 type MemoryPatch = Partial<Memory> & { id: UUID; metadata?: MemoryMetadata }
 
+// eslint-disable-next-line no-control-regex
+export function memoryTableText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+
+
 function invalidate(host: RuntimeDataMutationsHost, kind: MutationKind, roomIds: readonly UUID[]): void {
   const plan = cachePlan(kind)
   if (plan.entities) host.invalidateTurnEntityDetails()
@@ -139,7 +146,7 @@ effect function upsertMemories(
   const messageIds: UUID[] = []
   const messageRoomIds = new Set<UUID>()
   for (const { memory, tableName } of memories) {
-    if (tableName !== "messages") continue
+    if (memoryTableText(tableName) !== "messages") continue
     messageRoomIds.add(memory.roomId)
     if (memory.id) {
       messages.push(memory as Memory & { id: UUID })
@@ -171,7 +178,7 @@ effect function createMemories(
           },
         })),
       ),
-    () => memories.filter((entry) => entry.tableName === "messages" && entry.memory.roomId).map((entry) => entry.memory.roomId),
+    () => memories.filter((entry) => memoryTableText(entry.tableName) === "messages" && entry.memory.roomId).map((entry) => entry.memory.roomId),
   )
 }
 
@@ -439,13 +446,13 @@ effect function createMemory(
   const stored = redactMemoryText(owner.host, { ...memory, agentId: memory.agentId ?? owner.runtime.agentId })
   const insert = foreign(() => owner.runtime.adapter.createMemories([{ memory: stored, tableName, unique }]))
   let ids: UUID[]
-  if (tableName === "facts") {
+  if (memoryTableText(tableName) === "facts") {
     const outcome = try writeFact(owner, stored, insert)
     if (!Array.isArray(outcome)) return outcome
     ids = outcome
   } else ids = try insert
 
-  if (tableName === "messages" && stored.roomId) {
+  if (memoryTableText(tableName) === "messages" && stored.roomId) {
     invalidate(owner.host, "MessageCreate", [stored.roomId])
   }
   const memoryId = ids[0]
