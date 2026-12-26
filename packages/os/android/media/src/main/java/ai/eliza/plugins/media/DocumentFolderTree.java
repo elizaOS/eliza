@@ -471,7 +471,7 @@ public final class DocumentFolderTree {
     boolean open = move || root() != null;
     for (int i = 0; i < count; i++) {
       JSONObject request = items.optJSONObject(i);
-      ids[i] = request == null ? "" : request.optString("id", "");
+      ids[i] = opt(request, "id");
       FolderSession.Entry<Uri> item = open && seen.add(ids[i]) ? session.get(ids[i]) : null;
       resolved.add(item);
       parents.add(move && item != null ? session.get(item.parent) : null);
@@ -483,7 +483,7 @@ public final class DocumentFolderTree {
     for (int i = 0; i < count && !expired; i++) {
       JSONObject request = items.optJSONObject(i);
       String id = ids[i];
-      String expected = request == null ? "" : request.optString("expectedRevision", "");
+      String expected = opt(request, "expectedRevision");
       if (!seen.add(id)) {
         outcomes.put(outcome(id, "unsupported", "Duplicate selection."));
         continue;
@@ -598,6 +598,11 @@ public final class DocumentFolderTree {
     return out;
   }
 
+  /** An explicit null field reads as absent (empty), never the word null. */
+  static String opt(JSONObject request, String key) {
+    return request == null || request.isNull(key) ? "" : request.optString(key, "");
+  }
+
   /**
    * One share sheet for 1-100 listed files. Folders and changed items are skipped and reported;
    * nothing is sent until the owner picks an app.
@@ -610,14 +615,14 @@ public final class DocumentFolderTree {
     Set<String> types = new HashSet<>();
     for (int i = 0; i < items.length(); i++) {
       JSONObject request = items.optJSONObject(i);
-      String id = request == null ? "" : request.optString("id", "");
+      String id = opt(request, "id");
       FolderSession.Entry<Uri> item = entry(id);
       if (item == null) {
         outcomes.put(outcome(id, missing(), "Reload this folder."));
         continue;
       }
       JSObject info = describe(item);
-      if (!current(info, request.optString("expectedRevision", ""))) {
+      if (!current(info, opt(request, "expectedRevision"))) {
         outcomes.put(outcome(id, "conflict", "Changed since it was listed."));
         continue;
       }
