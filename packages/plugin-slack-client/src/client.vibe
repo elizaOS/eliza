@@ -7,6 +7,7 @@ import {
   type SlackRunCommandRequest, type SlackSearchPage, type SlackSectionName, type SlackSendOutcome, type SlackSendRequest, type SlackSignInRequest, type SlackSignInStart,
   type SlackUploadFileRequest, type SlackUploadedFileView, type SlackUserView,
 } from "./wire.schema.vibe"
+import { readSlackExactIdentifierWord, readSlackIdentifierWord, slackIdentifierRefused } from "./identifier-words.vibe"
 
 export error SlackAgentFailed { status: number; code: string; message: string }
 
@@ -76,42 +77,181 @@ export function slackAgent(connection: SlackAgentConnection, http: Layer.Layer<H
       return try exchange
     }
   }
-  const account = (accountId: string) => `/api/slack/accounts/${piece(accountId)}`
-  const conversation = (accountId: string, channel: string) => `${account(accountId)}/conversations/${piece(channel)}`
+  const invalidIdentifier = () => Effect.fail(new SlackAgentFailed({ status: 0, code: "SLACK_INVALID_IDENTIFIER", message: "The Slack identifier could not be read." }))
+  const account = (accountId: string) => {
+    const id = readSlackIdentifierWord(accountId)
+    return id === undefined ? undefined : `/api/slack/accounts/${piece(id)}`
+  }
+  const conversation = (accountId: string, channel: string) => {
+    const base = account(accountId)
+    const channelId = readSlackIdentifierWord(channel)
+    return base === undefined || channelId === undefined ? undefined : `${base}/conversations/${piece(channelId)}`
+  }
+  const optionalId = (value: string | undefined): string | undefined | null =>
+    value === undefined ? undefined : slackIdentifierRefused(value) ? null : readSlackIdentifierWord(value)
   return {
     accounts: () => call("GET", "/api/slack/accounts", SlackAccountsWire),
     startSignIn: (request) => call("POST", "/api/slack/oauth/start", SlackSignInStartWire, request),
     finishSignIn: (code, state) => call("POST", "/api/slack/oauth/complete", SlackAccountWire, { code, state }),
-    signOut: (accountId) => Effect.map(call("POST", `${account(accountId)}/sign-out`, SlackSignedOutWire), (answer) => answer.revoked),
-    conversations: (accountId, section, search, cursor) => call("GET", `${account(accountId)}/conversations${query({ section, query: search, cursor })}`, SlackConversationsWire),
-    info: (accountId, channel) => call("GET", `${conversation(accountId, channel)}/info`, SlackConversationWire),
-    history: (accountId, channel, cursor) => call("GET", `${conversation(accountId, channel)}/history${query({ cursor })}`, SlackMessagesWire),
-    replies: (accountId, channel, thread, cursor) => call("GET", `${conversation(accountId, channel)}/replies${query({ thread, cursor })}`, SlackMessagesWire),
-    markRead: (accountId, channel, ts) => Effect.asVoid(call("POST", `${conversation(accountId, channel)}/mark`, Done, { ts })),
-    mute: (accountId, channel, muted) => Effect.asVoid(call("POST", `${conversation(accountId, channel)}/mute`, Done, { muted })),
-    users: (accountId, search) => Effect.map(call("GET", `${account(accountId)}/users${query({ query: search })}`, SlackUsersWire), (page) => page.users),
-    openDirect: (accountId, user) => Effect.map(call("POST", `${account(accountId)}/direct`, SlackOpenedWire, { user }), (opened) => opened.channel),
-    send: (accountId, request) => call("POST", `${account(accountId)}/messages`, SlackSendOutcomeWire, request),
-    uploadFile: (accountId, channelId, request) => call("POST", `${account(accountId)}/channels/${piece(channelId)}/files`, SlackUploadedFileWire, request),
-    edit: (accountId, channel, ts, text) => Effect.asVoid(call("POST", `${account(accountId)}/messages/edit`, Done, { channel, ts, text })),
-    remove: (accountId, channel, ts) => Effect.asVoid(call("POST", `${account(accountId)}/messages/delete`, Done, { channel, ts })),
-    react: (accountId, channel, ts, name, add) => Effect.asVoid(call("POST", `${account(accountId)}/reactions`, Done, { channel, ts, name, add })),
-    search: (accountId, search, page) => call("GET", `${account(accountId)}/search${query({ query: search, page: page === undefined ? undefined : String(page) })}`, SlackSearchWire),
-    commands: (accountId) => Effect.map(call("GET", `${account(accountId)}/commands`, SlackCommandsWire), (listed) => listed.commands),
-    runCommand: (accountId, request) => call("POST", `${account(accountId)}/commands`, SlackCommandResultWire, request),
+    signOut: (accountId) => {
+      const base = account(accountId)
+      return base === undefined ? invalidIdentifier() : Effect.map(call("POST", `${base}/sign-out`, SlackSignedOutWire), (answer) => answer.revoked)
+    },
+    conversations: (accountId, section, search, cursor) => {
+      const base = account(accountId)
+      const cursorId = optionalId(cursor)
+      return base === undefined || cursorId === null
+        ? invalidIdentifier()
+        : call("GET", `${base}/conversations${query({ section, query: search, cursor: cursorId })}`, SlackConversationsWire)
+    },
+    info: (accountId, channel) => {
+      const base = conversation(accountId, channel)
+      return base === undefined ? invalidIdentifier() : call("GET", `${base}/info`, SlackConversationWire)
+    },
+    history: (accountId, channel, cursor) => {
+      const base = conversation(accountId, channel)
+      const cursorId = optionalId(cursor)
+      return base === undefined || cursorId === null
+        ? invalidIdentifier()
+        : call("GET", `${base}/history${query({ cursor: cursorId })}`, SlackMessagesWire)
+    },
+    replies: (accountId, channel, thread, cursor) => {
+      const base = conversation(accountId, channel)
+      const threadId = readSlackIdentifierWord(thread)
+      const cursorId = optionalId(cursor)
+      return base === undefined || threadId === undefined || cursorId === null
+        ? invalidIdentifier()
+        : call("GET", `${base}/replies${query({ thread: threadId, cursor: cursorId })}`, SlackMessagesWire)
+    },
+    markRead: (accountId, channel, ts) => {
+      const base = conversation(accountId, channel)
+      const tsId = readSlackIdentifierWord(ts)
+      return base === undefined || tsId === undefined
+        ? invalidIdentifier()
+        : Effect.asVoid(call("POST", `${base}/mark`, Done, { ts: tsId }))
+    },
+    mute: (accountId, channel, muted) => {
+      const base = conversation(accountId, channel)
+      return base === undefined ? invalidIdentifier() : Effect.asVoid(call("POST", `${base}/mute`, Done, { muted }))
+    },
+    users: (accountId, search) => {
+      const base = account(accountId)
+      return base === undefined
+        ? invalidIdentifier()
+        : Effect.map(call("GET", `${base}/users${query({ query: search })}`, SlackUsersWire), (page) => page.users)
+    },
+    openDirect: (accountId, user) => {
+      const base = account(accountId)
+      const userId = readSlackIdentifierWord(user)
+      return base === undefined || userId === undefined
+        ? invalidIdentifier()
+        : Effect.map(call("POST", `${base}/direct`, SlackOpenedWire, { user: userId }), (opened) => opened.channel)
+    },
+    send: (accountId, request) => {
+      const base = account(accountId)
+      const channelId = readSlackIdentifierWord(request.channel)
+      const threadId = optionalId(request.threadTs)
+      return base === undefined || channelId === undefined || threadId === null
+        ? invalidIdentifier()
+        : call("POST", `${base}/messages`, SlackSendOutcomeWire, { ...request, channel: channelId, threadTs: threadId })
+    },
+    uploadFile: (accountId, channelId, request) => {
+      const base = account(accountId)
+      const channel = readSlackIdentifierWord(channelId)
+      const threadId = optionalId(request.threadTs)
+      return base === undefined || channel === undefined || threadId === null
+        ? invalidIdentifier()
+        : call("POST", `${base}/channels/${piece(channel)}/files`, SlackUploadedFileWire, { ...request, threadTs: threadId })
+    },
+    edit: (accountId, channel, ts, text) => {
+      const base = account(accountId)
+      const channelId = readSlackIdentifierWord(channel)
+      const tsId = readSlackIdentifierWord(ts)
+      return base === undefined || channelId === undefined || tsId === undefined
+        ? invalidIdentifier()
+        : Effect.asVoid(call("POST", `${base}/messages/edit`, Done, { channel: channelId, ts: tsId, text }))
+    },
+    remove: (accountId, channel, ts) => {
+      const base = account(accountId)
+      const channelId = readSlackIdentifierWord(channel)
+      const tsId = readSlackIdentifierWord(ts)
+      return base === undefined || channelId === undefined || tsId === undefined
+        ? invalidIdentifier()
+        : Effect.asVoid(call("POST", `${base}/messages/delete`, Done, { channel: channelId, ts: tsId }))
+    },
+    react: (accountId, channel, ts, name, add) => {
+      const base = account(accountId)
+      const channelId = readSlackIdentifierWord(channel)
+      const tsId = readSlackIdentifierWord(ts)
+      return base === undefined || channelId === undefined || tsId === undefined
+        ? invalidIdentifier()
+        : Effect.asVoid(call("POST", `${base}/reactions`, Done, { channel: channelId, ts: tsId, name, add }))
+    },
+    search: (accountId, search, page) => {
+      const base = account(accountId)
+      return base === undefined
+        ? invalidIdentifier()
+        : call("GET", `${base}/search${query({ query: search, page: page === undefined ? undefined : String(page) })}`, SlackSearchWire)
+    },
+    commands: (accountId) => {
+      const base = account(accountId)
+      return base === undefined
+        ? invalidIdentifier()
+        : Effect.map(call("GET", `${base}/commands`, SlackCommandsWire), (listed) => listed.commands)
+    },
+    runCommand: (accountId, request) => {
+      const base = account(accountId)
+      const channelId = readSlackIdentifierWord(request.channel)
+      const threadId = optionalId(request.threadTs)
+      return base === undefined || channelId === undefined || threadId === null
+        ? invalidIdentifier()
+        : call("POST", `${base}/commands`, SlackCommandResultWire, { ...request, channel: channelId, threadTs: threadId })
+    },
     drafts: () => Effect.map(call("GET", "/api/slack/drafts", SlackDraftsWire), (listed) => listed.drafts),
-    revise: (draftId, text) => call("POST", `/api/slack/drafts/${piece(draftId)}/revise`, SlackDraftWire, { text }),
-    approve: (draftId, revision) => call("POST", `/api/slack/drafts/${piece(draftId)}/approve`, SlackDraftWire, { revision }),
-    decline: (draftId) => call("POST", `/api/slack/drafts/${piece(draftId)}/decline`, SlackDraftWire),
-    front: (accountId, channel) => Effect.asVoid(call("POST", "/api/slack/front", Done, { ...(accountId === undefined ? {} : { accountId }), ...(channel === undefined ? {} : { channel }) })),
-    activity: (after, shown) => call("GET", `/api/slack/activity${query({ after: String(after), account: shown?.accountId, channel: shown?.channel })}`, SlackActivityPageWire),
+    revise: (draftId, text) => {
+      const id = readSlackIdentifierWord(draftId)
+      return id === undefined
+        ? invalidIdentifier()
+        : call("POST", `/api/slack/drafts/${piece(id)}/revise`, SlackDraftWire, { text })
+    },
+    approve: (draftId, revision) => {
+      const id = readSlackExactIdentifierWord(draftId)
+      return id === undefined
+        ? invalidIdentifier()
+        : call("POST", `/api/slack/drafts/${piece(id)}/approve`, SlackDraftWire, { revision })
+    },
+    decline: (draftId) => {
+      const id = readSlackIdentifierWord(draftId)
+      return id === undefined
+        ? invalidIdentifier()
+        : call("POST", `/api/slack/drafts/${piece(id)}/decline`, SlackDraftWire)
+    },
+    front: (accountId, channel) => {
+      const accountWord = optionalId(accountId)
+      const channelWord = optionalId(channel)
+      return accountWord === null || channelWord === null
+        ? invalidIdentifier()
+        : Effect.asVoid(call("POST", "/api/slack/front", Done, {
+            ...(accountWord === undefined ? {} : { accountId: accountWord }),
+            ...(channelWord === undefined ? {} : { channel: channelWord }),
+          }))
+    },
+    activity: (after, shown) => {
+      const accountWord = shown === undefined ? undefined : readSlackIdentifierWord(shown.accountId)
+      const channelWord = shown === undefined ? undefined : readSlackIdentifierWord(shown.channel)
+      return shown !== undefined && (accountWord === undefined || channelWord === undefined)
+        ? invalidIdentifier()
+        : call("GET", `/api/slack/activity${query({ after: String(after), account: accountWord, channel: channelWord })}`, SlackActivityPageWire)
+    },
   }
 }
 
+const linkPiece = (value: string) => piece(readSlackIdentifierWord(value) ?? value)
+
 export function slackConversationDeepLink(accountId: string, channel: string, threadTs?: string): string {
-  return `/slack/conversations/${accountId}/${channel}${threadTs === undefined ? "" : `/${threadTs}`}`
+  return `/slack/conversations/${linkPiece(accountId)}/${linkPiece(channel)}${threadTs === undefined ? "" : `/${linkPiece(threadTs)}`}`
 }
 
 export function slackDraftDeepLink(draftId: string): string {
-  return `/slack/drafts/${draftId}`
+  return `/slack/drafts/${linkPiece(draftId)}`
 }
