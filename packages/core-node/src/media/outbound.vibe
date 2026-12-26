@@ -189,6 +189,9 @@ effect function resolveOutboundAttachmentBytes(
   }
   const maxBytes = opts.maxBytes ?? DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES
   const timeoutMs = opts.timeoutMs ?? DEFAULT_OUTBOUND_TIMEOUT_MS
+  if (!Number.isFinite(maxBytes) || maxBytes < 0 || !Number.isFinite(timeoutMs) || timeoutMs < 0) {
+    throw new MediaFetchError("fetch_failed", "outbound attachment byte cap and timeout must be numbers")
+  }
 
   if (isDataUrl(trimmed)) {
     return try decodeDataUrl(trimmed, maxBytes)

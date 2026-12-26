@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { resolveOutboundAttachmentBytesPromise } from "../src/media/outbound.vibe"
+
+it("An outbound attachment under a byte cap that is not a number is refused", async () => {
+  await assert.rejects(resolveOutboundAttachmentBytesPromise("data:text/plain;base64,aGk=", { maxBytes: Number.NaN }))
+  const resolved = await resolveOutboundAttachmentBytesPromise("data:text/plain;base64,aGk=", { maxBytes: 16 })
+  assert.strictEqual(resolved.buffer.toString("utf8"), "hi")
+})
