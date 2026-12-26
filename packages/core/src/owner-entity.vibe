@@ -6,12 +6,50 @@ import type { UUID } from "./types/primitives.vibe"
 import type { IAgentRuntime } from "./types/runtime.vibe"
 import { validateUuid } from "./utils/uuid.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function ownerText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+const OWNER_FIELDS = new Set(["ownerId", "agentId", "roomId", "worldId", "phase", "code"])
+
+export function ownerValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string): unknown {
+  // Keys read however they are spelled; only the identifier fields above
+  // are canonicalised as values, every other string round-trips verbatim
+  // (whitespace, line breaks, ZWNJ/ZWJ included). Non-plain values pass
+  // through, cycles/shared references stay shared via the memo, colliding keys keep the first value,
+  // and __proto__ lands as an own property. No depth cap: the memo, not a
+  // depth limit, is what bounds the walk.
+  if (typeof value === "string") return field !== undefined && OWNER_FIELDS.has(field) ? ownerText(value) : value
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(ownerValue(item, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const name = ownerText(key)
+      if (Object.hasOwn(plain, name)) continue
+      Object.defineProperty(plain, name, { value: ownerValue(item, seen, name), enumerable: true, writable: true, configurable: true })
+    }
+    return plain
+  }
+  return value
+}
+
 type WorldMetadataShape = {
   ownership?: { ownerId?: string }
 }
 
 effect function resolveFallbackOwnerEntityId(runtime: Pick<IAgentRuntime, "agentId">) {
-  return try deterministicOwnerEntityId(runtime.agentId)
+  return try deterministicOwnerEntityId(ownerText(runtime.agentId))
 }
 
 export const resolveFallbackOwnerEntityIdOrThrow = thrown(failingAs(TypeError, resolveFallbackOwnerEntityId))
@@ -25,17 +63,18 @@ effect function resolveOwnerEntityId(runtime: IAgentRuntime) {
   let roomId: string | undefined
   let worldId: string | undefined
   const scan = effect {
-    const roomIds = try foreign(() => runtime.getRoomsForParticipant(runtime.agentId))
-    for (const candidateRoomId of roomIds) {
+    const roomIds = try foreign(() => runtime.getRoomsForParticipant(ownerText(runtime.agentId) as UUID))
+    for (const rawRoomId of roomIds) {
+      const candidateRoomId = ownerText(rawRoomId) as UUID
       phase = "room"
       roomId = candidateRoomId
       worldId = undefined
       const room = try foreign(() => runtime.getRoom(candidateRoomId))
       if (!room?.worldId) continue
       phase = "world"
-      worldId = room.worldId
-      const world = try foreign(() => runtime.getWorld(room.worldId as UUID))
-      const metadata = (world?.metadata ?? {}) as WorldMetadataShape
+      worldId = ownerText(room.worldId)
+      const world = try foreign(() => runtime.getWorld(ownerText(room.worldId) as UUID))
+      const metadata = ownerValue(world?.metadata ?? {}) as WorldMetadataShape
       const candidateOwnerId = validateUuid(metadata.ownership?.ownerId)
       if (candidateOwnerId) return candidateOwnerId
     }
@@ -46,7 +85,7 @@ effect function resolveOwnerEntityId(runtime: IAgentRuntime) {
     return Effect.fail(new ElizaError("Owner identity lookup failed; restore storage access and retry.", {
       code: "OWNER_ENTITY_LOOKUP_FAILED",
       cause: thrownValue(Cause.squash(cause)),
-      context: { agentId: runtime.agentId, phase, roomId, worldId },
+      context: { agentId: ownerText(runtime.agentId), phase, roomId, worldId },
       severity: "ephemeral",
     }))
   })

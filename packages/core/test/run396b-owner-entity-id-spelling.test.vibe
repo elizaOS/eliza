@@ -1,0 +1,24 @@
+import { assert, it } from "@effect/vitest"
+import { ownerText, ownerValue, resolveOwnerEntityIdPromise } from "../src/owner-entity.vibe"
+
+it("An owner id reads past its spelling", async () => {
+  assert.strictEqual(ownerText(" owner\u2066-1 "), "owner-1")
+  const ownerId = "22222222-2222-4222-8222-222222222222"
+  const runtime = {
+    agentId: "11111111-1111-4111-8111-11111111111\u20691",
+    getSetting: () => undefined,
+    getRoomsForParticipant: async (id: string) => id.endsWith("1111") && !id.includes("\u2069") ? ["33333333-3333-4333-8333-33333333333\u206a3"] : [],
+    getRoom: async (id: string) => id === "33333333-3333-4333-8333-333333333333" ? { worldId: "44444444-4444-4444-8444-44444444444\ufe0f4" } : null,
+    getWorld: async (id: string) => id === "44444444-4444-4444-8444-444444444444" ? { metadata: { ownership: { ownerId: "22222222-2222-4222-8222-22222222222\u20662" }, note: " keep\u200cme\u2069 " } } : null,
+  }
+  assert.strictEqual(await resolveOwnerEntityIdPromise(runtime as never), ownerId)
+  assert.deepStrictEqual(ownerValue({ ownerId: "o\u2066", note: " keep\u200cme\u2069 " }), { ownerId: "o", note: " keep\u200cme\u2069 " })
+  // Colliding keys keep the first value; no depth cap, so a deeply nested
+  // owner id still cleans instead of falling through uncleaned.
+  assert.deepStrictEqual(ownerValue({ ownerId: "first", ["owner\u2066Id"]: "second" }), { ownerId: "first" })
+  let deep: Record<string, unknown> = { ownerId: "deep\u2069-1" }
+  for (let i = 0; i < 40; i++) deep = { nested: deep }
+  let walked = ownerValue(deep) as Record<string, unknown>
+  for (let i = 0; i < 40; i++) walked = walked.nested as Record<string, unknown>
+  assert.strictEqual(walked.ownerId, "deep-1")
+})
