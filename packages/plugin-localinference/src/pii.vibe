@@ -507,7 +507,6 @@ export effect function scrubPiiLocally(
     const trimmed = candidate.trim()
     if (trimmed.length === 0 || emitted.has(trimmed) || !params.text.includes(candidate)) continue
     const ranges = occurrencesOf(params.text, candidate)
-    if (isFullyCovered(ranges, mergedPii)) continue
     emitted.add(trimmed)
     if (hasAnyOverlap(ranges, mergedPii)) {
       verdicts.push({
