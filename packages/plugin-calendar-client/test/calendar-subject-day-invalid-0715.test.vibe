@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { subjectDay } from "../src/screen/subject.vibe"
+
+it("no subject day is named for a day number that is not a day", () => {
+  assert.strictEqual(subjectDay(Number.NaN), "")
+  assert.strictEqual(subjectDay(1.5), "")
+  assert.strictEqual(subjectDay(Number.MAX_SAFE_INTEGER), "")
+  assert.strictEqual(subjectDay(0), "1970-01-01")
+  assert.strictEqual(subjectDay(1), "1970-01-02")
+})
