@@ -24,9 +24,9 @@ const securityHeaders = {
 const noStore = { "cache-control": "no-store", ...securityHeaders }
 const encoder = new TextEncoder()
 
-function isJsonContentType(header: string | undefined): boolean {
+export function isJsonContentType(header: string | undefined): boolean {
   const normalized = (header ?? "").trim().toLowerCase()
-  return normalized === "application/json" || normalized.startsWith("application/json;")
+  return /^application\/json(?:\s*;.*)?$/.test(normalized)
 }
 
 function snapshot(s: Server): Snapshot {
