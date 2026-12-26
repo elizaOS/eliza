@@ -1,0 +1,21 @@
+// spec/network/index.md, "A stated weekday or day of the month is read on the member's own calendar"
+import { assert, it } from "@effect/vitest"
+import { isoEpochDay, statedNetworkWindow } from "../src/dates.vibe"
+
+const stated = (text: string, today: string) => {
+  const window = statedNetworkWindow(text, isoEpochDay(today))
+  return [window.begins < 0 ? window.begins : new Date(window.begins * 86_400_000).toISOString().slice(0, 10),
+    window.ends < 0 ? window.ends : new Date(window.ends * 86_400_000).toISOString().slice(0, 10)]
+}
+
+it("Read a stated year as the year of the stated day (spec/network/index.md, \"A stated weekday or day of the month is read on the member's own calendar\")", () => {
+  assert.deepStrictEqual(stated("I'm in Lisbon until the 20th of November 2027", "2026-10-14"), [-1, "2027-11-20"])
+  assert.deepStrictEqual(stated("I'm in Lisbon until the 20th November, 2027", "2026-10-14"), [-1, "2027-11-20"])
+  assert.deepStrictEqual(stated("I'm away from the 20th of November 2027 until the 25th of November 2027", "2026-10-14"), ["2027-11-20", "2027-11-25"])
+  assert.deepStrictEqual(stated("I'm in Lisbon until the 13th of October 2026", "2026-10-14"), [-1, "2026-10-13"])
+  assert.deepStrictEqual(stated("I'm in Lisbon until the 31st of September 2027", "2026-10-14"), [-1, -2])
+  assert.deepStrictEqual(stated("I'm in Lisbon until the 20th 2027", "2026-10-14"), [-1, -1])
+  assert.deepStrictEqual(stated("I'm in Lisbon until the 20th of next month 2027", "2026-10-14"), [-1, -1])
+  assert.deepStrictEqual(stated("I'm in Lisbon until the 20th of November", "2026-10-14"), [-1, "2026-11-20"])
+  assert.deepStrictEqual(stated("I'm in Lisbon until the 14th of Sept", "2026-10-14"), [-1, "2027-09-14"])
+})
