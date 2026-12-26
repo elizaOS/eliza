@@ -1,0 +1,37 @@
+// spec/maps/cloudConnection.md, "Maps requests and tiles retain the captured account through completion"; spec/maps/navigation.md, "A valid agent request prepares a route and never turns on guidance itself"; spec/maps/savedPlaces.md, "A saved list is changed only when it reads back, and a change counts only once it is confirmed"
+//
+// One shared reader for the identifier words every maps-client site
+// binds: the provider and revision a configured connection is granted
+// under, the provider and place words a place answer carries, the
+// provider and route words a route answer carries, and the provider
+// and provider-place words a saved place is filed under. The words
+// are matched exactly wherever they are compared and issued clean by
+// their producers (shipped spellings: "openstreetmap", "node/1",
+// "route-1", "2026-11"), while the display-text check they used to
+// share only asked for a non-space character somewhere, so a padded,
+// blank or respelled word (zero-width, NBSP, bidi or control
+// characters) was granted, answered or filed as an identity that
+// names a different provider, place or route — or none — and another
+// layer might strip it into the clean word. Case and interior
+// spelling are preserved and nothing folds or trims an identifier
+// word: naming the provider a connection, answer or saved place
+// belongs to is granting, so its word reads exact-literal only, and a
+// refused word is refused rather than cleaned into the clean word.
+// Names, labels, attribution and other display text keep their own
+// handling and stay exact.
+// eslint-disable-next-line no-control-regex -- Maps identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readMapsIdentifierWord(value: unknown, limit: number): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value === "" || value.length > limit || refusedIdentifierCharacter.test(value)) return undefined
+  return value
+}
+
+export function mapsIdentifierWordsValid(
+  identifiers: readonly (readonly [string | undefined, number])[],
+): boolean {
+  return identifiers.every(
+    ([value, limit]) => value === undefined || readMapsIdentifierWord(value, limit) === value,
+  )
+}
