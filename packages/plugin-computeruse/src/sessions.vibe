@@ -19,6 +19,11 @@ import { nextUniqueId, sha256Hex } from "./platform-native.vibe"
 
 export const COMPUTER_USE_INTERACTION_CONTRACT_VERSION = "2.0.0"
 
+export function boundedComputerUseLeaseTtl(value: number | undefined, fallback: number): number {
+  const raw = typeof value === "number" && Number.isFinite(value) ? value : Number.isFinite(fallback) ? fallback : 300_000
+  return Math.max(5_000, Math.min(3_600_000, raw))
+}
+
 export type ComputerUseSessionTargetKind = "host" | "browser" | "sandbox" | "remote_guest"
 export type ComputerUseSessionStatus = "idle" | "running" | "paused" | "stopping" | "closed"
 export type InteractionOutcomeStatus = "completed" | "failed" | "blocked" | "cancelled"
@@ -340,7 +345,7 @@ export class ComputerUseSessionManager {
   private readonly now: () => number
 
   constructor(options: { readonly defaultLeaseTtlMs?: number; readonly maxEvents?: number; readonly now?: () => number } = {}) {
-    this.defaultLeaseTtlMs = options.defaultLeaseTtlMs ?? 300_000
+    this.defaultLeaseTtlMs = boundedComputerUseLeaseTtl(options.defaultLeaseTtlMs, 300_000)
     this.maxEvents = options.maxEvents ?? 200
     this.now = options.now ?? (() => Date.now())
   }
@@ -380,7 +385,7 @@ export class ComputerUseSessionManager {
     const ownerId = (input.ownerId ?? LOCAL_HOST_PRINCIPAL).trim() || LOCAL_HOST_PRINCIPAL
     const nowMs = this.now()
     const ts = new Date(nowMs).toISOString()
-    const clampedTtl = Math.max(5_000, Math.min(3_600_000, input.leaseTtlMs ?? this.defaultLeaseTtlMs))
+    const clampedTtl = boundedComputerUseLeaseTtl(input.leaseTtlMs, this.defaultLeaseTtlMs)
     const openedRes = Effect.runSync(
       Effect.result(applySession(initialSessionMachine, { type: "openSession", target: toSpecTargetKind(input.target.kind) })),
     )
@@ -424,7 +429,7 @@ export class ComputerUseSessionManager {
     if (!rec) return undefined
     this.syncLeaseExpiry(rec)
     if (rec.machine.status === "Closed" || rec.machine.status === "Stopping") return undefined
-    const clampedTtl = Math.max(5_000, Math.min(3_600_000, ttlMs ?? this.defaultLeaseTtlMs))
+    const clampedTtl = boundedComputerUseLeaseTtl(ttlMs, this.defaultLeaseTtlMs)
     rec.leaseExpiresAtMs = this.now() + clampedTtl
     if (!rec.machine.leaseActive) {
       this.stepMachine(sessionId, { type: "renewLease" })
