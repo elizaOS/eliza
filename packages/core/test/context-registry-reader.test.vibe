@@ -1,0 +1,293 @@
+// spec/core/contextRegistry.md, "Story: Register an internally consistent context graph"
+import { assert, describe, it } from "@effect/vitest"
+import { ContextRegistry } from "../src/runtime/context-registry.vibe"
+
+const posing = (value: unknown): never => value as never
+
+function accessor<T extends object>(obj: T, key: string, value: unknown) {
+  let hit = false
+  Object.defineProperty(obj, key, {
+    enumerable: true,
+    configurable: true,
+    get() {
+      hit = true
+      return value
+    },
+  })
+  return () => hit
+}
+
+const inherited = (proto: object, own: object = {}) =>
+  Object.assign(Object.create(proto), own)
+
+function throwsWith(fn: () => unknown, fragment: string) {
+  try {
+    fn()
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    assert.isTrue(
+      message.includes(fragment),
+      `expected ${JSON.stringify(message)} to include ${JSON.stringify(fragment)}`,
+    )
+    return
+  }
+  assert.isTrue(false, `expected a throw including ${JSON.stringify(fragment)}`)
+}
+
+describe("context registry shared reader", () => {
+  it("keeps genuine definitions, graphs and gates exactly as a positive control", () => {
+    const registry = new ContextRegistry([
+      { id: "finance", label: "Money", sensitivity: "personal" },
+      { id: "wallet", parent: "finance" },
+      { id: "crypto", parent: "finance" },
+      {
+        id: "bank",
+        parents: ["money"],
+        aliases: ["accounts"],
+        cacheStable: true,
+        cacheScope: "agent",
+        metadata: { tier: 1 },
+      },
+      { id: "admin_ctx", roleGate: { minRole: "ADMIN" } },
+      { id: "open_ctx" },
+    ])
+    assert.strictEqual(registry.get(" FINANCE ")?.label, "Money")
+    assert.isTrue(registry.has("wallet"))
+    assert.deepStrictEqual(registry.get("bank")?.parents, [
+      "finance",
+      "wallet",
+      "crypto",
+    ])
+    assert.deepStrictEqual(registry.get("bank")?.aliases, ["accounts"])
+    assert.strictEqual(registry.get("bank")?.cacheScope, "agent")
+    assert.deepStrictEqual(
+      registry.listAvailable(["member"]).map((definition) => definition.id),
+      ["finance", "wallet", "crypto", "bank", "open_ctx"],
+    )
+    assert.deepStrictEqual(
+      registry.listAvailable("ADMIN").map((definition) => definition.id),
+      ["finance", "wallet", "crypto", "bank", "admin_ctx", "open_ctx"],
+    )
+    const result = registry.tryRegisterMany([
+      { id: "bank" },
+      { id: "savings", parent: "bank" },
+    ])
+    assert.deepStrictEqual(result, { added: ["savings"], skipped: ["bank"] })
+  })
+
+  it("never invokes an accessor field or entry, and hears no inherited or array-held field", () => {
+    const byId: Record<string, unknown> = {}
+    const hitId = accessor(byId, "id", "sneaky")
+    throwsWith(
+      () => new ContextRegistry([posing(byId)]),
+      "id must be an own data word",
+    )
+    assert.isFalse(hitId())
+
+    throwsWith(
+      () => new ContextRegistry([posing(inherited({ id: "inherited_ctx" }))]),
+      "id must be an own data word",
+    )
+    const arrayHeld: unknown[] = []
+    ;(arrayHeld as { id?: string }).id = "array_ctx"
+    throwsWith(
+      () => new ContextRegistry([posing(arrayHeld)]),
+      "a definition must be a record",
+    )
+
+    const labelled: Record<string, unknown> = { id: "labelled" }
+    const hitLabel = accessor(labelled, "label", "Sneaky")
+    const registry = new ContextRegistry([posing(labelled)])
+    assert.isFalse(hitLabel())
+    assert.isUndefined(registry.get("labelled")?.label)
+
+    const gated = inherited(
+      { roleGate: { minRole: "OWNER" } },
+      { id: "gated" },
+    )
+    throwsWith(
+      () => new ContextRegistry([posing(gated)]),
+      "roleGate must be an own data record",
+    )
+
+    const parents: unknown[] = []
+    parents.length = 1
+    const hitParent = accessor(parents, "0", "finance")
+    throwsWith(
+      () =>
+        new ContextRegistry([
+          { id: "finance" },
+          posing({ id: "bank", parents }),
+        ]),
+      "parents entries must be own data context ids",
+    )
+    assert.isFalse(hitParent())
+  })
+
+  it("refuses ids and structural fields that name nothing", () => {
+    throwsWith(() => new ContextRegistry([{ id: "   " }]), "id must be")
+    throwsWith(() => new ContextRegistry([{ id: "---" }]), "id must be")
+    throwsWith(() => new ContextRegistry([posing({ id: 42 })]), "id must be")
+    throwsWith(() => new ContextRegistry([posing(null)]), "must be a record")
+    throwsWith(
+      () => new ContextRegistry(posing("ab")),
+      "definitions must be a list",
+    )
+    throwsWith(
+      () =>
+        new ContextRegistry([
+          { id: "finance" },
+          posing({ id: "bank", parents: "finance" }),
+        ]),
+      "parents must be a list",
+    )
+    throwsWith(
+      () => new ContextRegistry([posing({ id: "bank", parents: [42] })]),
+      "parents entries must name a context",
+    )
+    throwsWith(
+      () => new ContextRegistry([posing({ id: "bank", parent: 42 })]),
+      "parent must name a context",
+    )
+    const registry = new ContextRegistry([
+      { id: "bank", parents: ["  "], aliases: ["  ", "Accounts"] },
+    ])
+    assert.deepStrictEqual(registry.get("bank")?.parents, [])
+    assert.deepStrictEqual(registry.get("bank")?.aliases, ["accounts"])
+  })
+
+  it("reads sensitivity, cache and role words past padding and case, and no posing word", () => {
+    const registry = new ContextRegistry([
+      {
+        id: "vault",
+        sensitivity: posing(" Private "),
+        cacheStable: posing("false"),
+        cacheScope: posing(" Global "),
+        label: posing(42),
+        roleGate: posing({ minRole: " admin ", noneOf: [" guest "] }),
+      },
+    ])
+    const vault = registry.get("vault")
+    assert.strictEqual(vault?.sensitivity, "private")
+    assert.isUndefined(vault?.cacheStable)
+    assert.strictEqual(vault?.cacheScope, "global")
+    assert.isUndefined(vault?.label)
+    assert.deepStrictEqual(vault?.roleGate, {
+      noneOf: ["GUEST"],
+      minRole: "ADMIN",
+    })
+    assert.deepStrictEqual(registry.listAvailable(["member"]), [])
+    assert.deepStrictEqual(
+      registry.listAvailable(["admin"]).map((definition) => definition.id),
+      ["vault"],
+    )
+
+    throwsWith(
+      () => new ContextRegistry([posing({ id: "a", sensitivity: "secret" })]),
+      "sensitivity must name a known sensitivity",
+    )
+    throwsWith(
+      () => new ContextRegistry([posing({ id: "a", roleGate: { roles: "ADMIN" } })]),
+      "roleGate.roles must be a list",
+    )
+    throwsWith(
+      () => new ContextRegistry([posing({ id: "a", roleGate: { minRole: "  " } })]),
+      "roleGate.minRole must be a role word",
+    )
+    const gate: Record<string, unknown> = {}
+    const hitMinRole = accessor(gate, "minRole", "OWNER")
+    throwsWith(
+      () => new ContextRegistry([posing({ id: "a", roleGate: gate })]),
+      "roleGate.minRole must be an own data role word",
+    )
+    assert.isFalse(hitMinRole())
+  })
+
+  it("refuses alias collisions and keeps duplicate, unknown and cycle refusals", () => {
+    throwsWith(
+      () =>
+        new ContextRegistry([
+          { id: "finance" },
+          { id: "bank", aliases: ["Finance"] },
+        ]),
+      "Context alias finance collides with context finance",
+    )
+    throwsWith(
+      () =>
+        new ContextRegistry([
+          { id: "a", aliases: ["shared"] },
+          { id: "b", aliases: ["Shared"] },
+        ]),
+      "Context alias shared collides with context a",
+    )
+    throwsWith(
+      () => new ContextRegistry([{ id: "a" }, { id: "A" }]),
+      "Duplicate context definition: a",
+    )
+    throwsWith(
+      () => new ContextRegistry([{ id: "a", parent: "ghost" }]),
+      "Context a references unknown context ghost",
+    )
+    throwsWith(
+      () =>
+        new ContextRegistry([
+          { id: "a", subcontexts: ["b"] },
+          { id: "b", subcontexts: ["a"] },
+        ]),
+      "Context cycle detected: a -> b -> a",
+    )
+    const selfAlias = new ContextRegistry([{ id: "a", aliases: ["a"] }])
+    assert.isTrue(selfAlias.has("a"))
+  })
+
+  it("skips duplicates inside one tryRegisterMany batch", () => {
+    const registry = new ContextRegistry([{ id: "existing" }])
+    const result = registry.tryRegisterMany([
+      { id: "fresh" },
+      { id: "FRESH" },
+      { id: "existing" },
+    ])
+    assert.deepStrictEqual(result, {
+      added: ["fresh"],
+      skipped: ["fresh", "existing"],
+    })
+    assert.deepStrictEqual(
+      registry.list().map((definition) => definition.id),
+      ["existing", "fresh"],
+    )
+  })
+
+  it("hands out copies and reads lookups and roles without posing values", () => {
+    const metadata = { tier: 1 }
+    const registry = new ContextRegistry([
+      posing({
+        id: "bank",
+        parents: [],
+        aliases: ["accounts"],
+        metadata,
+        bogus: "yes",
+        roleGate: { roles: ["42"] },
+      }),
+    ])
+    metadata.tier = 2
+    const listed = registry.list()
+    listed[0]?.parents?.push("ghost")
+    listed[0]?.aliases?.push("ghost")
+    if (listed[0]) listed[0].id = "mutated"
+    assert.strictEqual(registry.get("bank")?.id, "bank")
+    assert.deepStrictEqual(registry.get("bank")?.parents, [])
+    assert.deepStrictEqual(registry.get("bank")?.aliases, ["accounts"])
+    assert.deepStrictEqual(registry.get("bank")?.metadata, { tier: 1 })
+    assert.isUndefined(
+      (registry.get("bank") as { bogus?: string } | undefined)?.bogus,
+    )
+    assert.isFalse(registry.has(posing(42)))
+    assert.isUndefined(registry.get(posing(null)))
+    assert.isFalse(registry.has("   "))
+    assert.deepStrictEqual(registry.listAvailable([posing(42)]), [])
+    assert.deepStrictEqual(
+      registry.listAvailable(["42"]).map((definition) => definition.id),
+      ["bank"],
+    )
+  })
+})

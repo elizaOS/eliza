@@ -1,5 +1,11 @@
 // spec/core/contextRegistry.md, "Story: Register an internally consistent context graph"; spec/core/contextRegistry.md, "Graph validation precedes replacement of the live map"; spec/core/contextRegistry.md, "An empty subcontext can participate in a cycle"; spec/core/contextRegistry.md, "Available contexts preserve insertion order and apply every role gate clause"
-import type { AgentContext, ContextDefinition } from "../types/contexts.vibe"
+import type {
+  AgentContext,
+  CacheScope,
+  ContextDefinition,
+  ContextSensitivity,
+  RoleGate,
+} from "../types/contexts.vibe"
 import { normalizeContextId, normalizeContextList } from "./context-normalization.vibe"
 
 const EMPTY_CONTEXTS: readonly AgentContext[] = []
@@ -13,17 +19,297 @@ export class ContextRegistryError extends Data.TaggedError("ContextRegistryError
   }
 }
 
-function normalizeDefinition(definition: ContextDefinition): ContextDefinition {
-  return {
-    ...definition,
-    id: normalizeContextId(definition.id),
-    parent: definition.parent
-      ? normalizeContextId(definition.parent)
-      : undefined,
-    parents: normalizeContextList(definition.parents),
-    subcontexts: normalizeContextList(definition.subcontexts),
-    aliases: definition.aliases?.map((alias) => normalizeContextId(alias)),
+// One shared reader for the whole context-definition family: a field counts
+// only as an own data value (an accessor is never invoked and an inherited or
+// array-held field is never heard), an id only as a genuine word naming a
+// context, a list only as a genuine array of own data entries, and the
+// protective sensitivity and role-gate words only as known words read past
+// padding and letter case. A definition whose structural or protective fields
+// pose is refused outright instead of registering a loosened graph.
+type FieldRead =
+  | { readonly state: "absent" }
+  | { readonly state: "posing" }
+  | { readonly state: "value"; readonly value: unknown }
+
+function readField(record: object, key: string): FieldRead {
+  const descriptor = Object.getOwnPropertyDescriptor(record, key)
+  if (!descriptor) {
+    return key in record ? { state: "posing" } : { state: "absent" }
   }
+  return "value" in descriptor
+    ? { state: "value", value: descriptor.value }
+    : { state: "posing" }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function readContextId(value: unknown): AgentContext | undefined {
+  if (typeof value !== "string" || !/[\p{L}\p{N}]/u.test(value)) {
+    return undefined
+  }
+  return normalizeContextId(value)
+}
+
+function invalidDefinition(detail: string): ContextRegistryError {
+  return new ContextRegistryError(`Invalid context definition: ${detail}`)
+}
+
+function readIdList(
+  definition: Record<string, unknown>,
+  key: "parents" | "subcontexts" | "aliases",
+): AgentContext[] | undefined {
+  const field = readField(definition, key)
+  if (field.state === "absent") return undefined
+  if (field.state === "posing") {
+    throw invalidDefinition(`${key} must be an own data list of context ids`)
+  }
+  if (field.value === undefined) return undefined
+  if (!Array.isArray(field.value)) {
+    throw invalidDefinition(`${key} must be a list of context ids`)
+  }
+  const ids: AgentContext[] = []
+  for (let index = 0; index < field.value.length; index++) {
+    const entry = readField(field.value, String(index))
+    if (entry.state === "absent") continue
+    if (entry.state === "posing") {
+      throw invalidDefinition(`${key} entries must be own data context ids`)
+    }
+    if (typeof entry.value === "string" && entry.value.trim() === "") {
+      continue
+    }
+    const id = readContextId(entry.value)
+    if (id === undefined) {
+      throw invalidDefinition(`${key} entries must name a context`)
+    }
+    ids.push(id)
+  }
+  return ids
+}
+
+function readText(
+  definition: Record<string, unknown>,
+  key: "label" | "description" | "descriptionCompressed",
+): string | undefined {
+  const field = readField(definition, key)
+  return field.state === "value" && typeof field.value === "string"
+    ? field.value
+    : undefined
+}
+
+const SENSITIVITIES: ReadonlySet<string> = new Set([
+  "public",
+  "personal",
+  "private",
+  "system",
+])
+
+function readSensitivity(
+  definition: Record<string, unknown>,
+): ContextSensitivity | undefined {
+  const field = readField(definition, "sensitivity")
+  if (field.state === "absent") return undefined
+  if (field.state === "posing") {
+    throw invalidDefinition("sensitivity must be an own data word")
+  }
+  if (field.value === undefined) return undefined
+  if (typeof field.value !== "string" || field.value.trim() === "") {
+    throw invalidDefinition("sensitivity must name a known sensitivity")
+  }
+  const word = field.value.trim().toLowerCase()
+  if (!SENSITIVITIES.has(word)) {
+    throw invalidDefinition("sensitivity must name a known sensitivity")
+  }
+  return word as ContextSensitivity
+}
+
+function readCacheScope(
+  definition: Record<string, unknown>,
+): CacheScope | undefined {
+  const field = readField(definition, "cacheScope")
+  if (field.state !== "value" || typeof field.value !== "string") {
+    return undefined
+  }
+  const word = field.value.trim().toLowerCase()
+  return /^[a-z0-9][a-z0-9_-]*$/.test(word) ? (word as CacheScope) : undefined
+}
+
+function readRoleWords(
+  gate: Record<string, unknown>,
+  key: "roles" | "anyOf" | "allOf" | "noneOf",
+): RoleGate[typeof key] {
+  const field = readField(gate, key)
+  if (field.state === "absent") return undefined
+  if (field.state === "posing") {
+    throw invalidDefinition(`roleGate.${key} must be an own data list of role words`)
+  }
+  if (field.value === undefined) return undefined
+  if (!Array.isArray(field.value)) {
+    throw invalidDefinition(`roleGate.${key} must be a list of role words`)
+  }
+  const words: string[] = []
+  for (let index = 0; index < field.value.length; index++) {
+    const entry = readField(field.value, String(index))
+    if (entry.state === "absent") continue
+    if (
+      entry.state === "posing"
+      || typeof entry.value !== "string"
+      || entry.value.trim() === ""
+      || /\s/.test(entry.value.trim())
+    ) {
+      throw invalidDefinition(`roleGate.${key} entries must be role words`)
+    }
+    words.push(entry.value.trim().toUpperCase())
+  }
+  return words as RoleGate[typeof key]
+}
+
+function readRoleGate(
+  definition: Record<string, unknown>,
+): RoleGate | undefined {
+  const field = readField(definition, "roleGate")
+  if (field.state === "absent") return undefined
+  if (field.state === "posing") {
+    throw invalidDefinition("roleGate must be an own data record")
+  }
+  if (field.value === undefined) return undefined
+  if (!isRecord(field.value)) {
+    throw invalidDefinition("roleGate must be a record of role words")
+  }
+  const gate: RoleGate = {}
+  const roles = readRoleWords(field.value, "roles")
+  if (roles !== undefined) gate.roles = roles
+  const anyOf = readRoleWords(field.value, "anyOf")
+  if (anyOf !== undefined) gate.anyOf = anyOf
+  const allOf = readRoleWords(field.value, "allOf")
+  if (allOf !== undefined) gate.allOf = allOf
+  const noneOf = readRoleWords(field.value, "noneOf")
+  if (noneOf !== undefined) gate.noneOf = noneOf
+  const minRole = readField(field.value, "minRole")
+  if (minRole.state === "posing") {
+    throw invalidDefinition("roleGate.minRole must be an own data role word")
+  }
+  if (minRole.state === "value" && minRole.value !== undefined) {
+    if (
+      typeof minRole.value !== "string"
+      || minRole.value.trim() === ""
+      || /\s/.test(minRole.value.trim())
+    ) {
+      throw invalidDefinition("roleGate.minRole must be a role word")
+    }
+    gate.minRole = minRole.value.trim().toUpperCase() as RoleGate["minRole"]
+  }
+  return gate
+}
+
+function readMetadata(
+  definition: Record<string, unknown>,
+): ContextDefinition["metadata"] {
+  const field = readField(definition, "metadata")
+  if (field.state !== "value" || !isRecord(field.value)) return undefined
+  const metadata: Record<string, unknown> = {}
+  for (const key of Object.keys(field.value)) {
+    const entry = readField(field.value, key)
+    if (entry.state === "value") {
+      Object.defineProperty(metadata, key, {
+        value: entry.value,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      })
+    }
+  }
+  return metadata as ContextDefinition["metadata"]
+}
+
+function readDefinition(value: unknown): ContextDefinition {
+  if (!isRecord(value)) {
+    throw invalidDefinition("a definition must be a record naming its id")
+  }
+  const idField = readField(value, "id")
+  const id = idField.state === "value" ? readContextId(idField.value) : undefined
+  if (id === undefined) {
+    throw invalidDefinition("id must be an own data word naming a context")
+  }
+  const parentField = readField(value, "parent")
+  let parent: AgentContext | undefined
+  if (parentField.state === "posing") {
+    throw invalidDefinition("parent must be an own data context id")
+  }
+  if (parentField.state === "value" && parentField.value !== undefined) {
+    if (typeof parentField.value === "string" && parentField.value.trim() === "") {
+      parent = undefined
+    } else {
+      parent = readContextId(parentField.value)
+      if (parent === undefined) {
+        throw invalidDefinition("parent must name a context")
+      }
+    }
+  }
+  const definition: ContextDefinition = {
+    id,
+    parent,
+    parents: normalizeContextList(readIdList(value, "parents")),
+    subcontexts: normalizeContextList(readIdList(value, "subcontexts")),
+    aliases: readIdList(value, "aliases"),
+  }
+  const label = readText(value, "label")
+  if (label !== undefined) definition.label = label
+  const description = readText(value, "description")
+  if (description !== undefined) definition.description = description
+  const descriptionCompressed = readText(value, "descriptionCompressed")
+  if (descriptionCompressed !== undefined) {
+    definition.descriptionCompressed = descriptionCompressed
+  }
+  const sensitivity = readSensitivity(value)
+  if (sensitivity !== undefined) definition.sensitivity = sensitivity
+  const cacheStable = readField(value, "cacheStable")
+  if (cacheStable.state === "value" && typeof cacheStable.value === "boolean") {
+    definition.cacheStable = cacheStable.value
+  }
+  const cacheScope = readCacheScope(value)
+  if (cacheScope !== undefined) definition.cacheScope = cacheScope
+  const roleGate = readRoleGate(value)
+  if (roleGate !== undefined) definition.roleGate = roleGate
+  const metadata = readMetadata(value)
+  if (metadata !== undefined) definition.metadata = metadata
+  return definition
+}
+
+function readCurrent(
+  current: ContextDefinitions,
+): Map<AgentContext, ContextDefinition> {
+  if (!(current instanceof Map)) {
+    throw invalidDefinition("current definitions must be a map of definitions")
+  }
+  const definitions = new Map<AgentContext, ContextDefinition>()
+  for (const [key, value] of current) {
+    const definition = readDefinition(value)
+    if (readContextId(key) !== definition.id || key !== definition.id) {
+      throw invalidDefinition(`current definition ${String(key)} does not name itself`)
+    }
+    definitions.set(definition.id, definition)
+  }
+  return definitions
+}
+
+function readDefinitions(
+  definitions: readonly ContextDefinition[],
+): ContextDefinition[] {
+  if (!Array.isArray(definitions)) {
+    throw invalidDefinition("definitions must be a list of definition records")
+  }
+  const read: ContextDefinition[] = []
+  for (let index = 0; index < definitions.length; index++) {
+    const entry = readField(definitions, String(index))
+    if (entry.state === "absent") continue
+    if (entry.state === "posing") {
+      throw invalidDefinition("definitions must be own data records")
+    }
+    read.push(readDefinition(entry.value))
+  }
+  return read
 }
 
 function parentsOf(definition: ContextDefinition): AgentContext[] {
@@ -53,64 +339,102 @@ function findUnknownEdge(definitions: ContextDefinitions): string | undefined {
   return undefined
 }
 
+function findAliasCollision(
+  definitions: ContextDefinitions,
+): string | undefined {
+  const claimed = new Map<AgentContext, AgentContext>()
+  for (const [id, definition] of definitions) {
+    for (const alias of definition.aliases ?? EMPTY_CONTEXTS) {
+      if (alias === id) continue
+      if (definitions.has(alias)) {
+        return `Context alias ${alias} collides with context ${alias}`
+      }
+      const owner = claimed.get(alias)
+      if (owner !== undefined && owner !== id) {
+        return `Context alias ${alias} collides with context ${owner}`
+      }
+      claimed.set(alias, id)
+    }
+  }
+  return undefined
+}
+
 function findContextCycle(definitions: ContextDefinitions): AgentContext[] | undefined {
   const edges = getEdges(definitions)
   const visiting = new Set<AgentContext>()
   const visited = new Set<AgentContext>()
 
-  function visit(id: AgentContext, path: AgentContext[]): AgentContext[] | undefined {
-    if (visiting.has(id)) return [...path, id]
-    if (visited.has(id)) return undefined
-    visiting.add(id)
-    for (const target of edges.get(id) ?? []) {
-      const cycle = visit(target, [...path, id])
-      if (cycle) return cycle
+  for (const root of definitions.keys()) {
+    if (visited.has(root)) continue
+    const path: AgentContext[] = [root]
+    const frames: { id: AgentContext; next: number }[] = [{ id: root, next: 0 }]
+    visiting.add(root)
+    while (frames.length > 0) {
+      const frame = frames[frames.length - 1] as { id: AgentContext; next: number }
+      const targets = edges.get(frame.id) ?? EMPTY_CONTEXTS
+      if (frame.next >= targets.length) {
+        frames.pop()
+        path.pop()
+        visiting.delete(frame.id)
+        visited.add(frame.id)
+        continue
+      }
+      const target = targets[frame.next++] as AgentContext
+      if (visiting.has(target)) return [...path, target]
+      if (visited.has(target)) continue
+      visiting.add(target)
+      path.push(target)
+      frames.push({ id: target, next: 0 })
     }
-    visiting.delete(id)
-    visited.add(id)
-    return undefined
-  }
-
-  for (const id of definitions.keys()) {
-    const cycle = visit(id, [])
-    if (cycle) return cycle
   }
   return undefined
+}
+
+function validateGraph(definitions: ContextDefinitions): void {
+  const unknownEdge = findUnknownEdge(definitions)
+  if (unknownEdge !== undefined) throw new ContextRegistryError(unknownEdge)
+  const aliasCollision = findAliasCollision(definitions)
+  if (aliasCollision !== undefined) throw new ContextRegistryError(aliasCollision)
+  const cycle = findContextCycle(definitions)
+  if (cycle) throw new ContextRegistryError(`Context cycle detected: ${cycle.join(" -> ")}`)
 }
 
 export effect function registerContextDefinitions(
   current: ContextDefinitions,
   definitions: readonly ContextDefinition[],
 ): Map<AgentContext, ContextDefinition>!ContextRegistryError {
-  const next = new Map(current)
-  for (const definition of definitions) {
-    const normalized = normalizeDefinition(definition)
-    if (next.has(normalized.id)) {
-      throw new ContextRegistryError(`Duplicate context definition: ${normalized.id}`)
+  const next = readCurrent(current)
+  for (const definition of readDefinitions(definitions)) {
+    if (next.has(definition.id)) {
+      throw new ContextRegistryError(`Duplicate context definition: ${definition.id}`)
     }
-    next.set(normalized.id, normalized)
+    next.set(definition.id, definition)
   }
-  const unknownEdge = findUnknownEdge(next)
-  if (unknownEdge !== undefined) throw new ContextRegistryError(unknownEdge)
-  const cycle = findContextCycle(next)
-  if (cycle) throw new ContextRegistryError(`Context cycle detected: ${cycle.join(" -> ")}`)
+  validateGraph(next)
   return next
 }
 
 export effect function tryRegisterContextDefinitions(current: ContextDefinitions, definitions: readonly ContextDefinition[]) {
+  const existing = readCurrent(current)
   const added: AgentContext[] = []
   const skipped: AgentContext[] = []
   const toAdd: ContextDefinition[] = []
-  for (const definition of definitions) {
-    const normalized = normalizeDefinition(definition)
-    if (current.has(normalized.id)) {
-      skipped.push(normalized.id)
+  const seen = new Set<AgentContext>(existing.keys())
+  for (const definition of readDefinitions(definitions)) {
+    if (seen.has(definition.id)) {
+      skipped.push(definition.id)
       continue
     }
+    seen.add(definition.id)
     toAdd.push(definition)
-    added.push(normalized.id)
+    added.push(definition.id)
   }
-  const next = toAdd.length > 0 ? try registerContextDefinitions(current, toAdd) : current
+  if (toAdd.length === 0) {
+    return { definitions: current, added, skipped }
+  }
+  const next = new Map(existing)
+  for (const definition of toAdd) next.set(definition.id, definition)
+  validateGraph(next)
   return { definitions: next, added, skipped }
 }
 
@@ -120,6 +444,51 @@ module edge {
   import type { AgentContext, ContextDefinition, RoleGateRole } from "../types/contexts.vibe"
   import { normalizeContextId } from "./context-normalization.vibe"
   import { registerContextDefinitions, tryRegisterContextDefinitions, type ContextRegistryError } from "./context-registry.vibe"
+
+  function readLookupId(context: AgentContext): AgentContext | undefined {
+    return typeof context === "string" && /[\p{L}\p{N}]/u.test(context)
+      ? normalizeContextId(context)
+      : undefined
+  }
+
+  function copyDefinition(definition: ContextDefinition): ContextDefinition {
+    const copy: ContextDefinition = { ...definition }
+    if (definition.parents) copy.parents = [...definition.parents]
+    if (definition.subcontexts) copy.subcontexts = [...definition.subcontexts]
+    if (definition.aliases) copy.aliases = [...definition.aliases]
+    if (definition.roleGate) {
+      const gate = { ...definition.roleGate }
+      if (gate.roles) gate.roles = [...gate.roles]
+      if (gate.anyOf) gate.anyOf = [...gate.anyOf]
+      if (gate.allOf) gate.allOf = [...gate.allOf]
+      if (gate.noneOf) gate.noneOf = [...gate.noneOf]
+      copy.roleGate = gate
+    }
+    if (definition.metadata) copy.metadata = { ...definition.metadata }
+    return copy
+  }
+
+  function readRoles(
+    roles: RoleGateRole | readonly RoleGateRole[] | undefined,
+  ): RoleGateRole[] {
+    if (typeof roles === "string") {
+      return roles.trim() === "" ? [] : [roles]
+    }
+    if (!Array.isArray(roles)) return []
+    const read: RoleGateRole[] = []
+    for (let index = 0; index < roles.length; index++) {
+      const descriptor = Object.getOwnPropertyDescriptor(roles, String(index))
+      if (
+        descriptor
+        && "value" in descriptor
+        && typeof descriptor.value === "string"
+        && descriptor.value.trim() !== ""
+      ) {
+        read.push(descriptor.value as RoleGateRole)
+      }
+    }
+    return read
+  }
 
   export class ContextRegistry {
     #definitions: ReadonlyMap<AgentContext, ContextDefinition> = new Map()
@@ -131,17 +500,20 @@ module edge {
 
     /** @throws {never} */
     list(): ContextDefinition[] {
-      return [...this.#definitions.values()]
+      return [...this.#definitions.values()].map(copyDefinition)
     }
 
     /** @throws {never} */
     get(context: AgentContext): ContextDefinition | undefined {
-      return this.#definitions.get(normalizeContextId(context))
+      const id = readLookupId(context)
+      const definition = id === undefined ? undefined : this.#definitions.get(id)
+      return definition ? copyDefinition(definition) : undefined
     }
 
     /** @throws {never} */
     has(context: AgentContext): boolean {
-      return this.#definitions.has(normalizeContextId(context))
+      const id = readLookupId(context)
+      return id !== undefined && this.#definitions.has(id)
     }
 
     /** @throws {ContextRegistryError} */
@@ -168,11 +540,7 @@ module edge {
 
     /** @throws {never} */
     listAvailable(roles: RoleGateRole | readonly RoleGateRole[] | undefined): ContextDefinition[] {
-      const normalizedRoles = roles === undefined
-        ? []
-        : Array.isArray(roles)
-        ? (roles as readonly RoleGateRole[])
-        : [roles as RoleGateRole]
+      const normalizedRoles = readRoles(roles)
       return this.list().filter((definition) => satisfiesRoleGate(normalizedRoles, definition.roleGate))
     }
   }
