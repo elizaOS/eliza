@@ -1,0 +1,162 @@
+// spec/browser/arbitration.md, "Story: Keep task binding authority on its original browser"; spec/browser/websiteGoal.md, "Story: Preserve a checked answer while honoring the task's completion and ownership fences"; spec/browser/control.md, "Story: Open an address on the screen I asked from"; spec/browser/manualActivity.md, "Upstream validates evidence and scopes the question to the exact recorded activity"
+import { assert, describe, it } from "@effect/vitest"
+import { WEBSITE_RESULT_RETENTION_MS } from "@elizaos/plugin-browser-client"
+import { makeBrowserArbitrator, type BrowserPeerPort } from "../src/arbitration.vibe"
+import { browserIdentifierRefused, readBrowserIdentifierWord } from "../src/identifier-words.vibe"
+import { makeManualActivityGuide } from "../src/manual-activity.vibe"
+import { makeWebsiteGoalCoordinator } from "../src/website-goal.vibe"
+
+describe("browser identifier words", () => {
+  it("reads shipped identifiers exactly, case preserved, edge padding folded, blank absent", () => {
+    for (const value of ["owner-1", "task-42", "task-1", "bind-1", "doc-1", "client-1", "question-1", "Owner-1", "__proto__", "constructor"]) {
+      assert.strictEqual(readBrowserIdentifierWord(value), value)
+      assert.strictEqual(browserIdentifierRefused(value), false)
+    }
+    assert.strictEqual(readBrowserIdentifierWord("  task-42  "), "task-42")
+    assert.strictEqual(readBrowserIdentifierWord("\tbind-1\t"), "bind-1")
+    assert.strictEqual(readBrowserIdentifierWord("   "), undefined)
+    assert.strictEqual(browserIdentifierRefused("   "), false)
+    assert.strictEqual(browserIdentifierRefused(""), false)
+    assert.strictEqual(browserIdentifierRefused(undefined), false)
+  })
+
+  it("refuses respelled identifiers instead of aliasing a clean one", () => {
+    for (const value of ["task-42\u200b", "\u200b", "\u00a0owner-1", "owner\u00a0-1", "bind-1\u202e", "doc\u0085-1", "client\u0007-1", "task-1\n", "\ufefftask-1", "question-1\u2060"]) {
+      assert.strictEqual(readBrowserIdentifierWord(value), undefined, JSON.stringify(value))
+      assert.strictEqual(browserIdentifierRefused(value), true, JSON.stringify(value))
+    }
+    assert.strictEqual(readBrowserIdentifierWord(42), undefined)
+    assert.strictEqual(readBrowserIdentifierWord(null), undefined)
+  })
+
+  it.effect("binds, dispatches and revokes by the task and binding asked for, never a respelled alias", effect () => {
+    const ops: string[] = []
+    const owned: BrowserPeerPort = {
+      hasProfile: () => true,
+      readCurrentPage: () => Effect.sync(() => ({ ok: true, page: "https://owned.example/" })),
+      bind: () => Effect.succeed({ accepted: true }),
+      runOperation: (key) => Effect.sync(() => { ops.push(key); return { accepted: true } }),
+      revoke: () => Effect.sync(() => ({ accepted: true })),
+      stop: () => Effect.sync(() => undefined),
+    }
+    const arbitrator = try makeBrowserArbitrator({ nativeHost: true, embeddedConstructor: false, trustValue: "", owned })
+    const bound = try arbitrator.bindTask("  task-1  ", "  bind-1  ", 1)
+    const sentClean = try arbitrator.dispatchOperation("task-1", "bind-1", { op: "click" })
+    const sentPadded = try arbitrator.dispatchOperation("\ttask-1\t", " bind-1 ", { op: "click" })
+    const respelledDispatch = try arbitrator.dispatchOperation("task-1", "bind-1\u200b", { op: "click" })
+    const respelledBind = try arbitrator.bindTask("task-1\u200b", "bind-2", 2)
+    const blankBind = try arbitrator.bindTask("task-1", "   ", 2)
+    const bindingKeys = try arbitrator.bindingKeys()
+    const revoked = try arbitrator.revokeTask(" task-1 ", " bind-1 ", 2)
+    try arbitrator.stopAll()
+    try Effect.try(() => {
+      assert.strictEqual(bound.kind, "bound")
+      assert.strictEqual(sentClean.kind, "sent")
+      assert.strictEqual(sentPadded.kind, "sent")
+      assert.deepStrictEqual(ops, ["bind-1", "bind-1"])
+      assert.strictEqual(respelledDispatch.kind, "stale-ref")
+      assert.strictEqual(respelledBind.kind, "refused")
+      assert.strictEqual(respelledBind.kind === "refused" ? respelledBind.reason : "", "UNREADABLE_IDENTIFIER")
+      assert.strictEqual(blankBind.kind, "refused")
+      assert.deepStrictEqual(bindingKeys, ["bind-1"])
+      assert.strictEqual(revoked.kind, "accepted")
+    })
+  })
+
+  it("records a person answer by its folded question key, never a respelled one", () => {
+    const guide = makeManualActivityGuide()
+    assert.strictEqual(guide.acceptPersonAnswer("  question-1  ", 2, 2), true)
+    assert.strictEqual(guide.hasPersonAnswer("question-1"), true)
+    assert.strictEqual(guide.hasPersonAnswer("question-1\u200b"), false)
+    assert.strictEqual(guide.acceptPersonAnswer("question-2\u200b", 2, 2), false)
+    assert.strictEqual(guide.hasPersonAnswer("question-2"), false)
+    assert.strictEqual(guide.acceptPersonAnswer("   ", 2, 2), false)
+  })
+
+  it.effect("saves, completes and boards a retained answer by its folded owner and task, never a respelled row", effect () => {
+    const coordinator = try makeWebsiteGoalCoordinator()
+    const request = "Check the shipping status for order 42"
+    const contract = coordinator.interpretGoal(request, {
+      segments: [{ text: request, role: "requirement", kind: "read", condition: "Shipping status is shown" }],
+    })
+    const validReview = coordinator.reviewCompletion(
+      contract!,
+      [{ id: "current", text: "Order 42: Delivered Tuesday" }],
+      { requirements: { g1: { status: "supported", quotes: [{ sourceId: "current", text: "Delivered Tuesday" }] } } },
+      1,
+    )
+    const answer = coordinator.buildObservedAnswer(contract!, validReview, "https://shop.example/orders/42?token=<redacted>#top", "Order 42: Delivered Tuesday")
+    const baseClock = WEBSITE_RESULT_RETENTION_MS * 2
+    const produced = coordinator.produceHostResult(
+      { done: true, heldAnswer: true, taskActive: true, sameEpoch: true, sameGoalRevision: true },
+      answer,
+      3,
+      2,
+      baseClock,
+    )
+    const activeTask = { taskStatus: "active", taskRevision: 3, taskEpoch: 2 }
+    const saved = try coordinator.saveResult({
+      ownerId: "  owner-1  ",
+      taskId: "  task-42  ",
+      task: activeTask,
+      answer: produced!.answer,
+      revision: 3,
+      epoch: 2,
+      observedAt: baseClock,
+      clock: baseClock,
+    })
+    const repeat = try coordinator.saveResult({
+      ownerId: "owner-1",
+      taskId: "task-42",
+      task: activeTask,
+      answer: produced!.answer,
+      revision: 3,
+      epoch: 2,
+      observedAt: baseClock + 1000,
+      clock: baseClock + 1000,
+    })
+    const respelledSave = try coordinator.saveResult({
+      ownerId: "owner-1\u200b",
+      taskId: "task-42",
+      task: activeTask,
+      answer: produced!.answer,
+      revision: 3,
+      epoch: 2,
+      observedAt: baseClock,
+      clock: baseClock,
+    })
+    const blankSave = try coordinator.saveResult({
+      ownerId: "owner-1",
+      taskId: "   ",
+      task: activeTask,
+      answer: produced!.answer,
+      revision: 3,
+      epoch: 2,
+      observedAt: baseClock,
+      clock: baseClock,
+    })
+    const respelledComplete = try coordinator.completeTask("task-42\u200b", "owner-1", activeTask, true, false)
+    const completed = try coordinator.completeTask(" task-42 ", " owner-1 ", activeTask, true, false)
+    const completedTask = completed.nextTask!
+    const board = try coordinator.listBoard(" owner-1 ", new Map([[" task-42 ", completedTask]]), new Set(), baseClock + 100)
+    const boardHidden = try coordinator.listBoard("owner-1", new Map([["task-42", completedTask]]), new Set([" task-42 "]), baseClock + 100)
+    const respelledBoard = try coordinator.listBoard("owner-1\u200b", new Map([["task-42", completedTask]]), new Set(), baseClock + 100)
+    const respelledRoute = try coordinator.projectRoute("owner-1\u200b", "task-42", completedTask, "GET", "check", baseClock + 100)
+    try Effect.try(() => {
+      assert.strictEqual(saved.status, "write")
+      assert.strictEqual(saved.row?.ownerId, "owner-1")
+      assert.strictEqual(saved.row?.taskId, "task-42")
+      assert.strictEqual(repeat.status, "keep-first")
+      assert.strictEqual(respelledSave.status, "invalid-record")
+      assert.strictEqual(blankSave.status, "invalid-record")
+      assert.strictEqual(respelledComplete.admission, "TASK_CONFLICT")
+      assert.strictEqual(completed.admission, "complete")
+      assert.strictEqual(board.length, 1)
+      assert.strictEqual(board[0]?.taskId, "task-42")
+      assert.strictEqual(boardHidden.length, 0)
+      assert.strictEqual(respelledBoard.length, 0)
+      assert.strictEqual(respelledRoute.saved, false)
+      assert.strictEqual(respelledRoute.url, null)
+    })
+  })
+})

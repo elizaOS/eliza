@@ -18,6 +18,7 @@ import {
   type ArbitrationRevokePeer,
   type ArbitrationState,
 } from "@elizaos/plugin-browser-client"
+import { readBrowserIdentifierWord } from "./identifier-words.vibe"
 
 export interface PeerReadResult {
   readonly ok: boolean
@@ -138,7 +139,8 @@ export effect function makeBrowserArbitrator(config: ArbitratorConfig): BrowserA
   let fenceOrder: readonly string[] = []
   let lastPeer: ArbitrationPeer = "NoPeer"
 
-  effect function ensureTask(taskKey: string): TaskEntry!! {
+  effect function ensureTask(namedTaskKey: string): TaskEntry!! {
+    const taskKey = readBrowserIdentifierWord(namedTaskKey) ?? namedTaskKey
     const existing = tasks.get(taskKey)
     if (existing !== undefined) return existing
     const built = try Layer.buildWithScope(Arbitration.machine(Arbitration.initial), scope)
@@ -234,7 +236,9 @@ export effect function makeBrowserArbitrator(config: ArbitratorConfig): BrowserA
     return { kind: "none" }
   }
 
-  effect function step(taskKey: string, event: ArbitrationEvent): (ArbitrationState | undefined)!! {
+  effect function step(namedTaskKey: string, event: ArbitrationEvent): (ArbitrationState | undefined)!! {
+    const taskKey = readBrowserIdentifierWord(namedTaskKey)
+    if (taskKey === undefined) return undefined
     const entry = try ensureTask(taskKey)
     return effect {
       const next = try entry.machine.send(event)
@@ -243,7 +247,9 @@ export effect function makeBrowserArbitrator(config: ArbitratorConfig): BrowserA
     } catch () => undefined
   }
 
-  effect function receive(taskKey: string, input: unknown): (ArbitrationState | undefined)!! {
+  effect function receive(namedTaskKey: string, input: unknown): (ArbitrationState | undefined)!! {
+    const taskKey = readBrowserIdentifierWord(namedTaskKey)
+    if (taskKey === undefined) return undefined
     const entry = try ensureTask(taskKey)
     return effect {
       const next = try entry.machine.receive(input)
@@ -251,8 +257,13 @@ export effect function makeBrowserArbitrator(config: ArbitratorConfig): BrowserA
     } catch () => undefined
   }
 
-  effect function bindTask(taskKey: string, bindingKey: string, epoch: number): BindOutcome!! {
-    const entry = try ensureTask(taskKey)
+  effect function bindTask(namedTaskKey: string, namedBindingKey: string, epoch: number): BindOutcome!! {
+    const taskKey = readBrowserIdentifierWord(namedTaskKey)
+    const bindingKey = readBrowserIdentifierWord(namedBindingKey)
+    const entry = try ensureTask(namedTaskKey)
+    if (taskKey === undefined || bindingKey === undefined) {
+      return { kind: "refused", reason: "UNREADABLE_IDENTIFIER", state: try entry.machine.get() }
+    }
     if (!isNumberedArbitrationEpoch(epoch)) {
       const targetPeer = currentActivePeer()
       const targetPort = targetPeer === "EmbeddedPeer" ? embeddedPort : targetPeer === "OwnedPeer" ? ownedPort : undefined
@@ -287,7 +298,10 @@ export effect function makeBrowserArbitrator(config: ArbitratorConfig): BrowserA
     return { kind: "bound", peer: finished.boundPeer, state: finished }
   }
 
-  effect function dispatchOperation(taskKey: string, bindingKey: string, operation: unknown, options?: { readonly cleanup?: boolean }): OperationOutcome!! {
+  effect function dispatchOperation(namedTaskKey: string, namedBindingKey: string, operation: unknown, options?: { readonly cleanup?: boolean }): OperationOutcome!! {
+    const taskKey = readBrowserIdentifierWord(namedTaskKey)
+    const bindingKey = readBrowserIdentifierWord(namedBindingKey)
+    if (taskKey === undefined || bindingKey === undefined) return { kind: "stale-ref" }
     const entry = tasks.get(taskKey)
     const matchedPeer = entry?.bindings.get(bindingKey) ?? "NoPeer"
     const cleanup = options?.cleanup === true
@@ -315,7 +329,9 @@ export effect function makeBrowserArbitrator(config: ArbitratorConfig): BrowserA
     return { kind: "sent", peer: targetPeer, result }
   }
 
-  effect function revokeTask(taskKey: string, bindingKey: string, epoch: number): RevokeDispatchOutcome!! {
+  effect function revokeTask(namedTaskKey: string, namedBindingKey: string, epoch: number): RevokeDispatchOutcome!! {
+    const taskKey = readBrowserIdentifierWord(namedTaskKey) ?? namedTaskKey
+    const bindingKey = readBrowserIdentifierWord(namedBindingKey) ?? namedBindingKey
     const entry = try ensureTask(taskKey)
     if (isNumberedArbitrationEpoch(epoch)) {
       try step(taskKey, { type: "revokeBrowser", epoch })
