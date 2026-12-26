@@ -60,7 +60,8 @@ interface Finished<A> {
 
 type Outcome<A> = { readonly kind: "done"; readonly value: A } | { readonly kind: "refused"; readonly refusal: Refusal }
 
-const Email = Schema.String.check(Schema.isMaxLength(254), Schema.isPattern(/^[^\s@]+@[^\s@]+\.[^\s@]+$/))
+const Email = Schema.String.check(Schema.isMaxLength(254), Schema.isPattern(/^[^\s@.]+(?:\.[^\s@.]+)*@[^\s@.]+(?:\.[^\s@.]+)+\.?$/))
+const emailOf = (email: string): string => email.toLowerCase().replace(/\.$/u, "")
 const Phone = Schema.String.check(Schema.isPattern(/^\+[1-9]\d{7,14}$/))
 const ClientId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200))
 const Challenged = { clientId: ClientId, codeChallenge: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{43}$/)), codeChallengeMethod: Schema.Literal("S256") }
@@ -281,7 +282,7 @@ export const routes: ReadonlyArray<Route> = [
     maxBodyBytes: 4096,
     handler: (context) => effect {
       const body = try jsonBody(context, EmailSend)
-      return json(try sendCode({ method: "EmailSignIn", purpose: signInCode, destination: body.email.toLowerCase(), clientId: body.clientId, codeChallenge: body.codeChallenge, address: clientAddress(context), now: context.now }))
+      return json(try sendCode({ method: "EmailSignIn", purpose: signInCode, destination: emailOf(body.email), clientId: body.clientId, codeChallenge: body.codeChallenge, address: clientAddress(context), now: context.now }))
     }
   },
   {
@@ -291,7 +292,7 @@ export const routes: ReadonlyArray<Route> = [
     maxBodyBytes: 4096,
     handler: (context) => effect {
       const body = try jsonBody(context, EmailVerify)
-      return sessionReply(context, try signIn({ method: "EmailSignIn", purpose: signInCode, destination: body.email.toLowerCase(), code: body.code, clientId: body.clientId, codeVerifier: body.codeVerifier, address: clientAddress(context), now: context.now }))
+      return sessionReply(context, try signIn({ method: "EmailSignIn", purpose: signInCode, destination: emailOf(body.email), code: body.code, clientId: body.clientId, codeVerifier: body.codeVerifier, address: clientAddress(context), now: context.now }))
     }
   },
   {
