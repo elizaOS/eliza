@@ -1,10 +1,14 @@
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
 import YAML from "yaml"
-import { isPlainObject } from "../utils/type-guards.vibe"
+import {
+  asObjectRecordOrUndefined,
+  isPlainObject,
+} from "../utils/type-guards.vibe"
 
 export const DEFAULT_FRONTMATTER_MAX_DEPTH = 32
 
 export type FrontmatterParseErrorCode =
+  | "invalid-content"
   | "invalid-delimiter"
   | "invalid-yaml"
   | "invalid-root"
@@ -64,10 +68,38 @@ function preflightFrontmatter(
   return undefined
 }
 
+// One shared reader for the whole frontmatter seam family: the document and
+// its options are each read once, as whole values, so no seam can present
+// one document to the delimiter check and another to the parser. Anything
+// that is not a string names no document -- a list, a boxed string or a
+// toString poser is never coerced into one -- and anything that is not a
+// record names no options, so a list or function carrying a maxDepth, a
+// throwing accessor and a revoked proxy read as the invalid bound they are
+// instead of posing or crashing the caller.
+function readMaxDepth(
+  options: unknown,
+): { ok: true; maxDepth: unknown } | { ok: false } {
+  let record: ReturnType<typeof asObjectRecordOrUndefined>
+  try {
+    record = asObjectRecordOrUndefined(options)
+  } catch {
+    return { ok: false }
+  }
+  if (record === undefined) return { ok: false }
+  try {
+    return { ok: true, maxDepth: record.maxDepth }
+  } catch {
+    return { ok: false }
+  }
+}
+
 export function parseFrontmatterDocument(
   content: string,
   options: ParseFrontmatterDocumentOptions = {},
 ): FrontmatterDocumentResult {
+  if (typeof content !== "string") {
+    return { kind: "invalid", code: "invalid-content", body: "" }
+  }
   const normalized = normalizeNewlines(content)
   const document = normalized.startsWith("\uFEFF")
     ? normalized.slice(1)
@@ -91,13 +123,16 @@ export function parseFrontmatterDocument(
   if (raw.includes("\0")) {
     return { kind: "invalid", code: "nul-byte", body, raw }
   }
-  const maxDepth = options.maxDepth ?? DEFAULT_FRONTMATTER_MAX_DEPTH
-  if (!Number.isInteger(maxDepth) || maxDepth < 1) {
+  const read = readMaxDepth(options)
+  const maxDepth = read.ok
+    ? read.maxDepth ?? DEFAULT_FRONTMATTER_MAX_DEPTH
+    : undefined
+  if (!Number.isInteger(maxDepth) || (maxDepth as number) < 1) {
     return { kind: "invalid", code: "nest-bound", body, raw }
   }
   let parsed: unknown
   try {
-    const preflightError = preflightFrontmatter(raw, maxDepth)
+    const preflightError = preflightFrontmatter(raw, maxDepth as number)
     if (preflightError) {
       return { kind: "invalid", code: preflightError, body, raw }
     }

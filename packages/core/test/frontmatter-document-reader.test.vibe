@@ -1,0 +1,115 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import { parseFrontmatterDocument } from "../src/markdown/frontmatter.vibe"
+
+const doc = "---\nname: Ada\n---\nHello"
+const parse = (content: unknown, options?: unknown) =>
+  parseFrontmatterDocument(content as never, options as never)
+
+describe("frontmatter document and options through one shared reader", () => {
+  it("keeps genuine documents as a positive control", () => {
+    assert.deepStrictEqual(parse(doc), {
+      kind: "parsed",
+      frontmatter: { name: "Ada" },
+      body: "Hello",
+      raw: "name: Ada",
+    })
+    assert.deepStrictEqual(parse("Hello"), { kind: "none", body: "Hello" })
+    assert.deepStrictEqual(parse(""), { kind: "none", body: "" })
+    assert.strictEqual(parse("---  \nname: Ada\n---\t\nHello").kind, "parsed")
+    assert.strictEqual(parse(`\uFEFF${doc}`).kind, "parsed")
+    assert.strictEqual(parse(doc.replaceAll("\n", "\r\n")).kind, "parsed")
+    assert.strictEqual(parse(doc, { maxDepth: 1 }).kind, "parsed")
+    assert.strictEqual(parse(doc, {}).kind, "parsed")
+    assert.strictEqual(parse(doc, { maxDepth: undefined }).kind, "parsed")
+    assert.strictEqual(parse(doc, { maxDepth: null }).kind, "parsed")
+    assert.strictEqual(parse(doc, undefined).kind, "parsed")
+  })
+
+  it("reads a non-string document as invalid instead of crashing or coercing it", () => {
+    for (const bad of [
+      null,
+      undefined,
+      42,
+      true,
+      [doc],
+      new String(doc),
+      { toString: () => doc },
+    ]) {
+      assert.deepStrictEqual(parse(bad), {
+        kind: "invalid",
+        code: "invalid-content",
+        body: "",
+      })
+    }
+  })
+
+  it("lets no list, function or primitive pose as the options", () => {
+    const listOptions: unknown[] & { maxDepth?: number } = []
+    listOptions.maxDepth = 32
+    const functionOptions = Object.assign(() => {}, { maxDepth: 32 })
+    for (const bad of [null, "32", 32, true, listOptions, functionOptions]) {
+      assert.deepStrictEqual(parse(doc, bad), {
+        kind: "invalid",
+        code: "nest-bound",
+        body: "Hello",
+        raw: "name: Ada",
+      })
+    }
+  })
+
+  it("keeps a malformed depth bound invalid, exactly as before", () => {
+    for (const maxDepth of ["32", true, 0, -1, 1.5, Number.NaN, {}]) {
+      const result = parse(doc, { maxDepth })
+      assert.strictEqual(result.kind, "invalid")
+      if (result.kind === "invalid") {
+        assert.strictEqual(result.code, "nest-bound")
+      }
+    }
+  })
+
+  it("reads the depth bound once, so an accessor cannot flip between checks", () => {
+    let reads = 0
+    const flipping = {
+      get maxDepth() {
+        reads += 1
+        return reads === 1 ? 32 : 0
+      },
+    }
+    assert.strictEqual(parse(doc, flipping).kind, "parsed")
+    assert.strictEqual(reads, 1)
+  })
+
+  it("reads a throwing accessor or revoked proxy as an invalid bound", () => {
+    const throwing = {
+      get maxDepth(): never {
+        throw new Error("boom")
+      },
+    }
+    assert.deepStrictEqual(parse(doc, throwing), {
+      kind: "invalid",
+      code: "nest-bound",
+      body: "Hello",
+      raw: "name: Ada",
+    })
+
+    const { proxy, revoke } = Proxy.revocable({}, {})
+    revoke()
+    assert.deepStrictEqual(parse(doc, proxy), {
+      kind: "invalid",
+      code: "nest-bound",
+      body: "Hello",
+      raw: "name: Ada",
+    })
+  })
+
+  it("keeps the existing order: no frontmatter and NUL bytes read first", () => {
+    assert.deepStrictEqual(parse("Hello", null), {
+      kind: "none",
+      body: "Hello",
+    })
+    const nul = parse("---\nname: A\0da\n---\nHello", null)
+    assert.strictEqual(nul.kind, "invalid")
+    if (nul.kind === "invalid") assert.strictEqual(nul.code, "nul-byte")
+  })
+})
