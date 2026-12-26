@@ -34,6 +34,7 @@ import {
   MAX_MESSAGE_LENGTH,
   parseBoolSetting,
   parseIntSetting,
+  readDiscordStalenessBehavior,
   type DiscordStalenessBehavior,
 } from "./types.vibe"
 
@@ -423,8 +424,8 @@ export interface DiscordStalenessDecision {
 const channelSequences = new WeakMap<object, Map<string, number>>()
 
 export function getDiscordStalenessConfig(runtime: IAgentRuntime): DiscordStalenessConfig {
-  const rawBehavior = String(runtime.getSetting("DISCORD_STALENESS_BEHAVIOR") ?? "tag").toLowerCase()
-  const behavior: DiscordStalenessBehavior = rawBehavior === "skip" ? "skip" : rawBehavior === "ignore" ? "ignore" : "tag"
+  const behavior: DiscordStalenessBehavior =
+    readDiscordStalenessBehavior(runtime.getSetting("DISCORD_STALENESS_BEHAVIOR")) ?? "tag"
   return {
     enabled: parseBoolSetting(runtime.getSetting("DISCORD_STALENESS_ENABLED"), true),
     behavior,

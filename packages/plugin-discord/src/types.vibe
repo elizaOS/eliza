@@ -39,6 +39,32 @@ export type DiscordTokenSource = "env" | "config" | "character" | "none"
 export type DiscordReactionNotificationMode = "off" | "own" | "all" | "allowlist"
 export type DiscordStalenessBehavior = "tag" | "skip" | "ignore"
 
+function foldDiscordPolicyWord(value: string): string {
+  return value.normalize("NFKC").trim().toLowerCase().replace(/[-_\s'.!?]+/gu, "")
+}
+
+// One table for every word an operator names the staleness behaviour with:
+// the three canonical behaviours (tag, skip, ignore) and the words the
+// spec itself uses for them (tagged, suppressed, left alone), with the
+// plain synonyms for each. A word that names no behaviour reads as
+// nothing and keeps each caller's tag fallback.
+const DISCORD_STALENESS_WORDS: Readonly<Record<string, DiscordStalenessBehavior>> = {
+  tag: "tag", tagged: "tag", tagging: "tag", mark: "tag", marked: "tag",
+  label: "tag", flag: "tag", flagged: "tag",
+  skip: "skip", skipped: "skip", suppress: "skip", suppressed: "skip",
+  drop: "skip", discard: "skip", withhold: "skip",
+  ignore: "ignore", ignored: "ignore", leave: "ignore",
+  leavealone: "ignore", leftalone: "ignore",
+}
+
+export function readDiscordStalenessBehavior(raw?: unknown): DiscordStalenessBehavior | undefined {
+  if (typeof raw !== "string") return undefined
+  const folded = foldDiscordPolicyWord(raw)
+  return folded.length > 0 && Object.hasOwn(DISCORD_STALENESS_WORDS, folded)
+    ? DISCORD_STALENESS_WORDS[folded]
+    : undefined
+}
+
 export const DiscordEventTypes = {
   MESSAGE_RECEIVED: "DISCORD_MESSAGE_RECEIVED",
   MESSAGE_SENT: "DISCORD_MESSAGE_SENT",
