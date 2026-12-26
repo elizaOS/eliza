@@ -1,0 +1,28 @@
+// spec/cloud/services/google/mailRead.md, "Story: Read my mail through the grant I chose"
+import { assert, describe, it } from "@effect/vitest"
+import { googleCalendarFeed, googleGmailTriage } from "../src/google-read.vibe"
+import { check } from "./support/cloud.vibe"
+
+describe("Google page tokens", () => {
+  it.live("A long page token continues the triage and calendar pages instead of restarting them", () => scoped(effect {
+    const token = "t".repeat(2048)
+    const urls: string[] = []
+    const api = effect (url: string) => {
+      urls.push(url)
+      return url.includes("/profile") ? { historyId: "1" } : url.includes("/messages?") ? { messages: [] } : { items: [] }
+    }
+    try googleGmailTriage(api, new URL(`https://cloud.example/triage?pageToken=${token}`), "2026-12-20T00:00:00Z", "me@example.com")
+    const window = "timeMin=2026-12-20T00:00:00Z&timeMax=2026-12-21T00:00:00Z"
+    try googleCalendarFeed(api, new URL(`https://cloud.example/feed?${window}&pageToken=${token}`), "2026-12-20T00:00:00Z")
+    const refused = try Effect.flip(googleCalendarFeed(api,
+      new URL(`https://cloud.example/feed?${window}&pageToken=${"x".repeat(4097)}`), "2026-12-20T00:00:00Z"))
+    try check(() => assert.deepStrictEqual(
+      {
+        forwarded: urls.filter((url) => url.includes("pageToken="))
+          .map((url) => new URL(url).searchParams.get("pageToken")?.length),
+        refused: refused._tag
+      },
+      { forwarded: [2048, 2048], refused: "GoogleReadInput" }
+    ))
+  }))
+})
