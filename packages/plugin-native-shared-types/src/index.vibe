@@ -49,6 +49,11 @@ export function browserRecognitionConstructor(browser: SpeechRecognitionWindow):
     source === "WebkitRecognition" ? browser.webkitSpeechRecognition : undefined
 }
 
+const hasControlCharacter = (text: string) => [...text].some((character) => {
+  const code = character.charCodeAt(0)
+  return (code < 32 && code !== 9 && code !== 10 && code !== 13) || (code >= 127 && code <= 159)
+})
+
 export function changedSpeechResults(event: SpeechRecognitionResultEvent): RecognitionSegment[] {
   const { results, resultIndex } = event
   if (!Number.isSafeInteger(results.length) || !Number.isSafeInteger(resultIndex)) return []
@@ -61,7 +66,7 @@ export function changedSpeechResults(event: SpeechRecognitionResultEvent): Recog
       stability: entry.isFinal ? "FinalSpeech" : "InterimSpeech",
       confidenceMillionths: Math.round(entry[0].confidence * 1000000),
     }
-    if (Number.isSafeInteger(segment.confidenceMillionths) && validSegment(segment)) changed.push(segment)
+    if (Number.isSafeInteger(segment.confidenceMillionths) && validSegment(segment) && !hasControlCharacter(segment.transcript)) changed.push(segment)
   }
   return changed
 }
