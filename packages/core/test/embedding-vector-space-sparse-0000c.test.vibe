@@ -1,0 +1,29 @@
+// spec/core/embeddingSpace.md, "Story: Keep stored vectors in their verified representation"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  copyEmbeddingVectorSpace,
+  getEmbeddingVectorSpace,
+  identifyEmbeddingVector,
+} from "../src/embedding-vector-space.vibe"
+
+describe("embedding vector space sparse slots", () => {
+  it("refuses a copy that fills a sparse slot and accepts an identical sparse copy", () => {
+    const source = [1, , 3] as number[]
+    assert.strictEqual(Exit.isSuccess(runSyncExit(identifyEmbeddingVector(source, "space:test"))), true)
+
+    const filled = [1, 999, 3]
+    assert.strictEqual(Exit.isFailure(runSyncExit(copyEmbeddingVectorSpace(source, filled))), true)
+    assert.strictEqual(getEmbeddingVectorSpace(filled), undefined)
+
+    const identical = [1, , 3] as number[]
+    assert.strictEqual(Exit.isSuccess(runSyncExit(copyEmbeddingVectorSpace(source, identical))), true)
+    assert.strictEqual(getEmbeddingVectorSpace(identical), "space:test")
+  })
+
+  it("refuses a copy that changes a signed zero", () => {
+    const source = [-0, 1]
+    assert.strictEqual(Exit.isSuccess(runSyncExit(identifyEmbeddingVector(source, "space:test"))), true)
+    assert.strictEqual(Exit.isFailure(runSyncExit(copyEmbeddingVectorSpace(source, [0, 1]))), true)
+    assert.strictEqual(Exit.isSuccess(runSyncExit(copyEmbeddingVectorSpace(source, [-0, 1]))), true)
+  })
+})
