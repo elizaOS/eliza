@@ -1,0 +1,190 @@
+// spec/nativeAppblocker/index.md, "Story: Block only the apps I selected for a chosen interval"; spec/nativeAppblocker/index.md, "A block needs the selected app identities and its engine's current grants"
+import { assert, it } from "@effect/vitest"
+import {
+  AppBlockSelectionRefused,
+  appBlockIdentifierRefused,
+  applyAppBlock,
+  getInstalledApps,
+  getStatus,
+  readAppBlockIdentifierWord,
+  selectApps,
+  type AppBlockerPlugin,
+  type AppBlockerStatus,
+  type InstalledApp,
+  type SelectAppsResult,
+} from "../src/index.vibe"
+
+const checkEqual = <A>(got: A, want: A) => Effect.try(() => assert.deepStrictEqual(got, want))
+
+function buildStatus(patch: Partial<AppBlockerStatus> = {}): AppBlockerStatus {
+  return {
+    available: true,
+    active: false,
+    status: "inactive",
+    platform: "android",
+    engine: "usage-stats-overlay",
+    capabilities: {
+      canSelectApps: true,
+      canBlockApps: true,
+      canScheduleTimedBlocks: true,
+      canUnblockEarly: true,
+      requiresFamilyControls: false,
+      requiresUsageAccess: true,
+      requiresOverlay: true,
+    },
+    blockedCount: 0,
+    blockedPackageNames: [],
+    endsAt: null,
+    permissionStatus: "granted",
+    canRequest: false,
+    canOpenSettings: false,
+    settingsTarget: null,
+    ...patch,
+  }
+}
+
+function createFake(initial: AppBlockerStatus, config?: { installed?: InstalledApp[]; selectResult?: SelectAppsResult }) {
+  const calls: string[] = []
+  const port: AppBlockerPlugin = {
+    checkPermissions: async () => ({
+      status: initial.permissionStatus,
+      canRequest: initial.canRequest,
+      canOpenSettings: initial.canOpenSettings,
+      settingsTarget: initial.settingsTarget,
+      engine: initial.engine,
+      capabilities: initial.capabilities,
+    }),
+    requestPermissions: async () => ({
+      status: initial.permissionStatus,
+      canRequest: initial.canRequest,
+      canOpenSettings: initial.canOpenSettings,
+      settingsTarget: initial.settingsTarget,
+      engine: initial.engine,
+      capabilities: initial.capabilities,
+    }),
+    getInstalledApps: async () => ({ apps: config?.installed ?? [{ packageName: "com.example.social", displayName: "Social" }] }),
+    selectApps: async () => config?.selectResult ?? { apps: [{ packageName: "com.example.social", displayName: "Social" }], cancelled: false },
+    blockApps: async (options) => {
+      calls.push(`blockApps:${(options.packageNames ?? []).join(",")}:${(options.appTokens ?? []).join(",")}`)
+      return { success: true, endsAt: null, blockedCount: (options.packageNames?.length ?? 0) + (options.appTokens?.length ?? 0) }
+    },
+    unblockApps: async () => ({ success: true }),
+    getStatus: async () => initial,
+  }
+  return { port, calls }
+}
+
+it.effect('App-block identifier words read shipped spellings exactly and refuse padded, respelled and comma-carrying words (spec/nativeAppblocker/index.md, "A block needs the selected app identities and its engine\'s current grants")', () => effect {
+  try Effect.try(() => {
+    for (const value of ["com.example.social", "opaque-1", "tok_opaque_1", "__proto__", "constructor"]) {
+      assert.strictEqual(readAppBlockIdentifierWord(value), value)
+      assert.strictEqual(appBlockIdentifierRefused(value), false)
+    }
+    assert.strictEqual(readAppBlockIdentifierWord(""), undefined)
+    assert.strictEqual(readAppBlockIdentifierWord("   "), undefined)
+    assert.strictEqual(appBlockIdentifierRefused("   "), false)
+    assert.strictEqual(appBlockIdentifierRefused(undefined), false)
+    for (const value of ["  com.example.social  ", "\ttok_opaque_1\t", "com.example.social\u200b", "\u00a0com.example.social", "tok_opaque_1\u202e", "com.example.social,com.example.mail", "com.example. social"]) {
+      assert.strictEqual(readAppBlockIdentifierWord(value), undefined, JSON.stringify(value))
+      assert.strictEqual(appBlockIdentifierRefused(value), true, JSON.stringify(value))
+    }
+  })
+})
+
+it.effect('Applying a block sends only exact selected identities and refuses padded or respelled ones (spec/nativeAppblocker/index.md, "Story: Block only the apps I selected for a chosen interval")', effect () => {
+  const android = createFake(buildStatus())
+  const applied = try applyAppBlock({ packageNames: ["com.example.social", "com.example.social", "  "], durationMinutes: 5 }, android.port)
+  const padded = applyAppBlock({ packageNames: ["  com.example.social  "] }, android.port) catch (error) => error instanceof AppBlockSelectionRefused ? "refused" : "unexpected"
+  const respelled = applyAppBlock({ packageNames: ["com.example.social\u200b"] }, android.port) catch (error) => error instanceof AppBlockSelectionRefused ? "refused" : "unexpected"
+  const comma = applyAppBlock({ packageNames: ["com.example.social,com.example.mail"] }, android.port) catch (error) => error instanceof AppBlockSelectionRefused ? "refused" : "unexpected"
+
+  const ios = createFake(buildStatus({
+    platform: "ios",
+    engine: "family-controls",
+    capabilities: {
+      canSelectApps: true,
+      canBlockApps: true,
+      canScheduleTimedBlocks: true,
+      canUnblockEarly: false,
+      requiresFamilyControls: true,
+      requiresUsageAccess: false,
+      requiresOverlay: false,
+    },
+  }))
+  const blocked = try applyAppBlock({ appTokens: ["tok_opaque_1", "tok_opaque_1", " "] }, ios.port)
+  const paddedToken = applyAppBlock({ appTokens: [" tok_opaque_1 "] }, ios.port) catch (error) => error instanceof AppBlockSelectionRefused ? "refused" : "unexpected"
+
+  try checkEqual({
+    appliedCount: applied.blockedCount,
+    padded,
+    respelled,
+    comma,
+    androidCalls: android.calls,
+    blockedCount: blocked.blockedCount,
+    paddedToken,
+    iosCalls: ios.calls,
+  }, {
+    appliedCount: 1,
+    padded: "refused",
+    respelled: "refused",
+    comma: "refused",
+    androidCalls: ["blockApps:com.example.social:"],
+    blockedCount: 1,
+    paddedToken: "refused",
+    iosCalls: ["blockApps::tok_opaque_1"],
+  })
+})
+
+it.effect('Selecting, listing and status keep only exact app identities (spec/nativeAppblocker/index.md, "Story: Block only the apps I selected for a chosen interval")', effect () => {
+  const clean = createFake(buildStatus(), {
+    installed: [
+      { packageName: "com.example.social", displayName: "Social" },
+      { packageName: "  com.example.mail  ", displayName: "Padded Mail" },
+      { packageName: "com.example.chat\u200b", displayName: "Respelled Chat" },
+      { packageName: " ", displayName: "Blank" },
+    ],
+  })
+  const listed = try getInstalledApps(clean.port)
+  const selected = try selectApps(clean.port)
+
+  const paddedPick = createFake(buildStatus(), {
+    selectResult: { apps: [{ packageName: "  com.example.social  ", displayName: "Social" }], cancelled: false },
+  })
+  const paddedSelected = selectApps(paddedPick.port) catch (error) => error instanceof AppBlockSelectionRefused ? "refused" : "unexpected"
+
+  const iosPick = createFake(buildStatus({
+    platform: "ios",
+    engine: "family-controls",
+    capabilities: {
+      canSelectApps: true,
+      canBlockApps: true,
+      canScheduleTimedBlocks: true,
+      canUnblockEarly: false,
+      requiresFamilyControls: true,
+      requiresUsageAccess: false,
+      requiresOverlay: false,
+    },
+  }), {
+    selectResult: { apps: [{ packageName: "opaque-1", displayName: "App 1", tokenData: " tok_opaque_1 " }], cancelled: false },
+  })
+  const paddedTokenSelected = selectApps(iosPick.port) catch (error) => error instanceof AppBlockSelectionRefused ? "refused" : "unexpected"
+
+  const statusFake = createFake(buildStatus({
+    blockedPackageNames: ["com.example.social", "com.example.social", "  com.example.mail  ", "com.example.chat\u200b", " ", "com.example.a,com.example.b"],
+  }))
+  const status = try getStatus(statusFake.port)
+
+  try checkEqual({
+    installedNames: listed.apps.map((app) => app.packageName),
+    selectedNames: selected.apps.map((app) => app.packageName),
+    paddedSelected,
+    paddedTokenSelected,
+    blockedPackageNames: status.blockedPackageNames,
+  }, {
+    installedNames: ["com.example.social"],
+    selectedNames: ["com.example.social"],
+    paddedSelected: "refused",
+    paddedTokenSelected: "refused",
+    blockedPackageNames: ["com.example.social"],
+  })
+})
