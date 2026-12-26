@@ -1,5 +1,8 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { boatTypesToTry, parseBoatLimits } from "../boat.ts";
+import { boatPlan, boatTypesToTry, parseBoatLimits } from "../boat.ts";
 
 /** `boat limits --json` on the $20/month plan, trimmed to the fields the parser reads and their neighbours. */
 const limits = {
@@ -20,6 +23,24 @@ describe("boat plan", () => {
   it("reads the plan, its machine types and its limits from boat limits --json", () => {
     expect(parseBoatLimits(limits)).toEqual({ plan: "box_20", available: ["small", "default", "large"], remainingHours: 553.27, activeSandboxes: 1, maxActiveSandboxes: 100 });
     expect(parseBoatLimits(JSON.parse(JSON.stringify({ ...limits, maxActiveSandboxes: undefined, creditBalanceHours: undefined })))).toMatchObject({ remainingHours: 553.27, maxActiveSandboxes: 100 });
+  });
+
+  it("answers the plan boat gave even when its cache cannot be written", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "boat-plan-"));
+    const beforePath = process.env.PATH;
+    const beforeCache = process.env.XDG_CACHE_HOME;
+    try {
+      fs.writeFileSync(path.join(dir, "limits.json"), JSON.stringify(limits));
+      fs.writeFileSync(path.join(dir, "boat"), `#!/bin/sh\nexec cat "${path.join(dir, "limits.json")}"\n`, { mode: 0o755 });
+      fs.writeFileSync(path.join(dir, "cache"), "");
+      process.env.PATH = `${dir}:${beforePath ?? ""}`;
+      process.env.XDG_CACHE_HOME = path.join(dir, "cache");
+      await expect(boatPlan()).resolves.toMatchObject({ plan: "box_20", available: ["small", "default", "large"] });
+    } finally {
+      if (beforePath === undefined) delete process.env.PATH; else process.env.PATH = beforePath;
+      if (beforeCache === undefined) delete process.env.XDG_CACHE_HOME; else process.env.XDG_CACHE_HOME = beforeCache;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("assumes every type when boat cannot say", () => {
