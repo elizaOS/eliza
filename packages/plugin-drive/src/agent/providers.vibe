@@ -31,6 +31,7 @@ export effect function readDriveAccessContext(runtime: IAgentRuntime): ProviderR
   const accounts = observation.grants.map((grant) => ({
     connectionId: grant.connectionId,
     label: sanitizeDriveLabel(grant.label, 80),
+    email: grant.email === null ? null : sanitizeDriveLabel(grant.email, 80),
     capabilities: grant.grantedCapabilities.filter((cap) => cap === "google.drive.read" || cap === "google.drive.write"),
   }))
   const firstGrant = observation.grants[0]
@@ -39,8 +40,9 @@ export effect function readDriveAccessContext(runtime: IAgentRuntime): ProviderR
     : (client.getAbout(driveGrantScope(firstGrant)) catch () => null)
   if (firstGrant !== undefined) {
     const current = observeDriveGrants(client) catch () => null
-    if (!current || !observation.grants.every(before => current.grants.some(after =>
-      sameDriveLink(before, after) && driveAccountGrantTier(before) === driveAccountGrantTier(after)))) return EMPTY_ACCESS
+    if (!current || current.grants.length !== observation.grants.length
+      || !observation.grants.every(before => current.grants.some(after =>
+        sameDriveLink(before, after) && driveAccountGrantTier(before) === driveAccountGrantTier(after)))) return EMPTY_ACCESS
   }
   const quotaText = about === null
     ? ""
@@ -50,7 +52,7 @@ export effect function readDriveAccessContext(runtime: IAgentRuntime): ProviderR
       ? " Owner driveChanges consent is ON; every write, share, and permanent delete still requires explicit owner approval."
       : " Owner driveChanges consent is OFF. Only reads and preparing Drive destinations are permitted."
     : ""
-  const accountLabels = accounts.map((a) => a.label).filter((l) => l !== "")
+  const accountLabels = accounts.map((a) => a.email !== null && a.email !== "" && a.email !== a.label ? `${a.label} <${a.email}>` : a.label).filter((l) => l !== "")
   const accountText = accountLabels.length > 0 ? ` Connected accounts: ${accountLabels.join(", ")}.` : ""
   return {
     text: `${tierSummary[observation.tier]}${changesText}${accountText}${quotaText}`,

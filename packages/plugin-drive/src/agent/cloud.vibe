@@ -108,7 +108,18 @@ export interface DriveGrantObservation {
 }
 
 export effect function observeDriveGrants(client: ManagedDriveClient): DriveGrantObservation!DriveFailure {
-  const grants = (try client.driveAccounts("owner")).filter(isReadableAccount)
+  const byLink = new Map<string, ReadableDriveAccount>()
+  for (const account of (try client.driveAccounts("owner")).filter(isReadableAccount)) {
+    const key = JSON.stringify([account.connectionId, account.googleAccountId, account.linkedAt])
+    const held = byLink.get(key)
+    byLink.set(key, held === undefined ? account : {
+      ...held,
+      grantedCapabilities: [...new Set([...held.grantedCapabilities, ...account.grantedCapabilities])],
+      label: held.label === "Google account" && account.label !== "Google account" ? account.label : held.label,
+      email: held.email ?? account.email,
+    })
+  }
+  const grants = [...byLink.values()]
   const writableGrants = grants.filter((account) => driveAccountIsWritable(account))
   return { grants, writableGrants, tier: highestGrantTier(grants) }
 }
@@ -118,11 +129,16 @@ export function matchDriveAccount(grants: readonly ReadableDriveAccount[], reque
   const needle = requested?.trim() ?? ""
   if (needle === "") return grants[0]
   const lower = needle.toLowerCase()
-  return grants.find(
-    (grant) => grant.connectionId === needle
-      || (grant.email !== null && grant.email.trim().toLowerCase() === lower)
-      || grant.label.trim().toLowerCase() === lower,
-  )
+  const tiers = [
+    grants.filter((grant) => grant.connectionId === needle),
+    grants.filter((grant) => grant.email !== null && grant.email.trim().toLowerCase() === lower),
+    grants.filter((grant) => grant.label.trim().toLowerCase() === lower),
+  ]
+  for (const tier of tiers) {
+    if (tier.length === 1) return tier[0]
+    if (tier.length > 1) return undefined
+  }
+  return undefined
 }
 
 export type VerifiedDriveOutcome<A> =
