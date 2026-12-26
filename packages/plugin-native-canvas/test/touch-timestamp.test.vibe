@@ -1,0 +1,24 @@
+import { assert, it } from "@effect/vitest"
+import { observeCanvasTouch, type CanvasFrame, type CanvasTouchEvent } from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+it.effect('Touch listener forwards no event older than the last one forwarded (spec/nativeCanvas/index.md, "Story: Render and interact with the current canvas only")', effect () => {
+  const frame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: true, touchEnabled: true }
+  let handler: ((event: CanvasTouchEvent) => void) | undefined
+  const port = {
+    addListener: async (_eventName: string, listener: (event: CanvasTouchEvent) => void) => {
+      handler = listener
+      return { remove: async () => { handler = undefined } }
+    },
+  }
+  const touches: CanvasTouchEvent[] = []
+  try scoped(effect {
+    try observeCanvasTouch(() => frame, "drawing", (event) => { touches.push(event) }, port as never)
+    handler?.({ type: "start", touches: [{ id: 1, x: 10, y: 20 }], timestamp: 1000 })
+    handler?.({ type: "move", touches: [{ id: 1, x: 11, y: 21 }], timestamp: 500 })
+    handler?.({ type: "move", touches: [{ id: 1, x: 12, y: 22 }], timestamp: 1000 })
+    handler?.({ type: "end", touches: [{ id: 1, x: 12, y: 22 }], timestamp: 1016 })
+  })
+  try equal(touches.map((event) => event.timestamp), [1000, 1000, 1016])
+})
