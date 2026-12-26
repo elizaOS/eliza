@@ -104,7 +104,13 @@ export interface ReferenceOptions {
 
 export function ownerZone(runtime: IAgentRuntime, message: Memory): string {
   const { observation, voiceUi } = readTurnContext(message)
-  return firstValidZone(observation?.timeZone, voiceUi?.uiTimeZone, runtime.getSetting("TIMEZONE"))
+  let setting: unknown
+  try {
+    setting = runtime.getSetting("TIMEZONE")
+  } catch {
+    setting = undefined
+  }
+  return firstValidZone(observation?.timeZone, voiceUi?.uiTimeZone, setting)
 }
 
 export effect function ownerWords(message: Memory): string!! {
