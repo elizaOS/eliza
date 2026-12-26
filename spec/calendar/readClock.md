@@ -333,7 +333,7 @@ stated numeric year comes next, and a date with no year or "this year"
 chooses the current year. "next" before anything else is no year cue:
 "next Friday on March 3" names March 3 of the current year. A year named
 before the month or a numeric date counts the same way: "2027년" and
-"2027年" state 2027, "내년" and "明年" say next year, and "올해" and
+"2027年" state 2027, "내년", "明年" and "来年" say next year, and "올해" and
 "今年" say this year. A marker inside a longer word or number, as in
 "국내년" or "12027년", is no cue. A create that names neither a date
 nor a year, as "tomorrow" or "next Friday", keeps the date the extractor

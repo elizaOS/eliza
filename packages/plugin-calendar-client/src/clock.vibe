@@ -140,7 +140,7 @@ export function displayDay(event: { readonly startAt: string; readonly isAllDay:
   return new Date(utcDay + shift * dayMs).toISOString().slice(0, 10)
 }
 
-const nextYearWord = /\bnext\s+year\b|(?<![\p{L}\p{M}\p{N}_])내년|明年/u
+const nextYearWord = /\bnext\s+year\b|(?<![\p{L}\p{M}\p{N}_])내년|明年|(?<!再)来年/u
 const thisYearWord = /\bthis year\b|(?<![\p{L}\p{M}\p{N}_])올해|今年/u
 const monthWord = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
 const dayWord = "(\\d{1,2})(?:st|nd|rd|th)?"
