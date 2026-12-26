@@ -191,11 +191,13 @@ export effect function openManagedGatewaySession(options: GatewayConnectOptions,
     sessionId: connection,
     generation: active.connectionGeneration,
     effect send(request: GatewaySendOptions) {
+      const method = request.method.trim()
+      if (method === "") throw new GatewaySessionRefused()
       const state = try gateway.get()
       const current = try nativeReply("Gateway", "getConnectionInfo", ConnectionInfoSchema, () => port.getConnectionInfo())
       if (current.sessionId !== connection || current.url === null ||
           !mayRouteGatewayRpc(state, current.url.trim(), active.connectionGeneration)) throw new GatewaySessionRefused()
-      const reply = try nativeReply("Gateway", "send", ReplySchema, () => port.send(request))
+      const reply = try nativeReply("Gateway", "send", ReplySchema, () => port.send({ ...request, method }))
       const after = try nativeReply("Gateway", "getConnectionInfo", ConnectionInfoSchema, () => port.getConnectionInfo())
       const afterState = try gateway.get()
       if (after.sessionId !== connection || after.url !== current.url ||

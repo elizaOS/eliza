@@ -35,6 +35,7 @@ function makeFakeGatewayPort() {
   let activeUrl: string | null = null
   let activeSession: string | null = null
   let disconnects = 0
+  const sentMethods: string[] = []
   let listener: ((event: GatewayEvent) => void) | undefined
   let listenerRemoved = 0
   const endpoint: GatewayEndpoint = {
@@ -80,6 +81,7 @@ function makeFakeGatewayPort() {
       return { connected: activeSession !== null }
     },
     async send(options) {
+      sentMethods.push(options.method)
       return { ok: true, payload: { echoed: options.method } }
     },
     async getConnectionInfo() {
@@ -98,12 +100,13 @@ function makeFakeGatewayPort() {
       activeSession = sessionId
     },
     getDisconnects: () => disconnects,
+    getSentMethods: () => sentMethods,
     getListenerRemoved: () => listenerRemoved,
   }
 }
 
 it.effect('Discovery stays separate from connection, RPCs isolate per-generation replies, and disconnect cleans up (spec/nativeGateway/index.md, "Discovery does not create a connected gateway"; spec/nativeGateway/index.md, "Connection generation never decreases across gateway transitions")', effect () => {
-  const { port, emitGatewayEvent, hijackSession, getDisconnects, getListenerRemoved } = makeFakeGatewayPort()
+  const { port, emitGatewayEvent, hijackSession, getDisconnects, getListenerRemoved, getSentMethods } = makeFakeGatewayPort()
   const received: string[] = []
 
   provide gatewayMachine() {
@@ -126,6 +129,10 @@ it.effect('Discovery stays separate from connection, RPCs isolate per-generation
       emitGatewayEvent({ event: "tick", seq: 1 })
       const reply = try session.send({ method: "status" })
       rpcOk = reply.ok
+      const padded = try session.send({ method: " status " })
+      rpcOk = rpcOk && padded.ok
+      const blankRefusedSend = session.send({ method: "   " }) catch (error) => error instanceof GatewaySessionRefused ? "blank-refused" : "other"
+      rpcOk = rpcOk && blankRefusedSend === "blank-refused"
       hijackSession("wss://gw-b.local", "sess-other")
       const hijacked = session.send({ method: "status" }) catch (error) => error instanceof GatewaySessionRefused ? "isolated" : "other"
       hijackedRefused = typeof hijacked === "string" ? hijacked : "unexpected"
@@ -155,6 +162,7 @@ it.effect('Discovery stays separate from connection, RPCs isolate per-generation
       afterSecondPhase: afterSecond.phase,
       afterSecondGen: afterSecond.connectionGeneration,
       disconnects: getDisconnects(),
+      sentMethods: getSentMethods(),
       listenerRemoved: getListenerRemoved(),
     }, {
       discoveredCount: 1,
@@ -171,6 +179,7 @@ it.effect('Discovery stays separate from connection, RPCs isolate per-generation
       afterSecondPhase: "NoGateway",
       afterSecondGen: 2,
       disconnects: 1,
+      sentMethods: ["status", "status"],
       listenerRemoved: 1,
     })
   }
