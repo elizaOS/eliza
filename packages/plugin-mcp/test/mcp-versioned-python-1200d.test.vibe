@@ -1,0 +1,17 @@
+// spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport"
+import { assert, it } from "@effect/vitest"
+import { isAllowedStdioCommand, normalizeMcpCommand, validateStdioArgs } from "../src/index.vibe"
+
+it.effect("A versioned Python interpreter is admitted as Python and keeps its inline-code flags blocked (spec/mcp/index.md, \"A server connection needs enabled configuration and a validated transport\")", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(normalizeMcpCommand("/usr/bin/python3.12"), "python3")
+    assert.strictEqual(normalizeMcpCommand("python3.11.exe"), "python3")
+    assert.strictEqual(normalizeMcpCommand("python"), "python")
+    assert.strictEqual(normalizeMcpCommand("python2.7"), "python2.7")
+    assert.strictEqual(isAllowedStdioCommand("/usr/bin/python3.12"), true)
+    assert.strictEqual(isAllowedStdioCommand("python3.12", ["python3.12"]), true)
+    assert.ok(validateStdioArgs("/usr/bin/python3.12", ["-c", "print(1)"]) !== undefined)
+    assert.ok(validateStdioArgs("python3.11", ["--command", "print(1)"]) !== undefined)
+    assert.strictEqual(validateStdioArgs("/usr/bin/python3.12", ["server.py"]), undefined)
+  })
+})
