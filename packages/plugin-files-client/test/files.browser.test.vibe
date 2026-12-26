@@ -249,6 +249,43 @@ it.effect('Let a workflow save and read my browser files without repeating or ha
   }, libraryVolume()).pipe(Effect.provide(tab))
 })
 
+// spec/files/library.md, "A workflow attachment and its receipt commit together, and a replay returns the receipt without saving again"
+it.effect('Refuse a workflow save when a receipt folder name is already taken instead of duplicating it (spec/files/library.md, "A workflow attachment and its receipt commit together, and a replay returns the receipt without saving again")', effect () => {
+  const tab = indexedLibrary(`files-workflow-blocked-${Date.now()}`)
+  try Effect.provide(effect {
+    const store = try LibraryStore
+    const step = { name: "receipt.txt", mimeType: "text/plain", dataBase64: "cGFpZA==", operationId: "op-blocked" }
+    try importLibraryFile("", { name: ".Workflow-receipts", mimeType: "text/plain", bytes: bytes("taken") })
+    assert.equal(try status(saveWorkflowAttachment(step)), "exists")
+    const blocked = (try store.rows()).filter((row) => row.name.toLowerCase() === ".workflow-receipts" || row.name.toLowerCase() === "receipts")
+    assert.deepEqual(blocked.map((row) => [row.name, row.directory]), [[".Workflow-receipts", false]])
+  }, libraryVolume()).pipe(Effect.provide(tab))
+
+  const twinTab = indexedLibrary(`files-workflow-twin-${Date.now()}`)
+  try Effect.provide(effect {
+    const store = try LibraryStore
+    const step = { name: "receipt.txt", mimeType: "text/plain", dataBase64: "cGFpZA==", operationId: "op-twin" }
+    try importLibraryFile("", { name: "receipts", mimeType: "text/plain", bytes: bytes("taken") })
+    assert.equal(try status(saveWorkflowAttachment(step)), "exists")
+    const blocked = (try store.rows()).filter((row) => row.name.toLowerCase() === "receipts")
+    assert.deepEqual(blocked.map((row) => [row.name, row.directory]), [["receipts", false]])
+  }, libraryVolume()).pipe(Effect.provide(twinTab))
+
+  const reuseTab = indexedLibrary(`files-workflow-reuse-${Date.now()}`)
+  try Effect.provide(effect {
+    const volume = try FilesVolume
+    const store = try LibraryStore
+    const step = { name: "receipt.txt", mimeType: "text/plain", dataBase64: "cGFpZA==", operationId: "op-reuse" }
+    assert.equal(try volume.createFolder("", "receipts"), "receipts")
+    const saved = try saveWorkflowAttachment(step)
+    assert.equal(saved.name, "receipt.txt")
+    assert.deepEqual(try saveWorkflowAttachment(step), saved)
+    const folders = (try store.rows()).filter((row) => row.directory && row.name.toLowerCase() === "receipts")
+    assert.deepEqual(folders.map((row) => row.name), ["receipts"])
+    assert.deepEqual((try volume.list("receipts")).entries.map((entry) => entry.name), ["receipt.txt"])
+  }, libraryVolume()).pipe(Effect.provide(reuseTab))
+})
+
 // spec/files/localOcr.md, "Completed OCR uses validated text and positions and stays scoped to its review"; spec/files/localOcr.md, "One exact worker reply advances the next local OCR action"; spec/files/localOcr.md, "Image admission is bounded before recognition and every decoded bitmap closes"
 it.effect('Read the selected image on device and stop the worker when I cancel (spec/files/localOcr.md, "Story: Read the selected image on device and stop the worker when I cancel")', effect () => {
   const image = try orDie(encoded(try orDie(rasterOf(undefined, 40, 20)), "image/png"))
