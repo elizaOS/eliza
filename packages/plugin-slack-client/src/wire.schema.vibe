@@ -118,7 +118,8 @@ export const SlackMessageWire = Schema.Struct({
   attachments: Schema.optionalKey(Schema.Array(SlackAttachmentWire)),
   files: Schema.optionalKey(Schema.Array(SlackFileWire)),
 })
-export const SlackMessagesWire = Schema.Struct({ messages: Schema.Array(SlackMessageWire), nextCursor: Schema.optionalKey(Text) })
+const MessagesCursorText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
+export const SlackMessagesWire = Schema.Struct({ messages: Schema.Array(SlackMessageWire), nextCursor: Schema.optionalKey(MessagesCursorText) })
 export const SlackUserWire = Schema.Struct({
   id: Text,
   name: Text,
