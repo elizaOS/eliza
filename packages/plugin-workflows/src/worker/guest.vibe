@@ -43,8 +43,13 @@ module node {
       const limit = typeof maxChars === "number" && Number.isFinite(maxChars) && maxChars >= 0 ? Math.floor(maxChars) : 12000;
       if (limit <= 0) return "";
       if (text.length <= limit) return text;
-      const marker = "\\n...[compacted " + (text.length - limit) + " chars of " + text.length + "]...\\n";
-      if (marker.length >= limit) return text.slice(0, limit);
+      let marker = "";
+      for (;;) {
+        const next = "\\n...[compacted " + (text.length - (limit - marker.length)) + " chars of " + text.length + "]...\\n";
+        if (next === marker) break;
+        marker = next;
+        if (marker.length >= limit) return text.slice(0, limit);
+      }
       const budget = limit - marker.length;
       const head = Math.ceil(budget * 0.6);
       const tail = budget - head;
