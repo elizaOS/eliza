@@ -1,0 +1,10 @@
+// spec/agent/access/routes.md, "Story: Admit only the routes a product lists"
+import { assert, it } from "@effect/vitest"
+import { admitRoute } from "../src/access/routes.vibe"
+
+it("admits a listed root route without refusing the rest of the list", () => {
+  const list = [{ method: "GET", path: "/" }, { method: "GET", path: "/status" }]
+  assert.strictEqual(admitRoute(list, { method: "GET", target: "/", streamed: false, body: undefined }).tag, "Admitted")
+  assert.strictEqual(admitRoute(list, { method: "GET", target: "/status", streamed: false, body: undefined }).tag, "Admitted")
+  assert.strictEqual(admitRoute(list, { method: "POST", target: "/", streamed: false, body: undefined }).tag, "RouteRefused")
+})
