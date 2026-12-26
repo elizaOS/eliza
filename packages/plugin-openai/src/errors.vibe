@@ -72,7 +72,7 @@ export function extractErrorBodyMessage(responseBody: string | undefined): strin
     ]
     for (const candidate of candidates) {
       if (typeof candidate === "string" && candidate.trim().length > 0) {
-        return candidate.trim()
+        return truncateWellFormed(toWellFormedUnicode(candidate.trim()), 300)
       }
     }
   } catch {
