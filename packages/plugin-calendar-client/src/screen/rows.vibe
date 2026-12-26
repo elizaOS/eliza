@@ -69,6 +69,24 @@ export function repeatText(recurrence: ReadonlyArray<string>, recurring: boolean
   return interval === 1 ? `Repeats ${unit[0]}` : `Repeats every ${interval} ${unit[1]}`
 }
 
+function byCodeUnit(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
+// Events beginning together order by end, then source, calendar and key, then
+// content, so a fetched list never shows simultaneous events in fetch order.
+// The shown number, calendar number and revision are left out: they are handed
+// out in fetch order, so they cannot break the tie they came from.
+function shownRowOrder(left: ShownRow, right: ShownRow): number {
+  const content = (row: ShownRow): string => {
+    const { id: _id, revision: _revision, calendar: _calendar, ...rest } = row
+    return JSON.stringify(rest)
+  }
+  return left.begin - right.begin || left.end - right.end
+    || byCodeUnit(left.source, right.source) || byCodeUnit(left.calendarId, right.calendarId)
+    || byCodeUnit(left.key, right.key) || byCodeUnit(content(left), content(right))
+}
+
 export function rowOnDay(row: Pick<ShownRow, "begin" | "end">, day: number): boolean {
   const first = civilDay(row.begin)
   const last = civilDay(Math.max(row.begin, row.end - 1))
@@ -282,7 +300,7 @@ export function createShownStore({ kept, keepNumbers, onReset }: ShownStoreOptio
       if (partial) cut.add(source)
       else cut.delete(source)
       const rows = read.map((one) => toRow(source, one))
-      windows.set(source, [...rows].sort((a, b) => a.begin - b.begin))
+      windows.set(source, [...rows].sort(shownRowOrder))
       for (const row of rows) last.set(row.id, row)
       keepGiven()
       version.told()
@@ -294,7 +312,7 @@ export function createShownStore({ kept, keepNumbers, onReset }: ShownStoreOptio
       const next = existing.some((candidate) => candidate.id === row.id)
         ? existing.map((candidate) => (candidate.id === row.id ? row : candidate))
         : [...existing, row]
-      windows.set(source, [...next].sort((a, b) => a.begin - b.begin))
+      windows.set(source, [...next].sort(shownRowOrder))
       last.set(row.id, row)
       keepGiven()
       version.told()
@@ -309,7 +327,7 @@ export function createShownStore({ kept, keepNumbers, onReset }: ShownStoreOptio
     all: (source) => windows.get(source) ?? [],
     visible(hidden, phone, google) {
       const both = [...(phone ? store.all("Phone") : []), ...(google ? store.all("Google") : [])]
-      return both.filter((row) => rowShown(row.calendar, [...hidden])).sort((a, b) => a.begin - b.begin)
+      return both.filter((row) => rowShown(row.calendar, [...hidden])).sort(shownRowOrder)
     },
     partial: (source) => cut.has(source),
     drop(source) {

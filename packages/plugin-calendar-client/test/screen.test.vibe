@@ -744,3 +744,36 @@ describe("Agent calendar reads, readbacks, request status, Google link and delet
     ]).toEqual(["Delete “Dentist”", true, true, false, false, false])
   })
 })
+
+describe("Simultaneous shown events", () => {
+  it("Events beginning together keep one order however they were fetched (spec/calendar/screen/index.md, \"Rows shown are for the day the calendar is anchored to, from a source it may read\")", () => {
+    inZone("UTC")
+    const day = civilDay(Date.UTC(2026, 10, 24))
+    const tied = [event(day, "c", "C", 9), event(day, "a", "A", 9), event(day, "b", "B", 9)]
+    const orders = [tied, [...tied].reverse(), [tied[1]!, tied[2]!, tied[0]!], [tied[2]!, tied[0]!, tied[1]!]]
+    for (const fetched of orders) {
+      const store = createShownStore()
+      store.keep("Google", day, fetched)
+      expect(store.all("Google").map((row) => row.key)).toEqual(["a", "b", "c"])
+    }
+    const ends = createShownStore()
+    ends.keep("Google", day, [
+      event(day, "a", "Long", 9, { end: wallDateTime(day, 11, 0) }),
+      event(day, "z", "Short", 9, { end: wallDateTime(day, 9, 30) }),
+    ])
+    expect(ends.all("Google").map((row) => row.key)).toEqual(["z", "a"])
+    const merged = createShownStore()
+    merged.keep("Phone", day, [event(day, "a", "Phone", 9)])
+    merged.keep("Google", day, [event(day, "z", "Google", 9), event(day, "b", "Other calendar", 9, { calendarId: "aaa" })])
+    expect(merged.visible([], true, true).map((row) => `${row.source}:${row.calendarId}:${row.key}`))
+      .toEqual(["Google:aaa:b", "Google:primary:z", "Phone:primary:a"])
+    const inserted = createShownStore()
+    inserted.keep("Google", day, [event(day, "c", "C", 9), event(day, "a", "A", 9)])
+    inserted.mergeOne("Google", event(day, "b", "B", 9))
+    expect(inserted.all("Google").map((row) => row.key)).toEqual(["a", "b", "c"])
+    const control = createShownStore()
+    control.keep("Google", day, [event(day, "a", "Later", 10), event(day, "z", "Earlier", 8)])
+    expect(control.all("Google").map((row) => row.key)).toEqual(["z", "a"])
+    expect(createShownStore().visible([], true, true)).toEqual([])
+  })
+})
