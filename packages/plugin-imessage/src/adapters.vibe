@@ -95,13 +95,19 @@ export function createIMessageConnectorAccountProvider(
 
 type IMessageDispatchRequest = DispatchSensitiveRequest & Partial<SensitiveRequest>
 
+function firstNonBlank(...candidates: readonly unknown[]): string | undefined {
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" && candidate.trim().length > 0) return candidate.trim()
+  }
+  return undefined
+}
+
 function resolveTargetHandle(request: IMessageDispatchRequest, channelId?: string): string | undefined {
-  const candidate = channelId ?? request.requesterEntityId ?? request.originUserId
-  return typeof candidate === "string" && candidate.trim().length > 0 ? candidate.trim() : undefined
+  return firstNonBlank(channelId, request.requesterEntityId, request.originUserId)
 }
 
 function resolveLink(request: IMessageDispatchRequest): string | undefined {
-  return request.callback?.url ?? request.delivery?.linkBaseUrl ?? undefined
+  return firstNonBlank(request.callback?.url, request.delivery?.linkBaseUrl)
 }
 
 function buildSensitiveRequestText(request: IMessageDispatchRequest): string {
