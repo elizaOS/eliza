@@ -378,6 +378,8 @@ export function parseHyprlandMonitors(jsonText: string): DisplayDescriptor[] {
   const parsed = parseJsonSafe(jsonText)
   if (!Array.isArray(parsed)) return []
   const out: DisplayDescriptor[] = []
+  const focusedAt = parsed.findIndex((item) => (item as Record<string, unknown>).focused === true)
+  const primaryAt = focusedAt >= 0 ? focusedAt : 0
   for (let i = 0; i < parsed.length; i += 1) {
     const item = parsed[i] as Record<string, unknown>
     const width = typeof item.width === "number" ? item.width : 1920
@@ -392,7 +394,7 @@ export function parseHyprlandMonitors(jsonText: string): DisplayDescriptor[] {
         height,
       },
       scaleFactor: typeof item.scale === "number" && item.scale > 0 ? item.scale : 1,
-      primary: i === 0 || item.focused === true,
+      primary: i === primaryAt,
     })
   }
   return out
