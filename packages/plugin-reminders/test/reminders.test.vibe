@@ -777,3 +777,32 @@ it.effect("Capping a reminder title, notes or list name does not split an astral
     ["a".repeat(239), "b".repeat(1999), "c".repeat(79)],
   ))
 })
+
+it.effect("Refuse a snooze or patch timestamp no Date can hold, leaving the reminder and its task unchanged (spec/reminders/lists.md, \"A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder\")", () => effect {
+  const scheduled = scheduler()
+  const phone = phoneOver(scratch(), scheduled.port)
+  const said = try tryPromise(async () => {
+    const created = itemOf(await phone.call("POST", "/api/reminders/items", { id: "rem-timestamp", title: "Buy milk", dueDate: "2026-12-01", dueMinute: 9 * 60, alertMinutes: 0 }))
+    const huge = await phone.call("POST", `/api/reminders/items/${created.id}/snooze`, { untilMs: 8_640_000_000_000_001 })
+    const fractional = await phone.call("POST", `/api/reminders/items/${created.id}/snooze`, { untilMs: start + 0.5 })
+    const negative = await phone.call("PATCH", `/api/reminders/items/${created.id}`, { snoozedUntilMs: -1, expectedRevision: created.revision })
+    const fractionalNotified = await phone.call("PATCH", `/api/reminders/items/${created.id}`, { notifiedAtMs: start + 0.5, expectedRevision: created.revision })
+    const reread = bodySnapshot(await phone.call("GET", "/api/reminders")).items.find((entry) => entry.id === created.id)
+    return {
+      huge: [huge.status, huge.body.error],
+      fractional: [fractional.status, fractional.body.error],
+      negative: [negative.status, negative.body.error],
+      fractionalNotified: [fractionalNotified.status, fractionalNotified.body.error],
+      item: { revision: reread?.revision, snoozedUntilMs: reread?.snoozedUntilMs, notifiedAtMs: reread?.notifiedAtMs },
+      trigger: scheduled.tasks.get(created.agentTaskId ?? "")?.trigger,
+    }
+  })
+  try Effect.try(() => assert.deepStrictEqual(said, {
+    huge: [400, "invalid_reminder_snooze"],
+    fractional: [400, "invalid_reminder_snooze"],
+    negative: [400, "invalid_reminder_timestamp"],
+    fractionalNotified: [400, "invalid_reminder_timestamp"],
+    item: { revision: 1, snoozedUntilMs: null, notifiedAtMs: null },
+    trigger: { kind: "once", atIso: "2026-12-01T14:00:00.000Z" },
+  }))
+})
