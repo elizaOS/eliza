@@ -3,7 +3,7 @@ module node {
   import { mkdtemp, open, readdir, rename, rm, unlink } from "node:fs/promises"
   import { dirname, join } from "node:path"
   import { PGlite, type PGliteOptions, type Transaction } from "@electric-sql/pglite"
-  import { logger, type UUID } from "@elizaos/core"
+  import { logger, validateUuid, type UUID } from "@elizaos/core"
   import {
     canMigrate, initial, migrate as migrateStep, readDirectory,
     type Bundle, type Directory, type Store, type StoreAccount, type StoreFault,
@@ -17,7 +17,14 @@ module node {
     readonly embeddingDimensions: number
   }
 
-  type OwnerRow = { agent_id: string; user_id: string | null; organization_id: string | null; embedding_dimensions: number; version: number }
+  type OwnerRow = {
+    singleton: unknown
+    agent_id: unknown
+    user_id: unknown
+    organization_id: unknown
+    embedding_dimensions: unknown
+    version: unknown
+  }
 
   export function storeBundle(list: readonly Migration[], snapshot?: DeviceStorageSnapshot): Bundle {
     return { migrations: list.map((migration) => migration.kind), snapshotVersion: snapshot?.schemaVersion ?? 0 }
@@ -48,6 +55,19 @@ module node {
     return user === null || organization === null ? { tag: "NoAccount" } : { tag: "OwnerAccount", userId: user, organizationId: organization }
   }
 
+  function readStoredAccount(user: unknown, organization: unknown): StoreAccount | undefined {
+    if (user === null && organization === null) return { tag: "NoAccount" }
+    if (
+      typeof user === "string"
+      && typeof organization === "string"
+      && user.trim().length > 0
+      && organization.trim().length > 0
+    ) {
+      return { tag: "OwnerAccount", userId: user, organizationId: organization }
+    }
+    return undefined
+  }
+
   function reading(owner: StoreOwner, bundle: Bundle): Store {
     return {
       ...initial, phase: "ReadingDirectory", agentId: owner.agentId, bundle,
@@ -66,15 +86,32 @@ module node {
         const tables = await tx.query("SELECT 1 FROM pg_tables WHERE schemaname = 'public' LIMIT 1")
         return tables.rows.length === 0 ? { tag: "DirEmpty" } : { tag: "DirCorrupt" }
       }
+      const snapshot = await tx.query<{ exists: boolean }>("SELECT to_regclass('public.device_snapshot') IS NOT NULL AS exists")
+      if (snapshot.rows[0]?.exists) return { tag: "DirCorrupt" }
       const owners = await tx.query<OwnerRow>(
-        "SELECT agent_id, user_id, organization_id, embedding_dimensions, version FROM device_owner WHERE singleton",
+        "SELECT singleton, agent_id, user_id, organization_id, embedding_dimensions, version FROM device_owner LIMIT 2",
       )
+      if (owners.rows.length !== 1) return { tag: "DirCorrupt" }
       const row = owners.rows[0]
-      if (!row) return { tag: "DirCorrupt" }
-      await tx.query("SELECT key, data, table_name FROM device_records LIMIT 0")
+      if (row.singleton !== true) return { tag: "DirCorrupt" }
+      const agentId = typeof row.agent_id === "string" ? validateUuid(row.agent_id) : null
+      const account = readStoredAccount(row.user_id, row.organization_id)
+      if (
+        agentId === null
+        || account === undefined
+        || typeof row.version !== "number"
+        || !Number.isSafeInteger(row.version)
+        || row.version <= 0
+        || typeof row.embedding_dimensions !== "number"
+        || !Number.isSafeInteger(row.embedding_dimensions)
+        || row.embedding_dimensions < 0
+      ) {
+        return { tag: "DirCorrupt" }
+      }
+      await tx.query("SELECT collection, key, data, room_id, world_id, table_name, created_at FROM device_records LIMIT 0")
       return {
         tag: "DirStore", version: row.version,
-        owner: { agentId: row.agent_id, account: storeAccount(row.user_id, row.organization_id), embeddingDimensions: row.embedding_dimensions },
+        owner: { agentId, account, embeddingDimensions: row.embedding_dimensions },
       }
     })
   }

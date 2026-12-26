@@ -1,0 +1,134 @@
+// spec/agent/storage/database.md, "A corrupt store fails the open and is never reset automatically"; spec/agent/storage/database.md, "A data directory serves only the agent, account and embedding size it was created for"
+import { assert, it } from "@effect/vitest"
+import { host } from "./support/kernel.vibe"
+
+module node {
+  import { randomUUID } from "node:crypto"
+  import { PGlite } from "@electric-sql/pglite"
+  import type { UUID } from "@elizaos/core"
+  import { StoreFailed } from "../src/storage/fault.vibe"
+  import { migrate, type StoreOwner } from "../src/storage/migrate.vibe"
+  import { migrations } from "../src/storage/schema.vibe"
+
+  async function faultOf(db: PGlite, owner: StoreOwner): Promise<string> {
+    try {
+      await migrate(db, owner, migrations, false)
+      return "opened"
+    } catch (error) {
+      if (error instanceof StoreFailed) return error.fault
+      return `other:${String(error)}`
+    }
+  }
+
+  async function createUnconstrainedOwnerDb(insertOwnerSql: string, params: unknown[] = []): Promise<PGlite> {
+    const db = await PGlite.create()
+    await db.exec(`
+      CREATE TABLE device_owner (
+        singleton boolean,
+        agent_id text,
+        user_id text,
+        organization_id text,
+        embedding_dimensions integer,
+        version integer
+      );
+      CREATE TABLE device_records (
+        collection text NOT NULL,
+        key text NOT NULL,
+        data jsonb NOT NULL,
+        room_id text,
+        world_id text,
+        table_name text,
+        created_at bigint NOT NULL
+      );
+    `)
+    await db.query(insertOwnerSql, params)
+    return db
+  }
+
+  export async function corruptDirectoryCases() {
+    const agentId = randomUUID() as UUID
+    const noAccountOwner: StoreOwner = { agentId, account: null, embeddingDimensions: 0 }
+    const withAccountOwner: StoreOwner = {
+      agentId,
+      account: { userId: "user-1", organizationId: "org-1" },
+      embeddingDimensions: 0,
+    }
+
+    // 1. Half-populated account (user_id set, organization_id NULL) must be Corrupt, not silently NoAccount
+    const partialDb = await createUnconstrainedOwnerDb(
+      "INSERT INTO device_owner VALUES (true, $1, 'user-1', NULL, 0, $2)",
+      [agentId, migrations.length],
+    )
+    const partialAccountFault = await faultOf(partialDb, noAccountOwner)
+    await partialDb.close()
+
+    // 2. Extra non-singleton row in device_owner must be Corrupt
+    const extraRowDb = await createUnconstrainedOwnerDb(
+      "INSERT INTO device_owner VALUES (true, $1, NULL, NULL, 0, $2), (false, $1, NULL, NULL, 0, $2)",
+      [agentId, migrations.length],
+    )
+    const extraRowFault = await faultOf(extraRowDb, noAccountOwner)
+    await extraRowDb.close()
+
+    // 3. Corrupt version = 0 must be Corrupt (not MigrationFailed)
+    const zeroVersionDb = await createUnconstrainedOwnerDb(
+      "INSERT INTO device_owner VALUES (true, $1, NULL, NULL, 0, 0)",
+      [agentId],
+    )
+    const zeroVersionFault = await faultOf(zeroVersionDb, noAccountOwner)
+    await zeroVersionDb.close()
+
+    // 4. Corrupt negative version = -1 must be Corrupt (not NewerSchema)
+    const negativeVersionDb = await createUnconstrainedOwnerDb(
+      "INSERT INTO device_owner VALUES (true, $1, NULL, NULL, 0, -1)",
+      [agentId],
+    )
+    const negativeVersionFault = await faultOf(negativeVersionDb, noAccountOwner)
+    await negativeVersionDb.close()
+
+    // 5. Corrupt negative embedding_dimensions must be Corrupt (not OtherOwner)
+    const negativeDimDb = await createUnconstrainedOwnerDb(
+      "INSERT INTO device_owner VALUES (true, $1, NULL, NULL, -1, $2)",
+      [agentId, migrations.length],
+    )
+    const negativeDimFault = await faultOf(negativeDimDb, noAccountOwner)
+    await negativeDimDb.close()
+
+    // 6. Leftover device_snapshot table alongside device_owner must be Corrupt
+    const snapshotLeftoverDb = await PGlite.create()
+    await migrate(snapshotLeftoverDb, withAccountOwner, migrations, false)
+    await snapshotLeftoverDb.exec("CREATE TABLE device_snapshot (version integer NOT NULL)")
+    const leftoverSnapshotFault = await faultOf(snapshotLeftoverDb, withAccountOwner)
+    await snapshotLeftoverDb.close()
+
+    // 7. Control: clean valid store still opens normally
+    const cleanDb = await PGlite.create()
+    await migrate(cleanDb, withAccountOwner, migrations, false)
+    const cleanReopen = await faultOf(cleanDb, withAccountOwner)
+    await cleanDb.close()
+
+    return {
+      partialAccountFault,
+      extraRowFault,
+      zeroVersionFault,
+      negativeVersionFault,
+      negativeDimFault,
+      leftoverSnapshotFault,
+      cleanReopen,
+    }
+  }
+}
+import { corruptDirectoryCases } from node
+
+it.effect(`Corrupted device_owner metadata and leftover snapshots fail closed with Corrupt (spec/agent/storage/database.md, "A corrupt store fails the open and is never reset automatically")`, effect () => {
+  const observed = try host("corrupt directory cases", () => corruptDirectoryCases())
+  assert.deepStrictEqual(observed, {
+    partialAccountFault: "Corrupt",
+    extraRowFault: "Corrupt",
+    zeroVersionFault: "Corrupt",
+    negativeVersionFault: "Corrupt",
+    negativeDimFault: "Corrupt",
+    leftoverSnapshotFault: "Corrupt",
+    cleanReopen: "opened",
+  })
+}, 120_000)
