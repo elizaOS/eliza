@@ -169,3 +169,16 @@ it.effect('Swabble refuses start without microphone grant or owner consent and b
     missingRecognizer: undefined,
   })
 })
+
+it.effect('Wake listener entries gate by the event they name, not a microphone-free mic-state observation (spec/nativeSwabble/index.md, "Wake observations and transcripts are bound to a current microphone lease")', effect () => {
+  const noMicLease: WakeLease = { leaseId: "listener-1", enabled: true, microphoneGranted: false, ownerEnabled: true }
+  const grantedLease: WakeLease = { leaseId: "listener-1", enabled: true, microphoneGranted: true, ownerEnabled: true }
+  const forwarded: string[] = []
+  const transcriptEntry = wakeListenerEntry("transcript", () => noMicLease, "listener-1", "WakeMicState", (event: SwabbleTranscriptEvent) => { forwarded.push(event.transcript) })
+  const wakeEntry = wakeListenerEntry("wakeWord", () => noMicLease, "listener-1", "WakeMicState", (event: SwabbleWakeWordEvent) => { forwarded.push(event.wakeWord) })
+  const grantedEntry = wakeListenerEntry("transcript", () => grantedLease, "listener-1", "WakeMicState", (event: SwabbleTranscriptEvent) => { forwarded.push(event.transcript) })
+  transcriptEntry.callback({ transcript: "secret", isFinal: true, segments: [] })
+  wakeEntry.callback({ wakeWord: "hey eliza", command: "secret", transcript: "hey eliza secret", postGap: 0.2 })
+  grantedEntry.callback({ transcript: "allowed", isFinal: true, segments: [] })
+  try equal(forwarded, ["allowed"])
+})

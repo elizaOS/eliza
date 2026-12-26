@@ -85,9 +85,10 @@ export function wakeListenerEntry<Name extends "wakeWord" | "transcript", Payloa
   observation: WakeObservation,
   forward: EventCallback<Payload>,
 ): ListenerEntry<Name, Payload> {
+  const gatedObservation: WakeObservation = eventName === "wakeWord" ? "WakePhrase" : observation === "InterimWakeTranscript" ? "InterimWakeTranscript" : "FinalWakeTranscript"
   return {
     eventName,
-    callback: currentWakeListener(lease, callbackId, observation, forward),
+    callback: currentWakeListener(lease, callbackId, gatedObservation, forward),
   }
 }
 
