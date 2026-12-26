@@ -25,8 +25,9 @@ const OPENAI_CONFIG_BLANK_RENDERING =
 // blank fillers, control or format controls, lone surrogates, private-use or
 // unassigned code points, noncharacters) name nothing here: a value made only
 // of them counted as given instead of reading as unset like an empty one.
-// Only an all-blank value reads as unset; blank edges are stripped and a
-// visible value is otherwise returned unmutated. Marks are stripped for the
+// Only an all-blank value reads as unset here; env/setting readers below
+// refuse a value whose blank edges would have to be stripped, so an opaque
+// credential is never normalized into a different secret. Marks are stripped for the
 // emptiness test only, so base-plus-mark values stay visible. A lone mark
 // dangling after whitespace at the trailing edge is stripped with it.
 export function openAiConfigText(value: string | undefined): string | undefined {
@@ -199,7 +200,9 @@ export function openAiConfigId(value: string | undefined): string | undefined {
 }
 
 export function openAiConfigSettingValue(value: string | undefined): string | undefined {
-  return value === undefined ? undefined : openAiConfigText(value)
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return openAiConfigText(trimmed) === trimmed ? trimmed : undefined
 }
 
 export function openAiConfigSecretKey(key: unknown): string | undefined {
@@ -216,7 +219,7 @@ export function openAiConfigCredential(credential: OpenAiCredential | undefined)
 }
 
 export function openAiConfigEnvValue(value: string | undefined): string | undefined {
-  return value === undefined ? undefined : openAiConfigText(value)
+  return openAiConfigSettingValue(value)
 }
 
 export const openAiSettings = instances.Setting
@@ -617,7 +620,10 @@ export function getResearchTimeout(runtime: IAgentRuntime): number {
 }
 
 export function shouldEnable(env: Record<string, string | undefined>): boolean {
-  return AUTO_ENABLE_ENV_KEYS.some((key) => openAiConfigEnvValue(env[key]) !== undefined)
+  return AUTO_ENABLE_ENV_KEYS.some((key) => {
+    const value = env[key]?.trim()
+    return value !== undefined && openAiConfigSecretKey(value) === value
+  })
 }
 
 export function warnWhenApiKeyIsMissing(runtime: IAgentRuntime): void {
