@@ -146,7 +146,7 @@ export function parseListUnsubscribeTargets(value: string | null): { readonly ht
   const bracketed = [...value.matchAll(/<([^>]+)>/g)].map((m) => (m[1] ?? "").trim()).filter(Boolean)
   const entries = bracketed.length > 0
     ? bracketed
-    : value.split(",").map((entry) => entry.trim().replace(/^<|>$/g, "")).filter(Boolean)
+    : value.split(/,\s*(?=(?:https?:|mailto:))/i).map((entry) => entry.trim().replace(/^<|>$/g, "")).filter(Boolean)
   let httpsUrl: string | null = null
   let httpUrl: string | null = null
   let mailto: string | null = null
