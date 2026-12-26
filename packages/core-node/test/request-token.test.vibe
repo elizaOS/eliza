@@ -20,6 +20,9 @@ it('getProvidedApiToken skips blank fallback headers, handles wide Bearer OWS, a
       firstHeaderValue(["one", "two"]),
       tokenMatches("secret-123", "secret-123"),
       tokenMatches("secret-123", "wrong-token"),
+      tokenMatches("", ""),
+      tokenMatches("", "provided-token"),
+      tokenMatches("secret-123", ""),
     ],
     [
       "fallback-key",
@@ -36,6 +39,9 @@ it('getProvidedApiToken skips blank fallback headers, handles wide Bearer OWS, a
       "standard-token",
       "one",
       true,
+      false,
+      false,
+      false,
       false,
     ],
   )
