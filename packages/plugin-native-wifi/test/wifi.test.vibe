@@ -115,15 +115,30 @@ it.effect(`A connectivity read for a different network, withheld SSID, or failed
   const failedPanelBridge = createFakeWifiBridge({ joinStatus: "savedNetwork", failPanel: true })
   const failedPanel = try joinNativeWifi({ ssid: "HomeWifi" }, failedPanelBridge.client)
 
+  const failedPanelOnlyBridge = createFakeWifiBridge({
+    capabilities: { sdk: 29, approvedJoin: false, internetPanel: true },
+    failPanel: true,
+  })
+  const failedPanelOnly = try joinNativeWifi({ ssid: "HomeWifi" }, failedPanelOnlyBridge.client)
+  const failedExplicitPanel = try openNativeWifiPanel("HomeWifi", failedPanelOnlyBridge.client)
+
   try equal({
     otherNetwork: otherNetwork.report,
     withheld: withheld.report,
     unvalidated: unvalidated.report,
     failedPanel: failedPanel.report,
+    failedPanelOnly: failedPanelOnly.report,
+    failedPanelOnlyApproveCalls: failedPanelOnlyBridge.calls.addNetworkWithApproval,
+    failedExplicitPanel: failedExplicitPanel.report,
+    failedExplicitPanelState: failedExplicitPanel.panel,
   }, {
     otherNetwork: "WifiJoinUnverified",
     withheld: "WifiNotJoined",
     unvalidated: "WifiJoinUnverified",
     failedPanel: "WifiJoinUnverified",
+    failedPanelOnly: "WifiJoinUnverified",
+    failedPanelOnlyApproveCalls: 0,
+    failedExplicitPanel: "WifiJoinUnverified",
+    failedExplicitPanelState: "Refused",
   })
 })
