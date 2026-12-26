@@ -1947,7 +1947,10 @@ it.live('Import saved workflows and run history once (spec/workflow/importedStor
       { id: "run-open", workflowId: "wf-timed", status: "running", finished: false, at: at(11), execution: { workflowVersionId: "source-2", input: {} } },
       { id: "run-code", workflowId: "wf-code", status: "finished", finished: true, at: at(12), execution: { input: {} } },
     ],
-    sources: [{ ownerId: "imported-owner", id: "tasks-1", source, revoked: false }],
+    sources: [
+      { ownerId: "aaa-other", id: "tasks-1", source: { ...source, revision: "b".repeat(64), text: "Another owner's tasks" }, revoked: false },
+      { ownerId: "imported-owner", id: "tasks-1", source, revoked: false },
+    ],
   }
   try promise(() => writeSourceWorkflowStore(rig.host.sql, store))
   const reopened = try openWorkflows(rig.host)
