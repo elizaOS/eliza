@@ -1,0 +1,12 @@
+// spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"
+import { assert, it } from "@effect/vitest"
+import { SlackSignInRequestWire } from "../src/wire.schema.vibe"
+
+it("no Slack sign-in is started returning to a redirect of blanks", () => {
+  const decode = Schema.decodeUnknownOption(SlackSignInRequestWire)
+  assert.isTrue(Option.isNone(decode({ redirect: "" })))
+  assert.isTrue(Option.isNone(decode({ redirect: "   " })))
+  assert.isTrue(Option.isNone(decode({ redirect: "\t" })))
+  assert.isTrue(Option.isSome(decode({})))
+  assert.isTrue(Option.isSome(decode({ redirect: "/slack/connected" })))
+})
