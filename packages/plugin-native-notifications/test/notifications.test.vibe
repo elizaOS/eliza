@@ -100,6 +100,14 @@ it.effect('Permitted mirror rows keep opted-in previews, redact secret or non-pr
     rows: [makeRow(5, { appLabel: "ChatApp", title: "Ambiguous alert", text: "Ambiguous secret" })],
   })
   const ambiguousListed = try listMirroredNotifications({ unlocked: true, foreground: true }, ambiguous.client)
+  const unavailableClone = createFakeNotificationsBridge({
+    mirror: { apps: [
+      { packageName: "com.chat", label: "ChatApp", preview: true, available: true },
+      { packageName: "com.chat.clone", label: "ChatApp", preview: false, available: false },
+    ] },
+    rows: [makeRow(6, { appLabel: "ChatApp", title: "Available alert", text: "Available text" })],
+  })
+  const unavailableCloneListed = try listMirroredNotifications({ unlocked: true, foreground: true }, unavailableClone.client)
   const { client, calls } = createFakeNotificationsBridge({ rows })
 
   const listed = try listMirroredNotifications({ unlocked: true, foreground: true }, client)
@@ -110,6 +118,8 @@ it.effect('Permitted mirror rows keep opted-in previews, redact secret or non-pr
     outcome: listed.outcome,
     titles: listed.items.map((item) => item.title),
     ambiguousTitles: ambiguousListed.items.map((item) => item.title),
+    unavailableCloneTitles: unavailableCloneListed.items.map((item) => item.title),
+    unavailableCloneTexts: unavailableCloneListed.items.map((item) => item.text),
     texts: listed.items.map((item) => item.text),
     redactedFlags: listed.items.map((item) => item.redacted === true),
     openedAction: opened.action,
@@ -119,6 +129,8 @@ it.effect('Permitted mirror rows keep opted-in previews, redact secret or non-pr
     outcome: "MirrorRows",
     titles: ["Message 1", "", "", ""],
     ambiguousTitles: [""],
+    unavailableCloneTitles: ["Available alert"],
+    unavailableCloneTexts: ["Available text"],
     texts: ["See you at 5", "", "", ""],
     redactedFlags: [false, true, true, true],
     openedAction: "open",
