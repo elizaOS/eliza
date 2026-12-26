@@ -1,0 +1,57 @@
+// spec/agent/conversation/conversations.md, "Story: Create and find my conversations"; spec/agent/conversation/conversations.md, "The list shows only published conversations, most recently updated first"
+import { assert, it } from "@effect/vitest"
+
+module node {
+  import type { AgentRuntime, Room, UUID } from "@elizaos/core"
+  import { conversationStore } from "../src/conversation/conversations.vibe"
+
+  const room = (id: string, worldId: string, title: string): Room => ({
+    id,
+    name: title,
+    worldId,
+    metadata: {
+      deviceConversation: {
+        id: `conversation-${id}`,
+        createdAt: 1,
+        updatedAt: 2,
+        seq: 1,
+        publication: "Published",
+      },
+    },
+  }) as unknown as Room
+
+  export async function ownerLists() {
+    const worldA = "11111111-1111-4111-8111-111111111111" as UUID
+    const worldB = "22222222-2222-4222-8222-222222222222" as UUID
+    const rooms = new Map<string, Room[]>([
+      [worldA, [room("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", worldA, "Owner A plans")]],
+      [worldB, [room("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", worldB, "Owner B plans")]],
+    ])
+    const runtime = {
+      getRooms: async (worldId: UUID) => rooms.get(worldId) ?? [],
+      adapter: { getRoomsByIds: async () => [] },
+    } as unknown as AgentRuntime
+    const ownerA = { user: "33333333-3333-4333-8333-333333333333" as UUID, world: worldA }
+    const ownerB = { user: "44444444-4444-4444-8444-444444444444" as UUID, world: worldB }
+    const storeA = conversationStore(runtime, ownerA)
+    const storeB = conversationStore(runtime, ownerB)
+    return {
+      distinct: storeA !== storeB,
+      reused: conversationStore(runtime, ownerA) === storeA,
+      titlesA: (await storeA.list()).map((record) => record.title),
+      titlesB: (await storeB.list()).map((record) => record.title),
+    }
+  }
+}
+import { ownerLists } from node
+
+it.effect(
+  'each conversation owner on one runtime gets a store for its own world (spec/agent/conversation/conversations.md, "The list shows only published conversations, most recently updated first")',
+  effect () => {
+    const result = try Effect.tryPromise(() => ownerLists())
+    assert.strictEqual(result.distinct, true)
+    assert.strictEqual(result.reused, true)
+    assert.deepStrictEqual(result.titlesA, ["Owner A plans"])
+    assert.deepStrictEqual(result.titlesB, ["Owner B plans"])
+  },
+)
