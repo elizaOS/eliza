@@ -351,3 +351,31 @@ it.effect(`conversationScreen marks read only when visible, gates deletes behind
     assert.strictEqual(fronts.at(-1), "")
   })
 })
+
+it.effect(`telegramAccountClient refuses a reaction row no one made (spec/telegram/conversation.md, "Story: Read and write a Telegram conversation")`, () => effect {
+  const page = (reactions: TelegramMessage["reactions"]) => ({ messages: [{ ...msgOne, reactions }], cursor: "", unread: 0, readUpTo: 102 })
+  const replies: unknown[] = [
+    page([{ emoji: "👍", count: 2, chosen: true }]),
+    page([{ emoji: "👍", count: 0, chosen: true }]),
+    page([{ emoji: "👍", count: 0, chosen: false }]),
+    page([{ emoji: "", count: 1, chosen: false }]),
+    page([{ emoji: " 👍 ", count: 1, chosen: false }]),
+  ]
+  const client = telegramAccountClient({
+    effect request(_method, _path, _body) {
+      return { status: 200, body: replies.shift() }
+    },
+  })
+  const shown = try client.history("user:2001")
+  const chosenByNoOne = try Effect.flip(client.history("user:2001"))
+  const countedByNoOne = try Effect.flip(client.history("user:2001"))
+  const blank = try Effect.flip(client.history("user:2001"))
+  const padded = try Effect.flip(client.history("user:2001"))
+  try Effect.try(() => {
+    assert.deepStrictEqual(shown.messages[0]?.reactions, [{ emoji: "👍", count: 2, chosen: true }])
+    assert.instanceOf(chosenByNoOne, TelegramAccountInvalid)
+    assert.instanceOf(countedByNoOne, TelegramAccountInvalid)
+    assert.instanceOf(blank, TelegramAccountInvalid)
+    assert.instanceOf(padded, TelegramAccountInvalid)
+  })
+})
