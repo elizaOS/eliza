@@ -1,0 +1,22 @@
+// spec/meetings/import.md, "Story: Enforce byte limits, atomic validation before media persistence, and bounded transcript windows"
+import { assert, it } from "@effect/vitest"
+import { classifyZoomImportError } from "../src/index.vibe"
+
+it("classifies an access-denied Zoom import error as permission denied, not denied entry", () => {
+  const classified = classifyZoomImportError(new Error("Access denied: this recording is not visible to your account"))
+  assert.strictEqual(classified?.artifactType, "meeting")
+  assert.strictEqual(classified?.reason, "permission_denied")
+  assert.strictEqual(classifyZoomImportError(new Error("Permission denied"))?.reason, "permission_denied")
+})
+
+it("classifies Zoom not-found and invalid-token messages without an HTTP status", () => {
+  assert.strictEqual(classifyZoomImportError(new Error("Meeting does not exist."))?.reason, "meeting_not_found")
+  assert.strictEqual(classifyZoomImportError(new Error("Transcript not found"))?.reason, "transcript_unavailable")
+  assert.strictEqual(classifyZoomImportError(new Error("Recording does not exist"))?.reason, "recording_unavailable")
+  assert.strictEqual(classifyZoomImportError(new Error("Invalid access token."))?.reason, "revoked_access")
+})
+
+it("still classifies a denied entry and a host removal as live-capture failures", () => {
+  assert.strictEqual(classifyZoomImportError(new Error("You were denied entry by the host"))?.reason, "denied_entry")
+  assert.strictEqual(classifyZoomImportError(new Error("The host removed you from the meeting"))?.reason, "host_removed_bot")
+})

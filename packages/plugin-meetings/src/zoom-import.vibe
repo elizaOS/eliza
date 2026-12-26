@@ -659,8 +659,17 @@ export function classifyZoomImportError(error: unknown): ZoomMissingArtifact | n
   if (status === 401 || normalized.includes("invalid_grant") || normalized.includes("revoked")) {
     return { artifactType: "meeting", reason: "revoked_access", message: message || "Zoom OAuth access was revoked." }
   }
-  if (status === 403) return { artifactType: "meeting", reason: "permission_denied", message: message || "Zoom artifacts are not visible to this account." }
-  if (status === 404) return { artifactType: "meeting", reason: "meeting_not_found", message: message || "Zoom meeting was not found." }
+  if (status === 403 || normalized.includes("access denied") || normalized.includes("permission denied") || normalized.includes("not authorized") || normalized.includes("unauthorized")) {
+    return { artifactType: "meeting", reason: "permission_denied", message: message || "Zoom artifacts are not visible to this account." }
+  }
+  if (normalized.includes("invalid access token") || normalized.includes("access token is expired")) {
+    return { artifactType: "meeting", reason: "revoked_access", message: message || "Zoom OAuth access was revoked." }
+  }
+  if (status === 404 || normalized.includes("does not exist") || normalized.includes("not found")) {
+    if (normalized.includes("transcript")) return { artifactType: "transcript", reason: "transcript_unavailable", message }
+    if (normalized.includes("recording")) return { artifactType: "recording", reason: "recording_unavailable", message }
+    return { artifactType: "meeting", reason: "meeting_not_found", message: message || "Zoom meeting was not found." }
+  }
   if (status === 410 || normalized.includes("expired")) {
     return { artifactType: "recording", reason: "expired_media_url", message: message || "Zoom media URL has expired." }
   }
