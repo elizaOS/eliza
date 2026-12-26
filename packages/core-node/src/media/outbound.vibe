@@ -49,11 +49,19 @@ module node {
   }
 
   /** @throws {never} */
+  export function boundedOutboundTimeoutMs(timeoutMs: number): number {
+    // AbortSignal.timeout throws outside integer 0..4294967295, and Node
+    // timers overflow-collapse above 2^31-1; anything else falls back.
+    return Number.isInteger(timeoutMs) && timeoutMs >= 0 && timeoutMs <= 2_147_483_647 ? timeoutMs : 30_000
+  }
+
+  /** @throws {never} */
   export async function fetchWithTimeout(fetcher: FetchLike, href: string, timeoutMs: number): Promise<Response> {
-    return await fetcher(href, { redirect: "manual", signal: AbortSignal.timeout(timeoutMs) })
+    return await fetcher(href, { redirect: "manual", signal: AbortSignal.timeout(boundedOutboundTimeoutMs(timeoutMs)) })
   }
 }
-import { DataUrlMaxBytesError, dataUrlBytes, fetchWithTimeout, platformFetch } from node
+import { boundedOutboundTimeoutMs, DataUrlMaxBytesError, dataUrlBytes, fetchWithTimeout, platformFetch } from node
+export { boundedOutboundTimeoutMs }
 
 function isDataUrl(url: string): boolean {
   return url.trim().slice(0, 5).toLowerCase() === "data:"
