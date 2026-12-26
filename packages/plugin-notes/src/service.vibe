@@ -4,7 +4,7 @@ import { notesRecordingCleanupVerifierService, notesService } from "../gen/notes
 import { sourceStillExact } from "../gen/notes__records.effect.vibe"
 import { cleanupVerifier, mayAcknowledgeCleanup, verifierProvedErase, type VerifierAnswer } from "../gen/notes__trash.effect.vibe"
 import {
-  acknowledgeIn, clearIn, createIn, deleteIn, eraseIn, listIn, moveIn, NotesRefused, requireUnreferencedCleanup, restoreIn, sameCleanup, updateIn,
+  acknowledgeIn, clearIn, createIn, deleteIn, eraseIn, listIn, moveIn, NotesRefused, requireUnreferencedCleanup, restoreIn, sameCleanup, snapshotOf, updateIn,
   type DeleteTarget, type Instant, type ModelPick, type NoteTarget, type NotesQuery,
 } from "./collection.vibe"
 import { CleanupReceipt, CreateRequest, RestoreRequest, Revision, TrashErase, UpdateRequest } from "@elizaos/plugin-notes-client"
@@ -179,7 +179,7 @@ export function notesCollection(host: NotesHost): NotesCollection {
   effect function snapshot(): NotesSnapshot!NotesFailure {
     if (!host.threeDayTrash) {
       const document = try store.read()
-      return { notes: document.notes, revision: document.revision, trash: document.trash }
+      return snapshotOf(document)
     }
     const now = try at()
     return (try published(try store.transact((document) => eraseIn(document, undefined, now, true, host.newOperationId),

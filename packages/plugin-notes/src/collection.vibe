@@ -54,7 +54,7 @@ const refused = (code: NotesRefusalCode, message: string, candidateIds?: readonl
   new NotesRefused({ code, message, ...(candidateIds === undefined ? {} : { candidateIds }) })
 
 export function snapshotOf(document: NotesDocument): NotesSnapshot {
-  return { notes: document.notes, revision: document.revision, trash: document.trash }
+  return { notes: [...document.notes], revision: document.revision, trash: [...document.trash] }
 }
 
 effect function requireRevision(document: NotesDocument, needsRevision: boolean, expected: number | undefined): void!NotesRefused {

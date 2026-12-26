@@ -1249,3 +1249,14 @@ it.effect('Decode a list filter only by text and kind, and refuse the rest (spec
     try refusedReason({ type: "notes_list_filter", text: "g".repeat(200) + " " }),
   ], ["Unexpected Notes field", "Invalid note kind", "Empty Notes filter", "Invalid Notes text"])
 })
+
+it.effect('A handed-out Notes snapshot cannot change the collection it came from (spec/notes/records.md, "Story: Keep my notes as one collection the agent edits only as I asked")', effect () => {
+  const notes = notesOver(fixture())
+  const empty = try notes.snapshot()
+  empty.notes.push({ id: "injected", title: "Injected", body: "", color: "yellow", createdAt: "2026-11-20T10:00:00.000Z", updatedAt: "2026-11-20T10:00:00.000Z" })
+  ;(empty.trash ?? []).push({ note: { id: "injected-trash", title: "Injected", body: "", color: "yellow", createdAt: "2026-11-20T10:00:00.000Z", updatedAt: "2026-11-20T10:00:00.000Z" }, deletedAt: "2026-11-20T10:00:00.000Z" })
+  assert.deepEqual(try notes.snapshot(), { notes: [], revision: 0, trash: [] })
+  const made = try notes.create({ content: "Groceries\n- milk" })
+  made.snapshot.notes.length = 0
+  assert.deepEqual((try notes.snapshot()).notes.map((note) => note.id), [made.value.note.id])
+})
