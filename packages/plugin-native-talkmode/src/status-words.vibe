@@ -1,0 +1,48 @@
+// spec/nativeTalkmode/index.md, "Story: Converse by voice without audio from a retired session playing or recording"
+
+const talkWords: ReadonlyMap<string, string> = new Map([
+  ["elevenlabs", "elevenlabs"],
+  ["local_inference", "local-inference"],
+  ["localinference", "local-inference"],
+  ["system", "system"],
+  ["compose", "compose"],
+  ["push_to_talk", "push-to-talk"],
+  ["pushtotalk", "push-to-talk"],
+  ["hands_free", "hands-free"],
+  ["handsfree", "hands-free"],
+  ["passive", "passive"],
+])
+
+function trimmedTalkWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+}
+
+function foldedTalkWord(trimmed: string): string {
+  return trimmed
+    .replace(/([a-z])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+}
+
+export function readTalkWord(value: unknown): string {
+  const trimmed = trimmedTalkWord(value)
+  const folded = foldedTalkWord(trimmed)
+  return talkWords.get(folded) ?? talkWords.get(folded.replace(/_/gu, "")) ?? trimmed
+}
+
+const talkWordFields = ["provider", "mode"] as const
+
+export function readTalkReply(value: unknown): unknown {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return value
+  const reply: Record<string, unknown> = { ...(value as Record<string, unknown>) }
+  for (const field of talkWordFields) {
+    if (typeof reply[field] === "string") {
+      Object.defineProperty(reply, field, { value: readTalkWord(reply[field]), enumerable: true, writable: true, configurable: true })
+    }
+  }
+  return reply
+}

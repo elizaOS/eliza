@@ -1,0 +1,90 @@
+// spec/nativeTalkmode/index.md, "Story: Converse by voice without audio from a retired session playing or recording"
+import { assert, it } from "@effect/vitest"
+import {
+  observeTalkPlaybackFrames,
+  observeTalkTranscript,
+  readTalkReply,
+  readTalkWord,
+  type TalkModePlaybackFrameEvent,
+  type TalkModePlugin,
+  type TalkModeTranscriptEvent,
+  type TalkSession,
+} from "../src/index.vibe"
+
+it.effect('One reader for the words talk-mode event payloads carry (spec/nativeTalkmode/index.md, "Story: Converse by voice without audio from a retired session playing or recording")', effect () => {
+  for (const [written, word] of [
+    ["ElevenLabs", "elevenlabs"],
+    ["ELEVENLABS", "elevenlabs"],
+    ["LocalInference", "local-inference"],
+    ["local_inference", "local-inference"],
+    ["local inference", "local-inference"],
+    ["System", "system"],
+    ["Compose", "compose"],
+    ["PushToTalk", "push-to-talk"],
+    ["push_to_talk", "push-to-talk"],
+    ["push to talk", "push-to-talk"],
+    ["HandsFree", "hands-free"],
+    ["hands_free", "hands-free"],
+    ["Passive", "passive"],
+    [" PASSIVE ", "passive"],
+  ] as const) {
+    assert.strictEqual(readTalkWord(written), word, written)
+  }
+  for (const word of ["elevenlabs", "local-inference", "system", "compose", "push-to-talk", "hands-free", "passive", "eleven", "labs", "local", "inference", "push", "talk", "hands", "free", "idle", "listening", "__proto__", "constructor", ""]) {
+    assert.strictEqual(readTalkWord(word), word, word)
+  }
+  assert.strictEqual(readTalkWord(undefined), "")
+  assert.strictEqual(readTalkWord(503), "")
+  assert.strictEqual(readTalkWord(null), "")
+
+  const transcript = { transcript: "PushToTalk please", isFinal: true, mode: "PushToTalk", source: "HandsFree" }
+  assert.deepStrictEqual(readTalkReply(transcript), { ...transcript, mode: "push-to-talk" })
+  assert.strictEqual(transcript.mode, "PushToTalk")
+  const frame = { provider: "LocalInference", pcm16: "BBBB", sampleRate: 24000, channels: 1, samples: 480, timestamp: 1020, frameIndex: 0 }
+  assert.deepStrictEqual(readTalkReply(frame), { ...frame, provider: "local-inference" })
+  assert.strictEqual(readTalkReply(null), null)
+  assert.strictEqual(readTalkReply("compose"), "compose")
+  const protoRaw = JSON.parse('{"__proto__":{"polluted":true},"mode":"HandsFree"}') as Record<string, unknown>
+  const protoRead = readTalkReply(protoRaw) as Record<string, unknown>
+  assert.strictEqual(protoRead.mode, "hands-free")
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(protoRead, "__proto__"), true)
+  assert.strictEqual(({} as Record<string, unknown>).polluted, undefined)
+
+  const session: TalkSession = {
+    conversationId: "talk-1",
+    ownerSession: true,
+    active: true,
+    captureLease: true,
+    outputFocus: true,
+    onCall: false,
+  }
+  let transcriptHandler: ((event: unknown) => void) | undefined
+  let playbackHandler: ((event: unknown) => void) | undefined
+  const port = {
+    addListener: async (eventName: string, listener: (event: unknown) => void) => {
+      if (eventName === "transcript") transcriptHandler = listener
+      if (eventName === "playbackFrame") playbackHandler = listener
+      return { remove: async () => {} }
+    },
+  } as unknown as TalkModePlugin
+  const transcripts: TalkModeTranscriptEvent[] = []
+  const playbackFrames: TalkModePlaybackFrameEvent[] = []
+
+  try scoped(effect {
+    try observeTalkTranscript(() => session, (event) => { transcripts.push(event) }, port)
+    try observeTalkPlaybackFrames(() => session, (event) => { playbackFrames.push(event) }, port)
+
+    transcriptHandler?.({ transcript: "what time is it", isFinal: true, mode: "PushToTalk", source: "HandsFree" })
+    transcriptHandler?.({ transcript: "unknown mode", isFinal: true, mode: "idle" })
+    playbackHandler?.({ provider: "LocalInference", pcm16: "BBBB", sampleRate: 24000, channels: 1, samples: 480, timestamp: 1020, frameIndex: 0 })
+    playbackHandler?.({ provider: "cloud", pcm16: "CCCC", sampleRate: 24000, channels: 1, samples: 480, timestamp: 1040, frameIndex: 1 })
+  })
+
+  try Effect.try(() => {
+    assert.strictEqual(transcripts.length, 1)
+    assert.strictEqual(transcripts[0]?.mode, "push-to-talk")
+    assert.strictEqual(transcripts[0]?.source, "HandsFree")
+    assert.strictEqual(playbackFrames.length, 1)
+    assert.strictEqual(playbackFrames[0]?.provider, "local-inference")
+  })
+})
