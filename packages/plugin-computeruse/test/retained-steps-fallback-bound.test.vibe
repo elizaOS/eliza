@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedRetainedSteps } from "../src/actor.vibe"
+
+it("NaN retained-step cap falls back to the minimum", () => {
+  assert.strictEqual(boundedRetainedSteps(Number.NaN), 1)
+  assert.strictEqual(boundedRetainedSteps(Number.POSITIVE_INFINITY), 1)
+  assert.strictEqual(boundedRetainedSteps(undefined), 1)
+  assert.strictEqual(boundedRetainedSteps(10), 10)
+})

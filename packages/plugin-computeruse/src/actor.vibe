@@ -610,7 +610,7 @@ export function createImageRetentionMiddleware(maxRetainedSteps: number): AgentM
     name: "image-retention",
     onCaptures: (captures, step) => {
       retained.push(step)
-      while (retained.length > Math.max(1, maxRetainedSteps)) {
+      while (retained.length > Math.max(1, boundedRetainedSteps(maxRetainedSteps))) {
         retained.shift()
       }
       return captures
@@ -677,4 +677,8 @@ export function getRegisteredActor(scope?: object): Actor {
     if (found) return found
   }
   return new OcrCoordinateGroundingActor()
+}
+
+export function boundedRetainedSteps(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 1
 }
