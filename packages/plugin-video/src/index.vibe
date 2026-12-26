@@ -304,6 +304,17 @@ export function normalizeCaptionText(text: string): string {
         .replace(/&gt;/g, ">")
         .replace(/&quot;/g, "\"")
         .replace(/&(?:apos|#39);/g, "'")
+        .replace(/&(?:rsquo|lsquo);/g, "'")
+        .replace(/&(?:ldquo|rdquo);/g, '"')
+        .replace(/&hellip;/g, "…")
+        .replace(/&mdash;/g, "—")
+        .replace(/&ndash;/g, "–")
+        .replace(/&eacute;/g, "é")
+        .replace(/&copy;/g, "©")
+        .replace(/&#(x[0-9a-fA-F]+|\d+);/g, (reference, digits: string) => {
+          const point = digits.startsWith("x") ? Number.parseInt(digits.slice(1), 16) : Number.parseInt(digits, 10)
+          return point > 0 && point <= 0x10ffff && !(point >= 0xd800 && point <= 0xdfff) ? String.fromCodePoint(point) : reference
+        })
         .replace(/&amp;/g, "&")
         .trim()
       if (clean !== "") spoken.push(clean)
