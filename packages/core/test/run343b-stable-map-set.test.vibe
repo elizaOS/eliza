@@ -1,0 +1,20 @@
+import { assert, it } from "@effect/vitest"
+import { stableStringify } from "../src/utils/deterministic.vibe"
+
+it("A map or set keeps its entries in stable json", () => {
+  assert.strictEqual(stableStringify(new Map([["b", 2], ["a", 1]])), stableStringify(new Map([["a", 1], ["b", 2]])))
+  assert.notStrictEqual(stableStringify(new Map([["a", 1]])), "{}")
+  assert.strictEqual(stableStringify(new Set([2, 1])), stableStringify(new Set([1, 2])))
+  assert.notStrictEqual(stableStringify(new Set([1])), stableStringify(new Set([2])))
+  assert.strictEqual(stableStringify(new Map([[Number.NaN, 1], [null, 2]])), stableStringify(new Map([[null, 2], [Number.NaN, 1]])))
+  assert.strictEqual(stableStringify(new Set([undefined, null])), stableStringify(new Set([null, undefined])))
+  assert.notStrictEqual(stableStringify(new Map([["a", 1]])), stableStringify({ $map: [["a", 1]] }))
+  assert.notStrictEqual(stableStringify(new Set([1])), stableStringify({ $set: [1] }))
+  assert.notStrictEqual(stableStringify(new Set([undefined])), stableStringify(new Set([null])))
+  assert.notStrictEqual(stableStringify(new Map([[Number.NaN, 1]])), stableStringify(new Map([[null, 1]])))
+  assert.notStrictEqual(stableStringify(new Set([Number.POSITIVE_INFINITY])), stableStringify(new Set([Number.NEGATIVE_INFINITY])))
+  assert.notStrictEqual(stableStringify(new Set([Number.POSITIVE_INFINITY])), stableStringify(new Set([null])))
+  assert.notStrictEqual(stableStringify(new Map([[-0, 1]])), stableStringify(new Map([[0, 1]])))
+  assert.notStrictEqual(stableStringify(new Set([undefined])), stableStringify(new Set([{ $undefined: true }])))
+  assert.notStrictEqual(stableStringify(new Set([Number.NaN])), stableStringify(new Set([{ $number: "NaN" }])))
+})
