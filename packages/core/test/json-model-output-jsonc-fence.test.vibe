@@ -1,0 +1,18 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseJsonModelOutput } from "../src/actions/json-model-output.vibe"
+
+it("parseJsonModelOutput reads a whole jsonc-labelled fence like a json one (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.deepStrictEqual(
+    {
+      formal: parseJsonModelOutput("```jsonc\n{\"a\": 1}\n```"),
+      compact: parseJsonModelOutput("```jsonc{\"a\": 1}```"),
+      commented: parseJsonModelOutput("```jsonc\n// note\n{\"a\": 1}\n```"),
+    },
+    {
+      formal: { a: 1 },
+      compact: { a: 1 },
+      commented: null,
+    },
+  )
+})
