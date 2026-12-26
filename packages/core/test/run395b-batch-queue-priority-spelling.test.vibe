@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { PriorityQueue, queueText } from "../src/utils/batch-queue.vibe"
+
+it("A queue priority reads past its spelling", () => {
+  assert.strictEqual(queueText(" hi\u2066gh "), "high")
+  const queue = new PriorityQueue<{ id: string; priority: string }>({ getPriority: (item) => item.priority as never })
+  queue.enqueue({ id: "normal", priority: "nor\u2069mal" })
+  queue.enqueue({ id: "low", priority: "lo\u206aw" })
+  queue.enqueue({ id: "high", priority: "hi\ufe0fgh" })
+  assert.deepStrictEqual(queue.stats(), { high: 1, normal: 1, low: 1, total: 3 })
+  assert.deepStrictEqual(queue.dequeueBatch(3).map((item) => item.id), ["high", "normal", "low"])
+  queue.enqueue({ id: "unset", priority: undefined as never })
+  assert.deepStrictEqual(queue.stats(), { high: 0, normal: 1, low: 0, total: 1 })
+})
