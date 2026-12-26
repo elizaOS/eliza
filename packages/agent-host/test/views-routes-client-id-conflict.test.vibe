@@ -1,0 +1,94 @@
+// spec/agent/views.md, "A claim names its request's exact binding and succeeds once"; spec/agent/views.md, "A result is accepted once, with its claim id, and a navigation result says whether it switched"
+import { assert, it } from "@effect/vitest"
+
+module node {
+  import { Effect } from "effect"
+  import type { ViewHost } from "../src/views/host.vibe"
+  import { viewRoutes } from "../src/views/routes.vibe"
+
+  export async function runClientIdConflictChecks() {
+    let prepareCalls = 0
+    let claimCalls = 0
+    let answerCalls = 0
+    const views = {
+      prepare: () => Effect.sync(() => {
+        prepareCalls += 1
+        return { binding: { requestId: "req-1", clientId: "client-a", viewId: "notes", viewType: "gui" as const, installationId: "inst-1" }, wait: Effect.succeed({ kind: "Unknown" as const }) }
+      }),
+      claim: () => Effect.sync(() => {
+        claimCalls += 1
+        return { claimId: "claim-1" }
+      }),
+      answer: () => Effect.sync(() => {
+        answerCalls += 1
+        return true
+      }),
+    } as unknown as ViewHost.Shape
+
+    const routes = viewRoutes(views)
+    const nav = routes.find((r) => r.path === "/api/views/{id}/navigate")!
+    const claim = routes.find((r) => r.path === "/api/views/interact-claim")!
+    const result = routes.find((r) => r.path === "/api/views/interact-result")!
+    const signal = new AbortController().signal
+
+    const navConflict = await nav.handler({
+      parameters: new Map([["id", "notes"]]),
+      query: new Map(),
+      headers: new Map([["x-elizaos-client-id", "client-a"]]),
+      body: { clientId: "client-b", delivery: "completed-action", prepareOnly: true, viewType: "gui", completedActionHandoffId: "req-1" },
+      rawBodyBytes: 120,
+      signal,
+    })
+
+    const claimConflict = await claim.handler({
+      parameters: new Map(),
+      query: new Map(),
+      headers: new Map([["x-elizaos-client-id", "client-a"]]),
+      body: { clientId: "client-b", requestId: "req-1", viewId: "notes", viewType: "gui", installationId: "inst-1" },
+      rawBodyBytes: 120,
+      signal,
+    })
+
+    const resultConflict = await result.handler({
+      parameters: new Map(),
+      query: new Map(),
+      headers: new Map([["x-elizaos-client-id", "client-a"]]),
+      body: { clientId: "client-b", requestId: "req-1", viewId: "notes", viewType: "gui", installationId: "inst-1", claimId: "claim-1", success: true },
+      rawBodyBytes: 140,
+      signal,
+    })
+
+    // Matching header and body clientId still succeeds
+    const claimMatching = await claim.handler({
+      parameters: new Map(),
+      query: new Map(),
+      headers: new Map([["x-elizaos-client-id", "client-a"]]),
+      body: { clientId: "client-a", requestId: "req-1", viewId: "notes", viewType: "gui", installationId: "inst-1" },
+      rawBodyBytes: 120,
+      signal,
+    })
+
+    const statusOf = (res: Awaited<ReturnType<typeof nav.handler>>) => "status" in res ? res.status : 0
+    return {
+      navConflict: statusOf(navConflict),
+      claimConflict: statusOf(claimConflict),
+      resultConflict: statusOf(resultConflict),
+      claimMatching: statusOf(claimMatching),
+      prepareCalls,
+      claimCalls,
+      answerCalls,
+    }
+  }
+}
+import { runClientIdConflictChecks } from node
+
+it.effect("viewRoutes rejects requests where x-elizaos-client-id header conflicts with body clientId", effect () => {
+  const res = try Effect.promise(() => runClientIdConflictChecks())
+  assert.strictEqual(res.navConflict, 400)
+  assert.strictEqual(res.claimConflict, 400)
+  assert.strictEqual(res.resultConflict, 400)
+  assert.strictEqual(res.claimMatching, 200)
+  assert.strictEqual(res.prepareCalls, 0)
+  assert.strictEqual(res.claimCalls, 1)
+  assert.strictEqual(res.answerCalls, 0)
+})
