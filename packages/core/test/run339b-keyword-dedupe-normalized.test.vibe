@@ -1,0 +1,6 @@
+import { assert, it } from "@effect/vitest"
+import { prepareKeywordTerms } from "../src/i18n/keyword-matching.vibe"
+
+it("One keyword is prepared once under any spelling", () => {
+  assert.deepStrictEqual(prepareKeywordTerms(["Apple", " apple ", "APPLE", "banana"]).map((entry) => entry.term), ["Apple", "banana"])
+})
