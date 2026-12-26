@@ -1,0 +1,18 @@
+import { assert, describe, it } from "@effect/vitest"
+import { ReminderPresentationInvalid, reminderPresentationAuthority } from "../src/index.vibe"
+
+describe("reminderPresentationAuthority blank-rendering identity", () => {
+  it.effect("issues no reminder presentation under an identity that renders as nothing", effect () => {
+    const authority = try reminderPresentationAuthority()
+    const refused = authority.issue("\u200b", "Take vitamins", "Take vitamins (9:00 AM)", "Reminder") catch (error) =>
+      error instanceof ReminderPresentationInvalid ? "refused" : "unexpected"
+    const softHyphen = authority.issue("\u00ad\u034f\u2800\ufe0f", "Take vitamins", "Take vitamins (9:00 AM)", "Reminder") catch (error) =>
+      error instanceof ReminderPresentationInvalid ? "refused" : "unexpected"
+    const trusted = try authority.isTrusted("\u200b")
+    try Effect.try(() => {
+      assert.strictEqual(refused, "refused")
+      assert.strictEqual(softHyphen, "refused")
+      assert.strictEqual(trusted, false)
+    })
+  })
+})
