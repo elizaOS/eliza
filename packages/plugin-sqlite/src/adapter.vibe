@@ -1129,6 +1129,7 @@ module node {
     async getPairingRequests(queries: Core.PairingRequestQuery[]): Promise<Core.PairingRequestsResult> {
       const stmt = this.openDb().prepare("SELECT data FROM eliza_pairing_requests WHERE channel = ? AND agent_id = ? ORDER BY created_at ASC")
       return queries.map((q) => {
+        this.assertAgent(q.agentId)
         let records = stmt.all(q.channel, q.agentId).map((row) => {
           const raw = decodeJson<Omit<Core.PairingRequest, "createdAt" | "lastSeenAt"> & { createdAt: string; lastSeenAt: string }>(row.data)
           return { ...raw, createdAt: new Date(raw.createdAt), lastSeenAt: new Date(raw.lastSeenAt) }
@@ -1145,6 +1146,7 @@ module node {
     async getPairingAllowlists(queries: Core.PairingAllowlistQuery[]): Promise<Core.PairingAllowlistsResult> {
       const stmt = this.openDb().prepare("SELECT data FROM eliza_pairing_allowlist WHERE channel = ? AND agent_id = ? ORDER BY created_at ASC")
       return queries.map((q) => {
+        this.assertAgent(q.agentId)
         const records = stmt.all(q.channel, q.agentId).map((row) => {
           const raw = decodeJson<Omit<Core.PairingAllowlistEntry, "createdAt"> & { createdAt: string }>(row.data)
           return { ...raw, createdAt: new Date(raw.createdAt) }
@@ -1158,6 +1160,7 @@ module node {
       const stmt = this.openDb().prepare("INSERT OR IGNORE INTO eliza_pairing_requests (id, channel, agent_id, sender_id, created_at, data) VALUES (?, ?, ?, ?, ?, ?)")
       const ids: Core.UUID[] = []
       for (const req of requests) {
+        this.assertAgent(req.agentId)
         const res = stmt.run(req.id, req.channel, req.agentId, req.senderId, req.createdAt.getTime(), JSON.stringify({ ...req, createdAt: req.createdAt.toISOString(), lastSeenAt: req.lastSeenAt.toISOString() }))
         if (Number(res.changes) > 0) ids.push(req.id)
       }
@@ -1165,18 +1168,23 @@ module node {
     }
 
     async updatePairingRequests(requests: Core.PairingRequest[]): Promise<void> {
-      const stmt = this.openDb().prepare("UPDATE eliza_pairing_requests SET data = ? WHERE id = ?")
-      for (const req of requests) stmt.run(JSON.stringify({ ...req, createdAt: req.createdAt.toISOString(), lastSeenAt: req.lastSeenAt.toISOString() }), req.id)
+      const stmt = this.openDb().prepare("UPDATE eliza_pairing_requests SET data = ? WHERE id = ? AND agent_id = ?")
+      for (const req of requests) {
+        this.assertAgent(req.agentId)
+        stmt.run(JSON.stringify({ ...req, createdAt: req.createdAt.toISOString(), lastSeenAt: req.lastSeenAt.toISOString() }), req.id, this.agentId)
+      }
     }
 
     async deletePairingRequests(ids: Core.UUID[]): Promise<void> {
-      this.deleteRowsByIds("eliza_pairing_requests", ids)
+      if (ids.length === 0) return
+      this.openDb().prepare(`DELETE FROM eliza_pairing_requests WHERE agent_id = ? AND id IN (${qMarks(ids.length)})`).run(this.agentId, ...ids)
     }
 
     async createPairingAllowlistEntries(entries: Core.PairingAllowlistEntry[]): Promise<Core.UUID[]> {
       const stmt = this.openDb().prepare("INSERT OR IGNORE INTO eliza_pairing_allowlist (id, channel, agent_id, sender_id, created_at, data) VALUES (?, ?, ?, ?, ?, ?)")
       const ids: Core.UUID[] = []
       for (const entry of entries) {
+        this.assertAgent(entry.agentId)
         const res = stmt.run(entry.id, entry.channel, entry.agentId, entry.senderId, entry.createdAt.getTime(), JSON.stringify({ ...entry, createdAt: entry.createdAt.toISOString() }))
         if (Number(res.changes) > 0) ids.push(entry.id)
       }
@@ -1184,12 +1192,16 @@ module node {
     }
 
     async updatePairingAllowlistEntries(entries: Core.PairingAllowlistEntry[]): Promise<void> {
-      const stmt = this.openDb().prepare("UPDATE eliza_pairing_allowlist SET data = ? WHERE id = ?")
-      for (const entry of entries) stmt.run(JSON.stringify({ ...entry, createdAt: entry.createdAt.toISOString() }), entry.id)
+      const stmt = this.openDb().prepare("UPDATE eliza_pairing_allowlist SET data = ? WHERE id = ? AND agent_id = ?")
+      for (const entry of entries) {
+        this.assertAgent(entry.agentId)
+        stmt.run(JSON.stringify({ ...entry, createdAt: entry.createdAt.toISOString() }), entry.id, this.agentId)
+      }
     }
 
     async deletePairingAllowlistEntries(ids: Core.UUID[]): Promise<void> {
-      this.deleteRowsByIds("eliza_pairing_allowlist", ids)
+      if (ids.length === 0) return
+      this.openDb().prepare(`DELETE FROM eliza_pairing_allowlist WHERE agent_id = ? AND id IN (${qMarks(ids.length)})`).run(this.agentId, ...ids)
     }
 
     async publishMessageContentSegments(input: Core.MessageContentPublicationParams): Promise<Core.MessageContentPublicationResult> {

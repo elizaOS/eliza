@@ -5,6 +5,8 @@ import { ChannelType, type UUID } from "@elizaos/core"
 import { fenceSqliteLease, openSqlite, openSqliteAdapter, sqlitePlugin } from "../src/index.vibe"
 
 const AGENT_A = "00000000-0000-0000-0000-000000000001" as UUID
+const AGENT_B = "00000000-0000-0000-0000-000000000002" as UUID
+const PAIR_1 = "00000000-0000-0000-0000-000000000070" as UUID
 const WORLD_1 = "00000000-0000-0000-0000-000000000010" as UUID
 const ROOM_1 = "00000000-0000-0000-0000-000000000020" as UUID
 const ENTITY_1 = "00000000-0000-0000-0000-000000000030" as UUID
@@ -127,6 +129,28 @@ it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart reco
 
           await adapter.createLogs([{ entityId: ENTITY_1, roomId: ROOM_1, type: "audit", body: { status: "ok" } }])
           assert.strictEqual((await adapter.getLogs({ roomId: ROOM_1, type: "audit" })).length, 1)
+
+          await adapter.createPairingRequests([
+            { id: PAIR_1, channel: "telegram", senderId: "sender-1", code: "ABCD2345", createdAt: new Date(1000), lastSeenAt: new Date(1000), agentId: AGENT_A },
+          ])
+          const pairing = await adapter.getPairingRequests([{ channel: "telegram", agentId: AGENT_A }])
+          assert.strictEqual(pairing[0]?.requests.length, 1)
+          let crossAgentPairing = false
+          try {
+            await adapter.createPairingRequests([
+              { id: PAIR_1, channel: "telegram", senderId: "sender-2", code: "EFGH6789", createdAt: new Date(2000), lastSeenAt: new Date(2000), agentId: AGENT_B },
+            ])
+          } catch {
+            crossAgentPairing = true
+          }
+          assert.isTrue(crossAgentPairing)
+          let crossAgentPairingRead = false
+          try {
+            await adapter.getPairingRequests([{ channel: "telegram", agentId: AGENT_B }])
+          } catch {
+            crossAgentPairingRead = true
+          }
+          assert.isTrue(crossAgentPairingRead)
 
           assert.isTrue(await adapter.compareAndSetCache("cursor", undefined, { seq: 1 }))
           assert.isFalse(await adapter.compareAndSetCache("cursor", undefined, { seq: 2 }))
