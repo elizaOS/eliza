@@ -8,6 +8,7 @@ import { fileReceipt, type Proven } from "../../gen/_machine.ts"
 import type { ReceiptOutcome, ReviewOutcome } from "../../gen/agent__deviceActions.effect.vibe"
 import * as Direct from "../../gen/agent__deviceActions__direct.effect.vibe"
 import { NOT_DISPATCHED, opensWebPage, readOperation } from "../device-actions/operations.schema.vibe"
+import { deviceExecutionIdentifierPattern } from "./device-execution-words.vibe"
 
 export interface JournalIdentity {
   readonly ownerId: string
@@ -18,15 +19,16 @@ export interface JournalIdentity {
 }
 
 const AgentAttemptId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/))
+const identifier = Schema.String.check(Schema.isPattern(deviceExecutionIdentifierPattern))
 const Claim = Schema.Struct({ attemptId: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)), agentAttemptId: Schema.optionalKey(AgentAttemptId) })
 export type DeviceClaim = typeof Claim.Type
 
-const Evidence = Schema.Struct({ code: Schema.optionalKey(Schema.String), result: Schema.optionalKey(Schema.Unknown) })
+const Evidence = Schema.Struct({ code: Schema.optionalKey(identifier), result: Schema.optionalKey(Schema.Unknown) })
 export type Evidence = typeof Evidence.Type
 
 const Entry = Schema.Struct({
-  proposalId: Schema.String, revision: Schema.Int, ownerId: Schema.String, agentId: Schema.String, origin: Schema.String,
-  installationId: Schema.String, enrollmentId: Schema.String, digest: Schema.String, operationId: Schema.String,
+  proposalId: identifier, revision: Schema.Int, ownerId: identifier, agentId: identifier, origin: identifier,
+  installationId: identifier, enrollmentId: identifier, digest: identifier, operationId: identifier,
   operation: Schema.String, attempt: Schema.Unknown, evidence: Evidence, acknowledged: Schema.Boolean, agentAttemptId: Schema.optionalKey(AgentAttemptId),
 })
 export type JournalEntry = typeof Entry.Type
@@ -138,11 +140,11 @@ const decodeEntry = Schema.decodeUnknownOption(Entry)
 const decodeClaimed = Schema.decodeUnknownOption(Claim)
 const decodeAnswer = Schema.decodeUnknownOption(Schema.Union([
   Schema.Struct({ kind: Schema.Literal("applied"), result: Schema.optionalKey(Schema.Unknown) }),
-  Schema.Struct({ kind: Schema.Literal("refused"), code: Schema.String, result: Schema.optionalKey(Schema.Unknown) }),
+  Schema.Struct({ kind: Schema.Literal("refused"), code: identifier, result: Schema.optionalKey(Schema.Unknown) }),
 ]))
 const decodeReadback = Schema.decodeUnknownOption(Schema.Union([
   Schema.Struct({ kind: Schema.Literal("found"), result: Schema.optionalKey(Schema.Unknown) }),
-  Schema.Struct({ kind: Schema.Literal("refused"), code: Schema.optionalKey(Schema.String), result: Schema.optionalKey(Schema.Unknown) }),
+  Schema.Struct({ kind: Schema.Literal("refused"), code: Schema.optionalKey(identifier), result: Schema.optionalKey(Schema.Unknown) }),
 ]))
 
 export error JournalLost { proposalId: string }
