@@ -20,9 +20,19 @@ interface TurnTable {
 }
 
 function emit(table: TurnTable, event: TurnEvent): void {
+  const visited = new Set<(event: TurnEvent) => void>()
   for (const listener of table.listeners) {
+    if (visited.has(listener)) continue
+    visited.add(listener)
     try {
-      listener(event)
+      const outcome: unknown = listener(event)
+      if (
+        outcome !== null
+        && (typeof outcome === "object" || typeof outcome === "function")
+        && typeof (outcome as { then?: unknown }).then === "function"
+      ) {
+        ;(outcome as PromiseLike<unknown>).then(undefined, () => {})
+      }
     } catch {
     }
   }
