@@ -54,7 +54,7 @@ export function parseAgentSessionKey(
   const isAcp = parts[2] === "acp"
   const isSubagent = parts[2] === "subagent"
 
-  const threadIndex = parts.indexOf("thread", 3)
+  const threadIndex = parts.indexOf("thread", 2)
   let threadId: string | undefined
   let parentKey: string | undefined
 
