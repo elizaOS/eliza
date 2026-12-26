@@ -112,15 +112,17 @@ enum WebsiteBlockerShared {
         var allowedWebsites = Set<String>()
 
         for website in normalizedRequested {
+            let canonical = canonicalHostname(website)
             blockedWebsites.insert(website)
-            if shouldAddWwwVariant(website) {
-                blockedWebsites.insert("www.\(website)")
+            blockedWebsites.insert(canonical)
+            if shouldAddWwwVariant(canonical) {
+                blockedWebsites.insert("www.\(canonical)")
             }
 
-            if ["x.com", "twitter.com"].contains(website) {
+            if ["x.com", "twitter.com"].contains(canonical) {
                 blockedWebsites.formUnion(xTwitterBlockedWebsites)
                 allowedWebsites.formUnion(xTwitterAllowedWebsites)
-            } else if website == "news.google.com" {
+            } else if canonical == "news.google.com" {
                 blockedWebsites.formUnion(googleNewsBlockedWebsites)
                 allowedWebsites.formUnion(googleNewsAllowedWebsites)
             }
@@ -205,9 +207,31 @@ enum WebsiteBlockerShared {
         sharedDefaults()?.removeObject(forKey: stateKey)
     }
 
+    static let secondLevelPublicSuffixes: Set<String> = [
+        "co.uk", "org.uk", "ac.uk", "com.au", "net.au", "org.au",
+        "co.nz", "com.br", "com.cn", "com.tw", "co.jp", "co.kr",
+        "co.in", "com.mx", "com.ar", "com.sg", "com.hk", "co.za",
+    ]
+
+    static func canonicalHostname(_ hostname: String) -> String {
+        guard hostname.hasPrefix("www.") else { return hostname }
+        let stripped = String(hostname.dropFirst(4))
+        if !stripped.contains(".") || secondLevelPublicSuffixes.contains(stripped) {
+            return hostname
+        }
+        return stripped
+    }
+
     static func shouldAddWwwVariant(_ hostname: String) -> Bool {
         let labels = hostname.split(separator: ".")
-        return labels.count == 2 && labels.first != "www"
+        if labels.first == "www" {
+            return false
+        }
+        if labels.count == 2 {
+            return true
+        }
+        return labels.count == 3
+            && secondLevelPublicSuffixes.contains(labels.dropFirst().joined(separator: "."))
     }
 
     static func endsAtString(for state: WebsiteBlockerStoredState?) -> String? {

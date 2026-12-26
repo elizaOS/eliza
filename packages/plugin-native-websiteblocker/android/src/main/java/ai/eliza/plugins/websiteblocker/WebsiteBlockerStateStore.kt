@@ -71,9 +71,29 @@ object WebsiteBlockerStateStore {
         val matchMode: String,
     )
 
+    private val SECOND_LEVEL_PUBLIC_SUFFIXES = setOf(
+        "co.uk", "org.uk", "ac.uk", "com.au", "net.au", "org.au",
+        "co.nz", "com.br", "com.cn", "com.tw", "co.jp", "co.kr",
+        "co.in", "com.mx", "com.ar", "com.sg", "com.hk", "co.za",
+    )
+
+    private fun canonicalHostname(hostname: String): String {
+        val stripped = hostname.removePrefix("www.")
+        if (!stripped.contains(".") || stripped in SECOND_LEVEL_PUBLIC_SUFFIXES) {
+            return hostname
+        }
+        return stripped
+    }
+
     private fun shouldAddWwwVariant(hostname: String): Boolean {
         val parts = hostname.split(".")
-        return parts.size == 2 && parts[0] != "www"
+        if (parts[0] == "www") {
+            return false
+        }
+        if (parts.size == 2) {
+            return true
+        }
+        return parts.size == 3 && parts.drop(1).joinToString(".") in SECOND_LEVEL_PUBLIC_SUFFIXES
     }
 
     private fun buildPolicy(requestedWebsites: Collection<String>): WebsiteBlockPolicy {
@@ -84,18 +104,20 @@ object WebsiteBlockerStateStore {
         val allowedWebsites = linkedSetOf<String>()
 
         for (website in normalizedRequested) {
+            val canonical = canonicalHostname(website)
             blockedWebsites += website
+            blockedWebsites += canonical
 
-            if (shouldAddWwwVariant(website)) {
-                blockedWebsites += "www.$website"
+            if (shouldAddWwwVariant(canonical)) {
+                blockedWebsites += "www.$canonical"
             }
 
             when {
-                website in X_TWITTER_REQUESTED_HOSTS -> {
+                canonical in X_TWITTER_REQUESTED_HOSTS -> {
                     blockedWebsites += X_TWITTER_BLOCKED_HOSTS
                     allowedWebsites += X_TWITTER_ALLOWED_HOSTS
                 }
-                website in GOOGLE_NEWS_REQUESTED_HOSTS -> {
+                canonical in GOOGLE_NEWS_REQUESTED_HOSTS -> {
                     blockedWebsites += GOOGLE_NEWS_BLOCKED_HOSTS
                     allowedWebsites += GOOGLE_NEWS_ALLOWED_HOSTS
                 }

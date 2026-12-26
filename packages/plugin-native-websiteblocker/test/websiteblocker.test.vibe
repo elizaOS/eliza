@@ -208,3 +208,32 @@ it.effect('Policy installation, expiry reflection, and stopBlock enforce grants,
     startedNormalized: true,
   })
 })
+
+module node {
+  import { readFileSync } from "node:fs"
+
+  export function websiteBlockerCanonicalGuards(): Record<string, boolean> {
+    const android = readFileSync(new URL("../android/src/main/java/ai/eliza/plugins/websiteblocker/WebsiteBlockerStateStore.kt", import.meta.url), "utf8")
+    const ios = readFileSync(new URL("../ios/Sources/WebsiteBlockerPlugin/WebsiteBlockerShared.swift", import.meta.url), "utf8")
+    return {
+      androidCanonicalizesWww: android.includes("val canonical = canonicalHostname(website)"),
+      androidSpecialHostsUseCanonical: android.includes("canonical in X_TWITTER_REQUESTED_HOSTS"),
+      androidSecondLevelSuffix: android.includes("SECOND_LEVEL_PUBLIC_SUFFIXES"),
+      iosCanonicalizesWww: ios.includes("let canonical = canonicalHostname(website)"),
+      iosSpecialHostsUseCanonical: ios.includes('contains(canonical)'),
+      iosSecondLevelSuffix: ios.includes("secondLevelPublicSuffixes"),
+    }
+  }
+}
+import { websiteBlockerCanonicalGuards } from node
+
+it.effect('Website blocker expands www-prefixed and second-level-suffix domains to their canonical hosts', effect () => {
+  try equal(websiteBlockerCanonicalGuards(), {
+    androidCanonicalizesWww: true,
+    androidSpecialHostsUseCanonical: true,
+    androidSecondLevelSuffix: true,
+    iosCanonicalizesWww: true,
+    iosSpecialHostsUseCanonical: true,
+    iosSecondLevelSuffix: true,
+  })
+})
