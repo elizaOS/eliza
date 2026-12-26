@@ -1,6 +1,7 @@
 // spec/files/scan/links.md, "Only recognized explicit URL tokens enter the review list"
 import { assert, it } from "@effect/vitest"
 import { scannedLinks } from "../src/documents/scan-links.vibe"
+import { decodeBase64 } from "../src/documents/source-links.vibe"
 
 it('sentence punctuation after a scanned link does not enter the review list URL (spec/files/scan/links.md, "Only recognized explicit URL tokens enter the review list")', () => {
   assert.deepStrictEqual(
@@ -11,4 +12,13 @@ it('sentence punctuation after a scanned link does not enter the review list URL
     scannedLinks("(see https://example.com/a_(b))"),
     ["https://example.com/a_(b)"],
   )
+})
+
+it('a mail attachment base64 payload wrapped across lines still decodes (spec/files/sourceReferences.md, "Link metadata names approved content without authorizing a read")', () => {
+  assert.deepStrictEqual(
+    decodeBase64("SGVsbG8s\r\nIHdvcmxk\r\nIQ==\n"),
+    new TextEncoder().encode("Hello, world!"),
+  )
+  assert.strictEqual(decodeBase64("not base64!"), undefined)
+  assert.strictEqual(decodeBase64(" \r\n "), undefined)
 })
