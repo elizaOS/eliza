@@ -1,0 +1,14 @@
+// spec/core/models.md, "Admission checks the complete request without changing its source bytes"
+import { assert, it } from "@effect/vitest"
+import { attachMissingImageRefs } from "../src/typesafe.vibe"
+
+it("keeps image refs a decision state already names when attaching missing ones", () => {
+  const attached = attachMissingImageRefs(
+    { prompt: "look", _decision_images: ["already-named", "shared"] },
+    ["shared", "newly-attached"],
+  )
+  assert.deepStrictEqual(attached, {
+    prompt: "look",
+    _decision_images: ["already-named", "shared", "newly-attached"],
+  })
+})
