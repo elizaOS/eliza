@@ -312,13 +312,17 @@ export function normalizeCaptionText(text: string): string {
   return spoken.join(" ")
 }
 
+export function parseCaptionJson(text: string): unknown {
+  return JSON.parse(text.replace(/^\uFEFF/, ""))
+}
+
 effect function extractCaption(metadata: typeof videoMetadata.Type) {
   const selected = pinVideoCaption(metadata)
   if (selected.formatKind === "ExtractAudio") return ""
   const bytes = try readRemoteVideo(selected.sourceUrl, "SubtitleDownload")
   const text = new TextDecoder().decode(bytes)
   if (selected.formatKind === "JsonCaptions" || text.trimStart().startsWith("{")) {
-    const raw = try Effect.try((): unknown => JSON.parse(text))
+    const raw = try Effect.try((): unknown => parseCaptionJson(text))
     const reply = try Schema.decodeUnknownEffect(autoCaptions)(raw)
     return reply.events.flatMap((entry) => entry.segs?.map((segment) => segment.utf8 ?? "") ?? []).join("").replace(/\r\n?|\n/g, " ").trim()
   }

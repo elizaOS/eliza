@@ -1,0 +1,13 @@
+// spec/video/index.md, "Manual English captions outrank automatic English captions and audio"
+import { assert, it } from "@effect/vitest"
+import { parseCaptionJson } from "../src/index.vibe"
+
+it('reads JSON captions that carry a byte-order mark (spec/video/index.md, "Manual English captions outrank automatic English captions and audio")', () => {
+  const payload = '{"events":[{"segs":[{"utf8":"Hello"}]}]}'
+  assert.deepStrictEqual(parseCaptionJson("\uFEFF" + payload), {
+    events: [{ segs: [{ utf8: "Hello" }] }],
+  })
+  assert.deepStrictEqual(parseCaptionJson(payload), {
+    events: [{ segs: [{ utf8: "Hello" }] }],
+  })
+})
