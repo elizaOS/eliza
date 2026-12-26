@@ -358,7 +358,16 @@ module node {
       }
     }
 
-    async start(spec: PtySpawnSpec): Promise<PtySessionInfo> {
+    async start(specInput: PtySpawnSpec): Promise<PtySessionInfo> {
+      // Snapshot the spec before the first await: placeCwd/resolveSpawn yield,
+      // and the fields validated here (geometry, confined cwd) must be the
+      // fields actually spawned, not whatever the caller mutates meanwhile.
+      const spec: PtySpawnSpec = {
+        ...specInput,
+        args: [...specInput.args],
+        ...(specInput.env === undefined ? {} : { env: { ...specInput.env } }),
+        ...(specInput.credentials === undefined ? {} : { credentials: { ...specInput.credentials } }),
+      }
       this.assertGeometry(spec.cols ?? DEFAULT_COLS, spec.rows ?? DEFAULT_ROWS, { command: spec.command })
       this.assertCapacity()
       let placement = await this.placeCwd(spec.cwd)
