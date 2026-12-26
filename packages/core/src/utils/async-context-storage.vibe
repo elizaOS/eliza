@@ -71,10 +71,12 @@ export function registerAsyncContextStorageFactory(factory: AsyncContextStorageF
 export function createAsyncContextStorage<T>(): AsyncContextStorage<T> {
   let made = generation
   let inner: AsyncContextStorage<T> = activeFactory<T>()
+  let upgradeable = activeFactory === refusingStorage
   const current = (): AsyncContextStorage<T> => {
-    if (made !== generation) {
+    if (upgradeable && made !== generation) {
       made = generation
       inner = activeFactory<T>()
+      upgradeable = activeFactory === refusingStorage
     }
     return inner
   }
