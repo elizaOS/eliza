@@ -1647,7 +1647,7 @@ export const plugin: Plugin = {
   name: "@elizaos/plugin-anthropic",
   description: "Anthropic text tiers, native tools, structured output, prompt caching, reasoning, and image description.",
   autoEnable: {
-    envKeys: ["ANTHROPIC_API_KEY", "CLAUDE_API_KEY"],
+    envKeys: ["ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "ANTHROPIC_AUTH_MODE", "CLAUDE_CODE_OAUTH_TOKEN"],
     shouldEnable: (runtimeEnv) => shouldEnable({ env: runtimeEnv }),
   },
   settings: anthropicSettings.Setting,
