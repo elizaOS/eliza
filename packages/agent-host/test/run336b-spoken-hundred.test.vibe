@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { spokenPhoneNumbers } from "../src/device-actions/proposal/telephony/spoken-number.vibe"
+
+it("One eight hundred is heard as the number it names", () => {
+  const heard = spokenPhoneNumbers("call one eight hundred five five five zero one three two")
+  assert.strictEqual(heard.includes("18005550132"), true)
+  assert.strictEqual(spokenPhoneNumbers("eight hundred").includes("800"), true)
+})
