@@ -260,9 +260,11 @@ export class TrajectoryLoggerService extends Service {
     },
   ): string {
     if (!this.enabled) return ""
+    const agent = agentId.trim()
+    if (agent === "") return ""
     this.seq += 1
     const trajectoryId = options?.trajectoryId && options.trajectoryId.trim() !== "" ? options.trajectoryId.trim() : `traj-${this.seq}`
-    const ok = this.applySync({ type: "startRun", runId: trajectoryId, agentId })
+    const ok = this.applySync({ type: "startRun", runId: trajectoryId, agentId: agent })
     if (!ok) return ""
     const item = this.activeMap.get(trajectoryId)
     if (item) {
