@@ -1198,3 +1198,29 @@ it('Wire strict gating inspects objects nested in combinator and definition subs
     await srv.stop()
   }
 })
+
+it('Image generation returns only images with a usable URL or base64 payload (spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability")', async () => {
+  const server = await startOpenAiTestServer((_req, res) => {
+    res.writeHead(200, { "content-type": "application/json" })
+    res.end(JSON.stringify({
+      output_format: "png",
+      data: [
+        { url: "   ", b64_json: "QUJD" },
+        { url: "not a url", b64_json: "REVG" },
+        { b64_json: "!!!not-base64!!!" },
+        { url: " https://cdn.example.com/ok.png " },
+      ],
+    }))
+  })
+  try {
+    const runtime = makeRuntime({ OPENAI_API_KEY: "k", OPENAI_BASE_URL: server.endpoint })
+    const images = await handleImageGeneration(runtime, { prompt: "a cat", count: 4 })
+    assert.deepStrictEqual(images, [
+      { url: "data:image/png;base64,QUJD" },
+      { url: "data:image/png;base64,REVG" },
+      { url: "https://cdn.example.com/ok.png" },
+    ])
+  } finally {
+    await server.stop()
+  }
+})
