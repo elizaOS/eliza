@@ -1,6 +1,6 @@
 // spec/calendar/actions.md, "Story: Ask the agent about my calendar and get my active account's events"; spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"; spec/calendar/seriesScope.md, "A write names its scope: this event, this and following, or all"; spec/calendar/actions.md, "Only an invitee answers an invitation, and an invitee's delete is a decline"
 import type { CalendarEvent, CalendarFeed, CalendarSourceHealth, CalendarSummary, ConnectorSide } from "../model.vibe"
-import type { CalendarAnswerScope, CalendarInvitationResponse, CalendarMutationReceipt } from "../mutations/ledger.vibe"
+import type { CalendarAnswerScope, CalendarInvitationResponse, CalendarMutationOperation, CalendarMutationReceipt } from "../mutations/ledger.vibe"
 import type { CalendarWriteScope } from "../series/document.vibe"
 import type { CalendarRecurrence } from "../series/recurrence-rule.vibe"
 
@@ -106,30 +106,127 @@ async function required(value: string | undefined, sentence: string): Promise<st
   return value
 }
 
+function answered(matches: boolean, what: string): void {
+  if (!matches) throw new Error(`The calendar answer did not name ${what} that was asked for.`)
+}
+
+function eventMatches(event: CalendarEvent, options: CalendarFeedRequest): boolean {
+  return (options.calendarId === undefined || event.calendarId === options.calendarId)
+    && (options.grantId === undefined || event.grantId === options.grantId)
+    && (options.side === undefined || event.side === options.side)
+}
+
+function sameInstant(asked: string | undefined, named: string): boolean {
+  return asked === undefined || (Number.isFinite(Date.parse(asked)) && Date.parse(named) === Date.parse(asked))
+}
+
+function feedAnswer(feed: CalendarFeed, options: CalendarFeedRequest): CalendarFeed {
+  answered(Array.isArray(feed?.events)
+    && (options.calendarId === undefined || feed.calendarId === options.calendarId)
+    && feed.events.every((event) => eventMatches(event, options))
+    && sameInstant(options.timeMin, feed.timeMin) && sameInstant(options.timeMax, feed.timeMax), "the calendar feed")
+  return feed
+}
+
+function calendarsAnswer(reply: { readonly calendars: readonly CalendarSummary[] }, options: Pick<CalendarFeedRequest, "side" | "grantId">) {
+  answered(Array.isArray(reply?.calendars) && reply.calendars.every((calendar) =>
+    (options.side === undefined || calendar.side === options.side)
+    && (options.grantId === undefined || calendar.grantId === options.grantId)), "the calendars")
+  return reply
+}
+
+function nextAnswer(context: CalendarNextEventContext, options: CalendarFeedRequest): CalendarNextEventContext {
+  const event = context?.event
+  const names = event?.attendees?.flatMap((attendee) => attendee.displayName ?? attendee.email ?? [])
+  // The read scope and the sources are what an answer names even when it
+  // holds no event: pin the window that was asked for, and refuse sources
+  // naming another calendar, grant, or side. An empty answer to a named
+  // calendar/grant/side must still name it through its sources — an
+  // all-null context computed for someone else names nothing asked for.
+  const sources = context?.calendarSources
+  const scopeNamesAsk = context?.readScope?.selection === "next_event"
+    && sameInstant(options.timeMin, context.readScope.timeMin) && sameInstant(options.timeMax, context.readScope.timeMax)
+    && Array.isArray(sources) && sources.every((source) =>
+      (options.calendarId === undefined || source.key?.calendarId === options.calendarId)
+      && (options.grantId === undefined || source.key?.grantId === options.grantId)
+      && (options.side === undefined || source.key?.side === options.side))
+  answered(scopeNamesAsk && (event === null
+    ? context.startsAt === null && context.startsInMinutes === null && context.attendeeCount === 0
+      && Array.isArray(context.attendeeNames) && context.attendeeNames.length === 0 && context.location === null
+      && ((options.calendarId === undefined && options.grantId === undefined && options.side === undefined) || sources.length > 0)
+    : event !== undefined && eventMatches(event, options) && context.startsAt === event.startAt
+      && context.attendeeCount === event.attendees?.length
+      && Array.isArray(context.attendeeNames) && context.attendeeNames.length === names?.length
+      && context.attendeeNames.every((name, index) => name === names[index])
+      && context.startsInMinutes === Math.round((Date.parse(event.startAt) - Date.parse(context.timeReference?.asOf)) / 60_000)
+      && context.location === (event.location === "" ? null : event.location)), "the next event")
+  return context
+}
+
+function changeAnswer(reply: CalendarChangeReply, operation: CalendarMutationOperation, eventId: string | undefined, calendarId: string | undefined): CalendarChangeReply {
+  // The queued and confirmed replies name nothing else: the server mints the
+  // approval id and echoes no event, operation, or idempotency key back, so
+  // there is no asked-for value to tie them to. What can be tied is the
+  // shape — either reply arriving alongside a receipt, event, deletion, or
+  // the other branch is not the reply that was asked for.
+  answered(typeof reply === "object" && reply !== null, "the changed event")
+  if ("approvalRequestId" in reply) {
+    answered(typeof reply.approvalRequestId === "string" && reply.approvalRequestId.trim() !== ""
+      && !("confirmed" in reply) && !("receipt" in reply) && !("event" in reply) && !("deleted" in reply), "the approval")
+    return reply
+  }
+  if ("confirmed" in reply) {
+    answered(reply.confirmed === true
+      && !("receipt" in reply) && !("event" in reply) && !("deleted" in reply), "the confirmed change")
+    return reply
+  }
+  const receipt = reply.receipt
+  answered(receipt?.operation === operation && typeof receipt.eventId === "string" && receipt.eventId.trim() !== ""
+    && (eventId === undefined || receipt.eventId === eventId)
+    && (calendarId === undefined || receipt.source?.calendarId === calendarId), "the changed event")
+  if ("deleted" in reply) {
+    answered(reply.deleted === true && receipt.event === null
+      && (reply.event === null ? receipt.target === null
+        : typeof reply.event?.id === "string" && reply.event.id !== "" && reply.event.id === receipt.target?.id), "the deleted event")
+  } else {
+    // Both echoed ids must be named strings: an id-less event echo matching
+    // an id-less receipt echo (undefined === undefined) names nothing, and a
+    // receipt-only reply with no event key is refused the same uniform way.
+    answered(typeof reply.event?.id === "string" && reply.event.id !== ""
+      && typeof receipt.event?.id === "string" && reply.event.id === receipt.event.id
+      && (eventId !== undefined || reply.event.id === receipt.eventId), "the changed event")
+  }
+  return reply
+}
+
 export function createCalendarApi(fetch: CalendarFetch): CalendarApi {
   return {
-    getCalendarFeed: (options = {}, request) => fetch<CalendarFeed>(`${base}/feed${query({ ...options })}`, request?.signal ? { signal: request.signal } : undefined),
-    getCalendars: (options = {}, request) => fetch(`${base}/calendars${query({ ...options })}`, request?.signal ? { signal: request.signal } : undefined),
-    getNextCalendarEventContext: (options = {}) => fetch<CalendarNextEventContext>(`${base}/next-context${query({ ...options })}`),
+    getCalendarFeed: async (options = {}, request) =>
+      feedAnswer(await fetch<CalendarFeed>(`${base}/feed${query({ ...options })}`, request?.signal ? { signal: request.signal } : undefined), options),
+    getCalendars: async (options = {}, request) =>
+      calendarsAnswer(await fetch(`${base}/calendars${query({ ...options })}`, request?.signal ? { signal: request.signal } : undefined), options),
+    getNextCalendarEventContext: async (options = {}) =>
+      nextAnswer(await fetch<CalendarNextEventContext>(`${base}/next-context${query({ ...options })}`), options),
     createCalendarEvent: async (data) => {
       await required(data.idempotencyKey, "Calendar event creation requires a stable idempotencyKey.")
-      return fetch<CalendarChangeReply>(`${base}/events`, { method: "POST", body: JSON.stringify(data) })
+      return changeAnswer(await fetch<CalendarChangeReply>(`${base}/events`, { method: "POST", body: JSON.stringify(data) }), "schedule_event", undefined, data.calendarId)
     },
     updateCalendarEvent: async (eventId, patch) => {
       await required(patch.expectedProviderVersion, "Calendar event update requires expectedProviderVersion.")
       await required(patch.idempotencyKey, "Calendar event update requires a stable idempotencyKey.")
-      return fetch<CalendarChangeReply>(`${base}/events/${encodeURIComponent(eventId)}`, { method: "PATCH", body: JSON.stringify(patch) })
+      return changeAnswer(await fetch<CalendarChangeReply>(`${base}/events/${encodeURIComponent(eventId)}`, { method: "PATCH", body: JSON.stringify(patch) }), "modify_event", eventId, patch.calendarId)
     },
     deleteCalendarEvent: async (eventId, options) => {
       await required(options.expectedProviderVersion, "Calendar event deletion requires expectedProviderVersion.")
       await required(options.idempotencyKey, "Calendar event deletion requires a stable idempotencyKey.")
       const { notifyAttendees, ...rest } = options
-      return fetch<CalendarChangeReply>(`${base}/events/${encodeURIComponent(eventId)}${query({ ...rest, ...(notifyAttendees === undefined ? {} : { notifyAttendees: String(notifyAttendees) }) })}`, { method: "DELETE" })
+      const operation = options.cancellationMode === "decline_invitation" ? "respond_invitation" : "cancel_event"
+      return changeAnswer(await fetch<CalendarChangeReply>(`${base}/events/${encodeURIComponent(eventId)}${query({ ...rest, ...(notifyAttendees === undefined ? {} : { notifyAttendees: String(notifyAttendees) }) })}`, { method: "DELETE" }), operation, eventId, options.calendarId)
     },
     respondToCalendarEvent: async (eventId, answer) => {
       await required(answer.expectedProviderVersion, "An invitation answer requires expectedProviderVersion.")
       await required(answer.idempotencyKey, "An invitation answer requires a stable idempotencyKey.")
-      return fetch<CalendarChangeReply>(`${base}/events/${encodeURIComponent(eventId)}/response`, { method: "POST", body: JSON.stringify(answer) })
+      return changeAnswer(await fetch<CalendarChangeReply>(`${base}/events/${encodeURIComponent(eventId)}/response`, { method: "POST", body: JSON.stringify(answer) }), "respond_invitation", eventId, answer.calendarId)
     },
   }
 }

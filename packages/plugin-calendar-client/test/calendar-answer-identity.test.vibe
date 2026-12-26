@@ -1,0 +1,129 @@
+// spec/calendar/actions.md, "Story: Ask the agent about my calendar and get my active account's events"; spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"
+import { describe, expect, it } from "@effect/vitest"
+import { createCalendarApi } from "../src/index.vibe"
+
+const story = 'spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"'
+const apiOf = (reply: unknown) => createCalendarApi((() => Promise.resolve(reply)) as never)
+const event = (id: string, calendarId = "cal_1") => ({
+  id, externalId: id, agentId: "agent", provider: "google", side: "owner", calendarId, title: id, description: "", location: "Room",
+  status: "confirmed", startAt: "2030-03-04T09:00:00.000Z", endAt: "2030-03-04T10:00:00.000Z", isAllDay: false, timezone: "UTC",
+  htmlLink: null, conferenceLink: null, organizer: null, attendees: [], metadata: {},
+  syncedAt: "2030-03-01T00:00:00.000Z", updatedAt: "2030-03-01T00:00:00.000Z", grantId: "grant_1",
+})
+const receipt = (operation: string, eventId: string, answered: unknown, target: unknown = null) => ({
+  operation, source: { provider: "google", side: "owner", grantId: "grant_1", connectorAccountId: "grant_1", calendarId: "cal_1" },
+  eventId, providerVersion: "v2", event: answered, target, acceptedAt: "2030-03-01T00:00:00.000Z",
+})
+const feed = (calendarId: string, events: unknown[]) => ({
+  calendarId, events, source: "synced", state: "complete", sources: [],
+  timeMin: "2030-03-01T00:00:00.000Z", timeMax: "2030-03-08T00:00:00.000Z", syncedAt: null,
+})
+
+describe(`calendar answers name what was asked for (${story})`, () => {
+  it("refuses a feed, calendar list, and next event naming another calendar, grant, or side", async () => {
+    await expect(apiOf(feed("cal_2", [])).getCalendarFeed({ calendarId: "cal_1" })).rejects.toThrow("did not name")
+    await expect(apiOf(feed("cal_1", [event("evt_1", "cal_2")])).getCalendarFeed({ calendarId: "cal_1" })).rejects.toThrow("did not name")
+    await expect(apiOf(feed("all", [{ ...event("evt_1"), side: "agent" }])).getCalendarFeed({ side: "owner" })).rejects.toThrow("did not name")
+    await expect(apiOf({ calendars: [{ side: "owner", grantId: "grant_2", calendarId: "cal_2" }] })
+      .getCalendars({ grantId: "grant_1" })).rejects.toThrow("did not name")
+    const next = {
+      event: event("evt_1", "cal_2"), readScope: { selection: "next_event", timeMin: "2030-03-01T00:00:00.000Z", timeMax: "2030-03-08T00:00:00.000Z", exhaustive: false },
+      calendarFeedState: "complete", calendarSources: [], startsAt: "2030-03-04T09:00:00.000Z", startsInMinutes: 60,
+      attendeeCount: 0, attendeeNames: [], location: "Room", timeReference: { asOf: "2030-03-04T08:00:00.000Z", timeZone: "UTC" },
+    }
+    await expect(apiOf(next).getNextCalendarEventContext({ calendarId: "cal_1" })).rejects.toThrow("did not name")
+    await expect(apiOf({ ...next, event: event("evt_1"), startsAt: "2030-03-05T09:00:00.000Z" })
+      .getNextCalendarEventContext({ calendarId: "cal_1" })).rejects.toThrow("did not name")
+  })
+
+  it("refuses change replies naming another operation or event, and returns matching answers unchanged", async () => {
+    const created = event("evt_9")
+    await expect(apiOf({ event: created, receipt: receipt("modify_event", "evt_9", created) })
+      .createCalendarEvent({ title: "T", startAt: created.startAt, endAt: created.endAt, calendarId: "cal_1", idempotencyKey: "k1" })).rejects.toThrow("did not name")
+    await expect(apiOf({ event: event("evt_2"), receipt: receipt("modify_event", "evt_2", event("evt_2")) })
+      .updateCalendarEvent("evt_1", { title: "T", expectedProviderVersion: "v1", idempotencyKey: "k2" })).rejects.toThrow("did not name")
+    await expect(apiOf({ deleted: true, event: event("evt_2"), receipt: receipt("cancel_event", "evt_1", null, event("evt_1")) })
+      .deleteCalendarEvent("evt_1", { expectedProviderVersion: "v1", idempotencyKey: "k3", cancellationMode: "organizer_cancel" })).rejects.toThrow("did not name")
+    await expect(apiOf({ approvalRequestId: " " })
+      .respondToCalendarEvent("evt_1", { responseStatus: "accepted", expectedProviderVersion: "v1", idempotencyKey: "k4" })).rejects.toThrow("did not name")
+
+    const mine = feed("cal_1", [event("evt_1")])
+    expect(await apiOf(mine).getCalendarFeed({ calendarId: "cal_1", grantId: "grant_1", side: "owner" })).toBe(mine)
+    const series = { event: event("evt_series"), receipt: receipt("modify_event", "evt_1", event("evt_series")) }
+    expect(await apiOf(series).updateCalendarEvent("evt_1", { recurrenceScope: "series", expectedProviderVersion: "v1", idempotencyKey: "k5" })).toBe(series)
+    const declined = { event: event("evt_1"), receipt: receipt("respond_invitation", "evt_1", event("evt_1")) }
+    expect(await apiOf(declined).deleteCalendarEvent("evt_1", { expectedProviderVersion: "v1", idempotencyKey: "k6", cancellationMode: "decline_invitation" })).toBe(declined)
+    expect(await apiOf({ confirmed: true }).respondToCalendarEvent("evt_1", { responseStatus: "accepted", expectedProviderVersion: "v1", idempotencyKey: "k7" })).toEqual({ confirmed: true })
+  })
+
+  it("refuses an event naming no grant when a grant was asked for, and derived next fields that are not the event's", async () => {
+    const ungranted = { ...event("evt_1"), grantId: undefined }
+    await expect(apiOf(feed("cal_1", [ungranted])).getCalendarFeed({ grantId: "grant_1" })).rejects.toThrow("did not name")
+    const attendees = [
+      { email: "ada@example.com", displayName: "Ada", responseStatus: null, self: false, organizer: true, optional: false },
+      { email: "bo@example.com", displayName: null, responseStatus: null, self: false, organizer: false, optional: false },
+      { email: null, displayName: null, responseStatus: null, self: true, organizer: false, optional: false },
+    ]
+    const next = {
+      event: { ...event("evt_1"), attendees }, readScope: { selection: "next_event", timeMin: "2030-03-01T00:00:00.000Z", timeMax: "2030-03-08T00:00:00.000Z", exhaustive: false },
+      calendarFeedState: "complete", calendarSources: [], startsAt: "2030-03-04T09:00:00.000Z", startsInMinutes: 60,
+      attendeeCount: 3, attendeeNames: ["Ada", "bo@example.com"], location: "Room", timeReference: { asOf: "2030-03-04T08:00:00.000Z", timeZone: "UTC" },
+    }
+    expect(await apiOf(next).getNextCalendarEventContext({ calendarId: "cal_1", grantId: "grant_1" })).toBe(next)
+    await expect(apiOf({ ...next, event: { ...next.event, grantId: undefined } })
+      .getNextCalendarEventContext({ grantId: "grant_1" })).rejects.toThrow("did not name")
+    await expect(apiOf({ ...next, attendeeNames: ["Ada", "Cy"] }).getNextCalendarEventContext({})).rejects.toThrow("did not name")
+    await expect(apiOf({ ...next, attendeeNames: ["Ada"] }).getNextCalendarEventContext({})).rejects.toThrow("did not name")
+    await expect(apiOf({ ...next, startsInMinutes: 61 }).getNextCalendarEventContext({})).rejects.toThrow("did not name")
+    await expect(apiOf({ ...next, startsInMinutes: null }).getNextCalendarEventContext({})).rejects.toThrow("did not name")
+  })
+
+  it("pins the queued and confirmed replies as naming nothing else, and refuses them mixed with a receipt", async () => {
+    // Protocol shape, pinned on purpose: the server mints the approval id and
+    // the confirmed reply echoes no event, operation, or idempotency key, so
+    // neither carries an asked-for value the client could tie it to. A bare
+    // non-blank approval id and a bare confirmed:true are accepted as-is;
+    // either one arriving alongside another branch is refused.
+    const respond = (reply: unknown) => apiOf(reply)
+      .respondToCalendarEvent("evt_1", { responseStatus: "accepted", expectedProviderVersion: "v1", idempotencyKey: "k8" })
+    expect(await respond({ approvalRequestId: "approval_9" })).toEqual({ approvalRequestId: "approval_9" })
+    await expect(respond({ approvalRequestId: "approval_9", receipt: receipt("respond_invitation", "evt_2", event("evt_2")) })).rejects.toThrow("did not name")
+    await expect(respond({ approvalRequestId: "approval_9", confirmed: true })).rejects.toThrow("did not name")
+    await expect(respond({ confirmed: true, event: event("evt_2") })).rejects.toThrow("did not name")
+    await expect(respond(null)).rejects.toThrow("did not name")
+  })
+
+  it("ties an empty next answer to the ask through its read scope and sources", async () => {
+    const source = (calendarId: string, grantId = "grant_1", side = "owner") => ({
+      key: { provider: "google", side, grantId, connectorAccountId: grantId, calendarId },
+      summary: calendarId, accessRole: "owner", status: "ok", syncedAt: null,
+    })
+    const empty = {
+      event: null, readScope: { selection: "next_event", timeMin: "2030-03-01T00:00:00.000Z", timeMax: "2030-03-08T00:00:00.000Z", exhaustive: false },
+      calendarFeedState: "complete", calendarSources: [source("cal_1")], startsAt: null, startsInMinutes: null,
+      attendeeCount: 0, attendeeNames: [], location: null, timeReference: { asOf: "2030-03-04T08:00:00.000Z", timeZone: "UTC" },
+    }
+    const ask = { calendarId: "cal_1", grantId: "grant_1", side: "owner", timeMin: "2030-03-01T00:00:00.000Z", timeMax: "2030-03-08T00:00:00.000Z" } as const
+    expect(await apiOf(empty).getNextCalendarEventContext(ask)).toBe(empty)
+    await expect(apiOf({ ...empty, calendarSources: [source("cal_2")] }).getNextCalendarEventContext(ask)).rejects.toThrow("did not name")
+    await expect(apiOf({ ...empty, calendarSources: [source("cal_1", "grant_2")] }).getNextCalendarEventContext(ask)).rejects.toThrow("did not name")
+    await expect(apiOf({ ...empty, calendarSources: [source("cal_1", "grant_1", "agent")] }).getNextCalendarEventContext(ask)).rejects.toThrow("did not name")
+    await expect(apiOf({ ...empty, calendarSources: [] }).getNextCalendarEventContext(ask)).rejects.toThrow("did not name")
+    await expect(apiOf({ ...empty, readScope: { ...empty.readScope, timeMin: "2030-03-02T00:00:00.000Z" } })
+      .getNextCalendarEventContext(ask)).rejects.toThrow("did not name")
+    await expect(apiOf({ ...empty, readScope: { ...empty.readScope, timeMax: "2030-03-09T00:00:00.000Z" } })
+      .getNextCalendarEventContext(ask)).rejects.toThrow("did not name")
+  })
+
+  it("refuses id-less event echoes and receipt-only replies with the uniform error", async () => {
+    const patch = { title: "T", expectedProviderVersion: "v1", idempotencyKey: "k9" }
+    await expect(apiOf({ event: {}, receipt: receipt("modify_event", "evt_1", {}) })
+      .updateCalendarEvent("evt_1", patch)).rejects.toThrow("did not name")
+    await expect(apiOf({ receipt: receipt("modify_event", "evt_1", event("evt_1")) })
+      .updateCalendarEvent("evt_1", patch)).rejects.toThrow("did not name")
+    await expect(apiOf({ event: event("evt_1"), receipt: receipt("modify_event", "evt_1", {}) })
+      .updateCalendarEvent("evt_1", patch)).rejects.toThrow("did not name")
+    const series = { event: event("evt_series"), receipt: receipt("modify_event", "evt_1", event("evt_series")) }
+    expect(await apiOf(series).updateCalendarEvent("evt_1", { recurrenceScope: "series", ...patch })).toBe(series)
+  })
+})
