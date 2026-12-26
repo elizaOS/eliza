@@ -186,11 +186,16 @@ class MockDeviceFilesystemService extends Service {
     const prefix = dir === "." || dir === "" || dir === "/" ? "" : `${dir.replace(/\/+$/u, "")}/`
     const entries: { readonly name: string; readonly type: "file" | "directory" }[] = []
     for (const key of this.files.keys()) {
-      if (prefix === "") {
-        if (!key.includes("/")) entries.push({ name: key, type: "file" })
-      } else if (key.startsWith(prefix)) {
-        const rest = key.slice(prefix.length)
-        if (!rest.includes("/")) entries.push({ name: rest, type: "file" })
+      const rest = prefix === "" ? key : key.startsWith(prefix) ? key.slice(prefix.length) : undefined
+      if (rest === undefined || rest === "") continue
+      const slash = rest.indexOf("/")
+      if (slash === -1) {
+        entries.push({ name: rest, type: "file" })
+      } else {
+        const name = rest.slice(0, slash)
+        if (!entries.some((entry) => entry.name === name && entry.type === "directory")) {
+          entries.push({ name, type: "directory" })
+        }
       }
     }
     return entries
@@ -1584,6 +1589,8 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
       const deviceRuntime = byteEnv.runtime
       const deviceFile = (params: Record<string, unknown>) => tryPromise(() => fileAction.handler(deviceRuntime, msg, emptyState, { target: "device", ...params }))
       const deviceCreated = try deviceFile({ action: "write", file_path: "notes.txt", content: "first" })
+      const deviceDirectoryWrite = try deviceFile({ action: "write", file_path: "sub", content: "clobber", overwrite: true })
+      const afterDirectoryWrite = [deviceFiles.has("sub"), deviceFiles.get("sub/f-9.txt")]
       const deviceBlindOverwrite = try deviceFile({ action: "write", file_path: "f-1.txt", content: "clobber", overwrite: true })
       const deviceNoFlag = try deviceFile({ action: "write", file_path: "f-2.txt", content: "clobber" })
       const afterBlindWrites = [deviceFiles.get("f-1.txt"), deviceFiles.get("f-2.txt")]
@@ -1641,7 +1648,7 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
         action: "ls",
         target: "device",
         path: ".",
-        ignore: ["f-*.txt", "big.b64"],
+        ignore: ["f-*.txt", "big.b64", "sub"],
       }))
       try tryPromise(() => codingToolsPlugin.dispose?.(byteEnv.runtime) ?? Promise.resolve())
       try tryPromise(() => removeDir(byteRoot))
@@ -1683,6 +1690,9 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
         assert.equal(deviceCreated.success, true)
         assert.equal(deviceCreated.effectReceipts?.length, 1)
         assert.equal(deviceFiles.get("notes.txt"), "first")
+        assert.equal(deviceDirectoryWrite.success, false)
+        assert.match(deviceDirectoryWrite.text ?? "", /is a directory, not a file/)
+        assert.deepEqual(afterDirectoryWrite, [false, "keep me"])
         assert.equal(deviceBlindOverwrite.success, false)
         assert.equal(deviceNoFlag.success, false)
         assert.deepEqual(afterBlindWrites, ["content 1", "content 2"])
