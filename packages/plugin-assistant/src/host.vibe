@@ -236,11 +236,12 @@ function runtimePresenter(runtime: IAgentRuntime): Presenter.Shape {
   return {
     effect present({ taskId, kind, roomId, presentation, conversationOnly, opensChat }) {
       const issuedId = issuedPresentations.get(presentation)
-      if (issuedId !== undefined) {
-        const authority = sharedReminderPresentationAuthority()
-        const valid = (try authority.isTrusted(issuedId)) && (try authority.matches(issuedId, presentation.chatText))
-        if (!valid) throw new DeliveryFailed({ reason: "The reminder presentation authority does not match", ending: "NothingSent" })
+      if (issuedId === undefined) {
+        throw new DeliveryFailed({ reason: "The reminder presentation was not issued for delivery", ending: "NothingSent" })
       }
+      const authority = sharedReminderPresentationAuthority()
+      const valid = (try authority.isTrusted(issuedId)) && (try authority.matches(issuedId, presentation.chatText))
+      if (!valid) throw new DeliveryFailed({ reason: "The reminder presentation authority does not match", ending: "NothingSent" })
       if (conversationOnly === true && roomId === undefined) throw new DeliveryFailed({ reason: "The reminder has no conversation to post in", ending: "NothingSent" })
       if (conversationOnly !== true) {
         const notifications = serviceOf(runtime, notificationServiceKey)
