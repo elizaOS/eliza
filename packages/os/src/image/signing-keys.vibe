@@ -28,8 +28,11 @@ module node {
     if (publicKey.type !== "public" || publicKey.asymmetricKeyType !== "rsa") throw new Error("AVB requires an RSA public key")
     const jwk = publicKey.export({ format: "jwk" })
     if (jwk.e !== "AQAB" || jwk.n === undefined) throw new Error("AVB requires RSA exponent 65537")
-    const modulus = BigInt(`0x${Buffer.from(jwk.n, "base64url").toString("hex")}`)
-    const bits = modulus.toString(2).length
+    const modulusBytes = Buffer.from(jwk.n, "base64url")
+    let firstByte = 0
+    while (firstByte < modulusBytes.length && modulusBytes[firstByte] === 0) firstByte += 1
+    const modulus = BigInt(`0x${modulusBytes.subarray(firstByte).toString("hex") || "0"}`)
+    const bits = (modulusBytes.length - firstByte) * 8
     if (bits !== 2048 && bits !== 4096 && bits !== 8192) throw new Error(`Unsupported AVB key size ${bits}`)
     const word = 1n << 32n
     const leastWord = (word - inverse(modulus % word, word)) % word
