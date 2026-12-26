@@ -312,10 +312,11 @@ export const ProfileMemberWire = Schema.Struct({
   role: MemberRoleWire,
 })
 
+const ProfileTitleText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
 export const PeerProfileWire = Schema.Struct({
   chat: PeerKeyWire,
   kind: ConversationSchemas.ChatKind,
-  title: Text,
+  title: ProfileTitleText,
   firstName: Schema.optionalKey(Text),
   lastName: Schema.optionalKey(Text),
   username: Schema.optionalKey(Text),
