@@ -1,0 +1,17 @@
+// spec/agent/deviceActions/capabilities.md, "The enabled-view profile changes only against the revision the device read"
+import { assert, it } from "@effect/vitest"
+import { negotiation, readViewProfileChange } from "../src/device-actions/capabilities.vibe"
+
+it("Refuses a view-profile change whose expected revision is blank", () => {
+  const plain = negotiation(true, undefined)
+  assert.strictEqual(readViewProfileChange({ version: 1, expectedRevision: "", views: [] }, plain), undefined)
+  assert.strictEqual(readViewProfileChange({ version: 1, expectedRevision: "  ", views: ["home"] }, plain), undefined)
+  assert.deepStrictEqual(
+    readViewProfileChange({ version: 1, expectedRevision: "r1", views: [] }, plain),
+    { read: { tag: "ReadAt", revision: "r1" }, views: [] },
+  )
+  assert.deepStrictEqual(
+    readViewProfileChange({ version: 1, expectedRevision: null, views: [] }, plain),
+    { read: { tag: "NoRevisionRead" }, views: [] },
+  )
+})
