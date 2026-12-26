@@ -60,6 +60,10 @@ export interface ImageStore {
   list(): Promise<string[]>;
 }
 
+// A blank optional field names nothing: " " is truthy, so it would reach ssh
+// as ` @host`, `HostKeyAlias= ` or `-i " "` instead of reading as unset.
+const clean = (value: string | null) => value?.trim() || null;
+
 export function sshOptions(target: SshTarget): string[] {
   ensureDir(controlDir());
   const options = [
@@ -76,13 +80,16 @@ export function sshOptions(target: SshTarget): string[] {
     "-o", "StrictHostKeyChecking=accept-new",
   ];
   if (target.port) options.push("-p", String(target.port));
-  if (target.identityFile) options.push("-i", target.identityFile, "-o", "IdentitiesOnly=yes");
-  if (target.hostKeyAlias) options.push("-o", `HostKeyAlias=${target.hostKeyAlias}`);
-  if (target.knownHostsFile) options.push("-o", `UserKnownHostsFile=${target.knownHostsFile}`);
+  const identityFile = clean(target.identityFile);
+  if (identityFile) options.push("-i", identityFile, "-o", "IdentitiesOnly=yes");
+  const hostKeyAlias = clean(target.hostKeyAlias);
+  if (hostKeyAlias) options.push("-o", `HostKeyAlias=${hostKeyAlias}`);
+  const knownHostsFile = clean(target.knownHostsFile);
+  if (knownHostsFile) options.push("-o", `UserKnownHostsFile=${knownHostsFile}`);
   return options;
 }
 
-export const destination = (target: SshTarget) => (target.user ? `${target.user}@${target.host}` : target.host);
+export const destination = (target: SshTarget) => { const user = clean(target.user); return user ? `${user}@${target.host.trim()}` : target.host.trim(); };
 
 const quote = (arg: string) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", `'\\''`)}'`);
 export const shellQuote = (args: readonly string[]) => args.map(quote).join(" ");
@@ -91,8 +98,10 @@ export const shellQuote = (args: readonly string[]) => args.map(quote).join(" ")
 export const gitSshCommand = (target: SshTarget) => shellQuote(["ssh", ...sshOptions(target)]);
 
 export function repoUrl(target: SshTarget, repoKey: string): string {
-  const host = target.host.includes(":") ? `[${target.host}]` : target.host;
-  return `ssh://${target.user ? `${target.user}@` : ""}${host}${target.port ? `:${target.port}` : ""}/~/.vibestack/repos/${repoKey}.git`;
+  const trimmedHost = target.host.trim();
+  const host = trimmedHost.includes(":") ? `[${trimmedHost}]` : trimmedHost;
+  const user = clean(target.user);
+  return `ssh://${user ? `${user}@` : ""}${host}${target.port ? `:${target.port}` : ""}/~/.vibestack/repos/${repoKey}.git`;
 }
 
 /** Runs one command on the box over the shared connection. */
