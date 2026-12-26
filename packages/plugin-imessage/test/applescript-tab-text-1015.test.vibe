@@ -1,0 +1,18 @@
+// spec/imessage/index.md, "The native cursor commits rows in order, with bounded persistence and attachment retries"
+import { assert, it } from "@effect/vitest"
+import { parseMessagesFromAppleScript } from "../src/chatdb.vibe"
+
+it("keeps a tab inside a message from shifting its fields", () => {
+  const messages = parseMessagesFromAppleScript(
+    "m1\thello\tworld\t1700000000000\t0\tchat1\t+15550101234\nm2\tplain\t1700000001000\t1\tchat2\tada@example.com",
+  )
+  assert.strictEqual(messages.length, 2)
+  assert.strictEqual(messages[0]?.text, "hello\tworld")
+  assert.strictEqual(messages[0]?.timestamp, 1700000000000)
+  assert.strictEqual(messages[0]?.chatId, "chat1")
+  assert.strictEqual(messages[0]?.handle, "+15550101234")
+  assert.strictEqual(messages[0]?.isFromMe, false)
+  assert.strictEqual(messages[1]?.text, "plain")
+  assert.strictEqual(messages[1]?.isFromMe, true)
+  assert.strictEqual(messages[1]?.handle, "ada@example.com")
+})
