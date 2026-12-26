@@ -197,7 +197,7 @@ function isGoogleHost(hostname: string): boolean {
 function extractResultLinks(page: PageFrame): Array<{ title: string; url: string }> {
   const links = new Map<string, { title: string; url: string }>()
   for (const element of page.elements) {
-    const heading = element.heading?.trim()
+    const heading = element.heading?.trim() || element.label?.trim()
     if (!element.href || !heading) continue
     let url = parseUrlSafe(element.href, page.url)
     if (!url) continue
