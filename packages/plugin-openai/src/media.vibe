@@ -489,6 +489,14 @@ export function handleResearch(runtime: IAgentRuntime, params: ResearchParams): 
         code,
       })
     }
+    if (raw.status === "incomplete" || raw.status === "cancelled") {
+      const incomplete = isPlainObject(raw.incomplete_details) ? raw.incomplete_details : undefined
+      throw new OpenAiFailure({
+        reason: `Deep research ${raw.status === "incomplete" ? "did not complete" : "was cancelled"}; refusing partial research output.`,
+        retryable: false,
+        code: researchString(incomplete?.reason),
+      })
+    }
     if (raw.output != null && !Array.isArray(raw.output)) {
       throw new OpenAiFailure({ reason: "OpenAI research response had a non-array output field.", retryable: false })
     }

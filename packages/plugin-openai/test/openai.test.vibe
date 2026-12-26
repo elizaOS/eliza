@@ -972,6 +972,8 @@ it('Embeddings, images, audio transcription/TTS, deep research, and lazy BPE tok
         },
         "malformed research": { id: "resp_bad", status: "completed", output: "not-an-array" },
         "queued research": { id: "resp_queued", status: "queued", output: null },
+        "incomplete research": { id: "resp_incomplete", status: "incomplete", incomplete_details: { reason: "max_output_tokens" }, output_text: "Partial synthesis.", output: [] },
+        "cancelled research": { id: "resp_cancelled", status: "cancelled", output_text: "Partial synthesis.", output: [] },
       }
       const requested = req.json?.input
       if (typeof requested === "string" && requested in replies) {
@@ -1113,6 +1115,10 @@ it('Embeddings, images, audio transcription/TTS, deep research, and lazy BPE tok
     assert.isTrue(malformed instanceof OpenAiFailure && malformed.retryable === false)
     const queued = await handleResearch(rt, { input: "queued research" })
     assert.deepStrictEqual(queued, { id: "resp_queued", status: "queued", text: "", annotations: [], outputItems: [] })
+    const incomplete = await handleResearch(rt, { input: "incomplete research" }).then(() => undefined, (cause: unknown) => cause)
+    assert.isTrue(incomplete instanceof OpenAiFailure && incomplete.retryable === false && incomplete.code === "max_output_tokens")
+    const cancelled = await handleResearch(rt, { input: "cancelled research" }).then(() => undefined, (cause: unknown) => cause)
+    assert.isTrue(cancelled instanceof OpenAiFailure && cancelled.retryable === false)
 
     assert.strictEqual(resolveTokenizerEncodingName("gpt-4o-mini"), "o200k_base")
     assert.strictEqual(resolveTokenizerEncodingName("custom-cl100k-model"), "cl100k_base")
