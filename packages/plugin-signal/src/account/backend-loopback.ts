@@ -1,5 +1,9 @@
 // spec/signal/index.md, "The loopback Signal bridge admits only authenticated local requests"; spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely"; spec/signal/conversation.md, "Story: Read and write a Signal conversation safely"
 import { randomBytes } from "node:crypto"
+
+export function boundedSignalLoopbackLimit(value: number, min: number, max: number): number {
+  return Number.isFinite(value) ? Math.min(max, Math.max(min, Math.trunc(value))) : min
+}
 import http from "node:http"
 import {
   signalMaxAttachmentBytes,
@@ -891,7 +895,7 @@ function loopbackChatListMethods(ctx: LoopbackCtx): Pick<
   const { state, bridgeJson, emit, persistOverlays } = ctx
   return {
     async chats(query, signal) {
-      const fetchLimit = Math.min(200, Math.max(50, query.limit))
+      const fetchLimit = boundedSignalLoopbackLimit(query.limit, 50, 200)
       const decoded = await fetchBridgeChats(ctx, fetchLimit, signal)
       const localOnly: SignalChat[] = []
       for (const [wireId, localChat] of state.chats.entries()) {
@@ -1367,7 +1371,7 @@ function loopbackMessageMethods(
     async history(chat, cursor, limit, signal) {
       const wire = normalizeWireChatId(chat)
       const bridgeChat = toBridgeChatId(wire, state.bridgeChatIds)
-      const clamped = Math.min(200, Math.max(1, Math.trunc(limit)))
+      const clamped = boundedSignalLoopbackLimit(limit, 1, 200)
       const params = new URLSearchParams({ limit: String(clamped) })
       if (/^[1-9][0-9]{0,15}$/.test(cursor.trim())) params.set("before", cursor.trim())
       const body = await bridgeJson("GET", `/chats/${encodeURIComponent(bridgeChat)}/messages?${params.toString()}`, undefined, signal)
@@ -1396,7 +1400,7 @@ function loopbackMessageMethods(
     async search(text, chat, cursor, limit, signal) {
       const trimmed = text.trim()
       if (trimmed === "") return { messages: [], chats: [], cursor: "" }
-      const clamped = Math.min(100, Math.max(1, Math.trunc(limit)))
+      const clamped = boundedSignalLoopbackLimit(limit, 1, 100)
       const filterWire = chat.trim() !== "" ? normalizeWireChatId(chat) : ""
       const fetchLimit = filterWire !== "" ? 100 : Math.min(100, clamped * 2)
       const params = new URLSearchParams({ q: trimmed, limit: String(fetchLimit) })
