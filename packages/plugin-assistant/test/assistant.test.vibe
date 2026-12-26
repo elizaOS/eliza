@@ -129,6 +129,17 @@ it.effect('Create each reminder I asked for, once, at the planned time with the 
   }
 })
 
+it.effect('Save two reminders from one message that differ only in body, and replay an exact repeat (spec/assistant/reminders.md, "Story: Create the reminder I asked for, and only that"; spec/assistant/reminders.md, "A reminder is written at most once, and a refusal writes nothing")', effect () => {
+  const seen = ports()
+  seen.answers.push(check({}), check({}), check({}))
+  provide portsLayer(seen) {
+    const first = reminderReply(try createReminder({ ...asked("key-plan-1"), plan: { ...plan, body: "Ask about dinner" } }))
+    const second = reminderReply(try createReminder({ ...asked("key-plan-1"), plan: { ...plan, body: "Bring the documents" } }))
+    const replay = reminderReply(try createReminder({ ...asked("key-plan-1"), plan: { ...plan, body: "Ask about dinner" } }))
+    try equal([[first.success, second.success, replay.success], rowsOf(seen, reminderKind).map((row) => row.metadata.body)], [[true, true, true], ["Ask about dinner", "Bring the documents"]])
+  }
+})
+
 it.effect(`Count a relative reminder from the request, and if it already passed ask for a new time (spec/assistant/reminders.md, "Story: Create the reminder I asked for, and only that"; spec/assistant/reminders.md, "A reminder is written at most once, and a refusal writes nothing")`, effect () => {
   provide NodeServices.layer {
     const files = try FileSystem.FileSystem
