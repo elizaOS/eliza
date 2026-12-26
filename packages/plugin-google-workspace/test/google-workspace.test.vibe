@@ -30,6 +30,8 @@ module node {
     sentMessages: Array<{ readonly raw: string }>
     createdEvents: Array<{ readonly summary: string }>
     uploadedFiles: string[]
+    tokenScope?: string
+    tokenType?: string
   }
 
   export interface LoopbackGoogleServer {
@@ -71,14 +73,14 @@ module node {
             access_token: `ya29.access_${state.tokenCounter}`,
             refresh_token: grantType === "authorization_code" ? "1//refresh_token_1" : "1//refresh_token_2",
             expires_in: 3600,
-            scope: [
+            scope: state.tokenScope ?? [
               "https://www.googleapis.com/auth/gmail.modify",
               "https://www.googleapis.com/auth/calendar.events",
               "https://www.googleapis.com/auth/drive.file",
               "https://www.googleapis.com/auth/meetings.space.readonly",
               "https://www.googleapis.com/auth/contacts.readonly",
             ].join(" "),
-            token_type: "Bearer",
+            token_type: state.tokenType ?? "Bearer",
           })
           return
         }
@@ -355,6 +357,40 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
         assert.strictEqual(badSpaceErr, "ChatDeliveryRefused")
         assert.strictEqual(okRes.status, 200)
         assert.strictEqual(badRes.status, 403)
+      })
+  }))
+
+  it.live('keeps fallback scopes when the token reply names none and refuses a non-Bearer token (spec/googleWorkspace/index.md, "An OAuth connection advances monotonically through connect, callback, refresh and revocation")', () => withLoopbackWorkspace(({ server, svc }) => effect {
+      server.state.tokenScope = "openid email profile"
+      const started = try tryPromise(() => svc.beginConnect(OWNER_ID, "work", {
+        redirectUri: "http://127.0.0.1/callback",
+        scopes: ["GmailRead"],
+      }))
+      const connected = try tryPromise(() => svc.completeConnect(OWNER_ID, "work", {
+        state: started.state,
+        code: "auth-code-123",
+        redirectUri: "http://127.0.0.1/callback",
+        fallbackScopes: ["GmailRead"],
+      }))
+      server.state.tokenScope = undefined
+      server.state.tokenType = "MAC"
+      const second = try tryPromise(() => svc.beginConnect(OWNER_ID, "personal", {
+        redirectUri: "http://127.0.0.1/callback",
+        scopes: ["GmailRead"],
+      }))
+      const refused = (tryPromise({
+        try: () => svc.completeConnect(OWNER_ID, "personal", {
+          state: second.state,
+          code: "auth-code-456",
+          redirectUri: "http://127.0.0.1/callback",
+          fallbackScopes: ["GmailRead"],
+        }),
+        catch: () => "refused",
+      })) catch (tag) => tag
+      try Effect.try(() => {
+        assert.strictEqual(connected.phase, "Connected")
+        assert.include(connected.scopes, "GmailRead")
+        assert.strictEqual(refused, "refused")
       })
   }))
 })
