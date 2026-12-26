@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { factoryImageMatches } from "../src/image/ota-records.vibe"
+
+it.effect('Admit only the factory image whose name carries exactly the locked build (spec/os/update/operator.md, "Stock recovery prints its plan only for the channel\'s locked factory archive and never flashes")', () => effect {
+  try Effect.try(() => {
+    assert.strictEqual(factoryImageMatches("frankel/image-frankel-bp2a.250605.031.zip", "frankel", "frankel", "bp2a.250605.031"), true)
+    assert.strictEqual(factoryImageMatches("frankel/image-frankel-BP2A.250605.031.zip", "frankel", "frankel", "bp2a.250605.031"), true)
+    assert.strictEqual(factoryImageMatches("frankel/image-frankel-bp2a.250605.0311.zip", "frankel", "frankel", "bp2a.250605.031"), false)
+    assert.strictEqual(factoryImageMatches("frankel/image-frankel-xbp2a.250605.031.zip", "frankel", "frankel", "bp2a.250605.031"), false)
+    assert.strictEqual(factoryImageMatches("frankel/image-frankel-bp2a.250605.031-factory.zip", "frankel", "frankel", "bp2a.250605.031"), false)
+    assert.strictEqual(factoryImageMatches("frankel/image-other-bp2a.250605.031.zip", "frankel", "frankel", "bp2a.250605.031"), false)
+  })
+})
