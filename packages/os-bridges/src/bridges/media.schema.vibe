@@ -184,7 +184,7 @@ export const DocumentText = Schema.Struct({
   status: Schema.Literals(["read", "unavailable", "unsupported", "too-large", "failed"]),
   message: Schema.String,
   text: Schema.optionalKey(Schema.String),
-  mimeType: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  mimeType: Schema.optionalKey(Schema.NullOr(Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== "")))),
   bytes: Schema.optionalKey(Count),
 })
 export const DocumentHandoff = Schema.Struct({ status: Handoff, message: Schema.String })
