@@ -178,7 +178,10 @@ export class GoogleWorkspaceService extends Service {
   }
 
   setEndpoints(overrides: Partial<GoogleApiEndpoints>): void {
-    this.endpoints = { ...this.endpoints, ...overrides }
+    const defined = Object.fromEntries(
+      Object.entries(overrides).filter(([, value]) => value !== undefined),
+    ) as Partial<GoogleApiEndpoints>
+    this.endpoints = { ...this.endpoints, ...defined }
   }
 
   private sealKey(): Redacted.Redacted<SecretGoogleToken> {
