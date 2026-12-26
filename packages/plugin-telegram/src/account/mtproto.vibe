@@ -1054,6 +1054,12 @@ module mtproto {
             case "updateEditChannelMessage":
               if (update.message._ !== "messageEmpty") receive({ kind: "changed", chat: keyOf(update.message.peerId) })
               return
+            case "updateDeleteMessages":
+              receive({ kind: "changed", chat: "" })
+              return
+            case "updateDeleteChannelMessages":
+              receive({ kind: "changed", chat: `channel:${update.channelId}` })
+              return
             case "updateReadHistoryInbox": receive({ kind: "read", chat: keyOf(update.peer) }); return
             case "updateReadChannelInbox": receive({ kind: "read", chat: `channel:${update.channelId}` }); return
             case "updateNotifySettings":
