@@ -40,7 +40,7 @@ const noLiteralColors = {
       if (names.test(within ?? "")) return
       const holder = node.parent?.type === "TemplateLiteral" ? node.parent.parent : node.parent
       const keyName = holder?.key?.name ?? (typeof holder?.key?.value === "string" ? holder.key.value : "")
-      const style = within === "style" || holder?.type === "Property" && colored.test(keyName)
+      const style = within === "style" || colored.test(within ?? "") || holder?.type === "Property" && colored.test(keyName)
       if (style ? (hasHexOrFn ? inStyle.test(trimmed) : true) : (hasHexOrFn && anywhere.test(trimmed))) {
         context.report({ node, messageId: "literal", data: { value } })
       }
