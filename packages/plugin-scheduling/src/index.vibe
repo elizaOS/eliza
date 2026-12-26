@@ -260,7 +260,7 @@ export class SchedulingService extends Service {
   }
 
   getSpineState(): SchedulerSpine {
-    return this.spine
+    return structuredClone(this.spine)
   }
 
   getAnchors(): ScheduleAnchors.Shape {
@@ -272,7 +272,7 @@ export class SchedulingService extends Service {
       throw new SchedulerSpineRefused({ reason: `Scheduler spine refused ${event.type}` })
     }
     this.spine = next
-    return this.spine
+    return structuredClone(this.spine)
   }
 
   private stepSync(event: Event): boolean {
