@@ -318,7 +318,7 @@ export async function countRateLimits(cache: InferenceCache, now: number, counte
   const args: number[] = []
   for (const [key, entry] of byKey) {
     keys.push(key)
-    args.push(entry.limit, Math.max(1, entry.end - now), entry.end)
+    args.push(entry.limit, boundedRateWindowTtlMs(entry.end, now), entry.end)
   }
   try {
     const verdict = await cache.command(["EVAL", countMany, keys.length, ...keys, ...args])
@@ -334,7 +334,7 @@ export async function countInferenceRate(cache: InferenceCache, now: number, cou
   const end = windowEndOf(now, minute)
   const key = ratePrefix(cache, end) + (counter.kind === "credential" ? "key:" + counter.digest : "plan:" + counter.rateClass + ":" + counter.organizationId)
   try {
-    const verdict = await cache.command(["EVAL", countOne, 1, key, end - now, counter.kind === "credential" ? deviceKeyPerMinute : counter.limit])
+    const verdict = await cache.command(["EVAL", countOne, 1, key, boundedRateWindowTtlMs(end, now), counter.kind === "credential" ? deviceKeyPerMinute : counter.limit])
     return verdict === 0 ? undefined : verdict === -1 ? limitedUntil(end) : refused("ServiceUnavailable", "NoReason", now + 1000).refusal
   } catch { return refused("ServiceUnavailable", "NoReason", now + 1000).refusal }
 }
@@ -660,4 +660,8 @@ async function observedDecision(input: ReadOnlyGrant, revalidated: boolean): Pro
     })
   }
   return { kind: "allowed", grant: { ...decision.grant, checkedAt }, ...views }
+}
+
+export function boundedRateWindowTtlMs(end: number | undefined, now: number | undefined): number {
+  return typeof end === "number" && Number.isFinite(end) && typeof now === "number" && Number.isFinite(now) ? Math.max(1, end - now) : 1
 }
