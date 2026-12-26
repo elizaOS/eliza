@@ -738,12 +738,16 @@ function deriveFieldSignature(
   return fields.map((f) => `${f.name}:${JSON.stringify(f.schema)}`).join("|")
 }
 
+export function boundedResponseGrammarFieldPriority(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 function sortFields(
   fields: ReadonlyArray<ResponseHandlerFieldShape>,
 ): ResponseHandlerFieldShape[] {
   return [...fields].sort((a, b) => {
-    const pa = a.priority ?? 100
-    const pb = b.priority ?? 100
+    const pa = boundedResponseGrammarFieldPriority(a.priority, 100)
+    const pb = boundedResponseGrammarFieldPriority(b.priority, 100)
     if (pa !== pb) return pa - pb
     return a.name.localeCompare(b.name)
   })
