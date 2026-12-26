@@ -231,8 +231,9 @@ export function asBoolean(value: unknown): boolean | undefined {
   return undefined;
 }
 
-/** Safe narrow to string array. */
+/** Safe narrow to string array (also accepting a single string). */
 export function asStringArray(value: unknown): string[] | undefined {
+  if (typeof value === "string") return [value];
   if (!Array.isArray(value)) return undefined;
   const out: string[] = [];
   for (const item of value) {
