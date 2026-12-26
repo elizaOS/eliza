@@ -263,14 +263,16 @@ function describeShape(node: ShapeNode): string {
   switch (node.kind) {
     case "null":
     case "boolean":
+      return node.kind;
     case "number":
     case "string":
+      return node.volatile ? `${node.kind}<${node.volatile}>` : node.kind;
     case "unknown":
       return node.kind;
     case "array":
       return node.empty ? "array<empty>" : `array<${describeShape(node.item)}>`;
     case "object":
-      return `object{${Object.keys(node.fields).sort().join(", ")}}`;
+      return `object{${Object.keys(node.fields).sort().map((k) => `${k}: ${describeShape(node.fields[k]!)}`).join(", ")}}`;
     case "union":
       return node.variants.map(describeShape).join(" | ");
   }
