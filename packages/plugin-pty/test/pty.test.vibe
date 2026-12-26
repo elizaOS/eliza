@@ -463,6 +463,21 @@ describe("PtySessionStore and PtyConsoleBridge", () => {
     await store.stopAll()
   })
 
+  it('stopAll waits for every session stop before reporting a failure (spec/pty/policy.md, "Sessions respect capacity, unique ids, and safe stop semantics")', async () => {
+    const { store, fake } = makeStore({ idleTimeoutMs: 0 })
+    const a = await store.start(makeSpec({ label: "a" }))
+    const b = await store.start(makeSpec({ label: "b" }))
+    fake.ptys[0].killError = new Error("kill refused")
+    fake.ptys[1].kill = () => {
+      setTimeout(() => fake.ptys[1].emitExit(0), 25)
+    }
+    await expect(store.stopAll()).rejects.toThrow("Unable to stop PTY session")
+    expect(store.has(b.sessionId)).toBe(false)
+    expect(store.has(a.sessionId)).toBe(true)
+    fake.ptys[0].killError = undefined
+    await store.stopAll()
+  })
+
   it('holds capacity cap across concurrent start races (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', async () => {
     const { store, fake } = makeStore({ maxSessions: 1, idleTimeoutMs: 0 })
     const results = await Promise.allSettled([
