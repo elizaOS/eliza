@@ -88,12 +88,25 @@ export function resolveDiscordStalenessBehavior(raw?: unknown): DiscordStaleness
   return "tag"
 }
 
+function mergeDiscordConfigValue(base: unknown, override: unknown): unknown {
+  if (override === undefined) return base
+  const baseRecord = asRecord(base)
+  const overrideRecord = asRecord(override)
+  if (baseRecord === undefined || overrideRecord === undefined) return override
+  const merged: Record<string, unknown> = { ...baseRecord }
+  for (const [key, value] of Object.entries(overrideRecord)) {
+    if (key === "__proto__" || key === "constructor" || key === "prototype") continue
+    merged[key] = mergeDiscordConfigValue(baseRecord[key], value)
+  }
+  return merged
+}
+
 export function getMultiAccountConfig(runtime: IAgentRuntime): DiscordMultiAccountConfig {
   const settings = asRecord(runtime.character?.settings)
   const discordBlock = asRecord(settings?.discord)
   const channels = asRecord(settings?.channels)
   const channelDiscord = asRecord(channels?.discord)
-  const merged = { ...(channelDiscord ?? {}), ...(discordBlock ?? {}) }
+  const merged = mergeDiscordConfigValue(channelDiscord ?? {}, discordBlock ?? {})
   return merged as DiscordMultiAccountConfig
 }
 
