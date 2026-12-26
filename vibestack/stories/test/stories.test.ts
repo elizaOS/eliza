@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { afterAll, expect, it } from "vitest";
 import { type Component, generator, listener, watched } from "../emit.ts";
+import { plan } from "../variants.ts";
 
 const root = mkdtempSync(join(realpathSync(tmpdir()), "stories-fixtures-"));
 cpSync(join(import.meta.dirname, "fixtures"), root, { recursive: true });
@@ -26,6 +27,24 @@ const writeFiles = (dir: string, files: Record<string, string>) => {
     writeFileSync(path, text);
   }
 };
+
+it("reports a metadata example or state whose name becomes a story another name already has", () => {
+  const planned = plan({
+    name: "Meter", file: "src/Meter.tsx", line: 1, description: "", package: "@fixture/kit",
+    props: [{ name: "label", kind: "string", required: true }],
+    meta: {
+      file: "src/Meter.meta.ts", args: {}, bounds: {}, open: false, decorator: false, play: [], extra: [],
+      examples: { "Half full": { label: "half" }, "Half-full": { label: "also half" } },
+      states: { "Half full": { label: "state" } },
+    },
+    design: [], inherited: [],
+  }, 12);
+  expect(planned.stories.map((story) => story.export)).toEqual(["Default", "HalfFull"]);
+  expect(planned.diagnostics).toEqual([
+    'Meter: `examples` "Half-full" becomes the HalfFull story "Half full" already has; rename one in Meter.meta.ts',
+    'Meter: `states` "Half full" becomes the HalfFull story "Half full" already has; rename one in Meter.meta.ts',
+  ]);
+});
 
 it("finds the exported components and nothing else", () => {
   expect(first.index.components.map((c) => c.id)).toEqual(["kit-chip", "kit-kinds", "kit-many", "kit-meter", "kit-receipt", "kit-table", "kit-tag"]);
