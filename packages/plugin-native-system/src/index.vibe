@@ -30,8 +30,9 @@ effect function webLocaleFallback(options: { readonly fallbackLocale?: string; r
       hour24: resolved.hourCycle === "h23" || resolved.hourCycle === "h24",
     }
   }) catch () => ({ locale: "en-US", hour24: false })
+  const fallbackLocale = options.fallbackLocale?.trim()
   return {
-    locale: options.fallbackLocale ?? detected.locale,
+    locale: fallbackLocale ? fallbackLocale : detected.locale,
     hour24: options.fallbackHour24 ?? detected.hour24,
     source: "web-fallback",
     nativeAvailable: false,
@@ -46,11 +47,11 @@ export effect function readNativeLocale(
     return try webLocaleFallback(options)
   }
   const native = tryPromise(() => device.getLocaleInfo()) catch () => undefined
-  if (native === undefined) {
+  if (native === undefined || native.locale.trim() === "") {
     return try webLocaleFallback(options)
   }
   return {
-    locale: native.locale,
+    locale: native.locale.trim(),
     hour24: native.hour24,
     source: "native",
     nativeAvailable: true,

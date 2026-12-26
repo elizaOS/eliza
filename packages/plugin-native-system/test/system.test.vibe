@@ -19,7 +19,7 @@ import {
 
 const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
 
-function createFakeSystemBridge(options: { readonly failLocale?: boolean } = {}) {
+function createFakeSystemBridge(options: { readonly failLocale?: boolean; readonly locale?: string } = {}) {
   const calls = { getStatus: 0, requestRole: 0, launchApp: 0, getSystemFacts: 0, openSettingsPage: 0, openNotificationShade: 0, getLocaleInfo: 0, resetReview: 0 }
   let dialerHeld = false
 
@@ -71,7 +71,7 @@ function createFakeSystemBridge(options: { readonly failLocale?: boolean } = {})
     getLocaleInfo: async () => {
       calls.getLocaleInfo += 1
       if (options.failLocale === true) throw new Error("UNIMPLEMENTED")
-      return { locale: "fr-FR", hour24: true }
+      return { locale: options.locale ?? "fr-FR", hour24: true }
     },
     openAppInfo: async () => undefined,
     openClock: async ({ action }) => ({ action, status: "opened", message: "Opened" }),
@@ -112,6 +112,7 @@ it.effect(`Authorized system surfaces distinguish reads from handoffs and report
   const webHost = createFakeSystemBridge({ failLocale: true })
   const webLocale = try readNativeLocale(webHost.client, { fallbackLocale: "en-US", fallbackHour24: false })
   const unregisteredLocale = try readNativeLocale(client, { registered: false, fallbackLocale: "en-GB", fallbackHour24: true })
+  const blankNativeLocale = try readNativeLocale(createFakeSystemBridge({ locale: "  " }).client, { fallbackLocale: "en-US", fallbackHour24: false })
 
   try equal({
     roleCheckHandoff: roleCheck.handoff,
@@ -127,6 +128,7 @@ it.effect(`Authorized system surfaces distinguish reads from handoffs and report
     nativeLocale,
     webLocale,
     unregisteredLocale,
+    blankNativeLocale,
     calls,
   }, {
     roleCheckHandoff: false,
@@ -142,6 +144,7 @@ it.effect(`Authorized system surfaces distinguish reads from handoffs and report
     nativeLocale: { locale: "fr-FR", hour24: true, source: "native", nativeAvailable: true },
     webLocale: { locale: "en-US", hour24: false, source: "web-fallback", nativeAvailable: false },
     unregisteredLocale: { locale: "en-GB", hour24: true, source: "web-fallback", nativeAvailable: false },
+    blankNativeLocale: { locale: "en-US", hour24: false, source: "web-fallback", nativeAvailable: false },
     calls: { getStatus: 3, requestRole: 1, launchApp: 1, getSystemFacts: 1, openSettingsPage: 1, openNotificationShade: 1, getLocaleInfo: 1, resetReview: 1 },
   })
 })
