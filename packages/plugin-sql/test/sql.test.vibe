@@ -58,6 +58,9 @@ it.effect(`Attach an embedded PGlite adapter and keep it open across CRUD, vecto
     assert.strictEqual(ranked.length, 1)
     assert.strictEqual(ranked[0]?.id, MEM_1)
 
+    await adapter.createMemories([{ tableName: "messages", memory: { id: "00000000-0000-0000-0000-000000000152" as UUID, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, worldId: WORLD_1, content: { text: "metadata order" }, metadata: { nested: { b: 2, a: 1 } }, createdAt: 30 } }])
+    assert.strictEqual(await adapter.countMemories({ tableName: "messages", metadata: { nested: { b: 2, a: 1 } } }), 1)
+
     await adapter.createTasks([{ id: TASK_1, agentId: AGENT_A, roomId: ROOM_1, worldId: WORLD_1, entityId: ENTITY_1, name: "sync", tags: ["sql"], createdAt: 100 }])
     assert.strictEqual((await adapter.getTasksByName("sync")).length, 1)
 
