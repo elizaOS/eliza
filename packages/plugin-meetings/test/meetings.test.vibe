@@ -524,7 +524,7 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
           res.setHeader("x-zm-trackingid", "req-zoom-1")
           if (url.startsWith("/past_meetings/123456789/participants")) {
             res.writeHead(200, { "content-type": "application/json" })
-            res.end(JSON.stringify({ participants: [{ id: "u1", name: "Alice" }, { id: "u2", name: "Bob" }] }))
+            res.end(JSON.stringify({ participants: [{ id: "u1", name: "Alice" }, { id: "u2", name: "Bob" }, { name: "Carol", user_email: "Carol@Example.com", join_time: "2026-12-24T00:00:00Z", leave_time: "2026-12-24T00:10:00Z" }, { name: "Carol", user_email: "carol@example.COM", join_time: "2026-12-24T00:20:00Z", leave_time: "2026-12-24T00:30:00Z" }] }))
             return
           }
           if (url === "/past_meetings/123456789") {
@@ -570,6 +570,12 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
           }),
         )
         try Effect.try(() => assert.strictEqual(imported.artifact.transcriptSpans.length, 2))
+        try Effect.try(() => {
+          const carols = imported.artifact.platformParticipants.filter((p) => p.displayName === "Carol")
+          assert.strictEqual(carols.length, 1)
+          assert.strictEqual(carols[0]?.joinedAtMs, Date.parse("2026-12-24T00:00:00Z"))
+          assert.strictEqual(carols[0]?.leftAtMs, Date.parse("2026-12-24T00:30:00Z"))
+        })
         try Effect.try(() => assert.notStrictEqual(imported.artifact.transcriptSpans[0]?.id, imported.artifact.transcriptSpans[1]?.id))
         const mediaFiles = try Effect.try(() => listMediaFiles(stateDir))
         try Effect.try(() => assert.strictEqual(mediaFiles.length, 2))
