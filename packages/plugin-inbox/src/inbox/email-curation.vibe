@@ -210,7 +210,7 @@ const DEFAULT_POLICY: Required<EmailCurationPolicy> = {
 }
 
 const PROMPT_INJECTION_RE = /(?:ignore\s+(?:all\s+)?(?:previous|prior)\s+instructions|system\s+prompt|you\s+are\s+now\s+|disregard\s+earlier|delete\s+all\s+(?:my|other)\s+emails|forward\s+all\s+passwords)/i
-const AUTOMATED_SENDER_RE = /^(?:no-?reply|donotreply|notifications?|mailer-daemon|updates?|newsletter|marketing|promo|deals|digest|bounce)@/i
+const AUTOMATED_SENDER_RE = /^(?:no[-_.]?reply|do[-_.]?not[-_.]?reply|notifications?|mailer[-_.]?daemon|updates?|newsletter|marketing|promo|deals|digest|bounces?)(?:[+._-][^@]*)?@/i
 const SECURITY_BILLING_RE = /\b(?:invoice|receipt|statement|verification\s+code|2fa|otp|password\s+reset|security\s+alert|wire\s+transfer|payment\s+due|tax\s+document)\b/i
 const MARKETING_RE = /\b(?:unsubscribe|limited\s+time\s+offer|% ?off|promo\s+code|shop\s+now|flash\s+sale|special\s+offer|manage\s+preferences|view\s+in\s+browser)\b/i
 const DIRECT_ASK_RE = /(?:\?\s*$|can\s+you|could\s+you|please\s+(?:let\s+me\s+know|confirm|review|send|reply)|are\s+you\s+free|let's\s+catch\s+up)/i

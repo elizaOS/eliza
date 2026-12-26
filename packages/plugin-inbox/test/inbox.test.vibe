@@ -1300,6 +1300,12 @@ it.effect(`Curate emails deterministically with VIP protection and prompt-inject
   assert.equal(ceoDecision?.action, "review")
   assert.include(ceoDecision?.blockedActions ?? [], "delete")
   assert.isAbove(service.curate(messages).decisions.length, 0)
+  const automated = curateEmailCandidates({
+    candidates: ["no_reply@shop.test", "do-not-reply@shop.test", "notifications+alerts@shop.test", "ana@shop.test"].map((fromEmail, index) => ({
+      id: `auto-${index}`, fromEmail, subject: "Your receipt", snippet: "Receipt", bodyText: "Receipt",
+    })),
+  })
+  assert.deepEqual(automated.decisions.map((d) => d.identity.kind), ["service", "service", "service", "unknown"])
 })
 
 it.effect(`Enforce RFC 8058 unsubscribe method selection, explicit owner authorization, and SSRF guards (${story.unsubscribe})`, effect () => {
