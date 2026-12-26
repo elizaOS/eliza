@@ -1,0 +1,64 @@
+// spec/notes/audioCustody.md, "A browser recording answers only to the connection that recorded it"
+import { assert, it } from "@effect/vitest"
+import { compareRecordingText } from "../src/browser-recording-journal.vibe"
+
+function permutations<T>(rows: T[]): T[][] {
+  if (rows.length <= 1) return [rows]
+  return rows.flatMap((one, at) =>
+    permutations([...rows.slice(0, at), ...rows.slice(at + 1)]).map((rest) => [one, ...rest]))
+}
+
+// Ids the locale collator calls equal in pairs: composed vs decomposed
+// accents, Kelvin sign vs K, Ohm sign vs Omega, Angstrom sign vs A-ring.
+// Recording ids are caller-supplied non-empty strings, so two recordings
+// started in the same millisecond can carry such ids at once, and a
+// locale-only comparison left latest() to whichever row the store
+// returned first.
+const tied = ["K", "\u212a", "\u03a9", "\u2126", "\u00e9", "e\u0301"]
+const tiedPairs = [
+  ["e\u0301", "\u00e9"],
+  ["K", "\u212a"],
+  ["\u03a9", "\u2126"],
+  ["\u00c5", "\u212b"],
+  ["cafe\u0301", "caf\u00e9"],
+] as const
+
+interface Row { readonly recordingId: string; readonly startedAt: number; readonly count: number; readonly durationMs: number }
+const row = (recordingId: string, startedAt = 1000): Row => ({ recordingId, startedAt, count: 1, durationMs: 10 })
+// The latest() selection: newest startedAt first, recording id breaks ties.
+const latestPick = (rows: readonly Row[]): string | undefined =>
+  rows.filter((entry) => entry.count > 0 && entry.durationMs > 0)
+    .sort((first, next) => next.startedAt - first.startedAt || compareRecordingText(first.recordingId, next.recordingId))[0]?.recordingId
+
+it("picks the same latest recording however the store returned tied rows", () => {
+  for (const [first, second] of tiedPairs) {
+    assert.strictEqual(first.localeCompare(second), 0)
+    assert.strictEqual(latestPick([row(first), row(second)]), first)
+    assert.strictEqual(latestPick([row(second), row(first)]), first)
+  }
+})
+
+it("orders collator-equal recording ids one way under every permutation", () => {
+  const orders = new Set(permutations(tied).map((ids) => [...ids].sort(compareRecordingText).join("|")))
+  assert.strictEqual(orders.size, 1)
+  assert.deepStrictEqual([...tied].sort(compareRecordingText), ["e\u0301", "\u00e9", "K", "\u212a", "\u03a9", "\u2126"])
+  const picks = new Set(permutations(tied).map((ids) => latestPick(ids.map((id) => row(id)))))
+  assert.deepStrictEqual([...picks], ["e\u0301"])
+  for (const first of tied) {
+    for (const second of tied) {
+      if (first === second) continue
+      assert.notStrictEqual(compareRecordingText(first, second), 0)
+      assert.strictEqual(Math.sign(compareRecordingText(first, second)), -Math.sign(compareRecordingText(second, first)))
+    }
+    assert.strictEqual(compareRecordingText(first, first), 0)
+  }
+})
+
+it("keeps startedAt first and locale order where the collator decides", () => {
+  assert.strictEqual(latestPick([row("a-tie", 1000), row("z-new", 2000)]), "z-new")
+  assert.strictEqual(latestPick([row("b-tie"), row("a-tie")]), "a-tie")
+  assert.strictEqual(latestPick([row("a-tie", 1000), { ...row("z-empty", 2000), count: 0 }]), "a-tie")
+  assert.deepStrictEqual(["banana", "apple"].sort(compareRecordingText), ["apple", "banana"])
+  assert.deepStrictEqual(["B", "a"].sort(compareRecordingText), ["a", "B"])
+  assert.strictEqual(latestPick([]), undefined)
+})
