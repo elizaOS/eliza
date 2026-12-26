@@ -1,0 +1,50 @@
+import { assert, it } from "@effect/vitest"
+import {
+  createPinnedLookup,
+  resolvePinnedHostnameWithPolicyPromise as resolvePinnedHostnameWithPolicy,
+  type LookupAddress,
+} from "../src/network/ssrf.vibe"
+
+it.live("resolvePinnedHostnameWithPolicy rejects whitespace-only and nullish lookup entries instead of passing empty addresses", () =>
+  Effect.promise(async () => {
+    let err: unknown
+    try {
+      await resolvePinnedHostnameWithPolicy("example.com", {
+        lookupFn: async () => [null as unknown as LookupAddress, { address: "   ", family: 4 }],
+      })
+    } catch (caught) {
+      err = caught
+    }
+    assert.instanceOf(err, Error)
+    assert.include((err as Error).message, "Unable to resolve hostname")
+
+    const ok = await resolvePinnedHostnameWithPolicy("example.com", {
+      lookupFn: async () => [{ address: " 93.184.216.34 ", family: 4 }],
+    })
+    assert.deepStrictEqual(ok.addresses, ["93.184.216.34"])
+  }))
+
+it("createPinnedLookup clones opts.all records and reports error via callback when no usable addresses exist", () => {
+  const emptyLookup = createPinnedLookup({ hostname: "example.com", addresses: ["", "   "] })
+  let emptyErr: Error | null = null
+  emptyLookup("example.com", (err) => {
+    emptyErr = err
+  })
+  assert.instanceOf(emptyErr, Error)
+
+  const lookup = createPinnedLookup({ hostname: "example.com", addresses: ["93.184.216.34"] })
+  let firstBatch: LookupAddress[] = []
+  lookup("example.com", { all: true }, (_err, addrs) => {
+    firstBatch = addrs as LookupAddress[]
+  })
+  assert.strictEqual(firstBatch.length, 1)
+  // Mutate returned array and entry in place
+  firstBatch[0]!.address = "127.0.0.1"
+  firstBatch.push({ address: "169.254.169.254", family: 4 })
+
+  let secondAddr = ""
+  lookup("example.com", (_err, addr) => {
+    secondAddr = addr as string
+  })
+  assert.strictEqual(secondAddr, "93.184.216.34")
+})
