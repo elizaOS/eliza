@@ -1,0 +1,20 @@
+// spec/files/scan/event.md, "A start time is suggested only when every time printed agrees, in the device's zone or in one explicit zone it converts from"
+import { assert, it } from "@effect/vitest"
+import { suggestScanEventDetails } from "../src/documents/scan-event.vibe"
+
+it('a printed dot-separated clock suggests its start (spec/files/scan/event.md, "A start time is suggested only when every time printed agrees, in the device\'s zone or in one explicit zone it converts from")', () => {
+  const context = { now: new Date(Date.UTC(2026, 11, 23, 12, 0, 0)), timeZone: "UTC" }
+  const plain = suggestScanEventDetails("Concert\nJanuary 15, 2027\n19.30", context)
+  assert.strictEqual(plain.fields.date, "2027-01-15")
+  assert.strictEqual(plain.fields.time, "19:30")
+  assert.strictEqual(plain.allDay, false)
+  assert.strictEqual(suggestScanEventDetails("Concert\nJanuary 15, 2027\n7.30 PM", context).fields.time, "19:30")
+  const range = suggestScanEventDetails("Concert\nJanuary 15, 2027\n19.30-21.00", context)
+  assert.strictEqual(range.fields.time, "19:30")
+  assert.strictEqual(range.fields.minutes, 90)
+  assert.strictEqual(suggestScanEventDetails("Concert\nJanuary 15, 2027\n19:30", context).fields.time, "19:30")
+  assert.strictEqual(suggestScanEventDetails("Concert\nJanuary 15, 2027\n19.60", context).fields.time, "")
+  const priced = suggestScanEventDetails("Concert\nJanuary 15, 2027\nTickets 19.50", context)
+  assert.strictEqual(priced.fields.time, "")
+  assert.strictEqual(priced.allDay, true)
+})

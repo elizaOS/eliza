@@ -67,13 +67,14 @@ module edge {
   }
 
   function clockTime(text: string): string | undefined {
-    const clock = /^(\d{1,2})(?::([0-5]\d))?\s*(a\.?m\.?|p\.?m\.?)$/i.exec(text)
+    const clock = /^(\d{1,2})(?:[:.]([0-5]\d))?\s*(a\.?m\.?|p\.?m\.?)$/i.exec(text)
     if (clock !== null) {
       const hour = Number(clock[1])
       if (hour < 1 || hour > 12) return undefined
       return `${pad((hour % 12) + (/^p/i.test(clock[3] ?? "") ? 12 : 0))}:${clock[2] || "00"}`
     }
-    return /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(text) ? text : undefined
+    const plain = /^((?:[01]\d|2[0-3]))[:.]([0-5]\d)$/.exec(text)
+    return plain === null ? undefined : `${plain[1]}:${plain[2]}`
   }
 
   type TimeWindow = { time: string; minutes?: number; inferredStartMeridiem?: "AM" | "PM" }
@@ -281,7 +282,7 @@ module edge {
     const timeLines = lines
       .map((line) => line.replace(/^(?:\d{4}-\d{2}-\d{2}[T ]+)?(?:at\s+|time:\s*|starts?(?:\s+at)?\s*:?\s*)?/i, ""))
       .map((line) => context === undefined ? line : line.replace(trailingZone, "").replace(new RegExp(`\\s*\\(?\\s*${abbreviation.source}\\s*\\)?$`, "i"), ""))
-      .filter((line) => /^\d{1,2}(?::|\s*[ap]\.?m|\s*(?:[-–—]|\s+to\s+)\s*\d+(?::\d+)?\s*[ap]\.?m)/i.test(line))
+      .filter((line) => /^\d{1,2}(?::|\.[0-5]\d(?:\b|\s*[ap]\.?m|\s*(?:[-–—]|\s+to\s+))|\s*[ap]\.?m|\s*(?:[-–—]|\s+to\s+)\s*\d+(?:[:.]\d+)?\s*[ap]\.?m)/i.test(line))
     const windows = timeLines.map(timeWindow)
     const times = windows.map((window) => window?.time)
     const durations = windows.flatMap((window) => window?.minutes === undefined ? [] : [window.minutes])
@@ -313,7 +314,7 @@ module edge {
       else if (zoneOne !== undefined && !dateClear) disclosures.push(`The time is in ${zoneOne.label}, but without a date it cannot be converted. Enter the local start time yourself.`)
       else if (zoneOne !== undefined) disclosures.push(`${printed} on ${date} does not exist or occurs twice in ${zoneOne.label} because the clocks change. Enter the local start time yourself.`)
     }
-    const timeLike = /\b\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?(?![a-z])|\b\d{1,2}:\d{2}\b|\b(?:noon|midnight)\b|\bat\s+\d/i.test(text)
+    const timeLike = /\b\d{1,2}(?:[:.]\d{2})?\s*[ap]\.?m\.?(?![a-z])|\b\d{1,2}:\d{2}\b|(?:^|\n)[ \t]*(?:[01]\d|2[0-3])\.[0-5]\d\b|\bat\s+(?:[01]\d|2[0-3])\.[0-5]\d\b|\b(?:noon|midnight)\b|\bat\s+\d/i.test(text)
     if (context !== undefined && time === "" && timeLike && ambiguousNote !== "" && !disclosures.includes(ambiguousNote)) disclosures.push(ambiguousNote)
     const allDay = allDaySuggested(context !== undefined, dateClear, timeLike || timeLines.length > 0)
     if (allDay) disclosures.push("No time is printed, so an all-day event is suggested.")
