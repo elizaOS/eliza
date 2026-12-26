@@ -1,0 +1,21 @@
+// spec/form/index.md, "Form sessions are managed by one form service, exposed in turn context, updated by the evaluator, and controlled by form actions"
+import { assert, it } from "@effect/vitest"
+import { formAnswerText, formSessionId, formSessionRef } from "../src/agent.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(formAnswerText("\u200b"), undefined)
+  assert.strictEqual(formAnswerText("\u0301"), undefined)
+  assert.strictEqual(formAnswerText("\uFFFF"), undefined)
+  assert.strictEqual(formAnswerText("\uD800"), undefined)
+  assert.strictEqual(formAnswerText("\uE000"), undefined)
+  assert.strictEqual(formAnswerText("\u0378"), undefined)
+  assert.strictEqual(formAnswerText("e\u0301"), "e\u0301")
+})
+
+it("a blank-rendering session id names no session instead of falling back", () => {
+  assert.strictEqual(formSessionRef({ tag: "SomeText", given: "\u200b" } as never), null)
+  assert.strictEqual(formSessionRef({ tag: "SomeText", given: "sess\u200b-1" } as never), null)
+  assert.strictEqual(formSessionRef({ tag: "SomeText", given: " sess-1 " } as never), "sess-1")
+  assert.strictEqual(formSessionId("\u0301sess-1"), undefined)
+  assert.strictEqual(formAnswerText(" \u200bCity\uFFFC "), "City")
+})
