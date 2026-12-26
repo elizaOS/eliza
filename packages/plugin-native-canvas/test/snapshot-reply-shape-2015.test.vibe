@@ -1,0 +1,21 @@
+// spec/nativeCanvas/index.md, "Story: Render and interact with the current canvas only"
+import { assert, it } from "@effect/vitest"
+import { CanvasOperationRefused, snapshotCanvas, type CanvasFrame } from "../src/index.vibe"
+
+const frame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: true, touchEnabled: true }
+const portWith = (reply: { base64: string; width: number; height: number; format: string }) => ({ snapshot: async () => reply }) as never
+
+it.effect("Refuses a snapshot reply whose dimensions are impossible or whose format is not the one requested", effect () => {
+  for (const reply of [
+    { base64: "AAAA", width: 0, height: 600, format: "png" },
+    { base64: "AAAA", width: 800, height: -1, format: "png" },
+    { base64: "AAAA", width: 800.5, height: 600, format: "png" },
+    { base64: "AAAA", width: 800, height: 600, format: "jpeg" },
+  ]) {
+    const refused = snapshotCanvas({ frame, canvasId: "drawing", options: { format: "png" } }, portWith(reply))
+      catch (error) => error instanceof CanvasOperationRefused ? error.operation : "other"
+    assert.strictEqual(refused, "ReadCanvasPixels")
+  }
+  const kept = try snapshotCanvas({ frame, canvasId: "drawing", options: { format: "png" } }, portWith({ base64: "AAAA", width: 800, height: 600, format: "png" }))
+  assert.strictEqual(kept.format, "png")
+})
