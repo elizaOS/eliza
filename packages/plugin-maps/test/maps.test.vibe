@@ -1103,14 +1103,14 @@ it.live(`Ask where I am: a recent precise position names the place there, a roug
     rough: [...shown(rough), rough.data], precise: [precise.success, withoutMapsCards(precise.userFacingText ?? "").trim(), withoutMapsCards(precise.text ?? ""), recognizedMapsCards(precise.text ?? "").map((found) => found.card.kind)],
     unknownArea: shown(unknownArea), nothing: shown(nothing), lookups: bodies.length - before,
     old: [old.success, old.text], missing: [missing.success, missing.data],
-    areas: [addressArea("278 W Broadway, New York, NY 10006, USA"), addressArea("Unter den Linden 77, 10117 Berlin, Germany"), addressArea("Paris, France"), addressArea("12345")],
+    areas: [addressArea("278 W Broadway, New York, NY 10006, USA"), addressArea("Unter den Linden 77, 10117 Berlin, Germany"), addressArea("Paris, France"), addressArea("12345"), addressArea("Main Street, Springfield"), addressArea("Ocean Dr, Miami"), addressArea("Galway, Ireland")],
   }, {
     rough: [undefined, "Your phone's position is approximate (within about 25 km): somewhere around New York, NY, USA. Name only this area; the exact street or building is not known.", [], { status: "approximate", accuracyMeters: 25_000, area: "New York, NY, USA", place: null }],
     precise: [true, "", "The Sun Building, 278 W Broadway, New York, NY 10006, USA", ["place"]],
     unknownArea: [undefined, "Your phone's position is approximate (within about 1.5 km), and no area is known there.", []],
     nothing: [undefined, "No named place is known where your phone is.", []], lookups: 0,
     old: [false, "Your phone didn't report a recent position with this message, so I can't tell where you are."], missing: [false, { state: "no-position" }],
-    areas: ["New York, NY, USA", "Berlin, Germany", "Paris, France", undefined],
+    areas: ["New York, NY, USA", "Berlin, Germany", "Paris, France", undefined, "Springfield", "Miami", "Galway, Ireland"],
   }))
 })
 
