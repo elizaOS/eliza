@@ -1,0 +1,44 @@
+// spec/nativeMessages/index.md, "Story: Read my inbox and see the evidence for the message I reviewed"
+import { assert, it } from "@effect/vitest"
+import { normalizePhoneNumber, operationIdOf } from "@elizaos/os-bridges"
+import { inspectSmsSendStatus, type DirectSmsReview, type MessagesClient, type OperationId, type SmsSendPart } from "../src/index.vibe"
+
+function failedDevice(parts: readonly SmsSendPart[]): MessagesClient {
+  return {
+    smsSendResult: async (input: { readonly operationId: OperationId }) => ({
+      kind: "sms-send",
+      operationId: input.operationId,
+      subscriptionId: 1,
+      bindingHash: "failed-not-sent",
+      status: "failed",
+      parts: [...parts],
+      createdAt: 1700000000000,
+    }),
+  } as unknown as MessagesClient
+}
+
+it.effect('an SMS the provider failed with no part sent reads as not sent, not unknown (spec/nativeMessages/index.md, "Story: Read my inbox and see the evidence for the message I reviewed")', effect () => {
+  const recipient = normalizePhoneNumber("+14155550101")!
+  const review: DirectSmsReview = { recipients: [recipient], body: "Two-part check", subscriptionId: 1 }
+  const unknownParts = try inspectSmsSendStatus(
+    { review, operationId: operationIdOf("op-sms-failed-unknown")! },
+    failedDevice([
+      { index: 0, recipientIndex: 0, partIndex: 0, sent: "unknown", delivery: "unknown" },
+      { index: 1, recipientIndex: 0, partIndex: 1, sent: "unknown", delivery: "unknown" },
+    ]),
+  )
+  const noParts = try inspectSmsSendStatus(
+    { review, operationId: operationIdOf("op-sms-failed-empty")! },
+    failedDevice([]),
+  )
+  const partial = try inspectSmsSendStatus(
+    { review, operationId: operationIdOf("op-sms-failed-partial")! },
+    failedDevice([
+      { index: 0, recipientIndex: 0, partIndex: 0, sent: "success", delivery: "unknown" },
+      { index: 1, recipientIndex: 0, partIndex: 1, sent: "unknown", delivery: "unknown" },
+    ]),
+  )
+  assert.strictEqual(unknownParts.sendStatus, "MessageNotSent")
+  assert.strictEqual(noParts.sendStatus, "MessageNotSent")
+  assert.strictEqual(partial.sendStatus, "MessageUnknown")
+})
