@@ -3,6 +3,7 @@ import { identifyEmbeddingVector } from "@elizaos/core"
 import { embeddingOwner, vectorsComparable, type EmbeddingOwner } from "../gen/localInference__textAndEmbeddings.effect.vibe"
 import { InferenceEngine } from "./engine.vibe"
 import type { LocalModelsApi } from "./models.vibe"
+import { readLocalInferenceIdentifierWord } from "./identifier-words.vibe"
 
 export error EmbeddingRefused { reason: "no-model" | "malformed-input" | "other-space" | "invalid-vector" }
 
@@ -29,9 +30,10 @@ export effect function embedText(models: LocalModelsApi, text: string) {
   const model = try models.embeddingModel()
   const embedding = model?.model.embedding
   if (model === undefined || embedding === undefined) throw new EmbeddingRefused({ reason: "no-model" })
+  if (readLocalInferenceIdentifierWord(embedding.spaceId, 512) === undefined || readLocalInferenceIdentifierWord(embedding.space.spaceModel, 512) === undefined) throw new EmbeddingRefused({ reason: "other-space" })
   if (!text.isWellFormed()) throw new EmbeddingRefused({ reason: "malformed-input" })
   const vector = try engine.embed(model, text)
-  if (!vectorsComparable(embedding.space, vector.space)) throw new EmbeddingRefused({ reason: "other-space" })
+  if (readLocalInferenceIdentifierWord(vector.space.spaceModel, 512) === undefined || !vectorsComparable(embedding.space, vector.space)) throw new EmbeddingRefused({ reason: "other-space" })
   const unit = vector.values.length === embedding.space.dimensions && vector.values.every(Number.isFinite) ? unitLength(vector.values) : undefined
   if (unit === undefined) throw new EmbeddingRefused({ reason: "invalid-vector" })
   return try Effect.try({ try: () => identifyEmbeddingVector(unit, embedding.spaceId), catch: () => new EmbeddingRefused({ reason: "invalid-vector" }) })

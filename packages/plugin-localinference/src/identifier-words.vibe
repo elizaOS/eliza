@@ -1,0 +1,68 @@
+// spec/localInference/models.md, "Only a model in the curated catalog is downloaded, and only when it is not already present"; spec/localInference/transcriptPrivacy.md, "A transcript is shared only when its capture consent was granted or not required"; spec/localInference/textAndEmbeddings.md, "Vectors are compared only within one vector space"
+//
+// One shared reader for the identifier words this plugin binds:
+// catalog model id and name, slot name, route model and slot
+// choice, bundle-manifest id, file path and digest, assignment
+// model name, installed-record model id, transcript original,
+// variant, target and grantee, PII ruleset version, span kind
+// and scan mode, embedding space id and model, and unreadable
+// error code. Each site used to accept any string for these
+// words on its own, so a bundle manifest naming another model
+// was planned and downloaded, a padded or invisible transcript
+// id was kept and its variant id derived from it, a blank or
+// invisible grantee was granted and later disclosed to, a
+// non-breaking-space ruleset version was forwarded as the
+// surrogate salt and the scrub result version, a padded scan
+// mode and an invisible span kind reached the engine and the
+// surrogate minter, a padded unreadable code was reported as
+// the store code, and a duplicate installed-record entry
+// overwrote the entry before it. These are granting, targeting
+// or binding words, so they read exact-literal only against
+// the shipped spellings: never trimmed, folded or cleaned into
+// the word they resemble, and a refused word targets, binds
+// or grants nothing. The ruleset version keeps the ASCII
+// padding its shipped producer may write through the trimmed
+// reader, and descriptive span words keep their shipped ASCII
+// padding through the descriptive reader; both still refuse
+// non-breaking-space, invisible, control and fullwidth
+// respellings and blank words instead of naming nothing.
+// Boolean and embedding-provider config words are a separate
+// family and are not read here. Names, paths, labels and
+// message text are untouched.
+// eslint-disable-next-line no-control-regex -- Local-inference identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb\uff01-\uff5e]/
+// eslint-disable-next-line no-control-regex -- Descriptive local-inference words refuse the same characters except the ASCII space their shipped spellings already handle.
+const refusedDescriptiveCharacter = /[\u0000-\u001f\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb\uff01-\uff5e]/
+
+function stripAsciiPadding(value: string): string {
+  return value.replace(/^[ \t]+/, "").replace(/[ \t]+$/, "")
+}
+
+export function readLocalInferenceIdentifierWord(value: unknown, limit = 256): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value.length === 0 || value.length > limit) return undefined
+  return refusedIdentifierCharacter.test(value) ? undefined : value
+}
+
+// The ruleset version keeps the ASCII padding its shipped
+// producer may write, then reads exact.
+export function readLocalInferenceTrimmedIdentifierWord(value: unknown, limit = 256): string | undefined {
+  if (typeof value !== "string" || value.length > limit + 64) return undefined
+  return readLocalInferenceIdentifierWord(stripAsciiPadding(value), limit)
+}
+
+// Descriptive span words keep their shipped ASCII padding. A
+// blank word or an invisible, control or fullwidth respelling
+// refuses instead of naming nothing.
+export function readLocalInferenceDescriptiveWord(value: unknown, limit = 512): string | undefined {
+  if (typeof value !== "string" || value.length > limit + 64) return undefined
+  const trimmed = stripAsciiPadding(value)
+  if (trimmed.length === 0 || trimmed.length > limit || refusedDescriptiveCharacter.test(trimmed)) return undefined
+  return trimmed
+}
+
+export function localInferenceIdentifierWordsValid(
+  words: ReadonlyArray<readonly [unknown, number?]>,
+): boolean {
+  return words.every(([word, limit]) => word === undefined || readLocalInferenceIdentifierWord(word, limit) !== undefined)
+}

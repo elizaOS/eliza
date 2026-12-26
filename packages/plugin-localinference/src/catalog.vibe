@@ -2,6 +2,7 @@
 import { BGE_SMALL_VECTOR_SPACE } from "@elizaos/core"
 import { catalog, initial, modelOf, type ModelRole } from "../gen/localInference__models.effect.vibe"
 import type { VectorSpace } from "../gen/localInference__textAndEmbeddings.effect.vibe"
+import { readLocalInferenceIdentifierWord } from "./identifier-words.vibe"
 
 export type CatalogId = "model1" | "model2" | "model3" | "model4"
 
@@ -86,9 +87,10 @@ export const curatedModels: Catalog = {
 }
 
 export function isCatalogId(value: string): value is CatalogId {
-  return catalog.includes(value) && Object.hasOwn(curatedModels, value)
+  return readLocalInferenceIdentifierWord(value) !== undefined && catalog.includes(value) && Object.hasOwn(curatedModels, value)
 }
 
 export function modelNamed(name: string, models: Catalog = curatedModels): CatalogModel | undefined {
-  return Object.values(models).find((model) => model.name === name)
+  const read = readLocalInferenceIdentifierWord(name)
+  return read === undefined ? undefined : Object.values(models).find((model) => model.name === read)
 }

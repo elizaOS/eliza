@@ -1,4 +1,5 @@
 // spec/localInference/transcriptPrivacy.md, "Story: Share a transcript only as its consent allows"; spec/localInference/transcriptPrivacy.md, "Capture consent is recorded once and never changes afterwards"; spec/localInference/transcriptPrivacy.md, "Redaction makes a variant and never changes the original"; spec/localInference/transcriptPrivacy.md, "A transcript is shared only when its capture consent was granted or not required"; spec/localInference/transcriptPrivacy.md, "The full transcript is shared only by an admin; the redacted one by its owner or an admin"; spec/localInference/transcriptPrivacy.md, "Only an admin shares with the whole meeting, and only the redacted transcript"
+import { readLocalInferenceIdentifierWord } from "./identifier-words.vibe"
 import {
   Machine, decodeState, initial, machine,
   type CaptureConsent, type RedactedVariant, type Rejected, type Requester, type ShareMode, type TranscriptGrant, type TranscriptPrivacy,
@@ -79,7 +80,7 @@ effect function machineFor(hasAudio: boolean) {
 
 export effect function openTranscriptPrivacy(original: OriginalTranscript, ports: TranscriptRedactionPorts = defaultPorts): TranscriptPrivacyApi!! {
   const frozen: OriginalTranscript = {
-    id: original.id,
+    id: readLocalInferenceIdentifierWord(original.id) ?? "",
     text: original.text,
     ...(original.audio === undefined ? {} : { audio: new Uint8Array(original.audio) }),
   }
@@ -88,7 +89,8 @@ export effect function openTranscriptPrivacy(original: OriginalTranscript, ports
   let linkedVariant: RedactedTranscriptVariant | undefined = undefined
 
   effect function ensureOriginal(targetId: string | undefined): void!TranscriptPrivacyRefused {
-    if (targetId !== undefined && targetId !== frozen.id) throw new TranscriptPrivacyRefused({ reason: "variant-target" })
+    if (targetId !== undefined && readLocalInferenceIdentifierWord(targetId) !== frozen.id) throw new TranscriptPrivacyRefused({ reason: "variant-target" })
+    if (targetId !== undefined && frozen.id === "") throw new TranscriptPrivacyRefused({ reason: "variant-target" })
   }
 
   effect function evaluateRedaction() {
@@ -148,6 +150,7 @@ export effect function openTranscriptPrivacy(original: OriginalTranscript, ports
       return next
     }),
     share: (requester, grantee, mode, targetId) => lock.withPermits(1)(effect {
+      if (readLocalInferenceIdentifierWord(grantee) === undefined) throw new TranscriptPrivacyRefused({ reason: "rejected" })
       try ensureOriginal(targetId)
       const evaluated = mode === "RedactedShare"
         ? try evaluateRedaction()
@@ -171,8 +174,10 @@ export effect function openTranscriptPrivacy(original: OriginalTranscript, ports
       return next
     }),
     effect disclosedTo(grantee) {
+      const read = readLocalInferenceIdentifierWord(grantee)
+      if (read === undefined) return undefined
       const state = try privacy.get()
-      const matching = state.grants.filter((grant) => grant.grantee === grantee)
+      const matching = state.grants.filter((grant) => grant.grantee === read)
       if (matching.length === 0) return undefined
       return payloadFor(matching.some((grant) => grant.mode === "FullShare") ? "FullShare" : "RedactedShare")
     },

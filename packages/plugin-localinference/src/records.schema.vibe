@@ -18,7 +18,7 @@ schema ManifestEvals {
 }
 
 export schema BundleManifest {
-  readonly id: string
+  readonly id: ModelName
   readonly files: Readonly<Record<string, readonly FileEntry[]>>
   readonly evals: ManifestEvals
 }

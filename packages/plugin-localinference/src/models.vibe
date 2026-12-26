@@ -10,6 +10,7 @@ import { curatedModels, isCatalogId, modelNamed, type Catalog, type CatalogId, t
 import { sha256 } from "./digest.vibe"
 import { InferenceEngine, type InstalledModel } from "./engine.vibe"
 import { AssignmentRecord, BundleManifest, InstalledRecord } from "./records.schema.vibe"
+import { readLocalInferenceIdentifierWord } from "./identifier-words.vibe"
 
 export { Rejected }
 
@@ -26,7 +27,8 @@ export const slotNames = {
 export type SlotName = typeof slotNames[ModelSlot]
 
 export function slotNamed(name: string): ModelSlot | undefined {
-  return allSlots.find((slot) => slotNames[slot] === name)
+  const read = readLocalInferenceIdentifierWord(name)
+  return read === undefined ? undefined : allSlots.find((slot) => slotNames[slot] === read)
 }
 
 export error DownloadFailed { model: string; reason: string }
@@ -96,7 +98,7 @@ function unreadableCode(failure: PlatformError.PlatformError): string | undefine
   const reason = failure.reason
   if (reason._tag === "NotFound") return undefined
   const cause: unknown = reason.cause
-  return typeof cause === "object" && cause !== null && "code" in cause && typeof cause.code === "string" ? cause.code : reason._tag
+  return typeof cause === "object" && cause !== null && "code" in cause ? readLocalInferenceIdentifierWord(cause.code) ?? reason._tag : reason._tag
 }
 
 effect function read<A>(work: A!PlatformError.PlatformError) {
@@ -165,8 +167,10 @@ effect function fetchPlan(http: HttpClient.HttpClient, model: CatalogModel) {
   if (response.status !== 200) throw failed(model, `the manifest answered ${response.status}`)
   const text = (response.text catch effect () => { throw failed(model, "the manifest did not arrive whole") })
   const manifest = (decodeManifest(text) catch effect () => { throw failed(model, "the manifest is malformed") })
+  if (readLocalInferenceIdentifierWord(manifest.id) !== model.name) throw failed(model, "the manifest is malformed")
   const digests = new Map<string, string>()
   for (const entry of Object.values(manifest.files).flat()) {
+    if (readLocalInferenceIdentifierWord(entry.path, 1024) === undefined || readLocalInferenceIdentifierWord(entry.sha256, 64) === undefined) throw failed(model, "the manifest is malformed")
     const seen = digests.get(entry.path)
     if (seen !== undefined && seen !== entry.sha256) throw failed(model, `the manifest gives ${entry.path} two digests`)
     digests.set(entry.path, entry.sha256)
@@ -265,7 +269,10 @@ effect function recoverModelStore(fs: FileSystem.FileSystem, path: Path.Path, st
     for (const model of Object.values(catalog)) start = withInstall(model.id, start, "Unreadable", false)
     try logWarning("The local model store cannot be read, so every model is reported unreadable", { directory: modelsDirectory, code: storeUnreadable })
   }
+  const recordedIds = new Set<CatalogId>()
   for (const entry of installedRecord?.models ?? []) {
+    if (readLocalInferenceIdentifierWord(entry.id) === undefined || recordedIds.has(entry.id)) continue
+    recordedIds.add(entry.id)
     const found = try presence(fs, path, directoryOf(catalog[entry.id]), entry.files)
     if (found.kind === "absent") continue
     if (found.kind === "unreadable") {

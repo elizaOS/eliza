@@ -1,0 +1,67 @@
+// spec/localInference/models.md, "Only a model in the curated catalog is downloaded, and only when it is not already present"; spec/localInference/transcriptPrivacy.md, "Story: Share a transcript only as its consent allows"
+import { assert, describe, it } from "@effect/vitest"
+import { curatedModels, isCatalogId, modelNamed } from "../src/catalog.vibe"
+import {
+  localInferenceIdentifierWordsValid, readLocalInferenceDescriptiveWord,
+  readLocalInferenceIdentifierWord, readLocalInferenceTrimmedIdentifierWord,
+} from "../src/identifier-words.vibe"
+import { slotNamed } from "../src/models.vibe"
+import { openTranscriptPrivacy } from "../src/transcript-privacy.vibe"
+
+describe("Local-inference identifier words", () => {
+  it.effect('read exact-literal through one shared reader (spec/localInference/models.md, "Only a model in the curated catalog is downloaded, and only when it is not already present")', effect () => {
+    // Positive controls: the shipped spellings.
+    for (const word of ["model1", "model2", "eliza-1-2b", "bge-small-en-v1.5", "bert-tiny-pii-router", "nym-pii-multilingual-small", "TEXT_SMALL", "TEXT_EMBEDDING", "PII_DETECTOR", "TRANSCRIPTION", "text/eliza-1-e2b-128k.gguf", "meeting-1", "participant1", "v1", "GIVEN_NAME", "recall_first", "argmax", "BAAI/bge-small-en-v1.5", "BAAI/bge-small-en-v1.5:cls:l2:384:hf-bert-v1:tail-v1", "EACCES", "local", "cloud"]) {
+      assert.strictEqual(readLocalInferenceIdentifierWord(word), word)
+    }
+    assert.strictEqual(readLocalInferenceTrimmedIdentifierWord(" v1 "), "v1")
+    assert.strictEqual(readLocalInferenceTrimmedIdentifierWord("\tv2\t"), "v2")
+    assert.strictEqual(readLocalInferenceDescriptiveWord(" Nadia Smith "), "Nadia Smith")
+    assert.strictEqual(localInferenceIdentifierWordsValid([["model1"], [undefined]]), true)
+    // Padded, blank, invisible or respelled words refuse.
+    for (const word of [" model1", "model1 ", "", " ", "model\u200b1", "\u00a0model1", "model1\u202e", "\ufeffmodel1", "eliza 1", "ｍodel1"]) {
+      assert.isUndefined(readLocalInferenceIdentifierWord(word))
+    }
+    for (const word of ["", "   ", "v 1", "v\u200b1", "\u00a0v1\u00a0", "ｖ1"]) {
+      assert.isUndefined(readLocalInferenceTrimmedIdentifierWord(word))
+    }
+    for (const word of ["", "   ", "Nadia\u200b", "Ｎadia"]) {
+      assert.isUndefined(readLocalInferenceDescriptiveWord(word))
+    }
+    assert.strictEqual(localInferenceIdentifierWordsValid([[" model1"]]), false)
+    assert.isUndefined(readLocalInferenceIdentifierWord("x".repeat(65), 64))
+
+    // Catalog and slot words bind exact.
+    assert.strictEqual(isCatalogId("model1"), true)
+    assert.strictEqual(isCatalogId(" model1 "), false)
+    assert.strictEqual(isCatalogId("model\u200b1"), false)
+    assert.strictEqual(modelNamed("eliza-1-2b"), curatedModels.model1)
+    assert.isUndefined(modelNamed(" eliza-1-2b "))
+    assert.isUndefined(modelNamed("eliza-1-2b\u200b"))
+    assert.isUndefined(modelNamed(""))
+    assert.strictEqual(slotNamed("TEXT_SMALL"), "TextSmallSlot")
+    assert.strictEqual(slotNamed("PII_DETECTOR"), "PiiDetectorSlot")
+    assert.isUndefined(slotNamed(" TEXT_SMALL "))
+    assert.isUndefined(slotNamed("text_small"))
+    assert.isUndefined(slotNamed(""))
+
+    // Transcript words grant exact: a respelled original id
+    // names nothing, a blank or invisible grantee is refused,
+    // and a padded grantee is disclosed nothing.
+    const privacy = try openTranscriptPrivacy({ id: "meeting-9", text: "No personal details here." })
+    try privacy.recordConsent("ConsentGranted")
+    const shared = try privacy.share("OwnerRequester", "participant1", "RedactedShare")
+    assert.strictEqual(shared.disclosed.mode, "RedactedShare")
+    assert.strictEqual((try privacy.disclosedTo("participant1"))?.mode, "RedactedShare")
+    assert.isUndefined(try privacy.disclosedTo(" participant1 "))
+    assert.isUndefined(try privacy.disclosedTo("participant\u200b1"))
+    assert.isUndefined(try privacy.disclosedTo(""))
+    const refusalOf = <A, E extends { readonly _tag: string }>(work: A!E) => map(Effect.flip(work), (failure) => failure._tag)
+    assert.strictEqual(try refusalOf(privacy.share("OwnerRequester", "\u200b", "RedactedShare")), "TranscriptPrivacyRefused")
+    assert.strictEqual(try refusalOf(privacy.share("OwnerRequester", " participant2 ", "RedactedShare")), "TranscriptPrivacyRefused")
+    assert.strictEqual(try refusalOf(privacy.redact("OwnerRequester", " meeting-9 ")), "TranscriptPrivacyRefused")
+    const respelled = try openTranscriptPrivacy({ id: " meeting-10 ", text: "No personal details here." })
+    assert.strictEqual(respelled.original.id, "")
+    assert.strictEqual(try refusalOf(respelled.redact("OwnerRequester", " meeting-10 ")), "TranscriptPrivacyRefused")
+  })
+})
