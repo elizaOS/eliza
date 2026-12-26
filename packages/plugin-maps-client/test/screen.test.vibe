@@ -4,7 +4,7 @@ import { NOT_DISPATCHED } from "@elizaos/agent"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { TestClock } from "effect/testing"
 import { savedPlaces } from "../src/client/saved-places.vibe"
-import { withMapsNavigationRelay } from "../src/client/device-navigation.vibe"
+import { RelayUnavailable, withMapsNavigationRelay } from "../src/client/device-navigation.vibe"
 import {
   Atlas, type GuidanceEnded, type Heard, type LocationGrant, MapsConnection, MapsCredits, MapsReads, cameraSettled, mapTile, MapsGuidance, MapsScreenLocation, MapsScreen, MapsScreenHost,
   atlasLayer, enteredFromEvent, mapsHandoff, MapsHandoff, mapsReadSelected, mapsReads, mapsScreenRelay, mapsScreenRunning, mapsSelected, openedFromChat, restoredSavedPlaces,
@@ -517,15 +517,18 @@ it.live('Reject an unsupported agent travel mode before planning another mode (s
     const resident = relay.current()
     if (resident === undefined) return try Effect.die("Maps has no active account")
     const delivered = try Deferred.make<Readonly<Record<string, unknown>>>()
-    let offered = false
+    let offered = 0
+    let resultPosts = 0
     effect function request(body: Readonly<Record<string, unknown>>) {
       if (body.phase === "result") {
+        resultPosts += 1
+        if (resultPosts === 1) throw new RelayUnavailable({ reason: "transient result post failure" })
         try Deferred.succeed(delivered, body)
         return { protocol: 1, request: null }
       }
       if (body.phase !== "poll") return { protocol: 1, request: null }
-      if (offered) return try Effect.never
-      offered = true
+      if (offered >= 2) return try Effect.never
+      offered += 1
       return { protocol: 1, request: {
         id: "43245000-1234-4234-8234-123456789012",
         expiresAt: (try Clock.currentTimeMillis) + 10000,
