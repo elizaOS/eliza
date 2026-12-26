@@ -328,6 +328,11 @@ type Priority = 0 | 1 | 2;
 export interface SlotOptions { global?: boolean; slots?: number; memoryKey?: string }
 interface SlotWaiter { global: boolean; want: number; ready: () => boolean; grant: (owned: { count: number; slots: number[] }) => void }
 const SLOTS = availableParallelism();
+/** Slots a job asks for: a whole number within the limit, or one slot on a non-finite request. */
+export const slotWant = (slots: number | undefined, limit: number) => {
+  const cap = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 1;
+  return slots !== undefined && Number.isFinite(slots) ? Math.max(1, Math.min(cap, Math.floor(slots))) : 1;
+};
 const LEAF_TOOLS = new Set(["dafny", "quint", "lsc", "vibelang", "tsc", "bombadil"]);
 let busy = 0;
 const waiting: [Set<SlotWaiter>, Set<SlotWaiter>, Set<SlotWaiter>] = [new Set(), new Set(), new Set()];
@@ -769,7 +774,7 @@ async function inSlot(cancellation: AbortSignal | undefined, priority: Priority,
   const canceled = { status: -1, stdout: "", stderr: "", stopped: "proof work was canceled after simulation failed" };
   if (cancellation?.aborted) return canceled;
   const limit = Math.max(1, SLOTS);
-  const want = Math.max(1, Math.min(limit, options?.slots ?? 1));
+  const want = slotWant(options?.slots, limit);
   const wantGlobal = options?.global ?? false;
   const ready = () => heavy === undefined || (heavyJobs.get(heavy) ?? 0) < maxHeavy;
   const claim = () => { if (heavy !== undefined) heavyJobs.set(heavy, (heavyJobs.get(heavy) ?? 0) + 1); };
