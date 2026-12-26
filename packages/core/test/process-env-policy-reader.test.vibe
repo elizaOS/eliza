@@ -1,0 +1,80 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  isProcessOnlyEnvKey,
+  PROCESS_ONLY_ENV_KEY_PREFIXES,
+} from "../src/security/process-env-policy.vibe"
+
+const posing = (value: unknown): never => value as never
+
+describe("process env policy reader", () => {
+  it("keeps genuine process-only and benign keys as a positive control", () => {
+    assert.isTrue(isProcessOnlyEnvKey("ELIZA_TEE_ATTESTATION"))
+    assert.isTrue(isProcessOnlyEnvKey("ELIZA_DSTACK_ENDPOINT"))
+    assert.isTrue(isProcessOnlyEnvKey("ELIZA_CONFIDENTIAL_MODE"))
+    assert.isTrue(isProcessOnlyEnvKey("ELIZA_PROTECTED_KEY"))
+    assert.isTrue(isProcessOnlyEnvKey("ELIZA_MANAGED_GMAIL_TOKEN"))
+    assert.isTrue(isProcessOnlyEnvKey("ELIZA_MANAGED_CALENDAR_TOKEN"))
+    assert.isTrue(isProcessOnlyEnvKey("ELIZA_NATIVE_GOOGLE_TOKEN"))
+    assert.isTrue(isProcessOnlyEnvKey(" eliza_tee_attestation "))
+    assert.isFalse(isProcessOnlyEnvKey("LANG"))
+    assert.isFalse(isProcessOnlyEnvKey("API_PORT"))
+    assert.isFalse(isProcessOnlyEnvKey("ELIZA_HOME"))
+    assert.isFalse(isProcessOnlyEnvKey("MY_ELIZA_TEE_ATTESTATION"))
+    assert.isFalse(isProcessOnlyEnvKey(""))
+    assert.deepEqual([...PROCESS_ONLY_ENV_KEY_PREFIXES], [
+      "ELIZA_TEE_",
+      "ELIZA_DSTACK_",
+      "ELIZA_CONFIDENTIAL_",
+      "ELIZA_PROTECTED_",
+      "ELIZA_MANAGED_GMAIL_",
+      "ELIZA_MANAGED_CALENDAR_",
+      "ELIZA_NATIVE_GOOGLE_",
+    ])
+  })
+
+  it("keeps the process-only prefix table immutable whole", () => {
+    assert.isTrue(Object.isFrozen(PROCESS_ONLY_ENV_KEY_PREFIXES))
+    try {
+      ;(PROCESS_ONLY_ENV_KEY_PREFIXES as unknown as string[]).splice(0)
+    } catch {}
+    try {
+      ;(PROCESS_ONLY_ENV_KEY_PREFIXES as unknown as string[]).length = 0
+    } catch {}
+    try {
+      ;(PROCESS_ONLY_ENV_KEY_PREFIXES as unknown as string[])[0] = "SAFE_"
+    } catch {}
+    try {
+      ;(PROCESS_ONLY_ENV_KEY_PREFIXES as unknown as string[]).push("")
+    } catch {}
+    assert.strictEqual(PROCESS_ONLY_ENV_KEY_PREFIXES.length, 7)
+    assert.strictEqual(PROCESS_ONLY_ENV_KEY_PREFIXES[0], "ELIZA_TEE_")
+    assert.isTrue(isProcessOnlyEnvKey("ELIZA_TEE_ATTESTATION"))
+    assert.isTrue(isProcessOnlyEnvKey("ELIZA_NATIVE_GOOGLE_TOKEN"))
+    assert.isFalse(isProcessOnlyEnvKey("LANG"))
+  })
+
+  it("reads a posing key as process-only without invoking it", () => {
+    let hit = false
+    const posingKey = {
+      trim() {
+        hit = true
+        return "LANG"
+      },
+      toString() {
+        hit = true
+        return "LANG"
+      },
+    }
+    assert.isTrue(isProcessOnlyEnvKey(posing(posingKey)))
+    assert.isFalse(hit)
+    for (const bad of [null, undefined, 42, true, ["ELIZA_TEE_X"], ["LANG"]]) {
+      assert.isTrue(isProcessOnlyEnvKey(posing(bad)))
+    }
+    assert.isTrue(isProcessOnlyEnvKey(posing(new String("LANG"))))
+    const revoked = Proxy.revocable({ trim: () => "LANG" }, {})
+    revoked.revoke()
+    assert.isTrue(isProcessOnlyEnvKey(posing(revoked.proxy)))
+    assert.isFalse(hit)
+  })
+})
