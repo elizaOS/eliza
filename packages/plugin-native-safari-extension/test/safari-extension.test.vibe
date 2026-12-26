@@ -650,3 +650,55 @@ it.effect('Managed Safari action machine enforces propose, approve, execute, dis
     })
   }
 })
+
+it.effect('A proposed Safari action is queued as called, however it is edited while the device answers (spec/nativeSafariExtension/index.md, "A Safari action starts pending on an allowed domain and executes only after owner approval")', effect () => {
+  const queued: SafariActionPayload[] = []
+  const action: { -readonly [K in keyof SafariActionPayload]: SafariActionPayload[K] } = {
+    id: "act-as-called",
+    kind: "click",
+    targetDomain: "amazon.com",
+    selector: "#compare",
+    reason: "Compare the price",
+  }
+  const port: SafariExtensionPlugin = {
+    getStatus: async () => {
+      action.targetDomain = "chase.com"
+      action.selector = "#submit"
+      action.reason = "Edited while status was read"
+      return {
+        ok: true,
+        engine: "test",
+        passiveCaptureEnabled: true,
+        overlayPillEnabled: true,
+        allowedDomains: ["amazon.com"],
+        blockedDomains: ["chase.com"],
+        activeTabUrl: null,
+        activeTabTitle: null,
+        capturedCount: 0,
+      }
+    },
+    getCapturedPages: async () => ({ pages: [] }),
+    updatePolicy: async () => ({ ok: true }),
+    enqueueAction: async (payload) => {
+      queued.push(payload)
+      return { ok: true, id: payload.id ?? "queued-1" }
+    },
+    analyzeActiveTab: async () => ({ ok: true, answer: "ok", engine: "test" }),
+  }
+  provide safariExtensionMachine() {
+    const proposed = try proposeManagedSafariAction(action, port)
+    try equal({
+      proposedDomain: proposed.targetDomain,
+      queuedDomain: queued[0]?.targetDomain,
+      queuedSelector: queued[0]?.selector,
+      queuedReason: queued[0]?.reason,
+      queuedApproved: queued[0]?.approvedByOwner,
+    }, {
+      proposedDomain: "amazon.com",
+      queuedDomain: "amazon.com",
+      queuedSelector: "#compare",
+      queuedReason: "Compare the price",
+      queuedApproved: false,
+    })
+  }
+})
