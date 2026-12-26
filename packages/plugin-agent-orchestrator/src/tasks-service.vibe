@@ -284,7 +284,7 @@ export function buildOrchestratorWidgetSnapshot(
   docs: readonly OrchestratorTaskDocument[],
   limit = 20,
 ): OrchestratorWidgetSnapshot {
-  const shown = docs.slice(0, Math.max(1, Math.min(limit, 100))).map((doc) => ({
+  const shown = docs.slice(0, boundedTaskLimit(limit, 20)).map((doc) => ({
     id: doc.task.id,
     title: doc.task.title,
     status: doc.task.status,
@@ -481,7 +481,7 @@ export class OrchestratorTaskService extends Service {
 
   listTasks(filter: TaskListFilter = {}): readonly OrchestratorTaskDocument[] {
     const filtered = this.matchingTasks(filter)
-    const limit = Math.max(1, Math.min(filter.limit ?? 50, 100))
+    const limit = boundedTaskLimit(filter.limit, 50)
     return filtered.slice(0, limit)
   }
 
@@ -935,4 +935,9 @@ export class OrchestratorTaskService extends Service {
     }
     this.changeListeners.clear()
   }
+}
+
+export function boundedTaskLimit(limit: number | undefined, fallback: number): number {
+  const bounded = limit !== undefined && Number.isFinite(limit) ? limit : fallback
+  return Math.max(1, Math.min(bounded, 100))
 }
