@@ -234,6 +234,9 @@ export class MeetingTranscriptWriter {
   }
 
   async start(input: StartMeetingTranscriptInput): Promise<Transcript> {
+    if (this.transcript || this.finalized || this.finalization) {
+      throw new Error("[MeetingService] transcript writer already started")
+    }
     const createdAt = this.now()
     const transcript: Transcript = {
       id: this.transcriptId,
