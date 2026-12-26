@@ -712,6 +712,12 @@ function heldOpen(file: string): boolean {
   });
 }
 
+/** Pure. The git directory a `.git` file names, if it names one: a lone `gitdir:` line holding a path. Anything else names none, so no lock is cleared on its say-so. */
+export function gitdirOf(content: string, wt: string): string | undefined {
+  const target = /^gitdir:[ \t]+(.+?)[ \t]*\r?\n?$/.exec(content)?.[1]?.trim();
+  return target ? path.resolve(wt, target) : undefined;
+}
+
 /**
  * Removes the git locks a run of this worktree could trip on, when they are stale: the box worktree's index.lock,
  * and the ref locks of its refs and packed-refs in the repository. A lock from before this boot is stale; a newer
@@ -722,7 +728,8 @@ function clearStaleGitLocks(bare: string, wt: string, key: string) {
   const locks: string[] = [path.join(bare, "packed-refs.lock")];
   try {
     const dotGit = path.join(wt, ".git");
-    locks.push(path.join(fs.statSync(dotGit).isFile() ? path.resolve(wt, fs.readFileSync(dotGit, "utf8").replace(/^gitdir:\s*/, "").trim()) : dotGit, "index.lock"));
+    const gitdir = fs.statSync(dotGit).isFile() ? gitdirOf(fs.readFileSync(dotGit, "utf8"), wt) : dotGit;
+    if (gitdir) locks.push(path.join(gitdir, "index.lock"));
   } catch { /* no worktree yet */ }
   try {
     const refs = path.join(bare, "refs", "vs", key);
