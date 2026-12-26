@@ -2,6 +2,16 @@
 import { failingAs, thrown } from "../edge.vibe"
 import { processEnv } from "../utils/environment.vibe"
 import type { TriggerConfig } from "../types/trigger.vibe"
+import {
+  readCronExpressionWord,
+  readCronNextRunWords,
+  readMissedOccurrenceSettingWords,
+  readMissedOccurrenceWords,
+  readScheduledAtWords,
+  readTriggerInstantMs,
+  readTriggerTimingWords,
+  readUtcDateWords,
+} from "./trigger-scheduling-words.vibe"
 
 export const MIN_TRIGGER_INTERVAL_MS = 60_000
 export const MAX_TRIGGER_INTERVAL_MS = 31 * 24 * 60 * 60 * 1000
@@ -153,13 +163,16 @@ function parseCronPart(part: string, range: CronRange): Set<number> | null {
 }
 
 export function normalizeTriggerIntervalMs(intervalMs: number): number {
-  if (!Number.isFinite(intervalMs)) return MIN_TRIGGER_INTERVAL_MS
-  const rounded = Math.floor(intervalMs)
+  const word = readTriggerInstantMs(intervalMs)
+  if (word === undefined) return MIN_TRIGGER_INTERVAL_MS
+  const rounded = Math.floor(word)
   return clamp(rounded, MIN_TRIGGER_INTERVAL_MS, MAX_TRIGGER_INTERVAL_MS)
 }
 
 export function parseCronExpression(expression: string): CronSchedule | null {
-  const trimmed = expression.trim()
+  const word = readCronExpressionWord(expression)
+  if (word === undefined) return null
+  const trimmed = word.trim()
   if (!trimmed) return null
   const parts = trimmed.split(/\s+/)
   if (parts.length !== CRON_FIELDS) return null
@@ -230,9 +243,11 @@ export function utcDateMs(
   second = 0,
   ms = 0,
 ): number {
+  const words = readUtcDateWords([year, monthIndex, day, hour, minute, second, ms])
+  if (!words) return Number.NaN
   const d = new Date(0)
-  d.setUTCFullYear(year, monthIndex, day)
-  d.setUTCHours(hour, minute, second, ms)
+  d.setUTCFullYear(words[0], words[1], words[2])
+  d.setUTCHours(words[3], words[4], words[5], words[6])
   return d.getTime()
 }
 
@@ -315,23 +330,26 @@ export function computeNextCronRunAtMs(
   timezone?: string,
   beforeMs = Number.POSITIVE_INFINITY,
 ): number | null {
-  const schedule = parseCronExpression(expression)
+  const words = readCronNextRunWords(expression, fromMs, timezone, beforeMs)
+  if (!words) return null
+  const schedule = parseCronExpression(words.expression)
   if (!schedule) return null
 
-  if (!Number.isFinite(fromMs) || fromMs >= MAX_REPRESENTABLE_MS) return null
+  if (words.fromMs >= MAX_REPRESENTABLE_MS) return null
 
-  const start = Math.floor(fromMs / CRON_MINUTE_MS) * CRON_MINUTE_MS
+  const start = Math.floor(words.fromMs / CRON_MINUTE_MS) * CRON_MINUTE_MS
 
   const cutoff = Math.min(start + CRON_SCAN_WINDOW_MS, MAX_REPRESENTABLE_MS)
 
-  const formatter = timezone && timezone !== "UTC" ? buildTzFormatter(timezone) : null
-  if (timezone && timezone !== "UTC" && !formatter) return null
+  const zone = words.timezone
+  const formatter = zone && zone !== "UTC" ? buildTzFormatter(zone) : null
+  if (zone && zone !== "UTC" && !formatter) return null
   let checkedDay = Number.NaN
   let dayCanMatch = false
 
   for (
     let candidate = start + CRON_MINUTE_MS;
-    candidate <= cutoff && candidate < beforeMs;
+    candidate <= cutoff && candidate < words.beforeMs;
     candidate += CRON_MINUTE_MS
   ) {
     const day = Math.floor(candidate / CRON_DAY_MS) * CRON_DAY_MS
@@ -346,7 +364,7 @@ export function computeNextCronRunAtMs(
       candidate = day + CRON_DAY_MS - CRON_MINUTE_MS
       continue
     }
-    if (cronMatches(schedule, candidate, timezone, formatter)) {
+    if (cronMatches(schedule, candidate, zone, formatter)) {
       return candidate
     }
   }
@@ -354,19 +372,22 @@ export function computeNextCronRunAtMs(
   return null
 }
 
-const OFFSETLESS_ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/
-
 error InvalidTimeZone { message: string }
 
 effect function resolveScheduledAtIsoInTimeZone(
   scheduledAtIso: string,
   timezone: string,
 ): string!InvalidTimeZone {
-  const trimmed = scheduledAtIso.trim()
-  if (!OFFSETLESS_ISO_DATE_TIME.test(trimmed)) return scheduledAtIso
+  const words = readScheduledAtWords(scheduledAtIso)
+  if (!words) {
+    throw new InvalidTimeZone({
+      message: `Invalid scheduled-at ISO: ${typeof scheduledAtIso === "string" ? scheduledAtIso : typeof scheduledAtIso}`,
+    })
+  }
+  if (!words.offsetless) return words.text
+  const trimmed = words.text
   const wallMs = Date.parse(`${trimmed}Z`)
-  if (!Number.isFinite(wallMs)) return scheduledAtIso
-  const formatter = buildTzFormatter(timezone)
+  const formatter = typeof timezone === "string" ? buildTzFormatter(timezone) : null
   if (!formatter) throw new InvalidTimeZone({ message: `Invalid time zone: ${timezone}` })
 
   const fractionMs = wallMs % 1000
@@ -384,9 +405,8 @@ effect function resolveScheduledAtIsoInTimeZone(
 export const resolveScheduledAtIsoInTimeZoneOrThrow = thrown(failingAs(RangeError, resolveScheduledAtIsoInTimeZone))
 
 export function parseScheduledAtIso(scheduledAtIso: string): number | null {
-  const timestamp = Date.parse(scheduledAtIso)
-  if (!Number.isFinite(timestamp)) return null
-  return timestamp
+  const words = readScheduledAtWords(scheduledAtIso)
+  return words ? words.timestampMs : null
 }
 
 export interface TriggerTiming {
@@ -410,24 +430,29 @@ effect function resolveTriggerTiming(
   trigger: TriggerConfig,
   nowMs: number,
 ): (TriggerTiming | null)!UnsupportedTriggerType {
-  if (!trigger.enabled) return null
-  switch (trigger.triggerType) {
+  const reading = readTriggerTimingWords(trigger, nowMs)
+  if (!reading.readable) {
+    throw new UnsupportedTriggerType({
+      message: reading.unsupportedType === undefined
+        ? "Unreadable trigger timing words"
+        : `Unsupported trigger type: ${reading.unsupportedType}`,
+    })
+  }
+  const words = reading.words
+  switch (words.kind) {
+    case "disabled":
+      return null
     case "interval":
-      return timingEvery(nowMs, normalizeTriggerIntervalMs(trigger.intervalMs ?? 0))
-    case "once": {
-      const scheduledAt = trigger.scheduledAtIso ? parseScheduledAtIso(trigger.scheduledAtIso) : null
-      return timingUntil(nowMs, scheduledAt === null ? null : Math.max(scheduledAt, nowMs))
-    }
+      return timingEvery(words.nowMs, normalizeTriggerIntervalMs(words.intervalMs))
+    case "once":
+      return timingUntil(words.nowMs, Math.max(words.scheduledAtMs, words.nowMs))
     case "cron":
-      return trigger.cronExpression
-        ? timingUntil(nowMs, computeNextCronRunAtMs(trigger.cronExpression, nowMs, trigger.timezone))
-        : null
+      return timingUntil(
+        words.nowMs,
+        computeNextCronRunAtMs(words.cronExpression, words.nowMs, words.timezone),
+      )
     case "event":
-      return timingEvery(nowMs, DISABLED_TRIGGER_INTERVAL_MS)
-    default: {
-      const exhaustiveCheck: never = trigger.triggerType
-      throw new UnsupportedTriggerType({ message: `Unsupported trigger type: ${exhaustiveCheck as string}` })
-    }
+      return timingEvery(words.nowMs, DISABLED_TRIGGER_INTERVAL_MS)
   }
 }
 export const resolveTriggerTimingOrThrow = thrown((trigger: TriggerConfig, nowMs: number) =>
@@ -443,11 +468,13 @@ export const MISSED_SCHEDULED_OCCURRENCE_TEXT =
 export function recordsMissedScheduledOccurrences(
   runtime?: { getSetting?(key: string): unknown } | null,
 ): boolean {
-  const configured = typeof runtime?.getSetting === "function"
-    ? runtime.getSetting(MISSED_SCHEDULED_OCCURRENCES_SETTING)
-    : undefined
-  const value = typeof configured === "string"
-    ? configured
+  const words = readMissedOccurrenceSettingWords(
+    runtime,
+    MISSED_SCHEDULED_OCCURRENCES_SETTING,
+  )
+  if (words.kind === "unreadable") return false
+  const value = words.kind === "configured"
+    ? words.value
     : (processEnv() as NodeJS.ProcessEnv | undefined)?.[MISSED_SCHEDULED_OCCURRENCES_SETTING]
   return value === "record"
 }
@@ -461,7 +488,9 @@ module node {
 import { processUptimeSeconds } from node
 
 export function agentProcessStartedAtMs(nowMs: number = Date.now()): number {
-  return nowMs - Math.round(processUptimeSeconds() * 1000)
+  const word = readTriggerInstantMs(nowMs)
+  if (word === undefined) return Number.NaN
+  return word - Math.round(processUptimeSeconds() * 1000)
 }
 
 export function isMissedScheduledOccurrence(
@@ -469,8 +498,10 @@ export function isMissedScheduledOccurrence(
   nowMs: number,
   agentStartedAtMs: number = agentProcessStartedAtMs(nowMs),
 ): boolean {
+  const words = readMissedOccurrenceWords(scheduledAtMs, nowMs, agentStartedAtMs)
+  if (!words) return false
   return (
-    nowMs - scheduledAtMs > SCHEDULED_OCCURRENCE_WINDOW_MS
-    && scheduledAtMs < agentStartedAtMs
+    words.nowMs - words.scheduledAtMs > SCHEDULED_OCCURRENCE_WINDOW_MS
+    && words.scheduledAtMs < words.agentStartedAtMs
   )
 }
