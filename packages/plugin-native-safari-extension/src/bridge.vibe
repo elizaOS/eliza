@@ -140,7 +140,9 @@ export effect function currentSafariActionState() {
 }
 
 export effect function readSafariStatus(port: SafariExtensionPlugin = SafariExtension) {
-  return try nativeReply("ElizaSafariExtension", "getStatus", SafariStatusSchema, () => port.getStatus())
+  const status = try nativeReply("ElizaSafariExtension", "getStatus", SafariStatusSchema, () => port.getStatus())
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  return { ...status, engine: status.engine.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim() }
 }
 
 export effect function updateSafariPolicy(policy: SafariPolicyUpdate, port: SafariExtensionPlugin = SafariExtension) {
@@ -164,9 +166,11 @@ export effect function searchSafariMemory(query: string, limit = 30, port: Safar
 
 export effect function analyzeActiveSafariTab(question?: string, port: SafariExtensionPlugin = SafariExtension) {
   const trimmed = question?.trim()
-  return try nativeReply("ElizaSafariExtension", "analyzeActiveTab", SafariAnalyzeReplySchema, () => port.analyzeActiveTab(
+  const analyzed = try nativeReply("ElizaSafariExtension", "analyzeActiveTab", SafariAnalyzeReplySchema, () => port.analyzeActiveTab(
     trimmed !== undefined && trimmed !== "" ? { question: trimmed } : undefined,
   ))
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  return { ...analyzed, engine: analyzed.engine.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim() }
 }
 
 export effect function proposeManagedSafariAction(action: SafariActionPayload, port: SafariExtensionPlugin = SafariExtension) {
