@@ -1,0 +1,19 @@
+// spec/core/models.md, "Admission checks the complete request without changing its source bytes"
+import { assert, describe, it } from "@effect/vitest"
+import { encodeDecisionImages } from "../src/validation.vibe"
+
+describe("decision image entries", () => {
+  it.effect("refuses a decision image entry that is not a record", effect () => {
+    const nullEntry = encodeDecisionImages([null as never], "test", 4, 1024) catch () => "refused"
+    const stringEntry = encodeDecisionImages(["aGVsbG8=" as never], "test", 4, 1024) catch () => "refused"
+    const notArray = encodeDecisionImages({ mediaType: "image/png", data: "aGVsbG8=" } as never, "test", 4, 1024) catch () => "refused"
+    const valid = try encodeDecisionImages([{ mediaType: "image/png", data: "aGVsbG8=" }], "test", 4, 1024)
+    try Effect.try(() => {
+      assert.strictEqual(nullEntry, "refused")
+      assert.strictEqual(stringEntry, "refused")
+      assert.strictEqual(notArray, "refused")
+      assert.strictEqual(valid.length, 1)
+      assert.strictEqual(valid[0]?.decodedBytes, 5)
+    })
+  })
+})
