@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { createAtlas } from "../src/screen/atlas.vibe"
+
+describe("atlas forget accounts", () => {
+  it.effect("forgets the account numbers the atlas forgets everything else by", effect () => {
+    const atlas = createAtlas()
+    const before = [atlas.accountOf("owner-1"), atlas.accountOf("owner-2")]
+    atlas.forget()
+    try Effect.try(() => {
+      assert.deepStrictEqual(before, [1, 2])
+      assert.strictEqual(atlas.accountOf("owner-3"), 1)
+    })
+  })
+})
