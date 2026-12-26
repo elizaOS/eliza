@@ -66,14 +66,17 @@ export function createWalletClient(options: WalletClientOptions = {}): WalletCli
       req = HttpClientRequest.bodyText(req, JSON.stringify(body), "application/json")
     }
     const response = (http.execute(req) catch effect (cause) => { throw new WalletClientUnreachable({ cause }) })
-    const raw = (response.json catch effect (cause) => { throw new WalletClientMalformed({ path, cause }) })
+    const raw = (response.json catch () => undefined)
     if (response.status < 200 || response.status >= 300) {
-      const refusal = Option.getOrUndefined(decodeRefusal(raw))
+      const refusal = raw === undefined ? undefined : Option.getOrUndefined(decodeRefusal(raw))
       throw new WalletClientRefused({
         status: response.status,
         code: refusal?.code ?? "refused",
         reason: refusal?.error ?? `HTTP ${response.status}`,
       })
+    }
+    if (raw === undefined) {
+      throw new WalletClientMalformed({ path, cause: new Error("Wallet response body is not JSON.") })
     }
     return Schema.decodeUnknownEffect(schema)(raw) catch effect (cause) => { throw new WalletClientMalformed({ path, cause }) }
   }

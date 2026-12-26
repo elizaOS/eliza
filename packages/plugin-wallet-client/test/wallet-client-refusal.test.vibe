@@ -1,0 +1,44 @@
+// spec/wallet/index.md, "Story: Preview an exact wallet operation before executing it"
+import { assert, describe, it } from "@effect/vitest"
+import { HttpClient, HttpClientResponse } from "effect/http"
+import { createWalletClient, WalletClientMalformed, WalletClientRefused, walletPaths } from "../src/index.vibe"
+
+module node {
+  /** @throws {never} */
+  export function textResponse(body: string, status: number): Response {
+    return new Response(body, { status, headers: { "content-type": "text/html" } })
+  }
+}
+import { textResponse } from node
+
+describe("wallet client refusal", () => {
+  it.effect("reports the HTTP status when an error body is not JSON", effect () => {
+    const fakeHttp = HttpClient.make((req) => effect {
+      if (req.url === `https://agent.local${walletPaths.wallet}`) {
+        return HttpClientResponse.fromWeb(req, textResponse("<html>bad gateway</html>", 502))
+      }
+      if (req.url === `https://agent.local${walletPaths.activity}`) {
+        return HttpClientResponse.fromWeb(req, textResponse("", 500))
+      }
+      return HttpClientResponse.fromWeb(req, textResponse("not json", 200))
+    })
+    provide Layer.succeed(HttpClient.HttpClient, fakeHttp) {
+      const client = createWalletClient({ baseUrl: "https://agent.local" })
+      const gateway = try Effect.flip(client.status())
+      const empty = try Effect.flip(client.activity())
+      const malformed = try Effect.flip(client.requests())
+      try Effect.try(() => assert.deepStrictEqual(
+        [
+          gateway instanceof WalletClientRefused ? [gateway.status, gateway.code, gateway.reason] : gateway._tag,
+          empty instanceof WalletClientRefused ? [empty.status, empty.code, empty.reason] : empty._tag,
+          malformed instanceof WalletClientMalformed,
+        ],
+        [
+          [502, "refused", "HTTP 502"],
+          [500, "refused", "HTTP 500"],
+          true,
+        ],
+      ))
+    }
+  })
+})
