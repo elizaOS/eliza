@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { requestDigest } from "../src/shared/dispatch-once.vibe"
+
+it("A non-finite number digests as itself, not as null", () => {
+  assert.notStrictEqual(requestDigest({ limit: Number.NaN }), requestDigest({ limit: null }))
+  assert.notStrictEqual(requestDigest({ limit: Number.POSITIVE_INFINITY }), requestDigest({ limit: Number.NEGATIVE_INFINITY }))
+  assert.notStrictEqual(requestDigest({ limit: -0 }), requestDigest({ limit: 0 }))
+})
