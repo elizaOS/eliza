@@ -33,21 +33,24 @@ module node {
   import { promisify } from "node:util"
   import { fetchRemoteMedia } from "@elizaos/core-node"
   import type { MediaFormat } from "./index.vibe"
+  import { readVideoSourceWord } from "./identifier-words.vibe"
 
   const run = promisify(execFile)
   const convertedAudioMaxBytes = 24 * 1024 * 1024
 
   /** @throws {never} */
   export function approvedVideoSource(raw: string): URL | undefined {
-    const url = URL.parse(raw)
+    const word = readVideoSourceWord(raw)
+    if (word === undefined) return undefined
+    const url = URL.parse(word)
     if (!url || url.protocol !== "https:" || url.username || url.password) return undefined
     return url
   }
 
   /** @throws {never} */
   export function parseLocalVideoPath(raw: string): string | undefined {
-    const trimmed = raw.trim()
-    if (trimmed === "") return undefined
+    const trimmed = readVideoSourceWord(raw)
+    if (trimmed === undefined) return undefined
     if (trimmed.startsWith("file://")) {
       try {
         return fileURLToPath(trimmed)
@@ -160,6 +163,22 @@ module node {
   }
 }
 import {
+  readVideoExactWord,
+  readVideoIdentifierWord,
+  readVideoLanguageWord,
+  videoCaptionBlockWord,
+  videoJsonCaptionStart,
+} from "./identifier-words.vibe"
+export {
+  hasVideoRefusedCharacter,
+  readVideoExactWord,
+  readVideoIdentifierWord,
+  readVideoLanguageWord,
+  readVideoSourceWord,
+  videoCaptionBlockWord,
+  videoJsonCaptionStart,
+} from "./identifier-words.vibe"
+import {
   approvedVideoSource,
   artifactCacheKey,
   audioFromVideo,
@@ -204,20 +223,20 @@ function captionUrl(offered: readonly { readonly url: string; readonly ext?: str
 }
 
 function manualCaptionTrack(language: string, offered: readonly { readonly url: string; readonly ext?: string }[]): ManualCaptionTrack {
-  return { primaryEnglish: language === "en", srtUrl: captionUrl(offered, "srt"), vttUrl: captionUrl(offered, "vtt"), untypedUrl: captionUrl(offered) }
+  return { primaryEnglish: readVideoLanguageWord(language) === "en", srtUrl: captionUrl(offered, "srt"), vttUrl: captionUrl(offered, "vtt"), untypedUrl: captionUrl(offered) }
 }
 
 export function pinVideoCaption(metadata: typeof videoMetadata.Type): PinnedCaption {
-  const manual = selectManualCaptionTrack(Object.entries(metadata.subtitles ?? {}).filter(([language]) => /^en(?:-|$)/i.test(language)).map(([language, offered]) => manualCaptionTrack(language, offered)))
-  const automaticTracks = Object.entries(metadata.automatic_captions ?? {}).filter(([language]) => /^en(?:-|$)/i.test(language))
-  const automatic = [...automaticTracks.filter(([language]) => language.toLowerCase() === "en"), ...automaticTracks.filter(([language]) => language.toLowerCase() !== "en")]
+  const manual = selectManualCaptionTrack(Object.entries(metadata.subtitles ?? {}).filter(([language]) => /^en(?:-|$)/u.test(readVideoLanguageWord(language) ?? "")).map(([language, offered]) => manualCaptionTrack(language, offered)))
+  const automaticTracks = Object.entries(metadata.automatic_captions ?? {}).filter(([language]) => /^en(?:-|$)/u.test(readVideoLanguageWord(language) ?? ""))
+  const automatic = [...automaticTracks.filter(([language]) => readVideoLanguageWord(language) === "en"), ...automaticTracks.filter(([language]) => readVideoLanguageWord(language) !== "en")]
     .map(([, offered]) => offered)
     .find((offered) => captionUrl(offered, "json3") !== "" || captionUrl(offered) !== "") ?? []
   return selectVideoCaption(manual.srtUrl, manual.vttUrl, manual.untypedUrl, captionUrl(automatic, "json3"), captionUrl(automatic))
 }
 
 function supportedVideoPage(url: URL): boolean {
-  return ["www.youtube.com", "youtube.com", "m.youtube.com", "youtu.be", "www.vimeo.com", "vimeo.com"].includes(url.hostname)
+  return readVideoExactWord(url.hostname, ["www.youtube.com", "youtube.com", "m.youtube.com", "youtu.be", "www.vimeo.com", "vimeo.com"]) !== undefined
 }
 
 function directAudio(raw: unknown): URL | undefined {
@@ -237,7 +256,7 @@ effect function inspectVideoPage(url: URL) {
   const raw = try tryPromise({ try: (signal) => inspect(url, signal), catch: (cause) => new VideoFailure({ reason: "Video site metadata could not be read.", cause }) })
   const info = try Schema.decodeUnknownEffect(videoMetadata)(raw)
   const date = info.upload_date
-  const uploaded = date !== undefined && /^\d{8}$/.test(date) && compactVideoDateValid(Number(date.slice(0, 4)), Number(date.slice(4, 6)), Number(date.slice(6)))
+  const uploaded = date !== undefined && readVideoIdentifierWord(date, 8) !== undefined && /^\d{8}$/.test(date) && compactVideoDateValid(Number(date.slice(0, 4)), Number(date.slice(4, 6)), Number(date.slice(6)))
     ? `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6)}` : undefined
   return { metadata: { ...info, uploaded } as VideoInfo, audio: directAudio(raw) }
 }
@@ -286,13 +305,13 @@ export function normalizeCaptionText(text: string): string {
   }
   if (block.length > 0) blocks.push(block)
   const spoken: string[] = []
-  const isWebVtt = blocks.length > 0 && /^WEBVTT(?:\s|$)/.test(blocks[0]![0]!.trim())
+  const isWebVtt = blocks.length > 0 && videoCaptionBlockWord(blocks[0]![0]!) === "WEBVTT"
   for (let index = 0; index < blocks.length; index += 1) {
     const entry = blocks[index]!
     const first = entry[0]!.trim()
-    if (isWebVtt && /^(?:NOTE|STYLE|REGION)(?:\s|$)/.test(first)) continue
+    if (isWebVtt && readVideoExactWord(videoCaptionBlockWord(first), ["NOTE", "STYLE", "REGION"]) !== undefined) continue
     const timingAt = entry.findIndex((line) => /^\s*(?:\d+:)?\d{2}:\d{2}[.,]\d{3}\s+-->/.test(line))
-    if (timingAt === -1 && index === 0 && /^WEBVTT(?:\s|$)/.test(first)) continue
+    if (timingAt === -1 && index === 0 && videoCaptionBlockWord(first) === "WEBVTT") continue
     const payload = timingAt === -1 ? entry : entry.slice(timingAt + 1)
     for (const line of payload) {
       const clean = line
@@ -317,7 +336,7 @@ effect function extractCaption(metadata: typeof videoMetadata.Type) {
   if (selected.formatKind === "ExtractAudio") return ""
   const bytes = try readRemoteVideo(selected.sourceUrl, "SubtitleDownload")
   const text = new TextDecoder().decode(bytes)
-  if (selected.formatKind === "JsonCaptions" || text.trimStart().startsWith("{")) {
+  if (selected.formatKind === "JsonCaptions" || videoJsonCaptionStart(text)) {
     const raw = try Effect.try((): unknown => JSON.parse(text))
     const reply = try Schema.decodeUnknownEffect(autoCaptions)(raw)
     return reply.events.flatMap((entry) => entry.segs?.map((segment) => segment.utf8 ?? "") ?? []).join("").replace(/\r\n?|\n/g, " ").trim()
