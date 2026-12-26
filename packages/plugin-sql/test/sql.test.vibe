@@ -240,6 +240,46 @@ it.effect(`createPostgresClient wraps pg Pool, pg Client, and connection strings
     assert.strictEqual(clientEnded, 1)
     assert.isTrue(clientSql.includes("BEGIN") && clientSql.includes("COMMIT") && clientSql.includes("ROLLBACK"))
 
+    let failedRollbackRelease: unknown = "not-released"
+    const failingPool = Object.assign(Object.create(Pool.prototype) as Pool, {
+      query: mockQuery,
+      connect: async () => ({
+        query: async (sql: string) => {
+          if (sql === "ROLLBACK") throw new Error("rollback connection lost")
+          return { rows: [], rowCount: 0 }
+        },
+        release: (err?: unknown) => { failedRollbackRelease = err },
+      }) as PoolClient,
+      end: async () => {},
+    })
+    let poolOriginalError = ""
+    try {
+      await createPostgresClient(failingPool).transaction(async () => {
+        throw new Error("original write failed")
+      })
+    } catch (error) {
+      poolOriginalError = error instanceof Error ? error.message : String(error)
+    }
+    assert.strictEqual(poolOriginalError, "original write failed")
+    assert.strictEqual((failedRollbackRelease as Error).message, "rollback connection lost")
+
+    const failingClient = {
+      query: async (sql: string) => {
+        if (sql === "ROLLBACK") throw new Error("client rollback lost")
+        return { rows: [], rowCount: 0 }
+      },
+      end: async () => {},
+    }
+    let clientOriginalError = ""
+    try {
+      await createPostgresClient(failingClient as Client).transaction(async () => {
+        throw new Error("client write failed")
+      })
+    } catch (error) {
+      clientOriginalError = error instanceof Error ? error.message : String(error)
+    }
+    assert.strictEqual(clientOriginalError, "client write failed")
+
     const fromUrl = createPostgresClient("postgres://localhost:5432/eliza_test")
     assert.strictEqual(fromUrl.kind, "postgres")
     await fromUrl.close()
