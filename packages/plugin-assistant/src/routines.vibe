@@ -8,6 +8,7 @@ import { noteOwnerAnswer, routineNudgeMinutes } from "./escalation.vibe"
 import { appliedReceipt, attributed, failedReceipt, forTheOwner, settledActionResult, unchangedReceipt } from "./replies.vibe"
 import { OccurrenceAnswer, RoutineCreate, RoutineRequest, RoutineUpdate } from "./requests.schema.vibe"
 import { hhmm, minuteOf } from "./time.vibe"
+import { plain } from "./todos.vibe"
 import { ownerClockAt } from "./timezone.vibe"
 
 export const routineKind = "personal-assistant.routine"
@@ -369,8 +370,8 @@ const statusOf = { pause: "paused", resume: "active", archive: "archived" } as c
 const answeredWords = { complete: "Marked done", skip: "Skipped", snooze: "Snoozed", mute: "Muted", unmute: "Unmuted" } as const satisfies Record<OccurrenceAnswer["op"], string>
 
 export effect function namedRoutines(target: string) {
-  const name = target.trim().toLowerCase()
-  return (try routineIndex()).routines.filter((record) => record.routineId === target || record.title.trim().toLowerCase() === name)
+  const name = plain(target)
+  return (try routineIndex()).routines.filter((record) => record.routineId === target || (name !== "" && plain(record.title) === name))
 }
 
 export effect function listRoutines() {
