@@ -1,0 +1,34 @@
+// spec/agent/conversation/replyStream.md, "Every stream that is not dropped ends with exactly one done or error frame, after which nothing is written"
+import { assert, it } from "@effect/vitest"
+import { readReplyStream } from "../src/client/stream-reader.vibe"
+
+const bytesOf = (text: string): AsyncIterable<Uint8Array> => ({
+  async *[Symbol.asyncIterator]() {
+    yield new TextEncoder().encode(text)
+  },
+})
+
+const done = {
+  type: "done",
+  fullText: "Ready.",
+  messageId: "reply",
+  userMessageId: "user",
+  agentName: "Agent",
+  actionResults: [],
+}
+
+it.effect("A done frame the connection closes on still ends the reply (spec/agent/conversation/replyStream.md, \"Every stream that is not dropped ends with exactly one done or error frame, after which nothing is written\")", effect () => {
+  const unterminated = try Effect.tryPromise(() => readReplyStream(bytesOf(`data: ${JSON.stringify(done)}`)))
+  const terminated = try Effect.tryPromise(() => readReplyStream(bytesOf(`data: ${JSON.stringify(done)}\n\n`)))
+  const afterEnd = try Effect.tryPromise(() => readReplyStream(bytesOf(
+    `data: ${JSON.stringify(done)}\n\ndata: ${JSON.stringify({ type: "status", activity: "late" })}`,
+  )))
+  const dropped = try Effect.tryPromise(() => readReplyStream(bytesOf("")))
+  try Effect.try(() => {
+    assert.strictEqual(unterminated.kind, "Done")
+    assert.strictEqual(unterminated.kind === "Done" ? unterminated.text : undefined, "Ready.")
+    assert.strictEqual(terminated.kind, "Done")
+    assert.strictEqual(afterEnd.kind, "Failed")
+    assert.strictEqual(dropped.kind, "Dropped")
+  })
+})
