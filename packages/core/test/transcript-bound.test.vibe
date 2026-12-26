@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedTranscriptBound } from "../src/transcripts.vibe"
+
+it("NaN transcript bounds fall back to the defaults", () => {
+  assert.strictEqual(boundedTranscriptBound(Number.NaN, 2000), 2000)
+  assert.strictEqual(boundedTranscriptBound(Number.NaN, 0), 0)
+  assert.strictEqual(boundedTranscriptBound(Number.NaN, 1), 1)
+  assert.strictEqual(boundedTranscriptBound(undefined, 2000), 2000)
+  assert.strictEqual(boundedTranscriptBound(500, 2000), 500)
+})
