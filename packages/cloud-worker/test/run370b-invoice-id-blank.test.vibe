@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { invoiceTextWritten } from "../src/billing/invoices.vibe"
+
+it("No invoice id renders as nothing", () => {
+  assert.isFalse(invoiceTextWritten("\u200b"))
+  assert.isFalse(invoiceTextWritten("\u2060"))
+  assert.isFalse(invoiceTextWritten("\u00ad"))
+  assert.isFalse(invoiceTextWritten("\u0600"))
+  assert.isFalse(invoiceTextWritten("\u0007"))
+  assert.isFalse(invoiceTextWritten("\u0301"))
+  assert.isFalse(invoiceTextWritten("  "))
+  assert.isTrue(invoiceTextWritten("in_123"))
+})
