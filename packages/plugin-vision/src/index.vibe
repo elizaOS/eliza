@@ -279,6 +279,16 @@ function captureScale(returned: number, source: number | undefined): number {
   return source !== undefined && source > 0 && returned > 0 ? returned / source : 1
 }
 
+const CAPTURE_DATA_URL = /^data:image\/(?:png|jpe?g|webp|gif|bmp|avif);base64,[A-Za-z0-9+/]+={0,2}$/
+
+function usableCapture(captured: VisionCaptureResult): boolean {
+  return typeof captured === "object" && captured !== null
+    && typeof captured.dataUrl === "string" && CAPTURE_DATA_URL.test(captured.dataUrl)
+    && Number.isSafeInteger(captured.width) && captured.width > 0 && captured.width <= 32768
+    && Number.isSafeInteger(captured.height) && captured.height > 0 && captured.height <= 32768
+    && typeof captured.controlTable === "string" && captured.controlTable.length <= 1000000
+}
+
 const activeVisionServices = new WeakMap<IAgentRuntime, VisionService>()
 
 export class VisionService extends Service {
@@ -323,7 +333,7 @@ export class VisionService extends Service {
     readonly protectedScreen: boolean
     readonly revision?: number
   }): Promise<VisionState> {
-    return this.#machineRuntime.runPromise(effect {
+    const state = await this.#machineRuntime.runPromise(effect {
       const m = try Machine
       const current = try m.get()
       const revision = input.revision ?? current.revision + 1
@@ -336,6 +346,9 @@ export class VisionService extends Service {
         revision,
       })
     })
+    this.#namedSubjects.clear()
+    this.#trackedSubjects.clear()
+    return state
   }
 
   requestCapture(input: {
@@ -369,11 +382,14 @@ export class VisionService extends Service {
     })
   }
 
-  retireCapture(input: { readonly captureId: string; readonly revision: number }): Promise<VisionState> {
-    return this.#machineRuntime.runPromise(effect {
+  async retireCapture(input: { readonly captureId: string; readonly revision: number }): Promise<VisionState> {
+    const state = await this.#machineRuntime.runPromise(effect {
       const m = try Machine
       return try m.send({ type: "retireCapture", ...input })
     })
+    this.#namedSubjects.clear()
+    this.#trackedSubjects.clear()
+    return state
   }
 
   receive(raw: unknown): Promise<VisionState> {
@@ -488,6 +504,11 @@ export class VisionService extends Service {
         throw err
       }
 
+      if (!usableCapture(captured)) {
+        try failCurrent
+        throw new VisionRefused({ reason: "The device returned a capture that cannot be the frame it claims." })
+      }
+
       const latestProtected = source === "ScreenSource" ? (try screenIsProtected(runtime)) : false
       if (mode !== visionMode(runtime) || camera !== readSetting(runtime, "VISION_CAMERA_INPUT") || latestProtected) {
         (tryPromise(() => configure({
@@ -530,6 +551,10 @@ export class VisionService extends Service {
               try failCurrent
               throw err
             }
+            if (typeof described.description !== "string" || described.description.trim() === "") {
+              try failCurrent
+              throw new VisionRefused({ reason: "No image description provider could answer this capture." })
+            }
             return described.description
           },
           sync(() => {
@@ -561,7 +586,10 @@ export class VisionService extends Service {
           try: (signal) => subjectDetector({ dataUrl: captured.dataUrl, frameRef: captureId, revision, signal }),
           catch: () => new VisionRefused({ reason: "Scene subject detection failed." }),
         })
-        subjects = detected.filter((candidate) => subjectIsCurrent(snapshot, candidate))
+        if (!Array.isArray(detected)) {
+          throw new VisionRefused({ reason: "Scene subject detection failed." })
+        }
+        subjects = detected.filter((candidate) => typeof candidate === "object" && candidate !== null && subjectIsCurrent(snapshot, candidate))
         const detectorProtected = source === "ScreenSource" ? (try screenIsProtected(runtime)) : false
         if (mode !== visionMode(runtime) || camera !== readSetting(runtime, "VISION_CAMERA_INPUT") || detectorProtected) {
           (tryPromise(() => configure({
@@ -610,9 +638,9 @@ export class VisionService extends Service {
     ownerLabel: string,
     ownerRequested: boolean,
   ): Promise<NamedSubject> {
-    const trimmed = ownerLabel.trim()
+    const trimmed = typeof ownerLabel === "string" ? ownerLabel.trim() : ""
     const current = await this.state()
-    if (!subjectNamingAllowed(current, subject, trimmed, ownerRequested)) {
+    if (trimmed.length > 128 || /[\u0000-\u001f\u007f]/.test(trimmed) || !subjectNamingAllowed(current, subject, trimmed, ownerRequested)) {
       throw new VisionRefused({ reason: "A stale, hidden, empty, or unauthorized subject cannot be named." })
     }
     const named: NamedSubject = {
