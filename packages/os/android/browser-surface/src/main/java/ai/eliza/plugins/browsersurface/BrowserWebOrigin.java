@@ -78,6 +78,10 @@ public final class BrowserWebOrigin {
     }
     if (host == null || host.isEmpty())
       return null;
+    if (host.endsWith(".") && !host.startsWith("["))
+      host = host.substring(0, host.length() - 1);
+    if (host.isEmpty())
+      return null;
     boolean standard = port < 0 || (scheme.equals("https") && port == 443)
         || (scheme.equals("http") && port == 80);
     return scheme + "://" + host.toLowerCase(Locale.ROOT) + (standard ? "" : ":" + port);
@@ -116,6 +120,8 @@ public final class BrowserWebOrigin {
     if (site == null || site.isEmpty())
       return false;
     String host = host(origin), domain = site.toLowerCase(Locale.ROOT);
+    if (domain.endsWith(".") && !domain.startsWith("["))
+      domain = domain.substring(0, domain.length() - 1);
     return host != null && (host.equals(domain) || host.endsWith("." + domain));
   }
 }
