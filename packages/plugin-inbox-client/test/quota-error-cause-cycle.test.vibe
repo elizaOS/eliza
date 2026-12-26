@@ -1,0 +1,19 @@
+// spec/inbox/screen/drafts.md, "Story: Keep my draft on the phone"
+import { assert, it } from "@effect/vitest"
+import { isQuotaError } from "../src/screen/words.vibe"
+
+it("a quota error is recognised through a cause chain that cycles back on itself (spec/inbox/screen/drafts.md, \"Story: Keep my draft on the phone\")", () => {
+  const outer: { name: string; cause?: unknown } = { name: "Error" }
+  const inner: { name: string; cause?: unknown } = { name: "Error", cause: outer }
+  outer.cause = inner
+  assert.strictEqual(isQuotaError(outer), false)
+
+  const quota: { name: string; cause?: unknown } = { name: "QuotaExceededError" }
+  const wrapper: { name: string; cause?: unknown } = { name: "Error", cause: quota }
+  quota.cause = wrapper
+  assert.strictEqual(isQuotaError(wrapper), true)
+
+  assert.strictEqual(isQuotaError(new Error("storage quota exceeded")), true)
+  assert.strictEqual(isQuotaError(new Error("disk full")), false)
+  assert.strictEqual(isQuotaError(undefined), false)
+})
