@@ -534,9 +534,19 @@ function encodeWsFrame(opcode: number, payload: Buffer): Buffer {
 
 function buildWsClosePayload(code?: number, reason?: string): Buffer {
   if (code === undefined) return Buffer.alloc(0);
-  const reasonBuf = reason ? Buffer.from(reason, "utf8") : Buffer.alloc(0);
+  // Control frames cap at 125 payload bytes and only registered/application
+  // codes may be sent (1005/1006 are reserved for local reporting), so an
+  // out-of-range code falls back to 1000 and the reason is truncated to fit.
+  const valid =
+    Number.isInteger(code) &&
+    ((code >= 1000 && code <= 1014 && code !== 1004 && code !== 1005 && code !== 1006) ||
+      (code >= 3000 && code <= 4999));
+  let reasonBuf = reason ? Buffer.from(reason, "utf8") : Buffer.alloc(0);
+  if (reasonBuf.byteLength > 123) {
+    reasonBuf = Buffer.from(reasonBuf.subarray(0, 123).toString("utf8").replace(/\uFFFD$/, ""), "utf8");
+  }
   const out = Buffer.alloc(2 + reasonBuf.byteLength);
-  out.writeUInt16BE(code, 0);
+  out.writeUInt16BE(valid && code !== undefined ? code : 1000, 0);
   reasonBuf.copy(out, 2);
   return out;
 }
