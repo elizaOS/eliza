@@ -1654,7 +1654,8 @@ export class ZoomSpeakerAttributor {
 
   onActiveSpeakerPoll(name: string | null): void {
     const trimmed = name?.trim() || null
-    if (!trimmed || trimmed === this.lockedName) {
+    if (!trimmed) return
+    if (trimmed === this.lockedName) {
       this.candidateName = null
       this.candidateVotes = 0
       return
