@@ -68,6 +68,10 @@ export effect function openVaultEditor(
   const status = try tryPromise(() => device.status())
   try requireVaultAuthority(vaultAuthorityFromStatus(status, options), "OpenVaultEditor")
   const result = try tryPromise(() => device.openEditor(options.input))
+  if (result.status === "saved" && (result.id.trim() === "" || !Number.isSafeInteger(result.revision) || result.revision < 1 ||
+    (options.input !== undefined && (result.id !== options.input.entryId || result.revision !== options.input.expectedRevision + 1)))) {
+    throw new VaultOperationRefused({ operation: "OpenVaultEditor", reason: "authority" })
+  }
   return try guardPublicVaultPayload("OpenVaultEditor", "VaultReceipt", result)
 }
 
