@@ -2782,3 +2782,27 @@ it.effect('A ripgrep fallback search honours a path glob against the path relati
   })
   try tryPromise(() => removeDir(root))
 })
+
+it.effect('Resume a batch byte read at the first unshown byte, not on its newline (spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs")', effect () => {
+  const root = try tryPromise(() => makeTempWorkspace("ct-batch-byte-"))
+  const env = try tryPromise(() => createTestRuntime({ CODING_TOOLS_WORKSPACE_ROOTS: root }))
+  const msg = makeMessage("room-batch-byte")
+  try Effect.ensuring(effect {
+    const text = Array.from({ length: 300 }, (_, i) => `line-${String(i).padStart(4, "0")}-${"x".repeat(90)}`).join("\n")
+    const a = joinFs(root, "a.txt")
+    const b = joinFs(root, "b.txt")
+    try tryPromise(() => writeDiskFile(a, text))
+    try tryPromise(() => writeDiskFile(b, text))
+    const batch = try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { paths: [a, b], unit: "byte" }))
+    assert.equal(batch.success, true, batch.text)
+    const stopped = /\[Stopped at byte (\d+) of \d+ because the batch output limit was reached\./.exec(batch.text ?? "")
+    assert.ok(stopped, (batch.text ?? "").slice(-400))
+    const offset = Number(stopped[1])
+    assert.equal(text[offset - 1], "\n")
+    assert.notEqual(text[offset], "\n")
+    assert.ok(text.slice(offset).startsWith("line-"))
+  }, Effect.ignore(effect {
+    try tryPromise(() => env.stopAll())
+    try tryPromise(() => removeDir(root))
+  }))
+})
