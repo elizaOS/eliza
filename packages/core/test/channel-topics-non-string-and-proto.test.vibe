@@ -1,0 +1,51 @@
+// spec/core/topicService.md, "Story: Read the cached topics of one room or of every room"
+import { assert, it } from "@effect/vitest"
+import { ChannelTopicsService, matchTopicRooms } from "../src/services/channel-topics.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+it('ChannelTopicsService ignores non-string topics and preserves __proto__ room keys without prototype mutation (spec/core/topicService.md, "Story: Read the cached topics of one room or of every room")', async () => {
+  let getRoomCalls = 0
+  const runtime = {
+    getRoom: async () => {
+      getRoomCalls += 1
+      return null
+    },
+    updateRoom: async () => {},
+    reportError: () => {},
+  } as unknown as IAgentRuntime
+
+  const service = await ChannelTopicsService.start(runtime)
+
+  // Only blank / non-string entries must not crash or touch storage
+  await service.recordTopics("room-empty" as UUID, [null as unknown as string, "   ", 42 as unknown as string])
+  assert.strictEqual(getRoomCalls, 0)
+  assert.deepStrictEqual(service.getTopicsForRoom("room-empty" as UUID), [])
+
+  // Mixed valid + non-string topics keep only valid trimmed strings
+  await service.recordTopics("__proto__" as UUID, [undefined as unknown as string, "  billing  ", "alerts"])
+  assert.deepStrictEqual(service.getTopicsForRoom("__proto__" as UUID), ["billing", "alerts"])
+
+  const all = service.getTopicsForAllRooms()
+  assert.strictEqual(Object.getPrototypeOf(all), null)
+  assert.deepStrictEqual(all["__proto__"], ["billing", "alerts"])
+
+  const hits = service.searchTopics("billing")
+  assert.strictEqual(hits.length, 1)
+  assert.strictEqual(hits[0]?.roomId, "__proto__")
+  assert.deepStrictEqual(hits[0]?.matchedTopics, ["billing"])
+
+  // matchTopicRooms tolerates non-array / non-string caller payloads
+  const safeHits = matchTopicRooms(
+    {
+      bad: "not-an-array" as unknown as string[],
+      mixed: [null as unknown as string, "Deployment"],
+    },
+    "deploy",
+  )
+  assert.strictEqual(safeHits.length, 1)
+  assert.strictEqual(safeHits[0]?.roomId, "mixed")
+  assert.deepStrictEqual(safeHits[0]?.matchedTopics, ["Deployment"])
+
+  await service.stop()
+})
