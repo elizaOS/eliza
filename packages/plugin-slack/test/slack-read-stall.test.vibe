@@ -342,4 +342,35 @@ describe("Slack read stall protection, deduplication, account isolation, cancell
       }
     })
   }))
+
+  it.live("times out a hung mutating write as unconfirmed after exactly one attempt, then sends normally", () => scoped(effect {
+    const slack = try acquireRelease(promise(() => startFakeSlack()), (started) => sync(() => started.close()))
+    const host = try promise(() => hostFor(slack))
+    const built = try slackModuleWith({ api: slack.api, authorize: slack.authorize, every: "1 hour", writeTimeoutMs: 120 })(host.context)
+    const routes = built.plugin.routes ?? []
+    try promise(() => Promise.resolve(built.plugin.init?.({}, host.runtime)))
+    const served = try acquireRelease(promise(() => serve(routes)), (started) => sync(() => started.close()))
+    const agent = slackAgent({ base: served.base }, FetchHttpClient.layer)
+
+    try promise(async () => {
+      const started = await runAgent(agent.startSignIn())
+      const asked = new URL(started.authorizeUrl)
+      await runAgent(agent.finishSignIn(slack.consent(asked.searchParams.get("code_challenge") ?? "", asked.searchParams.get("redirect_uri") ?? ""), started.state))
+
+      const postsBefore = slack.calls.filter((method) => method === "chat.postMessage").length
+      const held = slack.holdNextReplyOf("chat.postMessage", "CGENERAL")
+      try {
+        const hangStart = Date.now()
+        const heldPost = await withinMs(1_500, runAgent(agent.send("T1", { channel: "CGENERAL", text: "held post" })))
+        assert.equal(heldPost.kind, "unconfirmed")
+        assert.equal(slack.calls.filter((method) => method === "chat.postMessage").length - postsBefore, 1)
+        assert.isBelow(Date.now() - hangStart, 1_500)
+      } finally {
+        held.finish()
+      }
+
+      const normalPost = await withinMs(1_500, runAgent(agent.send("T1", { channel: "CGENERAL", text: "normal post" })))
+      assert.equal(normalPost.kind, "sent")
+    })
+  }))
 })
