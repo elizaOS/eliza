@@ -1,0 +1,13 @@
+// spec/telegram/chats.md, "Story: Browse and search my Telegram chats"
+import { assert, it } from "@effect/vitest"
+import { MuteWire } from "../src/wire.schema.vibe"
+
+it("no Telegram mute answer is reported that failed yet names a mute deadline", () => {
+  const decode = Schema.decodeUnknownOption(MuteWire)
+  assert.isTrue(Option.isNone(decode({ outcome: "not-delivered", chat: "user:42", muteUntil: 2147483647 })))
+  assert.isTrue(Option.isNone(decode({ outcome: "unknown", chat: "user:42", muteUntil: 2147483647 })))
+  assert.isTrue(Option.isSome(decode({ outcome: "delivered", chat: "user:42", muteUntil: 2147483647 })))
+  assert.isTrue(Option.isSome(decode({ outcome: "delivered", chat: "user:42", muteUntil: 0 })))
+  assert.isTrue(Option.isSome(decode({ outcome: "not-delivered", chat: "user:42", muteUntil: 0 })))
+  assert.isTrue(Option.isSome(decode({ outcome: "unknown", chat: "user:42", muteUntil: 0 })))
+})
