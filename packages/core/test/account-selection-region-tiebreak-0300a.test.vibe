@@ -1,0 +1,41 @@
+// spec/core/capabilityRouting.md, "Without a pin the cheapest eligible account is chosen"
+import { assert, it } from "@effect/vitest"
+import { selectConnectedAccountOrThrow } from "../src/capabilities/account-selection.vibe"
+import type { ConnectedAccount } from "../src/types/provider-integrations.vibe"
+
+function account(accountId: string): ConnectedAccount {
+  return {
+    contractVersion: 2,
+    accountId,
+    providerId: "provider",
+    mode: "cloud",
+    status: "connected",
+    displayName: null,
+    capabilities: [{ capabilityId: "chat", riskLevel: "R3", status: "available" }],
+    lastUsedAt: null,
+  }
+}
+
+it("breaks an equal-cost account tie toward the preferred region (spec/core/capabilityRouting.md, \"Without a pin the cheapest eligible account is chosen\")", () => {
+  const result = selectConnectedAccountOrThrow(
+    { capabilityId: "chat", riskLevel: "R1", requestedAccountId: null },
+    [account("other-region"), account("preferred-region")],
+    {
+      allowedModes: null,
+      allowedProviderIds: null,
+      blockedAccountIds: [],
+      maxRiskLevel: "R3",
+      preferredRegion: "eu",
+      maxUnitCostMicros: null,
+    },
+    [
+      { accountId: "other-region", healthy: true, region: "us", unitCostMicros: 100 },
+      { accountId: "preferred-region", healthy: true, region: "eu", unitCostMicros: 100 },
+    ],
+  )
+  assert.strictEqual(result.outcome, "selected")
+  if (result.outcome === "selected") {
+    assert.strictEqual(result.account.accountId, "preferred-region")
+    assert.isTrue(result.rationale.regionMatched)
+  }
+})
