@@ -8,6 +8,11 @@ import {
   type HealthWindow,
   type ScreenSignal,
 } from "../gen/health.effect.vibe"
+import {
+  readScreenAppSignal,
+  readScreenClassification,
+  type ScreenSignalWord,
+} from "./screen-signal-words.vibe"
 
 export schema ScreenEventInput {
   readonly platform?: string
@@ -53,77 +58,24 @@ export interface ScreenTimeBreakdown {
   readonly sources: readonly string[]
 }
 
-const lockedAppIds = new Set([
-  "com.apple.springboard.lockscreen",
-  "com.apple.loginwindow",
-  "com.apple.screenlock",
-  "com.android.systemui.keyguard",
-  "com.android.keyguard",
-  "lockapp",
-  "lockapp.exe",
-  "logonui",
-  "logonui.exe",
-  "screenlock",
-  "keyguard",
-])
-
-const blankScreenAppIds = new Set([
-  "com.apple.screensaver",
-  "com.apple.screensaver.engine",
-  "screensaverengine",
-  "com.android.dreams.basic",
-  "com.android.dreams.phototable",
-  "scrnsave.scr",
-  "screensaver",
-  "display_sleep",
-])
-
-const inactivityAppIds = new Set([
-  "com.apple.idle",
-  "com.apple.springboard.home",
-  "com.apple.springboard.idle",
-  "com.android.systemui",
-  "com.android.launcher",
-  "com.android.launcher3",
-  "com.google.android.apps.nexuslauncher",
-  "idle",
-  "system_idle",
-  "system_idle_process",
-  "desktop_window_manager",
-  "dwm.exe",
-  "inactivity",
-  "inactivity_placeholder",
-])
-
-const lockedLabels = new Set(["locked", "device_locked", "keyguard", "lockscreen", "lock_screen"])
-const blankLabels = new Set(["screen_off", "screen_blank", "display_off", "display_sleep", "screensaver", "asleep"])
-const inactivityLabels = new Set(["idle", "inactivity", "inactivity_placeholder", "placeholder", "passive", "background", "system_idle"])
-const foregroundLabels = new Set(["foreground", "foreground_use", "active", "active_use", "interactive"])
-
-function normalizedTokens(input: ScreenEventInput): readonly string[] {
-  return [input.appId, input.bundleId, input.processName]
-    .filter((value): value is string => typeof value === "string" && value.trim() !== "")
-    .map((value) => value.trim().toLowerCase())
-}
-
-function normalizedClassification(raw: string | undefined): string {
-  return typeof raw === "string" ? raw.trim().toLowerCase().replace(/[\s-]+/g, "_") : ""
-}
-
 export function classifyScreenSignal(input: ScreenEventInput): ScreenSignal {
-  const label = normalizedClassification(input.classification)
-  const tokens = normalizedTokens(input)
+  const label = readScreenClassification(input.classification)
+  const apps = [input.appId, input.bundleId, input.processName].map(
+    readScreenAppSignal,
+  )
+  const named = (signal: ScreenSignalWord): boolean =>
+    label === signal || apps.includes(signal)
 
-  if (input.deviceLocked === true || lockedLabels.has(label) || tokens.some((token) => lockedAppIds.has(token))) {
+  if (input.deviceLocked === true || named("DeviceLocked")) {
     return "DeviceLocked"
   }
-  if (input.screenOn === false || blankLabels.has(label) || tokens.some((token) => blankScreenAppIds.has(token))) {
+  if (input.screenOn === false || named("ScreenBlank")) {
     return "ScreenBlank"
   }
-  if (inactivityLabels.has(label) || tokens.some((token) => inactivityAppIds.has(token))) {
+  if (named("InactivityPlaceholder")) {
     return "InactivityPlaceholder"
   }
-  if (input.foreground === true || foregroundLabels.has(label)) {
+  if (input.foreground === true || label === "ForegroundUse") {
     return "ForegroundUse"
   }
   return "UnconfirmedUse"

@@ -1,0 +1,210 @@
+// spec/health/index.md, "An inactivity signal does not count as active use"
+//
+// One reader for every word a screen event is written with. The
+// classification label was read by trimming, lower-casing and turning
+// spaces and hyphens into underscores, and the app, bundle and process
+// tokens were read by trimming and lower-casing only, so a label written
+// "deviceLocked", "screen saver" or with fullwidth or zero-width
+// characters named no signal, and a lock or blank process reported by its
+// full path, with quotes, spaced out or as a bundle suffix was counted as
+// unconfirmed use instead of the lock, blank or placeholder it names.
+// Words are folded for case, camel-case humps, padding, separators,
+// trailing stops and fullwidth spellings before the table lookup;
+// invisible characters neither hide a word nor invent one, so a label or
+// token rendering as nothing names no signal. A word naming the opposite
+// state ("unlocked", "not-locked", "screen-on") folds to itself and
+// matches nothing.
+
+export type ScreenSignalWord =
+  | "DeviceLocked"
+  | "ScreenBlank"
+  | "InactivityPlaceholder"
+  | "ForegroundUse"
+  | "UnconfirmedUse"
+
+function cleanWord(value: string): string {
+  const unquoted = value
+    .normalize("NFKC")
+    .replace(/\p{Cf}/gu, "")
+    .trim()
+  const pair = unquoted.length >= 2
+    && ((unquoted.startsWith("\"") && unquoted.endsWith("\""))
+      || (unquoted.startsWith("'") && unquoted.endsWith("'"))
+      || (unquoted.startsWith("`") && unquoted.endsWith("`")))
+  return (pair ? unquoted.slice(1, -1) : unquoted).trim()
+}
+
+function foldWord(value: string): string {
+  return cleanWord(value)
+    .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1 $2")
+    .toLowerCase()
+    .replace(/[-_\s'/.+!?]+/gu, "")
+}
+
+// One table for every classification label, keyed by its folded spelling:
+// "device_locked", "device-locked", "deviceLocked" and "DeviceLocked" all
+// fold to the same key.
+const CLASSIFICATION_SIGNALS: Readonly<Record<string, ScreenSignalWord>> = {
+  locked: "DeviceLocked",
+  devicelocked: "DeviceLocked",
+  lockscreen: "DeviceLocked",
+  screenlocked: "DeviceLocked",
+  keyguard: "DeviceLocked",
+  loginwindow: "DeviceLocked",
+  screenblank: "ScreenBlank",
+  screenoff: "ScreenBlank",
+  displayoff: "ScreenBlank",
+  displayblank: "ScreenBlank",
+  displaysleep: "ScreenBlank",
+  screensaver: "ScreenBlank",
+  asleep: "ScreenBlank",
+  blank: "ScreenBlank",
+  idle: "InactivityPlaceholder",
+  inactive: "InactivityPlaceholder",
+  inactivity: "InactivityPlaceholder",
+  inactivityplaceholder: "InactivityPlaceholder",
+  placeholder: "InactivityPlaceholder",
+  passive: "InactivityPlaceholder",
+  background: "InactivityPlaceholder",
+  systemidle: "InactivityPlaceholder",
+  away: "InactivityPlaceholder",
+  foreground: "ForegroundUse",
+  foregrounduse: "ForegroundUse",
+  active: "ForegroundUse",
+  activeuse: "ForegroundUse",
+  interactive: "ForegroundUse",
+  inuse: "ForegroundUse",
+  unconfirmed: "UnconfirmedUse",
+  unconfirmeduse: "UnconfirmedUse",
+  unknown: "UnconfirmedUse",
+}
+
+export function readScreenClassification(
+  value: string | undefined,
+): ScreenSignalWord | undefined {
+  if (typeof value !== "string") return undefined
+  const folded = foldWord(value)
+  return folded.length > 0 && Object.hasOwn(CLASSIFICATION_SIGNALS, folded)
+    ? CLASSIFICATION_SIGNALS[folded]
+    : undefined
+}
+
+// One table for every app, bundle and process token that names a lock, a
+// blank screen or an inactivity placeholder, keyed by its folded
+// spelling, so "LockApp.exe", "lock app" and a quoted "lockapp" read the
+// same way. The well-known screen-locker and login-greeter processes name
+// a locked device and the well-known screen-saver processes a blank one.
+const APP_SIGNALS: Readonly<Record<string, ScreenSignalWord>> = {
+  comapplespringboardlockscreen: "DeviceLocked",
+  comappleloginwindow: "DeviceLocked",
+  comapplescreenlock: "DeviceLocked",
+  comandroidsystemuikeyguard: "DeviceLocked",
+  comandroidkeyguard: "DeviceLocked",
+  lockapp: "DeviceLocked",
+  logonui: "DeviceLocked",
+  screenlock: "DeviceLocked",
+  keyguard: "DeviceLocked",
+  loginwindow: "DeviceLocked",
+  lockscreen: "DeviceLocked",
+  i3lock: "DeviceLocked",
+  swaylock: "DeviceLocked",
+  hyprlock: "DeviceLocked",
+  waylock: "DeviceLocked",
+  physlock: "DeviceLocked",
+  slimlock: "DeviceLocked",
+  lightlocker: "DeviceLocked",
+  ddelock: "DeviceLocked",
+  xlock: "DeviceLocked",
+  slock: "DeviceLocked",
+  agreety: "DeviceLocked",
+  wlgreet: "DeviceLocked",
+  cosmicgreeter: "DeviceLocked",
+  sddm: "DeviceLocked",
+  lightdm: "DeviceLocked",
+  gdm: "DeviceLocked",
+  comapplescreensaver: "ScreenBlank",
+  comapplescreensaverengine: "ScreenBlank",
+  screensaverengine: "ScreenBlank",
+  comandroiddreamsbasic: "ScreenBlank",
+  comandroiddreamsphototable: "ScreenBlank",
+  scrnsave: "ScreenBlank",
+  screensaver: "ScreenBlank",
+  displaysleep: "ScreenBlank",
+  xscreensaver: "ScreenBlank",
+  gnomescreensaver: "ScreenBlank",
+  kscreensaver: "ScreenBlank",
+  matescreensaver: "ScreenBlank",
+  xfce4screensaver: "ScreenBlank",
+  cinnamonscreensaver: "ScreenBlank",
+  comappleidle: "InactivityPlaceholder",
+  comapplespringboardhome: "InactivityPlaceholder",
+  comapplespringboardidle: "InactivityPlaceholder",
+  comandroidsystemui: "InactivityPlaceholder",
+  comandroidlauncher: "InactivityPlaceholder",
+  comandroidlauncher3: "InactivityPlaceholder",
+  comgoogleandroidappsnexuslauncher: "InactivityPlaceholder",
+  idle: "InactivityPlaceholder",
+  systemidle: "InactivityPlaceholder",
+  systemidleprocess: "InactivityPlaceholder",
+  desktopwindowmanager: "InactivityPlaceholder",
+  dwm: "InactivityPlaceholder",
+  inactivity: "InactivityPlaceholder",
+  inactivityplaceholder: "InactivityPlaceholder",
+}
+
+// The bundle suffixes that name a signal on their own, so a lock, saver or
+// launcher bundle under any vendor prefix reads as what it names. A suffix
+// that is only a common word ("idle", "home") names nothing here.
+const APP_SUFFIX_SIGNALS: Readonly<Record<string, ScreenSignalWord>> = {
+  lockscreen: "DeviceLocked",
+  keyguard: "DeviceLocked",
+  loginwindow: "DeviceLocked",
+  screenlock: "DeviceLocked",
+  lockapp: "DeviceLocked",
+  systemuikeyguard: "DeviceLocked",
+  springboardlockscreen: "DeviceLocked",
+  screensaver: "ScreenBlank",
+  screensaverengine: "ScreenBlank",
+  launcher: "InactivityPlaceholder",
+  springboardhome: "InactivityPlaceholder",
+  springboardidle: "InactivityPlaceholder",
+}
+
+function lookup(
+  table: Readonly<Record<string, ScreenSignalWord>>,
+  candidate: string,
+): ScreenSignalWord | undefined {
+  const folded = foldWord(candidate)
+  return folded.length > 0 && Object.hasOwn(table, folded)
+    ? table[folded]
+    : undefined
+}
+
+// The signal an app, bundle or process token names, however it is
+// written: the token itself, the process a full path names, the name
+// without its executable suffix, or the bundle suffix it ends with. A
+// token naming no known lock, saver or placeholder names no signal, so
+// an ordinary app is never read as one.
+export function readScreenAppSignal(
+  value: string | undefined,
+): ScreenSignalWord | undefined {
+  if (typeof value !== "string") return undefined
+  const cleaned = cleanWord(value)
+  if (cleaned === "") return undefined
+  const pathParts = cleaned.split(/[\\/]+/u).filter((part) => part !== "")
+  const base = pathParts[pathParts.length - 1] ?? cleaned
+  const whole = lookup(APP_SIGNALS, cleaned) ?? lookup(APP_SIGNALS, base)
+  if (whole !== undefined) return whole
+  const withoutSuffix = base.replace(/\.(exe|scr|app|bat|cmd|com)$/iu, "")
+  if (withoutSuffix !== base) {
+    const named = lookup(APP_SIGNALS, withoutSuffix)
+    if (named !== undefined) return named
+  }
+  const segments = base.split(".").filter((part) => part.trim() !== "")
+  if (segments.length > 1) {
+    return lookup(APP_SUFFIX_SIGNALS, segments[segments.length - 1])
+      ?? lookup(APP_SUFFIX_SIGNALS, segments.slice(-2).join("."))
+  }
+  return undefined
+}
