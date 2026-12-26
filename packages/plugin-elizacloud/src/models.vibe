@@ -287,6 +287,12 @@ export function handleCloudTextEmbedding(runtime: IAgentRuntime, params: TextEmb
 
 export function handleCloudImageGeneration(runtime: IAgentRuntime, params: ImageGenerationParams): Promise<ImageGenerationResult[]> {
   return runPromise(effect {
+    if (typeof params.prompt !== "string" || params.prompt.trim() === "") {
+      throw new CloudModelFailed({ stage: "image", status: 400, detail: "Cloud image generation requires a non-empty prompt." })
+    }
+    if (params.count !== undefined && (!Number.isSafeInteger(params.count) || params.count <= 0)) {
+      throw new CloudModelFailed({ stage: "image", status: 400, detail: "Cloud image generation count must be a positive integer." })
+    }
     const access = try requireCloudAccess(runtime)
     const models = resolveEffectiveCloudModels(runtime)
     const payload = {

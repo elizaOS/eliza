@@ -423,4 +423,27 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
       })
     }),
   )
+  it.live('refuses a blank image prompt or a non-positive or fractional image count before any Cloud request (spec/elizaCloud/index.md, "Story: See which configured Cloud models can answer my request")', () =>
+    withLoopbackCloud((origin) => ({
+      ELIZAOS_CLOUD_BASE_URL: origin,
+      ELIZAOS_CLOUD_API_KEY: "test-cloud-key",
+    }), (server, runtime) => effect {
+      const refused = async (params: { prompt: string; count?: number }): Promise<string> => {
+        try {
+          await handleCloudImageGeneration(runtime, params)
+          return "accepted"
+        } catch {
+          return "refused"
+        }
+      }
+      const blankPrompt = try tryPromise(() => refused({ prompt: "   " }))
+      const zeroCount = try tryPromise(() => refused({ prompt: "sunrise", count: 0 }))
+      const fractionalCount = try tryPromise(() => refused({ prompt: "sunrise", count: 2.5 }))
+      const negativeCount = try tryPromise(() => refused({ prompt: "sunrise", count: -1 }))
+      try Effect.try(() => {
+        assert.deepStrictEqual([blankPrompt, zeroCount, fractionalCount, negativeCount], ["refused", "refused", "refused", "refused"])
+        assert.isFalse(server.state.seenPaths.includes("/api/v1/images/generations"))
+      })
+    }),
+  )
 })
