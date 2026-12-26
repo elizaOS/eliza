@@ -1,0 +1,22 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, it } from "@effect/vitest"
+import { getProvidedApiToken } from "../src/security/request-token.vibe"
+
+it("falls back to no weaker token header past a malformed Bearer token", () => {
+  assert.strictEqual(
+    getProvidedApiToken({ headers: { authorization: "Bearer abc def", "x-api-key": "fallback-key" } }),
+    null,
+  )
+  assert.strictEqual(
+    getProvidedApiToken({ headers: { authorization: "Bearer", "x-api-key": "fallback-key" } }),
+    null,
+  )
+  assert.strictEqual(
+    getProvidedApiToken({ headers: { authorization: "Basic dXNlcg==", "x-api-key": "fallback-key" } }),
+    "fallback-key",
+  )
+  assert.strictEqual(
+    getProvidedApiToken({ headers: { authorization: "Bearer good-token", "x-api-key": "fallback-key" } }),
+    "good-token",
+  )
+})
