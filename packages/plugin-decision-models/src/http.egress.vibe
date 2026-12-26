@@ -36,7 +36,8 @@ module node {
     signal: AbortSignal | undefined,
     fetchFn: DecisionFetch | undefined,
   ): Promise<Response> {
-    const timeoutSignal = AbortSignal.timeout(Math.trunc(timeoutMs))
+    const delayMs = Number.isFinite(timeoutMs) ? Math.min(4294967295, Math.max(1, Math.ceil(timeoutMs))) : 2000
+    const timeoutSignal = AbortSignal.timeout(delayMs)
     const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal
     const init: RequestInit = {
       method: "POST",
