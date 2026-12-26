@@ -590,6 +590,7 @@ export class MeetingService extends Service {
   private trackParticipantJoined(session: InternalSession, participant: MeetingParticipant): MeetingParticipant {
     const existing = session.participants.find((p) => p.id === participant.id)
     if (existing) {
+      if (existing.leftAtMs !== undefined) existing.joinedAtMs = participant.joinedAtMs
       existing.leftAtMs = undefined
       existing.displayName = participant.displayName
       this.emitter.emitStatus(this.toDto(session))

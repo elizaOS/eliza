@@ -1142,9 +1142,10 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
       const statusCount = () => broadcasts.filter((b) => (b as { type?: string }).type === "meeting-status").length
       const beforeRejoin = statusCount()
       sink.participantJoined({ id: "p-1", displayName: "Priya", joinedAtMs: 300 })
-      const lastStatus = broadcasts.filter((b) => (b as { type?: string }).type === "meeting-status").at(-1) as { session: { participants: Array<{ id: string; leftAtMs?: number }> } } | undefined
+      const lastStatus = broadcasts.filter((b) => (b as { type?: string }).type === "meeting-status").at(-1) as { session: { participants: Array<{ id: string; joinedAtMs?: number; leftAtMs?: number }> } } | undefined
       try Effect.try(() => {
         assert.strictEqual(statusCount(), beforeRejoin + 1)
+        assert.strictEqual(lastStatus?.session.participants.find((p) => p.id === "p-1")?.joinedAtMs, 300)
         assert.strictEqual(lastStatus?.session.participants.find((p) => p.id === "p-1")?.leftAtMs, undefined)
       })
       try Effect.tryPromise(() => service.stop())
