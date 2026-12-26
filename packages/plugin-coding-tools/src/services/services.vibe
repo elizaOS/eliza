@@ -1379,6 +1379,50 @@ export interface ExecCommandAnalysis {
   readonly allowlisted: boolean
 }
 
+const READ_ONLY_GIT_SUBCOMMANDS = new Set([
+  "blame", "cat-file", "describe", "diff", "grep", "log", "ls-files", "ls-tree",
+  "rev-parse", "show", "status",
+])
+
+function safeBinArgs(executable: string, args: readonly string[]): boolean {
+  const hasFlag = (...flags: string[]) => args.some((arg) => flags.some((flag) => arg === flag || arg.startsWith(`${flag}=`)))
+  // Combined/attached short flags: `-zn`, `-iz`, `-Oid`, `-O<cmd>` carry the
+  // dangerous letter inside a single-dash cluster, so exact matching misses them.
+  const hasShortFlag = (letter: string) => args.some((arg) => /^-[A-Za-z]/.test(arg) && arg.slice(1).includes(letter))
+  switch (executable) {
+    case "find":
+      return !args.some((arg) => ["-delete", "-exec", "-execdir", "-ok", "-okdir"].includes(arg)
+        || arg.startsWith("-fprint") || arg.startsWith("-fprintf") || arg === "-fls")
+    case "sed":
+      // A sed program can execute (`e`), write (`w`/`s///w`) and edit in place;
+      // the program text is not parsed here, so no sed call is approval-free.
+      return false
+    case "git": {
+      const subcommand = args[0] ?? ""
+      if (!READ_ONLY_GIT_SUBCOMMANDS.has(subcommand)) return false
+      return !hasFlag("--ext-diff", "--open-files-in-pager", "--output", "--textconv", "-O") && !hasShortFlag("O")
+    }
+    case "rg":
+      return !hasFlag("--hostname-bin", "--pre", "--pre-glob", "--search-zip", "-z") && !hasShortFlag("z")
+    case "jq":
+      // `$ENV`/`env` dump the process environment, `input(s)` and the
+      // file-loading flags read files the caller never named as operands,
+      // and `include`/`import` load modules from the library path.
+      return !hasFlag("--argfile", "--from-file", "--library-path", "--null-input", "--rawfile", "--slurpfile", "-f", "-L", "-n")
+        && !hasShortFlag("f") && !hasShortFlag("L") && !hasShortFlag("n")
+        && !args.some((arg) => /(^|[^A-Za-z0-9_])(ENV|env|import|include|inputs?|modulemeta|__loc__|__progname)([^A-Za-z0-9_]|$)/.test(arg))
+    case "sort":
+      return !hasFlag("--compress-program", "--output", "-o")
+        && !args.some((arg) => /^-[A-Za-z]*o/.test(arg))
+    case "uniq":
+      // `-` is the stdin operand, so `uniq - out.txt` still has two operands
+      // and writes out.txt; it must count as an operand, not an option.
+      return args.filter((arg) => arg === "-" || !arg.startsWith("-")).length <= 1
+    default:
+      return true
+  }
+}
+
 export class ExecApprovalService extends Service {
   static override serviceType = EXEC_APPROVAL_SERVICE
   override capabilityDescription = "Analyzes shell commands and evaluates per-agent exec approval allowlists."
@@ -1410,7 +1454,8 @@ export class ExecApprovalService extends Service {
     const tokens = splitShellArgs(command, platformShellDialect()) ?? []
     const executable = (tokens[0] ?? "").split("/").pop() ?? ""
     const args = tokens.slice(1)
-    const safeBin = tokens[0] === executable && DEFAULT_SAFE_BINS.includes(executable) && !/[;&|<>$`\r\n]/.test(command)
+    const safeBin = tokens[0] === executable && DEFAULT_SAFE_BINS.includes(executable)
+      && !/[;&|<>$`\r\n]/.test(command) && safeBinArgs(executable, args)
     const allowlisted = tokens.length > 0 && this.allowlist.some((entry) => command.trim() === entry.pattern)
     return { executable, args, safeBin, allowlisted }
   }
