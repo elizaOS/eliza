@@ -1504,12 +1504,16 @@ export function shellVerificationReceipt(args: ShellReport): ShellVerificationRe
 
 export function extractCompactFailureDiagnostics(output: string, maxLines = 12): string[] {
   const picked: string[] = []
+  const seen = new Set<string>()
   const errorLine = /(?:error\s+TS\d+|EK\d+|FAIL\s+|AssertionError|Error:|TypeError:|SyntaxError:|ReferenceError:|✕|✗)/i
   for (const [line] of output.matchAll(/[^\n]+/g)) {
     const trimmed = line.trim()
     if (!trimmed) continue
     if (errorLine.test(trimmed)) {
-      picked.push(trimmed.length > 180 ? `${trimmed.slice(0, 177)}...` : trimmed)
+      const diagnostic = trimmed.length > 180 ? `${trimmed.slice(0, 177)}...` : trimmed
+      if (seen.has(diagnostic)) continue
+      seen.add(diagnostic)
+      picked.push(diagnostic)
       if (picked.length >= maxLines) break
     }
   }
