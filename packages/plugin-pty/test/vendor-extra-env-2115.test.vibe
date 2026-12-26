@@ -1,0 +1,19 @@
+// spec/pty/policy.md, "A session's credential leaves only into the environment of the child it spawns"
+import { assert, it } from "@effect/vitest"
+import { buildClaudeCliSpec, buildCodexCliSpec } from "../src/vendor-cli-spec.vibe"
+
+it.effect("Keeps vendor credentials and the explicit Codex home out of plain extra env", effect () => {
+  const claude = buildClaudeCliSpec({
+    cwd: "/tmp/work",
+    binPath: "/usr/bin/claude",
+    extraEnv: { CLAUDE_CODE_OAUTH_TOKEN: "plain", OPENAI_API_KEY: "plain", FOO: "bar" },
+  })
+  assert.deepStrictEqual(claude.env, { FOO: "bar" })
+  const codex = buildCodexCliSpec({
+    cwd: "/tmp/work",
+    binPath: "/usr/bin/codex",
+    codexHome: "/named-home",
+    extraEnv: { CODEX_HOME: "/other-home", OPENAI_API_KEY: "plain", FOO: "bar" },
+  })
+  assert.deepStrictEqual(codex.env, { CODEX_HOME: "/named-home", FOO: "bar" })
+})
