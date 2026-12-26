@@ -25,6 +25,20 @@ export function refusalReason(status: number, error: string): ReminderRefusalRea
 
 const unanswered = (cause: unknown) => new RemindersUnanswered({ cause })
 
+function snapshotConsistent(snapshot: RemindersSnapshot): boolean {
+  const listIds = new Set(snapshot.lists.map((list) => list.id))
+  const itemIds = new Set(snapshot.items.map((item) => item.id))
+  return snapshot.lists.filter((list) => list.isDefault).length === 1
+    && listIds.size === snapshot.lists.length
+    && itemIds.size === snapshot.items.length
+    && snapshot.items.every((item) => listIds.has(item.listId))
+}
+
+function checkedSnapshot(snapshot: RemindersSnapshot): RemindersSnapshot {
+  if (!snapshotConsistent(snapshot)) throw unanswered(snapshot)
+  return snapshot
+}
+
 effect function sent(request: HttpClientRequest.HttpClientRequest): { readonly status: number; readonly body: unknown }!RemindersUnanswered!HttpClient.HttpClient {
   const client = try HttpClient.HttpClient
   const response = try Effect.mapError(client.execute(request), unanswered)
@@ -35,7 +49,7 @@ effect function sent(request: HttpClientRequest.HttpClientRequest): { readonly s
 export effect function readReminders(): RemindersSnapshot!RemindersUnanswered!HttpClient.HttpClient {
   const answer = try sent(readRemindersRequest())
   if (answer.status !== 200) throw unanswered(answer)
-  return try Effect.mapError(decodeRemindersSnapshot(answer.body), unanswered)
+  return checkedSnapshot(try Effect.mapError(decodeRemindersSnapshot(answer.body), unanswered))
 }
 
 export effect function writeReminder(write: ReminderWrite, key: string): ReminderWriteOutcome!RemindersUnanswered!HttpClient.HttpClient {
@@ -47,8 +61,8 @@ export effect function writeReminder(write: ReminderWrite, key: string): Reminde
   }
   if (write.kind === "createList" || write.kind === "updateList" || write.kind === "deleteList") {
     const listed = try Effect.mapError(decodeReminderListAnswer(answer.body), unanswered)
-    return { kind: "list", list: listed.list, snapshot: listed.snapshot }
+    return { kind: "list", list: listed.list, snapshot: checkedSnapshot(listed.snapshot) }
   }
   const changed = try Effect.mapError(decodeReminderItemAnswer(answer.body), unanswered)
-  return { kind: "item", item: changed.item, nextItem: changed.nextItem ?? null, snapshot: changed.snapshot }
+  return { kind: "item", item: changed.item, nextItem: changed.nextItem ?? null, snapshot: checkedSnapshot(changed.snapshot) }
 }

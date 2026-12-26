@@ -402,3 +402,38 @@ it.effect("RemindersScreen, ReminderEditor, ReminderAlerts, and shared machine e
     assert.deepStrictEqual(sharedStates, ["Idle", "Planned", "Free", "Kept"])
   })
 })
+
+it.effect("readReminders and writeReminder refuse a snapshot whose lists and items do not agree (spec/reminders/lists.md, \"The default list always exists and is never deleted, and deleting another list moves its reminders to the default list or deletes them with it\")", () => effect {
+  const orphan: RemindersSnapshot = { ...sampleSnapshot, items: [{ ...sampleItem, listId: "ghost" }] }
+  const twoDefaults: RemindersSnapshot = { ...sampleSnapshot, lists: [sampleList, { ...workList, id: "default", isDefault: true }] }
+  const duplicateItems: RemindersSnapshot = { ...sampleSnapshot, items: [sampleItem, { ...sampleItem, title: "Pay rent again" }] }
+  let served = orphan
+  const client = stubHttp((request) =>
+    request.method === "GET" ? { status: 200, body: served } : { status: 201, body: { list: workList, snapshot: twoDefaults } },
+  )
+  const tags = try effect {
+    provide HttpClient.HttpClient = client {
+      const orphanTag = readReminders() catch (error) => match (error) {
+        when RemindersUnanswered: error._tag;
+      }
+      served = duplicateItems
+      const duplicateTag = readReminders() catch (error) => match (error) {
+        when RemindersUnanswered: error._tag;
+      }
+      const writeTag = writeReminder({ kind: "createList", list: { name: "Work" } }, "k-two-defaults") catch (error) => match (error) {
+        when RemindersUnanswered: error._tag;
+      }
+      served = sampleSnapshot
+      const healthy = try readReminders()
+      return { orphanTag, duplicateTag, writeTag, healthyVersion: healthy.version }
+    }
+  }
+  try Effect.try(() => {
+    assert.deepStrictEqual(tags, {
+      orphanTag: "RemindersUnanswered",
+      duplicateTag: "RemindersUnanswered",
+      writeTag: "RemindersUnanswered",
+      healthyVersion: 3,
+    })
+  })
+})
