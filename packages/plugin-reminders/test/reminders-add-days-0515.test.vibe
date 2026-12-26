@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { addCivilDays } from "../src/document.vibe"
+
+it("adding a non-whole or unrepresentable number of days leaves the day as stated", () => {
+  assert.strictEqual(addCivilDays("2026-12-21", 1), "2026-12-22")
+  assert.strictEqual(addCivilDays("2026-12-21", -1), "2026-12-20")
+  assert.strictEqual(addCivilDays("2026-12-21", Number.NaN), "2026-12-21")
+  assert.strictEqual(addCivilDays("2026-12-21", 1.5), "2026-12-21")
+  assert.strictEqual(addCivilDays("2026-12-21", Number.POSITIVE_INFINITY), "2026-12-21")
+  assert.strictEqual(addCivilDays("9999-12-31", 1), "9999-12-31")
+})
