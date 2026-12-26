@@ -90,10 +90,10 @@ module node {
     program: Schema.optionalKey(Schema.Literal("communications-recap-v1")),
   })
   const Run = Schema.Struct({
-    startedAt: Schema.Number, finishedAt: Schema.Number,
+    startedAt: Schema.Finite, finishedAt: Schema.Finite,
     status: Schemas.RunStatus,
     source: Schemas.RunSource,
-    error: Schema.optionalKey(Text), missedOccurrenceAt: Schema.optionalKey(Schema.Number),
+    error: Schema.optionalKey(Text), missedOccurrenceAt: Schema.optionalKey(Schema.Finite),
   })
   const TaskDetails = Schema.Struct({
     kind: Text, promptInstructions: Text,
@@ -103,7 +103,7 @@ module node {
       Schema.Struct({ kind: Schema.Literal("manual") }),
     ]),
     metadata: Schema.Record(Schema.String, Schema.Unknown),
-    firedAt: Schema.optionalKey(Schema.Number), lastDecisionLog: Schema.optionalKey(Text),
+    firedAt: Schema.optionalKey(Schema.Finite), lastDecisionLog: Schema.optionalKey(Text),
   })
   const decodeDetails = Schema.decodeUnknownSync(Details)
   const decodeRun = Schema.decodeUnknownSync(Run)
@@ -112,7 +112,27 @@ module node {
   const within = <A>(adapter: IDatabaseAdapter, work: (sql: Sql) => Promise<A>): Promise<A> => withinTransaction(adapter, "schedule store", work)
 
   function field(data: unknown, name: string): unknown {
-    return typeof data === "object" && data !== null ? Reflect.get(data, name) : undefined
+    return typeof data === "object" && data !== null && Object.hasOwn(data, name) ? Reflect.get(data, name) : undefined
+  }
+
+  function encodeTriggerData(state: Trigger, details: TriggerDetails): string {
+    const data = JSON.stringify({ state, details: decodeDetails(details) })
+    const parsed = JSON.parse(data) as unknown
+    if (parseTrigger(field(parsed, "state")) === undefined) {
+      throw new TypeError("The trigger state is not valid for persistence")
+    }
+    decodeDetails(field(parsed, "details"))
+    return data
+  }
+
+  function encodeTaskData(state: ScheduledTask, details: ScheduledTaskDetails): string {
+    const data = JSON.stringify({ state, details: decodeTaskDetails(details) })
+    const parsed = JSON.parse(data) as unknown
+    if (parseTask(field(parsed, "state")) === undefined) {
+      throw new TypeError("The scheduled task state is not valid for persistence")
+    }
+    decodeTaskDetails(field(parsed, "details"))
+    return data
   }
 
   function trigger(id: string, row: Row): StoredTrigger {
@@ -192,7 +212,8 @@ module node {
     return within(adapter, async (sql) => {
       const gone = next.life === "Removed" && next.activity.tag === "Idle"
       if (next.life === "Unsaved" || (gone && read === 0)) return "written"
-      const data = JSON.stringify({ state: next, details: decodeDetails(details) })
+      const data = encodeTriggerData(next, details)
+      if (run !== undefined) decodeRun(run)
       const result = read === 0
         ? await sql.query("INSERT INTO schedule_triggers (id, revision, data) VALUES ($1, 1, $2::jsonb) ON CONFLICT (id) DO NOTHING", [id, data])
         : gone
@@ -233,7 +254,7 @@ module node {
 
   export function insertTask(adapter: IDatabaseAdapter, row: NewScheduledTask): Promise<Created> {
     return within(adapter, async (sql) => {
-      const data = JSON.stringify({ state: row.state, details: decodeTaskDetails(row.details) })
+      const data = encodeTaskData(row.state, row.details)
       const inserted = await sql.query<TaskRow>(
         `INSERT INTO schedule_tasks (${taskColumns}) VALUES ($1, 1, $2, $3, $4::jsonb) ON CONFLICT DO NOTHING RETURNING ${taskColumns}`,
         [row.taskId, row.idempotencyKey ?? null, row.ownerVisible, data],
@@ -249,7 +270,7 @@ module node {
 
   export function writeTask(adapter: IDatabaseAdapter, taskId: string, read: number, next: ScheduledTask, details: ScheduledTaskDetails): Promise<Written> {
     return within(adapter, async (sql) => {
-      const data = JSON.stringify({ state: next, details: decodeTaskDetails(details) })
+      const data = encodeTaskData(next, details)
       const result = await sql.query(
         "UPDATE schedule_tasks SET revision = revision + 1, data = $3::jsonb WHERE task_id = $1 AND revision = $2", [taskId, read, data],
       )

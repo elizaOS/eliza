@@ -1,0 +1,85 @@
+// spec/agent/schedule/triggers.md, "The run history keeps the last 100 records"; spec/agent/schedule/scheduledTasks.md, "Every change commits against the revision it read"
+import { assert, it } from "@effect/vitest"
+import { machineOver as triggerMachine, type Event as TriggerEvent } from "../gen/agent__schedule__triggers.effect.vibe"
+import { initial as waitingTask } from "../gen/agent__schedule__scheduledTasks.effect.vibe"
+import {
+  appendTriggerRun, createScheduledTask, getScheduledTask, getTrigger, listScheduledTasks, listTriggerRuns,
+  listTriggers, scheduledTaskKeeping, triggerKeeping,
+  type NewScheduledTask, type TriggerDetails,
+} from "../src/schedule/store.vibe"
+import { closeTestStore as closed, openTestStore as open, scratch } from "./support/kernel.vibe"
+
+const details: TriggerDetails = {
+  displayName: "Morning",
+  instructions: "Say good morning",
+  triggerType: "cron",
+  timezone: "UTC",
+  cronExpression: "0 8 * * *",
+}
+const create: TriggerEvent = {
+  type: "create",
+  schedule: "CronSchedule",
+  requested: "room-1",
+  defaultRoom: "room-1",
+  eventKind: "",
+  at: 10_000,
+  roomExists: true,
+}
+const newTask = (taskId: string, firedAt?: number): NewScheduledTask => ({
+  taskId,
+  ownerVisible: true,
+  state: waitingTask,
+  details: {
+    kind: "reminder",
+    promptInstructions: "Stretch",
+    trigger: { kind: "manual" },
+    metadata: { source: "test" },
+    ...(firedAt === undefined ? {} : { firedAt }),
+  },
+})
+
+it.effect(`Schedule store rejects non-finite timestamps and invalid state before persisting JSONB (spec/agent/schedule/triggers.md, "The run history keeps the last 100 records"; spec/agent/schedule/scheduledTasks.md, "Every change commits against the revision it read")`, effect () => {
+  const state = try scratch("schedule-store-integrity")
+  const { adapter } = try open(state.file("memory"), false)
+  try ensuring(effect {
+    const kept = triggerKeeping(adapter, "trigger-1", { details })
+    const morning = try triggerMachine(kept.load, kept.keep)
+    try morning.send(create)
+    try appendTriggerRun(adapter, "trigger-1", { startedAt: 100, finishedAt: 105, status: "RunSuccess", source: "RunNow" })
+
+    // 1. Non-finite run timestamps must be refused without poisoning schedule_trigger_runs
+    const nanRun = try exit(appendTriggerRun(adapter, "trigger-1", { startedAt: Number.NaN, finishedAt: 200, status: "RunSuccess", source: "RunNow" }))
+    const infRun = try exit(appendTriggerRun(adapter, "trigger-1", { startedAt: 200, finishedAt: Number.POSITIVE_INFINITY, status: "RunSuccess", source: "RunNow" }))
+    const nanMissed = try exit(appendTriggerRun(adapter, "trigger-1", { startedAt: 200, finishedAt: 205, status: "RunSkipped", source: "Scheduled", missedOccurrenceAt: Number.NaN }))
+    assert.isTrue(Exit.isFailure(nanRun))
+    assert.isTrue(Exit.isFailure(infRun))
+    assert.isTrue(Exit.isFailure(nanMissed))
+    const runs = try listTriggerRuns(adapter, "trigger-1")
+    assert.strictEqual(runs.length, 1)
+    assert.strictEqual(runs[0]?.startedAt, 100)
+
+    // 2. Non-finite Trigger state must be refused without poisoning schedule_triggers
+    const badTriggerKeeper = triggerKeeping(adapter, "trigger-1")
+    const seenTrigger = try badTriggerKeeper.load()
+    const badTriggerWrite = try exit(badTriggerKeeper.keep({ ...seenTrigger, nextAt: Number.NaN }))
+    assert.isTrue(Exit.isFailure(badTriggerWrite))
+    assert.strictEqual((try getTrigger(adapter, "trigger-1"))?.id, "trigger-1")
+    assert.strictEqual((try listTriggers(adapter)).length, 1)
+
+    // 3. Non-finite firedAt or invalid ScheduledTask state on insert must be refused without poisoning schedule_tasks
+    try createScheduledTask(adapter, newTask("task-valid"))
+    const badInsertFiredAt = try exit(createScheduledTask(adapter, newTask("task-nan", Number.NaN)))
+    const badInsertState = try exit(createScheduledTask(adapter, { ...newTask("task-bad-state"), state: { ...waitingTask, revision: Number.NaN } }))
+    assert.isTrue(Exit.isFailure(badInsertFiredAt))
+    assert.isTrue(Exit.isFailure(badInsertState))
+    assert.deepStrictEqual((try listScheduledTasks(adapter, { ownerVisibleOnly: true })).map((row) => row.taskId), ["task-valid"])
+
+    // 4. Non-finite firedAt on writeTask update must be refused without corrupting the existing row
+    const badTaskKeeper = scheduledTaskKeeping(adapter, "task-valid", (row) => ({ ...row, firedAt: Number.POSITIVE_INFINITY }))
+    const seenTask = try badTaskKeeper.load()
+    const badTaskWrite = try exit(badTaskKeeper.keep(seenTask))
+    assert.isTrue(Exit.isFailure(badTaskWrite))
+    assert.strictEqual((try getScheduledTask(adapter, "task-valid"))?.taskId, "task-valid")
+    assert.deepStrictEqual((try listScheduledTasks(adapter, { ownerVisibleOnly: true })).map((row) => row.taskId), ["task-valid"])
+  }, orDie(closed(adapter)))
+}, 120_000)
