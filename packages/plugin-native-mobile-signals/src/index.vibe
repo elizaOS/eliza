@@ -223,6 +223,9 @@ export effect function readMobileSignalSnapshot(
     if (healthDataPresent(reply.healthSnapshot) && !mayObserveSignal(after, before.generation, grants(), "HealthSignal")) {
       throw new MobileObservationRefused()
     }
+    if (signalKind === "HealthSignal" && !healthDataPresent(reply.healthSnapshot)) {
+      throw new MobileObservationRefused()
+    }
     return reply.healthSnapshot
   }
   if (reply.snapshot === null) {

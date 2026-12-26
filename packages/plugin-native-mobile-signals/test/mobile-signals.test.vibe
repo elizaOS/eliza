@@ -83,7 +83,7 @@ const screenTimeSignal: MobileSignalsHealthSnapshot = {
   observedAt: 5000,
 }
 
-function makeFakeSignalsPort(supported = true) {
+function makeFakeSignalsPort(supported = true, healthSnapshot: MobileSignalsHealthSnapshot = healthBase) {
   let listener: ((signal: MobileSignalsSignal) => void) | undefined
   let stops = 0
   let listenerRemoved = 0
@@ -108,7 +108,7 @@ function makeFakeSignalsPort(supported = true) {
       return { stopped: true }
     },
     async getSnapshot() {
-      return { supported, snapshot: deviceBattery, healthSnapshot: healthBase }
+      return { supported, snapshot: deviceBattery, healthSnapshot }
     },
     async scheduleBackgroundRefresh() {
       return { scheduled: false }
@@ -225,5 +225,29 @@ it.effect('Monitor lifecycle filters all 5 signal kinds by grant and protected-d
       stops: 1,
       listenerRemoved: 1,
     })
+  }
+})
+
+it.effect('A health snapshot with no permission and no readings is not returned as a valid sample (spec/nativeMobileSignals/index.md, "Story: Observe only the mobile signals I have authorized")', effect () => {
+  const emptyHealth: MobileSignalsHealthSnapshot = {
+    ...healthBase,
+    state: "idle",
+    permissions: { sleep: false, biometrics: false },
+    sleep: { available: false, isSleeping: false, asleepAt: null, awakeAt: null, durationMinutes: null, stage: null },
+    biometrics: { sampleAt: null, heartRateBpm: null, restingHeartRateBpm: null, heartRateVariabilityMs: null, respiratoryRate: null, bloodOxygenPercent: null },
+  }
+  const { port } = makeFakeSignalsPort(true, emptyHealth)
+  const grants: SignalGrants = {
+    deviceAllowed: true,
+    screenTimeAllowed: true,
+    healthAllowed: true,
+    protectedDataAvailable: true,
+  }
+  provide mobileSignalsMachine() {
+    const result = try Effect.scoped(effect {
+      try observeMobileSignals(() => grants, () => undefined, { emitInitial: false }, port)
+      return readMobileSignalSnapshot(() => grants, "HealthSignal", port) catch (error) => error instanceof MobileObservationRefused ? "empty-refused" : "other"
+    })
+    try equal(result, "empty-refused")
   }
 })
