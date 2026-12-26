@@ -124,10 +124,12 @@ describe(`Network calendar dates (spec/network/index.md, "A stated weekday or da
 
   it.effect(`A range starts in next week when the member says next week, and an end that does not come after its start is read again from the start (spec/network/index.md, "A stated weekday or day of the month is read on the member's own calendar")`, effect () => {
     const monday = "2026-10-12"
-    const texts = ["I'm away from next week Tuesday until Friday", "I'm away next week from Tuesday until Friday", "I'm away from Tuesday until Friday next week", "I'm away from Tuesday until Friday"]
+    const texts = ["I'm away from next week Tuesday until Friday", "I'm away next week from Tuesday until Friday", "I'm away from Tuesday until Friday next week", "I'm away from Tuesday until Friday", "I'm away between Tuesday and Friday", "I'm away between the 14th and the 20th", "I'm away between next week Tuesday and Friday"]
     try equal(texts.map((text) => stated(text, monday)), [
       ["I'm away from next week Tuesday until Friday", "2026-10-20", "2026-10-23"], ["I'm away next week from Tuesday until Friday", "2026-10-20", "2026-10-23"],
       ["I'm away from Tuesday until Friday next week", "2026-10-20", "2026-10-23"], ["I'm away from Tuesday until Friday", "2026-10-13", "2026-10-16"],
+      ["I'm away between Tuesday and Friday", "2026-10-13", "2026-10-16"], ["I'm away between the 14th and the 20th", "2026-10-14", "2026-10-20"],
+      ["I'm away between next week Tuesday and Friday", "2026-10-20", "2026-10-23"],
     ])
     try equal(stated("I'm away from next week Tuesday until Friday", "2026-10-14"), ["I'm away from next week Tuesday until Friday", "2026-10-20", "2026-10-23"])
   })
