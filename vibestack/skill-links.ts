@@ -219,6 +219,8 @@ export function linkProjectAgents(project: string, warn: (message: string) => vo
       }
     } else if (existing.isSymbolicLink() && claudeMdReads(project) === "elsewhere") {
       warn(`Preserved ${claudeFile}. Expected a link to AGENTS.md.`);
+    } else if (!existing.isFile() && !existing.isSymbolicLink()) {
+      warn(`Preserved ${claudeFile}. Expected a link to AGENTS.md.`);
     }
   }
 
