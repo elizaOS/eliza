@@ -1,0 +1,93 @@
+// spec/agentOrchestrator/lanesAndRouting.md, "Backend routing follows strict precedence while honoring operator allow-lists"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  assertSafeGitRemote,
+  extractRepositoryUrlFromText,
+  normalizeRepositoryInput,
+} from "../src/security.vibe"
+
+describe("repository identity parsing", () => {
+  it("extracts no repository from a longer path, prose pair, or date", () => {
+    assert.strictEqual(extractRepositoryUrlFromText("fix packages/plugin-github/src and report back"), undefined)
+    assert.strictEqual(extractRepositoryUrlFromText("decide yes/no and/or later"), undefined)
+    assert.strictEqual(extractRepositoryUrlFromText("ship it by 12/31 please"), undefined)
+    assert.strictEqual(extractRepositoryUrlFromText("fix src/index.ts in elizaOS/eliza"), "elizaOS/eliza")
+    assert.strictEqual(extractRepositoryUrlFromText("clone elizaOS/eliza please"), "elizaOS/eliza")
+  })
+
+  it("keeps a sentence period out of an extracted repository url", () => {
+    assert.strictEqual(
+      extractRepositoryUrlFromText("see https://github.com/elizaOS/eliza."),
+      "https://github.com/elizaOS/eliza",
+    )
+    assert.strictEqual(
+      extractRepositoryUrlFromText("see https://github.com/elizaOS/eliza/issues/123"),
+      "https://github.com/elizaOS/eliza",
+    )
+    assert.strictEqual(
+      extractRepositoryUrlFromText("see https://github.com/elizaOS/eliza.git"),
+      "https://github.com/elizaOS/eliza",
+    )
+  })
+
+  it("extracts the full GitLab subgroup path but only owner and repo elsewhere", () => {
+    assert.strictEqual(
+      extractRepositoryUrlFromText("see https://gitlab.com/group/sub/project"),
+      "https://gitlab.com/group/sub/project",
+    )
+    assert.strictEqual(
+      extractRepositoryUrlFromText("see https://gitlab.com/group/sub/deeper/project"),
+      "https://gitlab.com/group/sub/deeper/project",
+    )
+    assert.strictEqual(
+      extractRepositoryUrlFromText("see https://gitlab.com/group/sub/project/-/issues/123"),
+      "https://gitlab.com/group/sub/project",
+    )
+    assert.strictEqual(
+      extractRepositoryUrlFromText("see https://gitlab.com/group/sub/project.git"),
+      "https://gitlab.com/group/sub/project",
+    )
+    assert.strictEqual(
+      extractRepositoryUrlFromText("see https://github.com/elizaOS/eliza/issues/123"),
+      "https://github.com/elizaOS/eliza",
+    )
+    assert.strictEqual(
+      extractRepositoryUrlFromText("see https://bitbucket.org/workspace/repo/issues/1"),
+      "https://bitbucket.org/workspace/repo",
+    )
+  })
+
+  it("normalizes a .git suffix before a trailing slash", () => {
+    assert.strictEqual(normalizeRepositoryInput("elizaOS/eliza.git/")?.repo, "eliza")
+    assert.strictEqual(normalizeRepositoryInput("https://github.com/elizaOS/eliza.git/")?.repo, "eliza")
+    assert.deepStrictEqual(normalizeRepositoryInput("elizaOS/eliza"), {
+      owner: "elizaOS",
+      repo: "eliza",
+      url: "https://github.com/elizaOS/eliza",
+    })
+    assert.strictEqual(normalizeRepositoryInput("elizaOS/.github")?.repo, ".github")
+  })
+
+  it("refuses an owner no GitHub account can hold", () => {
+    assert.strictEqual(normalizeRepositoryInput("foo_bar/eliza"), undefined)
+    assert.strictEqual(normalizeRepositoryInput("-foo/eliza"), undefined)
+    assert.strictEqual(normalizeRepositoryInput("foo--bar/eliza"), undefined)
+  })
+
+  it.effect("accepts only a repository url as a git remote", () => effect {
+    const issueUrl = assertSafeGitRemote("https://github.com/elizaOS/eliza/issues/123?tab=x#frag") catch (err) => err._tag
+    const queryUrl = assertSafeGitRemote("https://github.com/elizaOS/eliza?x=1") catch (err) => err._tag
+    const dottedOwner = assertSafeGitRemote(".elizaOS/eliza") catch (err) => err._tag
+    const slug = try assertSafeGitRemote("elizaOS/eliza")
+    const gitUrl = try assertSafeGitRemote("https://github.com/elizaOS/eliza.git")
+    const gitlabSubgroup = try assertSafeGitRemote("https://gitlab.com/group/sub/project")
+    try Effect.try(() => {
+      assert.strictEqual(issueUrl, "UnsafeGitRemoteError")
+      assert.strictEqual(queryUrl, "UnsafeGitRemoteError")
+      assert.strictEqual(dottedOwner, "UnsafeGitRemoteError")
+      assert.strictEqual(slug, "https://github.com/elizaOS/eliza")
+      assert.strictEqual(gitUrl, "https://github.com/elizaOS/eliza.git")
+      assert.strictEqual(gitlabSubgroup, "https://gitlab.com/group/sub/project")
+    })
+  })
+})
