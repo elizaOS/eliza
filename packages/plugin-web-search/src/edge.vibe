@@ -203,9 +203,12 @@ module node {
     try {
       const parsed = JSON.parse(source.text) as Record<string, unknown>
       const title = typeof parsed.title === "string" ? compactText(parsed.title, 120) : undefined
+      const excerptTexts = Array.isArray(parsed.excerpts)
+        ? parsed.excerpts.filter((x): x is string => typeof x === "string" && x.trim() !== "")
+        : []
       const excerpt =
-        Array.isArray(parsed.excerpts) && typeof parsed.excerpts[0] === "string"
-          ? parsed.excerpts.filter((x): x is string => typeof x === "string").join(" ")
+        excerptTexts.length > 0
+          ? excerptTexts.join(" ")
           : typeof parsed.text === "string"
             ? parsed.text
             : typeof parsed.description === "string"
