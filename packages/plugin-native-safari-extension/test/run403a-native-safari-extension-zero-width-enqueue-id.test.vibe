@@ -1,0 +1,33 @@
+import { assert, describe, it } from "@effect/vitest"
+import { proposeManagedSafariAction } from "../src/bridge.vibe"
+
+describe("safari zero-width enqueue id", () => {
+  it.effect("queues the Safari action under the id its zero-width characters hide", effect () => {
+    const asked: string[] = []
+    const port = {
+      getStatus: async () => ({
+        ok: true, engine: "safari", passiveCaptureEnabled: true, overlayPillEnabled: false,
+        allowedDomains: ["example.com"], blockedDomains: [], activeTabUrl: null,
+        activeTabTitle: null, capturedCount: 0,
+      }),
+      enqueueAction: async (input: { id: string }) => { asked.push(input.id); return { ok: true, id: "safari-\u200b\u2066\u2069\u206a\ufe0faction-1" } },
+    }
+    const queued = try proposeManagedSafariAction({
+      id: "safari-\u2066action-1", kind: "navigate", targetDomain: "example.com",
+      reason: "Open the example page", approvedByOwner: false,
+    } as never, port as never)
+    const invisibleReply = {
+      ...port,
+      enqueueAction: async (input: { id: string }) => { asked.push(input.id); return { ok: true, id: "\u200b\u2066" } },
+    }
+    const fallback = try proposeManagedSafariAction({
+      id: "safari-action-2", kind: "navigate", targetDomain: "example.com",
+      reason: "Open the example page", approvedByOwner: false,
+    } as never, invisibleReply as never)
+    try Effect.try(() => {
+      assert.strictEqual(queued.id, "safari-action-1")
+      assert.strictEqual(fallback.id, "safari-action-2")
+      assert.deepStrictEqual(asked, ["safari-action-1", "safari-action-2"])
+    })
+  })
+})

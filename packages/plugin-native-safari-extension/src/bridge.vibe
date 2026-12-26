@@ -194,7 +194,14 @@ export effect function proposeManagedSafariAction(action: SafariActionPayload, p
     })
   }
   const nowMs = try Clock.currentTimeMillis
-  const actionId = action.id !== undefined ? action.id.trim() : `safari-action-${nowMs}`
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const actionId = action.id !== undefined ? action.id.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim() : `safari-action-${nowMs}`
+  if (actionId === "") {
+    throw new SafariActionRefused({
+      reason: "A non-empty Safari action identifier is required when provided.",
+      domain: access.domain || action.targetDomain,
+    })
+  }
   const gate = try Machine
   gate.send({
     type: "proposeAction",
@@ -216,9 +223,13 @@ export effect function proposeManagedSafariAction(action: SafariActionPayload, p
     reason,
     approvedByOwner: false,
   }))
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const queuedId = queued.id.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
   return {
     ok: queued.ok,
-    id: queued.id,
+    // A reply id with no visible content names nothing an approval can use;
+    // fall back to the id actually sent, which the port queued under.
+    id: queuedId === "" ? actionId : queuedId,
     targetDomain: access.domain,
     approvedByOwner: false as const,
   }
