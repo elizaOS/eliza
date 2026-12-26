@@ -1,0 +1,14 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { WebPageWire } from "../src/wire.schema.vibe"
+
+it("no Telegram web page preview is shown carrying a url that is not http or https", () => {
+  const decode = Schema.decodeUnknownOption(WebPageWire)
+  assert.isTrue(Option.isNone(decode({ url: "javascript:alert(1)" })))
+  assert.isTrue(Option.isNone(decode({ url: "tg://resolve?domain=durov" })))
+  assert.isTrue(Option.isNone(decode({ url: "ftp://example.com/file" })))
+  assert.isTrue(Option.isNone(decode({ url: " https://example.com/page" })))
+  assert.isTrue(Option.isNone(decode({ url: "https://" })))
+  assert.isTrue(Option.isSome(decode({ url: "https://example.com/page" })))
+  assert.isTrue(Option.isSome(decode({ url: "http://example.com/page", displayUrl: "example.com/page", title: "Page" })))
+})
