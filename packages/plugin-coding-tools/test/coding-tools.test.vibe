@@ -38,8 +38,10 @@ import {
   isCodingWebSearchEnabled,
   isForbiddenCommand,
   parseKeylessSearchResponse,
+  persistShellOutputArtifact,
   readAction,
   redactShellText,
+  renewShellOutputArtifactLease,
   shellAction,
   shellHistoryProvider,
   shellVerificationReceipt,
@@ -2781,4 +2783,18 @@ it.effect('A ripgrep fallback search honours a path glob against the path relati
     assert.notMatch(bareStar.stdout, /other\.txt/)
   })
   try tryPromise(() => removeDir(root))
+})
+
+it.effect('A shell output artifact with a non-finite ttl still expires on the default lease (spec/codingTools/shellSession.md, "Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts")', effect () => {
+  const runtime = {}
+  const now = 1_700_000_000_000
+  const nanArtifact = try tryPromise(() => persistShellOutputArtifact({ runtime, conversationId: "ttl-check", stdout: "out", stderr: "", ttlMs: Number.NaN, now }))
+  const infiniteArtifact = try tryPromise(() => persistShellOutputArtifact({ runtime, conversationId: "ttl-check", stdout: "out", stderr: "", ttlMs: Number.POSITIVE_INFINITY, now }))
+  const renewed = renewShellOutputArtifactLease({ runtime, conversationId: "ttl-check", handle: nanArtifact.handle, ttlMs: Number.NaN, now })
+  try Effect.try(() => {
+    assert.strictEqual(nanArtifact.expiresAt, now + 30 * 60_000)
+    assert.strictEqual(infiniteArtifact.expiresAt, now + 30 * 60_000)
+    assert.deepStrictEqual(renewed, { ok: true, expiresAt: now + 30 * 60_000 })
+  })
+  try tryPromise(() => Promise.all([nanArtifact, infiniteArtifact].map((artifact) => deleteShellOutputArtifact({ runtime, conversationId: "ttl-check", handle: artifact.handle }))))
 })
