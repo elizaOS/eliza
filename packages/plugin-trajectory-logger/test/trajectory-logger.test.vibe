@@ -47,7 +47,7 @@ it.effect(`Capture a full turn across HANDLE, PLAN, ACTION, and EVALUATE phases 
     assert.strictEqual(body.groups.PlanPhase.length, 1)
   })
 
-  service.completeStep(runId, stepId, { actionName: "TODO", success: true }, 1.0)
+  service.completeStep(runId, stepId, { actionName: "TODO", success: true, parameters: { todoId: 7 }, result: { ok: true } }, 1.0)
   service.annotateStep({ trajectoryId: runId, stepId, evaluatorName: "reflection" })
   try tryPromise(() => service.endTrajectory(runId, "completed"))
 
@@ -61,7 +61,9 @@ it.effect(`Capture a full turn across HANDLE, PLAN, ACTION, and EVALUATE phases 
     assert.strictEqual(payload.inspection.status.evaluating, "PhaseDone")
     assert.strictEqual(payload.inspection.groups.ActionPhase.length, 1)
     assert.strictEqual(payload.inspection.groups.EvaluatePhase.length, 1)
-    assert.strictEqual(trajectoryLoggerPlugin.name, "@elizaos/plugin-trajectory-logger")
+    assert.deepStrictEqual(service.getDetail(runId)?.steps[0]?.action?.parameters, { todoId: 7 })
+      assert.deepStrictEqual(service.getDetail(runId)?.steps[0]?.action?.result, { ok: true })
+      assert.strictEqual(trajectoryLoggerPlugin.name, "@elizaos/plugin-trajectory-logger")
   })
 })
 
