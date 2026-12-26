@@ -1,0 +1,19 @@
+// spec/os/android/wifi.md, "A scan offers one row per disclosed network name, the strongest usable one"
+import { assert, it } from "@effect/vitest"
+import { wifiClient } from "../../src/bridges/wifi.vibe"
+import type { WiFiPlugin } from "../../src/bridges/definitions/wifi.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no connectivity is reported on a network named only with spaces", () => effect {
+  let reply: unknown
+  const wifi = wifiClient({ getConnectivity: async () => reply } as unknown as WiFiPlugin)
+  reply = { online: true, validated: true, captivePortal: false, ssid: "   " }
+  assert.strictEqual(try promise(() => failureOf(wifi.getConnectivity())), "MalformedReply")
+  reply = { online: true, validated: true, captivePortal: false, ssid: "Home" }
+  assert.strictEqual((try promise(() => wifi.getConnectivity())).ssid, "Home")
+  reply = { online: true, validated: true, captivePortal: false, ssid: "" }
+  assert.strictEqual((try promise(() => wifi.getConnectivity())).ssid, null)
+  reply = { online: false, validated: false, captivePortal: false, ssid: null }
+  assert.strictEqual((try promise(() => wifi.getConnectivity())).ssid, null)
+})
