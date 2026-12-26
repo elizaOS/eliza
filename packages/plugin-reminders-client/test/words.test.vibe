@@ -1,0 +1,67 @@
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder"
+import { describe, expect, it } from "@effect/vitest"
+import { refusalReason } from "../src/client.vibe"
+import { readReminderConflictCode } from "../src/words.vibe"
+
+describe("One reader for reminder conflict codes", () => {
+  it("reads a conflict code however it is written", () => {
+    for (const [value, expected] of [
+      ["scheduled_task_kept", "scheduled_task_kept"],
+      ["Scheduled_Task_Kept", "scheduled_task_kept"],
+      ["scheduled-task-kept", "scheduled_task_kept"],
+      ["scheduled task kept", "scheduled_task_kept"],
+      [" scheduled_task_kept ", "scheduled_task_kept"],
+      ["scheduled_task_not_made", "scheduled_task_not_made"],
+      ["SCHEDULED_TASK_NOT_MADE", "scheduled_task_not_made"],
+      ["scheduledTaskNotMade", "scheduled_task_not_made"],
+      ["\"scheduled_task_not_made\"", "scheduled_task_not_made"],
+      ["reminder_id_exists", "reminder_id_exists"],
+      ["Reminder_Id_Exists", "reminder_id_exists"],
+      ["reminder id exists", "reminder_id_exists"],
+      ["reminder-id-exists.", "reminder_id_exists"],
+      ["reminder_list_id_exists", "reminder_list_id_exists"],
+      ["ReminderListIdExists", "reminder_list_id_exists"],
+      ["reminder list id exists", "reminder_list_id_exists"],
+      ["ｒｅｍｉｎｄｅｒ＿ｌｉｓｔ＿ｉｄ＿ｅｘｉｓｔｓ", "reminder_list_id_exists"],
+    ] as const) {
+      expect(readReminderConflictCode(value), value).toBe(expected)
+    }
+    // No synonym or plural is widened in and a negated, unknown
+    // or inherited-record word still names nothing, so it still
+    // reads as "stale" exactly as before.
+    for (const value of [
+      "task_kept",
+      "reminder_exists",
+      "scheduled_tasks_kept",
+      "not_scheduled_task_kept",
+      "reminder_revision_changed",
+      "constructor",
+      "toString",
+      "__proto__",
+      "",
+      " ",
+      undefined,
+      null,
+      3,
+    ]) {
+      expect(readReminderConflictCode(value), String(value)).toBeNull()
+    }
+  })
+
+  it("names the folded conflict reason only at 409", () => {
+    expect(refusalReason(409, "scheduled_task_kept")).toBe("taskKept")
+    expect(refusalReason(409, "Scheduled-Task-Kept")).toBe("taskKept")
+    expect(refusalReason(409, "scheduled task not made")).toBe("taskNotMade")
+    expect(refusalReason(409, "Reminder_Id_Exists")).toBe("exists")
+    expect(refusalReason(409, "reminder list id exists")).toBe("exists")
+    expect(refusalReason(409, "reminder_revision_changed")).toBe("stale")
+    expect(refusalReason(409, "constructor")).toBe("stale")
+    // The status numbers that gate the reader stay exact: a
+    // folded conflict code at another status still reads as
+    // that status's reason, exactly as before.
+    expect(refusalReason(404, "Scheduled_Task_Kept")).toBe("missing")
+    expect(refusalReason(400, "scheduled-task-kept")).toBe("invalid")
+    expect(refusalReason(503, "reminder id exists")).toBe("unavailable")
+    expect(refusalReason(500, "reminder_list_id_exists")).toBe("refused")
+  })
+})
