@@ -170,9 +170,13 @@ export effect function createScanDocument(options: ScanDocumentOptions = {}) {
   }
 
   effect function remove(index: number): ScanPage!ScanDocumentRefused {
-    const before = try Ref.get(pages)
-    try edit((current) => (index >= 0 && index < current.length ? current.filter((_, at) => at !== index) : undefined))
-    return before[index] as ScanPage
+    let removed: ScanPage | undefined
+    try edit((current) => {
+      if (index < 0 || index >= current.length) return undefined
+      removed = current[index]
+      return current.filter((_, at) => at !== index)
+    })
+    return removed as ScanPage
   }
 
   effect function setTextLayers(layers: readonly (readonly ScanTextLine[] | null)[]) {
