@@ -94,7 +94,10 @@ module edge {
     if (first === undefined) return undefined
     const endMinute = minute(end)
     const start = sameHalf === undefined ? minute(first) : startWithTrailingMeridiem(minute(first), endMinute)
-    const minutes = endMinute - start
+    const explicitEnds = (meridiem.test(rawStart) && endMeridiem !== undefined)
+      || (/^\d{1,2}:\d{2}$/.test(rawStart) && /^\d{1,2}:\d{2}$/.test(rawEnd))
+    const span = endMinute - start
+    const minutes = span < 0 && explicitEnds ? span + 1440 : span
     if (minutes < 15 || minutes > 1440) return undefined
     const time = `${pad(Math.floor(start / 60))}:${pad(start % 60)}`
     return sameHalf === undefined ? { time, minutes } : { time, minutes, inferredStartMeridiem: start >= 720 ? "PM" : "AM" }
