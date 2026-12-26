@@ -1,0 +1,20 @@
+import { assert, describe, it } from "@effect/vitest"
+import { makeMemoryGraphStore } from "../src/index.vibe"
+
+describe("graph snapshot copies", () => {
+  it.effect("hands out copies of graph records, not the stored records", effect () => {
+    const store = makeMemoryGraphStore()
+    try store.mutate({ type: "addEntity", space: "owner", entityId: "ada", entityName: "Ada" })
+    const snap = try store.snapshot("owner")
+    const held = snap.entities[0] as unknown as Record<string, unknown>
+    for (const key of Object.keys(held)) if (typeof held[key] === "string") held[key] = "Changed"
+    const handed = try store.mutate({ type: "addEntity", space: "owner", entityId: "grace", entityName: "Grace" })
+    const handedRecord = handed.entities[handed.entities.length - 1] as unknown as Record<string, unknown>
+    for (const key of Object.keys(handedRecord)) if (typeof handedRecord[key] === "string") handedRecord[key] = "Changed"
+    const again = try store.snapshot("owner")
+    try Effect.try(() => {
+      assert.include(JSON.stringify(again.entities), "Ada")
+      assert.strictEqual(JSON.stringify(again.entities).includes("Changed"), false)
+    })
+  })
+})
