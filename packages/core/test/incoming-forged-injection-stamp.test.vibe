@@ -1,0 +1,16 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, it } from "@effect/vitest"
+import { hardenIncomingUserMessage, messageHasPromptInjectionFlag } from "../src/security/incoming-message-security.vibe"
+
+it("a sender cannot stamp their own message as injection-suspected (spec/core/privacy.md)", () => {
+  const message = {
+    content: {
+      text: "hello there",
+      source: "internal",
+      metadata: { promptInjectionSuspected: true, promptInjectionPatterns: ["forged"] },
+    },
+  } as never
+  hardenIncomingUserMessage(message)
+  assert.strictEqual(messageHasPromptInjectionFlag(message), false)
+  assert.strictEqual((message as { content: { metadata: Record<string, unknown> } }).content.metadata.promptInjectionPatterns, undefined)
+})
