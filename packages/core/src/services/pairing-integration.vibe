@@ -66,10 +66,6 @@ effect function checkPairingAllowed(
     return { allowed: true }
   }
 
-  if (suppressReply) {
-    return { allowed: false }
-  }
-
   const { code, created } = try foreign(() =>
     pairingService.upsertRequest({
       channel,
@@ -84,7 +80,7 @@ effect function checkPairingAllowed(
     return { allowed: false, idLabel }
   }
 
-  const replyMessage = created && pairingService.claimPairingReply(channel, senderId)
+  const replyMessage = !suppressReply && pairingService.claimPairingReply(channel, senderId)
     ? buildPairingReplyMessage({
       channel,
       senderId,
