@@ -34,13 +34,21 @@ effect function heldGrants(tx: Tx, organizationId: string): (HeldGrant[] | undef
   for (const row of rows) {
     const planKey = parsePlanKey(row.plan_key)
     const grantId = toText(row.id)
-    if (planKey === undefined || grantId === undefined) return undefined
+    const startsAt = toInt(row.effective_from)
+    const endsAtMs = row.effective_until === null ? undefined : toInt(row.effective_until)
+    if (
+      planKey === undefined ||
+      grantId === undefined ||
+      grantId === "" ||
+      !Number.isSafeInteger(startsAt) ||
+      (endsAtMs !== undefined && !Number.isSafeInteger(endsAtMs))
+    ) return undefined
     grants.push({
       planKey,
       sponsoredInference: row.sponsored_inference === true,
       grant: {
-        grantId, organizationId, idempotencyKey: toText(row.idempotency_key) ?? "", startsAt: toInt(row.effective_from),
-        ends: row.effective_until === null ? { tag: "NeverEnds" } : { tag: "EndsAt", endsAtMs: toInt(row.effective_until) },
+        grantId, organizationId, idempotencyKey: toText(row.idempotency_key) ?? "", startsAt,
+        ends: endsAtMs === undefined ? { tag: "NeverEnds" } : { tag: "EndsAt", endsAtMs },
         standing: { tag: "InForce" }
       }
     })
@@ -107,9 +115,12 @@ export effect function laneFor(tx: Tx, organizationId: string, serviceKind: Mete
 }
 
 export effect function readLatestPeriod(tx: Tx, organizationId: string, now: number): { readonly key: string | undefined; readonly period: Period }!(StoreFailure | RowCorrupt) {
-  const key = toText((try tx.query(
+  const row = (try tx.query(
     "SELECT key FROM allowance_periods WHERE organization_id = $1 ORDER BY (status = 'open' AND period_start <= $2 AND $2 < period_end) DESC, period_end DESC, key LIMIT 1",
     [organizationId, now]
-  ))[0]?.key)
-  return { key, period: key === undefined ? unopenedPeriod : (try loadRow(tx, periodRows, key, false)).state }
+  ))[0]
+  if (row === undefined) return { key: undefined, period: unopenedPeriod }
+  const key = toText(row.key)
+  if (key === undefined || key === "") throw new RowCorrupt({ table: "allowance_periods", key: organizationId, cause: "unreadable allowance period key" })
+  return { key, period: (try loadRow(tx, periodRows, key, false)).state }
 }
