@@ -1,0 +1,187 @@
+// spec/core/authorization.md, "Story: Read only the authorized records"; spec/core/authorization.md, "Memory and artifact scopes enforce their distinct access rules"
+import { assert, describe, it } from "@effect/vitest"
+import { parseEgressDisclosureSubject } from "../src/access-control/audience-egress.vibe"
+import {
+  readDisclosureEntityIdWord,
+  readDisclosureScopeWord,
+  readShareGrantWords,
+} from "../src/access-control/disclosure-subject-words.vibe"
+import {
+  isMemoryScope,
+  parseShareGrantList,
+} from "../src/access-control/memory-scope.vibe"
+
+const OWNER = "aaaaaaaa-1111-4111-8111-111111111111"
+const VIEWER = "bbbbbbbb-2222-4222-8222-222222222222"
+
+describe("disclosure subject words", () => {
+  it("reads a clean subject and grant list exactly as before", () => {
+    assert.deepStrictEqual(
+      parseEgressDisclosureSubject({
+        scope: "room",
+        scopedEntityId: OWNER,
+        grants: [
+          { entityId: VIEWER, mode: "redacted", grantedBy: OWNER, grantedAtMs: 1000 },
+        ],
+      }),
+      {
+        scope: "room",
+        scopedEntityId: OWNER,
+        grants: [
+          { entityId: VIEWER, mode: "redacted", grantedBy: OWNER, grantedAtMs: 1000 },
+        ],
+      },
+    )
+    assert.strictEqual(parseEgressDisclosureSubject(null), undefined)
+    assert.strictEqual(parseEgressDisclosureSubject(undefined), undefined)
+    assert.deepStrictEqual(parseEgressDisclosureSubject("global"), {
+      scope: "owner-private",
+    })
+    assert.strictEqual(isMemoryScope("shared"), true)
+    assert.strictEqual(readDisclosureScopeWord("agent-private"), "agent-private")
+  })
+
+  it("keeps granting scope and mode words exact-literal", () => {
+    for (const scope of [" global ", "GLOBAL", "global\u200b", "owner_private", "", 7, null]) {
+      assert.deepStrictEqual(parseEgressDisclosureSubject({ scope }), {
+        scope: "owner-private",
+      })
+      assert.strictEqual(isMemoryScope(scope), false)
+    }
+    for (const mode of [" Full ", "FULL", "full\u200b", "none", "", 1, null]) {
+      assert.deepStrictEqual(parseShareGrantList([{ entityId: VIEWER, mode }]), [])
+    }
+  })
+
+  it("reads entity ids canonical and refuses respelled ids", () => {
+    assert.strictEqual(readDisclosureEntityIdWord(OWNER.toUpperCase()), OWNER)
+    assert.deepStrictEqual(
+      parseEgressDisclosureSubject({
+        scope: "room",
+        scopedEntityId: OWNER.toUpperCase(),
+        grants: [{ entityId: VIEWER.toUpperCase(), mode: "full", grantedBy: OWNER.toUpperCase() }],
+      }),
+      {
+        scope: "room",
+        scopedEntityId: OWNER,
+        grants: [{ entityId: VIEWER, mode: "full", grantedBy: OWNER }],
+      },
+    )
+    for (const id of [` ${OWNER} `, `${OWNER}\u200b`, "not-a-uuid", "", 7, null]) {
+      assert.strictEqual(readDisclosureEntityIdWord(id), undefined)
+    }
+  })
+
+  it("believes no inherited, array or accessor subject or grant", () => {
+    assert.deepStrictEqual(
+      parseEgressDisclosureSubject(
+        Object.create({ scope: "global", grants: [{ entityId: VIEWER, mode: "full" }] }),
+      ),
+      { scope: "owner-private" },
+    )
+    const arraySubject: unknown[] & Record<string, unknown> = []
+    arraySubject.scope = "global"
+    arraySubject.grants = [{ entityId: VIEWER, mode: "full" }]
+    assert.deepStrictEqual(parseEgressDisclosureSubject(arraySubject), {
+      scope: "owner-private",
+    })
+    assert.deepStrictEqual(
+      parseShareGrantList([Object.create({ entityId: VIEWER, mode: "full" })]),
+      [],
+    )
+    const arrayGrant: unknown[] & Record<string, unknown> = []
+    arrayGrant.entityId = VIEWER
+    arrayGrant.mode = "full"
+    assert.deepStrictEqual(parseShareGrantList([arrayGrant]), [])
+    assert.deepStrictEqual(
+      parseEgressDisclosureSubject({
+        get scope() {
+          throw new Error("boom")
+        },
+        grants: [{ entityId: VIEWER, mode: "full" }],
+      }),
+      {
+        scope: "owner-private",
+        grants: [{ entityId: VIEWER, mode: "full" }],
+      },
+    )
+  })
+
+  it("reads each grant field once and never crashes on junk", () => {
+    let modeReads = 0
+    const flip = {
+      entityId: VIEWER,
+      get mode() {
+        modeReads += 1
+        return modeReads === 1 ? "full" : "redacted"
+      },
+    }
+    assert.deepStrictEqual(parseShareGrantList([flip]), [])
+    const evil: unknown[] = [{ entityId: VIEWER, mode: "full" }]
+    Object.defineProperty(evil, "1", {
+      get() {
+        throw new Error("boom")
+      },
+    })
+    evil.length = 2
+    assert.deepStrictEqual(parseShareGrantList(evil), [
+      { entityId: VIEWER, mode: "full" },
+    ])
+    assert.deepStrictEqual(parseShareGrantList("grants"), [])
+    assert.deepStrictEqual(parseShareGrantList(null), [])
+    assert.deepStrictEqual(readShareGrantWords([null, 7, "x", {}]), [])
+  })
+
+  it("grants each entity once at the most restrictive mode named", () => {
+    const expected = [{ entityId: VIEWER, mode: "redacted", grantedBy: OWNER }]
+    assert.deepStrictEqual(
+      parseShareGrantList([
+        { entityId: VIEWER, mode: "full", grantedBy: OWNER },
+        { entityId: VIEWER.toUpperCase(), mode: "redacted" },
+      ]),
+      expected,
+    )
+    assert.deepStrictEqual(
+      parseShareGrantList([
+        { entityId: VIEWER, mode: "redacted" },
+        { entityId: VIEWER, mode: "full", grantedBy: OWNER },
+      ]),
+      expected,
+    )
+    assert.deepStrictEqual(
+      parseShareGrantList([
+        { entityId: VIEWER, mode: "full" },
+        { entityId: OWNER, mode: "full" },
+      ]),
+      [
+        { entityId: VIEWER, mode: "full" },
+        { entityId: OWNER, mode: "full" },
+      ],
+    )
+  })
+
+  it("keeps only grant times that are times", () => {
+    assert.deepStrictEqual(
+      parseShareGrantList([{ entityId: VIEWER, mode: "full", grantedAtMs: 0 }]),
+      [{ entityId: VIEWER, mode: "full", grantedAtMs: 0 }],
+    )
+    for (const grantedAtMs of [Number.NaN, Number.POSITIVE_INFINITY, -5, "1000", null]) {
+      assert.deepStrictEqual(
+        parseShareGrantList([{ entityId: VIEWER, mode: "full", grantedAtMs }]),
+        [{ entityId: VIEWER, mode: "full" }],
+      )
+    }
+  })
+
+  it("reads no partial prefix of an over-long grant list", () => {
+    const grants = Array.from({ length: 10_001 }, () => ({
+      entityId: VIEWER,
+      mode: "full",
+    }))
+    assert.deepStrictEqual(parseShareGrantList(grants), [])
+    assert.deepStrictEqual(
+      parseEgressDisclosureSubject({ scope: "shared", grants }),
+      { scope: "shared" },
+    )
+  })
+})
