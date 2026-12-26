@@ -3,6 +3,7 @@ import type { Action, ActionResult, HandlerCallback, IAgentRuntime, Memory, Prov
 import { ElizaError, resolveActionGateFailure } from "@elizaos/core"
 import { canConsumeChallenge, canIssueChallenge, consumeChallenge, initial as initialShellSession, issueChallenge, type ShellSession, type StdinTarget } from "../../gen/codingTools__shellSession.effect.vibe"
 import { finalLineEnding, successActionResult } from "./format.vibe"
+import { readCodingConfirmationWord, readCodingIdentifierWord } from "../identifier-words.vibe"
 
 export function gatedCodingAction(action: Action): Action {
   const handle = action.handler
@@ -1195,7 +1196,7 @@ export function destructiveCommandDigest(command: string): string {
 }
 
 export function confirmationFrom(message: Memory): string | undefined {
-  return /^confirm (ct_confirm_[A-Za-z0-9_-]{24})$/.exec(message.content.text?.trim() ?? "")?.[1]
+  return readCodingConfirmationWord(message.content.text ?? "")
 }
 
 export function confirmationNote(runtime: IAgentRuntime, message: Memory, tool: "SHELL" | "WORKTREE"): string | undefined {
@@ -1254,7 +1255,7 @@ export function verifyAndConsumeDestructiveChallenge(args: {
 }): { readonly ok: true } | { readonly ok: false; readonly message: string } {
   const now = args.now ?? Date.now()
   const entries = challengeMapFor(args.runtime)
-  const entry = entries.get(args.token)
+  const entry = readCodingIdentifierWord(args.token) === undefined ? undefined : entries.get(args.token)
   if (!entry) return { ok: false, message: "invalid or already consumed confirmation challenge" }
   if (entry.expiresAt <= now) {
     entries.delete(args.token)

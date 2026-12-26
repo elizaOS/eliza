@@ -3,6 +3,7 @@ import { truncateWellFormed } from "@elizaos/core"
 import { canReadArtifactPage, createArtifact, initial as initialShellSession } from "../../gen/codingTools__shellSession.effect.vibe"
 import { isProtectedSegment, newUuid, sha256Hex } from "./security.vibe"
 import { lineCount } from "./format.vibe"
+import { readCodingIdentifierWord } from "../identifier-words.vibe"
 
 module node {
   import * as fs from "node:fs/promises"
@@ -163,7 +164,7 @@ export function resolveFileReadReference(input: {
   readonly conversationId: string
   readonly token: string
 }): FileReadReferenceEntry | undefined {
-  if (!/^file:[a-f0-9]{64}$/.test(input.token)) return undefined
+  if (readCodingIdentifierWord(input.token) === undefined || readCodingIdentifierWord(input.conversationId) === undefined || !/^file:[a-f0-9]{64}$/.test(input.token)) return undefined
   const entry = outputScope(input.runtime).refs.get(input.token)
   if (!entry || entry.conversationId !== input.conversationId) return undefined
   return entry
@@ -282,7 +283,7 @@ export async function readShellOutputArtifactPage(options: {
 }): Promise<{ readonly ok: true; readonly page: ShellOutputArtifactPage } | { readonly ok: false; readonly message: string }> {
   const now = options.now ?? Date.now()
   const artifactRegistry = outputScope(options.runtime).artifacts
-  const artifact = artifactRegistry.get(options.handle)
+  const artifact = readCodingIdentifierWord(options.handle) === undefined || readCodingIdentifierWord(options.conversationId) === undefined ? undefined : artifactRegistry.get(options.handle)
   if (!artifact || artifact.conversationId !== options.conversationId || !options.handle.startsWith(`${options.kind ?? "shell"}_`)) {
     return { ok: false, message: `unknown shell output artifact handle: ${options.handle}` }
   }
@@ -337,7 +338,7 @@ export function renewShellOutputArtifactLease(options: {
 }): { readonly ok: true; readonly expiresAt: number } | { readonly ok: false; readonly message: string } {
   const now = options.now ?? Date.now()
   const artifactRegistry = outputScope(options.runtime).artifacts
-  const artifact = artifactRegistry.get(options.handle)
+  const artifact = readCodingIdentifierWord(options.handle) === undefined || readCodingIdentifierWord(options.conversationId) === undefined ? undefined : artifactRegistry.get(options.handle)
   if (!artifact || artifact.conversationId !== options.conversationId || artifact.expiresAt <= now) {
     return { ok: false, message: `artifact unavailable: ${options.handle}` }
   }
@@ -352,7 +353,7 @@ export async function deleteShellOutputArtifact(options: {
   readonly handle: string
 }): Promise<boolean> {
   const artifactRegistry = outputScope(options.runtime).artifacts
-  const artifact = artifactRegistry.get(options.handle)
+  const artifact = readCodingIdentifierWord(options.handle) === undefined || readCodingIdentifierWord(options.conversationId) === undefined ? undefined : artifactRegistry.get(options.handle)
   if (!artifact || artifact.conversationId !== options.conversationId) return false
   artifactRegistry.delete(options.handle)
   await removeArtifactDir(artifact.directory)

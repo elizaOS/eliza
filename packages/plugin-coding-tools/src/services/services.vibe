@@ -1,6 +1,7 @@
 // spec/codingTools/index.md, "Sandbox path policy blocks sensitive locations, pseudo-descriptors, and escapes outside configured roots"; spec/codingTools/fileSession.md, "Reading a file records its current revision and binds a resumable reference"; spec/codingTools/shellSession.md, "Background shell sessions enforce concurrency caps and monotone incremental output polling"; spec/codingTools/worktree.md, "Entering and exiting a worktree keeps the directory stack and dynamic sandbox roots in lockstep"
 import { Service, serviceContractKey, serviceOf, truncateWellFormed, type IAgentRuntime } from "@elizaos/core"
 import { Option, Schema } from "effect"
+import { readCodingIdentifierWord, readCodingLabelWord } from "../identifier-words.vibe"
 import { mayEditFile, mayReadFile, pathAllowed, type WorkspaceAccess } from "../../gen/codingTools.effect.vibe"
 import {
   canContinueRead,
@@ -845,8 +846,8 @@ export function resolveInputPath(
   conversationId: string | undefined,
   rawPath: string,
 ): ToolResult<string> {
-  const trimmed = rawPath.trim()
-  if (trimmed.length === 0) return failure("missing_param", "path is empty")
+  const trimmed = readCodingLabelWord(rawPath)
+  if (trimmed === undefined) return failure(rawPath.trim().length === 0 ? "missing_param" : "invalid_param", rawPath.trim().length === 0 ? "path is empty" : "path contains a refused character")
   const expanded = expandHome(trimmed)
   if (isUncPath(expanded)) return failure("path_blocked", "UNC paths are not allowed")
   if (isAbsolutePath(expanded)) return success(pathResolve(expanded))
@@ -1259,7 +1260,7 @@ export class BackgroundShellService extends Service {
     conversationId: string,
     handle: string,
   ): { readonly ok: true; readonly session: InternalBgSession } | { readonly ok: false; readonly message: string } {
-    const session = this.sessions.get(handle)
+    const session = readCodingIdentifierWord(handle) === undefined || readCodingIdentifierWord(conversationId) === undefined ? undefined : this.sessions.get(handle)
     if (!session || session.conversationId !== conversationId) {
       return { ok: false, message: `unknown background session handle: ${handle}` }
     }
@@ -1394,7 +1395,7 @@ export class ExecApprovalService extends Service {
   }
 
   addAllowlistEntry(pattern: string): ExecAllowlistEntry {
-    const trimmed = pattern.trim()
+    const trimmed = readCodingLabelWord(pattern) ?? pattern
     const existing = this.allowlist.find((entry) => entry.pattern === trimmed)
     if (existing) return existing
     const entry = ExecEntry.make({ id: newUuid(), pattern: trimmed, addedAt: Date.now() })
@@ -1411,7 +1412,8 @@ export class ExecApprovalService extends Service {
     const executable = (tokens[0] ?? "").split("/").pop() ?? ""
     const args = tokens.slice(1)
     const safeBin = tokens[0] === executable && DEFAULT_SAFE_BINS.includes(executable) && !/[;&|<>$`\r\n]/.test(command)
-    const allowlisted = tokens.length > 0 && this.allowlist.some((entry) => command.trim() === entry.pattern)
+    const commandWord = readCodingLabelWord(command)
+    const allowlisted = tokens.length > 0 && commandWord !== undefined && this.allowlist.some((entry) => commandWord === entry.pattern)
     return { executable, args, safeBin, allowlisted }
   }
 

@@ -25,6 +25,7 @@ import {
   type WriteToolInput,
 } from "../../gen/codingTools__fileSession.effect.vibe"
 import { persistShellOutputArtifact, publishFileReadReference, readShellOutputArtifactPage, resolveFileReadReference } from "../lib/artifacts.vibe"
+import { readCodingIdentifierWord } from "../identifier-words.vibe"
 import {
   DEFAULT_OUTPUT_MAX_BYTES,
   DEFAULT_OUTPUT_MAX_LINES,
@@ -172,7 +173,7 @@ module node {
 import { readDirEntriesNode, readUtf8CheckedNode, walkFilesForGlobNode, writeAtomicUtf8Node } from node
 
 function conversationIdOf(message: Memory): string | undefined {
-  return message.roomId !== undefined && message.roomId !== null ? String(message.roomId) : undefined
+  return message.roomId !== undefined && message.roomId !== null ? readCodingIdentifierWord(String(message.roomId)) : undefined
 }
 
 function findMatchingBrace(pattern: string, openIndex: number): number {
@@ -327,6 +328,9 @@ async function performSingleRead(params: {
 }): Promise<{ readonly ok: true; readonly value: SingleReadResult } | { readonly ok: false; readonly result: ActionResult }> {
   let targetPath: string
   if (params.reference) {
+    if (readCodingIdentifierWord(params.reference) === undefined || (params.expectedRevision !== undefined && readCodingIdentifierWord(params.expectedRevision) === undefined)) {
+      return { ok: false, result: failureToActionResult({ reason: "invalid_param", message: "unknown or expired file reference" }) }
+    }
     if (!params.expectedRevision) {
       return { ok: false, result: failureToActionResult({ reason: "missing_param", message: "reference requires expectedRevision" }) }
     }

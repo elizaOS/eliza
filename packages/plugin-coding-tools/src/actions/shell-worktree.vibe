@@ -50,6 +50,7 @@ import {
   gatedCodingAction,
   type StdinTarget,
 } from "../lib/security.vibe"
+import { readCodingIdentifierWord } from "../identifier-words.vibe"
 import {
   backgroundShellServiceKey,
   platformShellDialect,
@@ -90,7 +91,7 @@ function resolveShellTimeout(runtime: IAgentRuntime, requested: number | undefin
 }
 
 function conversationIdOf(message: Memory): string | undefined {
-  return message.roomId !== undefined && message.roomId !== null ? String(message.roomId) : undefined
+  return message.roomId !== undefined && message.roomId !== null ? readCodingIdentifierWord(String(message.roomId)) : undefined
 }
 
 async function resolveValidatedCwd(
@@ -138,7 +139,7 @@ async function requireOwnerConfirmation(params: {
   readonly reason: string
   readonly operation: "run" | "start_background" | "exit" | `stdin:${string}`
 }): Promise<{ readonly ok: true } | { readonly ok: false; readonly result: ActionResult }> {
-  const challenge = given(params.confirmation.confirmation_challenge) ?? confirmationFrom(params.message)
+  const challenge = readCodingIdentifierWord(given(params.confirmation.confirmation_challenge) ?? confirmationFrom(params.message))
   if (params.message.entityId === params.runtime.agentId ||
     (getTrustedDeliveryAudience(params.message) && !evaluateOwnerExclusiveDisclosure(params.message).allowed) ||
     !(await hasOwnerAccess(params.runtime, params.message))) {
@@ -614,9 +615,11 @@ async function enterWorktree(runtime: IAgentRuntime, message: Memory, enter: Wor
   const ctx = resolveWorktreeContext(runtime, message)
   if (!ctx.ok) return ctx.result
   const { conversationId, sandbox, session } = ctx
-  const { branch, path: rawPath } = enter
-  const base = given(enter.base) ?? "HEAD"
+  const { path: rawPath } = enter
+  const branch = readCodingIdentifierWord(enter.branch)
+  const base = readCodingIdentifierWord(given(enter.base) ?? "HEAD")
   if (!branch) return failureToActionResult({ reason: "missing_param", message: "branch is required" })
+  if (!base) return failureToActionResult({ reason: "invalid_param", message: "base ref is invalid" })
   if (!rawPath) return failureToActionResult({ reason: "missing_param", message: "path is required" })
 
   const input = resolveInputPath(runtime, conversationId, rawPath)

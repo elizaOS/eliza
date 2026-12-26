@@ -21,6 +21,7 @@ import {
   truncateHeadWithFooter,
 } from "../lib/format.vibe"
 import { detectSecrets, envVar, gatedCodingAction, redactShellText } from "../lib/security.vibe"
+import { readCodingContentTypeWord, readCodingLabelWord } from "../identifier-words.vibe"
 
 const WEB_MAX_BYTES = 262_144
 const WEB_TIMEOUT_MS = 15_000
@@ -281,7 +282,7 @@ async function fetchPage(reader: WebFetchReader | undefined, page: Omit<WebFetch
   }
   const finalUrl = validatePublicUrl(fetched.url, false)
   if (!finalUrl.ok) return failureToActionResult({ reason: "path_blocked", message: finalUrl.message })
-  const mime = fetched.contentType.split(";")[0]?.trim().toLowerCase() ?? ""
+  const mime = readCodingContentTypeWord(fetched.contentType.split(";")[0]) ?? ""
   if (!fetched.ok) {
     return failureToActionResult(
       { reason: "io_error", message: `WEB_FETCH returned HTTP ${fetched.status}` },
@@ -386,7 +387,7 @@ function isEmptySearchPayload(text: string): boolean {
 }
 
 export function parseKeylessSearchResponse(rawText: string, contentType: string): KeylessSearchParseResult {
-  const mime = contentType.split(";")[0]?.trim().toLowerCase() ?? ""
+  const mime = readCodingContentTypeWord(contentType.split(";")[0]) ?? ""
   const frames: unknown[] = []
   if (mime.includes("text/event-stream")) {
     for (const block of rawText.split(/\r?\n\r?\n/)) {
@@ -518,12 +519,13 @@ async function searchWeb(searcher: typeof runCodingKeylessWebSearch | undefined,
     return failureToActionResult({ reason: "disabled", message: disabledBy ? `CODING_WEB_SEARCH disabled via ${disabledBy}` : "use WEB_SEARCH for public searches" })
   }
   if (redactShellText(runtime, query) !== query) return failureToActionResult({ reason: "invalid_param", message: "public search query contains a detected secret" })
-  if (query.trim().length === 0) {
+  const queryWord = readCodingLabelWord(query)
+  if (queryWord === undefined) {
     return failureToActionResult({ reason: "missing_param", message: "query is required" })
   }
   try {
     signal?.throwIfAborted()
-    const result = await (searcher ? searcher(query.trim(), signal) : runCodingKeylessWebSearch(query.trim(), signal, runtime))
+    const result = await (searcher ? searcher(queryWord, signal) : runCodingKeylessWebSearch(queryWord, signal, runtime))
     signal?.throwIfAborted()
     if (!result) {
       return failureToActionResult(
