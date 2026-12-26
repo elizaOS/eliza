@@ -1,0 +1,17 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { BufferUtils } from "../src/utils/buffer.vibe"
+
+it("base64 data after a padded chunk is decoded, not dropped", () => {
+  assert.deepStrictEqual({
+    joined: BufferUtils.bufferToString(BufferUtils.fromString("Zg==Zg==", "base64")),
+    joinedPair: BufferUtils.bufferToString(BufferUtils.fromString("Zm8=Zm8=", "base64")),
+    single: BufferUtils.bufferToString(BufferUtils.fromString("Zg==", "base64")),
+    unpadded: BufferUtils.bufferToString(BufferUtils.fromString("Zm9v", "base64")),
+  }, {
+    joined: "ff",
+    joinedPair: "fofo",
+    single: "f",
+    unpadded: "foo",
+  })
+})

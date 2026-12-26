@@ -58,7 +58,11 @@ function decodeBase64(str: string): Uint8Array {
   let bits = 0
   for (let i = 0; i < cleaned.length; i += 1) {
     const code = cleaned.charCodeAt(i)
-    if (code === 61) break
+    if (code === 61) {
+      acc = 0
+      bits = 0
+      continue
+    }
     const val = BASE64_LOOKUP[code]
     if (val === 255) continue
     acc = (acc << 6) | val
