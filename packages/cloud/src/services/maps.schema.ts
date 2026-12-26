@@ -1,8 +1,9 @@
 // spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"; spec/cloud/services/maps.md, "A search ranked by distance needs a point to measure from"; spec/cloud/shared/types.md, "Story: Use one vocabulary across the cloud"
 import { Schema } from "effect";
+import { labelWordPattern } from "./maps-words.ts";
 
 const text = (maximum: number) =>
-  Schema.String.check(Schema.isMaxLength(maximum), Schema.isPattern(/^[\t\n\r\x20-\uffff]*\S[\t\n\r\x20-\uffff]*$/));
+  Schema.String.check(Schema.isMaxLength(maximum), Schema.isPattern(labelWordPattern));
 const between = (minimum: number, maximum: number) => Schema.Finite.check(Schema.isBetween({ minimum, maximum }));
 const int = (minimum: number, maximum: number) => Schema.Int.check(Schema.isBetween({ minimum, maximum }));
 const nonNegative = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
