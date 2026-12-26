@@ -39,6 +39,7 @@ import {
   isEndpointOwnedByCloudBase,
   maxResultsFor,
   measureXActionSchemaOptimization,
+  parseRetryAfterSec,
   parseTweetPayload,
   quoteThreadFirstChunkMaxLength,
   quoteTweetText,
@@ -1133,5 +1134,15 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
         },
       },
     )
+  })
+
+  it('Reads a Retry-After HTTP-date and bounds rate-limit backoff (spec/x/auth.md, "Story: Enforce fail-closed retry, OAuth state, and Cloud credential boundaries")', () => {
+    const nowMs = Date.parse("2026-12-21T00:00:00Z")
+    assert.strictEqual(parseRetryAfterSec("120", nowMs), 120)
+    assert.strictEqual(parseRetryAfterSec("Mon, 21 Dec 2026 00:02:00 GMT", nowMs), 120)
+    assert.strictEqual(parseRetryAfterSec("Mon, 20 Dec 2026 23:59:00 GMT", nowMs), 0)
+    assert.strictEqual(parseRetryAfterSec("999999999", nowMs), 3600)
+    assert.strictEqual(parseRetryAfterSec("not-a-date", nowMs), undefined)
+    assert.strictEqual(parseRetryAfterSec(null, nowMs), undefined)
   })
 })
