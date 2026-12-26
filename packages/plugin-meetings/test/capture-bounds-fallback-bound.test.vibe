@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { boundedPulseChunkSamples, boundedZoomVoteThreshold } from "../src/platforms.vibe"
+
+it("NaN capture bounds fall back to the defaults", () => {
+  assert.strictEqual(boundedPulseChunkSamples(Number.NaN), 4096)
+  assert.strictEqual(boundedPulseChunkSamples(Number.POSITIVE_INFINITY), 4096)
+  assert.strictEqual(boundedPulseChunkSamples(undefined), 4096)
+  assert.strictEqual(boundedPulseChunkSamples(0), 1)
+  assert.strictEqual(boundedPulseChunkSamples(100.9), 100)
+  assert.strictEqual(boundedZoomVoteThreshold(Number.NaN), 2)
+  assert.strictEqual(boundedZoomVoteThreshold(0), 1)
+  assert.strictEqual(boundedZoomVoteThreshold(5), 5)
+})
