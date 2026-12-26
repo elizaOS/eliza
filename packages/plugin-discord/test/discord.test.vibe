@@ -705,6 +705,40 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
     })
   })
 
+  it.effect("Shares one target enumeration fetch and keeps caller mutation out of the cache (spec/discord/index.md, \"Story: Keep Discord replies useful as the conversation moves on\")", () => effect {
+    const baseRuntime = try makeRuntime({ DISCORD_APPLICATION_ID: "123456789012345678" })
+    const stubService = new DiscordService(baseRuntime)
+    let serverCalls = 0
+    let roomCalls = 0
+    stubService.listConnectorServers = async () => {
+      serverCalls += 1
+      return [{ id: "111111111111111111", name: "Guild One", memberCount: 2, accountId: "default" }]
+    }
+    stubService.listConnectorRooms = async () => {
+      roomCalls += 1
+      return [{ id: "222222222222222222", name: "general", guildId: "111111111111111111", type: "text" }]
+    }
+    const runtime = try makeRuntime(
+      { DISCORD_APPLICATION_ID: "123456789012345678" },
+      { discord: stubService },
+    )
+    const source = createDiscordTargetSource(runtime)
+    const pair = try promise(() => Promise.all([source.enumerate(), source.enumerate()]))
+    const first = pair[0]
+    const mutableGuilds = first.guilds as { id: string; name: string }[]
+    const mutableChannels = first.channels as { id: string; name: string; guildId?: string }[]
+    mutableGuilds[0]!.name = "POISONED"
+    mutableChannels.push({ id: "999999999999999999", name: "injected", guildId: "111111111111111111" })
+    const cached = try promise(() => source.enumerate())
+    try Effect.try(() => {
+      assert.strictEqual(serverCalls, 1)
+      assert.strictEqual(roomCalls, 1)
+      assert.strictEqual(cached.guilds[0]?.name, "Guild One")
+      assert.deepStrictEqual(cached.channels.map((channel) => channel.id), ["222222222222222222"])
+      assert.isTrue(cached.fetchedAt >= first.fetchedAt)
+    })
+  })
+
   it.effect("Enforces guild management gates, Admin rejection, templates, slash commands, and pairing rate limits (spec/discord/guildManagement.md, \"Structural guild writes fail closed and Administrator permission is never granted\")", () => effect {
     resetPairRateLimitStateForTesting()
     const createdChannels: string[] = []
