@@ -236,6 +236,44 @@ describe('Control visual sources and grounded screen reads (spec/vision/index.md
       await runtime.stop()
     }
   })
+
+  it('defaults a blank scene prompt, trims a padded prompt, and refuses a blank scene description (spec/vision/index.md, "VISION captures a still, reads the screen or describes a scene")', async () => {
+    let seenPrompt = ""
+    let description = "A tidy desk."
+    const runtime = new AgentRuntime({
+      enableAutonomy: false,
+      logLevel: "fatal",
+      settings: { VISION_MODE: "camera", VISION_CAMERA_INPUT: "0" },
+    })
+    runtime.registerDatabaseAdapter({ createLogs: async () => undefined } as never)
+    runtime.registerModel(
+      ModelType.IMAGE_DESCRIPTION,
+      async (params) => {
+        seenPrompt = (params as unknown as { readonly prompt?: string }).prompt ?? ""
+        return { title: "Scene", description }
+      },
+      "vision-blank-prompt-test",
+    )
+    const service = await VisionService.start(runtime, {
+      captureProvider: async () => ({ dataUrl: SAMPLE_DATA_URL, width: 640, height: 480, controlTable: "" }),
+    })
+    try {
+      const blankPrompt = await service.observe("CameraSource", "DescribeScene", false, "   ")
+      assert.strictEqual(blankPrompt.text, "A tidy desk.")
+      assert.strictEqual(seenPrompt, "Describe the current scene.")
+
+      const paddedPrompt = await service.observe("CameraSource", "DescribeScene", false, "  What is on the desk?  ")
+      assert.strictEqual(paddedPrompt.text, "A tidy desk.")
+      assert.strictEqual(seenPrompt, "What is on the desk?")
+
+      description = "   "
+      const blankDescription = await service.observe("CameraSource", "DescribeScene", false, "What is on the desk?").catch((err: unknown) => err)
+      assert.ok(blankDescription instanceof VisionRefused)
+    } finally {
+      await service.stop()
+      await runtime.stop()
+    }
+  })
 })
 
 describe('Name and track an observed subject with current evidence (spec/vision/index.md, "Story: Name and track an observed subject with current evidence")', () => {
