@@ -1,0 +1,18 @@
+// spec/os/android/files/documentGrants.md, "Story: Keep only the documents I selected"
+import { assert, it } from "@effect/vitest"
+import { selectedDocumentsClient } from "../../src/bridges/media.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no document handoff explains itself with a blank message", () => effect {
+  let reply: unknown
+  const documents = selectedDocumentsClient({ openSelected: async () => reply } as never)
+  for (const message of ["", "   "]) {
+    reply = { status: "failed", message }
+    assert.strictEqual(try promise(() => failureOf(documents.open("sel-1" as never))), "MalformedReply")
+  }
+  reply = { status: "failed", message: "No app could open the document" }
+  assert.strictEqual((try promise(() => documents.open("sel-1" as never))).message, "No app could open the document")
+  reply = { status: "opened", message: "Opened in the viewer" }
+  assert.strictEqual((try promise(() => documents.open("sel-1" as never))).status, "opened")
+})
