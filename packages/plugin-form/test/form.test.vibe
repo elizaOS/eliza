@@ -169,6 +169,22 @@ describe("Composite controls and dependency graph (spec/form/index.md, \"Composi
       assert.strictEqual(protoNamed.ranks["__proto__"], 0)
       assert.strictEqual(protoNamed.ranks["after"], 1)
     })
+
+    const compositeDep = try resolveFormDefinition({
+      formId: "composite-dependency",
+      controls: [
+        { name: "billing", children: [{ name: "city" }, { name: "zip" }] },
+        { name: "receipt", dependsOn: ["billing"] },
+      ],
+    })
+    try Effect.try(() => {
+      assert.deepStrictEqual(compositeDep.fieldMap.get("receipt")?.dependsOn, ["billing.city", "billing.zip"])
+      assert.deepStrictEqual(compositeDep.order, ["billing.city", "billing.zip", "receipt"])
+    })
+    const compositeStep = evaluateFormVisibility(compositeDep, [
+      { question: "billing.city", answerText: "Austin", certainty: "ConfirmedAnswer" },
+    ])
+    try Effect.try(() => assert.deepStrictEqual(compositeStep.visible, ["billing.city", "billing.zip"]))
   })
 })
 
