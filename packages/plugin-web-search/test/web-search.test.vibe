@@ -395,6 +395,31 @@ describe("Keyless search and public article fetch transport", () => {
         }),
     )
     await expect(searchKeylessWeb("timeout", { fetchImpl: hanging, timeoutMs: 25 })).rejects.toMatchObject({ reason: "timeout" })
+
+    const refusingCancel = () => new ReadableStream({ cancel() { throw new Error("cancel boom") } })
+    await expect(
+      searchKeylessWeb("limited", {
+        fetchImpl: async () => new Response(refusingCancel(), { status: 429, headers: { "Retry-After": "2" } }),
+      }),
+    ).rejects.toMatchObject({ reason: "rate_limited", status: 429, retryAfterMs: 2000 })
+    await expect(
+      searchKeylessWeb("binary", {
+        fetchImpl: async () => new Response(refusingCancel(), { headers: { "Content-Type": "application/octet-stream" } }),
+      }),
+    ).rejects.toMatchObject({ reason: "unsupported_content_type" })
+    await expect(
+      searchKeylessWeb("huge", {
+        fetchImpl: async () =>
+          new Response(
+            new ReadableStream({
+              pull(controller) { controller.enqueue(new Uint8Array(2000)) },
+              cancel() { throw new Error("cancel boom") },
+            }),
+            { headers: { "Content-Type": "application/json" } },
+          ),
+        maxResponseBytes: 100,
+      }),
+    ).rejects.toMatchObject({ reason: "response_too_large" })
   })
 })
 

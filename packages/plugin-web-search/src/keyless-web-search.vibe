@@ -218,7 +218,7 @@ module node {
       !contentType.includes("application/json") &&
       !contentType.includes("text/event-stream")
     ) {
-      await response.body?.cancel()
+      await response.body?.cancel().catch(() => undefined)
       throw new KeylessWebSearchUnavailableError({
         provider,
         reason: "unsupported_content_type",
@@ -234,7 +234,7 @@ module node {
         const { done, value } = await reader.read()
         if (done) break
         if (bytes + value.byteLength > maxBytes) {
-          await reader.cancel("keyless web search response exceeded byte limit")
+          await reader.cancel("keyless web search response exceeded byte limit").catch(() => undefined)
           throw new KeylessWebSearchUnavailableError({
             provider,
             reason: "response_too_large",
@@ -291,7 +291,7 @@ module node {
       throw failure(error)
     }
     if (!response.ok) {
-      await response.body?.cancel()
+      await response.body?.cancel().catch(() => undefined)
       throw new KeylessWebSearchUnavailableError({
         provider,
         reason: response.status === 429 ? "rate_limited" : "http_error",
