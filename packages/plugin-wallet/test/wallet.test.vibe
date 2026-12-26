@@ -9,6 +9,7 @@ import {
 import type { ModuleContext } from "@elizaos/agent-host"
 import { openWallet, walletModule, walletPlugin, type RemoteSignerBackend, type Wallet, type WalletHost, type WalletRoute } from "../src/index.vibe"
 import type { AssetTransfer, WalletNetwork } from "../src/chain.vibe"
+import { evmSigns } from "../src/evm.vibe"
 import { openSolanaAccount, openSolanaSigner, solanaAccountOf } from "../src/solana.vibe"
 import { scratch, signedHash, startChain, storageKey, type Chain, type Gateway, type Scratch } from "./support/evm-chain.ts"
 import { startSolanaChain, type SolanaChain, type SolanaGateway, type TokenProgram } from "./support/solana-chain.ts"
@@ -874,6 +875,17 @@ it.effect('A review refuses terms outside the wallet\'s limits and an approval t
     }))
   }
 }, 60_000)
+
+it.effect('Sign on a local EVM chain however its loopback RPC host is spelled, and on no remote host (spec/wallet/custody.md, "The wallet can sign only when its opened keys match the held accounts")', () => effect {
+  try Effect.try(() => assert.deepStrictEqual(
+    [
+      ["31337", "http://localhost:8545"], ["31337", "http://localhost.:8545"], ["1337", "http://127.0.0.1:8545"],
+      ["31337", "http://0.0.0.0:8545"], ["31337", "http://[::1]:8545"], ["31337", "http://[::]:8545"],
+      ["31337", "http://example.com:8545"], ["31337", "ws://localhost:8545"], ["1", "https://example.com"],
+    ].map(([chainId, rpc]) => evmSigns(chainId ?? "", rpc ?? "")),
+    [true, true, true, true, true, true, false, false, true],
+  ))
+})
 
 const SOLANA_FEE = "5000"
 const SOLANA_FUNDED = 2_000_000_000n
