@@ -242,10 +242,21 @@ export function stripAnsi(text: string): string {
         if (i < text.length && text.charCodeAt(i) >= 0x40 && text.charCodeAt(i) <= 0x7e) i += 1
         continue
       }
-      if (next === "]") {
+      if (next === "]" || next === "P" || next === "X" || next === "^" || next === "_") {
         i += 2
-        while (i < text.length && text[i] !== bel && !(text[i] === esc && text[i + 1] === "\\")) i += 1
+        while (i < text.length && !(next === "]" && text[i] === bel) && !(text[i] === esc && text[i + 1] === "\\")) i += 1
         i += text[i] === bel ? 1 : 2
+        continue
+      }
+      const nextCode = next === undefined ? -1 : next.charCodeAt(0)
+      if (nextCode >= 0x20 && nextCode <= 0x2f) {
+        i += 1
+        while (i < text.length && text.charCodeAt(i) >= 0x20 && text.charCodeAt(i) <= 0x2f) i += 1
+        if (i < text.length && text.charCodeAt(i) >= 0x30 && text.charCodeAt(i) <= 0x7e) i += 1
+        continue
+      }
+      if (nextCode >= 0x30 && nextCode <= 0x7e) {
+        i += 2
         continue
       }
     }
