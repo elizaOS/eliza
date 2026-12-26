@@ -357,4 +357,35 @@ describe(`Network actions (spec/network/index.md, "Story: Ask the Network from m
       },
     )
   }), 20_000)
+
+  it.live(`A member who is out of office or taking time off pauses matching (spec/network/index.md, "Availability uses the member's own evidence and calendar window"; spec/network/index.md, "SET_STATE, RELAY and GET_UPDATES act for the member's current turn alone")`, () => scoped(effect {
+    const secretText = "network-local-ooo-secret-32-bytes!!"
+    const { server, service, runtime, entityId, roomId } = try openLoopbackHarness(
+      secretText,
+      "test-network-ooo",
+      (_path, body) => ({ body: { eventId: `evt-${String(body.idempotencyKey)}`, previous: "open", current: body.state, committedAt: "2026-12-22T00:00:00.000Z", replayed: false, unchanged: false } }),
+    )
+    const runState = (messageId: string, text: string) => effect {
+      const plugin = createNetworkEdgePlugin({ service, authority: {
+        turn: { memberId: "local-member", app: "NtwrkApp", routeGeneration: 1, messageId, activeItemIds: [], messageUnits: [] },
+        channel: "blooio", text, timeZone: "UTC", singlePlayer: false,
+      } })
+      const action = plugin.actions?.find(({ name }) => name === "SET_STATE")
+      if (action === undefined) return try Effect.die("The Network availability action is missing")
+      return try promise(() => action.handler(runtime, { entityId, roomId, content: { text } }, undefined, { state: "paused" }))
+    }
+    const office = try runState("ooo-1", "I'm out of office")
+    const timeOff = try runState("ooo-2", "I'm taking time off")
+    const hyphenated = try runState("ooo-3", "I'm out-of-office")
+    try equal(
+      {
+        results: [office, timeOff, hyphenated].map((result) => ({ success: result.success, text: result.text })),
+        sent: server.requests.map(req => [req.path, req.signed]),
+      },
+      {
+        results: Array.from({ length: 3 }, () => ({ success: true, text: "Your availability is now paused." })),
+        sent: Array.from({ length: 3 }, () => ["/internal/set-state", true]),
+      },
+    )
+  }), 20_000)
 })
