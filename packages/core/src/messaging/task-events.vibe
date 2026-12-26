@@ -16,6 +16,49 @@ import {
 } from "../../gen/core__taskEventReader.effect.vibe"
 import { own, type Owned } from "../owned.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function taskText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function taskSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+}
+
+export function taskValue(value: unknown, depth = 0, seen: WeakSet<object> = new WeakSet()): unknown {
+  // Keys are read however they are spelled; string values keep their
+  // whitespace, line breaks, controls and ZWNJ/ZWJ, losing only invisible
+  // format characters. A normalised key is defined as an own property
+  // (so "__proto__" cannot set the prototype), the first of two keys that
+  // normalise alike wins, and cycles or nesting past the bound return as-is.
+  if (typeof value === "string") return taskSource(value)
+  if (depth > 64) return value
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return value
+    seen.add(value)
+    const items = value.map((item) => taskValue(item, depth + 1, seen))
+    seen.delete(value)
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    if (seen.has(value)) return value
+    seen.add(value)
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const name = taskText(key)
+      if (Object.hasOwn(plain, name)) continue
+      Object.defineProperty(plain, name, { value: taskValue(item, depth + 1, seen), enumerable: true, writable: true, configurable: true })
+    }
+    seen.delete(value)
+    return plain
+  }
+  return value
+}
+
+export function taskName(value: unknown): string {
+  return typeof value === "string" ? taskText(value) : ""
+}
+
 export const TASK_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,255}$/
 
 const OPAQUE_REF_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,255}$/
@@ -111,7 +154,11 @@ function parseUrl(value: unknown): URL | undefined {
   }
 }
 
+// Verdict only: validation reads a normalised copy, so callers that need the
+// canonical spelling must use the normalised event (as mergeTaskEvents does),
+// not their original object.
 export effect function validateTaskEvent(value: unknown): void!ElizaError {
+  value = taskValue(value)
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw invalidEvent("Expected a task event")
   }
@@ -186,10 +233,11 @@ effect function mergeTaskEvents(
   const merged: TaskEvent[] = []
   const known = new Map<number, TaskEvent>()
   for (const values of [previous, incoming]) {
-    for (const value of values) {
+    for (const rawValue of values) {
+      const value = taskValue(rawValue)
       try validateTaskEvent(value)
       const valid = value as TaskEvent
-      if (valid.taskId !== taskId) {
+      if (valid.taskId !== taskText(taskId)) {
         throw invalidEvent("Task event belongs to a different task")
       }
       const duplicate = known.get(valid.sequence)
