@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { spokenPhoneNumbers } from "../src/device-actions/proposal/telephony/spoken-number.vibe"
+
+it("a phone number written in Arabic-Indic digits is heard as its digits", () => {
+  assert.deepStrictEqual({
+    arabicIndic: spokenPhoneNumbers("call ٥٥٥١٢٣٤٥٦٧"),
+    extended: spokenPhoneNumbers("call ۰۹۱۲۳۴۵۶۷۸۹"),
+    mixed: spokenPhoneNumbers("call five ٥ five"),
+  }, {
+    arabicIndic: ["5551234567"],
+    extended: ["09123456789"],
+    mixed: ["555"],
+  })
+})
