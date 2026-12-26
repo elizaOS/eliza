@@ -41,7 +41,8 @@ export effect function filesReviews(runner: FilesAgentRunner, capabilities: read
     if (target === undefined || filesShownTarget(target)) return undefined
     if (!filesNeedsIdentity(target)) return target
     const identities: readonly FilesIdentity[] | undefined = (runner.reviewedIdentities(target.paths) catch () => undefined)
-    if (identities === undefined || !identitiesReady(filesForm(target).kind, target.paths.length, identities.length)) return undefined
+    if (identities === undefined || new Set(identities).size !== identities.length
+      || !identitiesReady(filesForm(target).kind, target.paths.length, identities.length)) return undefined
     const reviewed = (decodeFilesOperation({ ...target, reviewed: identities }) catch () => undefined)
     return reviewed !== undefined && !filesShownTarget(reviewed) ? reviewed : undefined
   }
