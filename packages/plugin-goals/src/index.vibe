@@ -66,7 +66,10 @@ const ownerIdOf = (runtime: IAgentRuntime): string | undefined => validateUuid(r
 
 const isOwnerMessage = (runtime: IAgentRuntime, message: Memory): string | undefined => {
   const configured = ownerIdOf(runtime)
-  return configured === message.entityId ? configured : undefined
+  return configured !== undefined && typeof message.entityId === "string" &&
+    configured.toLowerCase() === message.entityId.trim().toLowerCase()
+    ? configured
+    : undefined
 }
 
 function formatStatus(status: GoalViewRow["goalStatus"]): string {
