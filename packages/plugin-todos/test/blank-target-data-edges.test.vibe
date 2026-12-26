@@ -1,6 +1,7 @@
 // spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
 import { assert, it } from "@effect/vitest"
-import { todoTargetDataId, todoTargetDataText, todoTargetDataValue, todoTargetDataResult } from "../src/index.vibe"
+import type { IAgentRuntime, Memory, UUID } from "@elizaos/core"
+import { todoTargetDataId, todoTargetDataText, todoTargetDataValue, todoTargetDataResult, todosAction, TodosService } from "../src/index.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(todoTargetDataText("\u200b"), undefined)
@@ -51,4 +52,38 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(todoTargetDataText("Ship" + "\u200b\u0301".repeat(4000)), "Ship")
   assert.strictEqual(todoTargetDataText("\u180B"), undefined)
   assert.strictEqual(todoTargetDataText("\u034F"), undefined)
+})
+
+it.effect("target mutations clean the target at the boundary and refuse all-blank targets", effect () => {
+  const runtime = Object.assign(Object.create(null) as object, {
+    agentId: "00000000-0000-0000-0000-000000000601" as UUID,
+    getSetting: (key: string) => (key === "ELIZA_OWNER_ID" ? "owner-target" : null),
+  }) as IAgentRuntime
+  const service = new TodosService(runtime)
+  const msg = (n: number): Memory => ({
+    id: `00000000-0000-0000-0000-0000000006${String(n).padStart(2, "0")}` as UUID,
+    entityId: "00000000-0000-0000-0000-000000000603" as UUID,
+    roomId: "00000000-0000-0000-0000-000000000602" as UUID,
+    content: { text: "todo" },
+  })
+  try tryPromise(async () => {
+    await service.create("owner-target", "seed-1", "Ship it")
+    const blank = await todosAction.handler(runtime, msg(40), undefined, {
+      parameters: { action: "complete", target: "\u2800" },
+    })
+    assert.isFalse(blank?.success)
+    const completed = await todosAction.handler(runtime, msg(41), undefined, {
+      parameters: { action: "complete", target: "\u200bShip it\u2800" },
+    })
+    assert.isTrue(completed?.success)
+    assert.strictEqual(completed?.text, "\"Ship it\" is now completed.")
+    const rows = await service.list("owner-target")
+    assert.deepStrictEqual(rows.map((row) => row.value.content), ["Ship it"])
+    assert.deepStrictEqual(rows.map((row) => row.value.todoStatus), ["TodoCompleted"])
+    const blankRename = await todosAction.handler(runtime, msg(42), undefined, {
+      parameters: { action: "rename", target: "Ship it", content: "\u2800" },
+    })
+    assert.isFalse(blankRename?.success)
+    assert.deepStrictEqual((await service.list("owner-target")).map((row) => row.value.content), ["Ship it"])
+  })
 })

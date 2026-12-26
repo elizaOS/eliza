@@ -325,8 +325,10 @@ async function runTodoTargetMutation(
   suggestNearMiss = false,
 ) {
   return withOwnerTodos(runtime, async (service, ownerId) => {
+    const cleanedTarget = todoTargetDataValue(target)
+    if (cleanedTarget === "") return { refused: "To-do target cannot be blank." }
     const before = await runPromise(service.getState(ownerId))
-    const { content, todoId } = parseTarget(target, before)
+    const { content, todoId } = parseTarget(cleanedTarget, before)
     const key = `${messageId ?? "msg"}:${actionTag}:${todoId || content}`
     const after = await mutate({ service, ownerId, before, content, todoId, key })
     if (after.lastOutcome === "Missed") {
@@ -336,7 +338,7 @@ async function runTodoTargetMutation(
           return { refused: `No exact match. Did you mean ${offered.map((t) => `"${t.content}" (t-${t.todoId})`).join(" or ")}?` }
         }
       }
-      return { refused: `No to-do matches "${target}".` }
+      return { refused: `No to-do matches "${cleanedTarget}".` }
     }
     return { filed: [] as const, text: formatSuccess(content), data: todoTargetDataResult(after.lastOutcome, content, todoId) }
   })
@@ -486,7 +488,7 @@ export const todosAction = defineAction(todoActionInstance, {
         (content) => `"${content}" is open again.`,
       ),
     Rename: (input, tools) => {
-      const renamed = input.content.trim()
+      const renamed = todoTargetDataValue(input.content.trim())
       if (renamed === "") return Promise.resolve({ refused: "New to-do text cannot be blank." })
       return runTodoTargetMutation(
         tools.runtime,
