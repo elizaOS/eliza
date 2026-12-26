@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { atomicOf } from "../src/units.vibe"
+
+describe("atomicOf padded amount", () => {
+  it.effect("reads an amount however its padding spells it", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(atomicOf(" 1.5 ", 6), "1500000")
+      assert.strictEqual(atomicOf("1.5", 6), "1500000")
+    })
+  })
+})
