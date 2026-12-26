@@ -1,6 +1,6 @@
 // spec/calendar/actions.md, "Story: Ask the agent about my calendar and get my active account's events"; spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"; spec/calendar/seriesScope.md, "A write names its scope: this event, this and following, or all"; spec/calendar/actions.md, "Only an invitee answers an invitation, and an invitee's delete is a decline"
-import type { CalendarEvent, CalendarFeed, CalendarSourceHealth, CalendarSummary, ConnectorSide } from "../model.vibe"
-import type { CalendarAnswerScope, CalendarInvitationResponse, CalendarMutationReceipt } from "../mutations/ledger.vibe"
+import type { CalendarEvent, CalendarFeed, CalendarInvitationResponse, CalendarSourceHealth, CalendarSummary, ConnectorSide } from "../model.vibe"
+import type { CalendarAnswerScope, CalendarMutationReceipt } from "../mutations/ledger.vibe"
 import type { CalendarWriteScope } from "../series/document.vibe"
 import type { CalendarRecurrence } from "../series/recurrence-rule.vibe"
 

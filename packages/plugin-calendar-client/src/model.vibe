@@ -12,6 +12,51 @@ export interface CalendarSourceKey {
   readonly calendarId: string
 }
 
+export type CalendarInvitationResponse = "accepted" | "tentative" | "declined"
+
+export type CalendarAttendeeResponse = CalendarInvitationResponse | "needsAction" | "delegated"
+
+const invitationResponseAliases: Readonly<Record<string, CalendarAttendeeResponse>> = {
+  accepted: "accepted", accept: "accepted", going: "accepted", attending: "accepted",
+  attend: "accepted", willattend: "accepted", yes: "accepted", rsvpyes: "accepted",
+  tentative: "tentative", tentativelyaccepted: "tentative", maybe: "tentative",
+  possibly: "tentative", uncertain: "tentative", notsure: "tentative",
+  provisional: "tentative", provisionallyaccepted: "tentative", mightattend: "tentative",
+  declined: "declined", decline: "declined", notgoing: "declined",
+  notattending: "declined", wontattend: "declined", willnotattend: "declined",
+  no: "declined", rsvpno: "declined",
+  needsaction: "needsAction", noreply: "needsAction", notresponded: "needsAction",
+  noresponse: "needsAction", none: "needsAction", pending: "needsAction",
+  awaiting: "needsAction", awaitingreply: "needsAction", invited: "needsAction",
+  unanswered: "needsAction",
+  delegated: "delegated",
+}
+
+function foldInvitationResponse(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  return value.normalize("NFKC").replace(/[\u200b-\u200d\ufeff]/g, "")
+    .trim().toLowerCase().replace(/[-_\s']+/g, "")
+}
+
+export function readCalendarAttendeeResponse(value: unknown): CalendarAttendeeResponse | undefined {
+  const folded = foldInvitationResponse(value)
+  return folded !== undefined && Object.hasOwn(invitationResponseAliases, folded)
+    ? invitationResponseAliases[folded] : undefined
+}
+
+export function readCalendarInvitationResponse(value: unknown): CalendarInvitationResponse | undefined {
+  const read = readCalendarAttendeeResponse(value)
+  return read === "accepted" || read === "tentative" || read === "declined" ? read : undefined
+}
+
+// The one spelling the screen's reply words read; an unknown reply keeps its
+// own trimmed spelling so it still words as invited, and no reply stays "".
+export function calendarResponseStatus(value: unknown): string {
+  const read = readCalendarAttendeeResponse(value)
+  if (read !== undefined) return read
+  return typeof value === "string" ? value.trim() : ""
+}
+
 export interface CalendarAttendee {
   readonly email: string | null
   readonly displayName: string | null

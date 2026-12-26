@@ -3,12 +3,12 @@ import type { CalendarWriteScope } from "../series/document.vibe"
 import type { CalendarRecurrence } from "../series/recurrence-rule.vibe"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { Machine, awaitingReconciliation, stored, type MutationLedger } from "../../gen/calendar__mutationLedger.effect.vibe"
-import { sameSourceKey, type CalendarEvent, type CalendarEventFields, type CalendarSourceKey } from "../model.vibe"
+import { sameSourceKey, type CalendarEvent, type CalendarEventFields, type CalendarInvitationResponse, type CalendarSourceKey } from "../model.vibe"
+
+export type { CalendarInvitationResponse }
 import { FailureRecord, ReceiptRow, RequestRow } from "./records.schema.vibe"
 
 export type CalendarMutationOperation = "schedule_event" | "modify_event" | "cancel_event" | "respond_invitation"
-
-export type CalendarInvitationResponse = "accepted" | "tentative" | "declined"
 
 export type CalendarAnswerScope = Exclude<CalendarWriteScope, "this_and_following">
 

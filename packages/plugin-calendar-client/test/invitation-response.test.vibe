@@ -1,0 +1,38 @@
+// spec/calendar/screen/writing.md, "An invitee answers Going or Maybe from the invitation; Decline stays the deletion's decline"; spec/calendar/screen/presentation.md, "The people list says Organizer or the app's word for each reply, never the provider's value"
+import { describe, expect, it } from "@effect/vitest"
+import { calendarResponseStatus, readCalendarAttendeeResponse, readCalendarInvitationResponse } from "../src/index.vibe"
+
+describe("One reader for an invitation answer, however a provider spells it", () => {
+  it("reads the canonical answers and the spellings each surface used to refuse or miss", () => {
+    expect(["accepted", "tentative", "declined"].map(readCalendarInvitationResponse))
+      .toEqual(["accepted", "tentative", "declined"])
+    expect(["ACCEPTED", " accept ", "Going", "will attend", "yes"].map(readCalendarInvitationResponse))
+      .toEqual(["accepted", "accepted", "accepted", "accepted", "accepted"])
+    expect(["TENTATIVE", "tentativelyAccepted", "tentatively accepted", "Maybe", "not sure"].map(readCalendarInvitationResponse))
+      .toEqual(["tentative", "tentative", "tentative", "tentative", "tentative"])
+    expect(["DECLINED", "decline", "NotGoing", "not going", "won't attend", "no"].map(readCalendarInvitationResponse))
+      .toEqual(["declined", "declined", "declined", "declined", "declined", "declined"])
+    expect(readCalendarInvitationResponse("declined\u200b")).toBe("declined")
+    expect(readCalendarInvitationResponse("ｄｅｃｌｉｎｅｄ")).toBe("declined")
+  })
+
+  it("keeps an awaited or delegated reply distinct from an answer", () => {
+    expect(["needsAction", "needs-action", "NEEDS-ACTION", "notResponded", "none", "NoReply"].map(readCalendarAttendeeResponse))
+      .toEqual(["needsAction", "needsAction", "needsAction", "needsAction", "needsAction", "needsAction"])
+    expect(readCalendarAttendeeResponse("DELEGATED")).toBe("delegated")
+    expect(readCalendarInvitationResponse("needsAction")).toBeUndefined()
+    expect(readCalendarInvitationResponse("delegated")).toBeUndefined()
+  })
+
+  it("leaves an unread answer unread, and an unknown reply in its own spelling", () => {
+    expect(["", "  ", "sometimes", "accepted declined", "organizer"].map(readCalendarInvitationResponse))
+      .toEqual([undefined, undefined, undefined, undefined, undefined])
+    expect(readCalendarInvitationResponse(undefined)).toBeUndefined()
+    expect(readCalendarInvitationResponse(null)).toBeUndefined()
+    expect(calendarResponseStatus("")).toBe("")
+    expect(calendarResponseStatus(null)).toBe("")
+    expect(calendarResponseStatus(" x-other ")).toBe("x-other")
+    expect(calendarResponseStatus("notResponded")).toBe("needsAction")
+    expect(calendarResponseStatus("Going")).toBe("accepted")
+  })
+})

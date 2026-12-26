@@ -3,6 +3,7 @@ import { Option, Schema } from "effect"
 import type { Change, InConversation, Reply, RequestState, Result } from "../../gen/calendar__screen__agent.ts"
 import { cardComplete, targetVerified } from "../../gen/calendar__screen__agent.ts"
 import { deviceTimeZone, knownTimeZone } from "../clock.vibe"
+import { calendarResponseStatus, type CalendarInvitationResponse } from "../model.vibe"
 import { PayloadRecord } from "../mutations/records.schema.vibe"
 import { changes } from "./changes.vibe"
 import { type FeedEvent, feedVersion } from "./feed.vibe"
@@ -67,7 +68,7 @@ export function decodeChangeRequest(raw: string): ChangeRequest | undefined {
 }
 
 const kinds: Readonly<Record<string, Change>> = { schedule_event: "Create", modify_event: "Update", cancel_event: "Delete", respond_invitation: "Respond" }
-const answers: Readonly<Record<"accepted" | "tentative" | "declined", Reply>> = { accepted: "Going", tentative: "Maybe", declined: "NotGoing" }
+const answers: Readonly<Record<CalendarInvitationResponse, Reply>> = { accepted: "Going", tentative: "Maybe", declined: "NotGoing" }
 const lookup = <T>(table: Readonly<Record<string, T>>, key: string): T | undefined => (Object.hasOwn(table, key) ? table[key] : undefined)
 
 function asRecord(value: unknown): Readonly<Record<string, unknown>> | undefined {
@@ -129,7 +130,7 @@ export function changeRequestAsAsked(request: ChangeRequest, events: ReadonlyArr
   const event = events.find((one) => one.id === request.eventId && onCalendar(one))
   if (event === undefined) return false
   if (request.change === "Delete") return feedVersion(event) === request.expectedVersion
-  if (request.change === "Respond") return event.attendees.some((person) => person.self && person.responseStatus === replies[request.reply])
+  if (request.change === "Respond") return event.attendees.some((person) => person.self && calendarResponseStatus(person.responseStatus) === replies[request.reply])
   return fields === undefined || holds(event, fields)
 }
 

@@ -4,6 +4,7 @@ import { Schema } from "effect"
 import { pageOffered } from "../../gen/calendar__screen__presentation.ts"
 import { type Provider, answersOffered, cancellation, mutability, ownAnswer } from "../../gen/calendar__screen__writing.ts"
 import { EventRecord } from "../mutations/records.schema.vibe"
+import { calendarResponseStatus } from "../model.vibe"
 import { repeatText, type ShownPerson, type ShownRead } from "./rows.vibe"
 import { localDateStart, plainHttps } from "./time.vibe"
 
@@ -29,12 +30,12 @@ export function feedRow(event: FeedEvent): ShownRead {
   const end = event.isAllDay ? localDateStart(event.endAt) : Date.parse(event.endAt)
   const own = event.attendees.find((person) => person.self && !person.organizer)
   const organizes = event.provider === "eliza" || event.organizer?.["self"] === true || event.attendees.some((person) => person.self && person.organizer)
-  const answer = ownAnswer(own !== undefined, own?.responseStatus ?? "")
+  const answer = ownAnswer(own !== undefined, calendarResponseStatus(own?.responseStatus))
   const recurring = (event.recurringEventId ?? "") !== ""
   const mode = cancellation(organizes, own !== undefined, false, false)
   const page = event.htmlLink ?? ""
   const people: ReadonlyArray<ShownPerson> = event.attendees.filter((person) => !person.self).map((person) => ({
-    name: person.displayName ?? person.email ?? "", email: person.email ?? "", organizer: person.organizer, status: person.responseStatus ?? "",
+    name: person.displayName ?? person.email ?? "", email: person.email ?? "", organizer: person.organizer, status: calendarResponseStatus(person.responseStatus),
   }))
   const version = feedVersion(event)
   return {

@@ -1,6 +1,7 @@
 // spec/calendar/screen/writing.md, "A new event today starts at the next full hour; on another day it starts at ten"; spec/calendar/screen/editor.md, "An event ends after it starts"; spec/calendar/screen/writing.md, "An applied create, change or answer is read back; only a read back that finds it as asked says saved"; spec/calendar/screen/writing.md, "An applied deletion is never reported as an event Calendar could not look up"
 import { type Readback, type WriteKind, type WriteSeen, answerReadback, defaultStart, readbackSeen } from "../../gen/calendar__screen__writing.ts"
 import { deviceTimeZone } from "../clock.vibe"
+import { readCalendarInvitationResponse } from "../model.vibe"
 import type { ShownRow } from "./rows.vibe"
 import { civilDay, utcStart, wallDateTime } from "./time.vibe"
 
@@ -58,7 +59,10 @@ function updatedMatches(event: ReadBackEvent, form: EventForm): boolean {
 
 export function writeSeen(found: ReadonlyArray<ReadBackEvent> | undefined, row: ShownRow, kind: WriteKind, reply: string, form?: EventForm): WriteSeen {
   const event = found?.find((candidate) => candidate.id === row.key)
-  const answered = (status: string) => event?.attendees.some((person) => person.self && person.responseStatus === status) ?? false
+  const answered = (status: string) => {
+    const named = readCalendarInvitationResponse(status)
+    return named !== undefined && (event?.attendees.some((person) => person.self && readCalendarInvitationResponse(person.responseStatus) === named) ?? false)
+  }
   const readback: Readback = found === undefined ? "ReadbackFailed"
     : kind === "AnswerKind" ? (reply === "declined" && event === undefined ? "ReadbackFound" : answerReadback(event !== undefined, answered(reply)))
     : kind === "ChangeKind" ? (event !== undefined && (form === undefined || updatedMatches(event, form)) ? "ReadbackFound" : "ReadbackMissing")
