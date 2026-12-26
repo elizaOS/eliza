@@ -6,6 +6,16 @@ import type { Entity, World } from "./types/environment.vibe"
 import type { UUID } from "./types/primitives.vibe"
 import type { IAgentRuntime } from "./types/runtime.vibe"
 import { stringToUuid } from "./utils/string-to-uuid.vibe"
+import { InvalidUuidSource } from "./utils/uuid.vibe"
+
+function readOwnNonEmptyString(obj: unknown, key: string): string | undefined {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return undefined
+  const desc = Object.getOwnPropertyDescriptor(obj, key)
+  if (!desc || !Object.hasOwn(desc, "value") || typeof desc.value !== "string") {
+    return undefined
+  }
+  return desc.value.length > 0 ? desc.value : undefined
+}
 
 effect function resolveTrustedComponentSourceIds(
   runtime: IAgentRuntime,
@@ -13,17 +23,22 @@ effect function resolveTrustedComponentSourceIds(
   components: NonNullable<Entity["components"]>,
 ) {
   const trusted = new Set<string>()
-  if (!world) return trusted
+  if (!world || !Array.isArray(components)) return trusted
 
   const sourceIds = new Set<string>()
-  for (const component of components) {
-    if (component.sourceEntityId) {
-      sourceIds.add(component.sourceEntityId)
+  for (let i = 0; i < components.length; i++) {
+    if (!Object.hasOwn(components, i)) continue
+    const sourceEntityId = readOwnNonEmptyString(components[i], "sourceEntityId")
+    if (sourceEntityId) {
+      sourceIds.add(sourceEntityId)
     }
   }
   if (sourceIds.size === 0) return trusted
 
-  const metadata = (world.metadata ?? {}) as RolesWorldMetadata
+  const rawMeta = world.metadata
+  const metadata = (
+    rawMeta && typeof rawMeta === "object" && !Array.isArray(rawMeta) ? rawMeta : {}
+  ) as RolesWorldMetadata
   const resolutions = []
   for (const sourceEntityId of sourceIds) {
     resolutions.push(Fiber.join(fork.detached trustIfAdmin(runtime, world, metadata, sourceEntityId, trusted)))
@@ -53,18 +68,31 @@ function visibleComponents(
   agentId: UUID,
   trustedSourceIds: Set<string>,
 ): NonNullable<Entity["components"]> {
-  return (entity.components ?? []).filter((component) => {
-    if (component.sourceEntityId === messageEntityId) return true
-    if (entity.id && component.sourceEntityId === entity.id) return true
+  const components = entity.components
+  if (!Array.isArray(components)) return []
+  const entityId = readOwnNonEmptyString(entity, "id")
+  const validMsgId = typeof messageEntityId === "string" && messageEntityId.length > 0
+    ? messageEntityId
+    : undefined
+  const validAgentId = typeof agentId === "string" && agentId.length > 0
+    ? agentId
+    : undefined
+  const out: NonNullable<Entity["components"]> = []
+  for (let i = 0; i < components.length; i++) {
+    if (!Object.hasOwn(components, i)) continue
+    const component = components[i]
+    const sourceEntityId = readOwnNonEmptyString(component, "sourceEntityId")
+    if (!sourceEntityId) continue
     if (
-      component.sourceEntityId
-      && trustedSourceIds.has(component.sourceEntityId)
+      (validMsgId && sourceEntityId === validMsgId)
+      || (entityId && sourceEntityId === entityId)
+      || trustedSourceIds.has(sourceEntityId)
+      || (validAgentId && sourceEntityId === validAgentId)
     ) {
-      return true
+      out.push(component)
     }
-    if (component.sourceEntityId === agentId) return true
-    return false
-  })
+  }
+  return out
 }
 
 effect function withVisibleComponents(
@@ -98,6 +126,12 @@ export effect function createUniqueUuid(
   runtime: IAgentRuntime,
   baseUserId: UUID | string,
 ) {
+  if (typeof baseUserId !== "string" || baseUserId.trim().length === 0) {
+    throw new InvalidUuidSource({ message: "baseUserId must be a non-empty string" })
+  }
+  if (!runtime || typeof runtime.agentId !== "string" || runtime.agentId.trim().length === 0) {
+    throw new InvalidUuidSource({ message: "runtime.agentId must be a non-empty string" })
+  }
   if (baseUserId === runtime.agentId) {
     return runtime.agentId
   }
