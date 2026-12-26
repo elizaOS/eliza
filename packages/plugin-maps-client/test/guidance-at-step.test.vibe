@@ -1,0 +1,42 @@
+// spec/maps/guidanceRecovery.md, "A passed maneuver stays passed"
+import { assert, describe, it } from "@effect/vitest"
+import type { RouteStep } from "../src/client/contracts.vibe"
+import { atStep } from "../src/client/guidance.vibe"
+import type { RouteProgress } from "../src/client/route-distance.vibe"
+
+const step = (instruction: string): RouteStep => ({ instruction, coordinate: { latitude: 0, longitude: 0 }, distanceMeters: 500 })
+
+const progress: RouteProgress = {
+  offRouteMeters: 0,
+  alongMeters: 100,
+  remainingMeters: 900,
+  remainingSeconds: 90,
+  stepIndex: 0,
+  maneuverAlongMeters: [0, 500, 1000],
+  next: { index: 0, step: step("start"), distanceMeters: 0 },
+}
+
+const steps = [step("start"), step("turn"), step("arrive")]
+
+describe("atStep", () => {
+  it("reports the stepIndex of the step it moves to", () => {
+    const moved = atStep(progress, steps, 2)
+    assert.strictEqual(moved.stepIndex, 2)
+    assert.strictEqual(moved.next?.index, 2)
+    assert.strictEqual(moved.then, undefined)
+  })
+
+  it("clamps a negative index to the first step instead of naming only then", () => {
+    const moved = atStep(progress, steps, -1)
+    assert.strictEqual(moved.stepIndex, 0)
+    assert.strictEqual(moved.next?.index, 0)
+    assert.strictEqual(moved.then?.index, 1)
+  })
+
+  it("clamps an index past the last step", () => {
+    const moved = atStep(progress, steps, 99)
+    assert.strictEqual(moved.stepIndex, 3)
+    assert.strictEqual(moved.next, undefined)
+    assert.strictEqual(moved.then, undefined)
+  })
+})

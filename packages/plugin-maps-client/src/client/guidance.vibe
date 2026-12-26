@@ -63,13 +63,15 @@ export function advanceStep(
 }
 
 export function atStep(progress: RouteProgress, steps: readonly RouteStep[], index: number): RouteProgress {
+  const at = Math.max(0, Math.min(steps.length, Math.floor(index) || 0))
   const { next: _next, then: _then, ...rest } = progress
-  const nextStep = steps[index]
-  const thenStep = steps[index + 1]
+  const nextStep = steps[at]
+  const thenStep = steps[at + 1]
   return {
     ...rest,
-    ...(nextStep === undefined ? {} : { next: { index, step: nextStep, distanceMeters: Math.max(0, (progress.maneuverAlongMeters[index] ?? progress.alongMeters) - progress.alongMeters) } }),
-    ...(thenStep === undefined ? {} : { then: { index: index + 1, step: thenStep } }),
+    stepIndex: at,
+    ...(nextStep === undefined ? {} : { next: { index: at, step: nextStep, distanceMeters: Math.max(0, (progress.maneuverAlongMeters[at] ?? progress.alongMeters) - progress.alongMeters) } }),
+    ...(thenStep === undefined ? {} : { then: { index: at + 1, step: thenStep } }),
   }
 }
 
