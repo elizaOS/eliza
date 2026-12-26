@@ -1,0 +1,36 @@
+// spec/os/image/product.md, "Story: Enroll my product's update channel"
+import { assert, it } from "@effect/vitest"
+import { startLocalOtaServer, verifyOsChannel } from "../src/release/index.vibe"
+
+it.effect("reports an ota endpoint that does not honor Range instead of a one-byte size failure", () => effect {
+  const bytes = new TextEncoder().encode("fake-ab-ota-zip-payload-for-range-probe-1234567890")
+  const server = try startLocalOtaServer({
+    os: {
+      product: "grace_frankel",
+      device: "frankel",
+      buildFingerprint: "Grace/grace_frankel/frankel:17/CP3A/42:user/release-keys",
+      buildTimestamp: 1_791_158_401,
+      bytes,
+    },
+    ignoreRange: true,
+  })
+  try Effect.ensuring(
+    effect {
+      const report = try verifyOsChannel({
+        manifestUrl: server.osManifestUrl!,
+        verifyArtifact: true,
+        checkRange: true,
+        policy: {
+          allowedHosts: [server.host],
+          product: "grace_frankel",
+          device: "frankel",
+          allowLoopbackHttp: true,
+        },
+      })
+      assert.isFalse(report.ok)
+      assert.strictEqual(report.rangeSupported, false)
+      assert.isTrue(report.problems.some((problem) => problem.includes("did not honor Range")))
+    },
+    Effect.ignore(tryPromise(() => server.close())),
+  )
+})
