@@ -438,9 +438,20 @@ export function serializeToolsForWire(
   tools: readonly NormalizedAnthropicTool[],
   cacheControl: AnthropicCacheControl | undefined,
 ): Array<Record<string, unknown>> {
+  // The tools catalog tail spends one of the four breakpoints: keep only
+  // the last explicit per-tool breakpoint, or the fallback on the last tool.
+  let explicitIndex = -1
+  tools.forEach((tool, index) => {
+    if (tool.cacheControl !== undefined) explicitIndex = index
+  })
   return tools.map((tool, index) => {
     const isLast = index === tools.length - 1
-    const effectiveCache = tool.cacheControl ?? (isLast ? cacheControl : undefined)
+    const effectiveCache =
+      index === explicitIndex
+        ? tool.cacheControl
+        : explicitIndex === -1 && isLast
+          ? cacheControl
+          : undefined
     return {
       name: tool.name,
       ...(tool.description !== undefined ? { description: tool.description } : {}),
