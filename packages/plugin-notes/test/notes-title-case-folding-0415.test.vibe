@@ -1,0 +1,10 @@
+// spec/notes/records.md, "The agent reads and changes Notes only for the owner, and changes the note the model picked"
+import { assert, it } from "@effect/vitest"
+import { sameTitle } from "../src/lookup.vibe"
+
+it("a note title matches its full case folding", () => {
+  assert.strictEqual(sameTitle("ΟΔΟΣ", "οδοσ"), true)
+  assert.strictEqual(sameTitle("Straße", "STRASSE"), true)
+  assert.strictEqual(sameTitle("Straße", "Strasse"), true)
+  assert.strictEqual(sameTitle("Road", "Roads"), false)
+})
