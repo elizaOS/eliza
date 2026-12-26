@@ -1,0 +1,35 @@
+// spec/notes/records.md, "Every commit advances the revision once, and a replacement needs the revision it was read at"
+import { assert, it } from "@effect/vitest"
+import { notesCollection, type NotesHost } from "../src/service.vibe"
+
+it.effect('An edit that changes nothing commits nothing (spec/notes/records.md, "Every commit advances the revision once, and a replacement needs the revision it was read at")', effect () => {
+  let kept: unknown
+  let created = 0
+  const clock = { ms: Date.parse("2026-11-20T10:00:00.000Z") }
+  const published: string[] = []
+  const host: NotesHost = {
+    agentId: "agent-1",
+    storage: {
+      get: async () => kept === undefined ? undefined : structuredClone(kept),
+      set: async (document) => {
+        kept = structuredClone(document)
+        return true
+      },
+    },
+    now: sync(() => clock.ms),
+    threeDayTrash: false,
+    newNoteId: () => `note-${++created}`,
+    newOperationId: () => "00000000-0000-4000-8000-000000000001",
+    registeredVerifier: () => undefined,
+    published: (_snapshot, mutation) => { published.push(mutation) },
+  }
+  const notes = notesCollection(host)
+  const first = try notes.create({ content: "Groceries\n- milk" })
+  clock.ms += 60_000
+  const sameTitle = try notes.update({ id: first.value.note.id }, { title: "Groceries" }, first.snapshot.revision)
+  const sameColor = try notes.update({ id: first.value.note.id }, { color: "yellow" }, first.snapshot.revision)
+  assert.deepEqual([sameTitle.changed, sameTitle.snapshot.revision, sameTitle.value.updatedAt],
+    [false, first.snapshot.revision, first.value.note.updatedAt])
+  assert.deepEqual([sameColor.changed, sameColor.snapshot.revision], [false, first.snapshot.revision])
+  assert.deepEqual(published, ["note:created"])
+})
