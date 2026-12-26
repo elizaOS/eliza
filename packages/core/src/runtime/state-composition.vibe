@@ -162,6 +162,95 @@ function emptyState(): State {
   return { values: {}, data: {}, text: "" }
 }
 
+let unhashableProviderInputCount = 0
+
+// Injective fingerprint of a provider-visible value. Unlike JSON/stableJson
+// it keeps NaN, Infinity, -Infinity and -0 distinct from null/0, keeps
+// undefined-valued keys distinct from absent ones, and refuses (throws, so
+// the caller falls back to a never-reused key) values it cannot fingerprint
+// exactly: functions, symbols, circular structures and non-plain objects
+// such as Date/Map/class instances.
+function providerInputFingerprint(value: unknown, seen: Set<object>): string {
+  if (value === undefined) return "undefined"
+  if (value === null) return "null"
+  switch (typeof value) {
+    case "string": return `s:${JSON.stringify(value)}`
+    case "boolean": return `b:${value}`
+    case "number":
+      if (Number.isNaN(value)) return "n:NaN"
+      if (value === Infinity) return "n:Infinity"
+      if (value === -Infinity) return "n:-Infinity"
+      if (Object.is(value, -0)) return "n:-0"
+      return `n:${value}`
+    case "bigint": return `g:${value}`
+    case "object": break
+    default: throw new TypeError(`Cannot fingerprint ${typeof value} provider input`)
+  }
+  if (seen.has(value)) throw new TypeError("Cannot fingerprint circular provider input")
+  seen.add(value)
+  try {
+    if (Object.getOwnPropertySymbols(value).length > 0) {
+      // Symbol identity cannot be fingerprinted injectively; treat the
+      // input as unhashable so its result is never reused.
+      throw new TypeError("Cannot fingerprint symbol-keyed provider input")
+    }
+    const record = value as Record<string, unknown>
+    const ownKeys = Object.getOwnPropertyNames(record)
+      .sort((left, right) => left < right ? -1 : left > right ? 1 : 0)
+    if (Array.isArray(value)) {
+      // Length and hole positions are provider-visible: a sparse length-1
+      // array is not an empty array. Extra own (non-index) properties on
+      // the array are fingerprinted too.
+      const entries: string[] = []
+      for (let index = 0; index < value.length; index++) {
+        entries.push(Object.hasOwn(value, index)
+          ? providerInputFingerprint(value[index], seen)
+          : "hole")
+      }
+      const extraKeys = ownKeys.filter((key) => key !== "length"
+        && !(String(Number(key)) === key && Number.isInteger(Number(key)) && Number(key) >= 0 && Number(key) < value.length))
+      const extra = extraKeys
+        .map((key) => `${JSON.stringify(key)}:${providerInputFingerprint(record[key], seen)}`)
+        .join(",")
+      return `a:${value.length}:[${entries.join(",")}]{${extra}}`
+    }
+    const prototype: unknown = Object.getPrototypeOf(value)
+    if (prototype !== Object.prototype && prototype !== null) {
+      throw new TypeError("Cannot fingerprint non-plain provider input")
+    }
+    return `{${ownKeys.map((key) => `${JSON.stringify(key)}:${providerInputFingerprint(record[key], seen)}`).join(",")}}`
+  } finally {
+    seen.delete(value)
+  }
+}
+
+function providerInputKeyFor(message: Memory): string {
+  if (!message.id) return ""
+  try {
+    // Every Memory field a provider can read, including embedding, unique
+    // and similarity: a re-embedded or re-scored same-id message is a
+    // different provider input and must not reuse the earlier result.
+    return sha256HexDigest(providerInputFingerprint([
+      message.id,
+      message.roomId,
+      message.entityId,
+      message.agentId,
+      message.worldId,
+      message.sessionId,
+      message.sessionKey,
+      message.createdAt,
+      message.content,
+      message.metadata,
+      message.embedding,
+      message.unique,
+      message.similarity,
+    ], new Set()))
+  } catch {
+    unhashableProviderInputCount += 1
+    return `unhashable:${unhashableProviderInputCount}`
+  }
+}
+
 function reusableState(
   composer: ProviderStateComposer,
   message: Memory,
@@ -676,7 +765,7 @@ effect function composeState(
   const runtime = composer.runtime
   const trajectoryStepId = trajectoryStepIdFor(message)
   const audienceCacheKey = trustedDeliveryAudienceCacheKey(message)
-  const providerInputKey = message.id ? sha256HexDigest(JSON.stringify([message.id, message.roomId, message.entityId, message.content.text])) : ""
+  const providerInputKey = providerInputKeyFor(message)
   const candidate = reusableState(composer, message, skipCache, audienceCacheKey, providerInputKey)
   const providerNames = try selectProviderNames(composer, message, candidate, includeList, onlyInclude)
   const admission = try admitProviders(
