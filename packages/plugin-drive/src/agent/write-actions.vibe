@@ -11,6 +11,7 @@ import {
 import type { MaybeFlag, MaybeText, MaybeTexts } from "../../gen/core__actionInput.effect.vibe"
 import { driveEdit, driveOrganize, driveShare, driveWriteStatus, failedDriveWriteNeedsCheck, type DriveOpClass } from "../../gen/drive.effect.vibe"
 import { agentDriveClient, driveChangesAdmitted, matchDriveAccount, observeDriveGrants, withVerifiedDriveGrant, type ReadableDriveAccount } from "./cloud.vibe"
+import { readOptionalDriveIdWord, readOptionalDriveIdentifierWord } from "./identifier-words.vibe"
 import {
   DRIVE_MAX_LIST_ITEMS, buildDriveApprovalCard, evaluateDrivePolicy, isOwnerAloneTurn,
   refusedFromFailure, refusedFromGrantReason, sanitizeDriveLabel, toldOwner,
@@ -22,6 +23,7 @@ type DriveOutcome = Handled<readonly []> | Refused | Asked
 const givenText = (value: MaybeText): string | undefined => (value.tag === "SomeText" ? value.given.trim() || undefined : undefined)
 const givenTexts = (value: MaybeTexts): readonly string[] | undefined => (value.tag === "SomeTexts" ? value.given : undefined)
 const givenFlag = (value: MaybeFlag): boolean | undefined => (value.tag === "SomeFlag" ? value.given : undefined)
+const rawText = (value: MaybeText): string | undefined => (value.tag === "SomeText" ? value.given : undefined)
 
 const noCloudText = "Google Drive is available only when this agent is linked to Eliza Cloud."
 const ownerOnlyText = "Google Drive is private to the owner in an owner-only conversation."
@@ -169,7 +171,7 @@ async function gateDriveWrite(
   if (grants.length === 0) {
     return { kind: "stop", result: refusedFromGrantReason("not-connected") }
   }
-  const matched = matchDriveAccount(grants, givenText(asked.accountId))
+  const matched = matchDriveAccount(grants, rawText(asked.accountId))
   if (matched === undefined) {
     return { kind: "stop", result: refusedFromGrantReason("account-not-found", grants.map((g) => g.label).filter((l) => l !== "")) }
   }
@@ -231,8 +233,8 @@ export const driveEditAction = defineAction(driveEdit, {
     (await hasRoleAccess(runtime, message, "OWNER")) && isOwnerAloneTurn(message, state) && agentDriveClient(runtime) !== undefined,
   handle: {
     CreateDoc: async (asked, tools): Promise<DriveOutcome> => {
-      const folderId = givenText(asked.folderId)
-      if (folderId !== undefined && !isValidDriveId(folderId)) return invalidIdRefusal("folderId")
+      const folderId = readOptionalDriveIdWord(rawText(asked.folderId))
+      if (folderId === null) return invalidIdRefusal("folderId")
       if (asked.title.trim() === "") return { refused: "title must not be empty." }
       const initialText = givenText(asked.initialText)
       const gate = await gateDriveWrite(tools, "OpMake", asked, {
@@ -256,8 +258,8 @@ export const driveEditAction = defineAction(driveEdit, {
     },
 
     CreateSheet: async (asked, tools): Promise<DriveOutcome> => {
-      const folderId = givenText(asked.folderId)
-      if (folderId !== undefined && !isValidDriveId(folderId)) return invalidIdRefusal("folderId")
+      const folderId = readOptionalDriveIdWord(rawText(asked.folderId))
+      if (folderId === null) return invalidIdRefusal("folderId")
       if (asked.title.trim() === "") return { refused: "title must not be empty." }
       const sheetTitles = givenTexts(asked.sheetTitles)
       const gate = await gateDriveWrite(tools, "OpMake", asked, {
@@ -281,8 +283,8 @@ export const driveEditAction = defineAction(driveEdit, {
     },
 
     CreateSlide: async (asked, tools): Promise<DriveOutcome> => {
-      const folderId = givenText(asked.folderId)
-      if (folderId !== undefined && !isValidDriveId(folderId)) return invalidIdRefusal("folderId")
+      const folderId = readOptionalDriveIdWord(rawText(asked.folderId))
+      if (folderId === null) return invalidIdRefusal("folderId")
       if (asked.title.trim() === "") return { refused: "title must not be empty." }
       const gate = await gateDriveWrite(tools, "OpMake", asked, {
         operation: "create_slide", highRisk: false, targetLabel: asked.title.trim(), summary: `Create Google Slides deck "${sanitizeDriveLabel(asked.title)}"`,
@@ -397,8 +399,8 @@ export const driveOrganizeAction = defineAction(driveOrganize, {
     (await hasRoleAccess(runtime, message, "OWNER")) && isOwnerAloneTurn(message, state) && agentDriveClient(runtime) !== undefined,
   handle: {
     CreateFolder: async (asked, tools): Promise<DriveOutcome> => {
-      const parentId = givenText(asked.parentId)
-      if (parentId !== undefined && !isValidDriveId(parentId)) return invalidIdRefusal("parentId")
+      const parentId = readOptionalDriveIdWord(rawText(asked.parentId))
+      if (parentId === null) return invalidIdRefusal("parentId")
       if (asked.name.trim() === "") return { refused: "Folder name must not be empty." }
       const gate = await gateDriveWrite(tools, "OpMake", asked, {
         operation: "create_folder", highRisk: false, targetLabel: asked.name.trim(), summary: `Create folder "${sanitizeDriveLabel(asked.name)}"`,
@@ -412,8 +414,8 @@ export const driveOrganizeAction = defineAction(driveOrganize, {
     },
 
     UploadFile: async (asked, tools): Promise<DriveOutcome> => {
-      const parentId = givenText(asked.parentId)
-      if (parentId !== undefined && !isValidDriveId(parentId)) return invalidIdRefusal("parentId")
+      const parentId = readOptionalDriveIdWord(rawText(asked.parentId))
+      if (parentId === null) return invalidIdRefusal("parentId")
       if (asked.name.trim() === "") return { refused: "File name must not be empty." }
       if (asked.mimeType.trim() === "") return { refused: "mimeType must not be empty." }
       const byteLength = base64ByteLength(asked.contentBase64)
@@ -435,8 +437,8 @@ export const driveOrganizeAction = defineAction(driveOrganize, {
 
     CopyFile: async (asked, tools): Promise<DriveOutcome> => {
       if (!isValidDriveId(asked.fileId)) return invalidIdRefusal("fileId")
-      const parentId = givenText(asked.parentId)
-      if (parentId !== undefined && !isValidDriveId(parentId)) return invalidIdRefusal("parentId")
+      const parentId = readOptionalDriveIdWord(rawText(asked.parentId))
+      if (parentId === null) return invalidIdRefusal("parentId")
       const name = givenText(asked.name)
       const targetMimeType = givenText(asked.targetMimeType)
       const isShortcut = targetMimeType === DRIVE_MIME_TYPES.shortcut
@@ -545,8 +547,8 @@ export const driveOrganizeAction = defineAction(driveOrganize, {
     },
 
     EmptyTrash: async (asked, tools): Promise<DriveOutcome> => {
-      const driveId = givenText(asked.driveId)
-      if (driveId !== undefined && !isValidDriveId(driveId)) return invalidIdRefusal("driveId")
+      const driveId = readOptionalDriveIdWord(rawText(asked.driveId))
+      if (driveId === null) return invalidIdRefusal("driveId")
       const gate = await gateDriveWrite(tools, "OpHighRisk", asked, {
         operation: "empty_trash",
         highRisk: true,
@@ -592,8 +594,10 @@ export const driveShareAction = defineAction(driveShare, {
       if (!validPermRoles.has(asked.role as DrivePermissionRole)) return { refused: "role must be reader, commenter, writer, fileOrganizer, or organizer." }
       const permType = asked.permType as DrivePermissionType
       const role = asked.role as DrivePermissionRole
-      const emailAddress = givenText(asked.emailAddress)
-      const domain = givenText(asked.domain)
+      const emailAddress = readOptionalDriveIdentifierWord(rawText(asked.emailAddress), 320)
+      if (emailAddress === null) return { refused: "Invalid emailAddress: respelled share targets name no recipient." }
+      const domain = readOptionalDriveIdentifierWord(rawText(asked.domain), 253)
+      if (domain === null) return { refused: "Invalid domain: respelled share targets name no domain." }
       if (!isPermissionTargetValid({ type: permType, role, ...(emailAddress ? { emailAddress } : {}), ...(domain ? { domain } : {}) })) {
         return { refused: "Permission fields do not match permType (user/group need emailAddress, domain needs domain, anyone takes neither and cannot be owner/organizer)." }
       }

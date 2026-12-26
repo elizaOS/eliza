@@ -10,6 +10,7 @@ import {
 import type { MaybeFlag, MaybeInt, MaybeText } from "../../gen/core__actionInput.effect.vibe"
 import { driveRead } from "../../gen/drive.effect.vibe"
 import { agentDriveClient, matchDriveAccount, withVerifiedDriveGrant, type ReadableDriveAccount } from "./cloud.vibe"
+import { readDriveAccountWord, readDriveIdWord, readOptionalDriveIdWord, readOptionalDriveIdentifierWord } from "./identifier-words.vibe"
 import {
   DRIVE_MAX_LIST_ITEMS, DRIVE_MAX_TEXT_BYTES, evaluateDrivePolicy, formatStorageBytes,
   isOwnerAloneTurn, refusedFromFailure, refusedFromGrantReason,
@@ -30,6 +31,8 @@ type DriveOutcome = Handled<readonly []> | Refused | Asked
 const givenText = (value: MaybeText): string | undefined => (value.tag === "SomeText" ? value.given.trim() || undefined : undefined)
 const givenInt = (value: MaybeInt): number | undefined => (value.tag === "SomeInt" ? value.given : undefined)
 const givenFlag = (value: MaybeFlag): boolean | undefined => (value.tag === "SomeFlag" ? value.given : undefined)
+const rawText = (value: MaybeText): string | undefined => (value.tag === "SomeText" ? value.given : undefined)
+const invalidDriveIdRefusal = (field: string): Refused => ({ refused: `Invalid ${field}: must match ^[A-Za-z0-9_-]{1,256}$.` })
 
 const noCloudText = "Link this agent to Eliza Cloud to read Google Drive files."
 const ownerOnlyText = "Google Drive is private to the owner in an owner-only conversation."
@@ -183,6 +186,7 @@ async function handleReadFileBody(
   requestedMaxBytes: number | undefined,
   accountId: string | ReadableDriveAccount | undefined,
 ): Promise<DriveOutcome> {
+  if (readDriveIdWord(fileId) === undefined) return invalidDriveIdRefusal("fileId")
   const maxBytes = Math.max(256, Math.min(DRIVE_MAX_TEXT_BYTES, requestedMaxBytes ?? DRIVE_MAX_TEXT_BYTES))
   const outcome = await runPromise(withVerifiedDriveGrant(client, accountId, false, effect (scope) => {
     const file = try client.getFile(fileId, scope)
@@ -271,10 +275,13 @@ export const driveReadAction = defineAction(driveRead, {
     ShowDrive: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
       const access = await ensureOwnerReadAccess(runtime, message, state, false)
       if (!access.ok) return access.refusal
-      const fileId = givenText(asked.fileId)
-      const folderId = givenText(asked.folderId)
+      const fileId = readOptionalDriveIdWord(rawText(asked.fileId))
+      if (fileId === null) return invalidDriveIdRefusal("fileId")
+      const folderId = readOptionalDriveIdWord(rawText(asked.folderId))
+      if (folderId === null) return invalidDriveIdRefusal("folderId")
       const tab = givenText(asked.tab) ?? "home"
-      const accountId = givenText(asked.accountId)
+      const accountId = readDriveAccountWord(rawText(asked.accountId))
+      if (accountId === null) return { refused: "Invalid accountId: respelled account words name no connected account." }
       return {
         text: "Prepared a Google Drive destination for the host.",
         data: {
@@ -289,13 +296,16 @@ export const driveReadAction = defineAction(driveRead, {
     },
 
     ListFiles: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
-      const access = await ensureOwnerReadAccess(runtime, message, state, true, givenText(asked.accountId))
+      const access = await ensureOwnerReadAccess(runtime, message, state, true, rawText(asked.accountId))
       if (!access.ok || access.client === undefined) return access.ok ? { refused: noCloudText } : access.refusal
       const limit = clampLimit(givenInt(asked.limit))
-      const folderId = givenText(asked.folderId)
-      const driveId = givenText(asked.driveId)
+      const folderId = readOptionalDriveIdWord(rawText(asked.folderId))
+      if (folderId === null) return invalidDriveIdRefusal("folderId")
+      const driveId = readOptionalDriveIdWord(rawText(asked.driveId))
+      if (driveId === null) return invalidDriveIdRefusal("driveId")
       const corpora = parseCorpora(givenText(asked.corpora))
-      const pageToken = givenText(asked.pageToken)
+      const pageToken = readOptionalDriveIdentifierWord(rawText(asked.pageToken), 2048)
+      if (pageToken === null) return { refused: "Invalid pageToken: respelled page tokens name no list page." }
       const trashed = givenFlag(asked.trashed)
       const starred = givenFlag(asked.starred)
       const sharedWithMe = givenFlag(asked.sharedWithMe)
@@ -324,11 +334,12 @@ export const driveReadAction = defineAction(driveRead, {
     },
 
     SearchFiles: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
-      const access = await ensureOwnerReadAccess(runtime, message, state, true, givenText(asked.accountId))
+      const access = await ensureOwnerReadAccess(runtime, message, state, true, rawText(asked.accountId))
       if (!access.ok || access.client === undefined) return access.ok ? { refused: noCloudText } : access.refusal
       const limit = clampLimit(givenInt(asked.limit))
       const mimeType = givenText(asked.mimeType)
-      const pageToken = givenText(asked.pageToken)
+      const pageToken = readOptionalDriveIdentifierWord(rawText(asked.pageToken), 2048)
+      if (pageToken === null) return { refused: "Invalid pageToken: respelled page tokens name no list page." }
       const term = asked.query.trim()
       if (term === "") return { refused: "Provide a non-empty search query." }
       const outcome = await runPromise(withVerifiedDriveGrant(access.client, access.account, false, (scope) =>
@@ -353,10 +364,12 @@ export const driveReadAction = defineAction(driveRead, {
     },
 
     GetFileMetadata: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
-      const access = await ensureOwnerReadAccess(runtime, message, state, true, givenText(asked.accountId))
+      const access = await ensureOwnerReadAccess(runtime, message, state, true, rawText(asked.accountId))
       if (!access.ok || access.client === undefined) return access.ok ? { refused: noCloudText } : access.refusal
+      const fileId = readDriveIdWord(asked.fileId)
+      if (fileId === undefined) return invalidDriveIdRefusal("fileId")
       const outcome = await runPromise(withVerifiedDriveGrant(access.client, access.account, false, (scope) =>
-        access.client!.getFile(asked.fileId, scope),
+        access.client!.getFile(fileId, scope),
       ))
       if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
       if (outcome.kind === "failed") return refusedFromReadFailure("other", outcome.error)
@@ -376,17 +389,21 @@ export const driveReadAction = defineAction(driveRead, {
     },
 
     ReadFile: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
-      const access = await ensureOwnerReadAccess(runtime, message, state, true, givenText(asked.accountId))
+      const access = await ensureOwnerReadAccess(runtime, message, state, true, rawText(asked.accountId))
       if (!access.ok || access.client === undefined) return access.ok ? { refused: noCloudText } : access.refusal
-      return handleReadFileBody(access.client, asked.fileId, givenText(asked.range), givenInt(asked.maxBytes), access.account)
+      const fileId = readDriveIdWord(asked.fileId)
+      if (fileId === undefined) return invalidDriveIdRefusal("fileId")
+      return handleReadFileBody(access.client, fileId, givenText(asked.range), givenInt(asked.maxBytes), access.account)
     },
 
     ListComments: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
-      const access = await ensureOwnerReadAccess(runtime, message, state, true, givenText(asked.accountId))
+      const access = await ensureOwnerReadAccess(runtime, message, state, true, rawText(asked.accountId))
       if (!access.ok || access.client === undefined) return access.ok ? { refused: noCloudText } : access.refusal
+      const fileId = readDriveIdWord(asked.fileId)
+      if (fileId === undefined) return invalidDriveIdRefusal("fileId")
       const limit = clampLimit(givenInt(asked.limit))
       const outcome = await runPromise(withVerifiedDriveGrant(access.client, access.account, false, (scope) =>
-        access.client!.listComments(asked.fileId, { pageSize: limit }, scope),
+        access.client!.listComments(fileId, { pageSize: limit }, scope),
       ))
       if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
       if (outcome.kind === "failed") return refusedFromReadFailure("other", outcome.error)
@@ -394,15 +411,17 @@ export const driveReadAction = defineAction(driveRead, {
       const lines = comments.length === 0
         ? "No comments on this file."
         : comments.map((c) => `- [${c.id}] ${sanitizeDriveLabel(c.author?.displayName ?? "Unknown", 60)}${c.resolved ? " (resolved)" : ""}: ${sanitizeDriveLabel(c.content, 240)}`).join("\n")
-      const framed = wrapUntrustedDriveData(`drive:comments:${asked.fileId}`, lines)
+      const framed = wrapUntrustedDriveData(`drive:comments:${fileId}`, lines)
       return { text: framed.text, data: { comments, nextPageToken: outcome.value.nextPageToken }, filed: [] }
     },
 
     ListPermissions: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
-      const access = await ensureOwnerReadAccess(runtime, message, state, true, givenText(asked.accountId))
+      const access = await ensureOwnerReadAccess(runtime, message, state, true, rawText(asked.accountId))
       if (!access.ok || access.client === undefined) return access.ok ? { refused: noCloudText } : access.refusal
+      const fileId = readDriveIdWord(asked.fileId)
+      if (fileId === undefined) return invalidDriveIdRefusal("fileId")
       const outcome = await runPromise(withVerifiedDriveGrant(access.client, access.account, false, (scope) =>
-        access.client!.listPermissions(asked.fileId, { pageSize: DRIVE_MAX_LIST_ITEMS }, scope),
+        access.client!.listPermissions(fileId, { pageSize: DRIVE_MAX_LIST_ITEMS }, scope),
       ))
       if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
       if (outcome.kind === "failed") return refusedFromReadFailure("list_permissions", outcome.error)
@@ -410,15 +429,17 @@ export const driveReadAction = defineAction(driveRead, {
       const lines = permissions.length === 0
         ? "No permissions listed."
         : permissions.map((p) => `- [${p.id}] ${p.type} ${p.emailAddress ?? p.domain ?? "(anyone)"}: ${p.role}`).join("\n")
-      const framed = wrapUntrustedDriveData(`drive:permissions:${asked.fileId}`, lines)
+      const framed = wrapUntrustedDriveData(`drive:permissions:${fileId}`, lines)
       return { text: framed.text, data: { permissions, nextPageToken: outcome.value.nextPageToken }, filed: [] }
     },
 
     ListAccessProposals: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
-      const access = await ensureOwnerReadAccess(runtime, message, state, true, givenText(asked.accountId))
+      const access = await ensureOwnerReadAccess(runtime, message, state, true, rawText(asked.accountId))
       if (!access.ok || access.client === undefined) return access.ok ? { refused: noCloudText } : access.refusal
+      const fileId = readDriveIdWord(asked.fileId)
+      if (fileId === undefined) return invalidDriveIdRefusal("fileId")
       const outcome = await runPromise(withVerifiedDriveGrant(access.client, access.account, false, (scope) =>
-        access.client!.listAccessProposals(asked.fileId, { pageSize: DRIVE_MAX_LIST_ITEMS }, scope),
+        access.client!.listAccessProposals(fileId, { pageSize: DRIVE_MAX_LIST_ITEMS }, scope),
       ))
       if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
       if (outcome.kind === "failed") return refusedFromReadFailure("list_access_proposals", outcome.error)
@@ -426,12 +447,12 @@ export const driveReadAction = defineAction(driveRead, {
       const lines = proposals.length === 0
         ? "No pending access requests."
         : proposals.map((p) => `- [${p.proposalId}] ${p.requesterEmailAddress} requests ${p.rolesAndViews.map((r) => r.role).join("/") || "access"}${p.requestMessage ? `: "${sanitizeDriveLabel(p.requestMessage, 160)}"` : ""}`).join("\n")
-      const framed = wrapUntrustedDriveData(`drive:access_proposals:${asked.fileId}`, lines)
+      const framed = wrapUntrustedDriveData(`drive:access_proposals:${fileId}`, lines)
       return { text: framed.text, data: { accessProposals: proposals, nextPageToken: outcome.value.nextPageToken }, filed: [] }
     },
 
     StorageQuota: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
-      const access = await ensureOwnerReadAccess(runtime, message, state, true, givenText(asked.accountId))
+      const access = await ensureOwnerReadAccess(runtime, message, state, true, rawText(asked.accountId))
       if (!access.ok || access.client === undefined) return access.ok ? { refused: noCloudText } : access.refusal
       const outcome = await runPromise(withVerifiedDriveGrant(access.client, access.account, false, (scope) =>
         access.client!.getAbout(scope),

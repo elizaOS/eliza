@@ -10,6 +10,7 @@ import {
 import { FetchHttpClient, type HttpClient } from "effect/http"
 import { driveReaderOf, managedDriveReadBrokerToken, Schemas, type SecretDriveBrokerBearer } from "../../gen/drive.effect.vibe"
 import { driveBrokerPrivate, driveBrokerTransport } from "./broker.vibe"
+import { readDriveAccountWord } from "./identifier-words.vibe"
 
 const cloudLinkKey = serviceContractKey<typeof cloudServiceType, CloudLinkService>(
   cloudServiceType,
@@ -115,13 +116,14 @@ export effect function observeDriveGrants(client: ManagedDriveClient): DriveGran
 
 export function matchDriveAccount(grants: readonly ReadableDriveAccount[], requested: string | undefined): ReadableDriveAccount | undefined {
   if (grants.length === 0) return undefined
-  const needle = requested?.trim() ?? ""
-  if (needle === "") return grants[0]
+  const needle = readDriveAccountWord(requested)
+  if (needle === null) return undefined
+  if (needle === undefined) return grants[0]
   const lower = needle.toLowerCase()
   return grants.find(
     (grant) => grant.connectionId === needle
-      || (grant.email !== null && grant.email.trim().toLowerCase() === lower)
-      || grant.label.trim().toLowerCase() === lower,
+      || (grant.email !== null && readDriveAccountWord(grant.email)?.toLowerCase() === lower)
+      || readDriveAccountWord(grant.label)?.toLowerCase() === lower,
   )
 }
 

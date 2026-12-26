@@ -1,0 +1,87 @@
+// spec/drive/index.md, "DRIVE_READ, DRIVE_EDIT, DRIVE_ORGANIZE, DRIVE_SHARE and the Drive providers are offered to the owner alone in general and drive contexts"; spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action"
+//
+// One shared reader for the identifier words this plugin binds:
+// file, folder, parent and Shared Drive ids, the connected
+// account word (connection id, email or label), the list page
+// token, and the share email-address and domain targets. Each
+// site used to accept these words on its own: the read handlers
+// forwarded any required file id verbatim and trimmed optional
+// folder, drive, account and page-token words with the full
+// Unicode trim, so a non-breaking-space respelling folded into
+// the clean word while an invisible respelling was forwarded,
+// a non-breaking-space account word trimmed to blank and
+// selected the first connected grant, and share email and
+// domain targets were Unicode-trimmed into the clean target.
+// These are granting and targeting words, so they read
+// exact-literal only against the shipped spellings: never
+// folded or cleaned into the word they resemble, and a refused
+// word targets or grants nothing. Drive ids keep the shipped
+// ^[A-Za-z0-9_-]{1,256}$ alphabet the write handlers already
+// enforce. Optional folder, parent, drive, account, page-token
+// and share-target words keep the ASCII padding their shipped
+// producers may write through the trimmed readers; they still
+// refuse non-breaking-space, invisible, control and fullwidth
+// respellings instead of naming the clean word. The account
+// word keeps the shipped case-insensitive email and label
+// matching in matchDriveAccount, and a multi-word label stays
+// readable; only its respellings refuse. Tab, corpus, MIME,
+// permission type and role words are separate families and are
+// not read here. Names, search queries, ranges and message
+// text are untouched.
+// eslint-disable-next-line no-control-regex -- Drive identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb\uff01-\uff5e]/
+// eslint-disable-next-line no-control-regex -- The account word may be a multi-word label, so only its non-space respellings refuse.
+const refusedAccountCharacter = /[\u0000-\u001f\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb\uff01-\uff5e]/
+
+function stripAsciiPadding(value: string): string {
+  return value.replace(/^[ \t]+/, "").replace(/[ \t]+$/, "")
+}
+
+export function readDriveIdentifierWord(value: unknown, limit = 256): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value.length === 0 || value.length > limit) return undefined
+  return refusedIdentifierCharacter.test(value) ? undefined : value
+}
+
+// Optional identifier words keep the ASCII padding their
+// shipped producers may write, then read exact. Absent or
+// ASCII-blank reads undefined; a supplied respelling reads
+// null so the caller refuses instead of dropping the word.
+export function readOptionalDriveIdentifierWord(value: unknown, limit = 256): string | undefined | null {
+  if (value === undefined) return undefined
+  if (typeof value !== "string" || value.length > limit + 64) return null
+  const stripped = stripAsciiPadding(value)
+  if (stripped === "") return undefined
+  return readDriveIdentifierWord(stripped, limit) ?? null
+}
+
+export function readDriveIdWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  return /^[A-Za-z0-9_-]{1,256}$/.test(value) ? value : undefined
+}
+
+export function readOptionalDriveIdWord(value: unknown): string | undefined | null {
+  if (value === undefined) return undefined
+  if (typeof value !== "string" || value.length > 320) return null
+  const stripped = stripAsciiPadding(value)
+  if (stripped === "") return undefined
+  return readDriveIdWord(stripped) ?? null
+}
+
+// The connected-account word: absent or ASCII-blank reads
+// undefined (the shipped first-grant default), a supplied
+// respelling reads null and selects no grant.
+export function readDriveAccountWord(value: unknown): string | undefined | null {
+  if (value === undefined) return undefined
+  if (typeof value !== "string" || value.length > 384) return null
+  const stripped = stripAsciiPadding(value)
+  if (stripped === "") return undefined
+  if (stripped.length > 320 || refusedAccountCharacter.test(stripped)) return null
+  return stripped
+}
+
+export function driveIdentifierWordsValid(
+  words: ReadonlyArray<readonly [unknown, number?]>,
+): boolean {
+  return words.every(([word, limit]) => word === undefined || readDriveIdentifierWord(word, limit) !== undefined)
+}
