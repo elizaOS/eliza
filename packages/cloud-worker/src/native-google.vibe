@@ -10,6 +10,11 @@ const nonce = /^[0-9a-f]{64}$/
 
 export error GoogleCredentialRejected
 
+export function authorizedPresenterOf(azp: unknown): string | undefined {
+  if (typeof azp !== "string") return undefined
+  return azp !== "" && azp.trim() === azp && !/[\s\p{Cf}\u034f\ufe00-\ufe0f]/u.test(azp) ? azp : undefined
+}
+
 export interface VerifiedNativeGoogle {
   readonly identity: Identity
   readonly nonce: string
@@ -28,6 +33,7 @@ export effect function verifyNativeGoogle(idToken: string, audience: string, key
   if (claims.aud !== audience || typeof claims.sub !== "string" || !subject.test(claims.sub) ||
       typeof claims.nonce !== "string" || !nonce.test(claims.nonce) ||
       typeof claims.exp !== "number" || !Number.isSafeInteger(claims.exp) || !Number.isSafeInteger(claims.iat)) throw new GoogleCredentialRejected()
+  if (claims.azp !== undefined && authorizedPresenterOf(claims.azp) === undefined) throw new GoogleCredentialRejected()
   const address = typeof claims.email === "string" ? claims.email.trim().toLowerCase() : ""
   const authoritative = address.endsWith("@gmail.com") || (typeof claims.hd === "string" && claims.hd.length > 0)
   const email = claims.email_verified === true && authoritative && address.length <= 254 &&
@@ -35,7 +41,7 @@ export effect function verifyNativeGoogle(idToken: string, audience: string, key
   return {
     identity: { provider: "google", subject: claims.sub, email },
     nonce: claims.nonce,
-    authorizedPresenter: typeof claims.azp === "string" ? claims.azp : undefined,
+    authorizedPresenter: authorizedPresenterOf(claims.azp),
     expiresAt: claims.exp * 1000,
   }
 }
