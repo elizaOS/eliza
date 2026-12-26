@@ -124,7 +124,14 @@ export effect function createIn(document: NotesDocument, request: CreateRequest,
     plainMatch: plain !== undefined,
   }
   const existing = kept ?? plain
-  if (creationReturnsExisting(replay) && existing !== undefined) return { next: undefined, value: { note: existing, replayed: true }, mutation: "note:created" }
+  if (creationReturnsExisting(replay) && existing !== undefined) {
+    const bindId = request.creationId !== undefined && createdId === undefined ? request.creationId : undefined
+    return {
+      next: bindId === undefined ? undefined : { ...document, creations: { ...document.creations, [bindId]: existing.id } },
+      value: { note: existing, replayed: true },
+      mutation: "note:created",
+    }
+  }
   if (document.notes.some((note) => note.id === id) || document.trash.some((entry) => entry.note.id === id)) {
     throw refused("NOTES_DUPLICATE_ID", `Notes generated a duplicate note id "${id}".`)
   }
