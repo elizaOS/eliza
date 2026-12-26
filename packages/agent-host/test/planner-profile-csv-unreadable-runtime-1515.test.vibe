@@ -1,0 +1,11 @@
+// spec/agent/conversation/planning.md, "A turn offers the model only registered actions the launch allows, and plans at most eight steps"
+import { assert, it } from "@effect/vitest"
+import { plannerProfileOf } from "../src/conversation/planner-profile.vibe"
+
+it("a runtime that cannot answer loads no planner profile setting", () => {
+  const unreadable = plannerProfileOf({ getSetting: () => { throw new Error("down") } } as never)
+  assert.strictEqual(unreadable.coreTools, undefined)
+  assert.strictEqual(unreadable.directDeviceOps, undefined)
+  const configured = plannerProfileOf({ getSetting: () => "alpha, beta" } as never)
+  assert.deepStrictEqual(configured.coreTools, ["alpha", "beta"])
+})
