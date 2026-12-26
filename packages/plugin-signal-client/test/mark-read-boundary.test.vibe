@@ -1,0 +1,87 @@
+// spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests"
+import { assert, it } from "@effect/vitest"
+import {
+  signalAccountClient,
+  signalChatListScreen,
+  type SignalAccountReply,
+  type SignalAccountTransport,
+} from "../src/index.vibe"
+
+function chatRow(chat: string, unread: number) {
+  return {
+    chat, title: chat, kind: "DirectChat", unread, pinned: false, muted: false, archived: false, blocked: false,
+    requestState: "Accepted", safetyState: "Verified", disappearingSeconds: 0, isMember: true, isAdmin: false, adminOnly: false,
+  }
+}
+
+it.effect("mark-read with no last message on the row reads up to the newest history message", effect () => {
+  const readBodies: unknown[] = []
+  const transport: SignalAccountTransport = {
+    request: (method, path, body) => {
+      if (path.startsWith("/api/signal/account/chats?")) {
+        return Effect.succeed<SignalAccountReply>({
+          status: 200,
+          body: { chats: [chatRow("aci:alice", 3)], cursor: "", found: 1, unread: 3, requests: 0, now: 1000 },
+        })
+      }
+      if (path.startsWith("/api/signal/account/history?")) {
+        return Effect.succeed<SignalAccountReply>({
+          status: 200,
+          body: {
+            messages: [{
+              id: 99, chat: "aci:alice", senderId: "aci:alice", timestamp: 99000,
+              text: "Newest", out: false, reactions: [],
+            }],
+            cursor: "", unread: 3, readUpTo: 0,
+          },
+        })
+      }
+      if (path === "/api/signal/account/read") {
+        readBodies.push(body)
+        return Effect.succeed<SignalAccountReply>({ status: 200, body: { chat: "aci:alice", unread: 0, readUpTo: 99 } })
+      }
+      return Effect.succeed<SignalAccountReply>({ status: 200, body: { ok: true } })
+    },
+  }
+  const list = try signalChatListScreen(signalAccountClient(transport))
+  try list.send({ type: "sessionChanged", credentialRev: 1, signedIn: true })
+  const marked = try list.send({ type: "mutateChat", kind: "MarkChatRead", chat: "aci:alice", flag: true })
+  const view = try list.view()
+  try Effect.try(() => {
+    assert.strictEqual(marked, true)
+    assert.deepStrictEqual(readBodies, [{ chat: "aci:alice", upTo: 99 }])
+    assert.strictEqual(view.chats[0]?.unread, 0)
+  })
+})
+
+it.effect("mark-read with no known boundary and unread messages does not claim the chat read", effect () => {
+  const readBodies: unknown[] = []
+  const transport: SignalAccountTransport = {
+    request: (method, path, body) => {
+      if (path.startsWith("/api/signal/account/chats?")) {
+        return Effect.succeed<SignalAccountReply>({
+          status: 200,
+          body: { chats: [chatRow("aci:bob", 2)], cursor: "", found: 1, unread: 2, requests: 0, now: 1000 },
+        })
+      }
+      if (path.startsWith("/api/signal/account/history?")) {
+        return Effect.succeed<SignalAccountReply>({
+          status: 200, body: { messages: [], cursor: "", unread: 2, readUpTo: 0 },
+        })
+      }
+      if (path === "/api/signal/account/read") {
+        readBodies.push(body)
+        return Effect.succeed<SignalAccountReply>({ status: 200, body: { chat: "aci:bob", unread: 0, readUpTo: 1 } })
+      }
+      return Effect.succeed<SignalAccountReply>({ status: 200, body: { ok: true } })
+    },
+  }
+  const list = try signalChatListScreen(signalAccountClient(transport))
+  try list.send({ type: "sessionChanged", credentialRev: 1, signedIn: true })
+  try list.send({ type: "mutateChat", kind: "MarkChatRead", chat: "aci:bob", flag: true })
+  const view = try list.view()
+  try Effect.try(() => {
+    assert.deepStrictEqual(readBodies, [])
+    assert.strictEqual(view.chats[0]?.unread, 2)
+  })
+})

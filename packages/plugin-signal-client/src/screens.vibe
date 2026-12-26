@@ -101,7 +101,15 @@ export effect function signalChatListScreen(client: SignalAccountClient, limit =
         case "MarkChatRead": {
           const shown = try Ref.get(rows)
           const existing = shown.find((row) => row.chat === eff.chat)
-          const upTo = existing?.lastMessage?.id ?? 1
+          let upTo = existing?.lastMessage?.id
+          if (upTo === undefined) {
+            const page = try client.history(eff.chat, "", 1)
+            upTo = page.messages[0]?.id
+          }
+          if (upTo === undefined) {
+            if (existing !== undefined && existing.unread === 0) return { outcome: "delivered" as const }
+            return { outcome: "not-delivered" as const, reason: "SIGNAL_READ_BOUNDARY_UNKNOWN" }
+          }
           try client.markRead(eff.chat, upTo)
           return { outcome: "delivered" as const }
         }
