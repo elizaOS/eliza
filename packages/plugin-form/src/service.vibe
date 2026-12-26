@@ -25,6 +25,7 @@ export error MissingFormIdentity { field: "owner" | "session" }
 export error MismatchedFormOwner { sessionId: string }
 export error FormStorageUnavailable { reason: string; cause?: unknown }
 export error FormCallbackInvalid { reason: string }
+export error InvalidFormDeadline { reason: string }
 
 export interface FormReference {
   readonly ownerId: string
@@ -347,6 +348,9 @@ export class FormService extends Service {
       const visible = [...new Set(params.visible ?? initialVisibility?.visible ?? [])]
       const required = [...new Set(params.required ?? initialVisibility?.required ?? [])]
       const deadline = params.deadline ?? (now + (definition?.ttlMs ?? 3_600_000))
+      if (!Number.isSafeInteger(deadline)) {
+        throw new InvalidFormDeadline({ reason: "Form deadline must be a safe-integer epoch millisecond instant." })
+      }
       const machine = try this.machineFor(ref)
       const accepted = try machine.send({
         type: "startForm",

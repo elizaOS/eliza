@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { FormService } from "../src/service.vibe"
+
+it("a form deadline that is not a safe-integer instant is refused before anything is persisted", async () => {
+  const service = new FormService()
+  for (const deadline of [Number.POSITIVE_INFINITY, Number.NaN, Number.MAX_SAFE_INTEGER + 1, 1.5]) {
+    let refused = false
+    try {
+      await service.startSession({ ownerId: "owner-1", sessionId: "s1" }, { formId: "intake", deadline })
+    } catch {
+      refused = true
+    }
+    assert.strictEqual(refused, true)
+  }
+  assert.deepStrictEqual(await service.listSessions("owner-1"), [])
+})
