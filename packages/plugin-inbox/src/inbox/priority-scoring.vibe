@@ -75,7 +75,7 @@ function contentHash(text: string): string {
   return (h >>> 0).toString(36)
 }
 
-function cacheKey(runtime: IAgentRuntime, message: PriorityScoringMessage, modelId: string, opts: ScoreInboxMessagesOptions): string {
+export function cacheKey(runtime: IAgentRuntime, message: PriorityScoringMessage, modelId: string, opts: ScoreInboxMessagesOptions): string {
   const input = JSON.stringify([
     opts.ownerName ?? null,
     opts.topRelationships ?? null,
@@ -86,7 +86,7 @@ function cacheKey(runtime: IAgentRuntime, message: PriorityScoringMessage, model
     message.subject ?? null,
     message.snippet,
   ])
-  return `${String(runtime.agentId)}::${modelId}::${message.id}::${contentHash(input)}`
+  return JSON.stringify([String(runtime.agentId), modelId, message.id, contentHash(input)])
 }
 
 function buildPriorityPrompt(batch: readonly PriorityScoringMessage[], opts: ScoreInboxMessagesOptions): string {
