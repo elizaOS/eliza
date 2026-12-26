@@ -48,7 +48,12 @@ export function namesShareWholeTokens(a: string, b: string): boolean {
   const aTokens = nameTokens(a)
   const bTokens = nameTokens(b)
   if (aTokens.length === 0 || bTokens.length === 0) return false
-  return containsTokenRun(aTokens, bTokens) || containsTokenRun(bTokens, aTokens)
+  if (containsTokenRun(aTokens, bTokens) || containsTokenRun(bTokens, aTokens)) return true
+  // Mail clients commonly render the same sender surname-first ("Smith, John"),
+  // which is the same whole tokens in a different order, not a contiguous run.
+  if (aTokens.length < 2 || aTokens.length !== bTokens.length) return false
+  const sorted = (tokens: readonly string[]) => [...tokens].sort()
+  return sorted(aTokens).every((token, index) => token === sorted(bTokens)[index])
 }
 
 interface StoredAgentState {
