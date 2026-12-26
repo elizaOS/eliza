@@ -60,6 +60,7 @@ function samePlace(saved: SavedPlace, input: SavedPlaceInput, at: Coordinate): b
 
 export effect function savedPlaces(key: string) {
   const store = try KeyValueStore.KeyValueStore
+  const serialize = (try Semaphore.make(1)).withPermits(1)
 
   effect function read(): (readonly SavedPlace[])!MapsFailure {
     const raw = try mapError(store.get(key), unreadable)
@@ -79,7 +80,7 @@ export effect function savedPlaces(key: string) {
     return items
   }
 
-  effect function save(input: SavedPlaceInput): SavedPlace!MapsFailure {
+  effect function saveOnce(input: SavedPlaceInput): SavedPlace!MapsFailure {
     const identity = input.providerId === undefined && input.providerPlaceId === undefined
       || Schema.is(Identity)({ providerId: input.providerId, providerPlaceId: input.providerPlaceId })
     if (!boundedText(input.label, 300) || !identity) {
@@ -99,14 +100,14 @@ export effect function savedPlaces(key: string) {
     return item
   }
 
-  effect function rename(id: string, label: string): (readonly SavedPlace[])!MapsFailure {
+  effect function renameOnce(id: string, label: string): (readonly SavedPlace[])!MapsFailure {
     if (!boundedText(label, 300)) throw new MapsFailure({ code: "invalid-response", message: "A saved-place name is required." })
     const items = try read()
     if (!items.some((saved) => saved.id === id)) throw new MapsFailure({ code: "unavailable", message: "This saved place no longer exists." })
     return try write(items.map((saved) => saved.id === id ? { ...saved, label: label.trim() } : saved), true, items.length)
   }
 
-  effect function remove(id: string): (readonly SavedPlace[])!MapsFailure {
+  effect function removeOnce(id: string): (readonly SavedPlace[])!MapsFailure {
     const items = try read()
     return try write(items.filter((saved) => saved.id !== id), true, items.length)
   }
@@ -119,6 +120,18 @@ export effect function savedPlaces(key: string) {
       savedAt: saved.savedAt,
       ...(saved.providerId === undefined ? {} : { provider: saved.providerId, providerPlaceId: saved.providerPlaceId }),
     }))
+  }
+
+  effect function save(input: SavedPlaceInput): SavedPlace!MapsFailure {
+    return try serialize(saveOnce(input))
+  }
+
+  effect function rename(id: string, label: string): (readonly SavedPlace[])!MapsFailure {
+    return try serialize(renameOnce(id, label))
+  }
+
+  effect function remove(id: string): (readonly SavedPlace[])!MapsFailure {
+    return try serialize(removeOnce(id))
   }
 
   return { namespace: key, read, save, rename, remove, host: { namespace: key, list } }

@@ -205,6 +205,12 @@ it.live(`Search for a place, get directions and navigate, and let the agent read
     const sourcePlaces = try savedPlaces(importedKey)
     const home = try Effect.orDie(sourcePlaces.save({ label: "Home", coordinate: start }))
     const library = try Effect.orDie(sourcePlaces.save({ label: "Library", coordinate: { latitude: 37.78, longitude: -122.40 } }))
+    const concurrentPlaces = try savedPlaces("maps/saved-concurrent")
+    const savingHome = fork concurrentPlaces.save({ label: "Home", coordinate: start })
+    const savingWork = fork concurrentPlaces.save({ label: "Work", coordinate: ferry })
+    try Effect.orDie(Fiber.join(savingHome))
+    try Effect.orDie(Fiber.join(savingWork))
+    assert.deepStrictEqual((try Effect.orDie(concurrentPlaces.read())).map((saved) => saved.label).sort(), ["Home", "Work"])
     const storedPayload = JSON.stringify({ version: 1, items: [home,
       { ...home, label: undefined }, { ...home, label: "Invalid coordinate", coordinate: null },
       { ...home, label: "Out of range", coordinate: { latitude: 91, longitude: 181 } }, library,
