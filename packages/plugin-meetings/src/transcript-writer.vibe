@@ -141,12 +141,12 @@ export function formatBoundedTranscriptWindow(
     readonly query?: string
   } = {},
 ): BoundedTranscriptWindowResult {
-  const query = options.query?.trim().toLowerCase() ?? ""
+  const query = options.query?.trim().normalize("NFKC").toLowerCase() ?? ""
   const filtered = query
     ? segments.filter(
         (seg) =>
-          seg.text.toLowerCase().includes(query) ||
-          (seg.speakerLabel ?? "").toLowerCase().includes(query),
+          seg.text.normalize("NFKC").toLowerCase().includes(query) ||
+          (seg.speakerLabel ?? "").normalize("NFKC").toLowerCase().includes(query),
       )
     : [...segments]
   const reqOffset = typeof options.offset === "number" && Number.isSafeInteger(options.offset) ? options.offset : 0
@@ -202,7 +202,7 @@ export function formatBoundedTranscriptWindow(
 }
 
 function formatMs(ms: number): string {
-  const safe = Math.max(0, Math.floor(ms / 1000))
+  const safe = Number.isFinite(ms) ? Math.max(0, Math.floor(ms / 1000)) : 0
   const mins = Math.floor(safe / 60)
   const secs = safe % 60
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`
