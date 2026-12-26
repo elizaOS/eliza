@@ -99,6 +99,7 @@ export const InlineButtonWire = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("switchInline"), text: Text, query: Text, samePeer: Schema.optionalKey(Schema.Boolean) }),
 ])
 
+const ReplyMarkupText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
 export const ReplyMarkupWire = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("inline"),
@@ -106,11 +107,11 @@ export const ReplyMarkupWire = Schema.Union([
   }),
   Schema.Struct({
     kind: Schema.Literal("keyboard"),
-    rows: Schema.Array(Schema.Array(Text)),
+    rows: Schema.Array(Schema.Array(ReplyMarkupText)),
     resize: Schema.optionalKey(Schema.Boolean),
     singleUse: Schema.optionalKey(Schema.Boolean),
     selective: Schema.optionalKey(Schema.Boolean),
-    placeholder: Schema.optionalKey(Text),
+    placeholder: Schema.optionalKey(ReplyMarkupText),
   }),
   Schema.Struct({
     kind: Schema.Literal("hide"),
@@ -120,7 +121,7 @@ export const ReplyMarkupWire = Schema.Union([
     kind: Schema.Literal("forceReply"),
     singleUse: Schema.optionalKey(Schema.Boolean),
     selective: Schema.optionalKey(Schema.Boolean),
-    placeholder: Schema.optionalKey(Text),
+    placeholder: Schema.optionalKey(ReplyMarkupText),
   }),
 ])
 
