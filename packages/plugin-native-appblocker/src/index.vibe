@@ -125,6 +125,9 @@ export effect function applyAppBlock(options: Parameters<AppBlockerPlugin["block
   if (options.durationMinutes != null && (!Number.isSafeInteger(delta) || delta <= 0 || !Number.isSafeInteger(nowMs + delta))) {
     throw new AppBlockSelectionRefused()
   }
+  if (options.durationMinutes != null && !status.capabilities.canScheduleTimedBlocks) {
+    throw new AppBlockSelectionRefused()
+  }
   const interval: AppBlockInterval = options.durationMinutes == null ? { tag: "IndefiniteAppBlock" } : { tag: "TimedAppBlock", deadline: nowMs + delta }
   if (!mayStartAppBlock(engine, grant, { installedIds, pickedTokens }, interval, nowMs)) throw new AppBlockSelectionRefused()
   return try nativeReply("ElizaAppBlocker", "blockApps", BlockResult, () => port.blockApps({
