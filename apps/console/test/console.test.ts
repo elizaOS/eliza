@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { Duration, Effect } from "effect";
 import { chromium, type Page } from "playwright";
 import { expect, it } from "vitest";
-import { serveConsole } from "../src/dev/environment.vibe";
+import { packageOf, serveConsole } from "../src/dev/environment.vibe";
 
 const consoleRoot = fileURLToPath(new URL("..", import.meta.url));
 const fixtureName = "console-fixture";
@@ -330,3 +330,21 @@ else {
     rmSync(scratch, { recursive: true, force: true });
   }
 }, 300_000);
+
+it("A nameless nested package.json does not hide the owning plugin, and a malformed manifest does not throw or poison the cache (spec/console/index.md, \"Story: See each saved change reach my running agent\")", () => {
+  mkdirSync(join(consoleRoot, ".cache"), { recursive: true });
+  const scratch = mkdtempSync(join(consoleRoot, ".cache", "console-package-"));
+  try {
+    mkdirSync(join(scratch, "plugin", "sub"), { recursive: true });
+    writeFileSync(join(scratch, "plugin", "package.json"), JSON.stringify({ name: "outer-plugin" }));
+    writeFileSync(join(scratch, "plugin", "sub", "package.json"), JSON.stringify({ type: "commonjs" }));
+    expect(packageOf(join(scratch, "plugin", "sub", "index.js"))).toBe("outer-plugin");
+    mkdirSync(join(scratch, "broken", "sub"), { recursive: true });
+    writeFileSync(join(scratch, "broken", "package.json"), "{");
+    expect(packageOf(join(scratch, "broken", "sub", "index.js"))).toBeUndefined();
+    writeFileSync(join(scratch, "broken", "package.json"), JSON.stringify({ name: "recovered-plugin" }));
+    expect(packageOf(join(scratch, "broken", "sub", "index.js"))).toBe("recovered-plugin");
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
