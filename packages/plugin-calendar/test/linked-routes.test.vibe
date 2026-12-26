@@ -154,3 +154,29 @@ it.effect('Choose and resume a verified linked destination across two connected 
   const linked = try call("POST", "/links", ask({ localEventId: standup.id, ...workDestination, expectedLocalRevision: "local-1", idempotencyKey: "link-work" }))
   assert.equal(linked.status, 201)
 })
+
+it.effect('Two hosts over one cache cannot both commit a sync-control transition at the same revision (spec/calendar/linkedSync.md, "A control transition checks revision and writes its receipt atomically")', effect () => {
+  const base = memoryCache()
+  const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 5))
+  const cache = {
+    getCache: async <T>(key: string) => { await tick(); return base.getCache<T>(key) },
+    setCache: async <T>(key: string, value: T) => { await tick(); return base.setCache(key, value) },
+    deleteCache: (key: string) => base.deleteCache(key),
+  }
+  const bundle = effect () => {
+    const host = try calendarHost({ cache, agentId: "agent", approvals: () => undefined })
+    try host.register(port("eliza", [summary("eliza", "resident", "owner", false)], [standup]))
+    try host.register(port("google", [summary("google", "primary", "owner", true)], []))
+    try host.bindAccount(owner)
+    return linkedCalendarRoutes(async () => ({ host, cache, agentId: "agent" }))
+  }
+  const first = try bundle()
+  const second = try bundle()
+  const select = (routes: ReturnType<typeof linkedCalendarRoutes>, idempotencyKey: string) => {
+    const found = routes.find((candidate) => candidate.method === "POST" && candidate.path === "/api/calendar/sync-control")
+    const input = ask({ operation: "select", expectedRevision: 0, idempotencyKey, destination: { connectorAccountId: owner.accountId, providerCalendarId: "primary" } })
+    return found === undefined ? Promise.resolve({ status: 404, body: {} }) : found.handler(input)
+  }
+  const answers = try tryPromise(() => Promise.all([select(first, "select-a"), select(second, "select-b")]))
+  assert.deepEqual(answers.map((answer) => answer.status).sort(), [200, 409])
+})
