@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { buildHierarchy, buildStageArgs, componentText, splitComponents, transitionNameFromGuard } from "../src/page/componentsModel.ts"
+
+it("A component catalogue reads past its spelling", () => {
+  assert.strictEqual(componentText(" Button\u2066 "), "Button")
+  assert.strictEqual(transitionNameFromGuard("canPay\u2069"), "pay")
+  const index = { components: [{ id: "root", name: "Root\u206a", children: ["Child\ufe0f"], props: [], stories: [], model: { module: "root", state: "state" } }, { id: "child", name: "Child", children: [], props: [], stories: [] }] } as never
+  assert.deepStrictEqual([...buildHierarchy(index).byName.keys()], ["Root", "Child"])
+  assert.deepStrictEqual(splitComponents(index).layouts.map((row) => row.component.name), ["Root"])
+  const args = buildStageArgs({ name: "Card", props: [{ name: "card\u2066", kind: "object" }], stories: [{ kind: "model\u2069", args: { ["card\u206a"]: { total: 1 } } }], model: { module: "card", state: "state" } } as never, undefined, { total: 2 })
+  assert.deepStrictEqual(args, { card: { total: 2 } })
+})
