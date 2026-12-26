@@ -50,6 +50,7 @@ const DEFAULT_RETRY_CONFIG: RetryConfig = {
 }
 
 interface ErrorShape {
+  readonly type?: unknown
   readonly cause?: unknown
   readonly code?: unknown
   readonly data?: unknown
@@ -101,20 +102,40 @@ function readProviderErrorMessage(error: unknown): string | undefined {
   return msg.length > 0 ? msg : undefined
 }
 
+function readProviderErrorType(error: unknown): string | undefined {
+  const shape = asShape(error)
+  const data = shape?.data
+  if (data && typeof data === "object") {
+    const providerError = (data as { error?: { type?: unknown } }).error
+    if (typeof providerError?.type === "string" && providerError.type.trim()) return providerError.type.trim()
+  }
+  const body = shape?.responseBody
+  if (typeof body === "string" && body.trim()) {
+    try {
+      const parsed = JSON.parse(body) as { error?: { type?: unknown } }
+      if (typeof parsed.error?.type === "string" && parsed.error.type.trim()) return parsed.error.type.trim()
+    } catch {
+      return typeof shape?.type === "string" && shape.type.trim() ? shape.type.trim() : undefined
+    }
+  }
+  return typeof shape?.type === "string" && shape.type.trim() ? shape.type.trim() : undefined
+}
+
 function getStatusCode(error: unknown): number | undefined {
   const shape = asShape(error)
-  if (typeof shape?.statusCode === "number" && Number.isFinite(shape.statusCode)) return shape.statusCode
-  if (typeof shape?.status === "number" && Number.isFinite(shape.status)) return shape.status
-  return undefined
+  if (typeof shape?.statusCode === "number" && Number.isInteger(shape.statusCode)) return shape.statusCode
+  if (typeof shape?.status === "number" && Number.isInteger(shape.status)) return shape.status
+  const providerType = readProviderErrorType(error)
+  return providerType === undefined ? undefined : ANTHROPIC_ERROR_TYPE_STATUS[providerType]
 }
 
 function hasTimeoutMessage(error: unknown): boolean {
-  const msg = rawErrorMessage(error).toLowerCase()
+  const msg = `${rawErrorMessage(error)} ${readProviderErrorMessage(error) ?? ""}`.toLowerCase()
   return msg.includes("timed out") || msg.includes("timeout")
 }
 
 function hasOverloadMessage(error: unknown): boolean {
-  const msg = rawErrorMessage(error).toLowerCase()
+  const msg = `${rawErrorMessage(error)} ${readProviderErrorMessage(error) ?? ""}`.toLowerCase()
   return (
     msg.includes("overload")
     || msg.includes("overloaded")
