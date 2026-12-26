@@ -173,6 +173,11 @@ export effect function gmailCreateDraft(
   return try postConfirmedGmail(principal, input, "/gmail/v1/users/me/drafts", (raw) => ({ message: { raw } }), endpoints)
 }
 
+export function calendarEventTime(iso: string): { readonly date: string } | { readonly dateTime: string } {
+  const trimmed = iso.trim()
+  return /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? { date: trimmed } : { dateTime: iso }
+}
+
 export interface CalendarEventCreateInput {
   readonly summary: string
   readonly description?: string
@@ -190,8 +195,8 @@ export effect function calendarCreateEvent(
   const payload = {
     summary: event.summary,
     ...(event.description === undefined ? {} : { description: event.description }),
-    start: { dateTime: event.startIso },
-    end: { dateTime: event.endIso },
+    start: calendarEventTime(event.startIso),
+    end: calendarEventTime(event.endIso),
   }
   return try authorizedWorkspaceRequest(principal, ["CalendarWrite"], "calendar", (token) =>
     googleAuthorized(HttpClientRequest.post(url), token).pipe(
@@ -212,8 +217,8 @@ export effect function calendarUpdateEvent(
   const payload = {
     ...(patch.summary === undefined ? {} : { summary: patch.summary }),
     ...(patch.description === undefined ? {} : { description: patch.description }),
-    ...(patch.startIso === undefined ? {} : { start: { dateTime: patch.startIso } }),
-    ...(patch.endIso === undefined ? {} : { end: { dateTime: patch.endIso } }),
+    ...(patch.startIso === undefined ? {} : { start: calendarEventTime(patch.startIso) }),
+    ...(patch.endIso === undefined ? {} : { end: calendarEventTime(patch.endIso) }),
   }
   return try authorizedWorkspaceRequest(principal, ["CalendarWrite"], "calendar", (token) =>
     googleAuthorized(HttpClientRequest.patch(url), token).pipe(
