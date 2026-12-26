@@ -4,6 +4,7 @@ package ai.eliza.voice;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
 
 import java.util.Arrays;
 import org.junit.Test;
@@ -47,6 +48,14 @@ public class SpeechLeadTrimTest {
     SpeechLeadTrim trim = new SpeechLeadTrim(0.01f, 4);
     assertEquals(0, trim.next(fill(8, 0.001f)).length);
     assertEquals(0, trim.next(fill(8, 0f)).length);
+  }
+
+  @Test public void aLevelNoSampleCanReachIsRefusedInsteadOfSilencingEveryUtterance() {
+    // Math.abs(sample) >= level is false for every sample when level is NaN or
+    // infinite, so the trim would never open and would drop all audio.
+    assertThrows(IllegalArgumentException.class, () -> new SpeechLeadTrim(Float.NaN, 4));
+    assertThrows(
+        IllegalArgumentException.class, () -> new SpeechLeadTrim(Float.POSITIVE_INFINITY, 4));
   }
 
   @Test public void thePreRollIsAboutThirtyMilliseconds() {
