@@ -1104,6 +1104,9 @@ it.effect(`Drive client-side browser screen kinds, page load/private/reading hel
   const slackWord = prepareInferenceContent("user", "say xoxo to your friends", {})
   const slackKept = (slackShort.ok && slackShort.value === "Token xoxe-1-abc end")
     && (slackWord.ok && slackWord.value === "say xoxo to your friends")
+  const keyedSecret = ["sk-", "abcdefgh12345678"].join("")
+  const keyRedacted = prepareInferenceContent("user", { [keyedSecret]: "hello", note: keyedSecret }, {})
+  const keysRedacted = keyRedacted.ok && JSON.stringify(keyRedacted.value) === JSON.stringify({ "[REDACTED]": "hello", note: "[REDACTED]" })
   const prepared = try inference.prepareInference(1, 1, redacted.contentKind)
   const sent = try inference.sendInference()
   const settled = try inference.reportInference("ReplyObject", true, true)
@@ -1137,7 +1140,7 @@ it.effect(`Drive client-side browser screen kinds, page load/private/reading hel
       truncateCodePoints("Example", 2000),
       begun?.phase, chosen?.phase, bound?.boundPeer,
       admitted?.phase, switched?.current, finished?.lastCleanup,
-      redacted.ok, slackRedacted, slackKept, prepared?.phase, sent?.attempts, settled?.result,
+      redacted.ok, slackRedacted, slackKept, keysRedacted, prepared?.phase, sent?.attempts, settled?.result,
       remoteDone?.phase, (try goal.state()).rowKind,
       contract?.segments.length, parsedActivity.valid, classifyPaymentCommit(payEvidence),
       cjkPayWords, repaymentPayWords,
@@ -1154,7 +1157,7 @@ it.effect(`Drive client-side browser screen kinds, page load/private/reading hel
       "Example",
       "NeedPage", "PeerCall", "EmbeddedPeer",
       "LeaseActive", 1, 0,
-      true, true, true, "Ready", 1, "AcceptedObject",
+      true, true, true, true, "Ready", 1, "AcceptedObject",
       "RemoteSucceeded", "absent",
       1, true, true,
       [true, true, true, true, true], false,
