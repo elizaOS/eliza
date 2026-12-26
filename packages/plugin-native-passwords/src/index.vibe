@@ -3,7 +3,7 @@ export { createPasswordsClient, createTransferClient, passwordsPlugin, passwordT
 export type { PasswordBindingKind, PasswordBinding, PasswordEntrySummary, PasswordAutofillSelection, PasswordsStatus, PasswordGenerateOptions, PasswordSaveInput, PasswordSaveResult, PasswordEditorInput, PasswordEditorResult, PasswordsErrorCode, ElizaPasswordsPlugin, PasswordExportResult, PasswordImportResult, ElizaPasswordTransferPlugin, PasswordsClient, PasswordTransferClient } from "@elizaos/os-bridges"
 export type { VaultAction, VaultAuthority, VaultPayload } from "../gen/nativePasswords.effect.vibe"
 
-import { createPasswordsClient, passwordsPlugin, secretFieldIn } from "@elizaos/os-bridges"
+import { bindingKind, createPasswordsClient, passwordsPlugin, secretFieldIn } from "@elizaos/os-bridges"
 import type { PasswordEditorInput, PasswordEditorResult, PasswordEntrySummary, PasswordsClient, PasswordsStatus } from "@elizaos/os-bridges"
 import { mayReturnVaultPayload, mayUseVault, type VaultAction, type VaultAuthority, type VaultPayload } from "../gen/nativePasswords.effect.vibe"
 
@@ -57,7 +57,11 @@ export effect function listVaultMetadata(
 ): PasswordEntrySummary[]!(VaultOperationRefused | Cause.UnknownError) {
   const status = try tryPromise(() => device.status())
   try requireVaultAuthority(vaultAuthorityFromStatus(status, options), "ListVaultMetadata")
-  const entries = try tryPromise(() => device.list())
+  const listed = try tryPromise(() => device.list())
+  const entries = listed.map((entry) => ({
+    ...entry,
+    bindings: entry.bindings.filter((binding) => bindingKind(binding.facet) === binding.kind),
+  }))
   return try guardPublicVaultPayload("ListVaultMetadata", "PublicVaultMetadata", entries)
 }
 
