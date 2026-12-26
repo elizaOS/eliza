@@ -218,6 +218,12 @@ export class MeetingService extends Service {
         `"${request.meetingUrl}" is not a recognizable Google Meet, Microsoft Teams, or Zoom meeting link`,
       )
     }
+    if (request.platform !== undefined && request.platform !== "discord" && request.platform !== parsed.platform) {
+      throw new MeetingJoinError(
+        "invalid_url",
+        `platform mismatch: URL is a ${parsed.platform} link, request says ${request.platform}`,
+      )
+    }
     if (request.platform === "discord") {
       throw new MeetingJoinError(
         "unsupported_platform",
