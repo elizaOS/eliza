@@ -1,0 +1,37 @@
+import { assert, describe, it } from "@effect/vitest"
+import { decodeRemindersSnapshot } from "../src/requests.vibe"
+
+describe("reminders zero-width snapshot list", () => {
+  it.effect("reads each reminder under the list its zero-width characters hide", effect () => {
+    const snapshot = try decodeRemindersSnapshot({
+      version: 3, updatedAtMs: 1700000002000,
+      lists: [{ id: "list-\u200b\u2066\u2069\u206a\ufe0fwork", name: "Work", color: "blue", icon: "work", isDefault: false, order: 1, createdAtMs: 1700000001000, updatedAtMs: 1700000001000 }],
+      items: [{
+        id: "rem-\u200b1", listId: "list-\u200bwork", title: "Pay rent", notes: "", dueDate: null, dueMinute: null,
+        alertMinutes: null, recurrence: "none", priority: "none", flagged: false, subtasks: [],
+        completed: false, completedAtMs: null, snoozedUntilMs: null, notifiedAtMs: null,
+        agentTaskId: null, revision: 1, createdAtMs: 1700000000000, updatedAtMs: 1700000000000,
+      }],
+    })
+    const base = {
+      version: 3, updatedAtMs: 1700000002000,
+      lists: [{ id: "list-work", name: "Work", color: "blue", icon: "work", isDefault: false, order: 1, createdAtMs: 1700000001000, updatedAtMs: 1700000001000 }],
+      items: [{
+        id: "rem-1", listId: "\u200b\u2066", title: "Pay rent", notes: "", dueDate: null, dueMinute: null,
+        alertMinutes: null, recurrence: "none", priority: "none", flagged: false, subtasks: [],
+        completed: false, completedAtMs: null, snoozedUntilMs: null, notifiedAtMs: null,
+        agentTaskId: null, revision: 1, createdAtMs: 1700000000000, updatedAtMs: 1700000000000,
+      }],
+    }
+    const orphan = try Effect.exit(decodeRemindersSnapshot(base))
+    const colliding = try Effect.exit(decodeRemindersSnapshot({ ...base, items: [{ ...base.items[0], listId: "list-work" }, { ...base.items[0], id: "rem-\u200b1", listId: "list-work" }] }))
+    try Effect.try(() => {
+      assert.strictEqual(orphan._tag, "Failure")
+      assert.strictEqual(colliding._tag, "Failure")
+      assert.strictEqual(snapshot.lists[0]?.id, "list-work")
+      assert.strictEqual(snapshot.items[0]?.listId, "list-work")
+      assert.strictEqual(snapshot.items[0]?.title, "Pay rent")
+      assert.strictEqual(snapshot.items[0]?.id, "rem-1")
+    })
+  })
+})
