@@ -69,7 +69,8 @@ export class WebFrames {
 
   restore(id: string, url: string, title: string): void {
     if (this.tabs.has(id) || !isWebAddress(url)) return
-    this.tabs.set(id, { privateTab: false, restoredTitle: { url, title }, addresses: [url], position: 0, frame: null })
+    const destination = new URL(url).href
+    this.tabs.set(id, { privateTab: false, restoredTitle: { url: destination, title }, addresses: [destination], position: 0, frame: null })
   }
 
   private request(tab: WebTab, id: string, load: number, position: number): boolean {
