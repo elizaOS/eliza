@@ -1,0 +1,17 @@
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"
+import { assert, it } from "@effect/vitest"
+import { createItem, emptyReminders } from "../src/document.vibe"
+
+it.effect('every stored subtask keeps an id of its own, past a generated id that collides (spec/reminders/lists.md, "Story: Keep my reminder lists on the agent")', effect () => {
+  const created = createItem(emptyReminders(0), 0, {
+    id: "rem-1",
+    title: "Pack",
+    subtasks: [
+      { id: "sub-2", title: "Passport", done: false },
+      { id: "", title: "Charger", done: false },
+      { id: "sub-2", title: "Tickets", done: true },
+    ],
+  })
+  assert.deepStrictEqual(created.value.subtasks.map((sub) => sub.id), ["sub-2", "sub-2-2", "sub-2-3"])
+  assert.deepStrictEqual(created.value.subtasks.map((sub) => sub.title), ["Passport", "Charger", "Tickets"])
+})
