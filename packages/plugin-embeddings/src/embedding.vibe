@@ -541,6 +541,28 @@ export async function handleTextEmbedding(
   return vector
 }
 
+const MAX_EMBEDDING_INPUTS_PER_REQUEST = 2048
+const MAX_EMBEDDING_BYTES_PER_REQUEST = 300_000
+const embeddingTextEncoder = new TextEncoder()
+
+export function embeddingBatchChunks(texts: readonly string[]): string[][] {
+  const chunks: string[][] = []
+  let chunk: string[] = []
+  let chunkBytes = 0
+  for (const text of texts) {
+    const bytes = embeddingTextEncoder.encode(text).byteLength
+    if (chunk.length > 0 && (chunk.length >= MAX_EMBEDDING_INPUTS_PER_REQUEST || chunkBytes + bytes > MAX_EMBEDDING_BYTES_PER_REQUEST)) {
+      chunks.push(chunk)
+      chunk = []
+      chunkBytes = 0
+    }
+    chunk.push(text)
+    chunkBytes += bytes
+  }
+  if (chunk.length > 0) chunks.push(chunk)
+  return chunks
+}
+
 export async function handleBatchTextEmbedding(
   runtime: IAgentRuntime,
   texts: string[],
@@ -548,5 +570,15 @@ export async function handleBatchTextEmbedding(
   if (!Array.isArray(texts) || texts.length === 0) {
     return []
   }
-  return await runPromise(embed(runtime, { kind: "EmbedBatch", texts }, undefined))
+  for (let index = 0; index < texts.length; index += 1) {
+    const raw = texts[index]
+    if (typeof raw !== "string" || raw.trim().length === 0) {
+      throw providerFailure({ reason: `Cannot generate embedding for empty text at index ${index}` })
+    }
+  }
+  const vectors: number[][] = []
+  for (const chunk of embeddingBatchChunks(texts)) {
+    vectors.push(...await runPromise(embed(runtime, { kind: "EmbedBatch", texts: chunk }, undefined)))
+  }
+  return vectors
 }
