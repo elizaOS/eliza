@@ -1,0 +1,16 @@
+// spec/discord/coordination.md, "Story: Coordinate multi-bot speaker leases and token-bound account disable policy"
+import { assert, describe, it } from "@effect/vitest"
+import { DEFAULT_SPEAKER_LEASE_MS, DiscordGroupCoordinator } from "../src/coordination.vibe"
+
+describe("DiscordGroupCoordinator.claimLease", () => {
+  it("holds the lease for the default span when the duration cannot be read", () => {
+    const coord = new DiscordGroupCoordinator()
+    for (const [index, leaseMs] of [Number.NaN, 0, -5_000, Number.POSITIVE_INFINITY].entries()) {
+      const claim = coord.claimLease(`ch-${index}`, "bot-a", leaseMs, 1_000)
+      assert.strictEqual(claim.outcome, "won")
+      assert.strictEqual(claim.lease?.expiresAt, 1_000 + DEFAULT_SPEAKER_LEASE_MS)
+    }
+    const swept = coord.sweepExpired(1_000 + DEFAULT_SPEAKER_LEASE_MS)
+    assert.strictEqual(swept.length, 4)
+  })
+})
