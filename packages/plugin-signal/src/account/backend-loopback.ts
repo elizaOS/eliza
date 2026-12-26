@@ -39,6 +39,7 @@ import {
   normalizeAttachmentMime,
   normalizeWireChatId,
   paginateSlice,
+  parseOffsetCursor,
   readBool,
   readNum,
   readStr,
@@ -891,13 +892,18 @@ function loopbackChatListMethods(ctx: LoopbackCtx): Pick<
   const { state, bridgeJson, emit, persistOverlays } = ctx
   return {
     async chats(query, signal) {
-      const fetchLimit = Math.min(200, Math.max(50, query.limit))
-      const decoded = await fetchBridgeChats(ctx, fetchLimit, signal)
-      const localOnly: SignalChat[] = []
-      for (const [wireId, localChat] of state.chats.entries()) {
-        if (!decoded.has(wireId)) localOnly.push(localChat)
+      const offset = parseOffsetCursor(query.cursor)
+      let fetchLimit = Math.min(2000, Math.max(50, offset + query.limit + 1))
+      while (true) {
+        const decoded = await fetchBridgeChats(ctx, fetchLimit, signal)
+        const localOnly: SignalChat[] = []
+        for (const [wireId, localChat] of state.chats.entries()) {
+          if (!decoded.has(wireId)) localOnly.push(localChat)
+        }
+        const page = filterChatsPage([...[...localOnly].reverse(), ...decoded.values()], query)
+        if (page.cursor !== "" || decoded.size < fetchLimit || fetchLimit >= 2000) return page
+        fetchLimit = Math.min(2000, fetchLimit * 2)
       }
-      return filterChatsPage([...[...localOnly].reverse(), ...decoded.values()], query)
     },
     chat: (chat, signal) => lookupLoopbackChat(ctx, normalizeWireChatId(chat), signal),
     async createChat(recipient, title, signal) {
@@ -1398,12 +1404,16 @@ function loopbackMessageMethods(
       if (trimmed === "") return { messages: [], chats: [], cursor: "" }
       const clamped = Math.min(100, Math.max(1, Math.trunc(limit)))
       const filterWire = chat.trim() !== "" ? normalizeWireChatId(chat) : ""
-      const fetchLimit = filterWire !== "" ? 100 : Math.min(100, clamped * 2)
+      const offset = parseOffsetCursor(cursor)
+      let fetchLimit = Math.max(filterWire !== "" ? 100 : Math.min(100, clamped * 2), offset + clamped + 1)
+      let messages: SignalMessage[] = []
+      let chatMap = new Map<string, SignalChat>()
+      while (true) {
       const params = new URLSearchParams({ q: trimmed, limit: String(fetchLimit) })
       const body = await bridgeJson("GET", `/search?${params.toString()}`, undefined, signal)
       const rawList = Array.isArray(body.results) ? body.results : []
-      const messages: SignalMessage[] = []
-      const chatMap = new Map<string, SignalChat>()
+      messages = []
+      chatMap = new Map<string, SignalChat>()
       for (const item of rawList) {
         const rec = asRecord(item)
         const rawChat = readStr(rec, "chatId")?.trim()
@@ -1433,6 +1443,9 @@ function loopbackMessageMethods(
             lastMessage: msg,
           })
         }
+      }
+      if (messages.length > offset + clamped || rawList.length < fetchLimit || fetchLimit >= 1000) break
+      fetchLimit = Math.min(1000, fetchLimit * 2)
       }
       const page = paginateSlice(messages, cursor, clamped)
       return { messages: page.items, chats: [...chatMap.values()], cursor: page.cursor }
