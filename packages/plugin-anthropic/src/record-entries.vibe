@@ -1,0 +1,15 @@
+// spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits"; spec/anthropic/index.md, "Provider errors classify retryability and failover without retrying credit or auth failures"
+
+// The records this package builds are keyed by words it does not mint: a
+// provider-option name the caller supplied, a response header name the
+// provider sent. Writing one of those keys by plain assignment treats the
+// word "__proto__" as an instruction instead of an entry -- an object value
+// replaces the record's prototype, a string value is dropped outright -- so
+// the entry never reaches the wire payload or the recorded error headers,
+// even though the provider-options reader upstream kept it as an own entry.
+// This writer defines every key as an own data entry under the exact word it
+// arrived with: never trimmed, case-folded or cleaned into a word it merely
+// resembles, and overwriting an existing entry exactly as assignment would.
+export function putRecordEntry<T>(record: Record<string, T>, key: string, value: T): void {
+  Object.defineProperty(record, key, { value, enumerable: true, writable: true, configurable: true })
+}

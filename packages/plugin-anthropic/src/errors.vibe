@@ -5,6 +5,7 @@ import {
   logger,
 } from "@elizaos/core"
 import { anthropicIsRetryable, type AnthropicErrorKind } from "../gen/anthropic.effect.vibe"
+import { putRecordEntry } from "./record-entries.vibe"
 
 export error AnthropicFailed {
   reason: string
@@ -227,7 +228,7 @@ function parseRetryAfterHeaderMs(headers: Record<string, string>): number | unde
 function collectResponseHeaders(headers: Headers): Record<string, string> {
   const out: Record<string, string> = {}
   headers.forEach((value, key) => {
-    out[key.toLowerCase()] = value
+    putRecordEntry(out, key.toLowerCase(), value)
   })
   return out
 }

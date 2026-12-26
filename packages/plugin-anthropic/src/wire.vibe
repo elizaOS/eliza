@@ -17,6 +17,7 @@ type ChatMessage = NonNullable<GenerateTextParams["messages"]>[number]
 import { anthropicSegmentBreakpointBudget } from "../gen/anthropic.effect.vibe"
 import type { AnthropicCacheControl } from "./config.vibe"
 import type { AnthropicCacheBreakpoint, AnthropicProviderOptions } from "./provider-options.vibe"
+import { putRecordEntry } from "./record-entries.vibe"
 
 export type AnthropicWireContentBlock = Record<string, unknown>
 
@@ -553,7 +554,7 @@ export function stripLocalAnthropicCacheOptions(
   ])
   for (const [key, value] of Object.entries(anthropicOptions)) {
     if (!localKeys.has(key) && value !== undefined) {
-      out[key] = value
+      putRecordEntry(out, key, value)
     }
   }
   return Object.keys(out).length > 0 ? out : undefined
