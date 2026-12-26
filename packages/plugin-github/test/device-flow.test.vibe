@@ -1,6 +1,6 @@
 // spec/github/deviceFlow.md, "The owning agent can poll its pending flow only after the provider interval, before expiry"; spec/github/deviceFlow.md, "A slow-down response delays the same flow by another five seconds"
 import { assert, describe, it } from "@effect/vitest"
-import { GitHubDeviceConnectionFailed, startGitHubDeviceConnection } from "../src/device-flow.vibe"
+import { getGitHubDeviceFlowStatus, GitHubDeviceConnectionFailed, startGitHubDeviceConnection } from "../src/device-flow.vibe"
 
 module node {
   import { Deferred, Effect, Layer } from "effect"
@@ -73,6 +73,14 @@ describe("GitHub device flow hardening (spec/github/deviceFlow.md, \"Story: Sign
         assert.strictEqual(error.stage, "challenge", `expected challenge rejection for ${verificationUri}`)
       })
     }
+    const layer = try Effect.try(() => deviceFlowApi(() => ({ json: challengeJson("dev-code-9", "WXYZ-9012") })))
+    try Effect.provide(startGitHubDeviceConnection(runtime, "agent-expiry"), layer)
+    try Effect.try(() => {
+      const status = getGitHubDeviceFlowStatus("agent-expiry", 0)
+      assert.strictEqual(status?.userCode, "WXYZ-9012")
+      assert.isUndefined(getGitHubDeviceFlowStatus("agent-expiry", status?.expiresAt))
+      assert.isUndefined(getGitHubDeviceFlowStatus("agent-expiry", 0))
+    })
   })
 
   it.effect("consumes the device flow into failed state instead of wedging in polling when setSetting throws (spec/github/deviceFlow.md, \"The owning agent can poll its pending flow only after the provider interval, before expiry\")", () => effect {
