@@ -85,7 +85,7 @@ function resolveShellTimeout(runtime: IAgentRuntime, requested: number | undefin
     }
     fallback = parsed
   }
-  const value = requested === undefined ? fallback : Math.floor(requested)
+  const value = Math.floor(boundedShellTimeoutMs(requested, fallback))
   return { ok: true, ms: Math.min(Math.max(value, TIMEOUT_MIN_MS), TIMEOUT_MAX_MS) }
 }
 
@@ -721,3 +721,7 @@ export const worktreeAction: Action = gatedCodingAction(defineAction(worktreeToo
     },
   },
 }))
+
+export function boundedShellTimeoutMs(value: number | undefined, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback
+}
