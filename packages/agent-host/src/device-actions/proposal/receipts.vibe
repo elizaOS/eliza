@@ -133,9 +133,12 @@ module node {
   }
 
   async function newestTextStatus(turn: DeviceTurn): Promise<TextStatus> {
-    const read = (which: "open" | "settled") => Effect.runPromise(conversationRequests(turn.runtime.adapter, turn.by, turn.conversationId, which, scanned))
+    const adapter = turn.runtime.adapter
+    const current = enrollmentId(await Effect.runPromise(enrollment(adapter)))
+    const read = (which: "open" | "settled") => Effect.runPromise(conversationRequests(adapter, turn.by, turn.conversationId, which, scanned))
     const rows = [...await read("open"), ...await read("settled")].sort((left, right) => right.createdAt - left.createdAt)
     for (const row of rows) {
+      if (row.terms.binding !== "NoBinding" || enrollmentId(row.state) !== current) continue
       const operation = readOperation(row.terms.operation)?.operation
       if (operation !== undefined && textOperations.has(operation.type)) return textStatusOf(row, operation)
     }
@@ -174,10 +177,14 @@ module node {
       if (!outcomeLearned(ending, changesNothing(checked.opType), await stands(turn, row, current))) continue
       const { operation } = checked
       let smsStatus: "submitted" | "sent" | "delivered" | undefined
-      if (operation.type === "sms_send" && ending === "EndedApplied") {
+      if ((operation.type === "sms_send" || operation.type === "sms_compose") && ending === "EndedApplied") {
         const status = readResult(operation, row.result)?.status
-        if (status !== "submitted" && status !== "sent" && status !== "delivered") continue
-        smsStatus = status
+        if (operation.type === "sms_send") {
+          if (status !== "submitted" && status !== "sent" && status !== "delivered") continue
+          smsStatus = status
+        } else if (status === "submitted" || status === "sent" || status === "delivered") {
+          smsStatus = status
+        }
       }
       const label = labelOf(operation)
       lines.push({
