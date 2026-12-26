@@ -36,7 +36,12 @@ const proposedRanks = Schema.decodeUnknownEffect(Schema.Array(Schema.NonEmptyStr
 
 export effect function rankOwnerEntries(ownerId: string, entries: readonly RankEntry[], criteria: string, limit: number) {
   if (ownerId === "" || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new BriefUnavailable({ reason: "invalid owner or rank limit" })
-  const owned = entries.filter((entry) => entry.rankOwner === ownerId)
+  const seen = new Set<string>()
+  const owned = entries.filter((entry) => {
+    if (entry.rankOwner !== ownerId || seen.has(entry.rankId)) return false
+    seen.add(entry.rankId)
+    return true
+  })
   if (owned.length === 0) return []
   const model = try PriorityModel
   const raw = try model.rank(owned, criteria)
