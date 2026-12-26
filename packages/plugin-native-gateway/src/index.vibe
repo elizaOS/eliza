@@ -130,8 +130,25 @@ export effect function receiveGatewayEvent(input: unknown) {
   }
 }
 
+function usableTlsFingerprint(gateway: { readonly tlsEnabled: boolean; readonly tlsFingerprintSha256?: string }): boolean {
+  const fingerprint = gateway.tlsFingerprintSha256
+  if (!gateway.tlsEnabled) return fingerprint === undefined
+  if (fingerprint === undefined) return false
+  return /^([0-9a-f]{64}|([0-9a-f]{2}:){31}[0-9a-f]{2})$/i.test(fingerprint)
+}
+
+function withoutUnusableGateways<A extends { readonly tlsEnabled: boolean; readonly tlsFingerprintSha256?: string }>(
+  result: { readonly gateways: readonly A[]; readonly status: string },
+) {
+  return {
+    ...result,
+    gateways: result.gateways.filter((gateway) => usableTlsFingerprint(gateway)),
+  }
+}
+
 export effect function discoverGateways(options?: GatewayDiscoveryOptions, port: GatewayPlugin = Gateway) {
-  return try nativeReply("Gateway", "startDiscovery", DiscoveryResultSchema, () => port.startDiscovery(options))
+  const result = try nativeReply("Gateway", "startDiscovery", DiscoveryResultSchema, () => port.startDiscovery(options))
+  return withoutUnusableGateways(result)
 }
 
 export effect function stopGatewayDiscovery(port: GatewayPlugin = Gateway) {
@@ -139,7 +156,8 @@ export effect function stopGatewayDiscovery(port: GatewayPlugin = Gateway) {
 }
 
 export effect function listDiscoveredGateways(port: GatewayPlugin = Gateway) {
-  return try nativeReply("Gateway", "getDiscoveredGateways", DiscoveryResultSchema, () => port.getDiscoveredGateways())
+  const result = try nativeReply("Gateway", "getDiscoveredGateways", DiscoveryResultSchema, () => port.getDiscoveredGateways())
+  return withoutUnusableGateways(result)
 }
 
 export effect function observeGatewayEvents(
