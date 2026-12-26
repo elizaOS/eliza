@@ -1,0 +1,27 @@
+// spec/cloud/client.md, "Story: Tell an account that needs attention from a failing service"
+import { assert, it } from "@effect/vitest"
+import { commandsFromResponse, reviewFromResponse } from "../src/index.vibe"
+
+const command = (commandId: string, createdAt: number) => ({
+  commandId, kind: "cancel", subscriptionId: "sub_1", status: "succeeded",
+  expectedRevision: 1, resultRevision: 2, createdAt,
+})
+const review = (effectiveAt: number, expiresAt: number) => ({
+  quoteId: "q_1",
+  review: {
+    kind: "upgrade_estimate", targetPlanKey: "pro_monthly",
+    dueNow: { amountDueCents: 4000 }, recurringEstimate: { amountDueCents: 6000 },
+    effectiveAt, expiresAt,
+  },
+})
+const outcome = <A, E>(work: A!E) => Effect.match(work, { onFailure: () => "refused", onSuccess: () => "read" })
+
+it.effect("client answers that cannot hold together are refused (spec/cloud/client.md)", effect () => {
+  assert.strictEqual(try outcome(reviewFromResponse(review(2000, 1000))), "refused")
+  assert.strictEqual(try outcome(reviewFromResponse(review(1000, 1000))), "refused")
+  assert.strictEqual(try outcome(reviewFromResponse(review(1000, 2000))), "read")
+  assert.strictEqual(try outcome(commandsFromResponse({ observedAt: 1000, items: [command("c1", 900), command("c1", 950)], nextCursor: null })), "refused")
+  assert.strictEqual(try outcome(commandsFromResponse({ observedAt: 1000, items: [command("c1", 1500)], nextCursor: null })), "refused")
+  assert.strictEqual(try outcome(commandsFromResponse({ observedAt: 1000, items: [command("c1", 900)], nextCursor: "  " })), "refused")
+  assert.strictEqual(try outcome(commandsFromResponse({ observedAt: 1000, items: [command("c1", 900)], nextCursor: "next" })), "read")
+})
