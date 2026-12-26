@@ -89,7 +89,8 @@ export function knowledgeRoutes(resolveService: () => Promise<KnowledgeRouteServ
       path: `${base}/documents`,
       handler: (input) => withService(input.principalId, async (service, viewer) => {
         const indexedOnly = input.query.get("indexedOnly") === "true"
-        const documents = await service.listDocuments(viewer, indexedOnly)
+        const documents = await service.listDocuments(viewer, indexedOnly).catch(() => undefined)
+        if (documents === undefined) return refused(503, "KNOWLEDGE_READ_FAILED", "Documents could not be read.")
         return { status: 200, body: { documents } }
       }),
     },
@@ -97,7 +98,9 @@ export function knowledgeRoutes(resolveService: () => Promise<KnowledgeRouteServ
       method: "GET",
       path: `${base}/documents/{docId}`,
       handler: (input) => withDoc(input, async (service, viewer, docId) => {
-        const detail = await service.readDocument(viewer, docId)
+        const read = await service.readDocument(viewer, docId).then((detail) => ({ detail })).catch(() => undefined)
+        if (read === undefined) return refused(503, "KNOWLEDGE_READ_FAILED", "Document could not be read.")
+        const detail = read.detail
         if (detail === undefined) return refused(404, "KNOWLEDGE_NOT_FOUND", "Document was not found or is not accessible.")
         return {
           status: 200,
@@ -150,7 +153,8 @@ export function knowledgeRoutes(resolveService: () => Promise<KnowledgeRouteServ
         const hits = await service.searchDocuments(viewer, parsed.value.query, {
           limit: parsed.value.limit,
           queryEmbedding: parsed.value.queryEmbedding,
-        })
+        }).catch(() => undefined)
+        if (hits === undefined) return refused(503, "KNOWLEDGE_SEARCH_FAILED", "Documents could not be searched.")
         return { status: 200, body: { hits } }
       }),
     },
