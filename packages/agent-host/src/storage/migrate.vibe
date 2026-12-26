@@ -19,8 +19,27 @@ module node {
 
   type OwnerRow = { agent_id: string; user_id: string | null; organization_id: string | null; embedding_dimensions: number; version: number }
 
+  export function storeText(value: string): string {
+    return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+  }
+
+  function storeNumber(value: unknown, minimum: number, label: string): number {
+    const plain = typeof value === "string" ? storeText(value) : value
+    const parsed = typeof plain === "number" ? plain : typeof plain === "string" && /^[0-9]+$/.test(plain) ? Number(plain) : Number.NaN
+    if (!Number.isSafeInteger(parsed) || parsed < minimum) throw new Error(`Device store ${label} is not a valid count`)
+    return parsed
+  }
+
+  export function storeOwnerText(owner: StoreOwner): StoreOwner {
+    return {
+      agentId: storeText(owner.agentId).toLowerCase() as UUID,
+      account: owner.account === null ? null : { userId: storeText(owner.account.userId), organizationId: storeText(owner.account.organizationId) },
+      embeddingDimensions: storeNumber(owner.embeddingDimensions, 1, "embedding dimensions"),
+    }
+  }
+
   export function storeBundle(list: readonly Migration[], snapshot?: DeviceStorageSnapshot): Bundle {
-    return { migrations: list.map((migration) => migration.kind), snapshotVersion: snapshot?.schemaVersion ?? 0 }
+    return { migrations: list.map((migration) => storeText(migration.kind)), snapshotVersion: snapshot === undefined ? 0 : storeNumber(snapshot.schemaVersion, 0, "snapshot version") }
   }
 
   export function storeRefused(fault: StoreFault, cause?: unknown): never {
@@ -45,10 +64,13 @@ module node {
   }
 
   function storeAccount(user: string | null, organization: string | null): StoreAccount {
-    return user === null || organization === null ? { tag: "NoAccount" } : { tag: "OwnerAccount", userId: user, organizationId: organization }
+    const plainUser = user === null ? "" : storeText(user)
+    const plainOrganization = organization === null ? "" : storeText(organization)
+    return plainUser === "" || plainOrganization === "" ? { tag: "NoAccount" } : { tag: "OwnerAccount", userId: plainUser, organizationId: plainOrganization }
   }
 
-  function reading(owner: StoreOwner, bundle: Bundle): Store {
+  function reading(rawOwner: StoreOwner, bundle: Bundle): Store {
+    const owner = storeOwnerText(rawOwner)
     return {
       ...initial, phase: "ReadingDirectory", agentId: owner.agentId, bundle,
       launch: {
@@ -73,13 +95,14 @@ module node {
       if (!row) return { tag: "DirCorrupt" }
       await tx.query("SELECT key, data, table_name FROM device_records LIMIT 0")
       return {
-        tag: "DirStore", version: row.version,
-        owner: { agentId: row.agent_id, account: storeAccount(row.user_id, row.organization_id), embeddingDimensions: row.embedding_dimensions },
+        tag: "DirStore", version: Number(row.version),
+        owner: { agentId: storeText(row.agent_id).toLowerCase() as UUID, account: storeAccount(row.user_id, row.organization_id), embeddingDimensions: storeNumber(row.embedding_dimensions, 1, "embedding dimensions") },
       }
     })
   }
 
-  async function recordVersion(tx: Transaction, owner: StoreOwner, version: number): Promise<void> {
+  async function recordVersion(tx: Transaction, rawOwner: StoreOwner, version: number): Promise<void> {
+    const owner = storeOwnerText(rawOwner)
     if (version === 1) {
       await tx.query(
         "INSERT INTO device_owner VALUES (true, $1, $2, $3, $4, $5)",
@@ -91,7 +114,8 @@ module node {
     if (moved.affectedRows !== 1) throw new Error(`The device store was not at schema version ${version - 1}`)
   }
 
-  async function seed(db: PGlite, owner: StoreOwner, version: number): Promise<void> {
+  async function seed(db: PGlite, rawOwner: StoreOwner, version: number): Promise<void> {
+    const owner = storeOwnerText(rawOwner)
     try {
       await db.transaction(async (tx) => {
         const confirmed = await tx.query<{ version: number; empty: boolean }>(
@@ -152,7 +176,7 @@ module node {
 }
 import { Machine, machine } from "../../gen/agent__storage__database.effect.vibe"
 export {
-  migrate, seedDurableStore, startStore, storeBundle, type StoreOwner,
+  migrate, seedDurableStore, startStore, storeBundle, storeOwnerText, storeText, type StoreOwner,
 } from node
 
 export effect function openStorageLifecycle() {
