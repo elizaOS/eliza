@@ -52,10 +52,14 @@ export function createCompletedActionNavigationState(readPath: () => string) {
     const initialWindow = observedWindow
     const initialEpoch = navigationEpoch
     const initialPath = readPath()
-    return () =>
-      observedWindow === initialWindow
-      && navigationEpoch === initialEpoch
-      && readPath() === initialPath
+    return () => {
+      const current = currentWindow()
+      observeNavigationEpoch()
+      return current === initialWindow
+        && observedWindow === initialWindow
+        && navigationEpoch === initialEpoch
+        && readPath() === initialPath
+    }
   }
   function rememberHandledHandoff(id: string): void {
     pendingHandoffs.delete(id)
