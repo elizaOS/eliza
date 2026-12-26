@@ -109,12 +109,12 @@ function getStatusCode(error: unknown): number | undefined {
 }
 
 function hasTimeoutMessage(error: unknown): boolean {
-  const msg = rawErrorMessage(error).toLowerCase()
+  const msg = `${rawErrorMessage(error)} ${readProviderErrorMessage(error) ?? ""}`.toLowerCase()
   return msg.includes("timed out") || msg.includes("timeout")
 }
 
 function hasOverloadMessage(error: unknown): boolean {
-  const msg = rawErrorMessage(error).toLowerCase()
+  const msg = `${rawErrorMessage(error)} ${readProviderErrorMessage(error) ?? ""}`.toLowerCase()
   return (
     msg.includes("overload")
     || msg.includes("overloaded")
