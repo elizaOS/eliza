@@ -102,7 +102,13 @@ export interface FocusRequest {
   readonly requestedBy?: Sender<string>
 }
 
+const focusLock = Semaphore.makeUnsafe(1)
+
 export effect function enableFocus(request: FocusRequest) {
+  return try focusLock.withPermits(1)(enableFocusLocked(request))
+}
+
+effect function enableFocusLocked(request: FocusRequest) {
   const key = try blockKey(request.ownerId, request.blockKind)
   const now = try Clock.currentTimeMillis
   const backend = try FocusBackend
@@ -124,6 +130,10 @@ export effect function enableFocus(request: FocusRequest) {
 }
 
 export effect function reconcileFocus(ownerId: string, blockKind: BlockKind) {
+  return try focusLock.withPermits(1)(reconcileFocusLocked(ownerId, blockKind))
+}
+
+effect function reconcileFocusLocked(ownerId: string, blockKind: BlockKind) {
   const key = try blockKey(ownerId, blockKind)
   const backend = try FocusBackend
   provide stored(key) {
@@ -142,6 +152,10 @@ export effect function reconcileFocus(ownerId: string, blockKind: BlockKind) {
 }
 
 export effect function clearFocus(ownerId: Sender<string>, blockKind: BlockKind, generation: number, expired: boolean) {
+  return try focusLock.withPermits(1)(clearFocusLocked(ownerId, blockKind, generation, expired))
+}
+
+effect function clearFocusLocked(ownerId: Sender<string>, blockKind: BlockKind, generation: number, expired: boolean) {
   const key = try blockKey(ownerId, blockKind)
   const now = try Clock.currentTimeMillis
   const backend = try FocusBackend
