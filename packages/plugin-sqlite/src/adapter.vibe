@@ -390,8 +390,8 @@ module node {
 
     async getEntitiesByNames(params: { names: string[]; agentId: Core.UUID }): Promise<Core.Entity[]> {
       this.assertAgent(params.agentId)
-      const targets = new Set(params.names.map((n) => n.toLowerCase()))
-      return this.selectAgentEntities().filter((ent) => ent.names.some((n) => targets.has(n.toLowerCase())))
+      const targets = new Set(params.names.map((n) => n.replace(/[\u200b\ufeff\u2060]/gu, "").trim().toLowerCase()))
+      return this.selectAgentEntities().filter((ent) => ent.names.some((n) => targets.has(n.replace(/[\u200b\ufeff\u2060]/gu, "").trim().toLowerCase())))
     }
 
     async queryEntities(params: Parameters<Core.IDatabaseAdapter["queryEntities"]>[0]): Promise<Core.Entity[]> {
