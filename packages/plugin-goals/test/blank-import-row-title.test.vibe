@@ -1,0 +1,51 @@
+// spec/goals/index.md, "Story: Review my goals and check-in history"; spec/goals/index.md, "Only the owner's goals are returned in the selected status group"; spec/goals/index.md, "A goal's history is scoped to the exact owner and goal identifier"
+import { assert, it } from "@effect/vitest"
+import { goalImportRowId, goalImportRowText } from "../src/routes.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(goalImportRowText("\u200b"), undefined)
+  assert.strictEqual(goalImportRowText("\u2800"), undefined)
+  assert.strictEqual(goalImportRowText("\uFFFC"), undefined)
+  assert.strictEqual(goalImportRowText("\u{16FE4}"), undefined)
+  assert.strictEqual(goalImportRowText("\u11A7"), undefined)
+  assert.strictEqual(goalImportRowText("\u11FF"), undefined)
+  assert.strictEqual(goalImportRowText("\u0301"), undefined)
+  assert.strictEqual(goalImportRowText("\uFFFF"), undefined)
+  assert.strictEqual(goalImportRowText("\uD800"), undefined)
+  assert.strictEqual(goalImportRowText("\uE000"), undefined)
+  assert.strictEqual(goalImportRowText("\u0378"), undefined)
+  assert.strictEqual(goalImportRowText("e\u0301"), "e\u0301")
+  assert.strictEqual(goalImportRowText("report\u200b"), "report")
+  assert.strictEqual(goalImportRowText("Ana \u0301"), "Ana")
+  assert.strictEqual(goalImportRowText("status"), "status")
+  assert.strictEqual(goalImportRowText("class"), "class")
+  assert.strictEqual(goalImportRowText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(goalImportRowText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(goalImportRowText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("store no goal import route title with blank-rendering edges", () => {
+  assert.strictEqual(goalImportRowText("Run daily"), "Run daily")
+  assert.strictEqual(goalImportRowText("\u200bRun daily\u200b"), "Run daily")
+  assert.strictEqual(goalImportRowText("\u200b"), undefined)
+  assert.strictEqual(goalImportRowId("goal-1"), "goal-1")
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(goalImportRowText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(goalImportRowText("hello \u{E0100}"), "hello")
+  assert.strictEqual(goalImportRowText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(goalImportRowText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(goalImportRowText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(goalImportRowText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(goalImportRowText("\u180B"), undefined)
+  assert.strictEqual(goalImportRowText("\u034F"), undefined)
+})
+
+it("a dangling mark after a grapheme extender strips alone", () => {
+  assert.strictEqual(goalImportRowText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(goalImportRowText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(goalImportRowText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(goalImportRowText("\u0301"), undefined)
+  assert.strictEqual(goalImportRowText("hello \u0301"), "hello")
+})
