@@ -65,6 +65,10 @@ export interface CorpusPseudonymMapOptions {
   readonly now?: () => number
 }
 
+export function boundedMinAliasLength(value: number | undefined): number {
+  return value === undefined || Number.isNaN(value) ? 2 : value
+}
+
 export class PseudonymMapIntegrityError extends Data.TaggedError("PseudonymMapIntegrityError") {
   constructor(message: string) {
     super()
@@ -206,6 +210,7 @@ module edge {
     type AliasSubstitutionResult,
     type AssignClusterInput,
     assertValidSnapshot,
+    boundedMinAliasLength,
     type CorpusPseudonymMapOptions,
     identityKey,
     type PseudonymClusterIdentity,
@@ -281,7 +286,7 @@ module edge {
     constructor(options: CorpusPseudonymMapOptions = {}) {
       this.salt = options.salt ?? BufferUtils.toHex(BufferUtils.randomBytes(16))
       this.blocklistLower = pseudonymBlocklist(options)
-      this.minAliasLength = options.minAliasLength ?? 2
+      this.minAliasLength = boundedMinAliasLength(options.minAliasLength)
       this.now = options.now ?? Date.now
     }
 
