@@ -84,7 +84,7 @@ export interface PreparedNotesRead {
   execute(call: NotesClaim): NotesReadReceipt!NotesReadRefused
 }
 
-const fold = (title: string) => title.normalize("NFKC").toLowerCase()
+const fold = (title: string) => title.normalize("NFKC").toLowerCase().replace(/\s+/gu, " ").trim()
 
 function instant(value: unknown): number | undefined {
   if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && Number.isFinite(new Date(value).getTime())) return value
