@@ -40,7 +40,8 @@ const ALLOWED_AVATAR_HOSTS: ReadonlySet<string> = new Set([
 export function isDiscordAvatarUrl(url: string): boolean {
   try {
     const parsed = new URL(url)
-    return parsed.protocol === "https:" && ALLOWED_AVATAR_HOSTS.has(parsed.hostname.toLowerCase())
+    const hostname = parsed.hostname.toLowerCase().replace(/\.$/, "")
+    return parsed.protocol === "https:" && parsed.username === "" && parsed.password === "" && parsed.port === "" && ALLOWED_AVATAR_HOSTS.has(hostname)
   } catch {
     return false
   }
