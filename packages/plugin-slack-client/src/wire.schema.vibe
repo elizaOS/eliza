@@ -75,9 +75,10 @@ export const SlackBlockWire = Schema.Union([
     elements: Schema.Array(SlackBlockButtonWire),
   }),
 ])
+const AttachmentFieldText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
 export const SlackAttachmentFieldWire = Schema.Struct({
-  title: Schema.optionalKey(Text),
-  value: Schema.optionalKey(Text),
+  title: Schema.optionalKey(AttachmentFieldText),
+  value: Schema.optionalKey(AttachmentFieldText),
   short: Schema.optionalKey(Schema.Boolean),
 })
 export const SlackAttachmentWire = Schema.Struct({
