@@ -25,6 +25,7 @@ import {
   getEmbeddingFallbackModel,
   getEmbeddingModel,
   getNumericSetting,
+  getSetting,
   handleBatchTextEmbedding,
   handleTextEmbedding,
   plugin,
@@ -318,6 +319,7 @@ describe('Plugin metadata, auto-enable, strict config, and dimension probe (spec
       EMBEDDING_MODEL: "custom-model",
       EMBEDDING_FALLBACK_MODEL: "",
       FEATURE_FLAG: "yes",
+      WHITESPACE_SETTING: "   ",
     })
     const probe = await handleTextEmbedding(configured, null)
     assert.strictEqual(probe.length, 384)
@@ -326,6 +328,10 @@ describe('Plugin metadata, auto-enable, strict config, and dimension probe (spec
     assert.strictEqual(getEmbeddingFallbackModel(configured), "custom-model")
     assert.strictEqual(getBooleanSetting(configured, "FEATURE_FLAG", false), true)
     assert.strictEqual(getBooleanSetting(configured, "MISSING_FLAG", true), true)
+    assert.strictEqual(getSetting(configured, "EMBEDDING_FALLBACK_MODEL", "fallback-default"), "fallback-default")
+    assert.strictEqual(getSetting(configured, "WHITESPACE_SETTING", "fallback-default"), "fallback-default")
+    assert.strictEqual(getSetting(configured, "FEATURE_FLAG", "fallback-default"), "yes")
+    assert.strictEqual(getSetting(configured, "MISSING_SETTING", "fallback-default"), "fallback-default")
     assert.strictEqual(validateEmbeddingDimension(384), 384)
 
     for (const bad of ["1536abc", "384.0", "1e3", "+384", "-384", "0", "0x180"]) {
