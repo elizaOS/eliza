@@ -1,0 +1,24 @@
+// spec/core/factWrites.md, "Story: Merge every contribution once into its canonical fact"
+import { assert, it } from "@effect/vitest"
+import { mergeStrongerFactMetadata } from "../src/runtime/fact-write-dedupe.vibe"
+import { stringToUuid, type Memory } from "../src/index.vibe"
+
+const factWithConfidence = (confidence: unknown): Memory => ({
+  id: stringToUuid("fact-confidence-test"),
+  entityId: stringToUuid("fact-confidence-entity"),
+  roomId: stringToUuid("fact-confidence-room"),
+  content: { text: "Balance: -10 USD" },
+  metadata: { type: "custom", confidence } as Memory["metadata"],
+})
+
+const mergedConfidence = (existing: Memory, incoming: Memory): unknown => {
+  const merged = mergeStrongerFactMetadata(existing, incoming)
+  return merged === null ? null : (merged as { confidence?: unknown }).confidence ?? null
+}
+
+it("a finite incoming confidence replaces a stored non-finite one", () => {
+  assert.strictEqual(mergedConfidence(factWithConfidence(Number.NaN), factWithConfidence(0.9)), 0.9)
+  assert.strictEqual(mergedConfidence(factWithConfidence(Number.POSITIVE_INFINITY), factWithConfidence(0.9)), 0.9)
+  assert.strictEqual(mergedConfidence(factWithConfidence(0.95), factWithConfidence(0.9)), null)
+  assert.strictEqual(mergedConfidence(factWithConfidence(0.5), factWithConfidence(0.9)), 0.9)
+})
