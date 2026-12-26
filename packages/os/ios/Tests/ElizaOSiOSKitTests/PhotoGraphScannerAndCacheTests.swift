@@ -114,6 +114,8 @@ final class PhotoGraphScannerAndCacheTests: XCTestCase {
 
         let loadedFull = await coldCache.fullImage(forAssetId: assetID, maxDimension: 1400)
         let full = try XCTUnwrap(loadedFull)
+        let loaded1000 = await coldCache.fullImage(forAssetId: assetID, maxDimension: 1000)
+        XCTAssertNotNil(loaded1000)
         XCTAssertGreaterThan(max(full.size.width, full.size.height), 600)
         XCTAssertLessThanOrEqual(max(full.size.width, full.size.height), 1410)
 
@@ -126,6 +128,7 @@ final class PhotoGraphScannerAndCacheTests: XCTestCase {
 
         coldCache.removeCachedImages(forAssetId: assetID)
         XCTAssertNil(coldCache.cachedImage(forAssetId: assetID, maxDimension: 220))
+        XCTAssertNil(coldCache.cachedImage(forAssetId: assetID, maxDimension: 1000))
         let missing = await coldCache.jpegData(forAssetId: assetID, maxDimension: 320)
         XCTAssertNil(missing)
     }
