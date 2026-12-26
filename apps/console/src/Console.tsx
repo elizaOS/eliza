@@ -59,6 +59,10 @@ function reportDetail(report: DevReport): string {
   }
 }
 
+export function reportMatchesFilter(name: string, filter: string): boolean {
+  return name.toLowerCase().includes(filter.trim().toLowerCase());
+}
+
 /** @model spec/console/index.md */
 export function Console({ runtime }: ConsoleProps) {
   const { state, cause, can, send } = useMachine(runtime);
@@ -67,7 +71,7 @@ export function Console({ runtime }: ConsoleProps) {
   if (!state) return null;
   const { link, log, focus } = state;
   const shown = log.map((report, index) => ({ report, key: log.length - index }))
-    .filter(({ report }) => reportName(report).includes(filter) && (focus === "" || !("name" in report) || report.name === focus));
+    .filter(({ report }) => reportMatchesFilter(reportName(report), filter) && (focus === "" || !("name" in report) || report.name === focus));
   return (
     <main className="mx-auto flex max-w-2xl flex-col gap-6 p-6">
       <header className="flex items-center gap-3">
