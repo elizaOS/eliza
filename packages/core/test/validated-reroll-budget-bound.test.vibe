@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedValidatedRerollBudget } from "../src/runtime/validated-model-call.vibe"
+
+it("NaN reroll budget falls back to the default", () => {
+  assert.strictEqual(boundedValidatedRerollBudget(Number.NaN, 2), 2)
+  assert.strictEqual(boundedValidatedRerollBudget(Number.POSITIVE_INFINITY, 2), 2)
+  assert.strictEqual(boundedValidatedRerollBudget(undefined, 2), 2)
+  assert.strictEqual(boundedValidatedRerollBudget(4, 2), 4)
+})
