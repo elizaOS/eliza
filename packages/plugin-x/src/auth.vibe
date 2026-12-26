@@ -71,16 +71,23 @@ module node {
       .replace(/=+$/u, "")
   }
 
-  export function createCodeVerifier(byteLength = 32): string {
-    return base64UrlEncode(randomBytes(byteLength))
+  function boundedAuthByteLength(value: number | undefined, fallback: number): number {
+    // A security token length is only honoured inside a sane band: 0 or a
+  // tiny length would mint an empty/guessable token and a huge length
+  // throws in randomBytes, so both read as the default like NaN does.
+  return value !== undefined && Number.isInteger(value) && value >= 16 && value <= 128 ? value : fallback
+  }
+
+  export function createCodeVerifier(byteLength?: number): string {
+    return base64UrlEncode(randomBytes(boundedAuthByteLength(byteLength, 32)))
   }
 
   export function createCodeChallenge(verifier: string): string {
     return base64UrlEncode(createHash("sha256").update(verifier).digest())
   }
 
-  export function createOAuthState(byteLength = 16): string {
-    return base64UrlEncode(randomBytes(byteLength))
+  export function createOAuthState(byteLength?: number): string {
+    return base64UrlEncode(randomBytes(boundedAuthByteLength(byteLength, 16)))
   }
 
   function asPlainObject(raw: unknown): Record<string, unknown> {
