@@ -1,0 +1,48 @@
+// spec/os/agentService/channel.md, "Story: Stream a reply and stop it"
+import { assert, it } from "@effect/vitest"
+import { agentClient } from "../../src/bridges/agent.vibe"
+
+module android {
+  import type { ElizaAgentPlugin } from "../../src/bridges/definitions/agent.ts"
+
+  export interface Phone {
+    listeners: Map<string, (event: unknown) => void>
+  }
+
+  /** @throws {never} */
+  export function phone(): Phone {
+    return { listeners: new Map() }
+  }
+
+  /** @throws {never} */
+  export function emit(device: Phone, name: string, event: unknown) {
+    device.listeners.get(name)?.(JSON.parse(JSON.stringify(event)))
+  }
+
+  /** @throws {never} */
+  export function androidAgent(device: Phone): ElizaAgentPlugin {
+    return {
+      addListener: async (eventName: string, listener: (event: unknown) => void) => {
+        device.listeners.set(eventName, listener)
+        return { remove: async () => void device.listeners.delete(eventName) }
+      },
+    } as unknown as ElizaAgentPlugin
+  }
+}
+import { androidAgent, emit, phone } from android
+
+it.live('hear no stream chunk that is not canonical base64 at a whole frame index (spec/os/agentService/channel.md, "Story: Stream a reply and stop it"; spec/os/agentService/channel.md, "A stream delivers its frames in order and ends once with End, Error or Aborted")', () => effect {
+  const device = phone()
+  const agent = agentClient(androidAgent(device))
+  const heard: string[] = []
+  try promise(() => agent.addListener("streamData", (frame) => heard.push(frame.kind === "head" ? `head ${frame.status}` : `chunk ${frame.index} ${frame.dataBase64}`)))
+  emit(device, "streamData", { id: "reply-0001", kind: "chunk", index: 0, dataBase64: "aGk=" })
+  emit(device, "streamData", { id: "reply-0001", kind: "chunk", index: 1, dataBase64: "!!!not-base64!!!" })
+  emit(device, "streamData", { id: "reply-0001", kind: "chunk", index: 2, dataBase64: "A" })
+  emit(device, "streamData", { id: "reply-0001", kind: "chunk", index: 3, dataBase64: "aGVsbG8" })
+  emit(device, "streamData", { id: "reply-0001", kind: "chunk", index: -1, dataBase64: "aGk=" })
+  emit(device, "streamData", { id: "", kind: "chunk", index: 4, dataBase64: "aGk=" })
+  emit(device, "streamData", { id: "reply-0001", kind: "chunk", index: 5, dataBase64: "" })
+  try sleep("10 millis")
+  try Effect.try(() => assert.deepStrictEqual(heard, ["chunk 0 aGk=", "chunk 5 "]))
+})
