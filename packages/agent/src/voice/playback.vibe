@@ -328,8 +328,11 @@ export function attachProgressiveSpeech<Frame extends SpeechAudioFrame>(
     options.signal?.removeEventListener("abort", dispose)
     disposeAttached(a)
   }
+  if (options.signal?.aborted === true) {
+    dispose()
+    return { loaded: runPromise(fail(new SpeechStopped())), dispose, progressive: a.streaming }
+  }
   options.signal?.addEventListener("abort", dispose, { once: true })
-  if (options.signal?.aborted === true) dispose()
   const program: CompletedSpeechAudio<Frame>!ProgressiveSpeechFailure =
     onError(raceFirst(loadAttached(a), haltedBy(a.halt.signal)), () => sync(dispose))
   return { loaded: runPromise(program), dispose, progressive: a.streaming }

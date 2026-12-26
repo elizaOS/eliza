@@ -77,8 +77,67 @@ module node {
       },
     }
   }
+
+  async function probeAbortedAttachment(streaming: boolean) {
+    const baseMedia = fakeSpeechMedia()
+    const media = streaming ? baseMedia : { ...baseMedia, stream: undefined }
+    const player = new FakePlayer()
+    player.src = "blob:existing"
+    let opened = 0
+    let pulled = 0
+    let cancelCount = 0
+    let readyCalls = 0
+    let frameCalls = 0
+    const source = new FakeSpeechSource(new Uint8Array([1, 2, 3]))
+    const origOpen = source.open.bind(source)
+    const origPull = source.pull.bind(source)
+    const origCancel = source.cancel.bind(source)
+    source.open = async () => {
+      opened += 1
+      return origOpen()
+    }
+    source.pull = () => {
+      pulled += 1
+      return origPull()
+    }
+    source.cancel = () => {
+      cancelCount += 1
+      return origCancel()
+    }
+    const controller = new AbortController()
+    controller.abort()
+    const attachment = attachProgressiveSpeech(player, source, {
+      onReady: () => { readyCalls += 1 },
+      onFrame: () => { frameCalls += 1 },
+      signal: controller.signal,
+      media,
+    })
+    const rejected = await attachment.loaded.then(() => false, () => true)
+    attachment.dispose()
+    await turn()
+    return {
+      progressive: attachment.progressive,
+      rejected,
+      opened,
+      pulled,
+      cancelCount,
+      readyCalls,
+      frameCalls,
+      playerSrc: player.src,
+      playerPaused: player.paused,
+      created: baseMedia.created,
+      revoked: baseMedia.revoked,
+    }
+  }
+
+  export async function abortedAttachmentsDoNotLoad() {
+    return {
+      streaming: await probeAbortedAttachment(true),
+      buffered: await probeAbortedAttachment(false),
+    }
+  }
 }
-import { recordThenSpeak } from node
+import { abortedAttachmentsDoNotLoad, recordThenSpeak } from node
 
 it.live('Record and play speech in the screen without losing a segment (spec/agent/voice/clientAudio.md, "Story: Record and play speech in the screen without losing a segment"; spec/agent/voice/clientAudio.md, "The capture keeps a bounded prefix in arrival order while the meter keeps counting"; spec/agent/voice/clientAudio.md, "Segments play in order once each, and Stop silences the reply at once"; spec/agent/voice/clientAudio.md, "The progressive attachment is ready at its first appended frame, or at the end without streaming")', () => effect {
   assert.deepStrictEqual(try host("record a turn, then speak a reply and stop it", () => recordThenSpeak()), {
@@ -87,6 +146,37 @@ it.live('Record and play speech in the screen without losing a segment (spec/age
       attached: ["One.", "Two."], readyAtFirstFrame: true, played: 1, paused: [2, 2], last: "idle", pending: false,
       appended: [[[3]], [[3]]], ended: [true, false], cancelled: [false, true],
       created: ["blob:speech-1", "blob:speech-2"], revoked: ["blob:speech-1", "blob:speech-2"],
+    },
+  })
+})
+
+it.live('Pre-aborted progressive speech attachment skips media and source setup (spec/agent/voice/clientAudio.md, "The progressive attachment is ready at its first appended frame, or at the end without streaming")', () => effect {
+  assert.deepStrictEqual(try host("attach progressive speech with an already-aborted signal", () => abortedAttachmentsDoNotLoad()), {
+    streaming: {
+      progressive: true,
+      rejected: true,
+      opened: 0,
+      pulled: 0,
+      cancelCount: 1,
+      readyCalls: 0,
+      frameCalls: 0,
+      playerSrc: "blob:existing",
+      playerPaused: 0,
+      created: [],
+      revoked: [],
+    },
+    buffered: {
+      progressive: false,
+      rejected: true,
+      opened: 0,
+      pulled: 0,
+      cancelCount: 1,
+      readyCalls: 0,
+      frameCalls: 0,
+      playerSrc: "blob:existing",
+      playerPaused: 0,
+      created: [],
+      revoked: [],
     },
   })
 })
