@@ -1,0 +1,14 @@
+// spec/video/index.md, "Story: Read metadata and captions from a video"
+import { assert, it } from "@effect/vitest"
+import { normalizeCaptionText } from "../src/index.vibe"
+
+it("decodes numeric character references in caption text", () => {
+  const vtt = [
+    "WEBVTT",
+    "",
+    "00:00:01.000 --> 00:00:03.000",
+    "It&#8217;s &#x201C;ready&#x201D; &amp;#8217; &#xD800;",
+    "",
+  ].join("\n")
+  assert.strictEqual(normalizeCaptionText(vtt), "It\u2019s \u201Cready\u201D &#8217; &#xD800;")
+})

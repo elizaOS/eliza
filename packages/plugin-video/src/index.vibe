@@ -299,12 +299,20 @@ export function normalizeCaptionText(text: string): string {
         .replace(/<\/?[A-Za-z][^>]*>/g, "")
         .replace(/<\d{2}:\d{2}:\d{2}\.\d{3}>/g, "")
         .replace(/\{\\[^}]*\}/g, "")
-        .replace(/&nbsp;/g, " ")
-        .replace(/&lt;/g, "<")
-        .replace(/&gt;/g, ">")
-        .replace(/&quot;/g, "\"")
-        .replace(/&(?:apos|#39);/g, "'")
-        .replace(/&amp;/g, "&")
+        .replace(/&(#x[0-9a-fA-F]+|#\d+|nbsp|lt|gt|quot|apos|amp);/g, (entity, body: string) => {
+          switch (body) {
+            case "nbsp": return " "
+            case "lt": return "<"
+            case "gt": return ">"
+            case "quot": return "\""
+            case "apos": return "'"
+            case "amp": return "&"
+            default: {
+              const code = body.startsWith("#x") ? Number.parseInt(body.slice(2), 16) : Number.parseInt(body.slice(1), 10)
+              return code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : entity
+            }
+          }
+        })
         .trim()
       if (clean !== "") spoken.push(clean)
     }
