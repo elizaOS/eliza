@@ -1,0 +1,109 @@
+// spec/discord/guildManagement.md, "Owner pairing is rate limited and fails closed without a backend verifier"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  addCommand,
+  compareDiscordName,
+  handleSlashCommand,
+  listPresets,
+  removeCommand,
+} from "../src/commands.vibe"
+
+// Distinct names that the default collator compares equal while their
+// lowercased registry keys stay distinct: composed vs decomposed accents
+// and a Hangul syllable vs its jamo spelling.
+const TIED_PAIRS: ReadonlyArray<readonly [string, string]> = [
+  ["caf\u00e9", "cafe\u0301"],
+  ["\u00f1", "n\u0303"],
+  ["\u00fc", "u\u0308"],
+  ["\u00e5", "a\u030a"],
+  ["\u00e7", "c\u0327"],
+  ["\uac00", "\u1100\u1161"],
+]
+
+const helpCtx = {
+  runtime: {} as never,
+  accountId: "default",
+  userId: "123456789012345678",
+  username: "alice",
+  channelId: "222222222222222222",
+  role: "GUEST" as const,
+  options: {},
+  reply: async () => undefined,
+}
+
+function permutations<T>(items: readonly T[]): T[][] {
+  if (items.length <= 1) return [[...items]]
+  const out: T[][] = []
+  for (let i = 0; i < items.length; i++) {
+    const rest = [...items.slice(0, i), ...items.slice(i + 1)]
+    for (const tail of permutations(rest)) out.push([items[i], ...tail])
+  }
+  return out
+}
+
+describe("compareDiscordName", () => {
+  it("orders collator-equal names by exact name, antisymmetrically", () => {
+    for (const [a, b] of TIED_PAIRS) {
+      assert.notStrictEqual(a, b)
+      assert.notStrictEqual(a.toLowerCase(), b.toLowerCase())
+      assert.strictEqual(a.localeCompare(b), 0)
+      assert.notStrictEqual(compareDiscordName(a, b), 0)
+      assert.strictEqual(compareDiscordName(a, b), -compareDiscordName(b, a))
+      const sorted = [b, a].sort(compareDiscordName)
+      assert.deepStrictEqual(sorted, [a, b].sort())
+      assert.deepStrictEqual([a, b].sort(compareDiscordName), sorted)
+    }
+  })
+
+  it("gives one order for all 720 permutations of six tied names", () => {
+    const tied: string[] = []
+    for (const a of ["\u00e1", "a\u0301"])
+      for (const b of ["\u0107", "c\u0301"])
+        for (const c of ["\u00e9", "e\u0301"]) tied.push(a + b + c)
+    const six = tied.slice(0, 6)
+    assert.strictEqual(new Set(six).size, 6)
+    for (const x of six)
+      for (const y of six) assert.strictEqual(x.localeCompare(y), 0)
+    const orders = new Set(
+      permutations(six).map((p) => [...p].sort(compareDiscordName).join("|")),
+    )
+    assert.strictEqual(orders.size, 1)
+  })
+
+  it("keeps ordinary locale order and identical names at zero", () => {
+    assert.isTrue(compareDiscordName("apple", "banana") < 0)
+    assert.isTrue(compareDiscordName("a", "B") < 0)
+    assert.isTrue(compareDiscordName("github", "openai") < 0)
+    assert.strictEqual(compareDiscordName("help", "help"), 0)
+    const presetNames = listPresets().map((p) => p.name)
+    assert.deepStrictEqual(presetNames, [...presetNames].sort(compareDiscordName))
+  })
+
+  it("lists collator-equal commands in help in exact-name order, either registration order", async () => {
+    for (const [a, b] of TIED_PAIRS) {
+      const expectedFirst = [a, b].sort()[0]
+      for (const registration of [[a, b], [b, a]]) {
+        for (const name of registration) {
+          addCommand({
+            name,
+            description: `tied ${name}`,
+            minRole: "GUEST",
+            execute: async () => "ok",
+          })
+        }
+        try {
+          const res = await handleSlashCommand("help", helpCtx)
+          const firstAt = res.reply.indexOf(`/${expectedFirst} `)
+          const other = expectedFirst === a ? b : a
+          const otherAt = res.reply.indexOf(`/${other} `)
+          assert.isTrue(firstAt > -1)
+          assert.isTrue(otherAt > -1)
+          assert.isTrue(firstAt < otherAt)
+        } finally {
+          removeCommand(a)
+          removeCommand(b)
+        }
+      }
+    }
+  })
+})

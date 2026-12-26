@@ -177,8 +177,18 @@ export function getPreset(name: string): CredentialPreset | undefined {
   return credentialPresets.get(name.trim().toLowerCase())
 }
 
+// Locale order first, exact name as the tiebreak: distinct registered names
+// can be collator-equal (composed vs decomposed accents, Hangul syllable vs
+// jamo) while keeping distinct registry keys, and a bare localeCompare would
+// leave their order to registration order.
+export function compareDiscordName(a: string, b: string): number {
+  const locale = a.localeCompare(b)
+  if (locale !== 0) return locale
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
 export function listPresets(): CredentialPreset[] {
-  return Array.from(credentialPresets.values()).sort((a, b) => a.name.localeCompare(b.name))
+  return Array.from(credentialPresets.values()).sort((a, b) => compareDiscordName(a.name, b.name))
 }
 
 export function loadCredentials(presetName: string, stateDir = defaultDiscordStateDir()): Record<string, string> | null {
@@ -458,7 +468,7 @@ function registerBuiltInSlashCommands(): void {
       minRole: "GUEST",
       execute: async () => {
         const lines = Array.from(commandRegistry.values())
-          .sort((a, b) => a.name.localeCompare(b.name))
+          .sort((a, b) => compareDiscordName(a.name, b.name))
           .map((c) => `/${c.name} — ${c.description}`)
         return lines.join("\n")
       },
