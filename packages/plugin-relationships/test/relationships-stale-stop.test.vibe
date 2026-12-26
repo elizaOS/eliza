@@ -1,0 +1,31 @@
+// spec/relationships/index.md, "RELATIONSHIPS manages non-identity graph nodes and edges and RELATIONSHIPS_CONTEXT summarizes them"
+import { assert, it } from "@effect/vitest"
+import type { IAgentRuntime, Memory, UUID } from "@elizaos/core"
+import { relationshipsAction, RelationshipsService } from "../src/index.vibe"
+
+const AGENT_ID = "00000000-0000-0000-0000-000000000301" as UUID
+const ROOM_ID = "00000000-0000-0000-0000-000000000302" as UUID
+const ENTITY_ID = "00000000-0000-0000-0000-000000000303" as UUID
+
+it.effect(`Stopping a replaced RelationshipsService does not unregister its replacement (spec/relationships/index.md, "RELATIONSHIPS manages non-identity graph nodes and edges and RELATIONSHIPS_CONTEXT summarizes them")`, effect () => {
+  const runtime = Object.assign(Object.create(null) as object, {
+    agentId: AGENT_ID,
+    getSetting: (key: string) => (key === "ELIZA_TENANT_ID" ? "workspace-1" : null),
+  }) as IAgentRuntime
+  const replaced = new RelationshipsService(runtime)
+  const current = new RelationshipsService(runtime)
+  const msg: Memory = { entityId: ENTITY_ID, roomId: ROOM_ID, content: { text: "manage graph" } }
+
+  try tryPromise(async () => {
+    await replaced.stop()
+    const added = await relationshipsAction.handler(runtime, msg, undefined, {
+      parameters: { action: "add_entity", entityId: "e1", entityName: "Alice" },
+    })
+    assert.isTrue(added?.success)
+    await current.stop()
+    const afterStop = await relationshipsAction.handler(runtime, msg, undefined, {
+      parameters: { action: "add_entity", entityId: "e2", entityName: "Bob" },
+    })
+    assert.isNotTrue(afterStop?.success)
+  })
+})
