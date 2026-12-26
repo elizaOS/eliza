@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { getEmbeddingVectorSpace, identifyEmbeddingVectorOrThrow } from "../src/embedding-vector-space.vibe"
+
+it("An embedding space id carries no whitespace inside it", () => {
+  assert.throws(() => identifyEmbeddingVectorOrThrow([1, 2], "a b"))
+  assert.strictEqual(getEmbeddingVectorSpace(identifyEmbeddingVectorOrThrow([1, 2], "space-1")), "space-1")
+})
