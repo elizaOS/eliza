@@ -219,7 +219,8 @@ export effect function connectSlackAccount(runtime: IAgentRuntime, config: Slack
 }
 
 function slackIds(input: unknown): Set<string> {
-  return new Set(typeof input === "string" ? input.split(",").map(id => id.trim()).filter(id => id !== "") : [])
+  const parts = Array.isArray(input) ? input : [input]
+  return new Set(parts.flatMap(part => typeof part === "string" ? part.split(/[\s,;]+/) : []).filter(id => id !== ""))
 }
 
 class SlackConnector extends Service {
