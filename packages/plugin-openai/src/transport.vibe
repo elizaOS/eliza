@@ -32,6 +32,30 @@ module node {
     return undefined
   }
 
+  export async function readBoundedErrorBody(response: Response, maxBytes: number): Promise<string> {
+    const reader = response.body?.getReader()
+    if (!reader) return ""
+    const decoder = new TextDecoder()
+    let bytes = 0
+    let text = ""
+    try {
+      for (;;) {
+        const chunk = await reader.read()
+        if (chunk.done) return text + decoder.decode()
+        const room = maxBytes - bytes
+        if (chunk.value.byteLength > room) {
+          text += decoder.decode(chunk.value.subarray(0, Math.max(0, room)))
+          await reader.cancel().catch(() => undefined)
+          return text
+        }
+        bytes += chunk.value.byteLength
+        text += decoder.decode(chunk.value, { stream: true })
+      }
+    } finally {
+      reader.releaseLock()
+    }
+  }
+
   export function preconnectUrl(url: string): boolean {
     const fn = (globalThis.fetch as typeof fetch & { preconnect?: (target: string) => void }).preconnect
     if (typeof fn !== "function") return false
@@ -39,9 +63,11 @@ module node {
     return true
   }
 }
-import { collectHeaders, fetchAudioMedia, isFormDataBody, preconnectUrl, readErrorCode } from node
+import { collectHeaders, fetchAudioMedia, isFormDataBody, preconnectUrl, readBoundedErrorBody, readErrorCode } from node
 
 export { fetchAudioMedia }
+
+const MAX_ERROR_BODY_BYTES = 1_048_576
 
 export interface PostOptions {
   readonly baseURL: string
@@ -102,7 +128,7 @@ export effect function openAiPost(options: PostOptions) {
   })
   if (!response.ok) {
     const responseHeaders = collectHeaders(response.headers)
-    const rawBody = tryPromise(() => response.text()) catch () => ""
+    const rawBody = tryPromise(() => readBoundedErrorBody(response, MAX_ERROR_BODY_BYTES)) catch () => ""
     const bodyText = typeof rawBody === "string" ? rawBody : try rawBody
     const bodyMessage = extractErrorBodyMessage(bodyText)
     const baseReason = `OpenAI endpoint returned HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ""}`
