@@ -57,7 +57,7 @@ export function fileHandles(key: string) {
         next.numbers.set(address, next.spots.length)
         return next.spots.length
       })
-      try saved(next)
+      if (!(try saved(next))) return listing.map((spot) => table.numbers.get(keyed(spot)) ?? 0)
       table = next
       return ids
     }))
