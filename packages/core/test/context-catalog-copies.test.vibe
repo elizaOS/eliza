@@ -1,0 +1,27 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  lookupProviderCatalogContexts,
+  resolveActionContexts,
+  resolveProviderContexts,
+} from "../src/utils/context-catalog.vibe"
+
+describe("context catalog copies", () => {
+  it("hands out a copy of an action's catalog contexts, so a caller cannot rewrite the catalog", () => {
+    const handed = resolveActionContexts({ name: "WALLET" } as never)
+    handed.push("admin" as never)
+    assert.deepStrictEqual(resolveActionContexts({ name: "WALLET" } as never), ["wallet"])
+  })
+
+  it("hands out a copy of a provider's catalog contexts, so a caller cannot empty the catalog", () => {
+    const handed = resolveProviderContexts({ name: "walletBalance" })
+    handed.length = 0
+    assert.deepStrictEqual(resolveProviderContexts({ name: "walletBalance" }), ["wallet"])
+  })
+
+  it("hands out a copy from a catalog lookup, so a caller cannot widen a provider's contexts", () => {
+    const handed = lookupProviderCatalogContexts("settings")
+    handed?.push("secrets" as never)
+    assert.deepStrictEqual(lookupProviderCatalogContexts("settings"), ["settings"])
+  })
+})
