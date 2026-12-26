@@ -165,10 +165,23 @@ effect function opened(plugin: ElizaCloudPlugin, options: ExternalLinkOptions) {
 async function cancellable(plugin: ElizaCloudPlugin, request: CloudRequest, signal: AbortSignal): Promise<CloudReply> {
   if (signal.aborted) throw new CloudRefused({ method: "request", failure: "cancelled" })
   const id = callName()
-  const cancel = () => { void plugin.cancel({ id }).catch(() => undefined) }
+  const cancel = () => {
+    try {
+      void plugin.cancel({ id }).catch(() => undefined)
+    } catch {
+      return undefined
+    }
+  }
   signal.addEventListener("abort", cancel, { once: true })
   try {
-    return await settled(requested(plugin, request, id))
+    const reply = await settled(requested(plugin, request, id))
+    if (signal.aborted) throw new CloudRefused({ method: "request", failure: "cancelled" })
+    return reply
+  } catch (failure) {
+    if (signal.aborted && !(failure instanceof CloudRefused && failure.failure === "cancelled")) {
+      throw new CloudRefused({ method: "request", failure: "cancelled" })
+    }
+    throw failure
   } finally {
     signal.removeEventListener("abort", cancel)
   }
