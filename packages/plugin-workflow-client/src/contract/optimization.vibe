@@ -73,7 +73,7 @@ export function nextParallelWaveIndices(steps: readonly PhoneStep[], startIndex:
     const control = candidate.kind === "If"
     const source = "source" in candidate ? candidate.source : undefined
     const depsReady = source === undefined || (completedIds.has(source) && !waveIds.has(source))
-    if (!waveAdmitsStep(depsReady, completedIds.has(candidate.id), approval, control)) break
+    if (waveIds.has(candidate.id) || !waveAdmitsStep(depsReady, completedIds.has(candidate.id), approval, control)) break
     wave.push(index)
     waveIds.add(candidate.id)
   }
