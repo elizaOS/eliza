@@ -87,6 +87,15 @@ module words {
   }
 
   export function onceWords(iso: string | undefined): string {
+    const written = /^(\d{4})-(\d{2})-(\d{2})(?=$|[T ])/.exec(iso ?? "")
+    if (written !== null) {
+      const year = Number(written[1])
+      const month = Number(written[2])
+      const day = Number(written[3])
+      const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+      const daysInMonth = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]
+      if (daysInMonth === undefined || day < 1 || day > daysInMonth) return "Once"
+    }
     const at = Date.parse(iso ?? "")
     return Number.isFinite(at) ? instant.format(at) : "Once"
   }
