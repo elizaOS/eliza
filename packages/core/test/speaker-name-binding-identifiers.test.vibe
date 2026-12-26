@@ -1,0 +1,60 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { inferSpeakerNameOrThrow as inferSpeakerName } from "../src/speaker-name-inference.vibe"
+
+it("does not bind a confirmed name to identifiers from negligible evidence", () => {
+  const inference = inferSpeakerName({
+    speakerId: "speaker-1",
+    evidence: [
+      { source: "self_introduction", name: "Alice", confidence: 0.94 },
+      {
+        source: "calendar_attendee",
+        name: "Alice",
+        confidence: 0.01,
+        entityId: "entity-from-negligible-match",
+        profileId: "profile-from-negligible-match",
+      },
+    ],
+  })
+  assert.strictEqual(inference.resolution, "confirmed")
+  assert.strictEqual(inference.entityId, undefined)
+  assert.strictEqual(inference.profileId, undefined)
+  assert.strictEqual(inference.bindingPlan.action, "create_entity")
+})
+
+it("keeps a threshold-clearing profile and drops a negligible entity id", () => {
+  const inference = inferSpeakerName({
+    speakerId: "speaker-1",
+    evidence: [
+      { source: "voice_profile", name: "Alice", confidence: 0.97, profileId: "prof-1" },
+      {
+        source: "platform_roster",
+        name: "Alice",
+        confidence: 0.02,
+        entityId: "entity-from-negligible-match",
+      },
+    ],
+  })
+  assert.strictEqual(inference.resolution, "confirmed")
+  assert.strictEqual(inference.profileId, "prof-1")
+  assert.strictEqual(inference.entityId, undefined)
+  assert.strictEqual(inference.bindingPlan.action, "create_entity")
+})
+
+it("still binds identifiers carried by threshold-clearing evidence", () => {
+  const inference = inferSpeakerName({
+    speakerId: "speaker-1",
+    evidence: [
+      { source: "platform_roster", name: "Alice", confidence: 0.9 },
+      {
+        source: "calendar_attendee",
+        name: "Alice",
+        confidence: 0.86,
+        entityId: "entity-1",
+      },
+    ],
+  })
+  assert.strictEqual(inference.resolution, "confirmed")
+  assert.strictEqual(inference.entityId, "entity-1")
+  assert.strictEqual(inference.bindingPlan.action, "bind_existing_entity")
+})
