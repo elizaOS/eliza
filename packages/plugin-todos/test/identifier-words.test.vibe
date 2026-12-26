@@ -1,0 +1,185 @@
+// spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"
+import { assert, describe, it } from "@effect/vitest"
+import type { IAgentRuntime, Memory, UUID } from "@elizaos/core"
+import { readTodoOwnerIdentifierWord } from "../src/identifier-words.vibe"
+import {
+  createTodoItem,
+  findTodo,
+  listTodos,
+  makeDatabaseTodoStore,
+  makeDatabaseTodoStoreLayer,
+  makeMemoryTodoStore,
+  makeMemoryTodoStoreLayer,
+  previewClearTodos,
+  todosAction,
+  TodosService,
+  type TodoCacheAdapter,
+  type Todos,
+} from "../src/index.vibe"
+
+const AGENT_ID = "00000000-0000-0000-0000-000000000601" as UUID
+const ROOM_ID = "00000000-0000-0000-0000-000000000602" as UUID
+const ENTITY_ID = "00000000-0000-0000-0000-000000000603" as UUID
+
+describe("to-do owner identifier words", () => {
+  it("reads shipped owner identifiers exactly, case preserved, edge padding folded", () => {
+    for (const value of ["owner-a", "owner-b", "owner-1", "alice", "bob", "Owner-A", AGENT_ID]) {
+      assert.strictEqual(readTodoOwnerIdentifierWord(value), value)
+    }
+    assert.strictEqual(readTodoOwnerIdentifierWord("  owner-a  "), "owner-a")
+    assert.strictEqual(readTodoOwnerIdentifierWord("\towner-a\t"), "owner-a")
+  })
+
+  it("refuses respelled owners instead of aliasing a clean owner's list", () => {
+    for (const value of ["owner-a\u200b", "\u00a0owner-a", "owner\u00a0a", "owner\u202ea", "own\u0085er", "own\u0001er", "owner\na", "", "   ", "\u00a0", "\u200b"]) {
+      assert.strictEqual(readTodoOwnerIdentifierWord(value), undefined, JSON.stringify(value))
+    }
+    assert.strictEqual(readTodoOwnerIdentifierWord(42), undefined)
+    assert.strictEqual(readTodoOwnerIdentifierWord(null), undefined)
+    assert.strictEqual(readTodoOwnerIdentifierWord(undefined), undefined)
+  })
+
+  it.effect("stores padded owners under the clean owner and refuses respelled mutations", () => effect {
+    provide makeMemoryTodoStoreLayer() {
+      try createTodoItem(" owner-a ", "k1", "Buy milk")
+      try createTodoItem("owner-b", "k1", "Secret B task")
+      const clean = try listTodos("owner-a", { tag: "EveryTodo" })
+      const padded = try listTodos("\towner-a\t", { tag: "EveryTodo" })
+      const respelled = try listTodos("owner-a\u200b", { tag: "EveryTodo" })
+      const blank = try listTodos("   ", { tag: "EveryTodo" })
+      const found = try findTodo(" owner-b ", 1)
+      const respelledFind = try findTodo("owner-b\u200b", 1)
+      const refusedCreate = try Effect.flip(createTodoItem("owner-a\u200b", "k2", "Lookalike task"))
+      const refusedBlank = try Effect.flip(createTodoItem("   ", "k3", "Blank owner task"))
+      const refusedClear = try Effect.flip(previewClearTodos("\u200b", "k4"))
+      const after = try listTodos("owner-a", { tag: "EveryTodo" })
+      try Effect.try(() => {
+        assert.deepStrictEqual(clean.map((row) => row.value.content), ["Buy milk"])
+        assert.deepStrictEqual(clean.map((row) => row.listOwner), ["owner-a"])
+        assert.deepStrictEqual(padded.map((row) => row.value.content), ["Buy milk"])
+        assert.deepStrictEqual(respelled, [])
+        assert.deepStrictEqual(blank, [])
+        assert.strictEqual(found?.value.content, "Secret B task")
+        assert.isUndefined(respelledFind)
+        assert.strictEqual(refusedCreate._tag, "TodoMutationRejected")
+        assert.strictEqual(refusedCreate.reason, "Todo mutation refused: createTodo")
+        assert.strictEqual(refusedBlank._tag, "TodoMutationRejected")
+        assert.strictEqual(refusedClear.reason, "Todo mutation refused: previewClear")
+        assert.deepStrictEqual(after.map((row) => row.value.content), ["Buy milk"])
+      })
+    }
+  })
+
+  it.effect("reads memory seeds through the same reader, first folded owner wins", () => effect {
+    let stateA: Todos | undefined
+    let stateB: Todos | undefined
+    provide makeMemoryTodoStoreLayer() {
+      stateA = try createTodoItem("owner-a", "k1", "Buy milk")
+      stateB = try createTodoItem("owner-b", "k1", "Secret B task")
+    }
+    provide makeMemoryTodoStoreLayer({
+      " owner-a ": stateA!,
+      "owner-a": stateB!,
+      "owner-c\u200b": stateB!,
+      "   ": stateB!,
+    }) {
+      const clean = try listTodos("owner-a", { tag: "EveryTodo" })
+      const respelled = try listTodos("owner-c", { tag: "EveryTodo" })
+      try Effect.try(() => {
+        assert.deepStrictEqual(clean.map((row) => row.value.content), ["Buy milk"])
+        assert.deepStrictEqual(respelled, [])
+      })
+    }
+  })
+
+  it.effect("keys database rows by the clean owner only", () => effect {
+    const storeMap = new Map<string, unknown>()
+    const adapter: TodoCacheAdapter = {
+      async getCaches<T>(keys: string[]) {
+        return keys.reduce((acc, k) => {
+          if (storeMap.has(k)) acc.set(k, storeMap.get(k) as T)
+          return acc
+        }, new Map<string, T>())
+      },
+      async setCaches<T>(entries: Array<{ key: string; value: T }>) {
+        for (const item of entries) storeMap.set(item.key, item.value)
+        return true
+      },
+    }
+    provide makeDatabaseTodoStoreLayer(adapter, "todos:db:") {
+      try createTodoItem(" alice ", "db-1", "Ship release")
+      const refused = try Effect.flip(createTodoItem("alice\u200b", "db-2", "Lookalike task"))
+      try Effect.try(() => {
+        assert.strictEqual(refused._tag, "TodoMutationRejected")
+        assert.deepStrictEqual([...storeMap.keys()], ["todos:db:alice"])
+      })
+    }
+    const reopened = makeDatabaseTodoStore(adapter, "todos:db:")
+    const paddedRows = try reopened.list(" alice ")
+    const respelledRows = try reopened.list("alice\u200b")
+    const respelledState = try reopened.loadState("alice\u200b")
+    try Effect.try(() => {
+      assert.deepStrictEqual(paddedRows.map((row) => row.value.content), ["Ship release"])
+      assert.deepStrictEqual(paddedRows.map((row) => row.listOwner), ["alice"])
+      assert.deepStrictEqual(respelledRows, [])
+      assert.deepStrictEqual(respelledState.todos, [])
+    })
+  })
+
+  it.effect("steps and reads service state through the same reader", () => effect {
+    const service = new TodosService(undefined, makeMemoryTodoStore())
+    try service.step(" owner-a ", { type: "createTodo", key: "k1", content: "Buy milk", affirmed: false })
+    const clean = try service.getState("owner-a")
+    const respelled = try service.getState("owner-a\u200b")
+    const refused = try Effect.flip(service.step("owner-a\u200b", { type: "createTodo", key: "k2", content: "Lookalike task", affirmed: false }))
+    try Effect.try(() => {
+      assert.deepStrictEqual(clean.todos.map((todo) => todo.content), ["Buy milk"])
+      assert.deepStrictEqual(respelled.todos, [])
+      assert.strictEqual(refused._tag, "TodoMutationRejected")
+    })
+  })
+
+  it.effect("keeps the owner setting trim, and scopes an unreadable setting to the agent", () => effect {
+    let configured: string = "\u00a0owner-1\u00a0"
+    const runtime = Object.assign(Object.create(null) as object, {
+      agentId: AGENT_ID,
+      getSetting: (key: string) => (key === "ELIZA_OWNER_ID" ? configured : null),
+    }) as IAgentRuntime
+    const service = new TodosService(runtime)
+    void service
+    const msg = (n: number, text: string): Memory => ({
+      id: `00000000-0000-0000-0000-0000000006${String(n).padStart(2, "0")}` as UUID,
+      entityId: ENTITY_ID,
+      roomId: ROOM_ID,
+      content: { text },
+    })
+    try tryPromise(async () => {
+      const created = await todosAction.handler(runtime, msg(30, "add milk"), undefined, {
+        parameters: { action: "create", content: "Buy milk" },
+      })
+      assert.isTrue(created?.success)
+      configured = "owner-1"
+      const ownerList = await todosAction.handler(runtime, msg(31, "list"), undefined, {
+        parameters: { action: "list_todos" },
+      })
+      assert.include(ownerList?.text ?? "", "Buy milk")
+      configured = "owner-1\u200b"
+      const agentCreated = await todosAction.handler(runtime, msg(32, "add agent task"), undefined, {
+        parameters: { action: "create", content: "Agent task" },
+      })
+      assert.isTrue(agentCreated?.success)
+      configured = AGENT_ID
+      const agentList = await todosAction.handler(runtime, msg(33, "list"), undefined, {
+        parameters: { action: "list_todos" },
+      })
+      assert.include(agentList?.text ?? "", "Agent task")
+      assert.notInclude(agentList?.text ?? "", "Buy milk")
+      configured = "owner-1"
+      const ownerListAgain = await todosAction.handler(runtime, msg(34, "list"), undefined, {
+        parameters: { action: "list_todos" },
+      })
+      assert.include(ownerListAgain?.text ?? "", "Buy milk")
+      assert.notInclude(ownerListAgain?.text ?? "", "Agent task")
+    })
+  })
+})
