@@ -1,0 +1,44 @@
+// spec/browser/remoteControl.md, "Only a verified completed result is success"
+import { assert, it } from "@effect/vitest"
+import { makePairedRemoteBrowserController } from "../src/remote-control.vibe"
+
+it.effect('Report a paired result as unverified when the verifier itself fails (spec/browser/remoteControl.md, "Only a verified completed result is success")', effect () => {
+  const transport = {
+    enqueue: () => Effect.succeed(true),
+    persistReceipt: () => Effect.succeed(true),
+  }
+  const failingVerifier = {
+    verifyStart: () => Effect.fail(new Error("verifier unavailable")),
+    verifyResult: () => Effect.fail(new Error("verifier unavailable")),
+  }
+  const startController = try makePairedRemoteBrowserController()
+  try startController.pair(1)
+  const startSent = try startController.dispatch({ subaction: "back" }, 1, transport)
+  const startCommandId = startSent.ok ? startSent.commandId : 0
+  const started = try startController.handleStartReceipt({ commandId: startCommandId, signature: "start-sig", verified: true }, failingVerifier)
+  const startOutcome = try startController.handleResultEnvelope(
+    { commandId: startCommandId, status: "StatusCompleted", httpStatus: 200, rawBody: '{"ok":true}', signature: "valid-sig", envelopeVerified: true },
+    failingVerifier,
+  )
+  const resultController = try makePairedRemoteBrowserController()
+  try resultController.pair(1)
+  const resultSent = try resultController.dispatch({ subaction: "back" }, 1, transport)
+  const resultCommandId = resultSent.ok ? resultSent.commandId : 0
+  const passingStart = {
+    verifyStart: () => Effect.succeed(true),
+    verifyResult: () => Effect.fail(new Error("verifier unavailable")),
+  }
+  try resultController.handleStartReceipt({ commandId: resultCommandId, signature: "start-sig", verified: true }, passingStart)
+  const resultOutcome = try resultController.handleResultEnvelope(
+    { commandId: resultCommandId, status: "StatusCompleted", httpStatus: 200, rawBody: '{"ok":true}', signature: "valid-sig", envelopeVerified: true },
+    passingStart,
+  )
+  try Effect.try(() => {
+    assert.strictEqual(startSent.ok, true)
+    assert.notStrictEqual(started?.phase, "RemoteStarted")
+    assert.strictEqual(startOutcome.ok, false)
+    assert.strictEqual(resultSent.ok, true)
+    assert.strictEqual(resultOutcome.ok, false)
+    assert.strictEqual(resultOutcome.state.phase, "RemoteNotVerified")
+  })
+})
