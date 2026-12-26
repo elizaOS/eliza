@@ -1551,15 +1551,13 @@ export async function createEmulatorServer<S>(config: EmulatorServerConfig<S>): 
 
   const peekState = (ns?: string): S => {
     const safeNs = safeNamespaceOrDefault(ns, defaultNamespace);
-    const existing = states.get(safeNs);
-    if (existing !== undefined) return existing;
+    if (states.has(safeNs)) return states.get(safeNs) as S;
     return config.createInitial(safeNs);
   };
 
   const getState = (ns?: string): S => {
     const safeNs = safeNamespaceOrDefault(ns, defaultNamespace);
-    const existing = states.get(safeNs);
-    if (existing !== undefined) return existing;
+    if (states.has(safeNs)) return states.get(safeNs) as S;
     const fresh = config.createInitial(safeNs);
     putState(safeNs, fresh);
     return fresh;
