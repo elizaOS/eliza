@@ -44,6 +44,33 @@ function urlMatchLength(matched: string): number {
   return length
 }
 
+const EMOJI_SEQUENCE = /(?:\u{1F3F4}[\u{E0020}-\u{E007E}]+\u{E007F}|[\u{1F1E6}-\u{1F1FF}]{2}|[#*0-9]\uFE0F?\u20E3|\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)*)/gu
+
+function weightedUnits(text: string): { readonly text: string; readonly weight: number }[] {
+  const units: { readonly text: string; readonly weight: number }[] = []
+  let cursor = 0
+  EMOJI_SEQUENCE.lastIndex = 0
+  for (const match of text.matchAll(EMOJI_SEQUENCE)) {
+    const start = match.index ?? 0
+    for (const ch of text.slice(cursor, start)) {
+      units.push({ text: ch, weight: codePointWeight(ch.codePointAt(0) ?? 0) })
+    }
+    const sequence = match[0]
+    const single = [...sequence]
+    const weight = single.length === 1 ? codePointWeight(single[0]?.codePointAt(0) ?? 0) : 2
+    units.push({ text: sequence, weight })
+    cursor = start + sequence.length
+  }
+  for (const ch of text.slice(cursor)) {
+    units.push({ text: ch, weight: codePointWeight(ch.codePointAt(0) ?? 0) })
+  }
+  return units
+}
+
+function textWeight(text: string): number {
+  return weightedUnits(text).reduce((total, unit) => total + unit.weight, 0)
+}
+
 export function countTwitterWeightedLength(text: string): number {
   if (text.length === 0) return 0
   let total = 0
@@ -51,21 +78,11 @@ export function countTwitterWeightedLength(text: string): number {
   URL_PATTERN.lastIndex = 0
   for (const match of text.matchAll(URL_PATTERN)) {
     const start = match.index ?? 0
-    if (start > cursor) {
-      for (const ch of text.slice(cursor, start)) {
-        const cp = ch.codePointAt(0)
-        if (cp !== undefined) total += codePointWeight(cp)
-      }
-    }
+    if (start > cursor) total += textWeight(text.slice(cursor, start))
     total += URL_WEIGHT
     cursor = start + urlMatchLength(match[0])
   }
-  if (cursor < text.length) {
-    for (const ch of text.slice(cursor)) {
-      const cp = ch.codePointAt(0)
-      if (cp !== undefined) total += codePointWeight(cp)
-    }
-  }
+  if (cursor < text.length) total += textWeight(text.slice(cursor))
   return total
 }
 
@@ -105,14 +122,12 @@ function splitTokenToBudget(token: string, limit: number): string[] {
     current += piece
     weight += pieceWeight
   }
-  for (const ch of segmentGraphemes(token)) {
-    const scalars = Array.from(ch).map((cp) => ({ cp, w: codePointWeight(cp.codePointAt(0) ?? 0) }))
-    const chWeight = scalars.reduce((sum, s) => sum + s.w, 0)
-    if (chWeight > limit) {
+  for (const unit of weightedUnits(token)) {
+    if (unit.weight > limit) {
       flush()
-      for (const s of scalars) append(s.cp, s.w)
+      for (const cp of unit.text) append(cp, codePointWeight(cp.codePointAt(0) ?? 0))
     } else {
-      append(ch, chWeight)
+      append(unit.text, unit.weight)
     }
   }
   flush()
