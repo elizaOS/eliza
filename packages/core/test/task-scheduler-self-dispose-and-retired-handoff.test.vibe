@@ -1,0 +1,93 @@
+import { assert, describe, it } from "@effect/vitest"
+import { runDetached } from "../src/edge.vibe"
+import type { IDatabaseAdapter } from "../src/types/database.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+import {
+  getTaskSchedulerAdapter,
+  handoffTaskSchedulerAdapter,
+  markTaskSchedulerDirty,
+  registerScheduledProcessTaskOrThrow,
+  registerTaskSchedulerRuntime,
+  startTaskScheduler,
+  stopTaskScheduler,
+} from "../src/services/task-scheduler.vibe"
+
+function delay(ms: number): Promise<"timeout"> {
+  return runDetached(map(sleep(ms), () => "timeout" as const))
+}
+
+describe("task-scheduler self-disposal and retired adapter handoff", () => {
+  it("does not deadlock when a scheduled process task awaits its own disposer", async () => {
+    let signalObserved: AbortSignal | undefined
+    const entered = Promise.withResolvers<void>()
+    const finished = Promise.withResolvers<string>()
+
+    let dispose!: () => Promise<void>
+    dispose = registerScheduledProcessTaskOrThrow("self-dispose-once", async (signal) => {
+      signalObserved = signal
+      entered.resolve()
+      await dispose()
+      finished.resolve("finished")
+    })
+
+    try {
+      await entered.promise
+      const callbackOutcome = await Promise.race([finished.promise, delay(500)])
+      assert.strictEqual(callbackOutcome, "finished")
+      assert.isTrue(signalObserved?.aborted === true)
+
+      const externalOutcome = await Promise.race([
+        dispose().then(() => "drained"),
+        delay(500),
+      ])
+      assert.strictEqual(externalOutcome, "drained")
+    } finally {
+      await stopTaskScheduler()
+    }
+  })
+
+  it("refuses to reactivate a retiring adapter during overlapping handoffs", async () => {
+    const queryEntered = Promise.withResolvers<void>()
+    const queryGate = Promise.withResolvers<void>()
+
+    const adapterA = {
+      getTasks: async () => {
+        queryEntered.resolve()
+        await queryGate.promise
+        return []
+      },
+    } as unknown as IDatabaseAdapter
+
+    const adapterB = {
+      getTasks: async () => [],
+    } as unknown as IDatabaseAdapter
+
+    const agentId = "11111111-1111-4111-8111-111111111111" as UUID
+    const runtime = {
+      agentId,
+      reportError: () => {},
+    }
+
+    try {
+      startTaskScheduler(adapterA)
+      registerTaskSchedulerRuntime(runtime as never, { runTick: async () => {} })
+      markTaskSchedulerDirty(agentId)
+
+      await queryEntered.promise
+
+      const firstHandoff = handoffTaskSchedulerAdapter(adapterA, adapterB)
+      const secondHandoff = handoffTaskSchedulerAdapter(adapterB, adapterA)
+
+      queryGate.resolve()
+      await Promise.all([firstHandoff, secondHandoff])
+
+      assert.notStrictEqual(getTaskSchedulerAdapter(), adapterA)
+
+      startTaskScheduler(adapterA)
+      assert.notStrictEqual(getTaskSchedulerAdapter(), adapterA)
+    } finally {
+      queryGate.resolve()
+      await stopTaskScheduler()
+    }
+  })
+})

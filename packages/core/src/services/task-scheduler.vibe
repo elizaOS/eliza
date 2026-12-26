@@ -6,6 +6,7 @@ import type { IDatabaseAdapter } from "../types/database.vibe"
 import type { UUID } from "../types/primitives.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
 import type { Task } from "../types/task.vibe"
+import { AsyncContextManager } from "../utils/async-context-manager.vibe"
 
 interface TaskServiceLike {
   runTick(tasks: Task[]): Promise<void>
@@ -27,6 +28,7 @@ let schedulerGeneration = 0
 let nextRegistrationId = 0
 
 const busyServices = new Set<TaskServiceLike>()
+const retiredAdapters = new WeakSet<IDatabaseAdapter>()
 
 const pendingQueries = new Map<
   Deferred.Deferred<void>,
@@ -41,17 +43,18 @@ interface ProcessTask {
   active?: Fiber.Fiber<void>
 }
 const processTasks = new Map<string, ProcessTask>()
+const activeProcessTaskContext = new AsyncContextManager<ProcessTask>()
 
 function stopTimer(): void {
   timer?.interruptUnsafe()
   timer = null
 }
 
-effect function disposeProcessTask(name: string, task: ProcessTask) {
+effect function disposeProcessTask(name: string, task: ProcessTask, self = false) {
   if (processTasks.get(name) === task) processTasks.delete(name)
   task.controller.abort()
   if (!adapter && processTasks.size === 0 && timer) stopTimer()
-  if (task.active) try join task.active
+  if (!self && task.active) try join task.active
 }
 
 effect function registerScheduledProcessTask(
@@ -67,7 +70,8 @@ effect function registerScheduledProcessTask(
   const task: ProcessTask = { controller: new AbortController(), run }
   processTasks.set(name, task)
   ensureTimer()
-  return (): Promise<void> => runDetached(disposeProcessTask(name, task))
+  return (): Promise<void> =>
+    runDetached(disposeProcessTask(name, task, activeProcessTaskContext.active() === task))
 }
 
 export const registerScheduledProcessTaskOrThrow = thrown(registerScheduledProcessTask)
@@ -75,7 +79,7 @@ export const registerScheduledProcessTaskOrThrow = thrown(registerScheduledProce
 effect function runProcessTask(name: string, task: ProcessTask) {
   const signal = task.controller.signal
   if (signal.aborted) return
-  foreign(() => task.run(signal)) catch ({ cause }) =>
+  foreign(() => activeProcessTaskContext.run(task, () => task.run(signal))) catch ({ cause }) =>
     logger.error(
       {
         err: new ElizaError("Scheduled process task failed", {
@@ -243,6 +247,7 @@ effect function tick(generation: number) {
 }
 
 export function startTaskScheduler(adapterInstance: IDatabaseAdapter): void {
+  if (retiredAdapters.has(adapterInstance)) return
   if (timer && adapter === adapterInstance) return
 
   schedulerGeneration += 1
@@ -281,6 +286,7 @@ export function stopTaskScheduler(): Promise<void> {
 export function stopTaskSchedulerForAdapter(
   closingAdapter: IDatabaseAdapter,
 ): Promise<void> {
+  retiredAdapters.add(closingAdapter)
   if (adapter === closingAdapter) detachTaskScheduler()
   return drainQueries(undefined, closingAdapter)
 }
@@ -290,6 +296,10 @@ export function handoffTaskSchedulerAdapter(
   replacementAdapter: IDatabaseAdapter,
 ): Promise<void> {
   if (retiringAdapter === replacementAdapter) return Promise.resolve()
+  retiredAdapters.add(retiringAdapter)
+  if (retiredAdapters.has(replacementAdapter)) {
+    return stopTaskSchedulerForAdapter(retiringAdapter)
+  }
   for (const ownership of pendingQueries.values()) {
     if (ownership.adapters.has(retiringAdapter)) {
       ownership.adapters.add(replacementAdapter)
