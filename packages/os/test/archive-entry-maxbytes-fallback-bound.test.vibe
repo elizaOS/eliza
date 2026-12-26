@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedArchiveEntryMaxBytes } from "../src/image/signing-archive.vibe"
+
+it("NaN archive entry maximum falls back to the metadata limit", () => {
+  assert.strictEqual(boundedArchiveEntryMaxBytes(Number.NaN), 2 * 1024 * 1024)
+  assert.strictEqual(boundedArchiveEntryMaxBytes(Number.POSITIVE_INFINITY), 2 * 1024 * 1024)
+  assert.strictEqual(boundedArchiveEntryMaxBytes(undefined), 2 * 1024 * 1024)
+  assert.strictEqual(boundedArchiveEntryMaxBytes(4096), 4096)
+  assert.strictEqual(boundedArchiveEntryMaxBytes(0), 0)
+})
