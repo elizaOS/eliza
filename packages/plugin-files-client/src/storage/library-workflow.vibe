@@ -109,7 +109,7 @@ effect function sourceRows(recent: boolean) {
   const library = try LibraryStore
   const rows = try mapError(library.rows(), unavailable)
   const files = rows.filter((row) => !row.directory && !hidden(rows, row))
-  const chosen = [...files].sort((a, b) => b.modifiedAt - a.modifiedAt || a.id.localeCompare(b.id)).slice(0, recent ? recentFilesLimit : sourceFilesLimit)
+  const chosen = [...files].sort((a, b) => boundedWorkflowModifiedAt(b.modifiedAt) - boundedWorkflowModifiedAt(a.modifiedAt) || a.id.localeCompare(b.id)).slice(0, recent ? recentFilesLimit : sourceFilesLimit)
   return { count: files.length, chosen }
 }
 
@@ -175,4 +175,8 @@ export effect function importLibraryFolder(folderName: string, files: readonly I
     ? { put: rows, remove: [] } : "FolderImportRefused"), (failure) => failure._tag === "LibraryRefused"
     ? refused(namesValid && !duplicateEntry ? "exists" : "invalid", namesValid && !duplicateEntry ? failure.message : "Choose valid, distinct file names.") : unavailable(failure))
   return top.name
+}
+
+export function boundedWorkflowModifiedAt(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0
 }
