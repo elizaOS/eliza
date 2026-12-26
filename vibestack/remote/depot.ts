@@ -86,7 +86,7 @@ function links(from: string, toDir: string): boolean {
 function readProbe(file: string): Probe | null {
   try {
     const value = JSON.parse(fs.readFileSync(file, "utf8")) as Partial<Probe>;
-    if (typeof value.home === "string" && typeof value.root === "string" && typeof value.device === "number" && (value.store === "linked" || value.store === "copied")) {
+    if (typeof value.home === "string" && path.isAbsolute(value.home) && typeof value.root === "string" && path.isAbsolute(value.root) && Number.isSafeInteger(value.device) && (value.device as number) >= 0 && (value.store === "linked" || value.store === "copied")) {
       return { home: value.home, root: value.root, device: value.device, store: value.store };
     }
   } catch { /* not probed yet */ }
