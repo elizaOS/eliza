@@ -1,0 +1,21 @@
+// spec/computerUse/observation.md, "Bounded observation window enforces history and retained-image ceilings while tracking saved tokens"
+import { assert, it } from "@effect/vitest"
+import { blockGridFromImage, diffBlocks, type RawImage } from "../src/scene.vibe"
+
+it.effect("the block grid hashes the right and bottom edges of a frame whose size is not a multiple of the grid (spec/computerUse/observation.md, \"Bounded observation window enforces history and retained-image ceilings while tracking saved tokens\")", () => effect {
+  const frame = (edgeValue: number): RawImage => {
+    const data = new Uint8Array(100).fill(255)
+    for (let i = 0; i < 10; i += 1) {
+      data[i * 10 + 9] = edgeValue
+      data[90 + i] = edgeValue
+    }
+    return { width: 10, height: 10, channels: 1, data }
+  }
+  const before = blockGridFromImage(frame(255), 4, 4)
+  const after = blockGridFromImage(frame(0), 4, 4)
+  try Effect.try(() => {
+    assert.notStrictEqual(after.hashes[3], before.hashes[3])
+    assert.notStrictEqual(after.hashes[12], before.hashes[12])
+    assert.ok(diffBlocks(before, after).length > 0)
+  })
+})
