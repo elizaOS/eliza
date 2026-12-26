@@ -1,0 +1,21 @@
+// spec/core/retrieval.md, "Story: Ranked retrieval"
+import { assert, it } from "@effect/vitest"
+import { retrieveCapabilitiesOrThrow, tokenizeCapabilityIntent } from "../src/capabilities/retrieval.vibe"
+
+it("tokenizes a capability intent in the letters it is written in", () => {
+  assert.deepStrictEqual(tokenizeCapabilityIntent("café 東京"), ["café", "東京"])
+  assert.deepStrictEqual(tokenizeCapabilityIntent("file-read now"), ["file", "read", "now"])
+  const result = retrieveCapabilitiesOrThrow({
+    catalog: [{
+      capabilityId: "cafe-menu",
+      domain: "food",
+      summary: "Show the menu",
+      keywords: ["café"],
+      operations: ["show"],
+      promptTokenEstimate: 10,
+    }],
+    intentText: "café",
+  })
+  assert.strictEqual(result.results.length, 1)
+  assert.strictEqual(result.results[0]?.entry.capabilityId, "cafe-menu")
+})
