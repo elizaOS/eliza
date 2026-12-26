@@ -45,7 +45,7 @@ export function resolvePackageAssets(basePkgDir = path.resolve(import.meta.dirna
   const assetsDir = path.join(pkgRoot, "assets");
   const hasAssets = fs.existsSync(assetsDir);
   const repoRoot = !hasAssets && path.basename(path.dirname(pkgRoot)) === "packages" ? path.resolve(pkgRoot, "../..") : undefined;
-  const pkgJson = JSON.parse(fs.readFileSync(path.join(pkgRoot, "package.json"), "utf8")) as Record<string, unknown>;
+  const pkgJson = JSON.parse(fs.readFileSync(path.join(pkgRoot, "package.json"), "utf8").replace(/^\uFEFF/, "")) as Record<string, unknown>;
 
   const pickFile = (inAssets: string, inRepo: string) => {
     const inAssetsPath = path.join(assetsDir, inAssets);
