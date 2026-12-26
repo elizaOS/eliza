@@ -395,12 +395,12 @@ function metadataText(task: AgentTaskRow, key: string): string | undefined {
   return typeof value === "string" ? value : undefined
 }
 
-function itemOfTask(task: AgentTaskRow, dueMs: number, now: number, timeZone: string): ReminderItem {
+function itemOfTask(task: AgentTaskRow, dueMs: number, now: number, timeZone: string, listId: string): ReminderItem {
   const title = metadataText(task, "title")?.trim() || task.promptInstructions
   const completed = task.status === "Completed"
   return {
     id: `rem-task-${task.taskId}`,
-    listId: defaultListId,
+    listId,
     title: capped(title.trim(), 240) || "Reminder",
     notes: capped((metadataText(task, "notes") ?? metadataText(task, "body") ?? "").trim(), 2000),
     dueDate: civilDateIn(dueMs, timeZone),
@@ -459,7 +459,7 @@ export function reconcileAgentTasks(document: RemindersSnapshot, now: number, ta
       if (kept.completed === completed) continue
       apply({ next: saved(current, now, { items: current.items.map((item) => item === kept ? { ...kept, completed, completedAtMs: completed ? now : null, revision: kept.revision + 1, updatedAtMs: now } : item) }), value: undefined })
     } else if (!tombstones.has(task.taskId)) {
-      apply({ next: saved(current, now, { items: [...current.items, itemOfTask(task, dueMs, now, timeZone)] }), value: undefined })
+      apply({ next: saved(current, now, { items: [...current.items, itemOfTask(task, dueMs, now, timeZone, knownList(current, metadataText(task, "listId")) ?? defaultListId)] }), value: undefined })
     }
   }
   return changed ? { next: { ...current, version: document.version + 1 }, value: advanced } : unchanged(advanced)
