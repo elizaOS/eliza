@@ -1,0 +1,15 @@
+// spec/telegram/account.md, "Story: Sign in to my Telegram user account"
+import { assert, it } from "@effect/vitest"
+import { StatusWire } from "../src/wire.schema.vibe"
+
+it("no Telegram sign-in status is reported carrying a QR url outside a pending unexpired QR sign-in", () => {
+  const auth = { stage: "QrPending", work: "Idle", ticket: 3, account: 0, credentialRev: 0, floodUntil: 0, resendAt: 0, qrExpiresAt: 200, clock: 100, trouble: "Fine" }
+  const qrUrl = "tg://login?token=abcDEF123-_"
+  const decode = Schema.decodeUnknownOption(StatusWire)
+  assert.isTrue(Option.isNone(decode({ configured: true, auth: { ...auth, stage: "SignedOut" }, now: 100, qrUrl })))
+  assert.isTrue(Option.isNone(decode({ configured: true, auth: { ...auth, stage: "Authenticated" }, now: 100, qrUrl })))
+  assert.isTrue(Option.isNone(decode({ configured: true, auth, now: 201, qrUrl })))
+  assert.isTrue(Option.isNone(decode({ configured: true, auth, now: 200, qrUrl })))
+  assert.isTrue(Option.isSome(decode({ configured: true, auth, now: 100, qrUrl })))
+  assert.isTrue(Option.isSome(decode({ configured: true, auth: { ...auth, stage: "SignedOut" }, now: 100 })))
+})
