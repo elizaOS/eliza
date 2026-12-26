@@ -1,0 +1,46 @@
+import { assert, it } from "@effect/vitest"
+import { KnowledgeService } from "../src/index.vibe"
+
+it.effect("A pending ingest embedding does not block other knowledge operations (spec/knowledge/index.md, \"Story: Track each document through ingestion, indexing, pinning, sharing, and removal\")", () => effect {
+  const cache = new Map<string, unknown>()
+  const service = new KnowledgeService(undefined, {
+    getCache: async <T,>(key: string) => cache.get(key) as T | undefined,
+    setCache: async <T,>(key: string, value: T) => {
+      cache.set(key, value)
+      return true
+    },
+  })
+  let embedCalled = false
+  const ingesting = service.ingestDocument({
+    docId: "doc-pending-embed",
+    ownerId: "owner-1",
+    title: "Consensus",
+    content: "Distributed consensus protocols coordinate state transitions.",
+    embed: () => {
+      embedCalled = true
+      return new Promise<readonly number[]>(() => {})
+    },
+  })
+  void ingesting
+  try promise(async () => {
+    while (!embedCalled) await new Promise((resolve) => setTimeout(resolve, 5))
+  })
+  const listed = try promise(() => Promise.race([
+    service.listDocuments("owner-1").then((docs) => `listed:${docs.length}`),
+    new Promise<string>((resolve) => setTimeout(() => resolve("blocked"), 250)),
+  ]))
+  const ready = try promise(() => service.ingestDocument({
+    docId: "doc-ready-embed",
+    ownerId: "owner-1",
+    title: "Quantum",
+    content: "Quantum encryption standards protect long-term secrets.",
+    embed: async () => [1, 0],
+  }))
+  const hits = try promise(() => service.searchDocuments("owner-1", "quantum"))
+  try Effect.try(() => {
+    assert.strictEqual(listed, "listed:1")
+    assert.strictEqual(ready.doc.documentState, "ReadyDocument")
+    assert.strictEqual(hits.length, 1)
+    assert.strictEqual(hits[0].doc.docId, "doc-ready-embed")
+  })
+})

@@ -260,7 +260,7 @@ export class KnowledgeService extends Service {
   }
 
   effect ingestDocumentEffect(params: IngestDocumentParams) {
-    return try this.serial(effect {
+    const prepared = try this.serial(effect {
       let assignedId = params.docId?.trim() ?? ""
       if (assignedId === "") {
         const known = new Set(try this.readIndex())
@@ -283,42 +283,63 @@ export class KnowledgeService extends Service {
       try this.writePayload(assignedId, params.content, [])
       if (params.autoIndex === false) {
         return {
-          docId: assignedId,
-          doc: ingested.doc,
-          lifecycle: ingested,
-          chunks: [],
-          ingested,
-        } satisfies IngestDocumentResult
+          kind: "done",
+          result: {
+            docId: assignedId,
+            doc: ingested.doc,
+            lifecycle: ingested,
+            chunks: [],
+            ingested,
+          } satisfies IngestDocumentResult,
+        } as const
       }
       const rawChunks = chunkText(assignedId, params.content, params.chunking)
       if (rawChunks.length === 0) {
         const failed = try machine.send({ type: "failIndex" })
         return {
-          docId: assignedId,
-          doc: failed.doc,
-          lifecycle: failed,
+          kind: "done",
+          result: {
+            docId: assignedId,
+            doc: failed.doc,
+            lifecycle: failed,
+            chunks: [],
+            ingested,
+            failed,
+          } satisfies IngestDocumentResult,
+        } as const
+      }
+      return { kind: "embed", assignedId, ingested, rawChunks } as const
+    })
+    if (prepared.kind === "done") return prepared.result
+    const embeddedChunks: KnowledgeChunk[] = []
+    for (const chunk of prepared.rawChunks) {
+      if (params.embed !== undefined) {
+        const vector = tryPromise(() => params.embed!(chunk.text)) catch () => undefined
+        embeddedChunks.push(vector !== undefined && vector.length > 0 ? { ...chunk, embedding: vector } : chunk)
+      } else {
+        embeddedChunks.push(chunk)
+      }
+    }
+    return try this.serial(effect {
+      const machine = try this.machineFor(prepared.assignedId)
+      const current = try machine.get()
+      if (current.revision !== prepared.ingested.revision || current.doc.documentState !== "IndexingDocument") {
+        return {
+          docId: prepared.assignedId,
+          doc: current.doc,
+          lifecycle: current,
           chunks: [],
-          ingested,
-          failed,
+          ingested: prepared.ingested,
         } satisfies IngestDocumentResult
       }
-      const embeddedChunks: KnowledgeChunk[] = []
-      for (const chunk of rawChunks) {
-        if (params.embed !== undefined) {
-          const vector = tryPromise(() => params.embed!(chunk.text)) catch () => undefined
-          embeddedChunks.push(vector !== undefined && vector.length > 0 ? { ...chunk, embedding: vector } : chunk)
-        } else {
-          embeddedChunks.push(chunk)
-        }
-      }
-      try this.writePayload(assignedId, params.content, embeddedChunks)
+      try this.writePayload(prepared.assignedId, params.content, embeddedChunks)
       const indexed = try machine.send({ type: "completeIndex", chunkCount: embeddedChunks.length })
       return {
-        docId: assignedId,
+        docId: prepared.assignedId,
         doc: indexed.doc,
         lifecycle: indexed,
         chunks: embeddedChunks,
-        ingested,
+        ingested: prepared.ingested,
         indexed,
       } satisfies IngestDocumentResult
     })
