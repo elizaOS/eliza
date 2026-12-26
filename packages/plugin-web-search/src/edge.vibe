@@ -194,15 +194,17 @@ module node {
     return webSearchSourceEvidence(text).sourceUrls
   }
 
-  function compactText(raw: string, limit: number): string {
+  function compactField(raw: string, limit: number): { readonly text: string; readonly truncated: boolean } {
     const normalized = raw.replace(/\s+/g, " ").trim()
-    return normalized.length <= limit ? normalized : `${truncateWellFormed(normalized, Math.max(0, limit - 1))}…`
+    return normalized.length <= limit
+      ? { text: normalized, truncated: false }
+      : { text: `${truncateWellFormed(normalized, Math.max(0, limit - 1))}…`, truncated: true }
   }
 
-  function extractCompactSnippet(source: WebSearchSourceEvidence): CompactSearchSnippet {
+  function extractCompactSnippet(source: WebSearchSourceEvidence): { readonly snippet: CompactSearchSnippet; readonly truncated: boolean } {
     try {
       const parsed = JSON.parse(source.text) as Record<string, unknown>
-      const title = typeof parsed.title === "string" ? compactText(parsed.title, 120) : undefined
+      const title = typeof parsed.title === "string" ? compactField(parsed.title, 120) : undefined
       const excerpt =
         Array.isArray(parsed.excerpts) && typeof parsed.excerpts[0] === "string"
           ? parsed.excerpts.filter((x): x is string => typeof x === "string").join(" ")
@@ -213,13 +215,18 @@ module node {
               : typeof parsed.content === "string"
                 ? parsed.content
                 : source.text
+      const snippet = compactField(excerpt, MAX_SNIPPET_CHARS)
       return {
-        url: source.url,
-        ...(title ? { title } : {}),
-        snippet: compactText(excerpt, MAX_SNIPPET_CHARS),
+        snippet: {
+          url: source.url,
+          ...(title?.text ? { title: title.text } : {}),
+          snippet: snippet.text,
+        },
+        truncated: (title?.truncated ?? false) || snippet.truncated,
       }
     } catch {
-      return { url: source.url, snippet: compactText(source.text, MAX_SNIPPET_CHARS) }
+      const snippet = compactField(source.text, MAX_SNIPPET_CHARS)
+      return { snippet: { url: source.url, snippet: snippet.text }, truncated: snippet.truncated }
     }
   }
 
@@ -231,7 +238,7 @@ module node {
     evidence: { sources: WebSearchSourceEvidence[]; sourceUrls: string[] },
     maxSnippets = MAX_COMPACT_SNIPPETS,
   ): CompactSearchDigest {
-    const dedup = new Map<string, CompactSearchSnippet>()
+    const dedup = new Map<string, { readonly snippet: CompactSearchSnippet; readonly truncated: boolean }>()
     for (const source of evidence.sources) {
       if (!dedup.has(source.url)) {
         dedup.set(source.url, extractCompactSnippet(source))
@@ -239,21 +246,27 @@ module node {
     }
     const ordered = [...dedup.values()]
     const cap = compactSnippetLimit(ordered.length, maxSnippets)
+    const fallback = compactField(text, MAX_SNIPPET_CHARS)
+    const shown = cap > 0 ? ordered.slice(0, cap) : []
     const results =
       cap > 0
-        ? ordered.slice(0, cap)
+        ? shown.map((entry) => entry.snippet)
         : evidence.sourceUrls.length > 0
           ? evidence.sourceUrls.slice(0, compactSnippetLimit(evidence.sourceUrls.length, maxSnippets)).map((url) => ({
               url,
-              snippet: compactText(text, MAX_SNIPPET_CHARS),
+              snippet: fallback.text,
             }))
-          : [{ url: "", snippet: compactText(text, MAX_SNIPPET_CHARS) }]
+          : [{ url: "", snippet: fallback.text }]
     return {
       provider,
       query,
       count: results.length,
       totalUrls: evidence.sourceUrls.length,
-      truncated: ordered.length > cap || text.length > MAX_SNIPPET_CHARS * Math.max(1, results.length),
+      truncated:
+        ordered.length > cap ||
+        shown.some((entry) => entry.truncated) ||
+        (cap === 0 && fallback.truncated) ||
+        text.length > MAX_SNIPPET_CHARS * Math.max(1, results.length),
       results,
     }
   }

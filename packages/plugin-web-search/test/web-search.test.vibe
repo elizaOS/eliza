@@ -253,6 +253,21 @@ describe("webSearchEdgePlugin and edge evidence", () => {
     expect(astral.results[0]?.snippet).toBe(`${"a".repeat(318)}…`)
     expect(astral.results[0]?.title?.isWellFormed()).toBe(true)
     expect(astral.results[0]?.snippet.isWellFormed()).toBe(true)
+    expect(astral.truncated).toBe(true)
+
+    const ellipsized = compactWebSearchDigest("q", "parallel", "x".repeat(1000), {
+      sources: [],
+      sourceUrls: Array.from({ length: 8 }, (_, index) => `https://example.com/${index}`),
+    })
+    expect(ellipsized.results).toHaveLength(8)
+    expect(ellipsized.results[0]?.snippet.endsWith("…")).toBe(true)
+    expect(ellipsized.truncated).toBe(true)
+
+    const whole = compactWebSearchDigest("q", "parallel", "short answer", {
+      sources: [{ url: "https://example.com/whole", text: JSON.stringify({ title: "Whole", text: "short excerpt" }) }],
+      sourceUrls: ["https://example.com/whole"],
+    })
+    expect(whole.truncated).toBe(false)
   })
 
   it('handles callbacks, oversized queries, typed outages, zero hits, abort, and fallback opt-in (spec/webSearch/edge.md, "Story: Bound edge provider selection and public article fetches")', async () => {
