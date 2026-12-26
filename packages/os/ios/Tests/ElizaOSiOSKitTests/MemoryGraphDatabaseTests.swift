@@ -24,6 +24,34 @@ final class MemoryGraphDatabaseTests: XCTestCase {
         try super.tearDownWithError()
     }
 
+    func testAppGroupIdentifierTrimsConfiguredValue() {
+        XCTAssertEqual(
+            AppGroupContainer.resolveAppGroupIdentifier(
+                configured: "  group.ai.elizaos.memory\n",
+                bundleIdentifier: "ai.elizaos.app"
+            ),
+            "group.ai.elizaos.memory"
+        )
+        XCTAssertEqual(
+            AppGroupContainer.resolveAppGroupIdentifier(
+                configured: " \n ",
+                bundleIdentifier: "ai.elizaos.app.Extension"
+            ),
+            "group.ai.elizaos.app"
+        )
+        XCTAssertEqual(
+            AppGroupContainer.resolveAppGroupIdentifier(
+                configured: nil,
+                bundleIdentifier: "ai.elizaos.app.SafariExtension"
+            ),
+            "group.ai.elizaos.app"
+        )
+        XCTAssertEqual(
+            AppGroupContainer.resolveAppGroupIdentifier(configured: nil, bundleIdentifier: nil),
+            "group.ai.elizaos.memory"
+        )
+    }
+
     func testUpsertListFindByURLAndStats() async throws {
         let now = Date()
         let safari = MemoryRecord(
