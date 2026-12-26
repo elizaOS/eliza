@@ -434,11 +434,21 @@ effect function observeMessages(
     try promise(removeAll)
     throw failure
   }
-  return async () => {
-    const removed = await removeAll()
-    await settled(nativeCall(PLUGIN, "observeMessages", () => plugin.observeMessages({ enabled: false })))
-    const failed = removed.find((answer) => answer.status === "rejected")
-    if (failed !== undefined) throw failed.reason
+  let stopping: Promise<void> | undefined
+  return () => {
+    stopping ??= (async () => {
+      const removed = await removeAll()
+      let disableFailure: unknown
+      try {
+        await settled(nativeCall(PLUGIN, "observeMessages", () => plugin.observeMessages({ enabled: false })))
+      } catch (failure) {
+        disableFailure = failure
+      }
+      const failed = removed.find((answer) => answer.status === "rejected")
+      if (failed !== undefined) throw failed.reason
+      if (disableFailure !== undefined) throw disableFailure
+    })()
+    return stopping
   }
 }
 

@@ -293,7 +293,7 @@ module android {
   }
 
   /** @throws {never} */
-  export function watching(plugin: MessagesNativePlugin, refused: { event?: string; observe?: boolean; remove?: string } = {}): Watch {
+  export function watching(plugin: MessagesNativePlugin, refused: { event?: string; observe?: boolean; remove?: string; disable?: boolean } = {}): Watch {
     const listeners: Watch["listeners"] = []
     const removed: string[] = []
     const observing: boolean[] = []
@@ -302,6 +302,7 @@ module android {
       ...plugin,
       observeMessages: async ({ enabled }) => {
         if (enabled && refused.observe === true) throw rejection("Allow this app to read your messages", "permission-required")
+        if (!enabled && refused.disable === true) throw rejection("This watch could not be turned off", "disable-failed")
         observing.push(enabled)
         return undefined
       },
@@ -651,6 +652,13 @@ it.live("Keep my conversation list whole and current: a row too large to show ke
   const removeRefused = watching(androidTelephony(phone), { remove: "messagesChanged" })
   const stopAfterRefusedRemoval = try promise(() => follow(removeRefused, true))
   const removeFailure = try refusal(stopAfterRefusedRemoval)
+  const bothRefused = watching(androidTelephony(phone), { remove: "messagesChanged", disable: true })
+  const stopBothRefused = try promise(() => follow(bothRefused, true))
+  const bothFailure = try refusal(stopBothRefused)
+  const twice = watching(androidTelephony(phone))
+  const stopTwice = try promise(() => follow(twice, true))
+  try promise(stopTwice)
+  try promise(stopTwice)
   for (const watch of [listenerRefused, removeRefused])
     for (const [, listener] of watch.listeners) try Effect.try(() => listener({ operationId: "op-after-stop" }))
 
@@ -661,6 +669,7 @@ it.live("Keep my conversation list whole and current: a row too large to show ke
       watched, heard, stopped: left(all), changeOnly: changeOnly.listeners.map(([event]) => event),
       observeRefused: [observeFailure, left(observeRefused)], listenerRefused: [listenerFailure, left(listenerRefused)],
       removeRefused: [removeFailure, left(removeRefused)],
+      bothRefused: [bothFailure, left(bothRefused)], stoppedTwice: left(twice),
     },
     {
       threadPage: { rows: [whole, clipped], next: "100:thread:3" },
@@ -679,6 +688,8 @@ it.live("Keep my conversation list whole and current: a row too large to show ke
       observeRefused: ["rejected permission-required", { removed: ["messagesChanged", "smsSendUpdated", "mmsSendUpdated"], observing: [] }],
       listenerRefused: ["rejected unavailable", { removed: ["messagesChanged", "smsSendUpdated"], observing: [] }],
       removeRefused: ["rejected remove-failed", { removed: ["messagesChanged", "smsSendUpdated", "mmsSendUpdated"], observing: [true, false] }],
+      bothRefused: ["rejected remove-failed", { removed: ["messagesChanged", "smsSendUpdated", "mmsSendUpdated"], observing: [true] }],
+      stoppedTwice: { removed: ["messagesChanged", "smsSendUpdated", "mmsSendUpdated"], observing: [true, false] },
     },
   ))
 })
