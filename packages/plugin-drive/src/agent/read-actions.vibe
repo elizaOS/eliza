@@ -406,7 +406,7 @@ export const driveReadAction = defineAction(driveRead, {
       ))
       if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
       if (outcome.kind === "failed") return refusedFromReadFailure("list_permissions", outcome.error)
-      const permissions = outcome.value.permissions.slice(0, DRIVE_MAX_LIST_ITEMS)
+      const permissions = outcome.value.permissions.filter((p) => !p.deleted).slice(0, DRIVE_MAX_LIST_ITEMS)
       const lines = permissions.length === 0
         ? "No permissions listed."
         : permissions.map((p) => `- [${p.id}] ${p.type} ${p.emailAddress ?? p.domain ?? "(anyone)"}: ${p.role}`).join("\n")
