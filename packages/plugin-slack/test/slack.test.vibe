@@ -185,6 +185,7 @@ describe("Answer one Slack message through its proper installation and thread (s
     }
     const openInbound = try createSlackInbound(slackRuntime(handled), baseConfig({ dmMode: "SlackDmOpen" }), ports)
     try openInbound({ type: "message", channel: "D_HOME", ts: "10.001", user: "U1", text: "hello &amp; welcome", channel_type: "app_home" }, { team_id: "T1" })
+    try openInbound({ type: "message", subtype: "file_share", channel: "D_HOME", ts: "10.008", user: "U1", text: "", channel_type: "im", files: [{ name: "report.pdf" }] }, { team_id: "T1" })
     try openInbound({ type: "app_mention", channel: "C_EMPTY", ts: "10.002", user: "U1", text: "<@U0> ping" }, { team_id: "T1" })
     try openInbound({ type: "app_mention", channel: "C_PUB", ts: "10.003", user: "U1", text: "<@U0> pub" }, { team_id: "T1" })
 
@@ -207,8 +208,8 @@ describe("Answer one Slack message through its proper installation and thread (s
       {
         mapped: ["SlackHome", "SlackUnknownConversation", "SlackPublic"],
         lookups: ["C_EMPTY", "C_PUB"],
-        handledTexts: [["hello & welcome", ChannelType.DM], ["<@U0> pub", ChannelType.GROUP]],
-        sentReplies: [["D_HOME", null, "ack:hello & welcome"], ["C_PUB", "10.003", "ack:<@U0> pub"], ["D_HOME", null, "pair:U2"]],
+        handledTexts: [["hello & welcome", ChannelType.DM], ["[File: report.pdf]", ChannelType.DM], ["<@U0> pub", ChannelType.GROUP]],
+        sentReplies: [["D_HOME", null, "ack:hello & welcome"], ["D_HOME", null, "ack:[File: report.pdf]"], ["C_PUB", "10.003", "ack:<@U0> pub"], ["D_HOME", null, "pair:U2"]],
         pairedSenders: ["U2"],
       },
     ))
