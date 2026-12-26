@@ -10,6 +10,7 @@
 //   <depot>/provisioned/<repoKey>.json      what provision installed
 //   <depot>/cache/                          the commands' XDG_CACHE_HOME: what provision installs there (Dafny, Playwright's browsers)
 import { execFile, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -244,20 +245,26 @@ async function trim(share: Share, now: number, until: number, startedWall: numbe
 
 const younger = (file: string, now: number, ms: number) => { try { return now - fs.statSync(file).mtimeMs < ms; } catch { return false; } };
 
-function acquireGcClaim(claim: string, now: number): boolean {
+/** The token naming this claim's holder, or null while another holder's claim is young. A claim nobody refreshed for GC_CLAIM_MS is a crashed pass's and is taken over. */
+function acquireGcClaim(claim: string, now: number): string | null {
+  const token = `${process.pid}:${randomBytes(8).toString("hex")}`;
   for (let tries = 0; tries < 2; tries++) {
     try {
       const fd = fs.openSync(claim, "wx");
-      fs.closeSync(fd);
-      return true;
+      try { fs.writeSync(fd, token); } finally { fs.closeSync(fd); }
+      return token;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      if (younger(claim, now, GC_CLAIM_MS)) return false;
+      if (younger(claim, now, GC_CLAIM_MS)) return null;
       fs.rmSync(claim, { force: true });
     }
   }
-  return false;
+  return null;
 }
+
+const claimHeldBy = (claim: string, token: string): boolean => {
+  try { return fs.readFileSync(claim, "utf8") === token; } catch { return false; }
+};
 
 /**
  * At most once a day, by one process at a time: spec pool entries untouched for
@@ -271,7 +278,17 @@ export async function gcDepot(root: string, now: number, until = now + GC_MS): P
   const claim = path.join(root, "gc-claim");
   if (younger(stamp, now, DAY_MS) || younger(claim, now, GC_CLAIM_MS)) return null;
   fs.mkdirSync(root, { recursive: true });
-  if (!acquireGcClaim(claim, now)) return null;
+  const token = acquireGcClaim(claim, now);
+  if (token === null) return null;
+  // A pass scanning a large depot can outlast GC_CLAIM_MS: refresh the claim
+  // while it runs, so no second pass takes it over mid-scan, and release
+  // only a claim still this pass's, never a successor's.
+  const heartbeat = setInterval(() => {
+    if (!claimHeldBy(claim, token)) return;
+    const at = new Date();
+    try { fs.utimesSync(claim, at, at); } catch { /* taken over meanwhile */ }
+  }, GC_CLAIM_MS / 4);
+  heartbeat.unref();
   const startedWall = Date.now();
   try {
     const repos = async (kind: string) => { try { return await fs.promises.readdir(path.join(root, kind)); } catch { return []; } };
@@ -292,7 +309,8 @@ export async function gcDepot(root: string, now: number, until = now + GC_MS): P
     fs.writeFileSync(stamp, "");
     return { freedBytes, finished: true };
   } finally {
-    fs.rmSync(claim, { force: true });
+    clearInterval(heartbeat);
+    if (claimHeldBy(claim, token)) fs.rmSync(claim, { force: true });
   }
 }
 

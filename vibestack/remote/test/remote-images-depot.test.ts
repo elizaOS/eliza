@@ -357,6 +357,17 @@ describe("depot", () => {
     expect(await gcDepot(root, Date.now())).toBeNull();
   });
 
+  it("releases no gc claim a successor took over while the pass ran", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "vsr-depot-claim-"));
+    dirs.push(root);
+    const pass = gcDepot(root, Date.now());
+    // The claim is taken before the pass first awaits; a successor that took
+    // a stale claim over replaces its contents meanwhile.
+    fs.writeFileSync(path.join(root, "gc-claim"), "successor");
+    expect(await pass).toEqual({ freedBytes: 0, finished: true });
+    expect(fs.readFileSync(path.join(root, "gc-claim"), "utf8")).toBe("successor");
+  });
+
   it("copies spec results where the depot is on another device, whole and with their times, and takes none back that it forgot", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "vsr-copied-"));
     dirs.push(root);
