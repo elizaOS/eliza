@@ -10,6 +10,7 @@ import {
   listTodos,
   makeDatabaseTodoStore,
   makeDatabaseTodoStoreLayer,
+  makeMemoryTodoStore,
   makeMemoryTodoStoreLayer,
   normalizeTodoText,
   previewClearTodos,
@@ -203,5 +204,51 @@ it.effect(`Keep symbols significant in to-do text matching (spec/assistant/todos
     assert.strictEqual(normalizeTodoText("buy milk."), normalizeTodoText("Buy milk"))
     assert.strictEqual(normalizeTodoText("#1 task"), normalizeTodoText("1 task"))
     assert.strictEqual(normalizeTodoText("Upgrade to C#11"), normalizeTodoText("Upgrade to C 11"))
+  })
+})
+
+it.effect(`Clearing an empty list awaits no confirmation (spec/assistant/todos.md, "Clearing the list removes only the previewed items, and only after the owner confirms")`, effect () => {
+  const msg = (n: number, text: string): Memory => ({
+    id: `00000000-0000-0000-0000-0000000007${String(n).padStart(2, "0")}` as UUID,
+    entityId: ENTITY_ID,
+    roomId: ROOM_ID,
+    content: { text },
+  })
+
+  const runtime = makeRuntime("owner-empty-clear")
+  const service = new TodosService(runtime)
+  void service
+  const storedRuntime = makeRuntime("owner-stored-empty-preview")
+  const storedService = new TodosService(storedRuntime, makeMemoryTodoStore({
+    "owner-stored-empty-preview": {
+      todos: [],
+      nextId: 1,
+      mutations: [],
+      clearPreviewed: true,
+      previewIds: [],
+      lastOutcome: "Applied",
+    },
+  }))
+  void storedService
+
+  try tryPromise(async () => {
+    const cleared = await todosAction.handler(runtime, msg(1, "clear my list"), undefined, {
+      parameters: { action: "clear" },
+    })
+    assert.isTrue(cleared?.success)
+    assert.include(cleared?.text ?? "", "already empty")
+    assert.notInclude(cleared?.text ?? "", "Reply yes")
+
+    const clearedAgain = await todosAction.handler(runtime, msg(2, "yes"), undefined, {
+      parameters: { action: "clear", confirmed: true },
+    })
+    assert.isTrue(clearedAgain?.success)
+    assert.include(clearedAgain?.text ?? "", "already empty")
+
+    const storedCleared = await todosAction.handler(storedRuntime, msg(3, "clear my list"), undefined, {
+      parameters: { action: "clear" },
+    })
+    assert.isTrue(storedCleared?.success)
+    assert.include(storedCleared?.text ?? "", "already empty")
   })
 })
