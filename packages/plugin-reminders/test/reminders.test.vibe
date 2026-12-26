@@ -777,3 +777,19 @@ it.effect("Capping a reminder title, notes or list name does not split an astral
     ["a".repeat(239), "b".repeat(1999), "c".repeat(79)],
   ))
 })
+
+it.effect("A reminder subtask title is stored without the control characters it carries (spec/reminders/lists.md, \"Story: Keep my reminder lists on the agent\")", () => effect {
+  const document = emptyReminders(start)
+  const item = createItem(document, start, {
+    id: "rem-subtask-controls", title: "Shop",
+    subtasks: [
+      { id: "sub-1", title: "Buy\u0007 milk", done: false },
+      { id: "sub-2", title: "Eggs\u001b[31m", done: true },
+      { id: "sub-3", title: "Bread", done: false },
+    ],
+  }).value
+  try Effect.try(() => assert.deepStrictEqual(
+    item.subtasks.map((sub) => [sub.title, sub.done]),
+    [["Buy milk", false], ["Eggs[31m", true], ["Bread", false]],
+  ))
+})
