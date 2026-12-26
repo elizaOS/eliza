@@ -1,0 +1,24 @@
+import { assert, describe, it } from "@effect/vitest"
+import { mapsService } from "../src/service.vibe"
+
+describe("mapsService search zero-width query", () => {
+  it.effect("searches for the place its query zero-width characters hide", effect () => {
+    const bodies: unknown[] = []
+    const link = {
+      async request(request: { body?: unknown }) {
+        bodies.push(request.body)
+        return { kind: "answered", status: 200, body: { providerId: "google", attribution: "Google", places: [] } }
+      },
+    }
+    const found = try mapsService(link as never).search("caf\u200be")
+      const found2 = try mapsService(link as never).search("caf\u200ce")
+    const found3 = try mapsService(link as never).search("cafe\ufe0f")
+    try Effect.try(() => {
+      assert.deepStrictEqual(found.places, [])
+      assert.deepStrictEqual(found2.places, [])
+      assert.deepStrictEqual(found3.places, [])
+      // ZWNJ and variation selectors are meaningful in place names: sent unchanged.
+      assert.deepStrictEqual(bodies, [{ query: "cafe" }, { query: "caf\u200ce" }, { query: "cafe\ufe0f" }])
+    })
+  })
+})
