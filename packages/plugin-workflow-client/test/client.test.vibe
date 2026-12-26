@@ -201,6 +201,8 @@ it.effect('Reopen the exact run a workflow notice names and revalidate pending a
   const deepLink = workflowRunDeepLink(route)
   const parsedLink = parseWorkflowRunDeepLink(deepLink)
   const badLink = parseWorkflowRunDeepLink("https://evil.example/run-1")
+  const punctuatedLink = parseWorkflowRunDeepLink(workflowRunDeepLink({ workflowId: "wf.1", runId: "run:1", versionId: "v/1" }))
+  const malformedLink = parseWorkflowRunDeepLink("eliza://workflows/runs/run%zz?workflowId=wf-1&versionId=v1")
 
   const approvalId = try workflowApprovalNoticeIdentity(route, workflowApprovalProposalId({ nodeId: "step-1", iteration: 0 }))
   const resultIdLocal = try workflowResultNoticeIdentity(route)
@@ -231,7 +233,7 @@ it.effect('Reopen the exact run a workflow notice names and revalidate pending a
 
   try Effect.try(() => assert.deepStrictEqual({
     offers: [offers.approvals.length, offers.results.length, badEpoch._tag],
-    deepLink: [parsedLink, badLink],
+    deepLink: [parsedLink, badLink, punctuatedLink, malformedLink],
     resultIdentityOriginInvariant: resultIdLocal.id === resultIdCloud.id && resultIdLocal.bindingHash !== resultIdCloud.bindingHash,
     openedKind: opened.kind === "run" ? [opened.run.id, opened.pending.length] : opened.kind,
     approvalRevalidation: [resumed, staleApproval, cancelledWithdraw, decidedWithdraw],
@@ -239,7 +241,7 @@ it.effect('Reopen the exact run a workflow notice names and revalidate pending a
     unavailable: [changedOpen, removedOpen, unreadableOpen],
   }, {
     offers: [1, 1, "WorkflowHttpError"],
-    deepLink: [{ workflowId: "wf-1", runId: "run-1", versionId: "v1" }, undefined],
+    deepLink: [{ workflowId: "wf-1", runId: "run-1", versionId: "v1" }, undefined, { workflowId: "wf.1", runId: "run:1", versionId: "v/1" }, undefined],
     resultIdentityOriginInvariant: true,
     openedKind: ["run-1", 1],
     approvalRevalidation: ["resume", "stale", "withdraw", "withdraw"],
