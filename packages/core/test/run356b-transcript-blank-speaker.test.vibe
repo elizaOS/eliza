@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { transcriptPlainText } from "../src/transcripts.vibe"
+
+const segment = (speakerLabel: string) => ({ id: "1", speakerLabel, startMs: 0, endMs: 1, text: "hi", words: [] })
+
+it("No transcript line is prefixed by a blank speaker", () => {
+  assert.strictEqual(transcriptPlainText([segment("   ")]), "hi")
+  assert.strictEqual(transcriptPlainText([segment(" Ada ")]), "Ada: hi")
+})

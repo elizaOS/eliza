@@ -216,7 +216,8 @@ export function transcriptPlainText(
     .map((s) => {
       const text = s.text.trim()
       if (!text) return ""
-      return s.speakerLabel ? `${s.speakerLabel}: ${text}` : text
+      const label = s.speakerLabel?.trim()
+      return label ? `${label}: ${text}` : text
     })
     .filter((line) => line.length > 0)
     .join("\n")
