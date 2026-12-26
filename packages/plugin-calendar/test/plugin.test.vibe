@@ -380,6 +380,13 @@ it.effect(`Ask when I am free and get openings from my real calendar (spec/calen
     { startAt: "2030-03-04T19:15:00.000Z", endAt: "2030-03-04T19:35:00.000Z", durationMinutes: 20, timeZone: zone },
   ]])
   assert.strictEqual(twenty.text, "I found these 20-minute openings: Monday, March 4, from 10:45 AM to 11:05 AM Pacific Standard Time or Monday, March 4, from 11:15 AM to 11:35 AM Pacific Standard Time.")
+  const repeatedHour = try asked("Find me a free hour on November 2, 2031 in New York", {
+    subaction: "propose_times", timeZone: "America/New_York", durationMinutes: 60,
+    timeMin: "2031-11-02T01:30:00-04:00", timeMax: "2031-11-02T01:30:00-05:00",
+  })
+  assert.deepStrictEqual([repeatedHour.success, at(repeatedHour.data, "slots"), repeatedHour.text], [true, [
+    { startAt: "2031-11-02T05:30:00.000Z", endAt: "2031-11-02T06:30:00.000Z", durationMinutes: 60, timeZone: "America/New_York" },
+  ], "I found these 60-minute openings: Sunday, November 2, from 1:30 AM Eastern Daylight Time to 1:30 AM Eastern Standard Time."])
   const evening = try asked("Do I have 20 minutes tomorrow morning?", { ...morning, timeMax: "2030-03-04T20:00:00-08:00" })
   const unflagged = try asked("Do I have 20 minutes tomorrow morning?", { ...morning, timeMax: "2030-03-04T20:00:00-08:00", morningOnly: false })
   assert.deepStrictEqual([evening.success, at(evening.data, "code"), unflagged.success, at(unflagged.data, "slots", "length")], [false, "CALENDAR_AVAILABILITY_OUTSIDE_REQUESTED_PERIOD", true, 2])
