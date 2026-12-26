@@ -22,6 +22,13 @@ import {
   type FormPhase,
 } from "../gen/form.effect.vibe"
 import { formServiceKey, type FormSessionRecord } from "./service.vibe"
+import {
+  ANSWER_CONFIRMED_WORDS,
+  ANSWER_SUGGESTED_WORDS,
+  FORM_STASHED_WORDS,
+  FORM_WORKING_WORDS,
+  readFormWord,
+} from "./form-words.vibe"
 
 function maybeText(value: MaybeText): string | undefined {
   if (value.tag !== "SomeText") return undefined
@@ -56,23 +63,23 @@ export const formContextProvider: Provider = defineProvider(formContextInstance,
     if (service === null) return { text: "", values: {}, data: {} }
     const ownerId = String(message.entityId)
     const sessions = await service.listSessions(ownerId)
-    const active = sessions.find((record) => record.session.formPhase === "WorkingForm")
-    const stashed = sessions.filter((record) => record.session.formPhase === "StashedForm")
+    const active = sessions.find((record) => readFormWord(record.session.formPhase, FORM_WORKING_WORDS) !== undefined)
+    const stashed = sessions.filter((record) => readFormWord(record.session.formPhase, FORM_STASHED_WORDS) !== undefined)
     if (active === undefined && stashed.length === 0) {
       return { text: "", values: { hasActiveForm: false, stashedFormCount: 0 }, data: { active: null, stashed: [] } }
     }
     const lines: string[] = []
     if (active !== undefined) {
       const { session } = active
-      const confirmed = new Set(session.answers.filter((a) => a.certainty === "ConfirmedAnswer").map((a) => a.question))
-      const suggested = session.answers.filter((a) => a.certainty === "SuggestedAnswer")
+      const confirmed = new Set(session.answers.filter((a) => readFormWord(a.certainty, ANSWER_CONFIRMED_WORDS) !== undefined).map((a) => a.question))
+      const suggested = session.answers.filter((a) => readFormWord(a.certainty, ANSWER_SUGGESTED_WORDS) !== undefined)
       const missingRequired = session.requiredFields.filter((q) => !confirmed.has(q))
       lines.push(`Active form: ${session.formId} (session ${active.sessionId}, rev ${session.revision})`)
       lines.push(`Visible fields: ${session.visibleFields.join(", ") || "none"}`)
       lines.push(`Missing/unconfirmed required fields: ${missingRequired.join(", ") || "none"}`)
       lines.push(`Ready to submit: ${requiredAnswersConfirmed(session) ? "yes" : "no"}`)
       if (session.answers.length > 0) {
-        lines.push(`Captured answers: ${session.answers.map((a) => `${a.question}=${a.answerText} (${a.certainty === "ConfirmedAnswer" ? "confirmed" : "suggested"})`).join("; ")}`)
+        lines.push(`Captured answers: ${session.answers.map((a) => `${a.question}=${a.answerText} (${readFormWord(a.certainty, ANSWER_CONFIRMED_WORDS) !== undefined ? "confirmed" : "suggested"})`).join("; ")}`)
       }
       if (suggested.length > 0) {
         lines.push(`Needs confirmation: ${suggested.map((a) => a.question).join(", ")}`)

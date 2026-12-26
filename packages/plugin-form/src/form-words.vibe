@@ -1,0 +1,12 @@
+// spec/form/index.md, "Story: Complete a form across several turns"; spec/form/index.md, "Story: Guide a conversational form through agent actions, context, evaluation, and service"
+
+export const FORM_WORKING_WORDS = ["WorkingForm"] as const
+export const FORM_STASHED_WORDS = ["StashedForm"] as const
+export const FORM_UNSTARTED_WORDS = ["UnstartedForm"] as const
+export const FORM_SUBMITTED_WORDS = ["SubmittedForm"] as const
+export const ANSWER_CONFIRMED_WORDS = ["ConfirmedAnswer"] as const
+export const ANSWER_SUGGESTED_WORDS = ["SuggestedAnswer"] as const
+
+export function readFormWord(value: unknown, allowed: readonly string[]): string | undefined {
+  return typeof value === "string" && allowed.includes(value) ? value : undefined
+}
