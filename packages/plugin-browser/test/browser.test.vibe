@@ -889,6 +889,17 @@ it.effect(`Validate manual activity evidence, explain pointed gaps once, attribu
     documentId: "doc-1",
   })
 
+  const attributedVariant = guide.refresh({
+    rawActivity: {
+      events: [{ origin: "https://site.example", documentId: "doc-1", epoch: 1, observedAt: 100, eventId: "evt-1" }],
+      overflow: false,
+      captureGap: false,
+    },
+    origin: "https://site.example",
+    taskOrigin: "https://Site.Example:443/",
+    epoch: 2,
+    documentId: "doc-1",
+  })
   const overflowInput = {
     rawActivity: { events: [], overflow: true, captureGap: false },
     origin: "https://site.example",
@@ -934,6 +945,8 @@ it.effect(`Validate manual activity evidence, explain pointed gaps once, attribu
     assert.strictEqual(explained.decision, "continue")
     assert.strictEqual(attributed.decision, "continue")
     assert.strictEqual(attributed.decision === "continue" ? attributed.attributedByWindow : false, true)
+    assert.strictEqual(attributedVariant.decision, "continue")
+    assert.strictEqual(attributedVariant.decision === "continue" ? attributedVariant.attributedByWindow : false, true)
     assert.strictEqual(overflowAsk.decision, "manual-activity")
     assert.isFalse(staleAccepted)
     assert.isTrue(freshAccepted)
