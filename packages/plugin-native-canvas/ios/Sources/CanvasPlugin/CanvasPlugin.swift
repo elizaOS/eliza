@@ -1417,34 +1417,45 @@ public class ElizaCanvasPlugin: CAPPlugin, CAPBridgedPlugin {
         let nsText = text as NSString
         let textSize = nsText.size(withAttributes: attributes)
 
-        // Adjust position based on alignment.
+        let horizontalScale: CGFloat
+        if let maxWidth = maxWidth, maxWidth > 0, textSize.width > maxWidth {
+            horizontalScale = maxWidth / textSize.width
+        } else {
+            horizontalScale = 1
+        }
+        let effectiveWidth = textSize.width * horizontalScale
+
         var drawPoint = CGPoint(x: x, y: y)
         switch align {
         case "center":
-            drawPoint.x -= textSize.width / 2
+            drawPoint.x -= effectiveWidth / 2
         case "right":
-            drawPoint.x -= textSize.width
+            drawPoint.x -= effectiveWidth
         default:
             break
         }
 
-        // Handle baseline adjustment.
         if let baseline = style["baseline"] as? String {
             switch baseline {
             case "top":
-                break // default
+                break
             case "middle":
                 drawPoint.y -= textSize.height / 2
-            case "bottom", "alphabetic":
+            case "bottom":
                 drawPoint.y -= textSize.height
+            case "alphabetic":
+                drawPoint.y -= uiFont.ascender
             default:
                 break
             }
         }
 
-        if let maxWidth = maxWidth {
-            let drawRect = CGRect(x: drawPoint.x, y: drawPoint.y, width: maxWidth, height: textSize.height * 2)
-            nsText.draw(in: drawRect, withAttributes: attributes)
+        if horizontalScale < 1 {
+            ctx.saveGState()
+            ctx.translateBy(x: drawPoint.x, y: drawPoint.y)
+            ctx.scaleBy(x: horizontalScale, y: 1)
+            nsText.draw(at: .zero, withAttributes: attributes)
+            ctx.restoreGState()
         } else {
             nsText.draw(at: drawPoint, withAttributes: attributes)
         }
