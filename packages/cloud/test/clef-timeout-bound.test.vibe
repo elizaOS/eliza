@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedClefTimeout } from "../src/clef-decisions.vibe"
+
+it("NaN decision deadline falls back to the default", () => {
+  assert.strictEqual(boundedClefTimeout(Number.NaN, 30_000), 30_000)
+  assert.strictEqual(boundedClefTimeout(Number.POSITIVE_INFINITY, 30_000), 30_000)
+  assert.strictEqual(boundedClefTimeout(undefined, 30_000), 30_000)
+  assert.strictEqual(boundedClefTimeout(5_000, 30_000), 5_000)
+})
