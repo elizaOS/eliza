@@ -1084,3 +1084,43 @@ it('rejects a refused device link instead of fabricating a linked session (spec/
   assert.strictEqual(linkErr.status, 401)
   assert.strictEqual(linkErr.code, "LINK_REJECTED")
 })
+
+it('applies each loopback bridge event once and marks safety changed only on an explicit change (spec/signal/conversation.md, "Story: Read and write a Signal conversation safely")', async () => {
+  const server = http.createServer((req, res) => {
+    const sendJson = (payload: Record<string, unknown>) => {
+      const body = Buffer.from(JSON.stringify(payload), "utf8")
+      res.writeHead(200, { "Content-Type": "application/json", "Content-Length": body.length })
+      res.end(body)
+    }
+    const path = (req.url ?? "/").split("?")[0]
+    if (path === "/chats") {
+      sendJson({ ok: true, chats: [{ id: PEER_UUID, type: "direct", title: "Alice", aci: PEER_UUID, unreadCount: 2 }] })
+      return
+    }
+    if (path === "/events") {
+      const after = new URLSearchParams((req.url ?? "").split("?")[1] ?? "").get("after")
+      const message = { seq: 1, type: "message", chatId: PEER_UUID, message: { id: "sig-dup-1", chatId: PEER_UUID, senderId: PEER_UUID, text: "hi", timestamp: 1700000009000 } }
+      sendJson({ ok: true, events: after === "0" ? [message, message, { seq: 2, type: "safety", chatId: PEER_UUID, state: "Unverified" }] : [] })
+      return
+    }
+    sendJson({ ok: true })
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+  try {
+    const addr = server.address()
+    const port = typeof addr === "object" && addr !== null ? addr.port : 0
+    const api = createAndroidLoopbackSignalApi(`http://127.0.0.1:${port}`, TEST_TOKEN, 10_000)
+    const signal = new AbortController().signal
+    await api.chats({ filter: "all", query: "", cursor: "", limit: 50 }, signal)
+    const updates: Array<{ readonly kind: string }> = []
+    const stop = await api.listen((update) => { updates.push(update) })
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    await stop()
+    assert.strictEqual(updates.filter((u) => u.kind === "message").length, 1)
+    const chat = await api.chat(`aci:${PEER_UUID}`, signal)
+    assert.strictEqual(chat?.unread, 3)
+    assert.strictEqual(chat?.safetyState, "Unverified")
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  }
+})
