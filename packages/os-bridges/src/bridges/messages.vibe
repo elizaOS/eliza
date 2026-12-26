@@ -442,13 +442,21 @@ effect function observeMessages(
   }
 }
 
+export function boundedMessagesLimit(value: number | undefined, fallback: number): number {
+  // A fractional or non-positive limit is refused downstream as
+  // invalid-limit just like NaN, so only a positive safe integer is
+  // passed through; anything else applies the bounded default page.
+  // Large safe integers still reach the downstream page check.
+  return value !== undefined && Number.isSafeInteger(value) && value >= 1 ? value : fallback
+}
+
 export function messagesClient(plugin: MessagesNativePlugin = messagesPlugin(), journal: ActionJournalPlugin = actionJournalPlugin()): MessagesClient {
   const reviews: Reviews = Effect.runSync(Ref.make<ReadonlyMap<OperationId, Pending>>(new Map()))
   return {
     status: () => settled(readStatus(plugin)),
     composeSms: (review) => settled(composeSms(plugin, review)),
-    listThreads: (limit = 20, before) => settled(listThreads(plugin, journal, limit, before)),
-    listMessages: (threadId, limit = 25, before) => settled(listMessages(plugin, journal, threadId, limit, before)),
+    listThreads: (limit, before) => settled(listThreads(plugin, journal, boundedMessagesLimit(limit, 20), before)),
+    listMessages: (threadId, limit, before) => settled(listMessages(plugin, journal, threadId, boundedMessagesLimit(limit, 25), before)),
     threadPage: (cursor) => settled(threadPage(plugin, journal, cursor)),
     messagePage: (threadId, cursor) => settled(messagePage(plugin, journal, threadId, cursor)),
     latestIncomingSender: (includeAddress = false) => settled(latestIncomingSender(plugin, includeAddress)),
