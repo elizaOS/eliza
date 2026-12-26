@@ -1,4 +1,5 @@
 // spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely"; spec/signal/notices.md, "Story: Hear about new Signal messages without noise"; spec/signal/conversation.md, "Story: Read and write a Signal conversation safely"; spec/signal/agent.md, "Story: Control Signal agentically with strict anti-injection boundaries"
+import { truncateWellFormed } from "@elizaos/core"
 import type {
   Account,
   SignalAccountEvent,
@@ -233,7 +234,7 @@ export effect function openSignalNotices(port: SignalNoticePort | undefined): Si
     for (const eff of moved.out) {
       let done = true
       switch (eff.tag) {
-        case "PostNotice": done = try carried(() => port.post(eff.chat, title, body.slice(0, noticeLength))); break
+        case "PostNotice": done = try carried(() => port.post(eff.chat, title, truncateWellFormed(body, noticeLength))); break
         case "WithdrawChat": done = try carried(() => port.withdraw(eff.chat)); break
         case "WithdrawAll": for (const chat of upChats) done = (try carried(() => port.withdraw(chat))) && done; break
       }
