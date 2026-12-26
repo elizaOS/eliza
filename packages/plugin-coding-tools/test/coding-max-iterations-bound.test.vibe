@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedCodingMaxIterations } from "../src/types.vibe"
+
+it("NaN coding iteration bound falls back to the default", () => {
+  assert.strictEqual(boundedCodingMaxIterations(Number.NaN, 10), 10)
+  assert.strictEqual(boundedCodingMaxIterations(Number.POSITIVE_INFINITY, 10), 10)
+  assert.strictEqual(boundedCodingMaxIterations(undefined, 10), 10)
+  assert.strictEqual(boundedCodingMaxIterations(3, 10), 3)
+})
