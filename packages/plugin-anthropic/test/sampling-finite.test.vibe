@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { assertAnthropicSampling } from "../src/index.vibe"
+
+it("a sampling value Anthropic cannot accept is refused locally instead of being sent as null", () => {
+  for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, 2, -1]) {
+    assert.throws(() => assertAnthropicSampling(bad, undefined))
+  }
+  for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, 1.5, -0.1]) {
+    assert.throws(() => assertAnthropicSampling(undefined, bad))
+  }
+  assertAnthropicSampling(0, undefined)
+  assertAnthropicSampling(0.7, undefined)
+  assertAnthropicSampling(undefined, 1)
+  assertAnthropicSampling(undefined, undefined)
+})
