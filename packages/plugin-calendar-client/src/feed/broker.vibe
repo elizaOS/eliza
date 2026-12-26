@@ -4,6 +4,7 @@ import { managedCalendarAnswerAccepted, managedCatalogAccepted, type ManagedCale
 import { sourceKeyId, type CalendarEvent, type CalendarEventFields, type CalendarFeed, type CalendarSourceKey, type CalendarSummary } from "../model.vibe"
 import { CalendarWriteNotAccepted, CalendarWriteUnconfirmed } from "../mutations/ledger.vibe"
 import { providerChangeTime } from "./cache.vibe"
+import { civilDateOf } from "./merge.vibe"
 import { reviewedGoogleRecurrenceLines, type CalendarRecurrence } from "../series/recurrence-rule.vibe"
 import {
   exactFeedEvents, isManagedGoogleAccounts, isManagedGoogleCalendarRows, isManagedGoogleEventAnswer, isManagedGoogleFeed, isManagedGoogleRefusal,
@@ -79,6 +80,15 @@ function sourceOf(grantId: string, row: ManagedGoogleCalendarRow): ManagedCalend
     primary: row.calendarId === row.accountEmail, accessRole: row.write ? row.accessRole : "reader", timeZone: null, selected: true,
     includeInFeed: true, googleAccountId: row.accountId, recurrenceLines: row.recurrenceLines === true, privateCreate: row.privateCreate === true,
   }
+}
+
+export function feedEventInWindow(event: ManagedGoogleEvent, window: FeedWindow): boolean {
+  if (!event.isAllDay) return Date.parse(event.startAt) < Date.parse(window.timeMax) && Date.parse(event.endAt) > Date.parse(window.timeMin)
+  const first = civilDateOf(window.timeMin, window.timeZone)
+  const last = civilDateOf(new Date(Date.parse(window.timeMax) - 1).toISOString(), window.timeZone)
+  const start = civilDateOf(event.startAt, null)
+  const end = civilDateOf(event.endAt, null)
+  return first !== undefined && last !== undefined && start !== undefined && end !== undefined && start <= last && end > first
 }
 
 const day = (instant: string) => instant.slice(0, 10)
@@ -170,7 +180,8 @@ export function cloudCalendar(link: CloudCalendarLink): ManagedCalendarBroker {
       try admit("feed", "CalendarFeedCall", reply, answerOf(reply, {
         shapeValid: answered !== undefined,
         exactCalendar: answered?.calendarId === source.calendarId,
-        exactEvents: answered !== undefined && exactFeedEvents(answered.events, source.calendarId),
+        exactEvents: answered !== undefined && exactFeedEvents(answered.events, source.calendarId)
+          && answered.events.every((event) => feedEventInWindow(event, window)),
       }))
       const syncedAt = answered?.syncedAt ?? ""
       const key = { provider: source.provider, side: source.side, grantId: source.grantId, connectorAccountId: source.connectorAccountId, calendarId: source.calendarId }

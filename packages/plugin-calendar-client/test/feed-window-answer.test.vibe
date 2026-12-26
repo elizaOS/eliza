@@ -1,0 +1,53 @@
+// spec/calendar/managedFeed.md, "Story: Read the connected Calendar and keep its source information intact"; spec/calendar/managedFeed.md, "The resident accepts only a whole Cloud answer for the exact selected calendar"
+import { assert, it } from "@effect/vitest"
+import type { CloudLinkReply, CloudLinkRequest } from "@elizaos/agent"
+import { cloudCalendar } from "../src/index.vibe"
+
+const api = "/api/v1/eliza/google"
+const grant = "0f6c2a5e-8b1d-4c3a-9e7f-2a4b6c8d0e1f"
+const window = { timeMin: "2026-11-23T08:00:00.000Z", timeMax: "2026-11-24T08:00:00.000Z", timeZone: "America/Los_Angeles" }
+const syncedAt = "2026-11-22T12:00:00.000Z"
+
+const answered = (body: unknown, status = 200): CloudLinkReply => ({ kind: "answered", status, body })
+const card = (externalId: string, patch: Record<string, unknown> = {}) => ({
+  externalId, calendarId: "work", title: "Standup", description: "", location: "", status: "confirmed",
+  startAt: "2026-11-23T17:00:00.000Z", endAt: "2026-11-23T17:30:00.000Z", isAllDay: false, timezone: null,
+  htmlLink: null, conferenceLink: null, etag: null, seriesId: null, organizer: null, attendees: [], metadata: {}, ...patch,
+})
+
+it.effect(`Refuse a managed feed answer whose events fall outside the asked window (spec/calendar/managedFeed.md, "Story: Read the connected Calendar and keep its source information intact"; spec/calendar/managedFeed.md, "The resident accepts only a whole Cloud answer for the exact selected calendar")`, effect () => {
+  const mode: { feed: CloudLinkReply } = { feed: answered({ calendarId: "work", events: [], syncedAt }) }
+  const link = {
+    request: (request: CloudLinkRequest) => runPromise(effect {
+      if (request.path === `${api}/accounts`) {
+        return answered([{ provider: "google", side: "owner", connected: true, connectionId: grant, grantedCapabilities: ["google.calendar.read"] }])
+      }
+      return request.path.startsWith(`${api}/calendar/calendars?`)
+        ? answered([{ calendarId: "work", accountId: "subject-1", accountEmail: "owner@example.com", label: "work", accessRole: "owner", read: true, write: true }])
+        : mode.feed
+    }),
+  }
+  const client = cloudCalendar(link)
+  const listed = try client.sources()
+  const work = listed[0]!
+  const refusalStage = (events: readonly unknown[]) => {
+    mode.feed = answered({ calendarId: "work", events, syncedAt })
+    return map(Effect.flip(client.feed(work, window, "agent")), (failure) => failure.stage)
+  }
+
+  assert.equal(try refusalStage([card("before", { startAt: "2026-11-20T17:00:00.000Z", endAt: "2026-11-20T17:30:00.000Z" })]), "schema")
+  assert.equal(try refusalStage([card("after", { startAt: "2026-12-01T17:00:00.000Z", endAt: "2026-12-01T17:30:00.000Z" })]), "schema")
+  assert.equal(try refusalStage([card("ends-at-min", { startAt: "2026-11-23T07:00:00.000Z", endAt: "2026-11-23T08:00:00.000Z" })]), "schema")
+  assert.equal(try refusalStage([card("starts-at-max", { startAt: "2026-11-24T08:00:00.000Z", endAt: "2026-11-24T09:00:00.000Z" })]), "schema")
+  assert.equal(try refusalStage([card("good"), card("stray", { startAt: "2027-01-01T00:00:00.000Z", endAt: "2027-01-01T01:00:00.000Z" })]), "schema")
+  assert.equal(try refusalStage([card("allday-after", { isAllDay: true, startAt: "2026-11-26", endAt: "2026-11-27" })]), "schema")
+
+  mode.feed = answered({ calendarId: "work", events: [
+    card("inside"),
+    card("overlaps-start", { startAt: "2026-11-23T07:00:00.000Z", endAt: "2026-11-23T09:00:00.000Z" }),
+    card("allday-spanning", { isAllDay: true, startAt: "2026-11-22", endAt: "2026-11-26" }),
+  ], syncedAt })
+  const feed = try client.feed(work, window, "agent")
+  assert.deepEqual(feed.events.map((event) => event.externalId), ["inside", "overlaps-start", "allday-spanning"])
+  assert.equal(feed.state, "complete")
+})
