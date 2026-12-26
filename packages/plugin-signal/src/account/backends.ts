@@ -1113,7 +1113,8 @@ function httpChatMethods(ctx: HttpServiceCtx): Pick<
       } else {
         const rows = state.messages.get(chat) ?? []
         if (!rows.some((m) => m.id === message)) throw new SignalWireError(404, "MESSAGE_NOT_FOUND", "Message not found.")
-        state.chats.set(chat, { ...c, pinnedMessageId: message, ...(pinnedUntil === undefined ? {} : { pinnedUntil }) })
+        const { pinnedUntil: _previousUntil, ...rest } = c
+        state.chats.set(chat, { ...rest, pinnedMessageId: message, ...(pinnedUntil === undefined ? {} : { pinnedUntil }) })
       }
       await persist()
       emit({ kind: "changed", chat })
