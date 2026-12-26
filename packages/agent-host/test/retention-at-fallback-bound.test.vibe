@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedRetentionAt } from "../src/storage/retention.vibe"
+
+it("NaN log row time falls back to the oldest", () => {
+  assert.strictEqual(boundedRetentionAt(Number.NaN), 0)
+  assert.strictEqual(boundedRetentionAt(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedRetentionAt(undefined), 0)
+  assert.strictEqual(boundedRetentionAt(123), 123)
+})
