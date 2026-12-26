@@ -233,6 +233,33 @@ describe(`Network actions (spec/network/index.md, "Story: Ask the Network from m
     return { server, service, runtime, entityId, roomId }
   }
 
+  it.live(`A member who says they are paused, in the state's own word, sets paused availability (spec/network/index.md, "Story: Set my availability using the dates in my own message"; spec/network/index.md, "Availability uses the member's own evidence and calendar window")`, () => scoped(effect {
+    const { server, service, runtime, entityId, roomId } = try openLoopbackHarness(
+      "network-local-loopback-secret-32-bytes",
+      "test-network-paused",
+      () => ({ body: { eventId: "state-paused-1", previous: "open", current: "paused", committedAt: "2026-10-14T00:00:00.000Z", replayed: false, unchanged: false } }),
+    )
+    const apply = (messageId: string, text: string) => effect {
+      const plugin = createNetworkEdgePlugin({ service, authority: {
+        turn: { memberId: "local-member", app: "NtwrkApp", routeGeneration: 1, messageId, activeItemIds: [], messageUnits: [] },
+        channel: "blooio", text, timeZone: "UTC", singlePlayer: false,
+      } })
+      const action = plugin.actions?.find(({ name }) => name === "SET_STATE")
+      if (action === undefined) return try Effect.die("The Network availability action is missing")
+      return try promise(() => action.handler(runtime, { entityId, roomId, content: { text } }, undefined, { state: "paused", evidence: text }))
+    }
+    const paused = try apply("state-paused", "I'm paused")
+    const pausing = try apply("state-pausing", "I am pausing my availability")
+    try equal([paused, pausing].map(({ text, data }) => [text, data]), [
+      ["Your availability is now paused.", { eventId: "state-paused-1", replayed: false }],
+      ["Your availability is now paused.", { eventId: "state-paused-1", replayed: false }],
+    ])
+    try equal(server.requests.map(({ path, signed, body }) => [path, signed, body.state]), [
+      ["/internal/set-state", true, "paused"],
+      ["/internal/set-state", true, "paused"],
+    ])
+  }), 20_000)
+
   it.live(`RELAY files a receipt only when delivery is confirmed and refuses held, blocked, unconfirmed, stale, single-player, or unknown-item requests (spec/network/index.md, "Only the authenticated turn may request a state write or relay"; spec/network/index.md, "A successful Network action requires its own matching receipt"; spec/network/index.md, "SET_STATE, RELAY and GET_UPDATES act for the member's current turn alone")`, () => scoped(effect {
     const secretText = "network-local-loopback-secret-32-bytes"
     const replies: Record<string, { readonly decision: "pass" | "hold" | "block" | "none"; readonly senderNotice: string; readonly delivered: boolean; readonly replayed: boolean }> = {
