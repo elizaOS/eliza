@@ -1,0 +1,13 @@
+// spec/files/screen/shared.md, "A file has a number, a name, a revision that changes whenever the file does, a kind, its size, and the storage volume it is on"
+import { assert, describe, it } from "@effect/vitest"
+import { itemChildrenOf } from "../src/screen/items.vibe"
+
+describe("file item children", () => {
+  it("counts no children for a folder whose child count is not a finite number", () => {
+    assert.strictEqual(itemChildrenOf({ directory: true, children: Number.NaN }), 0)
+    assert.strictEqual(itemChildrenOf({ directory: true, children: Number.POSITIVE_INFINITY }), 0)
+    assert.strictEqual(itemChildrenOf({ directory: true, children: -3 }), 0)
+    assert.strictEqual(itemChildrenOf({ directory: true, children: 2.9 }), 2)
+    assert.strictEqual(itemChildrenOf({ directory: false, children: 5 }), 0)
+  })
+})
