@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { chmodSync, mkdtempSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { hasBinary } from "../src/services/hook.vibe"
+
+it("A hook binary is found however its name is padded", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hook-bin-"))
+  writeFileSync(join(dir, "git"), "#!/bin/sh
+")
+  chmodSync(join(dir, "git"), 0o755)
+  assert.strictEqual(hasBinary(" git ", dir), true)
+  assert.strictEqual(hasBinary("\u200bgit", dir), true)
+  assert.strictEqual(hasBinary("git\u200b", dir), true)
+  assert.strictEqual(hasBinary("missing-tool", dir), false)
+})
