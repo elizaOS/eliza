@@ -76,14 +76,26 @@ export class SchemaValidationFailedError extends Data.TaggedError("SchemaValidat
   }
 }
 
+function getHandlerForModelType(
+  runtime: IAgentRuntime,
+  modelType: ModelTypeName | string,
+  provider?: string,
+): ModelHandler | undefined {
+  const models = (runtime as { models?: Map<string, ModelHandler[]> }).models
+  if (!models || typeof models.get !== "function") return undefined
+  const handlers = models.get(String(modelType))
+  if (!Array.isArray(handlers) || handlers.length === 0) return undefined
+  if (provider !== undefined) {
+    return handlers.find((handler) => handler.provider === provider)
+  }
+  return handlers[0]
+}
+
 export function getProviderForModelType(
   runtime: IAgentRuntime,
   modelType: ModelTypeName | string,
 ): string | undefined {
-  const models = (runtime as { models?: Map<string, ModelHandler[]> }).models
-  if (!models || typeof models.get !== "function") return undefined
-
-  return models.get(String(modelType))?.[0]?.provider
+  return getHandlerForModelType(runtime, modelType)?.provider
 }
 
 function shouldValidate(
@@ -91,9 +103,24 @@ function shouldValidate(
   options: CallModelWithValidationOptions,
 ): boolean {
   if (options.validateBeforeReturn !== undefined) return options.validateBeforeReturn
-  const provider = options.provider ?? getProviderForModelType(runtime, options.modelType)
-  if (provider && isLocalProvider(provider)) return false
+  const handler = getHandlerForModelType(runtime, options.modelType, options.provider)
+  if (handler) return !isLocalHandler(handler)
+  if (options.provider) return !isLocalProvider(options.provider)
   return true
+}
+
+function serializeModelResult(result: unknown): string {
+  if (typeof result === "string") return result
+  if (result === null || result === undefined) return ""
+  if (typeof result === "object") {
+    try {
+      const serialized = JSON.stringify(result)
+      if (typeof serialized === "string") return serialized
+    } catch {
+      // Fall back to String(result) for circular objects or BigInt payloads.
+    }
+  }
+  return String(result)
 }
 
 export function rerollBudgetCeilingFromSetting(
@@ -136,7 +163,8 @@ effect function callModelWithValidation(
   runtime: IAgentRuntime,
   options: CallModelWithValidationOptions,
 ): CallModelWithValidationResult!(SchemaValidationFailedError | Foreign) {
-  let validate = shouldValidate(runtime, options)
+  const defaultValidate = shouldValidate(runtime, options)
+  let validate = defaultValidate
   const prepare = options.params.prepareModelAttempt
   const params: GenerateTextParams = options.validateBeforeReturn === undefined
     ? {
@@ -163,6 +191,7 @@ effect function callModelWithValidation(
 
   while (attempts < maxAttempts) {
     attempts++
+    validate = defaultValidate
 
     const result = try foreign(() =>
       (
@@ -173,7 +202,7 @@ effect function callModelWithValidation(
         ) => Promise<unknown>
       )(String(options.modelType), params, options.provider)
     )
-    lastRaw = typeof result === "string" ? result : String(result ?? "")
+    lastRaw = serializeModelResult(result)
 
     if (!validate) {
       const parsed = parseJsonObject<Record<string, unknown>>(lastRaw)
