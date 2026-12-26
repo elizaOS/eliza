@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { validateSafeLinkUrl } from "../src/account/rich-content.vibe"
+
+it.effect("a safe link that names no destination is refused", () => effect {
+  assert.strictEqual(validateSafeLinkUrl("mailto:a@example.com"), "mailto:a@example.com")
+  assert.strictEqual(validateSafeLinkUrl("tg://resolve?domain=durov"), "tg://resolve?domain=durov")
+  assert.strictEqual(validateSafeLinkUrl("tg:join?invite=abc"), "tg:join?invite=abc")
+  assert.strictEqual(validateSafeLinkUrl("https://example.com/path"), "https://example.com/path")
+  assert.isUndefined(validateSafeLinkUrl("mailto:"))
+  assert.isUndefined(validateSafeLinkUrl("mailto:?subject=hi"))
+  assert.isUndefined(validateSafeLinkUrl("mailto:foo"))
+  assert.isUndefined(validateSafeLinkUrl("tg:"))
+  assert.isUndefined(validateSafeLinkUrl("tg://"))
+  assert.isUndefined(validateSafeLinkUrl("tg:?x=1"))
+})
