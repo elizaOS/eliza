@@ -1,0 +1,50 @@
+import { assert, it } from "@effect/vitest"
+import {
+  TalkBridgeError,
+  speakTalkMode,
+  type TalkModePlugin,
+  type TalkSession,
+} from "../src/index.vibe"
+
+it.effect("a spoken reply whose interruption time cannot hold is refused", effect () => {
+  const session: TalkSession = {
+    conversationId: "talk-1",
+    ownerSession: true,
+    active: true,
+    captureLease: true,
+    outputFocus: true,
+    onCall: false,
+  }
+  let reply: { completed: boolean; interrupted: boolean; interruptedAt?: number; usedSystemTts: boolean } =
+    { completed: false, interrupted: true, interruptedAt: -5, usedSystemTts: false }
+  const port = {
+    speak: async () => reply,
+  } as unknown as TalkModePlugin
+
+  const negative = speakTalkMode(session, { text: "Hello there" }, port) catch (error) =>
+    error instanceof TalkBridgeError ? "refused" : "other"
+  assert.strictEqual(negative, "refused")
+
+  reply = { completed: false, interrupted: true, usedSystemTts: false }
+  const unnamed = speakTalkMode(session, { text: "Hello there" }, port) catch (error) =>
+    error instanceof TalkBridgeError ? "refused" : "other"
+  assert.strictEqual(unnamed, "refused")
+
+  reply = { completed: true, interrupted: false, interruptedAt: 1200, usedSystemTts: false }
+  const stray = speakTalkMode(session, { text: "Hello there" }, port) catch (error) =>
+    error instanceof TalkBridgeError ? "refused" : "other"
+  assert.strictEqual(stray, "refused")
+
+  reply = { completed: true, interrupted: true, interruptedAt: 1200, usedSystemTts: false }
+  const both = speakTalkMode(session, { text: "Hello there" }, port) catch (error) =>
+    error instanceof TalkBridgeError ? "refused" : "other"
+  assert.strictEqual(both, "refused")
+
+  reply = { completed: false, interrupted: true, interruptedAt: 1200, usedSystemTts: false }
+  const interrupted = try speakTalkMode(session, { text: "Hello there" }, port)
+  assert.strictEqual(interrupted.interruptedAt, 1200)
+
+  reply = { completed: true, interrupted: false, usedSystemTts: false }
+  const spoken = try speakTalkMode(session, { text: "Hello there" }, port)
+  assert.strictEqual(spoken.completed, true)
+})

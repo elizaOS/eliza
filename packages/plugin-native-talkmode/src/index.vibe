@@ -158,7 +158,18 @@ export effect function speakTalkMode(session: TalkSession, options: SpeakOptions
   if (options.text.trim() === "" || !mayPublishTalkEvent(session, session.conversationId, "TalkPlaybackFrame")) {
     throw new TalkSessionRefused({ conversationId: session.conversationId, eventKind: "TalkPlaybackFrame" })
   }
-  return try callTalkMode("speak", SpeakReply, () => port.speak(options))
+  const reply = try callTalkMode("speak", SpeakReply, () => port.speak(options))
+  const interruptionCannotHold = reply.interrupted
+    ? reply.completed || reply.interruptedAt === undefined ||
+      !Number.isFinite(reply.interruptedAt) || reply.interruptedAt < 0
+    : reply.interruptedAt !== undefined
+  if (interruptionCannotHold) {
+    throw new TalkBridgeError({
+      method: "speak",
+      cause: `Native speak reply named completed=${String(reply.completed)} interrupted=${String(reply.interrupted)} interruptedAt=${String(reply.interruptedAt)}, which cannot hold together.`,
+    })
+  }
+  return reply
 }
 
 export effect function startTalkAudioFrames(session: TalkSession, options?: AudioFrameOptions, port: TalkModePlugin = TalkMode) {
