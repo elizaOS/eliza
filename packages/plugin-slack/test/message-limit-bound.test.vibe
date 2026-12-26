@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { boundedSlackMessageLimit } from "../src/user/module.vibe"
+
+it("a NaN message limit falls back to the default", () => {
+  assert.strictEqual(boundedSlackMessageLimit(Number.NaN), 20)
+  assert.strictEqual(boundedSlackMessageLimit(Number.POSITIVE_INFINITY), 20)
+  assert.strictEqual(boundedSlackMessageLimit(undefined), 20)
+  assert.strictEqual(boundedSlackMessageLimit(99), 50)
+  assert.strictEqual(boundedSlackMessageLimit(0), 1)
+  assert.strictEqual(boundedSlackMessageLimit(7), 7)
+})
