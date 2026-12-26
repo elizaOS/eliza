@@ -232,8 +232,10 @@ effect function createApprovalTask(approvals: Approvals, request: ApprovalReques
 effect function armTimeout(approvals: Approvals, pending: PendingApproval, scope: string) {
   const { timeoutMs } = pending.request
   if (pending.expiresAt === undefined) {
-    if (!timeoutMs || timeoutMs <= 0) return
-    pending.expiresAt = pending.createdAt + timeoutMs
+    if (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs) || timeoutMs <= 0) return
+    const expiresAt = pending.createdAt + timeoutMs
+    if (!Number.isFinite(expiresAt) || expiresAt > Number.MAX_SAFE_INTEGER) return
+    pending.expiresAt = expiresAt
   }
   const expiresAt = pending.expiresAt
   pending.timer = fork.detached effect {
@@ -245,7 +247,11 @@ effect function armTimeout(approvals: Approvals, pending: PendingApproval, scope
 }
 
 function admitTimeout(approvals: Approvals, pending: PendingApproval, scope: string): void {
-  void approvals.operations.run(() => runDetached(expire(approvals, pending, scope)))
+  void approvals.operations.run(() => runDetached(expire(approvals, pending, scope))).catch((error: unknown) => {
+    if (!approvals.stopped) {
+      approvals.runtime.reportError(scope, error, { taskId: pending.taskId })
+    }
+  })
 }
 
 effect function expire(approvals: Approvals, pending: PendingApproval, scope: string) {
