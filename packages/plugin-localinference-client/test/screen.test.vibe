@@ -118,6 +118,9 @@ it.effect(`A streamed reply is said a sentence at a time, with dates, times, ran
   ]))
   const rest = takeCompleteSentences(`${speakableText(streamed, true).slice(said.consumed)}05.`, true)
   try Effect.try(() => assert.deepStrictEqual(rest.ready.map(spokenForm), ["Next, Dr. Lee at nine oh five."]))
+  try Effect.try(() => assert.strictEqual(spokenForm("Starts at 10:30:45 pm."), "Starts at ten thirty and forty-five seconds P M."))
+  try Effect.try(() => assert.strictEqual(spokenForm("Starts at 23:05:09."), "Starts at eleven oh five and nine seconds."))
+  try Effect.try(() => assert.strictEqual(spokenForm("Ratio 10:30:60."), "Ratio 10:30:60."))
   const dotted = takeCompleteSentences("J. K. Rowling wrote it. The U.S. economy grew. Done.", false)
   try Effect.try(() => assert.deepStrictEqual(dotted.ready, [
     "J. K. Rowling wrote it.",
