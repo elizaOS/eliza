@@ -204,6 +204,35 @@ describe("Health connectors, interval summaries, and screen-time classification 
     }
   })
 
+  it.effect("Apple Health negated activity and screenshot samples are not activity or screen intervals (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
+    const t0 = Date.UTC(2026, 2, 10, 0, 0, 0)
+    const hour = 3_600_000
+    const sample = (type: string, startHour: number, extra: Record<string, unknown> = {}) => ({
+      type,
+      startDate: t0 + startHour * hour,
+      endDate: t0 + (startHour + 1) * hour,
+      sourceName: "Apple Watch",
+      ...extra,
+    })
+    const decoded = try decodeAppleHealthPayload(ownerId, {
+      samples: [
+        sample("inactive", 0),
+        sample("nonActiveTime", 1),
+        sample("screenshot", 2),
+        sample("HKQuantityTypeIdentifierActiveEnergyBurned", 3),
+        sample("screenTime", 4, { foreground: true }),
+      ],
+    })
+    try Effect.try(() => {
+      assert.deepStrictEqual(
+        decoded.observations.map((item) => [item.kind, item.span.fromMs]),
+        [["ActivityInterval", t0 + 3 * hour], ["ScreenInterval", t0 + 4 * hour]],
+      )
+      assert.strictEqual(decoded.screenEvents.length, 1)
+      assert.strictEqual(decoded.screenEvents[0]?.fromMs, t0 + 4 * hour)
+    })
+  })
+
   it.effect("Google Fit sleep segments skip awake and out-of-bed stages (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
     const ownerId = "owner-1"
     const t0 = Date.UTC(2026, 2, 10, 0, 0, 0)
