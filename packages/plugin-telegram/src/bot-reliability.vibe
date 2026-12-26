@@ -89,6 +89,7 @@ export interface TelegramWebhookGuard {
 export function createTelegramWebhookGuard(): TelegramWebhookGuard {
   const states = new Map<string, TelegramWebhookGuardState>()
   const secrets = new Map<string, Redacted.Redacted<string>>()
+  const unsignedAccounts = new Set<string>()
 
   return {
     configure(accountId, secret, options) {
@@ -96,11 +97,14 @@ export function createTelegramWebhookGuard(): TelegramWebhookGuard {
       const existing = states.get(accountId) ?? initialWebhookGuard
       if (trimmed.length > 0) {
         secrets.set(accountId, Redacted.make(trimmed))
+        unsignedAccounts.delete(accountId)
         const next: TelegramWebhookGuardState = { ...existing, configured: true, requireSecret: true }
         states.set(accountId, next)
         return next
       }
       secrets.delete(accountId)
+      if (options?.allowUnsigned === true) unsignedAccounts.add(accountId)
+      else unsignedAccounts.delete(accountId)
       const next: TelegramWebhookGuardState = { ...existing, configured: true, requireSecret: options?.allowUnsigned !== true }
       states.set(accountId, next)
       return next
@@ -110,6 +114,9 @@ export function createTelegramWebhookGuard(): TelegramWebhookGuard {
       if (current === undefined || !current.configured) return { accepted: false, reason: "not_configured" }
       const stored = secrets.get(accountId)
       const secretMatched = stored !== undefined && verifyTelegramWebhookSecret(Redacted.value(stored), providedSecret)
+      if (!current.requireSecret && stored === undefined && !unsignedAccounts.has(accountId)) {
+        return { accepted: false, reason: "not_configured" }
+      }
       if (current.requireSecret && !secretMatched) return { accepted: false, reason: "invalid_secret" }
       if (!Number.isSafeInteger(updateId) || !telegramWebhookAccepts(current, updateId, secretMatched)) {
         return { accepted: false, reason: "duplicate_or_stale" }
