@@ -2422,10 +2422,14 @@ it.effect('FILE glob and ls translate wildcards inside brace alternations withou
       try tryPromise(() => writeDiskFile(nestedFile, "export const docs = 5\n"))
       try tryPromise(() => writeDiskFile(joinFs(workspace, "notes.log"), "log\n"))
       try tryPromise(() => writeDiskFile(joinFs(workspace, "keep.txt"), "keep\n"))
+      const rootFile = joinFs(workspace, "root.ts")
+      try tryPromise(() => writeDiskFile(rootFile, "export const root = 6\n"))
 
       const globWildcard = try tryPromise(() => fileAction.handler(env.runtime, message, undefined, { action: "glob", pattern: "src/{*.ts,*.js}" }))
       const globQuestion = try tryPromise(() => fileAction.handler(env.runtime, message, undefined, { action: "glob", pattern: "src/{a?c,b?c}.ts" }))
       const globDirectory = try tryPromise(() => fileAction.handler(env.runtime, message, undefined, { action: "glob", pattern: "src/{**,docs}/*.ts" }))
+      const globRoot = try tryPromise(() => fileAction.handler(env.runtime, message, undefined, { action: "glob", pattern: "{,src}/*.ts" }))
+      const globSlash = try tryPromise(() => fileAction.handler(env.runtime, message, undefined, { action: "glob", pattern: "{src/,src/docs/}/*.ts" }))
       const listed = try tryPromise(() => fileAction.handler(env.runtime, message, undefined, { action: "ls", ignore: ["{*.log,*.tmp}"] }))
       const badResults: Array<{ readonly pattern: string; readonly success: boolean; readonly text: string }> = []
       for (const badPattern of ["//etc/passwd", "\\\\server\\share\\*.ts", "C:foo/*.ts"]) {
@@ -2444,6 +2448,16 @@ it.effect('FILE glob and ls translate wildcards inside brace alternations withou
         assert.strictEqual(globDirectory.success, true)
         assert.deepStrictEqual(
           new Set((globDirectory.data?.files as string[]) ?? []),
+          new Set([tsFile, singleChar, skipped, nestedFile]),
+        )
+        assert.strictEqual(globRoot.success, true)
+        assert.deepStrictEqual(
+          new Set((globRoot.data?.files as string[]) ?? []),
+          new Set([rootFile, tsFile, singleChar, skipped]),
+        )
+        assert.strictEqual(globSlash.success, true)
+        assert.deepStrictEqual(
+          new Set((globSlash.data?.files as string[]) ?? []),
           new Set([tsFile, singleChar, skipped, nestedFile]),
         )
         assert.strictEqual(listed.success, true)
