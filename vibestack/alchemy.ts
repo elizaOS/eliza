@@ -858,10 +858,17 @@ async function fetchWithR2Retry(
   }
 }
 
+/** Finite R2 request budget: a NaN timeout aborts immediately and NaN retries never satisfy `attempt >= attempts`, retrying forever. */
+export function r2RequestBudget(timeoutMs: number | undefined, maxRetries: number | undefined): { timeoutMs: number; maxRetries: number } {
+  return {
+    timeoutMs: timeoutMs !== undefined && Number.isFinite(timeoutMs) ? Math.max(100, timeoutMs) : 30_000,
+    maxRetries: maxRetries !== undefined && Number.isFinite(maxRetries) ? Math.max(0, Math.floor(maxRetries)) : 2,
+  };
+}
+
 function createS3R2Client(config: Extract<R2BucketConfig, { readonly kind: "s3" }>): R2BucketClient {
   const fetchFn = config.fetch ?? globalThis.fetch;
-  const timeoutMs = Math.max(100, config.timeoutMs ?? 30_000);
-  const maxRetries = Math.max(0, config.maxRetries ?? 2);
+  const { timeoutMs, maxRetries } = r2RequestBudget(config.timeoutMs, config.maxRetries);
   const endpoint = new URL(config.endpoint ?? `https://${config.accountId}.r2.cloudflarestorage.com`);
   const endpointPrefix = endpoint.pathname.replace(/\/+$/, "");
 
@@ -951,8 +958,7 @@ function createS3R2Client(config: Extract<R2BucketConfig, { readonly kind: "s3" 
 
 function createApiR2Client(config: Extract<R2BucketConfig, { readonly kind: "api" }>): R2BucketClient {
   const fetchFn = config.fetch ?? globalThis.fetch;
-  const timeoutMs = Math.max(100, config.timeoutMs ?? 30_000);
-  const maxRetries = Math.max(0, config.maxRetries ?? 2);
+  const { timeoutMs, maxRetries } = r2RequestBudget(config.timeoutMs, config.maxRetries);
   const baseUrl = (config.baseUrl ?? "https://api.cloudflare.com/client/v4").replace(/\/+$/, "");
   const objectsBase = `${baseUrl}/accounts/${encodeURIComponent(config.accountId)}/r2/buckets/${encodeURIComponent(config.bucket)}/objects`;
   const authHeader = { authorization: `Bearer ${config.apiToken}` };
