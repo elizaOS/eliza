@@ -1,0 +1,251 @@
+// spec/cloud/services/speechRelay.md, "Story: Keep a live session funded and close it with receipts"
+import { assert, describe, it } from "@effect/vitest"
+import { utcDayStart } from "../gen/cloud__billing__plans.effect.vibe"
+import { firstSessionDeadline } from "../gen/cloud__services__speechRelay.effect.vibe"
+import { Refused } from "../src/http/refusal.vibe"
+import { cachedRelaySession } from "../src/services/speech-session.vibe"
+import { tokenDigest } from "../src/shared/sealing.vibe"
+import { check, testCloud } from "./support/cloud.vibe"
+
+module node {
+  import type { ObservedInferenceGrant } from "../src/services/inference-admission.vibe"
+  import type { InferenceCache } from "../src/services/inference-cache.vibe"
+  import type { InferenceRuntime } from "../src/services/inference-runtime.vibe"
+  import type { PublicInferencePermit } from "../src/services/public-inference-capacity.vibe"
+
+  export interface RecordedEval {
+    readonly script: string
+    readonly keyCount: number
+    readonly keys: ReadonlyArray<string>
+    readonly argv: ReadonlyArray<string | number>
+  }
+
+  export interface SpeechCacheHarness {
+    readonly runtime: InferenceRuntime
+    readonly evals: Array<RecordedEval>
+    /** @throws {never} */
+    backgroundCount(): number
+    /** @throws {never} */
+    setOnOpenSpeechWindow(hook: ((openNumber: number) => Promise<void>) | undefined): void
+  }
+
+  /** @throws {never} */
+  export function attemptIdFromEval(entry: RecordedEval | undefined): string | undefined {
+    if (entry === undefined) return undefined
+    try {
+      const parsed = JSON.parse(String(entry.argv[0])) as { readonly attemptId?: string }
+      return parsed.attemptId
+    } catch {
+      return undefined
+    }
+  }
+
+  /** @throws {never} */
+  export function makeSpeechCacheHarness(input: {
+    readonly sessionId: string
+    readonly userId: string
+    readonly organizationId: string
+    readonly tokenDigest: string
+    readonly now: number
+    readonly expiresAt: number
+    readonly day: number
+    readonly permitId?: string
+  }): SpeechCacheHarness {
+    const evals: Array<RecordedEval> = []
+    let bgCount = 0
+    let openCount = 0
+    let onOpenSpeechWindow: ((openNumber: number) => Promise<void>) | undefined
+
+    const ticket = JSON.stringify({
+      userId: input.userId,
+      organizationId: input.organizationId,
+      credential: { kind: "session", digest: "cred-digest-1" },
+      tokenDigest: input.tokenDigest,
+      expiresAt: input.expiresAt,
+      credentialExpiresAt: input.now + 3_600_000,
+      mintedAt: input.now
+    })
+
+    const grant: ObservedInferenceGrant = {
+      caller: {
+        kind: "session",
+        userId: input.userId,
+        organizationId: input.organizationId,
+        sessionKey: "sess-1",
+        accessExpiresAt: input.now + 3_600_000,
+        authAt: input.now,
+        stepUpAt: input.now,
+        mfaAt: input.now
+      },
+      prices: [],
+      planKey: "Free",
+      inference: "CreditsOnly",
+      speech: "CreditsOnly",
+      expiresAt: input.now + 3_600_000,
+      fundingLeaseId: "lease-1",
+      speechDayOwnerId: "day-owner-1",
+      deviceClientId: null,
+      clefFunding: { tag: "FundedDecisionFunding" },
+      speechUsageDay: input.day,
+      checkedAt: input.now
+    }
+
+    const cache: InferenceCache = {
+      prefix: "test:",
+      grantsPrefix: "test:grants",
+      async command(args: ReadonlyArray<string | number>): Promise<unknown> {
+        if (args[0] === "EVAL") {
+          const script = String(args[1] ?? "")
+          const keyCount = Number(args[2] ?? 0)
+          const keys = args.slice(3, 3 + keyCount).map(String)
+          const argv = args.slice(3 + keyCount)
+          evals.push({ script, keyCount, keys, argv })
+          if (script.includes("HSET', KEYS[1], 'status', 'claimed'")) {
+            return ticket
+          }
+          if (script.includes("aborted-window:") && script.includes("return 'fresh'")) {
+            openCount += 1
+            if (onOpenSpeechWindow !== undefined) await onOpenSpeechWindow(openCount)
+            return "fresh"
+          }
+          if (script.includes("HSET', KEYS[1], 'status', 'retired'")) {
+            return 1
+          }
+          if (script.includes("paired-speech")) {
+            return 1
+          }
+          return 1
+        }
+        return null
+      }
+    }
+
+    const permit: PublicInferencePermit | undefined = input.permitId === undefined ? undefined : {
+      id: input.permitId,
+      startsBefore: input.now + 60_000,
+      returnUnused() {},
+      reportTokens() {}
+    }
+
+    const runtime: InferenceRuntime = {
+      cache,
+      ...(permit === undefined ? {} : {
+        durableProvider: {
+          capacity: {
+            chatRoute: () => ({}),
+            take: () => permit
+          },
+          defer: () => {}
+        }
+      }),
+      background() {
+        bgCount += 1
+      },
+      async admit() {
+        return { kind: "allowed", grant }
+      },
+      async lookup() {
+        return { kind: "allowed", grant }
+      }
+    }
+
+    return {
+      runtime,
+      evals,
+      backgroundCount: () => bgCount,
+      setOnOpenSpeechWindow(hook) {
+        onOpenSpeechWindow = hook
+      }
+    }
+  }
+}
+import { attemptIdFromEval, makeSpeechCacheHarness } from node
+
+describe("Cached speech session retire race compensation", () => {
+  it.live("compensates committed window-1 holds and supplier permit via closeUnsentSpeechWindow when retire() races with fundCachedSpeechWindow", () => scoped(effect {
+    const cloud = try testCloud()
+    const now = try Clock.currentTimeMillis
+    const day = utcDayStart(now)
+    const sessionId = "sess-retire-w1"
+    const harness = makeSpeechCacheHarness({
+      sessionId,
+      userId: "user-1",
+      organizationId: "org-1",
+      tokenDigest: tokenDigest("tok-1"),
+      now,
+      expiresAt: firstSessionDeadline(now, now + 3_600_000),
+      day,
+      permitId: "permit-w1"
+    })
+    const relay = cachedRelaySession(harness.runtime)
+    harness.setOnOpenSpeechWindow(async (openNumber) => {
+      if (openNumber === 1) {
+        await runPromise(cloud.inside(relay.retire(sessionId)))
+      }
+    })
+
+    try cloud.inside(relay.openSocket(sessionId))
+    const outcome = try cloud.inside(Effect.result(relay.openFirstWindow(sessionId)))
+
+    const openEval = harness.evals.find((entry) => entry.script.includes("aborted-window:") && entry.script.includes("return 'fresh'"))
+    const closeEval = harness.evals.find((entry) => entry.script.includes("paired-speech"))
+    const refusedCode = Result.isFailure(outcome) && outcome.failure instanceof Refused ? outcome.failure.refusal.code : undefined
+
+    try check(() => {
+      assert.strictEqual(refusedCode, "SessionClosed")
+      assert.ok(openEval !== undefined, "expected openSpeechWindow EVAL")
+      assert.ok(closeEval !== undefined, "expected closeUnsentSpeechWindow EVAL after concurrent retire()")
+      assert.strictEqual(closeEval.argv[0], attemptIdFromEval(openEval), "closeUnsentSpeechWindow must use the same attemptId")
+      assert.strictEqual(closeEval.keys[0], `test:speech:socket:${sessionId}`)
+      assert.strictEqual(closeEval.keys[2], "test:funding:org-1")
+      assert.strictEqual(closeEval.keys[3], openEval.keys[6])
+      assert.strictEqual(closeEval.keys[4], openEval.keys[7])
+      assert.strictEqual(closeEval.keys[5], "test:usage:permit:permit-w1")
+      assert.strictEqual(harness.backgroundCount(), 1, "should schedule unsent receipt flush in background")
+    })
+  }), 30_000)
+
+  it.live("compensates committed window-2 renewal holds via closeUnsentSpeechWindow when retire() races with fundCachedSpeechWindow", () => scoped(effect {
+    const cloud = try testCloud()
+    const now = try Clock.currentTimeMillis
+    const day = utcDayStart(now)
+    const sessionId = "sess-retire-w2"
+    const harness = makeSpeechCacheHarness({
+      sessionId,
+      userId: "user-2",
+      organizationId: "org-2",
+      tokenDigest: tokenDigest("tok-2"),
+      now,
+      expiresAt: firstSessionDeadline(now, now + 3_600_000),
+      day,
+      permitId: "permit-w2"
+    })
+    const relay = cachedRelaySession(harness.runtime)
+    harness.setOnOpenSpeechWindow(async (openNumber) => {
+      if (openNumber === 2) {
+        await runPromise(cloud.inside(relay.retire(sessionId)))
+      }
+    })
+
+    try cloud.inside(relay.openSocket(sessionId))
+    const first = try cloud.inside(relay.openFirstWindow(sessionId))
+    try check(() => assert.strictEqual(first.kind, "admitted"))
+
+    const renewal = try cloud.inside(Effect.result(relay.admitWindow(sessionId, 2)))
+    const openEvals = harness.evals.filter((entry) => entry.script.includes("aborted-window:") && entry.script.includes("return 'fresh'"))
+    const closeEval = harness.evals.find((entry) => entry.script.includes("paired-speech"))
+    const w2Open = openEvals[1]
+    const refusedCode = Result.isFailure(renewal) && renewal.failure instanceof Refused ? renewal.failure.refusal.code : undefined
+
+    try check(() => {
+      assert.strictEqual(openEvals.length, 2)
+      assert.strictEqual(refusedCode, "SessionClosed")
+      assert.ok(w2Open !== undefined, "expected window-2 openSpeechWindow EVAL")
+      assert.ok(closeEval !== undefined, "expected closeUnsentSpeechWindow EVAL for window 2 after concurrent retire()")
+      assert.strictEqual(closeEval.argv[0], attemptIdFromEval(w2Open), "closeUnsentSpeechWindow must use window-2 attemptId")
+      assert.strictEqual(closeEval.keys[3], w2Open.keys[6])
+      assert.strictEqual(closeEval.keys[4], w2Open.keys[7])
+      assert.strictEqual(closeEval.keys[5], "test:usage:permit:permit-w2")
+    })
+  }), 30_000)
+})
