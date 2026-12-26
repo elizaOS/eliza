@@ -1,0 +1,13 @@
+// spec/files/shownTargets.md, "Story: Name what Files shows without leaking or guessing a file"
+import { assert, it } from "@effect/vitest"
+import { FILES_CAPABILITY, filesToolSurface } from "../src/contract.vibe"
+
+it('the files_open tool schema names exactly one target (spec/files/shownTargets.md, "Story: Name what Files shows without leaking or guessing a file")', () => {
+  const open = filesToolSurface([FILES_CAPABILITY]).schemas
+    .filter((schema) => schema.properties?.type?.enum?.includes("files_open") === true)
+  assert.deepStrictEqual(open.map((schema) => schema.required), [["type", "path"], ["type", "shown"]])
+  assert.deepStrictEqual(
+    open.map((schema) => Object.keys(schema.properties ?? {}).sort()),
+    [["path", "type"], ["shown", "type"]],
+  )
+})
