@@ -1064,7 +1064,7 @@ export class FaultArmory {
     const status = validateFaultStatus(rule.status);
     const headers = sanitizeHeadersRecord(rule.headers);
     const normalized: FaultRule = {
-      method: rule.method?.toUpperCase(),
+      method: rule.method?.trim().toUpperCase() || undefined,
       path: rule.path,
       namespace: rule.namespace ? sanitizeNamespace(rule.namespace) : undefined,
       status,
@@ -1083,7 +1083,7 @@ export class FaultArmory {
   }
 
   consume(method: string, pathname: string, namespace?: string): FaultRule | undefined {
-    const upper = method.toUpperCase();
+    const upper = method.trim().toUpperCase();
     for (let index = 0; index < this.#entries.length; index += 1) {
       const entry = this.#entries[index]!;
       const { rule, matchPath } = entry;
@@ -1104,21 +1104,23 @@ export class FaultArmory {
   }
 
   list(namespace?: string): readonly FaultRule[] {
-    const matching = namespace
-      ? this.#entries.filter(({ rule }) => !rule.namespace || rule.namespace === namespace)
+    const trimmed = namespace?.trim();
+    const matching = trimmed
+      ? this.#entries.filter(({ rule }) => !rule.namespace || rule.namespace === trimmed)
       : this.#entries;
     return matching.map(({ rule }) => ({ ...rule, ...(rule.headers ? { headers: { ...rule.headers } } : {}) }));
   }
 
   clear(namespace?: string, options?: { readonly includeUnscoped?: boolean }): void {
-    if (!namespace) {
+    const trimmed = namespace?.trim();
+    if (!trimmed) {
       this.#entries.length = 0;
       return;
     }
     const includeUnscoped = options?.includeUnscoped ?? false;
     for (let i = this.#entries.length - 1; i >= 0; i -= 1) {
       const ruleNs = this.#entries[i]!.rule.namespace;
-      if (ruleNs === namespace || (includeUnscoped && ruleNs === undefined)) {
+      if (ruleNs === trimmed || (includeUnscoped && ruleNs === undefined)) {
         this.#entries.splice(i, 1);
       }
     }
