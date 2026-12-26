@@ -351,14 +351,14 @@ function researchOffset(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined
 }
 
-function extractUrlAnnotations(raw: unknown): ResearchAnnotation[] {
+function extractUrlAnnotations(raw: unknown, textLength: number): ResearchAnnotation[] {
   if (!Array.isArray(raw)) return []
   return raw.flatMap((entry) => {
     if (!isPlainObject(entry) || (entry.type !== undefined && entry.type !== "url_citation")) return []
     const url = researchUrl(entry.url)
     const startIndex = researchOffset(entry.start_index)
     const endIndex = researchOffset(entry.end_index)
-    if (url === undefined || startIndex === undefined || endIndex === undefined || endIndex < startIndex) return []
+    if (url === undefined || startIndex === undefined || endIndex === undefined || endIndex < startIndex || endIndex > textLength) return []
     return [{ url, title: researchString(entry.title) ?? "", startIndex, endIndex }]
   })
 }
@@ -367,7 +367,7 @@ function extractMessageTextParts(raw: unknown): ResearchMessageOutput["content"]
   if (!Array.isArray(raw)) return []
   return raw.flatMap((part) => {
     if (!isPlainObject(part) || (part.type !== undefined && part.type !== "output_text") || typeof part.text !== "string") return []
-    return [{ type: "output_text" as const, text: part.text, annotations: extractUrlAnnotations(part.annotations) }]
+    return [{ type: "output_text" as const, text: part.text, annotations: extractUrlAnnotations(part.annotations, part.text.length) }]
   })
 }
 
