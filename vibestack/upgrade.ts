@@ -1246,7 +1246,7 @@ const yamlName = (line: string) => /^\s+(?:-\s+)?["']?([^"':\s]+)["']?/.exec(lin
  * pnpm-workspace.yaml with an `allowBuilds:` map, which pnpm 10.24 ignores, rewritten as the lists it reads: a package allowed
  * to build joins `onlyBuiltDependencies` and one refused joins `ignoredBuiltDependencies`, beside what those lists held.
  */
-function builtDependencyLists(raw: string): string | undefined {
+export function builtDependencyLists(raw: string): string | undefined {
   const eol = raw.includes("\r\n") ? "\r\n" : "\n";
   const lines = raw.split(/\r?\n/);
   if (!lines.some((line) => yamlBlockKey(line) === "allowBuilds")) return undefined;
@@ -1256,7 +1256,7 @@ function builtDependencyLists(raw: string): string | undefined {
   const allow = takeYamlBlock(lines, "allowBuilds")!;
   for (const line of allow.body) {
     const name = yamlName(line);
-    const allowed = /:\s*(true|false)\s*$/.exec(line)?.[1];
+    const allowed = /:\s*["']?(true|false)["']?\s*(?:#.*)?$/.exec(line)?.[1];
     if (name && allowed) (allowed === "true" ? only : ignored).add(name);
   }
   const block = (key: string, names: Set<string>) => names.size ? ["", `${key}:`, ...[...names].sort().map((name) => `  - ${formatYamlScalar(name)}`)] : [];
