@@ -132,12 +132,15 @@ function listNamed(snapshot: RemindersSnapshot, name: string | undefined): Remin
   return wanted === undefined ? undefined : snapshot.lists.find((list) => list.id.toLowerCase() === wanted || list.name.toLowerCase() === wanted)
 }
 
-function reminderNamed(snapshot: RemindersSnapshot, target: ReminderTarget): ReminderItem | undefined {
+function reminderNamed(snapshot: RemindersSnapshot, target: ReminderTarget): ReminderItem | readonly ReminderItem[] | undefined {
   const id = givenText(target.id)
   if (id !== undefined) return snapshot.items.find((item) => item.id === id)
   const title = givenText(target.title)?.toLowerCase()
   if (title === undefined) return undefined
-  return snapshot.items.find((item) => item.title.toLowerCase() === title) ?? snapshot.items.find((item) => item.title.toLowerCase().includes(title))
+  const exact = snapshot.items.filter((item) => item.title.toLowerCase() === title)
+  if (exact.length > 0) return exact.length === 1 ? exact[0] : exact
+  const partial = snapshot.items.filter((item) => item.title.toLowerCase().includes(title))
+  return partial.length === 1 ? partial[0] : partial.length > 1 ? partial : undefined
 }
 
 export function overdue(item: ReminderItem, now: number, timeZone: string): boolean {
@@ -286,8 +289,10 @@ export type ItemChange =
 
 export effect function changeReminder<R>(book: Book, target: ReminderTarget, change: ItemChange, receipt: R) {
   const snapshot = try book.store.read()
-  const item = reminderNamed(snapshot, target)
-  if (item === undefined) return refused("No matching reminder found.")
+  const named = reminderNamed(snapshot, target)
+  if (named === undefined) return refused("No matching reminder found.")
+  if (Array.isArray(named)) return refused(`That title matches ${named.length} reminders: ${named.map((entry) => `"${entry.title}" [${entry.id}]`).join(", ")}. Name the full title, or the id in brackets, of the one you mean.`)
+  const item = named
   const now = try book.store.now()
   const zone = book.timeZone
   const { op } = change
@@ -333,8 +338,17 @@ export effect function changeReminder<R>(book: Book, target: ReminderTarget, cha
     case "toggle_subtask": {
       const title = givenText(change.subtaskTitle)?.toLowerCase()
       if (title === undefined) return refused("Please specify a subtask to toggle.")
-      const chosen = item.subtasks.find((sub) => sub.title.toLowerCase() === title) ?? item.subtasks.find((sub) => sub.title.toLowerCase().includes(title))
-      if (chosen === undefined) return refused("No matching subtask found.")
+      const exactSubtasks = item.subtasks.filter((sub) => sub.title.toLowerCase() === title)
+      const partialSubtasks = item.subtasks.filter((sub) => sub.title.toLowerCase().includes(title))
+      const chosen = exactSubtasks.length === 1 ? exactSubtasks[0] : exactSubtasks.length > 0 ? undefined : partialSubtasks.length === 1 ? partialSubtasks[0] : undefined
+      if (chosen === undefined) {
+        const candidates = exactSubtasks.length > 1 ? exactSubtasks : partialSubtasks
+        return candidates.length > 1
+          ? refused(exactSubtasks.length > 1
+            ? `That title matches ${candidates.length} subtasks: ${candidates.map((sub) => `"${sub.title}"`).join(", ")}; subtasks sharing one title cannot be told apart by title, so rename one first.`
+            : `That title matches ${candidates.length} subtasks: ${candidates.map((sub) => `"${sub.title}"`).join(", ")}. Name the full title of the one you mean.`)
+          : refused("No matching subtask found.")
+      }
       return done(`Updated subtask on "${item.title}".`, try patchItem(book, item.id, { subtasks: item.subtasks.map((sub) => sub === chosen ? { ...sub, done: !sub.done } : sub) }))
     }
     case "update": {
