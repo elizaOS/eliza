@@ -137,6 +137,16 @@ it.effect('Reopen the exact run a workflow notice names and revalidate pending a
             expiresAt,
             data: { kind: "approval", workflowId: "wf-1", runId: "run-1", versionId: "v1", proposalId: "step-1:0" },
           },
+          {
+            category: "workflow",
+            expiresAt,
+            data: { kind: "approval", workflowId: "wf-1", runId: "run-1", versionId: "v1", proposalId: "step-1:0" },
+          },
+          {
+            category: "workflow",
+            expiresAt: Date.now() - 600_000,
+            data: { kind: "approval", workflowId: "wf-1", runId: "run-expired", versionId: "v1", proposalId: "step-2:0" },
+          },
           { category: "other", title: "Ignored", body: "Not workflow" },
         ],
       }
@@ -149,6 +159,12 @@ it.effect('Reopen the exact run a workflow notice names and revalidate pending a
         nextSequence: 2,
         complete: true,
         notifications: [
+          {
+            category: "workflow",
+            title: "Morning brief finished",
+            body: "Summary ready",
+            data: { kind: "result", workflowId: "wf-1", runId: "run-2", versionId: "v1" },
+          },
           {
             category: "workflow",
             title: "Morning brief finished",

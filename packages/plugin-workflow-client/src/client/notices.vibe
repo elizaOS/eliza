@@ -65,13 +65,25 @@ effect function noticePage(request: WorkflowRequest, path: string): typeof Notic
 export effect function workflowNoticeOffers(request: WorkflowRequest): WorkflowNoticeOffers!WorkflowClientError {
   const approvals: WorkflowApprovalOffer[] = []
   const results: WorkflowResultOffer[] = []
+  const seenApprovals = new Set<string>()
+  const seenResults = new Set<string>()
+  const nowMs = try Clock.currentTimeMillis
   const collect = (page: typeof NoticePage.Type) => {
     for (const entry of page.notifications) {
       const row = Option.getOrUndefined(readWorkflowRow(entry))
       if (row === undefined) continue
       const { workflowId, runId, versionId } = row.data
-      if ("expiresAt" in row) approvals.push({ kind: "approval", workflowId, runId, versionId, proposalId: row.data.proposalId, expiresAt: row.expiresAt })
-      else results.push({ workflowId, runId, versionId, title: row.title, body: row.body })
+      if ("expiresAt" in row) {
+        const key = JSON.stringify([workflowId, runId, versionId, row.data.proposalId])
+        if (row.expiresAt <= nowMs || seenApprovals.has(key)) continue
+        seenApprovals.add(key)
+        approvals.push({ kind: "approval", workflowId, runId, versionId, proposalId: row.data.proposalId, expiresAt: row.expiresAt })
+      } else {
+        const key = JSON.stringify([workflowId, runId, versionId])
+        if (seenResults.has(key)) continue
+        seenResults.add(key)
+        results.push({ workflowId, runId, versionId, title: row.title, body: row.body })
+      }
     }
   }
   const first = try noticePage(request, NATIVE_NOTICE_PAGE)
