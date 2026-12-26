@@ -508,6 +508,14 @@ export interface CachingEntityRecognizerOptions {
 
 const DEFAULT_RECOGNIZER_CACHE_MAX_ENTRIES = 2048
 const DEFAULT_RECOGNIZER_CACHE_MAX_TEXT_LENGTH = 65_536
+export function boundedRecognizerMaxEntries(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(1, value) : DEFAULT_RECOGNIZER_CACHE_MAX_ENTRIES
+}
+
+export function boundedRecognizerMaxTextLength(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(1, value) : DEFAULT_RECOGNIZER_CACHE_MAX_TEXT_LENGTH
+}
+
 const DIRECT_CACHE_KEY_MAX_LENGTH = 128
 
 function recognizerCacheKey(prefix: string, text: string): string {
@@ -533,8 +541,8 @@ export class CachingEntityRecognizer implements PiiEntityRecognizer {
   ) {
     this.inner = inner
     this.name = `cached(${inner.name})`
-    this.maxEntries = Math.max(1, options.maxEntries ?? DEFAULT_RECOGNIZER_CACHE_MAX_ENTRIES)
-    this.maxTextLength = Math.max(1, options.maxTextLength ?? DEFAULT_RECOGNIZER_CACHE_MAX_TEXT_LENGTH)
+    this.maxEntries = boundedRecognizerMaxEntries(options.maxEntries)
+    this.maxTextLength = boundedRecognizerMaxTextLength(options.maxTextLength)
     this.keyPrefix = options.cacheKeyPrefix ?? ""
   }
 

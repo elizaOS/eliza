@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { boundedRecognizerMaxEntries, boundedRecognizerMaxTextLength } from "../src/security/entity-recognizer.vibe"
+
+it("NaN recognizer cache bounds fall back to the defaults", () => {
+  assert.strictEqual(boundedRecognizerMaxEntries(Number.NaN), 2048)
+  assert.strictEqual(boundedRecognizerMaxEntries(Number.POSITIVE_INFINITY), 2048)
+  assert.strictEqual(boundedRecognizerMaxEntries(undefined), 2048)
+  assert.strictEqual(boundedRecognizerMaxEntries(0), 1)
+  assert.strictEqual(boundedRecognizerMaxTextLength(Number.NaN), 65_536)
+  assert.strictEqual(boundedRecognizerMaxTextLength(0), 1)
+  assert.strictEqual(boundedRecognizerMaxTextLength(100), 100)
+})
