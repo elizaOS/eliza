@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { appendContextEvent, createContextObject, ctxObjText, ctxObjValue } from "../src/runtime/context-object.vibe"
+
+it("A context object reads past its spelling", () => {
+  assert.strictEqual(ctxObjText(" ctx\u2066-1 "), "ctx-1")
+  const made = createContextObject({ id: "ctx\u2069-1", metadata: { ["ro\u206aom"]: " keep\u200cme\u2066 " }, events: [{ type: "mess\ufe0fage", id: "ev\u2066-1", content: " keep\u200cme\u2069 " } as never] })
+  assert.strictEqual(made.id, "ctx-1")
+  assert.deepStrictEqual(made.metadata, { ["ro\u206aom"]: " keep\u200cme\u2066 " })
+  assert.deepStrictEqual(made.events[0], { type: "message", id: "ev-1", content: " keep\u200cme\u2069 " })
+  const next = appendContextEvent(made, { type: "meta\u2066data", key: "own\u2069er", value: " keep\u200cme\u206a " } as never)
+  assert.deepStrictEqual(next.events[1], { type: "metadata", key: "own\u2069er", value: " keep\u200cme\u206a " })
+  assert.deepStrictEqual(ctxObjValue({ id: "a\ufe0f", type: "t\u2066", note: " keep\u200cme\u2066 ", ["ke\u2069y"]: 1, key: 2 }), { id: "a", type: "t", note: " keep\u200cme\u2066 ", ["ke\u2069y"]: 1, key: 2 })
+})
