@@ -1,0 +1,157 @@
+// spec/core/runtime.md, "Story: Initialize an explicit host composition"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  addCharacterPlugin,
+  deleteCharacterSecret,
+  getCharacterSecret,
+  getConfiguredModelProviders,
+  getModelProvider,
+  hasCharacterPlugin,
+  hasCharacterSecret,
+  listCharacterSecretKeys,
+  mergeCharacterSecrets,
+  removeCharacterPlugin,
+  setCharacterSecret,
+} from "../src/character-utils.vibe"
+import {
+  readCharacterPluginName,
+  readCharacterPlugins,
+  readCharacterSecretKey,
+  readCharacterSecrets,
+  readCharacterSecretValue,
+} from "../src/character-utils-words.vibe"
+import type { Character } from "../src/types/agent.vibe"
+
+const asCharacter = (value: unknown) => value as Character
+
+describe("character secret and plugin words", () => {
+  it("reads secret keys and plugin names trimmed, keeping case, refusing respellings", () => {
+    assert.strictEqual(readCharacterSecretKey(" OPENAI_API_KEY "), "OPENAI_API_KEY")
+    assert.strictEqual(readCharacterPluginName(" @elizaos/plugin-foo "), "@elizaos/plugin-foo")
+    for (const value of ["", "   ", "plug in", "plug\u200bin", "plug\u202ein", "\u200b", 42, null]) {
+      assert.strictEqual(readCharacterPluginName(value), undefined)
+      assert.strictEqual(readCharacterSecretKey(value), undefined)
+    }
+  })
+
+  it("counts only a visible secret value as configured", () => {
+    assert.strictEqual(readCharacterSecretValue(" sk-1 "), "sk-1")
+    assert.strictEqual(readCharacterSecretValue("correct horse"), "correct horse")
+    for (const value of ["", "   ", "\u200b\ufeff", "sk\u200b-1", 42, true, null]) {
+      assert.strictEqual(readCharacterSecretValue(value), undefined)
+    }
+    const character = asCharacter({ secrets: { OPENAI_API_KEY: "sk-1" } })
+    assert.strictEqual(getCharacterSecret(character, "OPENAI_API_KEY"), "sk-1")
+    assert.strictEqual(getCharacterSecret(character, " OPENAI_API_KEY "), "sk-1")
+    assert.strictEqual(getModelProvider(character), "openai")
+    const blank = asCharacter({ secrets: { ANTHROPIC_API_KEY: "   " } })
+    assert.strictEqual(hasCharacterSecret(blank, "ANTHROPIC_API_KEY"), false)
+    assert.strictEqual(getModelProvider(blank), null)
+    assert.deepStrictEqual(getConfiguredModelProviders(blank), [])
+  })
+
+  it("never lets a blank entry shadow a good secret", () => {
+    const character = asCharacter({
+      settings: { secrets: { OPENAI_API_KEY: "sk-good" }, extra: { keep: true } },
+      secrets: { OPENAI_API_KEY: "  " },
+    })
+    assert.strictEqual(getCharacterSecret(character, "OPENAI_API_KEY"), "sk-good")
+    assert.deepStrictEqual(
+      readCharacterSecrets({ A: "good" }, { A: " ", B: "\u200b", " ": "x", NUM: 42 }),
+      { A: "good" },
+    )
+    assert.deepStrictEqual(
+      listCharacterSecretKeys(asCharacter({ secrets: { " ": "x", GOOD: "z", NUM: 42 } })),
+      ["GOOD"],
+    )
+    assert.deepStrictEqual(
+      listCharacterSecretKeys(asCharacter({ secrets: "abc" })),
+      [],
+    )
+  })
+
+  it("stores, deletes and merges secrets by their read words", () => {
+    const base = asCharacter({ name: "Ajuk", secrets: { OLD: "v" } })
+    const set = setCharacterSecret(base, " NEW_KEY ", " value ")
+    assert.deepStrictEqual(set.secrets, { OLD: "v", NEW_KEY: "value" })
+    assert.strictEqual(setCharacterSecret(base, "  ", "v"), base)
+    assert.strictEqual(setCharacterSecret(base, "KEY", "   "), base)
+    assert.deepStrictEqual(
+      deleteCharacterSecret(set, " NEW_KEY ").secrets,
+      { OLD: "v" },
+    )
+    const merged = mergeCharacterSecrets(
+      asCharacter({ secrets: { KEY: "   ", KEEP: "own" } }),
+      { KEY: "incoming", KEEP: "incoming", BLANK: " " },
+    )
+    assert.deepStrictEqual(merged.secrets, { KEY: "incoming", KEEP: "own" })
+  })
+
+  it("keeps a secret named __proto__ as an own entry", () => {
+    const character = asCharacter({
+      secrets: JSON.parse('{"__proto__":"kept"}'),
+    })
+    assert.strictEqual(getCharacterSecret(character, "__proto__"), "kept")
+    const merged = mergeCharacterSecrets(character, { OTHER: "x" })
+    assert.strictEqual(
+      Object.prototype.hasOwnProperty.call(merged.secrets, "__proto__"),
+      true,
+    )
+    assert.strictEqual(getCharacterSecret(merged, "__proto__"), "kept")
+    assert.strictEqual(getCharacterSecret(asCharacter({ secrets: {} }), "toString"), null)
+  })
+
+  it("reads secrets and plugins from own fields only, unreadable as absent", () => {
+    const inherited = asCharacter(
+      Object.create({ secrets: { KEY: "v" }, plugins: ["plugin-a"] }),
+    )
+    assert.strictEqual(hasCharacterSecret(inherited, "KEY"), false)
+    assert.strictEqual(hasCharacterPlugin(inherited, "plugin-a"), false)
+    const throwing = asCharacter({
+      get secrets() {
+        throw new Error("nope")
+      },
+      get plugins() {
+        throw new Error("nope")
+      },
+    })
+    assert.strictEqual(getCharacterSecret(throwing, "KEY"), null)
+    assert.strictEqual(hasCharacterPlugin(throwing, "plugin-a"), false)
+  })
+
+  it("adds, matches and removes plugins by their read names", () => {
+    const base = asCharacter({ name: "Ajuk", plugins: ["plugin-a"] })
+    assert.strictEqual(hasCharacterPlugin(base, " plugin-a "), true)
+    assert.strictEqual(addCharacterPlugin(base, " plugin-a "), base)
+    assert.strictEqual(addCharacterPlugin(base, "   "), base)
+    assert.strictEqual(addCharacterPlugin(base, "plug\u200bin"), base)
+    assert.deepStrictEqual(
+      addCharacterPlugin(base, " plugin-b ").plugins,
+      ["plugin-a", "plugin-b"],
+    )
+    assert.deepStrictEqual(
+      removeCharacterPlugin(base, " plugin-a ").plugins,
+      [],
+    )
+    assert.deepStrictEqual(
+      readCharacterPlugins([" plugin-a ", "plugin-a", " ", 42, "plugin-b"]),
+      ["plugin-a", "plugin-b"],
+    )
+    assert.strictEqual(hasCharacterPlugin(asCharacter({ plugins: "plugin-foo" }), "foo"), false)
+    assert.deepStrictEqual(
+      addCharacterPlugin(asCharacter({ plugins: "ab" }), "plugin-a").plugins,
+      ["plugin-a"],
+    )
+  })
+
+  it("leaves settings without their nested secrets on a secret write", () => {
+    const character = asCharacter({
+      name: "Ajuk",
+      settings: { secrets: { OLD: "v" }, shouldRespondModel: "model-1" },
+    })
+    const next = setCharacterSecret(character, "NEW", "value")
+    assert.deepStrictEqual(next.settings, { shouldRespondModel: "model-1" })
+    assert.deepStrictEqual(next.secrets, { OLD: "v", NEW: "value" })
+    assert.strictEqual(next.name, "Ajuk")
+  })
+})
