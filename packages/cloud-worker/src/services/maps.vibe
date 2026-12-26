@@ -112,9 +112,10 @@ function serverTiming(phases: ReadonlyArray<Phase>): Readonly<Record<string, str
   return phases.length === 0 ? {} : { "server-timing": phases.map((phase) => `${phase.name};dur=${Math.max(0, phase.ms)}`).join(", ") }
 }
 
-function cacheControlOf({ maxAge, staleWhileRevalidate, mustRevalidate }: TileCaching): string {
-  if (maxAge === 0) return "no-store"
-  return ["private", `max-age=${maxAge}`, ...(mustRevalidate ? ["must-revalidate"] : []), ...(staleWhileRevalidate > 0 ? [`stale-while-revalidate=${staleWhileRevalidate}`] : [])].join(", ")
+export function cacheControlOf({ maxAge, staleWhileRevalidate, mustRevalidate }: TileCaching): string {
+  if (!Number.isFinite(maxAge) || maxAge <= 0) return "no-store"
+  const stale = Number.isFinite(staleWhileRevalidate) ? Math.floor(staleWhileRevalidate) : 0
+  return ["private", `max-age=${Math.min(86_400, Math.floor(maxAge))}`, ...(mustRevalidate ? ["must-revalidate"] : []), ...(stale > 0 ? [`stale-while-revalidate=${stale}`] : [])].join(", ")
 }
 
 function respondWith({ answer, phases }: Timed): HttpServerResponse.HttpServerResponse {

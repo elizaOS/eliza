@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { cacheControlOf } from "../src/services/maps.vibe"
+
+it("No tile cache lifetime is written that is not whole seconds", () => {
+  assert.strictEqual(cacheControlOf({ maxAge: Number.NaN, staleWhileRevalidate: 0, mustRevalidate: false } as never), "no-store")
+  assert.strictEqual(cacheControlOf({ maxAge: -5, staleWhileRevalidate: 0, mustRevalidate: false } as never), "no-store")
+  assert.strictEqual(cacheControlOf({ maxAge: 90.9, staleWhileRevalidate: 30.5, mustRevalidate: true } as never), "private, max-age=90, must-revalidate, stale-while-revalidate=30")
+  assert.strictEqual(cacheControlOf({ maxAge: 999_999, staleWhileRevalidate: Number.NaN, mustRevalidate: false } as never), "private, max-age=86400")
+})
