@@ -268,6 +268,21 @@ function readAction(notes: NotesCollection): Action[] {
       run: effect (params, message) => {
         const range = params.dateRange
         const latestBy = params.latestBy
+        const unreadableRange = range !== undefined && (typeof range !== "object" || range === null || Array.isArray(range)
+          || !("field" in range) || (range.field !== "createdAt" && range.field !== "updatedAt")
+          || ("start" in range && range.start !== undefined && typeof range.start !== "string")
+          || ("end" in range && range.end !== undefined && typeof range.end !== "string")
+          || Object.keys(range as Record<string, unknown>).some((key) => key !== "field" && key !== "start" && key !== "end"))
+        if ((params.content !== undefined && typeof params.content !== "string")
+          || (params.noteId !== undefined && typeof params.noteId !== "string")
+          || (latestBy !== undefined && latestBy !== "createdAt" && latestBy !== "updatedAt")
+          || unreadableRange) {
+          return {
+            success: false,
+            text: "The NOTES_LIST filter could not be read, so no notes were listed. Supply content and noteId as text, latestBy as createdAt or updatedAt, and dateRange as {field, start?, end?} with offset instants.",
+            data: { code: "NOTES_VALIDATION_FAILED" },
+          }
+        }
         const content = text(params, "content")
         const noteId = text(params, "noteId")
         const query: NotesQuery = {
