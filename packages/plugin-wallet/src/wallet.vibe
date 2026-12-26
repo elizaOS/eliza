@@ -808,6 +808,7 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
   const { ensureSpendFits, spendRoom, admitAutonomousTrade } = walletSpend(base)
 
   effect function quote(input: WalletTransferInput) {
+    return try turn(effect {
     const state = try serving()
     const net = try planOf(input.family)
     const { address } = try heldAccount(state, net.family, input.account)
@@ -817,9 +818,11 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
       try ensureSpendFits(state, net, assetId(terms.facts.asset), terms.transfer.atomicUnits, input.service ?? defaultService, try Clock.currentTimeMillis)
       return quoteOf(net, chain.account, terms, try priced(net, chain, terms))
     }, sync(() => chain.close()))
+    })
   }
 
   effect function ask(input: WalletTransferInput, asker: Asker) {
+    return try turn(effect {
     const state = try serving()
     const net = try planOf(input.family)
     const { address } = try heldAccount(state, net.family, input.account)
@@ -833,6 +836,7 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
     if (kept === undefined) throw new WalletRefused({ reason: "The wallet request could not be recorded." })
     if (input.service !== undefined && input.service.trim() !== "") requestServices.set(kept.id, input.service.trim())
     return { request: rowOf(kept, state), accepted: after }
+    })
   }
 
   effect function intentOf(request: TransferRequest, chainId: string) {
@@ -988,7 +992,7 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
 }
 
 function walletJournal(base: WalletCustody, journalEntry: ReturnType<typeof walletDesk>["journalEntry"]) {
-  const { host, journal, custody, desk, serving, statusOf, reader, read, heldAccount, present, planOf } = base
+  const { host, journal, custody, desk, serving, statusOf, reader, read, heldAccount, present, planOf, turn } = base
 
   effect function settle(operation: HeldOperation): HeldOperation!(WalletRefused | WalletUnreachable) {
     const family = families.find((candidate) => familyNames[candidate] === operation.family)
@@ -1040,6 +1044,7 @@ function walletJournal(base: WalletCustody, journalEntry: ReturnType<typeof wall
   }
 
   effect function holdings(selected?: HoldingsScope): WalletHoldings!(WalletRefused | WalletUnreachable) {
+    return try turn(effect {
     const state = try serving()
     if (selected !== undefined) {
       try present()
@@ -1061,6 +1066,7 @@ function walletJournal(base: WalletCustody, journalEntry: ReturnType<typeof wall
     read.at = now
     read.holdings = found
     return found
+    })
   }
 
   effect function context() {

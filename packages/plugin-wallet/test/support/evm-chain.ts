@@ -20,6 +20,7 @@ export interface Chain {
   gateway: Gateway;
   automine: boolean;
   symbolEncoding: "string" | "bytes32";
+  viewGate: Promise<void> | undefined;
   readonly sent: string[];
   readonly refusals: string[];
   /** @throws {never} */
@@ -185,9 +186,10 @@ export async function startChain(chainId = 31337n): Promise<Chain> {
   const server: Server = createServer((request, response) => {
     let body = "";
     request.on("data", (chunk: Buffer) => { body += chunk.toString("utf8"); });
-    request.on("end", () => {
+    request.on("end", () => { void (async () => {
       const parsed: unknown = JSON.parse(body);
       const calls = (Array.isArray(parsed) ? parsed : [parsed]) as Call[];
+      if (state.viewGate !== undefined && calls.some((call) => call.method === "eth_call")) await state.viewGate;
       const replies: object[] = [];
       for (const call of calls) {
         const answer = relay(call);
@@ -199,7 +201,7 @@ export async function startChain(chainId = 31337n): Promise<Chain> {
       }
       response.setHeader("content-type", "application/json");
       response.end(JSON.stringify(Array.isArray(parsed) ? replies : replies[0]));
-    });
+    })(); });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
   const state: Chain = {
@@ -209,6 +211,7 @@ export async function startChain(chainId = 31337n): Promise<Chain> {
     gateway: "pass",
     automine: true,
     symbolEncoding: "string",
+    viewGate: undefined,
     sent: [],
     refusals,
     fund: (address, wei) => { balances.set(address.toLowerCase(), balance(address) + wei); },
