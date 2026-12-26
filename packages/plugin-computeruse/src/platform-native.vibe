@@ -401,6 +401,30 @@ module node {
     return undefined
   }
 
+  const HTTP_JSON_MAX_BYTES = 64 * 1024 * 1024
+
+  async function readBoundedHttpText(response: Response): Promise<string> {
+    const reader = response.body?.getReader()
+    if (reader === undefined) return ""
+    const decoder = new TextDecoder()
+    let bytes = 0
+    let text = ""
+    try {
+      for (;;) {
+        const chunk = await reader.read()
+        if (chunk.done) return text + decoder.decode()
+        bytes += chunk.value.byteLength
+        if (bytes > HTTP_JSON_MAX_BYTES) {
+          await reader.cancel().catch(() => undefined)
+          throw new Error("HTTP JSON response exceeded the allowed size")
+        }
+        text += decoder.decode(chunk.value, { stream: true })
+      }
+    } finally {
+      reader.releaseLock()
+    }
+  }
+
   export async function fetchJsonOverHttp(
     url: string,
     options: { readonly method?: string; readonly body?: string; readonly headers?: Record<string, string> } = {},
@@ -410,7 +434,7 @@ module node {
       headers: options.headers,
       body: options.body,
     })
-    const text = await response.text()
+    const text = await readBoundedHttpText(response)
     let body: unknown
     try {
       body = JSON.parse(text)
