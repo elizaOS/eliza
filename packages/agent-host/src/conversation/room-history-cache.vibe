@@ -46,9 +46,23 @@ export class AdapterRoomHistoryCache {
       const oldest = this.rooms.keys().next().value
       if (oldest !== undefined) this.rooms.delete(oldest)
     }
+    const seen = new Set<string>()
+    const stored = [...recent]
+      .filter((memory) => memory.roomId === undefined || String(memory.roomId) === key)
+      .sort(compareDesc)
+      .filter((memory) => {
+        if (memory.id === undefined) return true
+        const id = String(memory.id)
+        if (seen.has(id)) return false
+        seen.add(id)
+        return true
+      })
+      .slice(0, limit)
     this.rooms.set(key, {
-      recent: [...recent],
-      totalCount: totalCount ?? (recent.length < limit ? recent.length : undefined),
+      recent: stored,
+      totalCount: totalCount !== undefined && Number.isSafeInteger(totalCount) && totalCount >= stored.length
+        ? totalCount
+        : recent.length < limit ? stored.length : undefined,
       limit,
     })
   }

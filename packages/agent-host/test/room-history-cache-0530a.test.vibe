@@ -1,0 +1,37 @@
+// spec/agent/conversation/planning.md, "The model reads what was said in the conversation, in a window taken once for the whole turn"
+import { assert, it } from "@effect/vitest"
+import type { Memory, UUID } from "@elizaos/core"
+import { AdapterRoomHistoryCache } from "../src/conversation/room-history-cache.vibe"
+
+const room = "11111111-1111-4111-8111-111111111111" as UUID
+const otherRoom = "22222222-2222-4222-8222-222222222222" as UUID
+const memory = (id: string, createdAt: number, roomId: UUID = room): Memory =>
+  ({ id, roomId, createdAt, content: {} }) as unknown as Memory
+
+it('a put snapshot is stored as the newest window of its own room (spec/agent/conversation/planning.md, "The model reads what was said in the conversation, in a window taken once for the whole turn")', () => {
+  const cache = new AdapterRoomHistoryCache()
+  cache.put(room, 3, [
+    memory("old", 1),
+    memory("new", 3),
+    memory("new", 3),
+    memory("other", 2, otherRoom),
+    memory("mid", 2),
+  ], 2)
+  const held = cache.get(room, 3)
+  assert.deepStrictEqual(held?.recent.map((entry) => entry.id), ["new", "mid", "old"])
+  assert.strictEqual(held?.totalCount, undefined)
+})
+
+it('an incoherent total count is not kept over the stored window (spec/agent/conversation/planning.md, "The model reads what was said in the conversation, in a window taken once for the whole turn")', () => {
+  for (const totalCount of [Number.NaN, -1, 1.5, 1]) {
+    const cache = new AdapterRoomHistoryCache()
+    cache.put(room, 3, [memory("a", 2), memory("b", 1)], totalCount)
+    assert.strictEqual(cache.get(room, 3)?.totalCount, 2)
+  }
+  const cache = new AdapterRoomHistoryCache()
+  cache.put(room, 3, [memory("a", 2), memory("b", 1)], 7)
+  cache.appendInserted([memory("c", 3)])
+  const held = cache.get(room, 3)
+  assert.deepStrictEqual(held?.recent.map((entry) => entry.id), ["c", "a", "b"])
+  assert.strictEqual(held?.totalCount, 8)
+})
