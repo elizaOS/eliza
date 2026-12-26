@@ -1248,3 +1248,25 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
     })
   })
 })
+
+describe("Discord attachment cache eviction", () => {
+  it.effect("Keeps a recently read attachment when the cache evicts its oldest entry (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", effect () => {
+    const manager = new AttachmentManager({} as never)
+    const attachment = (id: string) => ({ id, url: `https://example.com/${id}.bin`, size: 10, contentType: "application/octet-stream", name: `${id}.bin` }) as never
+    const first = try promise(() => manager.processAttachment(attachment("att-0")))
+    const second = try promise(() => manager.processAttachment(attachment("att-1")))
+    for (let index = 2; index < 64; index += 1) {
+      try promise(() => manager.processAttachment(attachment(`att-${index}`)))
+    }
+    const reread = try promise(() => manager.processAttachment(attachment("att-0")))
+    try promise(() => manager.processAttachment(attachment("att-64")))
+    const kept = try promise(() => manager.processAttachment(attachment("att-0")))
+    const evicted = try promise(() => manager.processAttachment(attachment("att-1")))
+    try Effect.try(() => {
+      assert.strictEqual(reread, first)
+      assert.strictEqual(kept, first)
+      assert.notStrictEqual(evicted, second)
+      assert.strictEqual(evicted?.title, "att-1.bin")
+    })
+  })
+})
