@@ -288,6 +288,7 @@ module node {
 
   export class PtySessionStore {
     private readonly sessions = new Map<string, LiveSession>()
+    private readonly stopping = new Map<string, { by: StoreDriver; promise: Promise<PoolProof<"stopPoolSession">> }>()
     private resolvedSpawn: PtySpawn | null = null
     private poolState: PtyPool
     private readonly scheduleTimer: (delayMs: number, run: () => void) => PtyTimerHandle
@@ -497,7 +498,34 @@ module node {
       return this.waitForExit(session, STOP_FORCE_WAIT_MS)
     }
 
-    async stop(sessionId: string, by: StoreDriver): Promise<PoolProof<"stopPoolSession">> {
+    stop(sessionId: string, by: StoreDriver): Promise<PoolProof<"stopPoolSession">> {
+      const inFlight = this.stopping.get(sessionId)
+      if (inFlight) {
+        if (inFlight.by === by) return inFlight.promise
+        // A different driver is authorized before it may share the result:
+        // probe the pool policy for this driver without settling it (the
+        // entry is still present while the stop is in flight, and
+        // killSucceeded only stands in for the in-flight kill, whose real
+        // outcome still decides success or this caller's own retry). An
+        // unauthorized driver is refused here instead of receiving the
+        // in-flight stop's proof unchecked.
+        const authorized = Exit.isSuccess(
+          Effect.runSyncExit(apply(this.poolState, { type: "stopPoolSession", sessionId, killSucceeded: true }, by)),
+        )
+        if (!authorized) return Promise.reject(stopFailed(sessionId, this.sessions.get(sessionId)?.info.pid))
+        // Once that stop succeeds the session is gone, so recursing would
+        // throw sessionNotFound for a session that did stop; only a failed
+        // stop is retried, by this caller under its own driver.
+        return inFlight.promise.catch(() => this.stop(sessionId, by))
+      }
+      const promise = this.stopOnce(sessionId, by).finally(() => {
+        if (this.stopping.get(sessionId)?.promise === promise) this.stopping.delete(sessionId)
+      })
+      this.stopping.set(sessionId, { by, promise })
+      return promise
+    }
+
+    private async stopOnce(sessionId: string, by: StoreDriver): Promise<PoolProof<"stopPoolSession">> {
       const session = this.sessions.get(sessionId)
       if (!session) throw sessionNotFound(sessionId)
       const killSucceeded = session.info.exited || (await this.terminate(sessionId, session))
