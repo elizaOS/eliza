@@ -51,9 +51,13 @@ function splitOnSeparator(text: string, separator: string, keepSeparator: boolea
   return splits.filter((s) => s !== "")
 }
 
+export function chunkWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 function joinDocs(docs: string[], separator: string): string | null {
   const joined = docs.join(separator).trim()
-  return joined === "" ? null : joined
+  return chunkWritten(joined) ? joined : null
 }
 
 function warnOversized(size: number, settings: SplitterSettings): void {
