@@ -44,6 +44,10 @@ const givenFlag = (value: MaybeFlag) => (value.tag === "SomeFlag" ? value.given 
 
 const pad = (value: number) => String(value).padStart(2, "0")
 
+const latinLetters: Readonly<Record<string, string>> = { "æ": "ae", "œ": "oe", "ø": "o", "ß": "ss", "ł": "l", "đ": "d", "ð": "d", "þ": "th", "ħ": "h", "ŋ": "n" }
+const latinFolded = (text: string) => text.normalize("NFKD").replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, "$1").normalize("NFKC").toLowerCase().replace(/[æœøßłđðþħŋ]/gu, (letter) => latinLetters[letter] ?? letter)
+const foldedLabel = (text: string) => latinFolded(text).trim()
+
 function hourMinute(hour: number, minute: number): string {
   return `${hour % 12 === 0 ? 12 : hour % 12}:${pad(minute)} ${hour >= 12 ? "PM" : "AM"}`
 }
@@ -94,9 +98,14 @@ function alarmTarget(alarms: readonly Alarm[], target: AlarmTarget, op: AlarmOp)
   const minute = givenInt(target.minute)
   if (hour === undefined && minute !== undefined) return undefined
   if (label !== undefined || hour !== undefined) {
-    const named = alarms.filter((alarm) => (label === undefined || alarm.label.toLowerCase() === label)
-      && (hour === undefined || (alarm.hour === hour && alarm.minute === (minute ?? 0))))
-    return named.length === 1 ? named[0] : undefined
+    const atTime = (alarm: Alarm) => hour === undefined || (alarm.hour === hour && alarm.minute === (minute ?? 0))
+    const named = alarms.filter((alarm) => (label === undefined || alarm.label.toLowerCase() === label) && atTime(alarm))
+    if (named.length > 0) return named.length === 1 ? named[0] : undefined
+    if (label === undefined) return undefined
+    const folded = foldedLabel(label)
+    if (folded === "") return undefined
+    const foldedNamed = alarms.filter((alarm) => foldedLabel(alarm.label) === folded && atTime(alarm))
+    return foldedNamed.length === 1 ? foldedNamed[0] : undefined
   }
   const ringing = alarms.filter((alarm) => alarm.phase === "Ringing")
   if ((op === "snooze" || op === "dismiss") && ringing.length === 1) return ringing[0]
@@ -118,7 +127,11 @@ function timerTarget(timers: readonly Timer[], target: TimerTarget, op: TimerOp)
   const label = givenText(target.label)?.toLowerCase()
   if (label !== undefined) {
     const named = timers.filter((timer) => live(timer) && timer.label.toLowerCase() === label)
-    return named.length === 1 ? named[0] : undefined
+    if (named.length > 0) return named.length === 1 ? named[0] : undefined
+    const folded = foldedLabel(label)
+    if (folded === "") return undefined
+    const foldedNamed = timers.filter((timer) => live(timer) && foldedLabel(timer.label) === folded)
+    return foldedNamed.length === 1 ? foldedNamed[0] : undefined
   }
   const ringing = timers.filter((timer) => timer.status === "Ringing")
   if (op === "dismiss" && ringing.length === 1) return ringing[0]
