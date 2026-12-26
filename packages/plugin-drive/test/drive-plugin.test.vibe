@@ -228,11 +228,12 @@ function createFakeDriveServer() {
       return { kind: "answered", status: 200, body: { files: state.files.slice(0, size), nextPageToken: null, incompleteSearch: false } }
     }
     if (req.path.startsWith("/api/v1/eliza/google/drive/files/file_4/content")) {
-      const encoded = btoa(state.plainTextBody)
+      const rangedBody = state.plainTextBody.slice(0, 65536)
+      const encoded = btoa(rangedBody)
       return {
         kind: "answered",
         status: 200,
-        body: { fileId: "file_4", mimeType: DRIVE_MIME_TYPES.plainText, size: state.plainTextBody.length, totalBytes: state.plainTextBody.length, rangeStart: 0, rangeEnd: 65535, partial: true, dataBase64: encoded, sha256: "b".repeat(64) },
+        body: { fileId: "file_4", mimeType: DRIVE_MIME_TYPES.plainText, size: rangedBody.length, totalBytes: state.plainTextBody.length, rangeStart: 0, rangeEnd: 65535, partial: true, dataBase64: encoded, sha256: "b".repeat(64) },
       }
     }
     if (req.path.startsWith("/api/v1/eliza/google/drive/files/file_5?") && req.method === "GET") {
@@ -400,6 +401,7 @@ it.effect(`Drive reads forward Range header, short-circuit 0-byte text files, en
   assert.include(readRes?.text ?? "", "<<<UNTRUSTED_DRIVE_DATA")
   assert.include(readRes?.text ?? "", "<<<END_UNTRUSTED_DRIVE_DATA>>>")
   assert.equal(readRes?.data?.truncated, true)
+  assert.include(readRes?.text ?? "", "[truncated to 64 KiB cap]")
   const contentCall = server.state.calls.find((c) => c.path.includes("/files/file_4/content"))
   assert.isDefined(contentCall)
   assert.equal(contentCall?.range, "bytes=0-65535")

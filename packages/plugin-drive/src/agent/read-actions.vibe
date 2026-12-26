@@ -211,7 +211,7 @@ async function handleReadFileBody(
     if (isReadableTextMime(file.mimeType)) {
       if (file.size === 0) return { file, bodyText: "", revisionId: file.headRevisionId ?? "" }
       const binary = try client.getFileContent(file.id, { acknowledgeAbuse: false, rangeStart: 0, rangeEnd: maxBytes - 1, previewKind: "agent_text" }, scope)
-      return { file, bodyText: decodeBase64Utf8(binary.dataBase64), revisionId: file.headRevisionId ?? "" }
+      return { file, bodyText: decodeBase64Utf8(binary.dataBase64), revisionId: file.headRevisionId ?? "", sourceTruncated: binary.partial }
     }
     return {
       file,
@@ -222,7 +222,8 @@ async function handleReadFileBody(
   if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
   if (outcome.kind === "failed") return refusedFromReadFailure("read_file", outcome.error)
   const { file, bodyText, revisionId } = outcome.value
-  const framed = wrapUntrustedDriveData(`file:${file.id}:${file.name}`, bodyText, maxBytes)
+  const sourceTruncated = "sourceTruncated" in outcome.value && outcome.value.sourceTruncated === true
+  const framed = wrapUntrustedDriveData(`file:${file.id}:${file.name}`, bodyText, maxBytes, sourceTruncated)
   return {
     text: framed.text,
     data: {
