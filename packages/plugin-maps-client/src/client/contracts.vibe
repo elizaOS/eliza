@@ -23,7 +23,19 @@ const Text = (limit: number) => Schema.String.check(Schema.makeFilter((value: st
 }))
 const Between = (minimum: number, maximum: number) => Schema.Finite.check(Schema.isBetween({ minimum, maximum }))
 const Meters = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
-const Instant = Text(40).check(Schema.makeFilter((value: string) => Number.isFinite(Date.parse(value)), { arbitraryConstraint: { patterns: [isoInstant] } }))
+const instantValue = (value: string): boolean => {
+  // An instant must be written as one, with its offset, and must name a day
+  // that exists: Date.parse alone rolls 2026-02-30 into March and reads an
+  // offset-less time in the device zone, shifting the ride shown.
+  const parts = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.exec(value)
+  if (parts === null || !Number.isFinite(Date.parse(value))) return false
+  const [year, month, day, hour, minute, second] = parts.slice(1).map(Number)
+  if (hour > 23 || minute > 59 || second > 59) return false
+  const calendar = new Date(0)
+  calendar.setUTCFullYear(year, month - 1, day)
+  return calendar.getUTCFullYear() === year && calendar.getUTCMonth() === month - 1 && calendar.getUTCDate() === day
+}
+const Instant = Text(40).check(Schema.makeFilter(instantValue, { arbitraryConstraint: { patterns: [isoInstant] } }))
 
 export const travelModes = ["drive", "walk", "bicycle", "transit"] as const
 export const TravelMode = Schema.Literals(travelModes)
@@ -68,7 +80,7 @@ const PlaceWire = Schema.Struct({
   coordinate: Coordinate,
   address: Schema.optionalKey(Text(1000)),
   website: Schema.optionalKey(Schema.String.check(Schema.makeFilter(webAddress))),
-  phone: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[+0-9() .-]{3,80}$/))),
+  phone: Schema.optionalKey(Schema.String.check(Schema.makeFilter((value: string) => /^\+?[0-9() .-]{3,80}$/.test(value) && (value.match(/[0-9]/g) ?? []).length >= 3))),
   openingHours: Schema.optionalKey(Text(255)),
   categories: Schema.optionalKey(Schema.Array(Schema.Unknown)),
   attribution: Text(2000),
@@ -100,7 +112,8 @@ export const TransitDetails = Schema.Struct({
   arrivalTime: Schema.optionalKey(Instant),
   stopCount: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   color: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^#[0-9a-fA-F]{6}$/))),
-})
+}).check(Schema.makeFilter((ride: { readonly departureTime?: string; readonly arrivalTime?: string }) =>
+  ride.departureTime === undefined || ride.arrivalTime === undefined || Date.parse(ride.arrivalTime) >= Date.parse(ride.departureTime)))
 export type TransitDetails = typeof TransitDetails.Type
 
 export const RouteStep = Schema.Struct({

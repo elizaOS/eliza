@@ -1,0 +1,55 @@
+import { assert, describe, it } from "@effect/vitest"
+import { place, transitDetails } from "../src/client/contracts.vibe"
+
+const ride = (over: Partial<{ departureTime: string; arrivalTime: string }>) => ({
+  line: "L1",
+  vehicle: "train",
+  departureStop: "Central",
+  arrivalStop: "Harbour",
+  ...over,
+})
+const placeWithPhone = (phone: string) => ({
+  providerId: "openstreetmap",
+  id: "node/1",
+  name: "Ferry Building",
+  coordinate: { latitude: 37.7955, longitude: -122.3937 },
+  phone,
+  attribution: "OpenStreetMap contributors",
+  fetchedAt: 1700000000000,
+})
+
+describe("maps provider-response validation", () => {
+  it.effect("refuses transit instants that are not instants, and rides that arrive before they leave", effect () => {
+    const refused = [
+      ride({ departureTime: "2026-02-30T12:00:00Z" }),
+      ride({ departureTime: "March 9, 2026" }),
+      ride({ departureTime: "2026-03-09 12:00" }),
+      ride({ departureTime: "2026-03-09T13:00:00Z", arrivalTime: "2026-03-09T12:00:00Z" }),
+    ]
+    for (const bad of refused) {
+      const exit = try Effect.exit(transitDetails(bad))
+      try Effect.try(() => assert.strictEqual(exit._tag, "Failure"))
+    }
+    const accepted = [
+      ride({ departureTime: "2026-03-09T12:00:00Z", arrivalTime: "2026-03-09T12:00:00Z" }),
+      ride({ departureTime: "2026-03-09T12:00:00+07:00", arrivalTime: "2026-03-09T13:00:00+07:00" }),
+      ride({ departureTime: "2028-02-29T12:00:00Z" }),
+      ride({}),
+    ]
+    for (const good of accepted) {
+      const exit = try Effect.exit(transitDetails(good))
+      try Effect.try(() => assert.strictEqual(exit._tag, "Success"))
+    }
+  })
+
+  it.live("refuses a place phone with no number in it", effect () => {
+    for (const bad of ["---", "...", "12+34", "++1"]) {
+      const exit = try Effect.exit(place(placeWithPhone(bad)))
+      try Effect.try(() => assert.strictEqual(exit._tag, "Failure"))
+    }
+    for (const good of ["+1 415 555-0199", "(415) 555-0199"]) {
+      const exit = try Effect.exit(place(placeWithPhone(good)))
+      try Effect.try(() => assert.strictEqual(exit._tag, "Success"))
+    }
+  })
+})
