@@ -1,0 +1,82 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+
+const INVISIBLE = /[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0]/gu
+export const PRIORITY_VALUES = ["none", "low", "medium", "high", "urgent"] as const
+export type PriorityValue = (typeof PRIORITY_VALUES)[number]
+const LEVEL_SPELLINGS: Readonly<Record<PriorityValue, readonly string[]>> = {
+  none: ["none"],
+  low: ["low"],
+  medium: ["medium", "normal"],
+  high: ["high"],
+  urgent: ["urgent", "critical"],
+}
+const ALIASES: Readonly<Record<string, PriorityValue>> = {
+  none: "none", "no priority": "none", nopriority: "none", unset: "none",
+  "not set": "none", "no urgency": "none", nourgency: "none",
+  low: "low", lower: "low", lowest: "low", minor: "low",
+  "low priority": "low", lowpriority: "low", "low urgency": "low",
+  medium: "medium", med: "medium", mid: "medium", moderate: "medium",
+  normal: "medium", regular: "medium", standard: "medium", ordinary: "medium",
+  "medium priority": "medium", mediumpriority: "medium",
+  "normal priority": "medium", normalpriority: "medium",
+  "medium urgency": "medium", "normal urgency": "medium",
+  high: "high", higher: "high", important: "high",
+  elevated: "high", "high priority": "high", highpriority: "high",
+  "high urgency": "high",
+  urgent: "urgent", urgently: "urgent", critical: "urgent", crit: "urgent",
+  asap: "urgent", emergency: "urgent", pressing: "urgent",
+  "urgent priority": "urgent", urgentpriority: "urgent",
+  "critical priority": "urgent", criticalpriority: "urgent",
+  "urgent urgency": "urgent", "critical urgency": "urgent",
+  highest: "urgent", top: "urgent", maximum: "urgent", max: "urgent",
+  p0: "urgent", p1: "high", p2: "medium", p3: "low", p4: "low",
+}
+function cleaned(value: string): string {
+  return value
+    .normalize("NFKC")
+    .replace(INVISIBLE, "")
+    .replace(/[’‘]/gu, "'")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .replace(/^(['"])(.*)\1$/u, "$2")
+    .trim()
+    .replace(/[,;.!]$/u, "")
+    .trim()
+    .toLowerCase()
+    .replace(/['.]/gu, "")
+    .replace(/[-_/]+/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .replace(/^(?:priority|urgency)[:\s]+/u, "")
+    .trim()
+}
+function own<T>(table: Readonly<Record<string, T>>, key: string): T | undefined {
+  return Object.hasOwn(table, key) ? table[key] : undefined
+}
+export function parsePriorityValue(
+  value: unknown,
+  allowed?: readonly string[],
+): string | undefined {
+  if (typeof value !== "string") return undefined
+  let key = cleaned(value)
+  let level = own(ALIASES, key)
+  if (level === undefined) {
+    for (const suffix of [" priority", " urgency", "priority", "urgency"]) {
+      if (!key.endsWith(suffix)) continue
+      level = own(ALIASES, key.slice(0, -suffix.length))
+      if (level !== undefined) break
+    }
+  }
+  if (level === undefined) return undefined
+  if (allowed === undefined) return level
+  const spelling = LEVEL_SPELLINGS[level].find((choice) => allowed.includes(choice))
+  if (spelling !== undefined) return spelling
+  if (level === "urgent" && allowed.includes("high")) return "high"
+  return undefined
+}
+export function normalizePriorityValue(
+  value: unknown,
+  allowed?: readonly string[],
+): string | undefined {
+  return parsePriorityValue(value, allowed)
+}
