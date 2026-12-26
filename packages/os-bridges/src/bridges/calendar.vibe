@@ -28,6 +28,8 @@ import {
 import type { DeletionClock } from "../../gen/os__android__deletionWindow.ts"
 export { readRange } from "../../gen/os__android__calendar.effect.vibe"
 import { nativeReply, settled } from "./bridge.vibe"
+import { readCalendarReplyWords, readCalendarWord } from "./calendar-words.vibe"
+export { readCalendarReplyWords, readCalendarWord }
 import { rendererDeletionClock } from "./deletion-window.vibe"
 import type {
   AndroidCalendarDeletionScope,
@@ -146,6 +148,10 @@ const Dispatched = Schema.Union([
   Schema.Struct({ status: Schema.Literals(["permission-required", "conflict", "unknown"]) }),
 ])
 
+effect function calendarReply<A>(plugin: string, method: string, shape: Schema.ConstraintDecoder<A>, call: () => Promise<unknown>) {
+  return try nativeReply(plugin, method, shape, () => call().then(readCalendarReplyWords))
+}
+
 const HELD: HostFacts = { foreground: true, unlocked: true, focused: true, granted: true, featurePresent: true }
 const UNANSWERED: Readback = { parentAfter: "ParentLive", fieldsMatch: false, exclusionExact: false, cancelledAtStart: 0, instanceRemains: true }
 const FIELDS_READ_BACK: Readback = { parentAfter: "ParentLive", fieldsMatch: true, exclusionExact: false, cancelledAtStart: 0, instanceRemains: false }
@@ -241,7 +247,7 @@ effect function keepRow(session: Session, changed: boolean, update: Partial<RowF
 }
 
 effect function inspectUpdate(session: Session) {
-  const reply = try nativeReply(session.name, "inspect", Inspected, () => session.plugin.inspect(selection(session)))
+  const reply = try calendarReply(session.name, "inspect", Inspected, () => session.plugin.inspect(selection(session)))
   if (reply.status === "permission-required" || reply.status === "unavailable") throw refusal("inspect", reply.status)
   if (reply.status === "ready") try keepRow(session, revised(session, reply.revision), { writable: true, recurrence: "OneOff", plainLocal: true })
   if (reply.status === "external") try keepRow(session, false, { plainLocal: false })
@@ -254,7 +260,7 @@ effect function inspectUpdate(session: Session) {
 }
 
 effect function confirmUpdate(session: Session, evidence: TicketEvidence) {
-  const reply = try nativeReply(session.name, "inspect", Inspected, () => session.plugin.inspect(selection(session)))
+  const reply = try calendarReply(session.name, "inspect", Inspected, () => session.plugin.inspect(selection(session)))
   if (reply.status === "permission-required" || reply.status === "unavailable") return factsOf(reply.status)
   if (reply.status === "ready") try keepRow(session, revised(session, reply.revision) || reply.revision !== evidence.revision, {})
   if (reply.status === "external") try keepRow(session, false, { plainLocal: false })
@@ -274,7 +280,7 @@ effect function save(session: Session, ticket: CalendarTicket, fields: AndroidCa
   const written = { title: fields.title.trim(), body: fields.body ?? "", location: fields.location ?? "", begin: fields.begin, end: fields.end }
   uninterruptible {
     const answer = exactRow(current.row, reviewRevision(current.review), "UpdateFields")
-      ? try exit(nativeReply(session.name, "save", Saved, () =>
+      ? try exit(calendarReply(session.name, "save", Saved, () =>
           session.plugin.save({ ...written, id: session.id, calendarId: session.calendarId, expected: { ...session.expected, revision: evidence.revision } })))
       : undefined
     const reply = answer !== undefined && Exit.isSuccess(answer) ? answer.value : undefined
@@ -295,7 +301,7 @@ effect function save(session: Session, ticket: CalendarTicket, fields: AndroidCa
 }
 
 effect function inspectDeletion(session: Session, scope: AndroidCalendarDeletionScope | undefined) {
-  const reply = try nativeReply(session.name, "inspectDeletion", DeletionInspected, () =>
+  const reply = try calendarReply(session.name, "inspectDeletion", DeletionInspected, () =>
     session.plugin.inspectDeletion({ ...selection(session), ...(scope === undefined ? {} : { scope }) }))
   if (reply.status === "permission-required" || reply.status === "unavailable") throw refusal("inspectDeletion", reply.status)
   if (reply.status === "conflict") try keepRow(session, false, { kept: false })
@@ -318,7 +324,7 @@ effect function inspectDeletion(session: Session, scope: AndroidCalendarDeletion
 }
 
 effect function confirmDeletion(session: Session, evidence: TicketEvidence) {
-  const reply = try nativeReply(session.name, "inspectDeletion", DeletionInspected, () =>
+  const reply = try calendarReply(session.name, "inspectDeletion", DeletionInspected, () =>
     session.plugin.inspectDeletion({ ...selection(session), ...(evidence.scope === undefined ? {} : { scope: evidence.scope }) }))
   if (reply.status === "permission-required" || reply.status === "unavailable") return { facts: factsOf(reply.status), current: true }
   if (reply.status !== "ready") {
@@ -375,13 +381,13 @@ effect function dispatchDeletion(session: Session) {
   if (target === undefined || !stagedClaim(before.deletion, later, "ClaimDispatch")) {
     throw new CalendarNotAllowed({ action: "dispatchDeletion", state: before })
   }
-  const permission = try nativeReply(session.name, "checkPermissions", Permissions, () => session.plugin.checkPermissions())
+  const permission = try calendarReply(session.name, "checkPermissions", Permissions, () => session.plugin.checkPermissions())
   const facts: HostFacts = { foreground: false, unlocked: false, focused: false, granted: permission.calendar === "granted", featurePresent: true }
   const admission = admitCall("PluginRegistered", dispatchCall, facts)
   if (admission !== "CallAdmitted") throw new CalendarRefused({ method: "dispatchDeletion", admission })
   if (!canDispatchDeletion(before, later, facts)) throw new CalendarNotAllowed({ action: "dispatchDeletion", state: before })
   uninterruptible {
-    const answer = try exit(nativeReply(session.name, "dispatchDeletion", Dispatched, () => session.plugin.dispatchDeletion(target)))
+    const answer = try exit(calendarReply(session.name, "dispatchDeletion", Dispatched, () => session.plugin.dispatchDeletion(target)))
     const reply = Exit.isSuccess(answer) ? answer.value : undefined
     if (reply?.status === "permission-required") throw new CalendarRefused({ method: "dispatchDeletion", admission: "PermissionRequired" })
     if (reply?.status === "conflict") try keepRow(session, true, {})
@@ -401,7 +407,7 @@ effect function dispatchDeletion(session: Session) {
 
 effect function openEditor(session: Session) {
   const { begin, end } = session.expected
-  const opened = try isSuccess(nativeReply(session.name, "open", Opened, () => session.plugin.open({ id: session.id, begin, end })))
+  const opened = try isSuccess(calendarReply(session.name, "open", Opened, () => session.plugin.open({ id: session.id, begin, end })))
   const handoff: HandoffOutcome = opened ? "Opened" : "Refused"
   try orDie(session.edit.send({ type: "openEditor", handoff }))
   return handoff
@@ -410,7 +416,7 @@ effect function openEditor(session: Session) {
 effect function refresh(session: Session) {
   const { begin } = session.expected
   const end = Math.min(Math.max(session.expected.end, begin + 1), begin + maxReadSpanMs)
-  const answer = try exit(nativeReply(session.name, "list", Listing, () => session.plugin.list({ begin, end })))
+  const answer = try exit(calendarReply(session.name, "list", Listing, () => session.plugin.list({ begin, end })))
   const listing = Exit.isSuccess(answer) && answer.value.status === "ready" ? answer.value : undefined
   const seen = listing !== undefined && listing.events.some((event) => event.id === session.id)
   const complete = listing !== undefined && (!listing.truncated || seen)
@@ -472,17 +478,17 @@ function reviewOf(plugin: AndroidCalendarPlugin, name: string, clock: () => Dele
 
 effect function list(plugin: AndroidCalendarPlugin, name: string, range: CalendarRange) {
   if (!rangeAllowed(range)) throw new InvalidCalendarRange({ begin: range.begin, end: range.end })
-  return try nativeReply(name, "list", Listing, () => plugin.list({ begin: range.begin, end: range.end }))
+  return try calendarReply(name, "list", Listing, () => plugin.list({ begin: range.begin, end: range.end }))
 }
 
 export function calendarClient(options: CalendarClientOptions = {}): CalendarClient {
   const { name = "ElizaCalendar", plugin = calendarPlugin(name), clock = rendererDeletionClock } = options
   return {
-    requestAccess: () => settled(nativeReply(name, "requestAccess", Access, () => plugin.requestAccess())),
+    requestAccess: () => settled(calendarReply(name, "requestAccess", Access, () => plugin.requestAccess())),
     list: (range) => settled(list(plugin, name, range)),
     insertHandoff: (event) =>
       settled(effect {
-        const reply = try nativeReply(name, "insertHandoff", Inserted, () => plugin.insertHandoff({ event }))
+        const reply = try calendarReply(name, "insertHandoff", Inserted, () => plugin.insertHandoff({ event }))
         return { outcome: reply.status === "opened" ? "Opened" : "Refused", reply }
       }),
     review: (pick) => reviewOf(plugin, name, clock, pick),
