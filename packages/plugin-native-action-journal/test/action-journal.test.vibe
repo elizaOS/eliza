@@ -175,3 +175,44 @@ it.effect('A reserved entry can finish directly as cancelled or unknown but neve
     try equal({ prematureSuccess, cancelledTag: cancelled.tag }, { prematureSuccess: "refused", cancelledTag: "Terminal" })
   }
 })
+
+it.effect('A durable entry holding another attempt or another terminal status never acknowledges this applying attempt or receipt (spec/nativeActionJournal/index.md, "Only a reservation starts applying and a terminal receipt cannot change")', effect () => {
+  const durableBase = {
+    scope: sampleReservation.ownerScope,
+    proposalId: sampleReservation.proposalId,
+    operationId: sampleReservation.operationId,
+    operationHash: sampleReservation.operationHash,
+    record: {},
+    createdAt: 1,
+  }
+  const otherAttempt = provide nativeActionJournalMachine() {
+    const { client } = makeFakeJournalClient()
+    const mismatched: ActionJournalClient = {
+      ...client,
+      markApplying: async () => ({ ...durableBase, phase: "applying", attemptId: "attempt-other" } as ActionJournalEntry),
+    }
+    try reserveJournalEntry(sampleReservation, mismatched)
+    const outcome = markJournalEntryApplying("attempt-1", mismatched) catch (error) => error instanceof ActionJournalRefused ? "refused" : "other"
+    return outcome
+  }
+  const otherTerminal = provide nativeActionJournalMachine() {
+    const { client } = makeFakeJournalClient()
+    const mismatched: ActionJournalClient = {
+      ...client,
+      finish: async () => ({ ...durableBase, phase: "terminal", status: "failed", summary: "sha256:sum" } as ActionJournalEntry),
+    }
+    try reserveJournalEntry(sampleReservation, mismatched)
+    try markJournalEntryApplying("attempt-1", mismatched)
+    const outcome = finishJournalEntry({
+      reserved: sampleReservation,
+      terminal: "JournalSucceeded",
+      summaryDigest: "sha256:sum",
+      resultDigest: "sha256:res",
+    }, mismatched) catch (error) => error instanceof ActionJournalRefused ? "refused" : "other"
+    return outcome
+  }
+  try equal({ otherAttempt: try otherAttempt, otherTerminal: try otherTerminal }, {
+    otherAttempt: "refused",
+    otherTerminal: "refused",
+  })
+})
