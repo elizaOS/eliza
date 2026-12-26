@@ -20,6 +20,7 @@ function makePhoneStatus(options: {
   readonly dialerHeld?: boolean
   readonly phoneState?: "granted" | "denied"
   readonly callLog?: "granted" | "denied"
+  readonly noSubscriptions?: boolean
 } = {}): TelephonyStatus {
   const dialerAvailable = options.dialerAvailable ?? true
   const phoneState = options.phoneState ?? "granted"
@@ -42,8 +43,8 @@ function makePhoneStatus(options: {
     },
     defaultDialer: dialerAvailable ? "com.android.dialer" : null,
     defaultSms: "com.android.messaging",
-    subscriptions: phoneState === "granted" ? [{ id: 1, slot: 0, displayName: "SIM 1", carrierName: "Carrier", defaultSms: true, defaultVoice: true }] : null,
-    defaultSmsSubscriptionId: phoneState === "granted" ? 1 : null,
+    subscriptions: options.noSubscriptions === true ? [] : phoneState === "granted" ? [{ id: 1, slot: 0, displayName: "SIM 1", carrierName: "Carrier", defaultSms: true, defaultVoice: true }] : null,
+    defaultSmsSubscriptionId: options.noSubscriptions === true ? null : phoneState === "granted" ? 1 : null,
   }
 }
 
@@ -145,5 +146,26 @@ it.effect('Dialer handoff works without Telecom or call grant, while placing cal
     historyRefusedBadLimit: "ReadCallHistory",
     dialOnlyCalls: { dial: 1, placeCall: 0, listRecentCalls: 0 },
     fullCalls: { dial: 0, placeCall: 0, listRecentCalls: 0 },
+  })
+})
+
+it.effect('A device reporting no subscriptions has no Telecom line to place a call on, while the dialer handoff still works (spec/nativePhone/index.md, "Opening the dialer and placing a call require different authority")', effect () => {
+  const noLine = createFakePhoneBridge(makePhoneStatus({ noSubscriptions: true }))
+
+  const status = try readNativePhoneStatus(noLine.client)
+  const dialAllowed = try openNativePhoneDialer("+14155550199", noLine.client)
+  const callRefusedNoLine = placeNativePhoneCall("+14155550199", noLine.client) catch (error) =>
+    error instanceof NativePhoneRefused ? error.operation : "unexpected"
+
+  try equal({
+    telecomAvailable: status.authority.telecomAvailable,
+    dialStatus: dialAllowed.dialStatus,
+    callRefusedNoLine,
+    calls: noLine.calls,
+  }, {
+    telecomAvailable: false,
+    dialStatus: "DialHandedOff",
+    callRefusedNoLine: "PlaceNativeCall",
+    calls: { dial: 1, placeCall: 0, listRecentCalls: 0 },
   })
 })

@@ -19,7 +19,7 @@ export function phoneAuthorityFromStatus(status: TelephonyStatus, options: Phone
   return {
     supported: status.voiceCapable,
     dialerAvailable: status.roles.dialer.available || status.defaultDialer !== null,
-    telecomAvailable: options.telecomAvailable ?? (status.voiceCapable && status.roles.dialer.held),
+    telecomAvailable: options.telecomAvailable ?? (status.voiceCapable && status.roles.dialer.held && status.subscriptions?.length !== 0),
     callGrant: options.callGrant ?? (status.permissions.phoneState === "granted"),
     historyGrant: status.permissions.callLog === "granted",
     owner: options.owner ?? true,
