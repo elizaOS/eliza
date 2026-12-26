@@ -24,7 +24,7 @@ export function pendingNotes(root: string): { readonly notes: readonly string[] 
   }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(text);
+    parsed = JSON.parse(text.replace(/^\uFEFF/, ""));
   } catch {
     return { unreadable: "it is not valid JSON" };
   }
