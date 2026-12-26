@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { describeCodamaType, normalizeName, normalizeToCodama, solanaText, solanaValue } from "../../targets/solana-idl.ts"
+
+it("A Solana IDL reads past its spelling", () => {
+  assert.strictEqual(solanaText(" pubkey\u2066 "), "pubkey")
+  assert.strictEqual(normalizeName("step\u2069_transferTokens"), "transfer_tokens")
+  assert.strictEqual(describeCodamaType({ kind: "publicKey\u206aTypeNode" } as never), "publicKey")
+  const root = normalizeToCodama({ name: "prog\ufe0fram", instructions: [{ name: "trans\u2066fer", accounts: [], args: [{ name: "amount\u2069", type: "u\u206a64" }, { name: "owner", type: "pub\ufe0fkey" }] }], accounts: [], types: [] })
+  assert.strictEqual(root.program.name, "program")
+  assert.strictEqual(root.program.instructions[0].arguments[0].type.kind, "numberTypeNode")
+  assert.strictEqual(root.program.instructions[0].arguments[1].type.kind, "publicKeyTypeNode")
+  assert.deepStrictEqual(solanaValue({ name: "prog\u2066ram", docs: [" keep\nme\u200d "], default: " padded " }), { name: "program", docs: [" keep\nme\u200d "], default: " padded " })
+  assert.deepStrictEqual(solanaValue({ type: { defined: "Foo\u2069" }, generic: "T\u2069" }), { type: { defined: "Foo" }, generic: "T" })
+  assert.throws(() => solanaValue({ ["a\u2069"]: 1, a: 2 }), /collide after canonicalisation/)
+})
