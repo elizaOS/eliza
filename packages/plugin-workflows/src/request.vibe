@@ -4,6 +4,7 @@ import { readTurnContext } from "@elizaos/agent"
 import { referenceAnswer, resolveWorkflow, searchKeeps, searchScore, type ReferenceOp } from "../gen/workflow__lifecycle.effect.vibe"
 import type { WorkflowRefused, WorkflowService } from "./service/workflows.vibe"
 
+import { compareWorkflowName } from "./name-order.vibe"
 import { spokenName } from "./when.vibe"
 
 export function normalizeWorkflowName(value: string): string {
@@ -123,7 +124,7 @@ export function searchWorkflows<View extends WorkflowView>(workflows: readonly V
       return { workflow, score: searchScore(terms.map((term) => haystack.includes(term))) }
     })
     .filter(({ score }) => searchKeeps(score))
-    .sort((a, b) => b.score - a.score || a.workflow.id.localeCompare(b.workflow.id))
+    .sort((a, b) => b.score - a.score || compareWorkflowName(a.workflow.name, b.workflow.name) || compareWorkflowName(a.workflow.id, b.workflow.id))
     .map(({ workflow }) => workflow)
 }
 
