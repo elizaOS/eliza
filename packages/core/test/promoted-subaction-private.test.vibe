@@ -1,0 +1,57 @@
+// spec/core/actionPlanning.md, "A subaction stays within its parent's authority"
+import { assert, describe, it } from "@effect/vitest"
+import { promoteSubactionsToActions } from "../src/actions/promote-subactions.vibe"
+import type { Action } from "../src/types/components.vibe"
+
+describe("promoted subaction privacy", () => {
+  it("keeps a private parent's promoted virtuals private", () => {
+    const parent: Action = {
+      name: "PRIVATE_OPS",
+      description: "Private operations",
+      private: true,
+      handler: async () => ({ success: true }),
+      validate: async () => true,
+      parameters: [
+        {
+          name: "action",
+          description: "Operation",
+          required: true,
+          schema: { type: "string", enum: ["read", "write"] },
+        },
+      ],
+    }
+
+    const actions = promoteSubactionsToActions(parent)
+    const virtuals = actions.filter((action) => action.name !== parent.name)
+
+    assert.deepStrictEqual(
+      virtuals.map((action) => action.name),
+      ["PRIVATE_OPS_READ", "PRIVATE_OPS_WRITE"],
+    )
+    for (const virtual of virtuals) {
+      assert.strictEqual(virtual.private, true)
+    }
+  })
+
+  it("leaves a non-private parent's virtuals non-private", () => {
+    const parent: Action = {
+      name: "PUBLIC_OPS",
+      description: "Public operations",
+      handler: async () => ({ success: true }),
+      validate: async () => true,
+      parameters: [
+        {
+          name: "action",
+          description: "Operation",
+          required: true,
+          schema: { type: "string", enum: ["read"] },
+        },
+      ],
+    }
+
+    const virtual = promoteSubactionsToActions(parent).find(
+      (action) => action.name === "PUBLIC_OPS_READ",
+    )
+    assert.strictEqual(virtual?.private, undefined)
+  })
+})

@@ -372,6 +372,7 @@ export function promoteSubactionsToActions(
       disclosureGate: parent.disclosureGate,
       egress: parent.egress,
       historicalObservationOperations: parent.historicalObservationOperations,
+      private: parent.private,
       cacheStable: parent.cacheStable,
       cacheScope: parent.cacheScope,
       suppressPostActionContinuation: parent.suppressPostActionContinuation,
