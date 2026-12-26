@@ -190,11 +190,26 @@ export effect function listSavedPlaces(port: PhotoGraphPlugin = PhotoGraph) {
   return try nativeReply("ElizaPhotoGraph", "getSavedPlaces", PhotoGraphPlacesReplySchema, () => port.getSavedPlaces())
 }
 
+function validRecordCoordinates(record: PhotoGraphRecordSchema): boolean {
+  const latitudeOk = record.latitude === null ||
+    (Number.isFinite(record.latitude) && record.latitude >= -90 && record.latitude <= 90)
+  const longitudeOk = record.longitude === null ||
+    (Number.isFinite(record.longitude) && record.longitude >= -180 && record.longitude <= 180)
+  return latitudeOk && longitudeOk
+}
+
 export effect function listUpcomingDeadlines(withinDays = 45, port: PhotoGraphPlugin = PhotoGraph) {
   const boundedDays = Number.isSafeInteger(withinDays) && withinDays > 0 ? Math.min(withinDays, 365) : 45
-  return try nativeReply("ElizaPhotoGraph", "getUpcomingDeadlines", PhotoGraphDeadlinesReplySchema, () => port.getUpcomingDeadlines({
+  const reply = try nativeReply("ElizaPhotoGraph", "getUpcomingDeadlines", PhotoGraphDeadlinesReplySchema, () => port.getUpcomingDeadlines({
     withinDays: boundedDays,
   }))
+  const unreadable = reply.deadlines.some((record) =>
+    record.deadlineAt === null || !Number.isFinite(Date.parse(record.deadlineAt)) ||
+    !Number.isFinite(Date.parse(record.capturedAt)) || !validRecordCoordinates(record))
+  if (unreadable) {
+    throw new PhotoGraphRefused({ reason: "Photo Graph returned an upcoming deadline whose day or place cannot hold." })
+  }
+  return reply
 }
 
 export effect function armManagedPhotoGraphGeofences(port: PhotoGraphPlugin = PhotoGraph, configuredCap = 18) {
