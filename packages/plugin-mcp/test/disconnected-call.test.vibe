@@ -1,0 +1,25 @@
+import { assert, it } from "@effect/vitest"
+import { McpService } from "../src/index.vibe"
+
+it("a tool call on a server that is not connected is refused instead of invoking it anyway", async () => {
+  const service = McpService.create({
+    servers: { peer: { transport: "HttpTransport", url: "http://127.0.0.1:9/mcp" } },
+    allowLocalHttp: true,
+  })
+  assert.strictEqual(service.getServers()[0]?.status, "disconnected")
+  let refused = false
+  try {
+    await service.callTool("peer", "anything", [{}])
+  } catch (error) {
+    refused = String(error).includes("not connected") || (error as { reason?: string }).reason === "server is not connected"
+  }
+  assert.strictEqual(refused, true)
+  await service.stop()
+  let refusedAfterStop = false
+  try {
+    await service.callTool("peer", "anything", [{}])
+  } catch {
+    refusedAfterStop = true
+  }
+  assert.strictEqual(refusedAfterStop, true)
+})
