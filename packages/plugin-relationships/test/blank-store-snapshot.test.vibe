@@ -1,0 +1,92 @@
+// spec/relationships/index.md, "Story: Resolve people and manage the graph inside my agent"; spec/relationships/index.md, "Identity evidence is scoped by tenant and namespace before it can resolve a person"; spec/relationships/index.md, "The two endpoints of a relationship must belong to the requested tenant"; spec/relationships/index.md, "Merging duplicates retargets the edges of that tenant and preserves other tenants"; spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges"; spec/relationships/index.md, "RELATIONSHIPS manages non-identity graph nodes and edges and RELATIONSHIPS_CONTEXT summarizes them"
+import { assert, it } from "@effect/vitest"
+import { graphStoreSnapshotId, graphStoreSnapshotText, graphStoreSnapshotAllowed, graphStoreEmptySnapshot, makeDatabaseGraphStore, makeMemoryGraphStore, type GraphCacheAdapter } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(graphStoreSnapshotText("\u200b"), undefined)
+  assert.strictEqual(graphStoreSnapshotText("\u2800"), undefined)
+  assert.strictEqual(graphStoreSnapshotText("\uFFFC"), undefined)
+  assert.strictEqual(graphStoreSnapshotText("\u{16FE4}"), undefined)
+  assert.strictEqual(graphStoreSnapshotText("\u11A7"), undefined)
+  assert.strictEqual(graphStoreSnapshotText("\u11FF"), undefined)
+  assert.strictEqual(graphStoreSnapshotText("\u0301"), undefined)
+  assert.strictEqual(graphStoreSnapshotText("\uFFFF"), undefined)
+  assert.strictEqual(graphStoreSnapshotText("\uD800"), undefined)
+  assert.strictEqual(graphStoreSnapshotText("\uE000"), undefined)
+  assert.strictEqual(graphStoreSnapshotText("\u0378"), undefined)
+  assert.strictEqual(graphStoreSnapshotText("e\u0301"), "e\u0301")
+  assert.strictEqual(graphStoreSnapshotText("report\u200b"), "report")
+  assert.strictEqual(graphStoreSnapshotText("Ana \u0301"), "Ana")
+  assert.strictEqual(graphStoreSnapshotText("status"), "status")
+  assert.strictEqual(graphStoreSnapshotText("class"), "class")
+  assert.strictEqual(graphStoreSnapshotText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(graphStoreSnapshotText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(graphStoreSnapshotText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("return no graph snapshot through the store for a blank-rendering tenant", () => {
+  assert.strictEqual(graphStoreSnapshotText("tenant-1"), "tenant-1")
+  assert.strictEqual(graphStoreSnapshotText("\u200b"), undefined)
+  assert.strictEqual(graphStoreSnapshotId("tenant-1"), "tenant-1")
+  assert.strictEqual(graphStoreSnapshotAllowed(""), true)
+  assert.strictEqual(graphStoreSnapshotAllowed("tenant-1"), true)
+  assert.strictEqual(graphStoreSnapshotAllowed("\u200btenant-1\u200b"), false)
+  assert.strictEqual(graphStoreSnapshotAllowed("\u2800"), false)
+  assert.strictEqual(JSON.stringify(graphStoreEmptySnapshot()), JSON.stringify({ entities: [], edges: [], identities: [], revision: 0 }))
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(graphStoreSnapshotText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(graphStoreSnapshotText("hello \u{E0100}"), "hello")
+  assert.strictEqual(graphStoreSnapshotText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(graphStoreSnapshotText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(graphStoreSnapshotText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(graphStoreSnapshotText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(graphStoreSnapshotText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(graphStoreSnapshotText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(graphStoreSnapshotText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(graphStoreSnapshotText("\u180B"), undefined)
+  assert.strictEqual(graphStoreSnapshotText("\u034F"), undefined)
+})
+
+it.effect("store snapshot returns no graph for a blank-rendering tenant and the seeded graph otherwise", effect () => {
+  const memory = makeMemoryGraphStore()
+  try memory.mutate({ type: "addEntity", space: "tenant-1", entityId: "ada", entityName: "Ada" })
+
+  const backing = new Map<string, unknown>()
+  const adapter: GraphCacheAdapter = {
+    getCaches: <T,>(keys: string[]) =>
+      Promise.resolve(new Map(keys.filter((k) => backing.has(k)).map((k) => [k, backing.get(k) as T]))),
+    setCaches: <T,>(entries: Array<{ key: string; value: T }>) => {
+      entries.forEach(({ key, value }) => backing.set(key, value))
+      return Promise.resolve(true)
+    },
+  }
+  const database = makeDatabaseGraphStore(adapter, "test:blank-snapshot")
+  try database.mutate({ type: "addEntity", space: "tenant-1", entityId: "ada", entityName: "Ada" })
+
+  const memoryBlank = try memory.snapshot("\u200b")
+  const memoryBrailleBlank = try memory.snapshot("\u2800")
+  const memoryEmptyTenant = try memory.snapshot("")
+  const memoryTenant = try memory.snapshot("tenant-1")
+  const databaseBlank = try database.snapshot("\u200b")
+  const databaseBrailleBlank = try database.snapshot("\u2800")
+  const databaseEmptyTenant = try database.snapshot("")
+  const databaseTenant = try database.snapshot("tenant-1")
+
+  try Effect.try(() => {
+    const empty = { entities: [], edges: [], identities: [], revision: 0 }
+    assert.deepStrictEqual(memoryBlank, empty)
+    assert.deepStrictEqual(memoryBrailleBlank, empty)
+    assert.deepStrictEqual(databaseBlank, empty)
+    assert.deepStrictEqual(databaseBrailleBlank, empty)
+    assert.strictEqual(memoryEmptyTenant.entities.length, 1)
+    assert.strictEqual(memoryEmptyTenant.revision, 1)
+    assert.strictEqual(memoryTenant.entities.length, 1)
+    assert.strictEqual(memoryTenant.revision, 1)
+    assert.strictEqual(databaseEmptyTenant.entities.length, 1)
+    assert.strictEqual(databaseEmptyTenant.revision, 1)
+    assert.strictEqual(databaseTenant.entities.length, 1)
+    assert.strictEqual(databaseTenant.revision, 1)
+  })
+})
