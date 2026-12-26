@@ -448,6 +448,12 @@ export function pcm16Tone(options?: Pcm16ToneOptions): Buffer {
   if (!Number.isInteger(sampleRate) || sampleRate < 1_000 || sampleRate > 192_000) {
     throw new Error(`sampleRate must be an integer between 1000 and 192000, got ${sampleRate}`);
   }
+  if (Number.isNaN(frequencyHz)) {
+    throw new Error(`frequencyHz must not be NaN, got ${frequencyHz}`);
+  }
+  if (Number.isNaN(amplitude)) {
+    throw new Error(`amplitude must not be NaN, got ${options?.amplitude}`);
+  }
 
   const totalSamples = Math.max(1, Math.round((sampleRate * durationMs) / 1000));
   const pcm = Buffer.alloc(totalSamples * 2);
