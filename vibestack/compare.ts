@@ -154,7 +154,7 @@ function buildEquiv(
     const idx = `_i${depth}`;
     const elemEq = buildEquiv(lang, `${aExpr}[${idx}]`, `${bExpr}[${idx}]`, modelA, tA.elem, modelB, tB.elem, depth + 1);
     if (lang === "quint") {
-      return `(${aExpr}.length() == ${bExpr}.length() and (0).to(${aExpr}.length()).forall(${idx} => ${elemEq}))`;
+      return `(${aExpr}.length() == ${bExpr}.length() and (0).to(${aExpr}.length() - 1).forall(${idx} => ${elemEq}))`;
     }
     return `(|${aExpr}| == |${bExpr}| && (forall ${idx} :: 0 <= ${idx} < |${aExpr}| ==> ${elemEq}))`;
   }
