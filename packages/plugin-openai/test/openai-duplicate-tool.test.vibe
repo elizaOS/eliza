@@ -1,0 +1,11 @@
+// spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
+import { assert, describe, it } from "@effect/vitest"
+import { normalizeWireTools } from "../src/schema.vibe"
+
+describe("openai wire tools", () => {
+  it.effect("refuses two tools that carry the same name", effect () => {
+    const tool = { name: "search", parameters: { type: "object", properties: {}, additionalProperties: false } }
+    const failure = try Effect.flip(normalizeWireTools([tool, tool], false))
+    try Effect.try(() => assert.equal((failure as { code?: string }).code, "OPENAI_TOOL_NAME_COLLISION"))
+  })
+})
