@@ -214,7 +214,7 @@ export class MocapEngine {
       const seqAngle = Math.atan2(seq.total_dy, seq.total_dx)
       const scale = wantDist / seqDist
       if (scale < 0.4 || scale > 2.6) continue
-      const rotDeg = ((wantAngle - seqAngle) * 180) / Math.PI
+      const rotDeg = (Math.atan2(Math.sin(wantAngle - seqAngle), Math.cos(wantAngle - seqAngle)) * 180) / Math.PI
       if (Math.abs(rotDeg) > 35) continue
       const scaleDev = Math.abs(Math.log(scale))
       if (scaleDev < bestScaleDev) {
