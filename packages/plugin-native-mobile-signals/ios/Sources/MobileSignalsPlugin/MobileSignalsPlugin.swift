@@ -816,29 +816,41 @@ public class MobileSignalsPlugin: CAPPlugin, CAPBridgedPlugin {
 
         healthQueue.async {
             let group = DispatchGroup()
+            // HealthKit invokes the two fetch completions on arbitrary queues;
+            // guard the shared accumulators against concurrent mutation.
+            let lock = NSLock()
             var sleepSummary: HealthCapture?
             var biometricsSummary: HealthCapture?
             var warnings: [String] = []
 
             group.enter()
             self.fetchSleepSummary { capture, fetchWarning in
+                lock.lock()
                 sleepSummary = capture
                 if let fetchWarning {
                     warnings.append(fetchWarning)
                 }
+                lock.unlock()
                 group.leave()
             }
 
             group.enter()
             self.fetchBiometrics { capture, fetchWarning in
+                lock.lock()
                 biometricsSummary = capture
                 if let fetchWarning {
                     warnings.append(fetchWarning)
                 }
+                lock.unlock()
                 group.leave()
             }
 
             group.notify(queue: .main) {
+                lock.lock()
+                let sleepSummary = sleepSummary
+                let biometricsSummary = biometricsSummary
+                let warnings = warnings
+                lock.unlock()
                 let capture = HealthCapture(
                     source: "healthkit",
                     screenTime: ScreenTimeSupport.buildStatus(),
@@ -1027,6 +1039,7 @@ public class MobileSignalsPlugin: CAPPlugin, CAPBridgedPlugin {
         )
 
         let group = DispatchGroup()
+        let lock = NSLock()
         var latestHeartRate: (value: Double, at: Date)?
         var latestRestingHeartRate: (value: Double, at: Date)?
         var latestHrv: (value: Double, at: Date)?
@@ -1055,7 +1068,10 @@ public class MobileSignalsPlugin: CAPPlugin, CAPBridgedPlugin {
                       let sample = samples?.first as? HKQuantitySample else {
                     return
                 }
+                // Query completions run concurrently on HealthKit queues.
+                lock.lock()
                 assign(sample.quantity.doubleValue(for: unit), sample.startDate)
+                lock.unlock()
             }
             healthStore.execute(query)
         }
@@ -1077,6 +1093,13 @@ public class MobileSignalsPlugin: CAPPlugin, CAPBridgedPlugin {
         }
 
         group.notify(queue: .main) {
+            lock.lock()
+            let latestHeartRate = latestHeartRate
+            let latestRestingHeartRate = latestRestingHeartRate
+            let latestHrv = latestHrv
+            let latestRespiratoryRate = latestRespiratoryRate
+            let latestBloodOxygen = latestBloodOxygen
+            lock.unlock()
             let sampleAt = [
                 latestHeartRate?.at,
                 latestRestingHeartRate?.at,
