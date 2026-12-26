@@ -55,9 +55,10 @@ export function buildDeepLink(args: {
     const channelId = str(room.channelId)
     if (!channelId) return null
     const scope = guildId ?? "@me"
+    const scopeSegment = scope === "@me" ? "@me" : encodeURIComponent(scope)
     return args.messageId
-      ? `https://discord.com/channels/${encodeURIComponent(scope)}/${encodeURIComponent(channelId)}/${encodeURIComponent(args.messageId)}`
-      : `https://discord.com/channels/${encodeURIComponent(scope)}/${encodeURIComponent(channelId)}`
+      ? `https://discord.com/channels/${scopeSegment}/${encodeURIComponent(channelId)}/${encodeURIComponent(args.messageId)}`
+      : `https://discord.com/channels/${scopeSegment}/${encodeURIComponent(channelId)}`
   }
 
   if (source === "telegram") {
