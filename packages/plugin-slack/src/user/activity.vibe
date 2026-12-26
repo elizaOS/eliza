@@ -5,7 +5,7 @@ import { slackConversationShade, slackNoticeOf, type SlackConversationEvent, typ
 import { decodeSlackText } from "../text.vibe"
 import type { SlackAccount, SlackNoAccount, SlackUserAccounts } from "./accounts.vibe"
 import { slackJson, slackTsMicros, slackTsOf, type SlackFailure, type SlackWeb } from "./web.vibe"
-import { OptString, fallbackMessageText, slackIsSystem, slackMemberMention, slackMentions, slackModelKind, type SlackMessageRecord, type SlackWorkspaces } from "./workspace.vibe"
+import { OptString, fallbackMessageText, slackIsSystem, slackMemberMention, slackMessageMentions, slackModelKind, type SlackMessageRecord, type SlackWorkspaces } from "./workspace.vibe"
 import { SlackRawAttachment, SlackRawFile } from "./rich.vibe"
 
 const Mailbox = Schema.Struct({
@@ -127,7 +127,7 @@ export function slackActivity(ports: SlackActivityPorts): SlackActivity {
     const now = try Clock.currentTimeMillis
     const rawText = fallbackMessageText(message)
     const notice = slackNoticeOf({
-      kind: slackModelKind(conversation.kind), ts: at, seenThrough, fromOwner, mentionsOwner: slackMentions(rawText, owner), ownerInThread,
+      kind: slackModelKind(conversation.kind), ts: at, seenThrough, fromOwner, mentionsOwner: slackMessageMentions(message, owner), ownerInThread,
       system: slackIsSystem(message.subtype), muted: try ports.accounts.muted(accountId, message.channel),
       onScreen: shown !== undefined && shown.until > now && shown.accountId === accountId && shown.channel === message.channel,
     })
