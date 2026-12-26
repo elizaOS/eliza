@@ -1,0 +1,18 @@
+// spec/os/android/system.md, "A location fix needs a grant at the time of the read, and a cached fix is never older than asked"
+import { assert, it } from "@effect/vitest"
+import { locationClient } from "../../src/bridges/location.vibe"
+import type { LocationPlugin } from "../../src/bridges/definitions/location.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no location watch is read started under a blank id", () => effect {
+  let reply: unknown
+  const location = locationClient({ watchPosition: async () => reply } as unknown as LocationPlugin)
+
+  for (const watchId of ["", "   "]) {
+    reply = { watchId }
+    assert.strictEqual(try promise(() => failureOf(location.watchPosition())), "MalformedReply")
+  }
+  reply = { watchId: "watch-1" }
+  assert.strictEqual((try promise(() => location.watchPosition())).watchId, "watch-1")
+})
