@@ -17,16 +17,22 @@ export const engineLock = JSON.parse(readFileSync(path.join(moduleDir, "engine.l
 
 /**
  * The consumer's checkout of the pinned elizaOS/llama.cpp fork, named by ELIZA_INFERENCE_ENGINE_DIR;
- * refused when it is absent or at another commit than `engine.lock.json` pins.
+ * refused when it is absent, at another commit than `engine.lock.json` pins, or carrying uncommitted changes.
  * @throws {Error}
  */
+export function assertPinnedCheckout(dir: string, pin: string): void {
+  if (!existsSync(path.join(dir, "tools/omnivoice/CMakeLists.txt"))) throw new Error(`no engine checkout at ${dir}`);
+  const head = execFileSync("git", ["-C", dir, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  if (head !== pin) throw new Error(`engine checkout is at ${head}; engine.lock.json pins ${pin}`);
+  const dirty = execFileSync("git", ["-C", dir, "status", "--porcelain", "--untracked-files=normal"], { encoding: "utf8" }).trim();
+  if (dirty !== "") throw new Error(`engine checkout at ${dir} is not the pinned tree; it has uncommitted changes:\n${dirty.split("\n").slice(0, 10).join("\n")}`);
+}
+
 export function engineDir(): string {
   const named = process.env.ELIZA_INFERENCE_ENGINE_DIR;
   if (!named) throw new Error("set ELIZA_INFERENCE_ENGINE_DIR to a checkout of the pinned engine (engine.lock.json)");
   const dir = path.resolve(named);
-  if (!existsSync(path.join(dir, "tools/omnivoice/CMakeLists.txt"))) throw new Error(`no engine checkout at ${dir}`);
-  const head = execFileSync("git", ["-C", dir, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-  if (head !== engineLock.engine.commit) throw new Error(`engine checkout is at ${head}; engine.lock.json pins ${engineLock.engine.commit}`);
+  assertPinnedCheckout(dir, engineLock.engine.commit);
   return dir;
 }
 
