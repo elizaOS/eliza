@@ -1,0 +1,100 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import {
+  buildAudioRedactionSpansOrThrow,
+  matchPiiSpansToWordsOrThrow,
+  mergeRedactionSpansOrThrow,
+  normalizeSpokenText,
+  RedactionSpanError,
+} from "../src/audio-redaction.vibe"
+import { findResidualPii, judgeRedactedTranscriptOrThrow } from "../src/audio-redaction-verify.vibe"
+
+it.effect("normalizeSpokenText folds NFD diacritics, fullwidth digits, and compatibility ligatures consistently", effect () => {
+  assert.strictEqual(normalizeSpokenText("Jose\u0301"), normalizeSpokenText("José"))
+  assert.strictEqual(normalizeSpokenText("И\u0306ошкар"), normalizeSpokenText("Йошкар"))
+  assert.strictEqual(normalizeSpokenText("５５５-１２３４"), "5551234")
+  assert.strictEqual(normalizeSpokenText("ﬁle"), "file")
+})
+
+it.effect("matchPiiSpansToWords and findResidualPii match PII across NFD/NFC and fullwidth variants", effect () => {
+  const words = [
+    { text: "Call", startMs: 0, endMs: 200 },
+    { text: "Jose\u0301", startMs: 250, endMs: 600 },
+    { text: "at", startMs: 650, endMs: 800 },
+    { text: "５５５-１２３４", startMs: 850, endMs: 1400 },
+  ]
+  const res = matchPiiSpansToWordsOrThrow(words, [
+    { text: "José", label: "name" },
+    { text: "555-1234", label: "phone" },
+  ])
+  assert.strictEqual(res.unmatched.length, 0)
+  assert.deepStrictEqual(res.matches, [
+    { startMs: 250, endMs: 600, labels: ["name"] },
+    { startMs: 850, endMs: 1400, labels: ["phone"] },
+  ])
+
+  assert.deepStrictEqual(findResidualPii("Call Jose\u0301 at ５５５-１２３４", ["José", "555-1234"]), [
+    "José",
+    "555-1234",
+  ])
+  const finding = judgeRedactedTranscriptOrThrow("v1", "hello Jose\u0301 world", {
+    piiTexts: ["José"],
+    sentinelTexts: ["hello"],
+  })
+  assert.strictEqual(finding.ok, false)
+  assert.deepStrictEqual(finding.piiFound, ["José"])
+})
+
+it.effect("matchPiiSpansToWords covers the full min-start to max-end envelope across overlapping words", effect () => {
+  const twoWordOverlap = matchPiiSpansToWordsOrThrow(
+    [
+      { text: "John", startMs: 1000, endMs: 2500 },
+      { text: "Doe", startMs: 1200, endMs: 1800 },
+    ],
+    [{ text: "John Doe", label: "name" }],
+  )
+  assert.strictEqual(twoWordOverlap.unmatched.length, 0)
+  assert.deepStrictEqual(twoWordOverlap.matches, [
+    { startMs: 1000, endMs: 2500, labels: ["name"] },
+  ])
+
+  const middleWordLongest = buildAudioRedactionSpansOrThrow(
+    [
+      { text: "my", startMs: 1000, endMs: 1200 },
+      { text: "secret", startMs: 1100, endMs: 2800 },
+      { text: "pin", startMs: 1300, endMs: 1500 },
+    ],
+    [{ text: "my secret pin", label: "secret" }],
+    { durationMs: 5000, padMs: 0 },
+  )
+  assert.strictEqual(middleWordLongest.unmatched.length, 0)
+  assert.deepStrictEqual(middleWordLongest.spans, [
+    { startMs: 1000, endMs: 2800, labels: ["secret"] },
+  ])
+})
+
+it.effect("mergeRedactionSpans rejects non-positive spans even when durationMs is 0", effect () => {
+  assert.throws(
+    () =>
+      mergeRedactionSpansOrThrow(
+        [{ startMs: -600, endMs: -100, labels: ["name"] }],
+        { durationMs: 0, padMs: 250 },
+      ),
+    RedactionSpanError,
+  )
+  assert.throws(
+    () =>
+      mergeRedactionSpansOrThrow(
+        [{ startMs: -500, endMs: 0 }],
+        { durationMs: 0, padMs: 250 },
+      ),
+    RedactionSpanError,
+  )
+  const validPositive = mergeRedactionSpansOrThrow(
+    [{ startMs: 100, endMs: 400, labels: ["name"] }],
+    { durationMs: 0, padMs: 50 },
+  )
+  assert.deepStrictEqual(validPositive, [
+    { startMs: 50, endMs: 450, labels: ["name"] },
+  ])
+})

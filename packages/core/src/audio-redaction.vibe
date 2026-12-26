@@ -28,7 +28,11 @@ export class RedactionSpanError extends ElizaError {
 }
 
 export function normalizeSpokenText(raw: string): string {
-  return raw.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "")
+  return raw
+    .normalize("NFKC")
+    .toLowerCase()
+    .normalize("NFKC")
+    .replace(/[^\p{L}\p{N}]+/gu, "")
 }
 
 interface NormalizedWordStream {
@@ -95,11 +99,22 @@ effect function matchPiiSpansToWords(
       const at = stream.concat.indexOf(needle, from)
       if (at === -1) break
       found = true
-      const firstWord = stream.words[stream.charToWord[at]]
-      const lastWord = stream.words[stream.charToWord[at + needle.length - 1]]
+      const firstWordIndex = stream.charToWord[at]
+      const lastWordIndex = stream.charToWord[at + needle.length - 1]
+      let startMs = stream.words[firstWordIndex].startMs
+      let endMs = stream.words[firstWordIndex].endMs
+      for (
+        let wordIndex = firstWordIndex + 1;
+        wordIndex <= lastWordIndex;
+        wordIndex += 1
+      ) {
+        const word = stream.words[wordIndex]
+        if (word.startMs < startMs) startMs = word.startMs
+        if (word.endMs > endMs) endMs = word.endMs
+      }
       matches.push({
-        startMs: firstWord.startMs,
-        endMs: lastWord.endMs,
+        startMs,
+        endMs,
         ...(pii.label !== undefined ? { labels: [pii.label] } : {}),
       })
       from = at + 1
@@ -153,7 +168,7 @@ effect function mergeRedactionSpans(
 
     if (start < 0) start = 0
     if (durationMs > 0 && end > durationMs) end = Math.ceil(durationMs)
-    if (durationMs > 0 && (span.startMs >= durationMs || span.endMs <= 0)) {
+    if (span.endMs <= 0 || (durationMs > 0 && span.startMs >= durationMs)) {
       throw new RedactionSpanError(
         `span ${span.startMs}..${span.endMs} does not overlap audio duration ${durationMs}`,
       )
