@@ -3,8 +3,8 @@ import { assert, it } from "@effect/vitest"
 import { normalizeBrowsing } from "@elizaos/os-bridges"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import {
-  classifyPaymentCommit, extractPaymentEvidence, makeArbitrationModel, makeClipboardLeaseModel, makeInferenceModel, makeRemoteBrowserModel, makeWebsiteResultModel,
-  parseBrowserActivity, parseGoalContract, prepareInferenceContent,
+  classifyPaymentCommit, compareRememberedTexts, extractPaymentEvidence, makeArbitrationModel, makeClipboardLeaseModel, makeInferenceModel, makeRemoteBrowserModel, makeWebsiteResultModel,
+  parseBrowserActivity, parseGoalContract, prepareInferenceContent, redactTextValue,
 } from "../src/index.vibe"
 import {
   BrowserLibrary, BrowserPage, BrowserPages, BrowserReader, BrowserReadingHost, BrowserScreenHost, BrowserShare, BrowserSite, BrowserTabHost, BrowserTabs, BrowserWebStore, LibraryRows, PageReading, Reviewing,
@@ -1161,6 +1161,41 @@ it.effect(`Drive client-side browser screen kinds, page load/private/reading hel
       "Normal", "Private", "WithText", "Reading",
       "a".repeat(119) + "\u{1F600}", "a".repeat(120),
       "https://example.com/", "Example",
+    ],
+  )
+})
+
+it.effect(`Redact remembered text in one length and exact-text order (spec/browser/inference.md, "Story: Send each model call through my account's route with private text removed, and drop stale results")`, effect () => {
+  const snippets = ["abc", "bcd", "cde", "def", "K", "\u212A"]
+  const permutations = (items: readonly string[]): string[][] => items.length < 2
+    ? [[...items]]
+    : items.flatMap((item, index) => permutations([...items.slice(0, index), ...items.slice(index + 1)]).map((rest) => [item, ...rest]))
+  const outputs = new Set(permutations(snippets).map((rememberedTexts) =>
+    redactTextValue("abcdef K \u212A", { rememberedTexts, secretPatterns: [] })))
+  try checked(
+    [
+      permutations(snippets).length,
+      [...outputs],
+      [...snippets].sort(compareRememberedTexts),
+      compareRememberedTexts("aaa", "zz") < 0,
+      compareRememberedTexts("zz", "aaa") > 0,
+      compareRememberedTexts("K", "\u212A") < 0,
+      compareRememberedTexts("\u212A", "K") > 0,
+      compareRememberedTexts("abc", "abc"),
+      redactTextValue("xabcdy", { rememberedTexts: ["abc", "abcd", "bcd"], secretPatterns: [] }),
+      redactTextValue("keep this", { rememberedTexts: ["", "absent"], secretPatterns: [] }),
+    ],
+    [
+      720,
+      ["[REDACTED][REDACTED] [REDACTED] [REDACTED]"],
+      ["abc", "bcd", "cde", "def", "K", "\u212A"],
+      true,
+      true,
+      true,
+      true,
+      0,
+      "x[REDACTED]y",
+      "keep this",
     ],
   )
 })
