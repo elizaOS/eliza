@@ -1,0 +1,32 @@
+// spec/slack/reviewedSend.md, "A post ends sent, not sent, or unconfirmed, and an unconfirmed post is read back, never sent again"
+import { assert, it } from "@effect/vitest"
+import { slackDrafts } from "../src/user/drafts.vibe"
+import type { SlackWorkspaces } from "../src/user/workspace.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+it.effect('Keeping the newest drafts never evicts a draft still awaiting review or read-back (spec/slack/reviewedSend.md, "A post ends sent, not sent, or unconfirmed, and an unconfirmed post is read back, never sent again")', effect () => {
+  const drafts = slackDrafts({} as unknown as SlackWorkspaces, () => effect {})
+  const request = (text: string) => ({ accountId: "acct", teamName: "Team", channel: "C1", destination: "#general", text })
+  const first = try drafts.create(request("first"))
+  for (let index = 0; index < 50; index += 1) {
+    try drafts.create(request(`note ${index}`))
+  }
+  const afterOverflow = try drafts.list()
+  const declined = try drafts.decline(first.id)
+  try drafts.create(request("one more"))
+  const afterDeclinedEviction = try drafts.list()
+  try equal({
+    overflowCount: afterOverflow.length,
+    firstKeptWhileOpen: afterOverflow.some((draft) => draft.id === first.id),
+    declinedPhase: declined.phase,
+    settledCount: afterDeclinedEviction.length,
+    declinedEvicted: !afterDeclinedEviction.some((draft) => draft.id === first.id),
+  }, {
+    overflowCount: 51,
+    firstKeptWhileOpen: true,
+    declinedPhase: "declined",
+    settledCount: 51,
+    declinedEvicted: true,
+  })
+})
