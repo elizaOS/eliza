@@ -70,7 +70,8 @@ const ownerIdOf = (runtime: IAgentRuntime): string | undefined => configuredOwne
 
 const isOwnerMessage = (runtime: IAgentRuntime, message: Memory): string | undefined => {
   const configured = ownerIdOf(runtime)
-  return configured !== undefined && configured === message.entityId.toLowerCase() ? configured : undefined
+  const entityId: unknown = message.entityId
+  return configured !== undefined && typeof entityId === "string" && configured === entityId.toLowerCase() ? configured : undefined
 }
 
 function formatStatus(status: GoalViewRow["goalStatus"]): string {
