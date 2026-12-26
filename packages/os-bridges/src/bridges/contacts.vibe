@@ -241,7 +241,7 @@ const Removed = Schema.Union([
 ])
 const Named = Schema.Struct({
   names: Schema.Array(Schema.Struct({
-    number: Schema.String,
+    number: Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== "")),
     name: Schema.NullOr(text(CONTACT_MAX_NAME)),
     photo: Schema.NullOr(Schema.String.check(Schema.isMaxLength(CONTACT_PHOTO_MAX)).check(Schema.isPattern(PHOTO))),
   })).check(Schema.isMaxLength(maxNamedNumbers)),

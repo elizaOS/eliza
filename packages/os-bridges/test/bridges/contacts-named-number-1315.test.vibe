@@ -1,0 +1,12 @@
+// spec/os/android/contacts.md, "Story: Read my address book"
+import { assert, it } from "@effect/vitest"
+import { parseContactNames } from "../../src/bridges/contacts.vibe"
+
+it.live("no contact is named for a blank number", () => effect {
+  for (const number of ["", "   "]) {
+    const answer = try Effect.exit(parseContactNames({ names: [{ number, name: "Ada", photo: null }] }, [number]))
+    assert.strictEqual(Exit.isFailure(answer), true)
+  }
+  const named = try parseContactNames({ names: [{ number: "+15551234567", name: "Ada", photo: null }] }, ["+15551234567"])
+  assert.strictEqual(named.get("+15551234567")?.name, "Ada")
+})
