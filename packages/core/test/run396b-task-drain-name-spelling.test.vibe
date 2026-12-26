@@ -1,0 +1,20 @@
+import { assert, it } from "@effect/vitest"
+import { drainText, drainValue, TaskDrain } from "../src/utils/task-scheduling.vibe"
+
+it("A task drain reads past its spelling", async () => {
+  assert.strictEqual(drainText(" dra\u2066in "), "drain")
+  const seen: unknown[] = []
+  const runtime = { agentId: "agent\u2069-1", getTasksByName: async (name: string) => { seen.push(name); return [{ id: "task\u206a-1", agentId: "agent\ufe0f-1", tags: ["que\u2066ue", "rep\u2069eat"], metadata: { ["own\u206aer"]: "team\ufe0f-1", note: " keep\u200cme\u2066 " } }] }, createTask: async () => { seen.push("created"); return "task-2" }, deleteTask: async () => undefined }
+  const drain = new TaskDrain({ taskName: "dra\u2066in", intervalMs: 1000, description: " keep\u200cme\u2069 ", taskMetadata: { owner: "team-1" }, skipRegisterWorker: true })
+  await drain.start(runtime as never)
+  assert.deepStrictEqual(seen, ["drain"])
+  assert.strictEqual(drain.id, "task-1")
+  assert.strictEqual(drain.state.description, " keep\u200cme\u2069 ")
+  assert.deepStrictEqual(drainValue({ taskName: "dra\u2066in", note: " keep\u200cme\u2069 " }), { taskName: "drain", note: " keep\u200cme\u2069 " })
+  // An interval write leaves stored metadata byte-identical apart from the
+  // interval fields themselves.
+  const writes: unknown[] = []
+  const stored = { ["own\u206aer"]: "team\ufe0f-1", note: " keep\u200cme\u2066 ", updateInterval: 1000, baseInterval: 1000 }
+  await drain.updateInterval({ getTask: async () => ({ metadata: stored }), updateTask: async (id: string, patch: unknown) => { writes.push([id, patch]) } } as never, 2000)
+  assert.deepStrictEqual(writes, [["task-1", { metadata: { ["own\u206aer"]: "team\ufe0f-1", note: " keep\u200cme\u2066 ", updateInterval: 2000, baseInterval: 2000 } }]])
+})
