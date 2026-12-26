@@ -137,13 +137,14 @@ export const SlackSearchWire = Schema.Struct({
 })
 
 export const SlackSendWire = Schema.Struct({ channel: Text, text: Text, threadTs: Schema.optionalKey(Text), broadcast: Schema.optionalKey(Schema.Boolean) })
+const UploadCommentText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
 export const SlackUploadFileWire = Schema.Struct({
   base64: Schema.NonEmptyString,
   fileName: Schema.NonEmptyString,
   mimeType: Schema.NonEmptyString,
-  comment: Schema.optionalKey(Text),
-  initialComment: Schema.optionalKey(Text),
-  threadTs: Schema.optionalKey(Text),
+  comment: Schema.optionalKey(UploadCommentText),
+  initialComment: Schema.optionalKey(UploadCommentText),
+  threadTs: Schema.optionalKey(UploadCommentText),
 })
 export const SlackUploadedFileWire = Schema.Struct({
   ok: Schema.Literal(true),
