@@ -137,6 +137,7 @@ export function normalizeDiscordAllowList(
     if (slug) names.add(slug)
   }
 
+  if (!allowAll && ids.size === 0 && names.size === 0) return null
   return { allowAll, ids, names }
 }
 
@@ -201,8 +202,10 @@ export function resolveDiscordGuildEntry(
     const bySlug = ownEntry(guilds, slug)
     if (bySlug) return bySlug
   }
-  for (const entry of Object.values(guilds)) {
-    if (entry.slug && normalizeDiscordSlug(entry.slug) === slug) return entry
+  if (slug) {
+    for (const entry of Object.values(guilds)) {
+      if (entry.slug && normalizeDiscordSlug(entry.slug) === slug) return entry
+    }
   }
   const wildcard = ownEntry(guilds, "*")
   if (wildcard) return wildcard
