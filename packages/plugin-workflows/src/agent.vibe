@@ -483,7 +483,7 @@ effect function renameWorkflow(
   const changedVersion = row.origin === "generated"
     ? String((try writing(service.metadata(current.id, { mutationId: try workflowUuid(), expectedVersionId: current.versionId, name, description: row.description }))).receipt.versionId)
     : String((try writing(service.save({ spec: { ...row.spec, name }, catalogRevision: service.catalog().catalogRevision, compilerRevision: service.catalog().compilerRevision, mutationId: try workflowUuid(), expectedVersionId: current.versionId }, current.id))).receipt.versionId)
-  if (confirmationAnswer(ask.words, current.name) === "none") try consumeConfirmation(ask)
+  try consumeConfirmation(ask)
   const workflow = (try readBack(service.detail(current.id))) as WorkflowView
   return {
     success: true, text: `Renamed ${current.name} to “${workflow.name}”.${current.active && !workflow.active ? " Its schedule is now paused. Turn it on again in Workflows." : ""}`,
@@ -507,7 +507,7 @@ effect function changeWorkflowLifecycle(
   const operation = op === "remove" ? "remove" : "restore"
   const { receipt } = try writing(service.lifecycle(current.id, { mutationId: try workflowUuid(), expectedVersionId: current.versionId, operation }))
   if (receipt === null || typeof receipt !== "object") return notApplied("WORKFLOW_LIFECYCLE_UNKNOWN", "The change could not be confirmed.", "The change could not be confirmed.")
-  if (op === "remove" && confirmationAnswer(ask.words, current.name) === "none") try consumeConfirmation(ask)
+  if (op === "remove") try consumeConfirmation(ask)
   const versionId = String((receipt as Bag).versionId)
   return {
     success: true, text: op === "remove" ? `Removed ${current.name}. Its schedule is off. You can restore it later.` : `Restored ${current.name}. It is off until you turn it on.`,
