@@ -80,7 +80,18 @@ export effect function clearLocationWatch(watchId: string) {
 
 export effect function receiveLocationWatchEvent(input: unknown) {
   const watch = try Machine
-  return watch.receive(input) catch effect (error) => {
+  const asked = typeof input === "object" && input !== null ? input as Record<string, unknown> : undefined
+  const named: Record<string, unknown> = {}
+  if (asked !== undefined) {
+    for (const [field, value] of Object.entries(asked)) {
+      // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+      const cleanField = field.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+      const key = ["type", "watchId", "grant"].includes(cleanField) ? cleanField : field
+      if (key !== field && Object.prototype.hasOwnProperty.call(named, key)) continue
+      named[key] = value
+    }
+  }
+  return watch.receive(asked === undefined ? input : named) catch effect (error) => {
     if (error instanceof NotAnEvent) {
       throw new LocationWatchRefused({ reason: "Malformed location watch event." })
     }

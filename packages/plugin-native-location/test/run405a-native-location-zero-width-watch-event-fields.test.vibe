@@ -1,0 +1,16 @@
+import { assert, describe, it } from "@effect/vitest"
+import { clearLocationWatch, locationWatchMachine, receiveLocationWatchEvent } from "../src/index.vibe"
+
+describe("native-location zero-width watch event fields", () => {
+  it.effect("receives the location watch event whose field names its zero-width characters hide", effect () => {
+    provide locationWatchMachine() {
+      const registered = try receiveLocationWatchEvent({
+        ["ty\u200b\u2066\u2069\u206a\ufe0fpe"]: "registerWatch",
+        ["watch\u200bId"]: "watch-1",
+        grant: "PreciseLocation",
+      })
+      try clearLocationWatch("watch-1")
+      try Effect.try(() => assert.strictEqual(registered.watchId, "watch-1"))
+    }
+  })
+})
