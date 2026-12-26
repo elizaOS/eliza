@@ -1,0 +1,32 @@
+// spec/nativeNotifications/index.md, "Story: View and act on permitted notifications while the screen is current"
+import { assert, it } from "@effect/vitest"
+import { projectNoticePreview, type NoticeRow } from "../src/index.vibe"
+
+it("a redacted mirrored row names neither its app nor its kind (spec/nativeNotifications/index.md, \"Story: View and act on permitted notifications while the screen is current\")", () => {
+  const row: NoticeRow = {
+    id: "row-1",
+    revision: "rev-1",
+    source: "external",
+    kind: "message",
+    appLabel: "Messages",
+    title: "Ada",
+    text: "the code is 123456",
+    at: 1714000000000,
+    clearable: true,
+    canOpen: true,
+  }
+  const access = {
+    liveHandle: true,
+    sameUser: true,
+    signerMatches: true,
+    ownPostingUid: true,
+    secretNotice: true,
+  }
+  const projected = projectNoticePreview(row, access, false)
+  assert.strictEqual(projected.id, "row-1")
+  assert.strictEqual(projected.appLabel, "")
+  assert.isUndefined(projected.kind)
+  assert.strictEqual(projected.title, "")
+  assert.strictEqual(projected.text, "")
+  assert.strictEqual(projected.redacted, true)
+})
