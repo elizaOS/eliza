@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedMeetingDurationMs } from "../src/providers.vibe"
+
+it("NaN meeting duration falls back to zero", () => {
+  assert.strictEqual(boundedMeetingDurationMs(Number.NaN), 0)
+  assert.strictEqual(boundedMeetingDurationMs(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedMeetingDurationMs(undefined), 0)
+  assert.strictEqual(boundedMeetingDurationMs(60000), 60000)
+})
