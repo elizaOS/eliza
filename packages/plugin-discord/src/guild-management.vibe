@@ -426,6 +426,7 @@ export interface GuildManagementExecutionInput {
   readonly maxAgeSeconds?: number
   readonly maxUses?: number
   readonly durationSeconds?: number
+  readonly deleteMessageSeconds?: number
   readonly templateId?: string
 }
 
@@ -551,7 +552,10 @@ export async function executeGuildManagement(
     }
     case "ban": {
       if (!input.memberId) return { ok: false, operation: input.operation, guildId: input.guildId, summary: "memberId is required.", error: "DISCORD_MISSING_MEMBER_ID" }
-      await backend.banMember(input.memberId, reason)
+      const deleteMessageSeconds = input.deleteMessageSeconds !== undefined && Number.isFinite(input.deleteMessageSeconds)
+        ? Math.max(0, Math.min(Math.trunc(input.deleteMessageSeconds), 7 * 86400))
+        : undefined
+      await backend.banMember(input.memberId, reason, deleteMessageSeconds)
       return { ok: true, operation: input.operation, guildId: input.guildId, summary: `Banned member ${input.memberId}.` }
     }
     case "unban": {
