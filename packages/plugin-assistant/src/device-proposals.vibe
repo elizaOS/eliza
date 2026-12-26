@@ -24,10 +24,12 @@ const identifier = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
 const reminderId = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/
 const revision = /^[a-f0-9]{64}$/
 const counts: Readonly<Record<string, number>> = {
-  a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, fifteen: 15, twenty: 20, thirty: 30, forty: 40, "forty-five": 45, fifty: 50, ninety: 90,
+  a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12,
+  thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, thirty: 30,
+  forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90,
 }
-const relativeWords = /\bin\s+(half\s+an?|\d+(?:\.\d+)?|an?|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|forty-five|forty|fifty|ninety)\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?|days?)\b/giu
-const unitMs = (unit: string) => /^s/i.test(unit) ? 1_000 : /^m/i.test(unit) ? 60_000 : /^h/i.test(unit) ? 3_600_000 : 86_400_000
+const relativeWords = /\bin\s+(half\s+an?|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[- ](?:one|two|three|four|five|six|seven|eight|nine)|\d+(?:\.\d+)?|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?)\b/giu
+const unitMs = (unit: string) => /^s/i.test(unit) ? 1_000 : /^m/i.test(unit) ? 60_000 : /^h/i.test(unit) ? 3_600_000 : /^w/i.test(unit) ? 604_800_000 : 86_400_000
 
 const string = { type: "string" } satisfies ActionParameterSchema
 const typed = (value: string | number) => ({ type: typeof value === "number" ? "integer" : "string", enum: [value] }) satisfies ActionParameterSchema
@@ -181,7 +183,7 @@ function relativeAfter(text: string): number | undefined {
   if (found.length !== 1) return undefined
   const [, amount = "", unit = ""] = found[0] ?? []
   const word = amount.toLowerCase().replace(/\s+/g, " ")
-  const size = /^half/.test(word) ? 0.5 : /^\d/.test(word) ? Number(word) : counts[word]
+  const size = /^half/.test(word) ? 0.5 : /^\d/.test(word) ? Number(word) : word.split(/[- ]/).reduce<number | undefined>((sum, part) => sum === undefined || counts[part] === undefined ? undefined : sum + counts[part], 0)
   const ms = size === undefined ? undefined : Math.round(size * unitMs(unit))
   return ms !== undefined && Number.isSafeInteger(ms) && ms > 0 ? ms : undefined
 }

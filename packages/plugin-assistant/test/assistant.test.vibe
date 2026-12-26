@@ -1799,6 +1799,15 @@ it.effect(`Propose a reminder or alarm on my phone only as I asked (spec/assista
   try equal<unknown>(relative.admit(soon) !== undefined, true)
   try equal<unknown>([try groundedReminder(create({ ...guessed, at: guessed.dueAt - 600_000, alertMinutes: 10 }), relative), try groundedReminder(create({ ...guessed, alertMinutes: null }), relative)],
     [create({ at: due, recurrence: null, dueAt: due, alertMinutes: 0 }), create({ at: due, recurrence: null, dueAt: due, alertMinutes: null })])
+  const eleven = reminderTurn("Remind me in eleven minutes to call mom", listed)
+  const elevenDue = eleven.startedAt + 660_000
+  try equal<unknown>(try groundedReminder(create(guessed), eleven), create({ at: elevenDue, recurrence: null, dueAt: elevenDue, alertMinutes: 0 }))
+  const twentyFive = reminderTurn("Remind me in twenty-five minutes to call mom", listed)
+  const twentyFiveDue = twentyFive.startedAt + 1_500_000
+  try equal<unknown>(try groundedReminder(create(guessed), twentyFive), create({ at: twentyFiveDue, recurrence: null, dueAt: twentyFiveDue, alertMinutes: 0 }))
+  const twoWeeks = reminderTurn("Remind me in two weeks to call mom", listed)
+  const twoWeeksDue = twoWeeks.startedAt + 1_209_600_000
+  try equal<unknown>(try groundedReminder(create(guessed), twoWeeks), create({ at: twoWeeksDue, recurrence: null, dueAt: twoWeeksDue, alertMinutes: 0 }))
   try equal<unknown>(try groundedReminder(create(guessed, "Buy flowers"), relative), "REMINDER_TITLE_NOT_STATED")
   try equal<unknown>(try groundedReminder(create({ ...guessed, recurrence: { rule: "daily", zone: "UTC", date: "2033-05-18", time: "03:33", leadMinutes: 0 } }), relative), "REMINDER_RELATIVE_REPEAT")
 
