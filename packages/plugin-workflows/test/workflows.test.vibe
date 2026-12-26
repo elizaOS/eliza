@@ -5,6 +5,7 @@ import { TestClock } from "effect/testing"
 import { activityLabel, turnReadsFirst, getScheduledTask, parseLaunch, promptTriggersServiceType, scheduledTasksServiceType, startAgent, type SavedTrigger, type ScheduledTasksApi, type TriggerDraft } from "@elizaos/agent-host"
 import { assertModelOutputComplete, ChannelType, computeNextCronRunAtMs, ContextRegistry, MODEL_USAGE_RESULT, Service, stringToUuid, type ActionResult, type Content, type IAgentRuntime, type JsonObject, type Memory, type Provider, type Room, type ServiceClass, type UUID } from "@elizaos/core"
 import { activeWorkflowsProvider, workflowAction, workflowInstances, workflowsContext, workflowStatusProvider } from "../src/agent.vibe"
+import { otherAutomations } from "../src/automations.vibe"
 import {
   compactStepOutput, digestZoneNote, keyValueIntentBackend, openWorkflowNotice, parseWorkflowRunDeepLink, revalidateWorkflowApprovalNotice, revalidateWorkflowResultNotice, workflowApprovalNoticeIdentity, workflowResultNoticeIdentity, workflowApprovalProposalId, workflowNoticeReads, resolvePhoneCalendarRange, workflowClient, workflowIntentKey, workflowIntentOwnerPrefix, workflowIntentStore, validatePhoneWorkflowSpec, workflowRecovery, workflowSha, WorkflowLifecycleRejected, type PhoneWorkflowSpec, type WorkflowClient, type WorkflowRequest, type WorkflowRun, digestInbox, hostedDigestProtocol, missedRunNowOffers, DIGEST_MISSED_TEXT, workflowHttpError,
   DraftWords, WorkflowDefinitions, WorkflowRows, WorkflowsBuilder, WorkflowsDraftDevice, WorkflowsList, WorkflowsScreenHost,
@@ -1305,6 +1306,30 @@ it.live('List an every-minute task on the requested local day (spec/workflow/lif
     denseHasMore: true,
   }))
 }, 120_000)
+
+it.effect('List no dismissed cron task among the automations beside the workflows (spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"; spec/agent/schedule/scheduledTasks.md, "Dismissal is final")', effect () => {
+  const task = (taskId: string, promptInstructions: string, status: "Scheduled" | "Completed" | "Dismissed") => ({
+    taskId, revision: 1, kind: "personal-assistant.checkin", ownerVisible: true, promptInstructions,
+    trigger: { kind: "cron", expression: "0 8 * * *", tz: "UTC" } as const, metadata: {}, status,
+    firedAt: undefined, lastDecisionLog: undefined,
+  })
+  const tasks = {
+    list: () => Promise.resolve([
+      task("waiting", "Waiting check-in", "Scheduled"),
+      task("completed", "Completed check-in", "Completed"),
+      task("dismissed", "Dismissed check-in", "Dismissed"),
+    ]),
+    fire: () => Promise.resolve({ kind: "notFound" }),
+  }
+  const runtime = stubRuntime({
+    getService: ((name: string) => name === scheduledTasksServiceType ? tasks : null) as IAgentRuntime["getService"],
+  })
+  const listed = try otherAutomations(runtime, "UTC")
+  try check(() => assert.deepStrictEqual(
+    { names: listed.rows.map((row) => row.name), unread: listed.unread },
+    { names: ["Completed check-in", "Waiting check-in"], unread: [] },
+  ))
+})
 
 it.live('An automation runs at its reviewed local time or records why it skipped (spec/workflow/schedule.md, "Story: An automation runs at its reviewed local time or records why it skipped"; spec/workflow/schedule.md, "An inactive schedule never queues an occurrence")', effect () => {
   const rig = try harness()

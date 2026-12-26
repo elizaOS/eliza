@@ -90,7 +90,7 @@ export effect function otherAutomations(runtime: IAgentRuntime, ownerZone: strin
   const unread: UnreadSource[] = []
   if (savedPrompts === undefined) unread.push("scheduled prompts")
   if (savedTasks === undefined) unread.push("scheduled tasks")
-  const taskRows = (savedTasks ?? []).filter((task) => task.ownerVisible).map((task) => taskRow(task, ownerZone)).filter((row) => row.on || row.schedule.kind === "cron")
+  const taskRows = (savedTasks ?? []).filter((task) => task.ownerVisible && task.status !== "Dismissed").map((task) => taskRow(task, ownerZone)).filter((row) => row.on || row.schedule.kind === "cron")
   return { rows: sorted([...(savedPrompts ?? []).map(promptRow), ...taskRows]), unread }
 }
 
