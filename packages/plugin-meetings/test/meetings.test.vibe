@@ -346,6 +346,8 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
       repeatManager.removeAll()
 
       try Effect.try(() => assert.strictEqual(isHallucination("Thanks for watching!"), true))
+      try Effect.try(() => assert.strictEqual(isHallucination("I\u2019ll see you next time."), true))
+      try Effect.try(() => assert.strictEqual(isHallucination("We\u2019ll review the rollout plan tomorrow."), false))
       try Effect.try(() => assert.strictEqual(isHallucination("ok"), true))
       try Effect.try(() => assert.strictEqual(isHallucination("we ship now we ship now we ship now"), true))
       try Effect.try(() => assert.strictEqual(isHallucination("We agreed to review the meetings rollout."), false))
