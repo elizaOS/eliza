@@ -102,6 +102,10 @@ function validateEntry(raw: unknown, index: number, source: string): EmulatorEnt
   if (!Array.isArray(rec.files) || rec.files.some((f) => typeof f !== "string")) {
     throw new Error(`${source}: entries[${index}].files must be a string array`);
   }
+  const files = rec.files.map((f) => normalizeRelPosix(f.trim()));
+  if (files.some((f) => !f)) {
+    throw new Error(`${source}: entries[${index}].files must contain only non-empty paths`);
+  }
   if (typeof rec.status !== "string" || !VALID_STATUSES.has(rec.status)) {
     throw new Error(`${source}: entries[${index}].status must be one of ${[...VALID_STATUSES].join(", ")}`);
   }
@@ -140,7 +144,7 @@ function validateEntry(raw: unknown, index: number, source: string): EmulatorEnt
     provider: rec.provider as EmulatorProvider,
     baseUrlEnv: rec.baseUrlEnv,
     ...(typeof rec.docsUrl === "string" ? { docsUrl: rec.docsUrl } : {}),
-    files: rec.files.map(normalizeRelPosix),
+    files,
     status: rec.status as EmulatorVerificationStatus,
     contractHash: rec.contractHash,
     ...(typeof rec.verifiedAt === "string" ? { verifiedAt: rec.verifiedAt } : {}),
