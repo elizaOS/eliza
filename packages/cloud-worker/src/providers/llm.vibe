@@ -29,17 +29,66 @@ const readFlatFault = Schema.decodeUnknownOption(Schema.fromJsonString(FaultFiel
 
 type LlmContext = Deployment | HttpClient.HttpClient
 
-const imfFixdate = /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$/
-const rfc850Date = /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), \d{2}-(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-\d{2} \d{2}:\d{2}:\d{2} GMT$/
+const imfFixdate = /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/
+const rfc850Date = /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT$/
 const asctimeDate = /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ( \d|\d{2}) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/
 const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+const monthLengths = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+
+function isLeapYear(year: number): boolean {
+  return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+}
+
+function validDateTime(year: number, month: number, day: number, hour: number, minute: number, second: number): boolean {
+  if (hour > 23 || minute > 59 || second > 59 || day < 1) return false
+  const lastDay = month === 1 && isLeapYear(year) ? 29 : monthLengths[month]
+  return day <= lastDay
+}
+
+function expandedYear(rawYear: number): number {
+  if (rawYear >= 100) return rawYear
+  return rawYear < 50 ? 2000 + rawYear : 1900 + rawYear
+}
 
 function asctimeUtc(value: string): number | undefined {
   const parts = asctimeDate.exec(value)
   if (parts === null) return undefined
   const month = monthNames.indexOf(parts[2])
   if (month === -1) return undefined
-  return Date.UTC(Number(parts[7]), month, Number(parts[3]), Number(parts[4]), Number(parts[5]), Number(parts[6]))
+  const rawYear = Number(parts[7])
+  const year = rawYear < 100 ? 1900 + rawYear : rawYear
+  const day = Number(parts[3])
+  const hour = Number(parts[4])
+  const minute = Number(parts[5])
+  const second = Number(parts[6])
+  if (!validDateTime(year, month, day, hour, minute, second)) return undefined
+  return Date.UTC(year, month, day, hour, minute, second)
+}
+
+function httpDateUtc(value: string): number | undefined {
+  const imf = imfFixdate.exec(value)
+  if (imf !== null) {
+    const month = monthNames.indexOf(imf[3])
+    if (month === -1) return undefined
+    const year = Number(imf[4])
+    const day = Number(imf[2])
+    const hour = Number(imf[5])
+    const minute = Number(imf[6])
+    const second = Number(imf[7])
+    if (!validDateTime(year, month, day, hour, minute, second)) return undefined
+    return Date.UTC(year, month, day, hour, minute, second)
+  }
+  const parts = rfc850Date.exec(value)
+  if (parts === null) return undefined
+  const month = monthNames.indexOf(parts[3])
+  if (month === -1) return undefined
+  const year = expandedYear(Number(parts[4]))
+  const day = Number(parts[2])
+  const hour = Number(parts[5])
+  const minute = Number(parts[6])
+  const second = Number(parts[7])
+  if (!validDateTime(year, month, day, hour, minute, second)) return undefined
+  return Date.UTC(year, month, day, hour, minute, second)
 }
 
 export function retryAfter(header: string | undefined, now = Date.now()): Millis | undefined {
@@ -49,9 +98,8 @@ export function retryAfter(header: string | undefined, now = Date.now()): Millis
   if (/^\d{1,9}$/.test(value)) return Number(value) * 1000
   const asctime = asctimeUtc(value)
   if (asctime !== undefined) return Math.max(0, asctime - now)
-  if (!imfFixdate.test(value) && !rfc850Date.test(value)) return undefined
-  const at = Date.parse(value)
-  return Number.isFinite(at) ? Math.max(0, at - now) : undefined
+  const at = httpDateUtc(value)
+  return at === undefined ? undefined : Math.max(0, at - now)
 }
 
 export function readLlmObject(text: string): ChatBody | undefined {

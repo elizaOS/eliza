@@ -74,7 +74,7 @@ describe("WP5 Inference: provider adapter", () => {
       const at = new Date(now + 600_000).toUTCString()
             const liveAt = asctimeOf(new Date(Date.now() + 600_000))
       const pastAt = asctimeOf(new Date(Date.now() - 600_000))
-      try sync(() => llm.script({ kind: "refuse", retryAfterHeader: liveAt }, { kind: "refuse", retryAfterHeader: "1.5" }, { kind: "refuse", retryAfterHeader: pastAt }))
+      try sync(() => llm.script({ kind: "refuse", retryAfterHeader: liveAt }, { kind: "refuse", retryAfterHeader: "1.5" }, { kind: "refuse", retryAfterHeader: "Sun, 30 Feb 2027 00:00:00 GMT" }, { kind: "refuse", retryAfterHeader: pastAt }))
       const refused = try outcome(complete(provider, request)) as readonly unknown[]
       try check(() => assert.deepStrictEqual(refused[0], "ProviderRefused"))
       try check(() => assert.deepStrictEqual(refused[1], 429))
@@ -85,6 +85,10 @@ describe("WP5 Inference: provider adapter", () => {
       try check(() => assert.deepStrictEqual(invalid[0], "ProviderRefused"))
       try check(() => assert.deepStrictEqual(invalid[1], 429))
       try check(() => assert.isUndefined(invalid[2]))
+      const impossible = try outcome(complete(provider, request)) as readonly unknown[]
+      try check(() => assert.deepStrictEqual(impossible[0], "ProviderRefused"))
+      try check(() => assert.deepStrictEqual(impossible[1], 429))
+      try check(() => assert.isUndefined(impossible[2]))
       const past = try outcome(complete(provider, request)) as readonly unknown[]
       try check(() => assert.deepStrictEqual(past[0], "ProviderRefused"))
       try check(() => assert.deepStrictEqual(past[1], 429))
@@ -95,6 +99,42 @@ describe("WP5 Inference: provider adapter", () => {
       try check(() => assert.deepStrictEqual(retryAfter("Thursday, 26-Nov-26 09:10:00 GMT", now), 600_000))
       try check(() => assert.deepStrictEqual(retryAfter("Thu, 26 Nov 2026 08:50:00 GMT", now), 0))
       try check(() => assert.deepStrictEqual(retryAfter("tomorrow", now), undefined))
+      try check(() => assert.deepStrictEqual(retryAfter("Thu, 29 Feb 2024 09:10:00 GMT", Date.parse("2024-02-29T09:00:00Z")), 600_000))
+      try check(() => assert.deepStrictEqual(retryAfter("Tue, 29 Feb 2028 09:10:00 GMT", Date.parse("2028-02-29T09:00:00Z")), 600_000))
+      try check(() => assert.deepStrictEqual(retryAfter("Tuesday, 29-Feb-00 09:10:00 GMT", Date.parse("2000-02-29T09:00:00Z")), 600_000))
+      try check(() => assert.deepStrictEqual(retryAfter("Tue Feb 29 09:10:00 2000", Date.parse("2000-02-29T09:00:00Z")), 600_000))
+      try check(() => assert.deepStrictEqual(retryAfter("Wednesday, 26-Nov-97 09:10:00 GMT", Date.parse("1997-11-26T09:00:00Z")), 600_000))
+      try check(() => assert.deepStrictEqual(retryAfter("Mon, 26 Nov 2026 09:10:00 GMT", now), 600_000))
+      try check(() => assert.deepStrictEqual([
+        retryAfter("Sun, 30 Feb 2027 00:00:00 GMT", now),
+        retryAfter("Mon, 29 Feb 2027 00:00:00 GMT", now),
+        retryAfter("Fri, 31 Apr 2027 00:00:00 GMT", now),
+        retryAfter("Thu, 00 Nov 2026 09:10:00 GMT", now),
+        retryAfter("Thu, 26 Nov 2026 24:00:00 GMT", now),
+        retryAfter("Thu, 26 Nov 2026 09:60:00 GMT", now),
+        retryAfter("Thu, 26 Nov 2026 09:10:60 GMT", now),
+        retryAfter("Thu Feb 29 09:10:00 2027", now),
+        retryAfter("Thu Feb 30 09:10:00 2027", now),
+        retryAfter("Thu Nov 00 09:10:00 2026", now),
+        retryAfter("Thu Nov 32 09:10:00 2026", now),
+        retryAfter("Thu Nov 26 24:10:00 2026", now),
+        retryAfter("Thu Nov 26 99:10:00 2026", now),
+        retryAfter("Thu Nov 26 09:60:00 2026", now),
+        retryAfter("Thu Nov 26 09:10:60 2026", now),
+        retryAfter("Thursday, 30-Feb-27 09:10:00 GMT", now),
+        retryAfter("Monday, 29-Feb-27 09:10:00 GMT", now),
+        retryAfter("Thursday, 26-Nov-26 24:10:00 GMT", now),
+        retryAfter("Thursday, 26-Nov-26 09:60:00 GMT", now),
+        retryAfter("Thursday, 26-Nov-26 09:10:60 GMT", now),
+        retryAfter("Thu, 26 Nov 0026 00:00:00 GMT", now),
+        retryAfter("Thu, 26 Nov 0000 00:00:00 GMT", now)
+      ], [
+        undefined, undefined, undefined, undefined, undefined,
+        undefined, undefined, undefined, undefined, undefined,
+        undefined, undefined, undefined, undefined, undefined,
+        undefined, undefined, undefined, undefined, undefined,
+        0, 0
+      ]))
     }
   }))
 
