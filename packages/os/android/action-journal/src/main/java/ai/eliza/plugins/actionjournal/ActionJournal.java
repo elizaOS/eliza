@@ -175,11 +175,16 @@ public final class ActionJournal {
   return kept;
  }
 
- /** Records the dispatch intent of one attempt. Only a reserved entry may start applying. */
+ /**
+  * Records the dispatch intent of one attempt. Only a reserved entry may start applying;
+  * the same attempt replaying (for example after a lost acknowledgement) returns the
+  * applying entry unchanged, and a different attempt is refused.
+  */
  public JSONObject markApplying(String scope, String id, String attemptId) throws Exception {
   field(attemptId, ID);
   synchronized (lock) {
    JSONObject entry = readEntry(scope(scope), id(id));
+   if (entry != null && "applying".equals(entry.optString("phase")) && attemptId.equals(entry.optString("attemptId"))) return entry;
    if (entry == null || !"reserved".equals(entry.getString("phase"))) throw new Refused("Entry is not reserved");
    entry.put("attemptId", attemptId).put("phase", "applying").put("applyingAt", clock.now());
    writeEntry(scope, id, entry);
