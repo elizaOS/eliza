@@ -89,7 +89,11 @@ export effect function signalChatListScreen(client: SignalAccountClient, limit =
       if (taken.state.failure === "Revoked") try Ref.set(rows, [])
       return
     }
-    try Ref.update(rows, (shown) => eff.cursor === "" ? page.chats : [...shown, ...page.chats])
+    try Ref.update(rows, (shown) => {
+      const kept = eff.cursor === "" ? [] : shown
+      const seen = new Set(kept.map((chat) => chat.chat))
+      return [...kept, ...page.chats.filter((chat) => !seen.has(chat.chat) && seen.add(chat.chat) !== undefined)]
+    })
   }
 
   effect function mutate(moved: Listed, eff: Extract<ListEffect, { tag: "MutateChat" }>): void!! {
