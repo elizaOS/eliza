@@ -465,3 +465,20 @@ journey(`A kept Clock file that cannot be read is set aside, and the agent start
   assert.deepStrictEqual((await run(again.phone.snapshot())).alarms.items.map((alarm) => alarm.hour), [9])
   await again.stop()
 })
+
+journey(`Import no C1 control character in an alarm or timer label (${stories.manage}; ${stories.timers})`, async (dir) => {
+  const snapshotFile = keep(dir, "clock-import.json", JSON.stringify({
+    alarms: [
+      { hour: 7, minute: 0, daysMask: 62, label: "Gym\u0085club", sound: "chime", vibrate: true, enabled: true, snoozeMinutes: 9, phase: "idle", fireAtMs: Date.UTC(2026, 11, 1, 7, 0), snoozeUntilMs: null },
+    ],
+    timers: [
+      { label: "Tea\u009b31m", durationMs: 5 * minute, remainingMs: 5 * minute, status: "paused", startedAtMs: null, endAtMs: null, ringStartedAtMs: null },
+    ],
+    world: [],
+  }))
+  const agent = await startAgent(dir, snapshotFile)
+  const snapshot = await run(agent.phone.snapshot())
+  assert.deepStrictEqual(snapshot.alarms.items.map((alarm) => alarm.label), ["Gymclub"])
+  assert.deepStrictEqual(snapshot.timers.items.map((timer) => timer.label), ["Tea31m"])
+  await agent.stop()
+})
