@@ -179,6 +179,12 @@ function encodeVarint(value: bigint): number[] {
 }
 
 function encodeVarintField(fieldNumber: number, value: number | bigint): number[] {
+  if (typeof value === "number" && (!Number.isSafeInteger(value) || value < 0)) {
+    throw new SignalWireError(400, "SIGNAL_MALFORMED_PROTO", "Protobuf varint value is not a non-negative safe integer.")
+  }
+  if (typeof value === "bigint" && (value < 0n || value > 0xffffffffffffffffn)) {
+    throw new SignalWireError(400, "SIGNAL_MALFORMED_PROTO", "Protobuf varint value is outside the 64-bit range.")
+  }
   return [...encodeVarint(BigInt(fieldNumber) << 3n), ...encodeVarint(BigInt(value))]
 }
 
@@ -219,6 +225,9 @@ export function decodeProvisionEnvelope(bytes: Uint8Array): DecodedProvisionEnve
 }
 
 export function encodeProvisionEnvelope(input: DecodedProvisionEnvelope): Uint8Array {
+  if (input.publicKey.length === 0 || input.body.length === 0) {
+    throw new SignalWireError(400, "SIGNAL_INVALID_PROVISION_ENVELOPE", "ProvisionEnvelope is missing publicKey or body.")
+  }
   return Uint8Array.from([
     ...encodeBytesField(1, input.publicKey),
     ...encodeBytesField(2, input.body),
@@ -267,6 +276,9 @@ export function decodeProvisionMessage(bytes: Uint8Array): DecodedProvisionMessa
 }
 
 export function encodeProvisionMessage(input: DecodedProvisionMessage): Uint8Array {
+  if (input.aciIdentityKeyPublic.length === 0 || input.aciIdentityKeyPrivate.length === 0 || input.aci.trim() === "" || input.provisioningCode.trim() === "") {
+    throw new SignalWireError(400, "SIGNAL_INVALID_PROVISION_MESSAGE", "ProvisionMessage is missing required identity, ACI, or provisioning code.")
+  }
   const out: number[] = [
     ...encodeBytesField(1, input.aciIdentityKeyPublic),
     ...encodeBytesField(2, input.aciIdentityKeyPrivate),
