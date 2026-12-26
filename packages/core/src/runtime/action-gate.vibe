@@ -68,7 +68,10 @@ module node {
     const storage = requestPolicy()
     const inherited = storage.getStore()
     return storage.run(
-      (action, context) => inherited?.(action, context) ?? policy(action, context),
+      (action, context) => {
+        const inheritedRejection = inherited?.(action, context)
+        return inheritedRejection || policy(action, context)
+      },
       run,
     )
   }
@@ -201,7 +204,12 @@ effect function actionGateRejection(
     return roleRejection(action)
   }
 
-  const contextGate = action.contextGate ?? { contexts: action.contexts }
+  const contextGate = action.contextGate
+    ? {
+      ...action.contextGate,
+      contexts: action.contextGate.contexts ?? action.contexts,
+    }
+    : { contexts: action.contexts }
   const effectiveGate = policyRole
     ? { ...contextGate, roleGate: undefined }
     : contextGate
@@ -243,7 +251,12 @@ export effect function resolveActionCallerRoles(
   runtime: IAgentRuntime,
   message: Memory,
 ): RoleGateRole[]!ElizaError {
-  if (message.entityId === runtime.agentId) {
+  if (
+    typeof message.entityId === "string"
+    && typeof runtime.agentId === "string"
+    && validateUuid(message.entityId)
+    && message.entityId === runtime.agentId
+  ) {
     return ["OWNER"]
   }
 
@@ -296,10 +309,10 @@ export effect function resolveActionGateFailure(
         : undefined,
     }
     : action
-  const userRoles = ctx.userRoles?.length || !(try actionGateNeedsCallerRoles(action))
+  const userRoles = ctx.userRoles !== undefined || !(try actionGateNeedsCallerRoles(action))
     ? ctx.userRoles
     : try resolveActionCallerRoles(runtime, ctx.message)
-  return try actionGateFailure(gated, { ...ctx, userRoles })
+  return try actionGateFailure(gated, { ...ctx, userRoles, skipPrivateGate: false })
 }
 
 export const resolveActionGateFailurePromise = promised(resolveActionGateFailure)
@@ -311,10 +324,19 @@ function privateActionAllowedOnTurn(
   if (!action.private) {
     return true
   }
-  const metadata = message?.content?.metadata
+  const content = message?.content
+  if (
+    typeof content !== "object"
+    || content === null
+    || !Object.hasOwn(content, "metadata")
+  ) {
+    return false
+  }
+  const metadata = content.metadata
   return (
     typeof metadata === "object"
     && metadata !== null
+    && Object.hasOwn(metadata, "isAutonomous")
     && (metadata as { isAutonomous?: unknown }).isAutonomous === true
   )
 }
