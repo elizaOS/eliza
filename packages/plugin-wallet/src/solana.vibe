@@ -105,18 +105,23 @@ module node {
         data: transferChecked.encode({ instruction: 12, amount: units, decimals }),
       }
     }
-    const unsigned = async (transfer: AssetTransfer) => {
-      const instruction = await instructionFor(transfer)
-      const { blockhash, lastValidBlockHeight } = (await rpc("getLatestBlockhash", [confirmed], LatestBlockhash)).value
-      return compileTransaction(appendTransactionMessageInstruction(instruction, setTransactionMessageLifetimeUsingBlockhash(
-        { blockhash, lastValidBlockHeight: BigInt(lastValidBlockHeight) },
-        setTransactionMessageFeePayer(owner, createTransactionMessage({ version: "legacy" })),
-      )))
-    }
     const feeOf = async (transaction: Transaction) => {
       const fee = (await rpc("getFeeForMessage", [getBase64Decoder().decode(transaction.messageBytes), confirmed], Fee)).value
       if (fee === null || !Number.isSafeInteger(fee) || fee < 0) throw new Error("Solana RPC did not supply an exact fee")
       return BigInt(fee)
+    }
+    const unsigned = async (transfer: AssetTransfer) => {
+      const instruction = await instructionFor(transfer)
+      const { blockhash, lastValidBlockHeight } = (await rpc("getLatestBlockhash", [confirmed], LatestBlockhash)).value
+      const transaction = compileTransaction(appendTransactionMessageInstruction(instruction, setTransactionMessageLifetimeUsingBlockhash(
+        { blockhash, lastValidBlockHeight: BigInt(lastValidBlockHeight) },
+        setTransactionMessageFeePayer(owner, createTransactionMessage({ version: "legacy" })),
+      )))
+      const fee = await feeOf(transaction)
+      const lamports = BigInt((await rpc("getBalance", [owner, confirmed], Balance)).value)
+      const needed = (transfer.asset.kind === "native" ? atomic(transfer.atomicUnits) : 0n) + fee
+      if (lamports < needed) throw new Error("This wallet holds less SOL than the transfer and its fee need")
+      return { transaction, fee }
     }
     const account: ChainAccount = {
       family: "SolanaWallet",
@@ -144,7 +149,7 @@ module node {
         }
         return [...held].filter(([, { units }]) => units > 0n).map(([mint, { decimals, units }]) => ({ ...factsOf(mint, decimals), atomicUnits: String(units) }))
       },
-      quote: async (transfer) => ({ maximumFee: String(await feeOf(await unsigned(transfer))) }),
+      quote: async (transfer) => ({ maximumFee: String((await unsigned(transfer)).fee) }),
       receipt: async (signature) => {
         const [status] = (await rpc("getSignatureStatuses", [[signature], { searchTransactionHistory: true }], Statuses)).value
         if (status?.confirmationStatus !== "finalized") return "unresolved"
@@ -152,7 +157,7 @@ module node {
       },
       close: () => {},
     }
-    return { account, rpc, genesis, unsigned, feeOf }
+    return { account, rpc, genesis, unsigned }
   }
 
   export async function solanaAccountOf(seed: Uint8Array): Promise<string> {
@@ -202,14 +207,14 @@ module node {
 
   export async function openSolanaSigner(network: WalletNetwork, seed: Uint8Array): Promise<ChainSigner> {
     const keys = await createKeyPairFromPrivateKeyBytes(seed)
-    const { account, rpc, genesis, unsigned, feeOf } = await connect(network, await getAddressFromPublicKey(keys.publicKey))
+    const { account, rpc, genesis, unsigned } = await connect(network, await getAddressFromPublicKey(keys.publicKey))
     return {
       ...account,
       supportsSigning: true,
       sign: async (transfer, quote) => {
         if (await genesis() !== account.chainId) throw new Error("The Solana chain changed before signing")
-        const transaction = await unsigned(transfer)
-        if (await feeOf(transaction) > atomic(quote.maximumFee)) throw new Error("The transaction exceeds the reviewed fee budget")
+        const { transaction, fee } = await unsigned(transfer)
+        if (fee > atomic(quote.maximumFee)) throw new Error("The transaction exceeds the reviewed fee budget")
         const signed = await signTransaction([keys], transaction)
         const operationRef = getSignatureFromTransaction(signed)
         const wire = getBase64EncodedWireTransaction(signed)
