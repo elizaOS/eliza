@@ -292,6 +292,7 @@ describe("providers", () => {
       expect(sandboxOf({ argv: ["boat", "extend", "self"], everyMs: 1, idleMs: 1 })).toBeUndefined();
       expect(sandboxOf({ argv: ["other", "extend", "bx_abc123"], everyMs: 1, idleMs: 1 })).toBeUndefined();
       expect(providerFor({ defaultProvider: "pool", providers: { pool: { kind: "ssh", boxes: [] } }, homeFiles: [], onUnavailable: "fail" }, null).stayOn(box)).toBeNull();
+      expect(() => providerFor({ defaultProvider: "toString", providers: {}, homeFiles: [], onUnavailable: "fail" }, null)).toThrow("no remote provider is configured");
     } finally {
       vi.unstubAllEnvs();
     }
