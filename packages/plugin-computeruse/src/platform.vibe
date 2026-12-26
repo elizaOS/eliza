@@ -355,14 +355,14 @@ export function parseXrandrMonitors(output: string): DisplayDescriptor[] {
   const lines = output.split("\n")
   let id = 0
   for (const line of lines) {
-    const match = /^\s*(\d+):\s+\+(\*?)([^\s]+)\s+(\d+)\/\d+x(\d+)\/\d+\+(-?\d+)\+(-?\d+)/.exec(line)
+    const match = /^\s*(\d+):\s+\+(\*?)([^\s]+)\s+(\d+)\/\d+x(\d+)\/\d+\+(-?\d+(?:\.\d+)?)\+(-?\d+(?:\.\d+)?)/.exec(line)
     if (!match) continue
     displays.push({
       id,
       name: match[3] ?? `display-${id}`,
       bounds: {
-        x: Number(match[6] ?? 0),
-        y: Number(match[7] ?? 0),
+        x: Math.trunc(Number(match[6] ?? 0)),
+        y: Math.trunc(Number(match[7] ?? 0)),
         width: Number(match[4] ?? 1920),
         height: Number(match[5] ?? 1080),
       },
