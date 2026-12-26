@@ -19,6 +19,7 @@ import {
   type SettingInstance,
 } from "@elizaos/core"
 import { assert, describe, it } from "@effect/vitest"
+import { normalizeAnthropicUsage } from "../src/events.vibe"
 import {
   getAnthropicModelOutputLimit,
   isTemperatureLockedModel,
@@ -1256,5 +1257,16 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
       ANTHROPIC_TEMPERATURE_LOCKED_MODELS: "claude-opus-4-8, claude-sonnet-5",
     })
     assert.strictEqual(isTemperatureLockedModel(runtime, " claude-opus-4-8 "), true)
+  })
+  it("reads a snake_case total_tokens usage count like the other snake_case usage fields", () => {
+    assert.deepStrictEqual(normalizeAnthropicUsage({ total_tokens: 42 }), {
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 42,
+    })
+    assert.deepStrictEqual(
+      normalizeAnthropicUsage({ input_tokens: 10, output_tokens: 5, total_tokens: 20 }),
+      { promptTokens: 10, completionTokens: 5, totalTokens: 20 },
+    )
   })
 })
