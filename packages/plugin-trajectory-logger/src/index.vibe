@@ -136,7 +136,7 @@ function normalizedLlmLabel(params: TrajectoryRuntimeLlmCallParams): string {
 interface MutableTrajectory {
   readonly trajectoryId: string
   readonly agentId: string
-  readonly source: string
+  source: string
   readonly startTime: number
   endTime: number | null
   status: TrajectoryFinalStatus | "active"
@@ -158,6 +158,7 @@ export class TrajectoryLoggerService extends Service {
   private seq = 0
   private readonly activeMap = new Map<string, MutableTrajectory>()
   private readonly completedList: MutableTrajectory[] = []
+  private startOrder: MutableTrajectory[] = []
   private readonly stepToTrajectory = new Map<string, string>()
 
   constructor(runtime?: IAgentRuntime, config: TrajectoryLoggerConfig = {}) {
@@ -207,7 +208,7 @@ export class TrajectoryLoggerService extends Service {
       throw new TrajectoryBufferRefused({ reason: `Buffer refused ${event.type}` })
     }
     if (event.type === "startRun") {
-      this.activeMap.set(event.runId, {
+      const started: MutableTrajectory = {
         trajectoryId: event.runId,
         agentId: event.agentId,
         source: "runtime",
@@ -219,7 +220,9 @@ export class TrajectoryLoggerService extends Service {
         records: [],
         steps: [],
         metadata: {},
-      })
+      }
+      this.activeMap.set(event.runId, started)
+      this.startOrder.push(started)
     } else if (event.type === "recordTrace") {
       const target = this.activeMap.get(event.runId)
       if (target) {
@@ -235,11 +238,14 @@ export class TrajectoryLoggerService extends Service {
         target.errored = event.errored
         target.status = event.errored ? "error" : "completed"
         if (this.completedList.length >= this.bufferState.maxCompleted) {
-          this.completedList.shift()
+          const evicted = this.completedList.shift()
+          if (evicted) this.startOrder = this.startOrder.filter((item) => item !== evicted)
         }
         this.completedList.push(target)
       }
     } else if (event.type === "clearCompleted") {
+      const cleared = new Set(this.completedList)
+      this.startOrder = this.startOrder.filter((item) => !cleared.has(item))
       this.completedList.length = 0
     }
     this.bufferState = next
@@ -267,7 +273,8 @@ export class TrajectoryLoggerService extends Service {
     const item = this.activeMap.get(trajectoryId)
     if (item) {
       if (options?.source) {
-        this.activeMap.set(trajectoryId, { ...item, source: options.source, metadata: { ...(options.metadata ?? {}) } })
+        item.source = options.source
+        item.metadata = { ...(options.metadata ?? {}) }
       } else if (options?.metadata) {
         item.metadata = { ...options.metadata }
       }
@@ -466,7 +473,7 @@ export class TrajectoryLoggerService extends Service {
   }
 
   listTrajectories(): readonly CapturedTrajectory[] {
-    return [...this.activeMap.values(), ...this.completedList].map((item) => ({
+    return this.startOrder.map((item) => ({
       ...item,
       records: [...item.records],
       steps: [...item.steps],

@@ -168,3 +168,21 @@ it.effect(`Read the latest completed run when a trajectory id is reused (spec/tr
     )
   })
 })
+
+it.effect(`List captured trajectories in the order they started (spec/trajectoryLogger/index.md, "Captured trajectories flow through bounded active and completed buffers")`, effect () => {
+  const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 4 })
+  service.startTrajectory("agent-1", { trajectoryId: "r1", source: "chat" })
+  try tryPromise(() => service.endTrajectory("r1", "completed"))
+  service.startTrajectory("agent-1", { trajectoryId: "r2", source: "task" })
+  service.startTrajectory("agent-1", { trajectoryId: "r3", source: "chat" })
+  try tryPromise(() => service.endTrajectory("r3", "completed"))
+  try Effect.try(() => {
+    assert.deepStrictEqual(service.listTrajectories().map((item) => item.trajectoryId), ["r1", "r2", "r3"])
+    assert.deepStrictEqual(service.listSummaries().map((item) => item.id), ["r1", "r2", "r3"])
+    assert.strictEqual(service.getTrajectory("r2")?.source, "task")
+  })
+  service.clearCompleted()
+  try Effect.try(() => {
+    assert.deepStrictEqual(service.listTrajectories().map((item) => item.trajectoryId), ["r2"])
+  })
+})
