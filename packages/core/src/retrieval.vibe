@@ -931,13 +931,19 @@ module edge {
     }
 
     /** @throws {never} */
+    private boostForField(field: string): number {
+      const raw = Object.hasOwn(this.fieldBoosts, field) ? this.fieldBoosts[field] : undefined
+      return (typeof raw === "number" && Number.isFinite(raw) ? raw : 0) || 1
+    }
+
+    /** @throws {never} */
     private weighDocument(doc: Record<string, unknown>): { length: number; frequencies: Map<number, number> } {
       let length = 0
       const frequencies = new Map<number, number>()
-      for (const field in doc) {
+      for (const field of Object.keys(doc)) {
         const content = doc[field]
         if (typeof content !== "string" || !content) continue
-        const fieldBoost = this.fieldBoosts[field] || 1
+        const fieldBoost = this.boostForField(field)
         const { tokens } = this.tokenizer.tokenize(content)
         length += tokens.length * fieldBoost
         for (const term of tokens) {
@@ -1051,10 +1057,10 @@ module edge {
       candidateDocs.forEach((docIndex) => {
         const doc = this.getDocument(docIndex)
         let phraseFoundInDoc = false
-        for (const field in doc) {
+        for (const field of Object.keys(doc)) {
           const content = doc[field]
           if (typeof content !== "string" || phraseFoundInDoc) continue
-          const fieldBoost = this.fieldBoosts[field] || 1
+          const fieldBoost = this.boostForField(field)
           const { tokens: docTokens } = this.tokenizer.tokenize(content)
           for (let i = 0; i <= docTokens.length - phraseTokens.length; i++) {
             if (phraseTokens.every((token, j) => docTokens[i + j] === token)) {
