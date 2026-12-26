@@ -120,6 +120,7 @@ interface HttpServiceState {
   password?: string
   identityPublicKey?: string
   sessionId?: string
+  verificationTransport?: "sms" | "voice"
   phone?: string
   transferId?: string
   provisioningUuid?: string
@@ -459,6 +460,7 @@ function registrationAndLinkMethods(ctx: HttpServiceCtx): Pick<
       const normalized = normalizeE164Phone(phone)
       if (normalized === undefined) throw new SignalWireError(400, "INVALID_PHONE", "Enter a valid phone number with country code.")
       state.phone = normalized
+      state.verificationTransport = transport === "Voice" ? "voice" : "sms"
       const res = await request("POST", "/v1/verification/session", { number: normalized }, signal)
       const sessionId = readStr(res.data, "id") ?? randomUUID()
       state.sessionId = sessionId
@@ -471,13 +473,14 @@ function registrationAndLinkMethods(ctx: HttpServiceCtx): Pick<
     },
     async registerCaptcha(token, signal) {
       if (state.sessionId === undefined) throw new SignalWireError(409, "EXPIRED_CODE", "Verification session expired. Start again.")
-      const res = await request("PATCH", `/v1/verification/session/${encodeURIComponent(state.sessionId)}`, { captcha: token, transport: "sms" }, signal)
+      const res = await request("PATCH", `/v1/verification/session/${encodeURIComponent(state.sessionId)}`, { captcha: token, transport: state.verificationTransport ?? "sms" }, signal)
       if (res.status === 402 || readStr(res.data, "code") === "captcha_required") return { sessionId: state.sessionId, needsCaptcha: true, resendAfterSeconds: 30 }
       if (res.status >= 400) throw errorFromStatus(res.status, res.data, "CAPTCHA_REQUIRED", "CAPTCHA verification failed.")
       return { sessionId: state.sessionId, needsCaptcha: false, resendAfterSeconds: 30 }
     },
     async registerResend(transport, signal) {
       if (state.sessionId === undefined) throw new SignalWireError(409, "EXPIRED_CODE", "Verification session expired. Start again.")
+      state.verificationTransport = transport === "Voice" ? "voice" : "sms"
       const res = await request("PATCH", `/v1/verification/session/${encodeURIComponent(state.sessionId)}`, { transport: transport === "Voice" ? "voice" : "sms" }, signal)
       if (res.status === 402 || readStr(res.data, "code") === "captcha_required") return { sessionId: state.sessionId, needsCaptcha: true, resendAfterSeconds: 30 }
       if (res.status >= 400) throw errorFromStatus(res.status, res.data, "UNREACHABLE", "Could not resend verification code.")

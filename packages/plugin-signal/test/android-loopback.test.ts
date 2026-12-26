@@ -1084,3 +1084,34 @@ it('rejects a refused device link instead of fabricating a linked session (spec/
   assert.strictEqual(linkErr.status, 401)
   assert.strictEqual(linkErr.code, "LINK_REJECTED")
 })
+
+it('keeps the chosen voice transport when a captcha interrupts registration (spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely")', async () => {
+  const originalFetch = globalThis.fetch
+  const bodies: Array<Record<string, unknown>> = []
+  let patchCount = 0
+  globalThis.fetch = (_input, init) => {
+    bodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>)
+    if (init?.method === "POST") {
+      return Promise.resolve(new Response(JSON.stringify({ id: "sess-1" }), { status: 200, headers: { "Content-Type": "application/json" } }))
+    }
+    patchCount += 1
+    return Promise.resolve(new Response(
+      JSON.stringify(patchCount === 1 ? { code: "captcha_required" } : {}),
+      { status: patchCount === 1 ? 402 : 200, headers: { "Content-Type": "application/json" } },
+    ))
+  }
+  try {
+    const api = createSignalServiceHttpApi("https://signal.test")
+    const signal = new AbortController().signal
+    const started = await api.registerStart("+15551234567", "Voice", signal)
+    assert.strictEqual(started.needsCaptcha, true)
+    const afterCaptcha = await api.registerCaptcha("captcha-token", signal)
+    assert.strictEqual(afterCaptcha.needsCaptcha, false)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+  assert.strictEqual(bodies.length, 3)
+  assert.strictEqual(bodies[1]?.transport, "voice")
+  assert.strictEqual(bodies[2]?.captcha, "captcha-token")
+  assert.strictEqual(bodies[2]?.transport, "voice")
+})
