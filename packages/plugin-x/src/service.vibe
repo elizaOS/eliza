@@ -601,6 +601,7 @@ export class XService extends Service {
   readonly engagementMachine = new XEngagementController()
 
   private readonly handles = new Map<string, XAccountHandle>()
+  private readonly handleCreations = new Map<string, Promise<XAccountHandle>>()
   private readonly engageBarriers = new Map<string, "engaged" | "indeterminate">()
   private readonly engageTargetSeq = new Map<string, number>()
   private nextEngageSeq = 0
@@ -643,7 +644,20 @@ export class XService extends Service {
     const resolvedId = resolveRequestedXAccountId(this.runtime, undefined, accountId)
     const existing = this.handles.get(resolvedId)
     if (existing) return existing
+    const pending = this.handleCreations.get(resolvedId)
+    if (pending) return pending
+    const creation = this.createAccountHandle(resolvedId)
+    this.handleCreations.set(resolvedId, creation)
+    try {
+      return await creation
+    } finally {
+      if (this.handleCreations.get(resolvedId) === creation) {
+        this.handleCreations.delete(resolvedId)
+      }
+    }
+  }
 
+  private async createAccountHandle(resolvedId: string): Promise<XAccountHandle> {
     const config = await resolveTwitterAccountConfig(this.runtime, { accountId: resolvedId })
     const authMode: TwitterAuthMode = config.TWITTER_AUTH_MODE ?? "env"
     let credentials: XCredentials
@@ -1225,6 +1239,7 @@ export class XService extends Service {
     }
     this.stoppers.length = 0
     this.handles.clear()
+    this.handleCreations.clear()
   }
 }
 
