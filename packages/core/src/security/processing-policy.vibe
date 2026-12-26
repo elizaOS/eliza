@@ -5,6 +5,49 @@ import { logger } from "../logger.vibe"
 import type { ProcessingModality } from "../runtime/model-modality.vibe"
 import { getTrajectoryContext } from "../trajectory-context.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function processingText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function processingSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+}
+
+export function processingValue(value: unknown, depth = 0, seen: WeakSet<object> = new WeakSet()): unknown {
+  // Keys are read however they are spelled; string values keep their
+  // whitespace, line breaks, controls and ZWNJ/ZWJ, losing only invisible
+  // format characters. A normalised key is defined as an own property
+  // (so "__proto__" cannot set the prototype), the first of two keys that
+  // normalise alike wins, and cycles or nesting past the bound return as-is.
+  if (typeof value === "string") return processingSource(value)
+  if (depth > 64) return value
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return value
+    seen.add(value)
+    const items = value.map((item) => processingValue(item, depth + 1, seen))
+    seen.delete(value)
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    if (seen.has(value)) return value
+    seen.add(value)
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const name = processingText(key)
+      if (Object.hasOwn(plain, name)) continue
+      Object.defineProperty(plain, name, { value: processingValue(item, depth + 1, seen), enumerable: true, writable: true, configurable: true })
+    }
+    seen.delete(value)
+    return plain
+  }
+  return value
+}
+
+export function processingName(value: unknown): string {
+  return typeof value === "string" ? processingText(value) : ""
+}
+
 export const PROCESSING_POLICY_DENIED = "PROCESSING_POLICY_DENIED"
 
 export interface ProcessingScope {
@@ -116,7 +159,8 @@ export function isProcessingPolicyDenial(error: unknown): boolean {
       continue
     }
     seen.add(value)
-    if ("code" in value && value.code === PROCESSING_POLICY_DENIED) return true
+    const record = processingValue(value) as Record<string, unknown>
+    if (processingName(record.code) === PROCESSING_POLICY_DENIED) return true
     if ("cause" in value) pending.push(value.cause)
     if ("lastError" in value) pending.push(value.lastError)
     if ("errors" in value && Array.isArray(value.errors)) {
@@ -163,7 +207,7 @@ export function processingPolicyFor(
 
 function isDecision(value: unknown): value is ProcessingDecision {
   if (typeof value !== "object" || value === null) return false
-  const decision = value as Record<string, unknown>
+  const decision = processingValue(value) as Record<string, unknown>
   if (decision.allow === true) {
     return (
       typeof decision.receiptId === "string"
@@ -199,9 +243,11 @@ export effect function admitProcessing(
   cause?: unknown,
 ) {
   if (!policy) return undefined
+  input = processingValue(input) as AdmissionInput
+  agentId = processingText(agentId)
   const subject = input.kind === "model_attempt"
-    ? `${input.model.modelType}@${input.model.provider}`
-    : input.action.name
+    ? `${processingText(input.model.modelType)}@${processingText(input.model.provider)}`
+    : processingText(input.action.name)
   const deny = (
     reason: ProcessingDenialReason,
     extra: {
@@ -261,10 +307,10 @@ export effect function admitProcessing(
   if (!isDecision(decision)) throw deny("decision_malformed")
   if (!decision.allow) {
     throw deny("policy_denied", {
-      policyCode: decision.code,
-      policyRevision: decision.policyRevision,
+      policyCode: processingText(decision.code),
+      policyRevision: decision.policyRevision === null ? null : processingText(decision.policyRevision),
     })
   }
-  return decision
+  return processingValue(decision) as ProcessingDecision
 }
 
