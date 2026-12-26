@@ -53,6 +53,8 @@ interface QueueState<T> {
   runtime?: IAgentRuntime
   isDraining: boolean
   disposed: boolean
+  disposeGate: Deferred.Deferred<void, Foreign> | null
+  disposeCompleted: boolean
 }
 
 interface BatchFailure<T> {
@@ -177,6 +179,22 @@ effect function updateBatchQueueDrainInterval<T>(queue: BatchQueue<T>, runtime: 
 
 export effect function disposeBatchQueue<T>(queue: BatchQueue<T>, runtime: IAgentRuntime, opts?: { flushHighPriority?: boolean }) {
   const state = queue.state
+  if (state.disposeCompleted) return
+  const gate = state.disposeGate
+  if (gate) {
+    try Deferred.await(gate)
+    return try disposeBatchQueue(queue, runtime, opts)
+  }
+  const own = try Deferred.make<void, Foreign>()
+  state.disposeGate = own
+  return try ensuring(disposeBatchQueueOnce(queue, runtime, opts), sync(() => {
+    Deferred.doneUnsafe(own, Effect.void)
+    if (state.disposeGate === own) state.disposeGate = null
+  }))
+}
+
+effect function disposeBatchQueueOnce<T>(queue: BatchQueue<T>, runtime: IAgentRuntime, opts?: { flushHighPriority?: boolean }) {
+  const state = queue.state
   const { options } = state
   state.disposed = true
   const flush = opts?.flushHighPriority ?? options.drainHighPriorityOnStop !== false
@@ -200,6 +218,7 @@ export effect function disposeBatchQueue<T>(queue: BatchQueue<T>, runtime: IAgen
   if (drain) try disposeTaskDrain(drain, runtime)
   state.taskDrain = null
   state.priorityQueue.clear()
+  state.disposeCompleted = true
 }
 
 export class BatchQueue<T> {
@@ -226,6 +245,8 @@ export class BatchQueue<T> {
       taskDrain: null,
       isDraining: false,
       disposed: false,
+      disposeGate: null,
+      disposeCompleted: false,
     }
   }
 
