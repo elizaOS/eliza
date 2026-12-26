@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { isExportPairSupported, isWorkspaceMimeType, supportedExportMimesFor } from "../src/drive/validation.vibe"
+
+describe("workspace mime type case and parameters", () => {
+  it.effect("reads a workspace mime type past its case and parameters", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(isWorkspaceMimeType(" Application/VND.Google-Apps.Document; charset=utf-8 "), true)
+      assert.strictEqual(isExportPairSupported("application/vnd.google-apps.document", " Application/PDF "), true)
+      assert.include(supportedExportMimesFor("APPLICATION/VND.GOOGLE-APPS.DOCUMENT"), "application/pdf")
+      assert.strictEqual(isWorkspaceMimeType("image/png"), false)
+    })
+  })
+})

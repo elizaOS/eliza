@@ -128,19 +128,23 @@ const exportMimeMap: ReadonlyMap<string, ExportMime> = new Map<string, ExportMim
   [DRIVE_MIME_TYPES.svg, "ExportSvg"],
 ])
 
+function mimeKey(mimeType: string): string {
+  return mimeType.split(";")[0]?.trim().toLowerCase() ?? ""
+}
+
 export function isWorkspaceMimeType(mimeType: string): boolean {
-  return workspaceMimeMap.has(mimeType)
+  return workspaceMimeMap.has(mimeKey(mimeType))
 }
 
 export function isExportPairSupported(sourceMimeType: string, targetMimeType: string): boolean {
-  const src = workspaceMimeMap.get(sourceMimeType) ?? "MimeBinaryFile"
-  const target = exportMimeMap.get(targetMimeType)
+  const src = workspaceMimeMap.get(mimeKey(sourceMimeType)) ?? "MimeBinaryFile"
+  const target = exportMimeMap.get(mimeKey(targetMimeType))
   if (target === undefined) return false
   return exportMimeAllowed(src, target)
 }
 
 export function supportedExportMimesFor(sourceMimeType: string): readonly string[] {
-  const src = workspaceMimeMap.get(sourceMimeType)
+  const src = workspaceMimeMap.get(mimeKey(sourceMimeType))
   if (src === undefined) return []
   const result: string[] = []
   for (const [mime, tag] of exportMimeMap.entries()) {
