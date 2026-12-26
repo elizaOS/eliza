@@ -296,13 +296,15 @@ export function scheduledTaskService(host: ScheduledTaskHost) {
     effect create(task: NewTask) {
       const refusal = usable(task.trigger)
       if (refusal !== undefined) throw new TaskRefused({ reason: refusal })
-      if (task.delivery !== undefined) deliveries.set(task.kind, task.delivery)
       const now = try Clock.currentTimeMillis
       const made = try createScheduledTask(adapter, {
         taskId: newTaskId(), ownerVisible: task.ownerVisible, state: { ...initial, due: firstDue(task.trigger, now) },
         details: { kind: task.kind, promptInstructions: task.promptInstructions, trigger: task.trigger, metadata: task.metadata ?? {} },
         ...(task.idempotencyKey === undefined ? {} : { idempotencyKey: task.idempotencyKey }),
       })
+      if (task.delivery !== undefined && (made.kind === "created" || !deliveries.has(task.kind))) {
+        deliveries.set(task.kind, task.delivery)
+      }
       const created: Created = { kind: made.kind, task: view(made.task) }
       return created
     },
@@ -360,9 +362,9 @@ export function scheduledTaskPort(tasks: ScheduledTasks): ScheduledTaskPort {
 effect function bootWrite(runtime: IAgentRuntime) {
   const adapter = runtime.adapter
   const found = (try tryPromise(() => adapter.getTasksByName(scheduledTasksTick)))
-    .flatMap(({ id }) => id === undefined ? [] : [id])
+    .flatMap(({ id, metadata }) => id === undefined ? [] : [{ id, updatedAt: metadata?.updatedAt }])
   const [kept, ...surplus] = found
-  if (surplus.length > 0) try tryPromise(() => adapter.deleteTasks(surplus))
+  if (surplus.length > 0) try tryPromise(() => adapter.deleteTasks(surplus.map(({ id }) => id)))
   const metadata = { updateInterval: scheduledTasksTickMs, baseInterval: scheduledTasksTickMs, blocking: true }
   if (kept === undefined) {
     try tryPromise(() => adapter.createTasks([{
@@ -370,7 +372,7 @@ effect function bootWrite(runtime: IAgentRuntime) {
       agentId: runtime.agentId, metadata: { ...metadata, updatedAt: 0 },
     }]))
   } else {
-    try tryPromise(() => adapter.updateTasks([{ id: kept, task: { metadata } }]))
+    try tryPromise(() => adapter.updateTasks([{ id: kept.id, task: { metadata: { ...metadata, updatedAt: kept.updatedAt ?? 0 } } }]))
   }
 }
 
