@@ -538,8 +538,8 @@ export function isExploreExcludedPath(relPosix: string): boolean {
   const norm = relPosix.replaceAll("\\", "/").replace(/^(?:\.\/)+/, "");
   return /(?:^|\/)tests\/.*\.rs$/.test(norm)
     || /(?:^|\/)bin\/driver[^/]*\.rs$/.test(norm)
-    || /(?:^|\/)tests?\/(?:.*\/)?test_[^/]*\.py$/.test(norm)
-    || /(?:^|\/)tests?\/(?:.*\/)?[^/]+_test\.py$/.test(norm)
+    || /(?:^|\/)(?:tests?\/)?(?:.*\/)?test_[^/]*\.py$/.test(norm)
+    || /(?:^|\/)(?:tests?\/)?(?:.*\/)?[^/]+_test\.py$/.test(norm)
     || /(?:^|\/)tests?\/drivers(?:\/|$)/.test(norm)
     || /\.test\.[^/]+$/.test(norm)
     || /(?:^|\/)conftest\.py$/.test(norm);
