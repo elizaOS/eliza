@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { isReservedNonToolActionName } from "../src/action-names.vibe"
+
+it("A reserved action name is reserved however it is spaced", () => {
+  assert.strictEqual(isReservedNonToolActionName(" reply "), true)
+  assert.strictEqual(isReservedNonToolActionName("RE-PLY"), true)
+  assert.strictEqual(isReservedNonToolActionName("SEARCH"), false)
+})
