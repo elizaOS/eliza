@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedNamedReadStart, namedReadWindow } from "../src/client/named-read.vibe"
+
+it("NaN named read start falls back to zero", () => {
+  assert.strictEqual(boundedNamedReadStart(Number.NaN), 0)
+  assert.strictEqual(boundedNamedReadStart(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedNamedReadStart(1700000000000), 1700000000000)
+  assert.strictEqual(namedReadWindow(Number.NaN).startMs, -1000)
+  assert.strictEqual(namedReadWindow(Number.NaN).endMs, 1000)
+})
