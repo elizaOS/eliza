@@ -454,6 +454,32 @@ it('Streaming tool call deltas, tool-message pairing repair, lone surrogate sani
     const brokenSurrogate = `bad-\uD800-text`
     await handler(runtime, { prompt: brokenSurrogate })
     assert.strictEqual(/\\ud800/i.test(srv.requests[2]?.rawBody ?? ""), false)
+    await handler(runtime, {
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "input_text", text: "hello" },
+            { type: "input_image", image_url: "https://example.com/a.png" },
+            { type: "input_file", file_data: "data:application/pdf;base64,AAAA", filename: "a.pdf" },
+          ],
+        },
+        { role: "assistant", content: [{ type: "output_text", text: "prior answer" }] },
+        { role: "user", content: "continue" },
+      ],
+    })
+    assert.deepStrictEqual(srv.requests[3]?.json?.messages, [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "hello" },
+          { type: "image_url", image_url: { url: "https://example.com/a.png" } },
+          { type: "file", file: { file_data: "data:application/pdf;base64,AAAA", filename: "a.pdf" } },
+        ],
+      },
+      { role: "assistant", content: "prior answer" },
+      { role: "user", content: "continue" },
+    ])
   } finally {
     await srv.stop()
   }
