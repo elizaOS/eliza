@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { decodeScheduledFrame } from "../src/schedule/scheduled-messages-transport.vibe"
+
+it("A scheduled Messages frame reads past its spelling", () => {
+  const decoded = decodeScheduledFrame("\\ufeff" + JSON.stringify({ kind: " read\\u2066 ", texts: [{ kind: "sms", direction: "incoming\\u2069", date: "1700000000000", body: "hi" }], partial: "false" }))
+  assert.strictEqual(decoded._tag, "Some")
+  assert.deepStrictEqual(decoded._tag === "Some" ? decoded.value : undefined, { kind: "Read", texts: [{ kind: "SMS", direction: "INCOMING", date: 1700000000000, body: "hi" }], partial: false })
+  assert.strictEqual(decodeScheduledFrame(JSON.stringify({ kind: "Unavailable\\u206a" }))._tag, "Some")
+  const frame = (partial: unknown, date: unknown) => JSON.stringify({ kind: "Read", texts: [{ kind: "SMS", direction: "INCOMING", date, body: "hi" }], partial })
+  assert.strictEqual(decodeScheduledFrame(frame("yes", 1700000000000))._tag, "None")
+  assert.strictEqual(decodeScheduledFrame(frame(1, 1700000000000))._tag, "None")
+  assert.strictEqual(decodeScheduledFrame(frame(false, "junk"))._tag, "None")
+  assert.strictEqual(decodeScheduledFrame(frame(false, ""))._tag, "None")
+  assert.strictEqual(decodeScheduledFrame(JSON.stringify({ kind: "Read", texts: [], partial: false, extra: 1 }))._tag, "None")
+  assert.strictEqual(decodeScheduledFrame(JSON.stringify({ kind: "Read", texts: [{ kind: "SMS", direction: "INCOMING", date: 1, body: "hi", extra: 1 }], partial: false }))._tag, "None")
+})
