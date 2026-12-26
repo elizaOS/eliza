@@ -65,6 +65,8 @@ export error TaskScheduleRefused { reason: string }
 
 export const elizaTasksMachine = machine
 
+const scheduleLock = Semaphore.makeUnsafe(1)
+
 const wakeKinds = {
   refresh: "RefreshWake",
   processing: "ProcessingWake",
@@ -79,6 +81,13 @@ export effect function currentTaskSchedule() {
 export effect function scheduleTaskWake(
   options?: ElizaTasksScheduleOptions,
   port: ElizaTasksPlugin = ElizaTasks,
+) {
+  return try scheduleLock.withPermits(1)(scheduleTaskWakeLocked(options, port))
+}
+
+effect function scheduleTaskWakeLocked(
+  options: ElizaTasksScheduleOptions | undefined,
+  port: ElizaTasksPlugin,
 ) {
   const nowMs = try Clock.currentTimeMillis
   const delaySeconds = options?.earliestBeginSec ?? 15 * 60
@@ -106,6 +115,10 @@ export effect function scheduleTaskWake(
 }
 
 export effect function cancelTaskWakes(port: ElizaTasksPlugin = ElizaTasks) {
+  return try scheduleLock.withPermits(1)(cancelTaskWakesLocked(port))
+}
+
+effect function cancelTaskWakesLocked(port: ElizaTasksPlugin) {
   const scheduler = try Machine
   const current = try scheduler.get()
   if (current.refreshAt === 0 && current.processingAt === 0) {
