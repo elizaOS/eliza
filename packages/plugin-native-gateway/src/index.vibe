@@ -130,8 +130,26 @@ export effect function receiveGatewayEvent(input: unknown) {
   }
 }
 
+function withoutBlankLanHostGateways<A extends { readonly host?: string; readonly lanHost?: string; readonly tailnetDns?: string }>(
+  result: { readonly gateways: readonly A[]; readonly status: string },
+) {
+  const blank = (value: string | undefined) => value !== undefined && value.replace(/[\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2060-\u206F\u2800\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF0-\uFFFB]/g, "").trim() === ""
+  return {
+    ...result,
+    gateways: result.gateways
+      .filter((gateway) => [gateway.host, gateway.lanHost, gateway.tailnetDns].some((address) => address !== undefined && !blank(address)))
+      .map((gateway) => ({
+        ...gateway,
+        ...(blank(gateway.host) ? { host: undefined } : {}),
+        ...(blank(gateway.lanHost) ? { lanHost: undefined } : {}),
+        ...(blank(gateway.tailnetDns) ? { tailnetDns: undefined } : {}),
+      })),
+  }
+}
+
 export effect function discoverGateways(options?: GatewayDiscoveryOptions, port: GatewayPlugin = Gateway) {
-  return try nativeReply("Gateway", "startDiscovery", DiscoveryResultSchema, () => port.startDiscovery(options))
+  const result = try nativeReply("Gateway", "startDiscovery", DiscoveryResultSchema, () => port.startDiscovery(options))
+  return withoutBlankLanHostGateways(result)
 }
 
 export effect function stopGatewayDiscovery(port: GatewayPlugin = Gateway) {
@@ -139,7 +157,8 @@ export effect function stopGatewayDiscovery(port: GatewayPlugin = Gateway) {
 }
 
 export effect function listDiscoveredGateways(port: GatewayPlugin = Gateway) {
-  return try nativeReply("Gateway", "getDiscoveredGateways", DiscoveryResultSchema, () => port.getDiscoveredGateways())
+  const result = try nativeReply("Gateway", "getDiscoveredGateways", DiscoveryResultSchema, () => port.getDiscoveredGateways())
+  return withoutBlankLanHostGateways(result)
 }
 
 export effect function observeGatewayEvents(
