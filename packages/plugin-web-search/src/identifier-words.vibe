@@ -1,0 +1,10 @@
+// spec/webSearch/index.md, "Selection binds the destination before issuing the query"; spec/webSearch/index.md, "Browser reads stay on the dispatched target profile and tab"
+// eslint-disable-next-line no-control-regex -- Browser target/profile identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of binding a lookalike selection.
+const refusedIdentifierCharacter = /[\u0000-\u001f\u007f-\u009f\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readBrowserIdentifierWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const word = value.trim()
+  if (word === "" || refusedIdentifierCharacter.test(word)) return undefined
+  return word
+}

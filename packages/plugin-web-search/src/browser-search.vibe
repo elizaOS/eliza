@@ -7,6 +7,7 @@ import {
   type KeylessWebSearchResult,
 } from "./keyless-web-search.vibe"
 import type { SearchOptions, SearchResponse } from "./types.vibe"
+import { readBrowserIdentifierWord } from "./identifier-words.vibe"
 
 export interface BrowserFirstSearchOptions extends KeylessWebSearchOptions {
   readonly searchOptions?: SearchOptions
@@ -116,20 +117,19 @@ export function canSearchInBrowser(options?: SearchOptions): boolean {
 function resolveBrowserSelection(saved: unknown, runtime: IAgentRuntime): BrowserSelection {
   if (isRecord(saved) && saved.disabled === true) return { tag: "Disabled" }
   if (saved !== undefined) {
-    if (
-      !isRecord(saved) ||
-      typeof saved.profileId !== "string" ||
-      !saved.profileId.trim() ||
-      typeof saved.targetId !== "string" ||
-      !saved.targetId.trim()
-    ) {
-      return { tag: "Invalid" }
-    }
-    return { tag: "Ready", targetId: saved.targetId, profileId: saved.profileId }
+    if (!isRecord(saved)) return { tag: "Invalid" }
+    const targetId = readBrowserIdentifierWord(saved.targetId)
+    const profileId = readBrowserIdentifierWord(saved.profileId)
+    if (targetId === undefined || profileId === undefined) return { tag: "Invalid" }
+    return { tag: "Ready", targetId, profileId }
   }
-  const profileId = settingsString(runtime, "WEB_SEARCH_BROWSER_PROFILE_ID")
-  if (!profileId) return { tag: "Missing" }
-  const targetId = settingsString(runtime, "WEB_SEARCH_BROWSER_TARGET_ID") ?? "chromium-device"
+  const profileSetting = settingsString(runtime, "WEB_SEARCH_BROWSER_PROFILE_ID")
+  if (!profileSetting) return { tag: "Missing" }
+  const profileId = readBrowserIdentifierWord(profileSetting)
+  if (profileId === undefined) return { tag: "Invalid" }
+  const targetSetting = settingsString(runtime, "WEB_SEARCH_BROWSER_TARGET_ID")
+  const targetId = targetSetting === null ? "chromium-device" : readBrowserIdentifierWord(targetSetting)
+  if (targetId === undefined) return { tag: "Invalid" }
   return { tag: "Ready", targetId, profileId }
 }
 
@@ -140,9 +140,9 @@ function unwrapReceipt(
 ): Record<string, unknown> | undefined {
   if (
     !isRecord(input) ||
-    input.targetId !== targetId ||
+    readBrowserIdentifierWord(input.targetId) !== targetId ||
     !isRecord(input.value) ||
-    input.value.profileId !== profileId ||
+    readBrowserIdentifierWord(input.value.profileId) !== profileId ||
     !isRecord(input.value.result)
   ) {
     return undefined
