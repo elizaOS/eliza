@@ -11,8 +11,48 @@ module node {
 import { processEnv } from node
 export { processEnv }
 
+// One shared reader for the whole environment family: an environment
+// record is a non-array object, a value counts only as an own data
+// property holding a genuine string, and a key counts only as a genuine
+// string. Inherited members (an unset "toString"/"constructor"/"__proto__"
+// key on process.env), accessor fields, array posing and revoked records
+// therefore read as absent instead of leaking a function or object where
+// the types promise a string, or crashing the caller.
+function isRecord(value: unknown): value is Record<string, unknown> {
+  try {
+    return typeof value === "object" && value !== null && !Array.isArray(value)
+  } catch {
+    return false
+  }
+}
+
+function ownDataValue(record: unknown, key: string): unknown {
+  if (!isRecord(record)) return undefined
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(record, key)
+    return descriptor && "value" in descriptor ? descriptor.value : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function readEnvRecordValue(record: unknown, key: unknown): string | undefined {
+  if (typeof key !== "string") return undefined
+  const value = ownDataValue(record, key)
+  return typeof value === "string" ? value : undefined
+}
+
+function readOptionsField(options: unknown, field: string): unknown {
+  return ownDataValue(options, field)
+}
+
+function readDefaultString(options: unknown): string | undefined {
+  const value = readOptionsField(options, "defaultValue")
+  return typeof value === "string" ? value : undefined
+}
+
 export function rawEnv(key: string): string | undefined {
-  return processEnv()[key]
+  return readEnvRecordValue(processEnv(), key)
 }
 
 export interface ReadEnvOptions {
@@ -24,8 +64,10 @@ export function readEnv(
   canonicalKey: string,
   options: ReadEnvOptions = {},
 ): string | undefined {
-  const env = options.env ?? processEnv()
-  return normalizeEnvValue(env[canonicalKey]) ?? options.defaultValue
+  const envField = readOptionsField(options, "env")
+  const env = envField === undefined ? processEnv() : envField
+  return normalizeEnvValue(readEnvRecordValue(env, canonicalKey))
+    ?? readDefaultString(options)
 }
 
 export function readEnvBool(
@@ -34,8 +76,11 @@ export function readEnvBool(
     defaultValue?: boolean
   } = {},
 ): boolean {
-  const raw = readEnv(canonicalKey, { env: options.env })
-  return parseBooleanValue(raw) ?? options.defaultValue ?? false
+  const raw = readEnv(canonicalKey, {
+    env: readOptionsField(options, "env") as NodeJS.ProcessEnv | undefined,
+  })
+  const fallback = readOptionsField(options, "defaultValue")
+  return parseBooleanValue(raw) ?? (typeof fallback === "boolean" ? fallback : false)
 }
 
 export interface SettingReader {
@@ -44,25 +89,65 @@ export interface SettingReader {
 
 export type ResolveSettingOptions = ReadEnvOptions
 
+function readRuntimeSetting(
+  runtime: SettingReader | null | undefined,
+  key: string,
+): string | undefined {
+  if (!isRecord(runtime) || typeof key !== "string") return undefined
+  let fromRuntime: unknown
+  try {
+    const getSetting = (runtime as Record<string, unknown>).getSetting
+    if (typeof getSetting !== "function") return undefined
+    fromRuntime = getSetting.call(runtime, key)
+  } catch {
+    return undefined
+  }
+  if (typeof fromRuntime === "string") return normalizeEnvValue(fromRuntime)
+  if (typeof fromRuntime === "boolean") return String(fromRuntime)
+  if (typeof fromRuntime === "number" && Number.isFinite(fromRuntime)) {
+    return String(fromRuntime)
+  }
+  return undefined
+}
+
 export function resolveSetting(
   runtime: SettingReader | null | undefined,
   key: string,
   options: ResolveSettingOptions = {},
 ): string | undefined {
-  const fromRuntime = runtime?.getSetting(key)
-  if (fromRuntime !== undefined && fromRuntime !== null) {
-    return String(fromRuntime)
-  }
-  return readEnv(key, options)
+  return readRuntimeSetting(runtime, key) ?? readEnv(key, options)
+}
+
+const DECIMAL_ENV_NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/
+const MALFORMED_ENV_KEY = /[\u0000-\u001f\u007f-\u009f\p{Cf}=]/u
+
+function isWritableEnvKey(key: unknown): key is string {
+  return typeof key === "string"
+    && key.length > 0
+    && key.trim() === key
+    && !MALFORMED_ENV_KEY.test(key)
+}
+
+function isWritableEnvValue(
+  value: unknown,
+): value is string | boolean | number {
+  return typeof value === "string"
+    || typeof value === "boolean"
+    || (typeof value === "number" && Number.isFinite(value))
 }
 
 export class Environment {
   private readonly cache = new Map<string, string | undefined>()
   get(key: string, defaultValue?: string): string | undefined {
+    if (typeof key !== "string") {
+      return typeof defaultValue === "string" ? defaultValue : undefined
+    }
     if (!this.cache.has(key)) this.cache.set(key, rawEnv(key))
-    return this.cache.get(key) ?? defaultValue
+    return normalizeEnvValue(this.cache.get(key))
+      ?? (typeof defaultValue === "string" ? defaultValue : undefined)
   }
   set(key: string, value: string | boolean | number): void {
+    if (!isWritableEnvKey(key) || !isWritableEnvValue(value)) return
     this.cache.delete(key)
     processEnv()[key] = String(value)
   }
@@ -70,16 +155,38 @@ export class Environment {
     return this.get(key) !== undefined
   }
   getAll(): Record<string, string | undefined> {
-    return { ...processEnv() }
+    const out: Record<string, string | undefined> = {}
+    const env = processEnv()
+    let keys: string[]
+    try {
+      keys = Object.keys(env)
+    } catch {
+      return out
+    }
+    for (const key of keys) {
+      const value = readEnvRecordValue(env, key)
+      if (value === undefined) continue
+      Object.defineProperty(out, key, {
+        configurable: true,
+        enumerable: true,
+        value,
+        writable: true,
+      })
+    }
+    return out
   }
   getBoolean(key: string, defaultValue = false): boolean {
-    return parseBooleanValue(this.get(key)) ?? defaultValue
+    return parseBooleanValue(this.get(key))
+      ?? (typeof defaultValue === "boolean" ? defaultValue : false)
   }
   getNumber(key: string, defaultValue?: number): number | undefined {
-    const value = this.get(key)?.trim()
-    if (!value) return defaultValue
+    const fallback = typeof defaultValue === "number" && Number.isFinite(defaultValue)
+      ? defaultValue
+      : undefined
+    const value = this.get(key)
+    if (!value || !DECIMAL_ENV_NUMBER.test(value)) return fallback
     const parsed = Number(value)
-    return Number.isFinite(parsed) ? parsed : defaultValue
+    return Number.isFinite(parsed) ? parsed : fallback
   }
   clearCache(): void {
     this.cache.clear()

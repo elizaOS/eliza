@@ -1,0 +1,141 @@
+// spec/core/environment.md, "Story: Cache environment reads with explicit invalidation"; spec/core/environment.md, "An absent cached value uses each call's own default"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  Environment,
+  rawEnv,
+  readEnv,
+  readEnvBool,
+  resolveSetting,
+} from "../src/utils/environment.vibe"
+
+const asNever = (value: unknown) => value as never
+
+describe("environment values through one shared reader", () => {
+  it("keeps genuine environment values exactly as a positive control", () => {
+    assert.strictEqual(readEnv("MODEL", { env: { MODEL: " chosen " } }), "chosen")
+    assert.strictEqual(readEnv("MODEL", { env: {}, defaultValue: "fallback" }), "fallback")
+    assert.strictEqual(readEnvBool("FLAG", { env: { FLAG: "true" } }), true)
+    assert.strictEqual(readEnvBool("FLAG", { env: { FLAG: "false" }, defaultValue: true }), false)
+    assert.strictEqual(readEnvBool("FLAG", { env: {}, defaultValue: true }), true)
+    assert.strictEqual(
+      resolveSetting({ getSetting: () => " runtime " }, "MODEL", { env: { MODEL: "env" } }),
+      "runtime",
+    )
+    assert.strictEqual(
+      resolveSetting({ getSetting: () => false }, "FLAG", { env: {} }),
+      "false",
+    )
+    assert.strictEqual(
+      resolveSetting({ getSetting: () => 0 }, "COUNT", { env: {} }),
+      "0",
+    )
+    assert.strictEqual(
+      resolveSetting(null, "MODEL", { env: { MODEL: "env" } }),
+      "env",
+    )
+  })
+
+  it("reads no inherited, accessor, array or revoked environment value", () => {
+    assert.strictEqual(
+      readEnv("MODEL", { env: Object.create({ MODEL: "inherited" }) }),
+      undefined,
+    )
+    assert.strictEqual(
+      readEnv("MODEL", {
+        env: {
+          get MODEL() {
+            return "accessor"
+          },
+        } as never,
+      }),
+      undefined,
+    )
+    assert.strictEqual(
+      readEnv("MODEL", {
+        env: {
+          get MODEL() {
+            throw new Error("boom")
+          },
+        } as never,
+      }),
+      undefined,
+    )
+    assert.strictEqual(readEnv("0", { env: ["array-value"] as never }), undefined)
+    const revoked = Proxy.revocable({}, {})
+    revoked.revoke()
+    assert.strictEqual(readEnv("MODEL", { env: revoked.proxy as never }), undefined)
+    assert.strictEqual(readEnv("ELIZA_READER_MISSING_XYZ", asNever(null)), undefined)
+    assert.strictEqual(readEnv("MODEL", { env: asNever(null), defaultValue: "fallback" }), "fallback")
+    assert.strictEqual(readEnv("MODEL", { env: { MODEL: 42 as never } }), undefined)
+  })
+
+  it("leaks no prototype member for an unset environment key", () => {
+    const environment = new Environment()
+    for (const key of ["toString", "constructor", "__proto__", "hasOwnProperty"]) {
+      assert.strictEqual(rawEnv(key), undefined)
+      assert.strictEqual(environment.get(key, "fallback"), "fallback")
+      assert.strictEqual(environment.has(key), false)
+      assert.strictEqual(environment.getNumber(key, 7), 7)
+      assert.strictEqual(environment.getBoolean(key, true), true)
+    }
+  })
+
+  it("falls through a posing runtime setting to the environment", () => {
+    for (const posing of [{}, ["a", "b"], Number.NaN, Number.POSITIVE_INFINITY, "   ", null]) {
+      assert.strictEqual(
+        resolveSetting(
+          { getSetting: () => posing as never },
+          "MODEL",
+          { env: { MODEL: "env" } },
+        ),
+        "env",
+      )
+    }
+    assert.strictEqual(
+      resolveSetting(
+        {
+          getSetting() {
+            throw new Error("boom")
+          },
+        },
+        "MODEL",
+        { env: { MODEL: "env" } },
+      ),
+      "env",
+    )
+    assert.strictEqual(
+      resolveSetting(asNever({ getSetting: "not-a-function" }), "MODEL", {
+        env: { MODEL: "env" },
+      }),
+      "env",
+    )
+  })
+
+  it("writes only a well-formed key and a genuine value, and reads numbers as decimal", () => {
+    const environment = new Environment()
+    environment.set("ELIZA_READER_PROBE", " value ")
+    assert.strictEqual(environment.get("ELIZA_READER_PROBE"), "value")
+    environment.set("ELIZA_READER_PROBE", true)
+    assert.strictEqual(environment.get("ELIZA_READER_PROBE"), "true")
+    environment.set("ELIZA_READER_PROBE", Number.NaN)
+    assert.strictEqual(environment.get("ELIZA_READER_PROBE"), "true")
+    environment.set("", "x")
+    assert.strictEqual(environment.get("", "fallback"), "fallback")
+    environment.set("A=B", "x")
+    assert.strictEqual(environment.get("A=B", "fallback"), "fallback")
+    environment.set("ELIZA_READER_COUNT", "42")
+    assert.strictEqual(environment.getNumber("ELIZA_READER_COUNT"), 42)
+    environment.set("ELIZA_READER_COUNT", "-1.5e3")
+    assert.strictEqual(environment.getNumber("ELIZA_READER_COUNT"), -1500)
+    environment.set("ELIZA_READER_COUNT", "0x10")
+    assert.strictEqual(environment.getNumber("ELIZA_READER_COUNT", 7), 7)
+    environment.set("ELIZA_READER_COUNT", "0b11")
+    assert.strictEqual(environment.getNumber("ELIZA_READER_COUNT", 7), 7)
+    environment.set("ELIZA_READER_BLANK", "   ")
+    assert.strictEqual(environment.get("ELIZA_READER_BLANK", "fallback"), "fallback")
+    assert.strictEqual(environment.has("ELIZA_READER_BLANK"), false)
+    delete process.env.ELIZA_READER_PROBE
+    delete process.env.ELIZA_READER_COUNT
+    delete process.env.ELIZA_READER_BLANK
+  })
+})
