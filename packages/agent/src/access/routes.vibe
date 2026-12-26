@@ -1,5 +1,6 @@
 // spec/agent/access/routes.md, "Story: Admit only the routes a product lists"
 import { flatParam, initial, pathLimit, served, step, type Accept, type Admission, type Flaw, type Group, type Method as ModelMethod, type Piece, type Request as ModelRequest, type RouteGate as GateState, type Table } from "../../gen/agent__access__routes.ts"
+import { routeQueryPattern } from "./route-words.vibe"
 
 const methods = { GET: "Get", POST: "Post", PUT: "Put", PATCH: "Patch", DELETE: "Delete" } as const
 const literal = /^[A-Za-z0-9._-]+$/
@@ -17,12 +18,13 @@ const Pattern = Schema.String.check(Schema.makeFilter((pattern) => {
   catch { return false }
 }))
 const Method = Schema.Literals(["GET", "POST", "PUT", "PATCH", "DELETE"])
+const QueryWord = Schema.String.check(Schema.isPattern(routeQueryPattern))
 const Query = Schema.Struct({
-  key: Schema.String,
+  key: QueryWord,
   accepts: Schema.Union([
     Schema.Struct({ kind: Schema.Literal("any") }),
     Schema.Struct({ kind: Schema.Literal("pattern"), pattern: Pattern }),
-    Schema.Struct({ kind: Schema.Literal("pinned"), value: Schema.String }),
+    Schema.Struct({ kind: Schema.Literal("pinned"), value: QueryWord }),
   ]),
 })
 const Route = Schema.Struct({

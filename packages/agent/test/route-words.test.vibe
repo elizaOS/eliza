@@ -1,0 +1,22 @@
+// spec/agent/access/routes.md, "Story: Admit only the routes a product lists"
+import { assert, describe, it } from "@effect/vitest"
+import { readRouteQueryWord, routeQueryPattern } from "../src/access/route-words.vibe"
+
+describe("route words", () => {
+  it("reads shipped query keys and pinned values exactly, case preserved", () => {
+    for (const value of ["ownerVisibleOnly", "view", "timeZone", "1", "week", "UTC", "true", "café"]) {
+      assert.strictEqual(readRouteQueryWord(value), value)
+      assert.isTrue(routeQueryPattern.test(value), value)
+    }
+  })
+
+  it("refuses query words that render as nothing or carry invisible characters", () => {
+    for (const value of ["\u2800", "\ufe0f", "\u034f", "\u115f", "\u3164", "\ue000", "\u0378", "\u200b", "view\u28001", "1\ue000", "a\u202eb", "a\u0001b", "", " view", "view ", "owner VisibleOnly", "UTC\u00a0", " ", "\u00a0"]) {
+      assert.strictEqual(readRouteQueryWord(value), undefined, JSON.stringify(value))
+      assert.isFalse(routeQueryPattern.test(value), JSON.stringify(value))
+    }
+    assert.strictEqual(readRouteQueryWord(42), undefined)
+    assert.strictEqual(readRouteQueryWord(null), undefined)
+    assert.strictEqual(readRouteQueryWord(undefined), undefined)
+  })
+})

@@ -1,0 +1,8 @@
+// spec/agent/access/routes.md, "Story: Admit only the routes a product lists"
+// eslint-disable-next-line no-control-regex -- Route query key and pinned value words must show something and refuse whitespace, control, format, unassigned, private-use and invisible filler characters instead of aliasing a clean word.
+export const routeQueryPattern =
+  /^(?![\p{M}\p{C}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\uffa0\ufffc]*$)[^\s\p{Cc}\p{Cf}\p{Cn}\p{Co}\p{Cs}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\uffa0\ufffc]+$/u
+
+export function readRouteQueryWord(value: unknown): string | undefined {
+  return typeof value === "string" && routeQueryPattern.test(value) ? value : undefined
+}
