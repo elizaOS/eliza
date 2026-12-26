@@ -187,6 +187,33 @@ it.effect(`telegramAccountClient encodes routes, decodes replies, maps failures,
   })
 })
 
+it.effect(`telegramAccountClient refuses a bot command list Telegram cannot hold (spec/telegram/chats.md, "Story: Browse and search my Telegram chats")`, () => effect {
+  const replies: unknown[] = [
+    { commands: [{ command: "start", description: "Start the bot" }, { command: "help_2", description: "Show help" }] },
+    { commands: [{ command: "start", description: "Start the bot" }, { command: "start", description: "Start again" }] },
+    { commands: [{ command: "", description: "Start the bot" }] },
+    { commands: [{ command: "/Start Now", description: "Start the bot" }] },
+    { commands: [{ command: "start", description: "   " }] },
+  ]
+  const client = telegramAccountClient({
+    effect request(_method, _path, _body) {
+      return { status: 200, body: replies.shift() }
+    },
+  })
+  const listed = try client.botCommands("user:2001")
+  const duplicated = try Effect.flip(client.botCommands("user:2001"))
+  const blank = try Effect.flip(client.botCommands("user:2001"))
+  const uninvokable = try Effect.flip(client.botCommands("user:2001"))
+  const undescribed = try Effect.flip(client.botCommands("user:2001"))
+  try Effect.try(() => {
+    assert.deepStrictEqual(listed.commands.map((entry) => entry.command), ["start", "help_2"])
+    assert.instanceOf(duplicated, TelegramAccountInvalid)
+    assert.instanceOf(blank, TelegramAccountInvalid)
+    assert.instanceOf(uninvokable, TelegramAccountInvalid)
+    assert.instanceOf(undescribed, TelegramAccountInvalid)
+  })
+})
+
 it.effect(`chatListScreen enforces single-use cursors, mute confirmation, stale offline counts, and sign-out wipe (spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/chats.md, "Each cursor is spent by the page it loads and never asked again"; spec/telegram/chats.md, "Muting or unmuting a chat is one attempt at a time, and the switch follows only Telegram's confirmed answer")`, () => effect {
   let chatsMode: "ok" | "offline" | "revoked" = "ok"
   let muteMode: "delivered" | "unknown" = "delivered"
