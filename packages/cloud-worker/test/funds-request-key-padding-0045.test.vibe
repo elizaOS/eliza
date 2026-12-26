@@ -1,0 +1,20 @@
+import { assert, it } from "@effect/vitest"
+import { addCreditsIn, IdempotencyConflict } from "../src/billing/funds.vibe"
+import type { Tx } from "../src/store/connection.vibe"
+
+it.effect("a padded request key finds the entry its unpadded spelling recorded", effect () => {
+  const lookups: unknown[] = []
+  const tx = {
+    effect query(sql: string, params?: ReadonlyArray<unknown>) {
+      if (sql.includes("FROM organizations")) return [{ id: "org-1" }]
+      lookups.push(params?.[1])
+      return [{ amount: 100 }]
+    },
+    effect script() {},
+  } as unknown as Tx
+  const failure = try Effect.flip(addCreditsIn(tx, { organizationId: "org-1", amount: 200, requestKey: " key-1 " }, 1_000))
+  try Effect.try(() => {
+    assert.instanceOf(failure, IdempotencyConflict)
+    assert.deepStrictEqual(lookups, ["key-1"])
+  })
+})
