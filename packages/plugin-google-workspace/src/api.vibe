@@ -92,10 +92,37 @@ effect function authorizedWorkspaceRequest(
   return data
 }
 
+function foldedSubject(subject: string): string {
+  const clean = subject.replace(/[\r\n]/gu, "")
+  if (`Subject: ${clean}`.length <= 78) return clean
+  const lines: string[] = []
+  let line = ""
+  const limit = () => (lines.length === 0 ? 69 : 77)
+  for (const word of clean.split(" ")) {
+    let rest = word
+    while (rest.length > limit()) {
+      if (line !== "") {
+        lines.push(line)
+        line = ""
+      }
+      const chunk = [...rest].slice(0, limit()).join("")
+      lines.push(chunk)
+      rest = rest.slice(chunk.length)
+    }
+    if (line === "") line = rest
+    else if (line.length + 1 + rest.length <= limit()) line = `${line} ${rest}`
+    else {
+      lines.push(line)
+      line = rest
+    }
+  }
+  if (line !== "" || lines.length === 0) lines.push(line)
+  return lines.join("\r\n ")
+}
+
 function buildRfc2822Raw(to: string, subject: string, body: string): string {
   const cleanTo = to.replace(/[\r\n]/gu, "")
-  const cleanSubject = subject.replace(/[\r\n]/gu, "")
-  return encodeBase64Url(`To: ${cleanTo}\r\nSubject: ${cleanSubject}\r\nContent-Type: text/plain; charset="UTF-8"\r\n\r\n${body}`)
+  return encodeBase64Url(`To: ${cleanTo}\r\nSubject: ${foldedSubject(subject)}\r\nContent-Type: text/plain; charset="UTF-8"\r\n\r\n${body}`)
 }
 
 export function confirmedMailRecipient(

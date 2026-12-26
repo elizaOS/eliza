@@ -334,6 +334,28 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
         assert.strictEqual(conflictErr, "RecipientRefused")
         assert.strictEqual(server.state.sentMessages.length, 0)
       })
+      const longSubject = Array.from({ length: 30 }, (_, index) => `word${index}`).join(" ")
+      try Effect.provide(
+        gmailSendMessage(
+          { ownerId: OWNER_ID, accountId: "work", seenEpoch: 2 },
+          { claim: "DirectAddress", contactAddress: "", exactAddresses: ["ada@example.com"], subject: longSubject, body: "Body" },
+          loopbackEndpoints(server.origin),
+        ),
+        Layer.merge(
+          FetchHttpClient.layer,
+          Layer.succeed(WorkspaceCredentials, {
+            account: (ownerId, accountId) => succeed(svc.resolveAuthorizedToken(ownerId, accountId, 2, ["GmailWrite"])),
+          }),
+        ),
+      )
+      try Effect.try(() => {
+        const raw = server.state.sentMessages[0]?.raw ?? ""
+        const padded = raw.replaceAll("-", "+").replaceAll("_", "/").padEnd(Math.ceil(raw.length / 4) * 4, "=")
+        const message = atob(padded)
+        const headerLines = message.split("\r\n\r\n")[0]?.split("\r\n") ?? []
+        assert.isTrue(headerLines.every((line) => line.length <= 78))
+        assert.strictEqual(headerLines.filter((line) => line.startsWith("Subject:") || line.startsWith(" ")).join(" ").replace("Subject: ", "").replaceAll("  ", " "), longSubject)
+      })
   }))
 
   it.live('verifies Google Chat service-account webhooks via chatDeliveryAllowed and rejects tampered or disallowed deliveries (spec/googleWorkspace/index.md, "Google Chat service-account messages use their configured installation and space"; spec/googleWorkspace/index.md, "Google Workspace secrets leave only through authorized OAuth, API, sealing and webhook verification sinks")', () => withLoopbackWorkspace(({ runtime }) => effect {
