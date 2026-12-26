@@ -1,0 +1,28 @@
+// spec/clock/index.md, "Story: Hear and prioritize ringing alerts"
+import { assert, it } from "@effect/vitest"
+import { clockAlertsClient } from "../../src/bridges/clock-alerts.vibe"
+import type { ClockAlertsPlugin } from "../../src/bridges/definitions/clock-alerts.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no pending clock tap whose token or remote id carries a tab or control character is handed over", () => effect {
+  let tapped: unknown = { token: "t\t1", kind: "timer", remoteId: "timer-1" }
+  const plugin = { pendingTap: async () => tapped } as unknown as ClockAlertsPlugin
+  const clock = clockAlertsClient(plugin)
+
+  for (const answer of [
+    { token: "t\t1", kind: "timer", remoteId: "timer-1" },
+    { token: "t\u00001", kind: "timer", remoteId: "timer-1" },
+    { token: "t\u007f1", kind: "timer", remoteId: "timer-1" },
+    { token: "t 1", kind: "timer", remoteId: "timer-1" },
+    { token: "t-1", kind: "timer", remoteId: "timer\t1" },
+    { token: "t-1", kind: "alarm", remoteId: "alarm\u00011" },
+    { token: "t-1", kind: "alarm", remoteId: "alarm 1" },
+  ]) {
+    tapped = answer
+    assert.strictEqual(try promise(() => failureOf(clock.pendingTap())), "MalformedReply")
+  }
+
+  tapped = { token: "t-1", kind: "timer", remoteId: "timer-1" }
+  assert.deepStrictEqual(try promise(() => clock.pendingTap()), { token: "t-1", kind: "timer", remoteId: "timer-1" })
+})
