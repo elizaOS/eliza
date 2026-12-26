@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { AdapterRoomHistoryCache, boundedRoomHistoryLimit } from "../src/conversation/room-history-cache.vibe"
+
+it("a NaN room-history limit reads as zero instead of poisoning the cache entry", () => {
+  assert.strictEqual(boundedRoomHistoryLimit(Number.NaN), 0)
+  assert.strictEqual(boundedRoomHistoryLimit(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedRoomHistoryLimit(10), 10)
+  const cache = new AdapterRoomHistoryCache()
+  cache.put("room-1" as never, Number.NaN, [], undefined)
+  assert.deepStrictEqual(cache.get("room-1" as never, Number.NaN)?.recent, [])
+})
