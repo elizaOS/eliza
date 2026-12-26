@@ -205,3 +205,40 @@ it.effect(`Keep symbols significant in to-do text matching (spec/assistant/todos
     assert.strictEqual(normalizeTodoText("Upgrade to C#11"), normalizeTodoText("Upgrade to C 11"))
   })
 })
+
+it.effect(`Say no to-dos match a status filter instead of claiming the whole list is empty (spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status")`, effect () => {
+  const runtime = makeRuntime("owner-filtered-empty")
+  const service = new TodosService(runtime)
+  void service
+  const msg = (n: number, text: string): Memory => ({
+    id: `00000000-0000-0000-0000-0000000007${String(n).padStart(2, "0")}` as UUID,
+    entityId: ENTITY_ID,
+    roomId: ROOM_ID,
+    content: { text },
+  })
+
+  try tryPromise(async () => {
+    const created = await todosAction.handler(runtime, msg(10, "add milk"), undefined, {
+      parameters: { action: "create", content: "Buy milk" },
+    })
+    assert.isTrue(created?.success)
+
+    const listedCompleted = await todosAction.handler(runtime, msg(11, "list completed"), undefined, {
+      parameters: { action: "list_todos", status: "completed" },
+    })
+    assert.isTrue(listedCompleted?.success)
+    assert.strictEqual(listedCompleted?.text, "No completed to-dos.")
+
+    const listedCancelled = await todosAction.handler(runtime, msg(12, "list cancelled"), undefined, {
+      parameters: { action: "list_todos", status: "cancelled" },
+    })
+    assert.isTrue(listedCancelled?.success)
+    assert.strictEqual(listedCancelled?.text, "No cancelled to-dos.")
+
+    const listedPending = await todosAction.handler(runtime, msg(13, "list pending"), undefined, {
+      parameters: { action: "list_todos", status: "pending" },
+    })
+    assert.isTrue(listedPending?.success)
+    assert.include(listedPending?.text ?? "", "Buy milk (t-1)")
+  })
+})
