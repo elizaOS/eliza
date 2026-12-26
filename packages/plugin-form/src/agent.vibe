@@ -229,35 +229,39 @@ export function formAgentFields(values: readonly string[]): string[] {
   })
 }
 
+// A newly captured answer may carry plain padding, which trims as before,
+// but a blank-rendering edge is refused instead of being stripped and then
+// recorded as a different answer than the one that was given.
+export function formAgentAnswerText(value: string): string | undefined {
+  const trimmed = value.trim()
+  return formAgentText(trimmed) === trimmed ? trimmed : undefined
+}
+
+// Stored answers and fields are read back verbatim or not at all: dropping
+// an answer/field that fails the visible-exact check, or edge-stripping its
+// text, would hand the caller a session that silently lost stored data.
+// Any non-exact identity, field, answer, or certainty therefore refuses
+// the whole record instead of rewriting part of it.
 export function formAgentAnswer(answer: { readonly question: string; readonly answerText: string; readonly certainty: string }): { readonly question: string; readonly answerText: string; readonly certainty: string } | undefined {
-  const question = formAgentField(answer.question)
-  const answerText = formAgentText(answer.answerText)
-  if (question === undefined || answerText === undefined) return undefined
+  if (formAgentField(answer.question) !== answer.question) return undefined
+  if (formAgentText(answer.answerText) !== answer.answerText) return undefined
   if (answer.certainty !== "ConfirmedAnswer" && answer.certainty !== "SuggestedAnswer") return undefined
-  return { question, answerText, certainty: answer.certainty }
+  return answer
+}
+
+function formAgentStoredFields(values: readonly string[]): boolean {
+  return new Set(values).size === values.length && values.every((value) => formAgentField(value) === value)
 }
 
 export function formAgentRecord(record: FormSessionRecord): FormSessionRecord | undefined {
-  const sessionId = formAgentField(record.sessionId)
-  const formId = formAgentField(record.session.formId)
-  const ownerId = formAgentField(record.session.ownerId)
-  if (sessionId === undefined || formId === undefined || ownerId === undefined) return undefined
+  if (formAgentField(record.sessionId) !== record.sessionId) return undefined
+  if (formAgentField(record.session.formId) !== record.session.formId) return undefined
+  if (formAgentField(record.session.ownerId) !== record.session.ownerId) return undefined
   if (formAgentId(record.session.formPhase) !== record.session.formPhase) return undefined
-  const answers = record.session.answers.flatMap((answer) => {
-    const visible = formAgentAnswer(answer)
-    return visible === undefined ? [] : [visible]
-  })
-  return {
-    sessionId,
-    session: {
-      ...record.session,
-      formId,
-      ownerId,
-      visibleFields: formAgentFields(record.session.visibleFields),
-      requiredFields: formAgentFields(record.session.requiredFields),
-      answers: answers as typeof record.session.answers,
-    },
-  }
+  if (!formAgentStoredFields(record.session.visibleFields)) return undefined
+  if (!formAgentStoredFields(record.session.requiredFields)) return undefined
+  if (record.session.answers.some((answer) => formAgentAnswer(answer) === undefined)) return undefined
+  return record
 }
 
 export function formAgentRecords(records: readonly FormSessionRecord[]): FormSessionRecord[] {
@@ -375,7 +379,7 @@ export const formEvaluator: RegisteredEvaluator = defineEvaluator(formEvaluatorI
     CaptureAnswer: async (input, { runtime, message }) => {
       const resolved = await resolveWorkingSession(runtime, message, input.sessionId)
       const question = formAgentField(input.question)
-      const answerText = formAgentText(input.answerText)
+      const answerText = formAgentAnswerText(input.answerText)
       if (!resolved.ok || question === undefined || answerText === undefined) return undefined
       const outcome = await resolved.service.recordAnswer(
         { ownerId: resolved.ownerId, sessionId: resolved.target.sessionId },
