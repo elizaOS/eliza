@@ -30,6 +30,10 @@ module mtproto {
     troubleOf, type BotCallbackRequest, type CatchUp, type DialogQuery, type ForwardRequest, type IncomingUpdate, type MeProfileUpdate, type ObserveSendReceipt, type PinRequest, type QrAnswer, type RequestWebAppRequest, type SendMediaRequest, type SentCode, type SignInAnswer, type TelegramTrouble, type TelegramUserApi,
   } from "./api.vibe"
 
+  export function boundedTelegramPageSize(limit: number): number {
+    return Number.isFinite(limit) ? Math.min(100, Math.max(1, limit)) : 1
+  }
+
   class NodeCrypto extends BaseCryptoProvider implements ICryptoProvider {
     randomFill(buf: Uint8Array): void { randomFillSync(buf) }
     sha1(data: Uint8Array): Uint8Array { return createHash("sha1").update(data).digest() }
@@ -417,7 +421,7 @@ module mtproto {
 
   const dialogCursorOf = (item: Dialog) => cursorOf(item.raw.peer, item.raw.topMessage, item.lastMessage?.raw.date ?? 0)
 
-  const pageSize = (limit: number) => Math.min(100, Math.max(1, limit))
+  const pageSize = boundedTelegramPageSize
 
   interface KnownMedia {
     readonly id: string
@@ -1285,4 +1289,4 @@ module mtproto {
   }
 }
 
-export { mtcuteTelegram, type TelegramApp } from mtproto
+export { boundedTelegramPageSize, mtcuteTelegram, type TelegramApp } from mtproto
