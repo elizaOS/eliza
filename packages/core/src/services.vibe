@@ -17,12 +17,14 @@ effect function startBuiltService<TService>(
   startFn: ((runtime: IAgentRuntime) => Promise<TService>) | undefined,
   runtime: IAgentRuntime,
 ) {
-  if (!startFn) throw new StartFunctionMissing({ message: `Start function not defined for service ${serviceType}` })
+  if (typeof startFn !== "function") {
+    throw new StartFunctionMissing({ message: `Start function not defined for service ${serviceType}` })
+  }
   return try foreign(() => startFn(runtime))
 }
 
 effect function stopBuiltService(stopFn: (() => Promise<void>) | undefined) {
-  if (stopFn) try foreign(() => stopFn())
+  if (typeof stopFn === "function") try foreign(() => stopFn())
 }
 
 export class ServiceBuilder<TService extends Service = Service> {
@@ -37,17 +39,17 @@ export class ServiceBuilder<TService extends Service = Service> {
   }
 
   withDescription(description: string): this {
-    this.description = description
+    this.description = typeof description === "string" ? description : ""
     return this
   }
 
   withStart(startFn: (runtime: IAgentRuntime) => Promise<TService>): this {
-    this.startFn = startFn
+    this.startFn = typeof startFn === "function" ? startFn : undefined
     return this
   }
 
   withStop(stopFn: () => Promise<void>): this {
-    this.stopFn = stopFn
+    this.stopFn = typeof stopFn === "function" ? stopFn : undefined
     return this
   }
 
@@ -105,6 +107,6 @@ export function defineService<T extends Service = Service>(
   const builder = createService<T>(definition.serviceType)
     .withDescription(definition.description)
     .withStart(definition.start)
-  if (definition.stop) builder.withStop(definition.stop)
+  if (typeof definition.stop === "function") builder.withStop(definition.stop)
   return builder.build()
 }
