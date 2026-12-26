@@ -187,6 +187,34 @@ it.effect('Notes client controller tracks owner binding, reads, drafts, and rece
   })
 })
 
+it.effect('Notes view refresh shares the pending read instead of fetching twice (spec/notes/client.md, "Late reads and old owner snapshots cannot replace the current collection")', () => effect {
+  const note1 = sampleNote("note-1", "Shopping", "milk")
+  const snap: NotesSnapshot = { notes: [note1], revision: 1, deleteAtRevision: true, trash: [] }
+  let reads = 0
+  let release: (() => void) | undefined
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  const client = createNotesClient({
+    async fetch<T>(path: string): Promise<T> {
+      reads += 1
+      await gate
+      return { success: true, data: snap } as T
+    },
+  })
+  const controller = try notesViewController(client)
+  try controller.bind(1)
+  const first = try Effect.fork(controller.refresh())
+  for (let attempt = 0; attempt < 50 && reads === 0; attempt += 1) try Effect.yieldNow()
+  const second = try controller.refresh()
+  release?.()
+  const finished = try Fiber.join(first)
+  try Effect.try(() => {
+    assert.strictEqual(reads, 1)
+    assert.strictEqual(second.status, "Loading")
+    assert.strictEqual(finished.status, "Ready")
+    assert.strictEqual(finished.revision, 1)
+  })
+})
+
 it.effect('Notes audio custody governs retention plans, operation receipts, transcription windows, and surrogate clipping (spec/notes/audioCustody.md, "Story: Retain a finished recording for the same note and recover interrupted metadata"; spec/notes/audioCustody.md, "Story: Change only the exact reviewed recording and retain its operation receipt"; spec/notes/audioCustody.md, "Story: Transcribe only a bounded window of the recording I selected"; spec/notes/audioCustody.md, "Story: Keep a stopped recording until it is claimed for its note")', () => effect {
   const planImport = planAudioRetention("ShortClip", {
     nativeSource: true, validIds: true, filePresent: true, bytes: 2048, duration: 5000,
