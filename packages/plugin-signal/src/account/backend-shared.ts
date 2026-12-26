@@ -34,6 +34,9 @@ export function parseSignalServiceUrl(raw: string): string {
   if (parsed.username !== "" || parsed.password !== "") {
     throw new SignalWireError(500, "SIGNAL_INVALID_SERVICE_URL", "Signal service URL must not embed credentials.")
   }
+  if (parsed.search !== "" || parsed.hash !== "") {
+    throw new SignalWireError(500, "SIGNAL_INVALID_SERVICE_URL", "Signal service URL must not carry a query string or fragment.")
+  }
   const isHttps = parsed.protocol === "https:"
   const isLoopbackHttp = parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase())
   if (!isHttps && !isLoopbackHttp) {
