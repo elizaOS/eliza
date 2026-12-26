@@ -1,0 +1,21 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { isReservedNonToolActionName } from "../src/action-names.vibe"
+
+it("a reserved action name stays reserved however its letters are separated", () => {
+  assert.deepStrictEqual({
+    dashed: isReservedNonToolActionName("RE-PLY"),
+    spaced: isReservedNonToolActionName("S T O P"),
+    underscored: isReservedNonToolActionName("NO_NE"),
+    plain: isReservedNonToolActionName("ignore"),
+    other: isReservedNonToolActionName("REPLY_ALL"),
+    tool: isReservedNonToolActionName("SEARCH_WEB"),
+  }, {
+    dashed: true,
+    spaced: true,
+    underscored: true,
+    plain: true,
+    other: false,
+    tool: false,
+  })
+})
