@@ -305,6 +305,7 @@ export function normalizeCaptionText(text: string): string {
         .replace(/&quot;/g, "\"")
         .replace(/&(?:apos|#39);/g, "'")
         .replace(/&amp;/g, "&")
+        .replace(/\s+/g, " ")
         .trim()
       if (clean !== "") spoken.push(clean)
     }
@@ -320,7 +321,7 @@ effect function extractCaption(metadata: typeof videoMetadata.Type) {
   if (selected.formatKind === "JsonCaptions" || text.trimStart().startsWith("{")) {
     const raw = try Effect.try((): unknown => JSON.parse(text))
     const reply = try Schema.decodeUnknownEffect(autoCaptions)(raw)
-    return reply.events.flatMap((entry) => entry.segs?.map((segment) => segment.utf8 ?? "") ?? []).join("").replace(/\r\n?|\n/g, " ").trim()
+    return reply.events.flatMap((entry) => entry.segs?.map((segment) => segment.utf8 ?? "") ?? []).join("").replace(/\s+/g, " ").trim()
   }
   return normalizeCaptionText(text)
 }
