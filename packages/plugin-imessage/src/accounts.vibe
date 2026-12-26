@@ -215,7 +215,11 @@ export function resolveIMessageGroupConfig(
 ): IMessageGroupConfig | undefined {
   const multiConfig = getMultiAccountConfig(runtime)
   const accountConfig = getAccountConfig(runtime, accountId)
-  return accountConfig?.groups?.[groupId] ?? multiConfig.groups?.[groupId]
+  const globalGroup = multiConfig.groups?.[groupId]
+  const accountGroup = accountConfig?.groups?.[groupId]
+  if (!globalGroup) return accountGroup
+  if (!accountGroup) return globalGroup
+  return { ...globalGroup, ...filterDefined(accountGroup) }
 }
 
 export function isIMessageMentionRequired(params: {
