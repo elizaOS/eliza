@@ -191,6 +191,18 @@ export function handleImageGeneration(
     if (!Number.isInteger(count) || count < 1 || count > 10) {
       throw new OpenAiFailure({ reason: "IMAGE count must be between 1 and 10.", retryable: false })
     }
+    if (params.size !== undefined && params.size !== "auto") {
+      const sizeMatch = typeof params.size === "string" ? /^([1-9][0-9]*)x([1-9][0-9]*)$/.exec(params.size) : null
+      if (sizeMatch === null || Number(sizeMatch[1]) > 16384 || Number(sizeMatch[2]) > 16384) {
+        throw new OpenAiFailure({ reason: "IMAGE size must be auto or a positive WIDTHxHEIGHT no larger than 16384x16384.", retryable: false })
+      }
+    }
+    if (params.quality !== undefined && params.quality !== "standard" && params.quality !== "hd") {
+      throw new OpenAiFailure({ reason: "IMAGE quality must be standard or hd.", retryable: false })
+    }
+    if (params.style !== undefined && params.style !== "vivid" && params.style !== "natural") {
+      throw new OpenAiFailure({ reason: "IMAGE style must be vivid or natural.", retryable: false })
+    }
     const model = getImageModel(runtime)
     const size = params.size ?? "1024x1024"
     const baseURL = getBaseURL(runtime)
