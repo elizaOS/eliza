@@ -49,6 +49,7 @@ import {
   MAX_MESSAGE_PREVIEW_CHARS,
   normalizeContactHandle,
   openChatDb,
+  parseBlooioInbound,
   parseChatsFromAppleScript,
   parseContactsOutput,
   parseIMessageContactId,
@@ -878,4 +879,20 @@ it.live(
 it.live(
   'Optimized actions, providers, setup/data/local routes, contacts CRUD, accounts, and adapters (spec/imessage/context.md, "Story: Keep iMessage provider context windows bounded and deduplicated"; spec/imessage/context.md, "Story: Enforce fail-closed setup status, pagination bounds, and contact identifier safety")',
   () => tryPromise(() => runActionsProvidersRoutesJourney()),
+)
+
+it.live(
+  'Blooio inbound group flag and channel padding (spec/imessage/index.md, "Story: Ignore already processed Blooio deliveries and preserve signed-channel isolation")',
+  () => tryPromise(async () => {
+    const envelope = (data: Record<string, unknown>) => JSON.stringify({
+      id: "evt-1", type: "message.received", created_at: 1766000000,
+      data: { message_id: "bm-1", channel_id: "chan-1", sender: "+15551234567", text: "hi", ...data },
+    })
+    const direct = parseBlooioInbound(envelope({ is_group: null, group: false }), " chan-1 ")
+    assert.notStrictEqual(direct, null)
+    assert.strictEqual(direct?.isGroup, false)
+    const grouped = parseBlooioInbound(envelope({ is_group: null, group: { id: "g-1" } }), "chan-1")
+    assert.strictEqual(grouped?.isGroup, true)
+    assert.strictEqual(parseBlooioInbound(envelope({ is_group: false }), "chan-2"), null)
+  }),
 )

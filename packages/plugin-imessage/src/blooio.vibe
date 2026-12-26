@@ -135,7 +135,7 @@ export effect function parseBlooioInboundEffect(
   if (!envelope || envelope.type.trim() !== "message.received") return null
   const data = envelope.data
   const channelId = data.channel_id.trim()
-  if (!expectedChannelId.trim() || channelId !== expectedChannelId) return null
+  if (channelId === "" || channelId !== expectedChannelId.trim()) return null
   const messageId = (data.message_id ?? data.id ?? "").trim()
   const sender = data.sender.trim()
   if (!messageId || !sender) return null
@@ -159,7 +159,7 @@ export effect function parseBlooioInboundEffect(
     channelId,
     text,
     timestamp,
-    isGroup: data.is_group ?? data.group != null,
+    isGroup: data.is_group ?? (data.group != null && data.group !== false && data.group !== ""),
     ...(replyTo ? { replyToMessageId: replyTo } : {}),
     attachments,
   }
