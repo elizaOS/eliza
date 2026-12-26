@@ -1,0 +1,22 @@
+// spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"
+import { assert, it } from "@effect/vitest"
+import { Schema } from "effect"
+import { MapsTransitDetails } from "../src/services/maps.schema.ts"
+
+const decode = Schema.decodeUnknownOption(MapsTransitDetails)
+const details = (color: string) => ({
+  line: "Red Line",
+  vehicle: "subway",
+  headsign: "Downtown",
+  departureStop: "Central",
+  arrivalStop: "Harbor",
+  color,
+})
+
+it("reads a transit line colour in the case the provider writes it", () => {
+  assert.strictEqual(decode(details("#da291c"))._tag, "Some")
+  assert.strictEqual(decode(details("#DA291C"))._tag, "Some")
+  assert.strictEqual(decode(details("#Da291C"))._tag, "Some")
+  assert.strictEqual(decode(details("da291c"))._tag, "None")
+  assert.strictEqual(decode(details("#da291"))._tag, "None")
+})
