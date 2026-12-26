@@ -1,0 +1,76 @@
+// spec/core/retrieval.md, "Story: Ranked retrieval"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  retrieveCapabilitiesOrThrow,
+  tokenizeCapabilityIntent,
+  type CapabilityCatalogEntry,
+} from "../src/capabilities/retrieval.vibe"
+
+const entry = (
+  capabilityId: string,
+  domain: string,
+  keywords: string[],
+): CapabilityCatalogEntry => ({
+  capabilityId,
+  domain,
+  summary: "Handles the requested work",
+  keywords,
+  operations: [],
+  promptTokenEstimate: 10,
+})
+
+describe("capability retrieval tokenization and ambiguity", () => {
+  it("tokenizes camel-case, acronym, accented and CJK intent text", () => {
+    assert.deepStrictEqual(tokenizeCapabilityIntent("sendEmail via HTTPServer"), [
+      "send",
+      "email",
+      "via",
+      "http",
+      "server",
+    ])
+    assert.deepStrictEqual(tokenizeCapabilityIntent("café résumé"), ["café", "résumé"])
+    assert.deepStrictEqual(tokenizeCapabilityIntent("发送邮件"), ["发送邮件"])
+  })
+
+  it("matches multi-word and hyphenated keywords and camel-case capability ids", () => {
+    const result = retrieveCapabilitiesOrThrow({
+      catalog: [
+        entry("sendEmail", "messaging", ["web-search", "inbox triage"]),
+        entry("calendar", "scheduling", ["meetings"]),
+      ],
+      intentText: "send email and web search inbox triage",
+    })
+    assert.strictEqual(result.results[0]?.entry.capabilityId, "sendEmail")
+    assert.deepStrictEqual(result.results[0]?.matchedTokens, [
+      "email",
+      "inbox",
+      "search",
+      "send",
+      "triage",
+      "web",
+    ])
+  })
+
+  it("reports ambiguity against a contender cut off by the limit", () => {
+    const result = retrieveCapabilitiesOrThrow({
+      catalog: [
+        entry("alpha", "one", ["shared"]),
+        entry("beta", "two", ["shared"]),
+      ],
+      intentText: "shared",
+      limit: 1,
+    })
+    assert.strictEqual(result.results.length, 1)
+    assert.isTrue(result.ambiguity.ambiguous)
+    assert.deepStrictEqual(result.ambiguity.contenders, ["alpha", "beta"])
+  })
+
+  it("rejects catalog ids that differ only by surrounding space", () => {
+    assert.throws(() =>
+      retrieveCapabilitiesOrThrow({
+        catalog: [entry("alpha", "one", []), entry(" alpha ", "two", [])],
+        intentText: "alpha",
+      }),
+    )
+  })
+})
