@@ -1,0 +1,69 @@
+// spec/calendar/managedFeed.md, "A purge drains preexisting writes for its grant before acknowledging local removal"
+import { assert, it } from "@effect/vitest"
+import { managedFeed, type ManagedCalendarBroker, type ManagedCacheStore } from "../src/feed/index.vibe"
+import type { CalendarEvent, CalendarSummary } from "../src/model.vibe"
+
+const grantId = "grant-1"
+const window = { timeMin: "2030-03-01T00:00:00.000Z", timeMax: "2030-03-08T00:00:00.000Z", timeZone: "UTC" }
+const source: CalendarSummary = {
+  provider: "google", side: "owner", grantId, connectorAccountId: grantId, calendarId: "work", accountEmail: null,
+  summary: "Work", description: null, primary: true, accessRole: "owner", timeZone: "UTC", selected: true, includeInFeed: true,
+}
+const event: CalendarEvent = {
+  id: "e1", externalId: "e1", agentId: "agent", provider: "google", side: "owner", grantId, connectorAccountId: grantId,
+  calendarId: "work", title: "Standup", description: "", location: "", status: "confirmed",
+  startAt: "2030-03-04T09:00:00.000Z", endAt: "2030-03-04T10:00:00.000Z", isAllDay: false, timezone: "UTC",
+  htmlLink: null, conferenceLink: null, organizer: null, attendees: [], metadata: {},
+  syncedAt: "2030-03-01T00:00:00.000Z", updatedAt: "2030-03-01T00:00:00.000Z",
+}
+
+it.effect('A read queued behind a purge does not re-import the purged grant, and a later read imports again (spec/calendar/managedFeed.md, "A purge drains preexisting writes for its grant before acknowledging local removal")', effect () => {
+  const gate = try Deferred.make<void>()
+  const started = try Deferred.make<void>()
+  const held = { on: true }
+  const rows = new Map<string, CalendarEvent>()
+  const store: ManagedCacheStore = {
+    find: (id) => sync(() => rows.get(id)),
+    save: (events) => sync(() => { for (const row of events) rows.set(row.id, row) }),
+    eventsFor: (scope) => sync(() => [...rows.values()].filter((row) => row.grantId === scope.grantId)),
+    removeReminderPlans: () => sync(() => undefined),
+    removeProjection: (scope) => sync(() => {
+      const gone = [...rows.values()].filter((row) => row.grantId === scope.grantId && row.connectorAccountId === scope.connectorAccountId)
+      for (const row of gone) rows.delete(row.id)
+      return gone.length
+    }),
+  }
+  const broker: ManagedCalendarBroker = {
+    acceptsGrant: (id) => id === grantId,
+    sources: () => sync(() => [{ ...source, googleAccountId: "subject-1" }]),
+    feed: (summary, range) => effect {
+      if (held.on) { try Deferred.succeed(started, undefined); try Deferred.await(gate) }
+      return {
+        calendarId: summary.calendarId, events: [event], source: "synced" as const, state: "complete" as const,
+        sources: [{ key: { provider: "google" as const, side: "owner" as const, grantId, connectorAccountId: grantId, calendarId: "work" },
+          summary: "Work", accessRole: "owner", status: "fresh" as const, syncedAt: "2030-03-01T00:00:00.000Z" }],
+        timeMin: range.timeMin, timeMax: range.timeMax, syncedAt: "2030-03-01T00:00:00.000Z",
+      }
+    },
+    event: () => sync(() => undefined),
+    create: () => sync(() => event),
+    change: () => sync(() => event),
+  }
+  try scoped(effect {
+    const feed = try managedFeed({ agentId: "agent", broker, store })
+    const reading = fork feed.read(source, window)
+    try Deferred.await(started)
+    const purging = fork feed.purge({ provider: "google", side: "owner", grantId, connectorAccountId: grantId, confirmAction: true })
+    try Effect.yieldNow
+    const queued = fork Effect.flip(feed.read(source, window))
+    try Effect.yieldNow
+    try Deferred.succeed(gate, undefined)
+    assert.equal((try join reading).events.length, 1)
+    assert.equal((try join purging).events, 1)
+    assert.equal((try join queued)._tag, "ManagedReadCancelled")
+    assert.equal(rows.size, 0)
+    held.on = false
+    assert.equal((try feed.read(source, window)).events.length, 1)
+    assert.equal(rows.size, 1)
+  })
+})

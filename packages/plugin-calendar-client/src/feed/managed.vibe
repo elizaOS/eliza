@@ -101,6 +101,9 @@ export effect function managedFeed(options: ManagedFeedOptions): ManagedFeed!!Sc
   const registered = try Ref.make(0)
   const grantLocks = new Map<string, Semaphore.Semaphore>()
   const slots = new Map<string, Slot>()
+  const purgeEpochs = new Map<string, number>()
+  const purgeEpoch = (grantId: string) => purgeEpochs.get(grantId) ?? 0
+  const advancePurgeEpoch = (grantId: string) => purgeEpochs.set(grantId, purgeEpoch(grantId) + 1)
 
   effect function freshMachine(): Machine.Shape!! {
     return Context.get(try orDie(Layer.buildWithScope(machine(), scope)), Machine)
@@ -127,9 +130,10 @@ export effect function managedFeed(options: ManagedFeedOptions): ManagedFeed!!Sc
     if (canCancelManagedRead(try slot.machine.get())) try orDie(slot.machine.send({ type: "cancelManagedRead" }))
   }
 
-  effect function register(slot: Slot): Deferred.Deferred<void>!! {
+  effect function register(slot: Slot, epoch: number): Deferred.Deferred<void>!ManagedReadCancelled {
     const fence = try grantLock(slot.grantId)
     return try fence.withPermits(1)(effect {
+      if (purgeEpoch(slot.grantId) !== epoch) throw new ManagedReadCancelled({ calendarId: slot.calendarId })
       const held = try Ref.get(registered)
       try orDie(slot.machine.send({ type: "registerManagedRead", permitAvailable: managedReadPermit(held) }))
       try Ref.set(registered, held + 1)
@@ -171,8 +175,9 @@ export effect function managedFeed(options: ManagedFeedOptions): ManagedFeed!!Sc
   effect function read(source: CalendarSummary, window: FeedWindow, signal?: AbortSignal) {
     if (!options.broker.acceptsGrant(source.grantId)) throw new ManagedCalendarUnavailable({ operation: "feed", stage: "scope", httpStatus: null })
     const slot = try slotFor(source.grantId, source.calendarId)
+    const epoch = purgeEpoch(source.grantId)
     return try slot.lock.withPermits(1)(permits.withPermits(1)(effect {
-      const settled = try register(slot)
+      const settled = try register(slot, epoch)
       return try ensuring(readRegistered(slot, source, window, signal), release(slot, settled))
     }))
   }
@@ -188,6 +193,7 @@ export effect function managedFeed(options: ManagedFeedOptions): ManagedFeed!!Sc
     if (request.confirmAction !== true) throw new PurgeRefused({ reason: "confirmation_required" })
     const fence = try grantLock(request.grantId)
     return try fence.withPermits(1)(effect {
+      advancePurgeEpoch(request.grantId)
       const owned = [...slots.values()].filter((slot) => slot.grantId === request.grantId)
       for (const slot of owned) {
         if (!canRequestManagedPurge(try slot.machine.get(), true)) slot.machine = try freshMachine()
@@ -199,6 +205,7 @@ export effect function managedFeed(options: ManagedFeedOptions): ManagedFeed!!Sc
       }
       const removed = try exit(removeImported(request))
       for (const slot of owned) try orDie(slot.machine.send({ type: "settleManagedPurge", durableRemoval: Exit.isSuccess(removed) }))
+      advancePurgeEpoch(request.grantId)
       if (Exit.isFailure(removed)) throw new PurgeRefused({ reason: "removal_failed" })
       const now = try Clock.currentTimeMillis
       const receipt: PurgeReceipt = {
