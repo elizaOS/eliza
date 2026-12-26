@@ -473,20 +473,29 @@ export function parseSwayTree(jsonText: string): SceneAxNode[] {
 export function parseLinuxAtspiPayload(jsonText: string): SceneAxNode[] {
   const parsed = parseJsonSafe(jsonText)
   if (!Array.isArray(parsed)) return []
-  return parsed.map((raw, idx) => {
+  const finiteOrZero = (value: unknown): number => {
+    const read = Number(value ?? 0)
+    return Number.isFinite(read) ? read : 0
+  }
+  const nodes: SceneAxNode[] = []
+  parsed.forEach((raw, idx) => {
+    // A helper payload row that is not an object names no node; skipping it
+    // keeps one malformed row from crashing the whole scene scan.
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return
     const rec = raw as Record<string, unknown>
     const bbox = Array.isArray(rec.bbox) ? rec.bbox : [0, 0, 0, 0]
     const actions = Array.isArray(rec.actions) ? rec.actions.filter((a): a is string => typeof a === "string") : []
-    const displayId = typeof rec.displayId === "number" ? rec.displayId : 0
-    return {
+    const displayId = typeof rec.displayId === "number" && Number.isSafeInteger(rec.displayId) && rec.displayId >= 0 ? rec.displayId : 0
+    nodes.push({
       id: typeof rec.id === "string" ? rec.id : `a${displayId}-${idx}`,
       role: typeof rec.role === "string" ? rec.role : "unknown",
       label: typeof rec.label === "string" ? rec.label : "",
-      bbox: [Number(bbox[0] ?? 0), Number(bbox[1] ?? 0), Number(bbox[2] ?? 0), Number(bbox[3] ?? 0)],
+      bbox: [finiteOrZero(bbox[0]), finiteOrZero(bbox[1]), finiteOrZero(bbox[2]), finiteOrZero(bbox[3])],
       actions,
       displayId,
-    }
+    })
   })
+  return nodes
 }
 
 export function joinAppsAndWindows(processes: readonly ProcessInfo[], windows: readonly WindowInfo[]): SceneApp[] {
