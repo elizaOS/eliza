@@ -1,0 +1,30 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
+import { assert, it } from "@effect/vitest"
+import { appendInboxDraftChoiceMarker, appendInboxTriageChoiceMarkers, inboxChoiceText } from "../src/agent/choice-markers.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(inboxChoiceText("\u200b"), undefined)
+  assert.strictEqual(inboxChoiceText("\u11A7"), undefined)
+  assert.strictEqual(inboxChoiceText("\u11FF"), undefined)
+  assert.strictEqual(inboxChoiceText("\u2800"), undefined)
+  assert.strictEqual(inboxChoiceText("\uFFFC"), undefined)
+  assert.strictEqual(inboxChoiceText("\u{16FE4}"), undefined)
+  assert.strictEqual(inboxChoiceText("\u0301"), undefined)
+  assert.strictEqual(inboxChoiceText("\uFFFF"), undefined)
+  assert.strictEqual(inboxChoiceText("\uD800"), undefined)
+  assert.strictEqual(inboxChoiceText("\uE000"), undefined)
+  assert.strictEqual(inboxChoiceText("\u0378"), undefined)
+  assert.strictEqual(inboxChoiceText("e\u0301"), "e\u0301")
+  assert.strictEqual(inboxChoiceText("report\u200b"), "report")
+  assert.strictEqual(inboxChoiceText("Ana \u0301"), "Ana")
+})
+
+it("no inbox choice is marked for a blank-rendering entry or sender", () => {
+  assert.strictEqual(appendInboxDraftChoiceMarker("Draft", "\u200b"), "Draft")
+  assert.match(appendInboxDraftChoiceMarker("Draft", "entry-1"), /\[CHOICE:inbox-draft-entry-1 id=entry-1\]/)
+  const entry = (id: string, senderName: string, channelName: string) => ({ id, senderName, channelName }) as never
+  assert.strictEqual(appendInboxTriageChoiceMarkers("Triage", [entry("\u2800", "Ana", "mail")]), "Triage")
+  assert.match(appendInboxTriageChoiceMarkers("Triage", [entry("e1", "\u200b", "mail")]), /Reply to mail/)
+  assert.match(appendInboxTriageChoiceMarkers("Triage", [entry("e1", "\u200b", "\u2800")]), /Reply to sender/)
+  assert.match(appendInboxTriageChoiceMarkers("Triage", [entry("e1", " Ana\u200b ", "mail")]), /Reply to Ana/)
+})
