@@ -52,6 +52,7 @@ export const recurrenceOf = oneOf(recurrences)
 export const priorityOf = oneOf(priorities)
 
 const tombstoneLimit = 128
+export const maxSubtasks = 50
 const historyLimit = 32
 const unalertedMinute = 9 * 60
 
@@ -256,7 +257,7 @@ function knownList(document: RemindersSnapshot, listId: string | undefined): str
 }
 
 function subtasksOf(subtasks: readonly ReminderSubtask[]): ReminderSubtask[] {
-  return subtasks.map((sub, index) => ({ id: sub.id.trim() || `sub-${index + 1}`, title: sub.title.trim(), done: sub.done }))
+  return subtasks.slice(0, maxSubtasks).map((sub, index) => ({ id: sub.id.trim() || `sub-${index + 1}`, title: capped(sub.title.trim(), 240), done: sub.done }))
 }
 
 export function createItem(document: RemindersSnapshot, now: number, input: NewItem): Changed<ReminderItem> {
