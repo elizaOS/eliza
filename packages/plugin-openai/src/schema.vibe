@@ -633,7 +633,7 @@ export function resolveWireProviderExtraFields(
   const elizaOpts = asOptionalRecord(rawOptions?.eliza)
   const cerebras = isCerebrasMode(runtime)
 
-  const promptCacheKey = cerebras && cerebrasOpts
+  const rawPromptCacheKey = cerebras && cerebrasOpts
     ? (typeof cerebrasOpts.promptCacheKey === "string"
       ? cerebrasOpts.promptCacheKey
       : typeof cerebrasOpts.prompt_cache_key === "string"
@@ -642,12 +642,23 @@ export function resolveWireProviderExtraFields(
     : typeof openaiOpts?.promptCacheKey === "string"
     ? openaiOpts.promptCacheKey
     : undefined
+  const promptCacheKey = rawPromptCacheKey?.trim() ? rawPromptCacheKey.trim() : undefined
 
-  const promptCacheRetention = !cerebras && !forOpenRouter && typeof openaiOpts?.promptCacheRetention === "string"
-    ? openaiOpts.promptCacheRetention
+  const rawPromptCacheRetention = !cerebras && !forOpenRouter && typeof openaiOpts?.promptCacheRetention === "string"
+    ? openaiOpts.promptCacheRetention.trim().toLowerCase()
+    : undefined
+  const promptCacheRetention = rawPromptCacheRetention === "in_memory" || rawPromptCacheRetention === "24h"
+    ? rawPromptCacheRetention
     : undefined
 
-  const explicitReasoning = typeof openaiOpts?.reasoningEffort === "string" ? openaiOpts.reasoningEffort : undefined
+  const rawExplicitReasoning = typeof openaiOpts?.reasoningEffort === "string"
+    ? openaiOpts.reasoningEffort.trim().toLowerCase()
+    : undefined
+  const explicitReasoning = rawExplicitReasoning !== undefined
+      && (rawExplicitReasoning === "none"
+        || (VALID_REASONING_EFFORTS as readonly string[]).includes(rawExplicitReasoning))
+    ? rawExplicitReasoning
+    : undefined
   const envEffort = resolveReasoningEffort(runtime, modelName)
   const rawConfigured = getSetting(runtime, "OPENAI_REASONING_EFFORT")
   const normalizedConfigured = typeof rawConfigured === "string" ? rawConfigured.trim().toLowerCase() : ""
