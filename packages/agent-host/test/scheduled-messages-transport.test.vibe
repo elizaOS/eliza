@@ -78,6 +78,21 @@ module node {
   }
 
   /** @throws {never} */
+  export async function ignoresExtraWindowFieldsInRequest() {
+    const poisoned = { ...window, nonce: "forged-nonce", proof: "0".repeat(64), extra: "inject" }
+    const result = await withNative(async (socket) => {
+      const { lines, nativeProof } = await nativeOpening(socket)
+      socket.write(JSON.stringify({ check: 1, proof: nativeProof }) + "\n")
+      assert.deepEqual((await lines.next()).value, '{"check":1,"active":true}')
+      socket.write('{"check":2}\n')
+      assert.deepEqual((await lines.next()).value, '{"check":2,"active":true}')
+      socket.write(JSON.stringify({ kind: "Read", texts: [sample], partial: false }) + "\n")
+      assert.isTrue((await lines.next()).done)
+    }, (endpoint) => socketScheduledMessagesReader(endpoint)(poisoned, async () => true, new AbortController().signal))
+    assert.deepEqual(result, { kind: "Read", texts: [sample], partial: false })
+  }
+
+  /** @throws {never} */
   export async function cancelsWhileCheckingGrant() {
     const controller = new AbortController()
     const pending = Promise.withResolvers<boolean>()
@@ -95,8 +110,10 @@ module node {
 }
 
 import { it } from "@effect/vitest"
-import { cancelsWhileCheckingGrant, readsThroughCheckedPeer, rejectsSpoofedPeer } from node
+import { cancelsWhileCheckingGrant, ignoresExtraWindowFieldsInRequest, readsThroughCheckedPeer, rejectsSpoofedPeer } from node
 
 it('The resident verifies native authority before admittance and accepts only a checked result (spec/agent/host/launch.md, "A scheduled Messages read uses a private launch exchange and rechecks its live grant")', readsThroughCheckedPeer)
 it('A spoofed native proof leaves the resident grant untouched (spec/agent/host/launch.md, "A scheduled Messages read uses a private launch exchange and rechecks its live grant")', rejectsSpoofedPeer)
 it('Canceling the occurrence closes the native peer even during a pending grant read (spec/agent/host/launch.md, "A scheduled Messages read uses a private launch exchange and rechecks its live grant")', cancelsWhileCheckingGrant)
+
+it('Extra properties on the window object cannot overwrite resident nonce or proof in the launch exchange', ignoresExtraWindowFieldsInRequest)
