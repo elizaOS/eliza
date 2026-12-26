@@ -51,7 +51,7 @@ export effect function siteShown(): (SitePage | undefined)!!(Tabs.Machine | Brow
 effect function stillShown(reviewed: SitePage): boolean!!(Tabs.Machine | BrowserTabHost | BrowserScreenHost) {
   if (!(try browserInFront())) return false
   const shown = try siteShown()
-  return shown?.id === reviewed.id && shown.url === reviewed.url && shown.navigation === reviewed.navigation && shown.revision === reviewed.revision
+  return shown?.id === reviewed.id && shown.url === reviewed.url && shown.navigation === reviewed.navigation && shown.revision === reviewed.revision && shown.host === reviewed.host
 }
 
 export effect function clearSiteShown(reviewed: SitePage): boolean!!(Site.Machine | SiteRows | Tabs.Machine | BrowserTabHost | BrowserScreenHost) {
