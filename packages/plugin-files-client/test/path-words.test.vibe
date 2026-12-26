@@ -1,0 +1,43 @@
+// spec/files/reviewedOperations.md, "Trash owns a journal entry before moving the row"; spec/files/archive.md, "A multi-file download holds exactly the selected bytes in selection order under distinct names"
+import { assert, describe, it } from "@effect/vitest"
+import { readArchivePath, readFileName, readFilePath } from "../src/storage/path-words.vibe"
+import { validName, validPath } from "../src/storage/model.vibe"
+
+describe("files path words", () => {
+  it("reads shipped names and paths, with ASCII padding on a lone name", () => {
+    assert.strictEqual(readFileName("lease.pdf"), "lease.pdf")
+    assert.strictEqual(readFileName(" \tNew Folder\t "), "New Folder")
+    assert.strictEqual(readFileName(".hidden"), ".hidden")
+    assert.strictEqual(readFileName("my\u00a0file.txt"), "my\u00a0file.txt")
+    assert.strictEqual(validName("notes.txt"), "notes.txt")
+    assert.strictEqual(readFilePath("Download/lease.pdf"), "Download/lease.pdf")
+    assert.strictEqual(readFilePath("My Folder/file name.txt"), "My Folder/file name.txt")
+    assert.strictEqual(readFilePath("", true), "")
+    assert.strictEqual(validPath("Download"), "Download")
+    assert.strictEqual(readArchivePath("Download/lease.pdf"), "Download/lease.pdf")
+  })
+
+  it("refuses respelled names instead of cleaning them into another name", () => {
+    for (const value of ["\u00a0notes.txt", "notes.txt\ufeff", "\u2003report.pdf", "report.pdf\u3000", "evil\u202egnp.txt", "a\u0085b.txt", "a\u200bb.txt", "a/b.txt", "a\\b.txt", ".", "..", "trailing.", " \t ", ""]) {
+      assert.strictEqual(readFileName(value), undefined, JSON.stringify(value))
+    }
+    assert.strictEqual(readFileName(42), undefined)
+    assert.strictEqual(readFileName(null), undefined)
+    assert.strictEqual(readFileName(undefined), undefined)
+  })
+
+  it("refuses respelled paths instead of relativizing or trimming them", () => {
+    for (const value of ["/Download/lease.pdf", "///Download/lease.pdf", "Download/", "Download//lease.pdf", "C:/evil.txt", "c:evil.txt", "Download/ lease.pdf", "Download/lease.pdf ", "Download/\u00a0lease.pdf", "a/../b.txt", "a/./b.txt", "a/b./c.txt", ""]) {
+      assert.strictEqual(readFilePath(value), undefined, JSON.stringify(value))
+    }
+    assert.strictEqual(readFilePath("///", true), undefined)
+    assert.strictEqual(readFilePath(42), undefined)
+  })
+
+  it("refuses archive entries that would alias or hide another entry", () => {
+    for (const value of ["dir/", "a/\u0001b.txt", "a/evil\u202egnp.txt", "a/b /c.txt", "a/b./c.txt", "/a/b.txt", "a\\b.txt"]) {
+      assert.strictEqual(readArchivePath(value), undefined, JSON.stringify(value))
+    }
+    assert.strictEqual(readArchivePath("a/b c.txt"), "a/b c.txt")
+  })
+})

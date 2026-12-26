@@ -19,6 +19,7 @@ import { receiptOf } from browser
 import { attachmentAnswer, folderImported, recentFilesLimit, sourceAdmitted, sourceFilesLimit, sourceTextLimit } from "../../gen/files__library.effect.vibe"
 import { decodeBase64, reviewMailAttachment, type MailAttachment } from "../documents/source-links.vibe"
 import { freeName, validName } from "./model.vibe"
+import { readFilePath } from "./path-words.vibe"
 import { allocateLibraryId, allocateLibraryRevision, childrenOf, LibraryStore, LIBRARY_ROOT, newId, newRevision, type LibraryRow } from "./library.vibe"
 import { VolumeRefused } from "./volume.vibe"
 
@@ -145,7 +146,7 @@ export effect function importLibraryFolder(folderName: string, files: readonly I
   let namesValid = name !== undefined
   let duplicateEntry = false
   for (const file of files) {
-    const parts = file.path.split("/").map((part) => validName(part))
+    const parts = readFilePath(file.path)?.split("/") ?? [undefined]
     if (parts.some((part) => part === undefined)) {
       namesValid = false
       continue

@@ -1,0 +1,23 @@
+// spec/files/reviewedOperations.md, "Trash owns a journal entry before moving the row"; spec/files/archive.md, "A multi-file download holds exactly the selected bytes in selection order under distinct names"
+const asciiPadding = /^[ \t]+|[ \t]+$/g
+// eslint-disable-next-line no-control-regex -- File names reject separators, C0/C1 controls, DEL, bidi controls and invisible format characters.
+const refusedNameCharacter = /[/\\\u0000-\u001f\u007f-\u009f\u200b\u202a-\u202e\u2066-\u2069\ufeff]/
+const edgeWhitespace = /^[\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]|[\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]$/
+const drivePrefix = /^[A-Za-z]:/
+
+export function readFileName(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const name = value.replace(asciiPadding, "")
+  return name !== "" && name.length <= 255 && name !== "." && name !== ".." && !name.endsWith(".") && !refusedNameCharacter.test(name) && !edgeWhitespace.test(name) ? name : undefined
+}
+
+export function readFilePath(value: unknown, allowRoot = false): string | undefined {
+  if (typeof value !== "string" || value.length > 1024) return undefined
+  if (value === "") return allowRoot ? "" : undefined
+  if (value.startsWith("/") || value.endsWith("/") || drivePrefix.test(value)) return undefined
+  return value.split("/").every((part) => readFileName(part) === part) ? value : undefined
+}
+
+export function readArchivePath(value: unknown): string | undefined {
+  return readFilePath(value)
+}

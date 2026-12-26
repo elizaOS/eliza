@@ -51,7 +51,7 @@ function normalized(op: FilesAgentOperation): FilesAgentOperation {
     case "files_share": return "paths" in op ? { ...op, paths: op.paths.map((item) => path(item)) } : op
     case "files_move": return "paths" in op ? { ...op, paths: op.paths.map((item) => path(item)), dest: path(op.dest, true) } : { ...op, dest: path(op.dest, true) }
     case "files_trash": return "paths" in op ? { ...op, paths: op.paths.map((item) => path(item)) } : op
-    case "files_folder_create": return { ...op, parent: path(op.parent, true), name: op.name.trim() }
+    case "files_folder_create": return { ...op, parent: path(op.parent, true), name: validName(op.name) ?? op.name }
   }
 }
 
