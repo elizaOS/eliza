@@ -35,7 +35,8 @@ function isPathStrictlyWithinRoot(rootPath: string, targetPath: string): boolean
 }
 
 function isSafeChildName(name: string): boolean {
-  return name.length > 0 && name !== "." && name !== ".." && !name.includes("/") && !name.includes("\\") && !name.includes("\0")
+  return name.length > 0 && name.length <= 255 && name.charCodeAt(0) > 0x20 && name.charCodeAt(name.length - 1) > 0x20 && !name.startsWith(".") &&
+    !name.includes("/") && !name.includes("\\") && ![...name].some((char) => char.charCodeAt(0) < 0x20 || char.charCodeAt(0) === 0x7f)
 }
 
 function filesStatusToEffect(status: FilesStatus): FileEffect {
