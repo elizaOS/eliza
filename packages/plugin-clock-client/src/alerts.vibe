@@ -5,7 +5,7 @@ import type { ClockAlert, ClockAlertKind, ClockAlertsProjection } from "@elizaos
 import type { ClockSnapshot } from "./wire.vibe"
 
 export function ringingAlarm(alarms: Alarms): number {
-  return alarms.items.find((alarm) => alarm.phase === "Ringing")?.id ?? 0
+  return alarms.items.find((alarm) => alarm.phase === "Ringing" && alarm.enabled)?.id ?? 0
 }
 
 export function ringingTimer(timers: Timers): number {
