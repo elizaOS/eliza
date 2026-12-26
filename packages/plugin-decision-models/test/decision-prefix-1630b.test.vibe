@@ -1,0 +1,51 @@
+// spec/core/models.md, "Story: Dispatch a complete admitted request"
+import { assert, it } from "@effect/vitest"
+import { createCalibratedMockDecisionModel } from "../src/index.vibe"
+
+it("scores no mock decision by a word that merely starts with the criterion", async () => {
+  const mock = createCalibratedMockDecisionModel()
+  const result = await mock.decide({
+    state: "This is important and the content is ready",
+    questions: {
+      importing: {
+        type: "noul",
+        instructions: "Is a file being imported?",
+        criteria: { true: "import", false: "export" },
+      },
+      hearing: {
+        type: "noul",
+        instructions: "Is there a contention hearing?",
+        criteria: { true: "contention", false: "settlement" },
+      },
+    },
+  })
+  const importing = result.answers.importing
+  const hearing = result.answers.hearing
+  if (importing?.type !== "noul" || hearing?.type !== "noul") assert.fail("expected noul answers")
+  assert.strictEqual(importing.noul, 0.5)
+  assert.strictEqual(hearing.noul, 0.5)
+})
+
+it("still scores a mock decision by an inflected form of the criterion", async () => {
+  const mock = createCalibratedMockDecisionModel()
+  const result = await mock.decide({
+    state: "The password catalogue is ready",
+    questions: {
+      passwords: {
+        type: "noul",
+        instructions: "Are passwords involved?",
+        criteria: { true: "passwords", false: "usernames" },
+      },
+      catalogues: {
+        type: "noul",
+        instructions: "Are catalogues involved?",
+        criteria: { true: "catalogues", false: "invoices" },
+      },
+    },
+  })
+  const passwords = result.answers.passwords
+  const catalogues = result.answers.catalogues
+  if (passwords?.type !== "noul" || catalogues?.type !== "noul") assert.fail("expected noul answers")
+  assert.isTrue(passwords.noul > 0.5)
+  assert.isTrue(catalogues.noul > 0.5)
+})
