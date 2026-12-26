@@ -29,6 +29,13 @@ export function resolveZone(named: string): string | undefined {
   if (plain === "" || plain.length > 64) return undefined
   const alias = plain.toLowerCase()
   if (Object.hasOwn(aliases, alias)) return aliases[alias]
+  const namedOffset = /^(?:gmt|utc)\s*([+-])(\d{1,2})(?::([0-5]\d))?$/iu.exec(plain)
+  if (namedOffset !== null) {
+    const hours = Number(namedOffset[2])
+    if (hours > 23) return undefined
+    const canonical = `${namedOffset[1]}${String(hours).padStart(2, "0")}:${namedOffset[3] ?? "00"}`
+    return canonical === "+00:00" || canonical === "-00:00" ? "UTC" : ianaZone(canonical)
+  }
   if (/^[+-](?:[01]\d|2[0-3]):[0-5]\d$/u.test(plain)) return ianaZone(plain)
   return /^[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+){0,3}$/u.test(plain) ? ianaZone(plain) : undefined
 }
