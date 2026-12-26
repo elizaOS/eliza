@@ -276,12 +276,7 @@ export function getEpochMs(ts: number | undefined): number | undefined {
   const digits = Math.floor(Math.log10(ts)) + 1
   if (digits <= 12) return Math.floor(ts * 1000)
   if (digits === 13) return Math.floor(ts)
-  if (digits === 16) return Math.floor(ts / 1000)
-  let scaled = ts
-  while (scaled > 9_999_999_999_999) {
-    scaled = Math.floor(scaled / 1000)
-  }
-  return Math.floor(scaled)
+  return Math.floor(ts / 10 ** (digits - 13))
 }
 
 export function parseIsoTimestampSec(createdAt: string | undefined): number | undefined {
