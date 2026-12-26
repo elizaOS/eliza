@@ -1,0 +1,15 @@
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"
+import { assert, it } from "@effect/vitest"
+import { reminderWriteRequest } from "../src/requests.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const request = reminderWriteRequest({ kind: "updateItem", id: "real", item: { id: "other", title: "Renamed" } }, "key-1")
+    assert.ok(request.url.endsWith("/items/real"))
+    const sent = request.body as { readonly _tag: string; readonly body?: Uint8Array }
+    assert.strictEqual(sent._tag, "Uint8Array")
+    const parsed = JSON.parse(new TextDecoder().decode(sent.body)) as Record<string, unknown>
+    assert.strictEqual(parsed.title, "Renamed")
+    assert.strictEqual(parsed.id, undefined)
+  })
+})
