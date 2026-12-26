@@ -43,7 +43,7 @@ export const MessageMediaWire = Schema.Struct({
   width: Schema.optionalKey(Count),
   height: Schema.optionalKey(Count),
   name: Schema.optionalKey(Text),
-})
+}).check(Schema.makeFilter((media) => media.kind !== "photo" || media.mime === "image/jpeg"))
 export const MessageMediaDataWire = Schema.Struct({
   mime: MediaMimeWire,
   base64: MediaBase64,
