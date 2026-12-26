@@ -532,7 +532,8 @@ const marked = (file: string) => readText(file)?.includes(HOOK_MARKER) === true;
  * Every other line is the user's and stays; nothing when all that is left is a shebang.
  */
 function withOurLines(text: string, ours: string[]): string | undefined {
-  const lines = text.split("\n").flatMap((line) => line.includes(LAUNCHER) ? [] : line.includes(HOOK_MARKER) ? ours : [line]);
+  const oursLine = new RegExp(`^f="\\$\\(git rev-parse .*\\)/${LAUNCHER}"; \\[ -x "\\$f" \\] && "\\$f" `);
+  const lines = text.split("\n").flatMap((line) => oursLine.test(line) ? [] : line.includes(HOOK_MARKER) ? ours : [line]);
   return lines.every((line) => line.trim() === "" || line.startsWith("#!")) ? undefined : lines.join("\n");
 }
 
