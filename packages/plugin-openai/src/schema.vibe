@@ -1085,10 +1085,29 @@ export interface PreparedResponseFormat {
   readonly restoreText: (text: string) => string | undefined
 }
 
+function normalizeWireResponseFormat(format: GenerateTextParams["responseFormat"]): unknown {
+  if (format === undefined) return undefined
+  if (typeof format === "string") {
+    const normalized = format.trim().toLowerCase()
+    if (normalized === "json_object" || normalized === "json") return { type: "json_object" }
+    if (normalized === "text") return { type: "text" }
+    return undefined
+  }
+  const record = asOptionalRecord(format)
+  if (!record || typeof record.type !== "string") return undefined
+  const normalized = record.type.trim().toLowerCase()
+  if (normalized === "json_object" || normalized === "json") return { type: "json_object" }
+  if (normalized === "text") return { type: "text" }
+  if (normalized === "json_schema" && asOptionalRecord(record.json_schema) !== undefined) {
+    return deepSanitizeUnicode({ ...record, type: "json_schema" })
+  }
+  return undefined
+}
+
 export function prepareResponseFormat(params: GenerateTextParams, cerebrasMode: boolean): PreparedResponseFormat {
   if (params.responseSchema === undefined) {
     return {
-      wireFormat: params.responseFormat,
+      wireFormat: normalizeWireResponseFormat(params.responseFormat),
       restoreText: (text: string) => text,
     }
   }
