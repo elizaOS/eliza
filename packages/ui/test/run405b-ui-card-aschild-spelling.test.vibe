@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { cardNameText, cardNameValue } from "../src/components/Card.tsx"
+
+it("reads past its spelling", () => {
+  assert.strictEqual(cardNameText(" as\u2066Child "), "asChild")
+  assert.strictEqual(cardNameText("class\u2069Name"), "className")
+  assert.strictEqual(cardNameText("ca\u206ard"), "card")
+  assert.deepStrictEqual(cardNameValue({ variant: "a\ufe0f", note: " keep\u200cme\u2069 " }), { variant: "a", note: " keep\u200cme\u2069 " })
+})
