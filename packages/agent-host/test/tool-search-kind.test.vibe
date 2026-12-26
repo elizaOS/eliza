@@ -1,0 +1,35 @@
+// spec/agent/conversation/planning.md, "Only a private device turn of the launch owner may use coding tools"
+// spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"
+import { assert, describe, it } from "@effect/vitest"
+import { readToolSearchKind } from "../src/conversation/choice-words.vibe"
+
+describe("One reader for the tool_search kind word", () => {
+  it("reads a kind however it is written", () => {
+    assert.strictEqual(readToolSearchKind("all"), "all")
+    assert.strictEqual(readToolSearchKind("actions"), "actions")
+    assert.strictEqual(readToolSearchKind("device_ops"), "device_ops")
+    assert.strictEqual(readToolSearchKind("app_guide"), "app_guide")
+    assert.strictEqual(readToolSearchKind("device-ops"), "device_ops")
+    assert.strictEqual(readToolSearchKind("device ops"), "device_ops")
+    assert.strictEqual(readToolSearchKind("deviceOps"), "device_ops")
+    assert.strictEqual(readToolSearchKind("appGuide"), "app_guide")
+    assert.strictEqual(readToolSearchKind("app guide"), "app_guide")
+    assert.strictEqual(readToolSearchKind("Actions"), "actions")
+    assert.strictEqual(readToolSearchKind(" actions "), "actions")
+    assert.strictEqual(readToolSearchKind("actions."), "actions")
+    assert.strictEqual(readToolSearchKind("\"device_ops\""), "device_ops")
+    assert.strictEqual(readToolSearchKind("ａｃｔｉｏｎｓ"), "actions")
+    assert.strictEqual(readToolSearchKind("devi\u200bce_ops"), "device_ops")
+    assert.strictEqual(readToolSearchKind("ALL"), "all")
+    // A word naming no kind, a negated word and a bare synonym name
+    // nothing, so the search falls back to every lane as before.
+    assert.strictEqual(readToolSearchKind(undefined), null)
+    assert.strictEqual(readToolSearchKind(""), null)
+    assert.strictEqual(readToolSearchKind("tools"), null)
+    assert.strictEqual(readToolSearchKind("action"), null)
+    assert.strictEqual(readToolSearchKind("device_op"), null)
+    assert.strictEqual(readToolSearchKind("not_actions"), null)
+    assert.strictEqual(readToolSearchKind("constructor"), null)
+    assert.strictEqual(readToolSearchKind(3), null)
+  })
+})

@@ -12,6 +12,7 @@ import {
   collectToolSearchCandidates, decisionTurnContext, plannerProfileOf, tokenize, toolSearchResult,
   type DecisionRoutingConfig, type ToolSearchCandidate,
 } from "./planner-profile.vibe"
+import { readToolSearchKind } from "./choice-words.vibe"
 
 export type DecisionTurnRoute =
   | "answer_from_screen"
@@ -756,8 +757,7 @@ export async function executeToolSearchWithDecision(
   if (query === "") {
     return { success: false, text: "tool_search requires a non-empty query string.", data: { readOnlyOperation: true, executionStatus: "not_started" } }
   }
-  const rawKind = typeof params.kind === "string" ? params.kind.trim().toLowerCase() : "all"
-  const kind = rawKind === "actions" || rawKind === "device_ops" || rawKind === "app_guide" ? rawKind : "all"
+  const kind = readToolSearchKind(params.kind) ?? "all"
   const rawLimit = typeof params.limit === "number" && Number.isFinite(params.limit) ? Math.trunc(params.limit) : 5
   const limit = Math.max(1, Math.min(8, rawLimit))
 
