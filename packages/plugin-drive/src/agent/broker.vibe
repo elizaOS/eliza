@@ -74,7 +74,9 @@ export function driveBrokerTransport(
         throw new DriveProtocolFailed({ code: "http", status: 400, errorCode: "", reason: "not-brokered" })
       }
       const exchange = effect {
-        const prepared = HttpClientRequest.setHeader(driveBrokerAuthorized(HttpClientRequest.get(endpoint + path), bearer), "accept", "application/json")
+        const range = options.headers?.Range ?? options.headers?.range
+        const authorized = HttpClientRequest.setHeader(driveBrokerAuthorized(HttpClientRequest.get(endpoint + path), bearer), "accept", "application/json")
+        const prepared = range === undefined ? authorized : HttpClientRequest.setHeader(authorized, "range", range)
         const response = Effect.provideService(HttpClient.execute(prepared), FetchHttpClient.RequestInit, { redirect: "manual" })
           catch effect (cause) => { throw new DriveUnreachable({ cause }) }
         if (response.status >= 300 && response.status < 400) {
