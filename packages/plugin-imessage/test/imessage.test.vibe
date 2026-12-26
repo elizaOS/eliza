@@ -55,6 +55,7 @@ import {
   parseMessagesFromAppleScript,
   resolveBackfillRows,
   resolveHeartbeatIntervalMs,
+  resolveNativeCursorStart,
   resolveIMessageAccount,
   setNativeContactsBridge,
   shouldEnableIMessage,
@@ -678,6 +679,10 @@ async function runDeliverySecurityJourney(): Promise<void> {
     assert.strictEqual(normalizeContactHandle("Alice@Example.com"), "alice@example.com")
     assert.strictEqual(resolveHeartbeatIntervalMs(undefined), 60_000)
     assert.strictEqual(resolveBackfillRows("10"), 10)
+    assert.deepStrictEqual(resolveNativeCursorStart(undefined, 42), { committedRow: 42, seeded: true })
+    assert.deepStrictEqual(resolveNativeCursorStart(100, 42), { committedRow: 42, seeded: true })
+    assert.deepStrictEqual(resolveNativeCursorStart(40, 42), { committedRow: 40, seeded: false })
+    assert.deepStrictEqual(resolveNativeCursorStart(42, 42), { committedRow: 42, seeded: false })
     assert.strictEqual(parseMessagesFromAppleScript("1\tHi\t1700000000000\t0\t+1555\t+1555").length, 1)
     assert.strictEqual(parseChatsFromAppleScript('{"iMessage;+;chat1", "Team"}')[0]?.chatType, "group")
     assert.strictEqual(parseContactsOutput("phone\t1 (555) 123-4567\tAlice").get("+15551234567")?.name, "Alice")
