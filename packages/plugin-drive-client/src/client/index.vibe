@@ -17,7 +17,7 @@ import {
 } from "../drive/types.vibe"
 import {
   assertValidDriveId, chooseDriveUploadMode, isDrivePageResponseValid, isExportPairSupported,
-  isPermissionTargetValid, isResumableChunkValid, parseBoundedSheetRange, validateDriveListPagination, workspaceBatchIssue,
+  isPermissionTargetValid, isResumableChunkValid, parseBoundedSheetRange, sheetValueGridIssue, validateDriveListPagination, workspaceBatchIssue,
 } from "../drive/validation.vibe"
 import {
   DriveAboutWire, DriveAccessProposalsListWire, DriveAccountsWire, DriveBinaryPayloadWire, DriveCommentEnvelopeWire,
@@ -1102,6 +1102,8 @@ function driveWorkspaceMethods(call: DriveCall) {
       if (parseBoundedSheetRange(input.range) === null) {
         throw new DriveValidationFailed({ field: "range", detail: `Range "${input.range}" exceeds 200x50 A1 bounds or is invalid` })
       }
+      const gridIssue = sheetValueGridIssue(input.values, input.majorDimension ?? "ROWS")
+      if (gridIssue !== null) throw new DriveValidationFailed({ field: "values", detail: gridIssue })
       const raw = try decoded(DriveSheetValuesUpdateWire, try call(`${driveBase}/sheets/${id}/values/update`, {
         method: "POST",
         body: {
@@ -1135,6 +1137,8 @@ function driveWorkspaceMethods(call: DriveCall) {
       if (parseBoundedSheetRange(input.range) === null) {
         throw new DriveValidationFailed({ field: "range", detail: `Range "${input.range}" exceeds 200x50 A1 bounds or is invalid` })
       }
+      const gridIssue = sheetValueGridIssue(input.values)
+      if (gridIssue !== null) throw new DriveValidationFailed({ field: "values", detail: gridIssue })
       const raw = try decoded(DriveSheetValuesAppendWire, try call(`${driveBase}/sheets/${id}/values/append`, {
         method: "POST",
         body: {
