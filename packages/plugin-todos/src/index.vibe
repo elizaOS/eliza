@@ -169,7 +169,7 @@ export effect function findTodo(ownerId: string, todoId: number) {
 
 export effect function createTodoItem(ownerId: string, key: string, content: string, affirmed = false) {
   const store = try TodoStore
-  return try store.mutate(ownerId, { type: "createTodo", key, content: content.trim(), affirmed })
+  return try store.mutate(ownerId, { type: "createTodo", key, content: content.trim(), affirmed: affirmed === true })
 }
 
 export effect function setTodoItemStatus(ownerId: string, key: string, target: string, todoId: number, status: TodoStatus, at = Date.now()) {
