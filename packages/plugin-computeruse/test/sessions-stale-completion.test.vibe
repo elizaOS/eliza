@@ -1,0 +1,63 @@
+// spec/computerUse/sessions.md, "Story: Manage leased computer-use sessions with fresh observations"
+import { assert, describe, it } from "@effect/vitest"
+import { ComputerUseSessionManager, type ComputerUseSessionActionResult } from "../src/sessions.vibe"
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((res) => { resolve = res })
+  return { promise, resolve }
+}
+
+describe("computer-use session stale action completion", () => {
+  it("a paused-then-resumed action finishing late does not overwrite the action now running", async () => {
+    const manager = new ComputerUseSessionManager()
+    const created = manager.create({ ownerId: "owner-1", target: { kind: "host" } })
+    const frame = await manager.captureFrame(created.id, async () => ({ mimeType: "image/png", data: "aGVsbG8=" }))
+    const observationId = frame.provenance.observationId
+    const action = (actionId: string) => ({
+      actionId,
+      expectedSequence: manager.get(created.id)!.sequence,
+      command: "click",
+      observationId,
+      callerId: "owner-1",
+      expectedEpoch: created.generation,
+      surface: "LocalDesktop" as const,
+    })
+
+    const first = deferred<ComputerUseSessionActionResult>()
+    const firstDone = manager.execute(created.id, action("act-1"), () => first.promise)
+    await Promise.resolve(); await Promise.resolve()
+    manager.pause(created.id)
+    manager.resume(created.id)
+
+    const second = deferred<ComputerUseSessionActionResult>()
+    const secondDone = manager.execute(created.id, action("act-2"), () => second.promise)
+    await Promise.resolve(); await Promise.resolve()
+    assert.strictEqual(manager.get(created.id)?.activeActionId, "act-2")
+
+    first.resolve({
+      success: true,
+      cursorPosition: { x: 1, y: 2 },
+      verificationObservation: {
+        observationId: "obs-stale",
+        sequence: 99,
+        observedAt: new Date().toISOString(),
+        sha256: "0".repeat(64),
+        mimeType: "image/png",
+        source: "host",
+      },
+    })
+    await firstDone
+
+    const during = manager.get(created.id)
+    assert.strictEqual(during?.activeActionId, "act-2")
+    assert.notStrictEqual(during?.lastOutcome?.actionId, "act-1")
+    assert.strictEqual(during?.lastObservation?.observationId, observationId)
+
+    second.resolve({ success: true })
+    await secondDone
+    const after = manager.get(created.id)
+    assert.strictEqual(after?.activeActionId, undefined)
+    assert.strictEqual(after?.lastOutcome?.actionId, "act-2")
+  })
+})
