@@ -1,0 +1,79 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"; spec/core/connectorRegistries.md, "Target sources replace in place and profile collisions preserve the incumbent"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  readInteractionBlockKind,
+  readInteractionDeliveryMode,
+  readInteractionFieldType,
+  readInteractionIdentifierWord,
+  readInteractionMimeType,
+} from "../src/messaging/interaction-profile-words.vibe"
+
+describe("interaction profile words", () => {
+  it("reads shipped block kinds and folds respelled protective kinds", () => {
+    for (const kind of ["choice", "form", "followups", "task", "secret"] as const) {
+      assert.strictEqual(readInteractionBlockKind(kind), kind)
+    }
+    assert.strictEqual(readInteractionBlockKind(" secret "), "secret")
+    assert.strictEqual(readInteractionBlockKind("Secret"), "secret")
+    assert.strictEqual(readInteractionBlockKind("secret\u200b"), "secret")
+    assert.strictEqual(readInteractionBlockKind("\ufeffform"), "form")
+    assert.strictEqual(readInteractionBlockKind("CHOICE"), "choice")
+    for (const value of ["", "  ", "secrets", "oauth", "\u200b", 42, null, undefined]) {
+      assert.strictEqual(readInteractionBlockKind(value), undefined, JSON.stringify(value))
+    }
+  })
+
+  it("reads shipped field types and folds respelled secret and attachment types", () => {
+    for (const type of ["text", "number", "select", "checkbox", "secret", "image", "file", "date", "time", "datetime"] as const) {
+      assert.strictEqual(readInteractionFieldType(type), type)
+    }
+    assert.strictEqual(readInteractionFieldType("secret\u200b"), "secret")
+    assert.strictEqual(readInteractionFieldType(" Secret "), "secret")
+    assert.strictEqual(readInteractionFieldType("FILE"), "file")
+    assert.strictEqual(readInteractionFieldType("image\u2060"), "image")
+    for (const value of ["", "password", "upload", "\u202e", 42, null, undefined]) {
+      assert.strictEqual(readInteractionFieldType(value), undefined, JSON.stringify(value))
+    }
+  })
+
+  it("reads shipped delivery modes and folds respelled sensitive-request", () => {
+    for (const mode of ["native", "conversational", "signed-hosted", "sensitive-request"] as const) {
+      assert.strictEqual(readInteractionDeliveryMode(mode), mode)
+    }
+    assert.strictEqual(readInteractionDeliveryMode(" sensitive-request "), "sensitive-request")
+    assert.strictEqual(readInteractionDeliveryMode("Sensitive-Request"), "sensitive-request")
+    assert.strictEqual(readInteractionDeliveryMode("native\u200b"), "native")
+    for (const value of ["", "hosted", "sensitive", "\u200b", 42, null, undefined]) {
+      assert.strictEqual(readInteractionDeliveryMode(value), undefined, JSON.stringify(value))
+    }
+  })
+
+  it("reads shipped MIME types and folds case, padding and invisible characters", () => {
+    assert.strictEqual(readInteractionMimeType("*/*"), "*/*")
+    assert.strictEqual(readInteractionMimeType("image/png"), "image/png")
+    assert.strictEqual(readInteractionMimeType("application/pdf"), "application/pdf")
+    assert.strictEqual(readInteractionMimeType(" Image/PNG "), "image/png")
+    assert.strictEqual(readInteractionMimeType("*/*\u200b"), "*/*")
+    assert.strictEqual(readInteractionMimeType("image/*"), "image/*")
+    for (const value of ["", "png", "image png", "image/", "/png", "image/png/extra", 42, null, undefined]) {
+      assert.strictEqual(readInteractionMimeType(value), undefined, JSON.stringify(value))
+    }
+  })
+
+  it("reads profile, connector and target identifiers, keeping case and trim", () => {
+    assert.strictEqual(readInteractionIdentifierWord("ip1:abc-123"), "ip1:abc-123")
+    assert.strictEqual(readInteractionIdentifierWord("signal"), "signal")
+    assert.strictEqual(readInteractionIdentifierWord("Account-42"), "Account-42")
+    assert.strictEqual(readInteractionIdentifierWord("  chat-42  "), "chat-42")
+    assert.strictEqual(readInteractionIdentifierWord("group chat"), "group chat")
+  })
+
+  it("refuses blank-rendering, bidi and invisible identifiers", () => {
+    for (const value of ["", "   ", "\u200b", "\u00a0", "signal\u202e", "chat\u200b42", "\ufeffip1:abc", "a\u0007b", "a\u0085b", "acct\u2060-1"]) {
+      assert.strictEqual(readInteractionIdentifierWord(value), undefined, JSON.stringify(value))
+    }
+    assert.strictEqual(readInteractionIdentifierWord(42), undefined)
+    assert.strictEqual(readInteractionIdentifierWord(null), undefined)
+    assert.strictEqual(readInteractionIdentifierWord(undefined), undefined)
+  })
+})
