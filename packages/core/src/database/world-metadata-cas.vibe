@@ -90,6 +90,7 @@ export effect function mergeWorldMetadataForUncheckedWrite(
 
   delete incoming.roles
   delete incoming.roleSources
+  delete incoming.ownership
 
   delete incoming[WORLD_METADATA_ROLE_AUDIT_KEY]
   return {
@@ -99,6 +100,7 @@ export effect function mergeWorldMetadataForUncheckedWrite(
     ...(stored.roleSources === undefined
       ? {}
       : { roleSources: stored.roleSources }),
+    ...(stored.ownership === undefined ? {} : { ownership: stored.ownership }),
     ...(stored[WORLD_METADATA_ROLE_AUDIT_KEY] === undefined
       ? {}
       : {

@@ -1,0 +1,37 @@
+// spec/core/storage.md, "Story: Enforce storage contracts without hiding unsupported operations"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  mergeWorldMetadataForUncheckedWriteOrThrow,
+  WORLD_METADATA_REVISION_KEY,
+} from "../src/database/world-metadata-cas.vibe"
+
+describe("world metadata unchecked write ownership", () => {
+  it("keeps the stored owner when incoming metadata names another owner", () => {
+    const merged = mergeWorldMetadataForUncheckedWriteOrThrow(
+      {
+        ownership: { ownerId: "owner-1" },
+        roles: { "owner-1": "OWNER" },
+        topic: "old",
+        [WORLD_METADATA_REVISION_KEY]: 3,
+      },
+      {
+        ownership: { ownerId: "owner-2" },
+        topic: "new",
+      },
+      "world-1",
+    )
+    assert.deepStrictEqual(merged.ownership, { ownerId: "owner-1" })
+    assert.strictEqual(merged.topic, "new")
+    assert.strictEqual(merged[WORLD_METADATA_REVISION_KEY], 3)
+  })
+
+  it("does not adopt incoming ownership for a world with no stored owner", () => {
+    const merged = mergeWorldMetadataForUncheckedWriteOrThrow(
+      { topic: "old" },
+      { ownership: { ownerId: "owner-2" }, topic: "new" },
+      "world-1",
+    )
+    assert.isFalse("ownership" in merged)
+    assert.strictEqual(merged.topic, "new")
+  })
+})
