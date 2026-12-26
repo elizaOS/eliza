@@ -152,6 +152,12 @@ async function simulating<T>(root: string, go: () => Promise<T>): Promise<T> {
 /** Simulated traces per run, at least: below this, a run is not split, since each run starts Quint's evaluator on the whole compiled harness. */
 const SHARD_SAMPLES = 1000;
 const MAX_SHARDS = 4;
+/** A positive whole-number budget, or the fallback when the value is non-finite or non-positive. */
+export const simulationBudget = (value: number, fallback: number) =>
+  Number.isFinite(value) && value > 0 ? Math.max(1, Math.floor(value)) : fallback;
+/** How many single-thread runs a split simulation budget is divided among. */
+export const shardCount = (samples: number, split: boolean) =>
+  !split ? 1 : Math.max(1, Math.min(MAX_SHARDS, Math.floor(simulationBudget(samples, SAMPLES) / SHARD_SAMPLES)));
 
 /** What a spec's runs of Quint share: the check's memory, the model, and every file of Quint its harness reads. */
 export interface Harness { memory: Memory; model: Model; files: Record<string, Input>; main?: string; reproduceIn?: string; compileKey?: object }
@@ -212,6 +218,10 @@ function compiled(harness: Harness): Promise<CompiledParts | undefined> {
  * remembered (action.ts) is not.
  */
 export async function simulate(harness: Harness, invariant: string, traces: number, samples: number, step = "step", split = false, steps = STEPS, seed = 1, sampleLimit = samples): Promise<{ broken: boolean; traces: Step[][]; again: string }> {
+  traces = simulationBudget(traces, 1);
+  samples = simulationBudget(samples, SAMPLES);
+  steps = simulationBudget(steps, STEPS);
+  sampleLimit = simulationBudget(sampleLimit, samples);
   const { memory, model, files, main = `${model.name}.run.qnt`, reproduceIn = "gen" } = harness;
   const dir = `${SIMULATIONS}/${model.name}.${invariant}.${step}`;
   const witness = main === witnessFile(model.name);
@@ -221,7 +231,7 @@ export async function simulate(harness: Harness, invariant: string, traces: numb
   const resolved = parts && needed.map((f) => [f, parts.get(f)] as const);
   const direct = resolved && resolved.every(([, input]) => input !== undefined)
     ? Object.fromEntries(resolved as [string, Input][]) : undefined;
-  const shards = !split ? 1 : Math.max(1, Math.min(MAX_SHARDS, Math.floor(samples / SHARD_SAMPLES)));
+  const shards = shardCount(samples, split);
   const found = shards > 1 && traces === 1 ? new AbortController() : undefined;
   const shardMemory: Memory = found ? { ...memory, actionSignal: memory.actionSignal ? AbortSignal.any([memory.actionSignal, found.signal]) : found.signal } : memory;
   const runs = Array.from({ length: shards }, async (_, k) => {
