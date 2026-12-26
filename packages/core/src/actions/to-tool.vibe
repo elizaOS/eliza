@@ -244,10 +244,15 @@ effect function buildPlannerToolsFromActions(
   actions: ReadonlyArray<PlannerToolActionShape>,
 ) {
   const tools: ToolDefinition[] = []
+  const uniqueActions: PlannerToolActionShape[] = []
+  const seenNames = new Set<string>()
   for (const action of actions) {
+    if (seenNames.has(action.name)) continue
+    seenNames.add(action.name)
+    uniqueActions.push(action)
     tools.push(try actionToPlannerTool(action))
   }
-  return statePromotedFamilyDescriptionsOnce(actions, tools)
+  return statePromotedFamilyDescriptionsOnce(uniqueActions, tools)
 }
 
 export const buildPlannerToolsFromActionsOrThrow = thrown(failingAs(Error, buildPlannerToolsFromActions, ElizaError))

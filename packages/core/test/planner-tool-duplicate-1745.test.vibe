@@ -1,0 +1,15 @@
+// spec/core/actionPlanning.md, "Story: Plan and execute tool calls"
+import { assert, describe, it } from "@effect/vitest"
+import { buildPlannerToolsFromActionsOrThrow } from "../src/actions/to-tool.vibe"
+
+describe("buildPlannerToolsFromActionsOrThrow", () => {
+  it("offers each planner tool once however often its action is listed", () => {
+    const tools = buildPlannerToolsFromActionsOrThrow([
+      { name: "REPLY", description: "first", parameters: [] },
+      { name: "REPLY", description: "second", parameters: [] },
+      { name: "IGNORE", description: "ignore", parameters: [] },
+    ])
+    assert.deepStrictEqual(tools.map((tool) => tool.name), ["REPLY", "IGNORE"])
+    assert.strictEqual(tools[0]?.description, "first")
+  })
+})
