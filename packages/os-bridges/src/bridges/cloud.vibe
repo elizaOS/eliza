@@ -71,7 +71,7 @@ const Failure = Schema.Literals([
 ])
 
 const Encoded = Schema.String.check(Schema.isPattern(BASE64))
-const Text = Schema.String.check(Schema.isMinLength(1))
+const Text = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
 const Size = Schema.Int.check(Schema.isGreaterThan(0)).check(Schema.isLessThanOrEqualTo(replyLimit))
 
 const Digest = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/))
