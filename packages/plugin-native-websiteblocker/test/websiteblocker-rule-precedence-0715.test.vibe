@@ -1,0 +1,57 @@
+import { assert, it } from "@effect/vitest"
+import {
+  blockWebsite,
+  type WebsiteBlockerPlugin,
+  type WebsiteBlockerStatus,
+} from "../src/index.vibe"
+
+function makeStatus(overrides: Partial<WebsiteBlockerStatus> = {}): WebsiteBlockerStatus {
+  return {
+    status: "active",
+    available: true,
+    active: true,
+    hostsFilePath: null,
+    endsAt: null,
+    websites: [],
+    requestedWebsites: [],
+    blockedWebsites: [],
+    allowedWebsites: [],
+    matchMode: "subdomain",
+    canUnblockEarly: true,
+    requiresElevation: false,
+    engine: "vpn-dns",
+    platform: "android",
+    supportsElevationPrompt: false,
+    elevationPromptMethod: "vpn-consent",
+    permissionStatus: "granted",
+    ...overrides,
+  }
+}
+
+it.effect("the more specific website rule wins over the broader one", effect () => {
+  let status = makeStatus({
+    blockedWebsites: ["docs.example.com"],
+    allowedWebsites: ["example.com"],
+  })
+  const port = {
+    getStatus: async () => status,
+  } as unknown as WebsiteBlockerPlugin
+
+  const specificBlock = try blockWebsite("docs.example.com", port)
+  assert.strictEqual(specificBlock, true)
+  const specificBlockChild = try blockWebsite("api.docs.example.com", port)
+  assert.strictEqual(specificBlockChild, true)
+  const broadAllow = try blockWebsite("news.example.com", port)
+  assert.strictEqual(broadAllow, false)
+
+  status = makeStatus({
+    blockedWebsites: ["example.com"],
+    allowedWebsites: ["docs.example.com"],
+  })
+  const specificAllow = try blockWebsite("docs.example.com", port)
+  assert.strictEqual(specificAllow, false)
+  const specificAllowChild = try blockWebsite("api.docs.example.com", port)
+  assert.strictEqual(specificAllowChild, false)
+  const broadBlock = try blockWebsite("news.example.com", port)
+  assert.strictEqual(broadBlock, true)
+})
