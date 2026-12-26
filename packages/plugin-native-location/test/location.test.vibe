@@ -182,3 +182,35 @@ it.effect('A watch the machine refuses is cleared natively instead of leaking (s
     })
   }
 })
+
+it.effect('A fix without coordinates is rejected or dropped instead of throwing out of the bridge callback (spec/nativeLocation/index.md, "A fix is usable only with permission, valid coordinates, and allowed cache age")', effect () => {
+  const nowMs = try Clock.currentTimeMillis
+  const malformedReading = makeFakeLocationClient({
+    permission: { location: "granted", accuracy: "precise" },
+    reading: { kind: "fix", source: "fresh", precise: true } as unknown as LocationReading,
+  })
+  const granted = makeFakeLocationClient({
+    permission: { location: "granted", accuracy: "precise" },
+    reading: { kind: "unavailable" },
+    watchId: "watch-malformed",
+  })
+  const published: number[] = []
+
+  const rejected = readCurrentDeviceLocation(malformedReading.client) catch (error) => error instanceof NativeLocationRejected ? "rejected-malformed" : "other"
+
+  provide locationWatchMachine() {
+    try Effect.scoped(effect {
+      try watchDeviceLocation(granted.client, (res) => {
+        published.push(res.coords.latitude)
+      }, { maxAge: 1000 })
+      granted.emitFix({ cached: false } as unknown as LocationResult)
+      granted.emitFix(null as unknown as LocationResult)
+      granted.emitFix({
+        coords: { latitude: 37.77, longitude: -122.41, accuracy: 5, timestamp: nowMs },
+        cached: false,
+      })
+    })
+  }
+
+  try equal({ rejected, published }, { rejected: "rejected-malformed", published: [37.77] })
+})
