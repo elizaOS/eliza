@@ -192,8 +192,9 @@ export const AuthWire = Schema.Struct({
   floodUntil: Count, resendAt: Count, qrExpiresAt: Count, clock: Count, trouble: AccountSchemas.Trouble,
 })
 
+const PersonFirstNameText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
 export const PersonWire = Schema.Struct({
-  id: Id, firstName: Text, lastName: Schema.optionalKey(Text), username: Schema.optionalKey(Text), phone: Schema.optionalKey(Text),
+  id: Id, firstName: PersonFirstNameText, lastName: Schema.optionalKey(Text), username: Schema.optionalKey(Text), phone: Schema.optionalKey(Text),
   photoVersion: Schema.optionalKey(PhotoVersionWire),
 })
 
