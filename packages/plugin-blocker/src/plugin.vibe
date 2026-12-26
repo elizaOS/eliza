@@ -27,7 +27,10 @@ const refused = (text: string): Refused => ({ refused: text })
 function resolveOwnerId(runtime: IAgentRuntime, message: Memory): { readonly ownerId: string } | { readonly error: string } {
   const canonical = resolveCanonicalOwnerId(runtime)
   const caller = message.entityId === undefined || message.entityId === null ? "" : String(message.entityId)
-  if (canonical !== null && canonical !== "" && caller !== "" && caller !== canonical) {
+  if (caller === "") {
+    return { error: "An owner identity is required to manage focus blocks." }
+  }
+  if (canonical !== null && canonical !== "" && caller !== canonical) {
     return { error: "Only the owner can manage focus blocks." }
   }
   const resolved = canonical !== null && canonical !== "" ? canonical : caller
