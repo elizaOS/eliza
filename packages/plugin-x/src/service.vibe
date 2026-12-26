@@ -372,11 +372,13 @@ export class TwitterPostService implements IPostService {
 
   async getMentions(agentId: UUID, options?: Partial<GetPostsOptions>): Promise<Post[]> {
     const profile = await ensureHandleProfile(this.handle)
+    const username = profile.username.trim().replace(/^@/u, "")
+    if (!username) return []
     const limit = options?.limit ?? 20
     const page = await this.handle.api.queue.add(
       () =>
         this.handle.api.searchTweetsPage(
-          `@${profile.username}`,
+          `@${username} -from:${username}`,
           limit,
           SearchMode.Latest,
           options?.before,
@@ -385,7 +387,7 @@ export class TwitterPostService implements IPostService {
     )
     return page.tweets.flatMap((tweet) => {
       const timestamp = getEpochMs(tweet.timestamp)
-      if (!tweet.id || timestamp === undefined) return []
+      if (!tweet.id || tweet.userId === profile.id || timestamp === undefined) return []
       return [
         {
           ...tweetToPost(this.runtime, agentId, tweet, timestamp),
