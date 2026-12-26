@@ -106,6 +106,21 @@ function normalizedTokens(input: ScreenEventInput): readonly string[] {
     .map((value) => value.trim().toLowerCase())
 }
 
+function isScreensaverExecutable(token: string): boolean {
+  // A trailing separator names a directory ("C:\\Mystify.scr\\"), not a
+  // running executable, like the screensaver-named folder case.
+  if (/[\\/]$/.test(token)) return false
+  const segments = token.split(/[\\/]+/).filter((segment) => segment !== "")
+  const basename = segments[segments.length - 1] ?? token
+  const parts = basename.split(".")
+  if (parts.length < 2 || parts[parts.length - 1] !== "scr" || parts.some((part) => part === "")) return false
+  // A dotted stem ("my saver.v2.scr") is still a screensaver file. Only a
+  // bare reverse-DNS-looking name (com.example.scr: three or more plain
+  // segments, no path, no spaces) reads as a bundle id instead.
+  const bundleLike = segments.length === 1 && parts.length >= 3 && parts.every((part) => /^[a-z0-9-]+$/.test(part))
+  return !bundleLike
+}
+
 function normalizedClassification(raw: string | undefined): string {
   return typeof raw === "string" ? raw.trim().toLowerCase().replace(/[\s-]+/g, "_") : ""
 }
@@ -117,7 +132,11 @@ export function classifyScreenSignal(input: ScreenEventInput): ScreenSignal {
   if (input.deviceLocked === true || lockedLabels.has(label) || tokens.some((token) => lockedAppIds.has(token))) {
     return "DeviceLocked"
   }
-  if (input.screenOn === false || blankLabels.has(label) || tokens.some((token) => blankScreenAppIds.has(token))) {
+  // .scr screensavers are Windows executables: the executable rule only
+  // applies on Windows (or when no platform is recorded); an explicitly
+  // non-Windows app that happens to be named notes.scr stays active use.
+  const windowsLike = input.platform === undefined || ["windows", "win32", "win"].includes(input.platform.trim().toLowerCase())
+  if (input.screenOn === false || blankLabels.has(label) || tokens.some((token) => blankScreenAppIds.has(token) || (windowsLike && isScreensaverExecutable(token)))) {
     return "ScreenBlank"
   }
   if (inactivityLabels.has(label) || tokens.some((token) => inactivityAppIds.has(token))) {
