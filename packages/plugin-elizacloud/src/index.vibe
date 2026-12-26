@@ -231,7 +231,7 @@ export effect function detachCloudAccount(runtime: IAgentRuntime): CloudView!Clo
 
 function isAccountOwner(runtime: IAgentRuntime, message: Memory): boolean {
   const owner = validateUuid(resolveCanonicalOwnerId(runtime))
-  return owner !== null && owner === message.entityId
+  return owner !== null && owner.toLowerCase() === message.entityId.toLowerCase()
 }
 
 function hasCloudConnection(runtime: IAgentRuntime): boolean {
