@@ -168,6 +168,23 @@ it.live('Closure traces CommonJS .js require graphs and specific exports pattern
   ))
 })
 
+it.live('Refuse a closure whose dependency resolves to two copies staging would flatten into one (spec/workflow/worker.md, "Producer, package and installed tree must each prove their own identity")', effect () => {
+  const dir = try acquireRelease(promise(() => scratchDir()), (made) => promise(() => made.remove()))
+  try promise(() => writeFiles(dir.path, {
+    ...baseWorkerFiles('import "a-dep"\nimport "b-dep"\n'),
+    "node_modules/a-dep/package.json": JSON.stringify({ name: "a-dep", version: "1.0.0", main: "index.js" }),
+    "node_modules/a-dep/index.js": 'module.exports = require("shared-dep")\n',
+    "node_modules/b-dep/package.json": JSON.stringify({ name: "b-dep", version: "1.0.0", main: "index.js" }),
+    "node_modules/b-dep/index.js": 'module.exports = require("shared-dep")\n',
+    "node_modules/shared-dep/package.json": JSON.stringify({ name: "shared-dep", version: "1.0.0", main: "index.js" }),
+    "node_modules/shared-dep/index.js": "module.exports = 1\n",
+    "node_modules/b-dep/node_modules/shared-dep/package.json": JSON.stringify({ name: "shared-dep", version: "2.0.0", main: "index.js" }),
+    "node_modules/b-dep/node_modules/shared-dep/index.js": "module.exports = 2\n",
+  }))
+  const refused = try Effect.flip(workerArtifactClosure(dir.path))
+  try Effect.try(() => assert.deepStrictEqual(refused instanceof WorkerArtifactRefused, true))
+})
+
 it.live('Reject corrupt manifests, symlink escapes, missing closure dependencies, and mismatched provenance stamps (spec/workflow/worker.md, "Story: Run workflows from the reviewed source and signed device assets"; spec/workflow/worker.md, "Producer, package and installed tree must each prove their own identity")', effect () => {
   const dir = try acquireRelease(promise(() => scratchDir()), (made) => promise(() => made.remove()))
   const outside = try acquireRelease(promise(() => scratchDir()), (made) => promise(() => made.remove()))

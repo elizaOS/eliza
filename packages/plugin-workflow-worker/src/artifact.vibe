@@ -199,6 +199,7 @@ module node {
     const seen = new Set<string>()
     const entries: { path: string; from: string }[] = []
     const dependencies: Record<string, string> = {}
+    const dependencyRoots = new Map<string, string>()
     while (pending.length > 0) {
       const current = pending.pop() as string
       if (seen.has(current)) continue
@@ -208,7 +209,10 @@ module node {
       else {
         const owner = await owningPackage(current)
         if (owner === undefined) return refuse(`A worker dependency file has no package: ${current}`)
+        const stagedRoot = dependencyRoots.get(owner.name)
+        if (stagedRoot !== undefined && stagedRoot !== owner.root) return refuse(`A worker dependency resolves to two copies that staging would flatten into one: ${owner.name}`)
         if (!(owner.name in dependencies)) {
+          dependencyRoots.set(owner.name, owner.root)
           dependencies[owner.name] = owner.version
           entries.push({ path: `node_modules/${owner.name}/package.json`, from: join(owner.root, "package.json") })
         }
