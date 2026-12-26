@@ -453,42 +453,44 @@ export class KnowledgeService extends Service {
     query: string,
     options?: KnowledgeSearchOptions,
   ): (readonly KnowledgeSearchHit[])!DocumentStoreUnavailable {
-    return try this.serial(effect {
-      if (viewerId === "" || query.trim() === "") return []
+    const snapshot = try this.serial(effect {
+      if (viewerId === "" || query.trim() === "") return undefined
       const lifecycles = try this.allLifecycles()
       const byId = new Map<string, KnowledgeLifecycle>(lifecycles.map((item) => [item.doc.docId, item] as const))
       const readyDocs = searchableDocuments(lifecycles.map((item) => item.doc), viewerId)
-      if (readyDocs.length === 0) return []
+      if (readyDocs.length === 0) return undefined
       const candidateChunks: KnowledgeChunk[] = []
       for (const doc of readyDocs) {
         const payload = try this.readPayload(doc.docId)
         for (const chunk of payload.chunks) candidateChunks.push(chunk)
       }
-      if (candidateChunks.length === 0) return []
-      let queryEmbedding = options?.queryEmbedding
-      if (queryEmbedding === undefined && options?.embed !== undefined) {
-        queryEmbedding = tryPromise(() => options.embed!(query)) catch () => undefined
-      }
-      const scored = scoreChunksBm25AndCosine(query, candidateChunks, {
-        ...(queryEmbedding === undefined ? {} : { queryEmbedding }),
-      })
-      const limit = Math.max(1, Math.min(options?.limit ?? 10, 50))
-      const hits: KnowledgeSearchHit[] = []
-      for (const item of scored) {
-        const lifecycle = byId.get(item.chunk.docId)
-        if (lifecycle === undefined) continue
-        hits.push({
-          doc: lifecycle.doc,
-          chunk: item.chunk,
-          score: item.score,
-          bm25Score: item.bm25Score,
-          cosineScore: item.cosineScore,
-          pinned: lifecycle.pinned,
-        })
-        if (hits.length >= limit) break
-      }
-      return hits
+      if (candidateChunks.length === 0) return undefined
+      return { byId, candidateChunks }
     })
+    if (snapshot === undefined) return []
+    let queryEmbedding = options?.queryEmbedding
+    if (queryEmbedding === undefined && options?.embed !== undefined) {
+      queryEmbedding = tryPromise(() => options.embed!(query)) catch () => undefined
+    }
+    const scored = scoreChunksBm25AndCosine(query, snapshot.candidateChunks, {
+      ...(queryEmbedding === undefined ? {} : { queryEmbedding }),
+    })
+    const limit = Math.max(1, Math.min(options?.limit ?? 10, 50))
+    const hits: KnowledgeSearchHit[] = []
+    for (const item of scored) {
+      const lifecycle = snapshot.byId.get(item.chunk.docId)
+      if (lifecycle === undefined) continue
+      hits.push({
+        doc: lifecycle.doc,
+        chunk: item.chunk,
+        score: item.score,
+        bm25Score: item.bm25Score,
+        cosineScore: item.cosineScore,
+        pinned: lifecycle.pinned,
+      })
+      if (hits.length >= limit) break
+    }
+    return hits
   }
 
   searchDocuments(
