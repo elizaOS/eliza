@@ -1,0 +1,33 @@
+// spec/calendar/actions.md, "An approved change runs only with its reviewed fields for the account that approved it"
+import { assert, it } from "@effect/vitest"
+import { providerMutationPort, reviewDigest } from "../src/index.vibe"
+
+const source = { provider: "google", side: "owner", grantId: "grant", connectorAccountId: "owner@example.com", calendarId: "primary" } as const
+const fields = { title: "Dentist", description: "", location: "Main St", startAt: "2030-03-04T17:00:00.000Z", endAt: "2030-03-04T18:00:00.000Z", isAllDay: false, timeZone: "America/Los_Angeles" }
+const payload = { action: "modify_event", account: "owner@example.com", target: { eventId: "evt-1", source, expectedVersion: "e1" }, scope: "instance", fields } as const
+const event = {
+  id: "evt-2", externalId: "evt-2", agentId: "agent", provider: "google", side: "owner", calendarId: "primary", title: fields.title,
+  description: "", location: fields.location, startAt: fields.startAt, endAt: fields.endAt, status: "confirmed", isAllDay: false,
+  timezone: fields.timeZone, htmlLink: null, conferenceLink: null, organizer: { self: true, email: "owner@example.com" }, attendees: [],
+  metadata: { etag: "e1" }, syncedAt: "2030-01-01T00:00:00.000Z", updatedAt: "2030-01-01T00:00:00.000Z",
+  connectorAccountId: "owner@example.com", grantId: "grant",
+}
+
+it.effect("Refuses a change whose preflight read names a different event", effect () => {
+  const port = {
+    provider: "google", recurrenceLines: true, notifies: false,
+    effect sources() { return [{ ...source, accountEmail: "owner@example.com", summary: "Primary", description: null, primary: true, accessRole: "owner", timeZone: "UTC", selected: true, includeInFeed: true }] },
+    effect read() { return { events: [], complete: true } },
+    effect get() { return event },
+    effect create() { return event },
+    effect update() { return event },
+  }
+  const providers = {
+    effect active() { return { agentId: "agent", ownerId: "owner", accountId: "owner@example.com" } },
+    effect port() { return port },
+  }
+  const request = { id: "approval-2045", digest: reviewDigest(payload as never), payload }
+  const refused = providerMutationPort(providers as never).preflight(request as never)
+    catch (error) => JSON.stringify(error).includes("CALENDAR_EVENT_NOT_FOUND") ? "CALENDAR_EVENT_NOT_FOUND" : "other"
+  assert.strictEqual(refused, "CALENDAR_EVENT_NOT_FOUND")
+})

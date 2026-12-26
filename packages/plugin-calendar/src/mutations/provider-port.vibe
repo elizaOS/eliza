@@ -101,7 +101,7 @@ export function providerMutationPort(providers: CalendarProviders): CalendarMuta
         return { target: null }
       }
       const target = port.get(account, source, payload.target.eventId) catch effect () => { throw refuse("CALENDAR_SOURCE_UNAVAILABLE", "The event could not be read.", true) }
-      if (target === undefined) throw refuse("CALENDAR_EVENT_NOT_FOUND", "That event is no longer in the calendar.")
+      if (target === undefined || target.id !== payload.target.eventId || !fromSource(target, source)) throw refuse("CALENDAR_EVENT_NOT_FOUND", "That event is no longer in the calendar.")
       if (eventVersion(target) !== payload.target.expectedVersion) throw refuse("CALENDAR_TARGET_CHANGED", "The event changed since it was reviewed.")
       if (port.provider === "google" && payload.action === "modify_event" &&
         !managedEditTargetAllowed((target.recurrence?.length ?? 0) > 0, typeof target.recurringEventId === "string" && target.recurringEventId !== "")) {
