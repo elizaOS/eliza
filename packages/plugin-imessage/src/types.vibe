@@ -214,7 +214,10 @@ export function normalizeContactHandle(raw: string): string {
   const hasPlus = trimmed.startsWith("+")
   const digitsOnly = trimmed.replace(/[^\d]/g, "")
   if (!digitsOnly) return ""
-  return formatPhoneNumber(hasPlus ? `+${digitsOnly}` : digitsOnly)
+  const international = !hasPlus && digitsOnly.startsWith("00") && digitsOnly.length >= 9
+    ? `+${digitsOnly.slice(2)}`
+    : hasPlus ? `+${digitsOnly}` : digitsOnly
+  return formatPhoneNumber(international)
 }
 
 export function normalizeIMessageConnectorHandle(value: string): string {
