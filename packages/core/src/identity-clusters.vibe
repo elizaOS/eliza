@@ -2,7 +2,7 @@
 import { foreign, promised, runDetached } from "./edge.vibe"
 import { ElizaError } from "./errors.vibe"
 import { serviceContractKey, serviceOf } from "./kinds/service.vibe"
-import { invalidateTurnMemo, invalidateTurnMemoPrefix, memoizeTurnWork } from "./trajectory-context.vibe"
+import { invalidateTurnMemoPrefix, memoizeTurnWork } from "./trajectory-context.vibe"
 import type { PrincipalService } from "./types/identity.vibe"
 import type { UUID } from "./types/primitives.vibe"
 import type { IAgentRuntime } from "./types/runtime.vibe"
@@ -108,15 +108,9 @@ export function invalidateRelatedEntityIds(
   runtime: IAgentRuntime,
   entityId?: UUID,
 ): void {
-  const prefix = `identity-cluster:${runtime.agentId}:`
-  const verifiedPrefix = `verified-identity-cluster:${runtime.agentId}:`
-  if (entityId === undefined) {
-    invalidateTurnMemoPrefix(prefix)
-    invalidateTurnMemoPrefix(verifiedPrefix)
-  } else {
-    invalidateTurnMemo(`${prefix}${entityId}`)
-    invalidateTurnMemo(`${verifiedPrefix}${entityId}`)
-  }
+  void entityId
+  invalidateTurnMemoPrefix(`identity-cluster:${runtime.agentId}:`)
+  invalidateTurnMemoPrefix(`verified-identity-cluster:${runtime.agentId}:`)
 }
 
 effect function resolvePrimaryEntityId(
