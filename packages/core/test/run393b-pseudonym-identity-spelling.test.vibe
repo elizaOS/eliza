@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { CorpusPseudonymMap, identityKey, pseudonymText } from "../src/security/pii-pseudonym-map.vibe"
+
+it("A pseudonym identity reads past its spelling", () => {
+  assert.strictEqual(pseudonymText(" handle\u2066 "), "handle")
+  assert.strictEqual(identityKey({ platform: "Discord\u2069", handle: "Eliza\u206a" }), identityKey({ platform: "discord", handle: "eliza\ufe0f" }))
+  const map = new CorpusPseudonymMap({ salt: "salt\u2066" })
+  const record = map.assign({ clusterId: "cluster\u2069", kind: "person\u206a", aliases: ["Eliza\ufe0f"], identities: [{ platform: "discord\u2066", handle: "eliza\u2069" }], rulesetVersion: "v1\u206a" })
+  assert.strictEqual(record.clusterId, "cluster")
+  assert.strictEqual(map.getCluster("cluster\ufe0f")?.pseudonym, record.pseudonym)
+  assert.strictEqual(map.clusterForIdentity("discord", "eliza")?.clusterId, "cluster")
+  assert.strictEqual(map.clustersForAlias("eliza\u2066").length, 1)
+  assert.strictEqual(map.substituteAliases("hi Eliza\u2069").text.includes("Eliza"), false)
+})
