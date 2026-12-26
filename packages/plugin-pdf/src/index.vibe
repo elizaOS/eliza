@@ -69,19 +69,34 @@ function readInfoText(info: Record<string, unknown>, key: string): string | unde
   return trimmed === "" ? undefined : trimmed
 }
 
+function readXmpText(raw: unknown, keys: readonly string[]): string | undefined {
+  if (typeof raw !== "object" || raw === null || !("metadata" in raw)) return undefined
+  const metadata = (raw as { readonly metadata?: unknown }).metadata
+  if (typeof metadata !== "object" || metadata === null || !("get" in metadata) || typeof metadata.get !== "function") return undefined
+  const get = metadata.get as (key: string) => unknown
+  for (const key of keys) {
+    const value = get.call(metadata, key)
+    const parts = (Array.isArray(value) ? value : [value])
+      .filter((part): part is string => typeof part === "string")
+      .map((part) => part.trim())
+      .filter((part) => part !== "")
+    if (parts.length > 0) return parts.join(", ")
+  }
+  return undefined
+}
+
 function normalizeMetadata(raw: unknown): PdfDocumentMetadata {
   if (typeof raw !== "object" || raw === null || !("info" in raw)) return {}
   const infoValue = (raw as { readonly info?: unknown }).info
-  if (typeof infoValue !== "object" || infoValue === null) return {}
-  const info = infoValue as Record<string, unknown>
-  const title = readInfoText(info, "Title")
-  const author = readInfoText(info, "Author")
-  const subject = readInfoText(info, "Subject")
-  const keywords = readInfoText(info, "Keywords")
-  const creator = readInfoText(info, "Creator")
-  const producer = readInfoText(info, "Producer")
-  const creationDate = readInfoText(info, "CreationDate")
-  const modificationDate = readInfoText(info, "ModDate")
+  const info = (typeof infoValue === "object" && infoValue !== null ? infoValue : {}) as Record<string, unknown>
+  const title = readInfoText(info, "Title") ?? readXmpText(raw, ["dc:title"])
+  const author = readInfoText(info, "Author") ?? readXmpText(raw, ["dc:creator"])
+  const subject = readInfoText(info, "Subject") ?? readXmpText(raw, ["dc:description"])
+  const keywords = readInfoText(info, "Keywords") ?? readXmpText(raw, ["pdf:Keywords", "pdf:keywords", "dc:subject"])
+  const creator = readInfoText(info, "Creator") ?? readXmpText(raw, ["xmp:CreatorTool", "xmp:creatortool"])
+  const producer = readInfoText(info, "Producer") ?? readXmpText(raw, ["pdf:Producer", "pdf:producer"])
+  const creationDate = readInfoText(info, "CreationDate") ?? readXmpText(raw, ["xmp:CreateDate", "xmp:createdate"])
+  const modificationDate = readInfoText(info, "ModDate") ?? readXmpText(raw, ["xmp:ModifyDate", "xmp:modifydate"])
   const pdfFormatVersion = readInfoText(info, "PDFFormatVersion")
   return {
     ...(title !== undefined ? { title } : {}),
