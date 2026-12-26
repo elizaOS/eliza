@@ -1,0 +1,49 @@
+import { assert, describe, it } from "@effect/vitest"
+import { calendarHost } from "../src/plugin/host.vibe"
+import { memoryCache } from "./support/memory-cache.ts"
+
+describe("calendar unknown filter", () => {
+  it.effect("does not widen an unlisted calendar or grant filter to every calendar", effect () => {
+    const owner = { agentId: "agent", ownerId: "owner", accountId: "google-account" }
+    const row = {
+      provider: "google", side: "owner", grantId: "grant-work", connectorAccountId: owner.accountId,
+      calendarId: "work", accountEmail: "owner@example.com", summary: "Work", description: null,
+      primary: true, accessRole: "owner", timeZone: "UTC", selected: true, includeInFeed: true,
+    }
+    const event = {
+      id: "evt-1", externalId: "evt-1", agentId: "agent", provider: "google", side: "owner",
+      calendarId: "work", title: "Standup", description: "", location: "", status: "confirmed",
+      startAt: "2030-03-04T17:00:00.000Z", endAt: "2030-03-04T17:30:00.000Z", isAllDay: false,
+      timezone: "UTC", htmlLink: null, conferenceLink: null, organizer: null, attendees: [],
+      metadata: { etag: "evt-1" }, syncedAt: "2030-01-01T00:00:00.000Z",
+      updatedAt: "2030-01-01T00:00:00.000Z", connectorAccountId: owner.accountId, grantId: "grant-work",
+    }
+    const port = {
+      provider: "google", recurrenceLines: false, notifies: false,
+      effect sources() { return [row] },
+      effect read() { return { events: [event], complete: true } },
+      effect get(_account: unknown, _row: unknown, eventId: string) { return eventId === event.id ? event : undefined },
+      effect create() { return try die("never writes") },
+      effect update() { return try die("never writes") },
+      effect remove() { try die("never writes") },
+    }
+    const host = try calendarHost({ cache: memoryCache(), agentId: "agent", approvals: () => undefined })
+    try host.register(port as never)
+    try host.bindAccount(owner as never)
+    const window = { timeMin: Date.parse("2030-03-04T00:00:00.000Z"), timeMax: Date.parse("2030-03-05T00:00:00.000Z") }
+    const unfiltered = try host.search(window)
+    const wrongCalendar = try host.search({ ...window, calendarId: "work-typo" })
+    const wrongGrant = try host.search({ ...window, grantId: "grant-typo" })
+    const found = try host.find("evt-1", "work")
+    const wrongCalendarFind = try host.find("evt-1", "work-typo")
+    const wrongGrantFind = try host.find("evt-1", undefined, "grant-typo")
+    try Effect.try(() => {
+      assert.strictEqual(unfiltered?.events.length, 1)
+      assert.strictEqual(wrongCalendar?.events.length, 0)
+      assert.strictEqual(wrongGrant?.events.length, 0)
+      assert.strictEqual(found?.event.id, "evt-1")
+      assert.strictEqual(wrongCalendarFind, undefined)
+      assert.strictEqual(wrongGrantFind, undefined)
+    })
+  })
+})

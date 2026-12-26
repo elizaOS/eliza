@@ -174,14 +174,14 @@ export effect function calendarHost(options: CalendarHostOptions) {
     return row.grantId === trimmed || (row.accountEmail ?? "").trim().toLowerCase() === trimmed.toLowerCase()
   }
 
-  function narrowedTo(found: readonly { readonly row: CalendarSummary }[], calendarId: string | undefined): string | undefined {
-    if (calendarId === undefined) return undefined
-    return readScope(true, found.some(({ row }) => row.calendarId === calendarId)) === "OneListed" ? calendarId : undefined
+  function narrowedTo(found: readonly { readonly row: CalendarSummary }[], calendarId: string | undefined): string | null | undefined {
+    if (calendarId === undefined || calendarId.trim() === "") return undefined
+    return readScope(true, found.some(({ row }) => row.calendarId === calendarId)) === "OneListed" ? calendarId : null
   }
 
-  function narrowedAccount(found: readonly { readonly row: CalendarSummary }[], filter: string | undefined): string | undefined {
+  function narrowedAccount(found: readonly { readonly row: CalendarSummary }[], filter: string | undefined): string | null | undefined {
     if (filter === undefined || filter.trim() === "") return undefined
-    return readScope(true, found.some(({ row }) => rowMatchesAccount(row, filter))) === "OneListed" ? filter : undefined
+    return readScope(true, found.some(({ row }) => rowMatchesAccount(row, filter))) === "OneListed" ? filter : null
   }
 
   effect function calendars(): (readonly CalendarSummary[] | undefined)!! {
@@ -201,6 +201,12 @@ export effect function calendarHost(options: CalendarHostOptions) {
     const readAt = new Date(try Clock.currentTimeMillis).toISOString()
     const calendarId = narrowedTo(found, request.calendarId)
     const accountFilter = narrowedAccount(found, request.grantId ?? request.account)
+    if (calendarId === null || accountFilter === null) {
+      return {
+        account, events: [], complete: unavailable.length === 0, sources: [], unavailable: [...new Set(unavailable)], connection,
+        timeMin: new Date(request.timeMin).toISOString(), timeMax: new Date(request.timeMax).toISOString(),
+      }
+    }
     for (const { port, row } of found) {
       if (calendarId !== undefined && row.calendarId !== calendarId) continue
       if (accountFilter !== undefined && !rowMatchesAccount(row, accountFilter)) continue
@@ -229,6 +235,7 @@ export effect function calendarHost(options: CalendarHostOptions) {
     const { found } = try listed(account)
     const narrowed = narrowedTo(found, calendarId)
     const accountFilter = narrowedAccount(found, grantId)
+    if (narrowed === null || accountFilter === null) return undefined
     for (const { port, row } of found) {
       if (narrowed !== undefined && row.calendarId !== narrowed) continue
       if (accountFilter !== undefined && !rowMatchesAccount(row, accountFilter)) continue
