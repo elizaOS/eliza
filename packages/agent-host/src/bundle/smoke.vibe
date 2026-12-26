@@ -79,14 +79,16 @@ export effect function smokeBoot(input: SmokeInput) {
     ...(input.hostModules === undefined ? {} : { hostModules: input.hostModules }),
     ...(input.runtimeServices === undefined ? {} : { runtimeServices: input.runtimeServices }),
   })
-  const report: SmokeReport = {
-    loaded: agent.runtime.plugins.map(({ name }) => name),
-    registered: agent.runtime.actions.map((action) => {
-      const umbrella = promotedSubactionDescription(action)?.parent
-      return umbrella === undefined ? { name: action.name } : { name: action.name, umbrella }
-    }),
-  }
-  const code = try promise(() => agent.stop())
-  if (code !== 0) throw new SmokeNotReleased({ code })
-  return report
+  return try ensuring(effect {
+    const report: SmokeReport = {
+      loaded: agent.runtime.plugins.map(({ name }) => name),
+      registered: agent.runtime.actions.map((action) => {
+        const umbrella = promotedSubactionDescription(action)?.parent
+        return umbrella === undefined ? { name: action.name } : { name: action.name, umbrella }
+      }),
+    }
+    const code = try promise(() => agent.stop())
+    if (code !== 0) throw new SmokeNotReleased({ code })
+    return report
+  }, promise(() => agent.stop().then(() => undefined, () => undefined)))
 }

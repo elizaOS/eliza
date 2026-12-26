@@ -485,7 +485,10 @@ export effect function startAgent(input: StartAgentInput) {
       (opened) => resume(Result.isFailure(opened) ? Effect.fail(new AgentBootFailed({ phase: opened.failure })) : Effect.succeed(opened.success)),
       () => resume(Effect.fail(new AgentBootFailed({ phase: "Agent" }))),
     )
-    return Effect.flatMap(Effect.promise(() => booting.catch(() => undefined)), () => {
+    return Effect.flatMap(Effect.promise(() => booting.catch(() => undefined)), (opened) => {
+      if (opened !== undefined && Result.isSuccess(opened)) {
+        return Effect.promise(() => opened.success.stop().then(() => undefined, () => undefined))
+      }
       const code = exitedCode(port.get().outcome)
       return code === 0 ? Effect.void : Effect.die(new AgentStoppedInBoot({ code }))
     })
