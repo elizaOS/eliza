@@ -1,0 +1,64 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
+import { assert, it } from "@effect/vitest"
+import { InboxRepository } from "../src/index.vibe"
+
+const base = {
+  channelName: "ops",
+  channelType: "group",
+  classification: "needs_reply",
+  urgency: "medium",
+  confidence: 0.8,
+  snippet: "hello",
+} as const
+
+it.effect(`Keep distinct source identities distinct and ignore blank message ids (spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply")`, effect () => {
+  const repo = new InboxRepository("repo-identity-collision")
+  const first = repo.storeTriage({ ...base, source: "gmail:work", sourceMessageId: "123" })
+  const second = repo.storeTriage({ ...base, source: "gmail", sourceMessageId: "work:123" })
+  assert.notEqual(first.id, second.id)
+  assert.equal(repo.getBySourceMessageId("gmail:work", "123")?.id, first.id)
+  assert.equal(repo.getBySourceMessageId("gmail", "work:123")?.id, second.id)
+
+  const blankA = repo.storeTriage({ ...base, source: "gmail", sourceMessageId: " " })
+  const blankB = repo.storeTriage({ ...base, source: "gmail", sourceMessageId: "  " })
+  assert.notEqual(blankA.id, blankB.id)
+  assert.equal(blankA.sourceMessageId, null)
+  assert.equal(repo.getBySourceMessageId("gmail", " "), null)
+
+  const padded = repo.storeTriage({ ...base, source: " slack ", sourceMessageId: " m-1 " })
+  const dupe = repo.storeTriage({ ...base, source: "slack", sourceMessageId: "m-1" })
+  assert.equal(dupe.id, padded.id)
+  assert.equal(padded.source, "slack")
+  assert.equal(padded.sourceMessageId, "m-1")
+})
+
+it.effect(`Bound repository limits and compare snooze and cleanup instants (spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply")`, effect () => {
+  const repo = new InboxRepository("repo-identity-limits")
+  const entry = repo.storeTriage({ ...base, source: "slack", sourceMessageId: "s-1" })
+  repo.storeTriage({ ...base, source: "slack", sourceMessageId: "s-2" })
+  assert.equal(repo.getUnresolved({ limit: -1 }).length, 0)
+  assert.equal(repo.getUnresolved({ limit: Number.NaN }).length, 0)
+  assert.equal(repo.getUnresolved({ limit: 1 }).length, 1)
+  assert.equal(repo.getRecentForDigest("not-a-date").length, 0)
+  assert.equal(repo.countAutoRepliesSince("not-a-date"), 0)
+
+  assert.isFalse(repo.snoozeUntil(entry.id, "not-a-date"))
+  assert.isTrue(repo.snoozeUntil(entry.id, "2999-01-01T07:00:00+07:00"))
+  assert.equal(repo.getById(entry.id)?.snoozedUntil, "2999-01-01T00:00:00.000Z")
+  assert.equal(repo.getUnresolved().length, 1)
+
+  repo.markResolved(entry.id)
+  assert.equal(repo.cleanupOlderThan("zzz"), 0)
+  assert.isNotNull(repo.getById(entry.id))
+})
+
+it.effect(`Give every stored triage example its own id past the retention cap (spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply")`, effect () => {
+  const repo = new InboxRepository("repo-identity-examples")
+  for (let i = 0; i < 105; i++) {
+    repo.storeExample({ source: "slack", snippet: `s${i}`, classification: "needs_reply", ownerAction: "confirmed" })
+  }
+  const examples = repo.getExamples(200)
+  assert.equal(examples.length, 100)
+  assert.equal(new Set(examples.map((example) => example.id)).size, 100)
+  assert.equal(examples[0]?.id, "ex-105")
+})
