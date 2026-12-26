@@ -1,0 +1,87 @@
+// spec/drive/index.md, "Every managed Drive transport failure classifies into one actionable client failure kind"
+import { assert, it } from "@effect/vitest"
+import {
+  DriveProtocolFailed,
+  classifyDriveError,
+  extractCloudRefusalDetails,
+  readDriveFailureWord,
+} from "../src/index.vibe"
+
+it.effect('One reader for the words a Drive refusal carries (spec/drive/index.md, "Every managed Drive transport failure classifies into one actionable client failure kind")', effect () => {
+  // A known failure word reads however it is written: case,
+  // camel-case humps, padding and separators all fold to the
+  // one canonical spelling the classifier knows.
+  for (const [written, word] of [
+    ["FAILED_PRECONDITION", "FAILED_PRECONDITION"],
+    ["failed-precondition", "FAILED_PRECONDITION"],
+    ["Failed Precondition", "FAILED_PRECONDITION"],
+    ["failedPrecondition", "FAILED_PRECONDITION"],
+    [" google-reauth-required ", "google_reauth_required"],
+    ["GoogleReauthRequired", "google_reauth_required"],
+    ["ACCESS_DENIED", "access_denied"],
+    ["access-denied", "access_denied"],
+    ["google account changed", "google_account_changed"],
+    ["capability-missing", "capability_missing"],
+    ["AbuseConfirmationRequired", "abuse_confirmation_required"],
+    ["precondition-failed", "precondition_failed"],
+    ["stale-revision", "stale_revision"],
+    ["Content Too Large", "content_too_large"],
+    ["export-size-limit-exceeded", "export_size_limit_exceeded"],
+    ["rate-limited", "rate_limited"],
+    ["RateLimited", "rate_limited"],
+    ["provider rate limited", "provider_rate_limited"],
+    ["provider-unavailable", "provider_unavailable"],
+    ["InvalidRequest", "invalid_request"],
+    ["invalid-response", "invalid_response"],
+    [" changes-off ", "changes_off"],
+    ["changesOff", "changes_off"],
+    ["invalid-drive-page", "invalid_drive_page"],
+    ["invalid file page", "invalid_file_page"],
+    ["invalidPermissionsPage", "invalid_permissions_page"],
+    ["invalid-proposals-page", "invalid_proposals_page"],
+    ["invalid comments page", "invalid_comments_page"],
+    ["invalidRevisionsPage", "invalid_revisions_page"],
+  ] as const) {
+    assert.strictEqual(readDriveFailureWord(written), word, written)
+  }
+  // Exact canonical spellings, unknown words and non-words are
+  // read exactly as before: no synonym is widened in.
+  for (const word of ["rate_limited", "changes_off", "FAILED_PRECONDITION", "some_other_code", "quota_exceeded", ""]) {
+    assert.strictEqual(readDriveFailureWord(word), word, word)
+  }
+  assert.strictEqual(readDriveFailureWord(undefined), "")
+  assert.strictEqual(readDriveFailureWord(429), "")
+  assert.strictEqual(readDriveFailureWord(null), "")
+
+  // The classifier now sees the word a respelled refusal names,
+  // at the same status, instead of a plain rejection.
+  assert.equal(classifyDriveError(new DriveProtocolFailed({ code: "http", status: 429, errorCode: "rate-limited", reason: "ProviderRateLimited" })), "rate-limited")
+  assert.equal(classifyDriveError(new DriveProtocolFailed({ code: "http", status: 400, errorCode: "failed-precondition", reason: "" })), "revision-conflict")
+  assert.equal(classifyDriveError(new DriveProtocolFailed({ code: "http", status: 412, errorCode: "Precondition Failed", reason: "" })), "revision-conflict")
+  assert.equal(classifyDriveError(new DriveProtocolFailed({ code: "http", status: 409, errorCode: "google-reauth-required", reason: "" })), "reauth-required")
+  assert.equal(classifyDriveError(new DriveProtocolFailed({ code: "http", status: 403, errorCode: "access-denied", reason: "capability missing" })), "capability-missing")
+  assert.equal(classifyDriveError(new DriveProtocolFailed({ code: "http", status: 403, errorCode: "ACCESS_DENIED", reason: "google-account-changed" })), "account-changed")
+  assert.equal(classifyDriveError(new DriveProtocolFailed({ code: "http", status: 413, errorCode: "content-too-large", reason: "export size limit exceeded" })), "export-too-large")
+  assert.equal(classifyDriveError(new DriveProtocolFailed({ code: "http", status: 503, errorCode: "provider-unavailable", reason: "" })), "service-unavailable")
+  assert.equal(classifyDriveError(new DriveProtocolFailed({ code: "http", status: 400, errorCode: "invalid-request", reason: " changes-off " })), "changes-off")
+
+  // Exact spellings classify exactly as before.
+  assert.equal(classifyDriveError(new DriveProtocolFailed({ code: "http", status: 429, errorCode: "rate_limited", reason: "provider_rate_limited" })), "rate-limited")
+  assert.equal(classifyDriveError(new DriveProtocolFailed({ code: "http", status: 400, errorCode: "FAILED_PRECONDITION", reason: "" })), "revision-conflict")
+  assert.equal(classifyDriveError(new DriveProtocolFailed({ code: "http", status: 400, errorCode: "invalid_request", reason: "" })), "rejected")
+
+  // Refusal bodies are read through the same reader, with the
+  // retry hint untouched and unknown words kept as written.
+  const respelled = extractCloudRefusalDetails({ error: "rate-limited", reason: "Provider Rate Limited", retryAfterSeconds: 8 })
+  assert.strictEqual(respelled.errorCode, "rate_limited")
+  assert.strictEqual(respelled.reason, "provider_rate_limited")
+  assert.strictEqual(respelled.retryAfterSeconds, 8)
+  const exact = extractCloudRefusalDetails({ error: "rate_limited", reason: "provider_rate_limited", retryAt: 100_000 + 7_500 }, 100_000)
+  assert.strictEqual(exact.errorCode, "rate_limited")
+  assert.strictEqual(exact.reason, "provider_rate_limited")
+  assert.strictEqual(exact.retryAfterSeconds, 8)
+  const unknown = extractCloudRefusalDetails({ error: "some_other_code", reason: "quota_exceeded" })
+  assert.strictEqual(unknown.errorCode, "some_other_code")
+  assert.strictEqual(unknown.reason, "quota_exceeded")
+  assert.deepEqual(extractCloudRefusalDetails(null), { errorCode: "", reason: "" })
+})

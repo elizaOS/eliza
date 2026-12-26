@@ -1,6 +1,7 @@
 // spec/drive/index.md, "Every managed Drive transport failure classifies into one actionable client failure kind"; spec/cloud/services/google/drive.md, "HTTP 429 and transient 503 responses back off exponentially up to a bounded retry limit"
 import { classifyDriveFailure, type DriveFailureKind, type DriveFailureSource } from "../../gen/drive.effect.vibe"
 import { driveRetryDelay, driveStatusRetryable } from "../../gen/cloud__services__google__drive.effect.vibe"
+import { readDriveFailureWord } from "./words.vibe"
 
 export error DriveProtocolFailed {
   readonly code: "invalid-response" | "http"
@@ -49,15 +50,16 @@ const failureKindNames = {
 
 function normalizeCloudStatus(error: DriveProtocolFailed): DriveFailureSource {
   if (error.code === "invalid-response") {
-    return { tag: "SrcCloudStatus", httpStatus: 502, codeName: "invalid_response", reasonName: error.reason }
+    return { tag: "SrcCloudStatus", httpStatus: 502, codeName: "invalid_response", reasonName: readDriveFailureWord(error.reason) }
   }
-  const normalizedCode = error.errorCode === "FAILED_PRECONDITION" ? "stale_revision" : error.errorCode
-  const normalizedStatus = error.status === 400 && error.errorCode === "FAILED_PRECONDITION" ? 412 : error.status
+  const errorCode = readDriveFailureWord(error.errorCode)
+  const normalizedCode = errorCode === "FAILED_PRECONDITION" ? "stale_revision" : errorCode
+  const normalizedStatus = error.status === 400 && errorCode === "FAILED_PRECONDITION" ? 412 : error.status
   return {
     tag: "SrcCloudStatus",
     httpStatus: normalizedStatus,
     codeName: normalizedCode,
-    reasonName: error.reason,
+    reasonName: readDriveFailureWord(error.reason),
   }
 }
 
@@ -65,7 +67,7 @@ function sourceOfError(error: unknown): DriveFailureSource {
   if (error instanceof DriveChangesDisabled) return { tag: "SrcChangesOff" }
   if (error instanceof DriveUnreachable) return { tag: "SrcConnectionLost" }
   if (error instanceof DriveProtocolFailed) {
-    if (error.reason === "changes_off") return { tag: "SrcChangesOff" }
+    if (readDriveFailureWord(error.reason) === "changes_off") return { tag: "SrcChangesOff" }
     return normalizeCloudStatus(error)
   }
   if (error instanceof DriveValidationFailed) {
@@ -122,8 +124,8 @@ export function extractCloudRefusalDetails(body: unknown, nowMs = Date.now()): {
     retryAfter = Math.max(0, Math.ceil((record.retryAt - nowMs) / 1000))
   }
   return {
-    errorCode: rawError,
-    reason: rawReason,
+    errorCode: readDriveFailureWord(rawError),
+    reason: readDriveFailureWord(rawReason),
     ...(retryAfter === undefined ? {} : { retryAfterSeconds: retryAfter }),
   }
 }

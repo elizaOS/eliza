@@ -2,6 +2,7 @@
 export * from "./drive/types.vibe"
 export * from "./drive/grants.vibe"
 export * from "./drive/failures.vibe"
+export { readDriveFailureWord } from "./drive/words.vibe"
 export * from "./drive/validation.vibe"
 export * from "./drive/workspace.vibe"
 export * from "./client/wire.schema.vibe"
