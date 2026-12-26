@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { stripHtmlRawTextElements } from "../src/utils/html-raw-text.vibe"
+
+it("No raw text an xmp or iframe holds reads as page text", () => {
+  assert.strictEqual(stripHtmlRawTextElements("<p>hi</p><xmp><b>quoted</b></xmp>bye"), "<p>hi</p> bye")
+  assert.strictEqual(stripHtmlRawTextElements("<iframe>fallback</iframe>shown"), " shown")
+  assert.strictEqual(stripHtmlRawTextElements("<p>kept</p>"), "<p>kept</p>")
+})
