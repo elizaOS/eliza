@@ -1082,6 +1082,8 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
 
     let preflightAllowed = false
     let remoteSignCalls = 0
+    let remoteBroadcasts = 0
+    let revokeOnSign = false
     let allowedRecipientsSetting = ""
     const remoteHash = `0x${"b".repeat(64)}`
     const remoteSigner: RemoteSignerBackend = {
@@ -1091,7 +1093,8 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
       quote: () => Promise.resolve({ maximumFee: "100000000000000" }),
       sign: () => {
         remoteSignCalls += 1
-        return Promise.resolve({ operationRef: remoteHash, broadcast: () => Promise.resolve() })
+        if (revokeOnSign) allowedRecipientsSetting = "0x000000000000000000000000000000000000dEaD"
+        return Promise.resolve({ operationRef: remoteHash, broadcast: () => { remoteBroadcasts += 1; return Promise.resolve() } })
       },
       receipt: () => Promise.resolve("confirmed"),
     }
@@ -1184,6 +1187,17 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
     const allowedDecision = try wallet.decideOperation(remoteReviewAllowed.run.intent.intentId, {
       decision: "approve", intentId: remoteReviewAllowed.run.intent.intentId, commitment: remoteReviewAllowed.run.intent.commitment,
     })
+    const remoteReviewRevokedAtBroadcast = try wallet.openOperationReview({
+      family: "EvmWallet", chainId: "31337", backend: "RemoteSigner", operation: "GovernanceWrite", intentMode: "WalletExecution",
+      account: evmAddress, recipient: chain.recipient, asset: "native", atomicUnits: "100000000000000", governanceCalldata: "0xdeadbeef",
+    })
+    revokeOnSign = true
+    const broadcastsBeforeRevoked = remoteBroadcasts
+    const revokedAtBroadcast = try Effect.flip(wallet.decideOperation(remoteReviewRevokedAtBroadcast.run.intent.intentId, {
+      decision: "approve", intentId: remoteReviewRevokedAtBroadcast.run.intent.intentId, commitment: remoteReviewRevokedAtBroadcast.run.intent.commitment,
+    }))
+    revokeOnSign = false
+    allowedRecipientsSetting = chain.recipient
 
     try Effect.try(() => assert.deepStrictEqual({
       userCreate: userCreate.status,
@@ -1201,6 +1215,7 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
       remoteDisallowedReview: remoteDisallowedReview._tag,
       remoteRevokedDecision: [revokedDecision._tag, signCallsBeforeAllowed],
       remoteAllowed: [allowedDecision, remoteSignCalls],
+      remoteRevokedAtBroadcast: [revokedAtBroadcast._tag, remoteBroadcasts - broadcastsBeforeRevoked],
     }, {
       userCreate: 409,
       ownerCreate: [200, "ready"],
@@ -1216,7 +1231,8 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
       remoteDenied: "WalletRefused",
       remoteDisallowedReview: "WalletRefused",
       remoteRevokedDecision: ["WalletRefused", 0],
-      remoteAllowed: [{ status: "submitted", operationRef: remoteHash }, 1],
+      remoteAllowed: [{ status: "submitted", operationRef: remoteHash }, 2],
+      remoteRevokedAtBroadcast: ["WalletRefused", 0],
     }))
   }
 }, 60_000)

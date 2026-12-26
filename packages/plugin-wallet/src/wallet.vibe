@@ -781,6 +781,10 @@ function walletOperations(
           if (!(try reach(() => claimDispatch(journal, dispatch)))) {
             throw new WalletRefused({ reason: "The wallet submission claim disappeared." })
           }
+          if (!(try authorized())) {
+            try allowed(operation.send({ type: "markWalletUncertain", operationRef: signed.operationRef }), closedReview)
+            throw new WalletRefused({ reason: "The transfer authority changed before broadcast." })
+          }
           return try broadcastSubmitted(operation, signed)
         }
       }
