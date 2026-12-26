@@ -8,7 +8,11 @@ const transportFields = new Set(["recovery", "recoveryToken", "transport", "clie
 
 function modelFacing(message: Memory): string {
   const content = Object.fromEntries(Object.entries(message.content).filter(([name]) => !transportFields.has(name)))
-  return JSON.stringify({ id: message.id, entityId: message.entityId, createdAt: message.createdAt, content })
+  try {
+    return JSON.stringify({ id: message.id, entityId: message.entityId, createdAt: message.createdAt, content })
+  } catch {
+    return JSON.stringify({ id: message.id, entityId: message.entityId, createdAt: message.createdAt, content: null })
+  }
 }
 
 export function evidenceRows(messages: readonly Memory[]): EvidenceRow[] {
@@ -33,8 +37,12 @@ export function restoreEarlier(messages: readonly Memory[], cursor: string, visi
   const totalBytes = referenceBytes < 0 ? referenceBytes : existingArrayBytes + restoredBytes + separators
   const status = restorationDecision(cursor, [...visible], [...requested], page, totalBytes, maxBytes)
   if (status !== "PageAccepted") return { status, records: [], hasEarlier: false }
-  const byId = new Map(messages.map((message) => [message.id ?? "", message]))
+  const byId = new Map<string, Memory>()
+  for (const message of messages) if (!byId.has(message.id ?? "")) byId.set(message.id ?? "", message)
+  const restoredIds = new Set<string>()
   const records = page.rows.flatMap((row) => {
+    if (restoredIds.has(row.identity)) return []
+    restoredIds.add(row.identity)
     const message = byId.get(row.identity)
     return message === undefined ? [] : [message]
   })

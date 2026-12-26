@@ -38,6 +38,9 @@ type Errors = EvaluatorRunResult["errors"]
 const reason = (cause: unknown) => cause instanceof Error ? cause.message : String(cause)
 const bytesOf = (text: string) => new TextEncoder().encode(text).length
 const priorityOf = (evaluator: { readonly priority?: number }) => typeof evaluator.priority === "number" && Number.isFinite(evaluator.priority) ? evaluator.priority : 100
+const schemaText = (schema: unknown) => {
+  try { return JSON.stringify(schema) ?? "{}" } catch { return "{}" }
+}
 
 function incrementalFor(runtime: IAgentRuntime, evaluator: RegisteredEvaluator): boolean {
   const incremental = evaluator.incremental
@@ -67,6 +70,10 @@ effect function runBatch(run: EvaluatorRun, route: EvaluatorInput, evaluators: r
   }
   const results: ActionResult[] = []
   const candidates = entries.map((entry) => entry.candidate)
+  const sectionKey = (entry: Entry) => {
+    const sameName = entries.filter((other) => other.evaluator.name === entry.evaluator.name)
+    return sameName.length > 1 ? `${entry.evaluator.name}#${sameName.indexOf(entry) + 1}` : entry.evaluator.name
+  }
   provide machine() {
     const batch = try Machine
     const send = (event: Parameters<Machine.Shape["send"]>[0]) => orDie(batch.send(event))
@@ -104,9 +111,12 @@ effect function runBatch(run: EvaluatorRun, route: EvaluatorInput, evaluators: r
         const resolved = local ? (Effect.try({ try: () => entry.evaluator.resolveOutput?.(promptContext), catch: reason }) catch () => undefined) : undefined
         const prompt = entry.staged !== undefined || local ? "" : (Effect.try({ try: () => entry.evaluator.prompt(promptContext), catch: reason }) catch () => undefined)
         if (local) {
-          resolvedOutput[position] = resolved === undefined ? undefined : JSON.stringify(resolved)
-          outcome = "PrepareResolved"
-          payload = resolvedOutput[position] === undefined ? 0 : bytesOf(resolvedOutput[position] ?? "")
+          const serialized = resolved === undefined ? undefined : (Effect.try({ try: () => JSON.stringify(resolved), catch: reason }) catch () => undefined)
+          if (serialized !== undefined) {
+            resolvedOutput[position] = serialized
+            outcome = "PrepareResolved"
+            payload = bytesOf(serialized)
+          }
         } else if (prompt !== undefined) {
           prompts[position] = prompt
           outcome = "PrepareModel"
@@ -121,7 +131,7 @@ effect function runBatch(run: EvaluatorRun, route: EvaluatorInput, evaluators: r
     let sections: Readonly<Record<string, unknown>> = {}
     if (state.phase === "InferringBatch") {
       const asked = entries.filter((_, position) => fresh(laneAt(state, position)))
-      const prompt = asked.map((entry) => `## ${entry.evaluator.name}\nOutput schema: ${JSON.stringify(entry.evaluator.schema)}\n${prompts[entries.indexOf(entry)] ?? ""}`).join("\n\n")
+      const prompt = asked.map((entry) => `## ${sectionKey(entry)}\nOutput schema: ${schemaText(entry.evaluator.schema)}\n${prompts[entries.indexOf(entry)] ?? ""}`).join("\n\n")
       const answered = tryPromise({ try: () => run.runtime.useModel(ModelType.TEXT_LARGE, { system: mergedSystem, prompt, responseFormat: { type: "json_object" } }), catch: reason }) catch () => undefined
       const parsed = typeof answered === "string" ? (Effect.try({ try: () => JSON.parse(answered) as unknown, catch: reason }) catch () => undefined) : undefined
       const ok = typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
@@ -143,7 +153,7 @@ effect function runBatch(run: EvaluatorRun, route: EvaluatorInput, evaluators: r
       const entry = entries[position]
       if (entry === undefined) break
       const promptContext = { ...context, state: composed, prepared: prepared[position] }
-      const raw = entry.staged?.output ?? resolvedOutput[position] ?? (Object.hasOwn(sections, entry.evaluator.name) ? JSON.stringify(sections[entry.evaluator.name]) : undefined)
+      const raw = entry.staged?.output ?? resolvedOutput[position] ?? (Object.hasOwn(sections, sectionKey(entry)) ? JSON.stringify(sections[sectionKey(entry)]) : undefined)
       const source = lane.candidate.stagedPayload > 0 ? "staged" : lane.resolved > 0 ? "resolved" : "model"
       const value = raw === undefined ? undefined : (Effect.try({ try: () => JSON.parse(raw) as unknown, catch: reason }) catch () => undefined)
       const output = value === undefined ? undefined
