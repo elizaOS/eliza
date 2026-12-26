@@ -1220,3 +1220,20 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
     }))
   }
 }, 60_000)
+
+it.live('Read each service spend cap from its own setting, however the service name is punctuated (spec/wallet/index.md, "The payment must fit each budget before it spends")', () => effect {
+  provide NodeServices.layer {
+    const { wallet } = try world({
+      WALLET_EVM_SERVICE_INFERENCE_HEU_MAX_REQUEST_ATOMIC: "111",
+      WALLET_EVM_SERVICE_INFERENCE_UEU_MAX_REQUEST_ATOMIC: "222",
+      WALLET_EVM_SERVICE_INFERENCE_MAX_REQUEST_ATOMIC: "333",
+    })
+    const hyphen = try wallet.spendRoom({ family: "EvmWallet", asset: "native", service: "inference-eu" })
+    const underscore = try wallet.spendRoom({ family: "EvmWallet", asset: "native", service: "inference_eu" })
+    const plain = try wallet.spendRoom({ family: "EvmWallet", asset: "native", service: "inference" })
+    try Effect.try(() => assert.deepStrictEqual(
+      [hyphen.remaining.serviceRequest, underscore.remaining.serviceRequest, plain.remaining.serviceRequest],
+      ["111", "222", "333"],
+    ))
+  }
+}, 60_000)
