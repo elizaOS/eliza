@@ -3,6 +3,14 @@ import { mapCoordinate } from "../../gen/core__secretSession.effect.vibe"
 
 export const PHONE_PATTERN = /(?<!\d)(?:\+?1[ .-]?)?(?:\(\d{3}\)[ .-]?|\d{3}[ .-])\d{3}[ .-]?\d{4}(?!\d)|\+[1-9]\d{0,2}(?:[ -]?\(0\))?(?:[ -]\d{1,8}){2,7}(?!\d)|\+[1-9]\d{7,14}(?!\d)/g
 
+function readPhoneText(value: unknown): string {
+  return typeof value === "string" ? value : ""
+}
+
+function freshScanPattern(pattern: RegExp): RegExp {
+  return new RegExp(pattern.source, pattern.flags)
+}
+
 function e164Length(value: string): boolean {
   if (!value.startsWith("+")) return true
   const digits = value.replace("(0)", "").replace(/\D/g, "").length
@@ -18,7 +26,7 @@ const DEGREE_DIRECTION = /[ \t]*°[ \t]*([NnSsEeWw])(?![\p{L}\p{M}\p{N}_])/uy
 
 function mapsCards(text: string): Array<readonly [number, number]> {
   if (!/MAPSCARD/i.test(text)) return []
-  return [...text.matchAll(MAPS_CARD)].map((card) => [card.index, card.index + card[0].length] as const)
+  return [...text.matchAll(freshScanPattern(MAPS_CARD))].map((card) => [card.index, card.index + card[0].length] as const)
 }
 
 function coordinateDecimal(text: string, start: number, end: number): boolean {
@@ -40,12 +48,14 @@ function coordinateDecimal(text: string, start: number, end: number): boolean {
 }
 
 export function findPhoneSpans(text: string): Array<{ value: string; start: number; end: number }> {
-  const cards = mapsCards(text)
-  return [...text.matchAll(PHONE_PATTERN)]
+  const scanned = readPhoneText(text)
+  if (!scanned) return []
+  const cards = mapsCards(scanned)
+  return [...scanned.matchAll(freshScanPattern(PHONE_PATTERN))]
     .map((phone) => ({ value: phone[0], start: phone.index, end: phone.index + phone[0].length }))
     .filter(({ value, start, end }) =>
       e164Length(value)
       && !cards.some(([from, to]) => start >= from && end <= to)
-      && !COORDINATE_KEY_BEFORE.test(text.slice(Math.max(0, start - 48), start))
-      && !coordinateDecimal(text, start, end))
+      && !COORDINATE_KEY_BEFORE.test(scanned.slice(Math.max(0, start - 48), start))
+      && !coordinateDecimal(scanned, start, end))
 }
