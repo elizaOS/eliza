@@ -304,6 +304,7 @@ export effect function githubChange(runtime: IAgentRuntime, message: Memory, inp
   for (const sent of dispatched.out) fileReceipt("github", sent.tag, dispatched)
   if (received.kind === "Rejected") {
     try journal.observe(proposal, { tag: "GitHubRejection", providerReceipt: received.providerReceipt }, by)
+    tryPromise(() => runtime.deleteCache(key)) catch () => false
     return { outcome: { ...failed("GitHub rejected the operation."), data: { receiptId: received.providerReceipt } } }
   }
   const observed = received.body
