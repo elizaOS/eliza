@@ -205,3 +205,18 @@ it.effect('Attached touch listener forwards only while attached and enabled, and
     wrongIdPush: "PushCanvasUi",
   })
 })
+
+it.effect('Clear refuses a rect whose origin cannot name a place on the canvas (spec/nativeCanvas/index.md, "Story: Render and interact with the current canvas only")', effect () => {
+  const { port, calls } = createFakeCanvas(["fg"])
+  const frame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: true, touchEnabled: true }
+
+  const nanOrigin = clearCanvas({ frame, canvasId: "drawing", rect: { x: Number.NaN, y: 0, width: 100, height: 50 } }, port) catch (error) => error instanceof CanvasOperationRefused ? error.operation : "unexpected"
+  const infiniteOrigin = clearCanvas({ frame, canvasId: "drawing", rect: { x: 0, y: Number.POSITIVE_INFINITY, width: 100, height: 50 } }, port) catch (error) => error instanceof CanvasOperationRefused ? error.operation : "unexpected"
+  try clearCanvas({ frame, canvasId: "drawing", rect: { x: -10, y: 20, width: 100, height: 50 } }, port)
+
+  try equal({ nanOrigin, infiniteOrigin, calls }, {
+    nanOrigin: "ClearCanvas",
+    infiniteOrigin: "ClearCanvas",
+    calls: ["clear:drawing:all"],
+  })
+})
