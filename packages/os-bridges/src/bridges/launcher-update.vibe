@@ -199,7 +199,7 @@ const isPlainName = (text: string) => ![...text].some((character) => {
 function rowsOf(format: ManifestFormat, text: string): Option.Option<{ readonly index: boolean; readonly rows: ReadonlyArray<Row> }> {
   const value = parsed(text)
   const index = Option.filter(Schema.decodeUnknownOption(Index)(value), (found) => found.schema === format.index && found.releases.every((row) => row.schema === format.release))
-  if (Option.isSome(index)) return Option.some({ index: true, rows: index.value.releases })
+  if (Option.isSome(index)) return index.value.releases.length > 16 ? Option.none() : Option.some({ index: true, rows: index.value.releases })
   const row = Option.filter(Schema.decodeUnknownOption(Row)(value), (found) => found.schema === format.release)
   return Option.map(row, (found) => ({ index: false, rows: [found] }))
 }
