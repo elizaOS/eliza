@@ -96,7 +96,11 @@ export function decodeValidatedProfilePhoto(mime: TelegramProfilePhotoMime, base
   return decodeValidatedMedia(mime, base64)
 }
 
-const unsafeUploadFileNameChars = /[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u
+// Per-block by design: the Cham ranges below refuse only that block's unassigned
+// gaps (U+AA37-U+AA3F, U+AA4E-U+AA4F, U+AA5A-U+AA5B). This is deliberately not a
+// general unassigned-code-point (\p{Cn}) ban; widening the policy to every block
+// is a separate decision from pinning these ranges.
+const unsafeUploadFileNameChars = /[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\uaa37-\uaa3f\uaa4e-\uaa4f\uaa5a-\uaa5b]/u
 
 export function sanitizeUploadFileName(fileName: string | undefined): string | undefined {
   if (fileName === undefined) return undefined

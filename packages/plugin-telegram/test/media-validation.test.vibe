@@ -22,3 +22,23 @@ it.effect("upload file names with control or bidi format characters are refused 
   assert.isUndefined(sanitizeUploadFileName(".."))
   assert.isUndefined(sanitizeUploadFileName(undefined))
 })
+
+it.effect("upload file names with an unassigned Cham code point are refused at every range boundary (spec/telegram/conversation.md, \"Story: Read and write a Telegram conversation\")", () => effect {
+  // U+AA37-U+AA3F: assigned neighbours on both sides stay allowed.
+  assert.strictEqual(sanitizeUploadFileName("a\uaa36b.pdf"), "a\uaa36b.pdf")
+  assert.isUndefined(sanitizeUploadFileName("report\uaa37secret.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("a\uaa3bb.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("a\uaa3fb.pdf"))
+  assert.strictEqual(sanitizeUploadFileName("a\uaa40b.pdf"), "a\uaa40b.pdf")
+  // U+AA4E-U+AA4F: both code points refused, assigned neighbours allowed.
+  assert.strictEqual(sanitizeUploadFileName("a\uaa4db.pdf"), "a\uaa4db.pdf")
+  assert.isUndefined(sanitizeUploadFileName("a\uaa4eb.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("a\uaa4fb.pdf"))
+  assert.strictEqual(sanitizeUploadFileName("a\uaa50b.pdf"), "a\uaa50b.pdf")
+  // U+AA5A-U+AA5B: both code points refused, assigned neighbours allowed.
+  assert.strictEqual(sanitizeUploadFileName("a\uaa59b.pdf"), "a\uaa59b.pdf")
+  assert.isUndefined(sanitizeUploadFileName("a\uaa5ab.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("a\uaa5bb.pdf"))
+  assert.strictEqual(sanitizeUploadFileName("a\uaa5cb.pdf"), "a\uaa5cb.pdf")
+  assert.strictEqual(sanitizeUploadFileName("report.pdf"), "report.pdf")
+})
