@@ -590,8 +590,9 @@ export async function runEmulateCommand(
       const timeoutRaw = getFlag(parsed, "timeout");
       let timeoutMs: number | undefined;
       if (timeoutRaw !== undefined) {
-        const parsedTimeout = Number.parseInt(timeoutRaw, 10);
-        if (!Number.isFinite(parsedTimeout) || parsedTimeout <= 0) {
+        const trimmedTimeout = timeoutRaw.trim();
+        const parsedTimeout = /^\d+$/.test(trimmedTimeout) ? Number(trimmedTimeout) : Number.NaN;
+        if (!Number.isSafeInteger(parsedTimeout) || parsedTimeout <= 0) {
           throw new CliUsageError(`--timeout must be a positive integer (got ${timeoutRaw})`);
         }
         timeoutMs = parsedTimeout;
