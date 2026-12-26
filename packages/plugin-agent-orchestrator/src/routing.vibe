@@ -37,6 +37,10 @@ import {
 } from "./optimization.vibe"
 
 export const SUB_AGENT_ROUTER_SERVICE_TYPE = "ACPX_SUB_AGENT_ROUTER"
+
+export function boundedLanePlanMaxParallel(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(1, Math.min(value, 8)) : 3
+}
 export const TASK_SUPERVISOR_SERVICE_TYPE = "TASK_SUPERVISOR_SERVICE"
 export const TASK_WATCHDOG_SERVICE_TYPE = "TASK_WATCHDOG_SERVICE"
 export const WAVE_SUPERVISOR_SERVICE_TYPE = "WAVE_SUPERVISOR_SERVICE"
@@ -179,7 +183,7 @@ export function createDeterministicLanePlan(input: {
   })
   return {
     lanes,
-    maxParallel: Math.max(1, Math.min(input.maxParallel ?? 3, 8)),
+    maxParallel: boundedLanePlanMaxParallel(input.maxParallel),
   }
 }
 
