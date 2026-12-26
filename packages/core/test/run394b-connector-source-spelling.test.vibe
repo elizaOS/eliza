@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { connectorText, connectorValue, unregisterMessageConnector, unregisterPostConnector } from "../src/runtime/connector-registry.vibe"
+
+it("A connector reads past its spelling", () => {
+  assert.strictEqual(connectorText(" discord\u2066 "), "discord")
+  const runtime = { logger: { debug: () => undefined, warn: () => undefined } }
+  const tables = { runtime, sendHandlers: new Map(), messageConnectors: new Map([["discord", { source: "discord" }]]), postConnectors: new Map([["slack", { source: "slack" }]]) }
+  assert.strictEqual(unregisterMessageConnector(tables as never, "disc\u2069ord"), true)
+  assert.strictEqual(unregisterPostConnector(tables as never, "sla\u206ack"), true)
+  assert.strictEqual(unregisterMessageConnector(tables as never, "tele\ufe0fgram"), false)
+  const stamp = new Date(0)
+  assert.deepStrictEqual(connectorValue({ source: "disc\u2069ord", threadId: "thr\u2066ead", note: " keep\nme ", at: stamp }), { source: "discord", threadId: "thr\u2066ead", note: " keep\nme ", at: stamp })
+  assert.deepStrictEqual(connectorValue({ source: "disc\u2069ord", metadata: { source: "tele\u2066gram", kind: "cha\u206at", ["cha\u2069nnelId"]: "c1" } }), { source: "discord", metadata: { source: "tele\u2066gram", kind: "cha\u206at", ["cha\u2069nnelId"]: "c1" } })
+})
