@@ -125,10 +125,12 @@ export function indexEntries(entries: RegistryEntry[]): LoadedRegistry {
 }
 
 function compareEntriesForDisplay(a: RegistryEntry, b: RegistryEntry): number {
-  const aOrder = a.render.groupOrder ?? Number.MAX_SAFE_INTEGER
-  const bOrder = b.render.groupOrder ?? Number.MAX_SAFE_INTEGER
-  if (aOrder !== bOrder) return aOrder - bOrder
-  return a.name.localeCompare(b.name)
+  const orderOf = (entry: RegistryEntry): number =>
+    typeof entry.render.groupOrder === "number" && Number.isFinite(entry.render.groupOrder)
+      ? entry.render.groupOrder
+      : Number.MAX_SAFE_INTEGER
+  const difference = orderOf(a) - orderOf(b)
+  return difference !== 0 ? difference : a.name.localeCompare(b.name)
 }
 
 export function getPlugins(registry: LoadedRegistry): PluginEntry[] {
