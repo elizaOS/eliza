@@ -86,10 +86,15 @@ export function remindersProvider(book: Book): Provider {
       const snapshot = try book.store.read()
       const today = civilDateIn(now, zone)
       const open = snapshot.items.filter((item) => !item.completed)
-      const late = open.filter((item) => overdue(item, now, zone))
-      const dueToday = open.filter((item) => item.dueDate === today && !late.includes(item))
+      const dueAt = (item: ReminderItem) => item.dueDate === null ? Number.POSITIVE_INFINITY : civilToEpochMs(item.dueDate, item.dueMinute, zone) ?? Number.POSITIVE_INFINITY
+      const byDue = (items: readonly ReminderItem[]) => [...items].sort((left, right) => {
+        const at = dueAt(left) === dueAt(right) ? 0 : dueAt(left) - dueAt(right)
+        return at !== 0 ? at : left.createdAtMs - right.createdAtMs || left.id.localeCompare(right.id)
+      })
+      const late = byDue(open.filter((item) => overdue(item, now, zone)))
+      const dueToday = byDue(open.filter((item) => item.dueDate === today && !late.includes(item)))
       const flagged = open.filter((item) => item.flagged)
-      const later = open.filter((item) => !late.includes(item) && !dueToday.includes(item))
+      const later = byDue(open.filter((item) => !late.includes(item) && !dueToday.includes(item)))
       const rows = (heading: string, items: readonly ReminderItem[]) => items.length === 0 ? [] : [heading, ...items.slice(0, 8).map((item) => `- [${item.id}] ${item.title}${dueSummary(item, now, zone)}`)]
       const selectedId = text(paramsOf(paramsOf(readTurnContext(message)?.observation).selectedObject), "id")
       const selected = snapshot.items.find((item) => item.id === selectedId)
