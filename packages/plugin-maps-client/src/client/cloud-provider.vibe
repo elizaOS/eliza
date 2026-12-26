@@ -129,7 +129,6 @@ function pauseOf(failure: CloudFailure, now: number): number {
 }
 
 const changed = () => new MapsFailure({ code: "cancelled", message: "Maps connection changed." })
-const placeIdPattern = /^[A-Za-z0-9][A-Za-z0-9:._-]{0,255}$/
 
 function identities() {
   const numbers = new Map<string, number>()
@@ -232,7 +231,7 @@ export effect function cloudMaps(configure: (config: ProviderConfig, provider?: 
         return places
       },
       detail: effect (id) => {
-        if (!placeIdPattern.test(id)) return null
+        if (!boundedText(id, 512)) return null
         const answer = try read((client, signal) => client.mapsPlaceDetails({ id }, { signal }))
         return answer.place === null ? null : try place(answer.place, providerId)
       },
