@@ -159,7 +159,7 @@ const WireReceipt = Schema.Struct({ phase: Schema.Literals(WIRE_PHASES) })
 const WireStaged = Schema.Struct({
   id: Schema.String.check(Schema.isPattern(OPERATION_ID)),
   kind: Schema.Literals(WIRE_KINDS),
-  deadline: Schema.Struct({ expiresAt: Schema.Int }),
+  deadline: Schema.Struct({ expiresAt: Schema.Int.check(Schema.makeFilter((value: number) => value >= 0)) }),
 })
 
 function recordOf(row: typeof WireEntry.Type): string | null {
