@@ -248,6 +248,14 @@ function googleFitSourceId(raw: string | undefined): string {
   return `google-fit:${normalizeSourceSegment(raw, "device")}`
 }
 
+function copyObservation(item: HealthObservation): HealthObservation {
+  return { ...item, span: { ...item.span } }
+}
+
+function copyScreenEvent(event: RecordedScreenEvent): RecordedScreenEvent {
+  return { ...event }
+}
+
 function deduplicateObservations(items: readonly HealthObservation[]): HealthObservation[] {
   const seen = new Set<string>()
   const unique: HealthObservation[] = []
@@ -490,12 +498,12 @@ export effect function runtimeHealthStore(cache: HealthCache): RuntimeHealthStor
     if (raw === undefined) return []
     const decoded = decodeStoredObservations(raw)
     if (Option.isNone(decoded)) throw new HealthReadFailed({ reason: `Stored health observations for "${ownerId}" are invalid.` })
-    return [...decoded.value]
+    return decoded.value.map(copyObservation)
   }
 
   effect function writeObservations(ownerId: string, items: readonly HealthObservation[]): void!HealthReadFailed {
     const saved = try tryPromise({
-      try: () => cache.setCache(observationsKey(ownerId), [...items]),
+      try: () => cache.setCache(observationsKey(ownerId), items.map(copyObservation)),
       catch: (cause) => storeFailure("write observations", cause),
     })
     if (!saved) throw new HealthReadFailed({ reason: `Cache refused to store health observations for "${ownerId}".` })
@@ -509,12 +517,12 @@ export effect function runtimeHealthStore(cache: HealthCache): RuntimeHealthStor
     if (raw === undefined) return []
     const decoded = decodeStoredScreenEvents(raw)
     if (Option.isNone(decoded)) throw new HealthReadFailed({ reason: `Stored screen events for "${ownerId}" are invalid.` })
-    return [...decoded.value]
+    return decoded.value.map(copyScreenEvent)
   }
 
   effect function writeScreenEvents(ownerId: string, events: readonly RecordedScreenEvent[]): void!HealthReadFailed {
     const saved = try tryPromise({
-      try: () => cache.setCache(screenEventsKey(ownerId), [...events]),
+      try: () => cache.setCache(screenEventsKey(ownerId), events.map(copyScreenEvent)),
       catch: (cause) => storeFailure("write screen events", cause),
     })
     if (!saved) throw new HealthReadFailed({ reason: `Cache refused to store screen events for "${ownerId}".` })
