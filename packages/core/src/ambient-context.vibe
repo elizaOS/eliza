@@ -12,16 +12,20 @@ module node {
   }
 
   /** @throws {never} */
+  export function hasAmbientSlot(key: symbol): boolean {
+    return Object.prototype.hasOwnProperty.call(globalThis, key)
+  }
+
+  /** @throws {never} */
   export function deleteAmbientSlot(key: symbol): void {
     Reflect.deleteProperty(globalThis, key)
   }
 }
-import { deleteAmbientSlot, getAmbientSlot, setAmbientSlot } from node
-export { deleteAmbientSlot, getAmbientSlot, setAmbientSlot }
+import { deleteAmbientSlot, getAmbientSlot, hasAmbientSlot, setAmbientSlot } from node
+export { deleteAmbientSlot, getAmbientSlot, hasAmbientSlot, setAmbientSlot }
 
 export function getAmbientSingleton<T>(key: symbol, factory: () => T): T {
-  const existing = getAmbientSlot(key)
-  if (existing !== undefined) return existing as T
+  if (hasAmbientSlot(key)) return getAmbientSlot(key) as T
   const created = factory()
   setAmbientSlot(key, created)
   return created
