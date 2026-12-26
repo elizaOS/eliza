@@ -93,8 +93,12 @@ export function inCategory(category: FilesCategory, entry: Pick<StorageEntry, "p
 
 export function groupByFolder(entries: readonly StorageEntry[], counted?: readonly CategoryFolder[]) {
   const groups = new Map<string, { count: number; latest: StorageEntry }>()
-  for (const group of counted ?? []) groups.set(group.folder, { count: group.count, latest: group.latest })
-  if (counted === undefined) {
+  for (const group of counted ?? []) {
+    const previous = groups.get(group.folder)
+    groups.set(group.folder, previous === undefined ? { count: group.count, latest: group.latest }
+      : { count: previous.count + group.count, latest: group.latest.modified > previous.latest.modified ? group.latest : previous.latest })
+  }
+  if (counted === undefined || counted.length === 0) {
     for (const entry of entries) {
       const key = parentOf(entry.path)
       const group = groups.get(key)
@@ -111,10 +115,12 @@ const invalidNameCharacter = /[/\\\u0000-\u001f\u007f]/
 // eslint-disable-next-line no-control-regex -- File filter text excludes exactly the C0 control range.
 const filterControlCharacter = /[\u0000-\u001f]/
 
+const nameBytes = (name: string): number => new TextEncoder().encode(name).length
+
 export function validName(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined
   const name = value.trim()
-  return name !== "" && name.length <= 255 && name !== "." && name !== ".." && !invalidNameCharacter.test(name) ? name : undefined
+  return name !== "" && nameBytes(name) <= 255 && name !== "." && name !== ".." && !invalidNameCharacter.test(name) ? name : undefined
 }
 
 export function validPath(value: unknown, allowRoot = false): string | undefined {
@@ -124,14 +130,35 @@ export function validPath(value: unknown, allowRoot = false): string | undefined
   return path.split("/").every((part) => validName(part) === part) ? path : undefined
 }
 
+function fitStem(stem: string, budget: number): string {
+  if (nameBytes(stem) <= budget) return stem
+  let fitted = ""
+  for (const character of stem) {
+    if (nameBytes(fitted + character) > budget) break
+    fitted += character
+  }
+  return fitted
+}
+
 export function freeName(name: string, taken: Iterable<string>, directory = false): string | undefined {
   const used = new Set(Array.from(taken, (value) => value.toLowerCase()))
-  if (!used.has(name.toLowerCase())) return name
   const dot = directory ? -1 : name.lastIndexOf(".")
   const stem = (dot > 0 ? name.slice(0, dot) : name).replace(/ \(\d+\)$/, "")
   const extension = dot > 0 ? name.slice(dot) : ""
+  if (!used.has(name.toLowerCase())) {
+    if (nameBytes(name) <= 255) return name
+    if (nameBytes(extension) >= 255) return undefined
+    const fitted = fitStem(dot > 0 ? name.slice(0, dot) : name, 255 - nameBytes(extension))
+    if (fitted === "") return undefined
+    const candidate = `${fitted}${extension}`
+    if (!used.has(candidate.toLowerCase())) return candidate
+  }
   for (let n = 1; n < 10_000; n++) {
-    const candidate = `${stem} (${n})${extension}`
+    const suffix = ` (${n})${extension}`
+    if (nameBytes(suffix) >= 255) return undefined
+    const fitted = fitStem(stem, 255 - nameBytes(suffix))
+    if (fitted === "") return undefined
+    const candidate = `${fitted}${suffix}`
     if (!used.has(candidate.toLowerCase())) return candidate
   }
   return undefined
@@ -154,7 +181,8 @@ export function breadcrumbs(path: string, rootLabel = "Internal storage"): { lab
 }
 
 export function trashDaysLeft(deletedAt: number, now: number): number {
-  return Math.max(0, Math.ceil((deletedAt + expiryMillis - now) / DAY))
+  if (!Number.isFinite(deletedAt) || !Number.isFinite(now)) return 0
+  return Math.min(TRASH_RETENTION_DAYS, Math.max(0, Math.ceil((deletedAt + expiryMillis - now) / DAY)))
 }
 
 export function trashExpired(deletedAt: number, now: number): boolean {
