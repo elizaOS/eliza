@@ -2162,3 +2162,18 @@ it.effect('Detail lookup by task id shows an archived task while plain history s
     assert.ok(!(plain.promptData as { tasks: { id: string }[] }).tasks.some((t) => t.id === taskId), "plain history still hides archived tasks")
   })
 })
+
+it.effect('A change set keeps a file that was already dirty at baseline when it changes again afterwards (spec/agentOrchestrator/verification.md, "Diff secrets, critical findings and oversized diffs block a commit, and refined criteria keep a floor")', effect () => {
+  const repoDir = makeTempDir("orch-baseline-")
+  initTempGitRepo(repoDir)
+  writeTempFile(repoDir, "README.md", "user edit\n")
+  writeTempFile(repoDir, "notes.txt", "user notes\n")
+  const baseline = try captureGitBaseline(repoDir)
+  const untouched = try captureWorkspaceChangeSet(repoDir, baseline)
+  assert.deepStrictEqual(untouched.changedFiles, [])
+  writeTempFile(repoDir, "README.md", "agent edit\n")
+  writeTempFile(repoDir, "notes.txt", "agent notes\n")
+  const changed = try captureWorkspaceChangeSet(repoDir, baseline)
+  assert.deepStrictEqual(changed.changedFiles, ["README.md", "notes.txt"])
+  assert.ok(changed.diff.includes("+agent edit") && changed.diff.includes("agent notes"))
+})
