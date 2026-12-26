@@ -138,7 +138,7 @@ export effect function parseBlooioInboundEffect(
   if (!expectedChannelId.trim() || channelId !== expectedChannelId) return null
   const messageId = (data.message_id ?? data.id ?? "").trim()
   const sender = data.sender.trim()
-  if (!messageId || !sender) return null
+  if (!messageId || !sender || hasC0Control(messageId) || hasC0Control(sender)) return null
   const attachments: Array<{ readonly url: string; readonly name?: string }> = []
   for (const item of data.attachments ?? []) {
     const url = typeof item === "string" ? item : item.url
@@ -150,12 +150,17 @@ export effect function parseBlooioInboundEffect(
   const text = data.text ?? ""
   if (!text.trim() && attachments.length === 0) return null
   const rawTs = envelope.created_at
+  if (!Number.isSafeInteger(rawTs) || rawTs <= 0) return null
   const timestamp = rawTs < 100_000_000_000 ? rawTs * 1000 : rawTs
+  if (!Number.isSafeInteger(timestamp)) return null
+  const chatId = data.chat_id?.trim() || sender
+  if (hasC0Control(chatId)) return null
   const replyTo = data.reply_to_message_id?.trim() || undefined
+  if (replyTo !== undefined && hasC0Control(replyTo)) return null
   return {
     messageId,
     sender,
-    chatId: data.chat_id?.trim() || sender,
+    chatId,
     channelId,
     text,
     timestamp,
