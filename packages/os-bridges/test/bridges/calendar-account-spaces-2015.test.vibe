@@ -1,0 +1,28 @@
+// spec/os/android/calendar.md, "Story: Read my calendar and open Android's editor"
+import { assert, it } from "@effect/vitest"
+import { calendarClient } from "../../src/bridges/calendar.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no calendar is listed under an account named only with spaces", () => effect {
+  let reply: unknown
+  const calendar = calendarClient({ plugin: { list: async () => reply } } as unknown as Parameters<typeof calendarClient>[0])
+  const begin = 1_700_000_000_000
+  const listing = {
+    status: "ready",
+    calendars: [{ id: "cal-1", name: "Work", account: "ada@example.com", writable: true, local: false }],
+    events: [{ id: "event-1", calendarId: "cal-1", title: "Standup", location: "Room 1", begin, end: begin + 3_600_000, allDay: false, recurring: false }],
+    truncated: false,
+  }
+  for (const bad of [
+    { ...listing, calendars: [{ ...listing.calendars[0], account: "   " }] },
+    { ...listing, calendars: [{ ...listing.calendars[0], account: "\t" }] },
+  ]) {
+    reply = bad
+    assert.strictEqual(try promise(() => failureOf(calendar.list({ begin, end: begin + 3_600_000 }))), "MalformedReply")
+  }
+  reply = { ...listing, calendars: [{ id: "cal-1", writable: true, local: true }, { ...listing.calendars[0], id: "cal-2", account: "" }] }
+  assert.strictEqual((try promise(() => calendar.list({ begin, end: begin + 3_600_000 }))).status, "ready")
+  reply = listing
+  assert.strictEqual((try promise(() => calendar.list({ begin, end: begin + 3_600_000 }))).status, "ready")
+})
