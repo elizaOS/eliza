@@ -1,0 +1,31 @@
+// spec/reminders/index.md, "Story: Preserve a reminder and its escalation policy"
+import { assert, it } from "@effect/vitest"
+import { ReminderRecords, reminderRecordsStore } from "../src/store.vibe"
+
+module node {
+  import { mkdtempSync } from "node:fs"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+  /** @throws {never} */
+  export function scratch(): string {
+    return mkdtempSync(join(tmpdir(), "reminders-delivery-"))
+  }
+}
+import { scratch } from node
+
+it.effect(`A delivery row handed in or out is a copy the caller cannot write back into the records (spec/reminders/index.md, "Story: Preserve a reminder and its escalation policy")`, effect () => {
+  const row = { ownerId: "owner-1", reminderId: "rem-pending", scheduledAt: 1000, escalationAt: 2000, deliveryStatus: "ReminderPending" as const, attempt: 0 }
+  provide reminderRecordsStore(scratch()) {
+    const records = try ReminderRecords
+    const inserted = try records.insertMissing(row)
+    try Effect.try(() => Object.assign(row, { deliveryStatus: "ReminderDismissed" }))
+    const pending = try records.pendingForOwner("owner-1")
+    try Effect.try(() => Object.assign(pending[0] ?? {}, { deliveryStatus: "ReminderDismissed" }))
+    const stillPending = try records.pendingForOwner("owner-1")
+    try Effect.try(() => {
+      assert.strictEqual(inserted, true)
+      assert.deepStrictEqual(pending.map((entry) => entry.reminderId), ["rem-pending"])
+      assert.deepStrictEqual(stillPending.map((entry) => [entry.reminderId, entry.deliveryStatus]), [["rem-pending", "ReminderPending"]])
+    })
+  }
+})

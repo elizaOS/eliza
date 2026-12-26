@@ -96,12 +96,12 @@ export function reminderRecordsStore(stateDirectory: string): Layer.Layer<Remind
     insertMissing: (row) => lock.withPermits(1)(effect {
       const rows = try loadDeliveries()
       if (rows.some((existing) => existing.ownerId === row.ownerId && existing.reminderId === row.reminderId)) return false
-      try saveDeliveries([...rows, row])
+      try saveDeliveries([...rows, { ...row }])
       return true
     }),
     pendingForOwner: (ownerId) => lock.withPermits(1)(effect {
       const rows = try loadDeliveries()
-      return rows.filter((row) => row.ownerId === ownerId && (row.deliveryStatus === "ReminderPending" || row.deliveryStatus === "ReminderSnoozed"))
+      return rows.filter((row) => row.ownerId === ownerId && (row.deliveryStatus === "ReminderPending" || row.deliveryStatus === "ReminderSnoozed")).map((row) => ({ ...row }))
     }),
   })
 }
