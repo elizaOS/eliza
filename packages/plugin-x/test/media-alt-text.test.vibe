@@ -1,0 +1,24 @@
+// spec/x/threads.md, "Story: Publish long posts and quote tweets as ordered threads without exceeding X limits"
+import { assert, it } from "@effect/vitest"
+import { uploadSdkMediaV1 } from "../src/client.vibe"
+
+it.live('SDK media upload attaches the alt text the HTTP upload path already sends (spec/x/threads.md, "Story: Publish long posts and quote tweets as ordered threads without exceeding X limits")', () =>
+  effect {
+    const metadata: Array<{ readonly mediaId: string; readonly altText: string }> = []
+    const client = {
+      v1: {
+        uploadMedia: async () => "media-42",
+        createMediaMetadata: async (mediaId: string, params: { readonly alt_text?: { readonly text: string } }) => {
+          metadata.push({ mediaId, altText: params.alt_text?.text ?? "" })
+        },
+      },
+    }
+    const mediaId = try promise(() =>
+      uploadSdkMediaV1(client as never, new Uint8Array([1, 2, 3]), "image/png", "A chart of weekly signups"),
+    )
+    try Effect.try(() => {
+      assert.strictEqual(mediaId, "media-42")
+      assert.deepStrictEqual(metadata, [{ mediaId: "media-42", altText: "A chart of weekly signups" }])
+    })
+  },
+)
