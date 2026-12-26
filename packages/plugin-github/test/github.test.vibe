@@ -189,6 +189,24 @@ describe(`List pull requests and triage notifications under the selected account
 })
 
 describe(`List pull requests and triage notifications under the selected account (spec/github/index.md, "Story: List pull requests and triage notifications under the selected account")`, () => {
+  it.effect(`A bot author login lists that bot's pull requests (spec/github/index.md, "Pull request listing requires an explicit repository or author, and me uses the selected account's login")`, () => effect {
+    const api = try Effect.try(() => githubApi({
+      "GET /user": { login: "octo" },
+      "GET /search/issues": { items: [{ number: 11, title: "Bump the parser", html_url: "https://github.com/octo/projects/pull/11", state: "open" }] },
+    }))
+    const runtime = try ownerRuntime()
+    const result = try run(runtime, turn("00000000-0000-4000-8000-000000000031", "list dependabot pull requests"), { parameters: { action: "pr_list", author: "dependabot[bot]" } }, api.layer)
+    try Effect.try(() => assert.deepStrictEqual({ result: outcome(result), sent: api.sent.map(entry => entry.url) }, {
+      result: { success: true, text: "- #11 Bump the parser (open) https://github.com/octo/projects/pull/11" },
+      sent: [
+        "https://api.github.com/user",
+        "https://api.github.com/search/issues?q=is%3Apr+is%3Aopen+author%3Adependabot%5Bbot%5D&per_page=100&page=1",
+      ],
+    }))
+  })
+})
+
+describe(`List pull requests and triage notifications under the selected account (spec/github/index.md, "Story: List pull requests and triage notifications under the selected account")`, () => {
   it.effect(`Notification triage follows pages past the first fifty unread notifications (spec/github/index.md, "Story: List pull requests and triage notifications under the selected account")`, () => effect {
     const notice = (id: number) => ({ id: String(id), reason: "mention", subject: { title: `Notice ${id}`, type: "Issue" }, repository: { full_name: "octo/projects" }, updated_at: "2026-12-04T12:00:00Z" })
     const api = try Effect.try(() => githubApi({
