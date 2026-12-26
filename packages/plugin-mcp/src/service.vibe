@@ -138,15 +138,15 @@ export class McpService extends Service {
     return [...this.entries.values()].map((entry) => ({
       server: { ...entry.server },
       status: entry.status,
-      tools: [...entry.tools],
+      tools: entry.tools.map((tool) => ({ ...tool })),
       reconnectAttempts: entry.reconnectAttempts,
       ...(entry.lastError === undefined ? {} : { lastError: entry.lastError }),
     }))
   }
 
   getTools(serverId?: string): readonly McpDiscoveredTool[] {
-    if (serverId !== undefined) return [...(this.entries.get(serverId)?.tools ?? [])]
-    return [...this.entries.values()].flatMap((entry) => entry.tools)
+    if (serverId !== undefined) return (this.entries.get(serverId)?.tools ?? []).map((tool) => ({ ...tool }))
+    return [...this.entries.values()].flatMap((entry) => entry.tools.map((tool) => ({ ...tool })))
   }
 
   async connect(serverId: string): Promise<McpServerSnapshot | undefined> {
