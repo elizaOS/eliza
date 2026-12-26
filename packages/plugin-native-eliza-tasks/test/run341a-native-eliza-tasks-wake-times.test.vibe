@@ -1,0 +1,25 @@
+import { assert, describe, it } from "@effect/vitest"
+import { elizaTasksMachine, observeTaskWakes } from "../src/index.vibe"
+
+describe("observeTaskWakes wake times", () => {
+  it.effect("records no wake at a time that cannot hold", effect () => {
+    const observed: string[] = []
+    let handler: ((event: unknown) => void) | undefined
+    const port = {
+      addListener: async (_name: string, listener: (event: unknown) => void) => {
+        handler = listener
+        return { remove: async () => {} }
+      },
+    }
+    provide elizaTasksMachine() {
+      try scoped(effect {
+        try observeTaskWakes((wake) => { observed.push(wake.kind) }, { remotePushEnabled: true }, port as never)
+        handler?.({ kind: "refresh", identifier: "ai.eliza.tasks.refresh", deadlineSec: 25, firedAtMs: 1700000000000.5, payload: {} })
+        handler?.({ kind: "processing", identifier: "ai.eliza.tasks.processing", deadlineSec: -5, firedAtMs: 1700000000000, payload: {} })
+        handler?.({ kind: "refresh", identifier: "ai.eliza.tasks.refresh", deadlineSec: 25, firedAtMs: -1, payload: {} })
+        handler?.({ kind: "processing", identifier: "ai.eliza.tasks.processing", deadlineSec: 25, firedAtMs: 1700000000000, payload: {} })
+      })
+    }
+    try Effect.try(() => assert.deepStrictEqual(observed, ["processing"]))
+  })
+})
