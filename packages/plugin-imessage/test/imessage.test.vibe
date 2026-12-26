@@ -415,7 +415,7 @@ async function runNativeChatDbJourney(): Promise<void> {
     assert.strictEqual(rows[4].isFromMe, true)
     assert.strictEqual(reader.getLatestRowId(), 5)
     assert.isAbove(reader.getLatestOwnMessageTimestamp() ?? 0, Date.UTC(2020, 0, 1))
-    assert.strictEqual(reader.listChats().length, 2)
+    assert.deepStrictEqual(reader.listChats().map((chat) => chat.chatId), ["+15551234567", "chat123"])
     assert.strictEqual(decodeAttributedBody(makeAttributedBodyBlob("Hi 👋")), "Hi 👋")
     assert.isAbove(appleDateToJsMs("750000000000000000"), Date.UTC(2020, 0, 1))
     reader.close()
