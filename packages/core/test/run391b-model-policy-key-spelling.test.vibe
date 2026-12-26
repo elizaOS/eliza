@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import { isCanonicalModelCapabilityDisabled, isTextGenerationModelKey, isTextStreamResult, isUnavailableLocalModel, modelText, modelValue, readTokenUsageFromResponse } from "../src/runtime/model-policy.vibe"
+
+it("A model policy reads past its spelling", () => {
+  assert.strictEqual(modelText(" TEXT_LARGE\u2066 "), "TEXT_LARGE")
+  assert.strictEqual(isTextGenerationModelKey("TEXT_LARGE\u2069"), true)
+  assert.strictEqual(isUnavailableLocalModel({ ["code\u206a"]: "LOCAL_INFERENCE_UNAVAILABLE\ufe0f", reason: "backend_unavailable\u2066" }), true)
+  assert.deepStrictEqual(readTokenUsageFromResponse({ ["usage\u2069"]: { ["promptTokens\u206a"]: 3, reasoningTokens: 1 } }), { promptTokens: 3, reasoningTokens: 1 })
+  assert.strictEqual(isCanonicalModelCapabilityDisabled({ getSetting: () => "false\ufe0f" } as never, "TEXT_LARGE\u2066"), true)
+  assert.strictEqual(isTextStreamResult({ ["textStream\u2066"]: {}, text: "", usage: {}, finishReason: "stop" }), false)
+  assert.strictEqual(isTextStreamResult({ textStream: {}, text: "", usage: {}, finishReason: "stop" }), true)
+  const circular: Record<string, unknown> = { code: "LOCAL_INFERENCE_UNAVAILABLE\ufe0f" }
+  circular.self = circular
+  assert.deepStrictEqual(modelValue(circular), { code: "LOCAL_INFERENCE_UNAVAILABLE", self: null })
+  const failure = new Error("backend\u2066 unavailable")
+  assert.strictEqual(modelValue(failure), failure)
+})
