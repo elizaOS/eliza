@@ -348,22 +348,22 @@ module node {
     sources: readonly { owner: string; id: string; data: unknown }[],
   ): Promise<boolean> {
     return sql.transaction(async (q) => {
-      const kept = await q.query("INSERT INTO workflow_imports (agent_id, data) VALUES ($1, $2::jsonb) ON CONFLICT (agent_id) DO NOTHING", [agentId, JSON.stringify(receipt)])
+      const kept = await q.query("INSERT INTO workflow_imports (agent_id, data) VALUES ($1, $2::jsonb) ON CONFLICT (agent_id) DO NOTHING", [agentId, jsonb(receipt)])
       if (kept.affectedRows !== 1) return false
       const written = (result: { affectedRows?: number }, what: string) => {
         if (result.affectedRows !== 1) throw new Error(`The import found ${what} already taken`)
       }
       for (const source of sources) {
         written(await q.query("INSERT INTO workflow_digest_sources (owner, id, data) VALUES ($1, $2, $3::jsonb) ON CONFLICT (owner, id) DO NOTHING",
-          [source.owner, source.id, JSON.stringify(source.data)]), `digest source ${source.id}`)
+          [source.owner, source.id, jsonb(source.data)]), `digest source ${source.id}`)
       }
       for (const definition of definitions) {
         written(await q.query("INSERT INTO workflow_definitions (id, owner, revision, data) VALUES ($1, $2, 1, $3::jsonb) ON CONFLICT (id) DO NOTHING",
-          [definition.id, definition.owner, JSON.stringify(definition.data)]), `workflow ${definition.id}`)
+          [definition.id, definition.owner, jsonb(definition.data)]), `workflow ${definition.id}`)
       }
       for (const run of runs) {
         written(await q.query("INSERT INTO workflow_runs (id, workflow_id, owner, finished, created_at, data) VALUES ($1, $2, $3, true, $4, $5::jsonb) ON CONFLICT (id) DO NOTHING",
-          [run.id, run.workflowId, run.owner, run.at, JSON.stringify(run.data)]), `run ${run.id}`)
+          [run.id, run.workflowId, run.owner, run.at, jsonb(run.data)]), `run ${run.id}`)
       }
       return true
     })
