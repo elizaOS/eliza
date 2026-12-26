@@ -209,6 +209,7 @@ export class DiscordVoiceTargetRegistry {
 
 export class DiscordVoiceTargetAudioSink implements IDiscordAudioSink {
   private status: DiscordAudioSinkStatus = "idle"
+  private activeLane: DiscordAudioLane | null = null
   private playSeq = 0
 
   constructor(
@@ -231,6 +232,7 @@ export class DiscordVoiceTargetAudioSink implements IDiscordAudioSink {
       throw new Error(`Voice audio lane "${lane}" cannot preempt active playback on ${this.targetId}.`)
     }
     this.status = "playing"
+    this.activeLane = lane
     this.playSeq += 1
     const id = `${this.targetId}:play:${this.playSeq}`
     return {
@@ -242,9 +244,11 @@ export class DiscordVoiceTargetAudioSink implements IDiscordAudioSink {
     }
   }
 
-  async stop(_lane?: DiscordAudioLane): Promise<void> {
+  async stop(lane?: DiscordAudioLane): Promise<void> {
+    if (lane !== undefined && lane !== this.activeLane) return
     const key = `${this.guildId}:${this.channelId}`
     this.registry.stepMachine(key, { type: "stopPlayback", account: this.accountId })
+    this.activeLane = null
     this.status = "stopped"
   }
 }
