@@ -269,28 +269,50 @@ export function lineReader(onLine: (line: string) => void, options: { maxLength?
   return (chunk) => {
     if (overflowed) return;
     pending += typeof chunk === "string" ? chunk : decoder.write(chunk);
-    let offset = 0;
-    let newline = pending.indexOf("\n", offset);
+    // Scan by offset and slice the remainder once, so a chunk of many small
+    // lines stays linear instead of copying the suffix for every line.
+    let start = 0;
+    let handlerError: unknown;
+    let handlerThrew = false;
+    let overflowError: Error | undefined;
+    let newline = pending.indexOf("\n", start);
     while (newline >= 0) {
-      if (newline - offset > maxLength) {
-        overflowed = true;
-        pending = "";
-        const error = new Error(`wire line exceeds ${maxLength} character limit`);
-        if (options.onOverflow) { options.onOverflow(error); return; }
-        throw error;
+      if (newline - start > maxLength) {
+        overflowError = new Error(`wire line exceeds ${maxLength} character limit`);
+        break;
       }
-      const line = pending.slice(offset, newline);
-      offset = newline + 1;
-      if (line.trim()) onLine(line);
-      newline = pending.indexOf("\n", offset);
+      const line = pending.slice(start, newline);
+      // Consume the line before handing it over: a handler that throws must
+      // not leave it, and every line before it in this chunk, to be replayed
+      // when the next chunk arrives. Lines after it in this chunk are still
+      // delivered now, not held until another chunk happens to arrive; the
+      // first handler error is rethrown once the chunk is drained.
+      start = newline + 1;
+      if (line.trim()) {
+        try { onLine(line); } catch (error) {
+          if (!handlerThrew) { handlerThrew = true; handlerError = error; }
+        }
+      }
+      newline = pending.indexOf("\n", start);
     }
-    if (offset > 0) pending = pending.slice(offset);
+    if (overflowError) {
+      overflowed = true;
+      pending = "";
+      if (options.onOverflow) options.onOverflow(overflowError);
+      if (handlerThrew) throw handlerError;
+      if (!options.onOverflow) throw overflowError;
+      return;
+    }
+    pending = pending.slice(start);
     if (pending.length > maxLength) {
       overflowed = true;
       pending = "";
       const error = new Error(`wire line exceeds ${maxLength} character limit`);
-      if (options.onOverflow) { options.onOverflow(error); return; }
-      throw error;
+      if (options.onOverflow) options.onOverflow(error);
+      if (handlerThrew) throw handlerError;
+      if (!options.onOverflow) throw error;
+      return;
     }
+    if (handlerThrew) throw handlerError;
   };
 }
