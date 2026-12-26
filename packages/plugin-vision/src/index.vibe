@@ -1,6 +1,7 @@
 // spec/vision/index.md, "Story: Control which of my visual sources the assistant can use"; spec/vision/index.md, "Returning a grounded screen description excludes unrequested images"; spec/vision/index.md, "VISION captures a still, reads the screen or describes a scene"; spec/vision/index.md, "Story: Name and track an observed subject with current evidence"
 import { defineAction, ModelType, resolveCanonicalOwnerId, Service, serviceContractKey, serviceOf, validateUuid, type Handled, type IAgentRuntime, type Memory, type Plugin, type Refused } from "@elizaos/core"
 import type { MaybeFlag, MaybeText } from "../gen/core__actionInput.effect.vibe"
+import { readVisionCameraInput, readVisionModeWord } from "./config-words.vibe"
 import {
   Machine,
   machine,
@@ -242,17 +243,12 @@ function protectionService(runtime: IAgentRuntime): ScreenProtection | undefined
   return serviceOf(runtime, screenProtectionServiceKey) ?? undefined
 }
 
-function readSetting(runtime: IAgentRuntime, key: string): string {
-  const value = runtime.getSetting(key)
-  return typeof value === "string" ? value.trim() : ""
+function visionMode(runtime: IAgentRuntime): VisionMode {
+  return readVisionModeWord(runtime.getSetting("VISION_MODE"))
 }
 
-function visionMode(runtime: IAgentRuntime): VisionMode {
-  const mode = readSetting(runtime, "VISION_MODE")
-  if (mode === "camera") return "CameraOnly"
-  if (mode === "screen") return "ScreenOnly"
-  if (mode === "both") return "CameraAndScreen"
-  return "VisionOff"
+function visionCameraInput(runtime: IAgentRuntime): string {
+  return readVisionCameraInput(runtime.getSetting("VISION_CAMERA_INPUT"))
 }
 
 effect function screenIsProtected(runtime: IAgentRuntime) {
@@ -423,7 +419,7 @@ export class VisionService extends Service {
     }
     return effect {
       const mode = visionMode(runtime)
-      const camera = readSetting(runtime, "VISION_CAMERA_INPUT")
+      const camera = visionCameraInput(runtime)
       const cameraConnected = camera !== ""
       const protectedScreen = source === "ScreenSource" ? try screenIsProtected(runtime) : false
 
@@ -489,10 +485,10 @@ export class VisionService extends Service {
       }
 
       const latestProtected = source === "ScreenSource" ? (try screenIsProtected(runtime)) : false
-      if (mode !== visionMode(runtime) || camera !== readSetting(runtime, "VISION_CAMERA_INPUT") || latestProtected) {
+      if (mode !== visionMode(runtime) || camera !== visionCameraInput(runtime) || latestProtected) {
         (tryPromise(() => configure({
           mode: visionMode(runtime),
-          cameraConnected: readSetting(runtime, "VISION_CAMERA_INPUT") !== "",
+          cameraConnected: visionCameraInput(runtime) !== "",
           screenConnected,
           protectedScreen: latestProtected,
           revision: revision + 1,
@@ -539,10 +535,10 @@ export class VisionService extends Service {
       }
 
       const postProtected = source === "ScreenSource" ? (try screenIsProtected(runtime)) : false
-      if (mode !== visionMode(runtime) || camera !== readSetting(runtime, "VISION_CAMERA_INPUT") || postProtected) {
+      if (mode !== visionMode(runtime) || camera !== visionCameraInput(runtime) || postProtected) {
         (tryPromise(() => configure({
           mode: visionMode(runtime),
-          cameraConnected: readSetting(runtime, "VISION_CAMERA_INPUT") !== "",
+          cameraConnected: visionCameraInput(runtime) !== "",
           screenConnected,
           protectedScreen: postProtected,
           revision: revision + 1,
@@ -563,10 +559,10 @@ export class VisionService extends Service {
         })
         subjects = detected.filter((candidate) => subjectIsCurrent(snapshot, candidate))
         const detectorProtected = source === "ScreenSource" ? (try screenIsProtected(runtime)) : false
-        if (mode !== visionMode(runtime) || camera !== readSetting(runtime, "VISION_CAMERA_INPUT") || detectorProtected) {
+        if (mode !== visionMode(runtime) || camera !== visionCameraInput(runtime) || detectorProtected) {
           (tryPromise(() => configure({
             mode: visionMode(runtime),
-            cameraConnected: readSetting(runtime, "VISION_CAMERA_INPUT") !== "",
+            cameraConnected: visionCameraInput(runtime) !== "",
             screenConnected,
             protectedScreen: detectorProtected,
             revision: revision + 1,

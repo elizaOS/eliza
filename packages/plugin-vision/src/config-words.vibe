@@ -1,0 +1,92 @@
+// spec/vision/index.md, "Story: Control which of my visual sources the assistant can use"
+//
+// One reader for every word the vision settings are written with.
+// VISION_MODE was read by trimming only and matching the exact
+// lower-case spellings "camera", "screen" and "both", so a mode
+// written "Camera", "CAMERA_ONLY", "camera-only", quoted, fullwidth
+// or with zero-width characters silently left vision off.
+// VISION_CAMERA_INPUT was trimmed only, so a quoted device index was
+// handed to the capture provider with its quotes on, and a value
+// rendering as nothing (zero-width characters, an empty quote pair)
+// still counted as a connected camera. Words are folded for case,
+// camel-case humps, padding, separators, trailing stops and
+// fullwidth spellings before the table lookup; invisible characters
+// neither hide a word nor invent one. Only a word naming a source
+// turns that source on: an off-side word, an unknown word and a
+// blank value all leave vision off, exactly as before.
+
+export type VisionModeWord =
+  | "CameraOnly"
+  | "ScreenOnly"
+  | "CameraAndScreen"
+  | "VisionOff"
+
+function cleanWord(value: string): string {
+  const unquoted = value
+    .normalize("NFKC")
+    .replace(/\p{Cf}/gu, "")
+    .trim()
+  const pair = unquoted.length >= 2
+    && ((unquoted.startsWith("\"") && unquoted.endsWith("\""))
+      || (unquoted.startsWith("'") && unquoted.endsWith("'"))
+      || (unquoted.startsWith("`") && unquoted.endsWith("`")))
+  return (pair ? unquoted.slice(1, -1) : unquoted).trim()
+}
+
+function foldWord(value: string): string {
+  return cleanWord(value)
+    .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1 $2")
+    .toLowerCase()
+    .replace(/[-_\s'/+.!?]+/gu, "")
+}
+
+// One table for every VISION_MODE word, keyed by its folded spelling:
+// "camera", "Camera", "camera-only", "CameraOnly" and "CAMERA_ONLY"
+// all fold to a key naming the same source. The off side names every
+// spelling of off, and anything outside the table is off too, so no
+// unrecognised word ever turns a visual source on.
+const MODE_WORDS: Readonly<Record<string, VisionModeWord>> = {
+  camera: "CameraOnly",
+  cameraonly: "CameraOnly",
+  cam: "CameraOnly",
+  webcam: "CameraOnly",
+  screen: "ScreenOnly",
+  screenonly: "ScreenOnly",
+  display: "ScreenOnly",
+  desktop: "ScreenOnly",
+  screencapture: "ScreenOnly",
+  both: "CameraAndScreen",
+  cameraandscreen: "CameraAndScreen",
+  screenandcamera: "CameraAndScreen",
+  camerascreen: "CameraAndScreen",
+  screencamera: "CameraAndScreen",
+  // "all" names no source, so it is not a key here: like every other
+  // unrecognised word it leaves vision off rather than widening consent
+  // to both sources from a scope word.
+  off: "VisionOff",
+  none: "VisionOff",
+  disabled: "VisionOff",
+  disable: "VisionOff",
+  false: "VisionOff",
+  no: "VisionOff",
+  "0": "VisionOff",
+}
+
+export function readVisionModeWord(value: unknown): VisionModeWord {
+  if (typeof value !== "string") return "VisionOff"
+  const folded = foldWord(value)
+  return folded.length > 0 && Object.hasOwn(MODE_WORDS, folded)
+    ? MODE_WORDS[folded]
+    : "VisionOff"
+}
+
+// The camera input a setting names: padding, invisible characters
+// and one surrounding quote pair are not part of the device name or
+// index, and a value rendering as nothing names no camera, so it
+// reads as unset instead of counting as a connected camera. The
+// name itself, its case and its inner spacing are kept as written.
+export function readVisionCameraInput(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return cleanWord(value)
+}
