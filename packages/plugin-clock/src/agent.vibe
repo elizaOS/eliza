@@ -73,8 +73,25 @@ function labelOf(label: MaybeText, fallback: string): string | undefined {
   return Option.isSome(Schema.decodeUnknownOption(ClockLabel)(label.given.trim())) ? label.given.trim() : undefined
 }
 
-const alarmLine = (alarm: Alarm) => `${hourMinute(alarm.hour, alarm.minute)}${alarm.label ? ` "${alarm.label}"` : ""} ${alarm.enabled ? alarm.phase.toLowerCase() : "off"}${alarm.missed ? ", missed" : ""} [${alarm.id}]`
-const timerLine = (timer: Timer, now: number) => `${timer.label || "Timer"}: ${duration(remainingAt(timer, now))} (${timer.status.toLowerCase()}) [${timer.id}]`
+// eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+const clockNameStrip = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu
+const clockName = (value: string) => value.replace(clockNameStrip, "").trim()
+// Labels keep ZWJ/ZWNJ and variation selectors (emoji sequences round-trip);
+// only controls, bidi embeddings/overrides/isolates and U+FEFF are stripped.
+const clockLabelStrip = /[\u0000-\u001f\u007f-\u009f\u061c\u202a-\u202e\u2066-\u2069\ufeff]/gu
+const clockLabel = (value: string) => value.replace(clockLabelStrip, "")
+
+const alarmLine = (alarm: Alarm) => {
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const phase = clockName(alarm.phase)
+  const label = clockLabel(alarm.label)
+  return `${hourMinute(alarm.hour, alarm.minute)}${label ? ` "${label}"` : ""} ${alarm.enabled ? phase.toLowerCase() : "off"}${alarm.missed ? ", missed" : ""} [${alarm.id}]`
+}
+const timerLine = (timer: Timer, now: number) => {
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const status = clockName(timer.status)
+  return `${clockLabel(timer.label) || "Timer"}: ${duration(remainingAt(timer, now))} (${status.toLowerCase()}) [${timer.id}]`
+}
 
 interface AlarmTarget {
   readonly id: MaybeInt

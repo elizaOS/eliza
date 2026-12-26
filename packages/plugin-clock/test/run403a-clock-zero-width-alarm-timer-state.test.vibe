@@ -1,0 +1,37 @@
+import { assert, describe, it } from "@effect/vitest"
+import { clockActions } from "../src/agent.vibe"
+
+describe("clock zero-width alarm and timer state", () => {
+  it.effect("lists each alarm and timer in the state their zero-width characters hide", effect () => {
+    const snapshot = {
+      now: 1700000000000, zone: "UTC",
+      alarms: { issued: 1, items: [
+        { id: 1, hour: 7, minute: 30, daysMask: 0, label: "Gym\u202e \u2764\ufe0f \ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67", enabled: true, phase: "Ring\u200b\u2066\u2069\u206a\ufe0fing", snoozeMinutes: 10, missed: false },
+        { id: 3, hour: 8, minute: 0, daysMask: 0, label: "\u202e\ufeff", enabled: true, phase: "idle", snoozeMinutes: 10, missed: false },
+      ] },
+      timers: { issued: 1, items: [{ id: 2, label: "Tea", status: "Run\u200bning", durationMs: 60000, remainingMs: 30000 }] },
+      world: { cities: [] },
+    }
+    const keeper = {
+      moment: () => ({ now: snapshot.now, zone: "UTC" }),
+      snapshot: effect () => snapshot,
+      alarm: effect () => snapshot,
+      timer: effect () => snapshot,
+      world: effect () => snapshot,
+      wake: () => {},
+      close: () => {},
+    }
+    const actions = clockActions(keeper as never)
+    const listed = try tryPromise(() => actions[0]!.handler({} as never, { content: { text: "" } } as never, undefined, {
+      parameters: { action: "list_alarms" },
+    } as never)) as { text?: string }
+    try Effect.try(() => {
+      assert.strictEqual(listed.text?.includes("ringing"), true)
+      assert.strictEqual(listed.text?.includes("running"), true)
+      assert.strictEqual(listed.text?.includes("\u202e"), false)
+      assert.strictEqual(listed.text?.includes("\u2764\ufe0f"), true)
+      assert.strictEqual(listed.text?.includes("\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67"), true)
+      assert.strictEqual(listed.text?.includes('""'), false)
+    })
+  })
+})
