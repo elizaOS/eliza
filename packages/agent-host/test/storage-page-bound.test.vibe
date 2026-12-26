@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedStorageEnd, boundedStorageOffset } from "../src/storage/index.vibe"
+
+it("NaN storage page bounds fall back to the defaults", () => {
+  assert.strictEqual(boundedStorageOffset(Number.NaN), 0)
+  assert.strictEqual(boundedStorageOffset(undefined), 0)
+  assert.strictEqual(boundedStorageOffset(5), 5)
+  assert.strictEqual(boundedStorageEnd(0, Number.NaN), undefined)
+  assert.strictEqual(boundedStorageEnd(5, 10), 15)
+})
