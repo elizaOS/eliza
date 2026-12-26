@@ -1,0 +1,85 @@
+// spec/agent/models/binding.md, "A tool call, a structured answer and the token use reach the caller as one result"
+import { assert, it } from "@effect/vitest"
+import { ModelType, type ActionResult, type GenerateTextResult } from "@elizaos/core"
+import type { AgentPlugin } from "../src/host/module.vibe"
+import { configurePlannerProfile } from "../src/conversation/planner-profile.vibe"
+import { answerJson, text, toolCalls } from "./support/cloud-fake.ts"
+import { ask, host, startCloudOwner } from "./support/kernel.vibe"
+import { conversation } from "./support/streaming.vibe"
+
+const pluginName = "@elizaos/plugin-lamp-fixture"
+
+it.live('A tool call with empty, blank, null, or omitted arguments runs as an empty object unless cut off by the output limit (spec/agent/models/binding.md, "A tool call, a structured answer and the token use reach the caller as one result")', effect () => {
+  const ran: unknown[] = []
+  const plugin: AgentPlugin = {
+    name: pluginName, description: "One action that takes nothing",
+    actions: [{
+      name: "LAMP_TOGGLE", description: "Toggle the lamp.", parameters: [], examples: [], similes: [],
+      validate: async () => true,
+      handler: async (_runtime, _message, _state, options): Promise<ActionResult> => {
+        ran.push(options?.parameters ?? {})
+        return { success: true, text: "The lamp is on." }
+      },
+    }],
+  }
+  const { cloud, agent } = try startCloudOwner(
+    { load: [pluginName], allowed: ["REPLY", "IGNORE", "NONE", "LAMP_TOGGLE"] },
+    { bundled: new Map([[pluginName, plugin]]) },
+  )
+  configurePlannerProfile(agent.agent.runtime, { useHostCues: true })
+  const { id } = try conversation(agent)
+
+  // 1. Streamed tool call with omitted arguments executes and replays as "{}"
+  const before = cloud.calls.length
+  try Effect.sync(() => cloud.script(toolCalls("", { name: "LAMP_TOGGLE", arguments: undefined }), text("[answer] The lamp is on.")))
+  const { status } = try ask(agent, { method: "POST", path: `/api/conversations/${id}/messages`, body: { text: "Toggle the lamp." } })
+  const sent = cloud.calls.slice(before).flatMap(({ body }) => (body as { messages?: readonly { tool_calls?: readonly { function: { arguments: string } }[] }[] }).messages ?? [])
+  const replayed = sent.flatMap(({ tool_calls: calls }) => (calls ?? []).map((call) => call.function.arguments))
+  try Effect.try(() => assert.deepStrictEqual({ status, ran: ran.splice(0).length, replayed }, { status: 200, ran: 1, replayed: ["{}"] }))
+
+  // 2. Non-streamed tool calls with "", whitespace, null, or omitted arguments decode as {}
+  const tools = [{ name: "LAMP_TOGGLE", description: "Toggle the lamp.", parameters: { type: "object", properties: {} } }]
+  try Effect.sync(() => cloud.route("POST", "/api/v1/chat/completions", answerJson({
+    choices: [{
+      message: {
+        role: "assistant",
+        content: null,
+        tool_calls: [
+          { id: "call-empty", type: "function", function: { name: "LAMP_TOGGLE", arguments: "" } },
+          { id: "call-blank", type: "function", function: { name: "LAMP_TOGGLE", arguments: "   " } },
+          { id: "call-null", type: "function", function: { name: "LAMP_TOGGLE", arguments: null } },
+          { id: "call-omit", type: "function", function: { name: "LAMP_TOGGLE" } },
+        ],
+      },
+      finish_reason: "tool_calls",
+    }],
+  })))
+  const decoded = try host("non-streamed empty args", () => agent.agent.runtime.useModel<typeof ModelType.TEXT_LARGE, string | GenerateTextResult>(ModelType.TEXT_LARGE, {
+    tools, toolChoice: "auto", messages: [{ role: "user", content: "Toggle the lamp." }],
+  }))
+  try Effect.try(() => assert.deepStrictEqual(
+    (decoded as GenerateTextResult).toolCalls,
+    [
+      { id: "call-empty", name: "LAMP_TOGGLE", arguments: {} },
+      { id: "call-blank", name: "LAMP_TOGGLE", arguments: {} },
+      { id: "call-null", name: "LAMP_TOGGLE", arguments: {} },
+      { id: "call-omit", name: "LAMP_TOGGLE", arguments: {} },
+    ],
+  ))
+
+  // 3. Output-limit cut-off keeps empty arguments as raw string so callers reject the truncated tool call
+  try Effect.sync(() => cloud.route("POST", "/api/v1/chat/completions", answerJson({
+    choices: [{
+      message: {
+        role: "assistant",
+        content: null,
+        tool_calls: [{ id: "call-cut", type: "function", function: { name: "LAMP_TOGGLE", arguments: "" } }],
+      },
+      finish_reason: "length",
+    }],
+  })))
+  const cutError = try host("cut empty args", () => agent.agent.runtime.useModel<typeof ModelType.TEXT_LARGE, string | GenerateTextResult>(ModelType.TEXT_LARGE, {
+    tools, toolChoice: "auto", messages: [{ role: "user", content: "Toggle the lamp." }],
+  }).then(() => undefined, (error: unknown) => error as { code?: string }))
+  try Effect.try(() => assert.strictEqual(cutError?.code, "MODEL_OUTPUT_INCOMPLETE"))
+}, 120_000)
