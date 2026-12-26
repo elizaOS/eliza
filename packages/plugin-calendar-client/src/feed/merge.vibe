@@ -138,6 +138,15 @@ function referenceOrder(reference: MergedSourceReference): string {
   return [reference.provider, reference.side, reference.grantId, reference.calendarId, reference.eventId].join("\u0000")
 }
 
+function pairingKey(event: CalendarEvent): string | undefined {
+  if (event.side !== "owner") return undefined
+  if (event.provider === "eliza") return JSON.stringify(["local", event.agentId, event.id, event.metadata.version])
+  if (event.provider === "google") {
+    return JSON.stringify(["remote", event.agentId, event.connectorAccountId, event.calendarId, event.externalId, event.metadata.etag])
+  }
+  return undefined
+}
+
 function pairings(events: readonly CalendarEvent[], links: readonly CalendarLinkRecord[]): ReadonlyMap<string, Pairing> {
   const paired = new Map<string, Pairing>()
   for (const record of links) {
@@ -155,20 +164,25 @@ function pairings(events: readonly CalendarEvent[], links: readonly CalendarLink
     }
     if (!canonicalMappingPairs(link)) continue
     const pairing = { link, remote: portableOccurrence(remote), pendingUpdate: link.dirtyUpdate }
-    paired.set(local.id, pairing)
-    paired.set(remote.id, pairing)
+    const localKey = pairingKey(local)
+    const remoteKey = pairingKey(remote)
+    if (localKey !== undefined) paired.set(localKey, pairing)
+    if (remoteKey !== undefined) paired.set(remoteKey, pairing)
   }
   return paired
 }
 
 export function mergeFeedEvents(components: readonly FeedComponent[], links: readonly CalendarLinkRecord[]): CalendarEvent[] {
   const paired = pairings(components.flatMap(({ feed }) => feed.events), links)
-  const linkedLocal = new Set(links.flatMap((link) => paired.has(link.localEventId) ? [link.localEventId] : []))
+  const linkedLocal = new Set(links.flatMap((link) => {
+    const key = JSON.stringify(["local", link.agentId, link.localEventId, link.localRevision])
+    return paired.get(key)?.link.linkKey === link.id ? [key] : []
+  }))
   const groups = new Map<string, Candidate[]>()
   for (const { calendar, feed } of components) {
     for (const raw of feed.events) {
       const candidate: Candidate = { event: withSource(raw, calendar), calendar }
-      const pairing = paired.get(raw.id)
+      const pairing = paired.get(pairingKey(candidate.event) ?? "")
       const group = calendarMergeGroup(pairing?.link ?? noLink, pairing?.remote ?? noOccurrence, portableOccurrence(candidate.event), exactSourceKey(candidate))
       const key = JSON.stringify([group.groupKind, group.firstIdentity, group.secondIdentity, group.allDay])
       const members = groups.get(key)
@@ -176,12 +190,12 @@ export function mergeFeedEvents(components: readonly FeedComponent[], links: rea
       else members.push(candidate)
     }
   }
-  const row = (candidate: Candidate): RankedCalendarRow => ({ linkedLocal: linkedLocal.has(candidate.event.id), rank: rankOf(candidate) })
+  const row = (candidate: Candidate): RankedCalendarRow => ({ linkedLocal: linkedLocal.has(pairingKey(candidate.event) ?? ""), rank: rankOf(candidate) })
   return [...groups.values()].map((group) => {
     const winner = group.slice(1).reduce((current, challenger) =>
       calendarChallengerWins(row(current), row(challenger), challenger.event.id.localeCompare(current.event.id) < 0) ? challenger : current, group[0])
-    const pairing = paired.get(winner.event.id)
-    const output = calendarMergeOutput(group.length, linkedLocal.has(winner.event.id), pairing?.pendingUpdate === true)
+    const pairing = paired.get(pairingKey(winner.event) ?? "")
+    const output = calendarMergeOutput(group.length, linkedLocal.has(pairingKey(winner.event) ?? ""), pairing?.pendingUpdate === true)
     if (!output.recordSources) return winner.event
     const conflictingFields = output.recordConflicts
       ? comparedFields.filter((field) => new Set(group.map(({ event }) => String(event[field]))).size > 1) : []
@@ -190,7 +204,7 @@ export function mergeFeedEvents(components: readonly FeedComponent[], links: rea
       metadata: {
         ...winner.event.metadata,
         deduplication: {
-          identityVersion: linkedLocal.has(winner.event.id) ? "linked-calendar" : "rfc5545-uid-recurrence-id-v2",
+          identityVersion: linkedLocal.has(pairingKey(winner.event) ?? "") ? "linked-calendar" : "rfc5545-uid-recurrence-id-v2",
           authoritativeSource: referenceOf(winner),
           sources: group.map(referenceOf).sort((left, right) => referenceOrder(left).localeCompare(referenceOrder(right))),
           conflictingFields,

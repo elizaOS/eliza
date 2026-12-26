@@ -1,0 +1,57 @@
+// spec/calendar/aggregateMerge.md, "Exact link revisions or portable occurrence identity determine which copies can share a row"
+import { assert, it } from "@effect/vitest"
+import { mergeFeedEvents, type CalendarLinkRecord, type FeedComponent } from "../src/feed/merge.vibe"
+import type { CalendarEvent, CalendarSummary } from "../src/model.vibe"
+
+function summary(overrides: Partial<CalendarSummary>): CalendarSummary {
+  return {
+    provider: "google", side: "owner", grantId: "grant", connectorAccountId: "owner@example.com", calendarId: "primary",
+    accountEmail: "owner@example.com", summary: "Calendar", description: null, primary: true, accessRole: "owner",
+    timeZone: "UTC", selected: true, includeInFeed: true, ...overrides,
+  }
+}
+
+function event(overrides: Partial<CalendarEvent>): CalendarEvent {
+  return {
+    id: "x", externalId: "x", agentId: "agent", provider: "eliza", side: "owner", calendarId: "local",
+    title: "Dentist", description: "", location: "", status: "confirmed",
+    startAt: "2030-03-04T09:00:00.000Z", endAt: "2030-03-04T10:00:00.000Z",
+    isAllDay: false, timezone: "UTC", htmlLink: null, conferenceLink: null, organizer: { self: true }, attendees: [],
+    metadata: { version: "v1" }, syncedAt: "2030-03-01T00:00:00.000Z", updatedAt: "2030-03-01T00:00:00.000Z",
+    ...overrides,
+  }
+}
+
+function component(calendar: CalendarSummary, events: readonly CalendarEvent[]): FeedComponent {
+  return {
+    calendar,
+    feed: {
+      calendarId: calendar.calendarId, events, source: "synced", state: "complete", sources: [],
+      timeMin: "2030-03-01T00:00:00.000Z", timeMax: "2030-03-31T00:00:00.000Z", syncedAt: "2030-03-01T00:00:00.000Z",
+    },
+  }
+}
+
+it("an unrelated event that reuses a linked local id keeps its own row", () => {
+  const local = event({})
+  const remote = event({
+    id: "y", externalId: "y", provider: "google", calendarId: "primary",
+    connectorAccountId: "owner@example.com", metadata: { etag: "e1" },
+  })
+  const unrelated = event({
+    provider: "microsoft", calendarId: "work", title: "Standup",
+    startAt: "2030-03-05T09:00:00.000Z", endAt: "2030-03-05T09:30:00.000Z", metadata: {},
+  })
+  const link: CalendarLinkRecord = {
+    id: "link-1", agentId: "agent", localEventId: "x", localRevision: "v1",
+    connectorAccountId: "owner@example.com", providerCalendarId: "primary",
+    providerEventId: "y", providerEtag: "e1", state: "clean", pendingOperation: null,
+  }
+  const merged = mergeFeedEvents([
+    component(summary({ provider: "eliza", calendarId: "local" }), [local]),
+    component(summary({}), [remote]),
+    component(summary({ provider: "microsoft", calendarId: "work" }), [unrelated]),
+  ], [link])
+  assert.strictEqual(merged.length, 2)
+  assert.deepStrictEqual(merged.map((row) => row.title).sort(), ["Dentist", "Standup"])
+})
