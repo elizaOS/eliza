@@ -87,6 +87,7 @@ it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart reco
             { id: ENTITY_1, agentId: AGENT_A, names: ["Ada Lovelace"] },
             { id: ENTITY_2, agentId: AGENT_A, names: ["Grace Hopper"] },
           ])
+          assert.deepStrictEqual((await adapter.getEntitiesByIds([ENTITY_2, ENTITY_1, ENTITY_2])).map((entity) => entity.id), [ENTITY_2, ENTITY_1, ENTITY_2])
           await adapter.createRoomParticipants([ENTITY_1, ENTITY_2], ROOM_1)
           assert.deepStrictEqual(await adapter.areRoomParticipants([{ roomId: ROOM_1, entityId: ENTITY_1 }]), [true])
           await adapter.updateParticipantUserStates([{ roomId: ROOM_1, entityId: ENTITY_1, state: "FOLLOWED" }])

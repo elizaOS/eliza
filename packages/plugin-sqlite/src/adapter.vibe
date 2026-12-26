@@ -170,10 +170,11 @@ module node {
 
     private selectJsonByIds<T>(table: string, ids: readonly Core.UUID[]): T[] {
       if (ids.length === 0) return []
-      return this.openDb()
-        .prepare(`SELECT data FROM ${table} WHERE id IN (${qMarks(ids.length)})`)
+      const rows = this.openDb()
+        .prepare(`SELECT id, data FROM ${table} WHERE id IN (${qMarks(ids.length)})`)
         .all(...ids)
-        .map((row) => decodeJson<T>(row.data))
+      const lookup = new Map<Core.UUID, T>(rows.map((row) => [String(row.id) as Core.UUID, decodeJson<T>(row.data)]))
+      return ids.map((id) => lookup.get(id)).filter((row): row is T => row !== undefined)
     }
 
     private deleteRowsByIds(table: string, ids: readonly Core.UUID[]): number {
