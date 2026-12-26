@@ -1,0 +1,35 @@
+// spec/files/reviewedOperations.md, "Trash owns a journal entry before moving the row"
+import { assert, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { FilesVolume } from "@elizaos/plugin-files-client"
+import { localVolume } from "../src/storage/local-volume.vibe"
+
+it.effect('a symlinked Trash root cannot move or erase files outside the volume (spec/files/reviewedOperations.md, "Trash owns a journal entry before moving the row")', effect () => {
+  provide NodeServices.layer {
+    const fs = try FileSystem.FileSystem
+    const path = try Path.Path
+    try scoped(effect {
+      const root = try fs.makeTempDirectoryScoped({ prefix: "files-volume-" })
+      const outside = try fs.makeTempDirectoryScoped({ prefix: "files-outside-" })
+      const at = (name: string) => path.join(root, name)
+      try fs.makeDirectory(at("Download"), { recursive: true })
+      try fs.writeFileString(at("Download/lease.pdf"), "lease")
+      try fs.symlink(outside, at(".Trash-files"))
+      provide localVolume(root) {
+        const volume = try FilesVolume
+        const trashed = try volume.trash({ paths: ["Download/lease.pdf"] })
+        const listed = try Effect.flip(volume.trashList())
+        const restored = try volume.restore(["00000000-0000-4000-8000-000000000000"])
+        const emptied = try volume.emptyTrash(["00000000-0000-4000-8000-000000000000"], true)
+        try Effect.try(() => {
+          assert.deepEqual(trashed, [{ path: "Download/lease.pdf", status: "failed" }])
+          assert.equal(listed.status, "unavailable")
+          assert.deepEqual(restored, [{ path: "00000000-0000-4000-8000-000000000000", status: "failed" }])
+          assert.equal(emptied, 0)
+        })
+      }
+      assert.equal(try fs.readFileString(at("Download/lease.pdf")), "lease")
+      assert.deepEqual(try fs.readDirectory(outside), [])
+    })
+  }
+})
