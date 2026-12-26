@@ -1,0 +1,34 @@
+import { assert, describe, it } from "@effect/vitest"
+import { TaskService } from "../src/services/task.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+
+const repeatId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" as UUID
+const onceId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" as UUID
+const tasks: Record<string, unknown> = {
+  [repeatId]: {
+    id: repeatId,
+    name: "repeat",
+    tags: ["queue", "repeat"],
+    metadata: { updatedAt: 1_000, updateInterval: 60_000, wakeAt: 5_000 },
+  },
+  [onceId]: { id: onceId, name: "once", tags: ["queue"], dueAt: 123_456, metadata: {} },
+}
+const runtime = {
+  agentId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+  adapter: { supportsAtomicTaskWake: true },
+  getTask: async (id: string) => tasks[id] ?? null,
+}
+
+describe("task status nextRunAt", () => {
+  it("reports the atomic wake time for a repeating task", async () => {
+    const service = new TaskService(runtime as never)
+    const status = await service.getTaskStatus(repeatId)
+    assert.strictEqual(status.nextRunAt, 5_000)
+  })
+
+  it("reports the due time for a one-shot task", async () => {
+    const service = new TaskService(runtime as never)
+    const status = await service.getTaskStatus(onceId)
+    assert.strictEqual(status.nextRunAt, 123_456)
+  })
+})
