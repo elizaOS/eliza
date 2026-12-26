@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { parseBrowserActivity } from "../src/manual-activity.vibe"
+
+const activity = (gapId: string) => ({ events: [], overflow: false, captureGap: true, gapIds: [gapId] })
+const admitted = (gapId: string) => parseBrowserActivity(activity(gapId)).record.gapIds[0]?.lowerHexOrHyphen
+
+it("a gap id of thirty-six hyphens or ungrouped hex is not a valid gap id", () => {
+  assert.strictEqual(admitted("123e4567-e89b-12d3-a456-426614174000"), true)
+  assert.strictEqual(admitted("-".repeat(36)), false)
+  assert.strictEqual(admitted("123e4567e89b12d3a4564266141740001234"), false)
+  assert.strictEqual(admitted("123e4567-e89b-12d3-a456-42661417400-"), false)
+})
