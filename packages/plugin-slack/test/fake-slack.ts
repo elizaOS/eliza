@@ -376,7 +376,11 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
         }
         case "conversations.replies": {
           if (!member) return reply(response, { ok: false, error: "channel_not_found" });
-          return answer({ messages: channel.messages.filter((message) => message.ts === fields.ts || message.thread_ts === fields.ts).sort((a, b) => compare(a.ts, b.ts)) });
+          const thread = channel.messages.filter((message) => message.ts === fields.ts || message.thread_ts === fields.ts).sort((a, b) => compare(a.ts, b.ts));
+          const offset = Number(fields.cursor ?? "0") || 0;
+          const size = Number(fields.limit ?? "100") || 100;
+          const page = thread.slice(offset, offset + size);
+          return answer({ messages: page, has_more: offset + size < thread.length, response_metadata: { next_cursor: offset + size < thread.length ? String(offset + size) : "" } });
         }
         case "conversations.mark": if (!member) return reply(response, { ok: false, error: "channel_not_found" }); channel.lastRead[user] = fields.ts ?? "0"; return answer({});
         case "conversations.open": {
