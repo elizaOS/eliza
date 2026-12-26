@@ -71,6 +71,10 @@ it.effect('Immediate location fixes enforce permission, coordinate bounds, and p
     permission: { location: "granted", accuracy: "precise" },
     reading: { kind: "fix", source: "fresh", coords: { ...freshCoords, latitude: 95 }, precise: true },
   })
+  const justPastPoleClient = makeFakeLocationClient({
+    permission: { location: "granted", accuracy: "precise" },
+    reading: { kind: "fix", source: "fresh", coords: { ...freshCoords, latitude: 90.0000004 }, precise: true },
+  })
   const approxClient = makeFakeLocationClient({
     permission: { location: "granted", accuracy: "approximate" },
     reading: { kind: "fix", source: "fresh", coords: freshCoords, precise: true },
@@ -79,17 +83,20 @@ it.effect('Immediate location fixes enforce permission, coordinate bounds, and p
   const cachedWithoutMaxAge = readCurrentDeviceLocation(cachedDeniedClient.client, { maxAge: 0 }) catch (error) => error instanceof NativeLocationRejected ? "rejected-cache" : "other"
   const cachedWithMaxAge = try readCurrentDeviceLocation(cachedDeniedClient.client, { maxAge: 5_000 })
   const outOfRange = readCurrentDeviceLocation(invalidCoordsClient.client) catch (error) => error instanceof NativeLocationRejected ? "rejected-coords" : "other"
+  const justPastPole = readCurrentDeviceLocation(justPastPoleClient.client) catch (error) => error instanceof NativeLocationRejected ? "rejected-pole" : "other"
   const approxFix = try readCurrentDeviceLocation(approxClient.client)
 
   try equal({
     cachedWithoutMaxAge,
     cachedAllowedKind: cachedWithMaxAge.kind,
     outOfRange,
+    justPastPole,
     approxPrecise: approxFix.kind === "fix" ? approxFix.precise : null,
   }, {
     cachedWithoutMaxAge: "rejected-cache",
     cachedAllowedKind: "fix",
     outOfRange: "rejected-coords",
+    justPastPole: "rejected-pole",
     approxPrecise: false,
   })
 })

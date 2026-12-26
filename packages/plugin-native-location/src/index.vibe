@@ -49,6 +49,12 @@ function toSpecGrant(access: ReturnType<typeof accessOf>): LocationGrant {
       : "NoLocation"
 }
 
+function rawCoordsValid(coords: LocationResult["coords"]): boolean {
+  return Number.isFinite(coords.latitude) && coords.latitude >= -90 && coords.latitude <= 90
+    && Number.isFinite(coords.longitude) && coords.longitude >= -180 && coords.longitude <= 180
+    && Number.isFinite(coords.accuracy) && coords.accuracy >= 0
+}
+
 function toSpecFix(coords: LocationResult["coords"], fromCache: boolean) {
   return {
     latitudeMillionths: Math.round(coords.latitude * 1000000),
@@ -99,7 +105,7 @@ export effect function readCurrentDeviceLocation(client: LocationClient, options
   const nowMs = try Clock.currentTimeMillis
   const maxAgeMs = options?.maxAge ?? 0
   const fix = toSpecFix(reading.coords, reading.source === "cached")
-  if (!Number.isSafeInteger(fix.latitudeMillionths) || !Number.isSafeInteger(fix.longitudeMillionths) ||
+  if (!rawCoordsValid(reading.coords) || !Number.isSafeInteger(fix.latitudeMillionths) || !Number.isSafeInteger(fix.longitudeMillionths) ||
       !Number.isSafeInteger(fix.accuracyMm) || !Number.isSafeInteger(fix.measuredAtMs) ||
       !Number.isSafeInteger(maxAgeMs) || !mayUseLocation(grant, fix, nowMs, maxAgeMs)) {
     throw new NativeLocationRejected()
@@ -140,7 +146,7 @@ export effect function watchDeviceLocation(
       const nowMs = runSync(Clock.currentTimeMillis)
       const fix = toSpecFix(update.coords, update.cached)
       if (!mayPublishWatch(current, watchId, grant)) return
-      if (!Number.isSafeInteger(fix.latitudeMillionths) || !Number.isSafeInteger(fix.longitudeMillionths) ||
+      if (!rawCoordsValid(update.coords) || !Number.isSafeInteger(fix.latitudeMillionths) || !Number.isSafeInteger(fix.longitudeMillionths) ||
           !Number.isSafeInteger(fix.accuracyMm) || !Number.isSafeInteger(fix.measuredAtMs) ||
           !Number.isSafeInteger(maxAgeMs) || !mayUseLocation(grant, fix, nowMs, maxAgeMs)) return
       onFix(update, current)
