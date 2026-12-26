@@ -1,5 +1,20 @@
 // spec/core/journey.md, "A turn composes the existing machines without a second state store"
 
+// eslint-disable-next-line no-control-regex
+export function ownedMachineText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+function ownedMachineMember(machine: object, name: string): unknown {
+  if (name in machine) return Reflect.get(machine, name)
+  for (let level: object | null = machine; level !== null; level = Object.getPrototypeOf(level)) {
+    for (const key of Object.getOwnPropertyNames(level)) {
+      if (ownedMachineText(key) === name) return Reflect.get(machine, key)
+    }
+  }
+  return undefined
+}
+
 export interface MachineShape<S, E, Out, Refused> {
   get(): S!!
   send(event: E): Out!Refused
@@ -12,10 +27,12 @@ export interface Owned<S, E, Out, Refused, P> {
 
 export effect function own<S, E, Out, Refused, P>(machine: MachineShape<S, E, Out, Refused>, payload: P): Owned<S, E, Out, Refused, P>!! {
   const held = try SynchronizedRef.make(payload)
+  const get = () => ownedMachineMember(machine, "get") as (this: unknown) => S!!
+  const send = () => ownedMachineMember(machine, "send") as (this: unknown, event: E) => Out!Refused
   return {
     read: <A>(view: (state: S, payload: P) => A) =>
-      SynchronizedRef.modifyEffect(held, effect (current: P) => [view(try machine.get(), current), current] as const),
+      SynchronizedRef.modifyEffect(held, effect (current: P) => [view(try get().call(machine), current), current] as const),
     step: <A>(event: E, settle: (payload: P, out: Out) => readonly [A, P]) =>
-      SynchronizedRef.modifyEffect(held, effect (current: P) => settle(current, try machine.send(event)))
+      SynchronizedRef.modifyEffect(held, effect (current: P) => settle(current, try send().call(machine, event)))
   }
 }
