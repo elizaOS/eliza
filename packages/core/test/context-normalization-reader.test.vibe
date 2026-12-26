@@ -1,0 +1,90 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"; spec/core/contexts.md, "The first-party contexts are one closed list"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  CONTEXT_ALIASES,
+  expandContextAliases,
+  FIRST_PARTY_CONTEXT_IDS,
+  normalizeContextId,
+  normalizeContextList,
+} from "../src/runtime/context-normalization.vibe"
+
+const posing = (value: unknown): never => value as never
+
+describe("context normalization shared reader", () => {
+  it("keeps genuine context words, aliases and lists exactly as a positive control", () => {
+    assert.strictEqual(normalizeContextId(" Finance "), "finance")
+    assert.strictEqual(normalizeContextId("owner-private"), "owner_private")
+    assert.strictEqual(normalizeContextId("web 3"), "web_3")
+    assert.strictEqual(normalizeContextId(""), "")
+    assert.deepEqual(expandContextAliases(posing("Money")), [
+      "finance",
+      "wallet",
+      "crypto",
+    ])
+    assert.deepEqual(expandContextAliases(posing("crypto")), ["crypto"])
+    assert.deepEqual(
+      normalizeContextList(posing(["money", "finance", "web-3", "MONEY"])),
+      ["finance", "wallet", "crypto", "web_3"],
+    )
+    assert.deepEqual(normalizeContextList(undefined), [])
+    assert.deepEqual(normalizeContextList(posing([""])), [""])
+    assert.isTrue(FIRST_PARTY_CONTEXT_IDS.length > 0)
+  })
+
+  it("reads a context word only as a genuine string", () => {
+    for (const bad of [null, undefined, 42, true, {}, [], new String("money")]) {
+      assert.strictEqual(normalizeContextId(posing(bad)), "")
+      assert.deepEqual(expandContextAliases(posing(bad)), [])
+    }
+    assert.strictEqual(
+      normalizeContextId(posing({ toString: () => "money" })),
+      "",
+    )
+  })
+
+  it("reads a context list only as a genuine list of own data words", () => {
+    assert.deepEqual(normalizeContextList(posing("money")), [])
+    assert.deepEqual(normalizeContextList(posing({ 0: "money", length: 1 })), [])
+    assert.deepEqual(
+      normalizeContextList(posing([null, 42, new String("money"), "finance"])),
+      ["finance"],
+    )
+    let hit = false
+    const accessor: unknown[] = []
+    Object.defineProperty(accessor, "0", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        hit = true
+        return "money"
+      },
+    })
+    accessor.length = 1
+    assert.deepEqual(normalizeContextList(posing(accessor)), [])
+    assert.isFalse(hit)
+    const inherited: unknown[] = []
+    inherited.length = 1
+    Object.setPrototypeOf(
+      inherited,
+      Object.assign(Object.create(Array.prototype), { 0: "money" }),
+    )
+    assert.deepEqual(normalizeContextList(posing(inherited)), [])
+    const sparse: unknown[] = []
+    sparse.length = 2
+    sparse[1] = "finance"
+    assert.deepEqual(normalizeContextList(posing(sparse)), ["finance"])
+  })
+
+  it("hands out alias copies and keeps the shared tables frozen", () => {
+    const expanded = expandContextAliases(posing("money"))
+    expanded.push(posing("evil"))
+    assert.deepEqual(expandContextAliases(posing("money")), [
+      "finance",
+      "wallet",
+      "crypto",
+    ])
+    assert.isTrue(Object.isFrozen(CONTEXT_ALIASES))
+    assert.isTrue(Object.isFrozen(CONTEXT_ALIASES.money))
+    assert.isTrue(Object.isFrozen(FIRST_PARTY_CONTEXT_IDS))
+  })
+})
