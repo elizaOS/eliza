@@ -953,6 +953,11 @@ it.effect('The owner\'s stated zone runs their clock, a trip overrides it only d
     const offset = try stateOwnerZone("+07:00")
     const badOffset = try stateOwnerZone("+07:60")
     try equal([offset, badOffset.changed, try ownerCalendarZone(), normalizeClockTimeZone("-05:30"), normalizeClockTimeZone("+07:60")], [{ changed: true, zone: "+07:00" }, false, "+07:00", "-05:30", undefined])
+    const spelled = try stateOwnerZone("Pacific Standard Time")
+    const spelledDaylight = try stateOwnerZone("Eastern Daylight Time")
+    const spelledBare = try stateOwnerZone("Central Standard")
+    const spelledUnknown = try stateOwnerZone("Pacific Coffee Time")
+    try equal([spelled, spelledDaylight, spelledBare, spelledUnknown.changed, try ownerCalendarZone()], [{ changed: true, zone: "America/Los_Angeles" }, { changed: true, zone: "America/New_York" }, { changed: true, zone: "America/Chicago" }, false, "America/Chicago"])
   }
 })
 

@@ -25,7 +25,7 @@ const aliases: Readonly<Record<string, string>> = {
 }
 
 export function resolveZone(named: string): string | undefined {
-  const plain = named.trim().replace(/[.,!;]+$/u, "").replace(/\s+time$/iu, "").trim()
+  const plain = named.trim().replace(/[.,!;]+$/u, "").replace(/\s+(?:standard|daylight)(?:\s+time(?:\s+zone)?)?$/iu, "").replace(/\s+time(?:\s+zone)?$/iu, "").trim()
   if (plain === "" || plain.length > 64) return undefined
   const alias = plain.toLowerCase()
   if (Object.hasOwn(aliases, alias)) return aliases[alias]
