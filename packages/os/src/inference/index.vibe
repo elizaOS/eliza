@@ -202,12 +202,17 @@ function decodePiiSpans(text: string, wireSpans: readonly (typeof PiiWireSpan.Ty
   for (const span of wireSpans) {
     const start = offsets.get(span.startByte)
     const end = offsets.get(span.endByte)
-    if (start === undefined || end === undefined || end <= start || !Number.isFinite(span.score) || !span.kind.trim()) return undefined
+    if (start === undefined || end === undefined || end <= start || !Number.isFinite(span.score) || span.score < 0 || span.score > 1 || !span.kind.trim()) return undefined
     const slice = text.slice(start, end)
     if (slice !== span.value) return undefined
     spans.push({ kind: span.kind, value: slice, start, end, score: span.score })
   }
   return spans
+}
+
+function admittedRouteScores(scores: readonly number[] | undefined): readonly number[] | undefined | null {
+  if (scores === undefined) return undefined
+  return scores.every((score) => Number.isFinite(score) && score >= 0 && score <= 1) ? scores : null
 }
 
 effect function synthesized(socket: string, text: string) {
@@ -265,10 +270,11 @@ export function androidInferenceEngine(socket: string): AndroidInferenceEngine.S
       ...(request.mode === undefined ? {} : { mode: request.mode }),
     }, PiiReply)
     const spans = decodePiiSpans(request.text, reply.spans)
-    if (spans === undefined) throw new EngineFailed({ capability: "pii", reason: "the inference host returned an invalid PII span" })
+    const routeScores = admittedRouteScores(reply.routeScores)
+    if (spans === undefined || routeScores === null) throw new EngineFailed({ capability: "pii", reason: "the inference host returned an invalid PII span" })
     return {
       routed: reply.routed,
-      ...(reply.routeScores === undefined ? {} : { routeScores: reply.routeScores }),
+      ...(routeScores === undefined ? {} : { routeScores }),
       spans,
     }
   }
@@ -339,10 +345,11 @@ export function androidInferenceEngine(socket: string): AndroidInferenceEngine.S
         for (let i = 0; i < chunk.length; i += 1) {
           const item = reply.results[i]
           const spans = decodePiiSpans(chunk[i], item.spans)
-          if (spans === undefined) throw new EngineFailed({ capability: "pii", reason: "the inference host returned an invalid PII span" })
+          const routeScores = admittedRouteScores(item.routeScores)
+          if (spans === undefined || routeScores === null) throw new EngineFailed({ capability: "pii", reason: "the inference host returned an invalid PII span" })
           allResults.push({
             routed: item.routed,
-            ...(item.routeScores === undefined ? {} : { routeScores: item.routeScores }),
+            ...(routeScores === undefined ? {} : { routeScores }),
             spans,
           })
         }
