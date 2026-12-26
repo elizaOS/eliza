@@ -323,6 +323,12 @@ describe('Name and track an observed subject with current evidence (spec/vision/
     const linuxCam = resolveCaptureCommand("linux", "CameraSource", "/dev/video0", "/tmp/a.png")
     assert.deepStrictEqual(linuxCam, { bin: "ffmpeg", args: ["-nostdin", "-f", "v4l2", "-i", "/dev/video0", "-frames:v", "1", "/tmp/a.png"] })
 
+    const linuxCamIndex = resolveCaptureCommand("linux", "CameraSource", "0", "/tmp/a.png")
+    assert.deepStrictEqual(linuxCamIndex, { bin: "ffmpeg", args: ["-nostdin", "-f", "v4l2", "-i", "/dev/video0", "-frames:v", "1", "/tmp/a.png"] })
+
+    const linuxCamNamed = resolveCaptureCommand("linux", "CameraSource", "video1", "/tmp/a.png")
+    assert.deepStrictEqual(linuxCamNamed, { bin: "ffmpeg", args: ["-nostdin", "-f", "v4l2", "-i", "/dev/video1", "-frames:v", "1", "/tmp/a.png"] })
+
     const winScreen = resolveCaptureCommand("win32", "ScreenSource", "Integrated Webcam", "C:\\tmp\\cap.png", {
       windowsScreenTool: { bin: "ffmpeg.exe", args: (f) => ["-nostdin", "-f", "gdigrab", "-i", "desktop", "-frames:v", "1", f] },
     })
