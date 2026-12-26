@@ -1359,6 +1359,13 @@ it.effect('Backend routing, Pi credential isolation, multi-lane waves, real git 
   const dagValid = validateLaneDependencyGraph(plan.lanes)
   const lane2Collision = laneReadiness(plan.lanes[1]!, new Set(), [plan.lanes[0]!])
   const lane3Waiting = laneReadiness(plan.lanes[2]!, new Set(), [plan.lanes[0]!])
+  const scopedPlan = createDeterministicLanePlan({
+    parts: ["Refactor packages/@repo/ui", "Update packages/@repo/ui/src/button.tsx", "Add packages/@repo/design-system/src/button.tsx"],
+    maxParallel: 2,
+  })
+  const scopedScopes = scopedPlan.lanes.map((lane) => lane.scopePaths)
+  const scopedCollision = laneReadiness(scopedPlan.lanes[1]!, new Set(), [scopedPlan.lanes[0]!])
+  const scopedSiblingReady = laneReadiness(scopedPlan.lanes[2]!, new Set(), [scopedPlan.lanes[0]!])
   const waves = new WaveSupervisor()
   const large = waves.openWave("wide", { maxParallel: 8, totalLanes: 8, budgetCapCents: 100 })
   let lastSpend = 0
@@ -1587,6 +1594,9 @@ it.effect('Backend routing, Pi credential isolation, multi-lane waves, real git 
     assert.strictEqual(dagValid.valid, true)
     assert.strictEqual(lane2Collision, "LaneScopeCollision")
     assert.strictEqual(lane3Waiting, "LaneWaitingDeps")
+    assert.deepStrictEqual(scopedScopes, [["packages/@repo/ui"], ["packages/@repo/ui/src/button.tsx"], ["packages/@repo/design-system/src/button.tsx"]])
+    assert.strictEqual(scopedCollision, "LaneScopeCollision")
+    assert.strictEqual(scopedSiblingReady, "LaneReady")
     assert.strictEqual(w1.activeLanes, 1)
     assert.strictEqual(w2.activeLanes, 2)
     assert.deepStrictEqual(changeSet.changedFiles, ["feature.ts"])
