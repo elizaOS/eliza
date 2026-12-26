@@ -7,7 +7,9 @@ function choiceLabelText(value: string): string {
 }
 
 function safeChoiceId(value: string): string {
-  return value.replace(/[^A-Za-z0-9._:-]/gu, "")
+  return [...value]
+    .map((char) => /[A-Za-z0-9._:-]/.test(char) ? char : `%${char.codePointAt(0)!.toString(16).toUpperCase().padStart(6, "0")}`)
+    .join("")
 }
 
 export function appendInboxDraftChoiceMarker(text: string, entryId: string): string {
@@ -20,7 +22,7 @@ inbox archive ${id}=Archive
 }
 
 export function appendInboxTriageChoiceMarkers(text: string, entries: readonly TriageEntry[], maxEntries = 8): string {
-  const bounded = entries.slice(0, maxEntries)
+  const bounded = entries.slice(0, Math.max(0, Math.floor(maxEntries)))
   if (bounded.length === 0) return text
   const blocks = bounded.map((entry) => {
     const id = safeChoiceId(entry.id)

@@ -1,0 +1,41 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
+import { assert, it } from "@effect/vitest"
+import { appendInboxTriageChoiceMarkers } from "../src/agent/choice-markers.vibe"
+import type { TriageEntry } from "../src/inbox/types.vibe"
+
+const entry = (id: string): TriageEntry => ({
+  id,
+  agentId: "agent",
+  source: "gmail",
+  sourceRoomId: null,
+  sourceEntityId: null,
+  sourceMessageId: null,
+  channelName: "inbox",
+  channelType: "dm",
+  deepLink: null,
+  classification: "needs_reply",
+  urgency: "medium",
+  confidence: 1,
+  snippet: "hi",
+  senderName: "Sender",
+  threadContext: null,
+  triageReasoning: null,
+  suggestedResponse: null,
+  draftResponse: null,
+  autoReplied: false,
+  snoozedUntil: null,
+  resolved: false,
+  resolvedAt: null,
+  createdAt: "2026-12-18T00:00:00.000Z",
+  updatedAt: "2026-12-18T00:00:00.000Z",
+})
+
+it.effect("a negative marker bound marks nothing, and sanitized ids cannot collide", () =>
+  effect {
+    const entries = [entry("a/b"), entry("ab"), entry("///")]
+    assert.strictEqual(appendInboxTriageChoiceMarkers("text", entries, -1), "text")
+    const marked = appendInboxTriageChoiceMarkers("text", entries)
+    assert.include(marked, "[CHOICE:inbox-thread-a%00002Fb id=a%00002Fb]")
+    assert.include(marked, "[CHOICE:inbox-thread-ab id=ab]")
+    assert.include(marked, "[CHOICE:inbox-thread-%00002F%00002F%00002F id=%00002F%00002F%00002F]")
+  })
