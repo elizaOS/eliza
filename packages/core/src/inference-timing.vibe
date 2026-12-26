@@ -290,6 +290,10 @@ module edge {
   } from "./inference-timing.vibe"
   import { INFERENCE_TRACE_ID_PATTERN, mintInferenceTraceId } from "./inference-trace.vibe"
 
+    export function boundedMaxSpans(value: number | undefined, fallback: number): number {
+    return value !== undefined && Number.isFinite(value) ? value : fallback
+  }
+
   const DEFAULT_MAX_SPANS = 512
 
   export class InferenceTurnTimer {
@@ -338,7 +342,7 @@ module edge {
       this.label = args.label
       this.roomId = args.roomId ?? null
       this.t0EpochMs = args.t0EpochMs ?? Date.now()
-      this.maxSpans = Math.max(1, args.maxSpans ?? DEFAULT_MAX_SPANS)
+      this.maxSpans = Math.max(1, boundedMaxSpans(args.maxSpans, DEFAULT_MAX_SPANS))
     }
 
     /** @throws {never} */
@@ -461,8 +465,8 @@ module edge {
     return runDetached(timeInferenceSpan<T>(name, fn, meta))
   }
 }
-import { InferenceTurnTimer, timeInferenceSpanPromise } from edge
-export { InferenceTurnTimer, timeInferenceSpanPromise }
+import { InferenceTurnTimer, boundedMaxSpans, timeInferenceSpanPromise } from edge
+export { InferenceTurnTimer, boundedMaxSpans, timeInferenceSpanPromise }
 
 let manager: AsyncContextManager<InferenceTurnTimer | undefined> | null = null
 function getManager(): AsyncContextManager<InferenceTurnTimer | undefined> {
