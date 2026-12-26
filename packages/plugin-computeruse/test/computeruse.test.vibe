@@ -11,6 +11,7 @@ import {
   Brain,
   ComputerOperationRefused,
   ComputerUseService,
+  ComputerUseSessionManager,
   OcrCoordinateGroundingActor,
   QEMUBackend,
   SandboxDriver,
@@ -354,6 +355,30 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
   const runtime = try makeFakeRuntime(service)
   return { log, png, service, runtime }
 }
+
+  it.effect('A raw session machine step creates no authorized host session (spec/computerUse/sessions.md, "Opening a closed session advances its epoch and grants an active lease"; spec/computerUse/index.md, "A session grants only the operations its bound target can carry out, and each command is its own operation")', () => {
+    effect {
+      const manager = new ComputerUseSessionManager()
+      const opened = manager.stepMachine("raw-1", { type: "openSession", target: "HostTarget" })
+      let executed = 0
+      const refused = try promise(() => manager.execute("raw-1", {
+        actionId: "a1", expectedSequence: opened.state.sequence, command: "screenshot",
+        callerId: "owner", expectedEpoch: opened.state.epoch, surface: "LocalDesktop",
+      }, async () => { executed += 1; return { success: true } }).catch((error: unknown) => error))
+      const created = manager.create({ target: { kind: "host" } })
+      const rawClosed = manager.stepMachine(created.id, { type: "closeSession" })
+      const closedSnapshot = manager.get(created.id)
+      try Effect.try(() => {
+        assert.strictEqual(opened.accepted, true)
+        assert.deepStrictEqual([manager.list().map((session) => session.id), manager.get("raw-1"), manager.renewHostLease("raw-1"), manager.pause("raw-1")], [[created.id], undefined, undefined, undefined])
+        assert.strictEqual(executed, 0)
+        assert.strictEqual((refused as { code?: string }).code, "session_not_found")
+        assert.strictEqual(rawClosed.accepted, true)
+        assert.strictEqual(closedSnapshot?.status, "closed")
+        assert.ok(closedSnapshot?.closedAt !== undefined)
+      })
+    }
+  })
 
   it.effect('Gate computer-use commands by approval mode and operator decisions (spec/computerUse/approvals.md, "Story: Gate computer-use commands by approval mode and operator decisions")', () =>
     effect {

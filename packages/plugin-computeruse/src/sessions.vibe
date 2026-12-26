@@ -266,6 +266,7 @@ function commandToOperation(command: string): ComputerOperation {
 
 interface ManagedSessionRecord {
   machine: SessionMachine
+  readonly machineOnly?: boolean
   readonly operations: readonly ComputerOperation[]
   readonly id: string
   readonly ownerId: string
@@ -355,6 +356,7 @@ export class ComputerUseSessionManager {
       const ts = new Date(this.now()).toISOString()
       record = {
         machine: initialSessionMachine,
+        machineOnly: true,
         operations: grantedOperations(true, false),
         id: sessionId,
         ownerId: LOCAL_HOST_PRINCIPAL,
@@ -372,6 +374,19 @@ export class ComputerUseSessionManager {
     }
     record.machine = result.success
     record.updatedAt = new Date(this.now()).toISOString()
+    if (event.type === "openSession") {
+      record.closedAt = undefined
+      record.activeActionId = undefined
+      record.lastObservation = undefined
+      record.leaseExpiresAtMs = this.now() + this.defaultLeaseTtlMs
+    }
+    if (record.machine.status === "Closed") {
+      record.closedAt = record.updatedAt
+      record.activeActionId = undefined
+    }
+    if (record.machine.status === "Paused" || record.machine.status === "Stopping") {
+      record.activeActionId = undefined
+    }
     return { accepted: true, state: record.machine }
   }
 
@@ -405,6 +420,7 @@ export class ComputerUseSessionManager {
 
   list(): ComputerUseSessionSnapshot[] {
     return [...this.sessions.values()]
+      .filter((rec) => rec.machineOnly !== true)
       .sort((a, b) => a.id.localeCompare(b.id))
       .map((rec) => {
         this.syncLeaseExpiry(rec)
@@ -414,14 +430,14 @@ export class ComputerUseSessionManager {
 
   get(sessionId: string): ComputerUseSessionSnapshot | undefined {
     const rec = this.sessions.get(sessionId)
-    if (!rec) return undefined
+    if (!rec || rec.machineOnly === true) return undefined
     this.syncLeaseExpiry(rec)
     return this.toSnapshot(rec)
   }
 
   renewHostLease(sessionId: string, ttlMs?: number): ComputerUseSessionSnapshot | undefined {
     const rec = this.sessions.get(sessionId)
-    if (!rec) return undefined
+    if (!rec || rec.machineOnly === true) return undefined
     this.syncLeaseExpiry(rec)
     if (rec.machine.status === "Closed" || rec.machine.status === "Stopping") return undefined
     const clampedTtl = Math.max(5_000, Math.min(3_600_000, ttlMs ?? this.defaultLeaseTtlMs))
@@ -442,7 +458,7 @@ export class ComputerUseSessionManager {
     options: { readonly syncLease?: boolean; readonly clearActive?: boolean; readonly markClosed?: boolean } = {},
   ): ComputerUseSessionSnapshot | undefined {
     const rec = this.sessions.get(sessionId)
-    if (!rec) return undefined
+    if (!rec || rec.machineOnly === true) return undefined
     if (options.syncLease) this.syncLeaseExpiry(rec)
     const res = this.stepMachine(sessionId, event)
     if (!res.accepted) return undefined
@@ -471,7 +487,7 @@ export class ComputerUseSessionManager {
 
   private async requireSession(sessionId: string): Promise<ManagedSessionRecord> {
     const rec = this.sessions.get(sessionId)
-    if (!rec) {
+    if (!rec || rec.machineOnly === true) {
       throw new ComputerUseSessionError({ code: "session_not_found", message: `Session ${sessionId} not found` })
     }
     this.syncLeaseExpiry(rec)
