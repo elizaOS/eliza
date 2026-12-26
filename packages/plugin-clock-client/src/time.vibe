@@ -49,14 +49,23 @@ module zones {
     }
   }
 
+  function canonicalZone(timeZone: string): string {
+    try {
+      return new Intl.DateTimeFormat("en-US", { timeZone: timeZone.trim() }).resolvedOptions().timeZone
+    } catch {
+      return "UTC"
+    }
+  }
+
   /** @throws {never} */
   export function nextAlarmAt(hour: number, minute: number, daysMask: number, now: number, timeZone: string): number {
+    const zone = canonicalZone(timeZone)
     try {
-      const today = civilParts(now, timeZone)
+      const today = civilParts(now, zone)
       for (let offset = 0; offset <= 8; offset += 1) {
         const date = new Date(Date.UTC(today.year, today.month - 1, today.day + offset))
         if (daysMask !== 0 && (daysMask & (1 << date.getUTCDay())) === 0) continue
-        for (const at of wallInstants(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate(), hour, minute, timeZone)) {
+        for (const at of wallInstants(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate(), hour, minute, zone)) {
           if (at > now) return at
         }
       }
