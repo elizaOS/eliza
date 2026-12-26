@@ -3,6 +3,7 @@ import type { LocalRoute, RouteInput } from "@elizaos/agent-host"
 import type { WorkflowRefused, WorkflowService } from "./service/workflows.vibe"
 import type { hostedDigests } from "./service/digests.vibe"
 import type { generatedWorkflows } from "./service/generated.vibe"
+import { readWorkflowCountWord } from "./identifier-words.ts"
 
 export type WorkflowRouteTarget = () => { readonly service: WorkflowService; readonly digests: ReturnType<typeof hostedDigests>; readonly generated: ReturnType<typeof generatedWorkflows> } | undefined
 
@@ -94,13 +95,14 @@ export function workflowRoutes(target: WorkflowRouteTarget): LocalRoute[] {
     route("GET", "/api/workflow/workflows/{id}/revisions", (input, { service }) => effect {
       const workflowId = id(input)
       const current = try service.detail(workflowId)
-      const limit = Math.max(1, Math.min(50, Number(input.query.get("limit")) || 50))
+      const limitWord = readWorkflowCountWord(input.query.get("limit"))
+      const limit = Math.max(1, Math.min(50, limitWord === undefined ? 50 : Number(limitWord)))
       const revisions = try service.revisions(workflowId, limit)
       return { currentVersionId: current.versionId, revisions }
     }, { query: [{ key: "limit", accepts: { kind: "pattern", pattern: "[1-9][0-9]{0,2}" } }] }),
     route("POST", "/api/workflow/workflows/{id}/revisions/{versionId}/restore", (input, { service }) => service.restoreRevision(id(input), param(input, "versionId"))),
     route("GET", "/api/workflow/workflows/{id}/evaluation-samples", (input, { service }) =>
-      service.evaluationSuite(id(input), Math.max(1, Math.min(100, Number(input.query.get("limit")) || 20))),
+      service.evaluationSuite(id(input), Math.max(1, Math.min(100, readWorkflowCountWord(input.query.get("limit")) === undefined ? 20 : Number(readWorkflowCountWord(input.query.get("limit")))))),
     { query: [{ key: "limit", accepts: { kind: "pattern", pattern: "[1-9][0-9]{0,2}" } }] }),
     route("GET", "/api/workflow/executions/{id}", (input, { service }) => service.execution(id(input))),
     route("POST", "/api/workflow/executions/{id}/cancel", (input, { service }) => map(service.cancel(id(input)), ({ execution }) => ({ execution })), { status: 202 }),

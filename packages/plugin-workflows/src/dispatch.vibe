@@ -2,6 +2,7 @@
 import { workflowUuid } from "@elizaos/plugin-workflow-client"
 import type { IAgentRuntime } from "@elizaos/core"
 import type { WorkflowRefused, WorkflowService } from "./service/workflows.vibe"
+import { readWorkflowIdentifierWord } from "./identifier-words.ts"
 
 export const WORKFLOW_DISPATCH_SERVICE_TYPE = "WORKFLOW_DISPATCH" as const
 
@@ -86,8 +87,8 @@ export function createWorkflowDispatchService(resolveService: () => WorkflowServ
     const outcome = await runPromise(Effect.result(effect {
       const current = try service.definitionOf(workflowId)
       const version = current.row.admission.version
-      const submissionId = idempotencyKey !== undefined && idempotencyKey.trim() !== ""
-        ? dispatchSubmissionId(idempotencyKey.trim())
+      const submissionId = idempotencyKey !== undefined && readWorkflowIdentifierWord(idempotencyKey, 128) !== undefined
+        ? dispatchSubmissionId(idempotencyKey)
         : `dispatch:${workflowId}:${try Clock.currentTimeMillis}:${try workflowUuid()}`.slice(0, 128)
       const input: Record<string, unknown> = {
         ...triggerData,
@@ -116,17 +117,17 @@ export function createWorkflowDispatchService(resolveService: () => WorkflowServ
 
   return {
     async execute(workflowId, payload = {}, options = {}) {
-      const id = workflowId.trim()
-      if (id === "") return { ok: false, error: "workflow id required" }
+      const id = readWorkflowIdentifierWord(workflowId)
+      if (id === undefined) return { ok: false, error: "workflow id required" }
       const service = resolveService()
       if (service === undefined) return { ok: false, error: "workflow service not registered" }
       const triggerData = options.triggerData ?? payload
-      const key = options.idempotencyKey?.trim()
+      const key = readWorkflowIdentifierWord(options.idempotencyKey, 128)
       return runDispatch(
         service,
         id,
         triggerData,
-        key !== undefined && key !== "" ? key : undefined,
+        key,
         options.triggerChainDepth,
         options.scheduledAtMs,
       )

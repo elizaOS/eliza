@@ -17,6 +17,7 @@ import {
 import { WorkflowRefused, type WorkflowService } from "./service/workflows.vibe"
 import type { hostedDigests } from "./service/digests.vibe"
 import type { generatedWorkflows } from "./service/generated.vibe"
+import { readWorkflowIdentifierWord, readWorkflowVersionWord } from "./identifier-words.ts"
 
 export interface WorkflowInstance {
   readonly service: WorkflowService
@@ -99,7 +100,7 @@ function referenceOp(op: WorkflowOp): ReferenceOp {
 }
 
 function resolve(service: WorkflowService, params: Bag, op: WorkflowOp, reading: Reading) {
-  const workflowId = text(params.workflowId)
+  const workflowId = readWorkflowIdentifierWord(params.workflowId)
   const workflowName = text(params.workflowName) ?? (op === "rename" || op === "create" ? undefined : text(params.name))
   return resolveWorkflowReference(service, { ...(workflowId === undefined ? {} : { workflowId }), ...(workflowName === undefined ? {} : { workflowName }) },
     { op: referenceOp(op), strict: op === "remove" || op === "rename", timeZone: reading.timeZone })
@@ -174,7 +175,7 @@ effect function besideWorkflows(
 ): Beside!(WorkflowRefused | WorkflowReferenceRefused) {
   if (refused._tag !== "WorkflowReferenceRefused" || refused.code !== "WORKFLOW_NOT_FOUND") throw refused
   const others = try otherAutomations(runtime, zone)
-  const named = namedAutomations(others.rows, text(params.workflowName) ?? text(params.name) ?? text(params.workflowId) ?? "", whole)
+  const named = namedAutomations(others.rows, text(params.workflowName) ?? text(params.name) ?? readWorkflowIdentifierWord(params.workflowId) ?? "", whole)
   const [only] = named
   if (only === undefined) {
     if (others.rows.length === 0 && others.unread.length === 0) throw refused
@@ -649,7 +650,7 @@ effect function perform(
       const resolved = try Effect.result(resolve(service, params, op, reading))
       if (Result.isFailure(resolved)) return try changeBeside(runtime, service, params, zone, resolved.failure, op, at, ask)
       const current = resolved.success
-      const expectedVersionId = text(params.versionId)
+      const expectedVersionId = readWorkflowVersionWord(params.versionId)
       if (params.versionId !== undefined && expectedVersionId === undefined) throw new WorkflowRefused({ status: 400, message: "Select a valid workflow version before changing activation.", code: "WORKFLOW_VERSION_INVALID" })
       const workflow = (try writing(service.activation(current.id, expectedVersionId === undefined ? {} : { expectedVersionId }, false))) as WorkflowView
       return {
@@ -688,7 +689,7 @@ effect function perform(
       }
     }
     case "cancel_run": {
-      const runId = text(params.executionId)
+      const runId = readWorkflowIdentifierWord(params.executionId)
       if (runId === undefined) return notApplied("WORKFLOW_EXECUTION_REQUIRED", "executionId is required.")
       const { execution, newlyRequested } = try writing(service.cancel(runId))
       const requested = execution.cancellationRequestedAt
@@ -709,7 +710,7 @@ effect function perform(
     }
     case "restore": {
       const current = try resolve(service, params, op, reading)
-      const wanted = text(params.versionId)
+      const wanted = readWorkflowVersionWord(params.versionId)
       if (wanted === undefined) return notApplied("WORKFLOW_VERSION_REQUIRED", "versionId is required.")
       const workflow = (try writing(service.restoreRevision(current.id, wanted))) as WorkflowView
       return {
@@ -729,7 +730,7 @@ effect function perform(
     case "dossier": {
       const messageId = text(message.id)
       const sources = (try digests.sources()).sources.filter((source) => source.live?.provider === "native" && digestSourceState(source, nowMs) === "current")
-      const named = text(params.sourceId)
+      const named = readWorkflowIdentifierWord(params.sourceId)
       const source = named === undefined ? (sources.length === 1 ? sources[0] : undefined) : sources.find((candidate) => candidate.id === named)
       const choice = dossierSource(named !== undefined, named !== undefined && source !== undefined, sources.length)
       if (source === undefined || !dossierStarts(messageId !== undefined, choice)) {

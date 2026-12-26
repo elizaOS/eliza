@@ -5,7 +5,8 @@ import { draftStep } from "../../gen/workflow__generated.effect.vibe"
 import { phoneTimeTriggerCron, validatePhoneWorkflowTrigger, workflowSha, workflowUuid, type PhoneWorkflowSpec, type PhoneWorkflowTrigger } from "@elizaos/plugin-workflow-client"
 import { GENERATED_ENGINE_DECLARATION } from "../worker/compiler.vibe"
 import type { DefinitionRow, GeneratedDefinition } from "./store.vibe"
-import { body, uuidV4, versionId, versionOf, WorkflowRefused, type Bag, type WorkflowService } from "./workflows.vibe"
+import { body, versionId, versionOf, WorkflowRefused, type Bag, type WorkflowService } from "./workflows.vibe"
+import { readWorkflowDigestWord, readWorkflowIdentifierWord, readWorkflowUuidWord } from "../identifier-words.ts"
 
 effect function text(value: unknown, maximum: number, empty = false): string!WorkflowRefused {
   if (typeof value !== "string" || value.length > maximum || value.includes("\0") || (!empty && value.trim() === "")) throw new WorkflowRefused({ status: 400, message: "Complete the workflow text fields within their stated limits" })
@@ -53,7 +54,7 @@ export function generatedWorkflows(service: WorkflowService) {
     const request = try text(p.prompt, 4000)
     const generate = host.draft
     if (generate === undefined) throw new WorkflowRefused({ status: 409, message: "Workflow generation needs a text model on this agent" })
-    const existing = typeof p.workflowId === "string" ? (try service.definitionOf(p.workflowId)).row : undefined
+    const existing = readWorkflowIdentifierWord(p.workflowId) !== undefined ? (try service.definitionOf(p.workflowId as string)).row : undefined
     const prompt = generatedDraftPrompt(request, existing?.generated === undefined ? undefined : { name: existing.name, source: existing.generated.source })
     const fallbackName = existing?.name ?? "Workflow"
     let drafted = try written(generate, prompt, fallbackName)
@@ -76,7 +77,7 @@ export function generatedWorkflows(service: WorkflowService) {
   effect function save(input: unknown, workflowId?: string) {
     const p = try body(input, ["name", "description", "source", "trigger", "mutationId", ...(workflowId === undefined ? [] : ["expectedVersionId"])])
     const mutationId = p.mutationId
-    if (typeof mutationId !== "string" || !uuidV4.test(mutationId)) throw new WorkflowRefused({ status: 400, message: "Invalid workflow mutation identity" })
+    if (readWorkflowUuidWord(mutationId) === undefined) throw new WorkflowRefused({ status: 400, message: "Invalid workflow mutation identity" })
     const notApplied = { code: "WORKFLOW_GENERATED_NOT_APPLIED", mutationId, ...(workflowId === undefined ? {} : { workflowId, ...(typeof p.expectedVersionId === "string" ? { expectedVersionId: p.expectedVersionId } : {}) }) }
     const name = (try text(p.name, 200)).trim()
     const description = try text(p.description ?? "", 4000, true)
@@ -134,7 +135,7 @@ export function generatedWorkflows(service: WorkflowService) {
   }
 
   effect function saveReceipt(mutationId: string) {
-    if (!uuidV4.test(mutationId)) throw new WorkflowRefused({ status: 400, message: "Invalid workflow mutation identity" })
+    if (readWorkflowUuidWord(mutationId) === undefined) throw new WorkflowRefused({ status: 400, message: "Invalid workflow mutation identity" })
     return { mutationId, receipt: (try receiptOf(mutationId)) ?? null }
   }
 
@@ -145,7 +146,7 @@ export function generatedWorkflows(service: WorkflowService) {
       const current = try service.definitionOf(id)
       const code = current.row.generated
       const expected = versionOf(p.expectedVersionId)
-      if (code === undefined || expected !== current.row.admission.version || p.sourceDigest !== code.sourceDigest || current.row.lifecycleState.removed) {
+      if (code === undefined || expected !== current.row.admission.version || readWorkflowDigestWord(p.sourceDigest) === undefined || p.sourceDigest !== code.sourceDigest || current.row.lifecycleState.removed) {
         throw new WorkflowRefused({ status: 409, message: "The reviewed code is not the current version", ...notApplied })
       }
       const next: DefinitionRow = { ...current.row, generated: { ...code, reviewedDigest: code.sourceDigest, reviewedVersion: current.row.admission.version } }

@@ -12,6 +12,7 @@ import { phoneWorkflowBytes, validatePhoneWorkflowSpec, workflowSha, workflowUui
 import type { DefinitionRow, RunRow } from "./store.vibe"
 import { assertHostedGoogleSource, liveGoogleAccounts, liveGoogleCalendars, readHostedGoogleSource, validateHostedGoogleSelection } from "./google.vibe"
 import { PHONE_COMPILER_REVISION, versionId, WorkflowRefused, type WorkflowService } from "./workflows.vibe"
+import { readWorkflowDigestWord, readWorkflowIdentifierWord } from "../identifier-words.ts"
 
 type Bag = Record<string, unknown>
 const nativeKeys = ["provider", "ownerId", "agentId", "installationId", "enrollmentId", "sourceId", "revision"]
@@ -25,7 +26,13 @@ effect function nativeSelection(value: unknown): HostedNativeSelection!WorkflowR
   if (v.provider !== "native" || Object.keys(v).some((key) => !nativeKeys.includes(key))) throw new WorkflowRefused({ status: 400, message: "Invalid native source" })
   const text = (field: unknown) => refused(digestText(field, 256))
   const revision = try text(v.revision)
-  if (!/^[a-f0-9]{64}$/.test(revision)) throw new WorkflowRefused({ status: 400, message: "Invalid native source revision" })
+  if (readWorkflowDigestWord(revision) === undefined) throw new WorkflowRefused({ status: 400, message: "Invalid native source revision" })
+  // Native binding words read exact-literal: a padded owner,
+  // agent, installation, enrollment or source word binds no
+  // grant beside its clean twin.
+  for (const field of [v.ownerId, v.agentId, v.installationId, v.enrollmentId, v.sourceId]) {
+    if (readWorkflowIdentifierWord(field) === undefined) throw new WorkflowRefused({ status: 400, message: "Invalid native source" })
+  }
   return {
     provider: "native", ownerId: try text(v.ownerId), agentId: try text(v.agentId), installationId: try text(v.installationId), enrollmentId: try text(v.enrollmentId),
     sourceId: try text(v.sourceId), revision,
@@ -36,6 +43,7 @@ function digestSources(service: WorkflowService) {
   const { host, store, owner, lock, now, db } = service
 
   effect function sourceOf(id: string): DigestSourceRecord!WorkflowRefused {
+    if (readWorkflowIdentifierWord(id) === undefined) throw new WorkflowRefused({ status: 404, message: "Digest source not found" })
     const found = (try db(store.sources(owner))).find((source) => source.id === id)
     if (found === undefined) throw new WorkflowRefused({ status: 404, message: "Digest source not found" })
     return found
