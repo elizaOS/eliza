@@ -1,0 +1,25 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import {
+  parseAgentSessionKey,
+  toAgentStoreSessionKey,
+} from "../src/utils/session-key.vibe"
+
+it("agent session keys need a non-empty rest segment (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.isNull(parseAgentSessionKey("agent:main:"))
+  assert.isNull(parseAgentSessionKey("agent:main::"))
+  assert.isNull(parseAgentSessionKey("agent:main::main"))
+  assert.strictEqual(parseAgentSessionKey("agent:thread:main")?.rest, "main")
+  assert.strictEqual(
+    toAgentStoreSessionKey({ agentId: "alpha", requestKey: "agent:beta:main" }),
+    "agent:beta:main",
+  )
+  assert.notStrictEqual(
+    toAgentStoreSessionKey({ agentId: "alpha", requestKey: "agent:main:" }),
+    "agent:main:",
+  )
+  assert.notStrictEqual(
+    toAgentStoreSessionKey({ agentId: "alpha", requestKey: "agent:" }),
+    "agent:",
+  )
+})

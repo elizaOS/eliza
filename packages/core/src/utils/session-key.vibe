@@ -50,6 +50,10 @@ export function parseAgentSessionKey(
     return null
   }
 
+  if (!parts[2]?.trim()) {
+    return null
+  }
+
   const rest = parts.slice(2).join(":")
   const isAcp = parts[2] === "acp"
   const isSubagent = parts[2] === "subagent"
@@ -290,7 +294,7 @@ export function toAgentStoreSessionKey(params: {
       mainKey: params.mainKey,
     })
   }
-  if (lowered.startsWith("agent:")) {
+  if (lowered.startsWith("agent:") && parseAgentSessionKey(lowered)) {
     return lowered
   }
   return `agent:${normalizeAgentId(params.agentId)}:${lowered}`
