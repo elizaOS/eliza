@@ -9,11 +9,19 @@ interface Hit { readonly messageId: string; readonly conversationId: string; rea
 
 module node {
   import { randomUUID } from "node:crypto"
-  import type { AgentRuntime, UUID } from "@elizaos/core"
-  import { conversationStore } from "../src/conversation/conversations.vibe"
+  import type { AgentRuntime, Room, UUID } from "@elizaos/core"
+  import { conversationStore, recordOf } from "../src/conversation/conversations.vibe"
 
   export const freshId = () => randomUUID() as UUID
   export const unknownIds = { message: freshId(), conversation: freshId() }
+
+  export function outOfRangeRecord() {
+    const room = {
+      id: freshId(), name: "Plans",
+      metadata: { deviceConversation: { id: "out-of-range", createdAt: 8_640_000_000_000_001, updatedAt: 1 } },
+    } as unknown as Room
+    return recordOf(room)
+  }
 
   export async function pendingBeside(runtime: AgentRuntime, roomId: UUID, title: string) {
     const [room] = await runtime.adapter.getRoomsByIds([roomId])
@@ -22,7 +30,7 @@ module node {
     return conversationStore(runtime, owner).createPending(title)
   }
 }
-import { freshId, pendingBeside, unknownIds } from node
+import { freshId, outOfRangeRecord, pendingBeside, unknownIds } from node
 import type { Conversation, Message } from "./support/streaming.vibe"
 
 effect function open(agent: InProcess, body: object) {
@@ -190,3 +198,7 @@ it.effect(`A reopened reply refused for spent plan allowance and credits carries
     })
   })
 }, 60_000)
+
+it('A stored conversation time past the date range is skipped instead of breaking the list (spec/agent/conversation/conversations.md, "The list shows only published conversations, most recently updated first")', () => {
+  assert.isUndefined(outOfRangeRecord())
+})
