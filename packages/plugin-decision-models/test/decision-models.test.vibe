@@ -605,6 +605,29 @@ describe("Validation, fail-open, origin safety, and calibrated mock", () => {
     }
   })
 
+  it.live("calibrated mock falls back to its default temperature when the configured one is not finite", () => effect {
+    const params: DecisionParams = {
+      state: { message: "Please reply urgently right now" },
+      questions: SAMPLE_QUESTIONS,
+    }
+    const fallback = try runAsync(() => createCalibratedMockDecisionModel().decide(params))
+    for (const temperature of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      const result = try runAsync(() => createCalibratedMockDecisionModel({ temperature }).decide(params))
+      assert.deepStrictEqual(result.answers, fallback.answers)
+      if (result.answers.route?.type === "choice") {
+        const probabilities = Object.values(result.answers.route.probabilities)
+        assert.isTrue(probabilities.every((p) => Number.isFinite(p) && p >= 0 && p <= 1))
+      } else {
+        assert.fail("expected choice answer")
+      }
+      if (result.answers.urgency?.type === "score") {
+        assert.isTrue(Number.isFinite(result.answers.urgency.score))
+      } else {
+        assert.fail("expected score answer")
+      }
+    }
+  })
+
   it.live("seals credential aliases and ignores character-controlled provider destinations", () => effect {
     const untrusted = "https://untrusted.invalid"
     const runtime = try Effect.try({
