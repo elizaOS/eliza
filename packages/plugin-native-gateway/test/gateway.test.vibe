@@ -35,6 +35,7 @@ function makeFakeGatewayPort() {
   let activeUrl: string | null = null
   let activeSession: string | null = null
   let disconnects = 0
+  let connects = 0
   let listener: ((event: GatewayEvent) => void) | undefined
   let listenerRemoved = 0
   const endpoint: GatewayEndpoint = {
@@ -67,6 +68,7 @@ function makeFakeGatewayPort() {
       return { gateways: [endpoint], status: "ready" }
     },
     async connect(options) {
+      connects += 1
       activeUrl = options.url
       activeSession = `sess-${options.url}`
       return { connected: true, sessionId: activeSession }
@@ -98,12 +100,13 @@ function makeFakeGatewayPort() {
       activeSession = sessionId
     },
     getDisconnects: () => disconnects,
+    getConnects: () => connects,
     getListenerRemoved: () => listenerRemoved,
   }
 }
 
 it.effect('Discovery stays separate from connection, RPCs isolate per-generation replies, and disconnect cleans up (spec/nativeGateway/index.md, "Discovery does not create a connected gateway"; spec/nativeGateway/index.md, "Connection generation never decreases across gateway transitions")', effect () => {
-  const { port, emitGatewayEvent, hijackSession, getDisconnects, getListenerRemoved } = makeFakeGatewayPort()
+  const { port, emitGatewayEvent, hijackSession, getDisconnects, getConnects, getListenerRemoved } = makeFakeGatewayPort()
   const received: string[] = []
 
   provide gatewayMachine() {
@@ -113,6 +116,8 @@ it.effect('Discovery stays separate from connection, RPCs isolate per-generation
     const beforeConnect = try currentGatewayConnection()
 
     const blankRefused = Effect.scoped(openManagedGatewaySession({ url: "   " }, port)) catch (error) => error instanceof GatewaySessionRefused ? "blank-refused" : "other"
+    const plaintextRefused = Effect.scoped(openManagedGatewaySession({ url: "ws://gw.example.com:3000", token: "secret" }, port)) catch (error) => error instanceof GatewaySessionRefused ? "plaintext-refused" : "other"
+    const userinfoRefused = Effect.scoped(openManagedGatewaySession({ url: "wss://user:pass@gw.example.com" }, port)) catch (error) => error instanceof GatewaySessionRefused ? "userinfo-refused" : "other"
 
     let firstGeneration = 0
     let rpcOk = false
@@ -140,11 +145,19 @@ it.effect('Discovery stays separate from connection, RPCs isolate per-generation
     })
     const afterSecond = try currentGatewayConnection()
 
+    let loopbackGeneration = 0
+    try Effect.scoped(effect {
+      const loopback = try openManagedGatewaySession({ url: "ws://127.0.0.1:3000", token: "secret" }, port)
+      loopbackGeneration = loopback.generation
+    })
+
     try equal({
       discoveredCount: discovered.gateways.length,
       listedCount: listed.gateways.length,
       beforePhase: beforeConnect.phase,
       blankRefused,
+      plaintextRefused,
+      userinfoRefused,
       rpcOk,
       hijackedRefused,
       received,
@@ -154,6 +167,8 @@ it.effect('Discovery stays separate from connection, RPCs isolate per-generation
       secondGeneration,
       afterSecondPhase: afterSecond.phase,
       afterSecondGen: afterSecond.connectionGeneration,
+      loopbackGeneration,
+      connects: getConnects(),
       disconnects: getDisconnects(),
       listenerRemoved: getListenerRemoved(),
     }, {
@@ -161,6 +176,8 @@ it.effect('Discovery stays separate from connection, RPCs isolate per-generation
       listedCount: 1,
       beforePhase: "NoGateway",
       blankRefused: "blank-refused",
+      plaintextRefused: "plaintext-refused",
+      userinfoRefused: "userinfo-refused",
       rpcOk: true,
       hijackedRefused: "isolated",
       received: ["tick"],
@@ -170,7 +187,9 @@ it.effect('Discovery stays separate from connection, RPCs isolate per-generation
       secondGeneration: 2,
       afterSecondPhase: "NoGateway",
       afterSecondGen: 2,
-      disconnects: 1,
+      loopbackGeneration: 3,
+      connects: 3,
+      disconnects: 2,
       listenerRemoved: 1,
     })
   }
