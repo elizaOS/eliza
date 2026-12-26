@@ -1,0 +1,80 @@
+// spec/core/entities.md, "Story: Observe committed mutations through fresh runtime reads"; spec/core/entities.md, "Each mutation invalidates exactly the affected cache families"
+import { assert, it } from "@effect/vitest"
+import { foreign } from "../src/edge.vibe"
+import { RuntimeDataMutations, type RuntimeDataMutationsHost } from "../src/runtime/data-mutations.vibe"
+import type { Memory } from "../src/types/memory.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+module node {
+  import type { RuntimeDataMutationsHost } from "../src/runtime/data-mutations.vibe"
+  import type { Memory } from "../src/types/memory.vibe"
+  import type { UUID } from "../src/types/primitives.vibe"
+  import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+  /** @throws {never} */
+  export function makeTestHarness() {
+    const counts = { messageInvalidations: 0 }
+    const created: Array<{ memory: Memory; tableName: string; unique?: boolean }> = []
+    const runtime = {
+      agentId: "11111111-1111-4111-8111-111111111111" as UUID,
+      services: new Map(),
+      getService: () => null,
+      getServicesByType: () => [],
+      applyPipelineHooks: async () => {},
+      adapter: {
+        createMemories: async (entries: Array<{ memory: Memory; tableName: string; unique?: boolean }>) => {
+          created.push(...entries)
+          return entries.map((e, i) => (e.memory.id ?? (`00000000-0000-4000-8000-00000000000${i}` as UUID)))
+        },
+        updateMemories: async () => {},
+      },
+    } as unknown as IAgentRuntime
+    const host: RuntimeDataMutationsHost = {
+      invalidateTurnEntityDetails: () => {},
+      invalidateTurnIdentityClusters: () => {},
+      getSecretsForRedaction: () => ({}),
+      roomMessagesMemo: () => ({
+        invalidate: () => {
+          counts.messageInvalidations += 1
+        },
+      }) as unknown as ReturnType<RuntimeDataMutationsHost["roomMessagesMemo"]>,
+      roomReadMemo: () => ({
+        invalidate: () => {},
+      }) as unknown as ReturnType<RuntimeDataMutationsHost["roomReadMemo"]>,
+    }
+    return {
+      runtime,
+      host,
+      created,
+      counts,
+    }
+  }
+
+  /** @throws {never} */
+  export function makeFrozenMemory(): Memory {
+    return Object.freeze({
+      id: "22222222-2222-4222-8222-222222222222" as UUID,
+      roomId: "33333333-3333-4333-8333-333333333333" as UUID,
+      entityId: "44444444-4444-4444-8444-444444444444" as UUID,
+      content: Object.freeze({ text: "hello" }),
+    })
+  }
+}
+
+import { makeFrozenMemory, makeTestHarness } from node
+
+it.live('createMemory does not mutate frozen caller memory and updateMemories invalidates message cache once (spec/core/entities.md, "Each mutation invalidates exactly the affected cache families")', () => effect {
+  const h = makeTestHarness()
+  const mutations = new RuntimeDataMutations(h.runtime, h.host)
+  const frozen = makeFrozenMemory()
+
+  const id = try foreign(() => mutations.createMemory(frozen, "messages", true))
+  assert.strictEqual(id, frozen.id)
+  assert.strictEqual(frozen.unique, undefined)
+  assert.strictEqual(h.created[0]?.memory.unique, true)
+  assert.strictEqual(h.counts.messageInvalidations, 1)
+
+  try foreign(() => mutations.updateMemories([{ id: frozen.id!, content: { text: "updated" } }]))
+  assert.strictEqual(h.counts.messageInvalidations, 2)
+})
