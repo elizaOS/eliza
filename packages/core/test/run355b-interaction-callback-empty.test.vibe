@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { decodeCallback, encodeReplyCallback } from "../src/messaging/interaction-serialize.vibe"
+
+it("No reply callback encodes carrying no reply", () => {
+  assert.strictEqual(encodeReplyCallback(""), null)
+  assert.strictEqual(decodeCallback("ia1:"), null)
+  assert.strictEqual(encodeReplyCallback("yes"), "ia1:yes")
+  assert.deepStrictEqual(decodeCallback("ia1:yes"), { kind: "reply", value: "yes" })
+})
