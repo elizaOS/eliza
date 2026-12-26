@@ -10,6 +10,7 @@ import {
   elizaCloudServiceKey,
   evaluateCloudTextReadiness,
   expandCatalogAliases,
+  getElizaCloudService,
   handleCloudImageGeneration,
   handleCloudTextEmbedding,
   handleCloudTextLarge,
@@ -192,8 +193,19 @@ module node {
       })
     })
   }
+
+  /** @throws {never} */
+  export function fetchWithModelsHook(onModels: () => Promise<void> | void): typeof globalThis.fetch {
+    return async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+      if (url.endsWith("/api/v1/models")) {
+        await onModels()
+      }
+      return globalThis.fetch(input, init)
+    }
+  }
 }
-import { startLoopbackCloud } from node
+import { fetchWithModelsHook, startLoopbackCloud } from node
 
 const OWNER_ID: UUID = stringToUuid("elizacloud-owner")
 const GUEST_ID: UUID = stringToUuid("elizacloud-guest")
@@ -420,6 +432,47 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
         assert.strictEqual(refused, "refused")
         assert.isFalse(server.state.seenPaths.includes("/api/v1/embeddings"))
         assert.deepStrictEqual(server.state.embeddingDimensions, [])
+      })
+    }),
+  )
+
+  it.live('refuses stale accountStatus when the Cloud credential rotates during the catalog fetch (spec/elizaCloud/index.md, "Story: Read account state and use Cloud under my current connection"; spec/elizaCloud/index.md, "Credential authority binds the exact owner and service origin")', () =>
+    withLoopbackCloud((origin) => ({
+      ELIZAOS_CLOUD_BASE_URL: origin,
+      ELIZAOS_CLOUD_API_KEY: "eliza_secret_key_epoch_1",
+    }), (server, runtime) => effect {
+      const svc = getElizaCloudService(runtime)
+      svc?.setFetch(fetchWithModelsHook(() => {
+        runtime.setSetting("ELIZAOS_CLOUD_API_KEY", "eliza_secret_key_epoch_2", true)
+      }))
+      const rotatedOutcome = (accountStatus(runtime)) catch (err) => ({ tag: err._tag, reason: err.reason })
+      try Effect.try(() => {
+        assert.isTrue(server.state.seenPaths.includes("/api/v1/models"))
+        assert.deepStrictEqual(rotatedOutcome, {
+          tag: "CloudAccountUnavailable",
+          reason: "The Cloud credential changed during the catalog request.",
+        })
+      })
+    }),
+  )
+
+  it.live('refuses stale accountStatus when Cloud detaches during the catalog fetch (spec/elizaCloud/index.md, "Story: Read account state and use Cloud under my current connection"; spec/elizaCloud/index.md, "Credential authority binds the exact owner and service origin")', () =>
+    withLoopbackCloud((origin) => ({
+      ELIZAOS_CLOUD_BASE_URL: origin,
+      ELIZAOS_CLOUD_API_KEY: "eliza_secret_key_epoch_1",
+    }), (server, runtime) => effect {
+      const svc = getElizaCloudService(runtime)
+      svc?.setFetch(fetchWithModelsHook(() => runPromise(detachCloudAccount(runtime)).then(() => undefined)))
+      const detachedOutcome = (accountStatus(runtime)) catch (err) => ({ tag: err._tag, reason: err.reason })
+      try Effect.try(() => {
+        assert.isTrue(server.state.seenPaths.includes("/api/v1/models"))
+        assert.deepStrictEqual(detachedOutcome, {
+          tag: "CloudAccountUnavailable",
+          reason: "Stale Cloud catalog reply ignored after reconnect.",
+        })
+        assert.strictEqual(svc?.currentView().link.accountId, "")
+        assert.isFalse(svc?.currentView().profileReady ?? true)
+        assert.isFalse(svc?.currentView().creditsReady ?? true)
       })
     }),
   )

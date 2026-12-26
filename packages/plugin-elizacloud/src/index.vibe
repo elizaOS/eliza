@@ -215,6 +215,19 @@ export effect function accountStatus(runtime: IAgentRuntime, explicitLink?: Clou
     try: () => client.models(),
     catch: () => "unavailable",
   })) catch () => undefined
+  const currentKeyAfterCatalog = readCloudApiKey(runtime)
+  if (currentKeyAfterCatalog === undefined || elizaCloudKeyFingerprint(currentKeyAfterCatalog) !== fingerprint) {
+    throw new CloudAccountUnavailable({ reason: "The Cloud credential changed during the catalog request." })
+  }
+  const currentLinkAfterCatalog = svc.currentView().link
+  if (
+    svc.currentFingerprint() !== fingerprint
+    || currentLinkAfterCatalog.accountId !== account.id
+    || currentLinkAfterCatalog.originId !== validated.origin
+    || currentLinkAfterCatalog.epoch !== epoch
+  ) {
+    throw new CloudAccountUnavailable({ reason: "Stale Cloud catalog reply ignored after reconnect." })
+  }
   return try buildAccountStatus(account.id, validated.origin, epoch, billing, catalog, models, observed)
 }
 
