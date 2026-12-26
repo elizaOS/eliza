@@ -233,13 +233,31 @@ export const FolderWire = Schema.Struct({ id: Id, title: Text })
 
 export const FilterWire = Schema.Literals(["all", "unread", "personal", "groups", "channels", "archived", "folder"])
 
+const Cursor = Schema.String.check(Schema.makeFilter((cursor) => cursor === "" || cursor.trim() === cursor))
+
 export const ChatPageWire = Schema.Struct({
-  chats: Schema.Array(ChatWire), folders: Schema.Array(FolderWire), cursor: Text, found: Count, unread: Count, mentions: Count, now: Count,
-})
+  chats: Schema.Array(ChatWire), folders: Schema.Array(FolderWire), cursor: Cursor, found: Count, unread: Count, mentions: Count, now: Count,
+}).check(Schema.makeFilter((page) =>
+  page.found === page.chats.length
+  && new Set(page.chats.map((chat) => chat.chat)).size === page.chats.length
+  && new Set(page.folders.map((folder) => folder.id)).size === page.folders.length
+  && page.folders.every((folder) => folder.title.trim() !== "")
+  && page.chats.every((chat) => chat.mentions <= chat.unread && (chat.lastMessage === undefined || chat.lastMessage.chat === chat.chat)),
+))
 
-export const MessagePageWire = Schema.Struct({ messages: Schema.Array(MessageWire), cursor: Text, unread: Count, readUpTo: Count })
+export const MessagePageWire = Schema.Struct({ messages: Schema.Array(MessageWire), cursor: Cursor, unread: Count, readUpTo: Count })
+  .check(Schema.makeFilter((page) => page.messages.every((message, at) =>
+    at === 0 || (message.chat === page.messages[0]?.chat && message.id < (page.messages[at - 1]?.id ?? 0)),
+  )))
 
-export const SearchPageWire = Schema.Struct({ messages: Schema.Array(MessageWire), chats: Schema.Array(ChatWire), cursor: Text })
+export const SearchPageWire = Schema.Struct({ messages: Schema.Array(MessageWire), chats: Schema.Array(ChatWire), cursor: Cursor })
+  .check(Schema.makeFilter((page) => {
+    const chats = new Set(page.chats.map((chat) => chat.chat))
+    return chats.size === page.chats.length
+      && new Set(page.messages.map((message) => `${message.chat}/${message.id}`)).size === page.messages.length
+      && page.messages.every((message) => chats.has(message.chat))
+      && page.chats.every((chat) => page.messages.some((message) => message.chat === chat.chat))
+  }))
 
 export const OutcomeWire = Schema.Literals(["delivered", "not-delivered", "unknown"])
 
