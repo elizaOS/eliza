@@ -1,15 +1,21 @@
 // spec/maps/attribution.md, "Only the reply to the latest request, for the current view, is shown"; spec/maps/navigation.md, "A valid agent request prepares a route and never turns on guidance itself"
 import { boundedText, TravelMode } from "./client/contracts.vibe"
+import { parseCoordinateValue } from "./client/coordinate.vibe"
 
 module browser {
   /** @throws {never} */
-  export function allowedMapsUri(uri: string): boolean {
-    if (/^geo:-?\d/.test(uri)) return true
+  export function allowedWebMapsUri(uri: string): boolean {
     const url = URL.parse(uri)
     return url !== null && url.protocol === "https:" && (url.hostname === "maps.apple.com" || url.hostname === "www.openstreetmap.org")
   }
 }
-import { allowedMapsUri } from browser
+import { allowedWebMapsUri } from browser
+
+function allowedMapsUri(uri: string): boolean {
+  return /^geo:/i.test(uri)
+    ? parseCoordinateValue(uri) !== undefined
+    : allowedWebMapsUri(uri)
+}
 
 export const mapsCardMarker = "MAPSCARD"
 

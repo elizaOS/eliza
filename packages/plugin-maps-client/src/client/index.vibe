@@ -1,5 +1,6 @@
 // spec/maps/navigation.md, "Story: Plan directions and keep me in control of guidance"
 export * from "./contracts.vibe"
+export * from "./coordinate.vibe"
 export * from "./location.vibe"
 export * from "./navigation-fix.vibe"
 export * from "./route-distance.vibe"

@@ -1,0 +1,241 @@
+// spec/maps/screen/index.md, "Coordinates typed into Search drop a pin"
+
+export interface CoordinateValue {
+  readonly latitude: number
+  readonly longitude: number
+}
+
+type AxisRole = "latitude" | "longitude"
+
+interface Axis {
+  readonly role: AxisRole | undefined
+  readonly value: number
+  readonly end: number
+}
+
+const INVISIBLE = /[\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff]/g
+const WRAPPERS: ReadonlyArray<readonly [string, string]> = [
+  ["(", ")"],
+  ["[", "]"],
+  ["{", "}"],
+  ["<", ">"],
+  ["\u00ab", "\u00bb"],
+  ["\"", "\""],
+  ["'", "'"],
+  ["`", "`"],
+]
+const LABEL = /^(latitude|lat|longitude|long|lng|lon)\b\s*[:=]?\s*/i
+const NUMBER_POINT = /^(\d+(?:\.\d+)?|\.\d+)/
+const NUMBER_COMMA = /^(\d+(?:[.,]\d+)?|\.\d+)/
+const SEPARATORS = /^[\s,;\/|:_@&\u2022\u00b7]+/
+
+function fold(value: string): string {
+  let text = value
+    .normalize("NFKC")
+    .replace(INVISIBLE, "")
+    .replace(/[\u2212\u2010-\u2015]/g, "-")
+    .replace(/\u00ba/g, "\u00b0")
+    .replace(/[\u2032\u2019]/g, "'")
+    .replace(/[\u2033\u201d]/g, "\"")
+    .trim()
+  for (;;) {
+    const pair = WRAPPERS.find(
+      ([open, close]) =>
+        text.length >= 2 && text.startsWith(open) && text.endsWith(close),
+    )
+    if (pair === undefined) return text
+    text = text.slice(pair[0].length, text.length - pair[1].length).trim()
+  }
+}
+
+function hemisphereRole(letter: string): AxisRole {
+  return letter === "N" || letter === "S" ? "latitude" : "longitude"
+}
+
+function numberValue(raw: string): number {
+  return Number(raw.replace(",", "."))
+}
+
+function readAxis(text: string, decimalComma = false): Axis | undefined {
+  const NUMBER = decimalComma ? NUMBER_COMMA : NUMBER_POINT
+  let rest = text
+  let role: AxisRole | undefined
+  const label = LABEL.exec(rest)
+  if (label !== null) {
+    role = /^lat/i.test(label[1] ?? "") ? "latitude" : "longitude"
+    rest = rest.slice(label[0].length)
+  }
+  let hemisphere: string | undefined
+  const lead = /^([NSEW])\s*/i.exec(rest)
+  if (lead !== null && /^[\d.+-]/.test(rest.slice(lead[0].length))) {
+    hemisphere = (lead[1] ?? "").toUpperCase()
+    rest = rest.slice(lead[0].length)
+  }
+  let sign = 1
+  let signed = false
+  if (rest.startsWith("+") || rest.startsWith("-")) {
+    signed = true
+    sign = rest.startsWith("-") ? -1 : 1
+    rest = rest.slice(1).trimStart()
+  }
+  const degreesMatch = NUMBER.exec(rest)
+  if (degreesMatch === null) return undefined
+  const degreesRaw = degreesMatch[1] ?? ""
+  let value = numberValue(degreesRaw)
+  rest = rest.slice(degreesMatch[0].length)
+  const marked = rest.startsWith("\u00b0")
+  if (marked) rest = rest.slice(1).trimStart()
+  const minutesMatch = (decimalComma ? /^(\d+(?:[.,]\d+)?)\s*'/ : /^(\d+(?:\.\d+)?)\s*'/).exec(rest)
+    ?? (marked ? /^(\d+(?:[.,]\d+)?)(?=[\s,;\/|:_@&)\]}]|$)/.exec(rest) : null)
+  if (minutesMatch !== null) {
+    if (/[.,]/.test(degreesRaw)) return undefined
+    const minutesRaw = minutesMatch[1] ?? ""
+    const minutes = numberValue(minutesRaw)
+    if (minutes >= 60) return undefined
+    value += minutes / 60
+    rest = rest.slice(minutesMatch[0].length).trimStart()
+    const secondsMatch = (decimalComma ? /^(\d+(?:[.,]\d+)?)\s*(?:"|'')/ : /^(\d+(?:\.\d+)?)\s*(?:"|'')/).exec(rest)
+      ?? (marked ? /^(\d+(?:[.,]\d+)?)(?=[\s,;\/|:_@&)\]}]|$)/.exec(rest) : null)
+    if (secondsMatch !== null) {
+      if (/[.,]/.test(minutesRaw)) return undefined
+      const seconds = numberValue(secondsMatch[1] ?? "")
+      if (seconds >= 60) return undefined
+      value += seconds / 3600
+      rest = rest.slice(secondsMatch[0].length).trimStart()
+    }
+  }
+  const trail = /^\s*([NSEW])\b/i.exec(rest)
+  if (trail !== null) {
+    const letter = (trail[1] ?? "").toUpperCase()
+    if (hemisphere !== undefined && hemisphere !== letter) return undefined
+    hemisphere = letter
+    rest = rest.slice(trail[0].length)
+  }
+  if (hemisphere !== undefined) {
+    const named = hemisphereRole(hemisphere)
+    if (role !== undefined && role !== named) return undefined
+    role = named
+    const negative = hemisphere === "S" || hemisphere === "W"
+    if (signed && (sign < 0) !== negative) return undefined
+    sign = negative ? -1 : 1
+  }
+  return { role, value: sign * value || 0, end: text.length - rest.length }
+}
+
+function bounded(latitude: number, longitude: number): CoordinateValue | undefined {
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return undefined
+  if (Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return undefined
+  const clean = (value: number) => Math.round(value * 1e9) / 1e9 || 0
+  return { latitude: clean(latitude), longitude: clean(longitude) }
+}
+
+function readPairOnce(text: string, decimalComma: boolean): CoordinateValue | undefined {
+  const first = readAxis(text, decimalComma)
+  if (first === undefined) return undefined
+  let rest = text.slice(first.end)
+  const separator = SEPARATORS.exec(rest)
+  if (separator === null || /([,;])\1/.test(separator[0])) return undefined
+  rest = rest.slice(separator[0].length)
+  const second = readAxis(rest, decimalComma)
+  if (second === undefined) return undefined
+  if (rest.slice(second.end).trim() !== "") return undefined
+  if (first.role !== undefined && first.role === second.role) return undefined
+  const firstIsLatitude = first.role !== undefined
+    ? first.role === "latitude"
+    : second.role !== "latitude"
+  return firstIsLatitude
+    ? bounded(first.value, second.value)
+    : bounded(second.value, first.value)
+}
+
+function readPair(text: string): CoordinateValue | undefined {
+  return readPairOnce(text, false) ?? readPairOnce(text, true)
+}
+
+function readGeoUri(text: string): CoordinateValue | undefined {
+  const body = text.slice(text.indexOf(":") + 1)
+  const [path = "", query] = body.split("?", 2)
+  const base = (path.split(";", 1)[0] ?? "").trim()
+  const parts = base.split(",")
+  const point = parts.length === 3 && /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test((parts[2] ?? "").trim())
+    ? parts.slice(0, 2).join(",")
+    : base
+  const pathPoint = point === "" ? undefined : readPair(point)
+  const named = query === undefined
+    ? undefined
+    : /(?:^|&)q=([^&]*)/.exec(query)?.[1]
+  if (named !== undefined) {
+    let decoded = named
+    try {
+      decoded = decodeURIComponent(named.replace(/\+/g, " "))
+    } catch {
+      decoded = named
+    }
+    const labelled = readPair(fold(decoded.replace(/\([^)]*\)\s*$/, "")))
+    if (
+      labelled !== undefined
+      && (point === "" || (pathPoint?.latitude === 0 && pathPoint.longitude === 0))
+    ) {
+      return labelled
+    }
+  }
+  return pathPoint
+}
+
+function readAxisValue(value: unknown, role: AxisRole): number | undefined {
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value || 0 : undefined
+  }
+  if (typeof value !== "string") return undefined
+  const axis = readAxis(fold(value), true)
+  if (axis === undefined || fold(value).slice(axis.end).trim() !== "") return undefined
+  if (axis.role !== undefined && axis.role !== role) return undefined
+  return axis.value
+}
+
+const LATITUDE_KEYS = ["latitude", "lat"] as const
+const LONGITUDE_KEYS = ["longitude", "lng", "lon", "long"] as const
+
+function readObject(value: Record<string, unknown>): CoordinateValue | undefined {
+  const axes: Array<number | undefined> = []
+  for (const [keys, role] of [
+    [LATITUDE_KEYS, "latitude"],
+    [LONGITUDE_KEYS, "longitude"],
+  ] as const) {
+    let found: number | undefined
+    for (const key of keys) {
+      if (!(key in value) || value[key] === undefined) continue
+      const read = readAxisValue(value[key], role)
+      if (read === undefined) return undefined
+      if (found !== undefined && Math.round(found * 1e6) !== Math.round(read * 1e6)) {
+        return undefined
+      }
+      found = read
+    }
+    axes.push(found)
+  }
+  const [latitude, longitude] = axes
+  return latitude === undefined || longitude === undefined
+    ? undefined
+    : bounded(latitude, longitude)
+}
+
+export function parseCoordinateValue(value: unknown): CoordinateValue | undefined {
+  if (typeof value === "string") {
+    const text = fold(value)
+    if (text === "") return undefined
+    return /^geo:/i.test(text) ? readGeoUri(text) : readPair(text)
+  }
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    return readObject(value as Record<string, unknown>)
+  }
+  return undefined
+}
+
+export function sameCoordinateValue(a: unknown, b: unknown): boolean {
+  const left = parseCoordinateValue(a)
+  const right = parseCoordinateValue(b)
+  return left !== undefined && right !== undefined
+    && Math.round(left.latitude * 1e6) === Math.round(right.latitude * 1e6)
+    && Math.round(left.longitude * 1e6) === Math.round(right.longitude * 1e6)
+}
