@@ -1,0 +1,29 @@
+// spec/agent/conversation/planning.md, "After the reply is stored, each evaluator that opts in runs in priority order, and one evaluator's failure stops neither its peers nor the turn"
+import { assert, it } from "@effect/vitest"
+import type { AgentRuntime, Memory, State } from "@elizaos/core"
+import { runTurnEvaluators } from "../src/conversation/turn-evaluators.vibe"
+
+it("one evaluator's failure stops neither its peers nor the turn", async () => {
+  const seen: unknown[] = []
+  const runtime = {
+    evaluators: [
+      {
+        name: "broken-probe",
+        priority: 1,
+        incremental: () => { throw new Error("incremental probe failed") },
+        shouldRun: () => true,
+        resolveOutput: () => ({ learned: false }),
+        processors: [{ name: "broken-probe-processor", process: ({ output }: { output: unknown }) => { seen.push(output) } }],
+      },
+      {
+        name: "learner",
+        priority: 2,
+        shouldRun: () => true,
+        resolveOutput: () => ({ learned: true }),
+        processors: [{ name: "learner-processor", process: ({ output }: { output: unknown }) => { seen.push(output) } }],
+      },
+    ],
+  } as unknown as AgentRuntime
+  await runTurnEvaluators(runtime, {} as Memory, {} as State, [], new AbortController().signal)
+  assert.deepStrictEqual(seen, [{ learned: true }])
+})
