@@ -269,7 +269,10 @@ export function normalizeSlackBlocks(rawBlocks: readonly unknown[] | null | unde
   return blocks
 }
 
-function richTextLeafText(node: unknown): string {
+const maxRichTextDepth = 32
+
+function richTextLeafText(node: unknown, depth = 0): string {
+  if (depth > maxRichTextDepth) return ""
   const obj = recordOf(node)
   if (obj === undefined) return ""
   if (typeof obj["text"] === "string") return obj["text"]
@@ -277,7 +280,7 @@ function richTextLeafText(node: unknown): string {
   if (obj["type"] === "channel" && typeof obj["channel_id"] === "string") return `<#${obj["channel_id"]}>`
   if (obj["type"] === "link" && typeof obj["url"] === "string") return typeof obj["text"] === "string" ? obj["text"] : obj["url"]
   const nested = Array.isArray(obj["elements"]) ? obj["elements"] : []
-  return nested.map(richTextLeafText).join("")
+  return nested.map((child) => richTextLeafText(child, depth + 1)).join("")
 }
 
 export function blockFallbackText(rawBlocks: readonly unknown[] | null | undefined): string {
