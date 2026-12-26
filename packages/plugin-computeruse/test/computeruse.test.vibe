@@ -954,4 +954,37 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
       })
     },
   )
+
+  it.effect('Tied scene OCR boxes and apps order by identity however the scene listed them, so the bounded prompt slices hold the same items (spec/computerUse/observation.md, "Minimize vision tokens while keeping coordinates and history strictly bounded")', () =>
+    effect {
+      const ocr = ["t-c", "t-a", "t-b"].map((id, index) => ({ id, text: "Save", bbox: [index * 10, 0, 5, 5] as const, conf: 0.9, displayId: 0 }))
+      const apps = [30, 10, 20].map((pid) => ({ name: "Editor", pid, windows: [{ id: `w-${pid}`, title: "Doc", displayId: 0 }] }))
+      const permutations = <T,>(items: readonly T[]) => [
+        items, [items[0]!, items[2]!, items[1]!], [items[1]!, items[0]!, items[2]!],
+        [items[1]!, items[2]!, items[0]!], [items[2]!, items[0]!, items[1]!], [items[2]!, items[1]!, items[0]!],
+      ]
+      const payloadOf = (listedOcr: typeof ocr, listedApps: typeof apps) => JSON.parse(serializeSceneForPrompt({
+        timestamp: 1000,
+        displays: [{ id: 0, name: "Main", bounds: { x: 0, y: 0, width: 1440, height: 900 }, scaleFactor: 2, primary: true }],
+        focused_window: null, apps: listedApps, ocr: listedOcr, ax: [], vlm_scene: null, vlm_elements: [],
+      }, { compact: true, maxOcrBoxes: 2, maxApps: 2 }).split("\n")[1]!) as { ocr: Array<{ id: string }>, apps: Array<{ pid: number }> }
+      const higherConf = { id: "t-z", text: "Save", bbox: [0, 0, 5, 5] as const, conf: 0.99, displayId: 0 }
+      const moreWindows = { name: "Editor", pid: 99, windows: [{ id: "w-99a", title: "Doc", displayId: 0 }, { id: "w-99b", title: "Doc", displayId: 0 }] }
+      try Effect.try(() => {
+        assert.deepStrictEqual({
+          ocrSlices: permutations(ocr).map((listed) => payloadOf(listed, apps).ocr.map((box) => box.id)),
+          appSlices: permutations(apps).map((listed) => payloadOf(ocr, listed).apps.map((app) => app.pid)),
+          higherConfFirst: payloadOf([ocr[1]!, higherConf], apps).ocr.map((box) => box.id),
+          moreWindowsFirst: payloadOf(ocr, [apps[1]!, moreWindows]).apps.map((app) => app.pid),
+          empty: payloadOf([], []),
+        }, {
+          ocrSlices: Array.from({ length: 6 }, () => ["t-a", "t-b"]),
+          appSlices: Array.from({ length: 6 }, () => [10, 20]),
+          higherConfFirst: ["t-z", "t-a"],
+          moreWindowsFirst: [99, 10],
+          empty: { timestamp: 1000, displays: [{ id: 0, name: "Main", bounds: { x: 0, y: 0, width: 1440, height: 900 }, scaleFactor: 2, primary: true }], focused_window: null, apps: [], ocr: [], ax: [], vlm_scene: null, vlm_elements: [], truncated: { ocrOmitted: 0, axOmitted: 0, appsOmitted: 0 } },
+        })
+      })
+    },
+  )
 })
