@@ -1,0 +1,40 @@
+import { assert, it } from "@effect/vitest"
+import { Layer } from "effect"
+import { Machine } from "../gen/console.effect.vibe"
+import { currentConsole, received } from "../src/agent.vibe"
+
+it.effect("reaches a console link whose receive/get keys are zero-width-spelled, without rebuilding it", effect () => {
+  const seen: unknown[] = []
+  const link = {
+    "rece\u2066ive": effect (input: unknown) => {
+      seen.push(input)
+      return "accepted"
+    },
+    "g\u2069et": effect () => ({ epoch: 3 }),
+  }
+  provide Layer.succeed(Machine, link as never) {
+    const accepted = try received({ type: "swapDone" })
+    const current = try currentConsole()
+    try Effect.try(() => {
+      assert.strictEqual(accepted, "accepted")
+      assert.deepStrictEqual(current, { epoch: 3 })
+      assert.deepStrictEqual(seen, [{ type: "swapDone" }])
+      assert.deepStrictEqual(Object.keys(link), ["rece\u2066ive", "g\u2069et"])
+    })
+  }
+})
+
+it.effect("reaches an exact-spelled console link as before", effect () => {
+  const link = {
+    receive: effect (input: unknown) => input,
+    get: effect () => ({ epoch: 4 }),
+  }
+  provide Layer.succeed(Machine, link as never) {
+    const accepted = try received("ping")
+    const current = try currentConsole()
+    try Effect.try(() => {
+      assert.strictEqual(accepted, "ping")
+      assert.deepStrictEqual(current, { epoch: 4 })
+    })
+  }
+})
