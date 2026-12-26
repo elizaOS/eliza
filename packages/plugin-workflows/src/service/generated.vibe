@@ -5,7 +5,7 @@ import { draftStep } from "../../gen/workflow__generated.effect.vibe"
 import { phoneTimeTriggerCron, validatePhoneWorkflowTrigger, workflowSha, workflowUuid, type PhoneWorkflowSpec, type PhoneWorkflowTrigger } from "@elizaos/plugin-workflow-client"
 import { GENERATED_ENGINE_DECLARATION } from "../worker/compiler.vibe"
 import type { DefinitionRow, GeneratedDefinition } from "./store.vibe"
-import { body, uuidV4, versionId, versionOf, WorkflowRefused, type Bag, type WorkflowService } from "./workflows.vibe"
+import { body, draftObject, uuidV4, versionId, versionOf, WorkflowRefused, type Bag, type WorkflowService } from "./workflows.vibe"
 
 effect function text(value: unknown, maximum: number, empty = false): string!WorkflowRefused {
   if (typeof value !== "string" || value.length > maximum || value.includes("\0") || (!empty && value.trim() === "")) throw new WorkflowRefused({ status: 400, message: "Complete the workflow text fields within their stated limits" })
@@ -36,9 +36,7 @@ export function generatedWorkflows(service: WorkflowService) {
 
   effect function written(generate: NonNullable<typeof host.draft>, prompt: string, fallbackName: string) {
     const answer = try mapError(generate(prompt, { modelClass: "TEXT_LARGE", purpose: "code_synthesis" }), () => new WorkflowRefused({ status: 502, message: "The agent could not draft workflow code" }))
-    const start = answer.indexOf("{")
-    const end = answer.lastIndexOf("}")
-    const parsed: unknown = start < 0 || end < start ? undefined : (Effect.try({ try: () => JSON.parse(answer.slice(start, end + 1)) as unknown, catch: () => "unparsed" }) catch () => undefined)
+    const parsed: unknown = draftObject(answer, ["source", "unsupported"])
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new WorkflowRefused({ status: 502, message: "The model did not return a workflow draft" })
     const draftBag = parsed as Bag
     if (typeof draftBag.unsupported === "string" && draftBag.unsupported.trim() !== "") {

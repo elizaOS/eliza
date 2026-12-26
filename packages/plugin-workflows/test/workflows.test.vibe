@@ -1520,6 +1520,9 @@ it.live('Turn on generated code only after review and resume it without repeatin
   const repaired = (try repairing.request("/api/workflow/workflows/generate", { prompt: "Summarize my week" })) as { readonly ok: boolean; readonly source: string }
   const unrepairable = try harness({ draft: (prompt) => { asked.push(prompt); return JSON.stringify({ name: "Leaky", description: "", source: leaky }) } })
   const refusedTwice = (try unrepairable.request("/api/workflow/workflows/generate", { prompt: "Read a file" })) as { readonly ok: boolean }
+  const proseWrapped = try harness({ draft: () => `Here is {your draft}: ${JSON.stringify({ name: "Summary", description: "", source: generatedSource })} Hope this helps {}` })
+  const proseDraft = (try proseWrapped.request("/api/workflow/workflows/generate", { prompt: "Summarize my week" })) as { readonly ok: boolean; readonly source: string }
+  try check(() => assert.deepStrictEqual([proseDraft.ok, proseDraft.source === generatedSource], [true, true]))
   try check(() => assert.deepStrictEqual(
     [repaired.ok, repaired.source === generatedSource, refusedTwice.ok, asked.map((prompt) => prompt.includes("rejectedDraft"))], [true, true, false, [false, true, false, true]]))
   let drafts = 0
