@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { cloudBaseUrl } from "../src/models/cloud-provider.vibe"
+
+it("The cloud is called under a base url spelled with a trailing slash", () => {
+  assert.strictEqual(cloudBaseUrl(" https://cloud.example.com/ ") + "/api/v1/chat/completions", "https://cloud.example.com/api/v1/chat/completions")
+  assert.strictEqual(cloudBaseUrl("https://cloud.example.com"), "https://cloud.example.com")
+})
