@@ -16,6 +16,7 @@ type OpenFence = {
   openLine: string
   marker: string
   indent: string
+  quoteDepth: number
 }
 
 export type FenceScan = {
@@ -25,7 +26,7 @@ export type FenceScan = {
   done: boolean
 }
 
-const FENCE_LINE_RE = /^( {0,3})(`{3,}|~{3,})(.*)$/
+const FENCE_LINE_RE = /^((?: {0,3}>[ \t]?)+)?( {0,3})(`{3,}|~{3,})(.*)$/
 
 function closedSpan(open: OpenFence, end: number): FenceSpan {
   return { start: open.start, end, openLine: open.openLine, marker: open.marker, indent: open.indent }
@@ -51,9 +52,11 @@ export function advanceFenceScan(
 
     const match = FENCE_LINE_RE.exec(line)
     const open = scan.open
-    if (match && (open || match[2][0] !== "`" || !match[3].includes("`"))) {
-      const indent = match[1]
-      const marker = match[2]
+    if (match && (open || match[3][0] !== "`" || !match[4].includes("`"))) {
+      const prefix = match[1] ?? ""
+      const quoteDepth = (prefix.match(/>/g) ?? []).length
+      const indent = prefix + match[2]
+      const marker = match[3]
       const markerChar = marker[0]
       const markerLen = marker.length
       if (!open) {
@@ -64,11 +67,13 @@ export function advanceFenceScan(
           openLine: line,
           marker,
           indent,
+          quoteDepth,
         }
       } else if (
-        open.markerChar === markerChar
+        open.quoteDepth === quoteDepth
+        && open.markerChar === markerChar
         && markerLen >= open.markerLen
-        && /^[ \t]*$/.test(match[3])
+        && /^[ \t]*$/.test(match[4])
       ) {
         const span = closedSpan(open, lineEnd)
         scan.spans.push(span)
