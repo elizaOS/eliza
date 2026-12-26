@@ -1,0 +1,16 @@
+// spec/maps/routing.md, "Only the owner's next turn answers an open question, with a listed place's id the model passes, within ten minutes"
+import { assert, it } from "@effect/vitest"
+import { answeredChoice, openChoice } from "../src/routing.vibe"
+
+it.effect("Sends a place choice back to pick when its id names two options", effect () => {
+  const runtime = {} as never
+  const asked = { id: "m1", roomId: "room", entityId: "owner" } as never
+  const answering = { id: "m2", roomId: "room", entityId: "owner" } as never
+  const options = [
+    { provider: "eliza-cloud", providerPlaceId: "dup", name: "Ferry Building", coordinates: { latitude: 37.7955, longitude: -122.3937 }, categories: [] },
+    { provider: "eliza-cloud", providerPlaceId: "dup", name: "Ferry Plaza", coordinates: { latitude: 37.8024, longitude: -122.4058 }, categories: [] },
+  ]
+  openChoice(runtime, asked, { operation: "place", field: "placeId", options, params: {}, askedAt: 1_000 })
+  const answer = answeredChoice(runtime, answering, 2_000, "place", { placeId: "dup" }, () => false)
+  assert.strictEqual(answer?.course, "SendBackToPick")
+})
