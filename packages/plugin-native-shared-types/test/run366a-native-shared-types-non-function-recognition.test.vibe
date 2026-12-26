@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { browserRecognitionConstructor } from "../src/index.vibe"
+
+describe("browserRecognitionConstructor non-function constructor", () => {
+  it.effect("resolves no speech recognition constructor that is not a function", effect () => {
+    class FakeRecognition {}
+    try Effect.try(() => {
+      assert.strictEqual(browserRecognitionConstructor({ SpeechRecognition: "not-a-ctor" } as never), undefined)
+      assert.strictEqual(browserRecognitionConstructor({ SpeechRecognition: "not-a-ctor", webkitSpeechRecognition: FakeRecognition } as never), FakeRecognition as never)
+      assert.strictEqual(browserRecognitionConstructor({ SpeechRecognition: FakeRecognition } as never), FakeRecognition as never)
+    })
+  })
+})
