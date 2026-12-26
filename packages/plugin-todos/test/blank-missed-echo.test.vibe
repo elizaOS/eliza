@@ -1,0 +1,43 @@
+// spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
+import { assert, it } from "@effect/vitest"
+import { todoMissedEchoId, todoMissedEchoText } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(todoMissedEchoText("\u200b"), undefined)
+  assert.strictEqual(todoMissedEchoText("\u2800"), undefined)
+  assert.strictEqual(todoMissedEchoText("\uFFFC"), undefined)
+  assert.strictEqual(todoMissedEchoText("\u{16FE4}"), undefined)
+  assert.strictEqual(todoMissedEchoText("\u11A7"), undefined)
+  assert.strictEqual(todoMissedEchoText("\u11FF"), undefined)
+  assert.strictEqual(todoMissedEchoText("\u0301"), undefined)
+  assert.strictEqual(todoMissedEchoText("\uFFFF"), undefined)
+  assert.strictEqual(todoMissedEchoText("\uD800"), undefined)
+  assert.strictEqual(todoMissedEchoText("\uE000"), undefined)
+  assert.strictEqual(todoMissedEchoText("\u0378"), undefined)
+  assert.strictEqual(todoMissedEchoText("e\u0301"), "e\u0301")
+  assert.strictEqual(todoMissedEchoText("report\u200b"), "report")
+  assert.strictEqual(todoMissedEchoText("Ana \u0301"), "Ana")
+  assert.strictEqual(todoMissedEchoText("status"), "status")
+  assert.strictEqual(todoMissedEchoText("class"), "class")
+  assert.strictEqual(todoMissedEchoText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(todoMissedEchoText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(todoMissedEchoText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("echo no blank-rendering target in a missed to-do refusal", () => {
+  assert.strictEqual(todoMissedEchoText("Buy milk"), "Buy milk")
+  assert.strictEqual(todoMissedEchoText("\u200bBuy milk"), "Buy milk")
+  assert.strictEqual(todoMissedEchoText("\u200b"), undefined)
+  assert.strictEqual(todoMissedEchoId("t-3"), "t-3")
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(todoMissedEchoText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(todoMissedEchoText("hello \u{E0100}"), "hello")
+  assert.strictEqual(todoMissedEchoText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(todoMissedEchoText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(todoMissedEchoText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(todoMissedEchoText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(todoMissedEchoText("\u180B"), undefined)
+  assert.strictEqual(todoMissedEchoText("\u034F"), undefined)
+})
