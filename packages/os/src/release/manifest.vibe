@@ -109,7 +109,11 @@ function normalizeSha256(value: string): string {
 }
 
 export function isLoopbackHost(host: string): boolean {
-  return LOOPBACK_HOSTS.has(normalizeHost(host))
+  const folded = normalizeHost(host).replace(/^\[(.*)\]$/, "$1").replace(/\.$/, "")
+  const octets = folded.split(".")
+  const loopbackV4 = octets.length === 4 && octets[0] === "127"
+    && octets.every((octet) => /^\d{1,3}$/.test(octet) && Number(octet) <= 255)
+  return LOOPBACK_HOSTS.has(folded) || folded === "::1" || loopbackV4
 }
 
 export function validateOtaUrl(
