@@ -56,6 +56,10 @@ const X_PROVIDER = "x"
 const DEFAULT_PURPOSES = ["posting", "direct_messages", "interactions"] as const
 const REFRESH_WINDOW_MS = 60_000
 
+function readExpiresInSeconds(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined
+}
+
 module node {
   import { createHash, randomBytes } from "node:crypto"
   import type { Redacted } from "effect"
@@ -543,7 +547,7 @@ export class OAuth2PKCEAuthProvider {
     fallbackRefresh?: string,
   ): Promise<StoredOAuth2Tokens> {
     const access = typeof json.access_token === "string" ? json.access_token : ""
-    const expiresIn = typeof json.expires_in === "number" ? json.expires_in : 0
+    const expiresIn = readExpiresInSeconds(json.expires_in) ?? 0
     if (!access || expiresIn <= 0) {
       throw new ElizaError(`Twitter token ${stage} returned invalid payload`, {
         code: "X_AUTH_REJECTED",
@@ -739,7 +743,7 @@ export class BrokerAuthProvider {
         throw new ElizaError(`X broker returned HTTP ${res.status}`, { code: "X_AUTH_REJECTED" })
       }
       const data = res.json
-      const expiresIn = typeof data.expires_in === "number" && data.expires_in > 0 ? data.expires_in : 300
+      const expiresIn = readExpiresInSeconds(data.expires_in) ?? 300
       let creds: BrokerAuthCredentials
       const sealedAccess = sealXCredential(data.access_token)
       const sealedAppKey = sealXCredential(data.app_key)
@@ -870,7 +874,7 @@ export function createXConnectorAccountProvider(
         },
         resolvedAccountId,
       )
-      const expiresIn = typeof tokenRes.json.expires_in === "number" ? tokenRes.json.expires_in : 7200
+      const expiresIn = readExpiresInSeconds(tokenRes.json.expires_in) ?? 7200
       const store = new RuntimeCacheTokenStore(runtime, upserted.id)
       await store.save({
         access_token: accessToken,

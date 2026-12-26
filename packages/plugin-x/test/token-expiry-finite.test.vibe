@@ -1,0 +1,53 @@
+// spec/x/auth.md, "Story: Prevent OAuth2 refresh races and credential leaks across accounts"
+import { assert, it } from "@effect/vitest"
+import type { IAgentRuntime } from "@elizaos/core"
+import { OAuth2PKCEAuthProvider } from "../src/auth.vibe"
+import type { StoredOAuth2Tokens } from "../src/types.vibe"
+
+function makeProvider(body: string, saved: StoredOAuth2Tokens[]) {
+  const runtime = {
+    getSetting: () => undefined,
+    getSecret: () => undefined,
+  } as unknown as IAgentRuntime
+  return new OAuth2PKCEAuthProvider(
+    runtime,
+    { TWITTER_CLIENT_ID: "cid-1", TWITTER_REDIRECT_URI: "http://127.0.0.1:9999/cb" },
+    {
+      load: async () => null,
+      save: async (tokens: StoredOAuth2Tokens) => {
+        saved.push(tokens)
+      },
+    },
+    async () =>
+      new Response(body, { status: 200, headers: { "content-type": "application/json" } }),
+  )
+}
+
+it.live(
+  'Read a token expiry only when it is finite and positive (spec/x/auth.md, "Story: Prevent OAuth2 refresh races and credential leaks across accounts")',
+  () =>
+    effect {
+      const saved: StoredOAuth2Tokens[] = []
+      const unbounded = makeProvider('{"access_token":"tok","expires_in":1e999}', saved)
+      const unboundedErr = try promise(() =>
+        unbounded.exchangeCodeForToken({ code: "code-1", codeVerifier: "verifier-1" }).catch((e: unknown) => e),
+      )
+      const negative = makeProvider('{"access_token":"tok","expires_in":-5}', saved)
+      const negativeErr = try promise(() =>
+        negative.exchangeCodeForToken({ code: "code-1", codeVerifier: "verifier-1" }).catch((e: unknown) => e),
+      )
+      const finite = makeProvider('{"access_token":"tok","expires_in":7200}', saved)
+      const before = Date.now()
+      const tokens = try promise(() =>
+        finite.exchangeCodeForToken({ code: "code-1", codeVerifier: "verifier-1" }),
+      )
+      try Effect.try(() => {
+        assert.ok(unboundedErr instanceof Error)
+        assert.ok(negativeErr instanceof Error)
+        assert.strictEqual(saved.length, 1)
+        assert.ok(Number.isFinite(tokens.expires_at))
+        assert.ok(tokens.expires_at > before)
+        assert.ok(tokens.expires_at <= before + 7_200_000 + 5_000)
+      })
+    },
+)
