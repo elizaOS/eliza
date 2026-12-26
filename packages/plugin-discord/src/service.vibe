@@ -199,7 +199,8 @@ export effect function dispatchDiscordInteraction(
   const isOwner = Effect.try(() => isAliasedDiscordEntityId(runtime, chat.user.id)) catch () => false
   const isAdmin = adminWhitelist?.discord?.includes(chat.user.id) === true
   const role: SlashCommandRole = isOwner ? "OWNER" : isAdmin ? "ADMIN" : "USER"
-  const channelAllowed = config.channelIds.has(chat.channelId)
+  const threadParentId = chat.channel?.isThread() ? chat.channel.parentId : null
+  const channelAllowed = config.channelIds.has(chat.channelId) || (threadParentId != null && config.channelIds.has(threadParentId))
   const policy: DiscordPolicy = {
     dmMode: config.dmMode,
     groupMode: config.groupMode,
