@@ -609,17 +609,25 @@ export effect function openRequest(adapter: IDatabaseAdapter, proposalId: string
   return { proposalId, machine, result: row.result, claim: row.claim, providerReceipt: row.providerReceipt, terms: row.terms, createdAt: row.createdAt }
 }
 
+const maxOfferSeedAttempts = 5
+
 export effect function offerRequest(adapter: IDatabaseAdapter, offer: OfferEvent, by: Sender<SessionOwner>, terms: RequestTerms, ownerRevision?: number): DeviceRequestRecord!(DeviceStoreUnavailable | Rejected | ProposalIdTaken) {
-  const enrolled = try currentEnrollment(adapter)
-  const privateTurn = ownerRevision === enrolled.revision && terms.binding === "NoBinding" &&
-    offer.origin.conversationId !== "" && offer.origin.requestId !== "" && offer.origin.inReplyTo !== ""
-  const bridge = bridgeForOffer(enrolled.state, offer.capability, enrolled.ownerControls, privateTurn)
-  const offered = try apply({ ...enrolled.state, bridge }, offer, by)
-  const seeded = try stored("seed a device request", () => seedRequest(adapter, enrolled.revision, offered, terms))
-  if (seeded === "taken") throw new ProposalIdTaken({ proposalId: offer.proposalId })
-  if (seeded === "stale") return try offerRequest(adapter, offer, by, terms, ownerRevision)
-  const record = try openRequest(adapter, offer.proposalId)
-  return record ?? try die(new Error(`The seeded device request ${offer.proposalId} is gone`))
+  for (let attempt = 0; attempt < maxOfferSeedAttempts; attempt += 1) {
+    const enrolled = try currentEnrollment(adapter)
+    const privateTurn = ownerRevision === enrolled.revision && terms.binding === "NoBinding" &&
+      offer.origin.conversationId !== "" && offer.origin.requestId !== "" && offer.origin.inReplyTo !== ""
+    const bridge = bridgeForOffer(enrolled.state, offer.capability, enrolled.ownerControls, privateTurn)
+    const offered = try apply({ ...enrolled.state, bridge }, offer, by)
+    const seeded = try stored("seed a device request", () => seedRequest(adapter, enrolled.revision, offered, terms))
+    if (seeded === "taken") throw new ProposalIdTaken({ proposalId: offer.proposalId })
+    if (seeded === "stale") continue
+    const record = try openRequest(adapter, offer.proposalId)
+    return record ?? try die(new Error(`The seeded device request ${offer.proposalId} is gone`))
+  }
+  throw new DeviceStoreUnavailable({
+    step: "seed a device request",
+    cause: new Error(`Device enrollment stayed stale across ${maxOfferSeedAttempts} attempts`),
+  })
 }
 
 export effect function retireAbandonedAgenda(adapter: IDatabaseAdapter): void!DeviceStoreUnavailable {
