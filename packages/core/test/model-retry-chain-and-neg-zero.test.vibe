@@ -1,0 +1,72 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import {
+  boundProviderRetryAfterMs,
+  parseProviderRateLimit,
+  providerRetryAfterMs,
+  readProviderRateLimit,
+} from "../src/utils/model-retry.vibe"
+
+it.effect('model-retry correlates HTTP 429 across error chains and canonicalizes -0 durations to +0 (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', effect () => {
+  // Split status 429 and rateLimit across cause/wrapper chain
+  const outerRateLimit = {
+    rateLimit: { kind: "rate_limited", retryAfterMs: 4_500, scope: "burst" },
+    cause: { status: 429 },
+  }
+  assert.deepStrictEqual(readProviderRateLimit(outerRateLimit), {
+    kind: "rate_limited",
+    retryAfterMs: 4_500,
+    scope: "burst",
+  })
+
+  const innerRateLimit = {
+    status: 429,
+    cause: { rateLimit: { kind: "rate_limited", retryAfterMs: 2_000, scope: "sustained" } },
+  }
+  assert.deepStrictEqual(readProviderRateLimit(innerRateLimit), {
+    kind: "rate_limited",
+    retryAfterMs: 2_000,
+    scope: "sustained",
+  })
+
+  // Permanent quota still suppresses non-period 429 rate limits, while period scope still wins
+  const permanentWithBurst = {
+    status: 429,
+    code: "insufficient_quota",
+    cause: { rateLimit: { kind: "rate_limited", retryAfterMs: 1_000, scope: "burst" } },
+  }
+  assert.strictEqual(readProviderRateLimit(permanentWithBurst), undefined)
+
+  const burstOuterPeriodInner = {
+    status: 429,
+    rateLimit: { kind: "rate_limited", retryAfterMs: 1_000, scope: "burst" },
+    cause: { rateLimit: { kind: "rate_limited", retryAfterMs: 30_000, scope: "period" } },
+  }
+  assert.deepStrictEqual(readProviderRateLimit(burstOuterPeriodInner), {
+    kind: "rate_limited",
+    retryAfterMs: 30_000,
+    scope: "period",
+  })
+
+  // Non-429 non-period still rejected
+  assert.strictEqual(
+    readProviderRateLimit({
+      status: 500,
+      cause: { rateLimit: { kind: "rate_limited", retryAfterMs: 1_000, scope: "burst" } },
+    }),
+    undefined,
+  )
+
+  // Negative zero canonicalization
+  assert.strictEqual(Object.is(boundProviderRetryAfterMs(-0), 0), true)
+  assert.strictEqual(Object.is(providerRetryAfterMs({ responseHeaders: { "retry-after-ms": "-0" } }), 0), true)
+  assert.strictEqual(Object.is(providerRetryAfterMs({ responseHeaders: { "retry-after": "-0" } }), 0), true)
+  const parsed = parseProviderRateLimit({
+    kind: "rate_limited",
+    retryAfterMs: -0,
+    resetAt: "2026-12-22T12:00:00Z",
+    resetAfterSeconds: -0,
+  })
+  assert.strictEqual(Object.is(parsed?.retryAfterMs, 0), true)
+  assert.strictEqual(Object.is(parsed?.resetAfterSeconds, 0), true)
+})
