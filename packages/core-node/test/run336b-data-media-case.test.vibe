@@ -1,0 +1,6 @@
+import { assert, it } from "@effect/vitest"
+import { summarizeOutboundAttachmentUrl } from "../src/media/outbound.vibe"
+
+it("A data url media type is summarized in lower case", () => {
+  assert.deepStrictEqual(summarizeOutboundAttachmentUrl("data:IMAGE/PNG;base64,AAAA"), { scheme: "data", path: "image/png" })
+})
