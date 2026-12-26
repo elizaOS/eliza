@@ -423,6 +423,11 @@ describe("Health connectors, interval summaries, and screen-time classification 
       query: new Map([["fromMs", String(dayStart)], ["untilMs", String(dayEnd)]]),
       body: undefined,
     }))
+    const capitalKindReply = try tryPromise(() => summaryRoute!.handler({
+      parameters: new Map(),
+      query: new Map([["day", "2026-03-15"], ["timeZone", "UTC"], ["kind", "Sleep"]]),
+      body: undefined,
+    }))
     const badWindowReply = try tryPromise(() => summaryRoute!.handler({
       parameters: new Map(),
       query: new Map([["fromMs", "500"], ["untilMs", "200"]]),
@@ -464,6 +469,7 @@ describe("Health connectors, interval summaries, and screen-time classification 
       assert.strictEqual(ingestReply.status, 201)
       assert.strictEqual(badIngest.status, 400)
       assert.strictEqual(summaryReply.status, 200)
+      assert.strictEqual(capitalKindReply.status, 200)
       assert.strictEqual(screenReply.status, 200)
       assert.strictEqual(badWindowReply.status, 400)
       assert.strictEqual(refusedOther.success, false)
