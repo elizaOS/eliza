@@ -422,6 +422,13 @@ export class VisionService extends Service {
       this.#outstandingDescriptions = Math.max(0, this.#outstandingDescriptions + delta)
     }
     return effect {
+      let descriptionReserved = false
+      const releaseDescription = () => {
+        if (!descriptionReserved) return
+        descriptionReserved = false
+        addOutstanding(-1)
+      }
+      return try ensuring(effect {
       const mode = visionMode(runtime)
       const camera = readSetting(runtime, "VISION_CAMERA_INPUT")
       const cameraConnected = camera !== ""
@@ -467,6 +474,8 @@ export class VisionService extends Service {
         if (!allowed) {
           throw new VisionRefused({ reason: "Scene description is paused due to memory pressure, model unavailability, or concurrency limits." })
         }
+        addOutstanding(1)
+        descriptionReserved = true
       }
 
       const captureId = captureIdentity()
@@ -509,13 +518,12 @@ export class VisionService extends Service {
         if (!visionDescriptionAllowed({
           memoryCritical: snapshot.memoryCritical,
           modelAvailable: snapshot.modelAvailable,
-          outstanding: getOutstanding(),
+          outstanding: Math.max(0, getOutstanding() - 1),
           concurrencyLimit,
         })) {
           try failCurrent
           throw new VisionRefused({ reason: "Scene description is paused due to memory pressure, model unavailability, or concurrency limits." })
         }
-        addOutstanding(1)
         title = try ensuring(
           effect {
             const described = (tryPromise({
@@ -533,7 +541,7 @@ export class VisionService extends Service {
             return described.description
           },
           sync(() => {
-            addOutstanding(-1)
+            releaseDescription()
           }),
         )
       }
@@ -585,6 +593,9 @@ export class VisionService extends Service {
         frameRef: captureId,
         subjects,
       } satisfies VisionObservation
+      }, sync(() => {
+        releaseDescription()
+      }))
     }
   }
 
