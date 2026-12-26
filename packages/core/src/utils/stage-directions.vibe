@@ -143,14 +143,18 @@ function collapseInlineWhitespace(input: string): string {
   return input.replace(/[ \t]+/g, " ").trim()
 }
 
+const STRICT_STAGE_DIRECTION_SHAPE = /^[A-Za-z]+(?:(?:,[ \t]*|[ \t]+)[A-Za-z]+)*(?:\.{1,3}|!)?$/
+
 export function looksLikeStageDirection(input: string): boolean {
+  if (typeof input !== "string") return false
   const normalized = collapseInlineWhitespace(input)
   if (!normalized || normalized.length > 100) return false
 
-  if (/[^\x00-\x7F]/.test(normalized)) {
+  if (/[^\x00-\x7F]/.test(normalized) || /[\x00-\x1F\x7F]/.test(normalized)) {
     return false
   }
   if (/\d/.test(normalized)) return false
+  if (!STRICT_STAGE_DIRECTION_SHAPE.test(normalized)) return false
 
   const words = normalized.match(/[A-Za-z]+/g)
   if (!words || words.length === 0 || words.length > 4) return false
