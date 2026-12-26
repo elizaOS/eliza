@@ -238,11 +238,16 @@ it.live("Undo keeps a staged deletion only while it can still win, and an uncert
   const badKey = try refusal(() => deletions.undo({ kind: "CalendarEvent", id: "../x" }))
   phone.pendingReply = { pending: [{ id: "x", kind: "calendar", phase: "sent" }] }
   const malformed = try refusal(() => deletions.pending())
+  phone.pendingReply = { pending: [
+    { id: "op-1", kind: "message", phase: "queued", window: "open", target: { id: "sms:11", kind: "sms", threadId: "thread:1", date: 1000 } },
+    { id: "op-1", kind: "message", phase: "unknown", window: "expired", target: { id: "sms:11", kind: "sms", threadId: "thread:1", date: 1000 } },
+  ] }
+  const duplicated = try refusal(() => deletions.pending())
 
   try Effect.try(() => assert.deepStrictEqual(
     {
       first, kept, late, unconfirmed, after: after.deletions.map((one) => [one.id, one.phase, one.window]), origins: after.deletedOrigins,
-      refusedDismiss, dismissed, badKey, malformed, calls: phone.calls,
+      refusedDismiss, dismissed, badKey, malformed, duplicated, calls: phone.calls,
     },
     {
       first: {
@@ -262,6 +267,7 @@ it.live("Undo keeps a staged deletion only while it can still win, and an uncert
       dismissed: { kind: "Dismissed", message: DELETION_NOTICE_TEXT.dismissed },
       badKey: "invalid invalid-deletion",
       malformed: "malformed pending",
+      duplicated: "malformed pending",
       calls: ["undo calendar:standup", "undo reminder:pills", "undo calendar:lost-1", "dismiss reminder:pills", "dismiss calendar:lost-1"],
     },
   ))
