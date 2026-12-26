@@ -98,11 +98,14 @@ export effect function calendarEventOverlapsRange(range: unknown, event: unknown
 }
 
 export function describeAvailabilityResult(result: CalendarAvailabilityResult): string {
+  const wholeCount = (value: number) => Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0
   const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`
-  const calendars = `${plural(result.calendarCount, "calendar")} you chose`
-  const ignored = result.transparentIgnored > 0
-    ? ` ${plural(result.transparentIgnored, "event")} marked free ${result.transparentIgnored === 1 ? "was" : "were"} ignored.` : ""
-  return result.status === "free"
+  const calendars = `${plural(wholeCount(result.calendarCount), "calendar")} you chose`
+  const transparentIgnored = wholeCount(result.transparentIgnored)
+  const busyCount = Array.isArray(result.busy) ? result.busy.length : 0
+  const ignored = transparentIgnored > 0
+    ? ` ${plural(transparentIgnored, "event")} marked free ${transparentIgnored === 1 ? "was" : "were"} ignored.` : ""
+  return busyCount === 0
     ? `Shared that you are free in this window, from ${calendars}.${ignored} No event titles or details were shared.`
-    : `Shared ${plural(result.busy.length, "busy time")} from ${calendars}.${ignored} No event titles or details were shared.`
+    : `Shared ${plural(busyCount, "busy time")} from ${calendars}.${ignored} No event titles or details were shared.`
 }

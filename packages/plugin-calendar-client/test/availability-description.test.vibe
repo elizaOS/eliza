@@ -1,0 +1,29 @@
+// spec/calendar/availability.md, "Story: Share only the occupied time in my reviewed calendars"
+import { describe, expect, it } from "@effect/vitest"
+import {
+  describeAvailabilityResult,
+  type CalendarAvailabilityResult,
+} from "../src/availability/projection.vibe"
+
+const slot = { start: "2026-12-23T09:00:00.000Z", end: "2026-12-23T10:00:00.000Z", allDay: false, tentative: false }
+const result = (over: Partial<CalendarAvailabilityResult>): CalendarAvailabilityResult => ({
+  version: 1,
+  kind: "calendar_availability",
+  window: { start: "2026-12-23T00:00:00.000Z", end: "2026-12-24T00:00:00.000Z", timeZone: "UTC" },
+  calendarCount: 2,
+  status: "free",
+  busy: [],
+  transparentIgnored: 0,
+  ...over,
+})
+
+describe("describeAvailabilityResult", () => {
+  it("describes the busy rows it carries, however the status word reads", () => {
+    expect(describeAvailabilityResult(result({ status: "free", busy: [slot, slot, slot] })))
+      .toBe("Shared 3 busy times from 2 calendars you chose. No event titles or details were shared.")
+    expect(describeAvailabilityResult(result({ status: "busy", busy: [] })))
+      .toBe("Shared that you are free in this window, from 2 calendars you chose. No event titles or details were shared.")
+    expect(describeAvailabilityResult(result({ status: "busy", busy: [slot], calendarCount: 1.5, transparentIgnored: 0.5 })))
+      .toBe("Shared 1 busy time from 1 calendar you chose. No event titles or details were shared.")
+  })
+})
