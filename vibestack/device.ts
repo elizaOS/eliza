@@ -68,7 +68,11 @@ export function parseAppDirResponse(raw: string): AppDirInfo | undefined {
 
 /** The folder the development server at `baseUrl` serves, when it is an app's that `answerAppDir` answers for. */
 export function appDirAt(baseUrl: string): Promise<string | undefined> {
-  const url = new URL(APP_DIR_PATH, baseUrl);
+  const base = new URL(baseUrl);
+  if (!base.pathname.endsWith("/")) base.pathname += "/";
+  base.search = "";
+  base.hash = "";
+  const url = new URL(APP_DIR_PATH, base);
   return new Promise((resolve) => {
     const read = (response: http.IncomingMessage) => {
       if (response.statusCode !== 200) {
