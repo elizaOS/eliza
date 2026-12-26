@@ -143,6 +143,14 @@ export effect function startTalkMode(session: TalkSession, options?: { config?: 
   if (!mayPublishTalkEvent(session, session.conversationId, "TalkStateChange")) {
     throw new TalkSessionRefused({ conversationId: session.conversationId, eventKind: "TalkStateChange" })
   }
+  const sampleRate = options?.config?.stt?.sampleRate
+  if (sampleRate !== undefined && (!Number.isSafeInteger(sampleRate) || sampleRate <= 0)) {
+    throw new TalkSessionRefused({ conversationId: session.conversationId, eventKind: "TalkStateChange" })
+  }
+  const silenceWindowMs = options?.config?.silenceWindowMs
+  if (silenceWindowMs !== undefined && (!Number.isFinite(silenceWindowMs) || silenceWindowMs < 0)) {
+    throw new TalkSessionRefused({ conversationId: session.conversationId, eventKind: "TalkStateChange" })
+  }
   return try callTalkMode("start", TalkStartReply, () => port.start(options))
 }
 
@@ -247,3 +255,4 @@ export effect function observeTalkPlaybackFrames(session: () => TalkSession, for
     })
   }
 }
+
