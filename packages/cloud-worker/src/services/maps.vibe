@@ -238,9 +238,13 @@ effect function openAndDispatch(tx: Tx, context: RouteContext, entered: Entered,
 effect function settleAndRecord(holdKey: string, settlement: Settlement, status: string, answer: KeptAnswer | undefined, now: number, lockOrganization: boolean) {
   const store = try Store
   try store.transaction(effect (tx: Tx) => {
+    // Idempotent per ticket: settleIn returns the already-settled hold
+    // unchanged, and the status guard below keeps a second settle (the
+    // onInterrupt lost-reply path racing a committed real settle) from
+    // overwriting an answered/refused row as lost with a null result.
     try settleIn(tx, holdKey, settlement, now, lockOrganization)
     try tx.query(
-      "UPDATE maps_requests SET status = $2, result = $3::jsonb, kept_at = $4 WHERE hold_key = $1",
+      "UPDATE maps_requests SET status = $2, result = $3::jsonb, kept_at = $4 WHERE hold_key = $1 AND status = 'running'",
       [holdKey, status, answer === undefined ? null : JSON.stringify(answer), answer === undefined ? null : now]
     )
   })
@@ -297,15 +301,21 @@ effect function metered(context: RouteContext, entered: Entered, call: Call): Ti
   }
   const ticket = opened.ticket
   const dispatchedAt = try Clock.currentTimeMillis
-  const reply = try call.run
-  const now = try Clock.currentTimeMillis
-  const outcome = outcomeOf(reply)
-  const keep: KeptAnswer | undefined = !keepsAnswer(call.op, outcome) ? undefined
-    : reply.kind === "refused" ? { kind: "refused", code: reply.code }
-    : reply.kind === "answered" && reply.value.kind === "json" ? { kind: "answered", body: reply.value.body }
-    : undefined
-  try settleAndRecord(ticket.key, try chargeFor(call, reply, quote, ticket.key), statusOf(outcome), keep, now, !ticket.hold.sponsored)
-  return { answer: try answerOf(reply, now), phases: phasesOf(context, entered, dispatchedAt, now) }
+  const work = effect {
+    const reply = try call.run
+    const now = try Clock.currentTimeMillis
+    const outcome = outcomeOf(reply)
+    const keep: KeptAnswer | undefined = !keepsAnswer(call.op, outcome) ? undefined
+      : reply.kind === "refused" ? { kind: "refused", code: reply.code }
+      : reply.kind === "answered" && reply.value.kind === "json" ? { kind: "answered", body: reply.value.body }
+      : undefined
+    try settleAndRecord(ticket.key, try chargeFor(call, reply, quote, ticket.key), statusOf(outcome), keep, now, !ticket.hold.sponsored)
+    return { answer: try answerOf(reply, now), phases: phasesOf(context, entered, dispatchedAt, now) }
+  }
+  return try Effect.onInterrupt(work, () => Effect.ignore(effect {
+    const now = try Clock.currentTimeMillis
+    try settleAndRecord(ticket.key, { kind: "unknown" }, "lost", undefined, now, !ticket.hold.sponsored)
+  }))
 }
 
 effect function capabilities(context: RouteContext): HttpServerResponse.HttpServerResponse!Refused!(Store | Deployment) {
