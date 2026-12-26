@@ -349,18 +349,20 @@ function formatCoords(latitude: number, longitude: number): string {
 
 export function formatLocationText(location: NormalizedLocation): string {
   const resolved = resolveLocation(location)
-  const coords = formatCoords(resolved.latitude, resolved.longitude)
+  const onEarth = Number.isFinite(resolved.latitude) && Math.abs(resolved.latitude) <= 90
+    && Number.isFinite(resolved.longitude) && Math.abs(resolved.longitude) <= 180
+  const coords = onEarth ? formatCoords(resolved.latitude, resolved.longitude) : ""
   const accuracy = formatAccuracy(resolved.accuracy)
   const caption = resolved.caption?.trim()
   let header: string
 
   if (resolved.source === "live" || resolved.isLive) {
-    header = `🛰 Live location: ${coords}${accuracy}`
+    header = coords ? `🛰 Live location: ${coords}${accuracy}` : "🛰 Live location"
   } else if (resolved.name || resolved.address) {
     const label = [resolved.name, resolved.address].filter(Boolean).join(" — ")
-    header = `📍 ${label} (${coords}${accuracy})`
+    header = coords ? `📍 ${label} (${coords}${accuracy})` : `📍 ${label}`
   } else {
-    header = `📍 ${coords}${accuracy}`
+    header = coords ? `📍 ${coords}${accuracy}` : "📍 Location unavailable"
   }
 
   return caption ? `${header}\n${caption}` : header
