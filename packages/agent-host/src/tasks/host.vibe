@@ -209,6 +209,7 @@ effect function taskCustody(options: TaskHostOptions) {
   let staged: TaskRecord | null | undefined
   let pending: AbortController | undefined
   let reason: TaskCleanupReason | undefined
+  let generation = 0
   let custody: Custody = { owner: noOwner, started: false, actuator: { tag: "ActuatorIdle" }, cleanup: "CleanupDone", poisoned: false, clock: 0 }
 
   function project(): TaskHostModel {
@@ -355,33 +356,37 @@ effect function taskCustody(options: TaskHostOptions) {
   effect function start(owner: TaskOwner) {
     return try locked(effect {
       if (custody.started) throw refused("TASK_CONFLICT", "The task host has already started")
+      const priorRecord = record
+      const priorCustody = custody
+      const priorLaunch = launch
       try store.open(launchAccount(owner))
-      const found = store.current() catch effect (error) => {
-        try store.close()
-        throw error
-      }
-      if (found !== null && !sameTaskOwner(found.task.owner, owner)) {
-        try store.close()
-        throw refused("TASK_ACCOUNT_CHANGED", "The stored task belongs to another account")
-      }
-      const by = launchedBy(owner)
-      record = found
-      if (found !== null && custody.owner.agentId === "") custody = { ...custody, owner: by }
-      if (!enabled(project(), { type: "start" }, by)) {
-        try store.close()
-        throw refused("TASK_ACCOUNT_CHANGED", "The task host belongs to another account")
-      }
-      try send({ type: "tick", wallNow: wallTime(wall) }, by)
-      const next = found !== null && !ended(found.task) ? try changed(found, owner, found.task.revision, [{ type: "recover" }], custody.clock) : undefined
-      if (next !== undefined) {
-        store.save(next) catch effect (error) => {
-          try store.close()
-          throw error
+      const opened = try exit(effect {
+        const found = try store.current()
+        if (found !== null && !sameTaskOwner(found.task.owner, owner)) {
+          throw refused("TASK_ACCOUNT_CHANGED", "The stored task belongs to another account")
         }
+        const by = launchedBy(owner)
+        record = found
+        if (found !== null && custody.owner.agentId === "") custody = { ...custody, owner: by }
+        if (!enabled(project(), { type: "start" }, by)) {
+          throw refused("TASK_ACCOUNT_CHANGED", "The task host belongs to another account")
+        }
+        try send({ type: "tick", wallNow: wallTime(wall) }, by)
+        const next = found !== null && !ended(found.task) ? try changed(found, owner, found.task.revision, [{ type: "recover" }], custody.clock) : undefined
+        if (next !== undefined) try store.save(next)
+        launch = owner
+        try send({ type: "start" }, by, next)
+        generation += 1
+        return record?.task ?? null
+      })
+      if (Exit.isFailure(opened)) {
+        record = priorRecord
+        custody = priorCustody
+        launch = priorLaunch
+        try exit(store.close())
+        return try Effect.failCause(opened.cause)
       }
-      launch = owner
-      try send({ type: "start" }, by, next)
-      return record?.task ?? null
+      return opened.value
     })
   }
 
@@ -425,6 +430,7 @@ effect function taskCustody(options: TaskHostOptions) {
       pending?.abort()
       try offer({ type: "restart" })
       launch = undefined
+      generation += 1
       try store.close()
     })
   }
@@ -437,6 +443,7 @@ effect function taskCustody(options: TaskHostOptions) {
     get owner() { return custody.owner },
     get clock() { return custody.clock },
     get launch() { return launch },
+    get generation() { return generation },
     get actuator() { return actuator },
     get authorizer() { return authorizer },
     get busy() { return pending !== undefined },
@@ -461,7 +468,10 @@ function taskDispatch(host: TaskCustody) {
       return { owner, observer, controller: host.begin() }
     })
     const observation = try ensuring(
-      tryPromise({ try: () => observer.observe({ owner, taskId, signal: controller.signal }), catch: helperFailure }),
+      Effect.onInterrupt(
+        tryPromise({ try: () => observer.observe({ owner, taskId, signal: controller.signal }), catch: helperFailure }),
+        () => sync(() => controller.abort()),
+      ),
       sync(() => host.release(controller)),
     )
     const task = try host.stopping(effect {
@@ -532,6 +542,10 @@ function taskDispatch(host: TaskCustody) {
   }
 
   effect function execute(taskId: string, expectedRevision: number, proposal: TaskActionProposal) {
+    const sent = try Effect.try({
+      try: () => structuredClone(proposal),
+      catch: () => refused("TASK_INVALID", "The task action proposal could not be cloned"),
+    })
     const { owner, helper, controller, dispatch } = try host.stopping(effect {
       const owner = try host.serving()
       const base = try host.held(taskId)
@@ -549,9 +563,15 @@ function taskDispatch(host: TaskCustody) {
       return { owner, helper, controller: host.begin(), dispatch }
     })
     const isCurrent = () => !controller.signal.aborted && holdsDispatch(dispatch) && helper.capabilities.includes(proposal.capability)
-    const sent = try orDie(Effect.try(() => structuredClone(proposal)))
-    const reply = try exit(tryPromise(() => helper.execute(sent, { owner, taskId, ...dispatch, signal: controller.signal, isCurrent })))
-    return try finish(controller, dispatch, owner, replied(reply))
+    return try Effect.uninterruptibleMask((restore) => effect {
+      const reply = try exit(restore(tryPromise(() => helper.execute(sent, { owner, taskId, ...dispatch, signal: controller.signal, isCurrent }))))
+      if (Exit.isFailure(reply) && Cause.hasInterruptsOnly(reply.cause)) {
+        controller.abort()
+        try exit(finish(controller, dispatch, owner, lost))
+        return try Effect.failCause(reply.cause)
+      }
+      return try finish(controller, dispatch, owner, replied(reply))
+    })
   }
 
   effect function reconcile(taskId: string, expectedRevision: number) {
@@ -563,9 +583,14 @@ function taskDispatch(host: TaskCustody) {
       return !controller.signal.aborted && serves(state, state.owner) && holding !== null && holding.task.revision === fence.revision
         && holding.task.epoch === fence.epoch && holding.task.authorization.state === "active"
     }
-    const sent = try orDie(Effect.try(() => structuredClone(proposal)))
     const reply = try ensuring(
-      exit(tryPromise(() => readback(sent, { owner, taskId, ...fence, signal: controller.signal, isCurrent }))),
+      Effect.onInterrupt(
+        effect {
+          const sent = try orDie(Effect.try(() => structuredClone(proposal)))
+          return try exit(tryPromise(() => readback(sent, { owner, taskId, ...fence, signal: controller.signal, isCurrent })))
+        },
+        () => sync(() => controller.abort()),
+      ),
       sync(() => host.release(controller)),
     )
     const shown = shownOutcome(replied(reply))
@@ -633,11 +658,15 @@ export effect function createTaskHost(options: TaskHostOptions) {
   effect function create(goalRef: string) {
     try host.settled()
     const owner = try host.serving()
+    const launchGeneration = host.generation
     const goals = host.authorizer
     if (goals === undefined || host.actuator === undefined) throw refused("TASK_HELPER_UNAVAILABLE", "No goal authorizer or actuator is registered")
     const goal = try tryPromise({ try: () => goals.authorize(goalRef, owner), catch: helperFailure })
     return try host.stopping(effect {
-      try host.serving()
+      const activeOwner = try host.serving()
+      if (host.generation !== launchGeneration || !sameTaskOwner(activeOwner, owner)) {
+        throw refused("TASK_ACCOUNT_CHANGED", "The task host changed while authorizing the goal")
+      }
       try host.tick()
       const helper = host.actuator
       const capabilities = goal.allowedCapabilities.filter((capability) => helper?.capabilities.includes(capability) === true)
@@ -676,11 +705,16 @@ export effect function createTaskHost(options: TaskHostOptions) {
 
   effect function extendOrigin(taskId: string, expectedRevision: number, origin: string, check: (origin: string) => Promise<string | null>) {
     try host.settled()
-    try host.serving()
+    const initialOwner = try host.serving()
+    const launchGeneration = host.generation
     const checkRef = tryPromise(() => check(origin)) catch () => null
     const task = try host.stopping(effect {
       const owner = try host.serving()
+      if (host.generation !== launchGeneration || !sameTaskOwner(owner, initialOwner)) {
+        throw refused("TASK_ACCOUNT_CHANGED", "The task host changed while checking the origin")
+      }
       const base = try host.held(taskId)
+      if (host.busy) throw refused("TASK_BUSY", "A task operation is already running")
       if (checkRef === null) throw refused("TASK_ORIGIN_REFUSED", "The host did not allow this website")
       try host.tick()
       const next = try changed(base, owner, expectedRevision, [{ type: "extend-origin", origin, checkRef }], host.clock)
