@@ -138,6 +138,27 @@ describe("Composite controls and dependency graph (spec/form/index.md, \"Composi
     }))
     try Effect.try(() => assert.strictEqual(Exit.isFailure(selfLoop), true))
 
+  const grouped = try resolveFormDefinition({
+    formId: "grouped",
+    controls: [
+      {
+        name: "billing",
+        required: true,
+        requiresConfirmation: true,
+        children: [{ name: "country" }, { name: "address", children: [{ name: "zip" }] }],
+      },
+      { name: "note" },
+    ],
+  })
+  try Effect.try(() => {
+    assert.deepStrictEqual(grouped.fields.map((field) => [field.path, field.required, field.requiresConfirmation]), [
+      ["billing.country", true, true],
+      ["billing.address.zip", true, true],
+      ["note", false, false],
+    ])
+    assert.deepStrictEqual(evaluateFormVisibility(grouped, []).required, ["billing.country", "billing.address.zip"])
+  })
+
   const duplicateParent = try exit(resolveFormDefinition({
     formId: "duplicate-parent",
     controls: [

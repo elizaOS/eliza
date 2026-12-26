@@ -85,6 +85,8 @@ effect function collectControls(
   prefix: readonly string[],
   parentPath: string | undefined,
   parentDeps: readonly string[],
+  parentRequired: boolean,
+  parentConfirmation: boolean,
   out: NormalizedFormField[],
   seen: Set<string>,
 ): void!InvalidFormDefinition {
@@ -102,15 +104,15 @@ effect function collectControls(
       if (!normalizedDeps.includes(depPath)) normalizedDeps.push(depPath)
     }
     if (control.children !== undefined && control.children.length > 0) {
-      try collectControls(control.children, segments, path, normalizedDeps, out, seen)
+      try collectControls(control.children, segments, path, normalizedDeps, parentRequired || (control.required ?? false), parentConfirmation || (control.requiresConfirmation ?? false), out, seen)
     } else {
       out.push({
         path,
         segments,
         parentPath,
         label: control.label?.trim() || path,
-        required: control.required ?? false,
-        requiresConfirmation: control.requiresConfirmation ?? false,
+        required: parentRequired || (control.required ?? false),
+        requiresConfirmation: parentConfirmation || (control.requiresConfirmation ?? false),
         dependsOn: normalizedDeps,
       })
     }
@@ -157,7 +159,7 @@ export effect function resolveFormDefinition(input: FormDefinitionInput): Resolv
   }
   const fields: NormalizedFormField[] = []
   const seen = new Set<string>()
-  try collectControls(input.controls, [], undefined, [], fields, seen)
+  try collectControls(input.controls, [], undefined, [], false, false, fields, seen)
   if (fields.length === 0) {
     throw new InvalidFormDefinition({ reason: "Form definition must declare at least one leaf control." })
   }
