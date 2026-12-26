@@ -19,7 +19,7 @@ import { workflowOwner } from "../src/owner.auth.vibe"
 import { runtimeWorkflowHost } from "../src/runtime.vibe"
 import { IMPORTED_RUN_STOPPED_TEXT } from "../src/service/import.vibe"
 import { workflowRoutes } from "../src/routes.vibe"
-import type { ManagedGoogleReads } from "../src/service/google.vibe"
+import { liveGoogleAccounts, readHostedGoogleSource, type ManagedGoogleReads } from "../src/service/google.vibe"
 
 module node {
   import { PGlite } from "@electric-sql/pglite"
@@ -2302,4 +2302,31 @@ it.live(`Workflow search strips edge punctuation and NoMatches instructs listing
     deictic: [false, [], true],
     unfiltered: [true, ["Taco Night Prep"]],
   }))
+})
+
+it.live('Report a complete Gmail page as not truncated (spec/workflow/hostedDigest.md, "A phone source is read for the window of the digest that reads it")', effect () => {
+  let nextPageToken: string | null = null
+  const message = (id: string) => ({
+    id, threadId: `t-${id}`, subject: "Release", from: "a@example.com", to: [], cc: [], snippet: "Ship it",
+    receivedAt: new Date().toISOString(), labels: [], isUnread: true, isImportant: false, likelyReplyNeeded: false,
+    triageScore: 1, triageReason: "", metadata: { historyId: null },
+  })
+  const google: ManagedGoogleReads = {
+    googleStatus: () => Promise.resolve({
+      provider: "google", side: "owner", mode: "managed", configured: true, connected: true, reason: "connected", identity: { email: "owner@example.com" },
+      grantedCapabilities: ["google.gmail.triage"], grantedScopes: [], expiresAt: null, hasRefreshToken: true, connectionId: "conn-1", linkedAt: "2026-11-01T00:00:00.000Z", lastUsedAt: null,
+    }),
+    calendarCalendars: () => Promise.resolve([]),
+    gmailSearch: () => Promise.resolve({
+      messages: [message("m1"), message("m2")], nextPageToken, syncedAt: new Date().toISOString(), mailboxHistoryId: "1", supportsSpamTrash: false,
+    }),
+    calendarFeed: () => Promise.resolve({ calendarId: "work@example.com", events: [], syncedAt: new Date().toISOString() }),
+  }
+  const [account] = try liveGoogleAccounts(google)
+  const selection = { provider: "google" as const, accountId: account.accountId, accountRevision: account.accountRevision, kind: "email" as const, windowHours: 12, maxItems: 2 }
+  const completeText = try readHostedGoogleSource(google, selection, Date.now())
+  nextPageToken = "next-page"
+  const truncatedText = try readHostedGoogleSource(google, selection, Date.now())
+  const flags = try Effect.try(() => [JSON.parse(completeText).possiblyTruncated, JSON.parse(truncatedText).possiblyTruncated])
+  try check(() => assert.deepStrictEqual(flags, [false, true]))
 })
