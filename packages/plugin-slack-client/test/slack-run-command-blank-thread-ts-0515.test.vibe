@@ -1,0 +1,13 @@
+// spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
+import { assert, it } from "@effect/vitest"
+import { SlackRunCommandWire } from "../src/wire.schema.vibe"
+
+it("no Slack command is run under a present thread of blanks", () => {
+  const run = { channel: "C1", command: "shrug" }
+  const decode = Schema.decodeUnknownOption(SlackRunCommandWire)
+  assert.isTrue(Option.isNone(decode({ ...run, threadTs: "" })))
+  assert.isTrue(Option.isNone(decode({ ...run, threadTs: "   " })))
+  assert.isTrue(Option.isNone(decode({ ...run, text: "ok", threadTs: "\t" })))
+  assert.isTrue(Option.isSome(decode(run)))
+  assert.isTrue(Option.isSome(decode({ ...run, text: "", threadTs: "1700000000.000100" })))
+})
