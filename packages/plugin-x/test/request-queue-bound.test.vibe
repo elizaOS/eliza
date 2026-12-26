@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { boundedRequestQueueOption } from "../src/client.vibe"
+
+it("NaN request-queue options read as their defaults instead of disabling retries", () => {
+  assert.strictEqual(boundedRequestQueueOption(Number.NaN, 3), 3)
+  assert.strictEqual(boundedRequestQueueOption(undefined, 250), 250)
+  assert.strictEqual(boundedRequestQueueOption(100, 0), 100)
+})
