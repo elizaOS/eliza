@@ -86,9 +86,9 @@ function toolText(result: SchemaNode): string {
   return JSON.stringify(result.structuredContent) ?? ""
 }
 
-effect function toolResult(server: McpServer, toolName: string, parameters: Readonly<Record<string, unknown>>) {
+effect function toolResult(server: McpServer, toolName: string, parameters: Readonly<Record<string, unknown>>, signal?: AbortSignal) {
   return effect {
-    const result: SchemaNode = try callMcpTool(server, toolName, [parameters])
+    const result: SchemaNode = try callMcpTool(server, toolName, [parameters], signal)
     const text = toolText(result)
     return (result.isError === true ? { success: false, text, error: text || `${toolName} failed` } : { success: true, text }) satisfies ActionResult
   } catch (failure) => ({ success: false, error: failure instanceof McpRefused ? failure.reason : `The ${server.serverId} MCP server could not run ${toolName}.` }) satisfies ActionResult
@@ -107,8 +107,9 @@ export effect function mcpToolActions(server: McpServer) {
     validate: async () => true,
     handler: (_runtime, _message, _state, options) => runPromise(effect {
       const parameters = options?.parameters
+      const signal = options?.abortSignal instanceof AbortSignal ? options.abortSignal : undefined
       provide McpConnectionPolicy = policy {
-        return try toolResult(server, tool.name, isSchemaNode(parameters) ? parameters : {})
+        return try toolResult(server, tool.name, isSchemaNode(parameters) ? parameters : {}, signal)
       }
     }),
   }))
