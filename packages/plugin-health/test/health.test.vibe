@@ -9,6 +9,7 @@ import {
   decodeAppleHealthPayload,
   decodeGoogleFitPayload,
   decodeHealthConnectPayload,
+  decodeHealthConnectorPayload,
   healthPlugin,
   healthSummaryAction,
   healthSummaryProvider,
@@ -477,6 +478,19 @@ describe("Health connectors, interval summaries, and screen-time classification 
       assert.ok(screenAction.text?.includes("1 inactivity/unconfirmed excluded"))
       assert.strictEqual(healthSummaryProvider.disclosureGate?.require, "owner_exclusive")
       assert.ok(providerResult.text?.includes("Sleep: 7h 30m"))
+    })
+  })
+
+  it.effect("Raw health observations carrying control characters in the source id are not decoded (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
+    const decoded = try decodeHealthConnectorPayload("owner-1", "raw", {
+      observations: [
+        { subjectId: "owner-1", sourceId: "watch\u0007sync", kind: "SleepInterval", span: { fromMs: 0, untilMs: 10 } },
+        { subjectId: "owner-1", sourceId: "phone\u001b[31m", kind: "ActivityInterval", span: { fromMs: 0, untilMs: 10 } },
+        { subjectId: "owner-1", sourceId: "watch", kind: "SleepInterval", span: { fromMs: 0, untilMs: 10 } },
+      ],
+    })
+    try Effect.try(() => {
+      assert.deepStrictEqual(decoded.observations.map((item) => item.sourceId), ["watch"])
     })
   })
 })
