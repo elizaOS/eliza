@@ -389,6 +389,7 @@ export class TrajectoryLoggerService extends Service {
     action: { readonly actionName: string; readonly actionType?: string; readonly success: boolean; readonly error?: string },
     reward?: number,
   ): void {
+    if (!this.activeMap.get(trajectoryId)?.steps.some((step) => step.stepId === stepId)) return
     const target = this.recordActiveTrace(trajectoryId, { tag: "ToolInvocation" }, (last) => ({
       ...last,
       label: action.actionName,
