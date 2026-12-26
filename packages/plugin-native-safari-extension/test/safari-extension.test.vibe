@@ -650,3 +650,48 @@ it.effect('Managed Safari action machine enforces propose, approve, execute, dis
     })
   }
 })
+
+it.effect('A navigate proposal whose destination leaves the permitted target domain is refused before queueing (spec/nativeSafariExtension/index.md, "A Safari action starts pending on an allowed domain and executes only after owner approval")', effect () => {
+  const { port, queued } = createFakeSafariPort()
+  provide safariExtensionMachine() {
+    const blockedDestination = proposeManagedSafariAction({
+      kind: "navigate",
+      targetDomain: "amazon.com",
+      url: "https://secure.chase.com/transfer",
+      reason: "Navigate to a blocked bank",
+    }, port) catch (error) => error instanceof SafariActionRefused ? error.domain : "unexpected"
+    const unlistedDestination = proposeManagedSafariAction({
+      kind: "navigate",
+      targetDomain: "amazon.com",
+      url: "https://unknown-site.example/checkout",
+      reason: "Navigate off the allowlist",
+    }, port) catch (error) => error instanceof SafariActionRefused ? error.domain : "unexpected"
+    const missingDestination = proposeManagedSafariAction({
+      kind: "navigate",
+      targetDomain: "amazon.com",
+      reason: "Navigate nowhere",
+    }, port) catch (error) => error instanceof SafariActionRefused ? error.domain : "unexpected"
+    const allowed = try proposeManagedSafariAction({
+      id: "act-navigate-1",
+      kind: "navigate",
+      targetDomain: "amazon.com",
+      url: "https://smile.amazon.com/dp/B0SONYWH1000",
+      reason: "Open the product page",
+    }, port)
+    try equal({
+      blockedDestination,
+      unlistedDestination,
+      missingDestination,
+      allowedId: allowed.id,
+      queuedCount: queued.length,
+      queuedUrl: queued[0]?.url,
+    }, {
+      blockedDestination: "secure.chase.com",
+      unlistedDestination: "unknown-site.example",
+      missingDestination: "amazon.com",
+      allowedId: "act-navigate-1",
+      queuedCount: 1,
+      queuedUrl: "https://smile.amazon.com/dp/B0SONYWH1000",
+    })
+  }
+})
