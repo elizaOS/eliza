@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedModelLatencyMs } from "../src/runtime/model-dispatch.vibe"
+
+it("NaN model elapsed time falls back to zero latency", () => {
+  assert.strictEqual(boundedModelLatencyMs(Number.NaN), 0)
+  assert.strictEqual(boundedModelLatencyMs(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedModelLatencyMs(undefined), 0)
+  assert.strictEqual(boundedModelLatencyMs(123.6), 124)
+  assert.strictEqual(boundedModelLatencyMs(-5), 0)
+})
