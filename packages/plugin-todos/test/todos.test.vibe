@@ -205,3 +205,39 @@ it.effect(`Keep symbols significant in to-do text matching (spec/assistant/todos
     assert.strictEqual(normalizeTodoText("Upgrade to C#11"), normalizeTodoText("Upgrade to C 11"))
   })
 })
+
+it.effect(`Redelivery of a clear request does not confirm its own preview (spec/assistant/todos.md, "Clearing the list removes only the previewed items, and only after the owner confirms")`, effect () => {
+  const runtime = makeRuntime("owner-clear-redelivery")
+  const service = new TodosService(runtime)
+  void service
+  const msg = (n: number, text: string): Memory => ({
+    id: `00000000-0000-0000-0000-0000000008${String(n).padStart(2, "0")}` as UUID,
+    entityId: ENTITY_ID,
+    roomId: ROOM_ID,
+    content: { text },
+  })
+
+  try tryPromise(async () => {
+    await todosAction.handler(runtime, msg(1, "add rent"), undefined, {
+      parameters: { action: "create", content: "Pay rent" },
+    })
+    const preview = await todosAction.handler(runtime, msg(2, "Yes, clear all my to-dos"), undefined, {
+      parameters: { action: "clear" },
+    })
+    assert.include(preview?.text ?? "", "Reply yes to confirm")
+
+    const redelivered = await todosAction.handler(runtime, msg(2, "Yes, clear all my to-dos"), undefined, {
+      parameters: { action: "clear" },
+    })
+    assert.include(redelivered?.text ?? "", "Reply yes to confirm")
+    const kept = await currentTodosProvider.get(runtime, msg(3, "show"), { values: {}, data: {}, text: "" })
+    assert.include(kept.text ?? "", "Pay rent (t-1)")
+
+    const confirmed = await todosAction.handler(runtime, msg(4, "yes"), undefined, {
+      parameters: { action: "clear" },
+    })
+    assert.include(confirmed?.text ?? "", "Cleared 1")
+    const cleared = await currentTodosProvider.get(runtime, msg(5, "show"), { values: {}, data: {}, text: "" })
+    assert.strictEqual(cleared.text, "")
+  })
+})
