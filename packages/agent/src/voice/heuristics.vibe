@@ -150,7 +150,7 @@ function unfinishedDecimal(words: readonly string[], fullStop: boolean): boolean
 }
 
 function utteranceEnding(transcript: string): UtteranceEnding {
-  const text = transcript.trim()
+  const text = transcript.trim().replace(/["'\u201d\u2019\u00bb\u201c\u300d\u300f\u3011}\u203a)\]]+$/, "")
   if (text.length === 0) return "NothingSaid"
   if (/(\.{2,}|…)$/.test(text)) return "TrailsOff"
   if (/[!?]$/.test(text)) return "AsksOrExclaims"
