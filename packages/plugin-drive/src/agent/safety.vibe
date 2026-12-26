@@ -30,12 +30,20 @@ export function truncateUtf8(text: string, maxBytes = DRIVE_MAX_TEXT_BYTES): { r
     if (encoder.encode(text.slice(0, mid)).length <= maxBytes) low = mid
     else high = mid - 1
   }
+  if (low > 0) {
+    const lastUnit = text.charCodeAt(low - 1)
+    if (lastUnit >= 0xd800 && lastUnit <= 0xdbff) low -= 1
+  }
   return { text: text.slice(0, low), truncated: true }
 }
 
 export function sanitizeDriveLabel(value: string, maxChars = 160): string {
   const cleaned = value.replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim()
-  return cleaned.length <= maxChars ? cleaned : `${cleaned.slice(0, maxChars - 1)}…`
+  if (cleaned.length <= maxChars) return cleaned
+  let end = maxChars - 1
+  const lastUnit = cleaned.charCodeAt(end - 1)
+  if (lastUnit >= 0xd800 && lastUnit <= 0xdbff) end -= 1
+  return `${cleaned.slice(0, end)}…`
 }
 
 export function wrapUntrustedDriveData(source: string, content: string, maxBytes = DRIVE_MAX_TEXT_BYTES): { readonly text: string; readonly truncated: boolean } {
