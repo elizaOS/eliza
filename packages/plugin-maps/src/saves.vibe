@@ -173,7 +173,8 @@ export function agentSaves(store: AgentSavedPlaceStore) {
   }
 
   effect function save(ownerEntityId: string, place: AgentPlaceRef, label?: string, idempotencyKey?: string): SaveOutcome!MapsFailure {
-    const name = label?.trim() || place.name
+    const given = label?.trim()
+    const name = given ? given : Array.from(place.name.trim()).slice(0, 120).join("").trimEnd()
     if (!boundedText(name, 120)) throw new MapsFailure({ code: "invalid-response", message: "A saved-place name is required." })
     const explicit = idempotencyKey?.trim()
     if (explicit !== undefined && (explicit === "" || explicit.length > 200)) throw new MapsFailure({ code: "invalid-response", message: "The idempotency key is invalid." })
