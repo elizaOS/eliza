@@ -138,7 +138,16 @@ export function filterMcpEnv(declared: Readonly<Record<string, string>>): {
 }
 
 function isPrivateOrMetadataHost(host: string): boolean {
-  return BLOCKED_METADATA_HOSTS.has(host) || isPrivateIpAddress(host)
+  return (
+    BLOCKED_METADATA_HOSTS.has(host) ||
+    isPrivateIpAddress(host) ||
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host === "local" ||
+    host.endsWith(".local") ||
+    host === "internal" ||
+    host.endsWith(".internal")
+  )
 }
 
 export function validateMcpHttpUrl(rawUrl: string, allowLocalHttp = false): { readonly url: URL } | { readonly reason: string } {
