@@ -1,0 +1,87 @@
+import { assert, it } from "@effect/vitest"
+import {
+  normalizeActionFailureProvenance,
+  readActionFailureProvenance,
+} from "../src/types/action-failure.vibe"
+
+it.effect("normalizeActionFailureProvenance rejects non-plain objects and prototype-inherited provenance fields", () => effect {
+  const inherited = Object.create({
+    kind: "handler_error",
+    boundary: "handler",
+    code: "INHERITED_CODE",
+    retryable: false,
+  })
+  const inheritedExit = try Effect.exit(normalizeActionFailureProvenance(inherited))
+  assert.isTrue(Exit.isFailure(inheritedExit))
+
+  const dateWithFields = Object.assign(new Date(), {
+    kind: "handler_error",
+    boundary: "handler",
+    code: "DATE_CODE",
+    retryable: true,
+  })
+  const dateExit = try Effect.exit(normalizeActionFailureProvenance(dateWithFields))
+  assert.isTrue(Exit.isFailure(dateExit))
+})
+
+it.effect("normalizeActionFailureProvenance rejects unexpected extra properties", () => effect {
+  const extraExit = try Effect.exit(
+    normalizeActionFailureProvenance({
+      kind: "handler_error",
+      boundary: "handler",
+      code: "HANDLER_FAIL",
+      retryable: true,
+      injected: "spoofed",
+    }),
+  )
+  assert.isTrue(Exit.isFailure(extraExit))
+})
+
+it.effect("normalizeActionFailureProvenance rejects control characters, lone surrogates, and overly long codes", () => effect {
+  const controlExit = try Effect.exit(
+    normalizeActionFailureProvenance({
+      kind: "handler_error",
+      boundary: "handler",
+      code: "BAD\nCODE",
+      retryable: false,
+    }),
+  )
+  assert.isTrue(Exit.isFailure(controlExit))
+
+  const surrogateExit = try Effect.exit(
+    normalizeActionFailureProvenance({
+      kind: "persistence_error",
+      boundary: "persistence",
+      code: "DB_\ud800_ERR",
+      retryable: true,
+    }),
+  )
+  assert.isTrue(Exit.isFailure(surrogateExit))
+
+  const longExit = try Effect.exit(
+    normalizeActionFailureProvenance({
+      kind: "missing_capability",
+      boundary: "capability",
+      code: "C".repeat(129),
+      retryable: false,
+    }),
+  )
+  assert.isTrue(Exit.isFailure(longExit))
+})
+
+it.effect("readActionFailureProvenance ignores prototype-inherited provenance and does not fall back to context when explicit failureProvenance is null", () => effect {
+  const valid = {
+    kind: "handler_error" as const,
+    boundary: "handler" as const,
+    code: "CTX_CODE",
+    retryable: false,
+  }
+  const protoCarrier = Object.create({ failureProvenance: valid })
+  assert.strictEqual(readActionFailureProvenance(protoCarrier), null)
+
+  const explicitNull = {
+    failureProvenance: null,
+    context: { failureProvenance: valid },
+  }
+  assert.strictEqual(readActionFailureProvenance(explicitNull), null)
+})
