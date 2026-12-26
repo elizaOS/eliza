@@ -1,0 +1,16 @@
+import { assert, describe, it } from "@effect/vitest"
+import { fittedSize } from "../src/documents/images.vibe"
+
+describe("fittedSize unreadable bound", () => {
+  it.effect("fits no image to a bound that cannot hold", effect () => {
+    try Effect.try(() => {
+      assert.deepStrictEqual(fittedSize(4096, 2048, Number.NaN), { width: 2048, height: 1024 })
+      assert.deepStrictEqual(fittedSize(0, 0), { width: 1, height: 1 })
+      assert.deepStrictEqual(fittedSize(100, 50, 10.5), { width: 10, height: 5 })
+      assert.deepStrictEqual(fittedSize(100, 100, 10, 50), { width: 10, height: 10 })
+      assert.deepStrictEqual(fittedSize(4096, 2048, 0), { width: 2048, height: 1024 })
+      assert.deepStrictEqual(fittedSize(4096, 2048, -5), { width: 2048, height: 1024 })
+      assert.deepStrictEqual(fittedSize(4096, 2048, Number.POSITIVE_INFINITY), { width: 2048, height: 1024 })
+    })
+  })
+})
