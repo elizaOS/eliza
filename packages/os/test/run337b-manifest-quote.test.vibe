@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { frameworkProtections } from "../src/image/holdings.vibe"
+
+it("A single-quoted permission is read with its protection", () => {
+  const xml = "<manifest><permission android:name='com.example.SEND' android:protectionLevel='dangerous' /></manifest>"
+  assert.strictEqual(frameworkProtections(xml).get("com.example.SEND"), "DangerousPermission")
+  const spaced = "<manifest><permission android:name = \"com.example.SEND\" android:protectionLevel = 'dangerous' /></manifest>"
+  assert.strictEqual(frameworkProtections(spaced).get("com.example.SEND"), "DangerousPermission")
+})
