@@ -470,6 +470,33 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
       try Effect.try(() => assert.strictEqual(ownerView.transcriptId, transcriptId))
       try Effect.try(() => assert.strictEqual(audit.getState(session.id).totalReads, 4))
 
+      memories.set(transcriptId, {
+        id: transcriptId,
+        entityId: OWNER_ID,
+        roomId: AGENT_ID,
+        agentId: AGENT_ID,
+        content: {
+          text: "secret launch words",
+          transcript: JSON.stringify({
+            id: transcriptId,
+            scope: "owner-private",
+            status: "ready",
+            segments: [{ id: "seg-1", speakerLabel: "Alice", startMs: 0, endMs: 1000, text: "secret launch words", words: [] }],
+          }),
+        },
+        metadata: { type: "custom", source: "transcript", share: { grants: [{ entityId: GUEST_ID, mode: "redacted" }] } },
+      })
+      const redactedService = new MeetingService(runtime)
+      Object.assign(redactedService, { listSessions: () => [session] })
+      registerService("meetings", redactedService)
+      const guestState: State & { readonly accessContext: AccessContext } = { values: {}, data: {}, text: "", accessContext: guestCtx }
+      const redactedRead = try Effect.tryPromise(async () =>
+        meetingsAction.handler(runtime, { content: { text: "transcript" } } as Memory, guestState, { parameters: { op: "transcript" } }),
+      )
+      const redactedText = (redactedRead as { text?: string }).text ?? ""
+      try Effect.try(() => assert.notInclude(redactedText, "secret launch words"))
+      try Effect.try(() => assert.include(redactedText, "[redacted]"))
+
       const service = new MeetingService(runtime, {
         adapters: new Map(),
         createPipeline: (opts) => createMeetingTranscriptionPipeline(opts),
