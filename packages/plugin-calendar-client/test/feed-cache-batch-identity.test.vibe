@@ -1,0 +1,30 @@
+// spec/calendar/managedFeed.md, "A cache write for another identity leaves the stored copy unchanged"
+import { assert, it } from "@effect/vitest"
+import { writeFeedCache, type ManagedCacheStore } from "../src/feed/cache.vibe"
+import type { CalendarEvent } from "../src/model.vibe"
+
+const base: CalendarEvent = {
+  id: "event-1", externalId: "event-1", agentId: "agent", provider: "google", side: "owner",
+  calendarId: "work", title: "Standup", description: "", location: "", status: "confirmed",
+  startAt: "2026-12-16T17:00:00.000Z", endAt: "2026-12-16T17:30:00.000Z", isAllDay: false,
+  timezone: null, htmlLink: null, conferenceLink: null, organizer: null, attendees: [],
+  metadata: {}, syncedAt: "2026-12-15T00:00:00.000Z", updatedAt: "2026-12-15T00:00:00.000Z",
+  grantId: "grant-a", connectorAccountId: "account-a",
+}
+
+it.effect("a second copy in one batch cannot overwrite the first copy's identity", () => effect {
+  const rows = new Map<string, CalendarEvent>()
+  const store: ManagedCacheStore = {
+    find: (eventId) => sync(() => rows.get(eventId)),
+    save: (events) => sync(() => { for (const event of events) rows.set(event.id, event) }),
+    eventsFor: () => sync(() => [...rows.values()]),
+    removeReminderPlans: () => sync(() => undefined),
+    removeProjection: () => sync(() => 0),
+  }
+  const otherIdentity: CalendarEvent = { ...base, calendarId: "personal", grantId: "grant-b", connectorAccountId: "account-b", title: "Other" }
+  const result = try writeFeedCache(store, [base, otherIdentity])
+  assert.deepStrictEqual(result.written, [base])
+  assert.deepStrictEqual(result.conflicts, ["event-1"])
+  assert.strictEqual(rows.get("event-1")?.calendarId, "work")
+  assert.strictEqual(rows.get("event-1")?.grantId, "grant-a")
+})
