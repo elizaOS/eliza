@@ -568,13 +568,35 @@ public class TalkModePlugin: CAPPlugin, CAPBridgedPlugin {
 
         guard enabled else { return }
 
+        if isFinal {
+            // A recognizer-final transcript is already the completed
+            // utterance. Route it through finalizeTranscript (which
+            // clears lastTranscript/lastHeard) instead of leaving it
+            // armed for the silence monitor, which would otherwise
+            // emit the same final transcript a second time.
+            if trimmed.isEmpty {
+                lastTranscript = ""
+                lastHeard = nil
+                notifyListeners("transcript", data: TalkModeBridgeContract.transcriptPayload(
+                    transcript: trimmed,
+                    isFinal: true
+                ))
+            } else if state == "listening", !isSpeakingValue {
+                finalizeTranscript(trimmed)
+            } else {
+                lastTranscript = ""
+                lastHeard = nil
+                notifyListeners("transcript", data: TalkModeBridgeContract.transcriptPayload(
+                    transcript: trimmed,
+                    isFinal: true
+                ))
+            }
+            return
+        }
+
         if !trimmed.isEmpty {
             lastTranscript = trimmed
             lastHeard = Date()
-        }
-
-        if isFinal {
-            lastTranscript = trimmed
         }
 
         notifyListeners("transcript", data: TalkModeBridgeContract.transcriptPayload(
