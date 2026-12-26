@@ -382,7 +382,13 @@ it.live(`POST /forward and POST /pin execute MTProto forward and pin/unpin with 
   assert.deepStrictEqual(unpinned, { outcome: "delivered", chat: "chat:3001", message: 103, pinned: false })
   assert.strictEqual(fake.pins.at(-1)?.unpin, true)
 
+  assert.deepStrictEqual(await run(phone.pin({ chat: "chat:3001", message: 103 })), {
+    outcome: "delivered", chat: "chat:3001", message: 103, pinned: true,
+  })
   fake.setRefusePin("chat:3001", "CHAT_ADMIN_REQUIRED")
+  assert.deepStrictEqual(await run(phone.pin({ chat: "chat:3001", message: 103, unpin: true })), {
+    outcome: "not-delivered", chat: "chat:3001", message: 103, pinned: true, reason: "CHAT_ADMIN_REQUIRED",
+  })
   assert.deepStrictEqual(await run(phone.pin({ chat: "chat:3001", message: 103 })), {
     outcome: "not-delivered", chat: "chat:3001", message: 103, pinned: false, reason: "CHAT_ADMIN_REQUIRED",
   })

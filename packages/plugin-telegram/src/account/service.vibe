@@ -683,7 +683,7 @@ function accountOperations(deps: AccountOpsDeps): Omit<TelegramAccount, "configu
       const pinned = try changed((api, signal) => api.pin(request, signal), request.chat)
       if (isFailed(pinned)) {
         const failed = outcomeOf(pinned.failed)
-        return { outcome: failed.outcome, chat: request.chat, message: request.message, pinned: false, ...(failed.reason === undefined ? {} : { reason: failed.reason }) } satisfies TelegramPinResult
+        return { outcome: failed.outcome, chat: request.chat, message: request.message, pinned: request.unpin, ...(failed.reason === undefined ? {} : { reason: failed.reason }) } satisfies TelegramPinResult
       }
       return { outcome: "delivered", chat: request.chat, message: request.message, pinned: !request.unpin } satisfies TelegramPinResult
     },
