@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { MAX_RESTORABLE_AGENT_BACKUP_BYTES, resolveRetainableAgentBackupBytesOrThrow } from "../src/agent-backup-limits.vibe"
+
+it("The default backup budget holds under a blank override", () => {
+  assert.strictEqual(resolveRetainableAgentBackupBytesOrThrow("   "), MAX_RESTORABLE_AGENT_BACKUP_BYTES)
+  assert.strictEqual(resolveRetainableAgentBackupBytesOrThrow("1024"), 1024)
+  assert.strictEqual(resolveRetainableAgentBackupBytesOrThrow(""), MAX_RESTORABLE_AGENT_BACKUP_BYTES)
+  assert.strictEqual(resolveRetainableAgentBackupBytesOrThrow("\t\n"), MAX_RESTORABLE_AGENT_BACKUP_BYTES)
+  assert.strictEqual(resolveRetainableAgentBackupBytesOrThrow(undefined), MAX_RESTORABLE_AGENT_BACKUP_BYTES)
+  assert.throws(() => resolveRetainableAgentBackupBytesOrThrow("0"))
+  assert.throws(() => resolveRetainableAgentBackupBytesOrThrow("+5"))
+  assert.throws(() => resolveRetainableAgentBackupBytesOrThrow("1e3"))
+})
