@@ -12,8 +12,12 @@ export type WorkerDatabase = {
 
 export type IntegerReading = "text" | "safe"
 
+export function connectionWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 export async function openCloudDatabase(env: WorkerDatabase, integers: IntegerReading = "text"): Promise<Client> {
-  const connectionString = env.HYPERDRIVE?.connectionString ?? env.DATABASE_URL
+  const connectionString = [env.HYPERDRIVE?.connectionString, env.DATABASE_URL].find((candidate): candidate is string => candidate !== undefined && connectionWritten(candidate))
   if (!connectionString || !/^[a-f0-9]{64}$/.test(env.CLOUD_IDENTITY_DIGEST)) throw new Error("cloud database is unconfigured")
   const db = new Client({
     connectionString, connectionTimeoutMillis: 5000, statement_timeout: 15000,
