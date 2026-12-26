@@ -2,3 +2,4 @@
 export * from "./wire.schema.vibe"
 export * from "./units.vibe"
 export * from "./client.vibe"
+export * from "./identifier-words.vibe"

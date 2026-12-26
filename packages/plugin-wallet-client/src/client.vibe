@@ -6,6 +6,7 @@ import {
   type WalletAsk, type WalletDecision, type WalletFamilyName, type WalletKeyAddress, type WalletNativeExport,
   type WalletNativeImportFinish, type WalletNativeImportPreview, type WalletOperationPreviewRequest,
 } from "./wire.schema.vibe"
+import { walletIdentifierWordsValid } from "./identifier-words.vibe"
 
 export error WalletClientRefused { status: number; code: "refused" | "unreachable" | "invalid_request"; reason: string }
 export error WalletClientUnreachable { cause: unknown }
@@ -78,34 +79,58 @@ export function createWalletClient(options: WalletClientOptions = {}): WalletCli
     return Schema.decodeUnknownEffect(schema)(raw) catch effect (cause) => { throw new WalletClientMalformed({ path, cause }) }
   }
 
+  const invalidIdentifier = () => Effect.fail(new WalletClientRefused({
+    status: 0,
+    code: "invalid_request",
+    reason: "The wallet identifier could not be read.",
+  }))
+
   return {
     status: () => request("GET", walletPaths.wallet, WalletStatus),
     create: () => request("POST", walletPaths.wallet, WalletStatus, {}),
     switchTo: (on) => request("POST", walletPaths.switch, WalletStatus, { on }),
-    holdings: (selected) => request(
-      "GET",
-      selected === undefined
-        ? walletPaths.holdings
-        : `${walletPaths.holdings}?family=${encodeURIComponent(selected.family)}&account=${encodeURIComponent(selected.address)}`,
-      WalletHoldings,
-    ),
+    holdings: (selected) => selected !== undefined && !walletIdentifierWordsValid([selected.address])
+      ? invalidIdentifier()
+      : request(
+        "GET",
+        selected === undefined
+          ? walletPaths.holdings
+          : `${walletPaths.holdings}?family=${encodeURIComponent(selected.family)}&account=${encodeURIComponent(selected.address)}`,
+        WalletHoldings,
+      ),
     activity: () => request("GET", walletPaths.activity, WalletActivity),
     requests: () => request("GET", walletPaths.requests, WalletRequests),
-    ask: (input) => request("POST", walletPaths.requests, WalletRequestRow, input),
+    ask: (input) => walletIdentifierWordsValid([input.account, input.token, input.recipient], [input.service])
+      ? request("POST", walletPaths.requests, WalletRequestRow, input)
+      : invalidIdentifier(),
     review: (id) => request("POST", walletPaths.review(id), WalletReview, {}),
-    decide: (id, decision) => request("POST", walletPaths.decide(id), WalletDecided, decision),
+    decide: (id, decision) => walletIdentifierWordsValid([decision.intentId, decision.commitment])
+      ? request("POST", walletPaths.decide(id), WalletDecided, decision)
+      : invalidIdentifier(),
     spendRoom: (query) => {
+      if (!walletIdentifierWordsValid([query.asset], [query.service])) return invalidIdentifier()
       const params = [`family=${encodeURIComponent(query.family)}`]
       if (query.asset !== undefined) params.push(`asset=${encodeURIComponent(query.asset)}`)
       if (query.service !== undefined) params.push(`service=${encodeURIComponent(query.service)}`)
       return request("GET", `${walletPaths.spendRoom}?${params.join("&")}`, WalletSpendRoom)
     },
-    previewOperation: (input) => request("POST", walletPaths.previewOperation, WalletOperationPreviewResponse, input),
-    nativeExport: (claim) => request("POST", walletPaths.nativeExport, WalletNativeExported, claim),
-    nativeImportPreview: (claim) => request("POST", walletPaths.nativeImportPreview, WalletNativeImportPreviewed, {
-      ...claim,
-      privateKey: Redacted.value(claim.privateKey),
-    }),
-    nativeImportFinish: (claim) => request("POST", walletPaths.nativeImportFinish, WalletNativeImportFinished, claim),
+    previewOperation: (input) => walletIdentifierWordsValid(
+      [input.chainId, input.account, input.recipient, input.asset, input.outputAsset, input.destinationChainId, input.positionId, input.venueId],
+      [input.service],
+    )
+      ? request("POST", walletPaths.previewOperation, WalletOperationPreviewResponse, input)
+      : invalidIdentifier(),
+    nativeExport: (claim) => walletIdentifierWordsValid([claim.address, claim.requestId, claim.proof])
+      ? request("POST", walletPaths.nativeExport, WalletNativeExported, claim)
+      : invalidIdentifier(),
+    nativeImportPreview: (claim) => walletIdentifierWordsValid([claim.keyDigest, claim.requestId, claim.proof])
+      ? request("POST", walletPaths.nativeImportPreview, WalletNativeImportPreviewed, {
+        ...claim,
+        privateKey: Redacted.value(claim.privateKey),
+      })
+      : invalidIdentifier(),
+    nativeImportFinish: (claim) => walletIdentifierWordsValid([claim.previewId, claim.address, claim.keyDigest, claim.requestId, claim.proof])
+      ? request("POST", walletPaths.nativeImportFinish, WalletNativeImportFinished, claim)
+      : invalidIdentifier(),
   }
 }

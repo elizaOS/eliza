@@ -1,0 +1,45 @@
+// spec/wallet/custody.md, "Story: Hold my own keys on my device"; spec/wallet/requests.md, "Story: Let the agent ask, and decide myself"; spec/wallet/index.md, "Story: Preview an exact wallet operation before executing it"; spec/wallet/index.md, "Story: Inspect wallet holdings and venue quotes before making changes"; spec/wallet/index.md, "Story: Enforce exact spend limits when making a payment"
+//
+// One exact-literal reader for the wallet identifier words the
+// client sends: account, recipient and token addresses, chain,
+// asset, destination-chain, position and venue identifiers, the
+// intent and commitment a decision approves, and the request,
+// preview, key-digest and proof words that bind a native export
+// or import. Every one is matched exactly by the far side and
+// issued clean by its producer, so a padded, blank or respelled
+// word (zero-width, NBSP, bidi or control characters) named an
+// account, recipient, intent or proof that does not exist, or
+// one the far side might strip into a different one. Case and
+// interior spelling are preserved and nothing folds: approving
+// a decision and revealing or importing a held key are granting,
+// so their words read exact-literal only, and a refused word
+// sends nothing rather than being cleaned into the clean
+// identifier. The service word is a descriptive label, so it
+// keeps interior spaces but still refuses padding and invisible
+// respellings. Amounts keep their exact digit grammar, calldata,
+// tick ranges, venue instructions and the redacted private key
+// keep their own handling and stay exact.
+const asciiPadding = /^[ \t]+|[ \t]+$/g
+// eslint-disable-next-line no-control-regex -- Wallet identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean identifier.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readWalletIdentifierWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value === "" || refusedIdentifierCharacter.test(value)) return undefined
+  return value
+}
+
+export function readWalletServiceWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value.replace(asciiPadding, "") !== value) return undefined
+  if (value === "" || /[^\S ]/.test(value) || refusedIdentifierCharacter.test(value.replaceAll(" ", ""))) return undefined
+  return value
+}
+
+export function walletIdentifierWordsValid(
+  identifiers: readonly (string | undefined)[],
+  services: readonly (string | undefined)[] = [],
+): boolean {
+  return identifiers.every((value) => value === undefined || readWalletIdentifierWord(value) !== undefined)
+    && services.every((value) => value === undefined || readWalletServiceWord(value) !== undefined)
+}
