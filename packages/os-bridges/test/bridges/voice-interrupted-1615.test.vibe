@@ -1,0 +1,36 @@
+// spec/os/voice/cloudSpeech.md, "A reply settles once: completed when all its audio has played, or cancelled"
+import { assert, it } from "@effect/vitest"
+import { createCloudStreamingSpeech } from "../../src/bridges/voice.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no spoken reply is interrupted by a blank code", () => effect {
+  let listener: ((event: unknown) => void) | undefined
+  let session = ""
+  let utterance = ""
+  const port = {
+    addListener: async (_name: string, receive: (event: unknown) => void) => { listener = receive; return { remove: async () => {} } },
+    startCloudSpeech: async (input: { sessionId: string }) => { session = input.sessionId; return { sessionId: input.sessionId, sampleRate: 16000, echoCancelled: false } },
+    setCloudSpeechMuted: async () => {},
+    speakCloudSpeech: async (input: { utteranceId: string }) => { utterance = input.utteranceId },
+    cancelCloudSpeech: async () => {},
+    stopCloudSpeech: async () => {},
+  }
+  const speech = createCloudStreamingSpeech({ environment: "test", credentialId: "cred", assertCurrent: () => {} } as never, port as never)
+  const flush = async () => { for (let step = 0; step < 20; step++) await Promise.resolve() }
+  try promise(() => speech.listen({ signal: new AbortController().signal, onSpeechStart: () => {}, onSpeechEnd: () => {}, onSegment: () => {}, onLevel: () => {}, onEnd: () => {} } as never))
+  for (const interrupted of ["", "   "]) {
+    const speaking = speech.speak("hello", new AbortController().signal, () => {})
+    try promise(flush)
+    listener?.({ sessionId: session, type: "audio-start", utteranceId: utterance })
+    listener?.({ sessionId: session, type: "audio-end", utteranceId: utterance, interrupted })
+    listener?.({ sessionId: session, type: "audio-end", utteranceId: utterance })
+    assert.strictEqual(try promise(() => failureOf(speaking)), "none")
+  }
+  const interruptedSpeaking = speech.speak("hello again", new AbortController().signal, () => {})
+  try promise(flush)
+  listener?.({ sessionId: session, type: "audio-start", utteranceId: utterance })
+  listener?.({ sessionId: session, type: "audio-end", utteranceId: utterance, interrupted: "barge-in" })
+  assert.strictEqual(try promise(() => failureOf(interruptedSpeaking)), "CloudSpeechInterrupted")
+  try promise(() => speech.stop())
+})

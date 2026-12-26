@@ -87,7 +87,7 @@ const Heard = Schema.String.check(Schema.isMaxLength(MAX_HEARD_TEXT))
 const session = { sessionId: Schema.String }
 const StreamEvent = Schema.Union([
   Schema.Struct({ ...session, type: Schema.Literal("error"), code: Schema.optionalKey(Schema.Unknown), data: Schema.optionalKey(Schema.Unknown) }),
-  Schema.Struct({ ...session, type: Schema.Literals(["audio-start", "audio-end"]), utteranceId: Schema.String, interrupted: Schema.optionalKey(Schema.String) }),
+  Schema.Struct({ ...session, type: Schema.Literals(["audio-start", "audio-end"]), utteranceId: Schema.String, interrupted: Schema.optionalKey(Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))) }),
   Schema.Struct({ ...session, type: Schema.Literal("speech-start") }),
   Schema.Struct({ ...session, type: Schema.Literals(["speech-end", "transcript"]), text: Heard }),
   Schema.Struct({ ...session, type: Schema.Literal("level"), peak: Schema.Finite }),
