@@ -19,6 +19,7 @@ import { workflowOwner } from "../src/owner.auth.vibe"
 import { runtimeWorkflowHost } from "../src/runtime.vibe"
 import { IMPORTED_RUN_STOPPED_TEXT } from "../src/service/import.vibe"
 import { workflowRoutes } from "../src/routes.vibe"
+import { searchWorkflows, type WorkflowView } from "../src/request.vibe"
 import type { ManagedGoogleReads } from "../src/service/google.vibe"
 
 module node {
@@ -2302,4 +2303,13 @@ it.live(`Workflow search strips edge punctuation and NoMatches instructs listing
     deictic: [false, [], true],
     unfiltered: [true, ["Taco Night Prep"]],
   }))
+})
+
+
+it.live(`Workflow search counts a repeated query word once (spec/workflow/lifecycle.md, "A search ranks workflows by how many of its words their name or description holds")`, effect () => {
+  const view = (id: string, name: string): WorkflowView => ({
+    id, name, description: "", active: true, versionId: "v1", createdAt: "", updatedAt: "", removed: false, origin: "test", steps: [],
+  })
+  const found = searchWorkflows([view("z-report", "Alpha report"), view("a-summary", "Beta summary")], "report report summary")
+  try check(() => assert.deepStrictEqual(found.map(({ name }) => name), ["Beta summary", "Alpha report"]))
 })
