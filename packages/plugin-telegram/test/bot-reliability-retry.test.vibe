@@ -1,0 +1,29 @@
+// spec/telegram/index.md, "Outbound Bot API sends obey bounded 429 retry-after cooldowns and drain in-flight work before stopping"
+import { assert, it } from "@effect/vitest"
+import {
+  createTelegramDeliveryGate,
+  extractTelegramRetryAfterSeconds,
+  MAX_TELEGRAM_RETRY_AFTER_SECONDS,
+} from "../src/bot-reliability.vibe"
+
+it.effect("retry-after extraction ignores non-429 errors and bounds every cooldown (spec/telegram/index.md, \"Outbound Bot API sends obey bounded 429 retry-after cooldowns\")", () => effect {
+  assert.isUndefined(extractTelegramRetryAfterSeconds({ response: { error_code: 400, description: "Bad Request: retry after 30" } }))
+  assert.strictEqual(extractTelegramRetryAfterSeconds({ response: { error_code: 429, parameters: { retry_after: 3.2 } } }), 4)
+  assert.strictEqual(extractTelegramRetryAfterSeconds({ response: { error_code: 429, parameters: { retry_after: 1e15 } } }), MAX_TELEGRAM_RETRY_AFTER_SECONDS)
+  assert.strictEqual(extractTelegramRetryAfterSeconds(new Error(`Too Many Requests: retry after ${"9".repeat(400)}`)), MAX_TELEGRAM_RETRY_AFTER_SECONDS)
+  assert.strictEqual(extractTelegramRetryAfterSeconds(new Error("Too Many Requests: retry after 12")), 12)
+
+  const gate = try createTelegramDeliveryGate()
+  assert.strictEqual(try gate.tryAcquire(1000), "acquired")
+  try gate.recordRateLimit(1e15, 1000)
+  assert.strictEqual(try gate.tryAcquire(1000 + MAX_TELEGRAM_RETRY_AFTER_SECONDS * 1000 - 1), "rate_limited")
+  assert.strictEqual(try gate.tryAcquire(1000 + MAX_TELEGRAM_RETRY_AFTER_SECONDS * 1000), "acquired")
+  try gate.complete()
+
+  const nanGate = try createTelegramDeliveryGate()
+  assert.strictEqual(try nanGate.tryAcquire(Number.NaN), "acquired")
+  try nanGate.recordRateLimit(2, Number.NaN)
+  assert.strictEqual(try nanGate.tryAcquire(0), "rate_limited")
+  assert.strictEqual(try nanGate.tryAcquire(Date.now() + 10_000), "acquired")
+  try nanGate.complete()
+})
