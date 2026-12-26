@@ -605,6 +605,36 @@ describe("Validation, fail-open, origin safety, and calibrated mock", () => {
     }
   })
 
+  it.live("calibrated mock hears single-character level and option tokens", () => effect {
+    const mock = createCalibratedMockDecisionModel()
+    const result = try runAsync(() => mock.decide({
+      state: { message: "level 5, choose y" },
+      questions: {
+        urgency: {
+          type: "score",
+          instructions: "Rate the urgency.",
+          criteria: ["level 1", "level 2", "level 3", "level 4", "level 5"],
+        },
+        route: {
+          type: "choice",
+          instructions: "Pick the route.",
+          criteria: { x: "route x", y: "route y" },
+        },
+      },
+    }))
+    if (result.answers.urgency?.type === "score") {
+      assert.isTrue((result.answers.urgency.probabilities["4"] ?? 0) > (result.answers.urgency.probabilities["0"] ?? 0))
+      assert.isTrue(result.answers.urgency.score > 2)
+    } else {
+      assert.fail("expected score answer")
+    }
+    if (result.answers.route?.type === "choice") {
+      assert.strictEqual(result.answers.route.choice, "y")
+    } else {
+      assert.fail("expected choice answer")
+    }
+  })
+
   it.live("seals credential aliases and ignores character-controlled provider destinations", () => effect {
     const untrusted = "https://untrusted.invalid"
     const runtime = try Effect.try({
