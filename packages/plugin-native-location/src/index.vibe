@@ -119,6 +119,34 @@ export effect function watchDeviceLocation(
   }
   const watch = try Machine
   const maxAgeMs = options?.maxAge ?? 0
+  const buffered: LocationResult[] = []
+  let activeWatchId: string | undefined
+  let ready = false
+  let closed = false
+  const publish = (update: LocationResult, watchId: string, known?: LocationWatch) => {
+    const current = known ?? runSync(watch.get())
+    const nowMs = runSync(Clock.currentTimeMillis)
+    const fix = toSpecFix(update.coords, update.cached)
+    if (!mayPublishWatch(current, watchId, grant)) return
+    if (!Number.isSafeInteger(fix.latitudeMillionths) || !Number.isSafeInteger(fix.longitudeMillionths) ||
+        !Number.isSafeInteger(fix.accuracyMm) || !Number.isSafeInteger(fix.measuredAtMs) ||
+        !Number.isSafeInteger(maxAgeMs) || !mayUseLocation(grant, fix, nowMs, maxAgeMs)) return
+    onFix(update, current)
+  }
+  const listener = try acquireRelease(
+    Effect.uninterruptible(tryPromise(() => client.onLocation((update) => {
+      if (closed) return
+      if (!ready || activeWatchId === undefined) {
+        buffered.push(update)
+        if (buffered.length > 8) buffered.splice(0, buffered.length - 8)
+        return
+      }
+      publish(update, activeWatchId)
+    }))),
+    (handle) => effect {
+      tryPromise(() => handle.remove()) catch () => undefined
+    },
+  )
   const started = try acquireRelease(
     effect {
       const registered = try tryPromise(() => client.watchPosition(options))
@@ -134,24 +162,18 @@ export effect function watchDeviceLocation(
     },
   )
   const watchId = started.watchId
-  const listener = try acquireRelease(
-    Effect.uninterruptible(tryPromise(() => client.onLocation((update) => {
-      const current = runSync(watch.get())
-      const nowMs = runSync(Clock.currentTimeMillis)
-      const fix = toSpecFix(update.coords, update.cached)
-      if (!mayPublishWatch(current, watchId, grant)) return
-      if (!Number.isSafeInteger(fix.latitudeMillionths) || !Number.isSafeInteger(fix.longitudeMillionths) ||
-          !Number.isSafeInteger(fix.accuracyMm) || !Number.isSafeInteger(fix.measuredAtMs) ||
-          !Number.isSafeInteger(maxAgeMs) || !mayUseLocation(grant, fix, nowMs, maxAgeMs)) return
-      onFix(update, current)
-    }))),
-    (handle) => effect {
-      tryPromise(() => handle.remove()) catch () => undefined
-    },
-  )
+  activeWatchId = watchId
+  while (buffered.length > 0) {
+    for (const update of buffered.splice(0)) publish(update, watchId, started)
+  }
+  ready = true
   return {
     watchId,
     effect clear() {
+      closed = true
+      ready = false
+      activeWatchId = undefined
+      buffered.length = 0
       const cleared = try clearLocationWatch(watchId)
       try tryPromise(() => client.clearWatch({ watchId }))
       tryPromise(() => listener.remove()) catch () => undefined

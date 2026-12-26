@@ -19,6 +19,8 @@ function makeFakeLocationClient(config: {
   permission: LocationPermissionStatus
   reading: LocationReading
   watchId?: string
+  emitOnWatch?: LocationResult
+  emitsOnWatch?: LocationResult[]
 }) {
   let listener: ((location: LocationResult) => void) | undefined
   let clearedIds: string[] = []
@@ -34,6 +36,8 @@ function makeFakeLocationClient(config: {
       return config.reading
     },
     async watchPosition() {
+      if (config.emitOnWatch) listener?.(config.emitOnWatch)
+      for (const update of config.emitsOnWatch ?? []) listener?.(update)
       return { watchId: config.watchId ?? "watch-1" }
     },
     async clearWatch(options) {
@@ -179,6 +183,88 @@ it.effect('A watch the machine refuses is cleared natively instead of leaking (s
         currentWatchId: "watch-first",
         secondClearedIds: ["watch-second"],
       })
+    })
+  }
+})
+
+it.effect('A fix the native watch emits while registering reaches the observer (spec/nativeLocation/index.md, "Story: Use a fresh device location and stop updates when I close the view")', effect () => {
+  const nowMs = try Clock.currentTimeMillis
+  const granted = makeFakeLocationClient({
+    permission: { location: "granted", accuracy: "precise" },
+    reading: { kind: "unavailable" },
+    watchId: "watch-initial",
+    emitOnWatch: {
+      coords: { latitude: 37.79, longitude: -122.43, accuracy: 5, timestamp: nowMs },
+      cached: false,
+    },
+  })
+  const published: number[] = []
+
+  provide locationWatchMachine() {
+    try Effect.scoped(effect {
+      const handle = try watchDeviceLocation(granted.client, (res) => {
+        published.push(res.coords.latitude)
+      }, { maxAge: 1000 })
+      try equal({ watchId: handle.watchId, published }, { watchId: "watch-initial", published: [37.79] })
+    })
+    try equal({ published, clearedIds: granted.getClearedIds(), removed: granted.getRemoved() }, {
+      published: [37.79],
+      clearedIds: ["watch-initial"],
+      removed: 1,
+    })
+  }
+})
+
+it.effect('Fixes buffered while registering are capped to the most recent few (spec/nativeLocation/index.md, "Story: Use a fresh device location and stop updates when I close the view")', effect () => {
+  const nowMs = try Clock.currentTimeMillis
+  const granted = makeFakeLocationClient({
+    permission: { location: "granted", accuracy: "precise" },
+    reading: { kind: "unavailable" },
+    watchId: "watch-burst",
+    emitsOnWatch: Array.from({ length: 20 }, (_, index) => ({
+      coords: { latitude: 10 + index, longitude: -122.43, accuracy: 5, timestamp: nowMs },
+      cached: false,
+    })),
+  })
+  const published: number[] = []
+
+  provide locationWatchMachine() {
+    try Effect.scoped(effect {
+      const handle = try watchDeviceLocation(granted.client, (res) => {
+        published.push(res.coords.latitude)
+      }, { maxAge: 1000 })
+      try equal({ watchId: handle.watchId, published }, { watchId: "watch-burst", published: [22, 23, 24, 25, 26, 27, 28, 29] })
+    })
+  }
+})
+
+it.effect('A fix emitted reentrantly during replay reaches the observer (spec/nativeLocation/index.md, "Story: Use a fresh device location and stop updates when I close the view")', effect () => {
+  const nowMs = try Clock.currentTimeMillis
+  const granted = makeFakeLocationClient({
+    permission: { location: "granted", accuracy: "precise" },
+    reading: { kind: "unavailable" },
+    watchId: "watch-reentrant",
+    emitOnWatch: {
+      coords: { latitude: 37.79, longitude: -122.43, accuracy: 5, timestamp: nowMs },
+      cached: false,
+    },
+  })
+  const published: number[] = []
+  let reemitted = false
+
+  provide locationWatchMachine() {
+    try Effect.scoped(effect {
+      const handle = try watchDeviceLocation(granted.client, (res) => {
+        published.push(res.coords.latitude)
+        if (!reemitted) {
+          reemitted = true
+          granted.emitFix({
+            coords: { latitude: 37.8, longitude: -122.44, accuracy: 5, timestamp: nowMs },
+            cached: false,
+          })
+        }
+      }, { maxAge: 1000 })
+      try equal({ watchId: handle.watchId, published }, { watchId: "watch-reentrant", published: [37.79, 37.8] })
     })
   }
 })
