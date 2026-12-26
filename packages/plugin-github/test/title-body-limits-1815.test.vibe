@@ -1,0 +1,116 @@
+// spec/github/index.md, "Story: List pull requests and triage notifications under the selected account"
+import { assert, describe, it } from "@effect/vitest"
+import type { HandlerOptions, IAgentRuntime, Memory, UUID } from "@elizaos/core"
+import type { HttpClient } from "effect/http"
+import { githubActionOver } from "../src/index.vibe"
+
+const AGENT_ID = "00000000-0000-4000-8000-000000000001" as UUID
+const OWNER_ID = "00000000-0000-4000-8000-0000000000aa" as UUID
+const MEMBER_ID = "00000000-0000-4000-8000-0000000000ab" as UUID
+const ROOM_ID = "00000000-0000-4000-8000-0000000000bb" as UUID
+const WORLD_ID = "00000000-0000-4000-8000-0000000000ff" as UUID
+
+module node {
+  import { AgentRuntime, ChannelType, type Room, type UUID, type World } from "@elizaos/core"
+  import { Effect, Layer } from "effect"
+  import { HttpClient, HttpClientResponse } from "effect/http"
+
+  export interface Sent { readonly method: string; readonly url: string; readonly body: string; readonly authorization: string | undefined }
+
+  export function githubApi(answers: Readonly<Record<string, unknown | ((url: URL) => unknown)>>, successStatus = 200) {
+    const sent: Sent[] = []
+    const client = HttpClient.make((request, url) => {
+      const body = request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : ""
+      sent.push({ method: request.method, url: url.href, body, authorization: request.headers.authorization })
+      const found = answers[`${request.method} ${url.pathname}`]
+      const answer = typeof found === "function" ? found(url) : found
+      return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(JSON.stringify(answer ?? { message: "Not Found" }), {
+        status: answer === undefined ? 404 : successStatus,
+        headers: { "x-github-request-id": "fixture-github-request" },
+      })))
+    })
+    return { sent, layer: Layer.succeed(HttpClient.HttpClient, client) }
+  }
+
+  export function ownerRuntime(
+    ids: { readonly agentId: UUID; readonly ownerId: UUID; readonly memberId: UUID; readonly roomId: UUID; readonly worldId: UUID },
+    options: { readonly secretReads?: string[]; readonly settings?: Record<string, string>; readonly onCompareAndSet?: (key: string) => void } = {},
+  ): AgentRuntime {
+    const rows = new Map<string, unknown>()
+    const secretReads = options.secretReads ?? []
+    const runtime = new AgentRuntime({
+      agentId: ids.agentId,
+      character: { name: "Eliza", bio: [] },
+      logLevel: "fatal",
+      settings: options.settings ?? {
+        ELIZA_ADMIN_ENTITY_ID: ids.ownerId,
+        GITHUB_AGENT_PAT: "github-local-agent-token",
+        GITHUB_USER_PAT: "github-local-personal-token",
+      },
+    })
+    const baseGetSecret = runtime.getSecret.bind(runtime)
+    runtime.getSecret = (setting, input) => {
+      secretReads.push(setting.key)
+      return baseGetSecret(setting, input)
+    }
+    const room: Room = { id: ids.roomId, source: "client_chat", type: ChannelType.DM, worldId: ids.worldId }
+    const world: World = { id: ids.worldId, name: "test-world", agentId: ids.agentId, metadata: { roles: { [ids.memberId]: "MEMBER" } } }
+    runtime.getRoom = async () => room
+    runtime.getWorld = async () => world
+    runtime.getEntityById = async () => null
+    runtime.getEntitiesByIds = async () => []
+    runtime.getRelationships = async () => []
+    runtime.getComponents = async () => []
+    runtime.getCache = async <T>(key: string) => rows.get(key) as T | undefined
+    runtime.setCache = async (key: string, value: unknown) => { rows.set(key, value); return true }
+    runtime.deleteCache = async (key: string) => rows.delete(key)
+    runtime.compareAndSetCache = async (key: string, expected: unknown, replacement: unknown) => {
+      if (rows.get(key) !== expected) return false
+      rows.set(key, replacement)
+      options.onCompareAndSet?.(key)
+      return true
+    }
+    return runtime
+  }
+}
+import { githubApi, ownerRuntime as createOwnerRuntime } from node
+
+const TEST_IDS = { agentId: AGENT_ID, ownerId: OWNER_ID, memberId: MEMBER_ID, roomId: ROOM_ID, worldId: WORLD_ID }
+
+effect function ownerRuntime(options: { readonly secretReads?: string[]; readonly settings?: Record<string, string>; readonly onCompareAndSet?: (key: string) => void } = {}) {
+  return try Effect.try(() => createOwnerRuntime(TEST_IDS, options))
+}
+
+const turn = (id: string, text: string): Memory => ({ id: id as UUID, entityId: OWNER_ID, roomId: ROOM_ID, agentId: AGENT_ID, content: { text, source: "client_chat" } })
+
+effect function run(runtime: IAgentRuntime, message: Memory, options: HandlerOptions, layer: Layer.Layer<HttpClient.HttpClient>) {
+  return try promise(() => githubActionOver(layer).handler(runtime, message, undefined, options, undefined))
+}
+
+describe(`Review the exact GitHub operation before it changes a repository (spec/github/index.md, "Story: Review the exact GitHub operation before it changes a repository")`, () => {
+  it.effect(`An issue title or body past GitHub's character limit is refused before confirmation, and one at the limit is previewed (spec/github/index.md, "Each GitHub mutation requires the fields appropriate to its operation")`, () => effect {
+    const api = try Effect.try(() => githubApi({}))
+    const runtime = try ownerRuntime()
+    const refusedTitle = try run(runtime, turn("00000000-0000-4000-8000-000000000181", "open an issue with a long title"), { parameters: { action: "issue_create", repo: "octo/projects", title: "t".repeat(257) } }, api.layer)
+    const refusedBody = try run(runtime, turn("00000000-0000-4000-8000-000000000182", "comment at length"), { parameters: { action: "issue_comment", repo: "octo/projects", number: 42, body: "b".repeat(65537) } }, api.layer)
+    const refusedReview = try run(runtime, turn("00000000-0000-4000-8000-000000000183", "review at length"), { parameters: { action: "pr_review", repo: "octo/projects", number: 42, reviewAction: "approve_review", body: "r".repeat(65537) } }, api.layer)
+    const limitTitle = try run(runtime, turn("00000000-0000-4000-8000-000000000184", "open an issue at the title limit"), { parameters: { action: "issue_create", repo: "octo/projects", title: "t".repeat(256) } }, api.layer)
+    const limitBody = try run(runtime, turn("00000000-0000-4000-8000-000000000185", "comment at the body limit"), { parameters: { action: "issue_comment", repo: "octo/projects", number: 42, body: "b".repeat(65536) } }, api.layer)
+    const refused = { success: false, text: "GitHub limits an issue title to 256 characters and a body to 65536 characters." }
+    try Effect.try(() => assert.deepStrictEqual({
+      refusedTitle: { success: refusedTitle.success, text: refusedTitle.text },
+      refusedBody: { success: refusedBody.success, text: refusedBody.text },
+      refusedReview: { success: refusedReview.success, text: refusedReview.text },
+      limitTitle: limitTitle.data,
+      limitBody: limitBody.data,
+      sent: api.sent,
+    }, {
+      refusedTitle: refused,
+      refusedBody: refused,
+      refusedReview: refused,
+      limitTitle: { status: "pending" },
+      limitBody: { status: "pending" },
+      sent: [],
+    }))
+  })
+})
