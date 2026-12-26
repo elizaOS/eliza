@@ -296,3 +296,19 @@ it.live('Reject corrupt manifests, symlink escapes, missing closure dependencies
     },
   ))
 })
+
+it.live('Closure refuses two nested versions of one dependency staged at the same path (spec/workflow/worker.md, "Producer, package and installed tree must each prove their own identity")', effect () => {
+  const dir = try acquireRelease(promise(() => scratchDir()), (made) => promise(() => made.remove()))
+  try promise(() => writeFiles(dir.path, {
+    "package.json": JSON.stringify({ name: "nested-worker", type: "module" }),
+    "dist/src/worker/main.js": 'import "a"\nimport "b"\n',
+    "node_modules/a/package.json": JSON.stringify({ name: "a", version: "1.0.0", main: "index.js" }),
+    "node_modules/a/index.js": "export const a = 1\n",
+    "node_modules/b/package.json": JSON.stringify({ name: "b", version: "1.0.0", main: "index.js" }),
+    "node_modules/b/index.js": 'import "a"\nexport const b = 1\n',
+    "node_modules/b/node_modules/a/package.json": JSON.stringify({ name: "a", version: "2.0.0", main: "index.js" }),
+    "node_modules/b/node_modules/a/index.js": "export const a = 2\n",
+  }))
+  const refused = try Effect.flip(workerArtifactClosure(dir.path))
+  try Effect.try(() => assert.strictEqual(refused instanceof WorkerArtifactRefused, true))
+})
