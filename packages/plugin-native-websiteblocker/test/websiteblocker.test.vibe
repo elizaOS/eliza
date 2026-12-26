@@ -208,3 +208,27 @@ it.effect('Policy installation, expiry reflection, and stopBlock enforce grants,
     startedNormalized: true,
   })
 })
+
+it.effect('A fractional duration and a single-label domain are refused before any native call (spec/nativeWebsiteblocker/index.md, "A block is authorized only by the selected engine and its normalized domain scope")', effect () => {
+  const { port, calls } = createFakeWebsiteBlocker(makeStatus())
+  const halfMinute = applyWebsiteBlock({ domains: ["example.com"], durationMinutes: 0.5 }, port) catch (error) => error instanceof WebsiteBlockSelectionRefused ? "refused" : "unexpected"
+  const fractional = applyWebsiteBlock({ domains: ["example.com"], durationMinutes: 1.9 }, port) catch (error) => error instanceof WebsiteBlockSelectionRefused ? "refused" : "unexpected"
+  const singleLabel = applyWebsiteBlock({ domains: ["localhost"] }, port) catch (error) => error instanceof WebsiteBlockSelectionRefused ? "refused" : "unexpected"
+  const singleLabelMatch = matchesDomain("localhost", "localhost", "ExactDomain")
+  const wholeMinutes = try applyWebsiteBlock({ domains: ["example.com"], durationMinutes: 2 }, port)
+  try equal({
+    halfMinute,
+    fractional,
+    singleLabel,
+    singleLabelMatch,
+    wholeMinutesSuccess: wholeMinutes.success,
+    callsBeforeValidStart: calls.slice(0, 2),
+  }, {
+    halfMinute: "refused",
+    fractional: "refused",
+    singleLabel: "refused",
+    singleLabelMatch: false,
+    wholeMinutesSuccess: true,
+    callsBeforeValidStart: ["checkPermissions", "startBlock:example.com:2"],
+  })
+})
