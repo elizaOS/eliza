@@ -105,6 +105,10 @@ module node {
     }
   }
 
+  export async function removeCachedBytes(cacheDir: string, key: string): Promise<void> {
+    await rm(join(cacheDir, key), { force: true })
+  }
+
   export async function writeAndPromoteArtifact(cacheDir: string, key: string, bytes: Uint8Array): Promise<void> {
     await mkdir(cacheDir, { recursive: true })
     const tmpPath = join(cacheDir, `${key}.tmp-${randomUUID()}`)
@@ -171,6 +175,7 @@ import {
   readCachedBytes,
   readLocalFileChecked,
   remoteMedia,
+  removeCachedBytes,
   removePath,
   writeAndPromoteArtifact,
 } from node
@@ -543,22 +548,49 @@ export class VideoService extends Service {
     }
   }
 
+  async #evictCachedBytes(sourceRef: string, job: VideoJob, formatName: string): Promise<void> {
+    const key = artifactCacheKey(sourceRef, job, formatName)
+    this.#committedBytes.delete(key)
+    const session = this.#sessions.get(key)
+    if (session !== undefined) {
+      this.#sessions.delete(key)
+      await session.dispose()
+    }
+    await removeCachedBytes(await this.#resolveCacheDir(), key)
+  }
+
   async getVideoInfo(source: string, signal?: AbortSignal): Promise<VideoInfo> {
     const url = approvedVideoSource(source)
     if (url === undefined || !supportedVideoPage(url)) {
       throw new VideoFailure({ reason: "Select a supported HTTPS video site." })
     }
-    const bytes = await this.#runCachedBytes(
-      url.href,
-      "InspectMetadata",
-      "json",
-      () => effect {
-        const info = try probeVideo(url.href)
-        return new TextEncoder().encode(JSON.stringify(info))
-      },
-      signal,
-    )
-    return JSON.parse(new TextDecoder().decode(bytes)) as VideoInfo
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const bytes = await this.#runCachedBytes(
+        url.href,
+        "InspectMetadata",
+        "json",
+        () => effect {
+          const info = try probeVideo(url.href)
+          return new TextEncoder().encode(JSON.stringify(info))
+        },
+        signal,
+      )
+      try {
+        const parsed: unknown = JSON.parse(new TextDecoder().decode(bytes))
+        if (
+          parsed !== null &&
+          typeof parsed === "object" &&
+          typeof (parsed as { id?: unknown }).id === "string" &&
+          typeof (parsed as { title?: unknown }).title === "string"
+        ) {
+          return parsed as VideoInfo
+        }
+      } catch {
+        void 0
+      }
+      if (attempt === 0) await this.#evictCachedBytes(url.href, "InspectMetadata", "json")
+    }
+    throw new VideoFailure({ reason: "Video metadata could not be read." })
   }
 
   async downloadVideo(source: string, signal?: AbortSignal): Promise<Uint8Array> {

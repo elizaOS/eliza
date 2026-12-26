@@ -120,8 +120,51 @@ module node {
       await rm(dir, { recursive: true, force: true })
     }
   }
+  export interface YtDlpEnv {
+    readonly cacheDir: string
+    readonly calls: () => Promise<number>
+    readonly corruptCache: () => Promise<void>
+  }
+
+  export async function withFakeYtDlp(run: (env: YtDlpEnv) => Promise<void>): Promise<void> {
+    const dir = await mkdtemp(join(tmpdir(), "eliza-video-ytdlp-"))
+    const cacheDir = join(dir, "cache")
+    const countFile = join(dir, "yt-dlp-count.txt")
+    const { PATH: previousPath } = process.env
+    const fakeYtDlp = [
+      "#!/usr/bin/env node",
+      'const fs = require("node:fs");',
+      `const countPath = ${JSON.stringify(countFile)};`,
+      'const current = fs.existsSync(countPath) ? Number(fs.readFileSync(countPath, "utf8")) : 0;',
+      'fs.writeFileSync(countPath, String(current + 1));',
+      'process.stdout.write(JSON.stringify({ id: "abc", title: "Offline video" }));',
+    ].join("\n")
+    try {
+      await writeFile(join(dir, "yt-dlp"), fakeYtDlp, { mode: 0o700 })
+      process.env.PATH = `${dir}${delimiter}${previousPath ?? ""}`
+      await run({
+        cacheDir,
+        calls: async () => {
+          try {
+            return Number((await readFile(countFile, "utf8")).trim())
+          } catch {
+            return 0
+          }
+        },
+        corruptCache: async () => {
+          for (const entry of await readdir(cacheDir)) {
+            await writeFile(join(cacheDir, entry), "not-json{")
+          }
+        },
+      })
+    } finally {
+      if (previousPath === undefined) delete process.env.PATH
+      else process.env.PATH = previousPath
+      await rm(dir, { recursive: true, force: true })
+    }
+  }
 }
-import { usingOversizedAudio, withFakeFfmpegAndLocalClip } from node
+import { usingOversizedAudio, withFakeFfmpegAndLocalClip, withFakeYtDlp } from node
 
 const timedText = (language: string, ext: string) => ({ ext, url: `https://www.youtube.com/api/timedtext?lang=${language}&fmt=${ext}` })
 const asrUrl = "https://www.youtube.com/api/timedtext?kind=asr&lang=en&fmt=json3"
@@ -205,6 +248,31 @@ describe("Read metadata and captions from a video (spec/video/index.md, \"Story:
         assert.strictEqual(runState?.artifactRef, "")
       } finally {
         await service.stop()
+        await runtime.stop()
+      }
+    })
+  })
+  it('refetches video metadata when the cached artifact is corrupt instead of failing on it forever (spec/video/index.md, "Story: Transcribe a video and reuse only completed work")', async () => {
+    await withFakeYtDlp(async (env) => {
+      const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+      const url = "https://www.youtube.com/watch?v=fixture"
+      try {
+        const first = await VideoService.start(runtime, { cacheDir: env.cacheDir })
+        try {
+          assert.strictEqual((await first.getVideoInfo(url)).title, "Offline video")
+          assert.strictEqual(await env.calls(), 1)
+        } finally {
+          await first.stop()
+        }
+        await env.corruptCache()
+        const second = await VideoService.start(runtime, { cacheDir: env.cacheDir })
+        try {
+          assert.strictEqual((await second.getVideoInfo(url)).title, "Offline video")
+          assert.strictEqual(await env.calls(), 2)
+        } finally {
+          await second.stop()
+        }
+      } finally {
         await runtime.stop()
       }
     })
