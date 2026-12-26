@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { planActorWritten } from "../src/billing/plan-command-state.vibe"
+
+it("No plan command actor renders as nothing", () => {
+  assert.isFalse(planActorWritten("\u200b"))
+  assert.isFalse(planActorWritten("  "))
+  assert.isTrue(planActorWritten("user-1"))
+})

@@ -52,6 +52,10 @@ export function upgradeTerms(row: PlanCommandRecord): StripeUpgradeTerms {
   }
 }
 
+export function planActorWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 export function planCommandActor(command: Command): Sender<SessionOwner> {
   return recordedOwner(command.schedule.tag === "Attaching" || command.schedule.tag === "ScheduleVerified" ? attachmentReceipt(command) : command.receipt)
 }
@@ -79,7 +83,7 @@ export effect function readPlanCommand(tx: Tx, commandId: string, lock: boolean)
   const expectedScheduleId = command?.schedule.tag === "ReviewedExisting" || command?.schedule.tag === "ScheduleVerified"
     ? command.schedule.scheduleId : undefined
   if (command === undefined || (command.kind !== "UpgradeCommand" && command.kind !== "DowngradeCommand" && command.kind !== "UndoCommand") || command.commandId !== commandId ||
-      planCommandActor(command).agentId !== organizationId || planCommandActor(command).actorId === "" ||
+      planCommandActor(command).agentId !== organizationId || !planActorWritten(planCommandActor(command).actorId) ||
       (command.kind === "DowngradeCommand" && (confirmationDigest === undefined ||
         (Option.isSome(schedule) ? schedule.value.scheduleId : undefined) !== expectedScheduleId)) ||
       (row.stripe_schedule_binding != null && Option.isNone(schedule)) ||
