@@ -1,0 +1,16 @@
+// spec/drive/index.md, "Every managed Drive transport failure classifies into one actionable client failure kind"
+import { assert, it } from "@effect/vitest"
+import { extractCloudRefusalDetails } from "../src/index.vibe"
+
+it.effect('a cloud refusal that names its reset instant still carries a retry delay (spec/drive/index.md, "Every managed Drive transport failure classifies into one actionable client failure kind")', effect () => {
+  const fromResetsAt = extractCloudRefusalDetails(
+    { error: "allowance_exhausted", reason: "provider_rate_limited", resetsAt: 100_000 + 7_500 },
+    100_000,
+  )
+  assert.equal(fromResetsAt.errorCode, "allowance_exhausted")
+  assert.equal(fromResetsAt.retryAfterSeconds, 8)
+  const pastReset = extractCloudRefusalDetails({ error: "allowance_exhausted", resetsAt: 90_000 }, 100_000)
+  assert.equal(pastReset.retryAfterSeconds, 0)
+  const both = extractCloudRefusalDetails({ error: "rate_limited", retryAt: 103_000, resetsAt: 190_000 }, 100_000)
+  assert.equal(both.retryAfterSeconds, 3)
+})
