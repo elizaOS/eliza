@@ -5,6 +5,7 @@ import { isLive } from "../../gen/cloud__billing__subscriptions.effect.vibe"
 import { mintBatchFits } from "../../gen/cloud__operator.effect.vibe"
 import type { Deployment, RedeemAnswer } from "@elizaos/cloud"
 import { Refused, refused } from "../http/refusal.vibe"
+import { recheckAccessIn } from "../http/request-auth.vibe"
 import { json, jsonBody, type Route } from "../http/routes.vibe"
 import { newId, randomOctets } from "../shared/credential-crypto.vibe"
 import { admitAll } from "../shared/rate-limit.vibe"
@@ -529,6 +530,10 @@ export const routes: ReadonlyArray<Route> = [{
     if (canonical === null) throw refused("GrantCodeInvalid")
     const key = try codeKey(canonical)
     const store = try Store
-    return json(try store.transaction((tx) => redeemIn(tx, caller, key, idempotencyKey, { kind: "bearer" })))
+    return json(try store.transaction(effect (tx: Tx) => {
+      try lockOrganization(tx, caller.organizationId)
+      try recheckAccessIn(tx, context.request.headers.authorization, caller, "ServiceAccess")
+      return try redeemIn(tx, caller, key, idempotencyKey, { kind: "bearer" })
+    }))
   }
 }]

@@ -1,0 +1,206 @@
+// spec/cloud/billing/entitlements.md, "Story: Read my plan without substituting another account or source"; spec/cloud/billing/entitlements.md, "Story: Read my billing state in one snapshot"; spec/cloud/billing/grantCodes.md, "Story: Redeem a membership code once"; spec/cloud/identity/sessions.md, "Story: Admit a request only for a live credential of an active account"
+import { assert, describe, it } from "@effect/vitest"
+import { routes as entitlementRoutes } from "../src/billing/entitlements.vibe"
+import { mintGrantCodes, routes as grantCodeRoutes } from "../src/billing/grant-codes.vibe"
+import { routes as snapshotRoutes } from "../src/billing/snapshot.vibe"
+import { revokeAllSessions } from "../src/identity/sessions.vibe"
+import type { InferenceCache } from "../src/services/inference-cache.vibe"
+import { Store, type Tx } from "../src/store/connection.vibe"
+import { check, serveOnStore, sql, testCloud, type TestCloud } from "./support/cloud.vibe"
+import { callCloud } from "./support/http.ts"
+import { signedIn } from "./support/identity-fixture.ts"
+
+const billingReadRoutes = [...entitlementRoutes, ...snapshotRoutes]
+
+effect function seedActiveLease(cloud: TestCloud, organizationId: string, cacheScope: string, leaseId: string, nonce: string, now: number) {
+  try sql(
+    cloud,
+    `INSERT INTO metering_leases (id, organization_id, cache_scope, allowance_period, issued_at, expires_at, allowance_micros, credit_micros, remaining_allowance_micros, remaining_credit_micros, phase, activation_nonce)
+     VALUES ($1, $2, $3, NULL, $4, $5, 0, 0, 0, 0, 'open', $6)`,
+    [leaseId, organizationId, cacheScope, now - 1000, now + 60_000, nonce]
+  )
+}
+
+function errorOf(answer: { readonly status: number; readonly body: unknown }): readonly [number, string | undefined] {
+  return [answer.status, (answer.body as { readonly error?: string }).error]
+}
+
+describe("Billing entitlements, snapshot, and grant-code revocation guards", () => {
+  it.live("refuses GET /api/v1/subscription/entitlement when session is revoked or account starts deleting during Redis funding read", () => scoped(effect {
+    const cloud = try testCloud()
+    const now = try Clock.currentTimeMillis
+    const userLogout = try signedIn(cloud, "ent-logout@example.com")
+    const userDelete = try signedIn(cloud, "ent-delete@example.com")
+    const scope = "inference:{ent-rev}:"
+    try seedActiveLease(cloud, userLogout.organizationId, scope, "lease-ent-logout", "nonce-ent-1", now)
+    try seedActiveLease(cloud, userDelete.organizationId, scope, "lease-ent-delete", "nonce-ent-2", now)
+
+    let activeTx: Tx | undefined
+    const wrappedStore: Store.Shape = {
+      ...cloud.store,
+      transaction: (body) => cloud.store.transaction((tx) => {
+        activeTx = tx
+        return body(tx)
+      })
+    }
+
+    let onHmget: ((tx: Tx) => Promise<void>) | undefined
+    let activeLease: { readonly id: string; readonly nonce: string } = { id: "lease-ent-logout", nonce: "nonce-ent-1" }
+    const cache: InferenceCache = {
+      prefix: scope,
+      grantsPrefix: `${scope}grants:`,
+      async command(args) {
+        if (args[0] === "EVAL") return 0
+        if (args[0] === "HMGET") {
+          if (onHmget !== undefined && activeTx !== undefined) {
+            const hook = onHmget
+            onHmget = undefined
+            await hook(activeTx)
+          }
+          return [activeLease.id, activeLease.nonce, "open", "0", "0"]
+        }
+        return null
+      }
+    }
+    const baseUrl = try serveOnStore({ ...cloud, store: wrappedStore }, billingReadRoutes, undefined, cache)
+
+    const baseline = try promise(() => callCloud(baseUrl, "/api/v1/subscription/entitlement", {
+      headers: { authorization: `Bearer ${userLogout.accessToken}` }
+    }))
+
+    // 1a: Revoke session while Redis HMGET is in flight
+    onHmget = async (tx) => {
+      const at = await Effect.runPromise(Clock.currentTimeMillis)
+      await Effect.runPromise(Effect.orDie(revokeAllSessions(tx, userLogout.user.id, at)))
+    }
+    const afterLogout = try promise(() => callCloud(baseUrl, "/api/v1/subscription/entitlement", {
+      headers: { authorization: `Bearer ${userLogout.accessToken}` }
+    }))
+
+    // 1b: Mark account deleting while Redis HMGET is in flight
+    activeLease = { id: "lease-ent-delete", nonce: "nonce-ent-2" }
+    onHmget = async (tx) => {
+      await Effect.runPromise(Effect.orDie(tx.query("UPDATE accounts SET status = 'deleting' WHERE key = $1", [userDelete.user.id])))
+    }
+    const afterDelete = try promise(() => callCloud(baseUrl, "/api/v1/subscription/entitlement", {
+      headers: { authorization: `Bearer ${userDelete.accessToken}` }
+    }))
+
+    try check(() => {
+      assert.strictEqual(baseline.status, 200)
+      assert.deepStrictEqual(errorOf(afterLogout), [401, "authentication_required"])
+      assert.deepStrictEqual(errorOf(afterDelete), [401, "authentication_required"])
+    })
+  }))
+
+  it.live("refuses GET /api/v1/billing/limits with 401 (not 200 or 503) when session is revoked during Redis funding read", () => scoped(effect {
+    const cloud = try testCloud()
+    const now = try Clock.currentTimeMillis
+    const user = try signedIn(cloud, "limits-logout@example.com")
+    const scope = "inference:{limits-rev}:"
+    try seedActiveLease(cloud, user.organizationId, scope, "lease-limits-1", "nonce-lim-1", now)
+
+    let activeTx: Tx | undefined
+    const wrappedStore: Store.Shape = {
+      ...cloud.store,
+      transaction: (body) => cloud.store.transaction((tx) => {
+        activeTx = tx
+        return body(tx)
+      })
+    }
+
+    let onHmget: ((tx: Tx) => Promise<void>) | undefined
+    const cache: InferenceCache = {
+      prefix: scope,
+      grantsPrefix: `${scope}grants:`,
+      async command(args) {
+        if (args[0] === "EVAL") return 0
+        if (args[0] === "HMGET") {
+          if (onHmget !== undefined && activeTx !== undefined) {
+            const hook = onHmget
+            onHmget = undefined
+            await hook(activeTx)
+          }
+          return ["lease-limits-1", "nonce-lim-1", "open", "0", "0"]
+        }
+        return null
+      }
+    }
+    const baseUrl = try serveOnStore({ ...cloud, store: wrappedStore }, billingReadRoutes, undefined, cache)
+
+    const baseline = try promise(() => callCloud(baseUrl, "/api/v1/billing/limits", {
+      headers: { authorization: `Bearer ${user.accessToken}` }
+    }))
+
+    onHmget = async (tx) => {
+      const at = await Effect.runPromise(Clock.currentTimeMillis)
+      await Effect.runPromise(Effect.orDie(revokeAllSessions(tx, user.user.id, at)))
+    }
+    const afterRevoke = try promise(() => callCloud(baseUrl, "/api/v1/billing/limits", {
+      headers: { authorization: `Bearer ${user.accessToken}` }
+    }))
+
+    try check(() => {
+      assert.strictEqual(baseline.status, 200)
+      assert.deepStrictEqual(errorOf(afterRevoke), [401, "authentication_required"])
+    })
+  }))
+
+  it.live("aborts POST /api/v1/subscription/redeem without consuming the single-use grant code when session is revoked before org lock", () => scoped(effect {
+    const cloud = try testCloud()
+    const now = try Clock.currentTimeMillis
+    const userA = try signedIn(cloud, "redeem-rev-a@example.com")
+    const userB = try signedIn(cloud, "redeem-rev-b@example.com")
+    const [code] = try cloud.inside(cloud.store.transaction((tx) => mintGrantCodes(tx, {
+      count: 1,
+      family: "rev-test-family",
+      planKey: "PlusMonthly",
+      term: { tag: "TermLifetime" },
+      requiresNoPaidPlan: false,
+      maxRedemptions: 1,
+      expiresAt: undefined
+    }, now)))
+    if (code === undefined) return try Effect.die("failed to mint code")
+
+    let fired = false
+    const wrappedStore: Store.Shape = {
+      ...cloud.store,
+      transaction: (body) => cloud.store.transaction((tx) => {
+        const intercepted: Tx = {
+          ...tx,
+          query: (text, params) => effect {
+            const rows = try tx.query(text, params)
+            if (!fired && /SELECT\s+id\s+FROM\s+organizations\s+WHERE\s+id\s*=\s*\$1\s+FOR\s+UPDATE/i.test(text) && params?.[0] === userA.organizationId) {
+              fired = true
+              const at = try Clock.currentTimeMillis
+              try Effect.orDie(revokeAllSessions(tx, userA.user.id, at))
+            }
+            return rows
+          }
+        }
+        return body(intercepted)
+      })
+    }
+    const baseUrl = try serveOnStore({ ...cloud, store: wrappedStore }, grantCodeRoutes)
+
+    const revokedAttempt = try promise(() => callCloud(baseUrl, "/api/v1/subscription/redeem", {
+      method: "POST",
+      headers: { authorization: `Bearer ${userA.accessToken}`, "idempotency-key": "redeem-rev-attempt-1" },
+      json: { code }
+    }))
+    const grantsForA = try sql(cloud, "SELECT id FROM grants WHERE organization_id = $1", [userA.organizationId])
+
+    const validAttempt = try promise(() => callCloud(baseUrl, "/api/v1/subscription/redeem", {
+      method: "POST",
+      headers: { authorization: `Bearer ${userB.accessToken}`, "idempotency-key": "redeem-valid-attempt-1" },
+      json: { code }
+    }))
+
+    try check(() => {
+      assert.strictEqual(fired, true)
+      assert.deepStrictEqual(errorOf(revokedAttempt), [401, "authentication_required"])
+      assert.strictEqual(grantsForA.length, 0)
+      assert.strictEqual(validAttempt.status, 200)
+    })
+  }))
+})

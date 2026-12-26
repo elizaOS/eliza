@@ -4,8 +4,9 @@ import { Deployment } from "@elizaos/cloud"
 import { dunningEndsAt, type CancelControl, type ControlAction, type Subscription } from "../../gen/cloud__billing__subscriptions.effect.vibe"
 import type { AccountStatus as SpecAccountStatus } from "../../gen/cloud__identity__accounts.effect.vibe"
 import type { Period } from "../../gen/cloud__billing__allowance.effect.vibe"
-import { json, owner, type Route } from "../http/routes.vibe"
-import { refused, wireName, type Refused } from "../http/refusal.vibe"
+import { json, type Route } from "../http/routes.vibe"
+import { Refused, refused, wireName } from "../http/refusal.vibe"
+import { recheckAccessIn, signed } from "../http/request-auth.vibe"
 import { allowanceStatus, readActiveFundingLease, type FundingLease, type WireAllowanceState } from "../shared/metering.vibe"
 import type { InferenceCache } from "../services/inference-cache.vibe"
 import { readIdleInferenceFunding } from "../services/inference-metering.vibe"
@@ -213,11 +214,16 @@ export const routes: ReadonlyArray<Route> = [
     area: "BillingSnapshotRoutes",
     rateClass: "StandardRequests",
     handler: (context) => effect {
-      const signed = owner(context.caller)
-      if (signed === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
+      const caller = signed(context.caller)
+      if (caller === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
       const store = try Store
       const mapsFunding = mapsFundingOf((try Deployment).settings.maps)
-      const snapshot = store.transaction((tx) => readSnapshot(tx, signed, context.now, mapsFunding, context.inferenceCache)) catch effect (failure) => {
+      const snapshot = store.transaction(effect (tx: Tx) => {
+        const result = try readSnapshot(tx, caller, context.now, mapsFunding, context.inferenceCache)
+        try recheckAccessIn(tx, context.request.headers.authorization, caller, "ServiceAccess")
+        return result
+      }) catch effect (failure) => {
+        if (failure instanceof Refused && failure.refusal.code !== "ServiceUnavailable") throw failure
         try annotateLogs(logError("the billing snapshot could not be read"), { requestId: context.requestId, failure: failure._tag })
         throw refused("ServiceUnavailable", "NoReason", context.now + 5000)
       }
