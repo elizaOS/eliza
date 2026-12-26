@@ -145,11 +145,12 @@ function resolveRunId(
   runtime: RuntimeServiceHost,
   payloadRunId?: string,
 ): string | null {
-  if (payloadRunId) {
-    return payloadRunId
+  const explicitRunId = asNonEmptyString(payloadRunId)
+  if (explicitRunId) {
+    return explicitRunId
   }
   try {
-    return runtime.getCurrentRunId?.() ?? null
+    return asNonEmptyString(runtime.getCurrentRunId?.()) ?? null
   } catch (error) {
     reportBridgeError(runtime, "AgentEventBridge.resolveRunId", error)
     return null
@@ -158,15 +159,16 @@ function resolveRunId(
 
 function resolveActionName(payload: ActionEventPayload): string {
   const actions = payload.content?.actions
-  if (Array.isArray(actions) && typeof actions[0] === "string") {
-    return actions[0]
+  if (Array.isArray(actions)) {
+    const first = asNonEmptyString(actions[0])
+    if (first) return first
   }
   return "unknown"
 }
 
 function readContentRunId(payload: ActionEventPayload): string | undefined {
   const runId = (payload.content as Record<string, unknown> | undefined)?.runId
-  return typeof runId === "string" && runId.length > 0 ? runId : undefined
+  return asNonEmptyString(runId)
 }
 
 function messageMetadata(payload: MessagePayload): Record<string, unknown> {
@@ -272,7 +274,11 @@ function shouldNotifyForInboundMessage(
   if (payload.message.entityId === payload.runtime.agentId) {
     return false
   }
-  if (isBotMessage(metadata) || isBackfillMessage(metadata)) {
+  if (
+    isBotMessage(metadata)
+    || isBackfillMessage(metadata)
+    || hasTrueFlag(metadata.fromSelf, metadata.isSelf)
+  ) {
     return false
   }
   return true
@@ -347,7 +353,9 @@ function normalizeRawConnectorMessage(
   eventType: string,
   payload: unknown,
 ): RawConnectorMessageSummary | null {
-  const source = CONNECTOR_EVENT_SOURCES[eventType]
+  const source = Object.hasOwn(CONNECTOR_EVENT_SOURCES, eventType)
+    ? CONNECTOR_EVENT_SOURCES[eventType]
+    : undefined
   if (!source) return null
   const root = readRecord(payload)
   const runtime = isRuntimeServiceHost(root.runtime) ? root.runtime : null
@@ -428,10 +436,13 @@ function normalizeRawConnectorMessage(
     root.from,
   )
   const accountId = asNonEmptyString(root.accountId)
+  const dateTimestamp = message.timestamp instanceof Date
+    ? message.timestamp.getTime()
+    : undefined
   const deliveredAt = readFiniteNumber(message.timestamp)
     ?? readFiniteNumber(root.createdAt)
-    ?? (message.timestamp instanceof Date
-      ? message.timestamp.getTime()
+    ?? (dateTimestamp !== undefined && Number.isFinite(dateTimestamp)
+      ? dateTimestamp
       : undefined)
 
   return {
@@ -490,8 +501,9 @@ function shouldNotifyForRawConnectorMessage(
 ): boolean {
   if (!isPassiveConnectorSource(message.source)) return false
   if (
-    message.channelType
-    && NON_USER_FACING_CHANNEL_TYPES.has(message.channelType.toLowerCase())
+    NON_USER_FACING_CHANNEL_TYPES.has(message.channel.toLowerCase())
+    || (message.channelType
+      && NON_USER_FACING_CHANNEL_TYPES.has(message.channelType.toLowerCase()))
   ) {
     return false
   }
@@ -732,7 +744,11 @@ export function bridgeRunEndedToStreams(payload: RunEventPayload): void {
     "runEnded",
     "Failed to bridge RUN_ENDED to AgentEventService",
     (service, runId) => {
-      const duration = typeof payload.duration === "number" ? payload.duration : undefined
+      const duration = typeof payload.duration === "number"
+        && Number.isFinite(payload.duration)
+        && payload.duration >= 0
+        ? payload.duration
+        : undefined
       service.emitLifecycle(runId, {
         type: "run_end",
         success: payload.status === "completed",

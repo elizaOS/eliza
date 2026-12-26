@@ -1,0 +1,135 @@
+import { describe, expect, it } from "@effect/vitest"
+import {
+  registerConnectorSourceMetadata,
+  unregisterConnectorSourceMetadataOwner,
+} from "../src/connectors.vibe"
+import {
+  bridgeActionStartedToStreams,
+  bridgeConnectorMessageReceivedToStreamsPromise,
+  bridgeMessageReceivedToStreamsPromise,
+  bridgeRunEndedToStreams,
+} from "../src/services/agent-event-bridge.vibe"
+import { ServiceType } from "../src/types/service.vibe"
+import type { ActionEventPayload, MessagePayload, RunEventPayload } from "../src/types/events.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+
+function makeRuntime(opts: { currentRunId?: string } = {}) {
+  const emitted: Array<{ kind: string; runId: string; data: unknown }> = []
+  const notifications: Array<Record<string, unknown>> = []
+  const agentEvents = {
+    emitActionStart(runId: string, data: unknown) {
+      emitted.push({ kind: "action_start", runId, data })
+    },
+    emitActionComplete(runId: string, data: unknown) {
+      emitted.push({ kind: "action_complete", runId, data })
+    },
+    emitLifecycle(runId: string, data: unknown) {
+      emitted.push({ kind: "lifecycle", runId, data })
+    },
+    emitMessage(runId: string, data: unknown) {
+      emitted.push({ kind: "message", runId, data })
+    },
+    emitMessageReceived(runId: string, data: unknown) {
+      emitted.push({ kind: "message_received", runId, data })
+    },
+    clearRunContext(_runId: string) {},
+  }
+  const notificationService = {
+    notify(input: Record<string, unknown>) {
+      notifications.push(input)
+      return Promise.resolve()
+    },
+  }
+  const runtime = {
+    agentId: "00000000-0000-4000-8000-000000000001" as UUID,
+    getService(type: string) {
+      if (type === ServiceType.AGENT_EVENT) return agentEvents
+      if (type === ServiceType.NOTIFICATION) return notificationService
+      return null
+    },
+    getCurrentRunId() {
+      return opts.currentRunId ?? null
+    },
+  }
+  return { runtime, emitted, notifications }
+}
+
+describe("agent-event-bridge hardening", () => {
+  it("ignores prototype-inherited connector eventType keys like toString", async () => {
+    const { runtime, emitted, notifications } = makeRuntime()
+    await bridgeConnectorMessageReceivedToStreamsPromise("toString", {
+      runtime,
+      message: { id: "m1", text: "hello" },
+    })
+    expect(emitted).toEqual([])
+    expect(notifications).toEqual([])
+  })
+
+  it("drops invalid Date deliveredAt and non-finite or negative run duration", async () => {
+    const { runtime, emitted } = makeRuntime({ currentRunId: "run-1" })
+    await bridgeConnectorMessageReceivedToStreamsPromise("TWITCH_MESSAGE_RECEIVED", {
+      runtime,
+      message: { id: "m-date", text: "hi", timestamp: new Date("not-a-date") },
+    })
+    const msgEvent = emitted.find((e) => e.kind === "message")
+    expect(msgEvent).toBeDefined()
+    expect("deliveredAt" in (msgEvent!.data as Record<string, unknown>)).toBe(false)
+
+    bridgeRunEndedToStreams({
+      runtime,
+      runId: "run-1",
+      status: "completed",
+      duration: Number.NaN,
+    } as unknown as RunEventPayload)
+    bridgeRunEndedToStreams({
+      runtime,
+      runId: "run-1",
+      status: "completed",
+      duration: -10,
+    } as unknown as RunEventPayload)
+    const runEnds = emitted.filter((e) => e.kind === "lifecycle")
+    expect(runEnds).toHaveLength(2)
+    for (const ev of runEnds) {
+      expect("duration" in (ev.data as Record<string, unknown>)).toBe(false)
+    }
+  })
+
+  it("suppresses notifications for self-flagged inbound messages and non-user-facing raw connector channels", async () => {
+    const owner = "test-agent-event-bridge-hardening"
+    registerConnectorSourceMetadata("twitch", { isPassive: true }, owner)
+    try {
+      const { runtime, notifications } = makeRuntime()
+      await bridgeMessageReceivedToStreamsPromise({
+        runtime,
+        source: "twitch",
+        message: {
+          id: "00000000-0000-4000-8000-000000000002" as UUID,
+          roomId: "00000000-0000-4000-8000-000000000003" as UUID,
+          entityId: "00000000-0000-4000-8000-000000000099" as UUID,
+          content: { text: "echo" },
+          metadata: { fromSelf: true },
+        },
+      } as unknown as MessagePayload)
+
+      await bridgeConnectorMessageReceivedToStreamsPromise("TWITCH_MESSAGE_RECEIVED", {
+        runtime,
+        message: { id: "m-auto", channel: "autonomous", text: "internal" },
+      })
+      expect(notifications).toEqual([])
+    } finally {
+      unregisterConnectorSourceMetadataOwner(owner)
+    }
+  })
+
+  it("falls back cleanly when content runId or actionName is blank whitespace", () => {
+    const { runtime, emitted } = makeRuntime({ currentRunId: "run-fallback" })
+    bridgeActionStartedToStreams({
+      runtime,
+      content: { actions: ["   "], runId: "   " },
+    } as unknown as ActionEventPayload)
+    const start = emitted.find((e) => e.kind === "action_start")
+    expect(start).toBeDefined()
+    expect(start!.runId).toBe("run-fallback")
+    expect((start!.data as { actionName: string }).actionName).toBe("unknown")
+  })
+})
