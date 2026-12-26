@@ -1,0 +1,97 @@
+import { assert, describe, it } from "@effect/vitest"
+import {
+  ConnectorAccountManager,
+  InMemoryConnectorAccountStorage,
+  type ConnectorOAuthFlow,
+} from "../src/connectors/account-manager.vibe"
+
+function makeFlow(overrides: Partial<ConnectorOAuthFlow> = {}): ConnectorOAuthFlow {
+  const now = Date.now()
+  return {
+    id: "oauth_flow-id-1",
+    provider: "slack",
+    state: "secret-state-token-1",
+    status: "pending",
+    createdAt: now,
+    updatedAt: now,
+    expiresAt: now + 60_000,
+    ...overrides,
+  }
+}
+
+describe("ConnectorAccountManager OAuth flow state, expiry, and rollback hardening", () => {
+  it("refuses to consume an in-memory OAuth flow by its flow id instead of its state token", async () => {
+    const storage = new InMemoryConnectorAccountStorage()
+    const flow = makeFlow()
+    await storage.createOAuthFlow(flow)
+
+    const byId = await storage.consumeOAuthFlow("slack", flow.id)
+    assert.isNull(byId)
+
+    const byState = await storage.consumeOAuthFlow("slack", flow.state)
+    assert.isNotNull(byState)
+    assert.strictEqual(byState?.id, flow.id)
+    assert.strictEqual(byState?.state, flow.state)
+  })
+
+  it("treats epoch-0 and NaN expiresAt timestamps as expired across consume, purge, and migration", async () => {
+    const storage = new InMemoryConnectorAccountStorage()
+    const epochExpired = makeFlow({ id: "oauth_zero", state: "state-zero", expiresAt: 0 })
+    const nanExpired = makeFlow({ id: "oauth_nan", state: "state-nan", expiresAt: Number.NaN })
+    const valid = makeFlow({ id: "oauth_live", state: "state-live", expiresAt: Date.now() + 60_000 })
+
+    await storage.createOAuthFlow(epochExpired)
+    await storage.createOAuthFlow(nanExpired)
+    await storage.createOAuthFlow(valid)
+
+    assert.isNull(await storage.consumeOAuthFlow("slack", epochExpired.state))
+    assert.isNull(await storage.consumeOAuthFlow("slack", nanExpired.state))
+
+    const snapshot = storage.snapshotForMigration()
+    assert.deepStrictEqual(snapshot.flows.map((item) => item.id), [valid.id])
+
+    storage.deleteExpiredOAuthFlows(Date.now())
+    assert.isNull(await storage.getOAuthFlow("slack", epochExpired.id))
+    assert.isNull(await storage.getOAuthFlow("slack", nanExpired.id))
+    assert.isNotNull(await storage.getOAuthFlow("slack", valid.id))
+  })
+
+  it("does not leave a phantom in-memory fallback flow when database createOAuthFlowState fails", async () => {
+    const adapter = {
+      listConnectorAccounts: async () => [],
+      getConnectorAccount: async () => null,
+      upsertConnectorAccount: async (params: Record<string, unknown>) => ({
+        id: "11111111-1111-4111-8111-111111111111",
+        provider: String(params.provider ?? "slack"),
+        accountKey: String(params.accountKey ?? "default"),
+      }),
+      deleteConnectorAccount: async () => false,
+      createOAuthFlowState: async () => {
+        throw new Error("db write failed")
+      },
+      getOAuthFlowState: async () => null,
+      updateOAuthFlowState: async () => null,
+      consumeOAuthFlowState: async () => null,
+      deleteOAuthFlowState: async () => false,
+    }
+    const runtime = {
+      agentId: "agent-1",
+      adapter,
+      getService: () => null,
+      getServicesByType: () => [],
+    }
+    const manager = new ConnectorAccountManager(runtime as never)
+    const storage = manager.getStorage()
+    const flow = makeFlow({ id: "oauth_fail_db", state: "state-fail-db" })
+
+    let threw = false
+    try {
+      await storage.createOAuthFlow(flow)
+    } catch {
+      threw = true
+    }
+    assert.isTrue(threw)
+    assert.isNull(await storage.getOAuthFlow("slack", flow.id))
+    assert.isNull(await storage.getOAuthFlow("slack", flow.state))
+  })
+})
