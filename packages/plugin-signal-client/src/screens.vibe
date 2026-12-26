@@ -273,7 +273,11 @@ export effect function signalConversationScreen(client: SignalAccountClient): Si
             } else if (eff.tag === "DeleteLocal") {
               try Ref.update(rows, (shown) => shown.filter((row) => row.id !== eff.msg))
             } else if (eff.tag === "DeleteEveryone") {
-              try Ref.update(rows, (shown) => shown.map((row) => row.id === eff.msg ? { ...row, text: "", deletedForEveryone: true } : row))
+              try Ref.update(rows, (shown) => shown.map((row) => {
+                if (row.id !== eff.msg) return row
+                const { attachments: _attachments, quote: _quote, reactions: _reactions, replyTo: _replyTo, ...kept } = row
+                return { ...kept, text: "", reactions: [], deletedForEveryone: true }
+              }))
             }
           }
         }
