@@ -45,36 +45,42 @@ module node {
     let checks = 0
     for await (const incoming of socket) {
       const chunk: unknown = incoming
-      if (!Buffer.isBuffer(chunk) || frame.length + chunk.length > maxFrameBytes + 1 || signal.aborted) return unavailable
+      if (!Buffer.isBuffer(chunk) || signal.aborted) return unavailable
       frame = Buffer.concat([frame, chunk])
-      const newline = frame.indexOf(10)
-      if (newline < 0) continue
-      if (newline !== frame.length - 1) return unavailable
-      const decoded = decodeFrame(decoder.decode(frame.subarray(0, newline)))
-      if (decoded._tag !== "Some") return unavailable
-      frame = Buffer.alloc(0)
-      const reply = decoded.value
-      if ("nonce" in reply) {
-        if (expectedNativeProof !== undefined) return unavailable
-        const residentNonce = randomBytes(16).toString("hex")
-        expectedNativeProof = signature(secret, "native", reply.nonce, residentNonce, window)
-        const proof = signature(secret, "resident", reply.nonce, residentNonce, window)
-        socket.write(JSON.stringify({ nonce: residentNonce, proof, ...window }) + "\n")
-      } else if ("check" in reply) {
-        if (expectedNativeProof === undefined || reply.check !== checks + 1) return unavailable
-        if (checks === 0) {
-          if (reply.proof === undefined ||
-            !timingSafeEqual(Buffer.from(reply.proof, "hex"), Buffer.from(expectedNativeProof, "hex"))) return unavailable
-        } else if (reply.proof !== undefined) return unavailable
-        checks += 1
-        const active = await Promise.race([current(), disconnected])
-        if (signal.aborted || socket.destroyed) return unavailable
-        socket.write(JSON.stringify({ check: checks, active }) + "\n")
-        if (!active) return unavailable
-      } else {
-        if (checks < 2 || reply.kind !== "Read" ||
-            !reply.texts.every(({ date }) => date >= window.startAt && date < window.endAt)) return unavailable
-        return reply
+      while (true) {
+        const newline = frame.indexOf(10)
+        if (newline < 0) {
+          if (frame.length > maxFrameBytes) return unavailable
+          break
+        }
+        const line = frame.subarray(0, newline)
+        frame = frame.subarray(newline + 1)
+        if (line.length > maxFrameBytes) return unavailable
+        const decoded = decodeFrame(decoder.decode(line))
+        if (decoded._tag !== "Some") return unavailable
+        const reply = decoded.value
+        if ("nonce" in reply) {
+          if (expectedNativeProof !== undefined) return unavailable
+          const residentNonce = randomBytes(16).toString("hex")
+          expectedNativeProof = signature(secret, "native", reply.nonce, residentNonce, window)
+          const proof = signature(secret, "resident", reply.nonce, residentNonce, window)
+          socket.write(JSON.stringify({ nonce: residentNonce, proof, ...window }) + "\n")
+        } else if ("check" in reply) {
+          if (expectedNativeProof === undefined || reply.check !== checks + 1) return unavailable
+          if (checks === 0) {
+            if (reply.proof === undefined ||
+              !timingSafeEqual(Buffer.from(reply.proof, "hex"), Buffer.from(expectedNativeProof, "hex"))) return unavailable
+          } else if (reply.proof !== undefined) return unavailable
+          checks += 1
+          const active = await Promise.race([current(), disconnected])
+          if (signal.aborted || socket.destroyed) return unavailable
+          socket.write(JSON.stringify({ check: checks, active }) + "\n")
+          if (!active) return unavailable
+        } else {
+          if (checks < 2 || reply.kind !== "Read" ||
+              !reply.texts.every(({ date }) => date >= window.startAt && date < window.endAt)) return unavailable
+          return reply
+        }
       }
     }
     return unavailable

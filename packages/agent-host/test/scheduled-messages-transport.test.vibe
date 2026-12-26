@@ -67,6 +67,18 @@ module node {
   }
 
   /** @throws {never} */
+  export async function readsCoalescedCheckAndResult() {
+    const result = await withNative(async (socket) => {
+      const { lines, nativeProof } = await nativeOpening(socket)
+      socket.write(JSON.stringify({ check: 1, proof: nativeProof }) + "\n")
+      assert.deepEqual((await lines.next()).value, '{"check":1,"active":true}')
+      socket.write('{"check":2}\n' + JSON.stringify({ kind: "Read", texts: [sample], partial: false }) + "\n")
+      await lines.next()
+    }, (endpoint) => socketScheduledMessagesReader(endpoint)(window, async () => true, new AbortController().signal))
+    assert.deepEqual(result, { kind: "Read", texts: [sample], partial: false })
+  }
+
+  /** @throws {never} */
   export async function rejectsSpoofedPeer() {
     let checks = 0
     const result = await withNative(async (socket) => {
@@ -95,8 +107,9 @@ module node {
 }
 
 import { it } from "@effect/vitest"
-import { cancelsWhileCheckingGrant, readsThroughCheckedPeer, rejectsSpoofedPeer } from node
+import { cancelsWhileCheckingGrant, readsCoalescedCheckAndResult, readsThroughCheckedPeer, rejectsSpoofedPeer } from node
 
 it('The resident verifies native authority before admittance and accepts only a checked result (spec/agent/host/launch.md, "A scheduled Messages read uses a private launch exchange and rechecks its live grant")', readsThroughCheckedPeer)
 it('A spoofed native proof leaves the resident grant untouched (spec/agent/host/launch.md, "A scheduled Messages read uses a private launch exchange and rechecks its live grant")', rejectsSpoofedPeer)
 it('Canceling the occurrence closes the native peer even during a pending grant read (spec/agent/host/launch.md, "A scheduled Messages read uses a private launch exchange and rechecks its live grant")', cancelsWhileCheckingGrant)
+it('A check and the result arriving in one chunk still read (spec/agent/host/launch.md, "A scheduled Messages read uses a private launch exchange and rechecks its live grant")', readsCoalescedCheckAndResult)
