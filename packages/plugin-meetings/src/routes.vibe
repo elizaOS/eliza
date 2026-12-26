@@ -29,6 +29,12 @@ const JOIN_ERROR_STATUS: Record<MeetingJoinError["code"], number> = {
 
 const param = (input: RouteInput, name: string) => input.parameters.get(name) ?? ""
 
+const CREATE_FIELDS = new Set(["meetingUrl", "platform", "botName", "language", "retainAudio", "maxDurationMs", "calendarEventId"])
+const IMPORT_FIELDS = new Set(["meetingId", "accessToken", "retainRecordings", "maxFileBytes", "maxTotalBytes"])
+function unknownField(body: object, allowed: ReadonlySet<string>): string | undefined {
+  return Object.keys(body).find((key) => !allowed.has(key))
+}
+
 function accessContextOf(input: RouteInput): AccessContext | undefined {
   const ctx = (input as { readonly accessContext?: unknown }).accessContext
   return ctx && typeof ctx === "object" ? (ctx as AccessContext) : undefined
@@ -82,6 +88,8 @@ export function meetingsRoutes(target: MeetingsRouteTarget): LocalRoute[] {
       if (!body || typeof body.meetingUrl !== "string" || !body.meetingUrl.trim()) {
         return { status: 400, body: { error: "meetingUrl is required" } }
       }
+      const unknownCreate = unknownField(body, CREATE_FIELDS)
+      if (unknownCreate !== undefined) return { status: 400, body: { error: `unknown field: ${unknownCreate}` } }
       const parsed = parseMeetingUrl(body.meetingUrl)
       if (!parsed) {
         return { status: 400, body: { error: "meetingUrl is not a recognizable meeting link" } }
@@ -123,8 +131,11 @@ export function meetingsRoutes(target: MeetingsRouteTarget): LocalRoute[] {
       }
     }),
     route("GET", "/api/meetings", async (input, service) => {
-      const activeParam = input.query.get("active")
-      const active = activeParam === "1" || activeParam === "true" ? true : undefined
+      const activeParam = input.query.get("active")?.trim().toLowerCase()
+      if (activeParam !== undefined && !["1", "true", "0", "false"].includes(activeParam)) {
+        return { status: 400, body: { error: "active must be true or false" } }
+      }
+      const active = activeParam === undefined ? undefined : activeParam === "1" || activeParam === "true"
       const sessions = await Promise.all(
         service.listSessions({ active }).map((session) => sessionForViewer(service, input, session, audit)),
       )
@@ -136,6 +147,8 @@ export function meetingsRoutes(target: MeetingsRouteTarget): LocalRoute[] {
       if (!body || typeof body.meetingId !== "string" || !body.meetingId.trim()) {
         return { status: 400, body: { error: "meetingId is required" } }
       }
+      const unknownImport = unknownField(body, IMPORT_FIELDS)
+      if (unknownImport !== undefined) return { status: 400, body: { error: `unknown field: ${unknownImport}` } }
       if (body.accessToken !== undefined && (typeof body.accessToken !== "string" || !body.accessToken.trim())) {
         return { status: 400, body: { error: "accessToken must be a non-empty string" } }
       }
