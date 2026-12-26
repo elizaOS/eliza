@@ -9,6 +9,16 @@ import { currentCheckMemo, withCheckMemo } from "../installed.ts";
 import { areaDirs, dependencyFiles, fileDigest, lockSliceDigest, manifest as readManifest, packageFiles, packageManager, workspacePackages, writeWhole } from "../util.ts";
 import type * as PropertiesModule from "./properties.ts";
 
+// eslint-disable-next-line no-control-regex
+export function genSchemaText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+
+export function genSchemaName(value: unknown): string {
+  return typeof value === "string" ? genSchemaText(value) : ""
+}
+
 export const VERSION = 1;
 const OUT = ".cache/generated/tests";
 
@@ -153,7 +163,7 @@ function readCachedResult(out: string, manifestFile: string, inputHash: string |
     return undefined;
   }
   if (saved.generator !== VERSION || saved.inputHash !== inputHash || !saved.files || !Array.isArray(saved.skipped)) return undefined;
-  if (saved.skipped.some((entry) => entry.export === "*")) return undefined;
+  if (saved.skipped.some((entry) => genSchemaName(entry?.export) === "*")) return undefined;
   const expected = Object.keys(saved.files).sort();
   const actual = fs.globSync("**/*.test.ts", { cwd: out }).map(posix).sort();
   if (actual.length !== expected.length || actual.some((file, index) => file !== expected[index])) return undefined;
@@ -195,8 +205,8 @@ export async function generateTests(packageDir: string, preGlobbedSources?: read
     const listed = text.match(/^export const Schemas = \{ (.+) \};?$/m);
     const source = text.match(/^\/\/ GENERATED from (.+?) by vibestack\/spec\.ts\./m)?.[1];
     const typed = path.join(root, file.replace(/\.effect\.(?:ts|vibe)$/, ".ts"));
-    const checks = new Set(fs.existsSync(typed) ? [...fs.readFileSync(typed, "utf8").matchAll(/^export type ([\w$]+) = Checked</gm)].map((found) => found[1]) : []);
-    return listed && (!source || owns(source)) ? [{ file, schemas: listed[1].split(",").map((entry) => entry.split(":")[0]!.trim()).filter((name) => name && !checks.has(name)) }] : [];
+    const checks = new Set(fs.existsSync(typed) ? [...fs.readFileSync(typed, "utf8").matchAll(/^export type ([\w$]+) = Checked</gm)].map((found) => genSchemaText(found[1]!)) : []);
+    return listed && (!source || owns(source)) ? [{ file, schemas: [...new Set(listed[1].split(",").map((entry) => genSchemaText(entry.split(":")[0]!)).filter((name) => name && !checks.has(name)))] }] : [];
   });
   const storeFiles = glob("gen/*.store.ts").filter((file) => {
     const text = fs.readFileSync(path.join(root, file), "utf8");
@@ -346,8 +356,8 @@ export async function generateTests(packageDir: string, preGlobbedSources?: read
 
 export async function main(packageDir = ".", preGlobbedSources?: readonly string[]) {
   const { written, unchanged, removed, skipped } = await generateTests(packageDir, preGlobbedSources);
-  const said = (s: Skipped) => `  ${s.file}${s.export === "*" ? "" : `, ${s.export}`}: ${s.reason}`;
-  const modules = skipped.filter((s) => s.export === "*"), exports = skipped.filter((s) => s.export !== "*");
+  const said = (s: Skipped) => `  ${s.file}${genSchemaName(s.export) === "*" ? "" : `, ${genSchemaName(s.export)}`}: ${s.reason}`;
+  const modules = skipped.filter((s) => genSchemaName(s.export) === "*"), exports = skipped.filter((s) => genSchemaName(s.export) !== "*");
   if (modules.length) throw new Error(`generated tests: ${modules.length} ${modules.length === 1 ? "module gets" : "modules get"} no test; make each declare what can be tested, or rename it:\n${modules.concat(exports).map(said).join("\n")}`);
   console.log(`generated tests: ${written.length} written, ${unchanged.length} unchanged, ${removed.length} removed, ${exports.length} skipped${exports.length ? ", which get no test:" : ""}`);
   for (const s of exports) console.log(said(s));
