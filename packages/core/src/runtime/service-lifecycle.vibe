@@ -473,7 +473,22 @@ effect function publishStartedService(
   runtime.services.set(key, orderedInstances)
   runtime.serviceRegistrationStatus.set(key, "registered")
   if (serviceDef.registerSendHandlers) {
-    try foreignSync(() => serviceDef.registerSendHandlers!(runtime, serviceInstance))
+    foreignSync(() => serviceDef.registerSendHandlers!(runtime, serviceInstance)) catch effect (failure) => {
+      if (runtime.serviceInstancesByClass.get(serviceDef) === serviceInstance) {
+        runtime.serviceInstancesByClass.delete(serviceDef)
+      }
+      const remaining = (runtime.services.get(key) ?? []).filter(
+        (instance) => instance !== serviceInstance,
+      )
+      if (remaining.length > 0) {
+        runtime.services.set(key, remaining)
+      } else {
+        runtime.services.delete(key)
+        runtime.serviceRegistrationStatus.set(key, "failed")
+      }
+      try stopServiceInstance(key, serviceInstance, "send handler registration failed")
+      throw failure
+    }
   }
 
   foreign(() => runtime.emitEvent(EventType.SERVICE_STARTED, {
