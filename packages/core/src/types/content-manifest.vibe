@@ -64,8 +64,12 @@ function invalid(message: string): InvalidContentManifest {
   return new InvalidContentManifest({ message })
 }
 
+export function manifestTextWritten(value: string): boolean {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc\u{E0001}\u{E0020}-\u{E007F}]/gu, "").trim().length > 0
+}
+
 effect function nonempty(value: unknown, label: string): string!InvalidContentManifest {
-  if (typeof value !== "string" || value.trim().length === 0) throw invalid(`${label} must be a nonempty string`)
+  if (typeof value !== "string" || !manifestTextWritten(value)) throw invalid(`${label} must be a nonempty string`)
   return value
 }
 
