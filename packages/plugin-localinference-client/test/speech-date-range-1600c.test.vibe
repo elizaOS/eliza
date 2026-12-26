@@ -1,0 +1,11 @@
+// spec/localInference/screen/index.md, "A spoken reply says a written date, clock time, range and percentage in words"
+import { assert, it } from "@effect/vitest"
+import { spokenForm, takeCompleteSentences } from "../src/index.vibe"
+
+it.effect("a written date range is spoken in words and kept in one sentence (spec/localInference/screen/index.md, \"A spoken reply says a written date, clock time, range and percentage in words\")", effect () => {
+  assert.equal(spokenForm("Trip Nov 23-25."), "Trip November twenty-third to twenty-fifth.")
+  assert.equal(spokenForm("Trip Nov 23 - Dec 2."), "Trip November twenty-third to December second.")
+  assert.equal(spokenForm("Trip Nov. 23-25."), "Trip November twenty-third to twenty-fifth.")
+  const said = takeCompleteSentences("Trip Nov. 23-25. Done.", false)
+  assert.deepStrictEqual(said.ready, ["Trip Nov. 23-25.", "Done."])
+})
