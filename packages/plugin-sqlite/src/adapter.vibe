@@ -266,6 +266,7 @@ module node {
     async transaction<T>(callback: (tx: Core.IDatabaseAdapter<DatabaseSync>) => Promise<T>): Promise<T> {
       const db = this.openDb()
       const depth = this.txDepth
+      const dimensionBefore = this.embeddingDimension
       const savepoint = `eliza_sp_${depth}`
       db.exec(depth === 0 ? "BEGIN IMMEDIATE" : `SAVEPOINT ${savepoint}`)
       this.txDepth += 1
@@ -276,6 +277,7 @@ module node {
         return result
       } catch (error) {
         this.txDepth -= 1
+        this.embeddingDimension = dimensionBefore
         if (depth === 0) db.exec("ROLLBACK")
         else db.exec(`ROLLBACK TO SAVEPOINT ${savepoint}; RELEASE SAVEPOINT ${savepoint}`)
         throw error
