@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { boundedRelayLimits } from "../src/relay.vibe"
+
+it("NaN relay limits fall back to the defaults instead of never expiring", () => {
+  const bounded = boundedRelayLimits({ leaseMs: Number.NaN, commandMs: Number.POSITIVE_INFINITY, liveMs: 0, idleMs: Number.NaN, pollMs: 250 })
+  assert.deepStrictEqual(bounded, { leaseMs: 2_500, commandMs: 30_000, liveMs: 2_000, idleMs: 30_000, pollMs: 250 })
+})
