@@ -1,0 +1,98 @@
+// spec/trajectoryLogger/index.md, "Story: Inspect the phases of an agent turn"; spec/trajectoryLogger/index.md, "Captured trajectories flow through bounded active and completed buffers"
+import { assert, describe, it } from "@effect/vitest"
+import { readTrajectoryIdentifierWord } from "../src/identifier-words.vibe"
+import { handleTrajectoryInspectorRequest, TrajectoryLoggerService } from "../src/index.vibe"
+
+describe("trajectory identifier words", () => {
+  it("reads shipped trajectory, agent and step identifiers exactly, case preserved", () => {
+    assert.strictEqual(readTrajectoryIdentifierWord("turn-1"), "turn-1")
+    assert.strictEqual(readTrajectoryIdentifierWord("agent-1"), "agent-1")
+    assert.strictEqual(readTrajectoryIdentifierWord("step-1"), "step-1")
+    assert.strictEqual(readTrajectoryIdentifierWord("00000000-0000-4000-8000-000000000101"), "00000000-0000-4000-8000-000000000101")
+    assert.strictEqual(readTrajectoryIdentifierWord("Turn-1"), "Turn-1")
+  })
+
+  it("keeps the ASCII space/tab padding startTrajectory already accepted", () => {
+    assert.strictEqual(readTrajectoryIdentifierWord(" turn-1 "), "turn-1")
+    assert.strictEqual(readTrajectoryIdentifierWord("\tturn-1\t"), "turn-1")
+  })
+
+  it("refuses respelled identifiers instead of cleaning them into another trajectory", () => {
+    for (const value of ["\u00a0turn-1", "turn-1\ufeff", "\u2003turn-1", "turn-1\u3000", "turn-1\u200b", "turn-1\u202e", "turn\u00851", "turn\u00011", "turn\t1", "", " ", "\t", "\u00a0"]) {
+      assert.strictEqual(readTrajectoryIdentifierWord(value), undefined, JSON.stringify(value))
+    }
+    assert.strictEqual(readTrajectoryIdentifierWord(42), undefined)
+    assert.strictEqual(readTrajectoryIdentifierWord(null), undefined)
+    assert.strictEqual(readTrajectoryIdentifierWord(undefined), undefined)
+  })
+
+  it.effect("stores padded identifiers under the clean trajectory and agent, and refuses respelled ones", () => effect {
+    const service = new TrajectoryLoggerService()
+    const started = service.startTrajectory(" agent-1 ", { trajectoryId: " turn-1 ", source: "chat" })
+    const respelled = service.startTrajectory("agent-1", { trajectoryId: "\u00a0turn-2" })
+    const respelledAgent = service.startTrajectory("agent-1\u200b", { trajectoryId: "turn-3" })
+    const blankAgent = service.startTrajectory("", { trajectoryId: "turn-4" })
+    const generated = service.startTrajectory("agent-1", { trajectoryId: "  " })
+    try Effect.try(() => {
+      assert.strictEqual(started, "turn-1")
+      assert.strictEqual(respelled, "")
+      assert.strictEqual(respelledAgent, "")
+      assert.strictEqual(blankAgent, "")
+      assert.isTrue(generated.startsWith("traj-"))
+      assert.strictEqual(service.getTrajectory(" turn-1 ")?.agentId, "agent-1")
+      assert.strictEqual(service.getTrajectory("\u00a0turn-1"), undefined)
+      assert.strictEqual(service.getTrajectory("turn-2"), undefined)
+      assert.strictEqual(service.getTrajectory(generated)?.status, "active")
+      assert.deepStrictEqual(service.listTrajectories().map((item) => item.trajectoryId), ["turn-1", generated])
+    })
+  })
+
+  it.effect("reads step, reward, end and route identifiers through the same reader", () => effect {
+    const service = new TrajectoryLoggerService()
+    service.startTrajectory("agent-1", { trajectoryId: "turn-1", source: "chat" })
+    const stepId = service.startStep(" turn-1 ", { timestamp: 1000 })
+    const respelledStep = service.startStep("turn-1\u200b", { timestamp: 1001 })
+    service.logLlmCall({
+      stepId: " " + stepId + " ",
+      model: "gpt-5",
+      systemPrompt: "sys",
+      userPrompt: "plan",
+      response: "act",
+      purpose: "reasoning",
+      promptTokens: 120,
+      completionTokens: 40,
+      latencyMs: 85,
+      runId: " turn-1 ",
+    })
+    service.logLlmCall({
+      stepId: stepId + "\u200b",
+      model: "gpt-5",
+      systemPrompt: "sys",
+      userPrompt: "plan",
+      response: "act",
+      purpose: "reasoning",
+      promptTokens: 1,
+      completionTokens: 1,
+      latencyMs: 1,
+      runId: "turn-1",
+    })
+    service.annotateStep({ trajectoryId: "turn-1\u200b", stepId, evaluatorName: "reflection" })
+    service.completeStep(" turn-1 ", " " + stepId + " ", { actionName: "TODO", success: true }, 1.0)
+    service.applyReward(" turn-1 ", 2)
+    service.applyReward("turn-1\u200b", 100)
+    const paddedRoute = handleTrajectoryInspectorRequest(service, { method: "GET", path: "/api/trajectories/%20turn-1%20" })
+    const respelledRoute = handleTrajectoryInspectorRequest(service, { method: "GET", path: "/api/trajectories/%C2%A0turn-1" })
+    try tryPromise(() => service.endTrajectory(" turn-1 ", "completed"))
+    const captured = service.getTrajectory("turn-1")
+    try Effect.try(() => {
+      assert.strictEqual(respelledStep, "")
+      assert.strictEqual(captured?.status, "completed")
+      assert.strictEqual(captured?.reward, 3)
+      assert.strictEqual(captured?.steps.length, 1)
+      assert.strictEqual(captured?.steps[0].llmCalls?.length, 1)
+      assert.strictEqual(captured?.records.filter((record) => record.stepId === stepId).length, 2)
+      assert.strictEqual(paddedRoute.status, 200)
+      assert.strictEqual(respelledRoute.status, 400)
+    })
+  })
+})
