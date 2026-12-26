@@ -49,7 +49,9 @@ module node {
   /** @throws {never} */
   export function completedActionRenderer(message: Memory): string | undefined {
     const metadata = message.content.metadata
-    const completedAction = typeof metadata === "object" && metadata !== null && "viewDelivery" in metadata && metadata.viewDelivery === "completed-action"
+    const completedAction = typeof metadata === "object" && metadata !== null
+      && Object.hasOwn(metadata, "viewDelivery")
+      && (metadata as Record<string, unknown>).viewDelivery === "completed-action"
     return completedAction ? readViewInteractionClientId(message) : undefined
   }
 
@@ -110,11 +112,18 @@ module node {
             (applied) => applied.filter(({ operation }) => types.includes(operation.type)).slice(0, limit)),
         }
         live.add(turn)
-        const described = !isRefused(negotiated) && offeredForms(runtime, turn).length > 0
-        const [note, retire] = await Promise.all([
-          deviceOutcomesNote(turn, described).catch(() => outcomesUnchecked),
-          options.agenda?.(turn),
-        ])
+        let note: string | undefined
+        let retire: (() => Promise<void>) | undefined
+        try {
+          const described = !isRefused(negotiated) && offeredForms(runtime, turn).length > 0
+          ;[note, retire] = await Promise.all([
+            deviceOutcomesNote(turn, described).catch(() => outcomesUnchecked),
+            options.agenda?.(turn),
+          ])
+        } catch (error) {
+          live.delete(turn)
+          throw error
+        }
         return {
           context: note,
           run: (work) => bound.run(turn, work),
