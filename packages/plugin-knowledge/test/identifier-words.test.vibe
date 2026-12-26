@@ -1,0 +1,111 @@
+// spec/knowledge/index.md, "Story: Find and manage the documents I am allowed to use"; spec/knowledge/index.md, "Access follows the document owner, the resolved sharing audience, and the document's removal state"
+import { assert, describe, it } from "@effect/vitest"
+import type { IAgentRuntime, UUID } from "@elizaos/core"
+import { knowledgeIdentifierRefused, readKnowledgeIdentifierWord } from "../src/identifier-words.vibe"
+import { knowledgeRoutes, KnowledgeService, type KnowledgeRouteInput } from "../src/index.vibe"
+
+function knowledgeService() {
+  const cache = new Map<string, unknown>()
+  const runtimeStub = {
+    agentId: "00000000-0000-4000-8000-000000000001" as UUID,
+    getCache: async <T,>(key: string) => cache.get(key) as T | undefined,
+    setCache: async <T,>(key: string, value: T) => {
+      cache.set(key, value)
+      return true
+    },
+  }
+  return new KnowledgeService(runtimeStub as IAgentRuntime)
+}
+
+describe("knowledge identifier words", () => {
+  it("reads shipped identifiers exactly, case preserved, edge padding folded, blank absent", () => {
+    for (const value of ["handbook", "doc-indexing", "owner-1", "viewer-2", "route-doc", "emoji-doc", "doc-1", "Owner-1"]) {
+      assert.strictEqual(readKnowledgeIdentifierWord(value), value)
+      assert.strictEqual(knowledgeIdentifierRefused(value), false)
+    }
+    assert.strictEqual(readKnowledgeIdentifierWord("  handbook  "), "handbook")
+    assert.strictEqual(readKnowledgeIdentifierWord("\towner-1\t"), "owner-1")
+    assert.strictEqual(readKnowledgeIdentifierWord("   "), undefined)
+    assert.strictEqual(knowledgeIdentifierRefused("   "), false)
+    assert.strictEqual(knowledgeIdentifierRefused(""), false)
+    assert.strictEqual(knowledgeIdentifierRefused(undefined), false)
+  })
+
+  it("refuses respelled identifiers instead of aliasing a clean one", () => {
+    for (const value of ["handbook\u200b", "\u200b", "\u00a0handbook", "hand\u00a0book", "handbook\u202e", "own\u0085er-1", "own\u0007er-1", "handbook\n", "\ufeffhandbook", "viewer-2\u2060"]) {
+      assert.strictEqual(readKnowledgeIdentifierWord(value), undefined, JSON.stringify(value))
+      assert.strictEqual(knowledgeIdentifierRefused(value), true, JSON.stringify(value))
+    }
+    assert.strictEqual(readKnowledgeIdentifierWord(42), undefined)
+    assert.strictEqual(readKnowledgeIdentifierWord(null), undefined)
+  })
+
+  it.effect("ingests, reads, pins and shares by the identifier asked for, never a respelled shadow", () => effect {
+    const service = knowledgeService()
+    const ingested = try service.ingestDocumentEffect({
+      docId: "  handbook  ",
+      ownerId: "  owner-1  ",
+      title: "Handbook",
+      content: "Architecture notes about distributed consensus.",
+      scope: "SharedDocument",
+      audience: ["  viewer-2  ", "viewer-3\u200b", ""],
+    })
+    assert.strictEqual(ingested.docId, "handbook")
+    assert.deepStrictEqual([...ingested.doc.audience], ["viewer-2"])
+
+    const padded = try service.readDocumentEffect("  viewer-2  ", "  handbook  ")
+    const respelledDoc = try service.readDocumentEffect("viewer-2", "handbook\u200b")
+    const respelledViewer = try service.readDocumentEffect("viewer-2\u200b", "handbook")
+    const unlisted = try service.readDocumentEffect("outsider-3", "handbook")
+    assert.strictEqual(padded?.doc.docId, "handbook")
+    assert.strictEqual(respelledDoc, undefined)
+    assert.strictEqual(respelledViewer, undefined)
+    assert.strictEqual(unlisted, undefined)
+
+    const listed = try service.listDocumentsEffect("  viewer-2  ", false)
+    const respelledList = try service.listDocumentsEffect("viewer-2\u200b", false)
+    assert.strictEqual(listed.length, 1)
+    assert.strictEqual(respelledList.length, 0)
+
+    const shadowIngest = try exit(service.ingestDocumentEffect({
+      docId: "handbook\u200b",
+      ownerId: "owner-1",
+      title: "Shadow",
+      content: "Architecture notes about distributed consensus.",
+    }))
+    const respelledOwner = try exit(service.ingestDocumentEffect({
+      docId: "other-doc",
+      ownerId: "owner-1\u200b",
+      title: "Shadow",
+      content: "Architecture notes about distributed consensus.",
+    }))
+    assert.strictEqual(Exit.isFailure(shadowIngest), true)
+    assert.strictEqual(Exit.isFailure(respelledOwner), true)
+
+    const pinned = try service.pinDocumentEffect("  owner-1  ", "  handbook  ", true)
+    const respelledPin = try exit(service.pinDocumentEffect("owner-1\u200b", "handbook", false))
+    assert.strictEqual(pinned.docId, "handbook")
+    assert.strictEqual(Exit.isFailure(respelledPin), true)
+
+    const routes = knowledgeRoutes(async () => service)
+    const call = (method: string, path: string, input: Partial<KnowledgeRouteInput> = {}) => {
+      const route = routes.find((held) => held.method === method && held.path === path)
+      return tryPromise(() => route === undefined ? Promise.reject(new Error(`${method} ${path} is not a knowledge route`))
+        : route.handler({ principalId: "owner-1", parameters: new Map(), query: new Map(), body: undefined, ...input }))
+    }
+    const routeRead = try call("GET", "/api/knowledge/documents/{docId}", {
+      principalId: "  viewer-2  ",
+      parameters: new Map([["docId", "  handbook  "]]),
+    })
+    const routeRespelledDoc = try call("GET", "/api/knowledge/documents/{docId}", {
+      principalId: "viewer-2",
+      parameters: new Map([["docId", "handbook\u200b"]]),
+    })
+    const routeRespelledPrincipal = try call("GET", "/api/knowledge/documents", {
+      principalId: "viewer-2\u200b",
+    })
+    assert.strictEqual(routeRead.status, 200)
+    assert.strictEqual(routeRespelledDoc.status, 400)
+    assert.strictEqual(routeRespelledPrincipal.status, 401)
+  })
+})

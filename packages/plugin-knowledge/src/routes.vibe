@@ -1,5 +1,6 @@
 // spec/knowledge/index.md, "Access follows the document owner, the resolved sharing audience, and the document's removal state"; spec/knowledge/index.md, "Ownership is required for changes to a document or its audience"
 import type { DocumentScope } from "../gen/knowledge.effect.vibe"
+import { readKnowledgeIdentifierWord } from "./identifier-words.vibe"
 import type { KnowledgeService } from "./service.vibe"
 
 export type KnowledgeRouteService = Pick<
@@ -68,8 +69,8 @@ export function knowledgeRoutes(resolveService: () => Promise<KnowledgeRouteServ
     principalId: string,
     run: (service: KnowledgeRouteService, viewer: string) => Promise<KnowledgeRouteReply>,
   ): Promise<KnowledgeRouteReply> {
-    const viewer = principalId.trim()
-    if (viewer === "") return refused(401, "KNOWLEDGE_UNAUTHENTICATED", "An authenticated principal is required.")
+    const viewer = readKnowledgeIdentifierWord(principalId)
+    if (viewer === undefined) return refused(401, "KNOWLEDGE_UNAUTHENTICATED", "An authenticated principal is required.")
     const service = await resolveService()
     if (service === undefined) return refused(503, "KNOWLEDGE_UNAVAILABLE", "Knowledge service is not running.")
     return run(service, viewer)
@@ -79,8 +80,8 @@ export function knowledgeRoutes(resolveService: () => Promise<KnowledgeRouteServ
     input: KnowledgeRouteInput,
     run: (service: KnowledgeRouteService, viewer: string, docId: string) => Promise<KnowledgeRouteReply>,
   ) => withService(input.principalId, (service, viewer) => {
-    const docId = (input.parameters.get("docId") ?? "").trim()
-    return docId === "" ? Promise.resolve(refused(400, "KNOWLEDGE_INVALID_ID", "Document identifier is required.")) : run(service, viewer, docId)
+    const docId = readKnowledgeIdentifierWord(input.parameters.get("docId") ?? "")
+    return docId === undefined ? Promise.resolve(refused(400, "KNOWLEDGE_INVALID_ID", "Document identifier is required.")) : run(service, viewer, docId)
   })
 
   return [
@@ -159,9 +160,9 @@ export function knowledgeRoutes(resolveService: () => Promise<KnowledgeRouteServ
       path: `${base}/documents/{docId}/pin`,
       maxBodyBytes: 4_096,
       handler: (input) => withService(input.principalId, async (service, viewer) => {
-        const docId = (input.parameters.get("docId") ?? "").trim()
+        const docId = readKnowledgeIdentifierWord(input.parameters.get("docId") ?? "")
         const parsed = decodePin(input.body)
-        if (docId === "" || Option.isNone(parsed)) return refused(400, "KNOWLEDGE_INVALID_PIN", "Invalid pin request.")
+        if (docId === undefined || Option.isNone(parsed)) return refused(400, "KNOWLEDGE_INVALID_PIN", "Invalid pin request.")
         const updated = await service.pinDocument(viewer, docId, parsed.value.pinned).catch(() => undefined)
         if (updated === undefined) return refused(403, "KNOWLEDGE_PIN_REFUSED", "Pin update was refused.")
         return {
@@ -175,9 +176,9 @@ export function knowledgeRoutes(resolveService: () => Promise<KnowledgeRouteServ
       path: `${base}/documents/{docId}/share`,
       maxBodyBytes: 16_384,
       handler: (input) => withService(input.principalId, async (service, viewer) => {
-        const docId = (input.parameters.get("docId") ?? "").trim()
+        const docId = readKnowledgeIdentifierWord(input.parameters.get("docId") ?? "")
         const parsed = decodeShare(input.body)
-        if (docId === "" || Option.isNone(parsed)) return refused(400, "KNOWLEDGE_INVALID_SHARE", "Invalid share request.")
+        if (docId === undefined || Option.isNone(parsed)) return refused(400, "KNOWLEDGE_INVALID_SHARE", "Invalid share request.")
         const updated = await service.shareDocument(viewer, docId, parsed.value.scope, parsed.value.audience ?? []).catch(() => undefined)
         if (updated === undefined) return refused(403, "KNOWLEDGE_SHARE_REFUSED", "Share update was refused.")
         return {

@@ -17,6 +17,7 @@ import {
   type MaybeAudience,
   type MaybeScopeInput,
 } from "../gen/knowledge.effect.vibe"
+import { knowledgeIdentifierRefused, readKnowledgeIdentifierWord } from "./identifier-words.vibe"
 import { knowledgeServiceKey } from "./service.vibe"
 
 function scopeFromInput(input: KnowledgeScopeInput): DocumentScope {
@@ -30,10 +31,11 @@ function scopeFromInput(input: KnowledgeScopeInput): DocumentScope {
   }
 }
 
-function maybeText(value: MaybeText): string | undefined {
+function maybeDocId(value: MaybeText): string | undefined {
   if (value.tag !== "SomeText") return undefined
-  const trimmed = value.given.trim()
-  return trimmed === "" ? undefined : trimmed
+  // A respelled identifier stays as given so the service refuses
+  // it instead of silently assigning a fresh document identifier.
+  return knowledgeIdentifierRefused(value.given) ? value.given : readKnowledgeIdentifierWord(value.given)
 }
 
 function maybeInt(value: MaybeInt): number | undefined {
@@ -77,7 +79,7 @@ export const knowledgeAction: Action = defineAction(knowledgeActionInstance, {
       if (service === null) return refused("Knowledge service is not available.")
       const ownerId = String(message.entityId)
       const result = await service.ingestDocument({
-        docId: maybeText(input.docId),
+        docId: maybeDocId(input.docId),
         ownerId,
         title: input.title,
         content: input.content,
@@ -121,7 +123,7 @@ export const knowledgeAction: Action = defineAction(knowledgeActionInstance, {
       const service = serviceOf(runtime, knowledgeServiceKey)
       if (service === null) return refused("Knowledge service is not available.")
       const viewerId = String(message.entityId)
-      const detail = await service.readDocument(viewerId, input.docId.trim())
+      const detail = await service.readDocument(viewerId, readKnowledgeIdentifierWord(input.docId) ?? "")
       if (detail === undefined) return refused(`Document "${input.docId}" was not found or is not accessible.`)
       return {
         text: `${detail.doc.title} (${detail.doc.documentState}):\n${detail.content}`,
@@ -133,7 +135,7 @@ export const knowledgeAction: Action = defineAction(knowledgeActionInstance, {
       const service = serviceOf(runtime, knowledgeServiceKey)
       if (service === null) return refused("Knowledge service is not available.")
       const actorId = String(message.entityId)
-      const updated = await service.pinDocument(actorId, input.docId.trim(), input.pinned).catch(() => undefined)
+      const updated = await service.pinDocument(actorId, readKnowledgeIdentifierWord(input.docId) ?? "", input.pinned).catch(() => undefined)
       if (updated === undefined) return refused(`Could not update pin state for "${input.docId}".`)
       return {
         text: `${input.pinned ? "Pinned" : "Unpinned"} document "${updated.doc.title}" (${updated.docId}).`,
@@ -149,7 +151,7 @@ export const knowledgeAction: Action = defineAction(knowledgeActionInstance, {
       const actorId = String(message.entityId)
       const scope = scopeFromInput(input.scope)
       const audience = maybeAudience(input.audience)
-      const updated = await service.shareDocument(actorId, input.docId.trim(), scope, audience).catch(() => undefined)
+      const updated = await service.shareDocument(actorId, readKnowledgeIdentifierWord(input.docId) ?? "", scope, audience).catch(() => undefined)
       if (updated === undefined) return refused(`Could not update sharing for "${input.docId}".`)
       return {
         text: `Updated sharing for "${updated.doc.title}" (${updated.docId}) to ${updated.doc.documentScope}.`,
@@ -163,7 +165,7 @@ export const knowledgeAction: Action = defineAction(knowledgeActionInstance, {
       const service = serviceOf(runtime, knowledgeServiceKey)
       if (service === null) return refused("Knowledge service is not available.")
       const actorId = String(message.entityId)
-      const removed = await service.removeDocument(actorId, input.docId.trim()).catch(() => undefined)
+      const removed = await service.removeDocument(actorId, readKnowledgeIdentifierWord(input.docId) ?? "").catch(() => undefined)
       if (removed === undefined) return refused(`Could not remove document "${input.docId}".`)
       return {
         text: `Removed document "${removed.doc.title}" (${removed.docId}).`,

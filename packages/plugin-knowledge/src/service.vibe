@@ -16,6 +16,7 @@ import {
   type KnowledgeDocument,
   type KnowledgeLifecycle,
 } from "../gen/knowledge.effect.vibe"
+import { knowledgeIdentifierRefused, readKnowledgeIdentifierWord } from "./identifier-words.vibe"
 import {
   chunkText,
   scoreChunksBm25AndCosine,
@@ -33,24 +34,30 @@ export service KnowledgeStore {
 }
 
 export effect function listDocuments(viewerId: string, indexedOnly: boolean) {
-  if (viewerId === "") return []
-  const rows = try (try KnowledgeStore).list(viewerId)
-  return indexedOnly ? searchableDocuments(rows, viewerId) : visibleDocuments(rows, viewerId)
+  const viewer = readKnowledgeIdentifierWord(viewerId)
+  if (viewer === undefined) return []
+  const rows = try (try KnowledgeStore).list(viewer)
+  return indexedOnly ? searchableDocuments(rows, viewer) : visibleDocuments(rows, viewer)
 }
 
 export effect function readDocument(viewerId: string, docId: string) {
-  if (viewerId === "" || docId === "") throw new DocumentMissingOrDenied({ docId })
-  const row = try (try KnowledgeStore).document(viewerId, docId)
-  if (row === undefined || row.docId !== docId || !documentReadable(row, viewerId)) {
+  const viewer = readKnowledgeIdentifierWord(viewerId)
+  const id = readKnowledgeIdentifierWord(docId)
+  if (viewer === undefined || id === undefined) throw new DocumentMissingOrDenied({ docId })
+  const row = try (try KnowledgeStore).document(viewer, id)
+  if (row === undefined || row.docId !== id || !documentReadable(row, viewer)) {
     throw new DocumentMissingOrDenied({ docId })
   }
   return row
 }
 
 export effect function pinDocument(ownerId: string, docId: string, pinned: boolean) {
-  const row = try readDocument(ownerId, docId)
-  if (!documentManageable(row, ownerId)) throw new DocumentMissingOrDenied({ docId })
-  return try (try KnowledgeStore).setPinned(ownerId, docId, pinned)
+  const owner = readKnowledgeIdentifierWord(ownerId)
+  const id = readKnowledgeIdentifierWord(docId)
+  if (owner === undefined || id === undefined) throw new DocumentMissingOrDenied({ docId })
+  const row = try readDocument(owner, id)
+  if (!documentManageable(row, owner)) throw new DocumentMissingOrDenied({ docId })
+  return try (try KnowledgeStore).setPinned(owner, id, pinned)
 }
 
 export interface KnowledgeServiceHost {
@@ -157,7 +164,7 @@ function runtimeHost(runtime: IAgentRuntime | undefined): KnowledgeServiceHost {
 
 function normalizeAudience(scope: DocumentScope, audience: readonly string[] | undefined): string[] {
   if (scope !== "SharedDocument") return []
-  return [...new Set((audience ?? []).map((member) => member.trim()).filter((member) => member !== ""))]
+  return [...new Set((audience ?? []).map((member) => readKnowledgeIdentifierWord(member)).filter((member): member is string => member !== undefined))]
 }
 
 export class KnowledgeService extends Service {
@@ -252,7 +259,9 @@ export class KnowledgeService extends Service {
   }
 
   effect getLifecycleEffect(docId: string): KnowledgeLifecycle!DocumentStoreUnavailable {
-    return try this.serial(this.readLifecycleRaw(docId))
+    const id = readKnowledgeIdentifierWord(docId)
+    if (id === undefined) return initial
+    return try this.serial(this.readLifecycleRaw(id))
   }
 
   getLifecycle(docId: string): Promise<KnowledgeLifecycle> {
@@ -261,7 +270,11 @@ export class KnowledgeService extends Service {
 
   effect ingestDocumentEffect(params: IngestDocumentParams) {
     return try this.serial(effect {
-      let assignedId = params.docId?.trim() ?? ""
+      if (knowledgeIdentifierRefused(params.docId) || readKnowledgeIdentifierWord(params.ownerId) === undefined) {
+        throw new DocumentMissingOrDenied({ docId: params.docId ?? "" })
+      }
+      const ownerId = readKnowledgeIdentifierWord(params.ownerId)!
+      let assignedId = readKnowledgeIdentifierWord(params.docId) ?? ""
       if (assignedId === "") {
         const known = new Set(try this.readIndex())
         while (true) {
@@ -275,7 +288,7 @@ export class KnowledgeService extends Service {
       const ingested = try machine.send({
         type: "ingest",
         docId: assignedId,
-        ownerId: params.ownerId.trim(),
+        ownerId,
         scope,
         audience,
         title: params.title.trim(),
@@ -330,14 +343,16 @@ export class KnowledgeService extends Service {
 
   effect completeDocumentIndexEffect(docId: string, chunks: readonly KnowledgeChunk[]) {
     return try this.serial(effect {
-      const payload = try this.readPayload(docId)
-      const machine = try this.machineFor(docId)
+      const id = readKnowledgeIdentifierWord(docId)
+      if (id === undefined) throw new DocumentMissingOrDenied({ docId })
+      const payload = try this.readPayload(id)
+      const machine = try this.machineFor(id)
       const current = try machine.get()
       if (current.doc.documentState === "IndexingDocument") {
-        try this.writePayload(docId, payload.content, chunks)
+        try this.writePayload(id, payload.content, chunks)
       }
       const accepted = try machine.send({ type: "completeIndex", chunkCount: chunks.length })
-      return { docId, doc: accepted.doc, lifecycle: accepted, accepted } satisfies KnowledgeStepResult<Extract<Event, { readonly type: "completeIndex" }>>
+      return { docId: id, doc: accepted.doc, lifecycle: accepted, accepted } satisfies KnowledgeStepResult<Extract<Event, { readonly type: "completeIndex" }>>
     })
   }
 
@@ -347,11 +362,13 @@ export class KnowledgeService extends Service {
 
   effect failDocumentIndexEffect(docId: string) {
     return try this.serial(effect {
-      const machine = try this.machineFor(docId)
+      const id = readKnowledgeIdentifierWord(docId)
+      if (id === undefined) throw new DocumentMissingOrDenied({ docId })
+      const machine = try this.machineFor(id)
       const accepted = try machine.send({ type: "failIndex" })
-      const payload = try this.readPayload(docId)
-      try this.writePayload(docId, payload.content, [])
-      return { docId, doc: accepted.doc, lifecycle: accepted, accepted } satisfies KnowledgeStepResult<Extract<Event, { readonly type: "failIndex" }>>
+      const payload = try this.readPayload(id)
+      try this.writePayload(id, payload.content, [])
+      return { docId: id, doc: accepted.doc, lifecycle: accepted, accepted } satisfies KnowledgeStepResult<Extract<Event, { readonly type: "failIndex" }>>
     })
   }
 
@@ -361,9 +378,12 @@ export class KnowledgeService extends Service {
 
   effect pinDocumentEffect(actorId: string, docId: string, pinned: boolean) {
     return try this.serial(effect {
-      const machine = try this.machineFor(docId)
-      const accepted = try machine.send({ type: "setPinned", actor: actorId, pinned })
-      return { docId, doc: accepted.doc, lifecycle: accepted, accepted } satisfies KnowledgeStepResult<Extract<Event, { readonly type: "setPinned" }>>
+      const actor = readKnowledgeIdentifierWord(actorId)
+      const id = readKnowledgeIdentifierWord(docId)
+      if (actor === undefined || id === undefined) throw new DocumentMissingOrDenied({ docId })
+      const machine = try this.machineFor(id)
+      const accepted = try machine.send({ type: "setPinned", actor, pinned })
+      return { docId: id, doc: accepted.doc, lifecycle: accepted, accepted } satisfies KnowledgeStepResult<Extract<Event, { readonly type: "setPinned" }>>
     })
   }
 
@@ -373,10 +393,13 @@ export class KnowledgeService extends Service {
 
   effect shareDocumentEffect(actorId: string, docId: string, scope: DocumentScope, audience: readonly string[]) {
     return try this.serial(effect {
-      const machine = try this.machineFor(docId)
+      const actor = readKnowledgeIdentifierWord(actorId)
+      const id = readKnowledgeIdentifierWord(docId)
+      if (actor === undefined || id === undefined) throw new DocumentMissingOrDenied({ docId })
+      const machine = try this.machineFor(id)
       const normalized = normalizeAudience(scope, audience)
-      const accepted = try machine.send({ type: "updateAudience", actor: actorId, scope, audience: normalized })
-      return { docId, doc: accepted.doc, lifecycle: accepted, accepted } satisfies KnowledgeStepResult<Extract<Event, { readonly type: "updateAudience" }>>
+      const accepted = try machine.send({ type: "updateAudience", actor, scope, audience: normalized })
+      return { docId: id, doc: accepted.doc, lifecycle: accepted, accepted } satisfies KnowledgeStepResult<Extract<Event, { readonly type: "updateAudience" }>>
     })
   }
 
@@ -386,10 +409,13 @@ export class KnowledgeService extends Service {
 
   effect removeDocumentEffect(actorId: string, docId: string) {
     return try this.serial(effect {
-      const machine = try this.machineFor(docId)
-      const accepted = try machine.send({ type: "removeDocument", actor: actorId })
-      try this.writePayload(docId, "", [])
-      return { docId, doc: accepted.doc, lifecycle: accepted, accepted } satisfies KnowledgeStepResult<Extract<Event, { readonly type: "removeDocument" }>>
+      const actor = readKnowledgeIdentifierWord(actorId)
+      const id = readKnowledgeIdentifierWord(docId)
+      if (actor === undefined || id === undefined) throw new DocumentMissingOrDenied({ docId })
+      const machine = try this.machineFor(id)
+      const accepted = try machine.send({ type: "removeDocument", actor })
+      try this.writePayload(id, "", [])
+      return { docId: id, doc: accepted.doc, lifecycle: accepted, accepted } satisfies KnowledgeStepResult<Extract<Event, { readonly type: "removeDocument" }>>
     })
   }
 
@@ -409,10 +435,11 @@ export class KnowledgeService extends Service {
 
   effect listDocumentsEffect(viewerId: string, indexedOnly = false): KnowledgeDocument[]!DocumentStoreUnavailable {
     return try this.serial(effect {
-      if (viewerId === "") return []
+      const viewer = readKnowledgeIdentifierWord(viewerId)
+      if (viewer === undefined) return []
       const lifecycles = try this.allLifecycles()
       const docs = lifecycles.map((item) => item.doc)
-      return indexedOnly ? searchableDocuments(docs, viewerId) : visibleDocuments(docs, viewerId)
+      return indexedOnly ? searchableDocuments(docs, viewer) : visibleDocuments(docs, viewer)
     })
   }
 
@@ -422,10 +449,12 @@ export class KnowledgeService extends Service {
 
   effect readDocumentEffect(viewerId: string, docId: string): (KnowledgeDocumentDetail | undefined)!DocumentStoreUnavailable {
     return try this.serial(effect {
-      if (viewerId === "" || docId === "") return undefined
-      const lifecycle = try this.readLifecycleRaw(docId)
-      if (!lifecycle.created || !documentReadable(lifecycle.doc, viewerId)) return undefined
-      const payload = try this.readPayload(docId)
+      const viewer = readKnowledgeIdentifierWord(viewerId)
+      const id = readKnowledgeIdentifierWord(docId)
+      if (viewer === undefined || id === undefined) return undefined
+      const lifecycle = try this.readLifecycleRaw(id)
+      if (!lifecycle.created || !documentReadable(lifecycle.doc, viewer)) return undefined
+      const payload = try this.readPayload(id)
       return {
         doc: lifecycle.doc,
         lifecycle,
@@ -454,10 +483,11 @@ export class KnowledgeService extends Service {
     options?: KnowledgeSearchOptions,
   ): (readonly KnowledgeSearchHit[])!DocumentStoreUnavailable {
     return try this.serial(effect {
-      if (viewerId === "" || query.trim() === "") return []
+      const viewer = readKnowledgeIdentifierWord(viewerId)
+      if (viewer === undefined || query.trim() === "") return []
       const lifecycles = try this.allLifecycles()
       const byId = new Map<string, KnowledgeLifecycle>(lifecycles.map((item) => [item.doc.docId, item] as const))
-      const readyDocs = searchableDocuments(lifecycles.map((item) => item.doc), viewerId)
+      const readyDocs = searchableDocuments(lifecycles.map((item) => item.doc), viewer)
       if (readyDocs.length === 0) return []
       const candidateChunks: KnowledgeChunk[] = []
       for (const doc of readyDocs) {
@@ -501,8 +531,10 @@ export class KnowledgeService extends Service {
 
   effect dispatchRawEvent(docId: string, input: unknown) {
     return try this.serial(effect {
+      const id = readKnowledgeIdentifierWord(docId)
+      if (id === undefined) throw new DocumentMissingOrDenied({ docId })
       const event = try decodeEvent(input)
-      const machine = try this.machineFor(docId)
+      const machine = try this.machineFor(id)
       return try machine.send(event)
     })
   }
@@ -515,10 +547,13 @@ export function knowledgeStoreLayer(service: KnowledgeService): Layer.Layer<Know
     list: (viewerId) => service.listDocumentsEffect(viewerId, false),
     document: (viewerId, docId) => Effect.map(service.readDocumentEffect(viewerId, docId), (detail) => detail?.doc),
     setPinned: (ownerId, docId, pinned) => effect {
-      const current = try service.getLifecycleEffect(docId)
-      if (!current.created || !documentManageable(current.doc, ownerId)) return false
+      const owner = readKnowledgeIdentifierWord(ownerId)
+      const id = readKnowledgeIdentifierWord(docId)
+      if (owner === undefined || id === undefined) return false
+      const current = try service.getLifecycleEffect(id)
+      if (!current.created || !documentManageable(current.doc, owner)) return false
       if (current.pinned === pinned) return true
-      return Effect.map(service.pinDocumentEffect(ownerId, docId, pinned), () => true) catch () => false
+      return Effect.map(service.pinDocumentEffect(owner, id, pinned), () => true) catch () => false
     },
   })
 }
