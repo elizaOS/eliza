@@ -140,6 +140,30 @@ export interface Actor {
   ground(args: ActorGroundArgs): Promise<GroundingResult | null>
 }
 
+function namedInInstruction<T>(items: readonly T[], textOf: (item: T) => string, needle: string): T | undefined {
+  const direct = items.find((item) => textOf(item).trim().toLowerCase().includes(needle))
+  if (direct !== undefined) return direct
+  let best: T | undefined
+  let bestLength = 0
+  let bestAt = Number.POSITIVE_INFINITY
+  for (const item of items) {
+    const label = textOf(item).trim().toLowerCase()
+    if (label.length < 2) continue
+    for (let at = needle.indexOf(label); at >= 0; at = needle.indexOf(label, at + 1)) {
+      const before = at === 0 ? "" : needle.charAt(at - 1)
+      const after = needle.charAt(at + label.length)
+      if (/[\p{L}\p{N}]/u.test(before) || /[\p{L}\p{N}]/u.test(after)) continue
+      if (label.length > bestLength || (label.length === bestLength && at < bestAt)) {
+        best = item
+        bestLength = label.length
+        bestAt = at
+      }
+      break
+    }
+  }
+  return best
+}
+
 export class OcrCoordinateGroundingActor implements Actor {
   readonly name = "ocr-ax-grounder"
 
@@ -158,7 +182,7 @@ export class OcrCoordinateGroundingActor implements Actor {
     }
     const needle = args.instruction.trim().toLowerCase()
     if (needle.length > 0) {
-      const axMatch = args.scene.ax.find((node) => node.label.toLowerCase().includes(needle))
+      const axMatch = namedInInstruction(args.scene.ax, (node) => node.label, needle)
       if (axMatch) {
         return {
           displayId: axMatch.displayId,
@@ -168,7 +192,7 @@ export class OcrCoordinateGroundingActor implements Actor {
           reason: `Matched AX node "${axMatch.label}"`,
         }
       }
-      const ocrMatch = args.scene.ocr.find((box) => box.text.toLowerCase().includes(needle))
+      const ocrMatch = namedInInstruction(args.scene.ocr, (box) => box.text, needle)
       if (ocrMatch) {
         return {
           displayId: ocrMatch.displayId,

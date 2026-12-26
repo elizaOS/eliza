@@ -670,6 +670,14 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
       const grounder = new OcrCoordinateGroundingActor()
       const grounded = try promise(() => grounder.ground({ scene, ref: "a0-1", instruction: "Save" }))
       try Effect.try(() => assert.deepStrictEqual({ x: grounded?.x, y: grounded?.y }, { x: 240, y: 316 }))
+      const namedInRationale = try promise(() =>
+        grounder.ground({ scene, instruction: "Click the Save button to save the document" }),
+      )
+      try Effect.try(() =>
+        assert.deepStrictEqual({ x: namedInRationale?.x, y: namedInRationale?.y }, { x: 240, y: 316 }),
+      )
+      const unnamed = try promise(() => grounder.ground({ scene, instruction: "Click the Export button" }))
+      try Effect.try(() => assert.strictEqual(unnamed, null))
     },
   )
 
