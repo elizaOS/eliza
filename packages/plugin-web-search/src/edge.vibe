@@ -238,12 +238,13 @@ module node {
       }
     }
     const ordered = [...dedup.values()]
+    const uniqueUrls = [...new Set(evidence.sourceUrls)]
     const cap = compactSnippetLimit(ordered.length, maxSnippets)
     const results =
       cap > 0
         ? ordered.slice(0, cap)
-        : evidence.sourceUrls.length > 0
-          ? evidence.sourceUrls.slice(0, compactSnippetLimit(evidence.sourceUrls.length, maxSnippets)).map((url) => ({
+        : uniqueUrls.length > 0
+          ? uniqueUrls.slice(0, compactSnippetLimit(uniqueUrls.length, maxSnippets)).map((url) => ({
               url,
               snippet: compactText(text, MAX_SNIPPET_CHARS),
             }))
@@ -252,7 +253,7 @@ module node {
       provider,
       query,
       count: results.length,
-      totalUrls: evidence.sourceUrls.length,
+      totalUrls: uniqueUrls.length,
       truncated: ordered.length > cap || text.length > MAX_SNIPPET_CHARS * Math.max(1, results.length),
       results,
     }
