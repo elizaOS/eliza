@@ -167,6 +167,18 @@ function attachmentToWireBlock(attachment: GenerateTextAttachment): AnthropicWir
   }
 }
 
+export function normalizeAnthropicCacheControl(
+  value: unknown,
+  fallback: AnthropicCacheControl,
+): AnthropicCacheControl {
+  if (value !== null && typeof value === "object" && (value as { type?: unknown }).type === "ephemeral") {
+    return (value as { ttl?: unknown }).ttl === "1h"
+      ? { type: "ephemeral", ttl: "1h" }
+      : { type: "ephemeral" }
+  }
+  return fallback
+}
+
 function normalizeBreakpointCacheControl(
   breakpoint: AnthropicCacheBreakpoint,
   fallback: AnthropicCacheControl,

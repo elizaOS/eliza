@@ -106,6 +106,7 @@ import {
 } from "./tools.vibe"
 import {
   imageSourceForWire,
+  normalizeAnthropicCacheControl,
   resolveSystemAndMessages,
   sanitizeWireValueEffect,
   stripLocalAnthropicCacheOptions,
@@ -1036,7 +1037,7 @@ effect function inference(
     modelSize,
     anthropicOpts,
   })
-  const cacheControl = anthropicOpts?.cacheControl ?? runtimeCache
+  const cacheControl = normalizeAnthropicCacheControl(anthropicOpts?.cacheControl, runtimeCache)
   const cacheSystem = anthropicOpts?.cacheSystem !== false
   const cacheTools = hasTools && anthropicOpts?.cacheTools !== false
   const cacheTrajectory = anthropicOpts?.cacheTrajectory !== false

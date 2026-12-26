@@ -1258,3 +1258,31 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
     assert.strictEqual(isTemperatureLockedModel(runtime, " claude-opus-4-8 "), true)
   })
 })
+
+describe('Anthropic provider-options cache control (spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits")', () => {
+  it('normalizes an unusable provider-options cache control instead of sending it verbatim', async () => {
+    const server = await startAnthropicServer((_captured, _req, res) => {
+      res.writeHead(200, { "content-type": "application/json" })
+      res.end(JSON.stringify({ content: [{ type: "text", text: "plain" }], stop_reason: "end_turn" }))
+    })
+    try {
+      await handleTextSmall(makeRuntime(server.baseUrl), {
+        system: "Stable prefix.",
+        prompt: "Hi",
+        providerOptions: { anthropic: { cacheControl: { type: "ephemeral", ttl: "2h" } } } as never,
+      })
+      await handleTextSmall(makeRuntime(server.baseUrl), {
+        system: "Stable prefix.",
+        prompt: "Hi",
+        providerOptions: { anthropic: { cacheControl: { type: "bogus", ttl: "1h" } } } as never,
+      })
+      const controls = server.requests.map((request) => {
+        const system = request.json?.system as Array<{ cache_control?: unknown }> | undefined
+        return system?.[0]?.cache_control
+      })
+      assert.deepStrictEqual(controls, [{ type: "ephemeral" }, { type: "ephemeral" }])
+    } finally {
+      await server.close()
+    }
+  })
+})
