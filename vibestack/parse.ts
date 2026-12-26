@@ -278,7 +278,7 @@ export function codeOf(text: string): string {
         mode = '"';
         emit(i, true);
       } else if (c === 47 && text.charCodeAt(i + 1) === 47) {
-        doc = text.charCodeAt(i + 2) === 47;
+        doc = text.charCodeAt(i + 2) === 47 && text.charCodeAt(i + 3) !== 47;
         mode = "//";
         emit(i, doc);
         emit(i + 1, doc);
