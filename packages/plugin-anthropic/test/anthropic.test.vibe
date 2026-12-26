@@ -34,6 +34,7 @@ import {
   handleTextLarge,
   handleTextSmall,
   plugin,
+  readProviderOptions,
   shouldEnable,
 } from "../src/index.vibe"
 
@@ -1256,5 +1257,16 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
       ANTHROPIC_TEMPERATURE_LOCKED_MODELS: "claude-opus-4-8, claude-sonnet-5",
     })
     assert.strictEqual(isTemperatureLockedModel(runtime, " claude-opus-4-8 "), true)
+  })
+
+  it("reads no provider options carrying a non-finite number", () => {
+    assert.strictEqual(readProviderOptions({ anthropic: { maxBreakpoints: Number.NaN } }), undefined)
+    assert.strictEqual(
+      readProviderOptions({ anthropic: { cacheBreakpoints: [{ segmentIndex: Number.POSITIVE_INFINITY }] } }),
+      undefined,
+    )
+    assert.deepStrictEqual(readProviderOptions({ anthropic: { maxBreakpoints: 2 } }), {
+      anthropic: { maxBreakpoints: 2 },
+    })
   })
 })
