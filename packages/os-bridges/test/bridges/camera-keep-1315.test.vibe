@@ -1,0 +1,17 @@
+// spec/os/android/camera.md, "Story: See the live view I opened"
+import { assert, it } from "@effect/vitest"
+import { keepCapture } from "../../src/bridges/camera.vibe"
+
+it.live("no kept capture is confirmed saved under a blank id", () => effect {
+  let reply: unknown
+  const port = { run: async () => reply } as unknown as Parameters<typeof keepCapture>[0]
+
+  for (const id of ["", "   "]) {
+    reply = { status: "saved", id }
+    assert.strictEqual((try promise(() => keepCapture(port, {}, "op-1"))).status, "unknown")
+  }
+  reply = { status: "saved", id: "asset-1" }
+  assert.strictEqual((try promise(() => keepCapture(port, {}, "op-1"))).status, "saved")
+  reply = { status: "saved" }
+  assert.strictEqual((try promise(() => keepCapture(port, {}, "op-1"))).status, "saved")
+})
