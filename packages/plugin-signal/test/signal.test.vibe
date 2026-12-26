@@ -25,6 +25,7 @@ import {
   signalAccountRoutes,
   signalActions,
   signalBridgeAdmits,
+  signalMessageLine,
   verifyBearerConstantTime,
 } from "../src/index.vibe"
 import { Schemas as SignalSchemas } from "../gen/signal.effect.vibe"
@@ -771,4 +772,12 @@ it.effect("Wire protobuf round-trips, AttachmentPointer decode, real X25519 DH, 
     assert.strictEqual(signalBridgeAdmits(false, true), false)
     assert.strictEqual(verifyBearerConstantTime("Bearer wrong-token-123456", "secret-token-123456"), false)
   })
+})
+
+it.effect("A Signal message line survives a timestamp outside the Date range (spec/signal/conversation.md, \"Story: Read and write a Signal conversation safely\")", effect () => {
+  const line = signalMessageLine({
+    id: 7, chat: "aci:alice", senderId: "aci:alice", senderName: "Alice",
+    timestamp: 100_000_000_000_000_000_000, text: "hello", out: false, reactions: [],
+  })
+  assert.strictEqual(line, "Alice (unknown time) [msg 7]: hello")
 })
