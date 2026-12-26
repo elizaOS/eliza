@@ -48,8 +48,11 @@ export effect function makePairedRemoteBrowserController(start: RemoteBrowserSta
     const dispatched = try step({ type: "dispatchCommand", revision })
     if (dispatched === undefined) return { ok: false, reason: "refused", state: try machine.get() }
     if (dispatched.phase === "RemoteRefused") return { ok: false, reason: "refused", state: dispatched }
-    const enqueued = try transport.enqueue(dispatched.commandId, revision, command)
-    const persisted = enqueued && (try transport.persistReceipt(dispatched.commandId, revision))
+    const enqueued = transport.enqueue(dispatched.commandId, revision, command) catch () => false
+    let persisted = false
+    if (enqueued) {
+      persisted = transport.persistReceipt(dispatched.commandId, revision) catch () => false
+    }
     const acknowledged = try step({ type: "acknowledgeEnqueue", persisted })
     const after = acknowledged ?? (try machine.get())
     if (after.phase === "RemoteEnqueued") return { ok: true, commandId: after.commandId, state: after }
