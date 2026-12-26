@@ -161,12 +161,16 @@ export function hasEmbeddingConfig(runtime: IAgentRuntime): boolean {
 }
 
 export function readInitialPluginConfig(): Record<string, string | null> {
+  const initial = (key: string): string | null => {
+    const value = rawEnv(key)?.trim()
+    return value && value.replace(/[\s\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0]+/gu, "") !== "" ? value : null
+  }
   return {
-    EMBEDDING_BASE_URL: rawEnv("EMBEDDING_BASE_URL") ?? null,
-    EMBEDDING_MODEL: rawEnv("EMBEDDING_MODEL") ?? null,
-    EMBEDDING_FALLBACK_BASE_URL: rawEnv("EMBEDDING_FALLBACK_BASE_URL") ?? null,
-    EMBEDDING_FALLBACK_MODEL: rawEnv("EMBEDDING_FALLBACK_MODEL") ?? null,
-    EMBEDDING_DIMENSIONS: rawEnv("EMBEDDING_DIMENSIONS") ?? null,
+    EMBEDDING_BASE_URL: initial("EMBEDDING_BASE_URL"),
+    EMBEDDING_MODEL: initial("EMBEDDING_MODEL"),
+    EMBEDDING_FALLBACK_BASE_URL: initial("EMBEDDING_FALLBACK_BASE_URL"),
+    EMBEDDING_FALLBACK_MODEL: initial("EMBEDDING_FALLBACK_MODEL"),
+    EMBEDDING_DIMENSIONS: initial("EMBEDDING_DIMENSIONS"),
   }
 }
 

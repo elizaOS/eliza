@@ -1,0 +1,29 @@
+import { assert, describe, it } from "@effect/vitest"
+import { readInitialPluginConfig } from "../src/config.vibe"
+
+module node {
+  export function setEnv(key: string, value: string): void {
+    process.env[key] = value
+  }
+  export function clearEnv(key: string): void {
+    delete process.env[key]
+  }
+}
+import { clearEnv, setEnv } from node
+
+describe("readInitialPluginConfig blank", () => {
+  it.effect("reads a blank-rendering initial setting as unset", effect () => {
+    setEnv("EMBEDDING_MODEL", "\u200b")
+    setEnv("EMBEDDING_FALLBACK_MODEL", "\u2800\u3164")
+    setEnv("EMBEDDING_BASE_URL", " https://embed.example ")
+    const config = readInitialPluginConfig()
+    clearEnv("EMBEDDING_MODEL")
+    clearEnv("EMBEDDING_FALLBACK_MODEL")
+    clearEnv("EMBEDDING_BASE_URL")
+    try Effect.try(() => {
+      assert.strictEqual(config.EMBEDDING_MODEL, null)
+      assert.strictEqual(config.EMBEDDING_FALLBACK_MODEL, null)
+      assert.strictEqual(config.EMBEDDING_BASE_URL, "https://embed.example")
+    })
+  })
+})
