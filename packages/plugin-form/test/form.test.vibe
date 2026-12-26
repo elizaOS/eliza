@@ -348,6 +348,54 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
       try Effect.try(() => assert.strictEqual(Exit.isFailure(earlyExpire), true))
     }
 
+  it.effect("Keeps an evaluator-captured answer suggested when its field requires confirmation (spec/form/index.md, \"Each captured answer belongs to one field in the participant's current form\")", () => effect {
+    let clock = 1_000
+    const { runtime, formService } = formRuntime(() => clock)
+    try formService.registerDefinitionEffect({
+      formId: "intake",
+      ttlMs: 10_000,
+      controls: [
+        { name: "name", required: true, requiresConfirmation: true },
+        { name: "contact.email", required: true, dependsOn: ["name"] },
+      ],
+    })
+    const ownerId = "00000000-0000-4000-8000-0000000000aa"
+    const msg = participantMessage(ownerId, "My name is Ada")
+    try formService.startSessionEffect({ ownerId, sessionId: "s-confirm" }, { formId: "intake" })
+
+    const parsedCapture = formEvaluator.parse?.({ kind: "capture_answer", question: "name", answerText: "Ada", confirmed: true })
+    const captureProcessor = formEvaluator.processors?.[0]
+    const captured = try promise(() => captureProcessor === undefined ? Promise.resolve(undefined) : captureProcessor.process({
+      evaluatorName: formEvaluator.name,
+      runtime,
+      message: msg,
+      state: emptyState,
+      options: {},
+      output: parsedCapture,
+      prepared: undefined,
+    }))
+    try Effect.try(() => assert.strictEqual(captured?.success, true))
+    const afterCapture = try formService.readSessionEffect({ ownerId, sessionId: "s-confirm" })
+    try Effect.try(() => {
+      assert.strictEqual(afterCapture.answers.length, 1)
+      assert.strictEqual(afterCapture.answers[0]?.certainty, "SuggestedAnswer")
+    })
+
+    const parsedConfirm = formEvaluator.parse?.({ kind: "confirm_answer", question: "name" })
+    const confirmed = try promise(() => captureProcessor === undefined ? Promise.resolve(undefined) : captureProcessor.process({
+      evaluatorName: formEvaluator.name,
+      runtime,
+      message: participantMessage(ownerId, "Yes, Ada is right"),
+      state: emptyState,
+      options: {},
+      output: parsedConfirm,
+      prepared: undefined,
+    }))
+    try Effect.try(() => assert.strictEqual(confirmed?.success, true))
+    const afterConfirm = try formService.readSessionEffect({ ownerId, sessionId: "s-confirm" })
+    try Effect.try(() => assert.strictEqual(afterConfirm.answers[0]?.certainty, "ConfirmedAnswer"))
+  })
+
     try Effect.try(() => {
       assert.strictEqual(formPlugin.name, "@elizaos/plugin-form")
       assert.strictEqual(formPlugin.services?.length, 1)
