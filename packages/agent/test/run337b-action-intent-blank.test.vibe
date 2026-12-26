@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { actionIntent } from "../src/client/stream-reader.vibe"
+
+it("A blank using label names no app", () => {
+  assert.strictEqual(actionIntent("VIEWS", "Using "), "check the view")
+  assert.strictEqual(actionIntent("VIEWS", "Using  Photos "), "open Photos")
+})

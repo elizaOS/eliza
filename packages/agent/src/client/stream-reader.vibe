@@ -15,7 +15,7 @@ export interface ReplyStreamHooks {
 }
 
 export function actionIntent(name: string, label: string): string {
-  const app = label.startsWith("Using ") ? label.slice(6) : undefined
+  const app = label.startsWith("Using ") ? label.slice(6).trim() || undefined : undefined
   switch (name) {
     case "VIEWS": return app === undefined ? "check the view" : `open ${app}`
     case "PROPOSE_DEVICE_ACTION": return "prepare the phone action"
