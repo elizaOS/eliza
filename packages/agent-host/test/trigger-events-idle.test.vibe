@@ -1,0 +1,42 @@
+// spec/agent/schedule/triggers.md, "An event trigger runs once for each event of its name a conversation turn raises, never for a trigger run's events"
+import { assert, it } from "@effect/vitest"
+import { startTriggerEvents } from "../src/schedule/trigger-events.vibe"
+
+module node {
+  export async function idleWaitsForLookup(): Promise<{ idleBeforeLookup: boolean; received: string[] }> {
+    const handlers: Array<(payload: never) => Promise<void>> = []
+    const runtime = {
+      registerEvent: (_name: string, handler: (payload: never) => Promise<void>) => { handlers.push(handler) },
+      unregisterEvent: () => undefined,
+      reportError: () => undefined,
+    }
+    let releaseLookup: (ids: readonly string[]) => void = () => undefined
+    const lookup = new Promise<readonly string[]>((resolve) => { releaseLookup = resolve })
+    const received: string[] = []
+    const events = startTriggerEvents(runtime as never, {
+      eventTriggers: () => lookup,
+      receiveEvent: async (triggerId: string) => { received.push(triggerId) },
+    })
+    const handler = handlers[0]
+    if (handler === undefined) throw new Error("no handler registered")
+    const running = handler({ message: { id: "event-1", metadata: {} } } as never)
+    let idleResolved = false
+    const idle = events.idle().then(() => { idleResolved = true })
+    await new Promise((resolve) => setTimeout(resolve, 25))
+    const idleBeforeLookup = idleResolved
+    releaseLookup(["trigger-1"])
+    await running
+    await idle
+    await events.stop()
+    return { idleBeforeLookup, received }
+  }
+}
+import { idleWaitsForLookup } from node
+
+it.effect("trigger idle waits for an in-flight trigger lookup", () => effect {
+  const observed = try Effect.promise(() => idleWaitsForLookup())
+  try Effect.try(() => {
+    assert.strictEqual(observed.idleBeforeLookup, false)
+    assert.deepStrictEqual(observed.received, ["trigger-1"])
+  })
+})
