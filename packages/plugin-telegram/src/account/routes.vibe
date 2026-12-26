@@ -21,7 +21,20 @@ const Positive = Schema.Int.check(Schema.isGreaterThan(0))
 const Text = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4096))
 const Key = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128))
 
-const PhoneBody = Schema.Struct({ phone: Schema.String.check(Schema.isPattern(/^\+?[0-9 ()-]{5,24}$/)) })
+const PhoneBody = Schema.Struct({
+  phone: Schema.String.check(
+    Schema.isPattern(/^\+?[0-9][0-9 ()-]{4,22}[0-9]$/),
+    Schema.makeFilter((phone) => {
+      const digits = phone.replace(/[^0-9]/g, "").length
+      return digits >= 7 && digits <= 15
+    }),
+  ),
+})
+const MessageIds = Schema.Array(Positive).check(
+  Schema.isMinLength(1),
+  Schema.isMaxLength(100),
+  Schema.makeFilter((messages) => new Set(messages).size === messages.length),
+)
 const CodeBody = Schema.Struct({ code: Schema.String.check(Schema.isPattern(/^[0-9]{3,8}$/)) })
 const PasswordBody = Schema.Struct({ password: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)) })
 const Empty = Schema.Struct({}).annotate({ title: "Empty" })
@@ -38,12 +51,12 @@ const SendMediaBody = Schema.Struct({
   key: Schema.optionalKey(Key),
 })
 schema EditBody { readonly chat: Chat; readonly message: Positive; readonly text: Text }
-const DeleteBody = Schema.Struct({ chat: Chat, messages: Schema.Array(Positive).check(Schema.isMinLength(1), Schema.isMaxLength(100)) })
+const DeleteBody = Schema.Struct({ chat: Chat, messages: MessageIds })
 const ReactBody = Schema.Struct({ chat: Chat, message: Positive, emoji: Schema.String.check(Schema.isMaxLength(16)) })
 const ForwardBody = Schema.Struct({
   fromChat: Chat,
   toChat: Chat,
-  messages: Schema.Array(Positive).check(Schema.isMinLength(1), Schema.isMaxLength(100)),
+  messages: MessageIds,
   dropAuthor: Schema.optionalKey(Schema.Boolean),
   silent: Schema.optionalKey(Schema.Boolean),
 })
@@ -116,6 +129,12 @@ effect function offsetQuery(input: RouteInput): number!RouteRefused {
   return offset
 }
 
+effect function boundedQuery(input: RouteInput, key: string, maxLength: number): string!RouteRefused {
+  const text = queryText(input, key)
+  if (text.length > maxLength) throw invalid(key)
+  return text
+}
+
 function answer<A extends object>(work: A!(RouteRefused | TelegramAccountRefused | ProposalRefused)): Promise<Reply> {
   return runPromise(Effect.match(work, {
     onFailure: (failure) => ({ status: failure.status, body: { error: { code: failure.code, message: failure.message } } }),
@@ -184,9 +203,10 @@ export function telegramAccountRoutes(account: TelegramAccount, agent: TelegramA
         const filterText = queryText(input, "filter")
         const filter = filterText === "" ? "all" : (Schema.decodeUnknownEffect(FilterWire)(filterText) catch effect () => { throw invalid("filter") })
         const folderText = queryText(input, "folder")
+        if (folderText !== "" && !/^(?:0|[1-9][0-9]{0,9})$/.test(folderText)) throw invalid("folder")
         const folderId = folderText === "" ? 0 : Number(folderText)
-        if (filter === "folder" && (!Number.isSafeInteger(folderId) || folderId <= 0)) throw invalid("folder")
-        return try account.chats({ filter, folderId, query: queryText(input, "query").slice(0, 128), cursor: queryText(input, "cursor").slice(0, 256), limit: try limitQuery(input) })
+        if (filter === "folder" && folderId <= 0) throw invalid("folder")
+        return try account.chats({ filter, folderId, query: try boundedQuery(input, "query", 128), cursor: try boundedQuery(input, "cursor", 256), limit: try limitQuery(input) })
       }),
     },
     {
@@ -223,15 +243,15 @@ export function telegramAccountRoutes(account: TelegramAccount, agent: TelegramA
     {
       method: "GET", path: `${telegramAccountRoot}/history`,
       query: [{ key: "chat", accepts: { kind: "any" } }, { key: "cursor", accepts: { kind: "any" } }, { key: "limit", accepts: { kind: "any" } }],
-      handler: (input) => answer(effect { return try account.history(try chatQuery(input, "chat", true), queryText(input, "cursor").slice(0, 256), try limitQuery(input)) }),
+      handler: (input) => answer(effect { return try account.history(try chatQuery(input, "chat", true), try boundedQuery(input, "cursor", 256), try limitQuery(input)) }),
     },
     {
       method: "GET", path: `${telegramAccountRoot}/search`,
       query: [{ key: "query", accepts: { kind: "any" } }, { key: "chat", accepts: { kind: "any" } }, { key: "cursor", accepts: { kind: "any" } }, { key: "limit", accepts: { kind: "any" } }],
       handler: (input) => answer(effect {
-        const text = queryText(input, "query").slice(0, 256)
+        const text = try boundedQuery(input, "query", 256)
         if (text === "") throw invalid("search")
-        return try account.search(text, try chatQuery(input, "chat", false), queryText(input, "cursor").slice(0, 256), try limitQuery(input))
+        return try account.search(text, try chatQuery(input, "chat", false), try boundedQuery(input, "cursor", 256), try limitQuery(input))
       }),
     },
     {
@@ -359,7 +379,7 @@ export function telegramAccountRoutes(account: TelegramAccount, agent: TelegramA
       method: "GET", path: `${telegramAccountRoot}/resolve`,
       query: [{ key: "name", accepts: { kind: "any" } }],
       handler: (input) => answer(effect {
-        const name = queryText(input, "name").slice(0, 64)
+        const name = try boundedQuery(input, "name", 64)
         if (name === "") throw invalid("resolve")
         const found = try account.resolve(name)
         if (found === undefined) throw new RouteRefused({ status: 404, code: "TELEGRAM_NOT_FOUND", message: "No Telegram user has that name." })

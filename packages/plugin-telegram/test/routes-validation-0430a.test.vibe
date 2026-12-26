@@ -1,0 +1,60 @@
+// spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import type { TelegramAgent } from "../src/account/agent.vibe"
+import { telegramAccountRoutes } from "../src/account/routes.vibe"
+import type { TelegramAccount } from "../src/account/service.vibe"
+
+it.effect(`telegram account routes refuse a phone without digits, repeated message ids, a malformed folder and overlong query words instead of truncating them (spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation")`, () => effect {
+  const calls: string[] = []
+  const account = {
+    signIn: (step: { readonly kind: string }) => {
+      calls.push(`signIn:${step.kind}`)
+      return Effect.succeed({})
+    },
+    chats: (query: { readonly folderId: number }) => {
+      calls.push(`chats:${query.folderId}`)
+      return Effect.succeed({ chats: [], folders: [], cursor: "", found: 0, unread: 0, mentions: 0, now: 0 })
+    },
+    history: () => Effect.succeed({ messages: [], cursor: "", unread: 0, readUpTo: 0 }),
+    search: () => Effect.succeed({ messages: [], chats: [], cursor: "" }),
+    remove: () => {
+      calls.push("remove")
+      return Effect.succeed({ outcome: "delivered" })
+    },
+    forward: () => {
+      calls.push("forward")
+      return Effect.succeed({ outcome: "delivered", messages: [] })
+    },
+    resolve: () => Effect.succeed(undefined),
+  } as unknown as TelegramAccount
+  const routes = telegramAccountRoutes(account, {} as unknown as TelegramAgent)
+  const signal = new AbortController().signal
+  const call = async (method: string, path: string, query: Record<string, string> = {}, body?: unknown) => {
+    const route = routes.find((candidate) => candidate.method === method && candidate.path === path)
+    assert.isDefined(route, `${method} ${path}`)
+    const reply = await route!.handler({ parameters: new Map(), query: new Map(Object.entries(query)), headers: new Map(), body, signal })
+    return reply instanceof Response ? reply.status : reply.status
+  }
+  try Effect.tryPromise(async () => {
+    assert.strictEqual(await call("POST", "/api/telegram/account/sign-in/phone", {}, { phone: "+1 (555) 010-0100" }), 200)
+    for (const phone of ["-----", "12345", "( ) - ( )", "+1234567890123456", "5550100-"]) {
+      assert.strictEqual(await call("POST", "/api/telegram/account/sign-in/phone", {}, { phone }), 400, phone)
+    }
+    assert.strictEqual(await call("GET", "/api/telegram/account/chats", { folder: "0" }), 200)
+    assert.strictEqual(await call("GET", "/api/telegram/account/chats", { filter: "folder", folder: "2" }), 200)
+    for (const folder of ["abc", "1.5", "-5", "99999999999"]) {
+      assert.strictEqual(await call("GET", "/api/telegram/account/chats", { folder }), 400, folder)
+    }
+    assert.strictEqual(await call("GET", "/api/telegram/account/chats", { query: "x".repeat(129) }), 400)
+    assert.strictEqual(await call("GET", "/api/telegram/account/chats", { cursor: "x".repeat(257) }), 400)
+    assert.strictEqual(await call("GET", "/api/telegram/account/history", { chat: "user:2001", cursor: "x".repeat(257) }), 400)
+    assert.strictEqual(await call("GET", "/api/telegram/account/search", { query: "x".repeat(257) }), 400)
+    assert.strictEqual(await call("GET", "/api/telegram/account/search", { query: "word", cursor: "x".repeat(257) }), 400)
+    assert.strictEqual(await call("GET", "/api/telegram/account/resolve", { name: "x".repeat(65) }), 400)
+    assert.strictEqual(await call("POST", "/api/telegram/account/delete", {}, { chat: "user:2001", messages: [5, 6] }), 200)
+    assert.strictEqual(await call("POST", "/api/telegram/account/delete", {}, { chat: "user:2001", messages: [5, 5] }), 400)
+    assert.strictEqual(await call("POST", "/api/telegram/account/forward", {}, { fromChat: "user:2001", toChat: "chat:3001", messages: [5, 6] }), 200)
+    assert.strictEqual(await call("POST", "/api/telegram/account/forward", {}, { fromChat: "user:2001", toChat: "chat:3001", messages: [5, 5] }), 400)
+    assert.deepStrictEqual(calls, ["signIn:phone", "chats:0", "chats:2", "remove", "forward"])
+  })
+})
