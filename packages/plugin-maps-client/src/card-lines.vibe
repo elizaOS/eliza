@@ -1,0 +1,33 @@
+// spec/maps/attribution.md, "Only the reply to the latest request, for the current view, is shown"; spec/maps/navigation.md, "A valid agent request prepares a route and never turns on guidance itself"
+
+export type MapsCardLine = "opening" | "closing"
+
+const cardLines: Readonly<Record<string, MapsCardLine>> = {
+  "[MAPSCARD]": "opening",
+  "[/MAPSCARD]": "closing",
+}
+
+function asciiEdges(line: string): string {
+  return line.replace(/^[ \t]+/, "").replace(/[ \t]+$/, "")
+}
+
+export function mapsCardLine(line: unknown): MapsCardLine | undefined {
+  if (typeof line !== "string") return undefined
+  return cardLines[asciiEdges(line)]
+}
+
+export function fenceRestIsBlank(rest: unknown): boolean {
+  return typeof rest === "string" && /^[ \t]*$/.test(rest)
+}
+
+export function asciiTrimmed(text: string): string {
+  return text.replace(/^[ \t\r\n]+/, "").replace(/[ \t\r\n]+$/, "")
+}
+
+export function asciiTrimmedEnd(text: string): string {
+  return text.replace(/[ \t\r\n]+$/, "")
+}
+
+export function isAsciiBlank(text: string): boolean {
+  return /^[ \t\r\n]*$/.test(text)
+}

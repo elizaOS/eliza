@@ -1,0 +1,57 @@
+// spec/maps/attribution.md, "Only the reply to the latest request, for the current view, is shown"; spec/maps/navigation.md, "A valid agent request prepares a route and never turns on guidance itself"
+import { assert, describe, it } from "@effect/vitest"
+import { asciiTrimmed, asciiTrimmedEnd, fenceRestIsBlank, isAsciiBlank, mapsCardLine } from "../src/card-lines.vibe"
+import { appendMapsCard, recognizedMapsCards, serializeMapsCard, withoutMapsCards, type MapsCard } from "../src/cards.vibe"
+
+const card: MapsCard = {
+  kind: "place",
+  place: { name: "Ferry Building", latitude: 37.7955, longitude: -122.3937, provider: "openstreetmap", providerPlaceId: "node/1", categories: [] },
+  attribution: null,
+}
+
+describe("maps card lines", () => {
+  it("reads the shipped marker lines and ASCII padding", () => {
+    assert.strictEqual(mapsCardLine("[MAPSCARD]"), "opening")
+    assert.strictEqual(mapsCardLine("[/MAPSCARD]"), "closing")
+    assert.strictEqual(mapsCardLine("  [MAPSCARD]\t"), "opening")
+    assert.strictEqual(mapsCardLine("\t[/MAPSCARD]  "), "closing")
+    assert.isTrue(fenceRestIsBlank(""))
+    assert.isTrue(fenceRestIsBlank(" \t"))
+    assert.strictEqual(asciiTrimmed(" \n hello \t\n"), "hello")
+    assert.strictEqual(asciiTrimmedEnd("hello \n"), "hello")
+    assert.isTrue(isAsciiBlank(" \t\r\n"))
+  })
+
+  it("refuses respelled marker lines instead of cleaning them", () => {
+    for (const line of ["[ MAPSCARD ]", "[\tMAPSCARD\t]", "\u00a0[MAPSCARD]", "[MAPSCARD]\u00a0", "\ufeff[MAPSCARD]", "\u2003[MAPSCARD]", "[MAPSCARD]\u000b", "[mapscard]", "[MAPSCARD]x", "[MAPSCARD\u200b]", ""]) {
+      assert.isUndefined(mapsCardLine(line), line)
+    }
+    for (const line of ["[ / MAPSCARD ]", "[/ MAPSCARD]", "\u00a0[/MAPSCARD]", "[/MAPSCARD ]"]) {
+      assert.isUndefined(mapsCardLine(line), line)
+    }
+    assert.isUndefined(mapsCardLine(undefined))
+    assert.isUndefined(mapsCardLine(7))
+    assert.isFalse(fenceRestIsBlank("\u00a0"))
+    assert.isFalse(fenceRestIsBlank("info"))
+    assert.strictEqual(asciiTrimmed("\u00a0hello\u00a0"), "\u00a0hello\u00a0")
+    assert.strictEqual(asciiTrimmedEnd("hello\u00a0"), "hello\u00a0")
+    assert.isFalse(isAsciiBlank("\u00a0"))
+  })
+
+  it("recognises, strips and appends only exact cards", () => {
+    const serialized = serializeMapsCard(card)
+    assert.strictEqual(recognizedMapsCards(serialized).length, 1)
+    assert.strictEqual(recognizedMapsCards(`before\n${serialized}\nafter`).length, 1)
+    assert.strictEqual(withoutMapsCards(`before\n${serialized}\nafter`), "before\nafter")
+    const respelled = serialized.replace("[MAPSCARD]", "[ MAPSCARD ]")
+    assert.strictEqual(recognizedMapsCards(respelled).length, 0)
+    assert.strictEqual(withoutMapsCards(respelled), respelled)
+    const padded = serialized.replace("[MAPSCARD]", "\u00a0[MAPSCARD]")
+    assert.strictEqual(recognizedMapsCards(padded).length, 0)
+    const fenced = "```\n" + serialized + "\n```\u00a0\n" + serialized
+    assert.strictEqual(recognizedMapsCards(fenced).length, 0)
+    assert.strictEqual(appendMapsCard("", card), serialized)
+    assert.strictEqual(appendMapsCard("hello  \n", card), `hello\n\n${serialized}`)
+    assert.strictEqual(appendMapsCard("\u00a0", card), `\u00a0\n\n${serialized}`)
+  })
+})
