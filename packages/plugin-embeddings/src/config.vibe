@@ -170,12 +170,16 @@ export function readInitialPluginConfig(): Record<string, string | null> {
   }
 }
 
+export function redactEmbeddingEndpointUrl(value: string): string {
+  return value.replace(/(\/\/)[^/?#]*@/, "$1").replace(/[?#].*$/, "")
+}
+
 export function logResolvedConfig(runtime: IAgentRuntime): void {
   const baseURL = getEmbeddingBaseURL(runtime)
   const fallbackBaseURL = getEmbeddingFallbackBaseURL(runtime)
   const model = getEmbeddingModel(runtime)
   const dimensions = getSetting(runtime, "EMBEDDING_DIMENSIONS")?.trim() || String(DEFAULT_EMBEDDING_DIMENSIONS)
   logger.info(
-    `[Embeddings] model=${model} dimensions=${dimensions} endpoint=${baseURL ?? "(unset)"} fallback=${fallbackBaseURL ?? "(unset)"}`,
+    `[Embeddings] model=${model} dimensions=${dimensions} endpoint=${baseURL === undefined ? "(unset)" : redactEmbeddingEndpointUrl(baseURL)} fallback=${fallbackBaseURL === undefined ? "(unset)" : redactEmbeddingEndpointUrl(fallbackBaseURL)}`,
   )
 }
