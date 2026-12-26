@@ -116,25 +116,55 @@ async function runWrite<A>(client: ManagedDriveClient, grant: ReadableDriveAccou
   return outcome.kind === "failed" ? refusedFromFailure(outcome.error) : refusedFromGrantReason(outcome.reason, outcome.accounts)
 }
 
+/** Pages a Drive list (at most 20 pages) until `match` finds its entry; a repeated or absent token ends the walk. */
+export async function findInDrivePages<T>(
+  load: (pageToken: string | undefined) => Promise<{ readonly items: readonly T[]; readonly nextPageToken: string | null } | Refused | undefined>,
+  match: (item: T) => boolean,
+): Promise<{ readonly found: T | undefined } | Refused | undefined> {
+  let pageToken: string | undefined
+  const seen = new Set<string>()
+  for (let page = 0; page < 20; page++) {
+    const result = await load(pageToken)
+    if (result === undefined || "refused" in result) return result
+    const found = result.items.find(match)
+    if (found !== undefined) return { found }
+    const next = result.nextPageToken ?? undefined
+    if (next === undefined || next === "" || seen.has(next)) return { found: undefined }
+    seen.add(next)
+    pageToken = next
+  }
+  return { found: undefined }
+}
+
 async function sharingTarget(
   client: ManagedDriveClient, grant: ReadableDriveAccount, asked: DriveWrite, card: DriveApprovalRequest, signal: AbortSignal | undefined,
 ): Promise<DriveApprovalRequest | Refused> {
   if (asked.tag === "ResolveAccessProposal") {
-    const result = await runWriteStep(withVerifiedDriveGrant(client, grant, true, scope => client.listAccessProposals(asked.fileId, { pageSize: DRIVE_MAX_LIST_ITEMS }, scope)), signal)
-    if (!result) return stoppedWrite(false)
-    if (result.kind === "refused") return refusedFromGrantReason(result.reason, result.accounts)
-    if (result.kind === "failed") return refusedFromFailure(result.error)
-    const proposal = result.value.accessProposals.find(p => p.proposalId === asked.proposalId && p.fileId === asked.fileId)
+    const searched = await findInDrivePages(async (pageToken) => {
+      const result = await runWriteStep(withVerifiedDriveGrant(client, grant, true, scope => client.listAccessProposals(asked.fileId, { pageSize: DRIVE_MAX_LIST_ITEMS, ...(pageToken ? { pageToken } : {}) }, scope)), signal)
+      if (!result) return undefined
+      if (result.kind === "refused") return refusedFromGrantReason(result.reason, result.accounts)
+      if (result.kind === "failed") return refusedFromFailure(result.error)
+      return { items: result.value.accessProposals, nextPageToken: result.value.nextPageToken }
+    }, p => p.proposalId === asked.proposalId && p.fileId === asked.fileId)
+    if (searched === undefined) return stoppedWrite(false)
+    if ("refused" in searched) return searched
+    const proposal = searched.found
     const targetLabel = proposal?.recipientEmailAddress ?? proposal?.requesterEmailAddress
     if (!targetLabel?.trim()) return { refused: "Could not verify this Drive request's recipient. Refresh the access requests in Drive." }
     return { ...card, targetLabel }
   }
   if (asked.tag !== "UpdatePermission" && asked.tag !== "RevokePermission") return card
-  const result = await runWriteStep(withVerifiedDriveGrant(client, grant, true, scope => client.listPermissions(asked.fileId, { pageSize: DRIVE_MAX_LIST_ITEMS }, scope)), signal)
-  if (!result) return stoppedWrite(false)
-  if (result.kind === "refused") return refusedFromGrantReason(result.reason, result.accounts)
-  if (result.kind === "failed") return refusedFromFailure(result.error)
-  const permission = result.value.permissions.find(p => p.id === asked.permissionId && !p.deleted)
+  const searched = await findInDrivePages(async (pageToken) => {
+    const result = await runWriteStep(withVerifiedDriveGrant(client, grant, true, scope => client.listPermissions(asked.fileId, { pageSize: DRIVE_MAX_LIST_ITEMS, ...(pageToken ? { pageToken } : {}) }, scope)), signal)
+    if (!result) return undefined
+    if (result.kind === "refused") return refusedFromGrantReason(result.reason, result.accounts)
+    if (result.kind === "failed") return refusedFromFailure(result.error)
+    return { items: result.value.permissions, nextPageToken: result.value.nextPageToken }
+  }, p => p.id === asked.permissionId && !p.deleted)
+  if (searched === undefined) return stoppedWrite(false)
+  if ("refused" in searched) return searched
+  const permission = searched.found
   const publicBadge = permission?.type === "anyone"
   const targetLabel = publicBadge ? "Anyone with the link" : permission?.type === "domain" ? permission.domain : permission?.emailAddress
   if (!permission || !targetLabel?.trim()) return { refused: "Could not verify the permission's recipient. Refresh the sharing settings in Drive." }
