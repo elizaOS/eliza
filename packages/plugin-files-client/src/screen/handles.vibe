@@ -85,8 +85,10 @@ export function fileHandles(key: string) {
         const named = names.get(handle)
         if (named !== undefined) return Option.some(named)
         const spot = table.spots[handle - 1]
-        if (spot == null || spot.path === "") return Option.none<string>()
-        return Option.some(spot.path.slice(spot.path.lastIndexOf("/") + 1))
+        if (spot == null) return Option.none<string>()
+        const trimmed = spot.path.replace(/\/+$/u, "")
+        if (trimmed === "") return Option.none<string>()
+        return Option.some(trimmed.slice(trimmed.lastIndexOf("/") + 1))
       }),
     }
   })
