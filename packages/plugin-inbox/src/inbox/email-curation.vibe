@@ -231,6 +231,10 @@ function normalizedBody(candidate: EmailCurationCandidate): { readonly text: str
   return { text, hasBody: text.length > 0 }
 }
 
+function candidateSender(candidate: EmailCurationCandidate): string {
+  return extractAsciiEmailAddress(candidate.fromEmail ?? "") ?? extractAsciiEmailAddress(candidate.from ?? "") ?? ""
+}
+
 function resolveIdentity(
   candidate: EmailCurationCandidate,
   ctx?: EmailCurationIdentityContext,
@@ -238,7 +242,7 @@ function resolveIdentity(
 ): EmailCurationResolvedIdentity {
   const hooked = hook?.(candidate)
   if (hooked) return hooked
-  const sender = extractAsciiEmailAddress(candidate.fromEmail ?? candidate.from ?? "") ?? ""
+  const sender = candidateSender(candidate)
   if (sender !== "") {
     for (const vip of ctx?.vipContacts ?? []) {
       if (vip.emails.some((e) => e.toLowerCase() === sender)) {
@@ -271,7 +275,7 @@ export function curateEmailCandidates(input: EmailCurationInput): EmailCurationO
 
   const dedupeMap = new Map<string, { readonly primary: EmailCurationCandidate; readonly duplicateIds: string[] }>()
   for (const candidate of input.candidates) {
-    const sender = extractAsciiEmailAddress(candidate.fromEmail ?? candidate.from ?? "") ?? ""
+    const sender = candidateSender(candidate)
     const key = candidate.externalId
       ? `ext:${candidate.externalId}`
       : `${sender}::${(candidate.subject ?? "").trim().toLowerCase()}::${(candidate.snippet ?? "").trim().slice(0, 80).toLowerCase()}`
