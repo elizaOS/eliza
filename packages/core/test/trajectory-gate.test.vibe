@@ -1,0 +1,21 @@
+// spec/core/trajectories.md, "Trajectory persistence follows the existing precedence order"
+import { assert, it } from "@effect/vitest"
+import { resolveTrajectoryGate } from "../src/runtime/trajectory-gate.vibe"
+
+it('A hard disable written as a truthy word turns persistence off whatever else is set (spec/core/trajectories.md, "Trajectory persistence follows the existing precedence order")', () => {
+  assert.deepStrictEqual(
+    resolveTrajectoryGate({ ELIZA_DISABLE_TRAJECTORY_LOGGING: "true", ELIZA_TRAJECTORY_LOGGING: "1" }),
+    { enabled: false, reason: "disable-flag" },
+  )
+  assert.deepStrictEqual(
+    resolveTrajectoryGate({ ELIZA_DISABLE_TRAJECTORY_LOGGING: " 1 ", ELIZA_TRAJECTORY_LOGGING: "1" }),
+    { enabled: false, reason: "disable-flag" },
+  )
+})
+
+it('A hard disable written as false does not block an explicit logging setting (spec/core/trajectories.md, "Trajectory persistence follows the existing precedence order")', () => {
+  assert.deepStrictEqual(
+    resolveTrajectoryGate({ ELIZA_DISABLE_TRAJECTORY_LOGGING: "false", ELIZA_TRAJECTORY_LOGGING: "1" }),
+    { enabled: true, reason: "explicit-logging" },
+  )
+})
