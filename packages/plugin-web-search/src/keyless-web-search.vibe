@@ -319,6 +319,16 @@ module node {
     return sessionId && /^[A-Za-z0-9_-]{1,100}$/.test(sessionId) ? { session_id: sessionId } : {}
   }
 
+  function boundedKeylessResult(text: string, maxResultChars: number | undefined): { text: string; truncated: boolean } {
+    if (maxResultChars === undefined || !Number.isFinite(maxResultChars)) return { text, truncated: false }
+    const limit = Math.max(0, Math.floor(maxResultChars))
+    if (text.length <= limit) return { text, truncated: false }
+    let end = limit
+    const code = end > 0 ? text.charCodeAt(end - 1) : 0
+    if (code >= 0xd800 && code <= 0xdbff) end -= 1
+    return { text: text.slice(0, end), truncated: true }
+  }
+
   export async function searchKeylessWeb(
     query: string,
     options: KeylessWebSearchOptions = {},
@@ -344,11 +354,11 @@ module node {
       transport,
     )
     if (text === undefined || isEmptyParallelResult(text)) return undefined
-    void options.maxResultChars
+    const bounded = boundedKeylessResult(text, options.maxResultChars)
     return {
       provider: "parallel",
-      text,
-      truncated: false,
+      text: bounded.text,
+      truncated: bounded.truncated,
     }
   }
 
@@ -409,7 +419,9 @@ module node {
         signal: options.signal,
       },
     )
-    return text === undefined ? undefined : { provider: "parallel", text, truncated: false }
+    if (text === undefined) return undefined
+    const bounded = boundedKeylessResult(text, options.maxResultChars)
+    return { provider: "parallel", text: bounded.text, truncated: bounded.truncated }
   }
 }
 
