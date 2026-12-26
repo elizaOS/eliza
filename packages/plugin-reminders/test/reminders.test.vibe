@@ -354,6 +354,40 @@ it.effect("REMINDERS_MANAGE refuses an unknown list on create and toggles only t
   }))
 })
 
+it.effect("REMINDERS_MANAGE refuses an ambiguous subtask toggle instead of toggling the first match (spec/reminders/lists.md, \"Story: Keep my reminder lists on the agent\")", () => effect {
+  const dir = scratch()
+  const scheduled = scheduler()
+  const phone = phoneOver(dir, scheduled.port)
+  const action = remindersAction(phone.book)
+  const said = try tryPromise(async () => {
+    const run = async (parameters: Record<string, string>) => (await action.handler(runtime, message(), undefined, { parameters })) ?? { success: false }
+    await run({ op: "create", title: "Shop" })
+    await run({ op: "add_subtask", title: "Shop", subtaskTitle: "Almond milk" })
+    await run({ op: "add_subtask", title: "Shop", subtaskTitle: "Milk" })
+    await run({ op: "add_subtask", title: "Shop", subtaskTitle: "Milk chocolate" })
+    const ambiguous = await run({ op: "toggle_subtask", title: "Shop", subtaskTitle: "Mil" })
+    await run({ op: "add_subtask", title: "Shop", subtaskTitle: "Milk" })
+    const duplicate = await run({ op: "toggle_subtask", title: "Shop", subtaskTitle: "Milk" })
+    const listed = await run({ op: "list_reminders" })
+    const items = (listed.data as { readonly items: readonly ReminderItem[] }).items
+    return {
+      ambiguous: { success: ambiguous.success, text: ambiguous.text },
+      duplicate: { success: duplicate.success, text: duplicate.text },
+      subtasks: (items[0]?.subtasks ?? []).map((sub) => ({ title: sub.title, done: sub.done })),
+    }
+  })
+  try Effect.try(() => assert.deepStrictEqual(said, {
+    ambiguous: { success: false, text: "More than one subtask matches that title; specify the exact subtask title." },
+    duplicate: { success: false, text: "More than one subtask matches that title; specify the exact subtask title." },
+    subtasks: [
+      { title: "Almond milk", done: false },
+      { title: "Milk", done: false },
+      { title: "Milk chocolate", done: false },
+      { title: "Milk", done: false },
+    ],
+  }))
+})
+
 it.effect("Import saved reminder lists into the agent (spec/reminders/lists.md, \"The saved document is imported once, exactly, and never over the current lists\")", () => effect {
   const earlier: RemindersSnapshot = {
     version: 7, updatedAtMs: start, deletedAgentTaskIds: [],
