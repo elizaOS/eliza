@@ -156,7 +156,8 @@ export const SlackUploadedFileWire = Schema.Struct({
   permalink: Schema.optionalKey(Text),
   ts: Schema.optionalKey(Text),
 })
-export const SlackEditWire = Schema.Struct({ channel: Text, ts: Text, text: Text })
+const EditText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
+export const SlackEditWire = Schema.Struct({ channel: EditText, ts: EditText, text: Text })
 export const SlackDeleteWire = Schema.Struct({ channel: Text, ts: Text })
 export const SlackReactWire = Schema.Struct({ channel: Text, ts: Text, name: Text, add: Schema.Boolean })
 export const SlackMarkWire = Schema.Struct({ ts: Text })
