@@ -107,6 +107,10 @@ function shaped(pattern: RegExp) {
   return Schema.String.check(Schema.isPattern(pattern))
 }
 
+function shownText(max: number) {
+  return text(max).check(Schema.makeFilter((value: string) => value === "" || value.trim() !== ""))
+}
+
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const Moment = Schema.Int.check(Schema.isGreaterThan(0))
 const Name = Schema.NullOr(text(256))
@@ -135,8 +139,8 @@ const Placed = Schema.Struct({
 const Line = Schema.Struct({
   subscriptionId: Count,
   slot: Count,
-  displayName: text(64),
-  carrierName: text(64),
+  displayName: shownText(64),
+  carrierName: shownText(64),
   number: Schema.NullOr(shaped(/^(\+[0-9]{1,31}|[0-9]{1,32})$/)),
   countryIso: Schema.NullOr(shaped(/^[a-z]{2}$/)),
   networkType: Schema.Literals(["none", "2g", "3g", "4g", "5g", "wifi-calling", "unknown"]),
