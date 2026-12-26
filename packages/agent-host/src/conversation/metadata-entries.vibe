@@ -1,0 +1,27 @@
+// spec/agent/conversation/conversations.md, "Story: Fork a conversation at a message without changing the original"; spec/agent/conversation/conversations.md, "A fork copies every message before the chosen one, and only those, before it is listed"
+
+// The segment metadata a fork copies is keyed by words the host does
+// not mint: entries stored with the segment, beyond the fields
+// segmentMetadataOf validates. Copying it with Object.assign treats
+// an entry named "__proto__" as an instruction instead of an entry:
+// an object value becomes the copied metadata's prototype and the
+// entry itself vanishes from enumeration and JSON, and a string
+// value is dropped outright -- while the message metadata copied
+// beside it in fork.vibe goes through object spread and keeps such
+// an entry as its own. This writer defines every entry as an own
+// data entry under the exact word it arrived with: never trimmed,
+// case-folded or cleaned into a word it merely resembles, and
+// overwriting an existing entry exactly as assignment would, so a
+// forked segment names everything the stored segment named.
+export function putMetadataEntry(record: Record<string, unknown>, name: string, value: unknown): void {
+  Object.defineProperty(record, name, { value, enumerable: true, writable: true, configurable: true })
+}
+
+export function copiedSegmentMetadata(metadata: Record<string, unknown>, messageId: string): Record<string, unknown> {
+  const copied: Record<string, unknown> = {}
+  for (const [name, value] of Object.entries(metadata)) {
+    putMetadataEntry(copied, name, value)
+  }
+  putMetadataEntry(copied, "messageId", messageId)
+  return copied
+}

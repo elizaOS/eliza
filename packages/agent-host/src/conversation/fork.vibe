@@ -7,6 +7,7 @@ module node {
   import type { LocalRoute } from "@elizaos/agent"
   import { conversationView, type ConversationRecord, type ConversationStore } from "./conversations.vibe"
   import { bodyOf, segmentMetadataOf, storedText } from "./history.vibe"
+  import { copiedSegmentMetadata } from "./metadata-entries.vibe"
 
   export type StoredMessage = Memory & { readonly id: UUID }
 
@@ -106,7 +107,7 @@ module node {
       return {
         ...kept, roomId,
         id: messageContentSegmentId({ messageId: copyId, kind: meta.sourceKind, revision: meta.sourceRevision, ordinal: meta.ordinal, attachmentHash: meta.attachmentIdHash }),
-        metadata: Object.assign({}, segment.metadata, { messageId: copyId }),
+        metadata: copiedSegmentMetadata(segment.metadata as Record<string, unknown>, copyId) as MemoryMetadata,
       }
     })
   }

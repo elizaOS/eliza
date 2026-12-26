@@ -1,0 +1,69 @@
+// spec/agent/conversation/conversations.md, "Story: Fork a conversation at a message without changing the original"; spec/agent/conversation/conversations.md, "A fork copies every message before the chosen one, and only those, before it is listed"
+import { assert, describe, it } from "@effect/vitest"
+import { copiedSegmentMetadata, putMetadataEntry } from "../src/conversation/metadata-entries.vibe"
+
+const inherited = ["__proto__", "constructor", "toString", "valueOf", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString", "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__"]
+
+describe("segment metadata entries", () => {
+  it("copies the stored segment fields and restamps the message id, exactly as before", () => {
+    const stored = JSON.parse('{"type":"message-content-segment","messageId":"old-id","sourceKind":"message-text","sourceRevision":"r1","segmentVersion":1,"ordinal":0,"byteStart":0,"byteEnd":5,"segmentSha256":"abc","timestamp":1}')
+    const copied = copiedSegmentMetadata(stored, "copy-id")
+    assert.strictEqual(copied.type, "message-content-segment")
+    assert.strictEqual(copied.messageId, "copy-id")
+    assert.strictEqual(copied.sourceKind, "message-text")
+    assert.strictEqual(copied.segmentSha256, "abc")
+    assert.deepStrictEqual(Object.keys(copied), Object.keys(stored))
+    assert.strictEqual(stored.messageId, "old-id")
+  })
+
+  it("keeps an entry named like an inherited Object member as an own entry, prototype untouched", () => {
+    for (const name of inherited) {
+      const stored = JSON.parse(`{"type":"message-content-segment","messageId":"old-id","${name}":{"nested":true}}`)
+      const copied = copiedSegmentMetadata(stored, "copy-id")
+      assert.strictEqual(Object.hasOwn(copied, name), true, name)
+      assert.deepStrictEqual(copied[name], { nested: true }, name)
+      assert.strictEqual(Object.getPrototypeOf(copied), Object.prototype, name)
+      assert.deepStrictEqual(JSON.parse(JSON.stringify(copied))[name], { nested: true }, name)
+    }
+  })
+
+  it("keeps a stored __proto__ entry visible beside the segment fields, never as the prototype", () => {
+    const stored = JSON.parse('{"type":"message-content-segment","messageId":"old-id","__proto__":{"polluted":true},"constructor":"ctor"}')
+    const copied = copiedSegmentMetadata(stored, "copy-id")
+    assert.deepStrictEqual(Object.keys(copied), ["type", "messageId", "__proto__", "constructor"])
+    assert.strictEqual(JSON.stringify(copied), '{"type":"message-content-segment","messageId":"copy-id","__proto__":{"polluted":true},"constructor":"ctor"}')
+    assert.strictEqual(Object.getPrototypeOf(copied), Object.prototype)
+    assert.strictEqual((copied as Record<string, unknown>).polluted, undefined)
+    const textStored = JSON.parse('{"type":"message-content-segment","messageId":"old-id","__proto__":"written as text"}')
+    const textCopied = copiedSegmentMetadata(textStored, "copy-id")
+    assert.strictEqual(textCopied["__proto__"], "written as text")
+    assert.deepStrictEqual(Object.keys(textCopied), ["type", "messageId", "__proto__"])
+  })
+
+  it("overwrites a repeated name exactly as assignment did, and leaves the prototype alone", () => {
+    const record: Record<string, unknown> = {}
+    putMetadataEntry(record, "sourceKind", "first")
+    putMetadataEntry(record, "sourceKind", "second")
+    putMetadataEntry(record, "__proto__", "first")
+    putMetadataEntry(record, "__proto__", "second")
+    assert.strictEqual(record.sourceKind, "second")
+    assert.strictEqual(record["__proto__"], "second")
+    assert.deepStrictEqual(Object.keys(record), ["sourceKind", "__proto__"])
+    assert.strictEqual(Object.getPrototypeOf(record), Object.prototype)
+  })
+
+  it("never trims, case-folds or cleans a name into the entry it resembles", () => {
+    const stored = JSON.parse('{" __proto__":"spaced","__PROTO__":"cased","messageId":"old-id"}')
+    const copied = copiedSegmentMetadata(stored, "copy-id")
+    assert.strictEqual(copied[" __proto__"], "spaced")
+    assert.strictEqual(copied["__PROTO__"], "cased")
+    assert.strictEqual(Object.hasOwn(copied, "__proto__"), false)
+    assert.strictEqual(copied.messageId, "copy-id")
+  })
+
+  it("stamps the message id onto an otherwise empty record", () => {
+    const copied = copiedSegmentMetadata({}, "copy-id")
+    assert.deepStrictEqual(Object.keys(copied), ["messageId"])
+    assert.strictEqual(copied.messageId, "copy-id")
+  })
+})
