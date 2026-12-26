@@ -84,6 +84,8 @@ const specActionKinds = {
   extract: "SafariExtract",
 } as const satisfies Record<SafariActionPayload["kind"], SafariActionKind>
 
+let generatedSafariActionSequence = 0
+
 export function normalizeSafariDomain(raw: string): string {
   const trimmed = raw.trim()
   if (trimmed === "") return ""
@@ -194,7 +196,7 @@ export effect function proposeManagedSafariAction(action: SafariActionPayload, p
     })
   }
   const nowMs = try Clock.currentTimeMillis
-  const actionId = action.id !== undefined ? action.id.trim() : `safari-action-${nowMs}`
+  const actionId = action.id !== undefined ? action.id.trim() : `safari-action-${nowMs}-${++generatedSafariActionSequence}`
   const gate = try Machine
   gate.send({
     type: "proposeAction",
