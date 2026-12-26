@@ -145,7 +145,7 @@ export effect function resolveIdentity(options: AgentRuntimeOptions): RuntimeIde
     character,
     agentId,
     runtimeInstanceId: options.runtimeInstanceId ?? randomUuid() as UUID,
-    enableAutonomy: options.enableAutonomy ?? (autonomySetting === true || autonomySetting === "true"),
+    enableAutonomy: options.enableAutonomy ?? (autonomySetting === true || (typeof autonomySetting === "string" && autonomySetting.trim().toLowerCase() === "true")),
   }
 }
 
