@@ -248,6 +248,12 @@ effect function requestEndpoint(
         url,
       })
     }
+    if (item.embedding.every((value) => value === 0)) {
+      throw providerFailure({
+        reason: `${endpoint.role} embedding API returned an all-zero vector at index ${idx}; it has no direction to compare`,
+        url,
+      })
+    }
     ordered[idx] = [...item.embedding]
     observations[idx] = {
       inputIndex: idx,
