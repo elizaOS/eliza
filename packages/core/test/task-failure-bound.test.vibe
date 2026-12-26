@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedTaskBound } from "../src/services/task.vibe"
+
+it("NaN task failure bounds fall back to the defaults", () => {
+  assert.strictEqual(boundedTaskBound(Number.NaN, 5), 5)
+  assert.strictEqual(boundedTaskBound(Number.NaN, 1000), 1000)
+  assert.strictEqual(boundedTaskBound(undefined, 5), 5)
+  assert.strictEqual(boundedTaskBound(3, 5), 3)
+})
