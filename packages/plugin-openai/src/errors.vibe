@@ -15,7 +15,7 @@ import {
   type TokenUsage,
 } from "@elizaos/core"
 import { openAiCooldownHoldMs, openAiErrorRetryable, openAiSelectModel } from "../gen/openai.effect.vibe"
-import { credentialSlot, getApiKey, getBaseURL, getTrimmedSetting, getUsageProvider, type OpenAiUsageProvider } from "./config.vibe"
+import { credentialSlot, getApiKey, getBaseURL, getTrimmedSetting, getUsageProvider, isCerebrasMode, type OpenAiUsageProvider } from "./config.vibe"
 
 export const MODEL_ATTEMPT_IDLE_TIMEOUT = "MODEL_ATTEMPT_IDLE_TIMEOUT"
 export const RATE_LIMIT_MAX_HOLD_MS = 4000
@@ -302,8 +302,13 @@ export function noteRateLimitCooldown(
 }
 
 export function resolveFallbackModelName(runtime: IAgentRuntime, primaryModelName: string): string | undefined {
-  const fallback = getTrimmedSetting(runtime, "OPENAI_FALLBACK_MODEL")
-    || getTrimmedSetting(runtime, "CEREBRAS_FALLBACK_MODEL")
+  // The Cerebras-specific fallback names a Cerebras model: it wins over the
+  // generic fallback in Cerebras mode (mirroring CEREBRAS_SMALL_MODEL) and
+  // must not be sent to a non-Cerebras endpoint, where that model is not served.
+  const fallback = isCerebrasMode(runtime)
+    ? getTrimmedSetting(runtime, "CEREBRAS_FALLBACK_MODEL")
+      || getTrimmedSetting(runtime, "OPENAI_FALLBACK_MODEL")
+    : getTrimmedSetting(runtime, "OPENAI_FALLBACK_MODEL")
   if (!fallback || fallback === primaryModelName) return undefined
   return fallback
 }
