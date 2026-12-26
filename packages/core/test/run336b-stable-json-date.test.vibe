@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { stableJson } from "../src/runtime/stable-json.vibe"
+
+it("A date is written as its instant, not an empty object", () => {
+  assert.strictEqual(stableJson({ at: new Date(0) }), '{\"at\":\"1970-01-01T00:00:00.000Z\"}')
+  assert.strictEqual(stableJson({ at: new Date(Number.NaN) }), '{\"at\":null}')
+  assert.notStrictEqual(stableJson(new Date(0)), stableJson(new Date(1000)))
+})
