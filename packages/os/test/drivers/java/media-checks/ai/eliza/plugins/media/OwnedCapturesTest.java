@@ -40,6 +40,19 @@ public final class OwnedCapturesTest {
     large[1] = (byte) 0xD8;
     rejects(() -> CaptureAdmission.jpeg(Base64.getEncoder().encodeToString(large)));
 
+    check(MediaLibraryKey.parse("m:external_primary:i:42")
+            .equals(new MediaLibraryKey("external_primary", 42, false)));
+    check(MediaLibraryKey.parse("m:external_primary:i:42").hashCode()
+        == new MediaLibraryKey("external_primary", 42, false).hashCode());
+    check(new java.util.HashSet<>(java.util.List.of(
+            MediaLibraryKey.parse("m:external_primary:i:42"),
+            MediaLibraryKey.parse("m:external_primary:i:42"))).size() == 1);
+    check(!MediaLibraryKey.parse("m:external_primary:i:42")
+        .equals(MediaLibraryKey.parse("m:external_primary:v:42")));
+    check(!MediaLibraryKey.parse("m:external_primary:i:42")
+        .equals(MediaLibraryKey.parse("m:external_primary:i:43")));
+    check(!MediaLibraryKey.parse("m:external_primary:i:42")
+        .equals(MediaLibraryKey.parse("m:sdcard:i:42")));
     check(OwnedMediaSelection.owned(29, false).equals("owner_package_name=? AND is_pending=0"));
     check(OwnedMediaSelection.owned(34, true).equals(
         "owner_package_name=? AND is_pending=0 AND is_trashed=1"));
