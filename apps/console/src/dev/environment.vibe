@@ -12,11 +12,12 @@ module node {
   import { Duration, Effect, Exit, Fiber, ManagedRuntime, Schema } from "effect"
   import { DevEnvironment, createServer, type EnvironmentModuleNode, type HotPayload, type Plugin, type ViteDevServer } from "vite"
   import { changeEffect } from "../../gen/agent__plugins__profile.ts"
-  import { bearerAdded, devLoadAdmitted, parseEvent, respawnDelay, serverSnapshot, type Console, type Event as ConsoleEvent, type FetchSite, type RestartCause } from "../../gen/console.ts"
+  import { bearerAdded, devLoadAdmitted, parseEvent, respawnDelay, serverSnapshot, type Console, type Event as ConsoleEvent, type RestartCause } from "../../gen/console.ts"
   import { Machine, machine } from "../../gen/console.effect.vibe"
   import { Schemas as LaunchSchemas, type SecretLaunchToken } from "../../gen/agent__host__launch.effect.vibe"
   import { fromAgent, launchPlugins, type PluginModule, type ToAgent } from "./launch.vibe"
   import { proxied } from "./proxy.egress.vibe"
+  import { agentProxyPath, consolePathname, cookieValues, fetchSiteWord, isConsoleIndexPath, isLoopbackHostHeader, isLoopbackPeerAddress, isWriteMethodWord } from "./request-words.vibe"
 
   export interface ConsoleOptions {
     readonly root: URL
@@ -31,8 +32,6 @@ module node {
 
   const sessionCookie = "eliza-console"
   const hostPackage = "@elizaos/agent-host"
-  const loopbackNames = new Set(["localhost", "127.0.0.1", "[::1]"])
-  const loopbackPeers = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"])
 
   const packageNames = new Map<string, string | undefined>()
 
@@ -68,28 +67,6 @@ module node {
       pending.push(...next.importers)
     }
     return seen
-  }
-
-  function fetchSite(header: string | string[] | undefined): FetchSite {
-    switch (header) {
-      case "same-origin": return "SameOrigin"
-      case "same-site": return "SameSite"
-      case "cross-site": return "CrossSite"
-      default: return "NoFetchMetadata"
-    }
-  }
-
-  function hostName(host: string | undefined): string {
-    if (host === undefined) return ""
-    return host.startsWith("[") ? host.slice(0, host.indexOf("]") + 1) : host.split(":")[0]
-  }
-
-  function cookieOf(request: IncomingMessage): string {
-    for (const part of (request.headers.cookie ?? "").split(";")) {
-      const [name, ...value] = part.trim().split("=")
-      if (name === sessionCookie) return value.join("=")
-    }
-    return ""
   }
 
   function sameSecret(a: string, b: string): boolean {
@@ -226,12 +203,12 @@ module node {
     async function proxy(request: IncomingMessage, response: ServerResponse) {
       const origin = server?.resolvedUrls?.local[0]?.replace(/\/$/, "")
       const allowed = bearerAdded({
-        site: fetchSite(request.headers["sec-fetch-site"]),
-        write: !["GET", "HEAD"].includes(request.method ?? "GET"),
+        site: fetchSiteWord(request.headers["sec-fetch-site"]),
+        write: isWriteMethodWord(request.method),
         originMatches: origin !== undefined && request.headers.origin === origin,
-        loopbackHost: loopbackNames.has(hostName(request.headers.host)),
-        loopbackPeer: loopbackPeers.has(request.socket.remoteAddress ?? ""),
-        session: sameSecret(cookieOf(request), session),
+        loopbackHost: isLoopbackHostHeader(request.headers.host),
+        loopbackPeer: isLoopbackPeerAddress(request.socket.remoteAddress),
+        session: cookieValues(request.headers.cookie, sessionCookie).some((value) => sameSecret(value, session)),
       })
       if (!allowed) {
         response.statusCode = 403
@@ -242,7 +219,12 @@ module node {
         return response.end()
       }
       const body = await bodyOf(request)
-      const answer = await proxied(socket, token, { path: (request.url ?? "/").slice("/agent".length), method: request.method ?? "GET", body }).catch(() => ({ status: 502, headers: {}, body: "" }))
+      const agentPath = agentProxyPath(request.url ?? "/")
+      if (agentPath === undefined) {
+        response.statusCode = 403
+        return response.end()
+      }
+      const answer = await proxied(socket, token, { path: agentPath, method: request.method ?? "GET", body }).catch(() => ({ status: 502, headers: {}, body: "" }))
       response.writeHead(answer.status, answer.headers)
       response.end(answer.body)
     }
@@ -268,11 +250,11 @@ module node {
           client.send({ type: "custom", event: "eliza:agent", data: { type: "synchronize", snapshot: serverSnapshot(state) } satisfies ConsoleEvent })
         })
         devServer.middlewares.use((request, response, next) => {
-          const path = (request.url ?? "/").split("?")[0]
-          if (path === "/" || path === "/index.html") {
+          const path = consolePathname(request.url ?? "/")
+          if (isConsoleIndexPath(path)) {
             response.setHeader("Set-Cookie", `${sessionCookie}=${session}; HttpOnly; SameSite=Strict; Path=/agent`)
           }
-          if (!path.startsWith("/agent/")) return next()
+          if (path === undefined || !path.startsWith("/agent/")) return next()
           response.removeHeader("Access-Control-Allow-Origin")
           void proxy(request, response).catch(() => {
             response.statusCode = 502

@@ -1,0 +1,131 @@
+// spec/console/index.md, "Story: Reach my running agent only from my own console"; spec/console/index.md, "The proxy adds the bearer only for a same-origin caller holding the console session"
+
+export const FETCH_SITE_WORDS: readonly string[] = Object.freeze(["same-origin", "same-site", "cross-site"])
+export const READ_METHOD_WORDS: readonly string[] = Object.freeze(["GET", "HEAD"])
+
+export type FetchSiteWord = "SameOrigin" | "SameSite" | "CrossSite" | "NoFetchMetadata"
+
+export function fetchSiteWord(header: unknown): FetchSiteWord {
+  switch (header) {
+    case "same-origin": return "SameOrigin"
+    case "same-site": return "SameSite"
+    case "cross-site": return "CrossSite"
+    default: return "NoFetchMetadata"
+  }
+}
+
+export function isWriteMethodWord(method: unknown): boolean {
+  return method !== undefined && !READ_METHOD_WORDS.includes(method as string)
+}
+
+function ipv4Octets(address: string): readonly number[] | undefined {
+  const parts = address.split(".")
+  if (parts.length !== 4) return undefined
+  const octets: number[] = []
+  for (const part of parts) {
+    if (!/^(0|[1-9][0-9]{0,2})$/.test(part)) return undefined
+    const octet = Number(part)
+    if (octet > 255) return undefined
+    octets.push(octet)
+  }
+  return octets
+}
+
+function isLoopbackIpv4(address: string): boolean {
+  const octets = ipv4Octets(address)
+  return octets !== undefined && octets[0] === 127
+}
+
+function ipv6Groups(address: string): readonly number[] | undefined {
+  if (address.includes("%")) return undefined
+  let text = address
+  const lastColon = text.lastIndexOf(":")
+  const tail = lastColon >= 0 ? text.slice(lastColon + 1) : text
+  if (tail.includes(".")) {
+    const octets = ipv4Octets(tail)
+    if (octets === undefined || lastColon < 0) return undefined
+    const high = ((octets[0] ?? 0) << 8) | (octets[1] ?? 0)
+    const low = ((octets[2] ?? 0) << 8) | (octets[3] ?? 0)
+    text = `${text.slice(0, lastColon + 1)}${high.toString(16)}:${low.toString(16)}`
+  }
+  const halves = text.split("::")
+  if (halves.length > 2) return undefined
+  const readGroups = (part: string): number[] | undefined => {
+    if (part === "") return []
+    const groups: number[] = []
+    for (const group of part.split(":")) {
+      if (!/^[0-9a-fA-F]{1,4}$/.test(group)) return undefined
+      groups.push(Number.parseInt(group, 16))
+    }
+    return groups
+  }
+  if (halves.length === 1) {
+    const groups = readGroups(halves[0] ?? "")
+    return groups !== undefined && groups.length === 8 ? groups : undefined
+  }
+  const left = readGroups(halves[0] ?? "")
+  const right = readGroups(halves[1] ?? "")
+  if (left === undefined || right === undefined || left.length + right.length >= 8) return undefined
+  return [...left, ...Array.from({ length: 8 - left.length - right.length }, () => 0), ...right]
+}
+
+function isLoopbackIpv6(address: string): boolean {
+  const groups = ipv6Groups(address)
+  if (groups === undefined) return false
+  const head = groups.slice(0, 5)
+  if (head.every((group) => group === 0) && groups[5] === 0 && groups[6] === 0 && groups[7] === 1) return true
+  return head.every((group) => group === 0) && groups[5] === 0xffff && (groups[6] ?? 0) >> 8 === 127
+}
+
+function validPortWord(port: string): boolean {
+  return /^[0-9]{1,5}$/.test(port) && Number(port) >= 1 && Number(port) <= 65535
+}
+
+export function isLoopbackHostHeader(host: unknown): boolean {
+  if (typeof host !== "string" || host === "" || !/^[!-~]+$/.test(host)) return false
+  if (/[@/?#\\_]/.test(host)) return false
+  if (host.startsWith("[")) {
+    const match = /^\[([^\]]+)\](?::([0-9]+))?$/.exec(host)
+    if (match === null) return false
+    if (match[2] !== undefined && !validPortWord(match[2])) return false
+    return isLoopbackIpv6(match[1] ?? "")
+  }
+  const parts = host.split(":")
+  if (parts.length > 2) return false
+  if (parts.length === 2 && !validPortWord(parts[1] ?? "")) return false
+  const name = (parts[0] ?? "").toLowerCase().replace(/\.$/, "")
+  return name === "localhost" || isLoopbackIpv4(name)
+}
+
+export function isLoopbackPeerAddress(address: unknown): boolean {
+  return typeof address === "string" && (isLoopbackIpv4(address) || isLoopbackIpv6(address))
+}
+
+export function cookieValues(header: unknown, name: string): string[] {
+  if (typeof header !== "string") return []
+  const values: string[] = []
+  for (const part of header.split(";")) {
+    const trimmed = part.trim()
+    const equalsAt = trimmed.indexOf("=")
+    if (equalsAt <= 0) continue
+    if (trimmed.slice(0, equalsAt) === name) values.push(trimmed.slice(equalsAt + 1))
+  }
+  return values
+}
+
+export function consolePathname(url: unknown): string | undefined {
+  if (typeof url !== "string" || !url.startsWith("/") || url.startsWith("//")) return undefined
+  if (/[\s\\#\p{Cc}\p{Cf}]/u.test(url)) return undefined
+  return url.split("?")[0]
+}
+
+export function isConsoleIndexPath(pathname: unknown): boolean {
+  return pathname === "/" || pathname === "/index.html"
+}
+
+export function agentProxyPath(url: unknown): string | undefined {
+  const pathname = consolePathname(url)
+  if (pathname === undefined || typeof url !== "string") return undefined
+  if (!pathname.startsWith("/agent/") || pathname.startsWith("/agent//")) return undefined
+  return url.slice("/agent".length)
+}
