@@ -7,7 +7,7 @@ import {
   type WalletKeyAddress, type WalletNativeExport, type WalletOperation, type WalletOperationPreviewResponse, type WalletSpendRoom,
 } from "@elizaos/plugin-wallet-client"
 import type { ModuleContext } from "@elizaos/agent-host"
-import { openWallet, walletModule, walletPlugin, type RemoteSignerBackend, type Wallet, type WalletHost, type WalletRoute } from "../src/index.vibe"
+import { openWallet, walletModule, walletPlugin, walletRoutes, type RemoteSignerBackend, type Wallet, type WalletHost, type WalletRoute } from "../src/index.vibe"
 import type { AssetTransfer, WalletNetwork } from "../src/chain.vibe"
 import { openSolanaAccount, openSolanaSigner, solanaAccountOf } from "../src/solana.vibe"
 import { scratch, signedHash, startChain, storageKey, type Chain, type Gateway, type Scratch } from "./support/evm-chain.ts"
@@ -1220,3 +1220,12 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
     }))
   }
 }, 60_000)
+
+it.effect('Ask spend room for a service whose name holds a space (spec/wallet/index.md, "The payment must fit each budget before it spends")', () => effect {
+  const routes = walletRoutes({ spendRoom: (input: { readonly service?: string }) => Effect.succeed({ service: input.service ?? "default" }) } as never)
+  const route = routes.find((candidate) => candidate.path === walletPaths.spendRoom)
+  const serviceQuery = route?.query?.find((entry) => entry.key === "service")
+  assert.isTrue(serviceQuery !== undefined && serviceQuery.accepts.kind === "pattern" && new RegExp(`^(?:${serviceQuery.accepts.pattern})$`).test("inference api"))
+  const answer = try called<{ readonly service: string }>(routes, "GET", `${walletPaths.spendRoom}?family=evm&service= inference api `)
+  assert.deepEqual([answer.status, answer.body.service], [200, "inference api"])
+})
