@@ -1,0 +1,154 @@
+// spec/meetings/import.md, "Story: Enforce byte limits, atomic validation before media persistence, and bounded transcript windows"
+import { assert, describe, it } from "@effect/vitest"
+import { importZoomCloudMeeting, ZoomCloudImportError } from "../src/index.vibe"
+import {
+  createTempStateDir,
+  loopbackFetch,
+  removeTempDir,
+  startLoopbackZoomServer,
+} from "./support/zoom-server.ts"
+
+const json = (res: { writeHead: (status: number, headers: Record<string, string>) => void; end: (body: string) => void }, body: unknown) => {
+  res.writeHead(200, { "content-type": "application/json" })
+  res.end(JSON.stringify(body))
+}
+
+describe("Zoom import provider identity and bounds (spec/meetings/import.md, \"Story: Enforce byte limits, atomic validation before media persistence, and bounded transcript windows\")", () => {
+  it.effect("Reads the recording format its blank extension hides and keeps artifact ids unique", () => effect {
+    const stateDir = try Effect.try(() => createTempStateDir())
+    const vttBody = [
+      "WEBVTT",
+      "",
+      "a#3",
+      "00:00:01.000 --> 00:00:02.000",
+      "Alice: First.",
+      "",
+      "a",
+      "00:00:03.000 --> 00:00:04.000",
+      "Alice: Second.",
+      "",
+      "a",
+      "00:00:05.000 --> 00:00:06.000",
+      "Alice: Third.",
+    ].join("\n")
+    const server = try Effect.tryPromise(() =>
+      startLoopbackZoomServer((req, res, baseUrl) => {
+        const url = req.url ?? ""
+        if (url.startsWith("/past_meetings/123456789/participants")) {
+          json(res, {
+            participants: [
+              { id: "u1", name: 123 },
+              { id: 42, name: "Bob" },
+            ],
+            next_page_token: 123,
+          })
+          return
+        }
+        if (url === "/past_meetings/123456789") {
+          json(res, { id: 123456789, uuid: {}, topic: 123 })
+          return
+        }
+        if (url === "/meetings/123456789/recordings") {
+          json(res, {
+            id: 123456789,
+            recording_files: [
+              {
+                id: "f1",
+                file_type: "TRANSCRIPT",
+                file_extension: "",
+                recording_type: "Audio_Transcript",
+                download_url: `${baseUrl}/files/transcript.vtt`,
+              },
+              {
+                id: "f1",
+                file_type: "M4A",
+                file_extension: ".M4A",
+                recording_type: "audio_only",
+                download_url: `${baseUrl}/files/audio.m4a`,
+              },
+            ],
+          })
+          return
+        }
+        if (url === "/files/transcript.vtt") {
+          res.writeHead(200, { "content-type": "text/vtt" })
+          res.end(vttBody)
+          return
+        }
+        if (url === "/files/audio.m4a") {
+          res.writeHead(200, { "content-type": "audio/mp4" })
+          res.end(new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x01]))
+          return
+        }
+        res.writeHead(404)
+        res.end("not found")
+      }),
+    )
+    const imported = try Effect.tryPromise(() =>
+      importZoomCloudMeeting({
+        meetingId: "123456789",
+        accessToken: "tok-secret-123",
+        apiBaseUrl: server.baseUrl,
+        fetchImpl: loopbackFetch,
+        stateDir,
+      }).finally(async () => {
+        await server.close()
+        removeTempDir(stateDir)
+      }),
+    )
+    try Effect.try(() => {
+      assert.strictEqual(imported.artifact.meeting.id, "123456789")
+      assert.strictEqual(imported.artifact.meeting.title, undefined)
+      assert.deepStrictEqual(
+        imported.artifact.platformParticipants.map((p) => [p.id, p.displayName]),
+        [["u1", undefined], ["42", "Bob"]],
+      )
+      assert.strictEqual(imported.artifact.transcriptSpans.length, 3)
+      assert.strictEqual(new Set(imported.artifact.transcriptSpans.map((s) => s.id)).size, 3)
+      assert.strictEqual(new Set(imported.artifact.sourceStreams.map((s) => s.id)).size, 2)
+      assert.strictEqual(new Set(imported.artifact.evidenceArtifacts.map((s) => s.id)).size, 2)
+      assert.deepStrictEqual(imported.warnings, [])
+    })
+  })
+
+  it.effect("Bounds participant pagination that always offers a fresh page token", () => effect {
+    const stateDir = try Effect.try(() => createTempStateDir())
+    let participantPages = 0
+    const server = try Effect.tryPromise(() =>
+      startLoopbackZoomServer((req, res) => {
+        const url = req.url ?? ""
+        if (url.startsWith("/past_meetings/123456789/participants")) {
+          participantPages += 1
+          json(res, {
+            participants: [{ id: `u${participantPages}`, name: "Guest" }],
+            next_page_token: `page-${participantPages}`,
+          })
+          return
+        }
+        res.writeHead(404)
+        res.end("not found")
+      }),
+    )
+    const error = try Effect.tryPromise(async () => {
+      try {
+        await importZoomCloudMeeting({
+          meetingId: "123456789",
+          accessToken: "tok-secret-123",
+          apiBaseUrl: server.baseUrl,
+          fetchImpl: loopbackFetch,
+          stateDir,
+        })
+        return null
+      } catch (err) {
+        return err
+      } finally {
+        await server.close()
+        removeTempDir(stateDir)
+      }
+    })
+    try Effect.try(() => {
+      assert.ok(error instanceof ZoomCloudImportError && error.code === "invalid_response")
+      assert.ok(participantPages <= 100)
+    })
+  })
+})
