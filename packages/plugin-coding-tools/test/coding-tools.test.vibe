@@ -28,6 +28,9 @@ import {
   createWebFetchAction,
   createWebFetchEdgeAction,
   deleteShellOutputArtifact,
+  persistShellOutputArtifact,
+  readShellOutputArtifactPage,
+  renewShellOutputArtifactLease,
   detectSecrets,
   detectTerminalSupported,
   editAction,
@@ -2781,4 +2784,36 @@ it.effect('A ripgrep fallback search honours a path glob against the path relati
     assert.notMatch(bareStar.stdout, /other\.txt/)
   })
   try tryPromise(() => removeDir(root))
+})
+
+it.effect('Renewing a shell output artifact lease never moves its expiry earlier (spec/codingTools/shellSession.md, "Leased output artifacts allow bounded paging until lease expiration")', effect () => {
+  const runtime = {}
+  const artifact = try tryPromise(() => persistShellOutputArtifact({
+    runtime,
+    conversationId: "lease-renew",
+    stdout: "leased output",
+    stderr: "",
+    ttlMs: 30 * 60_000,
+    now: 1_000,
+  }))
+  const renewed = renewShellOutputArtifactLease({
+    runtime,
+    conversationId: "lease-renew",
+    handle: artifact.handle,
+    ttlMs: 60_000,
+    now: 2_000,
+  })
+  const page = try tryPromise(() => readShellOutputArtifactPage({
+    runtime,
+    conversationId: "lease-renew",
+    handle: artifact.handle,
+    stream: "stdout",
+    now: 100_000,
+  }))
+  try tryPromise(() => deleteShellOutputArtifact({ runtime, conversationId: "lease-renew", handle: artifact.handle }))
+  try Effect.try(() => {
+    assert.deepStrictEqual(renewed, { ok: true, expiresAt: artifact.expiresAt })
+    assert.strictEqual(page.ok, true)
+    if (page.ok) assert.strictEqual(page.page.content, "leased output")
+  })
 })
