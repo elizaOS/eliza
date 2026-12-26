@@ -1,11 +1,18 @@
 // spec/core/entities.md, "Component visibility uses current source identity and trusted roles"
 import { isAdminRank } from "./access-control/role-primitives.vibe"
 import { failingAs, promised, thrown } from "./edge.vibe"
+import {
+  readComponentSourceIdWord,
+  readEntityIdWord,
+  readEntityIdWordSet,
+  readEntityOwnField,
+} from "./entity-words.vibe"
 import { resolveEntityRole, type RolesWorldMetadata } from "./roles.vibe"
 import type { Entity, World } from "./types/environment.vibe"
 import type { UUID } from "./types/primitives.vibe"
 import type { IAgentRuntime } from "./types/runtime.vibe"
 import { stringToUuid } from "./utils/string-to-uuid.vibe"
+import { InvalidUuidSource } from "./utils/uuid.vibe"
 
 effect function resolveTrustedComponentSourceIds(
   runtime: IAgentRuntime,
@@ -13,12 +20,13 @@ effect function resolveTrustedComponentSourceIds(
   components: NonNullable<Entity["components"]>,
 ) {
   const trusted = new Set<string>()
-  if (!world) return trusted
+  if (!world || !Array.isArray(components)) return trusted
 
   const sourceIds = new Set<string>()
   for (const component of components) {
-    if (component.sourceEntityId) {
-      sourceIds.add(component.sourceEntityId)
+    const sourceEntityId = readComponentSourceIdWord(component)
+    if (sourceEntityId) {
+      sourceIds.add(sourceEntityId)
     }
   }
   if (sourceIds.size === 0) return trusted
@@ -53,18 +61,21 @@ function visibleComponents(
   agentId: UUID,
   trustedSourceIds: Set<string>,
 ): NonNullable<Entity["components"]> {
-  return (entity.components ?? []).filter((component) => {
-    if (component.sourceEntityId === messageEntityId) return true
-    if (entity.id && component.sourceEntityId === entity.id) return true
-    if (
-      component.sourceEntityId
-      && trustedSourceIds.has(component.sourceEntityId)
-    ) {
-      return true
-    }
-    if (component.sourceEntityId === agentId) return true
+  const components = readEntityOwnField(entity, "components")
+  if (!Array.isArray(components)) return []
+  const messageId = readEntityIdWord(messageEntityId)
+  const entityId = readEntityIdWord(readEntityOwnField(entity, "id"))
+  const agent = readEntityIdWord(agentId)
+  const trusted = readEntityIdWordSet(trustedSourceIds)
+  return components.filter((component) => {
+    const sourceEntityId = readComponentSourceIdWord(component)
+    if (!sourceEntityId) return false
+    if (sourceEntityId === messageId) return true
+    if (sourceEntityId === entityId) return true
+    if (trusted.has(sourceEntityId)) return true
+    if (sourceEntityId === agent) return true
     return false
-  })
+  }) as NonNullable<Entity["components"]>
 }
 
 effect function withVisibleComponents(
@@ -73,20 +84,24 @@ effect function withVisibleComponents(
   entity: Entity,
   messageEntityId: UUID,
 ) {
-  if (!entity.components) {
+  const components = readEntityOwnField(entity, "components")
+  if (components === undefined) {
     return { ...entity }
+  }
+  if (!Array.isArray(components)) {
+    return { ...entity, components: [] }
   }
   const trustedSourceIds = try resolveTrustedComponentSourceIds(
     runtime,
     world,
-    entity.components,
+    components as NonNullable<Entity["components"]>,
   )
   return {
     ...entity,
     components: visibleComponents(
       entity,
       messageEntityId,
-      runtime.agentId,
+      runtime?.agentId as UUID,
       trustedSourceIds,
     ),
   }
@@ -98,10 +113,17 @@ export effect function createUniqueUuid(
   runtime: IAgentRuntime,
   baseUserId: UUID | string,
 ) {
-  if (baseUserId === runtime.agentId) {
-    return runtime.agentId
+  const baseId = readEntityIdWord(baseUserId)
+  const agentId = readEntityIdWord(runtime?.agentId)
+  if (!baseId || !agentId) {
+    throw new InvalidUuidSource({
+      message: "Unique uuid ids must be readable identifiers",
+    })
   }
-  return try stringToUuid(`${baseUserId}:${runtime.agentId}`)
+  if (baseId === agentId) {
+    return agentId as UUID
+  }
+  return try stringToUuid(`${baseId}:${agentId}`)
 }
 
 export const createUniqueUuidOrThrow = thrown(failingAs(TypeError, createUniqueUuid))
