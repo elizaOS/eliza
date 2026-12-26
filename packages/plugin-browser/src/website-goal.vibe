@@ -222,7 +222,8 @@ export effect function makeWebsiteGoalCoordinator(start: WebsiteResultState = Go
       return { admission: "TASK_CONFLICT" }
     }
     const admission = evaluateCompletionAdmission(task, latest.revision, ownerCurrent, unresolved)
-    if (admission !== "complete" || task.taskEpoch !== latest.epoch) return { admission }
+    if (admission !== "complete") return { admission }
+    if (task.taskEpoch !== latest.epoch) return { admission: "TASK_CONFLICT" }
     try step({ type: "completeReading", ownerCurrent, unresolved })
     return {
       admission: "complete",

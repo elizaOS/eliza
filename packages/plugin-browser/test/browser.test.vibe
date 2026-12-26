@@ -1130,6 +1130,7 @@ it.effect(`Verify website goal contracts, completion reviews, observed answers, 
     observedAt: baseClock,
     clock: baseClock,
   })
+  const staleEpoch = try coordinator.completeTask("task-42", "owner-1", { ...activeTask, taskEpoch: 99 }, true, false)
   const completed = try coordinator.completeTask("task-42", "owner-1", activeTask, true, false)
   const completedTask = completed.nextTask!
   const taskMap = new Map([["task-42", completedTask]])
@@ -1152,6 +1153,8 @@ it.effect(`Verify website goal contracts, completion reviews, observed answers, 
     assert.strictEqual(repeat.status, "keep-first")
     assert.strictEqual(repeat.row?.kind === "answer" ? repeat.row.observedAt : 0, baseClock)
     assert.strictEqual(foreignConflict.status, "key-conflict")
+    assert.strictEqual(staleEpoch.admission, "TASK_CONFLICT")
+    assert.isUndefined(staleEpoch.nextTask)
     assert.strictEqual(completed.admission, "complete")
     assert.deepStrictEqual(completedTask, { taskStatus: "completed", taskRevision: 4, taskEpoch: 3 })
     assert.strictEqual(boardBeforeExpiry.length, 1)
