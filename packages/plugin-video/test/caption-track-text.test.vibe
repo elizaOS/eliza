@@ -1,0 +1,38 @@
+import { assert, describe, it } from "@effect/vitest"
+import { normalizeCaptionText, pinVideoCaption } from "../src/index.vibe"
+
+describe("caption track and text reading", () => {
+  it("pins the first caption entry at an approved HTTPS address, past plain-HTTP and credentialed entries", () => {
+    const pinned = pinVideoCaption({
+      id: "abc",
+      title: "Caption entries",
+      subtitles: {
+        en: [
+          { ext: "srt", url: "http://example.com/en.srt" },
+          { ext: "srt", url: "https://user:pass@example.com/en.srt" },
+          { ext: "srt", url: "https://example.com/en.srt" },
+        ],
+      },
+      automatic_captions: {},
+    })
+    assert.deepStrictEqual(pinned, { sourceUrl: "https://example.com/en.srt", formatKind: "Srt" })
+  })
+
+  it("keeps the words a line or paragraph break separates apart", () => {
+    assert.strictEqual(
+      normalizeCaptionText("1\n00:00:01,000 --> 00:00:03,000\nHello<br>world\n"),
+      "Hello world",
+    )
+    assert.strictEqual(
+      normalizeCaptionText('<p begin="1s">Hello</p><p begin="2s">world</p>'),
+      "Hello world",
+    )
+  })
+
+  it("reads a cue whose timing arrow has no surrounding spaces as a cue, not dialogue", () => {
+    assert.strictEqual(
+      normalizeCaptionText("cue-1\n00:00:01.000-->00:00:03.000\nHello there\n"),
+      "Hello there",
+    )
+  })
+})
