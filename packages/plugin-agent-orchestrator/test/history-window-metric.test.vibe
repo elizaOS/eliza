@@ -1,0 +1,19 @@
+import { assert, it } from "@effect/vitest"
+import { parseHistoryMetric, parseHistoryWindow } from "../src/actions.vibe"
+
+it("a history window or metric outside the advertised enum is refused instead of silently widening or relabelling the query", () => {
+  assert.strictEqual(parseHistoryWindow(undefined), undefined)
+  for (const ok of ["active", "today", "yesterday", "last_7_days", "last_30_days"]) {
+    assert.strictEqual(parseHistoryWindow(ok), ok)
+  }
+  for (const bad of ["last_week", "week", "TODAY", "last-7-days", "all"]) {
+    assert.strictEqual(parseHistoryWindow(bad), null)
+  }
+  assert.strictEqual(parseHistoryMetric(undefined), "list")
+  for (const ok of ["count", "detail", "list"]) {
+    assert.strictEqual(parseHistoryMetric(ok), ok)
+  }
+  for (const bad of ["counts", "details", "summary", "COUNT"]) {
+    assert.strictEqual(parseHistoryMetric(bad), null)
+  }
+})
