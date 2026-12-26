@@ -1,0 +1,26 @@
+// spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"
+import { assert, it } from "@effect/vitest"
+import { remindersClient } from "../../src/bridges/reminders.vibe"
+import type { AndroidReminderScheduleInput, AndroidReminderTarget, AndroidRemindersPlugin } from "../../src/bridges/definitions/reminders.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+const target: AndroidReminderTarget = { sourceId: "s-1", sourceRevision: "sr-1", reminderId: "r-1", occurrenceId: "o-1", revision: "rev-1" }
+
+it.live("no pending reminder tap is handed over under a blank or whitespace-carrying token", () => effect {
+  const replies: unknown[] = []
+  const plugin = {
+    pendingReminderTap: async () => replies.shift(),
+  } as unknown as AndroidRemindersPlugin
+  const reminders = remindersClient({ plugin })
+
+  for (const token of ["", " t-1", "t 1", "t\tt1"]) {
+    replies.push({ token, target, retained: true })
+    assert.strictEqual(try promise(() => failureOf(reminders.pendingTap())), "MalformedReply")
+  }
+
+  replies.push({ token: "t-1", target, retained: true })
+  assert.deepStrictEqual(try promise(() => reminders.pendingTap()), { token: "t-1", target, retained: true })
+  replies.push({})
+  assert.deepStrictEqual(try promise(() => reminders.pendingTap()), {})
+})
