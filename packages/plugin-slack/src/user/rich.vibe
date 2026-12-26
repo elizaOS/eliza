@@ -164,7 +164,8 @@ function buttonOf(value: unknown, index: number): SlackBlockButtonView | undefin
   const text = textObjectOf(obj["text"])
   if (text === undefined) return undefined
   const actionId = cleanText(obj["action_id"]) ?? `button_${index}`
-  const val = cleanText(obj["value"])
+  const rawValue = obj["value"]
+  const val = typeof rawValue === "string" && rawValue !== "" ? rawValue : undefined
   const url = safeSlackHttpsUrl(typeof obj["url"] === "string" ? obj["url"] : undefined)
   const style = obj["style"] === "primary" || obj["style"] === "danger" ? obj["style"] : undefined
   const confirm = confirmOf(obj["confirm"])
