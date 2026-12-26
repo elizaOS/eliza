@@ -287,7 +287,9 @@ export function osmMapsProvider(settings: OsmSettings): MapsProvider {
     const outcome = try call(nominatim("lookup", { osm_ids: request.id }))
     return try single(outcome, (json) => {
       const found = candidatesOf(json, true)
-      return found.kind === "invalid" ? found : { kind: "value", value: found.value[0] }
+      if (found.kind === "invalid") return found
+      const match = found.value.find((candidate) => candidate.id === request.id)
+      return match === undefined && found.value.length > 0 ? { kind: "invalid" } : { kind: "value", value: match }
     })
   }
 

@@ -6,7 +6,8 @@ export type OsmScript =
   | { readonly kind: "unroutable"; readonly message: string }
   | { readonly kind: "outage" }
   | { readonly kind: "oversized" }
-  | { readonly kind: "notJson" };
+  | { readonly kind: "notJson" }
+  | { readonly kind: "mismatchedLookup" };
 
 export const osmPlace = {
   place_id: 1,
@@ -79,6 +80,8 @@ function scripted(script: OsmScript, request: FakeRequest): FakeAnswer | undefin
       return { status: 200, body: "x".repeat(2 * 1024 * 1024 + 1) };
     case "notJson":
       return { status: 200, body: "<html>gateway</html>", headers: { "content-type": "text/html" } };
+    case "mismatchedLookup":
+      return { status: 200, body: [osmAddress] };
   }
 }
 
