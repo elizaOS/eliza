@@ -1,0 +1,45 @@
+// spec/video/index.md, "Story: Read metadata and captions from a video"; spec/video/index.md, "Manual English captions outrank automatic English captions and audio"; spec/video/index.md, "Story: Transcribe a video and reuse only completed work"
+
+// Exact literals only. The producers of these words (yt-dlp metadata and the
+// internal typed kind/job/format values) emit exactly these spellings, so a
+// respelled word is unknown: it passes through unchanged and never reads as
+// the canonical word, so it cannot grant a caption track, an audio stream, a
+// conversion format, a kind/job, or a WebVTT header/block.
+const videoWords: ReadonlySet<string> = new Set([
+  "srt",
+  "vtt",
+  "json3",
+  "en",
+  "https",
+  "none",
+  "wav",
+  "mp3",
+  "mp4",
+  "ogg",
+  "ExtractAudio",
+  "JsonCaptions",
+  "VideoPage",
+  "DirectVideo",
+  "LocalVideo",
+  "SubtitleDownload",
+  "ProcessingVideo",
+  "BuildTranscript",
+  "InspectMetadata",
+  "DownloadOriginal",
+  "ConvertMedia",
+  "text",
+  "json",
+  "binary",
+  "WEBVTT",
+  "NOTE",
+  "STYLE",
+  "REGION",
+])
+
+export function readVideoWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  // An exact literal reads as itself. Anything else is unknown and passes
+  // through unchanged, so a respelling never equals the canonical word at a
+  // call site and is never granted or applied as that word.
+  return videoWords.has(value) ? value : value
+}
