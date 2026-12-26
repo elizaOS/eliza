@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { normalizeGitHubNames } from "../src/index.vibe"
+
+describe("GitHub label and assignee names", () => {
+  it("trims, drops blanks and deduplicates case-insensitively", () => {
+    assert.deepEqual(normalizeGitHubNames(["bug", " bug ", "BUG", "", "  ", "Triage"]), ["bug", "Triage"])
+  })
+
+  it("keeps the first spelling of each name", () => {
+    assert.deepEqual(normalizeGitHubNames(["Alice", "ALICE", "bob"]), ["Alice", "bob"])
+  })
+})
