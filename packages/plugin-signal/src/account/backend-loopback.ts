@@ -39,6 +39,7 @@ import {
   normalizeAttachmentMime,
   normalizeWireChatId,
   paginateSlice,
+  parseRecipientChatId,
   readBool,
   readNum,
   readStr,
@@ -902,7 +903,8 @@ function loopbackChatListMethods(ctx: LoopbackCtx): Pick<
     chat: (chat, signal) => lookupLoopbackChat(ctx, normalizeWireChatId(chat), signal),
     async createChat(recipient, title, signal) {
       const trimmed = recipient.trim()
-      const wireId = normalizeWireChatId(trimmed)
+      let wireId: string
+      try { wireId = parseRecipientChatId(trimmed) } catch (cause) { return Promise.reject(cause) }
       const bridgeId = toBridgeChatId(wireId, state.bridgeChatIds)
       state.bridgeChatIds.set(wireId, bridgeId)
       const existing = await lookupLoopbackChat(ctx, wireId, signal)

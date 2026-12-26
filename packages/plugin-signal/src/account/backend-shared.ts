@@ -120,6 +120,18 @@ export function normalizeWireChatId(raw: string): string {
   return `aci:${cleaned !== "" ? cleaned : "unknown"}`
 }
 
+export function parseRecipientChatId(recipient: string): string {
+  const trimmed = recipient.trim()
+  if (trimmed.startsWith("aci:")) {
+    const bare = trimmed.slice(4)
+    if (BARE_UUID_RE.test(bare)) return `aci:${bare.toLowerCase()}`
+  }
+  if (WIRE_CHAT_ID_RE.test(trimmed)) return trimmed
+  if (BARE_UUID_RE.test(trimmed)) return `aci:${trimmed.toLowerCase()}`
+  if (/^[A-Za-z0-9_-]{1,64}$/.test(trimmed)) return `aci:${trimmed}`
+  throw new SignalWireError(400, "INVALID_RECIPIENT", "Recipient must be an aci:/group:/note:self chat id, an E.164 phone number, or a bare account id.")
+}
+
 export function troubleFromCause(cause: unknown): SignalTrouble {
   if (cause instanceof SignalWireError) {
     const seconds = "retryAfter" in cause && typeof (cause as { retryAfter?: unknown }).retryAfter === "number"
