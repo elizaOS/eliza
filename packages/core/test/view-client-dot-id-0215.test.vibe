@@ -1,0 +1,20 @@
+import { assert, it } from "@effect/vitest"
+import { parseViewInteractionClientId, readViewInteractionClientId } from "../src/views/view-interact-protocol.vibe"
+
+it("a view client id made only of dots or marks names no client", () => {
+  assert.deepStrictEqual({
+    dot: parseViewInteractionClientId("."),
+    dots: parseViewInteractionClientId(".."),
+    dash: parseViewInteractionClientId("-"),
+    underscore: parseViewInteractionClientId("_"),
+    dotted: parseViewInteractionClientId("view.client-1_a"),
+    fromMessage: readViewInteractionClientId({ content: { metadata: { viewClientId: ".." } } }),
+  }, {
+    dot: undefined,
+    dots: undefined,
+    dash: undefined,
+    underscore: undefined,
+    dotted: "view.client-1_a",
+    fromMessage: undefined,
+  })
+})
