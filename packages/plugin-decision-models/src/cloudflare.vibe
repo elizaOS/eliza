@@ -15,6 +15,7 @@ import {
   MAX_CLEF_SMALL_IMAGES,
   encodeDecisionImages,
   parseSystemOneResult,
+  readDecisionConfigWord,
   validateDecisionParams,
   validateOriginUrl,
 } from "./validation.vibe"
@@ -34,11 +35,30 @@ export interface CloudflareClefAdapterOptions {
   readonly fetchFn?: DecisionFetch
 }
 
+// One table for every word an operator names a Cloudflare Clef model
+// with: the three canonical selectors (clef-2, clef-flash, clef-omni)
+// and the plain names for the small models (flash, omni). A word that
+// names no Clef model reads as nothing and keeps the refusal below.
+const CLOUDFLARE_CLEF_WORDS: Readonly<Record<string, CloudflareClefModelSelector>> = {
+  clef2: "clef-2",
+  clefflash: "clef-flash", flash: "clef-flash",
+  clefomni: "clef-omni", omni: "clef-omni",
+}
+
+export function readCloudflareClefModel(raw?: string | null): CloudflareClefModelSelector | undefined {
+  if (!raw) return undefined
+  const trimmed = raw.trim()
+  const withoutPrefix = /^@cf\/cloudflare\//i.test(trimmed)
+    ? trimmed.slice("@cf/cloudflare/".length)
+    : trimmed
+  return readDecisionConfigWord(CLOUDFLARE_CLEF_WORDS, withoutPrefix)
+}
+
 effect function normalizeClefModelSelector(raw: string | undefined) {
   const trimmed = (raw ?? DEFAULT_CLOUDFLARE_CLEF_MODEL).trim()
-  const withoutPrefix = trimmed.startsWith("@cf/cloudflare/") ? trimmed.slice("@cf/cloudflare/".length) : trimmed
-  if (withoutPrefix === "clef-2" || withoutPrefix === "clef-flash" || withoutPrefix === "clef-omni") {
-    return withoutPrefix as CloudflareClefModelSelector
+  const selector = readCloudflareClefModel(trimmed)
+  if (selector !== undefined) {
+    return selector
   }
   throw new DecisionModelFailed({
     provider: CLOUDFLARE_DECISION_PROVIDER,
@@ -87,9 +107,12 @@ export function createCloudflareClefAdapter(options: CloudflareClefAdapterOption
   const rawBaseUrl = options.baseUrl ?? DEFAULT_CLOUDFLARE_AI_BASE_URL
   const rawDefaultModel = options.model ?? DEFAULT_CLOUDFLARE_CLEF_MODEL
   const defaultTimeoutMs = options.defaultTimeoutMs ?? DEFAULT_DECISION_TIMEOUT_MS
-  const cleanedLabel = rawDefaultModel.trim().startsWith("@cf/cloudflare/")
-    ? rawDefaultModel.trim()
-    : `@cf/cloudflare/${rawDefaultModel.trim() || DEFAULT_CLOUDFLARE_CLEF_MODEL}`
+  const readLabel = readCloudflareClefModel(rawDefaultModel)
+  const cleanedLabel = readLabel !== undefined
+    ? `@cf/cloudflare/${readLabel}`
+    : rawDefaultModel.trim().startsWith("@cf/cloudflare/")
+      ? rawDefaultModel.trim()
+      : `@cf/cloudflare/${rawDefaultModel.trim() || DEFAULT_CLOUDFLARE_CLEF_MODEL}`
 
   const decideEffect = effect (params: DecisionParams): DecisionResult!DecisionModelFailed => {
     if (accountId === "") {
