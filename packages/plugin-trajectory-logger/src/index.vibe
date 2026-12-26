@@ -344,6 +344,8 @@ export class TrajectoryLoggerService extends Service {
   }
 
   logProviderAccess(params: TrajectoryProviderAccessParams): void {
+    const durationMs = params.durationMs !== undefined && Number.isFinite(params.durationMs) && params.durationMs >= 0 ? params.durationMs : undefined
+    const tokenCount = params.tokenCount !== undefined && Number.isSafeInteger(params.tokenCount) && params.tokenCount >= 0 ? params.tokenCount : undefined
     const trajectoryId = this.stepToTrajectory.get(params.stepId) ?? params.runId
     const target = this.recordActiveTrace(
       trajectoryId,
@@ -352,7 +354,7 @@ export class TrajectoryLoggerService extends Service {
         ...last,
         label: params.providerName,
         stepId: params.stepId,
-        details: { purpose: params.purpose, durationMs: params.durationMs, tokenCount: params.tokenCount },
+        details: { purpose: params.purpose, durationMs, tokenCount },
       }),
     )
     if (!target || !trajectoryId) return
@@ -365,8 +367,8 @@ export class TrajectoryLoggerService extends Service {
           trajectoryId,
           providerName: params.providerName,
           purpose: params.purpose,
-          durationMs: params.durationMs,
-          tokenCount: params.tokenCount,
+          durationMs,
+          tokenCount,
           timestamp: Date.now(),
         },
       ]
