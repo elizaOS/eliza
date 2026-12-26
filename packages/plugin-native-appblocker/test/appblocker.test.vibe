@@ -181,3 +181,25 @@ it.effect(`iOS Family Controls requires opaque picker tokens and refuses package
     deniedRefused: "refused",
   })
 })
+
+it.effect(`A successful block reply counts exactly the selected apps it was asked to block (spec/nativeAppblocker/index.md, "Story: Block only the apps I selected for a chosen interval")`, effect () => {
+  const { port } = createFakeAppBlocker(buildAppBlockerStatus())
+  const shortPort: AppBlockerPlugin = {
+    ...port,
+    blockApps: async () => ({ success: true, endsAt: null, blockedCount: 1 }),
+  }
+  const overPort: AppBlockerPlugin = {
+    ...port,
+    blockApps: async () => ({ success: true, endsAt: null, blockedCount: 3 }),
+  }
+  const short = applyAppBlock({ packageNames: ["com.example.social", "com.example.video"] }, shortPort) catch (error) =>
+    error instanceof AppBlockSelectionRefused ? "refused" : "unexpected"
+  const over = applyAppBlock({ packageNames: ["com.example.social", "com.example.video"] }, overPort) catch (error) =>
+    error instanceof AppBlockSelectionRefused ? "refused" : "unexpected"
+  const exact = try applyAppBlock({ packageNames: ["com.example.social", "com.example.video"] }, port)
+  try checkEqual({ short, over, exactCount: exact.blockedCount }, {
+    short: "refused",
+    over: "refused",
+    exactCount: 2,
+  })
+})
