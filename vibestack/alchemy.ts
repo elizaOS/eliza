@@ -1275,7 +1275,15 @@ const DEFAULT_SECURITY_HEADERS: Readonly<Record<string, string>> = {
 
 /** Baseline defensive HTTP response headers for Worker responses, merged with optional overrides. */
 export function securityHeaders(overrides?: Readonly<Record<string, string>>): Record<string, string> {
-  return overrides ? { ...DEFAULT_SECURITY_HEADERS, ...overrides } : { ...DEFAULT_SECURITY_HEADERS };
+  const out: Record<string, string> = { ...DEFAULT_SECURITY_HEADERS };
+  for (const [name, value] of Object.entries(overrides ?? {})) {
+    // Header names are case-insensitive: an override spelled differently must replace the
+    // default, not sit beside it as a second, conflicting entry.
+    const existing = Object.keys(out).find((key) => key.toLowerCase() === name.toLowerCase());
+    if (existing !== undefined && existing !== name) delete out[existing];
+    out[name] = value;
+  }
+  return out;
 }
 
 /** Constant-time bearer/API token comparison via SHA-256 digests and XOR accumulation (Web Crypto compatible). */
