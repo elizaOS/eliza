@@ -122,6 +122,8 @@ export class XEngagementController extends KeyedMachineController<XEngagementSta
   }
 }
 
+let threadSequence = 0
+
 export async function sendTextAsTweetThread(
   text: string,
   sendChunk: (chunk: string, previousTweetId: string | undefined, index: number) => Promise<SentTweet>,
@@ -138,15 +140,20 @@ export async function sendTextAsTweetThread(
   const chunks = splitTweetContent(text, maxLength, firstChunkMaxLength)
   if (chunks.length === 0) return []
   const controller = options.controller ?? new XThreadController()
-  const key = options.threadKey ?? "default"
+  const key = `${options.threadKey ?? "default"}:${++threadSequence}`
   const totalWeighted = chunks.reduce((sum, c) => sum + countTwitterWeightedLength(c), 0)
-  controller.step(key, {
+  const started = controller.step(key, {
     type: "startThread",
     totalWeighted,
     isQuote: Boolean(options.isQuote),
   })
+  if (!started.accepted) {
+    controller.reset(key)
+    throw new ElizaError("X thread was refused before posting", { code: "X_THREAD_REFUSED" })
+  }
 
   const receipts: TweetThreadReceipt[] = []
+  try {
   for (let index = 0; index < chunks.length; index++) {
     const chunk = chunks[index]!
     let sent: SentTweet
@@ -171,6 +178,9 @@ export async function sendTextAsTweetThread(
     receipts.push({ id: sent.id.trim(), text: chunk })
   }
   return receipts
+  } finally {
+    controller.reset(key)
+  }
 }
 
 export async function getRecentPostedTweets(
