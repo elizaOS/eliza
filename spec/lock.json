@@ -23764,12 +23764,12 @@
       ],
       "Story: Keep each web surface owned by the current screen / A command applies only with the owner's current session and epoch, and reconciling an owner destroys every surface it does not list": [
         "cc2734aeda7b",
-        "97dd78e2a4cc"
+        "86d112142ac0"
       ],
       "Story: Keep each web surface owned by the current screen / A surface is created with an explicit process and storage policy the device honours, and each id and generation names one surface": [
-        "77a8389bdbc0",
-        "46237be2b9ad",
-        "176b180b1ce0"
+        "45a203229f83",
+        "88ff656081b8",
+        "9d8706cbbfac"
       ],
       "## Story: Let the page take input only where and when I can see it": [
         "b6e63da900ce"
@@ -23777,30 +23777,46 @@
       "Story: Let the page take input only where and when I can see it / Presenting one surface hides its owner's other surfaces and never resumes a paused page": [
         "9fba82d7eab9",
         "162edbb9ad4f",
-        "176b180b1ce0"
+        "9d8706cbbfac"
       ],
       "Story: Let the page take input only where and when I can see it / A page draws only inside its outer clip and takes input only where it draws, while shown, running and told the host's rects, and never on a rounded host rect": [
         "47ecff3909a2",
-        "0afe09906e49",
-        "aafb1b2598b5"
+        "fbb3f72d8a80",
+        "035500475558"
+      ],
+      "## Story: Use my saved login on the page I can see": [
+        "3510d5938ed3"
+      ],
+      "Story: Use my saved login on the page I can see / A saved login is offered only on the shown, running page the engine committed over https": [
+        "b610de36231a",
+        "da06e93d12da",
+        "b226c9aaecea"
+      ],
+      "## Story: Keep the window a page opened as a page of its own": [
+        "1ffc22c85bdd"
+      ],
+      "Story: Keep the window a page opened as a page of its own / A page's window becomes a surface with its opener's whole policy, and only such a surface closes when its page closes itself": [
+        "dfdf92a47824",
+        "1ddd5cd188d2",
+        "7da417112f7b"
       ],
       "## Story: Hear once when a page closed by itself, and what it shows": [
         "57b4830b9e08"
       ],
       "Story: Hear once when a page closed by itself, and what it shows / A surface that crashed or lost its profile is closed before it is reported, once, to its owner's live realm": [
-        "d08ee5a7ca61",
-        "8e4b5d18eb37",
-        "176b180b1ce0"
+        "4e52e78270b0",
+        "37e317837530",
+        "9d8706cbbfac"
       ],
       "Story: Hear once when a page closed by itself, and what it shows / A page's load state is reported as it was when sent, and a refused certificate is a security block that only a new address ends in this host model": [
         "fc89d5fbb8c5",
         "4945cd098779",
-        "be6116aeaefc"
+        "633fba95369a"
       ],
       "Story: Hear once when a page closed by itself, and what it shows / A page flagged unsafe is a security block with no way past it, and a site without a secure version stops as insecure-only": [
         "46542d4c5ab0",
         "bbb6e14a7ab7",
-        "3e4a084c0a43"
+        "6f27a1e864d6"
       ],
       "## Story: Make room for the keyboard": [
         "46de1da8a77a"
@@ -23808,7 +23824,7 @@
       "Story: Make room for the keyboard / Each time the keyboard opens or closes it is reported once, with its height in host pixels": [
         "163122a007c9",
         "3bbff99b882c",
-        "037cddab7889"
+        "9146af3bebd4"
       ]
     },
     "spec/os/browser/surface/commands.md": {
@@ -23821,27 +23837,27 @@
       "Story: Drive a page only as the app asks / A command changes only the one surface its realm names, and a refused one changes nothing": [
         "ec74dac5d2b2",
         "2e9ba5fd1330",
-        "78ff5b33700b"
+        "2c752972b0ce"
       ],
       "Story: Drive a page only as the app asks / A lifecycle change keeps a history observation only on a ready page and a waiting dialog only on a shown, running page": [
         "9683e23977d5",
         "38e8cd56bb1d",
-        "a7bcb294d5bd"
+        "0e50d0c2cefa"
       ],
       "Story: Drive a page only as the app asks / Reading needs the shown, loaded page, and a paused page is never driven or observed": [
-        "b9d23a2c7955",
+        "338e5f94dd52",
         "42b405f47669",
-        "f468a84a0289"
+        "6e11ceebb4a2"
       ],
       "Story: Drive a page only as the app asks / A history step goes only to the entry the host just observed, and an open dialog keeps its reference": [
         "bfe360b80314",
         "8f74acd539f6",
-        "65af19dbc3ca"
+        "b96d17e5a316"
       ],
       "Story: Drive a page only as the app asks / A page keeps the text size it was created with or last given, its sound changes only as the app asks, and leaving full screen is reported once": [
         "512cab2d567a",
         "76c1daba3d23",
-        "6bea7c2c7f56"
+        "305d2c46218c"
       ],
       "## Story: Keep a guarded page on the sites the app approved": [
         "5b091bb4433e"
@@ -23849,7 +23865,7 @@
       "Story: Keep a guarded page on the sites the app approved / A page on an intercepting surface reaches another origin only through a load the app asked for, and a held navigation is reported and changes nothing": [
         "faabd498b0a2",
         "89c417ca441d",
-        "f468a84a0289"
+        "6e11ceebb4a2"
       ]
     },
     "spec/os/browser/surface/dock.md": {
@@ -23906,47 +23922,47 @@
         "ede23e977b27"
       ],
       "Story: Answer what a page asks, once, only while it is mine / A request is held only on a surface created to answer requests, and only while the page may ask it": [
-        "e40b7fc84850",
-        "58933547bb81",
-        "6f7975bacc1d"
+        "3e72566eabf9",
+        "1483c458697d",
+        "e189c2d24596"
       ],
       "Story: Answer what a page asks, once, only while it is mine / Each request is answered once, by its id, while it is held, and every outcome is its own answer or an ending that gives the page nothing": [
         "5a1d72be55b9",
-        "8e8894e63e5d",
-        "343b7e4c0cb8"
+        "b641fac4a0a3",
+        "8b9ef156002f"
       ],
       "Story: Answer what a page asks, once, only while it is mine / A page start ends everything its page asked and reports each withdrawn permission before the start": [
         "ff5aef4fe3fe",
         "01cdb49da2c3",
-        "717705ac4cdf"
+        "8eb08cd95870"
       ],
       "Story: Answer what a page asks, once, only while it is mine / Hiding ends what only the shown page may ask, pausing ends its dialogs, and closing ends everything": [
         "3363e2d18170",
         "4323ac62dbf4",
-        "bb73ac065454"
+        "2067a848aa7d"
       ],
       "## Story: Let a site have the device, my files or a download only as I choose": [
         "823d6cca4c56"
       ],
       "Story: Let a site have the device, my files or a download only as I choose / A site permission is never remembered, and is granted only by my grant and then Android's": [
         "5781acc19b7f",
-        "df76dbd2b934",
-        "5fd1a7124622"
+        "ca034fe412b2",
+        "d84c9442321d"
       ],
       "Story: Let a site have the device, my files or a download only as I choose / A file request opens the system picker only when I choose, the page gets only files I pick, and a busy picker keeps the request": [
         "c5b2d8925b5f",
         "38d2290cb3e8",
-        "5fd1a7124622"
+        "d84c9442321d"
       ],
       "Story: Let a site have the device, my files or a download only as I choose / A download is saved only after I chose Save and the host published the file": [
         "dfa5da9bad69",
         "30a8bd44cf9b",
-        "5fd1a7124622"
+        "d84c9442321d"
       ],
       "Story: Let a site have the device, my files or a download only as I choose / A save stops unpublished once its surface is closed, so its cookie is not sent again and no file lands unreported": [
         "479b544f82d3",
         "b52f8104d03c",
-        "51db0de2ca4d"
+        "9c9813797ea7"
       ],
       "## Story: Leave the page for another app or a full browser only when I choose": [
         "623773d19ada"
@@ -23954,17 +23970,33 @@
       "Story: Leave the page for another app or a full browser only when I choose / Another app opens only for the held link I tapped, and for a refused sign-in page the website that asked opens in a full browser only when I choose": [
         "882935cfa8fd",
         "1cab3d236982",
-        "5fd1a7124622"
+        "d84c9442321d"
       ],
       "Story: Leave the page for another app or a full browser only when I choose / The page I see or the one that failed opens in one named other browser only when I choose, and its closing is reported": [
         "4fd62f779817",
         "cc0ed4605973",
-        "aedfcb98f48b"
+        "d9edf5d67717"
       ],
       "Story: Leave the page for another app or a full browser only when I choose / Each open says whether its closing will be reported, and only a browser that opens beside or over the app is waited for": [
         "a0cd8d106473",
         "8449bb62fbbb",
-        "51db0de2ca4d"
+        "9c9813797ea7"
+      ],
+      "## Story: Open a window the page asks for, and come back from it": [
+        "15ecb1e0845f"
+      ],
+      "Story: Open a window the page asks for, and come back from it / A window waits for its host only after my tap on the shown, running page, is claimed at most once, and ends with its opener's page": [
+        "74b24bc38c2a",
+        "b85d50b2d3fe",
+        "43c2913f8510"
+      ],
+      "Story: Open a window the page asks for, and come back from it / A window's page that needs another app or a refused sign-in is handed back to its opener": [
+        "0f45481f48de",
+        "62a53f0c7fe3"
+      ],
+      "Story: Open a window the page asks for, and come back from it / A file a waiting window gets is asked for on its opener, or on the window once it is claimed": [
+        "33171242f43b",
+        "4ca7002a0f29"
       ]
     },
     "spec/os/browser/surface/profiles.md": {
@@ -23975,7 +24007,7 @@
         "20db0fceef69"
       ],
       "Story: Keep two sites' storage apart unless I share a profile / Two surfaces share a profile only when it is the keyed profile of their owner and key": [
-        "de3613ca79b6",
+        "dea6bb4a9431",
         "e9aa5bbcc0aa"
       ],
       "Story: Keep two sites' storage apart unless I share a profile / Every surface uses a live profile, and each profile name and surface id is issued once": [
