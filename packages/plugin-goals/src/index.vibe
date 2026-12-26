@@ -73,12 +73,21 @@ function formatStatus(status: GoalViewRow["goalStatus"]): string {
   return status.replace(/^Goal/, "").toLowerCase()
 }
 
+function oneLine(text: string): string {
+  return text.replace(/\s+/gu, " ").trim()
+}
+
 function formatGoalLine(row: GoalViewRow): string {
-  return `- "${row.title}" [${row.goalId}] (${formatStatus(row.goalStatus)}, ${row.goalReview})`
+  return `- "${oneLine(row.title)}" [${oneLine(row.goalId)}] (${formatStatus(row.goalStatus)}, ${row.goalReview})`
+}
+
+function formatRecordedAt(recordedAt: number): string {
+  const at = new Date(recordedAt)
+  return Number.isFinite(recordedAt) && !Number.isNaN(at.getTime()) ? at.toISOString() : String(recordedAt)
 }
 
 function formatHistoryLine(entry: GoalReviewEntry): string {
-  return `- [${entry.recordedAt}] ${entry.reviewText}`
+  return `- [${formatRecordedAt(entry.recordedAt)}] ${oneLine(entry.reviewText)}`
 }
 
 const ownerRefused: Refused = { refused: "Only the configured owner may view or import goals." }
@@ -123,8 +132,8 @@ export const goalViewsAction: Action = defineAction(goalViewsActionInstance, {
       }, () => undefined))
       if (entries === undefined) return { refused: "Could not read check-in history from storage." }
       const text = entries.length === 0
-        ? `No check-in history recorded for goal "${goalId}".`
-        : [`Check-in history for "${goalId}":`, ...entries.map(formatHistoryLine)].join("\n")
+        ? `No check-in history recorded for goal "${oneLine(goalId)}".`
+        : [`Check-in history for "${oneLine(goalId)}":`, ...entries.map(formatHistoryLine)].join("\n")
       return { text, data: { ownerId, goalId, entries }, filed: [] } satisfies Handled<readonly []>
     },
     ImportGoal: async (input, { runtime, message }) => {
@@ -144,9 +153,9 @@ export const goalViewsAction: Action = defineAction(goalViewsActionInstance, {
         }
       }, () => undefined))
       if (imported === undefined) return { refused: "Could not persist the imported goal record." }
-      if (!imported) return { refused: `Goal "${row.goalId || "(blank)"}" cannot be imported because it is invalid or already exists.` }
+      if (!imported) return { refused: `Goal "${oneLine(row.goalId) || "(blank)"}" cannot be imported because it is invalid or already exists.` }
       return {
-        text: `Imported goal "${row.title}" [${row.goalId}] (${formatStatus(row.goalStatus)}).`,
+        text: `Imported goal "${oneLine(row.title)}" [${oneLine(row.goalId)}] (${formatStatus(row.goalStatus)}).`,
         data: { ownerId, goal: row },
         resourceId: row.goalId,
         filed: [goalViewsActionInstance.debt("goals.import")] as const,
@@ -156,39 +165,38 @@ export const goalViewsAction: Action = defineAction(goalViewsActionInstance, {
 })
 
 export const goalsOverviewProvider: Provider = defineProvider(goalsOverviewProviderInstance, {
-  description: "Owner-scoped active and archived goals overview.",
+  description: "Owner-scoped active, paused, and archived goals overview.",
   private: true,
   dynamic: true,
   get: async (runtime): Promise<ProviderResult> => {
     const owner = ownerIdOf(runtime)
-    if (!owner) return { text: "", data: { activeGoals: [], archivedGoals: [], total: 0 } }
+    if (!owner) return { text: "", data: { activeGoals: [], pausedGoals: [], archivedGoals: [], total: 0 } }
     const ownerId = owner
     const directory = await runtimeGoalDirectoryFor(runtime)
-    const activeGoals = await runPromise(Effect.orElseSucceed(effect {
+    const allGoals = await runPromise(Effect.orElseSucceed(effect {
       provide GoalDirectory = directory {
-        return try listGoals(ownerId, "ActiveGoals")
+        return try listGoals(ownerId, "AllGoals")
       }
     }, () => null as GoalViewRow[] | null))
-    const archivedGoals = await runPromise(Effect.orElseSucceed(effect {
-      provide GoalDirectory = directory {
-        return try listGoals(ownerId, "ArchivedGoals")
-      }
-    }, () => null as GoalViewRow[] | null))
-    if (activeGoals === null || archivedGoals === null) {
+    if (allGoals === null) {
       return {
         text: "The owner's goals overview is unavailable because goal storage could not be read.",
         values: {},
-        data: { ownerId, activeGoals: [], archivedGoals: [], total: 0, unavailable: true },
+        data: { ownerId, activeGoals: [], archivedGoals: [], pausedGoals: [], total: 0, unavailable: true },
       }
     }
+    const activeGoals = allGoals.filter((row) => row.goalStatus === "GoalActive")
+    const pausedGoals = allGoals.filter((row) => row.goalStatus === "GoalPaused")
+    const archivedGoals = allGoals.filter((row) => row.goalStatus === "GoalArchived")
     const lines = [
       ...(activeGoals.length === 0 ? [] : ["# Active goals", ...activeGoals.map(formatGoalLine)]),
+      ...(pausedGoals.length === 0 ? [] : ["# Paused goals", ...pausedGoals.map(formatGoalLine)]),
       ...(archivedGoals.length === 0 ? [] : ["# Archived goals", ...archivedGoals.map(formatGoalLine)]),
     ]
     return {
       text: lines.join("\n"),
-      values: { activeGoalCount: activeGoals.length, archivedGoalCount: archivedGoals.length },
-      data: { ownerId, activeGoals, archivedGoals, total: activeGoals.length + archivedGoals.length },
+      values: { activeGoalCount: activeGoals.length, pausedGoalCount: pausedGoals.length, archivedGoalCount: archivedGoals.length },
+      data: { ownerId, activeGoals, pausedGoals, archivedGoals, total: allGoals.length },
     }
   },
 })
