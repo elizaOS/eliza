@@ -1,0 +1,43 @@
+// spec/agent/host/launch.md, "Story: Start the agent from one launch document"
+import { assert, describe, it } from "@effect/vitest"
+import { identifierOrEmptyWordPattern, identifierWordPattern, labelWordPattern, readIdentifierWord, readLabelWord } from "../src/host/launch-words.vibe"
+
+describe("launch words", () => {
+  it("reads shipped policy, plugin, account, example and model identifiers exactly, case preserved", () => {
+    for (const value of ["REPLY", "NOTES_CREATE", "plugin-notes", "@elizaos/plugin-notes", "user1", "org1", "00000000-0000-0000-0000-000000000301", "gpt-4o-mini", "meta-llama/llama-3.1-8b-instruct:free", "small", "café-1"]) {
+      assert.strictEqual(readIdentifierWord(value), value)
+      assert.isTrue(identifierWordPattern.test(value), value)
+      assert.isTrue(identifierOrEmptyWordPattern.test(value), value)
+    }
+    assert.isTrue(identifierOrEmptyWordPattern.test(""))
+  })
+
+  it("refuses respelled launch identifiers instead of reading them as another action, plugin, account or model", () => {
+    for (const value of ["\u200b", " REPLY", "REPLY ", "REPLY NOW", "\u00a0plugin-notes", "plugin-notes\ufeff", "\u2003user1", "user1\u3000", "NOTES\u200b_CREATE", "org\u202e1", "a\u0085b", "a\u0001b", "a\u007fb", "", " ", "\u00a0"]) {
+      assert.strictEqual(readIdentifierWord(value), undefined, JSON.stringify(value))
+      assert.isFalse(identifierWordPattern.test(value), JSON.stringify(value))
+    }
+    for (const value of ["\u200b", " gpt-4o-mini", "gpt-4o mini", "gpt\u202e-4o", " "]) {
+      assert.isFalse(identifierOrEmptyWordPattern.test(value), JSON.stringify(value))
+    }
+    assert.strictEqual(readIdentifierWord(42), undefined)
+    assert.strictEqual(readIdentifierWord(null), undefined)
+    assert.strictEqual(readIdentifierWord(undefined), undefined)
+  })
+
+  it("keeps character and example names and worker paths with their spaces", () => {
+    for (const value of ["Agent", "My Agent", "Example greeting", "/opt/my agent/bin/worker", "C:\\Program Files\\worker.exe", "café run"]) {
+      assert.strictEqual(readLabelWord(value), value)
+      assert.isTrue(labelWordPattern.test(value), value)
+    }
+  })
+
+  it("refuses labels and paths that render as nothing or carry invisible or control characters", () => {
+    for (const value of ["\u200b", " ", "\u00a0", "\ufeff", "My\u200b Agent", "My \u202eAgent", "/opt/\u200bworker", "a\u0085b", "a\u0001b", ""]) {
+      assert.strictEqual(readLabelWord(value), undefined, JSON.stringify(value))
+      assert.isFalse(labelWordPattern.test(value), JSON.stringify(value))
+    }
+    assert.strictEqual(readLabelWord(42), undefined)
+    assert.strictEqual(readLabelWord(null), undefined)
+  })
+})
