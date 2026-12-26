@@ -1,11 +1,27 @@
 // spec/notes/client.md, "A save owns the captured draft and adopts only the server's exact target"; spec/notes/trash.md, "An erase that may or may not have committed never reports success"
 module edge {
-  function canonical(value: unknown): string {
-    if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]"
+  function canonical(value: unknown, seen: Set<object> = new Set()): string {
+    if (typeof value === "bigint") return `{"$bigint":${JSON.stringify(value.toString())}}`
+    if (typeof value === "number" && !Number.isFinite(value)) return `{"$number":${JSON.stringify(String(value))}}`
+    if (value === undefined) return `{"$undefined":true}`
+    if (typeof value === "function" || typeof value === "symbol") return `{"$other":${JSON.stringify(String(value))}}`
+    if (value instanceof Date) return `{"$date":${JSON.stringify(Number.isNaN(value.getTime()) ? "invalid" : value.toISOString())}}`
+    if (Array.isArray(value)) {
+      if (seen.has(value)) return `{"$cycle":true}`
+      seen.add(value)
+      const parts: string[] = []
+      for (let index = 0; index < value.length; index += 1) parts.push(index in value ? canonical(value[index], seen) : "null")
+      seen.delete(value)
+      return "[" + parts.join(",") + "]"
+    }
     if (value !== null && typeof value === "object") {
+      if (seen.has(value)) return `{"$cycle":true}`
+      seen.add(value)
       const record = value as Record<string, unknown>
-      return "{" + Object.keys(record).filter((key) => record[key] !== undefined).sort()
-        .map((key) => JSON.stringify(key) + ":" + canonical(record[key])).join(",") + "}"
+      const body = "{" + Object.keys(record).filter((key) => record[key] !== undefined).sort()
+        .map((key) => JSON.stringify(key) + ":" + canonical(record[key], seen)).join(",") + "}"
+      seen.delete(value)
+      return body
     }
     return JSON.stringify(value) ?? "null"
   }

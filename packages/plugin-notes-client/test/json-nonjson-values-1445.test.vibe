@@ -1,0 +1,17 @@
+// spec/notes/client.md, "A save owns the captured draft and adopts only the server's exact target"
+import { assert, it } from "@effect/vitest"
+import { canonicalJson, sameJson } from "../src/json-equality.vibe"
+
+it("values JSON cannot spell keep their own identity in canonical form (spec/notes/client.md, \"A save owns the captured draft and adopts only the server's exact target\")", () => {
+  assert.isTrue(sameJson(1n, 1n))
+  assert.isFalse(sameJson(1n, 1))
+  assert.isFalse(sameJson(Number.NaN, null))
+  assert.isFalse(sameJson(Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY))
+  assert.isFalse(sameJson(new Date("2026-01-01T00:00:00Z"), new Date("2026-01-02T00:00:00Z")))
+  assert.isFalse(sameJson(new Date("2026-01-01T00:00:00Z"), {}))
+  assert.notStrictEqual(canonicalJson(1n), "null")
+  const circular: Record<string, unknown> = {}
+  circular.self = circular
+  assert.notStrictEqual(canonicalJson(circular), "null")
+  assert.isTrue(sameJson({ b: 1, a: [1, null] }, { a: [1, null], b: 1 }))
+})
