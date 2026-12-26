@@ -38,7 +38,7 @@ module node {
   const TokenAccountData = Schema.Struct({ parsed: Schema.Struct({ type: Schema.Literal("account"), info: Schema.Struct({
     mint: SolanaAddress, owner: SolanaAddress, tokenAmount: Schema.Struct({ amount: Schema.String.check(Schema.isPattern(canonicalUnits)), decimals: Decimals }),
   }) }) })
-  const OwnedTokens = Schema.Struct({ value: Schema.Array(Schema.Struct({ account: Schema.Struct({ data: TokenAccountData }) })) })
+  const OwnedTokens = Schema.Struct({ value: Schema.Array(Schema.Struct({ pubkey: SolanaAddress, account: Schema.Struct({ owner: SolanaAddress, data: TokenAccountData }) })) })
   const Statuses = Schema.Struct({ value: Schema.Array(Schema.NullOr(Schema.Struct({ confirmationStatus: Schema.NullOr(Schema.String), err: Schema.Unknown }))) })
 
   function addressOf(input: string): Address {
@@ -79,6 +79,18 @@ module node {
       const info = Option.getOrUndefined(Schema.decodeUnknownOption(TokenAccountData)(found?.data))?.parsed.info
       return { account, units: found?.owner === program && info?.mint === mint && info.owner === holder ? BigInt(info.tokenAmount.amount) : undefined }
     }
+    const tokenAccountsOf = async (holder: Address, mint: Address, program: Address) => {
+      const listed = await rpc("getTokenAccountsByOwner", [holder, { programId: program }, jsonParsed], OwnedTokens)
+        .then((answer) => answer.value)
+        .catch((refusal: unknown) => {
+          if (refusal instanceof Error && refusal.cause === invalidParams) return []
+          throw refusal
+        })
+      return listed
+        .filter((row) => row.account.owner === program && row.account.data.parsed.info.mint === mint && row.account.data.parsed.info.owner === holder)
+        .map((row) => ({ account: row.pubkey, units: BigInt(row.account.data.parsed.info.tokenAmount.amount) }))
+        .sort((a, b) => (a.units === b.units ? (a.account < b.account ? -1 : 1) : a.units > b.units ? -1 : 1))
+    }
     const instructionFor = async (transfer: AssetTransfer): Promise<Instruction<string, readonly AccountMeta[]>> => {
       const recipient = addressOf(transfer.recipient)
       const units = atomic(transfer.atomicUnits)
@@ -91,11 +103,20 @@ module node {
       }
       const mint = addressOf(transfer.asset.address)
       const { program, decimals } = await mintOf(mint)
-      const source = await associatedAccount(owner, mint, program)
-      const destination = await associatedAccount(recipient, mint, program)
-      if (source.units === undefined) throw new Error("This wallet has no account for this token")
-      if (source.units < units) throw new Error("This wallet holds less of this token than the transfer sends")
-      if (destination.units === undefined) throw new Error("The recipient has no account for this token yet")
+      const associatedSource = await associatedAccount(owner, mint, program)
+      const associatedDestination = await associatedAccount(recipient, mint, program)
+      let source = associatedSource.units !== undefined && associatedSource.units >= units ? associatedSource : undefined
+      if (source === undefined) {
+        const held = await tokenAccountsOf(owner, mint, program)
+        source = held.find((account) => account.units >= units) ??
+          (associatedSource.units === undefined ? held[0] : associatedSource)
+      }
+      if (source === undefined) throw new Error("This wallet has no account for this token")
+      if (source.units === undefined || source.units < units) throw new Error("This wallet holds less of this token than the transfer sends")
+      const destination = associatedDestination.units !== undefined
+        ? associatedDestination
+        : (await tokenAccountsOf(recipient, mint, program))[0]
+      if (destination === undefined) throw new Error("The recipient has no account for this token yet")
       return {
         programAddress: program,
         accounts: [
