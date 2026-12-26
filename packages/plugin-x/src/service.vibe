@@ -1230,6 +1230,24 @@ export class XService extends Service {
 
 export const xServiceKey = serviceKey(xService.instance, XService)
 
+/**
+ * Total order for DM refs: newest first, ties broken by (worldId, id).
+ * The pair is the stable identity of a row: `buildDmMemory` keys each
+ * memory by `twitter/${accountId}/dm/${ev.id}`, and the bare dmEventId
+ * alone can repeat when the same event is fetched under two configured
+ * accounts (worldId carries the accountId). Without the tie-break,
+ * simultaneous messages kept account/page arrival order, so the limit
+ * slice in `listMessages` kept whichever simultaneous rows arrived first.
+ */
+export function xDmMessageOrder(a: XMessageRef, b: XMessageRef): number {
+  if (a.receivedAtMs !== b.receivedAtMs) return b.receivedAtMs - a.receivedAtMs
+  const aWorld = a.worldId ?? ""
+  const bWorld = b.worldId ?? ""
+  if (aWorld !== bWorld) return aWorld < bWorld ? -1 : 1
+  if (a.id !== b.id) return a.id < b.id ? 1 : -1
+  return 0
+}
+
 export class XDmAdapter {
   readonly source = "twitter" as const
 
@@ -1284,7 +1302,7 @@ export class XDmAdapter {
         })
       }
     }
-    refs.sort((a, b) => b.receivedAtMs - a.receivedAtMs)
+    refs.sort(xDmMessageOrder)
     return opts.limit !== undefined && opts.limit > 0 ? refs.slice(0, opts.limit) : refs
   }
 
