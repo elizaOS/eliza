@@ -975,7 +975,11 @@ function unquoteYamlScalar(raw: string): string {
       return trimmed.slice(1, -1).replace(/''/g, "'");
     }
     if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
-      return trimmed.slice(1, -1);
+      return trimmed.slice(1, -1).replace(/\\(x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|.)/g, (whole, esc: string) => {
+        if (esc.length > 1) return String.fromCodePoint(Number.parseInt(esc.slice(1), 16));
+        const simple: Record<string, string> = { "0": "\0", a: "\x07", b: "\b", t: "\t", n: "\n", v: "\v", f: "\f", r: "\r", e: "\x1b", " ": " ", '"': '"', "/": "/", "\\": "\\", N: "\x85", _: "\xa0", L: "\u2028", P: "\u2029" };
+        return simple[esc] ?? whole;
+      });
     }
   }
   return trimmed;
