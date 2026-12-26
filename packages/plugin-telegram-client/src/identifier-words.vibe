@@ -1,0 +1,32 @@
+// spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"; spec/telegram/agent.md, "Only the owner's approval of the revision shown sends, and it sends exactly the proposed text to the proposed chat; an approval of anything else sends nothing"
+//
+// One reader for Telegram identifier words: the chat peer keys,
+// cursors, photo revisions, media ids, send keys, bot and
+// resolve names the client puts in query values, request bodies
+// and deep links. Every one matched exactly, so an identifier
+// named with edge padding asked the agent for a padded chat
+// that does not exist, a blank one was sent as an empty query
+// value or body field, and a respelled one (zero-width, NBSP,
+// bidi or control characters) was sent as-is for the far side
+// to strip or miss. Edge space/tab padding folds; case and
+// interior spelling are preserved (peer keys, revisions and
+// cursors are issued clean); blank reads as absent; a respelled
+// word is refused rather than cleaned into the clean
+// identifier, so it never aliases another chat, cursor, media
+// item or send. Message text, search queries, emoji, captions,
+// file names, callback data, web-app URLs, phone, sign-in code
+// and password keep their own handling and stay exact.
+const asciiPadding = /^[ \t]+|[ \t]+$/g
+// eslint-disable-next-line no-control-regex -- Telegram identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean identifier.
+const refusedIdentifierCharacter = /[\u0000-\u001f\u007f-\u009f\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readTelegramIdentifierWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const word = value.replace(asciiPadding, "")
+  if (word === "" || refusedIdentifierCharacter.test(word)) return undefined
+  return word
+}
+
+export function telegramIdentifierRefused(value: unknown): boolean {
+  return typeof value === "string" && value.replace(asciiPadding, "") !== "" && readTelegramIdentifierWord(value) === undefined
+}
