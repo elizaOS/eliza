@@ -58,7 +58,10 @@ export const configFieldSchema = z.object({
   unit: z.string().optional(),
   visible: visibilityCondition.optional(),
   autoEnableProvider: z.boolean().optional(),
-})
+}).refine(
+  (field) => field.min === undefined || field.max === undefined || field.min <= field.max,
+  { message: "min must not exceed max", path: ["min"] },
+)
 
 export type ConfigField = z.infer<typeof configFieldSchema>
 
