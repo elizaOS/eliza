@@ -93,7 +93,7 @@ function cue(text: string): AvailabilityCue {
   if (/\b(?:travel(?:ing|ling)?|out of town|away)\b/i.test(text)) return "TravelCue"
   if (/\b(?:pause|stop matching|take a break)\b/i.test(text)) return "PauseCue"
   if (/\b(?:busy|swamped|booked|unavailable)\b/i.test(text)) return "BusyCue"
-  if (/\b(?:open|available|resume|back)\b/i.test(text)) return "OpenCue"
+  if (/\b(?:open|available|resum(?:e|ed|es|ing)|back)\b/i.test(text)) return "OpenCue"
   return "NoCue"
 }
 
