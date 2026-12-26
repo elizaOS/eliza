@@ -1,0 +1,57 @@
+// spec/core/embeddingSpace.md, "Story: Keep stored vectors in their verified representation"
+import { assert, it } from "@effect/vitest"
+import { RuntimeEmbeddings } from "../src/runtime/embeddings.vibe"
+import { stringToUuid } from "../src/index.vibe"
+import type { Memory } from "../src/types/memory.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+it('Whitespace-only memory text gets no embedding and queues no generation request (spec/core/embeddingSpace.md, "Story: Keep stored vectors in their verified representation")', async () => {
+  let modelCalls = 0
+  let emitCalls = 0
+  const runtime = {
+    agentId: stringToUuid("embedding-whitespace-agent"),
+    logger: {
+      debug: () => {},
+      info: () => {},
+      warn: () => {},
+      error: () => {},
+    },
+    useModel: async () => {
+      modelCalls += 1
+      return [0.1, 0.2]
+    },
+    emitEvent: async () => {
+      emitCalls += 1
+    },
+    getCurrentRunId: () => "embedding-whitespace-run",
+    reportError: () => {},
+  }
+  const embeddings = new RuntimeEmbeddings(runtime as unknown as IAgentRuntime, {
+    resolveModelRegistrations: () => [],
+  })
+  const memoryWith = (text: string): Memory => ({
+    id: stringToUuid(`embedding-whitespace-${text.trim() || "blank"}`),
+    entityId: stringToUuid("embedding-whitespace-entity"),
+    roomId: stringToUuid("embedding-whitespace-room"),
+    content: { text },
+  })
+
+  let blankRejected = false
+  try {
+    await embeddings.addEmbeddingToMemory(memoryWith("   "))
+  } catch {
+    blankRejected = true
+  }
+  assert.strictEqual(blankRejected, true)
+  assert.strictEqual(modelCalls, 0)
+
+  await embeddings.queueEmbeddingGeneration(memoryWith(" \n\t "))
+  assert.strictEqual(emitCalls, 0)
+
+  const embedded = await embeddings.addEmbeddingToMemory(memoryWith("hello"))
+  assert.deepStrictEqual(embedded.embedding, [0.1, 0.2])
+  assert.strictEqual(modelCalls, 1)
+
+  await embeddings.queueEmbeddingGeneration(memoryWith("hello again"))
+  assert.strictEqual(emitCalls, 1)
+})
