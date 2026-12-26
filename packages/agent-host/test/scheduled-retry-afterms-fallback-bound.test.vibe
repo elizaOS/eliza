@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedRetryAfterMs } from "../src/schedule/scheduled-tasks.vibe"
+
+it("NaN delivery retry delay falls back to sixty seconds", () => {
+  assert.strictEqual(boundedRetryAfterMs(Number.NaN), 60_000)
+  assert.strictEqual(boundedRetryAfterMs(Number.POSITIVE_INFINITY), 60_000)
+  assert.strictEqual(boundedRetryAfterMs(5_000), 5_000)
+  assert.strictEqual(boundedRetryAfterMs(0), 1)
+  assert.strictEqual(boundedRetryAfterMs(1.2), 2)
+})
