@@ -404,6 +404,9 @@ async function runNativeChatDbJourney(): Promise<void> {
     if (!reader) return
     const rows = reader.fetchNewMessages(0, 50)
     assert.strictEqual(rows.length, 5)
+    assert.strictEqual(reader.fetchNewMessages(0, -1).length, 1)
+    assert.strictEqual(reader.fetchNewMessages(0, Number.NaN).length, 5)
+    assert.strictEqual(reader.fetchNewMessages(-10, 2).length, 2)
     assert.strictEqual(rows[0].text, "Hello from Alice")
     assert.strictEqual(rows[1].text, "Decoded from attributedBody!")
     assert.strictEqual(rows[1].replyToGuid, "guid-1")
