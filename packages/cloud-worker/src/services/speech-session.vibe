@@ -475,7 +475,7 @@ export function phaseLogOf(context: RouteContext, route: SpeechRoute): PhaseLog 
 effect function signedPhaseLog(context: RouteContext, route: "speech-consent" | "speech-session"): PhaseLog!!Deployment {
   const log = phaseLogOf(context, route)
   const entered = try Clock.currentTimeMillis
-  try notePhase(log, { phase: "speech_identity_rate", ms: Math.max(0, entered - context.now), outcome: "returned" })
+  try notePhase(log, { phase: "speech_identity_rate", ms: boundedPhaseMs(entered, context.now), outcome: "returned" })
   return log
 }
 
@@ -483,7 +483,7 @@ export effect function timedPhase<A, E, R>(log: PhaseLog, phase: SpeechPhase, wo
   const started = try Clock.currentTimeMillis
   return try onExit(work, effect (ended) => {
     const now = try Clock.currentTimeMillis
-    try notePhase(log, { phase, ms: Math.max(0, now - started), outcome: Exit.isSuccess(ended) ? "returned" : "threw" })
+    try notePhase(log, { phase, ms: boundedPhaseMs(now, started), outcome: Exit.isSuccess(ended) ? "returned" : "threw" })
   })
 }
 
@@ -1176,4 +1176,8 @@ export effect function stepSpeechSessionLifecycle(tx: Tx, key: string, event: Sp
     created_at: 0,
     updated_at: 0
   }))).state
+}
+
+export function boundedPhaseMs(later: number | undefined, earlier: number | undefined): number {
+  return typeof later === "number" && Number.isFinite(later) && typeof earlier === "number" && Number.isFinite(earlier) ? Math.max(0, later - earlier) : 0
 }
