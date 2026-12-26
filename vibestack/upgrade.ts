@@ -602,16 +602,16 @@ function detectMode(root: string): VibestackMode {
   return hasExistingCode ? "typescript" : "vibelang";
 }
 
-function updatePostinstall(scripts: Record<string, string>): { changed: boolean; value: string } {
+export function updatePostinstall(scripts: Record<string, string>): { changed: boolean; value: string } {
   if (scripts["pnpm:devPreinstall"]?.includes("skill-links")) {
     return { changed: false, value: scripts.postinstall ?? "" };
   }
   const current = scripts.postinstall ?? "";
-  if (current === "vibestack link" || /(?:^| && )vibestack link(?:$| && )/.test(current)) {
+  if (/(?:^|&&|;|\|\|)\s*vibestack link\s*(?:$|&&|;|\|\|)/.test(current)) {
     return { changed: false, value: current };
   }
-  if (/^spec init(?:$| && )/.test(current)) {
-    return { changed: true, value: current.replace(/^spec init/, "vibestack link") };
+  if (/^\s*spec init\s*(?:$|&&|;|\|\|)/.test(current)) {
+    return { changed: true, value: current.replace(/^\s*spec init/, "vibestack link") };
   }
   return { changed: true, value: current ? `${current} && vibestack link` : "vibestack link" };
 }
