@@ -19,8 +19,8 @@ export type ReminderWriteOutcome =
 export function refusalReason(status: number, error: string): ReminderRefusalReason {
   if (status === 409) return conflicts[error] ?? "stale"
   if (status === 404) return "missing"
-  if (status === 400) return "invalid"
-  return status === 503 ? "unavailable" : "refused"
+  if (status === 400 || status === 422) return "invalid"
+  return status === 502 || status === 503 || status === 504 ? "unavailable" : "refused"
 }
 
 const unanswered = (cause: unknown) => new RemindersUnanswered({ cause })

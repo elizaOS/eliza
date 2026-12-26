@@ -1,0 +1,14 @@
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"
+import { assert, it } from "@effect/vitest"
+import { refusalReason } from "../src/client.vibe"
+
+it("a validation refusal is invalid and a gateway failure is unavailable", () => {
+  assert.strictEqual(refusalReason(400, "invalid_reminder_due_date"), "invalid")
+  assert.strictEqual(refusalReason(422, "invalid_reminder_due_date"), "invalid")
+  assert.strictEqual(refusalReason(502, "bad_gateway"), "unavailable")
+  assert.strictEqual(refusalReason(503, "reminders_unavailable"), "unavailable")
+  assert.strictEqual(refusalReason(504, "gateway_timeout"), "unavailable")
+  assert.strictEqual(refusalReason(500, "unexpected"), "refused")
+  assert.strictEqual(refusalReason(404, "reminder_not_found"), "missing")
+  assert.strictEqual(refusalReason(409, "reminder_revision_changed"), "stale")
+})
