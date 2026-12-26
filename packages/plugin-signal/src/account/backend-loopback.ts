@@ -432,7 +432,7 @@ function decodeBridgeChat(raw: unknown, state: LoopbackState): SignalChat | unde
     ...chatAccess(overlay, kind, remote),
     disappearingSeconds: overlay?.disappearingSeconds ?? asDisappearingTimer(readNum(rec, "disappearingSeconds")),
     isMember: readBool(rec, "isMember") ?? true,
-    isAdmin: readBool(rec, "isAdmin") ?? (kind === "GroupV2"),
+    isAdmin: readBool(rec, "isAdmin") ?? false,
     adminOnly: readBool(rec, "adminOnly") ?? false,
     ...(description === undefined || description === "" ? {} : { description }),
     ...(inviteLink === undefined || inviteLink === "" ? {} : { inviteLink }),
@@ -919,7 +919,7 @@ function loopbackChatListMethods(ctx: LoopbackCtx): Pick<
         ...chatAccess(state.chatOverlays.get(wireId), kind),
         disappearingSeconds: state.privacy.defaultDisappearingSeconds,
         isMember: true,
-        isAdmin: kind === "GroupV2",
+        isAdmin: false,
         adminOnly: false,
       }
       state.chats.set(wireId, created)
