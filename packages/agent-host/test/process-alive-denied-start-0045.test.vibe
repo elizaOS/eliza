@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { processAlive } from "../src/host/process-owner.vibe"
+
+it("a live process whose start cannot be read is not pronounced gone", () => {
+  const stat = `1 (node) S ${"0 ".repeat(18)}123`
+  const denied = Object.assign(new Error("denied"), { code: "EACCES" })
+  const refused = Object.assign(new Error("refused"), { code: "EPERM" })
+  assert.strictEqual(processAlive(4242, "999", {
+    selfPid: 1,
+    signal: () => { throw refused },
+    readStat: (pid) => {
+      if (pid === 1) return stat
+      throw denied
+    },
+  }), true)
+})

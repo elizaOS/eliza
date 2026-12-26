@@ -44,19 +44,17 @@ module node {
     const signal = probes?.signal ?? defaultSignal
     const readStat = probes?.readStat ?? defaultReadStat
     const selfPid = probes?.selfPid ?? process.pid
-    let otherOwner = false
     try {
       signal(pid)
     } catch (error) {
       if (isError(error, "ESRCH")) return false
       if (!isError(error, "EPERM")) throw error
-      otherOwner = true
     }
     if (start === undefined) return true
     if (readProcessStart(selfPid, readStat).kind !== "start") return true
     const seen = readProcessStart(pid, readStat)
     if (seen.kind === "gone") return false
-    if (seen.kind === "denied") return !otherOwner
+    if (seen.kind === "denied") return true
     return seen.value === start
   }
 
