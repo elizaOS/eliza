@@ -82,9 +82,10 @@ export function resolveProviderContextGate(
     || (explicit?.allOf?.length ?? 0) > 0
     || (explicit?.noneOf?.length ?? 0) > 0
 
+  const declaredContexts = (provider.contexts ?? []).filter((context) => Boolean(context))
   if (explicit && declaresContextTerms) {
     return {
-      contexts: explicit.contexts,
+      contexts: explicit.contexts ?? (declaredContexts.length > 0 ? declaredContexts : undefined),
       anyOf: explicit.anyOf,
       allOf: explicit.allOf,
       noneOf: explicit.noneOf,
