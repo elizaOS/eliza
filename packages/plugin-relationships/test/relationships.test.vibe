@@ -154,3 +154,32 @@ it.effect(`Serialize concurrent database graph mutations so neither update is lo
     assert.strictEqual(snap.revision, 2)
   })
 })
+
+it.effect(`Report relationships unavailable instead of throwing when stored graph is corrupt (spec/relationships/index.md, "RELATIONSHIPS manages non-identity graph nodes and edges and RELATIONSHIPS_CONTEXT summarizes them")`, effect () => {
+  const adapter: GraphCacheAdapter = {
+    getCaches: <T,>(keys: string[]) =>
+      Promise.resolve(new Map(keys.map((k) => [k, { broken: true } as T]))),
+    setCaches: <T,>(_entries: Array<{ key: string; value: T }>) => Promise.resolve(true),
+  }
+  const runtime = Object.assign(Object.create(null) as object, {
+    agentId: AGENT_ID,
+    adapter,
+    getSetting: (key: string) => (key === "ELIZA_TENANT_ID" ? "workspace-corrupt" : null),
+  }) as IAgentRuntime
+  const service = new RelationshipsService(runtime)
+  void service
+  const msg: Memory = { entityId: ENTITY_ID, roomId: ROOM_ID, content: { text: "list relationships" } }
+  try tryPromise(async () => {
+    const listed = await relationshipsAction.handler(runtime, msg, undefined, {
+      parameters: { action: "list_relationships" },
+    })
+    const resolved = await relationshipsAction.handler(runtime, msg, undefined, {
+      parameters: { action: "resolve_identity", identitySource: "email", identityValue: "ada@example.com" },
+    })
+    const context = await relationshipsContextProvider.get(runtime, msg, { values: {}, data: {}, text: "" })
+    assert.strictEqual(listed?.success, false)
+    assert.strictEqual(resolved?.success, false)
+    assert.strictEqual(context.text, "")
+    assert.strictEqual(context.data?.unavailable, true)
+  })
+})
