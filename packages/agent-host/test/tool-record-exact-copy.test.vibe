@@ -1,0 +1,23 @@
+// spec/agent/conversation/conversations.md, "Redacting replaces the message and every exact copy of its text in its conversation with a fixed notice"
+import { assert, it } from "@effect/vitest"
+import { scrubToolRecord, toolRecordHolds } from "../src/conversation/tool-record.vibe"
+
+function recordWith(content: string) {
+  return {
+    steps: [],
+    more: 0,
+    transcript: [{ content: null, toolCalls: [], toolResults: [{ toolCallId: "call-1", name: "lookup", content }] }],
+  }
+}
+
+it("Redaction finds an exact copy whose whitespace is not normalized (spec/agent/conversation/conversations.md, \"Redacting replaces the message and every exact copy of its text in its conversation with a fixed notice\")", () => {
+  for (const text of ["secret\ncode 1234", "secret  code 1234"]) {
+    const record = recordWith(`result: ${text} end`)
+    assert.strictEqual(toolRecordHolds(record, text), true, JSON.stringify(text))
+    const scrubbed = scrubToolRecord(record, text, "[Private information removed]")
+    const content = scrubbed?.transcript?.[0]?.toolResults[0]?.content ?? ""
+    assert.strictEqual(content, "result: [Private information removed] end")
+  }
+  const plain = recordWith("result: secret code 1234 end")
+  assert.strictEqual(toolRecordHolds(plain, "secret\ncode 1234"), true)
+})

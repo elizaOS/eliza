@@ -102,8 +102,16 @@ const cutCue = (text: string) => text.length > maxCueLength ? truncateWellFormed
 const cutCopy = (value: string, said: string) =>
   (value.length <= maxRecordedValueChars && value.endsWith("\u2026") && said.startsWith(value.slice(0, -1)))
   || (said.length > maxRecordedValueChars && value === cutNested(said))
-const copies = (value: string, text: string) => plainOf(text) !== "" && (value.includes(plainOf(text)) || cutCopy(value, plainOf(text)))
-const withoutCopies = (value: string, text: string, notice: string) => cutCopy(value, plainOf(text)) ? notice : value.replaceAll(plainOf(text), notice)
+const copies = (value: string, text: string) =>
+  plainOf(text) !== "" && (value.includes(text) || value.includes(plainOf(text)) || cutCopy(value, plainOf(text)))
+const escapePattern = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")
+function withoutCopies(value: string, text: string, notice: string): string {
+  const plain = plainOf(text)
+  if (plain === "") return value
+  if (cutCopy(value, plain)) return notice
+  const forms = text === plain ? [plain] : [text, plain].sort((a, b) => b.length - a.length)
+  return value.replace(new RegExp(forms.map(escapePattern).join("|"), "gu"), () => notice)
+}
 const formOf = (value: RecordedScalar) => typeof value === "string" ? value : JSON.stringify(value)
 
 function bounded(value: unknown, depth: number, budget: { left: number }, normalizeText: boolean): RecordedValue | undefined {
