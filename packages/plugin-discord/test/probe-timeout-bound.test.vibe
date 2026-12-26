@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedProbeTimeoutMs } from "../src/native.vibe"
+
+it("NaN probe timeout falls back to a bounded deadline", () => {
+  assert.strictEqual(boundedProbeTimeoutMs(Number.NaN), 10_000)
+  assert.strictEqual(boundedProbeTimeoutMs(Number.POSITIVE_INFINITY), 10_000)
+  assert.strictEqual(boundedProbeTimeoutMs(50), 100)
+  assert.strictEqual(boundedProbeTimeoutMs(5_000), 5_000)
+})
