@@ -1,0 +1,11 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseDurationMsOrThrow } from "../src/utils/duration.vibe"
+
+it("reads a duration written with a leading decimal point", () => {
+  assert.strictEqual(parseDurationMsOrThrow(".5s"), 500)
+  assert.strictEqual(parseDurationMsOrThrow(".25m"), 15000)
+  assert.strictEqual(parseDurationMsOrThrow("0.5s"), 500)
+  assert.throws(() => parseDurationMsOrThrow("."))
+  assert.throws(() => parseDurationMsOrThrow("s"))
+})
