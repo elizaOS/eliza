@@ -82,18 +82,18 @@ const RECORDING_CONTROL_KIND: Readonly<Record<CameraRecordingControl, RecordingC
 
 schema Resolution { width: number; height: number }
 schema CaptureAspect = "4:3" | "16:9"
-schema Device {
-  deviceId: string
-  label: string
-  direction: "front" | "back" | "external"
-  hasFlash: boolean
-  hasZoom: boolean
-  maxZoom: number
-  supportedResolutions: Resolution[]
-  supportedFrameRates: number[]
-  supportedCaptureAspectRatios?: CaptureAspect[]
-}
-schema Devices { devices: Device[] }
+const Device = Schema.Struct({
+  deviceId: Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== "")),
+  label: Schema.String,
+  direction: Schema.Literals(["front", "back", "external"]),
+  hasFlash: Schema.Boolean,
+  hasZoom: Schema.Boolean,
+  maxZoom: Schema.Number.check(Schema.makeFilter((value: number) => Number.isFinite(value) && value > 0)),
+  supportedResolutions: Schema.Array(Resolution),
+  supportedFrameRates: Schema.Array(Schema.Number.check(Schema.makeFilter((value: number) => Number.isFinite(value) && value > 0))),
+  supportedCaptureAspectRatios: Schema.optionalKey(Schema.Array(Schema.Literals(["4:3", "16:9"]))),
+})
+const Devices = Schema.Struct({ devices: Schema.Array(Device) })
 schema Preview {
   width: number
   height: number
