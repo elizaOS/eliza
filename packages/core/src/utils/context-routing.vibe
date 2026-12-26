@@ -3,6 +3,7 @@ import type { Action, AgentContext, Provider } from "../types/components.vibe"
 import type { Memory } from "../types/memory.vibe"
 import type { Content, ContentValue } from "../types/primitives.vibe"
 import type { State } from "../types/state.vibe"
+import { expandContextAliases, normalizeContextId } from "../runtime/context-normalization.vibe"
 import { resolveActionContexts, resolveProviderContexts } from "./context-catalog.vibe"
 
 export const AVAILABLE_CONTEXTS_STATE_KEY = "availableContexts"
@@ -19,8 +20,12 @@ export interface ContextRoutingDecision {
 
 function normalizeContext(value: unknown): AgentContext | undefined {
   if (typeof value !== "string") return undefined
-  const trimmed = value.trim().toLowerCase()
-  return trimmed ? (trimmed as AgentContext) : undefined
+  const normalized = normalizeContextId(value).replace(/^_+|_+$/g, "")
+  return normalized ? (normalized as AgentContext) : undefined
+}
+
+function expandContexts(contexts: readonly AgentContext[]): AgentContext[] {
+  return [...new Set(contexts.flatMap((context) => expandContextAliases(context)))]
 }
 
 function dedupeStringValues(values: string[]): string[] {
@@ -59,25 +64,29 @@ function parseDelimitedList(value: unknown): string[] {
 }
 
 export function parseContextList(value: unknown): AgentContext[] {
-  return parseDelimitedList(value)
-    .map((context) => normalizeContext(context))
-    .filter((context): context is AgentContext => Boolean(context))
+  return expandContexts(
+    parseDelimitedList(value)
+      .map((context) => normalizeContext(context))
+      .filter((context): context is AgentContext => Boolean(context)),
+  )
 }
 
 export function isPageScopedRoutingContext(context: unknown): boolean {
   if (typeof context !== "string") return false
-  const normalized = context.trim().toLowerCase()
-  return normalized === "page" || normalized.startsWith("page-")
+  const normalized = normalizeContext(context)
+  return normalized === "page" || (normalized?.startsWith("page_") ?? false)
 }
 
 function normalizeRoutingContexts(
   contexts: readonly unknown[] | undefined,
 ): AgentContext[] {
-  return dedupeStringValues(
-    (contexts ?? []).flatMap((context) => typeof context === "string" ? context.split(LIST_SPLIT_RE) : []),
+  return expandContexts(
+    dedupeStringValues(
+      (contexts ?? []).flatMap((context) => typeof context === "string" ? context.split(LIST_SPLIT_RE) : []),
+    )
+      .map((context) => normalizeContext(context))
+      .filter((context): context is AgentContext => Boolean(context)),
   )
-    .map((context) => normalizeContext(context))
-    .filter((context): context is AgentContext => Boolean(context))
 }
 
 export function getExplicitRoutingContexts(
@@ -124,7 +133,9 @@ export function parseContextRoutingMetadata(
 
   const value = raw as Record<string, unknown>
   const primaryContext = normalizeContext(value.primaryContext)
-  const secondaryContexts = parseContextList(value.secondaryContexts)
+  const secondaryContexts = parseContextList(value.secondaryContexts).filter(
+    (context) => context !== primaryContext,
+  )
 
   return {
     primaryContext,
@@ -167,15 +178,11 @@ export function mergeContextRouting(
   ) {
     losingPrimaries.push(stateRouting.primaryContext)
   }
-  const mergedSecondary = dedupeStringValues([
+  const mergedSecondary = normalizeRoutingContexts([
     ...(stateRouting.secondaryContexts || []),
     ...(messageRouting.secondaryContexts || []),
     ...losingPrimaries,
-  ]) as AgentContext[]
-
-  if (primaryContext && !mergedSecondary.includes(primaryContext)) {
-    mergedSecondary.unshift(primaryContext)
-  }
+  ]).filter((context) => context !== primaryContext)
 
   return {
     primaryContext,
@@ -189,7 +196,7 @@ export function getActiveRoutingContexts(
   const contextSet = new Set<string>()
   const primary = normalizeContext(routing.primaryContext)
   if (primary) {
-    contextSet.add(primary)
+    for (const context of expandContexts([primary])) contextSet.add(context)
   }
   for (const context of normalizeRoutingContexts(routing.secondaryContexts)) {
     contextSet.add(context)
@@ -264,11 +271,15 @@ export function setContextRoutingMetadata(
   }
 
   const routingMetadata: Record<string, ContentValue> = {}
-  if (routing.primaryContext) {
-    routingMetadata.primaryContext = routing.primaryContext
+  const primaryContext = normalizeContext(routing.primaryContext)
+  if (primaryContext) {
+    routingMetadata.primaryContext = primaryContext
   }
-  if (routing.secondaryContexts) {
-    routingMetadata.secondaryContexts = [...routing.secondaryContexts]
+  const secondaryContexts = normalizeRoutingContexts(routing.secondaryContexts).filter(
+    (context) => context !== primaryContext,
+  )
+  if (secondaryContexts.length > 0) {
+    routingMetadata.secondaryContexts = secondaryContexts
   }
 
   message.content = {
@@ -289,7 +300,7 @@ export function deriveAvailableContexts(
     for (const context of resolveActionContexts(action)) {
       const normalized = normalizeContext(context)
       if (normalized) {
-        contextSet.add(normalized)
+        for (const expanded of expandContexts([normalized])) contextSet.add(expanded)
       }
     }
   }
@@ -297,7 +308,7 @@ export function deriveAvailableContexts(
     for (const context of resolveProviderContexts(provider)) {
       const normalized = normalizeContext(context)
       if (normalized) {
-        contextSet.add(normalized)
+        for (const expanded of expandContexts([normalized])) contextSet.add(expanded)
       }
     }
   }

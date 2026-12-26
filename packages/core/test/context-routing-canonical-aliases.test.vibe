@@ -1,0 +1,64 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  getActiveRoutingContexts,
+  isPageScopedRoutingContext,
+  mergeContextRouting,
+  parseContextList,
+  parseContextRoutingMetadata,
+  setContextRoutingMetadata,
+  shouldIncludeByContext,
+} from "../src/utils/context-routing.vibe"
+import type { Memory } from "../src/types/memory.vibe"
+
+describe("context routing canonical ids and aliases", () => {
+  it("canonicalizes spaced and hyphenated context ids", () => {
+    assert.deepStrictEqual(parseContextList(["Social Posting", "social-posting"]), [
+      "social_posting",
+    ])
+    assert.isTrue(shouldIncludeByContext(["social_posting"], ["social posting"]))
+    assert.isTrue(isPageScopedRoutingContext("page-home"))
+    assert.isTrue(isPageScopedRoutingContext("page_home"))
+  })
+
+  it("expands routing aliases on both declared and active sides", () => {
+    assert.deepStrictEqual(parseContextList(["money"]), ["finance", "wallet", "crypto"])
+    assert.isTrue(shouldIncludeByContext(["wallet"], ["money"]))
+    assert.isTrue(shouldIncludeByContext(["money"], ["finance"]))
+    assert.deepStrictEqual(
+      getActiveRoutingContexts({ primaryContext: "web3" as never }),
+      ["crypto", "wallet", "finance", "general"],
+    )
+  })
+
+  it("keeps the primary context out of secondary contexts", () => {
+    assert.deepStrictEqual(
+      parseContextRoutingMetadata({
+        primaryContext: " Wallet ",
+        secondaryContexts: ["wallet", "money"],
+      }),
+      { primaryContext: "wallet", secondaryContexts: ["finance", "crypto"] },
+    )
+    const message = {
+      content: { text: "hi", metadata: { __responseContext: { primaryContext: "wallet" } } },
+    } as unknown as Memory
+    const merged = mergeContextRouting(
+      { values: { __contextRouting: { primaryContext: "finance", secondaryContexts: ["wallet"] } } } as never,
+      message,
+    )
+    assert.strictEqual(merged.primaryContext, "wallet")
+    assert.deepStrictEqual(merged.secondaryContexts, ["finance"])
+  })
+
+  it("writes only canonical routing metadata", () => {
+    const message = { content: { text: "hi", metadata: {} } } as unknown as Memory
+    setContextRoutingMetadata(message, {
+      primaryContext: " Social Posting " as never,
+      secondaryContexts: ["social-posting", "money", " ", "wallet"] as never,
+    })
+    assert.deepStrictEqual(message.content.metadata?.__responseContext, {
+      primaryContext: "social_posting",
+      secondaryContexts: ["finance", "wallet", "crypto"],
+    })
+  })
+})
