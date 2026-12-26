@@ -53,9 +53,11 @@ module zones {
   export function nextAlarmAt(hour: number, minute: number, daysMask: number, now: number, timeZone: string): number {
     try {
       const today = civilParts(now, timeZone)
+      // daysMask is produced internally as weekday bits; stray high bits are ignored and a malformed (negative/NaN/fractional) mask arms a one-shot alarm rather than a guessed repeat.
+      const repeatMask = Number.isSafeInteger(daysMask) && daysMask > 0 ? daysMask & 127 : 0
       for (let offset = 0; offset <= 8; offset += 1) {
         const date = new Date(Date.UTC(today.year, today.month - 1, today.day + offset))
-        if (daysMask !== 0 && (daysMask & (1 << date.getUTCDay())) === 0) continue
+        if (repeatMask !== 0 && (repeatMask & (1 << date.getUTCDay())) === 0) continue
         for (const at of wallInstants(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate(), hour, minute, timeZone)) {
           if (at > now) return at
         }
