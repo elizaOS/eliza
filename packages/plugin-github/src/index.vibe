@@ -319,6 +319,8 @@ export effect function githubChange(runtime: IAgentRuntime, message: Memory, inp
   }
   const receipt = try Schema.decodeUnknownEffect(MutationReceipt)(observed)
   if (receipt.id <= 0) return { outcome: failed("GitHub did not return a mutation receipt.") }
+  const expectedNumber = op.tag === "AssignIssue" || op.tag === "CloseIssue" || op.tag === "ReopenIssue" ? op.issue : undefined
+  if (expectedNumber !== undefined && receipt.number !== expectedNumber) return { outcome: failed("GitHub returned a receipt for a different issue.") }
   const accepted = try journal.observe(proposal, { tag: "GitHubSuccess", providerReceipt: String(receipt.id) }, by)
   const assigned = receipt.assignees?.map(user => user.login) ?? []
   const link = receipt.html_url === undefined ? "" : ` ${receipt.html_url}`
