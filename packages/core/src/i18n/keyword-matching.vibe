@@ -1,53 +1,212 @@
 // spec/core/protocols.md, "Story: Match catalog keywords without changing their authored identity or order"
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
-import { escapeRegExp } from "../utils/string-boundaries.vibe"
+
+const MAX_KEYWORD_LIST = 8192
+const MAX_KEYWORD_TERM_LENGTH = 4096
+const MAX_KEYWORD_TEXT_LENGTH = 1_048_576
+
+// Characters that render as nothing and carry no joining semantics: a keyword
+// split by one is still the same keyword, and a term made only of them names
+// nothing. Zero-width joiner/non-joiner are kept: they are orthographic in
+// several scripts, so folding them would respell the word.
+const INVISIBLE_FORMAT =
+  /[\u0000-\u0008\u000e-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u3164\uffa0\ufe00-\ufe0f\ufeff\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}]/gu
+// Typographic spellings of the same punctuation a catalog or model emits.
+const APOSTROPHE_VARIANTS = /[\u2018\u2019\u02bc\u2032]/g
+const DASH_VARIANTS = /[\u2010\u2011\u2012\u2013\u2014\u2015\u2212]/g
+const VISIBLE_CHARACTER = /[\p{L}\p{N}\p{P}\p{S}]/u
+const WORD_CHARACTER = /[\p{L}\p{N}\p{M}_]/u
+const TOKEN_SYMBOL = /[\p{P}\p{Sc}\p{Sm}\p{Sk}]/u
+// Scripts written without spaces between words: a keyword in one of these is
+// found inside a run of text, not only between boundaries.
+const NO_SPACE_SCRIPT =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u
 
 export function normalizeKeywordMatchText(value: string): string {
-  return value.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim()
+  if (typeof value !== "string" || value.length > MAX_KEYWORD_TEXT_LENGTH) {
+    return ""
+  }
+  const normalized = value
+    .normalize("NFKC")
+    .toLowerCase()
+    // Final sigma is the positional spelling of sigma, not another letter.
+    .replace(/\u03c2/g, "\u03c3")
+    .replace(INVISIBLE_FORMAT, "")
+    .replace(APOSTROPHE_VARIANTS, "'")
+    .replace(DASH_VARIANTS, "-")
+    .replace(/\s+/g, " ")
+    .trim()
+  return VISIBLE_CHARACTER.test(normalized) ? normalized : ""
 }
 
-function usesAsciiWordBoundaries(term: string): boolean {
-  return /^[a-z0-9][a-z0-9' -]*$/i.test(term)
+function snapshotList(value: unknown): unknown[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  let length: number
+  try {
+    length = value.length
+  } catch {
+    return undefined
+  }
+  if (!Number.isSafeInteger(length) || length < 0 || length > MAX_KEYWORD_LIST) {
+    return undefined
+  }
+  const snapshot: unknown[] = []
+  for (let index = 0; index < length; index += 1) {
+    try {
+      snapshot.push(value[index])
+    } catch {
+      snapshot.push(undefined)
+    }
+  }
+  return snapshot
+}
+
+interface KeywordTermEntry {
+  term: string
+  normalized: string
+}
+
+// One reader for every keyword list: whole lists only (a bare string is not
+// a list of one-letter keywords), each element read once, malformed or
+// blank-rendering terms name no keyword, and one keyword prepared once
+// however its case or padding is spelled, keeping the first authored
+// identity and order.
+function readKeywordTerms(value: unknown): KeywordTermEntry[] {
+  const list = snapshotList(value)
+  if (!list) return []
+  const seen = new Set<string>()
+  const entries: KeywordTermEntry[] = []
+  for (const term of list) {
+    if (typeof term !== "string" || term.length > MAX_KEYWORD_TERM_LENGTH) {
+      continue
+    }
+    const normalized = normalizeKeywordMatchText(term)
+    if (!normalized || seen.has(normalized)) continue
+    seen.add(normalized)
+    entries.push({ term, normalized })
+  }
+  return entries
+}
+
+function readKeywordTexts(value: unknown): string[] {
+  const list = snapshotList(value)
+  if (!list) return []
+  const texts: string[] = []
+  for (const text of list) {
+    if (typeof text !== "string" || text.length > MAX_KEYWORD_TEXT_LENGTH) {
+      continue
+    }
+    const normalized = normalizeKeywordMatchText(text)
+    if (normalized) texts.push(normalized)
+  }
+  return texts
 }
 
 export function splitKeywordDoc(value: string | undefined): string[] {
-  if (!value) {
+  if (typeof value !== "string" || value.length > MAX_KEYWORD_TEXT_LENGTH) {
     return []
   }
-
   const seen = new Set<string>()
   const terms: string[] = []
-  for (const entry of value.split(/\n+/)) {
+  for (const entry of value.split(/[\r\n\u2028\u2029]+/)) {
     const trimmed = entry.trim()
-    if (!trimmed) {
-      continue
-    }
+    if (!trimmed || trimmed.length > MAX_KEYWORD_TERM_LENGTH) continue
     const key = normalizeKeywordMatchText(trimmed)
-    if (seen.has(key)) {
-      continue
-    }
+    if (!key || seen.has(key)) continue
     seen.add(key)
     terms.push(trimmed)
+    if (terms.length > MAX_KEYWORD_LIST) return []
   }
   return terms
 }
 
-function compileKeywordTerm(term: string): (normalizedText: string) => boolean {
-  const normalizedTerm = normalizeKeywordMatchText(term)
-  if (!normalizedTerm) {
-    return () => false
-  }
+function characterBefore(text: string, index: number): string {
+  if (index <= 0) return ""
+  const start =
+    index > 1 &&
+    text.charCodeAt(index - 1) >= 0xdc00 &&
+    text.charCodeAt(index - 1) <= 0xdfff &&
+    text.charCodeAt(index - 2) >= 0xd800 &&
+    text.charCodeAt(index - 2) <= 0xdbff
+      ? index - 2
+      : index - 1
+  return text.slice(start, index)
+}
 
-  if (usesAsciiWordBoundaries(normalizedTerm)) {
-    const trailingBoundary = /[a-z0-9]$/i.test(normalizedTerm) ? "\\b" : "(?![a-z0-9_])"
-    const pattern = new RegExp(`\\b${escapeRegExp(normalizedTerm)}${trailingBoundary}`, "i")
-    return (normalizedText) => pattern.test(normalizedText)
+function characterAfter(text: string, index: number): string {
+  if (index >= text.length) return ""
+  const codePoint = text.codePointAt(index)
+  return codePoint === undefined ? "" : String.fromCodePoint(codePoint)
+}
+
+function firstCharacter(term: string): string {
+  const codePoint = term.codePointAt(0)
+  return codePoint === undefined ? "" : String.fromCodePoint(codePoint)
+}
+
+function lastCharacter(term: string): string {
+  return characterBefore(term, term.length)
+}
+
+// A keyword matches as a whole term: a neighbouring letter, digit, mark or
+// underscore extends the term, as does a word character glued to a token
+// symbol edge (`asp.net`, `rockin's`, `c++17`) or the same symbol repeated
+// (`##tag`, `c+++`). A symbol that is not part of a token, such as an emoji,
+// may sit against a word, and no-space scripts match inside a run of text.
+function neighbourExtendsTerm(neighbour: string, edge: string): boolean {
+  if (!neighbour || !edge) return false
+  if (neighbour === edge && TOKEN_SYMBOL.test(edge)) return true
+  if (!WORD_CHARACTER.test(neighbour)) return false
+  if (WORD_CHARACTER.test(edge)) {
+    return !NO_SPACE_SCRIPT.test(neighbour) && !NO_SPACE_SCRIPT.test(edge)
   }
-  return (normalizedText) => normalizedText.includes(normalizedTerm)
+  return TOKEN_SYMBOL.test(edge)
+}
+
+function normalizedTextIncludesTerm(
+  normalizedText: string,
+  normalizedTerm: string,
+): boolean {
+  const first = firstCharacter(normalizedTerm)
+  const last = lastCharacter(normalizedTerm)
+  let from = 0
+  for (;;) {
+    const index = normalizedText.indexOf(normalizedTerm, from)
+    if (index < 0) return false
+    const end = index + normalizedTerm.length
+    if (
+      !neighbourExtendsTerm(characterBefore(normalizedText, index), first) &&
+      !neighbourExtendsTerm(characterAfter(normalizedText, end), last)
+    ) {
+      return true
+    }
+    from = index + 1
+  }
+}
+
+function compileKeywordTerm(
+  normalizedTerm: string,
+): (normalizedText: string) => boolean {
+  return (text) => {
+    const normalizedText = normalizeKeywordMatchText(text)
+    return (
+      normalizedText !== "" &&
+      normalizedTextIncludesTerm(normalizedText, normalizedTerm)
+    )
+  }
 }
 
 export function textIncludesKeywordTerm(text: string, term: string): boolean {
-  return compileKeywordTerm(term)(normalizeKeywordMatchText(text))
+  if (typeof term !== "string" || term.length > MAX_KEYWORD_TERM_LENGTH) {
+    return false
+  }
+  const normalizedTerm = normalizeKeywordMatchText(term)
+  if (!normalizedTerm) return false
+  const normalizedText = normalizeKeywordMatchText(text)
+  return (
+    normalizedText !== "" &&
+    normalizedTextIncludesTerm(normalizedText, normalizedTerm)
+  )
 }
 
 export interface PreparedKeywordTerm {
@@ -58,36 +217,89 @@ export interface PreparedKeywordTerm {
 export function prepareKeywordTerms(
   terms: readonly string[],
 ): PreparedKeywordTerm[] {
+  return readKeywordTerms(terms).map(({ term, normalized }) => ({
+    term,
+    matches: compileKeywordTerm(normalized),
+  }))
+}
+
+interface PreparedEntry {
+  term: string
+  normalized: string
+  matches: (normalizedText: string) => boolean
+}
+
+// Prepared entries are read once into a snapshot, so an accessor cannot
+// present one term or predicate to validation and another to matching, and
+// one keyword is matched once however it was spelled.
+function readPreparedTerms(value: unknown): PreparedEntry[] {
+  const list = snapshotList(value)
+  if (!list) return []
   const seen = new Set<string>()
-  const prepared: PreparedKeywordTerm[] = []
-  for (const term of terms) {
-    if (seen.has(term)) continue
-    seen.add(term)
-    prepared.push({ term, matches: compileKeywordTerm(term) })
+  const entries: PreparedEntry[] = []
+  for (const entry of list) {
+    if (!entry || (typeof entry !== "object" && typeof entry !== "function")) {
+      continue
+    }
+    let term: unknown
+    let matches: unknown
+    try {
+      term = (entry as PreparedKeywordTerm).term
+      matches = (entry as PreparedKeywordTerm).matches
+    } catch {
+      continue
+    }
+    if (
+      typeof term !== "string" ||
+      term.length > MAX_KEYWORD_TERM_LENGTH ||
+      typeof matches !== "function"
+    ) {
+      continue
+    }
+    const normalized = normalizeKeywordMatchText(term)
+    if (!normalized || seen.has(normalized)) continue
+    seen.add(normalized)
+    entries.push({
+      term,
+      normalized,
+      matches: matches as (normalizedText: string) => boolean,
+    })
   }
-  return prepared
+  return entries
+}
+
+function entryMatches(entry: PreparedEntry, normalizedText: string): boolean {
+  try {
+    return entry.matches(normalizedText) === true
+  } catch {
+    entry.matches = () => false
+    return false
+  }
 }
 
 export function collectPreparedKeywordTermMatches(
   texts: readonly string[],
   prepared: readonly PreparedKeywordTerm[],
 ): Set<string> {
-  const matches = new Set<string>()
-  if (texts.length === 0 || prepared.length === 0) return matches
-  let remaining = prepared
-  for (const text of texts) {
+  const entries = readPreparedTerms(prepared)
+  const matched = new Set<string>()
+  let remaining = entries
+  for (const normalizedText of readKeywordTexts(texts)) {
     if (remaining.length === 0) break
-    const normalizedText = normalizeKeywordMatchText(text)
-    if (!normalizedText) continue
-    const unmatched: PreparedKeywordTerm[] = []
+    const unmatched: PreparedEntry[] = []
     for (const entry of remaining) {
-      if (entry.matches(normalizedText)) {
-        matches.add(entry.term)
+      if (entryMatches(entry, normalizedText)) {
+        matched.add(entry.normalized)
       } else {
         unmatched.push(entry)
       }
     }
     remaining = unmatched
+  }
+  // Authored order, not the order texts happened to mention them in.
+  const matches = new Set<string>()
+  for (const entry of entries) {
+    if (matched.has(entry.normalized)) matches.add(entry.term)
   }
   return matches
 }
@@ -105,22 +317,27 @@ export function findKeywordTermMatch(
 ): string | undefined {
   const normalizedText = normalizeKeywordMatchText(text)
   if (!normalizedText) return undefined
-  const sorted = terms
-    .map((term) => ({ term, normalizedLength: normalizeKeywordMatchText(term).length }))
-    .sort((left, right) => right.normalizedLength - left.normalizedLength)
-  return sorted.find(({ term }) => compileKeywordTerm(term)(normalizedText))?.term
+  const ranked = readKeywordTerms(terms)
+    .map((entry, index) => ({ ...entry, index }))
+    .sort(
+      (left, right) =>
+        right.normalized.length - left.normalized.length ||
+        left.index - right.index,
+    )
+  return ranked.find(({ normalized }) =>
+    normalizedTextIncludesTerm(normalizedText, normalized),
+  )?.term
 }
 
 export function hasPreparedKeywordTermMatch(
   texts: readonly string[],
   prepared: readonly PreparedKeywordTerm[],
 ): boolean {
-  if (prepared.length === 0) return false
-  for (const text of texts) {
-    const normalizedText = normalizeKeywordMatchText(text)
-    if (!normalizedText) continue
-    for (const entry of prepared) {
-      if (entry.matches(normalizedText)) return true
+  const entries = readPreparedTerms(prepared)
+  if (entries.length === 0) return false
+  for (const normalizedText of readKeywordTexts(texts)) {
+    for (const entry of entries) {
+      if (entryMatches(entry, normalizedText)) return true
     }
   }
   return false

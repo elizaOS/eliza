@@ -1,0 +1,162 @@
+// spec/core/protocols.md, "Story: Match catalog keywords without changing their authored identity or order"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  collectKeywordTermMatches,
+  collectPreparedKeywordTermMatches,
+  findKeywordTermMatch,
+  hasPreparedKeywordTermMatch,
+  normalizeKeywordMatchText,
+  prepareKeywordTerms,
+  splitKeywordDoc,
+  textIncludesKeywordTerm,
+} from "../src/i18n/keyword-matching.vibe"
+
+describe("keyword-matching words through one shared reader", () => {
+  it("keeps genuine whole-term matches as a positive control", () => {
+    assert.strictEqual(textIncludesKeywordTerm("say hello there", "hello"), true)
+    assert.strictEqual(textIncludesKeywordTerm("helloworld", "hello"), false)
+    assert.strictEqual(textIncludesKeywordTerm("say  HELLO   world", " hello  world "), true)
+    assert.strictEqual(textIncludesKeywordTerm("we are rockin' tonight", "rockin'"), true)
+    assert.strictEqual(textIncludesKeywordTerm("rockin's tonight", "rockin'"), false)
+    assert.strictEqual(textIncludesKeywordTerm("a self- check", "self-"), true)
+    assert.strictEqual(textIncludesKeywordTerm("myself- check", "self-"), false)
+    assert.strictEqual(textIncludesKeywordTerm("#hello @hello (hello)", "hello"), true)
+    assert.strictEqual(findKeywordTermMatch("hi hello", ["   hi   ", "hello"]), "hello")
+    assert.strictEqual(
+      findKeywordTermMatch("we are rockin' tonight", ["rockin'", "rockin' tonight"]),
+      "rockin' tonight",
+    )
+  })
+
+  it("matches symbol, dotted and underscored keywords only as whole terms", () => {
+    assert.strictEqual(textIncludesKeywordTerm("use node_js here", "node_js"), true)
+    assert.strictEqual(textIncludesKeywordTerm("xnode_jsx", "node_js"), false)
+    assert.strictEqual(textIncludesKeywordTerm("written in c++ today", "c++"), true)
+    assert.strictEqual(textIncludesKeywordTerm("c++17", "c++"), false)
+    assert.strictEqual(textIncludesKeywordTerm("xc++", "c++"), false)
+    assert.strictEqual(textIncludesKeywordTerm("c+++", "c++"), false)
+    assert.strictEqual(textIncludesKeywordTerm("see foo.bar now", "foo.bar"), true)
+    assert.strictEqual(textIncludesKeywordTerm("xfoo.barx", "foo.bar"), false)
+    assert.strictEqual(textIncludesKeywordTerm("asp.net", ".net"), false)
+    assert.strictEqual(textIncludesKeywordTerm("try .net now", ".net"), true)
+    assert.strictEqual(textIncludesKeywordTerm("x#tag", "#tag"), false)
+    assert.strictEqual(textIncludesKeywordTerm("a #tag here", "#tag"), true)
+    assert.strictEqual(textIncludesKeywordTerm("##tag", "#tag"), false)
+    assert.strictEqual(textIncludesKeywordTerm("costs $100 today", "$100"), true)
+    assert.strictEqual(textIncludesKeywordTerm("US$100", "$100"), false)
+  })
+
+  it("matches accented and non-Latin keywords only as whole terms, no-space scripts inside a run", () => {
+    assert.strictEqual(textIncludesKeywordTerm("un café svp", "café"), true)
+    assert.strictEqual(textIncludesKeywordTerm("les cafés", "café"), false)
+    assert.strictEqual(textIncludesKeywordTerm("xcafé", "café"), false)
+    assert.strictEqual(textIncludesKeywordTerm("αλφα βήτα", "αλφα"), true)
+    assert.strictEqual(textIncludesKeywordTerm("xαλφαx", "αλφα"), false)
+    assert.strictEqual(textIncludesKeywordTerm("私は猫です", "猫"), true)
+    assert.strictEqual(textIncludesKeywordTerm("ฉันรักแมว", "แมว"), true)
+    assert.strictEqual(textIncludesKeywordTerm("love🔥it", "🔥"), true)
+  })
+
+  it("folds typographic apostrophes, dashes, final sigma and invisible format characters", () => {
+    assert.strictEqual(textIncludesKeywordTerm("don’t stop", "don't"), true)
+    assert.strictEqual(textIncludesKeywordTerm("don't stop", "don’t"), true)
+    assert.strictEqual(textIncludesKeywordTerm("well—known", "well-known"), true)
+    assert.strictEqual(textIncludesKeywordTerm("ΟΔΟΣ", "οδοσ"), true)
+    assert.strictEqual(textIncludesKeywordTerm("hel\u200blo", "hello"), true)
+    assert.strictEqual(textIncludesKeywordTerm("hel\ufefflo", "hello"), true)
+    assert.strictEqual(normalizeKeywordMatchText("\u200b"), "")
+    assert.strictEqual(normalizeKeywordMatchText("  Héllo   World "), "héllo world")
+    // Accents and respellings are not folded.
+    assert.strictEqual(textIncludesKeywordTerm("un cafe", "café"), false)
+    assert.strictEqual(textIncludesKeywordTerm("hello_world", "hello world"), false)
+    assert.strictEqual(textIncludesKeywordTerm("strasse", "straße"), false)
+  })
+
+  it("prepares each keyword once however its case or padding is spelled", () => {
+    const prepared = prepareKeywordTerms(["Hello", " hello ", "HELLO", "world", "\u200b", ""])
+    assert.deepStrictEqual(
+      prepared.map((entry) => entry.term),
+      ["Hello", "world"],
+    )
+    assert.deepStrictEqual(
+      [...collectKeywordTermMatches(["world hello"], ["Hello", " hello ", "HELLO", "world"])],
+      ["Hello", "world"],
+    )
+    assert.strictEqual(findKeywordTermMatch("hello", ["HELLO", "hello"]), "HELLO")
+  })
+
+  it("splits a keyword doc on any line break, dropping blank-rendering and duplicate entries", () => {
+    assert.deepStrictEqual(splitKeywordDoc("Hello\rworld\nhello\r\n\u200b\n"), [
+      "Hello",
+      "world",
+    ])
+    assert.deepStrictEqual(splitKeywordDoc(undefined), [])
+    assert.deepStrictEqual(splitKeywordDoc(42 as never), [])
+  })
+
+  it("reads whole lists only and malformed input matches nothing instead of crashing", () => {
+    assert.deepStrictEqual(prepareKeywordTerms("hello" as never), [])
+    assert.deepStrictEqual([...collectKeywordTermMatches("hello" as never, ["h"])], [])
+    assert.strictEqual(textIncludesKeywordTerm(null as never, "hello"), false)
+    assert.strictEqual(textIncludesKeywordTerm("hello", null as never), false)
+    assert.deepStrictEqual(
+      [...collectKeywordTermMatches(["hello"], [null, 42, "hello"] as never)],
+      ["hello"],
+    )
+    assert.deepStrictEqual(
+      [...collectPreparedKeywordTermMatches(["hello"], [null] as never)],
+      [],
+    )
+    assert.strictEqual(hasPreparedKeywordTermMatch(["hello"], []), false)
+    assert.strictEqual(findKeywordTermMatch("hello", "hello" as never), undefined)
+  })
+
+  it("reads prepared entries once so accessors cannot flip term or predicate", () => {
+    let flipped = false
+    const evil = {
+      get term() {
+        return flipped ? "other" : "hello"
+      },
+      matches: (text: string) => {
+        flipped = true
+        return text.includes("hello")
+      },
+    }
+    assert.deepStrictEqual(
+      [...collectPreparedKeywordTermMatches(["hello"], [evil])],
+      ["hello"],
+    )
+    let reads = 0
+    const evilPredicate = {
+      term: "hello",
+      get matches() {
+        reads += 1
+        return reads < 2
+          ? (text: string) => text.includes("hello")
+          : () => true
+      },
+    }
+    assert.strictEqual(
+      hasPreparedKeywordTermMatch(["nope", "also nope"], [evilPredicate]),
+      false,
+    )
+    const throwing = {
+      term: "hello",
+      matches: () => {
+        throw new Error("boom")
+      },
+    }
+    assert.strictEqual(hasPreparedKeywordTermMatch(["hello"], [throwing]), false)
+  })
+
+  it("collects matches in authored order across texts", () => {
+    assert.deepStrictEqual(
+      [...collectKeywordTermMatches(["world", "hello"], ["hello", "world", "missing"])],
+      ["hello", "world"],
+    )
+    assert.strictEqual(
+      hasPreparedKeywordTermMatch(["nope", "say hello"], prepareKeywordTerms(["hello"])),
+      true,
+    )
+  })
+})
