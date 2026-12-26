@@ -648,8 +648,9 @@ effect function buildSamplingAndThinking(options: {
   modelName: string
   modelSize: ModelSize
   anthropicOpts: AnthropicProviderOptions | undefined
+  maxTokens: number
 }) {
-  const { runtime, params, modelName, modelSize, anthropicOpts } = options
+  const { runtime, params, modelName, modelSize, anthropicOpts, maxTokens } = options
   const runtimeCotBudget = try getCoTBudgetEffect(runtime, modelSize)
   const runtimeEffortLevel = getAnthropicEffort(runtime, modelSize)
   const callerEffortLevel = readCallerEffort(anthropicOpts)
@@ -718,12 +719,27 @@ effect function buildSamplingAndThinking(options: {
           : undefined
   const topP = sampling === "RequestedTopP" ? params.topP : undefined
 
-  const thinkingWire =
-    thinkingMode.tag === "ThinkingAdaptive"
-      ? { type: "adaptive" as const }
-      : thinkingMode.tag === "ThinkingBudget"
-        ? { type: "enabled" as const, budget_tokens: thinkingMode.budgetTokens }
-        : undefined
+  let thinkingWire: { type: "adaptive" } | { type: "enabled"; budget_tokens: number } | undefined
+  if (thinkingMode.tag === "ThinkingAdaptive") {
+    thinkingWire = { type: "adaptive" }
+  } else if (thinkingMode.tag === "ThinkingBudget") {
+    if (maxTokens <= 1024) {
+      throw new ElizaError(
+        `Anthropic extended thinking needs a budget of at least 1024 tokens below max_tokens; max_tokens is ${maxTokens}`,
+        {
+          code: "ANTHROPIC_THINKING_BUDGET_UNSUPPORTED",
+          context: { modelName, budgetTokens: thinkingMode.budgetTokens, maxTokens },
+        },
+      )
+    }
+    const budgetTokens = Math.min(Math.max(thinkingMode.budgetTokens, 1024), maxTokens - 1)
+    if (budgetTokens !== thinkingMode.budgetTokens) {
+      logger.warn(
+        `[Anthropic] clamping thinking budget ${thinkingMode.budgetTokens} to ${budgetTokens} for max_tokens ${maxTokens}`,
+      )
+    }
+    thinkingWire = { type: "enabled", budget_tokens: budgetTokens }
+  }
   const effortWire =
     thinkingMode.tag === "ThinkingAdaptive" ? fromSpecEffort(thinkingMode.effort) : undefined
 
@@ -1035,6 +1051,7 @@ effect function inference(
     modelName,
     modelSize,
     anthropicOpts,
+    maxTokens,
   })
   const cacheControl = anthropicOpts?.cacheControl ?? runtimeCache
   const cacheSystem = anthropicOpts?.cacheSystem !== false
