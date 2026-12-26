@@ -12,9 +12,10 @@ export error NativeContactsUnavailable
 export effect function readNativeContacts(device: AddressBookClient, ask: ContactPageAsk) {
   const status = try tryPromise(() => device.status())
   if (!status.available || !mayUseContacts(status, "BrowseContacts")) throw new NativeContactsUnavailable()
-  const page = try tryPromise(() => device.list(ask))
   const maxRows = ask.limit ?? ADDRESS_BOOK_DEFAULT_PAGE
-  if (!Number.isSafeInteger(maxRows) || !validContactsPage({ maxRows, returnedRows: page.contacts.length, hasContinuation: page.next !== null })) {
+  if (!Number.isSafeInteger(maxRows) || maxRows < 1) throw new NativeContactsUnavailable()
+  const page = try tryPromise(() => device.list(ask))
+  if (!validContactsPage({ maxRows, returnedRows: page.contacts.length, hasContinuation: page.next !== null })) {
     throw new NativeContactsUnavailable()
   }
   return page

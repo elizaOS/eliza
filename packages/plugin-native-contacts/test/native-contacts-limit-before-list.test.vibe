@@ -1,0 +1,52 @@
+// spec/nativeContacts/index.md, "Story: Read or add contacts only within my device permissions"; spec/nativeContacts/index.md, "A contacts read needs a read grant and a write needs a write grant"
+import { assert, it } from "@effect/vitest"
+import type { ActionJournalPlugin } from "@elizaos/os-bridges"
+import {
+  NativeContactsUnavailable,
+  createAddressBookClient,
+  readNativeContacts,
+  type AddressBookNativePlugin,
+} from "../src/index.vibe"
+
+const contactsJournal: ActionJournalPlugin = {
+  reserve: async () => ({ status: "reserved" }),
+  markApplying: async () => ({ status: "applying" }),
+  finish: async () => ({ status: "finished" }),
+  get: async () => ({ entry: null }),
+  list: async () => ({ entries: [] }),
+  pending: async () => ({ pending: [], deletedNoteOrigins: [] }),
+  undo: async () => ({ status: "not-kept" }),
+  dismiss: async () => ({ status: "dismissed" }),
+}
+
+it.effect('a contacts page limit that is not a positive whole number never reaches the address book (spec/nativeContacts/index.md, "Story: Read or add contacts only within my device permissions")', effect () => {
+  let listCalls = 0
+  const plugin: AddressBookNativePlugin = {
+    status: async () => ({ available: true, readable: true, writable: false }),
+    requestPermissions: async () => ({ available: true, readable: true, writable: false }),
+    list: async () => {
+      listCalls += 1
+      return { contacts: [], more: false }
+    },
+    create: async () => ({ outcome: "Opened" }),
+    edit: async () => ({ outcome: "Opened" }),
+    get: async () => ({}),
+    save: async () => ({ status: "saved", id: "202", version: "a".repeat(64) }),
+    remove: async () => ({ status: "not-found" }),
+    resolveNames: async () => ({ names: [] }),
+  }
+  const client = createAddressBookClient({ install: "WritingInstall", plugin, journal: contactsJournal })
+  try tryPromise(() => client.open())
+  const refused: string[] = []
+  for (const limit of [0, -1, 1.5, Number.NaN]) {
+    const outcome = readNativeContacts(client, { query: "", limit }) catch (error) =>
+      error instanceof NativeContactsUnavailable ? "unavailable" : "unexpected"
+    refused.push(outcome)
+  }
+  const page = try readNativeContacts(client, { query: "", limit: 10 })
+  try Effect.try(() => {
+    assert.deepStrictEqual(refused, ["unavailable", "unavailable", "unavailable", "unavailable"])
+    assert.strictEqual(page.contacts.length, 0)
+    assert.strictEqual(listCalls, 1)
+  })
+})
