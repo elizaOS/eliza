@@ -491,6 +491,17 @@ it.effect('Restore a deleted note exactly, at the revision the owner saw (spec/n
   assert.equal(try code(notes.snapshot()), "NOTES_STORE_UNAVAILABLE")
 })
 
+it.effect('Clearing an empty collection changes nothing and keeps its revision (spec/notes/records.md, "Every commit advances the revision once, and a replacement needs the revision it was read at")', effect () => {
+  const f = fixture()
+  const notes = notesOver(f)
+  const before = try notes.snapshot()
+  const cleared = try notes.clear(before.revision)
+  assert.deepEqual([cleared.value, cleared.changed, cleared.snapshot.revision, f.published], [0, false, before.revision, []])
+  const made = try notes.create({ content: "Passport\nrenew in March" })
+  const emptied = try notes.clear(made.snapshot.revision)
+  assert.deepEqual([emptied.value, emptied.changed, emptied.snapshot.notes, emptied.snapshot.trash?.length], [1, true, [], 1])
+})
+
 it.effect('Import saved Notes documents once, exactly, and never over the collection (spec/notes/records.md, "Story: Import saved Notes documents into the collection"; spec/notes/records.md, "A saved Notes document is imported once, exactly, and never over the collection")', effect () => {
   const saved: StickyNote = { id: "trip-plan", title: "Trip", body: "\npack the tent", color: "green", createdAt: "2026-10-01T08:00:00.000Z", updatedAt: "2026-10-02T08:00:00.000Z" }
   const gone: StickyNote = { id: "removed-list", title: "Removed list", body: "", color: "yellow", createdAt: "2026-09-01T08:00:00.000Z", updatedAt: "2026-09-01T08:00:00.000Z" }
