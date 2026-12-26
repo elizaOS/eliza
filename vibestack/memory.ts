@@ -426,9 +426,16 @@ const places = new Map<string, { repo: string; within: string }>();
 const placeHere = (dir: string) => places.get(dir) ?? places.set(dir, placeOf(dir, read, fs.existsSync)).get(dir)!;
 
 /** Pure. The name a turbo task's memory is learned under: its place and its script, as `pnpm run <script>` there runs it. */
+const VALUE_FLAGS = new Set(["--filter", "-F", "--dir", "-C", "--workspace", "-w", "--reporter", "--prefix"]);
+
 export function taskKey(place: { repo: string; within: string }, argv: readonly string[]): string {
-  const run = argv.indexOf("run");
-  const script = argv.slice(run < 0 ? 2 : run + 1).find((arg) => !arg.startsWith("-")) ?? "";
+  const words: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    if (VALUE_FLAGS.has(argv[i]!)) i++;
+    else words.push(argv[i]!);
+  }
+  const run = words.indexOf("run");
+  const script = words.slice(run < 0 ? 2 : run + 1).find((arg) => !arg.startsWith("-")) ?? "";
   return `${place.repo}:${place.within}#${keyWord(script)}`;
 }
 
