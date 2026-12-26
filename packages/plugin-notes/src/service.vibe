@@ -115,7 +115,7 @@ export interface NotesCollection {
   delete(target: DeleteTarget<unknown>, pick?: ModelPick): Committed<StickyNote>!NotesFailure
   restore(input: unknown): Committed<StickyNote>!NotesFailure
   clear(expectedRevision: unknown): Committed<number>!NotesFailure
-  move(target: NoteTarget, folderId: string | null): Committed<StickyNote>!NotesFailure
+  move(target: NoteTarget, folderId: string | null, pick?: ModelPick): Committed<StickyNote>!NotesFailure
   eraseTrash(input: unknown): Committed<{ erased: number; recordingCleanup: NotesTrashRecordingCleanup[] }>!NotesFailure
   readTrashRecordingCleanup(): NotesTrashRecordingCleanup[]!NotesFailure
   canVerifyRecordingCleanup(receipt: NotesTrashRecordingCleanup, signal?: AbortSignal): boolean!NotesFailure
@@ -259,9 +259,9 @@ export function notesCollection(host: NotesHost): NotesCollection {
       const now = try at()
       return try published(try store.transact((document) => clearIn(document, revision, now)))
     },
-    move: (target, folderId) => effect {
+    move: (target, folderId, pick) => effect {
       const now = try at()
-      return try published(try store.transact((document) => moveIn(document, target, folderId, now)))
+      return try published(try store.transact((document) => moveIn(document, target, folderId, now, pick)))
     },
     eraseTrash: (input) => effect {
       try requireRetention()

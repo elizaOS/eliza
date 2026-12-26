@@ -444,13 +444,13 @@ function writeActions(notes: NotesCollection): Action[] {
     notesAction(notes, {
       name: "NOTES_MOVE",
       writes: true,
-      description: "Move one saved note into a folder the device listed, or out of its folder (folder=null); text unchanged. A folder the device did not list does not exist: only the phone makes one, through its reviewed notes_folder_create proposal, never this action.",
+      description: "Move one saved note into a folder the device listed, or out of its folder (folder=null); text unchanged. Pass exact noteId; if ambiguous, read via NOTES_GET/NOTES_LIST & ask—never guess noteId for shared titles, even on retry. A folder the device did not list does not exist: only the phone makes one, through its reviewed notes_folder_create proposal, never this action.",
       parameters: [
         idParameter(),
         contentParameter("Note title/text."),
         { name: "folder", description: "Exact device folder name or null.", required: true, schema: { anyOf: [{ type: "string" }, { type: "null" }] } },
       ],
-      run: effect (params, message) => {
+      run: effect (params, message, pick) => {
         const target = targetOf(params, "noteId", "content")
         if (typeof target === "string") return missingTarget(target)
         const folders = readNoteFolders(message.content.metadata)
@@ -460,7 +460,7 @@ function writeActions(notes: NotesCollection): Action[] {
         if (name !== null && folder === undefined) {
           return { success: false, text: `No folder is named ${json(name)}. Folders: ${folders.map((row) => json(row.name)).join(", ") || "none"}. Nothing changed.`, data: { code: "NOTES_FOLDER_UNKNOWN" } }
         }
-        const moved = try notes.move(target, folder?.id ?? null)
+        const moved = try notes.move(target, folder?.id ?? null, pick)
         return try noteChangeResult("WriteMove", folder === undefined ? "Took out of its folder" : `Moved to ${folder.name}:`, moved.value, moved.snapshot.revision)
       },
     }),

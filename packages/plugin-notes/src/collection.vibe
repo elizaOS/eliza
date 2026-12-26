@@ -345,8 +345,8 @@ export effect function clearIn(document: NotesDocument, expectedRevision: number
   }
 }
 
-export effect function moveIn(document: NotesDocument, target: NoteTarget, folderId: string | null, at: Instant): Change<StickyNote>!NotesRefused {
-  const index = try resolveIndex(document.notes, target)
+export effect function moveIn(document: NotesDocument, target: NoteTarget, folderId: string | null, at: Instant, pick?: ModelPick): Change<StickyNote>!NotesRefused {
+  const index = try pickedIndex(document.notes, target, pick)
   const existing = document.notes[index]
   if (existing === undefined) throw refused("NOTES_NOT_FOUND", "The resolved note is missing.")
   const key = noteContentKey(existing)
