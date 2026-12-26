@@ -22,12 +22,15 @@ export function replaceIndexedNameTokens(
 export function tokenizeNameOccurrences(text: string, name: string): string {
   if (!text || !name) return text
   const trimmed = name.trim()
-  if (trimmed.length < 2) return text
+  const denseScript = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+$/u.test(trimmed)
+  if (trimmed.length < 2 && !denseScript) return text
   const escaped = escapeRegExp(trimmed)
 
-  const pattern = new RegExp(
-    `(?<![\\p{L}\\p{N}_])${escaped}(?![\\p{L}\\p{N}_])`,
-    "gu",
-  )
+  const pattern = denseScript
+    ? new RegExp(escaped, "gu")
+    : new RegExp(
+        `(?<![\\p{L}\\p{N}_])${escaped}(?![\\p{L}\\p{N}_])`,
+        "gu",
+      )
   return text.replace(pattern, "{{name}}")
 }
