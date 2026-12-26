@@ -310,7 +310,9 @@ export function handleCloudImageGeneration(runtime: IAgentRuntime, params: Image
     if (images.length === 0) {
       throw new CloudModelFailed({ stage: "image", status: 502, detail: "Cloud image generation returned no image." })
     }
-    return images
+    return params.count !== undefined && Number.isSafeInteger(params.count) && params.count > 0
+      ? images.slice(0, params.count)
+      : images
   })
 }
 
