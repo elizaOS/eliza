@@ -68,6 +68,35 @@ effect function verifyCredential(
   return credential
 }
 
+effect function executeWorkspaceRequestWithin(
+  request: HttpClientRequest.HttpClientRequest,
+  source: string,
+  expectText?: boolean,
+): unknown!GoogleWorkspaceFailure!HttpClient.HttpClient {
+  const response = Effect.provideService(HttpClient.execute(request), FetchHttpClient.RequestInit, { redirect: "error" }) catch effect () => {
+    throw new GoogleWorkspaceFailure({ source, status: 0 })
+  }
+  if (response.status < 200 || response.status >= 300) {
+    throw new GoogleWorkspaceFailure({ source, status: response.status })
+  }
+  return response.status === 204
+    ? { deleted: true }
+    : expectText === true
+      ? (response.text catch effect () => { throw new GoogleWorkspaceFailure({ source, status: response.status }) })
+      : (response.json catch effect () => { throw new GoogleWorkspaceFailure({ source, status: response.status }) })
+}
+
+export effect function executeWorkspaceRequest(
+  request: HttpClientRequest.HttpClientRequest,
+  source: string,
+  expectText?: boolean,
+  deadlineMs: number = 30_000,
+): unknown!GoogleWorkspaceFailure!HttpClient.HttpClient {
+  const outcome = try timeoutOption(executeWorkspaceRequestWithin(request, source, expectText), deadlineMs)
+  if (outcome._tag !== "Some") throw new GoogleWorkspaceFailure({ source, status: 0 })
+  return outcome.value
+}
+
 effect function authorizedWorkspaceRequest(
   principal: WorkspacePrincipal,
   permissions: readonly GoogleScope[],
@@ -77,17 +106,7 @@ effect function authorizedWorkspaceRequest(
 ): unknown!(WorkspaceAccessRefused | GoogleWorkspaceFailure)!(WorkspaceCredentials | HttpClient.HttpClient) {
   const before = try verifyCredential(principal, permissions)
   const request = build(before.token)
-  const response = timeout(Effect.provideService(HttpClient.execute(request), FetchHttpClient.RequestInit, { redirect: "error" }), "30 seconds") catch effect () => {
-    throw new GoogleWorkspaceFailure({ source, status: 0 })
-  }
-  if (response.status < 200 || response.status >= 300) {
-    throw new GoogleWorkspaceFailure({ source, status: response.status })
-  }
-  const data = response.status === 204
-    ? { deleted: true }
-    : expectText === true
-      ? (response.text catch effect () => { throw new GoogleWorkspaceFailure({ source, status: response.status }) })
-      : (response.json catch effect () => { throw new GoogleWorkspaceFailure({ source, status: response.status }) })
+  const data = try executeWorkspaceRequest(request, source, expectText)
   try verifyCredential(principal, permissions)
   return data
 }
