@@ -350,6 +350,9 @@ describe("Keyless search and public article fetch transport", () => {
 
     await expect(fetchKeylessWebTransport([...urls, "https://publisher.example/news/c"], { fetchImpl: okFetch })).rejects.toThrow()
     await expect(fetchKeylessWebTransport(["https://publisher.example/a", "https://publisher.example/a"], { fetchImpl: okFetch })).rejects.toThrow()
+    const overlongUrl = `https://publisher.example/${"a".repeat(8192)}`
+    await expect(fetchKeylessWeb([overlongUrl], { fetchImpl: okFetch })).rejects.toThrow()
+    await expect(fetchKeylessWebTransport([overlongUrl], { fetchImpl: okFetch })).rejects.toThrow()
     for (const internal of ["http://127.0.0.1/admin", "http://169.254.169.254/latest/meta-data", "http://[::1]/", "http://localhost/"]) {
       await expect(fetchKeylessWebTransport([internal], { fetchImpl: okFetch })).rejects.toThrow("batch bounds")
     }
