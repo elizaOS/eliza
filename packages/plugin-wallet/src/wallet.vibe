@@ -671,6 +671,15 @@ function walletOperations(
 ) {
   const { host, journal, turn, operationReviews, present, serving, planOf, signer, keystore } = base
 
+  effect function remoteAccountMatches(terms: WalletOperationTerms) {
+    const remote = host.remoteSigner
+    if (remote === undefined) return false
+    const account = try reach(() => remote.account(terms.family, terms.chainId))
+    return account !== undefined && (terms.family === "EvmWallet"
+      ? account.toLowerCase() === terms.account.toLowerCase()
+      : account === terms.account)
+  }
+
   function operationPolicyAllows(net: NetworkPlan, terms: WalletOperationTerms, quoted: TransferQuote): boolean {
     const asset: WalletAsset = terms.asset === "native" ? { kind: "native" } : { kind: "token", address: terms.asset }
     return policyAllows(net, { asset, recipient: terms.recipient, atomicUnits: terms.atomicUnits }, quoted)
@@ -708,6 +717,9 @@ function walletOperations(
       if (terms.intentMode !== "WalletExecution") throw new WalletRefused({ reason: "Only execution operations require an owner review." })
       if (terms.backend === "RemoteSigner" && host.remoteSigner === undefined) {
         throw new WalletRefused({ reason: "No remote signer backend is configured for this wallet." })
+      }
+      if (terms.backend === "RemoteSigner" && !(try remoteAccountMatches(terms))) {
+        throw new WalletRefused({ reason: "The remote signer does not hold the reviewed account." })
       }
       const now = try Clock.currentTimeMillis
       const service = terms.service ?? defaultService
@@ -750,6 +762,9 @@ function walletOperations(
       if (intent.backend === "RemoteSigner") {
         const remote = host.remoteSigner
         if (remote === undefined) throw new WalletRefused({ reason: "No remote signer backend is configured for this wallet." })
+        if (!(try remoteAccountMatches(open.terms))) {
+          throw new WalletRefused({ reason: "The remote signer does not hold the reviewed account." })
+        }
         provide machine(open.run) {
           const operation = try Machine
           const now = try Clock.currentTimeMillis
