@@ -95,7 +95,9 @@ effect function withProviderReviewSchema(
           "Review every recalledN source in provider context. Keep IDs needed for later planning/completion: applicable constraints, permissions, corrections, referents, pending work and original-source evidence. Keep uncertain sources. complete=true certifies review of all supplied sources, not unseen originals. Empty keep means all are irrelevant. Repeated sources retain their full original bodies when selected. These IDs are not history hN IDs. Missing evidence remains retrievable.",
       },
     },
-    required: [...(schema.required ?? []), "providerReview"],
+    required: schema.required?.includes("providerReview")
+      ? [...schema.required]
+      : [...(schema.required ?? []), "providerReview"],
   } satisfies JSONSchema
 }
 
@@ -135,7 +137,7 @@ effect function projectProviderEvent(projection: DeferralReview, event: ContextE
       "Other recalled sources omitted after handler review; restore provider context if needed.",
     ].join("\n")
     if (text.length >= (provider.text?.length ?? 0)) return event
-    available.push(provider.name)
+    if (!available.includes(provider.name)) available.push(provider.name)
     return { ...provider, text }
   }
   if (
@@ -155,8 +157,20 @@ effect function projectProviderEvent(projection: DeferralReview, event: ContextE
   ) {
     return event
   }
-  available.push(event.name)
+  if (!available.includes(event.name)) available.push(event.name)
   return { ...event, text: event.discoveryText }
+}
+
+function parseKeepIds(rawKeep: unknown, validIds: ReadonlySet<string>): Set<string> | undefined {
+  if (!Array.isArray(rawKeep)) return undefined
+  const out = new Set<string>()
+  for (let i = 0; i < rawKeep.length; i += 1) {
+    if (!Object.hasOwn(rawKeep, i)) return undefined
+    const id = rawKeep[i]
+    if (typeof id !== "string" || !validIds.has(id)) return undefined
+    out.add(id)
+  }
+  return out
 }
 
 effect function projectDeferredProviders(context: ContextObject) {
@@ -173,9 +187,7 @@ effect function projectDeferredProviders(context: ContextObject) {
   const keep = review
       && selection?.complete === true
       && selection.sourceSetId === review.sourceSetId
-      && Array.isArray(selection.keep)
-      && selection.keep.every((id) => typeof id === "string" && review.ids.has(id))
-    ? new Set(selection.keep as string[])
+    ? parseKeepIds(selection.keep, review.ids)
     : undefined
   const projection: DeferralReview = { context, loaded, review, keep, available }
   const events: ContextEvent[] = []
