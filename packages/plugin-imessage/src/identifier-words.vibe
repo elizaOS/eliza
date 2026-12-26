@@ -1,0 +1,92 @@
+// spec/imessage/index.md, "Blooio needs the signed raw body, exact configured channel and a dispatchable receipt state"; spec/imessage/context.md, "Setup status, pagination limits, and contact identifiers fail closed"; spec/imessage/index.md, "iMessage direct and group access differ, and passive connectors send no automatic reply"
+//
+// One shared reader for the iMessage identifier words every
+// plugin-imessage site binds: the account a request acts under, the
+// chat, contact and message a read or mutation targets, the handle
+// (phone or email) a send, allowlist or pairing decision grants, the
+// configured Blooio channel and sender, the webhook event, message,
+// sender, chat and reply words, the provider receipt and cleanup
+// task a delivery is confirmed by, and the idempotency key a send is
+// deduplicated by. Their producers issue them clean (shipped
+// spellings: "default", "chat123", "iMessage;+;chat123",
+// "+15551234567", "+1 (555) 123-4567", "alice@example.com",
+// "chan-1", "msg-1"), and clean words pass through unchanged, phone
+// punctuation and email case keeping their shipped canonicalisation.
+// What was not shipped is respelling: a padded or NBSP-padded channel
+// trimmed into the exact configured channel, a padded receipt or
+// message identifier trimmed into the clean word, a zero-width or
+// NBSP-respelled phone or email folded by digit-stripping and
+// lowercasing into the allowlisted handle, a tab- or NBSP-padded
+// "open" policy or "blooio" transport trimmed and lowercased into
+// the granting word, and a padded or invisible contact identifier
+// accepted as a clean one. Granting and confirmation words therefore
+// read exact-literal only through this reader and a refused word is
+// refused rather than cleaned into the clean word. The dispatch
+// receipt key is the one protective site: it folds respelling so a
+// respelled repeat still hits the settled entry, and never grants
+// anything; a respelled "false" likewise still disables. Configured
+// policy, transport and operation words keep their shipped
+// ASCII-space padding and ASCII case fold (" DISABLED " is a shipped
+// spelling) but no other respelling. Descriptive text (message
+// bodies, search queries, display names) and credential secrets are
+// not identifier words and are untouched.
+// eslint-disable-next-line no-control-regex -- iMessage identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+// eslint-disable-next-line no-control-regex -- Handle words keep only the shipped interior ASCII space of a formatted phone number; every other control or invisible character is refused.
+const refusedHandleCharacter = /[\u0000-\u001f\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readIMessageIdentifierWord(value: unknown, limit: number): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value === "" || value.length > limit || refusedIdentifierCharacter.test(value)) return undefined
+  return value
+}
+
+export function imessageIdentifierWordsValid(
+  identifiers: readonly (readonly [string | undefined, number])[],
+): boolean {
+  return identifiers.every(
+    ([value, limit]) => value === undefined || readIMessageIdentifierWord(value, limit) === value,
+  )
+}
+
+// A handle or formatted phone number may carry interior ASCII spaces
+// ("+1 (555) 123-4567") but no edge padding and no other respelling.
+export function readIMessageHandleWord(value: unknown, limit = 512): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (
+    value === "" ||
+    value.length > limit ||
+    value.startsWith(" ") ||
+    value.endsWith(" ") ||
+    refusedHandleCharacter.test(value)
+  ) {
+    return undefined
+  }
+  return value
+}
+
+export function hasIMessageRefusedCharacter(value: string): boolean {
+  return refusedHandleCharacter.test(value)
+}
+
+// Configured words keep only their shipped fold: ASCII-space padding
+// and ASCII case. Any other respelling is refused, never cleaned
+// into the granting word.
+export function readIMessageConfigWord(
+  value: unknown,
+  allowed: readonly string[],
+): string | undefined {
+  if (typeof value !== "string") return undefined
+  const folded = value.replace(/^ +| +$/gu, "").replace(/[A-Z]/gu, (ch) => ch.toLowerCase())
+  return allowed.includes(folded) ? folded : undefined
+}
+
+// Protective only: folds padding and invisible respelling so a
+// respelled repeat still hits the settled entry, and a respelled
+// disabling word still disables. A blank-ish word folds to nothing
+// and the caller falls back to the exact word.
+export function readIMessageProtectiveWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const folded = value.replace(/[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/gu, "")
+  return folded === "" ? undefined : folded
+}

@@ -58,6 +58,13 @@ import {
   type Event as ContextWindowEvent,
 } from "../gen/imessage__context.effect.vibe"
 import {
+  hasIMessageRefusedCharacter,
+  readIMessageConfigWord,
+  readIMessageHandleWord,
+  readIMessageIdentifierWord,
+  readIMessageProtectiveWord,
+} from "./identifier-words.vibe"
+import {
   DEFAULT_ACCOUNT_ID as IMESSAGE_LOCAL_ACCOUNT_ID,
   normalizeAccountId as normalizeIMessageAccountId,
 } from "./accounts.vibe"
@@ -509,8 +516,8 @@ function chatTarget(chat: IMessageChat, contacts: ContactsMap): MessageConnector
 
 async function resolveIMessageSendTarget(runtime: IAgentRuntime, target: TargetInfo): Promise<string | null> {
   assertLocalIMessageAccount(readTargetAccountId(target))
-  if (target.channelId?.trim()) return normalizeIMessageConnectorHandle(target.channelId)
-  if (target.entityId?.trim()) return normalizeIMessageConnectorHandle(target.entityId)
+  if (target.channelId) return normalizeIMessageConnectorHandle(target.channelId) || null
+  if (target.entityId) return normalizeIMessageConnectorHandle(target.entityId) || null
   if (target.roomId) {
     const room = await runtime.getRoom(target.roomId)
     if (room?.channelId) return normalizeIMessageConnectorHandle(room.channelId)
@@ -522,7 +529,10 @@ async function resolveIMessageChatId(runtime: IAgentRuntime, target: TargetInfo)
   assertLocalIMessageAccount(readTargetAccountId(target))
   const channelId = target.channelId ?? (target.roomId ? (await runtime.getRoom(target.roomId))?.channelId : undefined)
   if (!channelId) return null
-  return channelId.startsWith("chat_id:") ? channelId.slice("chat_id:".length) : channelId
+  const chatId = channelId.startsWith("chat_id:")
+    ? channelId.slice("chat_id:".length)
+    : channelId
+  return readIMessageIdentifierWord(chatId, 512) ?? null
 }
 
 export interface IMessageServiceRuntimeOptions {
@@ -1341,6 +1351,13 @@ export class IMessageService extends Service implements IIMessageService {
   ): Promise<IMessageSendResult> {
     const accountId = assertLocalIMessageAccount(options?.accountId)
     if (!this.settings) return { success: false, error: "Service not initialized" }
+    if (
+      readIMessageHandleWord(to) === undefined ||
+      (options?.idempotencyKey !== undefined &&
+        readIMessageIdentifierWord(options.idempotencyKey, 512) === undefined)
+    ) {
+      return { success: false, error: "Invalid iMessage identifier word" }
+    }
     const target = isPhoneNumber(to) ? formatPhoneNumber(to) : to
     const result = await executeOutboundDelivery(
       {
@@ -1390,6 +1407,12 @@ export class IMessageService extends Service implements IIMessageService {
   }
 
   async getMessages(options: IMessageListMessagesOptions = {}): Promise<IMessageMessage[]> {
+    if (
+      options.chatId !== undefined &&
+      readIMessageIdentifierWord(options.chatId, 512) === undefined
+    ) {
+      return []
+    }
     if (!this.chatDb) return []
     return this.chatDb.listMessages(options).map(chatDbMessageToPublicShape)
   }
@@ -1399,6 +1422,12 @@ export class IMessageService extends Service implements IIMessageService {
     readonly chatId?: string
     readonly limit?: number
   }): Promise<IMessageMessage[]> {
+    if (
+      options.chatId !== undefined &&
+      readIMessageIdentifierWord(options.chatId, 512) === undefined
+    ) {
+      return []
+    }
     if (!this.chatDb) return []
     return this.chatDb.searchMessages(options).map(chatDbMessageToPublicShape)
   }
@@ -1634,7 +1663,11 @@ export class IMessageService extends Service implements IIMessageService {
       return defaultValue
     }
     const dbPath = getStringSetting("IMESSAGE_DB_PATH") || undefined
-    const transportRaw = getStringSetting("IMESSAGE_TRANSPORT", "native").trim().toLowerCase()
+    const transportRaw =
+      readIMessageConfigWord(getStringSetting("IMESSAGE_TRANSPORT", "native"), [
+        "native",
+        "blooio",
+      ]) ?? ""
     if (transportRaw !== "native" && transportRaw !== "blooio") {
       return runSync(
         Effect.fail(
@@ -1652,21 +1685,37 @@ export class IMessageService extends Service implements IIMessageService {
         ? DEFAULT_POLL_INTERVAL_MS
         : Math.max(0, parsedPoll)
     const heartbeatIntervalMs = resolveHeartbeatIntervalMs(getStringSetting("IMESSAGE_HEARTBEAT_INTERVAL_MS"))
-    const dmRaw = getStringSetting("IMESSAGE_DM_POLICY", "pairing").trim().toLowerCase()
+    const dmRaw =
+      readIMessageConfigWord(getStringSetting("IMESSAGE_DM_POLICY", "pairing"), [
+        "open",
+        "pairing",
+        "allowlist",
+        "disabled",
+      ]) ?? "disabled"
     const dmPolicy: IMessageSettings["dmPolicy"] =
       dmRaw === "open" || dmRaw === "pairing" || dmRaw === "allowlist" || dmRaw === "disabled"
         ? dmRaw
         : "disabled"
-    const groupRaw = getStringSetting("IMESSAGE_GROUP_POLICY", "allowlist").trim().toLowerCase()
+    const groupRaw =
+      readIMessageConfigWord(getStringSetting("IMESSAGE_GROUP_POLICY", "allowlist"), [
+        "open",
+        "allowlist",
+        "disabled",
+      ]) ?? "disabled"
     const groupPolicy: IMessageSettings["groupPolicy"] =
       groupRaw === "open" || groupRaw === "allowlist" || groupRaw === "disabled"
         ? groupRaw
         : "disabled"
     const allowFromRaw = getStringSetting("IMESSAGE_ALLOW_FROM")
     const allowFrom = allowFromRaw
-      ? allowFromRaw.split(",").map((entry) => entry.trim()).filter(Boolean)
+      ? allowFromRaw
+          .split(",")
+          .map((entry) => entry.replace(/^ +| +$/gu, ""))
+          .filter((entry) => entry !== "" && !hasIMessageRefusedCharacter(entry))
       : []
-    const enabled = getStringSetting("IMESSAGE_ENABLED", "true").trim().toLowerCase() !== "false"
+    const enabled =
+      readIMessageProtectiveWord(getStringSetting("IMESSAGE_ENABLED", "true"))?.toLowerCase() !==
+      "false"
     return {
       transport: transportRaw,
       dbPath,
@@ -1678,9 +1727,13 @@ export class IMessageService extends Service implements IIMessageService {
       enabled,
       blooioApiKey: this.runtime.getSecret(blooioApiKey.instance, Schemas.SecretBlooioCredential),
       blooioWebhookSecret: this.runtime.getSecret(blooioWebhookSecret.instance, Schemas.SecretBlooioCredential),
-      blooioFromNumber:
-        getStringSetting("IMESSAGE_BLOOIO_FROM_NUMBER") || getStringSetting("BLOOIO_FROM_NUMBER") || undefined,
-      blooioChannelId: getStringSetting("IMESSAGE_BLOOIO_CHANNEL_ID") || undefined,
+      blooioFromNumber: readIMessageHandleWord(
+        getStringSetting("IMESSAGE_BLOOIO_FROM_NUMBER") || getStringSetting("BLOOIO_FROM_NUMBER"),
+      ),
+      blooioChannelId: readIMessageIdentifierWord(
+        getStringSetting("IMESSAGE_BLOOIO_CHANNEL_ID"),
+        512,
+      ),
     }
   }
 

@@ -8,7 +8,12 @@ import {
   type SecretBlooioCredential,
 } from "../gen/imessage.effect.vibe"
 import { blooioAuthorized, verifyBlooioBody } from "./blooio.egress.vibe"
-import { hasC0Control, IMessageUnavailable, type IMessageSendResult } from "./types.vibe"
+import {
+  readIMessageHandleWord,
+  readIMessageIdentifierWord,
+  readIMessageProtectiveWord,
+} from "./identifier-words.vibe"
+import { IMessageUnavailable, type IMessageSendResult } from "./types.vibe"
 
 export const BLOOIO_RECEIPT_CACHE_NAMESPACE = "imessage:blooio-receipt:v1"
 export const BLOOIO_RECEIPT_CLEANUP_TASK_NAME = "IMESSAGE_BLOOIO_RECEIPT_CLEANUP"
@@ -38,7 +43,11 @@ import { randomId, sha256Hex, WebResponse } from node
 export { WebResponse }
 
 export function blooioReceiptCacheKey(channelId: string, messageId: string): string {
-  const digest = sha256Hex([channelId, "\0", messageId])
+  const digest = sha256Hex([
+    readIMessageProtectiveWord(channelId) ?? channelId,
+    "\0",
+    readIMessageProtectiveWord(messageId) ?? messageId,
+  ])
   return `${BLOOIO_RECEIPT_CACHE_NAMESPACE}:${digest}`
 }
 
@@ -132,13 +141,19 @@ export effect function parseBlooioInboundEffect(
   expectedChannelId: string,
 ): (BlooioInboundMessage | null)!! {
   const envelope = Schema.decodeUnknownEffect(BlooioEnvelopeSchema)(rawBody) catch () => undefined
-  if (!envelope || envelope.type.trim() !== "message.received") return null
+  if (!envelope || envelope.type !== "message.received") return null
   const data = envelope.data
-  const channelId = data.channel_id.trim()
-  if (!expectedChannelId.trim() || channelId !== expectedChannelId) return null
-  const messageId = (data.message_id ?? data.id ?? "").trim()
-  const sender = data.sender.trim()
-  if (!messageId || !sender) return null
+  const channelId = readIMessageIdentifierWord(data.channel_id, 512)
+  if (
+    channelId === undefined ||
+    readIMessageIdentifierWord(expectedChannelId, 512) === undefined ||
+    channelId !== expectedChannelId
+  ) {
+    return null
+  }
+  const messageId = readIMessageIdentifierWord(data.message_id ?? data.id ?? "", 512)
+  const sender = readIMessageHandleWord(data.sender)
+  if (messageId === undefined || sender === undefined) return null
   const attachments: Array<{ readonly url: string; readonly name?: string }> = []
   for (const item of data.attachments ?? []) {
     const url = typeof item === "string" ? item : item.url
@@ -151,11 +166,18 @@ export effect function parseBlooioInboundEffect(
   if (!text.trim() && attachments.length === 0) return null
   const rawTs = envelope.created_at
   const timestamp = rawTs < 100_000_000_000 ? rawTs * 1000 : rawTs
-  const replyTo = data.reply_to_message_id?.trim() || undefined
+  const replyTo =
+    data.reply_to_message_id == null
+      ? undefined
+      : readIMessageIdentifierWord(data.reply_to_message_id, 512)
+  if (data.reply_to_message_id != null && replyTo === undefined) return null
+  const chatId =
+    data.chat_id == null ? sender : readIMessageIdentifierWord(data.chat_id, 512)
+  if (chatId === undefined) return null
   return {
     messageId,
     sender,
-    chatId: data.chat_id?.trim() || sender,
+    chatId,
     channelId,
     text,
     timestamp,
@@ -194,7 +216,7 @@ export function toSpecReceipt(value: unknown): IMessageReceipt {
   const version = typeof rec.version === "number" && Number.isSafeInteger(rec.version) ? rec.version : 0
   const acceptedAt = typeof rec.acceptedAt === "number" && Number.isSafeInteger(rec.acceptedAt) ? rec.acceptedAt : 0
   const cleanupValid = rec.cleanupTaskId === undefined ||
-    (typeof rec.cleanupTaskId === "string" && rec.cleanupTaskId.trim().length > 0)
+    readIMessageIdentifierWord(rec.cleanupTaskId, 512) !== undefined
   return { tag: "IMessageReceiptRecord", version, acceptedAt, cleanupValid }
 }
 
@@ -213,8 +235,8 @@ export function classifyBlooioDispatchReceipt(value: unknown, now: number): Bloo
   const receipt: BlooioDispatchReceipt = {
     version: 1,
     acceptedAt: specReceipt.acceptedAt,
-    ...(typeof rec.cleanupTaskId === "string" && rec.cleanupTaskId.trim()
-      ? { cleanupTaskId: rec.cleanupTaskId }
+    ...(readIMessageIdentifierWord(rec.cleanupTaskId, 512) !== undefined
+      ? { cleanupTaskId: rec.cleanupTaskId as string }
       : {}),
   }
   if (decision === "IMessageClearReceipt") return { kind: "expired", receipt }
@@ -285,7 +307,7 @@ export effect function verifyBlooioChannelEffect(
     })
   }
   const parsed = Schema.decodeUnknownEffect(BlooioChannelSettingsSchema)(payload) catch () => undefined
-  if (!parsed || parsed.data.channel_id.trim() !== input.channelId) {
+  if (!parsed || parsed.data.channel_id !== input.channelId) {
     throw new ElizaError("Blooio sender does not match the configured channel; review sender settings", {
       code: "BLOOIO_CHANNEL_IDENTITY_MISMATCH",
     })
@@ -309,7 +331,18 @@ export effect function sendBlooioMessageEffect(
   input: SendBlooioMessageInput,
 ): IMessageSendResult!IMessageUnavailable {
   const baseUrl = (input.apiBaseUrl ?? BLOOIO_API_DEFAULT_BASE).replace(/\/+$/, "")
+  if (
+    readIMessageHandleWord(input.to) === undefined ||
+    readIMessageHandleWord(input.from) === undefined ||
+    (input.idempotencyKey !== undefined &&
+      readIMessageIdentifierWord(input.idempotencyKey, 512) === undefined)
+  ) {
+    return { success: false, chatId: input.to, error: "Invalid iMessage identifier word" }
+  }
   const chat = input.to.startsWith("chat_id:") ? input.to.slice("chat_id:".length) : ""
+  if (input.to.startsWith("chat_id:") && readIMessageIdentifierWord(chat, 512) === undefined) {
+    return { success: false, chatId: input.to, error: "Invalid iMessage identifier word" }
+  }
   const url = chat === ""
     ? `${baseUrl}/v4/messages`
     : `${baseUrl}/v4/chats/${encodeURIComponent(chat)}/messages`
@@ -340,11 +373,9 @@ export effect function sendBlooioMessageEffect(
   const receipt = Schema.decodeUnknownEffect(BlooioSendReceiptSchema)(receiptBody) catch effect () => {
     throw new IMessageUnavailable({ stage: "delivery-unknown" })
   }
-  const id = (receipt.id ?? receipt.message_id ?? "").trim()
+  const id = readIMessageIdentifierWord(receipt.id ?? receipt.message_id ?? "", 256) ?? ""
   if (
     id === "" ||
-    id.length > 256 ||
-    hasC0Control(id) ||
     receipt.success === false ||
     receipt.error != null
   ) {
