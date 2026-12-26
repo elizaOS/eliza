@@ -1,0 +1,37 @@
+// spec/inbox/unsubscribe.md, "Story: Unsubscribe safely without SSRF or unauthorized actions"
+import { assert, describe, it } from "@effect/vitest"
+import { classifyUnsubscribeMethod, parseListUnsubscribeTargets } from "../src/inbox/unsubscribe.vibe"
+
+describe("List-Unsubscribe targets the URL parser already accepted", () => {
+  it("keeps an https target written without slashes as the https URL it names", () => {
+    assert.deepStrictEqual(parseListUnsubscribeTargets("<https:promo.example/unsub>"), {
+      httpUrl: "https://promo.example/unsub",
+      mailto: null,
+    })
+  })
+
+  it("classifies that target as one-click when the post header says so", () => {
+    assert.strictEqual(
+      classifyUnsubscribeMethod("<https:promo.example/unsub>", "List-Unsubscribe=One-Click"),
+      "http_one_click",
+    )
+  })
+
+  it("keeps the encoded form of a target whose path holds a space", () => {
+    assert.deepStrictEqual(parseListUnsubscribeTargets("<https://promo.example/a b>"), {
+      httpUrl: "https://promo.example/a%20b",
+      mailto: null,
+    })
+  })
+
+  it("leaves ordinary https and http targets unchanged", () => {
+    assert.deepStrictEqual(parseListUnsubscribeTargets("<https://promo.example/unsub>"), {
+      httpUrl: "https://promo.example/unsub",
+      mailto: null,
+    })
+    assert.strictEqual(
+      classifyUnsubscribeMethod("<http://promo.example/unsub>", "List-Unsubscribe=One-Click"),
+      "http_get",
+    )
+  })
+})
