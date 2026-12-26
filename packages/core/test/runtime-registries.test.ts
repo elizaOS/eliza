@@ -169,3 +169,20 @@ it("isolates a failing listener and stops delivery after unsubscription", async 
   await turns.runWith("room", () => Promise.resolve("again"));
   expect(seen).toEqual(["started", "completed"]);
 });
+
+// spec/core/registries.md, "Story: Register actions providers and evaluators"
+it("does not retain a response-handler field evaluator the registry refuses", () => {
+  const runtime = createRuntime();
+  const refused = {
+    name: "refused-field",
+    description: "",
+    schema: { type: "string" },
+    handle: async () => undefined,
+  };
+  expect(() => runtime.registerResponseHandlerFieldEvaluator(refused as never)).toThrow(/non-empty description/);
+  expect(runtime.responseHandlerFieldEvaluators).toEqual([]);
+  expect(runtime.responseHandlerFieldRegistry.size()).toBe(0);
+  runtime.registerResponseHandlerFieldEvaluator({ ...refused, description: "a field" } as never);
+  expect(runtime.responseHandlerFieldEvaluators.map((evaluator) => evaluator.name)).toEqual(["refused-field"]);
+  expect(runtime.responseHandlerFieldRegistry.size()).toBe(1);
+});
