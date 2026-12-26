@@ -104,7 +104,7 @@ interface PendingUtterance {
 
 function unavailable(event: { readonly code?: unknown; readonly data?: unknown }): CloudSpeechUnavailable {
   return new CloudSpeechUnavailable({
-    code: typeof event.code === "string" ? event.code : "cloud-stream",
+    code: typeof event.code === "string" && event.code.trim() !== "" ? event.code : "cloud-stream",
     data: typeof event.data === "object" && event.data !== null ? event.data : undefined,
   })
 }

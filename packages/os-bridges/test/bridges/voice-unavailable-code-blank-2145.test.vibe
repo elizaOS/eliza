@@ -1,0 +1,29 @@
+// spec/os/voice/cloudSpeech.md, "Story: Talk to the agent through the cloud speech relay"
+import { assert, it } from "@effect/vitest"
+import { createCloudStreamingSpeech } from "../../src/bridges/voice.vibe"
+
+it.live("cloud speech that fails under a blank code still names its failure", () => effect {
+  const codeOf = async (code: unknown) => {
+    let listener: ((event: unknown) => void) | undefined
+    let session = ""
+    let ended: unknown
+    const port = {
+      addListener: async (_name: string, receive: (event: unknown) => void) => { listener = receive; return { remove: async () => {} } },
+      startCloudSpeech: async (input: { sessionId: string }) => { session = input.sessionId; return { sessionId: input.sessionId, sampleRate: 16000, echoCancelled: false } },
+      setCloudSpeechMuted: async () => {},
+      speakCloudSpeech: async () => {},
+      cancelCloudSpeech: async () => {},
+      stopCloudSpeech: async () => {},
+    }
+    const speech = createCloudStreamingSpeech({ environment: "test", credentialId: "cred", assertCurrent: () => {} } as never, port as never)
+    await speech.listen({ signal: new AbortController().signal, onSpeechStart: () => {}, onSpeechEnd: () => {}, onSegment: () => {}, onLevel: () => {}, onEnd: (error: unknown) => { ended = error } } as never)
+    listener?.({ sessionId: session, type: "error", code })
+    for (let step = 0; step < 20; step++) await Promise.resolve()
+    await speech.stop().catch(() => {})
+    return typeof ended === "object" && ended !== null && "code" in ended ? String(ended.code) : "none"
+  }
+  for (const code of ["", "   ", "\t", 42]) {
+    assert.strictEqual(try promise(() => codeOf(code)), "cloud-stream")
+  }
+  assert.strictEqual(try promise(() => codeOf("provider-down")), "provider-down")
+})
