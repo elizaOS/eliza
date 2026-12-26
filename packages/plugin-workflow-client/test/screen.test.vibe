@@ -11,7 +11,7 @@ import {
   WorkflowsScreenHost, WorkflowsSheet, WorkflowsVoice, backWorkflowList, followListedRuns, followListedWorkflow, readWorkflowList, refreshWorkflowList, runsJob, sheetJob, toggleListRow, workflowDefinitions,
   workflowHistory, workflowJob, workflowRows, workflowRunRefs,
   type WorkflowDeviceOffer, WorkflowApprovalDevice, WorkflowPendingApproval, WorkflowsApprovals, approvalTapOf, approvalsJob, approvalsWatchOf, followApprovalTap, followListedHistory, type NoticeTap, watchApprovals, workflowPendingApproval,
-  PromptSchema, type Prompt, type AutomationWords, WorkflowsAutomations, automationWords, automationsJob, editAutomation, reviewAutomation, cadence, nextClock,
+  PromptSchema, type Prompt, type AutomationWords, WorkflowsAutomations, automationWords, automationsJob, editAutomation, reviewAutomation, cadence, nextClock, shelf,
   WorkflowsBuilder, WorkflowsGenerate, WorkflowsRequest, WorkflowsDraftDevice, DraftWords, draftWords, builderJob, generateJob, describeDraft, adoptGeneratedDraft, followAdding, backDraft, renameDraft,
 } from "../src/screen/index.vibe"
 
@@ -935,4 +935,20 @@ it.effect('Describe an alarm, review and hand it over to Clock, and record what 
     assert.equal(finalState.hour, 7)
     assert.equal(finalState.minute, 30)
   }
+})
+
+it.effect('Notify every shelf listener even when an earlier listener throws (spec/workflow/screen/list.md, "Story: Find a workflow")', effect () => {
+  try Effect.try(() => {
+    const kept = shelf(0)
+    let secondCalls = 0
+    kept.subscribe(() => { throw new Error("boom") })
+    kept.subscribe(() => { secondCalls += 1 })
+    let thrown = ""
+    try {
+      kept.set(1)
+    } catch (error) {
+      thrown = error instanceof Error ? error.message : String(error)
+    }
+    assert.deepStrictEqual([kept.snapshot(), secondCalls, thrown], [1, 1, "boom"])
+  })
 })
