@@ -46,7 +46,7 @@ export effect function readReviewedMedia(
 ): MediaItem!(MediaSelectionRefused | Cause.UnknownError) {
   const operation: MediaOperation = input.operation ?? "ReadMediaBytes"
   const access = try tryPromise(() => device.libraryAccess())
-  const stillPermitted = input.reviewed.itemId === input.id && libraryPermits(access)
+  const stillPermitted = input.reviewed.itemId === input.id && libraryPermits(access, operation === "PlayMedia" ? "video" : undefined)
   try requireMediaFence(input.reviewed, input.observed, operation, stillPermitted, false)
   const item = try tryPromise(() =>
     device.readPermitted({
@@ -56,7 +56,7 @@ export effect function readReviewedMedia(
       ...(input.edge === undefined ? {} : { edge: input.edge }),
     }),
   )
-  try requireMediaFence(input.reviewed, input.observed, operation, item.id === input.id && libraryPermits(access, item.kind), false)
+  try requireMediaFence(input.reviewed, input.observed, operation, item.id === input.id && (operation !== "PlayMedia" || item.kind === "video") && libraryPermits(access, item.kind), false)
   return item
 }
 

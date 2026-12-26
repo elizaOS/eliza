@@ -1,0 +1,89 @@
+// spec/nativeMedia/index.md, "Story: Review an exact device media item before sharing or changing it"; spec/nativeMedia/index.md, "Media bytes and mutations need the same selection fence as the review"
+import { assert, it } from "@effect/vitest"
+import {
+  MediaSelectionRefused,
+  readReviewedMedia,
+  type LibraryAccess,
+  type MediaFence,
+  type MediaKind,
+} from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+const reviewedFence: MediaFence = {
+  itemId: "photo42",
+  userScope: "owner",
+  volumeId: "primary",
+  providerRevision: 3,
+  accessEpoch: 7,
+}
+
+function fakeDevice(access: LibraryAccess, kind: MediaKind) {
+  const calls = { readPermitted: 0 }
+  const device = {
+    libraryAccess: async () => access,
+    readPermitted: async (options: { readonly id: string }) => {
+      calls.readPermitted += 1
+      return {
+        id: options.id,
+        kind,
+        width: 1200,
+        height: 800,
+        date: 1700000000000,
+        size: 123456,
+        revision: "rev-3",
+      }
+    },
+  }
+  return { device: device as never, calls }
+}
+
+it.effect('Playback refuses a reviewed image and a video-denied library, while byte reads and video playback still work (spec/nativeMedia/index.md, "Media bytes and mutations need the same selection fence as the review")', effect () => {
+  const full: LibraryAccess = { scope: "full", images: "full", videos: "full" }
+  const imageOnly: LibraryAccess = { scope: "partial", images: "full", videos: "denied" }
+
+  const imagePlayback = fakeDevice(full, "image")
+  const refusedImage = readReviewedMedia({
+    id: "photo42" as never,
+    reviewed: reviewedFence,
+    observed: { ...reviewedFence },
+    operation: "PlayMedia",
+  }, imagePlayback.device) catch (error) => error instanceof MediaSelectionRefused ? error.operation : "unexpected"
+
+  const deniedPlayback = fakeDevice(imageOnly, "video")
+  const refusedDenied = readReviewedMedia({
+    id: "photo42" as never,
+    reviewed: reviewedFence,
+    observed: { ...reviewedFence },
+    operation: "PlayMedia",
+  }, deniedPlayback.device) catch (error) => error instanceof MediaSelectionRefused ? error.operation : "unexpected"
+
+  const imageBytes = fakeDevice(full, "image")
+  const readImage = try readReviewedMedia({
+    id: "photo42" as never,
+    reviewed: reviewedFence,
+    observed: { ...reviewedFence },
+  }, imageBytes.device)
+
+  const videoPlayback = fakeDevice(full, "video")
+  const playedVideo = try readReviewedMedia({
+    id: "photo42" as never,
+    reviewed: reviewedFence,
+    observed: { ...reviewedFence },
+    operation: "PlayMedia",
+  }, videoPlayback.device)
+
+  try equal({
+    refusedImage,
+    refusedDenied,
+    deniedReadCalls: deniedPlayback.calls.readPermitted,
+    readImageKind: readImage.kind,
+    playedVideoKind: playedVideo.kind,
+  }, {
+    refusedImage: "PlayMedia",
+    refusedDenied: "PlayMedia",
+    deniedReadCalls: 0,
+    readImageKind: "image",
+    playedVideoKind: "video",
+  })
+})
