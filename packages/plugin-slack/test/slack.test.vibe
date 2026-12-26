@@ -504,6 +504,8 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       await run(agent.decline((handedLink ?? "").split("/").at(-1) ?? ""))
       assert.deepEqual(await draftNotice(), [["Slack message to Bob Stone waits for your review", "Found by ID", `/slack/drafts/${byId?.id}`]])
       await run(agent.decline(byId?.id ?? ""))
+      const misdirected = await host.connectors.get("T1")?.sendHandler?.(host.runtime, { source: "slack", accountId: "T2", channelId: "CGENERAL" } as TargetInfo, { text: "Wrong workspace" } as Content)
+      assert.deepEqual([misdirected !== undefined && "kind" in misdirected ? misdirected.kind : undefined, misdirected !== undefined && "code" in misdirected ? misdirected.code : undefined, await draftNotice()], ["not_delivered", "SLACK_ACCOUNT_MISMATCH", []])
       assert.deepEqual([host.withdrawn.at(-1), await draftNotice()], ["slack:T1:drafts", []])
 
       const beforeRotation = refreshes()
