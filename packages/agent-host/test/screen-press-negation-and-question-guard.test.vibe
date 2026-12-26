@@ -1,0 +1,169 @@
+// spec/agent/deviceActions/operations.md, "A screen press or fill acts on the one control its label names, at once only when that control is not consequential or answers the question in front as the owner's words chose, and never on a review card"
+import { assert, it } from "@effect/vitest"
+import { readOperation } from "@elizaos/agent"
+import { screenFamily } from "../src/device-actions/proposal/families/screen.vibe"
+import type { DeviceTurn } from "../src/device-actions/proposal/family.vibe"
+
+module node {
+  import { Effect } from "effect"
+  import type { IAgentRuntime, Memory, UUID } from "@elizaos/core"
+  import type { ScreenControl, ScreenDescription } from "@elizaos/agent"
+  import { authenticated } from "../gen/_machine.ts"
+  import type { DeviceTurn } from "../src/device-actions/proposal/family.vibe"
+
+  /** @throws {never} */
+  export function makeScreenTurn(ownerText: string, controls: readonly ScreenControl[], layer?: string): DeviceTurn {
+    const screen = {
+      view: "settings",
+      revision: 1,
+      controls: controls.map((c) => ({ ...c })),
+      text: "",
+      truncated: false,
+      ...(layer === undefined ? {} : { layer }),
+    }
+    const message = {
+      id: "00000000-0000-4000-8000-000000000001" as UUID,
+      entityId: "00000000-0000-4000-8000-000000000002" as UUID,
+      roomId: "00000000-0000-4000-8000-000000000003" as UUID,
+      createdAt: 1000,
+      content: {
+        text: ownerText,
+        source: "device",
+        metadata: {
+          observation: { view: "settings", revision: 1, sensitive: false },
+          screen,
+        },
+      },
+    } as unknown as Memory & { readonly id: UUID }
+    return {
+      runtime: {} as IAgentRuntime,
+      by: authenticated({ agentId: "a", actorId: "u", connector: "c" }),
+      message,
+      ownerText,
+      observation: { view: "settings", revision: 1, sensitive: false },
+      completedActionNavigation: true,
+      completesReads: false,
+      conversationId: "conv-1",
+      requestId: "req-1",
+      assistantName: "Eliza",
+      swapped: [],
+      startedAt: 1000,
+      timeZone: "UTC",
+      signal: new AbortController().signal,
+      negotiation: { tag: "Negotiated", capabilities: [] } as unknown as DeviceTurn["negotiation"],
+      capabilities: [],
+      admit: () => undefined,
+      earlier: () => Effect.succeed([]),
+    }
+  }
+}
+import { makeScreenTurn } from node
+
+it.effect("screenFamily refuses negated, conditional, or informational-question dismiss/press/fill requests", effect () => {
+  const controls = [
+    { role: "button" as const, label: "Cancel" },
+    { role: "button" as const, label: "Settings" },
+    { role: "field" as const, label: "Search" },
+  ]
+  const cancelOp = readOperation({ type: "screen_press", label: "Cancel" })!
+  const settingsOp = readOperation({ type: "screen_press", label: "Settings" })!
+  const fillOp = readOperation({ type: "screen_fill", label: "Search", value: "hello" })!
+
+  const negatedDismiss = try screenFamily.ground(cancelOp, makeScreenTurn("Cancel this — don't actually", controls))
+  const conditionalDismiss = try screenFamily.ground(cancelOp, makeScreenTurn("Cancel it unless it's saved", controls))
+  const hedgedDismiss = try screenFamily.ground(cancelOp, makeScreenTurn("Cancel this, wait, maybe not", controls))
+  const questionPress = try screenFamily.ground(settingsOp, makeScreenTurn("Press Settings?", controls))
+  const questionFill = try screenFamily.ground(fillOp, makeScreenTurn("Type hello in Search?", controls))
+  const politeQuestionPress = try screenFamily.ground(settingsOp, makeScreenTurn("Can you press Settings?", controls))
+  const cleanDismiss = try screenFamily.ground(cancelOp, makeScreenTurn("Cancel this", controls))
+  const dismissWithoutSaving = try screenFamily.ground(cancelOp, makeScreenTurn("Cancel this without saving", controls))
+
+  try Effect.try(() => {
+    assert.strictEqual(negatedDismiss.kind, "Refused")
+    assert.strictEqual(conditionalDismiss.kind, "Refused")
+    assert.strictEqual(hedgedDismiss.kind, "Refused")
+    assert.strictEqual(questionPress.kind, "Refused")
+    assert.strictEqual(questionFill.kind, "Refused")
+    assert.strictEqual(politeQuestionPress.kind, "Grounded")
+    assert.strictEqual(cleanDismiss.kind, "Grounded")
+    assert.strictEqual(dismissWithoutSaving.kind, "Grounded")
+  })
+})
+
+it.effect("screenFamily refuses bare retractions (no/nope/stop/forget it/scratch that/never mind) while still grounding controls literally labelled No or Stop", effect () => {
+  const controls = [
+    { role: "button" as const, label: "Cancel" },
+    { role: "button" as const, label: "Close" },
+    { role: "button" as const, label: "No" },
+    { role: "button" as const, label: "Stop" },
+  ]
+  const cancelOp = readOperation({ type: "screen_press", label: "Cancel" })!
+  const closeOp = readOperation({ type: "screen_press", label: "Close" })!
+  const noOp = readOperation({ type: "screen_press", label: "No" })!
+  const stopOp = readOperation({ type: "screen_press", label: "Stop" })!
+
+  const bareNo = try screenFamily.ground(cancelOp, makeScreenTurn("Cancel this, no", controls))
+  const bareStop = try screenFamily.ground(cancelOp, makeScreenTurn("Cancel it, stop", controls))
+  const forgetIt = try screenFamily.ground(closeOp, makeScreenTurn("Close this, forget it", controls))
+  const scratchThat = try screenFamily.ground(cancelOp, makeScreenTurn("Cancel this, scratch that", controls))
+  const nope = try screenFamily.ground(cancelOp, makeScreenTurn("Cancel this, nope", controls))
+  const neverMind = try screenFamily.ground(cancelOp, makeScreenTurn("Cancel this, never mind", controls))
+  const pressNo = try screenFamily.ground(noOp, makeScreenTurn("Press No", controls))
+  const pressStop = try screenFamily.ground(stopOp, makeScreenTurn("Press Stop", controls))
+  const cleanDismiss = try screenFamily.ground(cancelOp, makeScreenTurn("Cancel this", controls))
+
+  try Effect.try(() => {
+    assert.strictEqual(bareNo.kind, "Refused")
+    assert.strictEqual(bareStop.kind, "Refused")
+    assert.strictEqual(forgetIt.kind, "Refused")
+    assert.strictEqual(scratchThat.kind, "Refused")
+    assert.strictEqual(nope.kind, "Refused")
+    assert.strictEqual(neverMind.kind, "Refused")
+    assert.strictEqual(pressNo.kind, "Grounded")
+    assert.strictEqual(pressStop.kind, "Grounded")
+    assert.strictEqual(cleanDismiss.kind, "Grounded")
+  })
+})
+
+it.effect("screenFamily exempts guarded words inside the matched control label and accepts polite please-question forms", effect () => {
+  const controls = [
+    { role: "button" as const, label: "Do Not Disturb" },
+    { role: "button" as const, label: "What's new" },
+    { role: "button" as const, label: "Never" },
+    { role: "button" as const, label: "Wait…" },
+    { role: "button" as const, label: "Settings" },
+  ]
+  const dndOp = readOperation({ type: "screen_press", label: "Do Not Disturb" })!
+  const whatsNewOp = readOperation({ type: "screen_press", label: "What's new" })!
+  const neverOp = readOperation({ type: "screen_press", label: "Never" })!
+  const waitOp = readOperation({ type: "screen_press", label: "Wait…" })!
+  const settingsOp = readOperation({ type: "screen_press", label: "Settings" })!
+
+  const pressDnd = try screenFamily.ground(dndOp, makeScreenTurn("Press Do Not Disturb", controls))
+  const pressDndBtn = try screenFamily.ground(dndOp, makeScreenTurn("Press the Do Not Disturb button", controls))
+  const dontPressDnd = try screenFamily.ground(dndOp, makeScreenTurn("Don't press Do Not Disturb", controls))
+  const hedgeAfterDnd = try screenFamily.ground(dndOp, makeScreenTurn("Press Do Not Disturb, wait no", controls))
+  const pressWhatsNew = try screenFamily.ground(whatsNewOp, makeScreenTurn("Press What's new", controls))
+  const pressNever = try screenFamily.ground(neverOp, makeScreenTurn("Press Never", controls))
+  const pressWait = try screenFamily.ground(waitOp, makeScreenTurn("Press Wait…", controls))
+  const pleaseLeadingQ = try screenFamily.ground(settingsOp, makeScreenTurn("Please press Settings?", controls))
+  const pleaseTrailingQ = try screenFamily.ground(settingsOp, makeScreenTurn("Press Settings, please?", controls))
+  const pleaseDndQ = try screenFamily.ground(dndOp, makeScreenTurn("Press Do Not Disturb, please?", controls))
+  const doubleQuestion = try screenFamily.ground(settingsOp, makeScreenTurn("Press Settings? Please?", controls))
+  const infoQuestionPlease = try screenFamily.ground(settingsOp, makeScreenTurn("Is Settings enabled, please?", controls))
+
+  try Effect.try(() => {
+    assert.strictEqual(pressDnd.kind, "Grounded")
+    assert.strictEqual(pressDndBtn.kind, "Grounded")
+    assert.strictEqual(dontPressDnd.kind, "Refused")
+    assert.strictEqual(hedgeAfterDnd.kind, "Refused")
+    assert.strictEqual(pressWhatsNew.kind, "Grounded")
+    assert.strictEqual(pressNever.kind, "Grounded")
+    assert.strictEqual(pressWait.kind, "Grounded")
+    assert.strictEqual(pleaseLeadingQ.kind, "Grounded")
+    assert.strictEqual(pleaseTrailingQ.kind, "Grounded")
+    assert.strictEqual(pleaseDndQ.kind, "Grounded")
+    assert.strictEqual(doubleQuestion.kind, "Refused")
+    assert.strictEqual(infoQuestionPlease.kind, "Refused")
+  })
+})
