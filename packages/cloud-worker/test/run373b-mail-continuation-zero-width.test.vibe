@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { continuationWritten } from "../src/services/google/mail-history.vibe"
+
+it("No mail continuation renders as nothing", () => {
+  assert.isFalse(continuationWritten("\u200b"))
+  assert.isFalse(continuationWritten("  "))
+  assert.isTrue(continuationWritten("tok-2"))
+})

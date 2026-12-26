@@ -13,6 +13,10 @@ schema Change { message: ChangedMessage; labelIds?: string[] }
 schema HistoryRecord { id: string; messages?: Schema.Unknown[]; messagesAdded?: Change[]; messagesDeleted?: Change[]; labelsAdded?: Change[]; labelsRemoved?: Change[] }
 schema HistoryList { historyId: string; history?: HistoryRecord[]; nextPageToken?: string }
 schema MessageLabels { id: string; threadId: string; labelIds?: string[] }
+export function continuationWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 schema MailboxRevision { historyId: string }
 
 type ChangeType = "message-added" | "message-deleted" | "labels-added" | "labels-removed"
@@ -113,7 +117,7 @@ function changesOf(list: HistoryList, start: string, maxResults: number, asked: 
   }
   const continues = next !== null
   return {
-    read: { started: true, expired: false, consistent, continues, freshContinuation: next !== null && next !== "" && next.length <= 4096 && next !== asked, events: events.length, additions: added.size },
+    read: { started: true, expired: false, consistent, continues, freshContinuation: next !== null && continuationWritten(next) && next.length <= 4096 && next !== asked, events: events.length, additions: added.size },
     current, next, events, added
   }
 }
