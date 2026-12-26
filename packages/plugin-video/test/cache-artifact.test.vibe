@@ -1,0 +1,91 @@
+// spec/video/index.md, "Story: Transcribe a video and reuse only completed work"
+import { assert, describe, it } from "@effect/vitest"
+import { VideoService } from "../src/index.vibe"
+
+module node {
+  import { execFile } from "node:child_process"
+  import { mkdir, mkdtemp, readdir, rm, stat, symlink, truncate, writeFile } from "node:fs/promises"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+  import { promisify } from "node:util"
+
+  const run = promisify(execFile)
+
+  export interface CacheEnv {
+    readonly cacheDir: string
+    readonly root: string
+    readonly clip: string
+    readonly posixModes: () => Promise<readonly number[]>
+    readonly replaceCacheEntry: (kind: "symlink" | "directory" | "oversize" | "fifo") => Promise<void>
+  }
+
+  export async function withCachedClip(runTest: (env: CacheEnv) => Promise<void>): Promise<void> {
+    const dir = await mkdtemp(join(tmpdir(), "eliza-video-cache-artifact-"))
+    const root = join(dir, "root")
+    const cacheDir = join(dir, "cache")
+    const clip = join(root, "sample.mp4")
+    const secret = join(dir, "secret.txt")
+    try {
+      await mkdir(root, { recursive: true })
+      await writeFile(clip, Buffer.from("fake-mp4-payload-bytes"))
+      await writeFile(secret, Buffer.from("secret-outside-the-root"))
+      const entryPath = async (): Promise<string> => {
+        const entries = await readdir(cacheDir)
+        if (entries.length !== 1) throw new Error(`expected one cache entry, saw ${entries.length}`)
+        return join(cacheDir, entries[0]!)
+      }
+      await runTest({
+        cacheDir,
+        root,
+        clip,
+        posixModes: async () => {
+          if (process.platform === "win32") return [0, 0]
+          const entry = await stat(await entryPath())
+          const directory = await stat(cacheDir)
+          return [entry.mode & 0o077, directory.mode & 0o077]
+        },
+        replaceCacheEntry: async (kind) => {
+          const entry = await entryPath()
+          await rm(entry, { recursive: true, force: true })
+          if (kind === "symlink") {
+            await symlink(secret, entry)
+          } else if (kind === "directory") {
+            await mkdir(entry)
+            await writeFile(join(entry, "nested"), Buffer.from("nested"))
+          } else if (kind === "oversize") {
+            await writeFile(entry, Buffer.from(""))
+            await truncate(entry, 268435457)
+          } else if (process.platform !== "win32") {
+            await run("mkfifo", [entry])
+          } else {
+            await symlink(secret, entry)
+          }
+        },
+      })
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  }
+}
+import { withCachedClip } from node
+
+describe("Transcribe a video and reuse only completed work (spec/video/index.md, \"Story: Transcribe a video and reuse only completed work\")", () => {
+  it("serves only a regular, in-budget cache artifact and keeps it private", async () => {
+    await withCachedClip(async (env) => {
+      const download = async (): Promise<string> => {
+        const service = new VideoService(undefined, { cacheDir: env.cacheDir, allowedLocalRoot: env.root })
+        try {
+          return new TextDecoder().decode(await service.downloadVideo(env.clip))
+        } finally {
+          await service.stop()
+        }
+      }
+      assert.strictEqual(await download(), "fake-mp4-payload-bytes")
+      assert.deepStrictEqual(await env.posixModes(), [0, 0])
+      for (const kind of ["symlink", "directory", "oversize", "fifo"] as const) {
+        await env.replaceCacheEntry(kind)
+        assert.strictEqual(await download(), "fake-mp4-payload-bytes", kind)
+      }
+    })
+  })
+})
