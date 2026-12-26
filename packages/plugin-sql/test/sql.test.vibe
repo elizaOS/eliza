@@ -58,6 +58,16 @@ it.effect(`Attach an embedded PGlite adapter and keep it open across CRUD, vecto
     assert.strictEqual(ranked.length, 1)
     assert.strictEqual(ranked[0]?.id, MEM_1)
 
+    assert.strictEqual(await adapter.countMemories({ roomIds: [ROOM_1] }), 2)
+    assert.strictEqual(await adapter.countMemories({ roomIds: [] }), 0)
+    assert.strictEqual((await adapter.getMemoriesByWorldId({ worldIds: [WORLD_1] })).length, 2)
+    assert.deepStrictEqual(await adapter.getMemoriesByWorldId({ worldIds: [] }), [])
+    assert.strictEqual((await adapter.queryEntities({ agentId: AGENT_A, entityIds: [ENTITY_1] })).length, 1)
+    assert.deepStrictEqual(await adapter.queryEntities({ agentId: AGENT_A, entityIds: [] }), [])
+    await adapter.createRelationships([{ sourceEntityId: ENTITY_1, targetEntityId: ENTITY_2, tags: ["colleague"] }])
+    assert.strictEqual((await adapter.getRelationships({ entityIds: [ENTITY_1] })).length, 1)
+    assert.deepStrictEqual(await adapter.getRelationships({ entityIds: [] }), [])
+
     await adapter.createTasks([{ id: TASK_1, agentId: AGENT_A, roomId: ROOM_1, worldId: WORLD_1, entityId: ENTITY_1, name: "sync", tags: ["sql"], createdAt: 100 }])
     assert.strictEqual((await adapter.getTasksByName("sync")).length, 1)
 
