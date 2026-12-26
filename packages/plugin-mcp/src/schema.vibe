@@ -117,7 +117,7 @@ function collectConstraints(node: unknown, depth: number, all: Set<SchemaConstra
   const shape = projectShape(declaredFacets(node), isTypedSchema(node, unionDepth), depth)
   if (shape.anyValue) {
     for (const keyword of Object.keys(node)) {
-      if (keyword === "description" || keyword === "title") continue
+      if ((keyword === "description" || keyword === "title") && typeof node[keyword] === "string") continue
       const kind = classifyKeyword(keyword)
       all.add(kind)
       omitted.add(kind)
@@ -126,7 +126,23 @@ function collectConstraints(node: unknown, depth: number, all: Set<SchemaConstra
   }
   const union = unionBranches(node)
   for (const [keyword, value] of Object.entries(node)) {
-    if (keyword === "description" || keyword === "title") continue
+    if (keyword === "description" || keyword === "title") {
+      if (typeof value !== "string") {
+        all.add("BoundsConstraint")
+        omitted.add("BoundsConstraint")
+      }
+      continue
+    }
+    const malformedWire =
+      (keyword === "properties" && !isSchemaNode(value)) ||
+      (keyword === "items" && !isSchemaNode(value) && typeof value !== "boolean") ||
+      (keyword === "additionalProperties" && !isSchemaNode(value) && typeof value !== "boolean") ||
+      (keyword === "nullable" && typeof value !== "boolean")
+    if (malformedWire) {
+      all.add("BoundsConstraint")
+      omitted.add("BoundsConstraint")
+      continue
+    }
     if (keyword === "required") {
       all.add("RequiredConstraint")
       if (Array.isArray(value) && value.some((name) => typeof name !== "string" || !isSchemaNode(node.properties) || !Object.hasOwn(node.properties, name))) {
@@ -149,7 +165,14 @@ function collectConstraints(node: unknown, depth: number, all: Set<SchemaConstra
       continue
     }
     if (keyword === "properties" && isSchemaNode(value)) {
-      for (const child of Object.values(value)) collectConstraints(child, depth + 1, all, omitted, unionDepth)
+      for (const child of Object.values(value)) {
+        if (!isSchemaNode(child) && typeof child !== "boolean") {
+          all.add("BoundsConstraint")
+          omitted.add("BoundsConstraint")
+        } else {
+          collectConstraints(child, depth + 1, all, omitted, unionDepth)
+        }
+      }
     } else if (keyword === "items") {
       collectConstraints(value, depth + 1, all, omitted, unionDepth)
     } else if (keyword === "additionalProperties" && isSchemaNode(value)) {

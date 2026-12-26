@@ -604,3 +604,34 @@ it.live('projectMcpSchema partitions wire and instruction constraints and McpSer
     assert.strictEqual(afterStop[0]?.status, "disconnected")
   })
 }), 30_000)
+
+it.effect('Restate a malformed wire keyword in the parameter description instead of projecting it silently (spec/mcp/index.md, "Provider schema projections retain the meaning of omitted constraints in the prompt")', effect () => {
+  const parameters = try Effect.try(() => mcpToolParameters({
+    type: "object",
+    properties: {
+      badProperties: { type: "object", properties: "bogus" },
+      badItems: { type: "array", items: 123 },
+      badAdditional: { type: "object", additionalProperties: "no" },
+      badNullable: { type: "string", nullable: "yes" },
+      badChild: { type: "object", properties: { child: "bogus" } },
+      badDescription: { type: "string", description: 123 },
+      goodNullable: { type: "string", nullable: true },
+      goodItems: { type: "array", items: { type: "string" } },
+    },
+  }))
+  try Effect.try(() => {
+    assert.deepStrictEqual(
+      parameters.map((entry) => [entry.name, entry.description.includes("JSON schema:")]),
+      [
+        ["badProperties", true],
+        ["badItems", true],
+        ["badAdditional", true],
+        ["badNullable", true],
+        ["badChild", true],
+        ["badDescription", true],
+        ["goodNullable", false],
+        ["goodItems", false],
+      ],
+    )
+  })
+})
