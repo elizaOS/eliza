@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedRedactionPad } from "../src/audio-redaction.vibe"
+
+it("NaN redaction pad bounds fall back to the defaults", () => {
+  assert.strictEqual(boundedRedactionPad(Number.NaN, 250), 250)
+  assert.strictEqual(boundedRedactionPad(Number.NaN, 0), 0)
+  assert.strictEqual(boundedRedactionPad(undefined, 250), 250)
+  assert.strictEqual(boundedRedactionPad(100, 250), 100)
+})
