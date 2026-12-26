@@ -82,7 +82,7 @@ schema GrantShape { id: GrantId; size: Size; sha256: Digest }
 const Head = {
   status: Schema.Int.check(Schema.isBetween({ minimum: 100, maximum: 599 })),
   etag: Schema.optionalKey(Schema.String),
-  contentType: Schema.optionalKey(Schema.String),
+  contentType: Schema.optionalKey(Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))),
   retryAfter: Schema.optionalKey(Schema.String),
   cacheControl: Schema.optionalKey(Schema.String),
 }
