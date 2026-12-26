@@ -1,0 +1,105 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/outboundStyle.md, "Story: Reuse scoped rephrasing while retaining original text on failure"
+import { assert, it } from "@effect/vitest"
+import { stripReasoningBlocks } from "../src/security/model-failure.vibe"
+import { ensureAgentVoice } from "../src/security/voice-gate.vibe"
+import type { Content } from "../src/types/primitives.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+it.effect('stripReasoningBlocks removes consecutive leading close-only reasoning tags without affecting ordinary markup (spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work")', effect () => {
+  assert.deepStrictEqual(
+    {
+      nestedCloseOnly: stripReasoningBlocks(
+        "inner step</analysis>\nouter step</think>\nFinal answer.",
+      ),
+      repeatedCloseOnly: stripReasoningBlocks(
+        "first draft</think> second draft</think> Final answer.",
+      ),
+      spacedRepeatedClose: stripReasoningBlocks(
+        "draft a</reasoning > draft b</think > Final answer.",
+      ),
+      leadingClosesBeforeUnclosedOpen: stripReasoningBlocks(
+        "step 1</analysis> step 2</think> Final answer<think>trailing draft",
+      ),
+      pairedThenMultipleCloses: stripReasoningBlocks(
+        "<think>paired</think> leaked middle</analysis> leaked tail</think> Visible.",
+      ),
+      onlyMultipleCloses: stripReasoningBlocks(
+        "inner step</analysis> outer step</think>",
+      ),
+      controlSingleClose: stripReasoningBlocks("draft text</analysis> after"),
+      controlPairedNested: stripReasoningBlocks(
+        "before <think>one <analysis>two</analysis> three</think> after",
+      ),
+      controlSelfClosing: stripReasoningBlocks("Hello <think /> world"),
+      controlOrdinaryHtml: stripReasoningBlocks(
+        "Keep <final-step>review</final-step> and <b>bold</b>.",
+      ),
+    },
+    {
+      nestedCloseOnly: "Final answer.",
+      repeatedCloseOnly: "Final answer.",
+      spacedRepeatedClose: "Final answer.",
+      leadingClosesBeforeUnclosedOpen: "Final answer",
+      pairedThenMultipleCloses: "Visible.",
+      onlyMultipleCloses: "",
+      controlSingleClose: "after",
+      controlPairedNested: "before  after",
+      controlSelfClosing: "Hello <think /> world",
+      controlOrdinaryHtml: "Keep <final-step>review</final-step> and <b>bold</b>.",
+    },
+  )
+})
+
+it.effect('ensureAgentVoice strips repeated leading close-only reasoning residue and retains original text when only residue remains (spec/core/outboundStyle.md, "Story: Reuse scoped rephrasing while retaining original text on failure")', effect () => {
+  const replies = [
+    "inner step</analysis>\nouter step</think>\nGot it, checking now.",
+    "inner step</analysis>\nouter step</think>",
+  ]
+  const reports: Array<{ source: string; message: string }> = []
+  let callIndex = 0
+  const runtime = {
+    agentId: "agent-close-residue-test",
+    character: { name: "Eliza", bio: [], style: { all: [], chat: [] } },
+    getSetting: () => undefined,
+    useModel: async () => replies[callIndex++] ?? "",
+    reportError: (source: string, error: unknown) => {
+      reports.push({
+        source,
+        message: error instanceof Error ? error.message : String(error),
+      })
+    },
+  } as unknown as IAgentRuntime
+
+  const cleaned: Content = try ensureAgentVoice(
+    runtime,
+    { text: "Original message one." },
+    { source: "imessage" },
+  )
+  const fallback: Content = try ensureAgentVoice(
+    runtime,
+    { text: "Original message two." },
+    { source: "imessage" },
+  )
+
+  assert.deepStrictEqual(
+    {
+      cleanedText: cleaned.text,
+      cleanedVoiced: cleaned.agentVoiced,
+      fallbackText: fallback.text,
+      fallbackVoiced: fallback.agentVoiced,
+      reports,
+    },
+    {
+      cleanedText: "Got it, checking now.",
+      cleanedVoiced: true,
+      fallbackText: "Original message two.",
+      fallbackVoiced: undefined,
+      reports: [
+        {
+          source: "voice-gate",
+          message: "voice-gate rephrase returned empty output",
+        },
+      ],
+    },
+  )
+})
