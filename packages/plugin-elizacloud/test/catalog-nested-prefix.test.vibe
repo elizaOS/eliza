@@ -1,0 +1,12 @@
+// spec/elizaCloud/index.md, "Only a loaded nonempty catalog establishes a missing model"
+import { assert, it } from "@effect/vitest"
+import { expandCatalogAliases } from "../src/catalog.vibe"
+
+it.effect('a catalog id is found under every prefix it carries (spec/elizaCloud/index.md, "Only a loaded nonempty catalog establishes a missing model")', effect () => {
+  const aliases = expandCatalogAliases(["openrouter/openai/gpt-4.1", "anthropic/claude-sonnet-4"])
+  assert.include(aliases, "openrouter/openai/gpt-4.1")
+  assert.include(aliases, "openai/gpt-4.1")
+  assert.include(aliases, "gpt-4.1")
+  assert.include(aliases, "claude-sonnet-4")
+  assert.deepStrictEqual(expandCatalogAliases(["gpt-4.1"]), ["gpt-4.1"])
+})
