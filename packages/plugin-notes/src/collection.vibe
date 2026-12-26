@@ -4,6 +4,7 @@ import { checklistCreationAdmitted, copyFate, creationForcesNew, creationReturns
 import {
   authoredNoteText, editAuthoredNoteFormat, parseNoteFormat, type AuthoredNoteEdit, noteLimits, recordingIdPattern, type CreateRequest, type ImportReceipt, type UpdateRequest, type NoteFormat, type NotesSnapshot, type NotesTrashErase, type NotesTrashRecordingCleanup, type StickyColor, type StickyNote, type TrashedNote,
 } from "@elizaos/plugin-notes-client"
+import { readNotesRecordEntry } from "./exact-records.vibe"
 import { lookupMatches, noteContentKey, plainNoteContentKey, sameTitle, type NoteSelector } from "./lookup.vibe"
 
 export interface NotesDocument {
@@ -111,7 +112,7 @@ export effect function createIn(document: NotesDocument, request: CreateRequest,
   }
   const parts = items === undefined ? written : { title: written.title, body: "" }
   const color: StickyColor = request.color ?? "yellow"
-  const createdId = request.creationId === undefined ? undefined : document.creations[request.creationId]
+  const createdId = request.creationId === undefined ? undefined : readNotesRecordEntry(document.creations, request.creationId)
   const kept = createdId === undefined ? undefined
     : document.notes.find((note) => note.id === createdId) ?? document.trash.find((entry) => entry.note.id === createdId)?.note
   const plain = format === undefined

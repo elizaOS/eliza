@@ -1,0 +1,18 @@
+// spec/notes/records.md, "A creation the client names is made once, and every record is one bounded note"; spec/notes/read.md, "A phone note is edited only from the note the owner shared, in a review of its own"; spec/notes/trash.md, "A phone note a lookup found is offered for deletion only when the model read the request as a deletion"
+
+/**
+ * One exact-literal reader for every Notes record keyed by a string the
+ * client or model names: the creation-id record and the lookup-intent
+ * table. Only an own entry under the exact name counts, so an inherited
+ * name such as "constructor", "toString" or "__proto__" is an unknown
+ * creation and no lookup intent at all, never a known creation or a
+ * change intent read off Object.prototype.
+ */
+export function readNotesRecordEntry<T>(
+  record: Readonly<Record<string, T>> | undefined,
+  name: string,
+): T | undefined {
+  return record !== undefined && Object.hasOwn(record, name)
+    ? record[name]
+    : undefined
+}
