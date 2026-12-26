@@ -1,0 +1,23 @@
+import { assert, describe, it } from "@effect/vitest"
+import { getStatus } from "../src/index.vibe"
+
+describe("website blocker zero-width reported status", () => {
+  it.effect("reports the blocker status its zero-width characters hide", effect () => {
+    const port = {
+      getStatus: async () => ({
+        status: "act\u200b\u2066\u2069\u206a\ufe0five", available: true, active: true, hostsFilePath: null, endsAt: null,
+        websites: ["example.com"], requestedWebsites: ["example.com"], blockedWebsites: ["example.com"],
+        allowedWebsites: [], matchMode: "exact", canUnblockEarly: true, requiresElevation: true,
+        engine: "content-blocker", platform: "ios",
+        supportsElevationPrompt: true, elevationPromptMethod: "system-settings",
+        permissionStatus: "granted", settingsTarget: "systemSettings",
+      }),
+    }
+    const status = try getStatus(port as never)
+    try Effect.try(() => {
+      assert.strictEqual(status.status, "active")
+      assert.strictEqual(status.active, true)
+      assert.strictEqual(status.matchMode, "exact")
+    })
+  })
+})
