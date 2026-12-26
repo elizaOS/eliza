@@ -1,0 +1,70 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import { formatByteSize } from "../src/utils/format-bytes.vibe"
+
+const format = (bytes: unknown, options?: unknown) =>
+  formatByteSize(bytes as never, options as never)
+
+describe("byte-size options, label and precisions through one shared reader", () => {
+  it.effect("keeps genuine sizes, labels and precisions exactly as a positive control", () => effect {
+    assert.strictEqual(format(0), "0 B")
+    assert.strictEqual(format(512), "512 B")
+    assert.strictEqual(format(1536), "1.5 KB")
+    assert.strictEqual(format(1536, { precision: 2 }), "1.50 KB")
+    assert.strictEqual(format(1536, { precision: 0 }), "2 KB")
+    assert.strictEqual(format(1536, { kbPrecision: 3 }), "1.500 KB")
+    assert.strictEqual(format(1536, { precision: 2, kbPrecision: 0 }), "2 KB")
+    assert.strictEqual(format(5 * 1024 ** 2, { mbPrecision: 2 }), "5.00 MB")
+    assert.strictEqual(format(5 * 1024 ** 3, { gbPrecision: 2 }), "5.00 GB")
+    assert.strictEqual(format(5 * 1024 ** 4, { tbPrecision: 2 }), "5.00 TB")
+    assert.strictEqual(format(1024 ** 2 - 1), "1.0 MB")
+    assert.strictEqual(format(null), "unknown")
+    assert.strictEqual(format(undefined, { unknownLabel: "?" }), "?")
+    assert.strictEqual(format(-1, { unknownLabel: "" }), "")
+    assert.strictEqual(format(Number.NaN, { unknownLabel: "n/a" }), "n/a")
+    const nullPrototype = Object.assign(Object.create(null), { precision: 2 })
+    assert.strictEqual(format(1536, nullPrototype), "1.50 KB")
+  })
+
+  it.effect("reads a posing options record as no options", () => effect {
+    assert.strictEqual(format(1536, null), "1.5 KB")
+    assert.strictEqual(format(1536, "precision"), "1.5 KB")
+    assert.strictEqual(format(1536, 2), "1.5 KB")
+    const inherited = Object.create({ precision: 3, unknownLabel: "inherited" })
+    assert.strictEqual(format(1536, inherited), "1.5 KB")
+    assert.strictEqual(format(null, inherited), "unknown")
+    const array = Object.assign([], { precision: 3 })
+    assert.strictEqual(format(1536, array), "1.5 KB")
+    const boxed = Object.assign(new String("x"), { precision: 3 })
+    assert.strictEqual(format(1536, boxed), "1.5 KB")
+    const accessor = Object.defineProperty({}, "precision", {
+      enumerable: true,
+      get() {
+        throw new Error("boom")
+      },
+    })
+    assert.strictEqual(format(1536, accessor), "1.5 KB")
+    const { proxy, revoke } = Proxy.revocable({}, {})
+    revoke()
+    assert.strictEqual(format(1536, proxy), "1.5 KB")
+  })
+
+  it.effect("reads the unknown label only as a genuine string", () => effect {
+    assert.strictEqual(format(null, { unknownLabel: 42 }), "unknown")
+    assert.strictEqual(format(null, { unknownLabel: {} }), "unknown")
+    assert.strictEqual(format(null, { unknownLabel: new String("?") }), "unknown")
+    assert.strictEqual(format(null, { unknownLabel: null }), "unknown")
+  })
+
+  it.effect("reads every precision through the same fallback chain", () => effect {
+    for (const precision of [Number.NaN, Infinity, -Infinity, -1, 101, "2", true, {}]) {
+      assert.strictEqual(format(1536, { precision }), "1.5 KB")
+    }
+    assert.strictEqual(format(1536, { precision: 2, kbPrecision: Number.NaN }), "1.50 KB")
+    assert.strictEqual(format(1536, { kbPrecision: -1 }), "1.5 KB")
+    assert.strictEqual(format(5 * 1024 ** 2, { mbPrecision: Infinity }), "5.0 MB")
+    assert.strictEqual(format(1024 ** 2 - 1, { mbPrecision: Number.NaN }), "1.0 MB")
+    assert.strictEqual(format(1536, { precision: 1.5 }), "1.5 KB")
+    assert.strictEqual(format(1536, { precision: 100 }).length > 100, true)
+  })
+})

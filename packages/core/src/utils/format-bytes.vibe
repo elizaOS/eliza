@@ -1,4 +1,6 @@
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { isPlainObject } from "./type-guards.vibe"
+
 type ByteSizeFormatterOptions = {
   unknownLabel?: string
 
@@ -10,18 +12,67 @@ type ByteSizeFormatterOptions = {
   tbPrecision?: number
 }
 
+type ReadByteSizeOptions = {
+  unknownLabel: string
+  kbPrecision: number
+  mbPrecision: number
+  gbPrecision: number
+  tbPrecision: number
+}
+
+// One shared reader for the whole byte-size options family: the options
+// record, its unknown label and every precision (the shared one and the
+// per-unit ones) are each read as one whole genuine value before the
+// formatter touches them, instead of posing through inheritance, accessors
+// or coercion, or crashing the caller. A record that is not a plain
+// own-data record reads as no options, so the defaults apply exactly as
+// for absent options; an inherited or accessor field reads as missing.
+// The label reads only as a genuine string. A precision reads only as a
+// finite number whose whole part is a decimal count `toFixed` accepts
+// (0 to 100, keeping the truncation `toFixed` already applied to a
+// fractional count); anything else reads as missing, so a per-unit
+// precision falls back to the shared precision and then to the default.
+function readOwnField(record: Record<string, unknown>, key: string): unknown {
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(record, key)
+    return descriptor && "value" in descriptor ? descriptor.value : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function readPrecision(value: unknown): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value)) return undefined
+  const digits = Math.trunc(value)
+  return digits >= 0 && digits <= 100 ? digits : undefined
+}
+
+function readByteSizeOptions(options: unknown): ReadByteSizeOptions {
+  let record: Record<string, unknown> | null = null
+  try {
+    record = isPlainObject(options) ? options : null
+  } catch {
+    record = null
+  }
+  const field = (key: string): unknown =>
+    record === null ? undefined : readOwnField(record, key)
+  const unknownLabel = field("unknownLabel")
+  const shared = readPrecision(field("precision")) ?? 1
+  return {
+    unknownLabel: typeof unknownLabel === "string" ? unknownLabel : "unknown",
+    kbPrecision: readPrecision(field("kbPrecision")) ?? shared,
+    mbPrecision: readPrecision(field("mbPrecision")) ?? shared,
+    gbPrecision: readPrecision(field("gbPrecision")) ?? shared,
+    tbPrecision: readPrecision(field("tbPrecision")) ?? shared,
+  }
+}
+
 export function formatByteSize(
   bytes: number | null | undefined,
   options: ByteSizeFormatterOptions = {},
 ): string {
-  const {
-    unknownLabel = "unknown",
-    precision,
-    kbPrecision = precision ?? 1,
-    mbPrecision = precision ?? 1,
-    gbPrecision = precision ?? 1,
-    tbPrecision = precision ?? 1,
-  } = options
+  const { unknownLabel, kbPrecision, mbPrecision, gbPrecision, tbPrecision } =
+    readByteSizeOptions(options)
 
   if (bytes == null || !Number.isFinite(bytes) || bytes < 0) {
     return unknownLabel
