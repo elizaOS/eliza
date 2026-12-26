@@ -839,8 +839,14 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
         { readState: async () => domState, now: () => nowMs },
       )
       try Effect.tryPromise(() => identity.pollRoster())
+      for (const badKey of ["", "0x10", "1e2", " 0", "-1"]) {
+        nowMs += 1000
+        try Effect.tryPromise(() => identity.observeAudio(badKey))
+      }
+      try Effect.try(() => assert.deepStrictEqual(named, []))
+      nowMs += 1000
       try Effect.tryPromise(() => identity.observeAudio("0"))
-      nowMs = 2000
+      nowMs += 1000
       try Effect.tryPromise(() => identity.observeAudio("0"))
       try Effect.try(() => assert.deepStrictEqual(joined, ["Priya"]))
       try Effect.try(() => assert.ok(named.some((n) => n.key === "0" && n.name === "Priya")))
