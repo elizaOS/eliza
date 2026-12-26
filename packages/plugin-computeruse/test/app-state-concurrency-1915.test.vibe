@@ -1,0 +1,60 @@
+// spec/computerUse/index.md, "A command is scoped to one session generation, surface and authorized operation"
+import { assert, describe, it } from "@effect/vitest"
+import { AppControlCoordinator, type AppControlBackend } from "../src/app-control.vibe"
+
+describe("app state capture ordering", () => {
+  it("keeps a slow older capture from replacing the newer latest state", async () => {
+    let captureCalls = 0
+    let performCalls = 0
+    const releases: Array<() => void> = []
+    const backend: AppControlBackend = {
+      readiness: () => ({ accessibility: true, screenRecording: true }),
+      listApps: async () => [{ appId: "notes", name: "Notes", pid: 42, windowCount: 1 }],
+      captureElements: async () => {
+        captureCalls += 1
+        const call = captureCalls
+        if (call <= 2) {
+          await new Promise<void>((resolve) => {
+            releases[call - 1] = resolve
+          })
+        }
+        return { elements: [], axText: `capture-${call}` }
+      },
+      performAction: async () => {
+        performCalls += 1
+        return { executionMode: "semantic_ax", physicalPointerMoved: false }
+      },
+    }
+    const coordinator = new AppControlCoordinator(backend)
+
+    const olderPromise = coordinator.getAppState("Notes")
+    for (let attempt = 0; attempt < 100 && captureCalls < 1; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+    const newerPromise = coordinator.getAppState("Notes")
+    for (let attempt = 0; attempt < 100 && captureCalls < 2; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+    assert.strictEqual(captureCalls, 2)
+
+    releases[1]?.()
+    const newer = await newerPromise
+    releases[0]?.()
+    const older = await olderPromise
+
+    const staleError = await coordinator
+      .executeAppAction({ app: "Notes", stateId: older.stateId, kind: "click" })
+      .catch((error: unknown) => error)
+    assert.ok(staleError instanceof Error)
+    assert.ok(staleError.message.includes("superseded"))
+    assert.strictEqual(performCalls, 0)
+
+    const outcome = await coordinator.executeAppAction({
+      app: "Notes",
+      stateId: newer.stateId,
+      kind: "click",
+    })
+    assert.strictEqual(outcome.success, true)
+    assert.strictEqual(performCalls, 1)
+  })
+})
