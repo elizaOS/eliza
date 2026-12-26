@@ -1,0 +1,24 @@
+// spec/core/responseFields.md, "Story: Extend structured responses without hiding sibling failures"
+import { assert, it } from "@effect/vitest"
+import { ResponseHandlerFieldRegistry } from "../src/runtime/response-handler-fields.vibe"
+
+it("an empty field selection composes an empty schema without poisoning the full-schema cache (spec/core/responseFields.md, \"Story: Extend structured responses without hiding sibling failures\")", () => {
+  const registry = new ResponseHandlerFieldRegistry()
+  registry.register({
+    name: "mood",
+    description: "The mood field",
+    schema: { type: "string" },
+  })
+
+  const empty = registry.composeSchema({ includeFieldNames: [] })
+  assert.deepStrictEqual(empty.properties, {})
+  assert.deepStrictEqual(empty.required, [])
+  assert.strictEqual(
+    registry.composeSchemaSignature({ includeFieldNames: [] }),
+    JSON.stringify(empty),
+  )
+
+  const full = registry.composeSchema()
+  assert.deepStrictEqual(Object.keys(full.properties ?? {}), ["mood"])
+  assert.deepStrictEqual(full.required, ["mood"])
+})
