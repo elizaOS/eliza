@@ -1,0 +1,13 @@
+// spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
+import { assert, it } from "@effect/vitest"
+import { SlackBlockImageElementWire } from "../src/wire.schema.vibe"
+
+it("no Slack block image is shown with a blank address or blank alt text", () => {
+  const image = { type: "image", imageUrl: "https://example.com/cat.png", altText: "A cat" }
+  const decode = Schema.decodeUnknownOption(SlackBlockImageElementWire)
+  assert.isTrue(Option.isNone(decode({ ...image, imageUrl: "" })))
+  assert.isTrue(Option.isNone(decode({ ...image, imageUrl: "   " })))
+  assert.isTrue(Option.isNone(decode({ ...image, altText: "" })))
+  assert.isTrue(Option.isNone(decode({ ...image, altText: "\t" })))
+  assert.isTrue(Option.isSome(decode(image)))
+})

@@ -37,10 +37,11 @@ export const SlackBlockButtonWire = Schema.Struct({
   style: Schema.optionalKey(Schema.Literals(["primary", "danger"])),
   confirm: Schema.optionalKey(SlackBlockConfirmWire),
 })
+const BlockImageText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
 export const SlackBlockImageElementWire = Schema.Struct({
   type: Schema.Literal("image"),
-  imageUrl: Text,
-  altText: Text,
+  imageUrl: BlockImageText,
+  altText: BlockImageText,
 })
 export const SlackBlockContextElementWire = Schema.Union([
   Schema.Struct({ type: Schema.Literal("text"), text: Text }),
