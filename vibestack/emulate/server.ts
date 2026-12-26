@@ -549,16 +549,18 @@ export function acceptWebSocket(
 ): EmulatorWebSocket {
   const rawKey = req.headers["sec-websocket-key"];
   const key = Array.isArray(rawKey) ? rawKey[0] : rawKey;
-  if (!key || !key.trim()) {
+  const trimmedKey = key?.trim();
+  const decodedKey = trimmedKey ? Buffer.from(trimmedKey, "base64") : Buffer.alloc(0);
+  if (!trimmedKey || decodedKey.byteLength !== 16 || decodedKey.toString("base64") !== trimmedKey) {
     if (!socket.destroyed) {
       socket.write("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
       socket.destroy();
     }
-    throw new Error("Missing Sec-WebSocket-Key header");
+    throw new Error("Missing or invalid Sec-WebSocket-Key header");
   }
 
   const accept = createHash("sha1")
-    .update(`${key.trim()}${WS_ACCEPT_GUID}`, "ascii")
+    .update(`${trimmedKey}${WS_ACCEPT_GUID}`, "ascii")
     .digest("base64");
   const lines = [
     "HTTP/1.1 101 Switching Protocols",
