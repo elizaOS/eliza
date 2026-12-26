@@ -117,6 +117,10 @@ function sortStable(value: unknown): unknown {
     )
   }
 
+  if (typeof value === "number" && !Number.isFinite(value)) {
+    throw new TypeError("Cannot stable stringify non-finite numbers as JSON")
+  }
+
   return value
 }
 
