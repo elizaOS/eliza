@@ -1,0 +1,16 @@
+// spec/reminders/lists.md, "REMINDERS_MANAGE lists, finds, makes, changes and deletes my reminders and lists for me"
+import { assert, it } from "@effect/vitest"
+import { dueDateOf } from "../src/manage.vibe"
+
+it.effect(`A next-week due date counts however its spacing names it (spec/reminders/lists.md, "REMINDERS_MANAGE lists, finds, makes, changes and deletes my reminders and lists for me")`, effect () => {
+  const now = Date.parse("2026-11-30T14:00:00.000Z")
+  try Effect.try(() => {
+    assert.strictEqual(dueDateOf({ dueDate: "next  week" }, now, "UTC"), "2026-12-07")
+    assert.strictEqual(dueDateOf({ dueDate: "next\tweek" }, now, "UTC"), "2026-12-07")
+    assert.strictEqual(dueDateOf({ dueDate: " NEXT   WEEK " }, now, "UTC"), "2026-12-07")
+    assert.strictEqual(dueDateOf({ dueDate: "next week" }, now, "UTC"), "2026-12-07")
+    assert.strictEqual(dueDateOf({ dueDate: " Tomorrow " }, now, "UTC"), "2026-12-01")
+    assert.strictEqual(dueDateOf({ dueDate: "next  month" }, now, "UTC"), "invalid")
+    assert.strictEqual(dueDateOf({ dueDate: "   " }, now, "UTC"), undefined)
+  })
+})
