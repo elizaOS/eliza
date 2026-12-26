@@ -10,7 +10,7 @@ import { calendarHost, CalendarService, cloudCalendar, runCalendarAction } from 
 import { briefAction, composeBrief, recalibrateBrief } from "../src/brief.vibe"
 import { checkinKind, checkinSchedules, collectFacts, followOwnerClock, reconcileCheckins, runCheckin, checkinReport, setCheckinTimes } from "../src/checkin.vibe"
 import { dossierControl, ownerActivity, setDossier } from "../src/dossier.vibe"
-import { restoreEarlier } from "../src/evaluators/pages.vibe"
+import { evidenceRows, restoreEarlier } from "../src/evaluators/pages.vibe"
 import { commitEvaluatorProgress, evidenceOf, reconcileEvaluatorEvidence, sourceOf, stageEvaluatorOutput, stagedOutput } from "../src/evaluators/progress.vibe"
 import { runEvaluators } from "../src/evaluators/runner.vibe"
 import { followupIndex, followupTick } from "../src/followups.vibe"
@@ -1719,6 +1719,33 @@ it('An evaluator restores only whole earlier records before a visible cursor, on
   const overBudget = restoreEarlier(oneRecord, "m-2", ["m-2"], [], 3 * recordBytes, recordBytes)
   assert.deepStrictEqual([restored.status, restored.records.map(({ id }) => id), repeated.status, overBudget.status],
     ["PageAccepted", ["m-0", "m-1"], "InvalidCursor", "ReferenceBudgetExceeded"])
+})
+
+it('Evaluator evidence rows from the same millisecond order by identity however they were fetched, so a byte-budget page holds the same records (spec/assistant/evaluatorEvidencePages.md, "The preceding page includes only whole records before its cursor")', () => {
+  const tied = ["m-c", "m-a", "m-b"].map((id) => ({ ...turn, id: id as UUID, content: { text: "same" }, createdAt: 1000 }))
+  const permutations = [
+    tied, [tied[0]!, tied[2]!, tied[1]!], [tied[1]!, tied[0]!, tied[2]!],
+    [tied[1]!, tied[2]!, tied[0]!], [tied[2]!, tied[0]!, tied[1]!], [tied[2]!, tied[1]!, tied[0]!],
+  ]
+  const cursor = { ...turn, id: "m-z" as UUID, content: { text: "same" }, createdAt: 2000 }
+  const older = { ...turn, id: "m-old" as UUID, content: { text: "same" }, createdAt: 500 }
+  const rowBytes = evidenceRows(tied)[0]?.bytes ?? 0
+  const duplicated = ["zzz", "aaa"].map((text) => ({ ...turn, id: "m-a" as UUID, content: { text }, createdAt: 1000 }))
+  assert.deepStrictEqual({
+    orders: permutations.map((listed) => evidenceRows(listed).map((row) => row.identity)),
+    pages: permutations.map((listed) => restoreEarlier([...listed, cursor], "m-z", ["m-z"], [], 0, 2 * rowBytes).records.map(({ id }) => id)),
+    bounded: permutations.map((listed) => evidenceRows([cursor, ...listed, older]).map((row) => row.identity)),
+    duplicateBodies: evidenceRows(duplicated).map((row) => row.body),
+    duplicateBodiesReversed: evidenceRows([...duplicated].reverse()).map((row) => row.body),
+    empty: evidenceRows([]),
+  }, {
+    orders: Array.from({ length: 6 }, () => ["m-a", "m-b", "m-c"]),
+    pages: Array.from({ length: 6 }, () => ["m-b", "m-c"]),
+    bounded: Array.from({ length: 6 }, () => ["m-old", "m-a", "m-b", "m-c", "m-z"]),
+    duplicateBodies: evidenceRows([...duplicated].reverse()).map((row) => row.body),
+    duplicateBodiesReversed: evidenceRows(duplicated).map((row) => row.body),
+    empty: [],
+  })
 })
 
 it.effect('A check-in mentions a calendar event changed recently by its provider, never one only refreshed on the device (spec/assistant/checkin.md, "Story: Mention only calendar events that changed recently")', effect () => {

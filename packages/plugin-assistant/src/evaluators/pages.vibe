@@ -12,10 +12,13 @@ function modelFacing(message: Memory): string {
 }
 
 export function evidenceRows(messages: readonly Memory[]): EvidenceRow[] {
-  return [...messages].sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0)).map((message) => {
+  return messages.map((message) => {
     const body = modelFacing(message)
-    return { identity: message.id ?? "", body, bytes: new TextEncoder().encode(body).length }
-  })
+    return { identity: message.id ?? "", body, bytes: new TextEncoder().encode(body).length, createdAt: message.createdAt ?? 0 }
+  }).sort((a, b) => a.createdAt - b.createdAt
+    || (a.identity < b.identity ? -1 : a.identity > b.identity ? 1 : 0)
+    || (a.body < b.body ? -1 : a.body > b.body ? 1 : 0))
+    .map(({ createdAt: _createdAt, ...row }) => row)
 }
 
 export interface Restoration {
