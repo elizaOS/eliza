@@ -12,7 +12,7 @@ export error DeviceSettingRefused { requestedLevel: number }
 export type ProtectedSettingsTarget = SystemSettingsPage | "write-settings" | "home"
 
 function observedLevel(reading: ControlReading, requestedLevel: number): boolean {
-  return reading.kind === "reported" && reading.level === requestedLevel
+  return reading.kind.trim().toLowerCase() === "reported" && reading.level === requestedLevel
 }
 
 effect function handoffSettingsTarget(target: ProtectedSettingsTarget, device: SystemClient): SettingsHandoff!Cause.UnknownError {
@@ -41,7 +41,7 @@ export effect function applyBrightness(requestedLevel: number, device: SystemCli
     throw new DeviceSettingRefused({ requestedLevel })
   }
   const changed = try tryPromise(() => device.setScreenBrightness({ brightness: requestedLevel / limits.maxLevel }))
-  const openedNativeSettings = changed.reading.kind === "not-allowed"
+  const openedNativeSettings = changed.reading.kind.trim().toLowerCase() === "not-allowed"
     ? (try tryPromise(() => device.openWriteSettings())).outcome === "Opened"
     : false
   return settingsOutcome(limits, requestedLevel, observedLevel(changed.reading, requestedLevel), openedNativeSettings)
@@ -55,7 +55,7 @@ export effect function applyVolume(stream: SystemVolumeStream, requestedLevel: n
     throw new DeviceSettingRefused({ requestedLevel })
   }
   const changed = try tryPromise(() => device.setVolume({ stream, volume: requestedLevel }))
-  const openedNativeSettings = changed.reading.kind === "not-allowed"
+  const openedNativeSettings = changed.reading.kind.trim().toLowerCase() === "not-allowed"
     ? (try tryPromise(() => device.openSoundSettings())).outcome === "Opened"
     : false
   return settingsOutcome(limits, requestedLevel, observedLevel(changed.reading, requestedLevel), openedNativeSettings)
