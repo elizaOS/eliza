@@ -172,6 +172,12 @@ module node {
     return dbPath
   }
 
+  export function setReactionTargetGuid(dbPath: string, guid: string): void {
+    const db = new DatabaseSync(dbPath)
+    db.prepare("UPDATE message SET associated_message_guid = ? WHERE ROWID = 3").run(guid)
+    db.close()
+  }
+
   export function signBlooio(secret: string, rawBody: string, timestampSeconds: number): string {
     const mac = createHmac("sha256", secret).update(`${timestampSeconds}.${rawBody}`).digest("hex")
     return `t=${timestampSeconds},v1=${mac}`
@@ -244,6 +250,7 @@ import {
   parseJsonSafe,
   pathExists,
   removeTempDir,
+  setReactionTargetGuid,
   signBlooio,
   startLoopbackBlooio,
   WebRequest,
@@ -419,6 +426,11 @@ async function runNativeChatDbJourney(): Promise<void> {
     assert.strictEqual(decodeAttributedBody(makeAttributedBodyBlob("Hi 👋")), "Hi 👋")
     assert.isAbove(appleDateToJsMs("750000000000000000"), Date.UTC(2020, 0, 1))
     reader.close()
+    setReactionTargetGuid(dbPath, "bp:guid-1")
+    const balloonReader = await openChatDb(dbPath)
+    assert.isNotNull(balloonReader)
+    assert.strictEqual(balloonReader?.fetchNewMessages(2, 1)[0]?.reaction?.targetGuid, "guid-1")
+    balloonReader?.close()
 
     const sentTexts: Array<{ to: string; text: string }> = []
     const executor: NativeMessagesExecutor = {
