@@ -1,0 +1,30 @@
+import { describe, expect, it } from "@effect/vitest"
+import { parseDurationMsOrThrow } from "../src/utils/duration.vibe"
+
+describe("parseDurationMsOrThrow hardening", () => {
+  it("parses valid durations with explicit and own default units", () => {
+    expect(parseDurationMsOrThrow("250")).toBe(250)
+    expect(parseDurationMsOrThrow("5", { defaultUnit: "s" })).toBe(5000)
+    expect(parseDurationMsOrThrow("2.5m")).toBe(150_000)
+  })
+
+  it("ignores inherited defaultUnit and rejects prototype/unknown/accessor defaultUnit and invalid options", () => {
+    const inherited = Object.create({ defaultUnit: "d" })
+    expect(parseDurationMsOrThrow("5", inherited)).toBe(5)
+
+    let getterCalls = 0
+    const getterOpts = {
+      get defaultUnit() {
+        getterCalls += 1
+        return "s" as const
+      },
+    }
+    expect(() => parseDurationMsOrThrow("5", getterOpts)).toThrow(/invalid duration defaultUnit/)
+    expect(getterCalls).toBe(0)
+
+    expect(() => parseDurationMsOrThrow("5", { defaultUnit: "constructor" as never })).toThrow(/invalid duration defaultUnit/)
+    expect(() => parseDurationMsOrThrow("5ms", { defaultUnit: "bogus" as never })).toThrow(/invalid duration defaultUnit/)
+    expect(() => parseDurationMsOrThrow("5", null as never)).toThrow(/invalid duration options/)
+    expect(() => parseDurationMsOrThrow("5", "s" as never)).toThrow(/invalid duration options/)
+  })
+})
