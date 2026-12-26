@@ -5,6 +5,10 @@ module node {
   import { declassifyToAnthropicApiKeyHeader } from "../gen/anthropic.effect.vibe"
   import type { AnthropicApiKey } from "./config.vibe"
 
+  export function anthropicTimeoutMs(timeoutMs: number): number {
+    return Number.isFinite(timeoutMs) && timeoutMs >= 0 ? timeoutMs : 0
+  }
+
   /** @throws {unknown} */
   export function anthropicFetch(
     url: string,
@@ -20,7 +24,7 @@ module node {
       {
         method,
         redirect: "error",
-        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(anthropicTimeoutMs(timeoutMs))]) : AbortSignal.timeout(anthropicTimeoutMs(timeoutMs)),
         headers: { ...headers, ...(apiKey === undefined ? {} : { "x-api-key": declassifyToAnthropicApiKeyHeader(Redacted.value(apiKey)) }) },
         ...(body !== undefined ? { body } : {}),
       },
@@ -29,4 +33,4 @@ module node {
   }
 }
 
-export { anthropicFetch } from node
+export { anthropicFetch, anthropicTimeoutMs } from node

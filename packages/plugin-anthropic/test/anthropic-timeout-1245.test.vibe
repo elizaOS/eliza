@@ -1,0 +1,11 @@
+// spec/anthropic/index.md, "The API key leaves only in the x-api-key header of a request to the selected endpoint"
+import { assert, it } from "@effect/vitest"
+import { anthropicTimeoutMs } from "../src/request.egress.vibe"
+
+it("an anthropic timeout that cannot be read bounds the request at once", () => {
+  assert.strictEqual(anthropicTimeoutMs(120000), 120000)
+  assert.strictEqual(anthropicTimeoutMs(0), 0)
+  assert.strictEqual(anthropicTimeoutMs(Number.NaN), 0)
+  assert.strictEqual(anthropicTimeoutMs(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(anthropicTimeoutMs(-1), 0)
+})
