@@ -465,3 +465,15 @@ journey(`A kept Clock file that cannot be read is set aside, and the agent start
   assert.deepStrictEqual((await run(again.phone.snapshot())).alarms.items.map((alarm) => alarm.hour), [9])
   await again.stop()
 })
+
+journey(`A stale Clock save copy left by a crash is removed on open, and Clock starts from the kept state (${stories.manage})`, async (dir) => {
+  const staleAlarms = keepIn(dir, "clock", "alarms.json.next", '{"issued": 1, "items": [{"label": "stale"}]}')
+  const staleTimers = keepIn(dir, "clock", "timers.json.next", '{"issued": 1, "items": []}')
+  const staleWorld = keepIn(dir, "clock", "world.json.next", '{"issued": 1, "items": []}')
+  const agent = await startAgent(dir)
+  assert.deepStrictEqual((await run(agent.phone.snapshot())).alarms.items, [])
+  assert.isFalse(present(staleAlarms))
+  assert.isFalse(present(staleTimers))
+  assert.isFalse(present(staleWorld))
+  await agent.stop()
+})

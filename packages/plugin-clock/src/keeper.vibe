@@ -73,6 +73,9 @@ effect function readKept<S>(file: string, decode: (input: unknown) => S!unknown)
 
 effect function openKept<S>(file: string, decode: (input: unknown) => S!unknown, at: number) {
   const fs = try FileSystem.FileSystem
+  // A leftover `.next` is a save that never committed (crash or failed
+  // rename); it is never read as state, so remove the stale full copy.
+  try ignore(fs.remove(`${file}.next`))
   const present = fs.exists(file) catch () => false
   if (!present) return undefined
   const found = try readKept(file, decode)
@@ -87,7 +90,10 @@ effect function keeping<S>(file: string, found: S | undefined, start: S, touched
   const fs = try FileSystem.FileSystem
   effect function write(next: S) {
     try fs.writeFileString(`${file}.next`, JSON.stringify(next))
-    try fs.rename(`${file}.next`, file)
+    try fs.rename(`${file}.next`, file) catch effect (failure) => {
+      try ignore(fs.remove(`${file}.next`))
+      throw failure
+    }
   }
   const state = try Ref.make(found ?? start)
   if (found === undefined) try ignore(write(start))
