@@ -1,0 +1,8 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { buildSubagentSessionKey } from "../src/utils/session-key.vibe"
+
+it("No subagent session key ends in a blank segment", () => {
+  assert.strictEqual(buildSubagentSessionKey("main", "worker", "   "), "agent:main:subagent:worker")
+  assert.strictEqual(buildSubagentSessionKey("main", "worker", " Room "), "agent:main:subagent:worker:room")
+})
