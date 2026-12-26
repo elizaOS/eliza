@@ -176,11 +176,15 @@ function calibratedChoiceProbability(
   return clampUnit(answer.confidence)
 }
 
+export function boundedCriteriaCount(criteriaCount: number | undefined): number {
+  return criteriaCount !== undefined && Number.isFinite(criteriaCount) ? criteriaCount : 2
+}
+
 export function evaluateScoreAnswer(
   answer: DecisionAnswer | undefined,
   criteriaCount?: number,
 ): ScoreEvaluation {
-  const fallbackMax = Math.max(1, (criteriaCount ?? 2) - 1)
+  const fallbackMax = Math.max(1, boundedCriteriaCount(criteriaCount) - 1)
   if (!answer || (answer.type === "score" && (!answer.probabilities || !answer.legend))) {
     return {
       expectedScore: 0,
