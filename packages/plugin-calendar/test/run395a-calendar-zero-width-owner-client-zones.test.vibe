@@ -1,0 +1,39 @@
+import { assert, describe, it } from "@effect/vitest"
+import { calendarHost } from "../src/plugin/host.vibe"
+import { runCalendarAction } from "../src/plugin/actions.vibe"
+import { memoryCache } from "./support/memory-cache.ts"
+
+describe("calendar zero-width owner and client zones", () => {
+  it.effect("reads the calendar in the owner and client time zones their zero-width characters hide", effect () => {
+    const owner = { agentId: "agent", ownerId: "owner", accountId: "google-account" }
+    const row = {
+      provider: "google", side: "owner", grantId: "grant-work", connectorAccountId: owner.accountId,
+      calendarId: "primary", accountEmail: "owner@example.com", summary: "Work", description: null,
+      primary: true, accessRole: "owner", timeZone: "UTC", selected: true, includeInFeed: true,
+    }
+    const port = {
+      provider: "google", recurrenceLines: false, notifies: false,
+      effect sources() { return [row] },
+      effect read() { return { events: [], complete: true } },
+      effect get() { return undefined },
+      effect create() { return try die("never writes") },
+      effect update() { return try die("never writes") },
+      effect remove() { try die("never writes") },
+    }
+    const host = try calendarHost({ cache: memoryCache(), agentId: "agent", approvals: () => undefined })
+    try host.register(port as never)
+    try host.bindAccount(owner as never)
+    const result = try runCalendarAction(host,
+      { by: "owner", id: "message-1", text: "", clientZone: "Europe/Lon\u2066don\u2069", ownerZone: "America/New\u200b_York\u2066\u2069\u206a\ufe0f" },
+      { subaction: "check_availability", timeMin: "2027-01-04T14:00:00Z", timeMax: "2027-01-04T15:00:00Z" })
+    const fallback = try runCalendarAction(host,
+      { by: "owner", id: "message-2", text: "", clientZone: "\u2066\ufe0f", ownerZone: 123 } as never,
+      { subaction: "check_availability", timeMin: "2027-01-04T14:00:00Z", timeMax: "2027-01-04T15:00:00Z" })
+    try Effect.try(() => {
+      assert.strictEqual(result.success, true)
+      assert.strictEqual((result.data as { timeZone?: string }).timeZone, "America/New_York")
+      assert.strictEqual(fallback.success, true)
+      assert.strictEqual(typeof (fallback.data as { timeZone?: string }).timeZone, "string")
+    })
+  })
+})
