@@ -1313,8 +1313,8 @@ const signOffNotice = (trees: string[], nonJs = false) => {
   return `signOff now defaults to false: ${names.join(" and ")} ${one ? "records reviews in its" : "record reviews in their"} spec lock.json and name${one ? "s" : ""} no "signOff", so \`${checkCmd}\` now records each review itself once every other stage passes, and \`${acceptCmd}\` is no longer asked for. To keep signing off each review with \`${acceptCmd}\`, set "signOff": true in ${one ? "its" : "each one's"} vibestack.json${nonJs ? "" : ' (or under "vibestack" in its package.json)'}.`;
 };
 
-const releaseParts = (version: string) => version.replace(/^v/, "").split(/[-+]/)[0].split(".").map(Number);
-const atMost = (version: string, limit: number[]) => {
+const releaseParts = (version: string) => version.replace(/^v/i, "").split(/[-+]/)[0].split(".").map(Number);
+export const atMost = (version: string, limit: number[]) => {
   const parts = releaseParts(version);
   const at = limit.findIndex((part, i) => (parts[i] ?? 0) !== part);
   return at < 0 || (parts[at] ?? 0) < limit[at];
