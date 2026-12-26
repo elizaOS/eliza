@@ -172,7 +172,7 @@ function extractTools(req: unknown): readonly string[] {
 
 function extractTurn(req: unknown, callCount: number): number {
   const obj = asRecord(req);
-  if (typeof obj?.turn === "number" && Number.isFinite(obj.turn)) return obj.turn;
+  if (typeof obj?.turn === "number" && Number.isInteger(obj.turn) && obj.turn >= 1) return obj.turn;
   return callCount;
 }
 
