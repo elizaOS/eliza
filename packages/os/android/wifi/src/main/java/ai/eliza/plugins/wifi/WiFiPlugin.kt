@@ -324,8 +324,8 @@ open class WiFiPlugin : Plugin() {
             call.reject("CHANGE_WIFI_STATE permission is required")
             return
         }
-        val ssid = call.getString("ssid")?.trim()
-        if (ssid.isNullOrEmpty()) {
+        val ssid = WiFiConnectionRequests.requestedSsid(call.getString("ssid"))
+        if (ssid == null) {
             call.reject("ssid is required")
             return
         }
@@ -410,8 +410,8 @@ open class WiFiPlugin : Plugin() {
         // The call stays saved while the system dialog is open; keep the passphrase out of it.
         call.data.remove("password")
         if (!admitted(call)) return
-        val ssid = call.getString("ssid")?.trim()
-        if (ssid.isNullOrEmpty()) {
+        val ssid = WiFiConnectionRequests.requestedSsid(call.getString("ssid"))
+        if (ssid == null) {
             call.reject("ssid is required")
             return
         }
@@ -478,8 +478,8 @@ open class WiFiPlugin : Plugin() {
             bridge.releaseCall(call)
             return
         }
-        val ssid = call.getString("ssid")?.trim()
-        if (ssid.isNullOrEmpty()) {
+        val ssid = WiFiConnectionRequests.requestedSsid(call.getString("ssid"))
+        if (ssid == null) {
             endApprovedJoin()
             call.reject("ssid is required")
             bridge.releaseCall(call)
