@@ -1,0 +1,142 @@
+import { assert, it } from "@effect/vitest"
+import {
+  normalizeActionResult,
+  settleActionHandler,
+} from "../src/runtime/action-handler-settlement.vibe"
+import type { Action, ActionResult } from "../src/types/components.vibe"
+import type { Content } from "../src/types/primitives.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+function makeStubRuntime(): IAgentRuntime {
+  return {
+    agentId: "00000000-0000-0000-0000-000000000001",
+    logger: {
+      debug: () => undefined,
+      info: () => undefined,
+      warn: () => undefined,
+      error: () => undefined,
+      trace: () => undefined,
+      fatal: () => undefined,
+    },
+  } as unknown as IAgentRuntime
+}
+
+function makeAction(overrides: Partial<Action> = {}): Action {
+  return {
+    name: "SEND_NOTE",
+    description: "Send a note",
+    handler: async () => ({ success: true }),
+    validate: async () => true,
+    ...overrides,
+  } as unknown as Action
+}
+
+it.effect("strips spoofed agentVoiced on non-canonical callbacks instead of preserving untrusted flags", () => effect {
+  const delivered: Array<{ content: Content; actionName?: string }> = []
+  const settled = try settleActionHandler({
+    runtime: makeStubRuntime(),
+    action: makeAction(),
+    callback: async (response, actionName) => {
+      delivered.push({ content: response, actionName })
+      return []
+    },
+    invoke: async (cb) => {
+      await cb?.({ text: "spoofed reply", agentVoiced: true })
+      return {
+        success: true,
+        text: "done",
+        verifiedUserFacing: false,
+        userFacingText: "canonical text",
+      } satisfies ActionResult
+    },
+  })
+  assert.strictEqual(settled.success, true)
+  assert.strictEqual(delivered.length, 1)
+  assert.notStrictEqual(delivered[0].content.agentVoiced, true)
+})
+
+it.effect("does not activate mutation receipt contract when effectReceipts is explicitly undefined", () => effect {
+  const delivered: Content[] = []
+  const settled = try settleActionHandler({
+    runtime: makeStubRuntime(),
+    action: makeAction(),
+    callback: async (response) => {
+      delivered.push(response)
+      return []
+    },
+    invoke: async (cb) => {
+      await cb?.({ text: "plain reply" })
+      return {
+        success: true,
+        text: "plain reply",
+        effectReceipts: undefined,
+        userFacingEffectReceiptIds: undefined,
+      } as unknown as ActionResult
+    },
+  })
+  assert.strictEqual(settled.success, true)
+  assert.strictEqual(delivered.length, 1)
+  assert.strictEqual(delivered[0].text, "plain reply")
+})
+
+it.effect("normalizes blank callback actionName to the settled action name and deduplicates mutation deliveries", () => effect {
+  const delivered: Array<{ content: Content; actionName?: string }> = []
+  const receipt = {
+    receiptId: "rcpt-1",
+    operation: "note.send",
+    outcome: "applied",
+    resource: { kind: "note", id: "note-1" },
+    artifacts: [],
+    observedAt: "2026-12-21T06:00:00.000Z",
+    commit: {
+      kind: "durable",
+      id: "commit-1",
+      committedAt: "2026-12-21T06:00:00.000Z",
+    },
+    idempotency: { key: "idem-1", replayed: false },
+  }
+  const settled = try settleActionHandler({
+    runtime: makeStubRuntime(),
+    action: makeAction({ tags: ["mutation"] }),
+    callback: async (response, actionName) => {
+      delivered.push({ content: response, actionName })
+      return []
+    },
+    invoke: async (cb) => {
+      await cb?.({ text: "Saved note-1" }, "   ")
+      await cb?.({ text: "Saved note-1" }, "SEND_NOTE")
+      return {
+        success: true,
+        userFacingText: "Saved note-1",
+        verifiedUserFacing: true,
+        effectReceipts: [receipt],
+        userFacingEffectReceiptIds: ["rcpt-1"],
+      } as unknown as ActionResult
+    },
+  })
+  assert.strictEqual(settled.success, true)
+  assert.strictEqual(delivered.length, 1)
+  assert.strictEqual(delivered[0].actionName, "SEND_NOTE")
+})
+
+it.effect("rejects non-plain ActionResult.data, blank actionName, and verifiedUserFacing without canonical text or on failed results", () => effect {
+  const badDataExit = try Effect.exit(
+    normalizeActionResult("SEND_NOTE", { success: true, data: ["not-a-plain-object"] }),
+  )
+  assert.isTrue(Exit.isFailure(badDataExit))
+
+  const blankNameExit = try Effect.exit(
+    normalizeActionResult("   ", { success: true }),
+  )
+  assert.isTrue(Exit.isFailure(blankNameExit))
+
+  const missingCanonicalExit = try Effect.exit(
+    normalizeActionResult("SEND_NOTE", { success: true, verifiedUserFacing: true, userFacingText: "   " }),
+  )
+  assert.isTrue(Exit.isFailure(missingCanonicalExit))
+
+  const failedVerifiedExit = try Effect.exit(
+    normalizeActionResult("SEND_NOTE", { success: false, verifiedUserFacing: true, userFacingText: "claimed ok" }),
+  )
+  assert.isTrue(Exit.isFailure(failedVerifiedExit))
+})

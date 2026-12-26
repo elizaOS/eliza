@@ -60,13 +60,21 @@ function markCanonicalCallback(
   response: Content,
   result: ActionResult,
 ): Content {
-  const canonical = result.userFacingText?.trim()
-  const callbackText = response.text?.trim()
+  const canonical = typeof result.userFacingText === "string"
+    ? result.userFacingText.trim()
+    : ""
+  const callbackText = typeof response.text === "string"
+    ? response.text.trim()
+    : ""
   if (
     result.verifiedUserFacing !== true
     || !canonical
     || callbackText !== canonical
   ) {
+    if ("agentVoiced" in response) {
+      const { agentVoiced: _untrustedAgentVoiced, ...sanitized } = response
+      return sanitized
+    }
     return response
   }
   return { ...response, agentVoiced: true }
@@ -76,6 +84,9 @@ export effect function normalizeActionResult(
   actionName: string,
   result: unknown,
 ) {
+  if (typeof actionName !== "string" || !actionName.trim()) {
+    throw invalidActionResult("ActionResult actionName must be a non-empty string.")
+  }
   if (!isPlainObject(result)) {
     throw invalidActionResult("Action handlers must return a plain ActionResult object.")
   }
@@ -83,7 +94,18 @@ export effect function normalizeActionResult(
     throw invalidActionResult("ActionResult.success must be an explicit boolean.")
   }
   const rawResult: ActionResult = { ...result, success: result.success }
+  if (rawResult.data !== undefined && !isPlainObject(rawResult.data)) {
+    throw invalidActionResult("ActionResult.data must be a plain object when provided.")
+  }
   const resultData = isPlainObject(rawResult.data) ? rawResult.data : {}
+  if (rawResult.verifiedUserFacing === true) {
+    if (rawResult.success !== true) {
+      throw invalidActionResult("Failed ActionResult values cannot set verifiedUserFacing:true.")
+    }
+    if (typeof rawResult.userFacingText !== "string" || !rawResult.userFacingText.trim()) {
+      throw invalidActionResult("verifiedUserFacing:true requires a non-empty userFacingText.")
+    }
+  }
   const effectReceipts = rawResult.effectReceipts === undefined
     ? undefined
     : try normalizeEffectReceipts(rawResult.effectReceipts)
@@ -144,7 +166,10 @@ effect function deliverSettledCallback(args: {
   deliveredKeys: Set<string>
   effectContractDeclared: boolean
 }) {
-  const actionName = args.buffered.actionName ?? args.action.name
+  const bufferedActionName = typeof args.buffered.actionName === "string"
+    ? args.buffered.actionName.trim()
+    : ""
+  const actionName = bufferedActionName || args.action.name
   const mutationContractActive = args.effectContractDeclared
     || (args.result.success !== false
       && tagsRequireEffectReceipts(args.action.tags))
@@ -348,8 +373,10 @@ export effect function settleActionHandler(options: SettleActionHandlerOptions) 
   }
   const rawResult = invoked.success
   if (isPlainObject(rawResult)) {
-    effectContractDeclared = "effectReceipts" in rawResult
-      || "userFacingEffectReceiptIds" in rawResult
+    effectContractDeclared = (Object.hasOwn(rawResult, "effectReceipts")
+      && rawResult.effectReceipts !== undefined)
+      || (Object.hasOwn(rawResult, "userFacingEffectReceiptIds")
+        && rawResult.userFacingEffectReceiptIds !== undefined)
   }
   const normalized = try result(Effect.catchDefect(toError(TypeError, effect {
     const checked = try normalizeActionResult(options.action.name, rawResult)
