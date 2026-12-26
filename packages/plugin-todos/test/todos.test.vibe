@@ -205,3 +205,34 @@ it.effect(`Keep symbols significant in to-do text matching (spec/assistant/todos
     assert.strictEqual(normalizeTodoText("Upgrade to C#11"), normalizeTodoText("Upgrade to C 11"))
   })
 })
+
+it.effect(`Report stored to-dos as unavailable instead of throwing when the database state is corrupt (spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent")`, effect () => {
+  const runtime = Object.assign(makeRuntime("owner-corrupt"), {
+    adapter: {
+      async getCaches<T>(keys: string[]) {
+        return new Map<string, T>(keys.map((key) => [key, { bad: true } as T]))
+      },
+      async setCaches() {
+        return true
+      },
+    },
+  }) as IAgentRuntime
+  const service = new TodosService(runtime)
+  void service
+  const msg: Memory = {
+    id: "00000000-0000-0000-0000-000000000630" as UUID,
+    entityId: ENTITY_ID,
+    roomId: ROOM_ID,
+    content: { text: "show my to-dos" },
+  }
+  try tryPromise(async () => {
+    const ctx = await currentTodosProvider.get(runtime, msg, { values: {}, data: {}, text: "" })
+    assert.include(ctx.text ?? "", "unavailable")
+    assert.strictEqual(ctx.data?.unavailable, true)
+    const listed = await todosAction.handler(runtime, msg, undefined, {
+      parameters: { action: "list_todos" },
+    })
+    assert.isFalse(listed?.success)
+    assert.include(listed?.text ?? "", "unavailable")
+  })
+})
