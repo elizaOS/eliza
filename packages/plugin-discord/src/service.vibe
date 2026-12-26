@@ -105,10 +105,12 @@ import {
 import { nextDiscordNonce } from "./native.vibe"
 import {
   asRecord,
+  DISCORD_DEFAULTS,
   DISCORD_SERVICE_NAME,
   isValidSnowflake,
   lookupRuntimeServices,
   MAX_ATTACHMENTS_PER_MESSAGE,
+  MAX_ATTACHMENT_BYTES,
   MAX_MESSAGE_LENGTH,
   type DiscordDmPolicy,
   type DiscordSettings,
@@ -127,6 +129,9 @@ export interface DiscordConnection {
   readonly replyMode: "DiscordTagStale" | "DiscordSkipStale" | "DiscordIgnoreStale"
   readonly replyThreshold: number
   readonly allowAutoThreads: boolean
+  readonly textChunkLimit?: number
+  readonly maxLinesPerMessage?: number
+  readonly mediaMaxMb?: number
 }
 
 export error DiscordRequestFailed { stage: string }
@@ -303,7 +308,7 @@ export effect function connectDiscordAccount(runtime: IAgentRuntime, config: Dis
     const files = attachments.length === 0
       ? []
       : try tryPromise({
-          try: () => prepareDiscordOutboundAttachments(attachments, text !== ""),
+          try: () => prepareDiscordOutboundAttachments(attachments, text !== "", Math.min((config.mediaMaxMb ?? DISCORD_DEFAULTS.MEDIA_MAX_MB) * 1024 * 1024, MAX_ATTACHMENT_BYTES)),
           catch: () => new DiscordRequestFailed({ stage: "media" }),
         })
     const channel = try tryPromise({
@@ -320,7 +325,7 @@ export effect function connectDiscordAccount(runtime: IAgentRuntime, config: Dis
     const parts = text === ""
       ? [""]
       : try Effect.try({
-          try: () => chunkDiscordText(text, { maxChars: MAX_MESSAGE_LENGTH }),
+          try: () => chunkDiscordText(text, { maxChars: config.textChunkLimit ?? MAX_MESSAGE_LENGTH, maxLines: config.maxLinesPerMessage ?? DISCORD_DEFAULTS.MAX_LINES_PER_MESSAGE }),
           catch: () => new DiscordRequestFailed({ stage: "text" }),
         })
     const ids: string[] = []
@@ -746,6 +751,9 @@ export class DiscordService extends Service {
           replyMode: settings.stalenessBehavior === "skip" ? "DiscordSkipStale" : settings.stalenessBehavior === "ignore" ? "DiscordIgnoreStale" : "DiscordTagStale",
           replyThreshold: settings.stalenessThreshold,
           allowAutoThreads: settings.allowAutoThreads,
+          textChunkLimit: settings.textChunkLimit,
+          maxLinesPerMessage: settings.maxLinesPerMessage,
+          mediaMaxMb: settings.mediaMaxMb,
         }))
         state.client = connection.client
         state.connected = true
@@ -911,10 +919,10 @@ export class DiscordService extends Service {
     if (cleanText === "" && attachments.length === 0) {
       return { ok: false, messageIds: [], error: "Message requires text or attachments." }
     }
-    const files = attachments.length > 0
-      ? await prepareDiscordOutboundAttachments(attachments, cleanText !== "")
-      : []
     const settings = this.getAccountSettings(params.accountId)
+    const files = attachments.length > 0
+      ? await prepareDiscordOutboundAttachments(attachments, cleanText !== "", Math.min(settings.mediaMaxMb * 1024 * 1024, MAX_ATTACHMENT_BYTES))
+      : []
     const parts = cleanText === "" ? [""] : chunkDiscordText(cleanText, { maxChars: settings.textChunkLimit, maxLines: settings.maxLinesPerMessage })
     const messageIds: string[] = []
     for (const [idx, part] of parts.entries()) {
