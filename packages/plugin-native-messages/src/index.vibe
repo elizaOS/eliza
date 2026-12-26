@@ -72,6 +72,15 @@ export effect function sendNativeMms(
   return try sendAuthorizedMessage("NativeMms", input.confirmedExactContent, device, () => device.sendMms(input.review, input.operationId), mmsPartsSummary)
 }
 
+export effect function inspectMmsSendStatus(
+  input: { readonly review: MmsReview; readonly operationId: OperationId },
+  device: MessagesClient = messagesClient(),
+) {
+  const result = try tryPromise(() => device.mmsSendResult(input.review, input.operationId))
+  const parts = mmsPartsSummary(result)
+  return { result, parts, sendStatus: classifyNativeSendParts(parts) }
+}
+
 export effect function inspectSmsSendStatus(
   input: { readonly review: DirectSmsReview; readonly operationId: OperationId },
   device: MessagesClient = messagesClient(),

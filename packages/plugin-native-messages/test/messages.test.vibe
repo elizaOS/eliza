@@ -4,6 +4,7 @@ import { mmsBinding, normalizePhoneNumber, operationIdOf, smsBindingHash, type T
 import {
   NativeMessageSendRefused,
   classifyNativeSendParts,
+  inspectMmsSendStatus,
   inspectSmsSendStatus,
   messagesClient,
   sendNativeMms,
@@ -51,6 +52,7 @@ function createFakeMessagesBridge(options: {
   readonly mmsStatus?: "sent" | "submitted" | "failed" | "unknown"
 }) {
   const calls = { sendSms: 0, sendMms: 0, smsSendResult: 0 }
+  const mmsResultCalls = { count: 0 }
 
   const plugin: MessagesNativePlugin = {
     status: async () => options.status,
@@ -124,11 +126,28 @@ function createFakeMessagesBridge(options: {
         createdAt: 1700000000000,
       }
     },
-    mmsSendResult: async () => ({}),
+    mmsSendResult: async (input) => {
+      mmsResultCalls.count += 1
+      const recipient = normalizePhoneNumber("+14155550101")!
+      const { hash } = await mmsBinding({
+        recipients: [recipient],
+        body: "Photo update",
+        attachments: [{ contentType: "image/jpeg", name: "photo.jpg", bytes: new Uint8Array([1, 2, 3, 4]) }],
+        subscriptionId: 1,
+      })
+      return {
+        kind: "mms-send",
+        operationId: input.operationId,
+        subscriptionId: 1,
+        bindingHash: hash,
+        status: options.mmsStatus ?? "sent",
+        createdAt: 1700000000000,
+      }
+    },
     addListener: async () => ({ remove: async () => undefined }),
   }
 
-  return { client: messagesClient(plugin), calls }
+  return { client: messagesClient(plugin), calls, mmsResultCalls }
 }
 
 it.effect('Confirmed SMS and MMS sends succeed only with provider authority and report full multi-part send evidence (spec/nativeMessages/index.md, "Story: Read my inbox and see the evidence for the message I reviewed")', effect () => {
@@ -234,5 +253,37 @@ it.effect('MMS without the SMS role and unconfirmed or ungranted sends are refus
     deniedSms: "NativeSms",
     noRoleCalls: { sendSms: 0, sendMms: 0, smsSendResult: 0 },
     noGrantCalls: { sendSms: 0, sendMms: 0, smsSendResult: 0 },
+  })
+})
+
+it.effect('An uncertain MMS send can be inspected again until its provider result settles (spec/nativeMessages/index.md, "Story: Read my inbox and see the evidence for the message I reviewed")', effect () => {
+  const recipient = normalizePhoneNumber("+14155550101")!
+  const mmsReview: MmsReview = {
+    recipients: [recipient],
+    body: "Photo update",
+    attachments: [{ contentType: "image/jpeg", name: "photo.jpg", bytes: new Uint8Array([1, 2, 3, 4]) }],
+    subscriptionId: 1,
+  }
+
+  const uncertain = createFakeMessagesBridge({ status: makeTelephonyStatus({ ownsSmsRole: true }), mmsStatus: "unknown" })
+  const uncertainStatus = try inspectMmsSendStatus({ review: mmsReview, operationId: operationIdOf("op-mms-inspect-unknown")! }, uncertain.client)
+
+  const settled = createFakeMessagesBridge({ status: makeTelephonyStatus({ ownsSmsRole: true }), mmsStatus: "sent" })
+  const settledStatus = try inspectMmsSendStatus({ review: mmsReview, operationId: operationIdOf("op-mms-inspect-sent")! }, settled.client)
+
+  try equal({
+    uncertainStatus: uncertainStatus.sendStatus,
+    uncertainParts: uncertainStatus.parts,
+    settledStatus: settledStatus.sendStatus,
+    settledParts: settledStatus.parts,
+    uncertainCalls: uncertain.mmsResultCalls,
+    settledCalls: settled.mmsResultCalls,
+  }, {
+    uncertainStatus: "MessageUnknown",
+    uncertainParts: { expectedParts: 1, appliedParts: 0, rejectedParts: 0, providerAccepted: false },
+    settledStatus: "MessageSent",
+    settledParts: { expectedParts: 1, appliedParts: 1, rejectedParts: 0, providerAccepted: true },
+    uncertainCalls: { count: 1 },
+    settledCalls: { count: 1 },
   })
 })
