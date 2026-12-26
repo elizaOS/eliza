@@ -14,6 +14,16 @@ module node {
   }
 
   /** @throws {never} */
+  export function isCloudOriginRequest(baseUrl: string, input: string | URL | Request): boolean {
+    try {
+      const target = new URL(input instanceof Request ? input.url : input, baseUrl)
+      return target.origin === new URL(baseUrl).origin
+    } catch {
+      return false
+    }
+  }
+
+  /** @throws {never} */
   export function createElizaCloudClient(
     baseUrl: string,
     key: Redacted.Redacted<SecretElizaCloudKey>,
@@ -24,19 +34,28 @@ module node {
       baseUrl,
       credential: () => undefined,
       fetch: (input, init) => {
+        const sameOrigin = isCloudOriginRequest(baseUrl, input)
         if (input instanceof Request) {
           const headers = new Headers(input.headers)
-          headers.set("authorization", `Bearer ${declassifyToElizaCloudAuthorization(Redacted.value(key))}`)
+          if (sameOrigin) {
+            headers.set("authorization", `Bearer ${declassifyToElizaCloudAuthorization(Redacted.value(key))}`)
+          } else {
+            headers.delete("authorization")
+          }
           return send(new Request(input, { ...init, headers }))
         }
         const headers = new Headers(init?.headers)
-        headers.set("authorization", `Bearer ${declassifyToElizaCloudAuthorization(Redacted.value(key))}`)
+        if (sameOrigin) {
+          headers.set("authorization", `Bearer ${declassifyToElizaCloudAuthorization(Redacted.value(key))}`)
+        } else {
+          headers.delete("authorization")
+        }
         return send(input, { ...init, headers })
       },
     })
   }
 }
-export { createElizaCloudClient, elizaCloudKeyFingerprint } from node
+export { createElizaCloudClient, elizaCloudKeyFingerprint, isCloudOriginRequest } from node
 
 export function elizaCloudAuthorized(
   request: HttpClientRequest.HttpClientRequest,
