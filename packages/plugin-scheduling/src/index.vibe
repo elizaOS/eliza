@@ -232,6 +232,9 @@ export interface TickSummary {
   readonly hooksExecuted: number
 }
 
+// eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+const anchorId = (value: string) => value.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+
 export class SchedulingService extends Service {
   static override serviceType = "scheduling"
   capabilityDescription = "Storage-agnostic scheduling spine with trigger evaluation, CAS anchors, registries, and exclusive tick-hook runner"
@@ -300,7 +303,13 @@ export class SchedulingService extends Service {
 
   registerAnchorProvider(provider: AnchorProvider): boolean {
     if (!this.stepSync({ type: "registerPort", registry: "AnchorRegistry" })) return false
-    this.anchorProviders.set(provider.id, provider)
+    const id = anchorId(provider.id)
+    // An all-invisible id has no canonical form to register under, and a
+    // canonical id already held by a different provider is not overwritten.
+    if (id === "") return false
+    const existing = this.anchorProviders.get(id)
+    if (existing !== undefined && existing !== provider) return false
+    this.anchorProviders.set(id, provider)
     return true
   }
 
@@ -338,7 +347,8 @@ export class SchedulingService extends Service {
   }
 
   async resolveAnchorTimeMs(providerId: string, taskId: string, nowMs: number): Promise<number | null> {
-    const provider = this.anchorProviders.get(providerId)
+    // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+    const provider = this.anchorProviders.get(anchorId(providerId))
     if (!provider) return null
     return provider.resolveAnchorTimeMs(taskId, nowMs)
   }
