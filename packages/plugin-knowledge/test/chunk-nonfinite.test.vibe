@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import { chunkText } from "../src/retrieval.vibe"
+
+it("a document is chunked at a real size when the configured size is not finite, so no paragraph tail is silently dropped", () => {
+  const paragraph = "word ".repeat(100).trim()
+  const nanOverlap = chunkText("doc", paragraph, { maxChars: 64, overlapChars: Number.NaN })
+  assert.isTrue(nanOverlap.length > 1)
+  assert.isTrue(nanOverlap.map((chunk) => chunk.text).join(" ").includes("word word word"))
+  assert.isTrue(nanOverlap.every((chunk) => chunk.text.length <= 64))
+  const nanMax = chunkText("doc", paragraph, { maxChars: Number.NaN })
+  assert.isTrue(nanMax.every((chunk) => chunk.text.length <= 600))
+  const infiniteMax = chunkText("doc", paragraph, { maxChars: Number.POSITIVE_INFINITY })
+  assert.isTrue(infiniteMax.every((chunk) => chunk.text.length <= 600))
+  const explicit = chunkText("doc", paragraph, { maxChars: 64, overlapChars: 8 })
+  assert.isTrue(explicit.length > 1)
+  assert.isTrue(explicit.every((chunk) => chunk.text.length <= 64))
+})
