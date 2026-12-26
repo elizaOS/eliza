@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedFieldEvaluatorPriority } from "../src/runtime/response-handler-fields.vibe"
+
+it("NaN field evaluator priority falls back to the default", () => {
+  assert.strictEqual(boundedFieldEvaluatorPriority(Number.NaN, 100), 100)
+  assert.strictEqual(boundedFieldEvaluatorPriority(Number.POSITIVE_INFINITY, 100), 100)
+  assert.strictEqual(boundedFieldEvaluatorPriority(undefined, 100), 100)
+  assert.strictEqual(boundedFieldEvaluatorPriority(10, 100), 10)
+})

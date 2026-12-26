@@ -376,12 +376,16 @@ module edge {
   } from "./response-handler-fields.vibe"
 
   /** @throws {never} */
+  export function boundedFieldEvaluatorPriority(value: number | undefined, fallback: number): number {
+    return value !== undefined && Number.isFinite(value) ? value : fallback
+  }
+
   function compareEvaluators(
     a: ResponseHandlerFieldEvaluator,
     b: ResponseHandlerFieldEvaluator,
   ): number {
-    const pa = a.priority ?? 100
-    const pb = b.priority ?? 100
+    const pa = boundedFieldEvaluatorPriority(a.priority, 100)
+    const pb = boundedFieldEvaluatorPriority(b.priority, 100)
     if (pa !== pb) return pa - pb
     return a.name.localeCompare(b.name)
   }
@@ -503,4 +507,4 @@ module edge {
   }
 }
 import { ResponseHandlerFieldRegistry } from edge
-export { ResponseHandlerFieldRegistry }
+export { ResponseHandlerFieldRegistry, boundedFieldEvaluatorPriority }
