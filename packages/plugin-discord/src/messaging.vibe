@@ -734,40 +734,59 @@ export function createDraftStreamController(opts: {
   const minIntervalMs = Math.max(250, opts.minIntervalMs ?? 1_000)
   let messageId: string | undefined
   let lastEditAt = 0
-  let latestText = ""
+  let displayedText = ""
+  let pendingText = ""
   let closed = false
+  let chain: Promise<unknown> = Promise.resolve()
+  const enqueue = <A,>(work: () => Promise<A>): Promise<A> => {
+    const run = chain.then(work, work)
+    chain = run.catch(() => undefined)
+    return run
+  }
 
   return {
-    async update(text: string): Promise<void> {
-      if (closed) return
-      const clipped = truncateWellFormed(toWellFormedUnicode(text), MAX_MESSAGE_LENGTH)
-      if (!clipped || clipped === latestText) return
-      latestText = clipped
-      const now = Date.now()
-      if (!messageId) {
-        messageId = await opts.sendInitial(clipped)
-        lastEditAt = now
-        return
-      }
-      if (now - lastEditAt >= minIntervalMs) {
-        await opts.editMessage(messageId, clipped)
-        lastEditAt = now
-      }
+    update(text: string): Promise<void> {
+      return enqueue(async () => {
+        if (closed) return
+        const clipped = truncateWellFormed(toWellFormedUnicode(text), MAX_MESSAGE_LENGTH)
+        if (!clipped || (clipped === pendingText && clipped === displayedText)) return
+        pendingText = clipped
+        const now = Date.now()
+        if (!messageId) {
+          messageId = await opts.sendInitial(clipped)
+          displayedText = clipped
+          lastEditAt = now
+          return
+        }
+        if (now - lastEditAt >= minIntervalMs) {
+          await opts.editMessage(messageId, clipped)
+          displayedText = clipped
+          lastEditAt = now
+        }
+      })
     },
-    async finalize(finalText?: string): Promise<string | undefined> {
-      if (closed) return messageId
-      closed = true
-      const text = truncateWellFormed(toWellFormedUnicode(finalText ?? latestText), MAX_MESSAGE_LENGTH)
-      if (!text) return messageId
-      if (!messageId) {
-        messageId = await opts.sendInitial(text)
-      } else if (text !== latestText) {
-        await opts.editMessage(messageId, text)
-      }
-      return messageId
+    finalize(finalText?: string): Promise<string | undefined> {
+      return enqueue(async () => {
+        if (closed) return messageId
+        closed = true
+        const text = truncateWellFormed(toWellFormedUnicode(finalText ?? pendingText), MAX_MESSAGE_LENGTH)
+        if (!text) return messageId
+        if (!messageId) {
+          messageId = await opts.sendInitial(text)
+        } else if (text !== displayedText) {
+          await opts.editMessage(messageId, text)
+        }
+        displayedText = text
+        pendingText = text
+        return messageId
+      })
     },
-    async cancel(): Promise<void> {
-      closed = true
+    cancel(): Promise<void> {
+      // Queued like update/finalize: an in-flight sendInitial settles first,
+      // and updates enqueued after cancel observe closed and drop.
+      return enqueue(async () => {
+        closed = true
+      })
     },
   }
 }
