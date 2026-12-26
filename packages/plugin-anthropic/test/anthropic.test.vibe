@@ -1258,3 +1258,53 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
     assert.strictEqual(isTemperatureLockedModel(runtime, " claude-opus-4-8 "), true)
   })
 })
+
+describe('Anthropic vision provider completeness (spec/anthropic/index.md, "Completion follows the provider terminal reason")', () => {
+  it('joins every text block, refuses a non-complete stop reason, and normalizes a base64 image source', async () => {
+    const server = await startAnthropicServer((captured, _req, res) => {
+      const messages = captured.json?.messages as Array<{ content: Array<{ type: string; text?: string }> }> | undefined
+      const prompt = messages?.[0]?.content.find((part) => part.type === "text")?.text ?? ""
+      res.writeHead(200, { "content-type": "application/json" })
+      if (prompt === "refused") {
+        res.end(JSON.stringify({
+          content: [{ type: "text", text: "I cannot describe that." }],
+          stop_reason: "refusal",
+        }))
+        return
+      }
+      res.end(JSON.stringify({
+        content: [
+          { type: "text", text: "First. " },
+          { type: "text", text: "Second." },
+        ],
+        stop_reason: "end_turn",
+      }))
+    })
+    try {
+      const vision = new AnthropicVisionProvider({ apiKey: "vision-key", baseUrl: server.baseUrl })
+      const multi = await vision.analyze({
+        imageBase64: "data:image/jpg;base64,aGVs bG8=",
+        mediaType: "image/jpg",
+        prompt: "multi",
+        maxTokens: 1024,
+      })
+      assert.deepStrictEqual(multi, { success: true, data: { description: "First. Second." } })
+      const sent = server.requests.at(-1)?.json as {
+        messages: Array<{ content: Array<{ type: string; source?: unknown }> }>
+      }
+      assert.deepStrictEqual(sent.messages[0]?.content[0]?.source, {
+        type: "base64",
+        media_type: "image/jpeg",
+        data: "aGVsbG8=",
+      })
+      const refused = await vision.analyze({
+        imageUrl: "https://example.com/bridge.png",
+        prompt: "refused",
+        maxTokens: 1024,
+      })
+      assert.strictEqual(refused.success, false)
+    } finally {
+      await server.close()
+    }
+  })
+})
