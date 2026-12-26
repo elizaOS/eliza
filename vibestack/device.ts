@@ -68,38 +68,58 @@ export function parseAppDirResponse(raw: string): AppDirInfo | undefined {
 
 /** The folder the development server at `baseUrl` serves, when it is an app's that `answerAppDir` answers for. */
 export function appDirAt(baseUrl: string): Promise<string | undefined> {
-  const url = new URL(APP_DIR_PATH, baseUrl);
+  const start = new URL(APP_DIR_PATH, baseUrl);
   return new Promise((resolve) => {
-    const read = (response: http.IncomingMessage) => {
-      if (response.statusCode !== 200) {
-        response.resume();
-        resolve(undefined);
-        return;
-      }
-      const chunks: Buffer[] = [];
-      let total = 0;
-      let done = false;
-      const finish = (value: string | undefined) => {
-        if (done) return;
-        done = true;
-        resolve(value);
-      };
-      response.on("data", (chunk: Buffer | string) => {
-        const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
-        total += buf.byteLength;
-        if (total > MAX_APP_DIR_BYTES) {
-          response.destroy();
+    let done = false;
+    const finish = (value: string | undefined) => {
+      if (done) return;
+      done = true;
+      resolve(value);
+    };
+    const request = (url: URL, redirects: number) => {
+      const read = (response: http.IncomingMessage) => {
+        const location = response.headers.location;
+        if (location && redirects > 0 && [301, 302, 303, 307, 308].includes(response.statusCode ?? 0)) {
+          response.resume();
+          let next: URL;
+          try {
+            next = new URL(location, url);
+          } catch {
+            finish(undefined);
+            return;
+          }
+          if (next.origin !== start.origin) {
+            finish(undefined);
+            return;
+          }
+          request(next, redirects - 1);
+          return;
+        }
+        if (response.statusCode !== 200) {
+          response.resume();
           finish(undefined);
           return;
         }
-        chunks.push(buf);
-      });
-      response.once("end", () => finish(Buffer.concat(chunks, total).toString("utf8")));
-      response.once("error", () => finish(undefined));
+        const chunks: Buffer[] = [];
+        let total = 0;
+        response.on("data", (chunk: Buffer | string) => {
+          const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+          total += buf.byteLength;
+          if (total > MAX_APP_DIR_BYTES) {
+            response.destroy();
+            finish(undefined);
+            return;
+          }
+          chunks.push(buf);
+        });
+        response.once("end", () => finish(Buffer.concat(chunks, total).toString("utf8")));
+        response.once("error", () => finish(undefined));
+      };
+      const probe = url.protocol === "https:" ? https.get(url, { agent: false, timeout: PROBE_MS, rejectUnauthorized: false }, read) : http.get(url, { agent: false, timeout: PROBE_MS }, read);
+      probe.once("timeout", () => { probe.destroy(); finish(undefined); });
+      probe.once("error", () => { finish(undefined); });
     };
-    const request = url.protocol === "https:" ? https.get(url, { agent: false, timeout: PROBE_MS, rejectUnauthorized: false }, read) : http.get(url, { agent: false, timeout: PROBE_MS }, read);
-    request.once("timeout", () => { request.destroy(); });
-    request.once("error", () => { resolve(undefined); });
+    request(start, 3);
   });
 }
 
