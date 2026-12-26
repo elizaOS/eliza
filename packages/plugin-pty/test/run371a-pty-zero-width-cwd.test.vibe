@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { buildClaudeCliSpec, buildCodexCliSpec } from "../src/vendor-cli-spec.vibe"
+
+describe("vendor CLI spec zero-width cwd", () => {
+  it.effect("spawns a vendor CLI in the directory its zero-width characters hide", effect () => {
+    const claude = buildClaudeCliSpec({ cwd: "/tmp/wo\u200brk", binPath: "/usr/local/bin/claude" })
+    const codex = buildCodexCliSpec({ cwd: "/tmp/wo\u200brk", binPath: "/usr/local/bin/codex" })
+    try Effect.try(() => {
+      assert.strictEqual(claude.cwd, "/tmp/work")
+      assert.strictEqual(codex.cwd, "/tmp/work")
+      assert.throws(() => buildClaudeCliSpec({ cwd: "\u200c", binPath: "/usr/local/bin/claude" }), /requires a cwd/)
+      assert.throws(() => buildCodexCliSpec({ cwd: "\u200d", binPath: "/usr/local/bin/codex" }), /requires a cwd/)
+      assert.throws(() => buildClaudeCliSpec({ cwd: "\u00ad", binPath: "/usr/local/bin/claude" }), /requires a cwd/)
+      assert.throws(() => buildCodexCliSpec({ cwd: "\u2060", binPath: "/usr/local/bin/codex" }), /requires a cwd/)
+    })
+  })
+})
