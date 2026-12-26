@@ -1,0 +1,35 @@
+// spec/cloud/services/google/mailRead.md, "Story: Read my mail through the grant I chose"; spec/cloud/services/google/calendar.md, "Story: Read my calendar for a window"; spec/cloud/services/google/connection.md, "Story: See my Google connection as the cloud holds it"
+import { assert, describe, it } from "@effect/vitest"
+import { googleIdentifierPattern, googleLabelPattern, readGoogleIdentifier, readGoogleLabel } from "../src/client/google-words.vibe"
+
+describe("google words", () => {
+  it("reads shipped Google identifiers exactly, case preserved", () => {
+    for (const value of ["msg_1", "thr_1", "1001", "conn_1", "cloud_managed", "ada@example.com", "https://www.googleapis.com/auth/gmail.readonly", "primary", "sub_1", "owner", "application/pdf", "1b2c3d4e-5f60-4a7b-8c9d-0e1f2a3b4c5d", "café-1"]) {
+      assert.strictEqual(readGoogleIdentifier(value), value)
+      assert.isTrue(googleIdentifierPattern.test(value), value)
+    }
+  })
+
+  it("reads shipped Google labels exactly", () => {
+    for (const value of ["Ada <ada@example.com>", "grace@example.com", "INBOX", "UNREAD", "needs_reply", "Primary", "Work Projects", "می‌خواهم", "family 👩‍💻 café"]) {
+      assert.strictEqual(readGoogleLabel(value), value)
+      assert.isTrue(googleLabelPattern.test(value), value)
+    }
+  })
+
+  it("refuses identifier and label words that render as nothing or carry invisible characters", () => {
+    for (const value of ["\u2800", "\ufe0f", "\u034f", "\u115f", "\u3164", "\ue000", "\u0378", "\u200b", "msg\u2800_1", "INBOX\ue000", "a\u202eb", "a\u0001b", ""]) {
+      assert.strictEqual(readGoogleIdentifier(value), undefined, JSON.stringify(value))
+      assert.isFalse(googleIdentifierPattern.test(value), JSON.stringify(value))
+      assert.strictEqual(readGoogleLabel(value), undefined, JSON.stringify(value))
+      assert.isFalse(googleLabelPattern.test(value), JSON.stringify(value))
+    }
+    for (const value of [" msg_1", "msg_1 ", "msg 1", "ada@example.com\u00a0", " ", "\u00a0"]) {
+      assert.strictEqual(readGoogleIdentifier(value), undefined, JSON.stringify(value))
+      assert.isFalse(googleIdentifierPattern.test(value), JSON.stringify(value))
+    }
+    assert.strictEqual(readGoogleIdentifier(42), undefined)
+    assert.strictEqual(readGoogleLabel(null), undefined)
+    assert.strictEqual(readGoogleLabel(undefined), undefined)
+  })
+})
