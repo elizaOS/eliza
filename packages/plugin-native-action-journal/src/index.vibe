@@ -78,7 +78,10 @@ export effect function finishJournalEntry(
   result?: Readonly<Record<string, unknown>>,
 ) {
   const journal = try Machine
-  const next = journal.send({ type: "finish", receipt }) catch effect (error) => {
+  const stripDigest = (digest: string) => digest.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\ufe00-\ufe0f\ufeff]/gu, "")
+  const finished = { ...receipt, summaryDigest: stripDigest(receipt.summaryDigest), resultDigest: stripDigest(receipt.resultDigest) }
+  if (finished.summaryDigest === "" || finished.resultDigest === "") throw new ActionJournalRefused({ reason: `Cannot finish proposal "${receipt.reserved.proposalId}": a terminal digest that is only invisible characters binds no receipt.` })
+  const next = journal.send({ type: "finish", receipt: finished }) catch effect (error) => {
     throw new ActionJournalRefused({
       reason: `Cannot finish proposal "${receipt.reserved.proposalId}" as ${receipt.terminal} from phase ${error.state.tag}.`,
     })
@@ -88,7 +91,7 @@ export effect function finishJournalEntry(
       scope: receipt.reserved.ownerScope,
       proposalId: receipt.reserved.proposalId,
       status: terminalToBridgeStatus[receipt.terminal],
-      summary: receipt.summaryDigest,
+      summary: finished.summaryDigest,
       ...(result === undefined ? {} : { result }),
     }))
   }
