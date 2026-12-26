@@ -1,0 +1,23 @@
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport"
+import { assert, it } from "@effect/vitest"
+import { createMcpConnectionPolicy } from "../src/policy.vibe"
+
+it.effect('An admitted MCP HTTP fetch cannot follow a redirect past the URL policy (spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport")', effect () => {
+  let seenInit: RequestInit | undefined
+  const fakeFetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+    seenInit = init
+    return new Response("ok")
+  }) as typeof fetch
+  const policy = createMcpConnectionPolicy({
+    servers: { remote: { transport: "HttpTransport", url: "https://mcp.example.com/v1", fetch: fakeFetch } },
+  })
+  const admitted = try policy.admit({ serverId: "remote", serverEpoch: 1, transport: "HttpTransport", enabled: true })
+  const init: RequestInit = { method: "POST", redirect: "follow" }
+  if (admitted?.kind === "http") try tryPromise(() => admitted.fetch(admitted.url, init))
+  try Effect.try(() => {
+    assert.strictEqual(admitted?.kind, "http")
+    assert.strictEqual(seenInit?.method, "POST")
+    assert.strictEqual(seenInit?.redirect, "error")
+    assert.strictEqual(init.redirect, "follow")
+  })
+})
