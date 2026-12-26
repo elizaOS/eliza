@@ -318,6 +318,16 @@ export class AppControlCoordinator {
     if (!latest || latest.stateId !== request.stateId) {
       throw new AppControlError({ code: "stale_state", message: `stateId "${request.stateId}" is superseded; call get_app_state first` })
     }
+    const needle = request.app.trim().toLowerCase()
+    const appMatches = needle.length > 0 && (
+      prior.app.appId.toLowerCase() === needle
+      || prior.app.name.toLowerCase() === needle
+      || (prior.app.bundleId !== undefined && prior.app.bundleId.toLowerCase() === needle)
+      || String(prior.app.pid) === needle
+    )
+    if (!appMatches) {
+      throw new AppControlError({ code: "app_mismatch", message: `stateId "${request.stateId}" belongs to "${prior.app.name}", not "${request.app}"` })
+    }
     let target: AppElement | undefined
     if (request.element_index !== undefined) {
       target = prior.elements.find((el) => el.element_index === request.element_index)

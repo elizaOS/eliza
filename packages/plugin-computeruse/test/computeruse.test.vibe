@@ -866,8 +866,12 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
       })
       const st1 = try promise(() => coordinator.getAppState("Notes"))
       const actOutcome = try promise(() => coordinator.executeAppAction({ app: "Notes", stateId: st1.stateId, kind: "set_value", element_index: 0, text: "final" }))
+      const st2 = try promise(() => coordinator.getAppState("Notes"))
+      const wrongApp = try exit(promise(() => coordinator.executeAppAction({ app: "Mail", stateId: st2.stateId, kind: "set_value", element_index: 0, text: "wrong-app" })))
       try Effect.try(() => {
         assert.strictEqual(actOutcome.success, true)
+        assert.strictEqual(Exit.isFailure(wrongApp), true)
+        assert.strictEqual(elemValue, "final")
         assert.strictEqual(actOutcome.changed, true)
         assert.strictEqual(actOutcome.physicalPointerMoved, false)
         assert.ok(getAppControlRouteMatrix().some((r) => r.id === "semantic_ax" && r.status === "supported"))
