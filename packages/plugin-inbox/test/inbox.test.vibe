@@ -17,6 +17,7 @@ import {
   crossChannelContextProvider,
   curateEmailCandidates,
   emailDraftAnswer,
+  executeInboxQueueOperation,
   extractAsciiEmailAddress,
   gmailTransportOf,
   inboxAccess,
@@ -1137,6 +1138,8 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
   assert.equal(triaged?.data?.classifiedCount, 1)
   const entries = (triaged?.data?.entries ?? []) as ReadonlyArray<{ readonly id: string }>
   assert.equal(entries.length, 1)
+  const badClassification = Effect.as(executeInboxQueueOperation({ runtime, subaction: "triage", params: { classification: "bogus" }, authorization: { kind: "route", send: false } }), "ok") catch (err) => err.message
+  assert.include(badClassification, "classification")
   const entryId = entries[0]?.id ?? ""
 
   const policyRes = try promise(() => inboxPolicyProvider.get(runtime, msg, {} as State))
