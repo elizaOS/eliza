@@ -483,11 +483,13 @@ function conversationSelector(
 effect function everyPage<A>(page: (cursor: string | undefined) => { readonly items: readonly A[]; readonly next: string | undefined }!SlackFailure): { readonly complete: boolean; readonly items: readonly A[] }!SlackFailure {
   const items: A[] = []
   let cursor: string | undefined
+  const seen = new Set<string>()
   for (let index = 0; index < listPages; index++) {
     const answer = try page(cursor)
     items.push(...answer.items)
     cursor = answer.next
-    if (cursor === undefined || cursor === "") break
+    if (cursor === undefined || cursor === "" || seen.has(cursor)) break
+    seen.add(cursor)
   }
   return { complete: cursor === undefined || cursor === "", items }
 }

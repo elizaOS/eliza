@@ -147,6 +147,7 @@ export interface FakeSlack {
   expireAccess(): void;
   revokeAll(): void;
   refuseMailbox(refusing: boolean): void;
+  repeatConversationsCursor(): void;
   readElsewhere(channel: string, ts: string): void;
   close(): void;
 }
@@ -228,6 +229,7 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
   let nextUploadUrlOverride: string | undefined;
   let emptyNextCompleteUpload = false;
   let mailboxRefusing = false;
+  let conversationsCursorRepeats = false;
   let minted = 0;
   let mintedUpload = 0;
   let clock = Math.floor(Date.now() / 1000) + 60;
@@ -362,7 +364,7 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
         }
         case "users.conversations": {
           if (heldReplies.has(method)) await waitForReply(method, workspace.id);
-          return answer({ channels: state.filter((candidate) => candidate.members.includes(user)).map((candidate) => view(candidate, user)), response_metadata: { next_cursor: "" } });
+          return answer({ channels: state.filter((candidate) => candidate.members.includes(user)).map((candidate) => view(candidate, user)), response_metadata: { next_cursor: conversationsCursorRepeats ? "repeat" : "" } });
         }
         case "conversations.info": return member ? answer({ channel: view(channel, user) }) : reply(response, { ok: false, error: "channel_not_found" });
         case "conversations.history": {
@@ -585,6 +587,7 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
     expireAccess: () => { for (const [token, grant] of grants) if (token === grant.access) expired.add(token); },
     revokeAll: () => { for (const token of grants.keys()) revoked.add(token); },
     refuseMailbox: (refusing) => { mailboxRefusing = refusing; },
+    repeatConversationsCursor: () => { conversationsCursorRepeats = true; },
     readElsewhere: (channel, ts) => {
       const target = find(channel);
       if (target === undefined) throw new Error(`no channel ${channel}`);
