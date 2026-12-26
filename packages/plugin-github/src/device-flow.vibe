@@ -97,7 +97,7 @@ export effect function startGitHubDeviceConnection(runtime: IAgentRuntime, agent
   const clientId = typeof raw === "string" ? raw.trim() : ""
   if (agentKey.trim() === "" || clientId === "") throw new GitHubDeviceConnectionFailed({ stage: "configuration" })
   const challenge = try Schema.decodeUnknownEffect(ProviderChallenge)(try githubDeviceForm("/login/device/code", new URLSearchParams({ client_id: clientId, scope: "repo read:user notifications" })))
-  if (challenge.device_code === "" || challenge.user_code === "" || challenge.expires_in <= 0 || challenge.interval <= 0 || !verificationPage(challenge.verification_uri)) throw new GitHubDeviceConnectionFailed({ stage: "challenge" })
+  if (challenge.device_code === "" || challenge.user_code === "" || challenge.expires_in <= 0 || challenge.interval <= 0 || challenge.expires_in > Math.floor(Number.MAX_SAFE_INTEGER / 2000) || challenge.interval > Math.floor(Number.MAX_SAFE_INTEGER / 2000) || !verificationPage(challenge.verification_uri)) throw new GitHubDeviceConnectionFailed({ stage: "challenge" })
   const deviceCode = Redacted.make(challenge.device_code)
   const binding = { flowId: try Effect.try(() => freshGitHubFlowId()), agentKey }
   const model = try openGitHubDeviceFlow()
