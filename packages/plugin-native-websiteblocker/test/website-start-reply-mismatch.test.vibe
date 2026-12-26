@@ -1,0 +1,34 @@
+// spec/nativeWebsiteblocker/index.md, "Story: See which websites my device is actually blocking"
+import { assert, it } from "@effect/vitest"
+import { WebsiteBlockSelectionRefused, applyWebsiteBlock, type WebsiteBlockerPlugin } from "../src/index.vibe"
+
+function fakePort(reply: Awaited<ReturnType<WebsiteBlockerPlugin["startBlock"]>>): WebsiteBlockerPlugin {
+  return {
+    getStatus: async () => { throw new Error("unused") },
+    startBlock: async () => reply,
+    stopBlock: async () => { throw new Error("unused") },
+    checkPermissions: async () => ({ status: "granted", canRequest: false, canOpenSettings: false, settingsTarget: null, engine: "vpn-dns" }),
+    requestPermissions: async () => ({ status: "granted", canRequest: false, canOpenSettings: false, settingsTarget: null, engine: "vpn-dns" }),
+    openSettings: async () => ({ opened: true, target: "vpn", actualTarget: "vpn", reason: null }),
+  } as WebsiteBlockerPlugin
+}
+
+it.effect(`Refuse a started website block whose reply names other websites or an elapsed window (spec/nativeWebsiteblocker/index.md, "Story: See which websites my device is actually blocking")`, effect () => {
+  const otherWebsites = applyWebsiteBlock(
+    { domains: ["example.com"], durationMinutes: 10 },
+    fakePort({ success: true, endsAt: new Date(Date.now() + 600000).toISOString(), request: { websites: ["other.example"], durationMinutes: 10 } }),
+  ) catch (error) => error instanceof WebsiteBlockSelectionRefused ? "refused" : "unexpected"
+  const elapsed = applyWebsiteBlock(
+    { domains: ["example.com"], durationMinutes: 10 },
+    fakePort({ success: true, endsAt: new Date(0).toISOString(), request: { websites: ["example.com"], durationMinutes: 10 } }),
+  ) catch (error) => error instanceof WebsiteBlockSelectionRefused ? "refused" : "unexpected"
+  const matching = try applyWebsiteBlock(
+    { domains: ["Example.COM."], durationMinutes: 10 },
+    fakePort({ success: true, endsAt: new Date(Date.now() + 600000).toISOString(), request: { websites: ["example.com"], durationMinutes: 10 } }),
+  )
+  try Effect.try(() => {
+    assert.strictEqual(otherWebsites, "refused")
+    assert.strictEqual(elapsed, "refused")
+    assert.strictEqual(matching.success, true)
+  })
+})
