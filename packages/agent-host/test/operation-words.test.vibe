@@ -1,0 +1,167 @@
+// spec/agent/conversation/planning.md, "Calls of one response run together only when each one only reads, and otherwise one at a time in the model's order"; spec/agent/conversation/planning.md, "A turn offers the model only registered actions the launch allows, and plans at most eight steps"
+import { assert, describe, it } from "@effect/vitest"
+import type { AgentRuntime, Memory, Provider } from "@elizaos/core"
+import { configurePlannerProfile, executeGetLiveContext } from "../src/conversation/planner-profile.vibe"
+import { recordedTurn } from "../src/conversation/tool-record.vibe"
+import {
+  isReadOnlyOperationWord,
+  readCapabilityReadTag,
+  readExactName,
+  readLiveScopeWord,
+  readPhoneReadWord,
+  readProtectiveName,
+  readReadOnlyActionWord,
+  scopeNameKey,
+  LIVE_SCOPE_WORDS,
+  PHONE_READ_WORDS,
+  READ_ONLY_ACTION_WORDS,
+  READ_ONLY_OPERATIONS,
+} from "../src/conversation/operation-words.vibe"
+
+describe("One exact-literal reader for agent-host operation, scope and capability words", () => {
+  it("reads the exact capability, read-only, live-scope and phone-read words", () => {
+    assert.strictEqual(readCapabilityReadTag("capability:read"), "capability:read")
+    assert.strictEqual(readCapabilityReadTag(" capability:read "), "capability:read")
+    for (const word of READ_ONLY_ACTION_WORDS) {
+      assert.strictEqual(readReadOnlyActionWord(word), word)
+      assert.strictEqual(readReadOnlyActionWord(` ${word} `), word)
+    }
+    for (const word of LIVE_SCOPE_WORDS) {
+      assert.strictEqual(readLiveScopeWord(word), word)
+      assert.strictEqual(readLiveScopeWord(` ${word} `), word)
+    }
+    for (const word of PHONE_READ_WORDS) {
+      assert.strictEqual(readPhoneReadWord(word), word)
+    }
+    const calendar = READ_ONLY_OPERATIONS.get("CALENDAR")
+    assert.isDefined(calendar)
+    for (const word of ["list", "get", "free_time", "list_calendars"]) {
+      assert.isTrue(isReadOnlyOperationWord(calendar, word))
+      assert.isTrue(isReadOnlyOperationWord(calendar, ` ${word} `))
+    }
+    const brief = READ_ONLY_OPERATIONS.get("BRIEF")
+    assert.isDefined(brief)
+    assert.isTrue(isReadOnlyOperationWord(brief, undefined))
+    assert.isTrue(isReadOnlyOperationWord(brief, "compose_morning"))
+    assert.strictEqual(readExactName("sms_read", ["sms_read", "PROPOSE_DEVICE_ACTION"]), "sms_read")
+    assert.strictEqual(readExactName(" PROPOSE_DEVICE_ACTION ", ["sms_read", "PROPOSE_DEVICE_ACTION"]), "PROPOSE_DEVICE_ACTION")
+    assert.strictEqual(scopeNameKey(" my_scope "), "my_scope")
+    assert.strictEqual(scopeNameKey("MyScope"), "MyScope")
+    assert.strictEqual(readProtectiveName("propose_device_action", ["PROPOSE_DEVICE_ACTION"]), "PROPOSE_DEVICE_ACTION")
+    assert.strictEqual(readProtectiveName(" Propose_Device_Action ", ["PROPOSE_DEVICE_ACTION"]), "PROPOSE_DEVICE_ACTION")
+    assert.strictEqual(readProtectiveName("SMS_LATEST_SENDER", ["sms_latest_sender"]), "sms_latest_sender")
+  })
+
+  it("names nothing for a respelled, unknown or prototype word", () => {
+    assert.strictEqual(readCapabilityReadTag("Capability:Read"), undefined)
+    assert.strictEqual(readCapabilityReadTag("CAPABILITY:READ"), undefined)
+    assert.strictEqual(readCapabilityReadTag("capability-read"), undefined)
+    assert.strictEqual(readReadOnlyActionWord("notes_list"), undefined)
+    assert.strictEqual(readReadOnlyActionWord("Notes_List"), undefined)
+    assert.strictEqual(readLiveScopeWord("SCREEN"), undefined)
+    assert.strictEqual(readLiveScopeWord("Screen"), undefined)
+    assert.strictEqual(readLiveScopeWord("device-status"), undefined)
+    assert.strictEqual(readLiveScopeWord("browserPage"), undefined)
+    assert.strictEqual(readPhoneReadWord("SMS_LATEST_SENDER"), undefined)
+    assert.strictEqual(readPhoneReadWord("sms-latest-sender"), undefined)
+    const calendar = READ_ONLY_OPERATIONS.get("CALENDAR")
+    assert.isDefined(calendar)
+    assert.isFalse(isReadOnlyOperationWord(calendar, "LIST"))
+    assert.isFalse(isReadOnlyOperationWord(calendar, "List"))
+    assert.isFalse(isReadOnlyOperationWord(calendar, "free-time"))
+    assert.isFalse(isReadOnlyOperationWord(calendar, undefined))
+    assert.isFalse(isReadOnlyOperationWord(calendar, "delete"))
+    const brief = READ_ONLY_OPERATIONS.get("BRIEF")
+    assert.isDefined(brief)
+    assert.isFalse(isReadOnlyOperationWord(brief, "COMPOSE_MORNING"))
+    assert.strictEqual(readExactName("SMS_READ", ["sms_read"]), undefined)
+    assert.strictEqual(readExactName("propose_device_action", ["PROPOSE_DEVICE_ACTION"]), undefined)
+    assert.strictEqual(readExactName("constructor", ["sms_read"]), undefined)
+    assert.strictEqual(readExactName("__proto__", ["sms_read"]), undefined)
+    assert.strictEqual(readLiveScopeWord("constructor"), undefined)
+    assert.strictEqual(readCapabilityReadTag("constructor"), undefined)
+    assert.strictEqual(scopeNameKey(""), undefined)
+    assert.strictEqual(scopeNameKey("   "), undefined)
+    assert.strictEqual(readProtectiveName("propose-device-action", ["PROPOSE_DEVICE_ACTION"]), undefined)
+    assert.strictEqual(readProtectiveName("constructor", ["PROPOSE_DEVICE_ACTION"]), undefined)
+    assert.strictEqual(readProtectiveName("", ["PROPOSE_DEVICE_ACTION"]), undefined)
+  })
+
+  it("names nothing for a non-string word", () => {
+    assert.strictEqual(readCapabilityReadTag(undefined), undefined)
+    assert.strictEqual(readCapabilityReadTag(null), undefined)
+    assert.strictEqual(readCapabilityReadTag(1), undefined)
+    assert.strictEqual(readLiveScopeWord({}), undefined)
+    assert.strictEqual(readPhoneReadWord(["sms_latest_sender"]), undefined)
+    assert.strictEqual(readExactName(undefined, ["sms_read"]), undefined)
+    assert.strictEqual(scopeNameKey(undefined), undefined)
+    assert.strictEqual(readProtectiveName(undefined, ["PROPOSE_DEVICE_ACTION"]), undefined)
+    assert.strictEqual(readProtectiveName(1, ["PROPOSE_DEVICE_ACTION"]), undefined)
+    const calendar = READ_ONLY_OPERATIONS.get("CALENDAR")
+    assert.isDefined(calendar)
+    assert.isFalse(isReadOnlyOperationWord(calendar, 1))
+    assert.isFalse(isReadOnlyOperationWord(calendar, null))
+  })
+})
+
+it.effect("resolves a padded custom scope and a padded provider name in get_live_context, but not a respelling", effect () => {
+  const provider = {
+    name: " padded_provider ",
+    get: async () => ({ text: "padded provider", data: { ok: true } }),
+  } as unknown as Provider
+  const runtime = {
+    providers: [provider],
+    getSetting: () => undefined,
+  } as unknown as AgentRuntime
+  configurePlannerProfile(runtime, {
+    liveContextScopes: [{ name: " my_scope ", ownerExclusive: false, read: () => "custom scope value" }],
+  })
+  const message = { content: { text: "read scopes", source: "device" } } as unknown as Memory
+  const result = try Effect.promise(() => executeGetLiveContext(
+    runtime,
+    message,
+    {} as never,
+    { scopes: [" my_scope ", " padded_provider ", "MY_SCOPE", "PADDED_PROVIDER"] },
+    ["OWNER"],
+    false,
+  ))
+  assert.strictEqual(result.success, true)
+  const collected = try Effect.try(() => JSON.parse(String(result.text)) as Record<string, unknown>)
+  assert.deepStrictEqual(collected, {
+    my_scope: "custom scope value",
+    padded_provider: { text: "padded provider", data: { ok: true } },
+    MY_SCOPE: { available: false, reason: "unknown_scope" },
+    PADDED_PROVIDER: { available: false, reason: "unknown_scope" },
+  })
+})
+
+describe("Recorded deferred phone reads", () => {
+  it("omits the private result for every action spelling execution accepts", () => {
+    for (const action of ["PROPOSE_DEVICE_ACTION", "propose_device_action", "Propose_Device_Action", " propose_device_action ", "SMS_LATEST_SENDER"]) {
+      const messages = recordedTurn({
+        steps: [],
+        more: 0,
+        transcript: [{
+          content: null,
+          toolCalls: [{
+            id: "call-1",
+            name: "run_action",
+            arguments: { action, args: { operation: { type: "sms_latest_sender" } } },
+          }],
+          toolResults: [{
+            toolCallId: "call-1",
+            name: "run_action",
+            content: JSON.stringify({
+              success: true,
+              text: "private sender detail",
+              data: { state: "done", result: { status: "read" } },
+            }),
+          }],
+        }],
+      }, false, "reply-1")
+      const replayed = JSON.stringify(messages)
+      assert.notInclude(replayed, "private sender detail")
+      assert.include(replayed, "private result is omitted")
+    }
+  })
+})
