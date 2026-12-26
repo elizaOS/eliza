@@ -85,7 +85,7 @@ export function isConnectorConfigured(
 function hasGoogleChatCredential(row: Record<string, unknown>): boolean {
   return (
     asNonEmptyString(row.serviceAccount) !== undefined
-    || isObjectRecord(row.serviceAccount)
+    || (isObjectRecord(row.serviceAccount) && Object.keys(row.serviceAccount).length > 0)
     || asNonEmptyString(row.serviceAccountFile) !== undefined
     || asNonEmptyString(row.serviceAccountKey) !== undefined
   )
