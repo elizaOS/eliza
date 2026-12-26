@@ -20,14 +20,15 @@ export function utf8ByteLength(text: string): number {
 }
 
 export function truncateUtf8(text: string, maxBytes = DRIVE_MAX_TEXT_BYTES): { readonly text: string; readonly truncated: boolean } {
-  if (maxBytes <= 0) return { text: "", truncated: text.length > 0 }
+  const cap = Number.isNaN(maxBytes) ? DRIVE_MAX_TEXT_BYTES : maxBytes
+  if (cap <= 0) return { text: "", truncated: text.length > 0 }
   const bytes = encoder.encode(text)
-  if (bytes.length <= maxBytes) return { text, truncated: false }
+  if (bytes.length <= cap) return { text, truncated: false }
   let low = 0
   let high = text.length
   while (low < high) {
     const mid = Math.ceil((low + high) / 2)
-    if (encoder.encode(text.slice(0, mid)).length <= maxBytes) low = mid
+    if (encoder.encode(text.slice(0, mid)).length <= cap) low = mid
     else high = mid - 1
   }
   return { text: text.slice(0, low), truncated: true }

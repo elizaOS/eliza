@@ -1,0 +1,9 @@
+// spec/drive/index.md, "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval"
+import { assert, it } from "@effect/vitest"
+import { truncateUtf8 } from "../src/agent/safety.vibe"
+
+it("truncates Drive text at the default cap when the cap is not a number", () => {
+  assert.deepStrictEqual(truncateUtf8("hello", Number.NaN), { text: "hello", truncated: false })
+  assert.deepStrictEqual(truncateUtf8("hello", 2), { text: "he", truncated: true })
+  assert.deepStrictEqual(truncateUtf8("hello", 0), { text: "", truncated: true })
+})
