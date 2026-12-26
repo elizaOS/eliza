@@ -56,7 +56,7 @@ export function createDiscordConnectorAccountProvider(
     statusAuthority: "provider",
     label: "Discord",
     async listAccounts(): Promise<ConnectorAccount[]> {
-      const policy = await readDiscordAccountPolicy(runtime).catch(() => ({}))
+      const policy = await readDiscordAccountPolicy(runtime)
       const service = getService()
       const ids = listDiscordAccountIds(runtime)
       const now = Date.now()

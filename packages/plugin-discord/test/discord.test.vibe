@@ -1040,6 +1040,19 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
     const policy = try promise(() => readDiscordAccountPolicy(runtime))
     const disabledOld = isDiscordAccountDisabledByPolicy(policy, { accountId: "default", token: "tok-alpha" })
     const disabledNew = isDiscordAccountDisabledByPolicy(policy, { accountId: "default", token: "tok-beta" })
+    const malformedRuntime = try makeRuntime({ DISCORD_API_TOKEN: "tok-alpha" })
+    try promise(() => malformedRuntime.setCache("discord/connector-account-policy/v1", {
+      default: { tokenFingerprint: 123, disabledAt: 1000 },
+    }))
+    const malformedProvider = createDiscordConnectorAccountProvider(malformedRuntime)
+    const listOutcome = try promise(() => malformedProvider.listAccounts().then(
+      () => "resolved",
+      (error) => error instanceof Error ? error.message : String(error),
+    ))
+    const startOutcome = try promise(() => DiscordService.start(malformedRuntime).then(
+      () => "resolved",
+      (error) => error instanceof Error ? error.message : String(error),
+    ))
 
     try Effect.try(() => {
       assert.isTrue(join1.ok)
@@ -1074,6 +1087,8 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       assert.strictEqual(deterministicDiscordNonce("seed").length, 24)
       assert.isTrue(disabledOld)
       assert.isFalse(disabledNew)
+      assert.include(listOutcome, "malformed")
+      assert.include(startOutcome, "malformed")
     })
   })
 
