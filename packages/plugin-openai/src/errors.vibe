@@ -264,8 +264,11 @@ export function extractErrorBodyMessage(responseBody: string | undefined): strin
       const message = openAiErrorMessage(candidate)
       if (message !== undefined) return message
     }
-    // A blank-rendering parsed candidate must not discard the rest of the
-    // body: fall through to the same truncated raw-body diagnostic.
+    // A parsed body that stated a message candidate, but only in
+    // blank-rendering spelling, stated no visible reason: report none
+    // rather than echoing the raw JSON as the reason. A parsed body with
+    // no message candidate at all keeps the raw-body diagnostic below.
+    if (candidates.some((candidate) => typeof candidate === "string")) return undefined
     return truncateWellFormed(toWellFormedUnicode(visibleBody.replace(/\s+/g, " ").trim()), 300)
   } catch {
     return truncateWellFormed(toWellFormedUnicode(visibleBody.replace(/\s+/g, " ").trim()), 300)

@@ -86,9 +86,13 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(openAiErrorText("e\u0301\uFE0F"), "e\u0301\uFE0F")
 })
 cooldownErrorForModel, describeRetryReason, extractErrorBodyMessage, isModelCoolingDown, openAiErrorMessage, openAiErrorModel, selectRequestModelName
-;it("review follow-up: blank parsed message falls through to raw body and blank provider emits nothing", () => {
+;it("review follow-up: blank parsed message reports no reason and blank provider emits nothing", () => {
   const body = JSON.stringify({ error: { message: "\u200b", code: "rate_limited", detail: "retry later" } })
-  assert.strictEqual(extractErrorBodyMessage(body), body)
+  assert.strictEqual(extractErrorBodyMessage(body), undefined)
+  assert.strictEqual(describeRetryReason({ status: 429, responseBody: body }), "HTTP 429")
+  const noCandidate = JSON.stringify({ error: { code: "rate_limited", detail: "retry later" } })
+  assert.strictEqual(extractErrorBodyMessage(noCandidate), noCandidate)
+  assert.strictEqual(extractErrorBodyMessage("gateway exploded"), "gateway exploded")
   assert.strictEqual(extractErrorBodyMessage(JSON.stringify({ error: { message: "Slow down" } })), "Slow down")
   const events: unknown[] = []
   const runtime = { emitEvent: (event: unknown) => { events.push(event) } }
