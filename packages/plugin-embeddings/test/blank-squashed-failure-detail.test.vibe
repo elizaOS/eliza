@@ -1,0 +1,47 @@
+// spec/embeddings/index.md, "Story: Embed every input in the configured vector space"; spec/embeddings/index.md, "An endpoint's API key leaves only as the bearer of that endpoint's request"
+import { assert, it } from "@effect/vitest"
+import { embeddingSquashedFailureId, embeddingSquashedFailureText, embeddingSquashedFailureDetail } from "../src/embedding.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(embeddingSquashedFailureText("\u200b"), undefined)
+  assert.strictEqual(embeddingSquashedFailureText("\u2800"), undefined)
+  assert.strictEqual(embeddingSquashedFailureText("\uFFFC"), undefined)
+  assert.strictEqual(embeddingSquashedFailureText("\u{16FE4}"), undefined)
+  assert.strictEqual(embeddingSquashedFailureText("\u11A7"), undefined)
+  assert.strictEqual(embeddingSquashedFailureText("\u11FF"), undefined)
+  assert.strictEqual(embeddingSquashedFailureText("\u0301"), undefined)
+  assert.strictEqual(embeddingSquashedFailureText("\uFFFF"), undefined)
+  assert.strictEqual(embeddingSquashedFailureText("\uD800"), undefined)
+  assert.strictEqual(embeddingSquashedFailureText("\uE000"), undefined)
+  assert.strictEqual(embeddingSquashedFailureText("\u0378"), undefined)
+  assert.strictEqual(embeddingSquashedFailureText("e\u0301"), "e\u0301")
+  assert.strictEqual(embeddingSquashedFailureText("report\u200b"), "report")
+  assert.strictEqual(embeddingSquashedFailureText("Ana \u0301"), "Ana")
+  assert.strictEqual(embeddingSquashedFailureText("status"), "status")
+  assert.strictEqual(embeddingSquashedFailureText("class"), "class")
+  assert.strictEqual(embeddingSquashedFailureText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(embeddingSquashedFailureText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(embeddingSquashedFailureText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("report no blank-rendering squashed failure detail for an embedding endpoint", () => {
+  assert.strictEqual(embeddingSquashedFailureText("connection refused"), "connection refused")
+  assert.strictEqual(embeddingSquashedFailureText("\u200b"), undefined)
+  assert.strictEqual(embeddingSquashedFailureId("primary"), "primary")
+  assert.strictEqual(embeddingSquashedFailureDetail(new Error("\u200b")), "The embedding endpoint could not be reached.")
+  assert.strictEqual(embeddingSquashedFailureDetail("\u200bdisk full"), "disk full")
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(embeddingSquashedFailureText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(embeddingSquashedFailureText("hello \u{E0100}"), "hello")
+  assert.strictEqual(embeddingSquashedFailureText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(embeddingSquashedFailureText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(embeddingSquashedFailureText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(embeddingSquashedFailureText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(embeddingSquashedFailureText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(embeddingSquashedFailureText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(embeddingSquashedFailureText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(embeddingSquashedFailureText("\u180B"), undefined)
+  assert.strictEqual(embeddingSquashedFailureText("\u034F"), undefined)
+})
