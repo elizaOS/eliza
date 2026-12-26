@@ -1,0 +1,22 @@
+// spec/core/catalog.md, "Story: Discover and register first-party capabilities"
+import { assert, it } from "@effect/vitest"
+import { decodeRuntimeRegistryOrThrow } from "../src/catalog/runtime-kernel.vibe"
+
+const entry = (gitRepo: string, npmRepo: string) => ({
+    registry: {
+        demo: {
+            git: { repo: gitRepo, v0: { branch: null, version: null }, v1: { branch: null, version: null }, v2: { branch: null, version: null } },
+            npm: { repo: npmRepo, v0: null, v1: null, v2: null, v0CoreRange: null, v1CoreRange: null, v2CoreRange: null },
+            supports: { v0: false, v1: false, v2: true },
+        },
+    },
+})
+
+it("a runtime registry entry binds to the repository and package it names (spec/core/catalog.md, 'Story: Discover and register first-party capabilities')", () => {
+    const decoded = decodeRuntimeRegistryOrThrow(entry("elizaos/plugin-demo", "@elizaos/plugin-demo"))
+    assert.strictEqual(decoded.get("demo")?.gitUrl, "https://github.com/elizaos/plugin-demo.git")
+    assert.strictEqual(decoded.get("demo")?.npm.package, "@elizaos/plugin-demo")
+    assert.throws(() => decodeRuntimeRegistryOrThrow(entry("victim/plugin/../../attacker/plugin", "@elizaos/plugin-demo")))
+    assert.throws(() => decodeRuntimeRegistryOrThrow(entry("elizaos/plugin-demo", "pkg@https://evil.example/x.tgz")))
+    assert.throws(() => decodeRuntimeRegistryOrThrow(entry("elizaos/plugin-demo", "../../etc/passwd")))
+})
