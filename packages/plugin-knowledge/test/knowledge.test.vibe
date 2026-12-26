@@ -309,6 +309,30 @@ describe("Document lifecycle, audience enforcement, and runtime KnowledgeStore L
       assert.deepStrictEqual(detail?.chunks.map((chunk) => chunk.text), firstChunks.map((chunk) => chunk.text))
     })
   })
+
+  it.effect("Drops a non-finite embedding instead of storing it with the chunk (spec/knowledge/index.md, \"Access follows the document owner, the resolved sharing audience, and the document's removal state\")", () => effect {
+    const { knowledgeService } = knowledgeRuntime()
+    const ingested = try knowledgeService.ingestDocumentEffect({
+      docId: "doc-nonfinite-embedding",
+      ownerId: "owner-1",
+      title: "Non-finite embedding",
+      content: "Architecture notes about distributed consensus.",
+      embed: async () => [Number.NaN, Number.POSITIVE_INFINITY],
+    })
+    try Effect.try(() => {
+      assert.strictEqual(ingested.doc.documentState, "ReadyDocument")
+      assert.strictEqual(ingested.chunks.length, 1)
+      assert.strictEqual(ingested.chunks[0].embedding, undefined)
+    })
+
+    const detail = try knowledgeService.readDocumentEffect("owner-1", "doc-nonfinite-embedding")
+    const hits = try knowledgeService.searchDocumentsEffect("owner-1", "consensus")
+    try Effect.try(() => {
+      assert.strictEqual(detail?.content, "Architecture notes about distributed consensus.")
+      assert.strictEqual(detail?.chunks[0].embedding, undefined)
+      assert.strictEqual(hits.length, 1)
+    })
+  })
 })
 
 describe("Knowledge agent action, context provider, and HTTP routes (spec/knowledge/index.md, \"Story: Expose knowledge search, management, and context through the agent runtime\"; spec/knowledge/index.md, \"Knowledge documents are managed by one knowledge service, controlled by KNOWLEDGE, and summarized by KNOWLEDGE_CONTEXT\")", () => {
