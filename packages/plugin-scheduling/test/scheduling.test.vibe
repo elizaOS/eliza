@@ -24,6 +24,9 @@ it.effect(`Evaluate all seven trigger kinds deterministically (spec/scheduling/i
   const relative = evaluateTrigger({ kind: "relative_to_anchor", anchorName: "wake", anchorTimeMs: now - 1000, offsetMs: 500 }, now)
   const insideWindow = evaluateTrigger({ kind: "during_window", windowStartMs: now - 1000, windowEndMs: now + 1000 }, now)
   const outsideWindow = evaluateTrigger({ kind: "during_window", windowStartMs: now + 1000, windowEndMs: now + 2000 }, now)
+  const onceNever = evaluateTrigger({ kind: "once", atMs: Infinity, lastFiredAt: 0 }, now)
+  const relativeNever = evaluateTrigger({ kind: "relative_to_anchor", anchorName: "wake", anchorTimeMs: now, offsetMs: Infinity }, now)
+  const windowNever = evaluateTrigger({ kind: "during_window", windowStartMs: Infinity, windowEndMs: Infinity }, now)
 
   try Effect.try(() => {
     assert.isTrue(cron.due)
@@ -38,6 +41,12 @@ it.effect(`Evaluate all seven trigger kinds deterministically (spec/scheduling/i
     assert.isTrue(relative.due)
     assert.isTrue(insideWindow.due)
     assert.isFalse(outsideWindow.due)
+    assert.isFalse(onceNever.due)
+    assert.isNull(onceNever.nextFireAtMs)
+    assert.isFalse(relativeNever.due)
+    assert.isNull(relativeNever.nextFireAtMs)
+    assert.isFalse(windowNever.due)
+    assert.isNull(windowNever.nextFireAtMs)
   })
 })
 
