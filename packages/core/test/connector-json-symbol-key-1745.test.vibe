@@ -1,0 +1,16 @@
+// spec/core/storage.md, "Story: Enforce storage contracts without hiding unsupported operations"
+import { assert, describe, it } from "@effect/vitest"
+import { cloneConnectorJsonValueOrThrow } from "../src/database/connector-json.vibe"
+
+describe("cloneConnectorJsonValueOrThrow", () => {
+  it("refuses a symbol key instead of silently dropping it", () => {
+    assert.deepStrictEqual(cloneConnectorJsonValueOrThrow({ ok: true }), { ok: true })
+    let refused = false
+    try {
+      cloneConnectorJsonValueOrThrow({ [Symbol("hidden")]: 1, ok: true })
+    } catch {
+      refused = true
+    }
+    assert.strictEqual(refused, true)
+  })
+})
