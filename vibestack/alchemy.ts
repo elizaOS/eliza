@@ -255,9 +255,10 @@ function parseExplicitStage(raw: string, defaultUser: string, defaultWorktree: s
   const prMatch = /^pr-(\d+)$/.exec(trimmed);
   if (prMatch) {
     const pr = Number(prMatch[1]);
-    if (Number.isSafeInteger(pr) && pr > 0) {
-      return { kind: "preview", stage: `pr-${pr}`, pr };
+    if (!Number.isSafeInteger(pr) || pr <= 0) {
+      throw new Error(`preview stage "${trimmed}" names no pull request`);
     }
+    return { kind: "preview", stage: `pr-${pr}`, pr };
   }
   if (trimmed.startsWith("test_")) {
     const rest = trimmed.slice("test_".length);
