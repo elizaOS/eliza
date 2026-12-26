@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { buildResponseGrammarOrThrow, clearResponseGrammarCache, responseSchemaText } from "../src/runtime/response-grammar.vibe"
+
+it("A response schema reads past its spelling", () => {
+  assert.strictEqual(responseSchemaText(" str\u2066ing "), "string")
+  clearResponseGrammarCache()
+  const built = buildResponseGrammarOrThrow({ responseHandlerFields: [{ name: "answer", schema: { type: "str\u2069ing", enum: ["ye\u206as", "no"] } }] } as never, { contexts: ["sim\ufe0fple"] } as never)
+  assert.strictEqual(built.responseSkeleton.spans.some((span) => span.kind === "enum"), true)
+  const clean = buildResponseGrammarOrThrow({ responseHandlerFields: [{ name: "answer", schema: { type: "string", enum: ["ye\u206as", "no"] } }] } as never, { contexts: ["simple"] } as never)
+  assert.strictEqual(clean.responseSkeleton.id, built.responseSkeleton.id)
+})
