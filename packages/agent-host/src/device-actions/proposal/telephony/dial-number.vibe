@@ -22,12 +22,13 @@ export function phoneDialNumber(value: string): string | undefined {
   const counted = number.replace("+", "").replace(internationalCallPrefix, "")
   const oneNumber = number === written || writtenNanpNumber.test(written) || (
     writtenDialNumber.test(written) && written.split("(").length <= 2 && !/[.-].* /.test(written) &&
-    !/^\d{4}-\d{2}-\d{2}$/.test(written) && counted.length <= 15
+    !/^\d{4}[ .-]\d{2}[ .-]\d{2}$/.test(written) && counted.length <= 15
   )
   return dialNumberShape.test(number) && counted.length >= 2 && counted.length <= 15 && oneNumber ? number : undefined
 }
 
 export function dialForms(written: string): string[] {
+  if (/^\d{4}[ .-]\d{2}[ .-]\d{2}$/.test(written.trim())) return []
   const whole = phoneDialNumber(written)
   if (whole !== undefined) return [whole]
   return written.split(/\s+/).flatMap((part) => phoneDialNumber(part) ?? [])
