@@ -83,7 +83,7 @@ export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirect
     if (raw === undefined) return []
     const decoded = decodeEntries(raw)
     if (Option.isNone(decoded)) throw new GoalDirectoryFailed({ reason: `Stored check-ins for goal "${goalId}" are not valid entries.` })
-    return [...decoded.value]
+    return [...decoded.value].sort((left, right) => left.recordedAt - right.recordedAt)
   }
 
   effect function writeEntries(ownerId: string, goalId: string, entries: readonly GoalReviewEntry[]): void!GoalDirectoryFailed {
