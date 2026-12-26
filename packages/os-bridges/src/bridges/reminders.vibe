@@ -1,7 +1,7 @@
 // spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"; spec/os/android/bridge.md, "Story: Report a device change only as Android confirmed it"
 import type { StoredStatus } from "../../gen/os__android__reminderAlarms.ts"
 import { canChangeReminder, initial } from "../../gen/os__android__reminderAlarms.effect.vibe"
-import { nativeReply, settled } from "./bridge.vibe"
+import { MalformedReply, decoded, nativeCall, nativeReply, settled } from "./bridge.vibe"
 import type {
   AndroidReminderBoundOperation,
   AndroidReminderCancelInput,
@@ -166,6 +166,13 @@ effect function guarded<A, E>(plugin: AndroidRemindersPlugin, name: string, acti
   return try write
 }
 
+effect function pendingTapChecked(plugin: AndroidRemindersPlugin, name: string) {
+  const raw = try nativeCall(name, "pendingReminderTap", () => plugin.pendingReminderTap())
+  if (typeof raw === "object" && raw !== null && !("token" in raw) && ("question" in raw || "retained" in raw))
+    throw new MalformedReply({ plugin: name, method: "pendingReminderTap", issue: "A pending reminder tap naming a question or retention must name its token." })
+  return try decoded(name, "pendingReminderTap", PendingTap, raw)
+}
+
 export function remindersClient(options: RemindersClientOptions = {}): RemindersClient {
   const { name = "ElizaReminders", plugin = remindersPlugin(name) } = options
   const bound = (method: "operateReminder" | "reminderOperationReceipt", operation: AndroidReminderBoundOperation) =>
@@ -183,7 +190,7 @@ export function remindersClient(options: RemindersClientOptions = {}): Reminders
       settled(guarded(plugin, name, "cancel", input.id, nativeReply(name, "cancelReminder", Cancelled, () => plugin.cancelReminder(input)))),
     saveTodo: (input) => settled(nativeReply(name, "saveTodo", TodoSaved, () => plugin.saveTodo(input))),
     todoDecision: (input) => settled(nativeReply(name, "todoDecision", TodoDecided, () => plugin.todoDecision(input))),
-    pendingTap: () => settled(nativeReply(name, "pendingReminderTap", PendingTap, () => plugin.pendingReminderTap())),
+    pendingTap: () => settled(pendingTapChecked(plugin, name)),
     consumeTap: (token) => tap("consumeReminderTap", token),
     releaseQuestion: (token) => tap("releaseReminderQuestion", token),
     dismissTap: (token) => tap("dismissReminderTap", token),
