@@ -225,7 +225,16 @@ export effect function armManagedPhotoGraphGeofences(port: PhotoGraphPlugin = Ph
     maxRegions: effectiveCap,
     regionIds,
   }))
-  return { ok: reply.ok, monitoredCount: regionIds.length, regionIds }
+  const confirmedIds = reply.regionIds ?? (reply.ok ? regionIds : [])
+  const confirmed = new Set(confirmedIds.map((id) => id.trim()))
+  const requested = new Set(regionIds.map((id) => id.trim()))
+  const monitoredIds = regionIds.filter((id) => confirmed.has(id.trim()))
+  for (const id of regionIds) {
+    if (!confirmed.has(id.trim())) try disarmPhotoGraphRegion(id)
+  }
+  const ok = reply.ok && monitoredIds.length === regionIds.length &&
+    [...confirmed].every((id) => requested.has(id))
+  return { ok, monitoredCount: monitoredIds.length, regionIds: monitoredIds }
 }
 
 export effect function askPhotoGraph(question: string, port: PhotoGraphPlugin = PhotoGraph) {

@@ -245,3 +245,27 @@ it.effect('Persistent Photo Graph machine deduplicates indexed assets, disarms r
     })
   }
 })
+
+it.effect('Managed geofence arming reports only the regions the native reply confirms armed (spec/nativePhotoGraph/index.md, "Monitored geofence regions never exceed the platform limit of 20")', effect () => {
+  const { port } = createFakePhotoGraphPort(5)
+  const partialPort: PhotoGraphPlugin = {
+    ...port,
+    armGeofences: async () => ({ ok: true, maxRegions: 3, regionIds: ["spot-1", "spot-3"] }),
+  }
+  provide photoGraphMachine() {
+    const managed = try armManagedPhotoGraphGeofences(partialPort, 3)
+    const current = try currentPhotoGraphIndex()
+
+    try checkEqual({
+      ok: managed.ok,
+      monitoredCount: managed.monitoredCount,
+      regionIds: managed.regionIds,
+      monitoredRegions: current.monitoredRegions,
+    }, {
+      ok: false,
+      monitoredCount: 2,
+      regionIds: ["spot-1", "spot-3"],
+      monitoredRegions: ["spot-1", "spot-3"],
+    })
+  }
+})
