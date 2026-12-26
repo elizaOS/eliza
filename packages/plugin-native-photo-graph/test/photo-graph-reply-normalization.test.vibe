@@ -1,0 +1,75 @@
+import { assert, describe, it } from "@effect/vitest"
+import { AgentRuntime, type IAgentRuntime, type Memory, type State } from "@elizaos/core"
+import {
+  PhotoGraphRefused,
+  askPhotoGraph,
+  createPhotoGraphPlugin,
+  listSavedPlaces,
+  listUpcomingDeadlines,
+  searchPhotoGraph,
+  type PhotoGraphPlugin,
+  type PhotoGraphRecord,
+} from "../src/index.vibe"
+
+function record(id: string, title: string): PhotoGraphRecord {
+  return {
+    id,
+    source: "screenshot",
+    kind: "receipt",
+    title,
+    summary: "first line\nsecond line",
+    url: null,
+    placeName: "Cafe\n# Forged heading",
+    merchant: null,
+    amountText: "$5",
+    latitude: null,
+    longitude: null,
+    deadlineAt: null,
+    capturedAt: "2026-12-01T00:00:00Z",
+  }
+}
+
+const records = [record("a", "Alpha\n- forged bullet"), record("a", "Alpha duplicate"), record("b", "Beta"), record("c", "Gamma")]
+
+const port: PhotoGraphPlugin = {
+  scanScreenshots: async () => ({ totalAssets: 0, scannedAssets: 0, newlyIndexed: 0, statusText: "" }),
+  runDemoOCR: async () => ({ indexed: 0 }),
+  searchMemory: async () => ({ records }),
+  getSavedPlaces: async () => ({ places: records }),
+  getUpcomingDeadlines: async () => ({ deadlines: records }),
+  armGeofences: async () => ({ ok: true }),
+  askMemory: async () => ({ answer: "  \n ", engine: "engine" }),
+}
+
+describe("photo graph native reply normalization", () => {
+  it.effect("dedupes search records and honors the requested limit", effect () => {
+    const found = try searchPhotoGraph("alpha", 2, port)
+    const places = try listSavedPlaces(port)
+    const deadlines = try listUpcomingDeadlines(30, port)
+    try Effect.try(() => {
+      assert.deepStrictEqual(found.records.map((entry) => entry.id), ["a", "b"])
+      assert.deepStrictEqual(places.places.map((entry) => entry.id), ["a", "b", "c"])
+      assert.deepStrictEqual(deadlines.deadlines.map((entry) => entry.id), ["a", "b", "c"])
+    })
+  })
+
+  it.effect("refuses a blank native answer instead of reporting empty success", effect () => {
+    const outcome = askPhotoGraph("anything?", port) catch (error) => error instanceof PhotoGraphRefused ? "refused" : "other"
+    try Effect.try(() => assert.strictEqual(outcome, "refused"))
+  })
+
+  it.effect("renders each search record on one line", effect () => {
+    const runtime: IAgentRuntime = try Effect.try(() => new AgentRuntime({ logLevel: "fatal", character: { name: "PhotoGraphOwner", bio: [] } }))
+    const message: Memory = { entityId: "11111111-1111-4111-8111-111111111111", roomId: "22222222-2222-4222-8222-222222222222", content: { text: "" } }
+    const state: State = { values: {}, data: {}, text: "" }
+    const search = createPhotoGraphPlugin(port).actions?.find((action) => action.name === "PHOTO_GRAPH_SEARCH")
+    const result = try tryPromise(() => search!.handler(runtime, message, state, { parameters: { query: "alpha", limit: 1 } }))
+    try Effect.try(() => {
+      assert.strictEqual(result?.success, true)
+      assert.strictEqual(result?.data?.count, 1)
+      assert.strictEqual(result?.text?.split("\n").length, 2)
+      assert.strictEqual(result?.text?.includes("# Forged heading"), true)
+      assert.strictEqual(result?.text?.includes("\n# Forged heading"), false)
+    })
+  })
+})

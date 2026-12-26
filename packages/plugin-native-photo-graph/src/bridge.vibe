@@ -94,6 +94,18 @@ export function filterUnindexedAssetIds(
   return pending
 }
 
+function dedupeRecords<T extends Pick<PhotoGraphRecord, "id">>(records: readonly T[]): T[] {
+  const seen = new Set<string>()
+  const unique: T[] = []
+  for (const record of records) {
+    const id = record.id.trim()
+    if (id !== "" && seen.has(id)) continue
+    if (id !== "") seen.add(id)
+    unique.push(record)
+  }
+  return unique
+}
+
 export function selectGeofenceCandidates<
   T extends Pick<PhotoGraphRecord, "id" | "latitude" | "longitude">,
 >(places: readonly T[], configuredCap = 18): readonly T[] {
@@ -180,21 +192,24 @@ export effect function runPhotoGraphDemoOCR(port: PhotoGraphPlugin = PhotoGraph)
 
 export effect function searchPhotoGraph(query: string, limit = 40, port: PhotoGraphPlugin = PhotoGraph) {
   const boundedLimit = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 200) : 40
-  return try nativeReply("ElizaPhotoGraph", "searchMemory", PhotoGraphRecordsReplySchema, () => port.searchMemory({
+  const reply = try nativeReply("ElizaPhotoGraph", "searchMemory", PhotoGraphRecordsReplySchema, () => port.searchMemory({
     query: query.trim(),
     limit: boundedLimit,
   }))
+  return { records: dedupeRecords(reply.records).slice(0, boundedLimit) }
 }
 
 export effect function listSavedPlaces(port: PhotoGraphPlugin = PhotoGraph) {
-  return try nativeReply("ElizaPhotoGraph", "getSavedPlaces", PhotoGraphPlacesReplySchema, () => port.getSavedPlaces())
+  const reply = try nativeReply("ElizaPhotoGraph", "getSavedPlaces", PhotoGraphPlacesReplySchema, () => port.getSavedPlaces())
+  return { places: dedupeRecords(reply.places) }
 }
 
 export effect function listUpcomingDeadlines(withinDays = 45, port: PhotoGraphPlugin = PhotoGraph) {
   const boundedDays = Number.isSafeInteger(withinDays) && withinDays > 0 ? Math.min(withinDays, 365) : 45
-  return try nativeReply("ElizaPhotoGraph", "getUpcomingDeadlines", PhotoGraphDeadlinesReplySchema, () => port.getUpcomingDeadlines({
+  const reply = try nativeReply("ElizaPhotoGraph", "getUpcomingDeadlines", PhotoGraphDeadlinesReplySchema, () => port.getUpcomingDeadlines({
     withinDays: boundedDays,
   }))
+  return { deadlines: dedupeRecords(reply.deadlines) }
 }
 
 export effect function armManagedPhotoGraphGeofences(port: PhotoGraphPlugin = PhotoGraph, configuredCap = 18) {
@@ -233,7 +248,12 @@ export effect function askPhotoGraph(question: string, port: PhotoGraphPlugin = 
   if (trimmed === "") {
     throw new PhotoGraphRefused({ reason: "Provide a non-empty question for the Photo Graph." })
   }
-  return try nativeReply("ElizaPhotoGraph", "askMemory", PhotoGraphAskReplySchema, () => port.askMemory({
+  const reply = try nativeReply("ElizaPhotoGraph", "askMemory", PhotoGraphAskReplySchema, () => port.askMemory({
     question: trimmed,
   }))
+  const answer = reply.answer.trim()
+  if (answer === "") {
+    throw new PhotoGraphRefused({ reason: "The Photo Graph returned no answer." })
+  }
+  return { answer, engine: reply.engine.trim() }
 }
