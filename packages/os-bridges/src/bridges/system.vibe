@@ -161,7 +161,7 @@ const RoleRow = Schema.Struct({ role: Schema.Literals(["home", "dialer", "sms", 
 schema BuildInfo { launcher: boolean; version: string }
 schema LaunchInfo { assistant: boolean }
 schema LocaleInfo { locale: string; hour24: boolean }
-schema DefaultApp { role: "dial"; available: boolean; packageName?: string; label?: string; icon?: string }
+const DefaultApp = Schema.Struct({ role: Schema.Literal("dial"), available: Schema.Boolean, packageName: Schema.optionalKey(Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))), label: Schema.optionalKey(Schema.String), icon: Schema.optionalKey(Schema.String) })
 schema ClockAnswerReply { action: "set" | "show" | "dismiss" | "snooze"; status: "opened" | "unavailable" | "denied" | "failed" | "unknown"; message: string; receiver?: string }
 schema SetupOpened { outcome: "OPENED" | "UNSUPPORTED_BROWSER" | "UNSUPPORTED_PASSWORD_MANAGER" | "UNSUPPORTED_PACKAGE" | "UNAVAILABLE" }
 schema Readiness {
