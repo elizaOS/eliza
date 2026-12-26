@@ -151,7 +151,9 @@ export effect function getStatus(port: WebsiteBlockerPlugin = WebsiteBlocker) {
 }
 
 export effect function applyWebsiteBlock(options: { domains: readonly string[]; durationMinutes?: number }, port: WebsiteBlockerPlugin = WebsiteBlocker) {
-  const domains = [...new Set(options.domains.map(normalizeDomain))].filter((domain) => domain !== "")
+  const normalized = options.domains.map(normalizeDomain)
+  if (normalized.some((domain) => domain === "")) throw new WebsiteBlockSelectionRefused()
+  const domains = [...new Set(normalized)]
   const permission = try nativeReply("ElizaWebsiteBlocker", "checkPermissions", WebPermission, () => port.checkPermissions())
   const nowMs = try Clock.currentTimeMillis
   const delta = (options.durationMinutes ?? 0) * 60000
