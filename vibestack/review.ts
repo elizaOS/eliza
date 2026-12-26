@@ -292,9 +292,11 @@ const ASKS = {
   "contract removed": "confirm the file is no longer meant to be proved",
 };
 const showCited = (p: Pending) => (p.cited?.length ? `\n      cited by ${p.cited.join(", ")}: read them again against it` : "");
-export const showPending = (p: Pending) => `${p.where}\n      ${p.status}${p.note ?? ""}: ${ASKS[p.status]}${showCited(p)}`;
+/** A note as it follows the status: its own leading separator kept, a bare note spaced, a blank one dropped. */
+const showNote = (p: Pending) => { const note = p.note?.trim(); return note ? (note.startsWith(",") ? note : ` ${note}`) : ""; };
+export const showPending = (p: Pending) => `${p.where}\n      ${p.status}${showNote(p)}: ${ASKS[p.status]}${showCited(p)}`;
 /** An item the check has recorded: what moved, with no request left but to read again what cites it. */
-export const showRecorded = (p: Pending) => `${p.where}\n      recorded: ${p.status}${p.note ?? ""}${showCited(p)}`;
+export const showRecorded = (p: Pending) => `${p.where}\n      recorded: ${p.status}${showNote(p)}${showCited(p)}`;
 
 export type Lock = Record<string, string[]>;
 const loadedLocks = new WeakSet<Map<string, Lock>>();
