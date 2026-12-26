@@ -26,6 +26,7 @@ import {
 import {
   asRecord,
   isValidSnowflake,
+  normalizeSnowflake,
   type DiscordGuildEntry,
   type DiscordSettings,
   type PermissionDiff,
@@ -387,10 +388,12 @@ export class DmChannelRegistry {
     for (const item of raw.entries) {
       const rec = asRecord(item)
       if (!rec) continue
-      if (isValidSnowflake(rec.channelId) && isValidSnowflake(rec.userId) && typeof rec.lastSeenAt === "number") {
-        this.entries.set(rec.channelId, {
-          channelId: rec.channelId,
-          userId: rec.userId,
+      const channelId = normalizeSnowflake(rec.channelId)
+      const userId = normalizeSnowflake(rec.userId)
+      if (channelId !== undefined && userId !== undefined && typeof rec.lastSeenAt === "number") {
+        this.entries.set(channelId, {
+          channelId,
+          userId,
           lastSeenAt: rec.lastSeenAt,
         })
       }
@@ -413,8 +416,10 @@ export class DmChannelRegistry {
     }
   }
 
-  record(channelId: string, userId: string, now = Date.now()): void {
-    if (!isValidSnowflake(channelId) || !isValidSnowflake(userId)) return
+  record(rawChannelId: string, rawUserId: string, now = Date.now()): void {
+    const channelId = normalizeSnowflake(rawChannelId)
+    const userId = normalizeSnowflake(rawUserId)
+    if (channelId === undefined || userId === undefined) return
     this.entries.set(channelId, { channelId, userId, lastSeenAt: now })
     this.enforceBound()
     const payload: DmRegistryFile = { version: 1, entries: Array.from(this.entries.values()) }
@@ -422,7 +427,8 @@ export class DmChannelRegistry {
   }
 
   get(channelId: string): DmChannelRecord | undefined {
-    return this.entries.get(channelId)
+    const normalized = normalizeSnowflake(channelId)
+    return normalized === undefined ? undefined : this.entries.get(normalized)
   }
 
   list(): DmChannelRecord[] {
