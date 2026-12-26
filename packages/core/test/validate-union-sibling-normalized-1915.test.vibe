@@ -1,0 +1,54 @@
+// spec/core/actionPlanning.md, "Only a registered action with valid arguments and a permitted role is invoked"
+import { assert, describe, it } from "@effect/vitest"
+import { validateSchema } from "../src/actions/validate-tool-args.vibe"
+
+describe("validateSchema union sibling constraints", () => {
+  it("judges sibling constraints by the value the union normalized", () => {
+    const errors: string[] = []
+    const result = validateSchema(
+      {
+        type: "string",
+        anyOf: [{ type: "string", enum: ["a"] }],
+        pattern: "^a$",
+        maxLength: 1,
+      },
+      " a ",
+      "field",
+      errors,
+    )
+    assert.deepStrictEqual(errors, [])
+    assert.strictEqual(result, "a")
+  })
+
+  it("still rejects a normalized value the sibling constraints refuse", () => {
+    const errors: string[] = []
+    validateSchema(
+      {
+        type: "string",
+        anyOf: [{ type: "string", enum: ["a"] }],
+        pattern: "^b$",
+        maxLength: 1,
+      },
+      " a ",
+      "field",
+      errors,
+    )
+    assert.strictEqual(errors.length > 0, true)
+  })
+
+  it("still rejects a value no union branch accepts", () => {
+    const errors: string[] = []
+    validateSchema(
+      {
+        type: "string",
+        anyOf: [{ type: "string", enum: ["a"] }],
+        pattern: "^a$",
+        maxLength: 1,
+      },
+      " b ",
+      "field",
+      errors,
+    )
+    assert.strictEqual(errors.length > 0, true)
+  })
+})
