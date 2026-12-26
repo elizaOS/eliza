@@ -1,0 +1,10 @@
+// spec/anthropic/index.md, "Transport must support the request and keeps the requested output budget"
+import { assert, it } from "@effect/vitest"
+import { getBaseURL, getSmallModel } from "../src/config.vibe"
+
+it("a runtime that cannot answer falls back like an absent anthropic setting", () => {
+  const unreadable = { getSetting: () => { throw new Error("down") } } as never
+  assert.strictEqual(getBaseURL(unreadable).length > 0, true)
+  assert.strictEqual(typeof getSmallModel(unreadable), "string")
+  assert.strictEqual(getBaseURL({ getSetting: () => "https://example.test/v1" } as never), "https://example.test/v1")
+})
