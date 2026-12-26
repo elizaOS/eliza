@@ -20,6 +20,14 @@ interface AccessScopedRecord {
 
 export type ActorRole = Uppercase<Role>
 
+function sameUuid(left: string | undefined, right: string | undefined): boolean {
+  return (
+    typeof left === "string"
+    && typeof right === "string"
+    && left.toLowerCase() === right.toLowerCase()
+  )
+}
+
 export interface ScopeActor {
   entityId: UUID
   role: ActorRole
@@ -72,10 +80,10 @@ export function canReadScope(
       if (actor.role === "AGENT" || actor.role === "RUNTIME") return true
       if (actor.role === "OWNER") {
         return opts?.scopedToEntityId
-          ? scopedEntityId === opts.scopedToEntityId
-          : scopedEntityId === actor.entityId
+          ? sameUuid(scopedEntityId, opts.scopedToEntityId)
+          : sameUuid(scopedEntityId, actor.entityId)
       }
-      return scopedEntityId === actor.entityId
+      return sameUuid(scopedEntityId, actor.entityId)
     }
   }
 }
@@ -109,14 +117,17 @@ export function filterMemoryReadByAccessContext<T extends AccessScopedRecord>(
 ): T[] {
   const authorizedRoomIds = ctx.authorizedRoomIds === undefined
     ? undefined
-    : new Set<UUID>(ctx.authorizedRoomIds)
+    : new Set<string>(
+      ctx.authorizedRoomIds.map((roomId) => roomId.toLowerCase()),
+    )
   const located = memories.filter((memory) =>
     locationReadable(
-      memory.agentId === undefined || memory.agentId === agentId,
+      memory.agentId === undefined || sameUuid(memory.agentId, agentId),
       authorizedRoomIds !== undefined,
-      memory.roomId !== undefined && authorizedRoomIds?.has(memory.roomId) === true,
+      memory.roomId !== undefined
+        && authorizedRoomIds?.has(memory.roomId.toLowerCase()) === true,
       ctx.worldId !== undefined,
-      memory.worldId === ctx.worldId,
+      sameUuid(memory.worldId, ctx.worldId),
     )
   )
   if (unstampedScope === "private") {

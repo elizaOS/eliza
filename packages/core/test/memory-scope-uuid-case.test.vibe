@@ -1,0 +1,74 @@
+// spec/core/authorization.md, "Memory and artifact scopes enforce their distinct access rules"
+import { assert, it } from "@effect/vitest"
+import {
+  canReadScope,
+  filterMemoryReadByAccessContext,
+} from "../src/access-control/filter.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+
+const AGENT_ID = "00000000-0000-4000-8000-00000000000a" as UUID
+const USER_ID = "00000000-0000-4000-8000-00000000000b" as UUID
+const OTHER_ID = "00000000-0000-4000-8000-00000000000c" as UUID
+const ROOM_ID = "00000000-0000-4000-8000-00000000000d" as UUID
+const WORLD_ID = "00000000-0000-4000-8000-00000000000e" as UUID
+
+const upper = (id: UUID): UUID => id.toUpperCase() as UUID
+
+it("a private memory scope matches its entity however the UUID case is written", () => {
+  assert.isTrue(
+    canReadScope("user-private", upper(USER_ID), {
+      entityId: USER_ID,
+      role: "USER",
+    }),
+  )
+  assert.isTrue(
+    canReadScope("private", USER_ID, {
+      entityId: upper(USER_ID),
+      role: "USER",
+    }),
+  )
+  assert.isTrue(
+    canReadScope(
+      "user-private",
+      upper(USER_ID),
+      { entityId: OTHER_ID, role: "OWNER" },
+      { scopedToEntityId: USER_ID },
+    ),
+  )
+  assert.isFalse(
+    canReadScope("user-private", upper(USER_ID), {
+      entityId: OTHER_ID,
+      role: "USER",
+    }),
+  )
+})
+
+it("memory read filtering matches agent, room, and world UUIDs case-insensitively", () => {
+  const memories = [
+    {
+      agentId: upper(AGENT_ID),
+      entityId: USER_ID,
+      roomId: upper(ROOM_ID),
+      worldId: upper(WORLD_ID),
+      metadata: { scope: "room" as const },
+    },
+    {
+      agentId: AGENT_ID,
+      entityId: USER_ID,
+      roomId: upper(OTHER_ID),
+      worldId: WORLD_ID,
+      metadata: { scope: "room" as const },
+    },
+  ]
+  const readable = filterMemoryReadByAccessContext(
+    memories,
+    {
+      requesterEntityId: USER_ID,
+      role: "USER",
+      authorizedRoomIds: [ROOM_ID],
+      worldId: WORLD_ID,
+    },
+    AGENT_ID,
+  )
+  assert.deepStrictEqual(readable, [memories[0]])
+})
