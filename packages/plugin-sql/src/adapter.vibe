@@ -37,6 +37,7 @@ module node {
     type World,
   } from "@elizaos/core"
   import { sqlScopeAllows, type SqlActor, type SqlRecordScope } from "../gen/sql.ts"
+  import { sqlPublicationModeWordOf } from "./sql-mode-words.vibe"
 
   export interface SqlQueryResult<T = Record<string, unknown>> {
     readonly rows: readonly T[]
@@ -1867,6 +1868,9 @@ module node {
     }
 
     async publishMessageContentSegments(input: MessageContentPublicationParams): Promise<MessageContentPublicationResult> {
+      if (sqlPublicationModeWordOf(input.mode) === undefined) {
+        throw new ElizaError(`Unknown publication mode: ${String(input.mode)}`, { code: "SQL_INVALID_MODE" })
+      }
       return this.transaction(async (tx) => {
         const parentId = input.mode === "create" ? input.parent.id : input.messageId
         const agentId = input.mode === "create" ? input.parent.agentId : input.agentId

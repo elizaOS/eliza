@@ -24,6 +24,9 @@ import {
   type SqlQueryClient,
   type SqlQueryResult,
 } from "./adapter.vibe"
+import { sqlClientKindWordOf } from "./sql-mode-words.vibe"
+
+export { sqlClientKindWordOf, sqlClientKindWords, sqlPublicationModeWordOf, sqlPublicationModeWords, type SqlClientKindWord, type SqlPublicationModeWord } from "./sql-mode-words.vibe"
 
 export error SqlMigrationFailed { reason: string }
 
@@ -212,10 +215,13 @@ export interface PostgresAdapterOptions {
 }
 
 function isSqlQueryClient(value: string | Pool | Client | SqlQueryClient): value is SqlQueryClient {
-  return typeof value === "object" && value !== null && "kind" in value && (value.kind === "pglite" || value.kind === "postgres")
+  return typeof value === "object" && value !== null && "kind" in value && sqlClientKindWordOf(value.kind) !== undefined
 }
 
 export effect function openPostgresAdapter(options: PostgresAdapterOptions) {
+  if (typeof options.connection === "object" && options.connection !== null && "kind" in options.connection && sqlClientKindWordOf(options.connection.kind) === undefined) {
+    throw new SqlMigrationFailed({ reason: `unknown SQL client kind: ${String(options.connection.kind)}` })
+  }
   const client = isSqlQueryClient(options.connection)
     ? options.connection
     : try Effect.try({
