@@ -1,0 +1,11 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { inflectionTermKeys } from "../src/utils/inflection-term-keys.vibe"
+
+it("keys an irregular -ves plural by the singular it names", () => {
+  assert.include(inflectionTermKeys("wolves"), "wolf")
+  assert.include(inflectionTermKeys("knives"), "knife")
+  assert.include(inflectionTermKeys("leaves"), "leaf")
+  assert.deepStrictEqual(inflectionTermKeys("news"), ["news"])
+  assert.include(inflectionTermKeys("cats"), "cat")
+})
