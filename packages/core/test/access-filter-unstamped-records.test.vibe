@@ -1,0 +1,84 @@
+// spec/core/authorization.md, "Story: Read only the authorized records"; spec/core/authorization.md, "Memory and artifact scopes enforce their distinct access rules"
+import { assert, describe, it } from "@effect/vitest"
+import { filterMemoryReadByAccessContext } from "../src/access-control/filter.vibe"
+import type { AccessContext } from "../src/types/access-context.vibe"
+import type { MemoryScope } from "../src/types/memory.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+
+interface TestRecord {
+  agentId: UUID
+  entityId: UUID
+  roomId: UUID
+  metadata?: {
+    scope?: unknown
+    custom?: string
+  }
+}
+
+const agentId = "00000000-0000-4000-8000-000000000001" as UUID
+const userId = "00000000-0000-4000-8000-000000000002" as UUID
+const otherUserId = "00000000-0000-4000-8000-000000000003" as UUID
+const roomId = "00000000-0000-4000-8000-000000000010" as UUID
+
+describe("filterMemoryReadByAccessContext unstamped record preservation and fail-closed default scope", () => {
+  it("returns original unstamped memory objects without injecting synthetic metadata.scope when unstampedScope is non-private", () => {
+    const unstampedWithoutMetadata: TestRecord = {
+      agentId,
+      entityId: otherUserId,
+      roomId,
+    }
+    const unstampedWithMetadata: TestRecord = {
+      agentId,
+      entityId: otherUserId,
+      roomId,
+      metadata: { custom: "keep" },
+    }
+    const stampedPrivate: TestRecord = {
+      agentId,
+      entityId: otherUserId,
+      roomId,
+      metadata: { scope: "private" },
+    }
+
+    const ctx: AccessContext = {
+      requesterEntityId: userId,
+      authorizedRoomIds: [roomId],
+      role: "USER",
+    }
+
+    const result = filterMemoryReadByAccessContext(
+      [unstampedWithoutMetadata, unstampedWithMetadata, stampedPrivate],
+      ctx,
+      agentId,
+      "room",
+    )
+
+    assert.strictEqual(result.length, 2)
+    assert.strictEqual(result[0], unstampedWithoutMetadata)
+    assert.strictEqual(result[1], unstampedWithMetadata)
+    assert.strictEqual("metadata" in result[0]!, false)
+    assert.strictEqual("scope" in (result[1]!.metadata ?? {}), false)
+  })
+
+  it("fails closed when unstampedScope is not a valid MemoryScope at runtime", () => {
+    const unstamped: TestRecord = {
+      agentId,
+      entityId: userId,
+      roomId,
+    }
+    const ctx: AccessContext = {
+      requesterEntityId: userId,
+      authorizedRoomIds: [roomId],
+      role: "USER",
+    }
+
+    const result = filterMemoryReadByAccessContext(
+      [unstamped],
+      ctx,
+      agentId,
+      "invalid-scope" as unknown as MemoryScope,
+    )
+
+    assert.strictEqual(result.length, 0)
+  })
+})

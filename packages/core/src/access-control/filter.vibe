@@ -80,25 +80,34 @@ export function canReadScope(
   }
 }
 
-export function filterByAccessContext<T extends AccessScopedRecord>(
+function filterByAccessContextWithDefaultScope<T extends AccessScopedRecord>(
   memories: T[],
   ctx: AccessContext,
   agentId: UUID,
+  unstampedScope: MemoryScope,
 ): T[] {
   const actor = actorFromAccessContext(ctx, agentId)
   return memories.filter((memory) => {
     const rawScope = memory.metadata?.scope
-    if (rawScope !== undefined && !isMemoryScope(rawScope)) {
+    const scope = rawScope === undefined ? unstampedScope : rawScope
+    if (!isMemoryScope(scope)) {
       return false
     }
 
-    const scope = rawScope ?? "private"
     return canReadScope(
       scope,
       scopedEntityIdFromMetadata(memory.metadata, memory.entityId),
       actor,
     )
   })
+}
+
+export function filterByAccessContext<T extends AccessScopedRecord>(
+  memories: T[],
+  ctx: AccessContext,
+  agentId: UUID,
+): T[] {
+  return filterByAccessContextWithDefaultScope(memories, ctx, agentId, "private")
 }
 
 export function filterMemoryReadByAccessContext<T extends AccessScopedRecord>(
@@ -119,19 +128,5 @@ export function filterMemoryReadByAccessContext<T extends AccessScopedRecord>(
       memory.worldId === ctx.worldId,
     )
   )
-  if (unstampedScope === "private") {
-    return filterByAccessContext(located, ctx, agentId)
-  }
-  return filterByAccessContext(
-    located.map((memory) =>
-      memory.metadata?.scope === undefined
-        ? {
-          ...memory,
-          metadata: { ...memory.metadata, scope: unstampedScope },
-        }
-        : memory
-    ),
-    ctx,
-    agentId,
-  ) as T[]
+  return filterByAccessContextWithDefaultScope(located, ctx, agentId, unstampedScope)
 }
