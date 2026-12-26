@@ -50,6 +50,7 @@ export {
   getInboxDispatchers,
   normalizeGeneratedGmailReplyDraftBody,
   normalizeInboxPlatform,
+  parseInboxInstant,
   resolveInboxPlatforms,
   setInboxDispatchers,
   setInboxFetchers,
