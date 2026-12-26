@@ -602,21 +602,25 @@ export async function executeOutboundDelivery(
   text: string,
   options?: IMessageSendOptions,
 ): Promise<IMessageSendResult> {
+  const askedCtx: OutboundDeliveryContext = { ...ctx }
+  const askedOptions: IMessageSendOptions | undefined = options === undefined
+    ? undefined
+    : { ...options, mediaUrls: options.mediaUrls === undefined ? undefined : [...options.mediaUrls] }
   if (!target.trim() || hasC0Control(target)) {
     return { success: false, error: "Invalid iMessage target" }
   }
   const mediaUrls = [
-    ...(options?.mediaUrl ? [options.mediaUrl] : []),
-    ...(options?.mediaUrls ?? []),
+    ...(askedOptions?.mediaUrl ? [askedOptions.mediaUrl] : []),
+    ...(askedOptions?.mediaUrls ?? []),
   ].map((u) => u.trim()).filter(Boolean)
   const chunks = text.length > 0 ? splitMessageForIMessage(text) : []
-  const maxBytes = options?.maxBytes !== undefined
+  const maxBytes = askedOptions?.maxBytes !== undefined
     ? normalizeOutboundMediaMaxBytes(options.maxBytes)
     : DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES
   const jobId = newIMessageEffectId()
-  const begin = ctx.tracker.dispatch(jobId, {
+  const begin = askedCtx.tracker.dispatch(jobId, {
     type: "beginDelivery",
-    transport: ctx.transport === "blooio" ? "BlooioTransport" : "NativeTransport",
+    transport: askedCtx.transport === "blooio" ? "BlooioTransport" : "NativeTransport",
     plannedChunks: chunks.length,
     plannedMedia: mediaUrls.length,
     maxBytes,
@@ -624,7 +628,7 @@ export async function executeOutboundDelivery(
   if (!begin.accepted) {
     return {
       success: false,
-      error: ctx.transport === "blooio" && mediaUrls.length > 0
+      error: askedCtx.transport === "blooio" && mediaUrls.length > 0
         ? "Blooio media sends require a public attachment URL and are not supported by this endpoint yet"
         : "iMessage send requires non-empty text or attachment within size limits",
     }
@@ -634,35 +638,35 @@ export async function executeOutboundDelivery(
     const results = await Promise.allSettled(staged.map((item) => item.cleanup()))
     for (const item of results) {
       if (item.status === "rejected") {
-        ctx.runtime.reportError?.("imessage.attachmentCleanup", item.reason)
+        askedCtx.runtime.reportError?.("imessage.attachmentCleanup", item.reason)
       }
     }
-    ctx.tracker.dispatch(jobId, { type: "cleanupStaging" })
+    askedCtx.tracker.dispatch(jobId, { type: "cleanupStaging" })
   }
   if (mediaUrls.length > 0) {
     try {
       let remaining = maxBytes
       for (const url of mediaUrls) {
-        const resolved = await resolveOutboundMedia(ctx.runtime, url, {
+        const resolved = await resolveOutboundMedia(askedCtx.runtime, url, {
           maxBytes: remaining,
-          allowedLocalRoot: ctx.outboundMediaRoot,
-          allowLocalFiles: options?.allowLocalFiles,
-          dnsLookup: ctx.dnsLookup,
+          allowedLocalRoot: askedCtx.outboundMediaRoot,
+          allowLocalFiles: askedOptions?.allowLocalFiles,
+          dnsLookup: askedCtx.dnsLookup,
         })
         staged.push(resolved)
-        const stageStep = ctx.tracker.dispatch(jobId, {
+        const stageStep = askedCtx.tracker.dispatch(jobId, {
           type: "stageAttachment",
           byteSize: resolved.byteLength,
         })
         if (!stageStep.accepted) {
-          ctx.tracker.dispatch(jobId, { type: "failStaging" })
+          askedCtx.tracker.dispatch(jobId, { type: "failStaging" })
           await cleanupAll()
           return { success: false, error: `iMessage attachment exceeds cumulative maxBytes ${maxBytes}` }
         }
         remaining -= resolved.byteLength
       }
     } catch (error) {
-      ctx.tracker.dispatch(jobId, { type: "failStaging" })
+      askedCtx.tracker.dispatch(jobId, { type: "failStaging" })
       await cleanupAll()
       return {
         success: false,
@@ -674,13 +678,13 @@ export async function executeOutboundDelivery(
   const localEffectIds: string[] = []
   try {
     for (const [chunkIndex, chunk] of chunks.entries()) {
-      const idempotencyKey = options?.idempotencyKey
-        ? `${options.idempotencyKey}-${chunkIndex}`
+      const idempotencyKey = askedOptions?.idempotencyKey
+        ? `${askedOptions.idempotencyKey}-${chunkIndex}`
         : undefined
-      if (ctx.transport === "blooio") {
-        const apiKey = ctx.blooioApiKey
+      if (askedCtx.transport === "blooio") {
+        const apiKey = askedCtx.blooioApiKey
         if (!apiKey) {
-          ctx.tracker.dispatch(jobId, { type: "recordSendFailure" })
+          askedCtx.tracker.dispatch(jobId, { type: "recordSendFailure" })
           return {
             success: false,
             chatId: target,
@@ -693,11 +697,11 @@ export async function executeOutboundDelivery(
           effect {
             return sendBlooioMessageEffect({
               apiKey,
-              from: ctx.blooioFrom ?? "",
+              from: askedCtx.blooioFrom ?? "",
               to: target,
               text: chunk,
               idempotencyKey,
-              apiBaseUrl: ctx.blooioApiBaseUrl,
+              apiBaseUrl: askedCtx.blooioApiBaseUrl,
             }) catch (err) => ({
               success: false,
               chatId: target,
@@ -707,23 +711,23 @@ export async function executeOutboundDelivery(
         )
         if (sent.messageId) messageIds.push(sent.messageId)
         if (!sent.success) {
-          ctx.tracker.dispatch(jobId, { type: "recordSendFailure" })
+          askedCtx.tracker.dispatch(jobId, { type: "recordSendFailure" })
           return { ...sent, messageIds, localEffectIds }
         }
-        ctx.tracker.dispatch(jobId, { type: "sendNextChunk" })
+        askedCtx.tracker.dispatch(jobId, { type: "sendNextChunk" })
       } else {
-        const effectId = await ctx.nativeExecutor.sendText(target, chunk)
+        const effectId = await askedCtx.nativeExecutor.sendText(target, chunk)
         localEffectIds.push(effectId)
-        ctx.tracker.dispatch(jobId, { type: "sendNextChunk" })
+        askedCtx.tracker.dispatch(jobId, { type: "sendNextChunk" })
       }
     }
     for (const item of staged) {
-      const effectId = await ctx.nativeExecutor.sendAttachment(target, item.path)
+      const effectId = await askedCtx.nativeExecutor.sendAttachment(target, item.path)
       localEffectIds.push(effectId)
-      ctx.tracker.dispatch(jobId, { type: "sendNextAttachment" })
+      askedCtx.tracker.dispatch(jobId, { type: "sendNextAttachment" })
     }
   } catch (error) {
-    ctx.tracker.dispatch(jobId, { type: "recordSendFailure" })
+    askedCtx.tracker.dispatch(jobId, { type: "recordSendFailure" })
     return {
       success: false,
       messageIds,
