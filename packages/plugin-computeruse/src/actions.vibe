@@ -37,11 +37,11 @@ import { type DisplayCapture } from "./platform.vibe"
 import { computerUseServiceKey, type ComputerUseService } from "./service.vibe"
 import type {
   ApprovalSnapshot,
-  ComputerActionResult,
-  DesktopActionParams,
-  DesktopBatchStep,
-  PendingApproval,
-  WindowActionParams,
+  type ComputerActionResult,
+  type DesktopActionParams,
+  type DesktopBatchStep,
+  type PendingApproval,
+  type WindowActionParams,
 } from "./types.vibe"
 
 export const ACTION_PROGRESS_SOURCE = "action_progress"

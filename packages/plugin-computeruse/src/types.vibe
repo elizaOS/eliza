@@ -11,6 +11,43 @@ export type PermissionType =
 
 export type ApprovalMode = "full_control" | "smart_approve" | "approve_all" | "off"
 
+export type MouseButtonName = "left" | "middle" | "right"
+export type ScrollDirectionName = "up" | "down" | "left" | "right"
+
+const mouseButtonAliases: Readonly<Record<string, MouseButtonName>> = {
+  left: "left", lmb: "left", primary: "left", "left button": "left", leftbutton: "left",
+  "left click": "left", leftclick: "left", button1: "left", "button 1": "left", "1": "left",
+  middle: "middle", mmb: "middle", wheel: "middle", center: "middle", centre: "middle",
+  "middle button": "middle", middlebutton: "middle", "middle click": "middle", middleclick: "middle",
+  "wheel button": "middle", button2: "middle", "button 2": "middle", "2": "middle",
+  right: "right", rmb: "right", secondary: "right", "right button": "right", rightbutton: "right",
+  "right click": "right", rightclick: "right", button3: "right", "button 3": "right", "3": "right",
+}
+
+const scrollDirectionAliases: Readonly<Record<string, ScrollDirectionName>> = {
+  up: "up", upward: "up", upwards: "up", north: "up", "scroll up": "up", scrollup: "up",
+  down: "down", downward: "down", downwards: "down", south: "down", "scroll down": "down", scrolldown: "down",
+  left: "left", west: "left", "scroll left": "left", scrollleft: "left",
+  right: "right", east: "right", "scroll right": "right", scrollright: "right",
+}
+
+function foldPointerWord(value: unknown): string | undefined {
+  if (typeof value === "number") return String(value)
+  if (typeof value !== "string") return undefined
+  return value.normalize("NFKC").replace(/[\u200b-\u200d\ufeff]/g, "")
+    .trim().toLowerCase().replace(/[-_]+/g, " ").replace(/\s+/g, " ")
+}
+
+export function readMouseButton(value: unknown): MouseButtonName | undefined {
+  const folded = foldPointerWord(value)
+  return folded !== undefined && Object.hasOwn(mouseButtonAliases, folded) ? mouseButtonAliases[folded] : undefined
+}
+
+export function readScrollDirection(value: unknown): ScrollDirectionName | undefined {
+  const folded = foldPointerWord(value)
+  return folded !== undefined && Object.hasOwn(scrollDirectionAliases, folded) ? scrollDirectionAliases[folded] : undefined
+}
+
 export interface PendingApproval {
   readonly id: string
   readonly command: string
@@ -70,8 +107,8 @@ export interface DesktopBatchStep {
   readonly modifiers?: readonly string[]
   readonly text?: string
   readonly key?: string
-  readonly button?: "left" | "middle" | "right"
-  readonly scrollDirection?: "up" | "down" | "left" | "right"
+  readonly button?: MouseButtonName
+  readonly scrollDirection?: ScrollDirectionName
   readonly scrollAmount?: number
   readonly target?: string
   readonly app?: string
@@ -90,8 +127,8 @@ export interface DesktopActionParams {
   readonly text?: string
   readonly key?: string
   readonly hold_keys?: readonly string[]
-  readonly button?: "left" | "middle" | "right"
-  readonly scrollDirection?: "up" | "down" | "left" | "right"
+  readonly button?: MouseButtonName
+  readonly scrollDirection?: ScrollDirectionName
   readonly scrollAmount?: number
   readonly amount?: number
   readonly x?: number
@@ -141,7 +178,7 @@ export interface BrowserActionParams {
   readonly code?: string
   readonly waitForText?: string
   readonly waitForTextGone?: string
-  readonly direction?: "up" | "down"
+  readonly direction?: Extract<ScrollDirectionName, "up" | "down">
   readonly amount?: number
   readonly tabId?: string
   readonly index?: number

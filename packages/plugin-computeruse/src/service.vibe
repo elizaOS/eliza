@@ -82,32 +82,81 @@ import {
   type ComputerUseSessionSnapshot,
   type CreateComputerUseSessionInput,
 } from "./sessions.vibe"
-import type {
-  ActionHistoryEntry,
-  ApprovalMode,
-  ApprovalResolution,
-  ApprovalSnapshot,
-  BatchStepResult,
-  BrowserActionParams,
-  BrowserActionResult,
-  BrowserTab,
-  ComputerActionResult,
-  ComputerUseConfig,
-  ComputerUseResult,
-  DesktopActionParams,
-  DisplayDescriptor,
-  FileActionParams,
-  FileActionResult,
-  PlatformCapabilities,
-  Scene,
-  SceneVlmElement,
-  ScreenSize,
-  TerminalActionParams,
-  TerminalActionResult,
-  WindowActionParams,
-  WindowActionResult,
-  WindowInfo,
+import {
+  readMouseButton,
+  readScrollDirection,
+  type ActionHistoryEntry,
+  type ApprovalMode,
+  type ApprovalResolution,
+  type ApprovalSnapshot,
+  type BatchStepResult,
+  type BrowserActionParams,
+  type BrowserActionResult,
+  type BrowserTab,
+  type ComputerActionResult,
+  type ComputerUseConfig,
+  type ComputerUseResult,
+  type DesktopActionParams,
+  type DesktopBatchStep,
+  type DisplayDescriptor,
+  type FileActionParams,
+  type FileActionResult,
+  type MouseButtonName,
+  type PlatformCapabilities,
+  type Scene,
+  type SceneVlmElement,
+  type ScreenSize,
+  type ScrollDirectionName,
+  type TerminalActionParams,
+  type TerminalActionResult,
+  type WindowActionParams,
+  type WindowActionResult,
+  type WindowInfo,
 } from "./types.vibe"
+
+function blankPointerWord(value: unknown): boolean {
+  return value == null || (typeof value === "string" && value.replace(/[\u200b-\u200d\ufeff]/g, "").trim() === "")
+}
+
+function readDesktopPointer(params: DesktopActionParams): { readonly params: DesktopActionParams } | { readonly error: string } {
+  const readStep = (step: DesktopActionParams | DesktopBatchStep): { readonly step: DesktopBatchStep } | { readonly error: string } => {
+    let next: DesktopBatchStep = step as DesktopBatchStep
+    if (!blankPointerWord(step.button)) {
+      const button = readMouseButton(step.button)
+      if (button === undefined) return { error: `button must name a mouse button (left, middle, or right), not ${JSON.stringify(step.button)}` }
+      next = { ...next, button }
+    } else if (step.button !== undefined) {
+      next = { ...next, button: undefined }
+    }
+    if (!blankPointerWord(step.scrollDirection)) {
+      const scrollDirection = readScrollDirection(step.scrollDirection)
+      if (scrollDirection === undefined) return { error: `scrollDirection must name a scroll direction (up, down, left, or right), not ${JSON.stringify(step.scrollDirection)}` }
+      next = { ...next, scrollDirection }
+    } else if (step.scrollDirection !== undefined) {
+      next = { ...next, scrollDirection: undefined }
+    }
+    return { step: next }
+  }
+  const own = readStep(params)
+  if ("error" in own) return own
+  if (params.steps == null) return { params: { ...params, ...own.step } }
+  const steps: DesktopBatchStep[] = []
+  for (const step of params.steps) {
+    const read = readStep(step)
+    if ("error" in read) return read
+    steps.push(read.step)
+  }
+  return { params: { ...params, ...own.step, steps } }
+}
+
+function readBrowserPointer(params: BrowserActionParams): { readonly params: BrowserActionParams } | { readonly error: string } {
+  if (blankPointerWord(params.direction)) return { params: { ...params, direction: undefined } }
+  const direction = readScrollDirection(params.direction)
+  if (direction !== "up" && direction !== "down") {
+    return { error: `direction must name a browser scroll direction (up or down), not ${JSON.stringify(params.direction)}` }
+  }
+  return { params: { ...params, direction } }
+}
 
 export const COMPUTERUSE_SERVICE_TYPE = "computeruse"
 export const VISION_CONTEXT_SERVICE_TYPE = "vision-context"
@@ -136,14 +185,14 @@ export type MutatingWindowAction =
 
 export interface ComputerUseHostDriver {
   captureScreenshot(): Promise<string>
-  click(x: number, y: number, button: "left" | "middle" | "right"): Promise<void>
+  click(x: number, y: number, button: MouseButtonName): Promise<void>
   clickWithModifiers?(x: number, y: number, modifiers: readonly string[]): Promise<void>
   doubleClick(x: number, y: number): Promise<void>
   mouseMove(x: number, y: number): Promise<void>
-  mouseDown?(x: number, y: number, button: "left" | "middle" | "right"): Promise<void>
-  mouseUp?(x: number, y: number, button: "left" | "middle" | "right"): Promise<void>
-  dragPath?(waypoints: readonly (readonly [number, number])[], button: "left" | "middle" | "right"): Promise<void>
-  scroll(x: number, y: number, direction: "up" | "down" | "left" | "right", amount: number): Promise<void>
+  mouseDown?(x: number, y: number, button: MouseButtonName): Promise<void>
+  mouseUp?(x: number, y: number, button: MouseButtonName): Promise<void>
+  dragPath?(waypoints: readonly (readonly [number, number])[], button: MouseButtonName): Promise<void>
+  scroll(x: number, y: number, direction: ScrollDirectionName, amount: number): Promise<void>
   typeText(text: string): Promise<void>
   keyPress(key: string): Promise<void>
   keyCombo?(keys: readonly string[]): Promise<void>
@@ -606,7 +655,10 @@ export class ComputerUseService extends Service {
     return { pngBase64, changed: change.changed, tokensAvoided: change.tokensAvoided }
   }
 
-  async executeDesktopAction(params: DesktopActionParams, signal?: AbortSignal): Promise<ComputerActionResult> {
+  async executeDesktopAction(rawParams: DesktopActionParams, signal?: AbortSignal): Promise<ComputerActionResult> {
+    const read = readDesktopPointer(rawParams)
+    if ("error" in read) return { success: false, error: read.error, errorCode: "invalid_pointer" }
+    const params = read.params
     if (params.action === "batch") {
       return this.executeDesktopBatch(params, signal)
     }
@@ -981,7 +1033,10 @@ export class ComputerUseService extends Service {
     return tabs
   }
 
-  async executeBrowserAction(params: BrowserActionParams, signal?: AbortSignal): Promise<BrowserActionResult> {
+  async executeBrowserAction(rawParams: BrowserActionParams, signal?: AbortSignal): Promise<BrowserActionResult> {
+    const read = readBrowserPointer(rawParams)
+    if ("error" in read) return { success: false, error: read.error, errorCode: "invalid_pointer" }
+    const params = read.params
     if (params.action === "execute") {
       const blocked = Effect.runSync(Effect.result(assertBrowserExecuteAllowed()))
       const reason = Result.isFailure(blocked) ? blocked.failure.reason : "browser_execute is disabled"

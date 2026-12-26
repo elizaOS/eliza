@@ -24,11 +24,13 @@ import {
 import { escapeAppleScript, safeXdotoolKey, sanitizeChildEnv, validateKeypress } from "./security.vibe"
 import type {
   DisplayDescriptor,
+  MouseButtonName,
   PermissionType,
   PlatformCapabilities,
   PlatformOS,
   ProcessInfo,
   ScreenRegion,
+  ScrollDirectionName,
   ScreenSize,
   WindowInfo,
 } from "./types.vibe"
@@ -770,7 +772,7 @@ export effect function captureAllDisplays(): DisplayCapture[]!ScreenshotError {
   return out
 }
 
-export type DesktopInputButton = "left" | "middle" | "right"
+export type DesktopInputButton = MouseButtonName
 
 const DARWIN_KEY_CODES: Readonly<Record<string, number>> = {
   return: 36,
@@ -1110,7 +1112,7 @@ export effect function performDesktopMouseMove(x: number, y: number): void!Permi
   try runWinMouseEvents(rx, ry, [], "PowerShell mouse_move", env)
 }
 
-export effect function performDesktopScroll(x: number, y: number, direction: "up" | "down" | "left" | "right", amount = 3): void!PermissionDeniedError {
+export effect function performDesktopScroll(x: number, y: number, direction: ScrollDirectionName, amount = 3): void!PermissionDeniedError {
   const platform = try nativePlatform()
   const env = try nativeCleanEnv()
   const clicks = Math.max(1, Math.round(amount))
