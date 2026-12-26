@@ -2,7 +2,7 @@
 import { logger } from "@elizaos/core"
 import {
   Machine, busy, interactionWaitMs, machine, navigationBusyWaitMs, navigationClaimLeaseMs, navigationWaitMs, openNavigationOf, savedNoteClaimAllowed, savedNoteResultAllowed, waiterAt,
-  type RequestBinding, type CapabilityGrant, type DeclaredView, type Event, type Reply, type ViewHost as ViewHostState, type WaitOutcome,
+  type RequestBinding, type CapabilityGrant, type DeclaredView, type Event, type Reply, type ViewHost as ViewHostState, type WaiterKind, type WaitOutcome,
 } from "../../gen/agent__views.effect.vibe"
 
 module node {
@@ -81,7 +81,8 @@ export service ViewHost {
   close(): void!!
 }
 
-export function replyOf(answer: ViewAnswer): Reply {
+export function replyOf(answer: ViewAnswer, kind?: WaiterKind): Reply {
+  if (kind === "Interaction") return "Answered"
   const result = answer.result
   if (typeof result !== "object" || result === null || !("switched" in result) || typeof result.switched !== "boolean") return "Answered"
   return answer.success && result.switched ? "Switched" : "NotSwitched"
