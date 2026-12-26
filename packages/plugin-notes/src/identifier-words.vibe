@@ -1,0 +1,34 @@
+// spec/notes/records.md, "Story: Keep my notes as one collection the agent edits only as I asked"; spec/notes/records.md, "A creation the client names is made once, and every record is one bounded note"; spec/notes/organize.md, "A folder is named by a bounded name that is unique in the device's list"
+//
+// One reader for notes identifier words: note, creation and
+// folder identifiers. These words were trimmed in some places
+// (the saved-editor query comparison, folder-name lookup) and
+// matched exactly in others (agent noteId parameters, list and
+// target resolution, the creations idempotency record, the
+// stored folderId) -- so a padded noteId counted as present
+// yet found no note, a padded or respelled creationId made a
+// second note instead of replaying the first, a blank or
+// blank-rendering creationId was stored as its own key, and a
+// respelled folderId was stored where no listed folder ever
+// matched it. Edge space/tab padding folds, as the existing
+// trims did; case and interior spelling are preserved; blank
+// reads as absent; a respelled word (zero-width, NBSP, bidi or
+// control characters) is refused rather than cleaned into the
+// clean identifier, so it never aliases another note, creation
+// or folder. Descriptive title, query and folder-name text
+// keeps its own folding, and exact receipts and source
+// references stay exact.
+const asciiPadding = /^[ \t]+|[ \t]+$/g
+// eslint-disable-next-line no-control-regex -- Notes identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean identifier.
+const refusedIdentifierCharacter = /[\u0000-\u001f\u007f-\u009f\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readNotesIdentifierWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const word = value.replace(asciiPadding, "")
+  if (word === "" || refusedIdentifierCharacter.test(word)) return undefined
+  return word
+}
+
+export function notesIdentifierRefused(value: unknown): boolean {
+  return typeof value === "string" && value.replace(asciiPadding, "") !== "" && readNotesIdentifierWord(value) === undefined
+}

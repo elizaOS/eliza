@@ -4,6 +4,7 @@ import { checklistCreationAdmitted, copyFate, creationForcesNew, creationReturns
 import {
   authoredNoteText, editAuthoredNoteFormat, parseNoteFormat, type AuthoredNoteEdit, noteLimits, recordingIdPattern, type CreateRequest, type ImportReceipt, type UpdateRequest, type NoteFormat, type NotesSnapshot, type NotesTrashErase, type NotesTrashRecordingCleanup, type StickyColor, type StickyNote, type TrashedNote,
 } from "@elizaos/plugin-notes-client"
+import { readNotesIdentifierWord } from "./identifier-words.vibe"
 import { lookupMatches, noteContentKey, plainNoteContentKey, sameTitle, type NoteSelector } from "./lookup.vibe"
 
 export interface NotesDocument {
@@ -111,7 +112,11 @@ export effect function createIn(document: NotesDocument, request: CreateRequest,
   }
   const parts = items === undefined ? written : { title: written.title, body: "" }
   const color: StickyColor = request.color ?? "yellow"
-  const createdId = request.creationId === undefined ? undefined : document.creations[request.creationId]
+  const creationId = readNotesIdentifierWord(request.creationId)
+  if (request.creationId !== undefined && creationId === undefined) {
+    throw refused("NOTES_VALIDATION_FAILED", "creationId must name the creation without blank or invisible characters.")
+  }
+  const createdId = creationId === undefined || !Object.hasOwn(document.creations, creationId) ? undefined : document.creations[creationId]
   const kept = createdId === undefined ? undefined
     : document.notes.find((note) => note.id === createdId) ?? document.trash.find((entry) => entry.note.id === createdId)?.note
   const plain = format === undefined
@@ -120,7 +125,7 @@ export effect function createIn(document: NotesDocument, request: CreateRequest,
   const replay = {
     creationKnown: createdId !== undefined,
     createdNoteKept: kept !== undefined,
-    forceNew: creationForcesNew(request.forceNew === true, format !== undefined, request.creationId !== undefined),
+    forceNew: creationForcesNew(request.forceNew === true, format !== undefined, creationId !== undefined),
     plainMatch: plain !== undefined,
   }
   const existing = kept ?? plain
@@ -137,7 +142,7 @@ export effect function createIn(document: NotesDocument, request: CreateRequest,
     next: {
       ...document,
       notes: [note, ...document.notes],
-      creations: request.creationId === undefined ? document.creations : { ...document.creations, [request.creationId]: id },
+      creations: creationId === undefined ? document.creations : { ...document.creations, [creationId]: id },
     },
     value: { note, replayed: false },
     mutation: "note:created",
@@ -146,8 +151,9 @@ export effect function createIn(document: NotesDocument, request: CreateRequest,
 
 export effect function resolveIndex(notes: readonly StickyNote[], target: NoteTarget | { readonly selector: "read-text"; readonly value: string }): number!NotesRefused {
   if ("id" in target) {
-    const index = notes.findIndex((note) => note.id === target.id)
-    if (index < 0) throw refused("NOTES_NOT_FOUND", `Note "${target.id}" was not found.`)
+    const id = readNotesIdentifierWord(target.id)
+    const index = id === undefined ? -1 : notes.findIndex((note) => note.id === id)
+    if (index < 0) throw refused("NOTES_NOT_FOUND", id === undefined ? "The requested note was not found." : `Note "${id}" was not found.`)
     return index
   }
   const matches = lookupMatches(notes, target.selector, target.value)
@@ -315,15 +321,16 @@ function trashFacts(entry: TrashedNote, retentionOn: boolean, sharedAudio: boole
 }
 
 export effect function restoreIn(document: NotesDocument, request: { readonly id: string; readonly expectedRevision: number; readonly deletedAt?: string }, at: Instant, retentionOn: boolean): Change<StickyNote>!NotesRefused {
-  const entry = document.trash.find((row) => row.note.id === request.id)
+  const id = readNotesIdentifierWord(request.id)
+  const entry = id === undefined ? undefined : document.trash.find((row) => row.note.id === id)
   const evidence = {
-    currentOwner: true, canUpdate: true, activeId: document.notes.some((note) => note.id === request.id),
+    currentOwner: true, canUpdate: true, activeId: id !== undefined && document.notes.some((note) => note.id === id),
     matchesDeletion: entry !== undefined && request.deletedAt === entry.deletedAt,
     openedAtRevision: true, undoToast: false, readyToRestore: true,
   }
   if (!trashRestore(evidence, request.expectedRevision, document.revision) || entry === undefined) {
     if (request.expectedRevision !== document.revision) try requireRevision(document, true, request.expectedRevision)
-    throw refused("NOTES_NOT_FOUND", `Note "${request.id}" is not in Trash.`)
+    throw refused("NOTES_NOT_FOUND", id === undefined ? "The requested note is not in Trash." : `Note "${id}" is not in Trash.`)
   }
   const deletion = Date.parse(entry.deletedAt)
   if (!trashRestoreOpen(trashFacts(entry, retentionOn, false, at, document.revision, request.expectedRevision, deletion))) {
@@ -345,7 +352,11 @@ export effect function clearIn(document: NotesDocument, expectedRevision: number
   }
 }
 
-export effect function moveIn(document: NotesDocument, target: NoteTarget, folderId: string | null, at: Instant): Change<StickyNote>!NotesRefused {
+export effect function moveIn(document: NotesDocument, target: NoteTarget, namedFolderId: string | null, at: Instant): Change<StickyNote>!NotesRefused {
+  const folderId = namedFolderId === null ? null : readNotesIdentifierWord(namedFolderId)
+  if (namedFolderId !== null && folderId === undefined) {
+    throw refused("NOTES_FOLDER_UNKNOWN", "The named folder identifier cannot be read, so nothing changed.")
+  }
   const index = try resolveIndex(document.notes, target)
   const existing = document.notes[index]
   if (existing === undefined) throw refused("NOTES_NOT_FOUND", "The resolved note is missing.")
@@ -418,8 +429,8 @@ export effect function eraseIn(document: NotesDocument, review: NotesTrashErase 
   if (review !== undefined) {
     if (!retentionOn) throw refused("NOTES_TRASH_RETENTION_DISABLED", "Permanent Notes Trash erase is disabled for this host.")
     try requireRevision(document, true, review.expectedRevision)
-    if (review.scope === "entry" && !document.trash.some((entry) => entry.note.id === review.id && entry.deletedAt === review.deletedAt)) {
-      throw refused("NOTES_NOT_FOUND", `Note "${review.id}" is not in Trash as reviewed.`)
+    if (review.scope === "entry" && !document.trash.some((entry) => entry.note.id === readNotesIdentifierWord(review.id) && entry.deletedAt === review.deletedAt)) {
+      throw refused("NOTES_NOT_FOUND", "The requested note is not in Trash as reviewed.")
     }
   }
   const references = recordingReferenceCounts(document)
@@ -430,7 +441,7 @@ export effect function eraseIn(document: NotesDocument, review: NotesTrashErase 
   const kept: TrashedNote[] = []
   const erasedIds = new Set<string>()
   for (const entry of document.trash) {
-    const selected = review === undefined || review.scope === "all" || entry.note.id === review.id
+    const selected = review === undefined || review.scope === "all" || entry.note.id === readNotesIdentifierWord(review.id)
     if (!selected) {
       kept.push(entry)
       continue
@@ -493,8 +504,9 @@ export effect function listIn(notes: readonly StickyNote[], query: NotesQuery): 
   const start = try bound(range?.start)
   const end = try bound(range?.end)
   if (start !== undefined && end !== undefined && start >= end) throw refused("NOTES_VALIDATION_FAILED", "dateRange start must be before its end.")
+  const wantedId = query.noteId === undefined ? undefined : readNotesIdentifierWord(query.noteId)
   const eligible = notes.filter((note) => {
-    if (query.noteId !== undefined && note.id !== query.noteId) return false
+    if (query.noteId !== undefined && note.id !== wantedId) return false
     if (range === undefined) return true
     const at = Date.parse(note[range.field])
     return (start === undefined || at >= start) && (end === undefined || at < end)

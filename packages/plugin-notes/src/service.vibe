@@ -11,6 +11,7 @@ import { CleanupReceipt, CreateRequest, RestoreRequest, Revision, TrashErase, Up
 import type { NoteDocumentText } from "./import.vibe"
 import { cacheStorage, notesStore, NotesUnavailable, type Committed, type NotesStorage } from "./store.vibe"
 import type { NotesSnapshot, NotesTrashRecordingCleanup, StickyNote } from "@elizaos/plugin-notes-client"
+import { readNotesIdentifierWord } from "./identifier-words.vibe"
 
 module edge {
   import { createHash, randomUUID } from "node:crypto"
@@ -126,6 +127,12 @@ export interface NotesCollection {
 
 const invalid = (field: string) => new NotesRefused({ code: "NOTES_VALIDATION_FAILED", message: `The Notes request has an invalid ${field}.` })
 
+function foldedField(input: unknown, field: string): unknown {
+  if (typeof input !== "object" || input === null || Array.isArray(input) || !(field in input)) return input
+  const word = readNotesIdentifierWord(Reflect.get(input, field))
+  return word === undefined ? input : { ...input, [field]: word }
+}
+
 const options = { onExcessProperty: "error" } as const
 const createRequest = Schema.decodeUnknownEffect(CreateRequest, options)
 const updateRequest = Schema.decodeUnknownEffect(UpdateRequest, options)
@@ -233,7 +240,7 @@ export function notesCollection(host: NotesHost): NotesCollection {
       return { notes: try listIn(current.notes, query), revision: current.revision }
     },
     create: (input) => effect {
-      const request = try mapError(createRequest(input), () => invalid("creation"))
+      const request = try mapError(createRequest(foldedField(input, "creationId")), () => invalid("creation"))
       const now = try at()
       const id = host.newNoteId()
       return try published(try store.transact((document) => createIn(document, request, id, now)))
@@ -250,7 +257,7 @@ export function notesCollection(host: NotesHost): NotesCollection {
       return try published(try store.transact((document) => deleteIn(document, checked, now, pick)))
     },
     restore: (input) => effect {
-      const request = try mapError(restoreRequest(input), () => invalid("restore"))
+      const request = try mapError(restoreRequest(foldedField(input, "id")), () => invalid("restore"))
       const now = try at()
       return try published(try store.transact((document) => restoreIn(document, request, now, host.threeDayTrash)))
     },
@@ -265,7 +272,7 @@ export function notesCollection(host: NotesHost): NotesCollection {
     },
     eraseTrash: (input) => effect {
       try requireRetention()
-      const review = try mapError(eraseRequest(input), () => invalid("Trash erase"))
+      const review = try mapError(eraseRequest(foldedField(input, "id")), () => invalid("Trash erase"))
       const now = try at()
       return try published(try store.transact((document) => eraseIn(document, review, now, true, host.newOperationId),
         (value) => value.recordingCleanup.length > 0))
@@ -324,8 +331,9 @@ export function notesServiceClass(notes: NotesCollection): ServiceClass {
     }
 
     override async matchesSavedEditor(noteId: string, query: string): Promise<boolean> {
-      const { notes: matches } = await run(notes.list(query.trim() === noteId ? { noteId } : { content: query }))
-      return matches.length === 1 && matches[0]?.id === noteId
+      const id = readNotesIdentifierWord(noteId)
+      const { notes: matches } = await run(notes.list(id !== undefined && readNotesIdentifierWord(query) === id ? { noteId: id } : { content: query }))
+      return id !== undefined && matches.length === 1 && matches[0]?.id === id
     }
 
     override canVerifyRecordingCleanup(receipt: NotesTrashRecordingCleanup, signal?: AbortSignal): Promise<boolean> {
