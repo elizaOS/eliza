@@ -176,8 +176,11 @@ export function evaluateTrigger(spec: ScheduleTriggerSpec, nowMs: number): Trigg
   const input = toTriggerInput(spec, nowMs)
   const due = triggerDue(input)
   if (spec.kind === "cron") {
-    const next = computeNextCronRunAtMs(spec.expression, nowMs, spec.timeZone ?? "UTC")
-    return { due, nextFireAtMs: next ?? null }
+    const timeZone = spec.timeZone ?? "UTC"
+    const next = computeNextCronRunAtMs(spec.expression, nowMs, timeZone)
+    const scheduledAt = spec.scheduledAt ?? computeNextCronRunAtMs(spec.expression, nowMs - 60_000, timeZone) ?? 0
+    const occurrence = scheduledAt > 0 && computeNextCronRunAtMs(spec.expression, scheduledAt - 60_000, timeZone) === scheduledAt
+    return { due: next !== null && occurrence && nowMs >= scheduledAt, nextFireAtMs: next ?? null }
   }
   if (spec.kind === "interval") {
     const next = nextIntervalFireAt(spec.lastFiredAt ?? 0, spec.intervalMs, nowMs)
