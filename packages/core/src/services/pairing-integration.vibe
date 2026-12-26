@@ -6,6 +6,12 @@ import type { IAgentRuntime } from "../types/runtime.vibe"
 import { ServiceType } from "../types/service.vibe"
 import type { PairingService } from "./pairing.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function pairingText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+
 export interface PairingCheckResult {
   allowed: boolean
 
@@ -44,6 +50,11 @@ effect function checkPairingAllowed(
   params: PairingCheckParams,
 ): PairingCheckResult!Foreign {
   const { channel, senderId, metadata, suppressReply } = params
+  // Identity is exact: a decorated channel/sender never folds onto the
+  // approved one.
+  if (pairingText(channel) !== channel || pairingText(senderId) !== senderId) {
+    return { allowed: false }
+  }
 
   const pairingService = getPairingService(runtime)
   if (!pairingService) {
@@ -130,6 +141,7 @@ effect function addToAllowlist(
   senderId: string,
   metadata?: Record<string, string>,
 ) {
+  if (pairingText(channel) !== channel || pairingText(senderId) !== senderId) return false
   const pairingService = getPairingService(runtime)
   if (!pairingService) {
     runtime.logger.warn(
@@ -153,6 +165,7 @@ effect function removeFromAllowlist(
     return false
   }
 
+  if (pairingText(channel) !== channel || pairingText(senderId) !== senderId) return false
   return try foreign(() => pairingService.removeFromAllowlist(channel, senderId))
 }
 
@@ -166,6 +179,7 @@ effect function isInAllowlist(
     return false
   }
 
+  if (pairingText(channel) !== channel || pairingText(senderId) !== senderId) return false
   return try foreign(() => pairingService.isAllowed(channel, senderId))
 }
 
@@ -179,6 +193,7 @@ effect function approvePairingCode(
     return null
   }
 
+  if (pairingText(channel) !== channel || pairingText(code) !== code) return null
   const result = try foreign(() => pairingService.approveCode({ channel, code }))
   return result?.senderId ?? null
 }
