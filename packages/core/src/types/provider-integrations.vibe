@@ -285,6 +285,10 @@ effect function nullableTimestamp(value: unknown, field: string): (string | null
   return value === null ? null : try isoTimestamp(value, field)
 }
 
+export function boundedCapabilityNow(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 effect function trustedClock(value: number): number!ElizaError {
   if (!Number.isFinite(value) || Number.isNaN(new Date(value).getTime())) throw invalid("now must be a valid timestamp.", { field: "now" })
   return value
@@ -832,7 +836,7 @@ effect function authorizeCapabilityDispatch(
   options: AuthorizeCapabilityDispatchOptions,
 ): AuthorizedCapabilityRequest!(ElizaError | Foreign) {
   if (options.now !== undefined && options.clock) throw invalid("Capability dispatch accepts either now or clock, not both.")
-  const clock = options.clock ?? (() => options.now ?? Date.now())
+  const clock = options.clock ?? (() => boundedCapabilityNow(options.now, Date.now()))
   const trustedNow = try trustedClock(try foreignSync(clock))
   const request = try normalizeBoundCapabilityRequest(requestValue)
   const decision = try normalizeCapabilityPolicyDecision(decisionValue)
@@ -992,7 +996,7 @@ effect function normalizeCapabilityActionReceipt(
   ) {
     throw invalid("Capability receipt does not match dispatch authority.", requestId)
   }
-  const trustedNow = try trustedClock(options.now ?? Date.now())
+  const trustedNow = try trustedClock(boundedCapabilityNow(options.now, Date.now()))
   const observedAt = receipt.effect.observedAt
   if (Date.parse(observedAt) < Date.parse(authorization.authorizedAt) || Date.parse(observedAt) > trustedNow) {
     throw invalid("Capability receipt chronology is invalid.", requestId)

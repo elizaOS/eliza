@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedCapabilityNow } from "../src/types/provider-integrations.vibe"
+
+it("NaN capability clock falls back to the default", () => {
+  assert.strictEqual(boundedCapabilityNow(Number.NaN, 1000), 1000)
+  assert.strictEqual(boundedCapabilityNow(Number.POSITIVE_INFINITY, 1000), 1000)
+  assert.strictEqual(boundedCapabilityNow(undefined, 1000), 1000)
+  assert.strictEqual(boundedCapabilityNow(500, 1000), 500)
+})
