@@ -248,24 +248,25 @@ const bareUsername = /^[A-Za-z][A-Za-z0-9_]{3,31}$/
 export type Found = { readonly kind: "found"; readonly chat: TelegramChat | { readonly chat: string; readonly title: string; readonly canPost: boolean } } | { readonly kind: "none" } | { readonly kind: "several"; readonly titles: readonly string[] }
 
 export effect function findChat(account: TelegramAccount, name: string): Found!TelegramAccountRefused {
-  if (peerKey.test(name)) {
-    const known = account.chat(name) catch effect (failure) => {
+  const askedName = name.trim()
+  if (peerKey.test(askedName)) {
+    const known = account.chat(askedName) catch effect (failure) => {
       if (failure.code === "PEER_ID_INVALID") return undefined
       throw failure
     }
     return known === undefined ? { kind: "none" } : { kind: "found", chat: known }
   }
-  const query = name.replace(/^@/, "")
+  const query = askedName.replace(/^@/, "")
   const asked = query.toLowerCase()
   const pages = try Effect.forEach(["all", "archived"] as const, (filter) => account.chats({ filter, folderId: 0, query, cursor: "", limit: 20 }))
   const chats = pages.flatMap((page) => page.chats)
-  const exact = chats.filter((chat) => chat.title.toLowerCase() === asked || chat.username?.toLowerCase() === asked)
+  const exact = chats.filter((chat) => chat.title.trim().toLowerCase() === asked || chat.username?.trim().toLowerCase() === asked)
   if (exact.length === 1) return { kind: "found", chat: exact[0] }
   if (exact.length > 1) return { kind: "several", titles: exact.map((chat) => chat.title) }
   if (chats.length === 1) return { kind: "found", chat: chats[0] }
   if (chats.length > 1) return { kind: "several", titles: chats.slice(0, 5).map((chat) => chat.title) }
-  if (!addressed.test(name)) return { kind: "none" }
-  const person = try account.resolve(name)
+  if (!addressed.test(askedName)) return { kind: "none" }
+  const person = try account.resolve(askedName)
   return person === undefined ? { kind: "none" } : { kind: "found", chat: { chat: person.chat, title: [person.person.firstName, person.person.lastName].filter(Boolean).join(" "), canPost: true } }
 }
 
