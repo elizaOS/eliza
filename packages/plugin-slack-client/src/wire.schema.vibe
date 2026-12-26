@@ -119,10 +119,12 @@ export const SlackMessageWire = Schema.Struct({
   files: Schema.optionalKey(Schema.Array(SlackFileWire)),
 })
 export const SlackMessagesWire = Schema.Struct({ messages: Schema.Array(SlackMessageWire), nextCursor: Schema.optionalKey(Text) })
+const UserText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
+
 export const SlackUserWire = Schema.Struct({
-  id: Text,
-  name: Text,
-  realName: Text,
+  id: UserText,
+  name: UserText,
+  realName: UserText,
   image: Schema.optionalKey(Text),
   deactivated: Schema.optionalKey(Schema.Boolean),
   title: Schema.optionalKey(Text),
