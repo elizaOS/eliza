@@ -24,6 +24,7 @@ import {
   type SqlQueryClient,
   type SqlQueryResult,
 } from "./adapter.vibe"
+export { readSqlWord } from "./sql-words.vibe"
 
 export error SqlMigrationFailed { reason: string }
 
