@@ -203,7 +203,10 @@ export function stripHtmlRawTextElements(value: string, options: { readonly read
       replace(start, cursor, " ")
       continue
     }
-    if (end === null) break
+    if (end === null) {
+      replace(start, value.length, "")
+      break
+    }
     cursor = end
     if (!tag.closing && (tag.name === "title" || tag.name === "textarea")) {
       const close = findRawTextClosingTag(value, end, tag.name)
