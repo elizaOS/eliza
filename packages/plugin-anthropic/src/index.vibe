@@ -1157,7 +1157,7 @@ effect function inference(
     const validShape = !hasSchema
       || (Effect.try(() => {
         const parsed: unknown = JSON.parse(text)
-        return typeof parsed === "object" && parsed !== null
+        return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
       }) catch () => false)
 
     const snapshot = try stepAnthropicRun(run, {
