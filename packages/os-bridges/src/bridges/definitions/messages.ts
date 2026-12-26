@@ -422,15 +422,18 @@ export function reviewMms(
   if (status.sendMode !== "direct" || !status.mmsSend || !status.roles.sms.held) return { problem: "mms-unavailable" };
   const recipients = recipientsOf(draft.recipients, MMS_MAX_RECIPIENTS);
   if (!Array.isArray(recipients)) return { problem: recipients };
+  if (draft.body !== undefined && typeof draft.body !== "string") return { problem: "invalid-body" };
   const body = typeof draft.body === "string" ? draft.body : "";
   if (body.length > MMS_MAX_BODY) return { problem: "body-too-long" };
   if (body.includes("\0") || LONE_SURROGATE.test(body)) return { problem: "invalid-body" };
   const drafts = draft.attachments ?? [];
+  if (!Array.isArray(drafts)) return { problem: "attachment-type" };
   if (drafts.length > MMS_MAX_ATTACHMENTS) return { problem: "too-many-attachments" };
   const attachments: MmsReview["attachments"] = [];
   for (const one of drafts) {
+    if (one === null || typeof one !== "object") return { problem: "attachment-type" };
     if (!oneOf(MMS_ATTACHMENT_TYPES, one.contentType)) return { problem: "attachment-type" };
-    if (!MMS_NAME.test(one.name) || attachments.some((other) => other.name === one.name)) return { problem: "attachment-name" };
+    if (typeof one.name !== "string" || !MMS_NAME.test(one.name) || attachments.some((other) => other.name === one.name)) return { problem: "attachment-name" };
     if (!(one.bytes instanceof Uint8Array) || one.bytes.length === 0) return { problem: "attachment-empty" };
     attachments.push({ contentType: one.contentType, name: one.name, bytes: one.bytes });
   }

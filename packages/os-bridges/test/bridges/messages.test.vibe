@@ -349,6 +349,19 @@ it.live("Send only what I reviewed, once: a repeated operation answers its recor
     simRequired: reviewSms(draft, { ...status, subscriptions: [...(status.subscriptions ?? []), { id: 2, slot: 1, displayName: "Line 2", carrierName: "Carrier", defaultSms: false, defaultVoice: false }] }, "direct"),
     mmsWithoutRole: reviewMms({ ...draft, attachments: [] }, { ...status, roles: { ...status.roles, sms: { ...status.roles.sms, held: false } } }),
   }
+  const mmsStatus = { ...status, sendMode: "direct" as const, mmsSend: true, roles: { ...status.roles, sms: { ...status.roles.sms, held: true } } }
+  const pictureDraft = { recipients: draft.recipients, attachments: [{ contentType: "image/png" as const, name: "map.png", bytes: new Uint8Array([1, 2, 3]) }] }
+  try Effect.try(() => assert.deepStrictEqual({
+    numericBody: reviewMms({ ...pictureDraft, body: 42 }, mmsStatus),
+    nullAttachment: reviewMms({ recipients: draft.recipients, body: "hi", attachments: [null] as never }, mmsStatus),
+    objectAttachments: reviewMms({ recipients: draft.recipients, body: "hi", attachments: {} as never }, mmsStatus),
+    numericName: reviewMms({ recipients: draft.recipients, body: "hi", attachments: [{ contentType: "image/png" as const, name: 123 as never, bytes: new Uint8Array([1]) }] }, mmsStatus),
+  }, {
+    numericBody: { problem: "invalid-body" },
+    nullAttachment: { problem: "attachment-type" },
+    objectAttachments: { problem: "attachment-type" },
+    numericName: { problem: "attachment-name" },
+  }))
 
   const sent = try promise(() => client.sendSms(review, op("op-1")))
   const again = try promise(() => client.sendSms(review, op("op-1")))
