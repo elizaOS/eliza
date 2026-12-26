@@ -13,23 +13,25 @@ export function emitModelUsageEvent(
   prompt: string,
   usage: EmbeddingUsage,
 ): void {
-  if (typeof runtime.emitEvent !== "function") return
-  const promptTokens = usage.promptTokens ?? 0
-  const completionTokens = usage.completionTokens ?? 0
-  const payload: ModelEventPayload & { readonly prompt: string } = {
-    runtime,
-    source: "embeddings",
-    provider: "embeddings",
-    type,
-    prompt,
-    tokens: {
-      prompt: promptTokens,
-      completion: completionTokens,
-      total: usage.totalTokens ?? promptTokens + completionTokens,
-    },
-  }
   void Promise.resolve()
-    .then(() => runtime.emitEvent(EventType.MODEL_USED, payload))
+    .then(() => {
+      if (typeof runtime.emitEvent !== "function") return undefined
+      const promptTokens = usage.promptTokens ?? 0
+      const completionTokens = usage.completionTokens ?? 0
+      const payload: ModelEventPayload & { readonly prompt: string } = {
+        runtime,
+        source: "embeddings",
+        provider: "embeddings",
+        type,
+        prompt,
+        tokens: {
+          prompt: promptTokens,
+          completion: completionTokens,
+          total: usage.totalTokens ?? promptTokens + completionTokens,
+        },
+      }
+      return runtime.emitEvent(EventType.MODEL_USED, payload)
+    })
     .catch((error: unknown) => {
       if (typeof runtime.reportError === "function") {
         runtime.reportError("EmbeddingsModelUsage.emitEvent", error, {
@@ -37,4 +39,5 @@ export function emitModelUsageEvent(
         })
       }
     })
+    .catch(() => undefined)
 }
