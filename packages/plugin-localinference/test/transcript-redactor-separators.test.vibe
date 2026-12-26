@@ -1,0 +1,11 @@
+// spec/localInference/transcriptPrivacy.md, "Redaction makes a variant and never changes the original"
+import { assert, it } from "@effect/vitest"
+import { defaultTranscriptRedactor } from "../src/transcript-privacy.vibe"
+
+it("Redact a social security number written with spaces or dots and an email whose local part contains an apostrophe (spec/localInference/transcriptPrivacy.md, \"Redaction makes a variant and never changes the original\")", () => {
+  assert.deepStrictEqual(defaultTranscriptRedactor("SSN 123 45 6789"), { text: "SSN [REDACTED]", detailsFound: true })
+  assert.deepStrictEqual(defaultTranscriptRedactor("SSN 123.45.6789"), { text: "SSN [REDACTED]", detailsFound: true })
+  assert.deepStrictEqual(defaultTranscriptRedactor("SSN 123-45-6789"), { text: "SSN [REDACTED]", detailsFound: true })
+  assert.deepStrictEqual(defaultTranscriptRedactor("mail o'brien@example.com end"), { text: "mail [REDACTED] end", detailsFound: true })
+  assert.deepStrictEqual(defaultTranscriptRedactor("room 123 and code 45 and year 6789"), { text: "room 123 and code 45 and year 6789", detailsFound: false })
+})
