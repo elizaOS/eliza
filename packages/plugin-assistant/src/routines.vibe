@@ -501,7 +501,8 @@ export const ownerRoutinesProvider = defineProvider(ownerRoutinesProviderInstanc
   dynamic: true,
   private: true,
   get: async (runtime) => {
-    const routines = await onAgent(runtime, Effect.orElseSucceed(listRoutines(), () => []))
+    const routines = await onAgent(runtime, Effect.orElseSucceed(listRoutines(), () => undefined))
+    if (routines === undefined) return { text: "# Owner routines\nUnavailable: routine storage could not be read. Do not infer that the owner has no routines.", values: { ownerRoutinesAvailable: false }, data: { routines: [], unavailable: true } }
     const lines = routines.map((routine) => `- "${routine.title}" (${routine.status}, ${routineTimes(routine)}) id ${routine.id}`)
     return { text: lines.length === 0 ? "" : ["# Owner routines", ...lines].join("\n"), data: { routines } }
   },
