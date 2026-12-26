@@ -195,51 +195,50 @@ export function clockModuleId(value: string | undefined): string | undefined {
   return trimmed.replace(CLOCK_MODULE_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
 }
 
-export function clockModuleDirectory(value: string | undefined, fallback: string | undefined): string {
-  const visible = (candidate: string | undefined): string | undefined => {
-    if (candidate === undefined) return undefined
-    const trimmed = candidate.trim()
-    if (clockModuleText(trimmed) !== trimmed) return undefined
-    const segments = trimmed.split("/")
-    return segments.some((segment) => segment !== "" && segment !== "." && segment !== ".." && clockModuleText(segment) === undefined)
-      ? undefined
-      : trimmed
-  }
-  return visible(value) ?? visible(fallback) ?? "."
+export function clockModulePath(value: string | undefined): string | undefined {
+  if (value === undefined || value === "") return undefined
+  const segments = value.split("/")
+  return segments.every((segment) => segment === "" || segment === "." || segment === ".." || clockModuleId(segment) === segment)
+    ? value
+    : undefined
+}
+
+export function clockModuleDirectory(value: string | undefined, fallback: string | undefined): string | undefined {
+  // A stated directory is exact-or-refuse: never fall back to another
+  // directory, and never open in "." because the stated one was blank.
+  return value === undefined ? clockModulePath(fallback) : clockModulePath(value)
 }
 
 export function clockModuleSnapshot(value: string | undefined): string | undefined {
-  if (value === undefined) return undefined
-  const trimmed = value.trim()
-  return clockModuleText(trimmed) === trimmed ? trimmed : undefined
+  return value === undefined ? undefined : clockModulePath(value)
 }
 
 export function clockModuleZone(zone: (() => string) | undefined, fallback: string): () => string {
   return () => {
     const candidate = zone === undefined ? undefined : zone()
-    const visible = candidate === undefined ? undefined : candidate.trim()
-    if (visible !== undefined && clockModuleId(visible) === visible) return visible
-    const fallbackVisible = fallback.trim()
-    return clockModuleId(fallbackVisible) === fallbackVisible ? fallbackVisible : "UTC"
+    if (candidate !== undefined && clockModuleId(candidate) === candidate) return candidate
+    return clockModuleId(fallback) === fallback ? fallback : "UTC"
   }
 }
 
-export function clockModuleNotice(key: string, notice: { readonly title: string; readonly body: string; readonly kind: string; readonly id: string }): {
+export function clockModuleNotice(key: string, notice: { readonly title: string; readonly body: string; readonly kind: string; readonly id: string | number }): {
   readonly key: string
   readonly title: string
   readonly body: string
   readonly kind: string
-  readonly id: string
-} {
-  const visibleKey = clockModuleText(key) ?? "clock"
-  const kind = notice.kind === "alarm" || notice.kind === "timer" || notice.kind === "world" ? notice.kind : "alarm"
-  const id = clockModuleId(notice.id) === notice.id ? notice.id : visibleKey
+  readonly id: string | number
+} | undefined {
+  // Identity fields are exact-or-refuse: a blank-edged key/id/kind posts
+  // nothing instead of being replaced with the key or a default kind.
+  if (clockModuleId(key) !== key) return undefined
+  if (notice.kind !== "alarm" && notice.kind !== "timer" && notice.kind !== "world") return undefined
+  if (typeof notice.id === "number" ? !Number.isSafeInteger(notice.id) : clockModuleId(notice.id) !== notice.id) return undefined
   return {
-    key: visibleKey,
+    key,
     title: clockModuleText(notice.title) ?? "Clock",
     body: clockModuleText(notice.body) ?? "",
-    kind,
-    id,
+    kind: notice.kind,
+    id: notice.id,
   }
 }
 
@@ -248,12 +247,13 @@ function noticesOf(runtime: IAgentRuntime): ClockNotices {
   return {
     post: (key, notice) => {
       const visible = clockModuleNotice(key, notice)
+      if (visible === undefined) return ignore(tryPromise(async () => undefined))
       return ignore(tryPromise(async () => service()?.notify({
         title: visible.title, body: visible.body, category: "reminder", priority: "urgent", source: "clock", groupKey: visible.key,
         deepLink: "/clock", data: { ownerType: "clock", kind: visible.kind, id: visible.id },
       })))
     },
-    withdraw: (key) => ignore(tryPromise(async () => service()?.markReadByGroupKey(clockModuleText(key) ?? "clock"))),
+    withdraw: (key) => ignore(tryPromise(async () => clockModuleId(key) === key ? service()?.markReadByGroupKey(key) : undefined)),
   }
 }
 
@@ -274,9 +274,13 @@ export function clockModuleWith(options: ClockModuleOptions = {}): ModuleFactory
   return effect (context) => {
     const runtime = context.runtime
     const publishEvent = context.publishEvent
+    const stateDirectory = clockModuleDirectory(options.stateDirectory, context.stateDirectory)
+    if (stateDirectory === undefined) throw new ModuleRefused({ module: clockModuleName, reason: "Clock state directory is blank-rendering or padded; refusing to open kept state elsewhere." })
+    const importSnapshot = clockModuleSnapshot(options.importSnapshot)
+    if (options.importSnapshot !== undefined && importSnapshot === undefined) throw new ModuleRefused({ module: clockModuleName, reason: "Clock import snapshot path is blank-rendering or padded; refusing to import from elsewhere." })
     const keeper = openClockKeeper({
-      directory: `${clockModuleDirectory(options.stateDirectory, context.stateDirectory)}/clock`,
-      importSnapshot: clockModuleSnapshot(options.importSnapshot),
+      directory: `${stateDirectory}/clock`,
+      importSnapshot,
       now: options.now,
       zone: clockModuleZone(options.zone, context.timeZone),
       notices: noticesOf(runtime),
