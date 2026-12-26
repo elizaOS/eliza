@@ -268,6 +268,7 @@ export effect function parseWorkflowApprovalReceipt(value: unknown, run: Pick<Wo
   if (p.runId !== run.id || p.workflowId !== run.workflowId || p.workflowVersionId !== run.versionId || typeof p.finished !== "boolean"
     || typeof p.cancellationRequested !== "boolean" || !Array.isArray(p.approvals) || p.approvals.length > 100) return try invalid("Approval receipt identity mismatch")
   const approvals: WorkflowApproval[] = []
+  const seenApprovals = new Set<string>()
   for (const item of p.approvals) {
     const a = try obj(item)
     const iteration = a.iteration
@@ -280,6 +281,9 @@ export effect function parseWorkflowApprovalReceipt(value: unknown, run: Pick<Wo
     }
     const nodeId = a.nodeId as string
     if (nodeId === "") return try invalid("Missing approval node")
+    const approvalKey = nodeId + "\0" + String(iteration)
+    if (seenApprovals.has(approvalKey)) return try invalid("Duplicate approval identity")
+    seenApprovals.add(approvalKey)
     const presented = (["title", "summary", "operation", "target", "account"] as const).every((key) => (a[key] as string).trim() !== "")
     approvals.push({
       runId: run.id, workflowId: run.workflowId, workflowVersionId: run.versionId, nodeId, iteration, requestDigest: a.requestDigest, status: a.status,
@@ -406,15 +410,19 @@ effect function lifecycleResult(value: unknown, id: string, version: string, mut
 function workflowExtensions(request: WorkflowRequest, path: (...segments: readonly string[]) => string) {
   effect function revisions(id: string) {
     const data = try obj(try request(path("workflows", id, "revisions"), undefined))
-    if (!Array.isArray(data.revisions)) return try invalid("Invalid revisions list")
+    if (!Array.isArray(data.revisions) || data.revisions.length > 50) return try invalid("Invalid revisions list")
     const entries: WorkflowRevisionSummary[] = []
+    const seenVersions = new Set<string>()
     for (const raw of data.revisions) {
       const r = try obj(raw)
       const stepsRaw = Array.isArray(r.steps) ? r.steps : []
       const steps: { label: string }[] = []
       for (const s of stepsRaw) steps.push({ label: try str((try obj(s)).label) })
+      const versionId = try str(r.versionId)
+      if (seenVersions.has(versionId)) return try invalid("Duplicate revision identity")
+      seenVersions.add(versionId)
       entries.push({
-        versionId: try str(r.versionId), name: try str(r.name), description: typeof r.description === "string" ? r.description : "",
+        versionId, name: try str(r.name), description: typeof r.description === "string" ? r.description : "",
         specDigest: try str(r.specDigest), createdAt: try str(r.createdAt), reason: typeof r.reason === "string" ? r.reason : "", steps,
       })
     }
@@ -429,25 +437,39 @@ function workflowExtensions(request: WorkflowRequest, path: (...segments: readon
 
   effect function evaluationSamples(id: string) {
     const data = try obj(try request(path("workflows", id, "evaluation-samples"), undefined))
-    if (data.workflowId !== id || !Array.isArray(data.samples) || typeof data.sampleCount !== "number") return try invalid("Invalid evaluation suite")
+    if (data.workflowId !== id || !Array.isArray(data.samples) || data.samples.length > 100 || data.sampleCount !== data.samples.length
+      || data.engine !== WORKFLOW_ENGINE) return try invalid("Invalid evaluation suite")
     const samples: WorkflowEvaluationSample[] = []
+    const seenExecutions = new Set<string>()
     for (const raw of data.samples) {
       const s = try obj(raw)
-      if (typeof s.passed !== "boolean") return try invalid("Invalid evaluation sample")
+      const status = try str(s.status)
+      const executionId = try str(s.executionId)
+      if (typeof s.passed !== "boolean" || s.passed !== (status === "finished") || seenExecutions.has(executionId)
+        || (s.tokensUsed !== undefined && (typeof s.tokensUsed !== "number" || !Number.isSafeInteger(s.tokensUsed) || s.tokensUsed < 0))
+        || (s.modelCallsUsed !== undefined && (typeof s.modelCallsUsed !== "number" || !Number.isSafeInteger(s.modelCallsUsed) || s.modelCallsUsed < 0))) {
+        return try invalid("Invalid evaluation sample")
+      }
+      seenExecutions.add(executionId)
       samples.push({
-        executionId: try str(s.executionId), workflowVersionId: try str(s.workflowVersionId),
+        executionId, workflowVersionId: try str(s.workflowVersionId),
         input: typeof s.input === "object" && s.input !== null && !Array.isArray(s.input) ? s.input as Bag : {},
-        output: s.output ?? null, status: try str(s.status), passed: s.passed,
+        output: s.output ?? null, status, passed: s.passed,
         ...(typeof s.tokensUsed === "number" ? { tokensUsed: s.tokensUsed } : {}),
         ...(typeof s.modelCallsUsed === "number" ? { modelCallsUsed: s.modelCallsUsed } : {}),
       })
     }
     const summaryRaw = typeof data.summary === "object" && data.summary !== null && !Array.isArray(data.summary) ? data.summary as Bag : undefined
-    const summary = summaryRaw !== undefined && typeof summaryRaw.passRate === "number" && typeof summaryRaw.totalTokens === "number" && typeof summaryRaw.totalModelCalls === "number"
-      ? { passRate: summaryRaw.passRate, totalTokens: summaryRaw.totalTokens, totalModelCalls: summaryRaw.totalModelCalls } : undefined
+    const passedCount = samples.filter((sample) => sample.passed).length
+    const summary = summaryRaw === undefined ? undefined
+      : { passRate: samples.length === 0 ? 0 : Math.round((passedCount / samples.length) * 1000) / 1000,
+          totalTokens: samples.reduce((sum, sample) => sum + (sample.tokensUsed ?? 0), 0),
+          totalModelCalls: samples.reduce((sum, sample) => sum + (sample.modelCallsUsed ?? 0), 0) }
+    if (summary !== undefined && (summaryRaw?.passRate !== summary.passRate || summaryRaw?.totalTokens !== summary.totalTokens
+      || summaryRaw?.totalModelCalls !== summary.totalModelCalls)) return try invalid("Evaluation summary mismatch")
     return {
       workflowId: id, workflowName: try str(data.workflowName), workflowVersionId: try str(data.workflowVersionId),
-      generatedAt: try str(data.generatedAt), sampleCount: data.sampleCount, samples, engine: try str(data.engine),
+      generatedAt: try str(data.generatedAt), sampleCount: samples.length, samples, engine: WORKFLOW_ENGINE,
       ...(summary === undefined ? {} : { summary }),
     }
   }
@@ -470,11 +492,14 @@ function workflowExtensions(request: WorkflowRequest, path: (...segments: readon
 
   effect function generateCode(prompt: string, workflowId?: string) {
     const data = try obj(try request(path("workflows", "generate"), workflowId === undefined ? { prompt } : { prompt, workflowId }))
-    if (typeof data.ok !== "boolean" || !Array.isArray(data.diagnostics) || !Array.isArray(data.calls)) return try invalid("Invalid generated draft")
+    if (typeof data.ok !== "boolean" || !Array.isArray(data.diagnostics) || !Array.isArray(data.calls)
+      || !data.diagnostics.every((diagnostic) => typeof diagnostic === "string")) return try invalid("Invalid generated draft")
     const calls = try parseGeneratedCalls(data.calls)
+    const source = try str(data.source)
+    if (data.sourceDigest !== (try workflowSha(source))) return try invalid("Generated draft digest mismatch")
     return {
-      name: try str(data.name), description: typeof data.description === "string" ? data.description : "", source: try str(data.source),
-      sourceDigest: try str(data.sourceDigest), ok: data.ok, diagnostics: data.diagnostics.map(String), calls, compilerRevision: try str(data.compilerRevision),
+      name: try str(data.name), description: typeof data.description === "string" ? data.description : "", source,
+      sourceDigest: data.sourceDigest as string, ok: data.ok, diagnostics: data.diagnostics as string[], calls, compilerRevision: try str(data.compilerRevision),
     }
   }
 
@@ -482,8 +507,10 @@ function workflowExtensions(request: WorkflowRequest, path: (...segments: readon
     const data = try obj(try request(path("workflows", id, "source"), undefined))
     if (data.workflowId !== id || typeof data.reviewed !== "boolean" || !Array.isArray(data.calls)) return try invalid("Invalid generated source")
     const calls = try parseGeneratedCalls(data.calls)
+    const source = try str(data.source)
+    if (data.sourceDigest !== (try workflowSha(source))) return try invalid("Generated source digest mismatch")
     return {
-      workflowId: id, versionId: try str(data.versionId), source: try str(data.source), sourceDigest: try str(data.sourceDigest),
+      workflowId: id, versionId: try str(data.versionId), source, sourceDigest: data.sourceDigest as string,
       compiledDigest: try str(data.compiledDigest), compilerRevision: try str(data.compilerRevision), calls, reviewed: data.reviewed,
     }
   }
@@ -632,9 +659,11 @@ export function workflowClient(request: WorkflowRequest, options: WorkflowClient
     const p = try obj(try request(path("removed-workflows"), undefined))
     if (!Array.isArray(p.workflows)) return try invalid("Invalid removed workflows")
     const workflows: RemoteWorkflow[] = []
+    const seenRemoved = new Set<string>()
     for (const raw of p.workflows) {
       const workflow = try parseRemoteWorkflow(raw)
-      if (!workflow.removed) return try invalid("Removed state mismatch")
+      if (!workflow.removed || seenRemoved.has(workflow.id)) return try invalid("Removed state mismatch")
+      seenRemoved.add(workflow.id)
       workflows.push(workflow)
     }
     return workflows
@@ -663,7 +692,13 @@ export function workflowClient(request: WorkflowRequest, options: WorkflowClient
     const data = try obj(try request(path("workflows"), undefined))
     if (!Array.isArray(data.workflows)) return try invalid("Invalid workflow list")
     const workflows: RemoteWorkflow[] = []
-    for (const raw of data.workflows) workflows.push(try parseRemoteWorkflow(raw))
+    const seenWorkflows = new Set<string>()
+    for (const raw of data.workflows) {
+      const workflow = try parseRemoteWorkflow(raw)
+      if (workflow.removed || seenWorkflows.has(workflow.id)) return try invalid("Workflow list identity mismatch")
+      seenWorkflows.add(workflow.id)
+      workflows.push(workflow)
+    }
     return workflows
   }
 
@@ -738,11 +773,13 @@ export function workflowClient(request: WorkflowRequest, options: WorkflowClient
 
   effect function executions(id: string) {
     const data = try obj(try request(path("workflows", id, "executions"), undefined))
-    if (!Array.isArray(data.executions)) return try invalid("Invalid execution list")
+    if (!Array.isArray(data.executions) || data.executions.length > 100) return try invalid("Invalid execution list")
     const runs: WorkflowRun[] = []
+    const seenRuns = new Set<string>()
     for (const raw of data.executions) {
       const found = try parseWorkflowRun(raw)
-      if (found.workflowId !== id) return try invalid("Execution identity mismatch")
+      if (found.workflowId !== id || seenRuns.has(found.id)) return try invalid("Execution identity mismatch")
+      seenRuns.add(found.id)
       runs.push(found)
     }
     return runs

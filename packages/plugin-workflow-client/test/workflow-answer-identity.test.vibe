@@ -1,0 +1,114 @@
+// spec/workflow/index.md, "A saved request and an admitted execution preserve their separate identities"; spec/workflow/generated.md, "Story: Turn on generated code only after I review exactly what it does"; spec/workflow/lifecycle.md, "Story: Remove a workflow only when its runs are settled and restore it safely"
+import { assert, it } from "@effect/vitest"
+import {
+  WORKFLOW_ENGINE, workflowClient, workflowSha,
+  type WorkflowRequest, type WorkflowRun,
+} from "../src/index.vibe"
+
+const story = 'spec/workflow/index.md, "A saved request and an admitted execution preserve their separate identities"'
+
+it.effect(`Workflow list, run, revision, approval, evaluation, and generated answers name what was asked for (${story})`, effect () => {
+  let answer: unknown = {}
+  const request: WorkflowRequest = (path) => effect {
+    if (path === "/api/workflow/status") {
+      return {
+        engine: WORKFLOW_ENGINE, status: "ready", manualSubmissionProtocol: 1, approvalReceiptProtocol: 1,
+        metadataMutationProtocol: 1, lifecycleMutationProtocol: 1, typedAuthoringProtocol: 1,
+        typedScheduleProtocol: 1, hostedDigestProtocol: 1,
+      }
+    }
+    return answer
+  }
+  const client = workflowClient(request)
+  const row = (id: string, removed = false) => ({
+    id, name: "W", description: "", active: false, removed, ...(removed ? { triggerCleanup: "complete" } : {}),
+    versionId: "v1", steps: [{ label: "Read" }],
+  })
+  const runRow = (id: string) => ({
+    id, workflowId: "wf-1", status: "finished", startedAt: "2026-12-01T08:00:00.000Z", finished: true,
+    workflowVersionId: "v1", events: [],
+  })
+
+  answer = { workflows: [row("wf-1"), row("wf-1")] }
+  assert.equal((try Effect.flip(client.list()))._tag, "WorkflowResponseInvalid")
+  answer = { workflows: [row("wf-1", true)] }
+  assert.equal((try Effect.flip(client.list()))._tag, "WorkflowResponseInvalid")
+  answer = { workflows: [row("wf-1"), row("wf-2")] }
+  assert.equal((try client.list()).length, 2)
+  answer = { workflows: [row("wf-1", true), row("wf-1", true)] }
+  assert.equal((try Effect.flip(client.removedWorkflows()))._tag, "WorkflowResponseInvalid")
+  answer = { workflows: [row("wf-1", true)] }
+  assert.equal((try client.removedWorkflows()).length, 1)
+
+  answer = { executions: [runRow("run-1"), runRow("run-1")] }
+  assert.equal((try Effect.flip(client.executions("wf-1")))._tag, "WorkflowResponseInvalid")
+  answer = { executions: Array.from({ length: 101 }, (_, i) => runRow("run-" + String(i))) }
+  assert.equal((try Effect.flip(client.executions("wf-1")))._tag, "WorkflowResponseInvalid")
+  answer = { executions: [runRow("run-1"), runRow("run-2")] }
+  assert.equal((try client.executions("wf-1")).length, 2)
+
+  const revision = (versionId: string) => ({
+    versionId, name: "W", description: "", specDigest: "d", createdAt: "2026-12-01T08:00:00.000Z", reason: "edit", steps: [],
+  })
+  answer = { currentVersionId: "v1", revisions: [revision("v1"), revision("v1")] }
+  assert.equal((try Effect.flip(client.revisions("wf-1")))._tag, "WorkflowResponseInvalid")
+  answer = { currentVersionId: "v1", revisions: Array.from({ length: 51 }, (_, i) => revision("v" + String(i))) }
+  assert.equal((try Effect.flip(client.revisions("wf-1")))._tag, "WorkflowResponseInvalid")
+  answer = { currentVersionId: "v2", revisions: [revision("v2"), revision("v1")] }
+  assert.equal((try client.revisions("wf-1")).revisions.length, 2)
+
+  const run: WorkflowRun = {
+    id: "run-1", workflowId: "wf-1", status: "running", startedAt: "2026-12-01T08:00:00.000Z",
+    finished: false, versionId: "v1", events: [],
+  }
+  const approval = (iteration: number) => ({
+    runId: "run-1", workflowId: "wf-1", workflowVersionId: "v1", nodeId: "node-1", iteration,
+    requestDigest: "a".repeat(64), status: "pending", title: "T", summary: "S", operation: "op",
+    target: "x", account: "me", supported: true,
+  })
+  answer = { runId: "run-1", workflowId: "wf-1", workflowVersionId: "v1", finished: false, cancellationRequested: false, approvals: [approval(0), approval(0)] }
+  assert.equal((try Effect.flip(client.approvals(run)))._tag, "WorkflowResponseInvalid")
+  answer = { runId: "run-1", workflowId: "wf-1", workflowVersionId: "v1", finished: false, cancellationRequested: false, approvals: [approval(0), approval(1)] }
+  assert.equal((try client.approvals(run))?.approvals.length, 2)
+
+  const sample = {
+    executionId: "run-1", workflowVersionId: "v1", input: {}, output: null,
+    status: "finished", passed: true, tokensUsed: 10, modelCallsUsed: 1,
+  }
+  const suite = {
+    workflowId: "wf-1", workflowName: "W", workflowVersionId: "v1", generatedAt: "2026-12-01T08:00:00.000Z",
+    sampleCount: 1, samples: [sample], engine: WORKFLOW_ENGINE,
+    summary: { passRate: 1, totalTokens: 10, totalModelCalls: 1 },
+  }
+  answer = { ...suite, sampleCount: 7 }
+  assert.equal((try Effect.flip(client.evaluationSamples("wf-1")))._tag, "WorkflowResponseInvalid")
+  answer = { ...suite, engine: "other-engine" }
+  assert.equal((try Effect.flip(client.evaluationSamples("wf-1")))._tag, "WorkflowResponseInvalid")
+  answer = { ...suite, samples: [{ ...sample, status: "failed" }] }
+  assert.equal((try Effect.flip(client.evaluationSamples("wf-1")))._tag, "WorkflowResponseInvalid")
+  answer = { ...suite, summary: { passRate: 0, totalTokens: 10, totalModelCalls: 1 } }
+  assert.equal((try Effect.flip(client.evaluationSamples("wf-1")))._tag, "WorkflowResponseInvalid")
+  answer = { ...suite, samples: [{ ...sample, tokensUsed: -5 }], summary: { passRate: 1, totalTokens: -5, totalModelCalls: 1 } }
+  assert.equal((try Effect.flip(client.evaluationSamples("wf-1")))._tag, "WorkflowResponseInvalid")
+  answer = suite
+  assert.equal((try client.evaluationSamples("wf-1")).sampleCount, 1)
+
+  const source = "export default 1"
+  const sourceDigest = try workflowSha(source)
+  const draft = { name: "W", description: "", source, sourceDigest, ok: true, diagnostics: [], calls: [], compilerRevision: "c1" }
+  answer = { ...draft, sourceDigest: try workflowSha("other source") }
+  assert.equal((try Effect.flip(client.generateCode("make one")))._tag, "WorkflowResponseInvalid")
+  answer = { ...draft, diagnostics: [{ code: 1 }] }
+  assert.equal((try Effect.flip(client.generateCode("make one")))._tag, "WorkflowResponseInvalid")
+  answer = draft
+  assert.equal((try client.generateCode("make one")).sourceDigest, sourceDigest)
+
+  const generated = {
+    workflowId: "wf-1", versionId: "v1", source, sourceDigest, compiledDigest: "c".repeat(64),
+    compilerRevision: "c1", calls: [], reviewed: false,
+  }
+  answer = { ...generated, sourceDigest: try workflowSha("other source") }
+  assert.equal((try Effect.flip(client.generatedSource("wf-1")))._tag, "WorkflowResponseInvalid")
+  answer = generated
+  assert.equal((try client.generatedSource("wf-1")).source, source)
+})
