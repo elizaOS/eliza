@@ -4,6 +4,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { Ajv } from "ajv"
 import { connectionAllowed, initial, machineOver, type McpInvocation, type McpServer, type Rejected } from "../gen/mcp.effect.vibe"
+import { readMcpIdentifierWord } from "./identifier-words.vibe"
 import { McpConnectionPolicy, McpRefused, McpUnavailable } from "./policy.vibe"
 
 export interface McpInvocationSession<A, E, R> {
@@ -76,7 +77,9 @@ export effect function listMcpTools(server: McpServer) {
     try tryPromise({ try: () => client.listTools(), catch: () => new McpUnavailable({ serverId: server.serverId, operation: "list tools" }) }))
 }
 
-export effect function callMcpTool(server: McpServer, toolName: string, argumentsToTry: readonly Readonly<Record<string, unknown>>[]) {
+export effect function callMcpTool(server: McpServer, rawToolName: string, argumentsToTry: readonly Readonly<Record<string, unknown>>[]) {
+  const toolName = readMcpIdentifierWord(rawToolName)
+  if (toolName === undefined) throw new McpRefused({ serverId: server.serverId, reason: "unknown or ambiguous tool" })
   return try withClient(server, effect (client) => {
     const listed = try tryPromise({
       try: () => client.listTools(),
