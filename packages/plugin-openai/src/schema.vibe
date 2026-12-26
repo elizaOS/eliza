@@ -1104,13 +1104,17 @@ export function prepareResponseFormat(params: GenerateTextParams, cerebrasMode: 
   const rootUnion = cerebrasMode ? wrapCerebrasRootUnion(sanitizedBase) : undefined
   const candidate = rootUnion ? rootUnion.schema : sanitizedBase
   const factored = cerebrasMode ? factorResponseSchema(candidate) : candidate
+  const wireName = /^[a-zA-Z0-9_-]{1,64}$/.test(wrapped.name) ? wrapped.name : "response"
   return {
     wireFormat: {
       type: "json_schema",
       json_schema: {
-        name: wrapped.name,
+        name: wireName,
         ...(wrapped.description ? { description: wrapped.description } : {}),
-        strict: true,
+        // Strict json_schema is rejected upstream unless every object is
+        // closed with all properties required; mirror the tool path and
+        // only claim strict when the schema actually satisfies it.
+        strict: isWireStrictSchema(factored),
         schema: factored,
       },
     },

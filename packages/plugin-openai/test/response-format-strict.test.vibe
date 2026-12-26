@@ -1,0 +1,32 @@
+// spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
+import { assert, it } from "@effect/vitest"
+import { prepareResponseFormat } from "../src/schema.vibe"
+
+it("strict json_schema is only claimed for schemas that satisfy strict mode, with a valid name", () => {
+  const optional = prepareResponseFormat({
+    responseSchema: {
+      name: "my schema!",
+      schema: { type: "object", properties: { a: { type: "string" } } },
+    },
+  } as never, false)
+  assert.deepStrictEqual(optional.wireFormat, {
+    type: "json_schema",
+    json_schema: {
+      name: "response",
+      strict: false,
+      schema: { type: "object", properties: { a: { type: "string" } } },
+    },
+  })
+  const closed = prepareResponseFormat({
+    responseSchema: {
+      type: "object",
+      properties: { a: { type: "string" } },
+      required: ["a"],
+      additionalProperties: false,
+    },
+  } as never, false)
+  assert.strictEqual(
+    (closed.wireFormat as { json_schema: { strict: boolean } }).json_schema.strict,
+    true,
+  )
+})
