@@ -790,10 +790,17 @@ function resolveCoalescedData(
   superseded: AgentNotification | undefined,
 ): AgentNotification["data"] {
   const producerCount = inputData?.[NOTIFICATION_COUNT_KEY]
-  if (typeof producerCount === "number") return inputData
-  if (!superseded) return inputData
+  const validCount = (value: unknown): value is number =>
+    typeof value === "number" && Number.isSafeInteger(value) && value >= 1
+  if (validCount(producerCount)) return inputData
+  if (!superseded) {
+    if (producerCount === undefined) return inputData
+    const data = { ...(inputData ?? {}) }
+    delete data[NOTIFICATION_COUNT_KEY]
+    return data
+  }
   const priorCount = superseded.data?.[NOTIFICATION_COUNT_KEY]
-  const nextCount = (typeof priorCount === "number" ? priorCount : 1) + 1
+  const nextCount = (validCount(priorCount) ? priorCount : 1) + 1
   return { ...(inputData ?? {}), [NOTIFICATION_COUNT_KEY]: nextCount }
 }
 
