@@ -1977,12 +1977,10 @@ class CanvasPlugin : Plugin() {
             }
         }
 
-        if (colors.isEmpty()) {
-            colors.add(Color.BLACK)
-            colors.add(Color.BLACK)
-            positions.add(0f)
-            positions.add(1f)
-        }
+        // LinearGradient/RadialGradient require at least two colors; a
+        // single-stop (solid) gradient must be duplicated like the empty
+        // case or the shader constructor throws on the UI thread.
+        val (shaderColors, shaderPositions) = CanvasGradientStops.normalize(colors, positions, Color.BLACK)
 
         return when (type) {
             "radial" -> {
@@ -1991,7 +1989,7 @@ class CanvasPlugin : Plugin() {
                 val r1 = gradientObj.float("r1", 1f)
                 RadialGradient(
                     x0, y0, r1.coerceAtLeast(0.001f),
-                    colors.toIntArray(), positions.toFloatArray(),
+                    shaderColors, shaderPositions,
                     Shader.TileMode.CLAMP
                 )
             }
@@ -2002,7 +2000,7 @@ class CanvasPlugin : Plugin() {
                 val y1 = gradientObj.float("y1")
                 LinearGradient(
                     x0, y0, x1, y1,
-                    colors.toIntArray(), positions.toFloatArray(),
+                    shaderColors, shaderPositions,
                     Shader.TileMode.CLAMP
                 )
             }
