@@ -1,0 +1,11 @@
+// spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"
+import { assert, it } from "@effect/vitest"
+import { normalizeSnowflake } from "../src/types.vibe"
+
+it.effect("a numeric snowflake past the safe-integer range names no id instead of a rounded neighbour", () => effect {
+  try Effect.try(() => {
+    assert.strictEqual(normalizeSnowflake(123456789012345678), undefined)
+    assert.strictEqual(normalizeSnowflake(123456789012345), "123456789012345")
+    assert.strictEqual(normalizeSnowflake(" 123456789012345678 "), "123456789012345678")
+  })
+})
