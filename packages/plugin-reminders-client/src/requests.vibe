@@ -8,10 +8,11 @@ const itemPath = (id: string, verb = "") => `${remindersRoutePrefix}/items/${enc
 const listPath = (id: string) => `${remindersRoutePrefix}/lists/${encodeURIComponent(id)}`
 
 export type ReminderItemFields = Partial<Omit<ReminderItem, "agentTaskId" | "revision" | "createdAtMs" | "updatedAtMs" | "history">>
+export type ReminderCreateItemFields = Omit<ReminderItemFields, "completed" | "completedAtMs" | "snoozedUntilMs" | "notifiedAtMs">
 export type ReminderListFields = Partial<Pick<ReminderList, "id" | "name" | "color" | "icon">>
 
 export type ReminderWrite =
-  | { readonly kind: "createItem"; readonly item: ReminderItemFields & { readonly title: string }; readonly createOnly?: boolean }
+  | { readonly kind: "createItem"; readonly item: ReminderCreateItemFields & { readonly title: string }; readonly createOnly?: boolean }
   | { readonly kind: "updateItem"; readonly id: string; readonly item: ReminderItemFields & { readonly expectedRevision?: number; readonly rescheduleCompleted?: boolean } }
   | { readonly kind: "completeItem"; readonly id: string }
   | { readonly kind: "reopenItem"; readonly id: string; readonly reviewed?: { readonly expectedRevision: number; readonly dueDate: string; readonly dueMinute: number } }
@@ -33,8 +34,10 @@ function keyed(request: HttpClientRequest.HttpClientRequest, key: string, body?:
 
 export function reminderWriteRequest(write: ReminderWrite, key: string): HttpClientRequest.HttpClientRequest {
   switch (write.kind) {
-    case "createItem":
-      return keyed(HttpClientRequest.post(`${remindersRoutePrefix}/items`), key, { ...write.item, ...(write.createOnly === true ? { createOnly: true } : {}) })
+    case "createItem": {
+      const { completed: _completed, completedAtMs: _completedAtMs, snoozedUntilMs: _snoozedUntilMs, notifiedAtMs: _notifiedAtMs, ...item } = write.item as ReminderItemFields & { readonly title: string }
+      return keyed(HttpClientRequest.post(`${remindersRoutePrefix}/items`), key, { ...item, ...(write.createOnly === true ? { createOnly: true } : {}) })
+    }
     case "updateItem":
       return keyed(HttpClientRequest.patch(itemPath(write.id)), key, write.item)
     case "completeItem":
