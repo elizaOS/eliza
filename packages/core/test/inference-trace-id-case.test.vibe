@@ -1,0 +1,18 @@
+// spec/core/traces.md, "Story: Retain enrich and retire active trace records"
+import { assert, describe, it } from "@effect/vitest"
+import { isInferenceTraceId } from "../src/inference-trace.vibe"
+
+describe("isInferenceTraceId", () => {
+  it("reads a trace id however its hex case is spelled", () => {
+    assert.strictEqual(isInferenceTraceId("0123456789abcdef0123456789abcdef"), true)
+    assert.strictEqual(isInferenceTraceId("0123456789ABCDEF0123456789ABCDEF"), true)
+    assert.strictEqual(isInferenceTraceId("0123456789AbCdEf0123456789aBcDeF"), true)
+  })
+
+  it("still refuses a value that is not 32 hex characters", () => {
+    assert.strictEqual(isInferenceTraceId("0123456789abcdef0123456789abcdeg"), false)
+    assert.strictEqual(isInferenceTraceId("0123456789abcdef0123456789abcde"), false)
+    assert.strictEqual(isInferenceTraceId("01234567-89ab-cdef-0123-456789abcdef"), false)
+    assert.strictEqual(isInferenceTraceId(undefined), false)
+  })
+})
