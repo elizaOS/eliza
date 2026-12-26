@@ -55,12 +55,12 @@ export const depotPaths = (depot: Depot, repoKey: string) => ({
 
 export type DepotPaths = ReturnType<typeof depotPaths>;
 
-/** A spec cache directory's name in the pool: its worktree-relative path with "/" as "~". */
-export const slugOf = (dir: string) => dir.split("/").join("~");
+/** A spec cache directory's name in the pool: its worktree-relative path with "/" as "~", and a "~" or "%" a part itself holds escaped, so two directories never name one slug. */
+export const slugOf = (dir: string) => dir.split("/").map((part) => part.replaceAll("%", "%25").replaceAll("~", "%7E")).join("~");
 
 /** The worktree-relative directory a pool slug names; null for one that could leave the worktree, lies under node_modules or a hidden directory, or is not a spec cache. */
 export function dirOfSlug(slug: string): string | null {
-  const parts = slug.split("~");
+  const parts = slug.split("~").map((part) => part.replaceAll("%7E", "~").replaceAll("%25", "%"));
   const safe = parts.every((part) => part !== "" && !part.includes("/") && specPathPart(part));
   return safe && parts.includes(".spec-cache") ? parts.join("/") : null;
 }
