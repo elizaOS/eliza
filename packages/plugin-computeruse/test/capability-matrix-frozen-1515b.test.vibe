@@ -1,0 +1,13 @@
+// spec/computerUse/index.md, "Story: Control an authorized computer session"
+import { assert, it } from "@effect/vitest"
+import { CAPABILITY_MATRIX, capabilityCoverageByOs } from "../src/capabilities.vibe"
+
+it("the declared capability coverage cannot be rewritten through a shared row (spec/computerUse/index.md, "Story: Control an authorized computer session")", () => {
+  const before = capabilityCoverageByOs()
+  const row = CAPABILITY_MATRIX[2] as { os: { windows: string } }
+  assert.throws(() => { row.os.windows = "na" })
+  assert.throws(() => { (CAPABILITY_MATRIX as unknown[]).push(row) })
+  assert.deepStrictEqual(capabilityCoverageByOs(), before)
+  assert.strictEqual(CAPABILITY_MATRIX[2]?.os.windows, "covered")
+  assert.strictEqual(CAPABILITY_MATRIX[3]?.os.windows, "covered")
+})
