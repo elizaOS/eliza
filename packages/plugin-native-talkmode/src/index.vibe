@@ -158,6 +158,18 @@ export effect function speakTalkMode(session: TalkSession, options: SpeakOptions
   if (options.text.trim() === "" || !mayPublishTalkEvent(session, session.conversationId, "TalkPlaybackFrame")) {
     throw new TalkSessionRefused({ conversationId: session.conversationId, eventKind: "TalkPlaybackFrame" })
   }
+  const directive = options.directive
+  if (directive !== undefined) {
+    const unit = (value: number | undefined) => value === undefined || (Number.isFinite(value) && value >= 0 && value <= 1)
+    const rate = directive.rateWpm === undefined ? undefined : directive.rateWpm / 175
+    if ((directive.speed !== undefined && (!Number.isFinite(directive.speed) || directive.speed < 0.5 || directive.speed > 2)) ||
+        (directive.rateWpm !== undefined && (!Number.isSafeInteger(directive.rateWpm) || rate === undefined || rate < 0.5 || rate > 2)) ||
+        !unit(directive.stability) || !unit(directive.similarity) || !unit(directive.style) ||
+        (directive.seed !== undefined && (!Number.isSafeInteger(directive.seed) || directive.seed < 0 || directive.seed > 4294967295)) ||
+        (directive.latencyTier !== undefined && (!Number.isSafeInteger(directive.latencyTier) || directive.latencyTier < 1 || directive.latencyTier > 4))) {
+      throw new TalkSessionRefused({ conversationId: session.conversationId, eventKind: "TalkPlaybackFrame" })
+    }
+  }
   return try callTalkMode("speak", SpeakReply, () => port.speak(options))
 }
 
