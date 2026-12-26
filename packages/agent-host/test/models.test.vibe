@@ -172,6 +172,9 @@ it.live(`Give plugins the owner's cloud link: a managed Gmail, calendar or Drive
     driveDownloadDelete: { kind: "changes-off", operation: "drive_change" },
     read: { kind: "answered", status: 200, body: { threads: [] } },
     privateInboxArrival: { kind: "refused", status: 403, body: null },
+    disconnect: { kind: "refused", status: 403, body: null },
+    encodedGmailChange: { kind: "changes-off", operation: "gmail_change" },
+    encodedPrivateInboxArrival: { kind: "refused", status: 403, body: null },
   })
   assert.deepStrictEqual(cloud.calls.map((made) => [made.method, made.path]), [
     ["GET", `${google}/drive/files`],
