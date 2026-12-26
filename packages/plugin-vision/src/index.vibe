@@ -18,6 +18,9 @@ import {
   type VisionMode,
   type VisionState,
 } from "../gen/vision.effect.vibe"
+import { readVisionIdentifierWord, readVisionSubjectLabel, sameVisionIdentifierWord, visionIdentifierWordsValid } from "./subject-words.vibe"
+
+export { readVisionIdentifierWord, readVisionSubjectLabel, sameVisionIdentifierWord, visionIdentifierWordsValid } from "./subject-words.vibe"
 
 export interface VisionCaptureResult {
   readonly dataUrl: string
@@ -344,6 +347,9 @@ export class VisionService extends Service {
     readonly purpose: CapturePurpose
     readonly includeImage: boolean
   }): Promise<VisionState> {
+    if (readVisionIdentifierWord(input.captureId) === undefined) {
+      return Promise.reject(new VisionRefused({ reason: "A capture identifier must read exact." }))
+    }
     return this.#machineRuntime.runPromise(effect {
       const m = try Machine
       return try m.send({ type: "requestCapture", ...input })
@@ -356,6 +362,9 @@ export class VisionService extends Service {
     readonly revision: number
     readonly frameRef: string
   }): Promise<VisionState> {
+    if (!visionIdentifierWordsValid([[input.captureId], [input.frameRef]])) {
+      return Promise.reject(new VisionRefused({ reason: "Capture and frame identifiers must read exact." }))
+    }
     return this.#machineRuntime.runPromise(effect {
       const m = try Machine
       return try m.send({ type: "acceptCameraOrScreen", ...input })
@@ -363,6 +372,9 @@ export class VisionService extends Service {
   }
 
   failCapture(input: { readonly captureId: string; readonly revision: number }): Promise<VisionState> {
+    if (readVisionIdentifierWord(input.captureId) === undefined) {
+      return Promise.reject(new VisionRefused({ reason: "A capture identifier must read exact." }))
+    }
     return this.#machineRuntime.runPromise(effect {
       const m = try Machine
       return try m.send({ type: "failCapture", ...input })
@@ -370,6 +382,9 @@ export class VisionService extends Service {
   }
 
   retireCapture(input: { readonly captureId: string; readonly revision: number }): Promise<VisionState> {
+    if (readVisionIdentifierWord(input.captureId) === undefined) {
+      return Promise.reject(new VisionRefused({ reason: "A capture identifier must read exact." }))
+    }
     return this.#machineRuntime.runPromise(effect {
       const m = try Machine
       return try m.send({ type: "retireCapture", ...input })
@@ -561,7 +576,7 @@ export class VisionService extends Service {
           try: (signal) => subjectDetector({ dataUrl: captured.dataUrl, frameRef: captureId, revision, signal }),
           catch: () => new VisionRefused({ reason: "Scene subject detection failed." }),
         })
-        subjects = detected.filter((candidate) => subjectIsCurrent(snapshot, candidate))
+        subjects = detected.filter((candidate) => visionIdentifierWordsValid([[candidate.subjectId], [candidate.frameRef]]) && sameVisionIdentifierWord(candidate.frameRef, captureId) && subjectIsCurrent(snapshot, candidate))
         const detectorProtected = source === "ScreenSource" ? (try screenIsProtected(runtime)) : false
         if (mode !== visionMode(runtime) || camera !== readSetting(runtime, "VISION_CAMERA_INPUT") || detectorProtected) {
           (tryPromise(() => configure({
@@ -610,9 +625,9 @@ export class VisionService extends Service {
     ownerLabel: string,
     ownerRequested: boolean,
   ): Promise<NamedSubject> {
-    const trimmed = ownerLabel.trim()
+    const trimmed = readVisionSubjectLabel(ownerLabel)
     const current = await this.state()
-    if (!subjectNamingAllowed(current, subject, trimmed, ownerRequested)) {
+    if (trimmed === undefined || !visionIdentifierWordsValid([[subject.subjectId], [subject.frameRef]]) || !subjectNamingAllowed(current, subject, trimmed, ownerRequested)) {
       throw new VisionRefused({ reason: "A stale, hidden, empty, or unauthorized subject cannot be named." })
     }
     const named: NamedSubject = {
@@ -627,7 +642,7 @@ export class VisionService extends Service {
 
   async selectTrackedSubject(subject: SubjectObservation): Promise<TrackedSubject> {
     const current = await this.state()
-    if (!subjectIsCurrent(current, subject)) {
+    if (!visionIdentifierWordsValid([[subject.subjectId], [subject.frameRef]]) || !subjectIsCurrent(current, subject)) {
       throw new VisionRefused({ reason: "A stale, hidden, or empty subject cannot be selected for tracking." })
     }
     const tracked: TrackedSubject = {
@@ -641,11 +656,13 @@ export class VisionService extends Service {
   }
 
   getNamedSubject(subjectId: string): NamedSubject | undefined {
-    return this.#namedSubjects.get(subjectId)
+    const clean = readVisionIdentifierWord(subjectId)
+    return clean === undefined ? undefined : this.#namedSubjects.get(clean)
   }
 
   getTrackedSubject(subjectId: string): TrackedSubject | undefined {
-    return this.#trackedSubjects.get(subjectId)
+    const clean = readVisionIdentifierWord(subjectId)
+    return clean === undefined ? undefined : this.#trackedSubjects.get(clean)
   }
 
   override async stop(): Promise<void> {

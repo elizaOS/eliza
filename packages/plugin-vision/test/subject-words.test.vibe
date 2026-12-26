@@ -1,0 +1,42 @@
+// spec/vision/index.md, "Story: Name and track an observed subject with current evidence"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  readVisionIdentifierWord,
+  readVisionSubjectLabel,
+  sameVisionIdentifierWord,
+  visionIdentifierWordsValid,
+} from "../src/subject-words.vibe"
+
+describe("Vision subject words", () => {
+  it("reads the shipped subject, frame and capture spellings exact", () => {
+    for (const word of ["person-1", "hidden-2", "cap-1", "frame_42", "e12f0a1b-2c3d-4e5f-8a9b-0c1d2e3f4a5b"]) {
+      assert.strictEqual(readVisionIdentifierWord(word), word)
+    }
+    assert.strictEqual(readVisionIdentifierWord("a".repeat(256)), "a".repeat(256))
+    assert.strictEqual(visionIdentifierWordsValid([["person-1"], ["cap-1"], ["frame_42"]]), true)
+    assert.strictEqual(sameVisionIdentifierWord("cap-1", "cap-1"), true)
+    assert.strictEqual(readVisionSubjectLabel("Alice"), "Alice")
+    assert.strictEqual(readVisionSubjectLabel("  Alice Smith  "), "Alice Smith")
+  })
+
+  it("refuses padded, blank, invisible and respelled identifiers instead of tracking, naming or forwarding by them", () => {
+    for (const word of ["", " ", " person-1", "person-1 ", "\u00a0", "\u00a0person-1", "person\u200b-1", "cap-1\ufeff", "frame_42\u202e", "ｐerson-1", "my subject", "person-1\u0007", "a".repeat(257)]) {
+      assert.isUndefined(readVisionIdentifierWord(word), JSON.stringify(word))
+    }
+    assert.isUndefined(readVisionIdentifierWord(42))
+    assert.isUndefined(readVisionIdentifierWord(null))
+    assert.strictEqual(visionIdentifierWordsValid([["person-1"], ["\u00a0"]]), false)
+    assert.strictEqual(sameVisionIdentifierWord("cap-1", "cap-2"), false)
+    assert.strictEqual(sameVisionIdentifierWord("cap\u200b-1", "cap\u200b-1"), false)
+    assert.strictEqual(sameVisionIdentifierWord(" cap-1", " cap-1"), false)
+    assert.strictEqual(sameVisionIdentifierWord(undefined, undefined), false)
+  })
+
+  it("refuses an owner label that renders as nothing or carries control characters", () => {
+    for (const label of ["", "   ", "\u200b", "\u00a0\u200b", "Alice\u202e", "Alice\u0007", "Alice\u00a0Smith", "a".repeat(257)]) {
+      assert.isUndefined(readVisionSubjectLabel(label), JSON.stringify(label))
+    }
+    assert.isUndefined(readVisionSubjectLabel(42))
+    assert.isUndefined(readVisionSubjectLabel(null))
+  })
+})

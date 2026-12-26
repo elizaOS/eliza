@@ -1,0 +1,50 @@
+// spec/vision/index.md, "Story: Name and track an observed subject with current evidence"
+//
+// One shared reader for the subject, frame and capture
+// identifier words this plugin binds, plus the owner label a
+// subject is named by. Each site used to accept these words on
+// its own: a detector subject was kept whenever it was visible
+// on the current frame, so a padded, non-breaking-space or
+// invisible subject id was tracked as its own subject, naming
+// trimmed the owner label only, so a label rendering as nothing
+// (or carrying bidi controls) was stored, the named and tracked
+// maps were keyed verbatim, so a respelled id named a distinct
+// subject a clean lookup could not reach, and capture and frame
+// words were forwarded to the vision machine verbatim. These
+// are targeting words, so identifiers read exact-literal only:
+// never trimmed, folded or cleaned into the word they resemble,
+// and a refused word tracks, names, stores or forwards nothing.
+// The owner label is descriptive, so it keeps its existing trim
+// and internal spaces, but a label carrying control, bidi or
+// invisible format characters reads refused instead of stored.
+// Scene descriptions, OCR text and prompts are untouched.
+// eslint-disable-next-line no-control-regex -- Vision identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedVisionCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb\uff01-\uff5e]/
+// eslint-disable-next-line no-control-regex -- A descriptive owner label keeps regular internal spaces but refuses the same control, bidi and invisible characters.
+const refusedVisionLabelCharacter = /[\u0000-\u001f\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readVisionIdentifierWord(value: unknown, limit = 256): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value.length === 0 || value.length > limit) return undefined
+  return refusedVisionCharacter.test(value) ? undefined : value
+}
+
+export function visionIdentifierWordsValid(
+  words: ReadonlyArray<readonly [unknown, number?]>,
+): boolean {
+  return words.every(([word, limit]) => readVisionIdentifierWord(word, limit) !== undefined)
+}
+
+// Two identifier words name the same subject or frame only when
+// both read clean and match exact; a respelled pair binds nothing.
+export function sameVisionIdentifierWord(left: unknown, right: unknown, limit = 256): boolean {
+  const clean = readVisionIdentifierWord(left, limit)
+  return clean !== undefined && clean === readVisionIdentifierWord(right, limit)
+}
+
+export function readVisionSubjectLabel(value: unknown, limit = 256): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  if (trimmed.length === 0 || trimmed.length > limit) return undefined
+  return refusedVisionLabelCharacter.test(trimmed) ? undefined : trimmed
+}
