@@ -103,6 +103,11 @@ export interface BuildVoiceTurnSignalContext extends ShouldRespondContext {
 const BYSTANDER_SUPPRESS_CONFIDENCE = 0.7
 const AGENT_SELF_VOICE_THRESHOLD = 0.7
 
+export function boundedSelfVoiceThreshold(value: number | undefined): number {
+  return value === undefined || Number.isNaN(value) ? AGENT_SELF_VOICE_THRESHOLD : value
+}
+
+
 function confidentBystander(speaker: VoiceTurnSpeakerAttribution, known: readonly string[]): boolean {
   const enrolled = speaker.isOwner === true || (speaker.entityId !== null && known.includes(speaker.entityId))
   return !enrolled && speaker.entityId !== null && speaker.confidence >= BYSTANDER_SUPPRESS_CONFIDENCE
@@ -121,7 +126,7 @@ export function buildVoiceTurnSignal(transcript: string, context: BuildVoiceTurn
     wakeWord: context.wakeWordActive === true,
     attributed: speaker !== undefined,
     bystander: speaker !== undefined && confidentBystander(speaker, context.knownSpeakerEntityIds ?? []),
-    ownVoice: context.selfVoiceSimilarity !== undefined && context.selfVoiceSimilarity >= (context.selfVoiceThreshold ?? AGENT_SELF_VOICE_THRESHOLD),
+    ownVoice: context.selfVoiceSimilarity !== undefined && context.selfVoiceSimilarity >= boundedSelfVoiceThreshold(context.selfVoiceThreshold),
     finishedPercent,
   })
   return {
