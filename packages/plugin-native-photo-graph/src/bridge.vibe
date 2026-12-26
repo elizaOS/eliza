@@ -203,14 +203,17 @@ export effect function armManagedPhotoGraphGeofences(port: PhotoGraphPlugin = Ph
   const effectiveCap = Math.min(Math.max(0, configuredCap), maxGeofenceRegions)
   const targetIds = new Set(selected.map((place) => place.id))
   const current = try currentPhotoGraphIndex()
+  const disarmedIds: string[] = []
   for (const existingId of current.monitoredRegions) {
     if (!targetIds.has(existingId)) {
       try disarmPhotoGraphRegion(existingId)
+      disarmedIds.push(existingId)
     }
   }
   const afterDisarm = try currentPhotoGraphIndex()
   let armed = afterDisarm.monitoredRegions.length
   const regionIds: string[] = []
+  const newlyArmedIds: string[] = []
   for (const place of selected) {
     if (afterDisarm.monitoredRegions.includes(place.id)) {
       regionIds.push(place.id)
@@ -219,12 +222,25 @@ export effect function armManagedPhotoGraphGeofences(port: PhotoGraphPlugin = Ph
     if (!mayRegisterGeofence(armed, effectiveCap)) break
     try armPhotoGraphRegion(place.id)
     armed += 1
+    newlyArmedIds.push(place.id)
     regionIds.push(place.id)
   }
-  const reply = try nativeReply("ElizaPhotoGraph", "armGeofences", PhotoGraphOkReplySchema, () => port.armGeofences({
+  const reply = nativeReply("ElizaPhotoGraph", "armGeofences", PhotoGraphOkReplySchema, () => port.armGeofences({
     maxRegions: effectiveCap,
     regionIds,
-  }))
+  })) catch () => undefined
+  const replyIds = reply?.regionIds
+  if (reply === undefined || !reply.ok || (replyIds !== undefined && (replyIds.length !== regionIds.length || replyIds.some((id, index) => id !== regionIds[index])))) {
+    for (const id of newlyArmedIds) {
+      disarmPhotoGraphRegion(id) catch () => undefined
+    }
+    for (const id of disarmedIds) {
+      armPhotoGraphRegion(id) catch () => undefined
+    }
+    throw new PhotoGraphRefused({
+      reason: "Native Photo Graph did not confirm the geofence regions; the previous monitored set was restored.",
+    })
+  }
   return { ok: reply.ok, monitoredCount: regionIds.length, regionIds }
 }
 

@@ -245,3 +245,33 @@ it.effect('Persistent Photo Graph machine deduplicates indexed assets, disarms r
     })
   }
 })
+
+it.effect('A native geofence reply that does not confirm the armed regions restores the previous monitored set (spec/nativePhotoGraph/index.md, "Monitored geofence regions never exceed the platform limit of 20")', effect () => {
+  const fake = createFakePhotoGraphPort(5)
+  const refusedPort: PhotoGraphPlugin = {
+    ...fake.port,
+    armGeofences: async () => ({ ok: false, regionIds: [] }),
+  }
+  const mismatchedPort: PhotoGraphPlugin = {
+    ...fake.port,
+    armGeofences: async () => ({ ok: true, regionIds: ["spot-1"] }),
+  }
+  provide photoGraphMachine() {
+    try armPhotoGraphRegion("stale-region")
+    const refused = armManagedPhotoGraphGeofences(refusedPort, 3) catch (error) => error instanceof PhotoGraphRefused ? "refused" : "other"
+    const afterRefused = try currentPhotoGraphIndex()
+    const mismatched = armManagedPhotoGraphGeofences(mismatchedPort, 3) catch (error) => error instanceof PhotoGraphRefused ? "refused" : "other"
+    const afterMismatched = try currentPhotoGraphIndex()
+    try checkEqual({
+      refused,
+      afterRefusedRegions: afterRefused.monitoredRegions,
+      mismatched,
+      afterMismatchedRegions: afterMismatched.monitoredRegions,
+    }, {
+      refused: "refused",
+      afterRefusedRegions: ["stale-region"],
+      mismatched: "refused",
+      afterMismatchedRegions: ["stale-region"],
+    })
+  }
+})
