@@ -1,0 +1,42 @@
+// spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
+import { assert, it } from "@effect/vitest"
+import { slackAgent, slackUploadMaxBytes, type SlackAgentFailed } from "../src/index.vibe"
+
+module node {
+  import { Effect, Layer } from "effect"
+  import { HttpClient, HttpClientResponse } from "effect/http"
+
+  export function countingHttp() {
+    const sent: string[] = []
+    const client = HttpClient.make((request, url) => {
+      sent.push(`${request.method} ${url.pathname}`)
+      return Effect.succeed(HttpClientResponse.fromWeb(
+        request,
+        new Response(JSON.stringify({ ok: true, fileId: "F1", fileName: "note.txt", mimeType: "text/plain", size: 4, channelId: "C1" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      ))
+    })
+    return { sent, layer: Layer.succeed(HttpClient.HttpClient, client) }
+  }
+}
+import { countingHttp } from node
+
+it.effect("refuses a Slack upload past the byte limit before any request is sent", () => effect {
+  const api = countingHttp()
+  const client = slackAgent({ base: "http://agent.local" }, api.layer)
+  const oversized = "A".repeat(Math.ceil(slackUploadMaxBytes / 3) * 4 + 4)
+  const captureFailure = (work: unknown!SlackAgentFailed) =>
+    Effect.match(work, {
+      onFailure: (failure) => ({ status: failure.status, code: failure.code }),
+      onSuccess: () => ({ status: 200, code: "OK" }),
+    })
+  const refused = try captureFailure(client.uploadFile("T1", "C1", { base64: oversized, fileName: "big.bin", mimeType: "application/octet-stream" }))
+  const uploaded = try client.uploadFile("T1", "C1", { base64: "dGVzdA==", fileName: "note.txt", mimeType: "text/plain" })
+  try Effect.try(() => {
+    assert.deepStrictEqual(refused, { status: 413, code: "SLACK_UPLOAD_TOO_LARGE" })
+    assert.strictEqual(uploaded.fileId, "F1")
+    assert.deepStrictEqual(api.sent, ["POST /api/slack/accounts/T1/channels/C1/files"])
+  })
+})
