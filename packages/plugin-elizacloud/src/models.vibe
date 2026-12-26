@@ -331,6 +331,13 @@ export function handleCloudTextToSpeech(runtime: IAgentRuntime, params: TextToSp
   })
 }
 
+// A mime type made solely of invisible characters cleans to "" and falls
+// back to the audio/wav default below; that is a default, not validation.
+export function declaredTranscriptionMimeType(mimeType: string | undefined): string {
+  // eslint-disable-next-line no-control-regex -- The declared mime type is read past C0/C1 controls and default-ignorable format characters.
+  return (mimeType ?? "").replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").split(";", 1)[0]?.trim().toLowerCase() ?? ""
+}
+
 export function handleCloudTranscription(runtime: IAgentRuntime, params: TranscriptionParams | Uint8Array | ArrayBuffer | string): Promise<string> {
   return runPromise(effect {
     const access = try requireCloudAccess(runtime)
@@ -350,7 +357,7 @@ export function handleCloudTranscription(runtime: IAgentRuntime, params: Transcr
     }
     const declared = typeof params === "string" || params instanceof Uint8Array || params instanceof ArrayBuffer
       ? ""
-      : (params.mimeType ?? "").split(";", 1)[0]?.trim().toLowerCase() ?? ""
+      : declaredTranscriptionMimeType(params.mimeType)
     const mimeType = declared === "" ? "audio/wav" : declared
     const extension = mimeType === "audio/wav" || mimeType === "audio/x-wav" ? "wav"
       : mimeType === "audio/mpeg" || mimeType === "audio/mp3" ? "mp3"
