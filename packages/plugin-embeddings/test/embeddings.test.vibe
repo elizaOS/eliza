@@ -556,6 +556,50 @@ describe('Wire format, Unicode sanitization, index ordering, validation, and MOD
       await server.close()
     }
   })
+  it('serves valid vectors when provider usage is malformed and surfaces a 200 error envelope (spec/embeddings/index.md, "Vectors cover every index exactly once and share one width")', async () => {
+    let mode = "malformed-usage"
+    const server = await startEmbeddingServer((_captured, _req, res) => {
+      res.writeHead(200, { "content-type": "application/json" })
+      if (mode === "malformed-usage") {
+        res.end(JSON.stringify({
+          data: [{ index: 0, embedding: vectorOf(384, 9) }],
+          usage: { prompt_tokens: "9", total_tokens: 9 },
+        }))
+      } else if (mode === "usage-string") {
+        res.end(JSON.stringify({
+          data: [{ index: 0, embedding: vectorOf(384, 8) }],
+          usage: "9 tokens",
+        }))
+      } else {
+        res.end(JSON.stringify({ error: { message: "model overloaded", code: "capacity" } }))
+      }
+    })
+    try {
+      const { runtime, events } = makeRuntime({
+        EMBEDDING_BASE_URL: server.baseUrl,
+        EMBEDDING_DIMENSIONS: "384",
+        EMBEDDING_FALLBACK_BASE_URL: "",
+      })
+      const salvaged = await handleTextEmbedding(runtime, "malformed usage")
+      assert.strictEqual(salvaged[0], 9)
+      mode = "usage-string"
+      const served = await handleTextEmbedding(runtime, "string usage")
+      assert.strictEqual(served[0], 8)
+      await flushMicrotasks()
+      assert.strictEqual(events.length, 1)
+      assert.deepStrictEqual((events[0]!.payload as { tokens: unknown }).tokens, {
+        prompt: 0,
+        completion: 0,
+        total: 9,
+      })
+      mode = "error-envelope"
+      const envelopeErr = await expectRejects(() => handleTextEmbedding(runtime, "envelope"))
+      assert.ok(envelopeErr instanceof Error && envelopeErr.message.includes("model overloaded"))
+      assert.strictEqual((envelopeErr as { code?: string }).code, "capacity")
+    } finally {
+      await server.close()
+    }
+  })
 })
 
 describe('Confidential inference, bounded fallback, HTTP diagnostics, and cancellation (spec/embeddings/index.md, "A failed primary can use a configured fallback once")', () => {
