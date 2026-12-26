@@ -17,7 +17,7 @@ import {
 
 const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
 
-function makeTelephonyStatus(options: { readonly ownsSmsRole?: boolean; readonly sendSms?: "granted" | "denied" } = {}): TelephonyStatus {
+function makeTelephonyStatus(options: { readonly ownsSmsRole?: boolean; readonly sendSms?: "granted" | "denied"; readonly handoff?: boolean } = {}): TelephonyStatus {
   const sendSms = options.sendSms ?? "granted"
   const ownsSmsRole = options.ownsSmsRole ?? true
   return {
@@ -31,8 +31,8 @@ function makeTelephonyStatus(options: { readonly ownsSmsRole?: boolean; readonly
       sendSms,
       callLog: "granted",
     },
-    sendMode: sendSms === "granted" ? "direct" : "handoff",
-    mmsSend: sendSms === "granted" && ownsSmsRole,
+    sendMode: sendSms === "granted" && options.handoff !== true ? "direct" : "handoff",
+    mmsSend: sendSms === "granted" && options.handoff !== true && ownsSmsRole,
     roles: {
       dialer: { available: true, held: false, eligible: true },
       sms: { available: true, held: ownsSmsRole, eligible: true },
@@ -218,6 +218,10 @@ it.effect('MMS without the SMS role and unconfirmed or ungranted sends are refus
   const unconfirmedSms = sendNativeSms({ review: smsReview, operationId: operationIdOf("op-sms-3")!, confirmedExactContent: false }, noSmsRole.client) catch (error) =>
     error instanceof NativeMessageSendRefused ? error.kind : "unexpected"
 
+  const handoffOnly = createFakeMessagesBridge({ status: makeTelephonyStatus({ ownsSmsRole: true, handoff: true }) })
+  const handoffSms = sendNativeSms({ review: smsReview, operationId: operationIdOf("op-sms-handoff")!, confirmedExactContent: true }, handoffOnly.client) catch (error) =>
+    error instanceof NativeMessageSendRefused ? error.kind : "unexpected"
+
   const noGrant = createFakeMessagesBridge({ status: makeTelephonyStatus({ ownsSmsRole: true, sendSms: "denied" }) })
   const deniedSms = sendNativeSms({ review: smsReview, operationId: operationIdOf("op-sms-4")!, confirmedExactContent: true }, noGrant.client) catch (error) =>
     error instanceof NativeMessageSendRefused ? error.kind : "unexpected"
@@ -226,13 +230,17 @@ it.effect('MMS without the SMS role and unconfirmed or ungranted sends are refus
     mmsWithoutRole,
     unconfirmedSms,
     deniedSms,
+    handoffSms,
     noRoleCalls: noSmsRole.calls,
     noGrantCalls: noGrant.calls,
+    handoffCalls: handoffOnly.calls,
   }, {
     mmsWithoutRole: "NativeMms",
     unconfirmedSms: "NativeSms",
     deniedSms: "NativeSms",
+    handoffSms: "NativeSms",
     noRoleCalls: { sendSms: 0, sendMms: 0, smsSendResult: 0 },
     noGrantCalls: { sendSms: 0, sendMms: 0, smsSendResult: 0 },
+    handoffCalls: { sendSms: 0, sendMms: 0, smsSendResult: 0 },
   })
 })
