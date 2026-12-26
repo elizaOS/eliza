@@ -42,7 +42,7 @@ export interface StorePropertyOptions {
   readonly maxTraceLength?: number;
 }
 
-class SeededRng {
+export class SeededRng {
   private state: number;
 
   constructor(seed: number) {
@@ -113,7 +113,7 @@ function isStandardValid(schema: StandardSchemaLike, input: unknown): { ok: true
   return { ok: true, value: res.value };
 }
 
-function generateMalformedPayloads(rng: SeededRng, template: unknown, count: number): unknown[] {
+export function generateMalformedPayloads(rng: SeededRng, template: unknown, count: number): unknown[] {
   const base: unknown[] = [
     undefined,
     null,
@@ -128,7 +128,7 @@ function generateMalformedPayloads(rng: SeededRng, template: unknown, count: num
     [],
     {},
     { type: "__vibestack_unknown_event__" },
-    { __proto__: { polluted: true } },
+    JSON.parse('{"__proto__":{"polluted":true}}') as unknown,
   ];
 
   const out: unknown[] = [...base];
