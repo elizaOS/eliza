@@ -93,6 +93,10 @@ export function agentPlace(found: Place): AgentPlaceRef {
 }
 
 const unreachable = () => new MapsFailure({ code: "offline", message: "Cloud Maps is unreachable. Check the connection." })
+const validCoordinate = (point: Coordinate): boolean =>
+  Number.isFinite(point.latitude) && Number.isFinite(point.longitude) &&
+  point.latitude >= -90 && point.latitude <= 90 && point.longitude >= -180 && point.longitude <= 180
+const invalidCoordinate = () => new MapsFailure({ code: "unsupported", message: "That coordinate is not a place on Earth." })
 const unusable = () => new MapsFailure({ code: "invalid-response", message: unusableMapsAnswer })
 const offerCacheTtlMs = 5 * 60_000
 const offerCache = new WeakMap<MapsCloudLink, { readonly offer: MapsOffer; readonly expiresAt: number }>()
@@ -147,6 +151,7 @@ export function mapsService(link: MapsCloudLink) {
   effect function search(query: string, near?: Coordinate, limit?: number, rank?: "distance"): PlaceResults!MapsFailure {
     const text = query.trim()
     if (!boundedText(text, 300)) throw new MapsFailure({ code: "unsupported", message: "Search text is too long or empty." })
+    if (near !== undefined && !validCoordinate(near)) throw invalidCoordinate()
     const aroundPoint = near !== undefined && rank === "distance"
     const cloudRanks = aroundPoint ? (try offer())?.distanceRank === true : false
     const answer = try call({
@@ -168,11 +173,13 @@ export function mapsService(link: MapsCloudLink) {
   }
 
   effect function reverse(at: Coordinate): { readonly attribution: string; readonly place: Place | null }!MapsFailure {
+    if (!validCoordinate(at)) throw invalidCoordinate()
     const answer = try call({ method: "POST", path: "/api/v1/maps/reverse", body: { coordinate: at } }, Detail, true)
     return { attribution: answer.attribution, place: answer.place === null ? null : try mapError(place(answer.place, answer.providerId), unusable) }
   }
 
   effect function routes(from: Coordinate, to: Coordinate, mode: TravelMode, alternatives: boolean): RouteResults!MapsFailure {
+    if (!validCoordinate(from) || !validCoordinate(to)) throw invalidCoordinate()
     const answer = try call({ method: "POST", path: "/api/v1/maps/routes", body: { from, to, mode, ...(alternatives ? { alternatives: true } : {}) } }, Routes, true)
     if (!alternatives && answer.routes.length > 1) throw unusable()
     const planned: Route[] = []
