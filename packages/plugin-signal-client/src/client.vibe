@@ -268,14 +268,23 @@ export function signalAccountClient(transport: SignalAccountTransport): SignalAc
     blockChat: (chat, blocked) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/block`, { blocked }),
     clearChat: (chat) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/clear`, {}),
     deleteChat: (chat) => call(SignalChangeWire, "DELETE", `/chats/${encoded(chat)}`),
-    pinMessage: (chat, message, pinnedUntil) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/pin-message`, { message, ...(pinnedUntil === undefined ? {} : { pinnedUntil }) }),
+    effect pinMessage(chat, message, pinnedUntil) {
+      if (message !== null && (!Number.isSafeInteger(message) || message < 0)) throw new SignalAccountInvalid({ path: "/pin-message" })
+      return try call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/pin-message`, { message, ...(pinnedUntil === undefined ? {} : { pinnedUntil }) })
+    },
     respondRequest: (chat, decision) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/request`, { decision }),
     setDisappearing: (chat, seconds) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/disappearing`, { seconds }),
     history: (chat, cursor, limit) => call(SignalMessagePageWire, "GET", `/history${query({ chat, cursor, limit })}`),
     search: (text, chat, cursor, limit) => call(SignalSearchPageWire, "GET", `/search${query({ query: text, chat, cursor, limit })}`),
     send: (chat, text, key, attachmentIds) => call(SignalChangeWire, "POST", "/send", { chat, text, ...(key === undefined ? {} : { key }), ...(attachmentIds === undefined ? {} : { attachmentIds }) }),
-    reply: (chat, replyTo, text, key, attachmentIds) => call(SignalChangeWire, "POST", "/reply", { chat, replyTo, text, ...(key === undefined ? {} : { key }), ...(attachmentIds === undefined ? {} : { attachmentIds }) }),
-    forward: (fromChat, toChat, message) => call(SignalChangeWire, "POST", "/forward", { fromChat, toChat, message }),
+    effect reply(chat, replyTo, text, key, attachmentIds) {
+      if (!Number.isSafeInteger(replyTo) || replyTo < 0) throw new SignalAccountInvalid({ path: "/reply" })
+      return try call(SignalChangeWire, "POST", "/reply", { chat, replyTo, text, ...(key === undefined ? {} : { key }), ...(attachmentIds === undefined ? {} : { attachmentIds }) })
+    },
+    effect forward(fromChat, toChat, message) {
+      if (!Number.isSafeInteger(message) || message < 0) throw new SignalAccountInvalid({ path: "/forward" })
+      return try call(SignalChangeWire, "POST", "/forward", { fromChat, toChat, message })
+    },
     react: (chat, message, emoji) => call(SignalChangeWire, "POST", "/react", { chat, message, emoji }),
     edit: (chat, message, text) => call(SignalChangeWire, "POST", "/edit", { chat, message, text }),
     remove: (chat, message, forEveryone) => call(SignalChangeWire, "POST", "/delete", { chat, message, forEveryone }),
