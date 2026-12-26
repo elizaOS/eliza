@@ -42,6 +42,8 @@ it.effect(`Attach an embedded PGlite adapter and keep it open across CRUD, vecto
     ])
     await adapter.createRoomParticipants([ENTITY_1, ENTITY_2], ROOM_1)
     assert.deepStrictEqual(await adapter.areRoomParticipants([{ roomId: ROOM_1, entityId: ENTITY_1 }]), [true])
+    const duplicateParticipantIds = await adapter.createRoomParticipants([ENTITY_1, ENTITY_1], ROOM_1)
+    assert.strictEqual(duplicateParticipantIds.length, 1)
 
     await adapter.ensureEmbeddingDimension(3)
     await adapter.createMemories([

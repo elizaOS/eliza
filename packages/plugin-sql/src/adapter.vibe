@@ -979,7 +979,7 @@ module node {
     async createRoomParticipants(entityIds: UUID[], roomId: UUID): Promise<UUID[]> {
       const client = this.requireOpen()
       const ids: UUID[] = []
-      for (const entityId of entityIds) {
+      for (const entityId of new Set(entityIds)) {
         const id = randomUUID() as UUID
         await client.query(
           `INSERT INTO eliza_participants (tenant_id, agent_id, id, room_id, entity_id, user_state, metadata, created_at)
