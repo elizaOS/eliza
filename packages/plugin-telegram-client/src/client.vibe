@@ -163,7 +163,7 @@ export function telegramAccountClient(transport: TelegramAccountTransport): Tele
     mute: (chat, muted) => call(MuteWire, "POST", "/mute", { chat, muted }),
     profile: (chat, offset, limit) => call(PeerProfileWire, "GET", `/profile${query({ chat, offset, limit })}`),
     updateMeProfile: (input) => call(MeProfileWire, "POST", "/me/profile", input),
-    resolve: (name) => call(PersonWire, "GET", `/resolve${query({ name })}`),
+    resolve: (name) => call(PersonWire, "GET", `/resolve${query({ name: name.trim() })}`),
     contacts: () => call(Schema.Array(PersonWire), "GET", "/contacts"),
     effect front(chat) { try call(Schema.Struct({ chat: Schema.String }), "POST", "/front", { chat }) },
     proposals: () => call(ProposalsWire, "GET", "/proposals"),
