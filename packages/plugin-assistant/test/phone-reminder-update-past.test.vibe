@@ -1,0 +1,42 @@
+// spec/assistant/reminders.md, "A selected or named phone reminder is the one the owner gave, and a change to it is only proposed for the owner's review"
+import { assert, it } from "@effect/vitest"
+import { readOperation, type CheckedOperation } from "@elizaos/agent"
+import { negotiatedOwnerTurn, type DeviceTurn } from "@elizaos/agent-host"
+import type { UUID } from "@elizaos/core"
+import { reminderProposalFamily } from "../src/device-proposals.vibe"
+
+const capabilities = ["reminders.local-record.v2", "reminders.create.v1", "device.named-target.v1", "clock.handoff.v1"]
+const selected = { kind: "reminder", id: "rem-1", accountId: "phone", sourceRevision: "a".repeat(64), occurrenceId: "occ-1", revision: "b".repeat(64) }
+const target = { sourceId: "phone", sourceRevision: "a".repeat(64), reminderId: "rem-1", occurrenceId: "occ-1", revision: "b".repeat(64) }
+
+function turn(ownerText: string): DeviceTurn {
+  return negotiatedOwnerTurn(capabilities, {
+    runtime: { actions: [{ name: "OWNER_REMINDERS" }] } as never, by: {} as DeviceTurn["by"],
+    message: { id: "00000000-0000-4000-8000-000000000002" as UUID, content: { text: ownerText } } as DeviceTurn["message"],
+    ownerText,
+    observation: { view: "reminders", revision: 1, sensitive: false, timeZone: "Europe/Berlin", selectedObject: selected } as DeviceTurn["observation"],
+    completedActionNavigation: false, completesReads: false, conversationId: "c1", requestId: "r1",
+    startedAt: Date.UTC(2026, 0, 1), timeZone: "Europe/Berlin",
+  })
+}
+
+effect function grounded(operation: unknown, ownerText: string) {
+  const result = try reminderProposalFamily.ground(readOperation(operation) as CheckedOperation, turn(ownerText))
+  return result.kind === "Grounded" ? result.operation : result.code
+}
+
+it.effect('A phone reminder change to a time already passed is refused, selected or named (spec/assistant/reminders.md, "A selected or named phone reminder is the one the owner gave, and a change to it is only proposed for the owner\'s review")', effect () => {
+  try TestClock.setTime(Date.UTC(2026, 0, 2))
+  const past = { at: Date.UTC(2026, 0, 1), recurrence: null, dueAt: Date.UTC(2026, 0, 1), alertMinutes: 0 }
+  const future = { at: Date.UTC(2026, 0, 3), recurrence: null, dueAt: Date.UTC(2026, 0, 3), alertMinutes: 0 }
+  const update = (schedule: object) => ({ type: "reminder_update", target, fields: { title: "Dentist", body: "", schedule } })
+  const named = (schedule: object) => ({ type: "reminder_named", action: "update", name: "dentist", fields: { title: "Dentist", body: "", schedule } })
+  try equalUnknown([
+    try grounded(update(past), "Move this reminder"),
+    try grounded(update(future), "Move this reminder"),
+    try grounded(named(past), "Move my dentist reminder"),
+    try grounded(named(future), "Move my dentist reminder"),
+  ], ["REMINDER_TIME_PASSED", update(future), "REMINDER_TIME_PASSED", named(future)])
+})
+
+const equalUnknown = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
