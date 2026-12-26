@@ -108,7 +108,9 @@ const DocumentWire = Schema.Struct({
 }).check(Schema.makeFilter((document) => {
   const ids = [...document.notes.map((note) => note.id), ...document.trash.map((entry) => entry.note.id)]
   const known = new Set(ids)
+  const cleanupOperations = new Set(document.recordingCleanup.map((receipt) => receipt.operationId))
   return known.size === ids.length && Object.values(document.creations).every((id) => known.has(id))
+    && cleanupOperations.size === document.recordingCleanup.length
 }))
 
 const DocumentSeed = Schema.Struct({
@@ -134,6 +136,8 @@ const NoteDraftFields = {
   format: Schema.optionalKey(Format),
   color: Schema.optionalKey(Color),
 }
+
+export const decodeStoredDocument = Schema.decodeUnknownEffect(StoredDocument)
 
 export const CreateRequest = Schema.Struct({
   ...NoteDraftFields,
