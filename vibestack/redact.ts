@@ -252,6 +252,12 @@ export function isSecretKeyName(key: string): boolean {
   }
   const last = words.at(-1);
   if (
+    last === "value" &&
+    words.some((word) => word === "token" || word === "tokens" || word === "key" || word === "keys" || word === "auth" || word === "signature" || word === "signatures" || word === "sig")
+  ) {
+    return true;
+  }
+  if (
     last === "key" ||
     last === "keys" ||
     last === "token" ||
