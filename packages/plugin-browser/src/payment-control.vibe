@@ -55,13 +55,15 @@ export function evaluatePaymentControl(input: PaymentControlReviewInput): Paymen
   const consequence = classifyReplacementPersonConsequence(guidance, paymentFacts, input.freshPaymentControl === true)
   const optInBoxes = findReportedOptInBoxes(input.control?.formIndex, input.pageElements)
   const optInNeedsAnswer = optInBoxes.length > 0 && !input.optInAnswered
-  const handoff = consequence === "GuideMoney"
-    ? decidePaymentPointer({
-      currentObservation: input.currentObservation,
-      optInNeedsAnswer,
-      moneyAnswerCurrent: input.moneyAnswerCurrent,
-    })
-    : input.currentObservation ? "PointForPerson" : "NoPayPointer"
+  const handoff = input.control === undefined || !input.currentObservation
+    ? "NoPayPointer"
+    : consequence === "GuideMoney"
+      ? decidePaymentPointer({
+        currentObservation: input.currentObservation,
+        optInNeedsAnswer,
+        moneyAnswerCurrent: input.moneyAnswerCurrent,
+      })
+      : optInNeedsAnswer ? "AskAboutOptIns" : "PointForPerson"
   return {
     consequence,
     optInBoxes,
