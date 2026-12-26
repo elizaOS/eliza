@@ -1,0 +1,70 @@
+// spec/discord/voice.md, "A voice channel has at most one owner account and leaving tears down playback and transcripts"; spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"
+import { assert, describe, it } from "@effect/vitest"
+import { DiscordService } from "../src/service.vibe"
+
+describe("Discord account disconnect voice teardown (spec/discord/voice.md, \"A voice channel has at most one owner account and leaving tears down playback and transcripts\")", () => {
+  it("releases the disconnected account's voice claim and transcript so another account can join", async () => {
+    const service = new DiscordService()
+    const joined = await service.voice.joinChannel({
+      accountId: "default",
+      guildId: "900000000000000001",
+      channelId: "333333333333333333",
+      startTranscription: true,
+    })
+    assert.isTrue(joined.ok)
+    service.voice.recordTranscriptUtterance("900000000000000001", "333333333333333333", {
+      speakerId: "u1",
+      speakerName: "Ada",
+      text: "Ship it",
+      timestamp: 1000,
+    })
+
+    await service.disconnectAccount("default")
+
+    assert.deepEqual(service.voice.registry.list(), [])
+    assert.isFalse(service.voice.registry.isClaimed("900000000000000001", "333333333333333333"))
+    assert.deepEqual(service.voice.getTranscriptSnapshot("900000000000000001", "333333333333333333"), [])
+    const rejoined = await service.voice.joinChannel({
+      accountId: "alt",
+      guildId: "900000000000000001",
+      channelId: "333333333333333333",
+      startTranscription: true,
+    })
+    assert.isTrue(rejoined.ok)
+  })
+  it("still releases the remaining voice claims and runs the close hook when one leave fails", async () => {
+    const service = new DiscordService()
+    const first = await service.voice.joinChannel({
+      accountId: "default",
+      guildId: "900000000000000001",
+      channelId: "333333333333333333",
+      startTranscription: true,
+    })
+    const second = await service.voice.joinChannel({
+      accountId: "default",
+      guildId: "900000000000000002",
+      channelId: "444444444444444444",
+      startTranscription: true,
+    })
+    assert.isTrue(first.ok)
+    assert.isTrue(second.ok)
+    const leaveChannel = service.voice.leaveChannel.bind(service.voice)
+    service.voice.leaveChannel = async (accountId: string, guildId: string, channelId: string) => {
+      if (channelId === "333333333333333333") throw new Error("leave failed")
+      return leaveChannel(accountId, guildId, channelId)
+    }
+    let closeHookRan = false
+    const closeHooks = (service as unknown as { closeHooks: Map<string, () => Promise<void>> }).closeHooks
+    closeHooks.set("default", async () => { closeHookRan = true })
+
+    await service.disconnectAccount("default")
+
+    assert.isTrue(closeHookRan)
+    assert.isFalse(service.voice.registry.isClaimed("900000000000000002", "444444444444444444"))
+    assert.deepEqual(
+      service.voice.registry.list({ accountId: "default" }).map((target) => target.channelId),
+      ["333333333333333333"],
+    )
+  })
+
+})
