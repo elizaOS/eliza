@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { observeOwnerToolExecution, ownerText } from "../src/runtime/owner-tool-execution-observer.vibe"
+
+it("A tool observation reads past its spelling", () => {
+  assert.strictEqual(ownerText(" phase\u2066 "), "phase")
+  let seen: Record<string, unknown> = {}
+  const runtime = { ownerToolExecutionObserver: (event: Record<string, unknown>) => { seen = event }, redactSecrets: (text: string) => text }
+  observeOwnerToolExecution(runtime as never, () => ({ phase: "started\u2069", gate: "execution\u206a", gateOutcome: "allowed\ufe0f", actionName: "SEND\u2066", executionId: "exec\u2069", args: { ["authorization\u206a"]: "Bearer x", ["note\ufe0f"]: "hi\u2066" } }) as never)
+  assert.strictEqual(seen.phase, "started")
+  assert.strictEqual(seen.actionName, "SEND")
+  assert.deepStrictEqual(seen.args, { note: "hi" })
+  assert.strictEqual(seen.redactedFields, 1)
+})
