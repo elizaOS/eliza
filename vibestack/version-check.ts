@@ -242,8 +242,10 @@ export function readVersionCache(cacheFile = defaultVersionCachePath()): Version
   const parsed = readJsonRecord(cacheFile);
   if (!parsed) return undefined;
   const latest = typeof parsed.latest === "string" ? parseSemver(parsed.latest)?.raw : undefined;
-  const checkedAt = typeof parsed.checkedAt === "number" && Number.isFinite(parsed.checkedAt) ? parsed.checkedAt : undefined;
-  const failedAt = typeof parsed.failedAt === "number" && Number.isFinite(parsed.failedAt) ? parsed.failedAt : undefined;
+  const now = Date.now();
+  const stamp = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value <= now ? value : undefined;
+  const checkedAt = stamp(parsed.checkedAt);
+  const failedAt = stamp(parsed.failedAt);
   if (!latest && checkedAt === undefined && failedAt === undefined) return undefined;
   return {
     ...(latest ? { latest } : {}),
