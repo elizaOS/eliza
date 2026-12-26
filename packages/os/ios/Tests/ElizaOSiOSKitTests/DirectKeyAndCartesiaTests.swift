@@ -335,6 +335,18 @@ final class DirectKeyAndCartesiaTests: XCTestCase {
                 XCTAssertEqual((error as? URLError)?.code, .badURL)
             }
         }
+        let prefixed = try ElizaCloudAgentProxy(
+            baseURL: XCTUnwrap(URL(string: "https://first.example.test/agent/")),
+            session: session
+        )
+        for escaping in ["../status", "/../status", "turns/../../status", "%2e%2e/status", "%2e%2e%2fstatus", "..%2fstatus", "%2e%2e%5cstatus"] {
+            do {
+                _ = try await prefixed.forward(.init(path: escaping))
+                XCTFail("A route escaping the base path was accepted: \(escaping)")
+            } catch {
+                XCTAssertEqual((error as? URLError)?.code, .badURL)
+            }
+        }
         let same = try await first.forward(.init(path: "/redirect-within"))
         let blocked = try await first.forward(.init(
             path: "/redirect-outside",

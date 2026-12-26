@@ -81,7 +81,14 @@ private final class ElizaAgentOrigin: NSObject, URLSessionTaskDelegate {
 
     func url(for path: String) -> URL? {
         guard let route = URLComponents(string: path),
-              route.scheme == nil, route.host == nil, route.fragment == nil, !path.hasPrefix("//") else {
+              route.scheme == nil, route.host == nil, route.fragment == nil, !path.hasPrefix("//"),
+              !route.percentEncodedPath
+                  .replacingOccurrences(of: "%2f", with: "/", options: .caseInsensitive)
+                  .replacingOccurrences(of: "%5c", with: "/", options: .caseInsensitive)
+                  .split(separator: "/").contains(where: { segment in
+                  let decoded = segment.replacingOccurrences(of: "%2e", with: ".", options: .caseInsensitive)
+                  return decoded == "." || decoded == ".."
+              }) else {
             return nil
         }
         let basePath = base.percentEncodedPath
