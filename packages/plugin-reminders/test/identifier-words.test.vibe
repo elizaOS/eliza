@@ -1,0 +1,156 @@
+// spec/reminders/index.md, "A reminder is imported only into the matching owner without replacing a current row"; spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"
+import { assert, describe, it } from "@effect/vitest"
+import { TestClock } from "effect/testing"
+import { readReminderIdentifierWord } from "../src/identifier-words.vibe"
+import { importReminder, overdueReminders, reminderRecordsStore } from "../src/index.vibe"
+import { remindersRoutes } from "../src/agent.vibe"
+import { createItem, createList, deleteItem, deleteList, emptyReminders, updateItem, updateList, withDefaultList } from "../src/document.vibe"
+import { remindersBook } from "../src/follow.vibe"
+import { remindersStore } from "../src/store.vibe"
+
+module node {
+  import { mkdtempSync } from "node:fs"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+  /** @throws {never} */
+  export function scratch(): string {
+    return mkdtempSync(join(tmpdir(), "reminders-ids-"))
+  }
+}
+import { scratch } from node
+
+const start = Date.parse("2026-11-30T14:00:00.000Z")
+
+describe("reminder identifier words", () => {
+  it("reads shipped identifiers exactly, case preserved, edge padding folded", () => {
+    for (const value of ["owner-1", "rem-pending", "list-astral", "default", "Owner-A", "rem-task-cron-1"]) {
+      assert.strictEqual(readReminderIdentifierWord(value), value)
+    }
+    assert.strictEqual(readReminderIdentifierWord("  rem-1  "), "rem-1")
+    assert.strictEqual(readReminderIdentifierWord("\trem-1\t"), "rem-1")
+  })
+
+  it("refuses respelled identifiers instead of aliasing a clean one", () => {
+    for (const value of ["rem-1\u200b", "\u00a0rem-1", "rem\u00a01", "rem\u202e1", "rem\u00851", "rem\u00011", "rem\n1", "", "   ", "\u00a0", "\u200b"]) {
+      assert.strictEqual(readReminderIdentifierWord(value), undefined, JSON.stringify(value))
+    }
+    assert.strictEqual(readReminderIdentifierWord(42), undefined)
+    assert.strictEqual(readReminderIdentifierWord(null), undefined)
+    assert.strictEqual(readReminderIdentifierWord(undefined), undefined)
+  })
+
+  it("folds padded list and item identifiers in the document and refuses respelled lookups", () => {
+    const empty = emptyReminders(start)
+    const list = createList(empty, start, { id: " list-home ", name: "Home" })
+    assert.strictEqual(list.value.id, "list-home")
+    const document = list.next ?? empty
+    const item = createItem(document, start, {
+      id: "\trem-milk\t", listId: " list-home ", title: "Buy milk",
+      subtasks: [{ id: " sub-1 ", title: "Oat", done: false }, { id: "sub-2\u200b", title: "Soy", done: false }],
+    })
+    assert.strictEqual(item.value.id, "rem-milk")
+    assert.strictEqual(item.value.listId, "list-home")
+    assert.deepStrictEqual(item.value.subtasks.map((sub) => sub.id), ["sub-1", "sub-2"])
+    const withItem = item.next ?? document
+    const respelledList = createItem(withItem, start, { id: "rem-eggs", listId: "list-home\u200b", title: "Eggs" })
+    assert.strictEqual(respelledList.value.listId, "default")
+    assert.strictEqual(updateItem(withItem, start, " rem-milk ", { flagged: true }).value?.flagged, true)
+    assert.isUndefined(updateItem(withItem, start, "rem-milk\u200b", { flagged: true }).value)
+    assert.isUndefined(deleteItem(withItem, start, "rem-milk\u200b").value)
+    assert.strictEqual(updateList(withItem, start, " list-home ", { name: "House" }).value?.name, "House")
+    assert.isUndefined(updateList(withItem, start, "list-home\u200b", { name: "House" }).value)
+    assert.isUndefined(deleteList(withItem, start, "list-home\u200b", "ReassignItems").value)
+    const folded = withDefaultList([
+      { id: " list-home ", name: "Home", color: "accent", icon: "list", isDefault: false, order: 0, createdAtMs: start, updatedAtMs: start },
+      { id: "list-home", name: "Duplicate", color: "blue", icon: "home", isDefault: false, order: 1, createdAtMs: start, updatedAtMs: start },
+    ], start)
+    assert.deepStrictEqual(folded.map((entry) => entry.id), ["default", "list-home"])
+    assert.strictEqual(folded[1]?.name, "Home")
+  })
+
+  it.effect("imports delivery rows under the clean owner and reminder identifiers only", () => effect {
+    const dir = scratch()
+    const pending = { ownerId: " owner-1 ", reminderId: " rem-pending ", scheduledAt: 1000, escalationAt: 2000, deliveryStatus: "ReminderPending" as const, attempt: 0 }
+    const duplicate = { ...pending, ownerId: "owner-1", reminderId: "rem-pending", escalationAt: 9999 }
+    const respelled = { ...pending, ownerId: "owner-1\u200b", reminderId: "rem-lookalike" }
+    const respelledReminder = { ...pending, ownerId: "owner-1", reminderId: "rem-lookalike\u200b" }
+    const imported = try effect {
+      provide reminderRecordsStore(dir) {
+        return {
+          first: try importReminder(" owner-1 ", pending),
+          duplicate: try importReminder("owner-1", duplicate),
+          respelledOwner: try importReminder("owner-1\u200b", respelled),
+          respelledReminder: try importReminder("owner-1", respelledReminder),
+          blankOwner: try importReminder("   ", { ...pending, ownerId: "   ", reminderId: "rem-blank" }),
+        }
+      }
+    }
+    try TestClock.setTime(2500)
+    const overdue = try effect {
+      provide reminderRecordsStore(dir) {
+        return {
+          clean: (try overdueReminders("owner-1")).map((row) => [row.ownerId, row.reminderId]),
+          padded: (try overdueReminders(" owner-1 ")).map((row) => row.reminderId),
+          respelled: try overdueReminders("owner-1\u200b"),
+          blank: try overdueReminders("   "),
+        }
+      }
+    }
+    try Effect.try(() => assert.deepStrictEqual({ imported, overdue }, {
+      imported: { first: true, duplicate: false, respelledOwner: false, respelledReminder: false, blankOwner: false },
+      overdue: { clean: [["owner-1", "rem-pending"]], padded: ["rem-pending"], respelled: [], blank: [] },
+    }))
+  })
+
+  it.effect("refuses respelled route identifiers and stores padded ones clean", () => effect {
+    const dir = scratch()
+    const book = remindersBook({ store: remindersStore({ stateDirectory: dir, now: () => start }), tasks: () => undefined, timeZone: "America/New_York" })
+    const routes = remindersRoutes(book)
+    const call = async (method: string, path: string, body?: unknown) => {
+      const route = routes.find((candidate) => candidate.method === method && new RegExp(`^${candidate.path.replace(/\{id\}/g, "([^/]+)")}$`).test(path))
+      if (route === undefined) return { status: 404, body: { error: "no_route" } as Record<string, unknown> }
+      const id = new RegExp(`^${route.path.replace(/\{id\}/g, "([^/]+)")}$`).exec(path)?.[1]
+      const answered = await route.handler({
+        parameters: new Map(id === undefined ? [] : [["id", decodeURIComponent(id)]]), query: new Map(), headers: new Map(), body, signal: new AbortController().signal,
+      })
+      return { status: answered.status, body: { ...answered.body } as Record<string, unknown> }
+    }
+    const results = try Effect.promise(async () => {
+      const respelledItem = await call("POST", "/api/reminders/items", { id: "rem-1\u200b", title: "Lookalike" })
+      const paddedItem = await call("POST", "/api/reminders/items", { id: " rem-1 ", title: "Clean" })
+      const respelledList = await call("POST", "/api/reminders/lists", { id: "list-1\u200b", name: "Lookalike" })
+      const paddedList = await call("POST", "/api/reminders/lists", { id: " list-1 ", name: "Clean list" })
+      const patched = await call("PATCH", "/api/reminders/items/%20rem-1%20", { flagged: true })
+      const respelledPatch = await call("PATCH", "/api/reminders/items/rem-1%E2%80%8B", { flagged: false })
+      return {
+        respelledItem: [respelledItem.status, respelledItem.body.error],
+        paddedItem: [paddedItem.status, (paddedItem.body.item as { id?: string } | undefined)?.id],
+        respelledList: [respelledList.status, respelledList.body.error],
+        paddedList: [paddedList.status, (paddedList.body.list as { id?: string } | undefined)?.id],
+        patched: patched.status,
+        respelledPatch: [respelledPatch.status, respelledPatch.body.error],
+      }
+    })
+    try Effect.try(() => assert.deepStrictEqual(results, {
+      respelledItem: [400, "invalid_reminder_id"],
+      paddedItem: [201, "rem-1"],
+      respelledList: [400, "invalid_list_id"],
+      paddedList: [201, "list-1"],
+      patched: 200,
+      respelledPatch: [404, "reminder_not_found"],
+    }))
+  })
+
+  it.effect("reads the deleted-item stash through the same reader", () => effect {
+    const store = remindersStore({ stateDirectory: scratch(), now: () => start })
+    const item = createItem(emptyReminders(start), start, { id: " rem-gone ", title: "Gone" }).value
+    try store.stash(item)
+    const found = {
+      clean: (try store.stashed("rem-gone"))?.title,
+      padded: (try store.stashed(" rem-gone "))?.title,
+      respelled: try store.stashed("rem-gone\u200b"),
+      blank: try store.stashed("   "),
+    }
+    try Effect.try(() => assert.deepStrictEqual(found, { clean: "Gone", padded: "Gone", respelled: undefined, blank: undefined }))
+  })
+})

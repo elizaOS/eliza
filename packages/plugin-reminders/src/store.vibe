@@ -3,6 +3,7 @@ import { Schemas as DeliverySchemas, type ReminderDelivery } from "../gen/remind
 import { importDecision, type ImportDocument } from "../gen/reminders__lists.effect.vibe"
 import { RemindersSnapshot, type ReminderItem } from "@elizaos/plugin-reminders-client"
 import { emptyReminders, withDefaultList, type Changed } from "./document.vibe"
+import { readReminderIdentifierWord } from "./identifier-words.vibe"
 
 module edge {
   import { randomUUID } from "node:crypto"
@@ -90,18 +91,34 @@ export function reminderRecordsStore(stateDirectory: string): Layer.Layer<Remind
 
   return Layer.succeed(ReminderRecords, {
     idsForOwner: (ownerId) => lock.withPermits(1)(effect {
+      const owner = readReminderIdentifierWord(ownerId)
+      if (owner === undefined) return []
       const rows = try loadDeliveries()
-      return rows.filter((row) => row.ownerId === ownerId).map((row) => row.reminderId)
+      return rows.flatMap((row) => {
+        const reminderId = readReminderIdentifierWord(row.reminderId)
+        return readReminderIdentifierWord(row.ownerId) === owner && reminderId !== undefined ? [reminderId] : []
+      })
     }),
     insertMissing: (row) => lock.withPermits(1)(effect {
+      const ownerId = readReminderIdentifierWord(row.ownerId)
+      const reminderId = readReminderIdentifierWord(row.reminderId)
+      if (ownerId === undefined || reminderId === undefined) return false
+      const clean = { ...row, ownerId, reminderId }
       const rows = try loadDeliveries()
-      if (rows.some((existing) => existing.ownerId === row.ownerId && existing.reminderId === row.reminderId)) return false
-      try saveDeliveries([...rows, row])
+      if (rows.some((existing) => readReminderIdentifierWord(existing.ownerId) === ownerId && readReminderIdentifierWord(existing.reminderId) === reminderId)) return false
+      try saveDeliveries([...rows, clean])
       return true
     }),
     pendingForOwner: (ownerId) => lock.withPermits(1)(effect {
+      const owner = readReminderIdentifierWord(ownerId)
+      if (owner === undefined) return []
       const rows = try loadDeliveries()
-      return rows.filter((row) => row.ownerId === ownerId && (row.deliveryStatus === "ReminderPending" || row.deliveryStatus === "ReminderSnoozed"))
+      return rows.flatMap((row) => {
+        const reminderId = readReminderIdentifierWord(row.reminderId)
+        return readReminderIdentifierWord(row.ownerId) === owner && reminderId !== undefined
+          && (row.deliveryStatus === "ReminderPending" || row.deliveryStatus === "ReminderSnoozed")
+          ? [{ ...row, ownerId: owner, reminderId }] : []
+      })
     }),
   })
 }
@@ -178,8 +195,9 @@ export function remindersStore(options: RemindersStoreOptions): RemindersStore {
   }
 
   function stash(item: ReminderItem): void {
-    deleted.delete(item.id)
-    deleted.set(item.id, item)
+    const id = readReminderIdentifierWord(item.id) ?? item.id
+    deleted.delete(id)
+    deleted.set(id, item)
     for (const id of [...deleted.keys()].slice(0, Math.max(0, deleted.size - stashLimit))) deleted.delete(id)
   }
 
@@ -202,6 +220,6 @@ export function remindersStore(options: RemindersStoreOptions): RemindersStore {
     read: () => lock.withPermits(1)(load()),
     change: (work) => lock.withPermits(1)(change(work)),
     stash: (item) => sync(() => stash(item)),
-    stashed: (id) => sync(() => deleted.get(id)),
+    stashed: (id) => sync(() => { const clean = readReminderIdentifierWord(id); return clean === undefined ? undefined : deleted.get(clean) }),
   }
 }
