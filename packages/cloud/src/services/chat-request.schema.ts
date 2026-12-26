@@ -88,5 +88,12 @@ export const ChatRequest = Schema.Struct({
   frequency_penalty: Schema.optionalKey(penalty),
   presence_penalty: Schema.optionalKey(penalty),
   prompt_cache_key: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024))),
-});
+}).check(Schema.makeFilter((request) => {
+  const announced = request.messages.flatMap((message) =>
+    message.role === "assistant" ? (message.tool_calls ?? []).map((call) => call.id) : []);
+  const answered = request.messages.flatMap((message) =>
+    message.role === "tool" ? [message.tool_call_id] : []);
+  return new Set(announced).size === announced.length &&
+    new Set(answered).size === answered.length;
+}));
 export type ChatRequest = typeof ChatRequest.Type;
