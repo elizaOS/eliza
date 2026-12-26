@@ -1,0 +1,58 @@
+// spec/goals/index.md, "Story: Review my goals and check-in history"; spec/goals/index.md, "Only the owner's goals are returned in the selected status group"; spec/goals/index.md, "A goal's history is scoped to the exact owner and goal identifier"
+import { assert, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { createMemoryGoalCache, goalRecordId, goalRecordText, runtimeGoalDirectory } from "../src/store.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(goalRecordText("\u200b"), undefined)
+  assert.strictEqual(goalRecordText("\u2800"), undefined)
+  assert.strictEqual(goalRecordText("\uFFFC"), undefined)
+  assert.strictEqual(goalRecordText("\u{16FE4}"), undefined)
+  assert.strictEqual(goalRecordText("\u11A7"), undefined)
+  assert.strictEqual(goalRecordText("\u11FF"), undefined)
+  assert.strictEqual(goalRecordText("\u0301"), undefined)
+  assert.strictEqual(goalRecordText("\uFFFF"), undefined)
+  assert.strictEqual(goalRecordText("\uD800"), undefined)
+  assert.strictEqual(goalRecordText("\uE000"), undefined)
+  assert.strictEqual(goalRecordText("\u0378"), undefined)
+  assert.strictEqual(goalRecordText("e\u0301"), "e\u0301")
+  assert.strictEqual(goalRecordText("report\u200b"), "report")
+  assert.strictEqual(goalRecordText("Ana \u0301"), "Ana")
+  assert.strictEqual(goalRecordText("status"), "status")
+  assert.strictEqual(goalRecordText("class"), "class")
+  assert.strictEqual(goalRecordText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(goalRecordText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(goalRecordText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("record no check-in with blank-rendering review text", () => {
+  assert.strictEqual(goalRecordText("Ran 5k"), "Ran 5k")
+  assert.strictEqual(goalRecordText("\u200bRan 5k"), "Ran 5k")
+  assert.strictEqual(goalRecordText("\u200b"), undefined)
+  assert.strictEqual(goalRecordId("goal-1"), "goal-1")
+  assert.strictEqual(goalRecordId("goal\u200b-1"), undefined)
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(goalRecordText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(goalRecordText("hello \u{E0100}"), "hello")
+  assert.strictEqual(goalRecordText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(goalRecordText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(goalRecordText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(goalRecordText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(goalRecordText("\u180B"), undefined)
+  assert.strictEqual(goalRecordText("\u034F"), undefined)
+})
+
+it("recordCheckin refuses a blank-rendering owner or goal id", async () => {
+  const directory = await Effect.runPromise(runtimeGoalDirectory(createMemoryGoalCache()) as never) as {
+    recordCheckin: (entry: unknown) => never
+    checkinsForOwner: (ownerId: string, goalId: string) => never
+  }
+  const record = (entry: unknown) => Effect.runPromise(directory.recordCheckin(entry) as never)
+  assert.strictEqual(await record({ reviewOwner: "\u200b", reviewGoal: "goal-1", reviewText: "Ran 5k", recordedAt: 1 }), false)
+  assert.strictEqual(await record({ reviewOwner: "owner-1", reviewGoal: "\u2800", reviewText: "Ran 5k", recordedAt: 1 }), false)
+  assert.strictEqual(await record({ reviewOwner: "owner-1", reviewGoal: "goal-1", reviewText: "Ran 5k", recordedAt: 1 }), true)
+  const entries = await Effect.runPromise(directory.checkinsForOwner("owner-1", "goal-1") as never) as unknown[]
+  assert.strictEqual(entries.length, 1)
+})
