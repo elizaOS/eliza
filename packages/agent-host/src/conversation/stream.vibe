@@ -162,10 +162,22 @@ module node {
     const encoder = new TextEncoder()
     const left = new AbortController()
     let controller: ReadableStreamDefaultController<Uint8Array> | undefined
+    let closed = false
+    const onAbort = () => {
+      wire.leave()
+      closeStream()
+    }
+    const closeStream = () => {
+      if (closed) return
+      closed = true
+      incoming.removeEventListener("abort", onAbort)
+      try { controller?.close() } catch {}
+    }
     const wire = new ReplyWire({
       write: (frame) => {
+        if (closed) return
         controller?.enqueue(encoder.encode(`data: ${JSON.stringify(frame)}\n\n`))
-        if (wire.ended) controller?.close()
+        if (wire.ended) closeStream()
       },
       abortTurn: () => left.abort(),
     })
@@ -187,14 +199,22 @@ module node {
     const body = new ReadableStream<Uint8Array>({
       start(given) {
         controller = given
+        if (incoming.aborted) {
+          left.abort()
+          closeStream()
+          return
+        }
         wire.admit(admitted.verdict)
       },
       pull() { wire.flushed() },
-      cancel() { wire.leave() },
+      cancel() {
+        closed = true
+        incoming.removeEventListener("abort", onAbort)
+        wire.leave()
+      },
     }, { highWaterMark: 0 })
-    if (incoming.aborted) wire.leave()
-    else incoming.addEventListener("abort", () => { wire.leave() }, { once: true })
-    void admitted.run(writer, left.signal).then(settle, (error: unknown) => {
+    if (!incoming.aborted) incoming.addEventListener("abort", onAbort, { once: true })
+    void Promise.resolve().then(() => admitted.run(writer, left.signal)).then(settle, (error: unknown) => {
       if (!left.signal.aborted) logger.warn({ src: "agent", error: String(error) }, "A streamed turn failed")
       settle(serverFailure)
     })

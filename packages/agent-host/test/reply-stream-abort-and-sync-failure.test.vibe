@@ -1,0 +1,119 @@
+// spec/agent/conversation/replyStream.md, "Every stream that is not dropped ends with exactly one done or error frame, after which nothing is written"; spec/agent/conversation/replyStream.md, "A client that leaves aborts the turn it streams, and nothing more is written to it"
+import { assert, it } from "@effect/vitest"
+
+module node {
+  import { streamRoutes, type AdmittedStream } from "../src/conversation/stream.vibe"
+
+  async function callStream(admitted: AdmittedStream, signal: AbortSignal): Promise<Response> {
+    const [route] = streamRoutes(async () => admitted)
+    const out = await route.handler({
+      parameters: new Map([["id", "conv-1"]]),
+      query: new Map(),
+      headers: new Map(),
+      body: { text: "hi" },
+      signal,
+    })
+    if (!(out instanceof Response)) throw new Error(`Expected Response, got status ${out.status}`)
+    return out
+  }
+
+  async function readWithTimeout(response: Response, timeoutMs: number): Promise<{ readonly done: boolean; readonly text: string }> {
+    const reader = response.body?.getReader()
+    if (reader === undefined) return { done: true, text: "" }
+    const decoder = new TextDecoder()
+    let out = ""
+    const readAll = (async () => {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) return { done: true, text: out }
+        out += decoder.decode(value, { stream: true })
+      }
+    })()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timedOut = new Promise<{ readonly done: boolean; readonly text: string }>((resolve) => {
+      timer = setTimeout(() => {
+        void reader.cancel().catch(() => undefined)
+        resolve({ done: false, text: out })
+      }, timeoutMs)
+    })
+    try {
+      return await Promise.race([readAll, timedOut])
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+    }
+  }
+
+  export async function runPreAbortedStreamCheck() {
+    const incoming = new AbortController()
+    incoming.abort()
+    let runAborted = false
+    const admitted: AdmittedStream = {
+      kind: "admitted",
+      verdict: { tag: "Owner", turn: 1 },
+      run: async (_writer, left) => {
+        runAborted = left.aborted
+        return { type: "error", code: "ABORTED", message: "aborted" }
+      },
+    }
+    const response = await callStream(admitted, incoming.signal)
+    const read = await readWithTimeout(response, 300)
+    return { done: read.done, text: read.text, runAborted }
+  }
+
+  export async function runMidStreamAbortCheck() {
+    const incoming = new AbortController()
+    let turnLeft = false
+    const admitted: AdmittedStream = {
+      kind: "admitted",
+      verdict: { tag: "Owner", turn: 1 },
+      run: (writer, left) => new Promise((resolve) => {
+        writer.append("hello ")
+        left.addEventListener("abort", () => {
+          turnLeft = true
+          resolve({ type: "error", code: "ABORTED", message: "aborted" })
+        }, { once: true })
+        setTimeout(() => incoming.abort(), 30)
+      }),
+    }
+    const response = await callStream(admitted, incoming.signal)
+    const read = await readWithTimeout(response, 400)
+    return { done: read.done, text: read.text, turnLeft }
+  }
+
+  export async function runSyncThrowStreamCheck() {
+    const incoming = new AbortController()
+    const admitted: AdmittedStream = {
+      kind: "admitted",
+      verdict: { tag: "Owner", turn: 1 },
+      run: () => {
+        throw new Error("synchronous turn failure")
+      },
+    }
+    const response = await callStream(admitted, incoming.signal)
+    const read = await readWithTimeout(response, 400)
+    return { done: read.done, text: read.text }
+  }
+}
+
+import { runMidStreamAbortCheck, runPreAbortedStreamCheck, runSyncThrowStreamCheck } from node
+
+it.effect('writeReplyStream closes the ReadableStream when incoming aborts before or during streaming (spec/agent/conversation/replyStream.md, "A client that leaves aborts the turn it streams, and nothing more is written to it")', effect () => {
+  const pre = try Effect.promise(() => runPreAbortedStreamCheck())
+  const mid = try Effect.promise(() => runMidStreamAbortCheck())
+  try Effect.try(() => {
+    assert.strictEqual(pre.done, true, "pre-aborted reply stream must close instead of hanging")
+    assert.strictEqual(pre.runAborted, true)
+    assert.strictEqual(pre.text, "")
+    assert.strictEqual(mid.done, true, "mid-stream abort must close the ReadableStream instead of hanging")
+    assert.strictEqual(mid.turnLeft, true)
+  })
+})
+
+it.effect('writeReplyStream converts synchronous admitted.run throws into an error frame and closes the stream (spec/agent/conversation/replyStream.md, "Every stream that is not dropped ends with exactly one done or error frame, after which nothing is written")', effect () => {
+  const res = try Effect.promise(() => runSyncThrowStreamCheck())
+  try Effect.try(() => {
+    assert.strictEqual(res.done, true, "sync-throwing turn must close stream with error frame")
+    assert.include(res.text, '"type":"error"')
+    assert.include(res.text, '"code":"SERVER_ERROR"')
+  })
+})
