@@ -164,6 +164,9 @@ function parseHeaderFlags(rawHeaders: readonly string[]): Record<string, string>
     const key = raw.slice(0, colon).trim();
     const val = raw.slice(colon + 1).trim();
     if (!key) throw new Error("Invalid --header flag: header name cannot be empty");
+    for (const existing of Object.keys(out)) {
+      if (existing.toLowerCase() === key.toLowerCase()) delete out[existing];
+    }
     out[key] = val;
   }
   return out;
