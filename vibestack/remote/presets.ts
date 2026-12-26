@@ -222,7 +222,7 @@ export function detectTargetPresets(root: string): RemoteProject {
           .sort(([a], [b]) => a.localeCompare(b))
           .map(([relDir, info]) => {
             const syncCmd = info.hasLock ? "uv sync --frozen" : "uv sync";
-            return relDir ? `(cd ${JSON.stringify(relDir)} && ${syncCmd})` : syncCmd;
+            return relDir ? `(cd "${relDir.replace(/(["$`\\])/g, "\\$1")}" && ${syncCmd})` : syncCmd;
           });
       } else {
         setup = [hasUvLock ? "uv sync --frozen" : "uv sync"];
