@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { actionNameKey } from "../src/conversation/reply-text.vibe"
+
+it("The functions prefix is stripped in any casing", () => {
+  assert.strictEqual(actionNameKey("Functions.search"), actionNameKey("search"))
+  assert.strictEqual(actionNameKey("FUNCTIONS.search"), "SEARCH")
+})
