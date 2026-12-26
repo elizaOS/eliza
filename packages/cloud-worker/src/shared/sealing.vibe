@@ -52,13 +52,21 @@ export effect function seal(purpose: SealPurpose, plaintext: string): string!(Se
   return ["v1", currentKeyId, sealed.iv, sealed.tag, sealed.data].join(".")
 }
 
+export function parseSealedValue(sealed: string): { keyId: string; iv: string; tag: string; data: string } | undefined {
+  const parts = sealed.split(".")
+  if (parts.length !== 5) return undefined
+  const [version, keyId, iv, tag, data] = parts
+  if (version !== "v1" || !keyId || !iv || !tag || data === undefined) return undefined
+  return { keyId, iv, tag, data }
+}
+
 export effect function unseal(purpose: SealPurpose, sealed: string): string!(SecretMissing | SealingFailed)!Deployment {
   const deployment = try Deployment
-  const [version, keyId, iv, tag, data] = sealed.split(".")
-  const entry = deployment.settings.sealing.keys.find((key) => key.keyId === keyId)
-  if (version !== "v1" || entry === undefined || iv === undefined || tag === undefined || data === undefined) {
+  const parsed = parseSealedValue(sealed)
+  const entry = parsed === undefined ? undefined : deployment.settings.sealing.keys.find((key) => key.keyId === parsed.keyId)
+  if (parsed === undefined || entry === undefined) {
     throw new SealingFailed({ purpose, cause: "not a sealed value of this deployment" })
   }
   const key = try deployment.secret(entry.env)
-  return try Effect.try({ try: () => unsealWith(key, purpose, iv, tag, data), catch: (cause) => new SealingFailed({ purpose, cause }) })
+  return try Effect.try({ try: () => unsealWith(key, purpose, parsed.iv, parsed.tag, parsed.data), catch: (cause) => new SealingFailed({ purpose, cause }) })
 }
