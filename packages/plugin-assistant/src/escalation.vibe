@@ -15,7 +15,7 @@ const isChannelName = (name: unknown): name is ChannelName => typeof name === "s
 
 const EscalationRecord = Schema.Struct({
   inAppAfter: Schema.Array(Schema.Number), pushAfter: Schema.Array(Schema.Number), quiet: Schemas.QuietHours,
-  quietZone: Schema.String, firedAt: Schema.NullOr(Schema.Number),
+  quietZone: Schema.String, firedAt: Schema.NullOr(Schema.Number), planVersion: Schema.optionalKey(Schema.Number),
 })
 type EscalationRecord = typeof EscalationRecord.Type
 const decodeRecord = Schema.decodeUnknownOption(EscalationRecord)
@@ -67,7 +67,9 @@ export effect function changeEscalation(task: TaskRow, request: ReminderEscalati
     quietGiven: quietHours !== undefined,
   })
   const zone = quietHours === undefined ? before?.quietZone ?? clock : clock
-  try writeRecord(recordKey(task.taskId), { ...plan, quietZone: zone, firedAt: before?.firedAt ?? null } satisfies EscalationRecord)
+  const stepsChanged = before === undefined || before.inAppAfter.join(",") !== plan.inAppAfter.join(",") || before.pushAfter.join(",") !== plan.pushAfter.join(",")
+  const planVersion = stepsChanged ? (before?.planVersion ?? 0) + 1 : before?.planVersion
+  try writeRecord(recordKey(task.taskId), { ...plan, quietZone: zone, firedAt: before?.firedAt ?? null, ...(planVersion === undefined ? {} : { planVersion }) } satisfies EscalationRecord)
   const receipt = appliedReceipt({ operation: "reminder.escalate", kind: "reminder", id: task.taskId, key: `reminder:escalate:${messageId}`, at })
   return attributed([{ actionName: "OWNER_REMINDERS", success: true, receipts: [receipt] }], `reminder:${task.taskId}`, {
     done: `Updated reminder plan for "${title}": ${describePlan(plan, zone)}.`,
@@ -141,14 +143,14 @@ export effect function scheduleEscalation(task: TaskRow) {
     try scheduler.create({
       kind: escalationKind, ownerVisible: false, promptInstructions: task.promptInstructions,
       trigger: { kind: "once", atIso: new Date(firedAt + minutes * 60_000).toISOString() } as const,
-      metadata: { reminderTaskId: task.taskId, channel, firedAt, roomId: task.metadata.roomId ?? null },
+      metadata: { reminderTaskId: task.taskId, channel, firedAt, planVersion: record.planVersion ?? 0, roomId: task.metadata.roomId ?? null },
       idempotencyKey: `reminder-escalation:${task.taskId}:${firedAt}:${channel}:${minutes}`,
     })
   }
 }
 
 export effect function deliverEscalation(task: TaskRow) {
-  const { reminderTaskId, firedAt, channel, roomId } = task.metadata
+  const { reminderTaskId, firedAt, channel, roomId, planVersion } = task.metadata
   if (typeof reminderTaskId !== "string" || typeof firedAt !== "number" || !isChannelName(channel)) {
     return { kind: "undeliverable", error: "The escalation names no reminder firing" } satisfies DeliveryAnswer
   }
@@ -157,7 +159,7 @@ export effect function deliverEscalation(task: TaskRow) {
   const now = try (try Facts).now()
   const clock = try ownerClockAt(now)
   const zone = record === undefined || record.quietZone === "" ? clock : record.quietZone
-  const unanswered = record !== undefined && record.firedAt === firedAt && reminder?.status === "Fired"
+  const unanswered = record !== undefined && record.firedAt === firedAt && reminder?.status === "Fired" && (typeof planVersion === "number" ? planVersion : 0) === (record.planVersion ?? 0)
   const outcome = escalationOutcome(channels[channel], record?.quiet ?? noQuiet, localMinutes(now, zone) % 1440, unanswered)
   if (outcome !== "NudgeSent") return { kind: "delivered" } satisfies DeliveryAnswer
   const body = `${task.promptInstructions.trim()} still needs your attention`
