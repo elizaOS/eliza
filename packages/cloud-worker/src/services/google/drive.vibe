@@ -13,6 +13,7 @@ import {
   workspaceExportMaxBytes
 } from "../../../gen/cloud__services__google__drive.effect.vibe"
 import { refused } from "../../http/refusal.vibe"
+import { recheckAccess, signed } from "../../http/request-auth.vibe"
 import { json, jsonBody, owner as ownerOf, type Route, type RouteContext } from "../../http/routes.vibe"
 import { seal, unseal } from "../../shared/sealing.vibe"
 import {
@@ -319,10 +320,21 @@ effect function resolveGrant(
   return { caller, grant, link }
 }
 
+effect function requireLiveDriveGrant(
+  context: RouteContext,
+  activeGrant: { readonly connectionId: string; readonly linkedAt: number | null },
+  capability: "google.drive.read" | "google.drive.write"
+) {
+  const caller = signed(context.caller)
+  if (caller === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
+  try recheckAccess(context.request.headers.authorization, caller, capability === "google.drive.read" ? "MailAccess" : "SignedSession")
+  try requireActiveDriveGrant(activeGrant, capability)
+}
+
 effect function aboutRoute(context: RouteContext) {
   const { grant } = try resolveGrant(context, "google.drive.read")
   const raw = try asRecord(try driveJson(grant.accessToken, "GET", `/drive/v3/about?${new URLSearchParams({ fields: aboutFields })}`))
-  try requireActiveDriveGrant(grant, "google.drive.read")
+  try requireLiveDriveGrant(context, grant, "google.drive.read")
   return json({
     user: raw.user ?? null,
     storageQuota: raw.storageQuota ?? null,
@@ -341,7 +353,7 @@ effect function drivesRoute(context: RouteContext) {
   const raw = try asRecord(try driveJson(grant.accessToken, "GET", `/drive/v3/drives?${params}`))
   const drives = try asArray(raw.drives)
   const nextPageToken = try assertListPageReply(pageToken, typeof raw.nextPageToken === "string" ? raw.nextPageToken : undefined, drives.length, pageSize)
-  try requireActiveDriveGrant(grant, "google.drive.read")
+  try requireLiveDriveGrant(context, grant, "google.drive.read")
   return json({ drives, nextPageToken })
 }
 
@@ -382,7 +394,7 @@ effect function listFilesRoute(context: RouteContext) {
   const raw = try asRecord(try driveJson(grant.accessToken, "GET", `/drive/v3/files?${params}`))
   const files = try asArray(raw.files)
   const nextPageToken = try assertListPageReply(pageToken, typeof raw.nextPageToken === "string" ? raw.nextPageToken : undefined, files.length, pageSize)
-  try requireActiveDriveGrant(grant, "google.drive.read")
+  try requireLiveDriveGrant(context, grant, "google.drive.read")
   return json({ files, nextPageToken, incompleteSearch: raw.incompleteSearch === true })
 }
 
@@ -391,7 +403,7 @@ effect function getFileRoute(context: RouteContext) {
   const { grant } = try resolveGrant(context, "google.drive.read")
   const params = new URLSearchParams({ supportsAllDrives: "true", fields: fileFields })
   const file = try asRecord(try driveJson(grant.accessToken, "GET", `/drive/v3/files/${fileId}?${params}`))
-  try requireActiveDriveGrant(grant, "google.drive.read")
+  try requireLiveDriveGrant(context, grant, "google.drive.read")
   return json({ file })
 }
 
@@ -411,7 +423,7 @@ effect function contentRoute(context: RouteContext) {
   if (acknowledgeAbuse) params.set("acknowledgeAbuse", "true")
   const downloaded = try driveBinary(grant.accessToken, `/drive/v3/files/${fileId}?${params}`, { maxBytes, range })
   try assertPreviewBytes(previewKind, downloaded.bytes.byteLength)
-  try requireActiveDriveGrant(grant, "google.drive.read")
+  try requireLiveDriveGrant(context, grant, "google.drive.read")
   const digest = bytesDigest(downloaded.bytes)
   const partial = downloaded.status === 206 || range !== undefined
   const bounds = parseContentRangeTotal(downloaded.contentRange, digest.size)
@@ -444,7 +456,7 @@ effect function exportRoute(context: RouteContext) {
     throw failure
   }
   try assertExportPair(sourceMime, targetMime, exported.bytes.byteLength)
-  try requireActiveDriveGrant(grant, "google.drive.read")
+  try requireLiveDriveGrant(context, grant, "google.drive.read")
   const digest = bytesDigest(exported.bytes)
   return json({
     fileId,
@@ -487,7 +499,7 @@ effect function downloadLroRoute(context: RouteContext) {
   const downloadUri = typeof responseObj.downloadUri === "string" ? responseObj.downloadUri : undefined
   if (downloadUri === undefined || downloadUri === "") throw refused("ProviderInvalidResponse")
   const fetched = try driveFetchTrustedBytes(downloadUri, { maxBytes: maxBinaryDownloadBytes, accessToken: grant.accessToken })
-  try requireActiveDriveGrant(grant, "google.drive.read")
+  try requireLiveDriveGrant(context, grant, "google.drive.read")
   const digest = bytesDigest(fetched.bytes)
   return json({
     fileId,
@@ -521,7 +533,7 @@ effect function createFileRoute(context: RouteContext) {
   }
   const params = new URLSearchParams({ supportsAllDrives: "true", fields: fileFields })
   const file = try asRecord(try driveJson(grant.accessToken, "POST", `/drive/v3/files?${params}`, { body: payload, idempotentOrRead: false }))
-  try requireActiveDriveGrant(grant, "google.drive.write")
+  try requireLiveDriveGrant(context, grant, "google.drive.write")
   return json({ file })
 }
 
@@ -541,7 +553,7 @@ effect function uploadFileRoute(context: RouteContext) {
   }
   const params = new URLSearchParams({ uploadType: "multipart", supportsAllDrives: "true", fields: fileFields })
   const file = try asRecord(try driveMultipartUpload(grant.accessToken, "POST", `/upload/drive/v3/files?${params}`, metadata, mimeType, bytes, false))
-  try requireActiveDriveGrant(grant, "google.drive.write")
+  try requireLiveDriveGrant(context, grant, "google.drive.write")
   return json({ file })
 }
 
@@ -560,7 +572,7 @@ effect function startUploadSessionRoute(context: RouteContext) {
   const uploadPath = targetFileId !== undefined ? `/upload/drive/v3/files/${targetFileId}?${params}` : `/upload/drive/v3/files?${params}`
   const method = targetFileId !== undefined ? "PATCH" : "POST"
   const sessionUri = try driveResumableStart(grant.accessToken, method, uploadPath, metadata, mimeType, body.totalBytes)
-  try requireActiveDriveGrant(grant, "google.drive.write")
+  try requireLiveDriveGrant(context, grant, "google.drive.write")
   const sessionToken = seal("provider-secret", JSON.stringify({
     sessionUri,
     totalBytes: body.totalBytes,
@@ -602,7 +614,7 @@ effect function uploadChunkRoute(context: RouteContext) {
     chunk,
     probe
   })
-  try requireActiveDriveGrant(grant, "google.drive.write")
+  try requireLiveDriveGrant(context, grant, "google.drive.write")
   if (reply.complete) return json({ complete: true, uploadedBytes: session.totalBytes, file: reply.file })
   return json({ complete: false, uploadedBytes: reply.uploadedBytes })
 }
@@ -625,7 +637,7 @@ effect function updateFileRoute(context: RouteContext) {
     ...(folderColorRgb === undefined ? {} : { folderColorRgb })
   }
   const file = try asRecord(try driveJson(grant.accessToken, "PATCH", `/drive/v3/files/${fileId}?${params}`, { body: payload, idempotentOrRead: false }))
-  try requireActiveDriveGrant(grant, "google.drive.write")
+  try requireLiveDriveGrant(context, grant, "google.drive.write")
   return json({ file })
 }
 
@@ -645,7 +657,7 @@ effect function updateFileContentRoute(context: RouteContext) {
   }
   const params = new URLSearchParams({ uploadType: "multipart", supportsAllDrives: "true", fields: fileFields })
   const file = try asRecord(try driveMultipartUpload(grant.accessToken, "PATCH", `/upload/drive/v3/files/${fileId}?${params}`, { mimeType }, mimeType, bytes, expectedRevision !== undefined))
-  try requireActiveDriveGrant(grant, "google.drive.write")
+  try requireLiveDriveGrant(context, grant, "google.drive.write")
   return json({ file })
 }
 
@@ -662,7 +674,7 @@ effect function copyFileRoute(context: RouteContext) {
   }
   const params = new URLSearchParams({ supportsAllDrives: "true", fields: fileFields })
   const file = try asRecord(try driveJson(grant.accessToken, "POST", `/drive/v3/files/${fileId}/copy?${params}`, { body: payload, idempotentOrRead: false }))
-  try requireActiveDriveGrant(grant, "google.drive.write")
+  try requireLiveDriveGrant(context, grant, "google.drive.write")
   return json({ file })
 }
 
@@ -683,7 +695,7 @@ effect function deleteFileRoute(context: RouteContext) {
     ownerConfirmed
   })
   try driveJson(grant.accessToken, "DELETE", `/drive/v3/files/${fileId}?supportsAllDrives=true`, { idempotentOrRead: true })
-  try requireActiveDriveGrant(grant, "google.drive.write")
+  try requireLiveDriveGrant(context, grant, "google.drive.write")
   return json({ ok: true, fileId })
 }
 
@@ -707,7 +719,7 @@ effect function emptyTrashRoute(context: RouteContext) {
   if (driveId !== undefined) params.set("driveId", driveId)
   const query = params.toString() === "" ? "" : `?${params}`
   try driveJson(grant.accessToken, "DELETE", `/drive/v3/files/trash${query}`, { idempotentOrRead: true })
-  try requireActiveDriveGrant(grant, "google.drive.write")
+  try requireLiveDriveGrant(context, grant, "google.drive.write")
   return json({ ok: true, driveId: driveId ?? null })
 }
 
@@ -724,7 +736,7 @@ effect function listPermissionsRoute(context: RouteContext) {
   const raw = try asRecord(try driveJson(grant.accessToken, "GET", `/drive/v3/files/${fileId}/permissions?${params}`))
   const permissions = try asArray(raw.permissions)
   const nextPageToken = try assertListPageReply(pageToken, typeof raw.nextPageToken === "string" ? raw.nextPageToken : undefined, permissions.length, pageSize)
-  try requireActiveDriveGrant(grant, "google.drive.read")
+  try requireLiveDriveGrant(context, grant, "google.drive.read")
   return json({ permissions, nextPageToken })
 }
 
@@ -752,7 +764,7 @@ effect function createPermissionRoute(context: RouteContext) {
     ...(body.domain === undefined ? {} : { domain: body.domain })
   }
   const permission = try asRecord(try driveJson(grant.accessToken, "POST", `/drive/v3/files/${fileId}/permissions?${params}`, { body: payload, idempotentOrRead: false }))
-  try requireActiveDriveGrant(grant, "google.drive.write")
+  try requireLiveDriveGrant(context, grant, "google.drive.write")
   return json({ permission })
 }
 
@@ -777,7 +789,7 @@ effect function updatePermissionRoute(context: RouteContext) {
     ownerConfirmed: body.ownerConfirmed
   })
   const permission = try asRecord(try driveJson(grant.accessToken, "PATCH", `/drive/v3/files/${fileId}/permissions/${permissionId}?${params}`, { body: { role: body.role }, idempotentOrRead: false }))
-  try requireActiveDriveGrant(grant, "google.drive.write")
+  try requireLiveDriveGrant(context, grant, "google.drive.write")
   return json({ permission })
 }
 
@@ -786,7 +798,7 @@ effect function deletePermissionRoute(context: RouteContext) {
   const permissionId = try assertDriveId(context.params.permissionId)
   const { grant } = try resolveGrant(context, "google.drive.write")
   try driveJson(grant.accessToken, "DELETE", `/drive/v3/files/${fileId}/permissions/${permissionId}?supportsAllDrives=true`, { idempotentOrRead: true })
-  try requireActiveDriveGrant(grant, "google.drive.write")
+  try requireLiveDriveGrant(context, grant, "google.drive.write")
   return json({ ok: true, permissionId })
 }
 
@@ -799,7 +811,7 @@ effect function listAccessProposalsRoute(context: RouteContext) {
   const raw = try asRecord(try driveJson(grant.accessToken, "GET", `/drive/v3/files/${fileId}/accessproposals?${params}`))
   const accessProposals = try asArray(raw.accessProposals)
   const nextPageToken = try assertListPageReply(pageToken, typeof raw.nextPageToken === "string" ? raw.nextPageToken : undefined, accessProposals.length, pageSize)
-  try requireActiveDriveGrant(grant, "google.drive.read")
+  try requireLiveDriveGrant(context, grant, "google.drive.read")
   return json({ accessProposals, nextPageToken })
 }
 
@@ -817,7 +829,7 @@ effect function resolveAccessProposalRoute(context: RouteContext) {
     ...(body.sendNotification === undefined ? {} : { sendNotification: body.sendNotification })
   }
   try driveJson(grant.accessToken, "POST", `/drive/v3/files/${fileId}/accessproposals/${proposalId}:resolve`, { body: payload, idempotentOrRead: false })
-  try requireActiveDriveGrant(grant, "google.drive.write")
+  try requireLiveDriveGrant(context, grant, "google.drive.write")
   return json({ ok: true, proposalId, action: body.action })
 }
 
@@ -832,7 +844,7 @@ effect function listCommentsRoute(context: RouteContext) {
   const raw = try asRecord(try driveJson(grant.accessToken, "GET", `/drive/v3/files/${fileId}/comments?${params}`))
   const comments = try asArray(raw.comments)
   const nextPageToken = try assertListPageReply(pageToken, typeof raw.nextPageToken === "string" ? raw.nextPageToken : undefined, comments.length, pageSize)
-  try requireActiveDriveGrant(grant, "google.drive.read")
+  try requireLiveDriveGrant(context, grant, "google.drive.read")
   return json({ comments, nextPageToken })
 }
 
@@ -847,7 +859,7 @@ effect function createCommentRoute(context: RouteContext) {
   }
   const params = new URLSearchParams({ fields: commentFields })
   const comment = try asRecord(try driveJson(grant.accessToken, "POST", `/drive/v3/files/${fileId}/comments?${params}`, { body: payload, idempotentOrRead: false }))
-  try requireActiveDriveGrant(grant, "google.drive.write")
+  try requireLiveDriveGrant(context, grant, "google.drive.write")
   return json({ comment })
 }
 
@@ -862,7 +874,7 @@ effect function updateCommentRoute(context: RouteContext) {
   }
   const params = new URLSearchParams({ fields: commentFields })
   const comment = try asRecord(try driveJson(grant.accessToken, "PATCH", `/drive/v3/files/${fileId}/comments/${commentId}?${params}`, { body: payload, idempotentOrRead: false }))
-  try requireActiveDriveGrant(grant, "google.drive.write")
+  try requireLiveDriveGrant(context, grant, "google.drive.write")
   return json({ comment })
 }
 
@@ -871,7 +883,7 @@ effect function deleteCommentRoute(context: RouteContext) {
   const commentId = try assertDriveId(context.params.commentId)
   const { grant } = try resolveGrant(context, "google.drive.write")
   try driveJson(grant.accessToken, "DELETE", `/drive/v3/files/${fileId}/comments/${commentId}`, { idempotentOrRead: true })
-  try requireActiveDriveGrant(grant, "google.drive.write")
+  try requireLiveDriveGrant(context, grant, "google.drive.write")
   return json({ ok: true, commentId })
 }
 
@@ -886,7 +898,7 @@ effect function createReplyRoute(context: RouteContext) {
   }
   const params = new URLSearchParams({ fields: replyFields })
   const reply = try asRecord(try driveJson(grant.accessToken, "POST", `/drive/v3/files/${fileId}/comments/${commentId}/replies?${params}`, { body: payload, idempotentOrRead: false }))
-  try requireActiveDriveGrant(grant, "google.drive.write")
+  try requireLiveDriveGrant(context, grant, "google.drive.write")
   return json({ reply })
 }
 
@@ -898,7 +910,7 @@ effect function updateReplyRoute(context: RouteContext) {
   const { grant } = try resolveGrant(context, "google.drive.write", body)
   const params = new URLSearchParams({ fields: replyFields })
   const reply = try asRecord(try driveJson(grant.accessToken, "PATCH", `/drive/v3/files/${fileId}/comments/${commentId}/replies/${replyId}?${params}`, { body: { content: body.content }, idempotentOrRead: false }))
-  try requireActiveDriveGrant(grant, "google.drive.write")
+  try requireLiveDriveGrant(context, grant, "google.drive.write")
   return json({ reply })
 }
 
@@ -908,7 +920,7 @@ effect function deleteReplyRoute(context: RouteContext) {
   const replyId = try assertDriveId(context.params.replyId)
   const { grant } = try resolveGrant(context, "google.drive.write")
   try driveJson(grant.accessToken, "DELETE", `/drive/v3/files/${fileId}/comments/${commentId}/replies/${replyId}`, { idempotentOrRead: true })
-  try requireActiveDriveGrant(grant, "google.drive.write")
+  try requireLiveDriveGrant(context, grant, "google.drive.write")
   return json({ ok: true, replyId })
 }
 
@@ -921,7 +933,7 @@ effect function listRevisionsRoute(context: RouteContext) {
   const raw = try asRecord(try driveJson(grant.accessToken, "GET", `/drive/v3/files/${fileId}/revisions?${params}`))
   const revisions = try asArray(raw.revisions)
   const nextPageToken = try assertListPageReply(pageToken, typeof raw.nextPageToken === "string" ? raw.nextPageToken : undefined, revisions.length, pageSize)
-  try requireActiveDriveGrant(grant, "google.drive.read")
+  try requireLiveDriveGrant(context, grant, "google.drive.read")
   return json({ revisions, nextPageToken })
 }
 
@@ -931,7 +943,7 @@ effect function getRevisionRoute(context: RouteContext) {
   const { grant } = try resolveGrant(context, "google.drive.read")
   const params = new URLSearchParams({ fields: revisionFields })
   const revision = try asRecord(try driveJson(grant.accessToken, "GET", `/drive/v3/files/${fileId}/revisions/${revisionId}?${params}`))
-  try requireActiveDriveGrant(grant, "google.drive.read")
+  try requireLiveDriveGrant(context, grant, "google.drive.read")
   return json({ revision })
 }
 
@@ -939,7 +951,7 @@ effect function getDocRoute(context: RouteContext) {
   const fileId = try assertDriveId(context.params.fileId)
   const { grant } = try resolveGrant(context, "google.drive.read")
   const document = try asRecord(try driveJson(grant.accessToken, "GET", `/v1/documents/${fileId}?includeTabsContent=true`, { service: "docs" }))
-  try requireActiveDriveGrant(grant, "google.drive.read")
+  try requireLiveDriveGrant(context, grant, "google.drive.read")
   return json({ document })
 }
 
@@ -960,7 +972,7 @@ effect function batchUpdateDocRoute(context: RouteContext) {
     },
     idempotentOrRead: true
   }))
-  try requireActiveDriveGrant(grant, "google.drive.write")
+  try requireLiveDriveGrant(context, grant, "google.drive.write")
   return json({
     documentId: typeof reply.documentId === "string" ? reply.documentId : fileId,
     writeControl: reply.writeControl ?? null,
@@ -981,7 +993,7 @@ effect function getSheetRoute(context: RouteContext) {
     service: "sheets",
     maxBytes: sheetPayloadMaxBytes
   }))
-  try requireActiveDriveGrant(grant, "google.drive.read")
+  try requireLiveDriveGrant(context, grant, "google.drive.read")
   return json({ spreadsheet })
 }
 
@@ -1010,7 +1022,7 @@ effect function getSheetValuesRoute(context: RouteContext) {
       service: "sheets",
       maxBytes: sheetPayloadMaxBytes
     }))
-    try requireActiveDriveGrant(grant, "google.drive.read")
+    try requireLiveDriveGrant(context, grant, "google.drive.read")
     return json({
       spreadsheetId: typeof raw.spreadsheetId === "string" ? raw.spreadsheetId : fileId,
       valueRanges: try asArray(raw.valueRanges)
@@ -1026,7 +1038,7 @@ effect function getSheetValuesRoute(context: RouteContext) {
     service: "sheets",
     maxBytes: sheetPayloadMaxBytes
   }))
-  try requireActiveDriveGrant(grant, "google.drive.read")
+  try requireLiveDriveGrant(context, grant, "google.drive.read")
   const values = try asArray(raw.values)
   const normalizedRange = typeof raw.range === "string" ? raw.range : range
   return json({
@@ -1055,7 +1067,7 @@ effect function updateSheetValuesRoute(context: RouteContext) {
     maxBytes: sheetPayloadMaxBytes,
     idempotentOrRead: true
   }))
-  try requireActiveDriveGrant(grant, "google.drive.write")
+  try requireLiveDriveGrant(context, grant, "google.drive.write")
   return json({
     spreadsheetId: typeof raw.spreadsheetId === "string" ? raw.spreadsheetId : fileId,
     updatedRange: typeof raw.updatedRange === "string" ? raw.updatedRange : body.range,
@@ -1086,7 +1098,7 @@ effect function appendSheetValuesRoute(context: RouteContext) {
     maxBytes: sheetPayloadMaxBytes,
     idempotentOrRead: false
   }))
-  try requireActiveDriveGrant(grant, "google.drive.write")
+  try requireLiveDriveGrant(context, grant, "google.drive.write")
   return json({
     spreadsheetId: typeof raw.spreadsheetId === "string" ? raw.spreadsheetId : fileId,
     tableRange: typeof raw.tableRange === "string" ? raw.tableRange : body.range,
@@ -1105,7 +1117,7 @@ effect function clearSheetValuesRoute(context: RouteContext) {
     maxBytes: sheetPayloadMaxBytes,
     idempotentOrRead: true
   }))
-  try requireActiveDriveGrant(grant, "google.drive.write")
+  try requireLiveDriveGrant(context, grant, "google.drive.write")
   return json({
     spreadsheetId: typeof raw.spreadsheetId === "string" ? raw.spreadsheetId : fileId,
     clearedRange: typeof raw.clearedRange === "string" ? raw.clearedRange : body.range
@@ -1124,7 +1136,7 @@ effect function batchUpdateSheetRoute(context: RouteContext) {
     maxBytes: sheetPayloadMaxBytes,
     idempotentOrRead: false
   }))
-  try requireActiveDriveGrant(grant, "google.drive.write")
+  try requireLiveDriveGrant(context, grant, "google.drive.write")
   return json({
     spreadsheetId: typeof raw.spreadsheetId === "string" ? raw.spreadsheetId : fileId,
     replies: try asArray(raw.replies)
@@ -1135,7 +1147,7 @@ effect function getSlideRoute(context: RouteContext) {
   const fileId = try assertDriveId(context.params.fileId)
   const { grant } = try resolveGrant(context, "google.drive.read")
   const presentation = try asRecord(try driveJson(grant.accessToken, "GET", `/v1/presentations/${fileId}`, { service: "slides" }))
-  try requireActiveDriveGrant(grant, "google.drive.read")
+  try requireLiveDriveGrant(context, grant, "google.drive.read")
   return json({ presentation })
 }
 
@@ -1152,7 +1164,7 @@ effect function slideThumbnailRoute(context: RouteContext) {
   const contentUrl = typeof meta.contentUrl === "string" ? meta.contentUrl : ""
   if (contentUrl === "") throw refused("ProviderInvalidResponse")
   const fetched = try driveFetchTrustedBytes(contentUrl, { maxBytes: maxThumbnailBytes })
-  try requireActiveDriveGrant(grant, "google.drive.read")
+  try requireLiveDriveGrant(context, grant, "google.drive.read")
   const digest = bytesDigest(fetched.bytes)
   const issuedAt = context.now
   return json({
@@ -1186,7 +1198,7 @@ effect function batchUpdateSlideRoute(context: RouteContext) {
     },
     idempotentOrRead: true
   }))
-  try requireActiveDriveGrant(grant, "google.drive.write")
+  try requireLiveDriveGrant(context, grant, "google.drive.write")
   return json({
     presentationId: typeof reply.presentationId === "string" ? reply.presentationId : fileId,
     writeControl: reply.writeControl ?? null,
