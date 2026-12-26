@@ -46,8 +46,9 @@ const MODEL_TYPE_MODALITY = {
 export function modalityForModelType(
   modelType: string,
 ): ProcessingModality | undefined {
-  return Object.hasOwn(MODEL_TYPE_MODALITY, modelType)
-    ? MODEL_TYPE_MODALITY[modelType as BuiltInModelTypeValue]
+  const normalized = modelType.trim().toUpperCase().replace(/[\s-]+/g, "_")
+  return Object.hasOwn(MODEL_TYPE_MODALITY, normalized)
+    ? MODEL_TYPE_MODALITY[normalized as BuiltInModelTypeValue]
     : undefined
 }
 
