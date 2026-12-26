@@ -10,6 +10,7 @@ import {
   type MobileSignal,
   type SignalGrants,
 } from "../gen/nativeMobileSignals.effect.vibe"
+import { readMobileSignalReply, readMobileSignalWord } from "./signal-words.vibe"
 import type {
   MobileSignalsHealthSnapshot,
   MobileSignalsPlugin,
@@ -17,6 +18,7 @@ import type {
   MobileSignalsStartOptions,
 } from "./native-contract.vibe"
 
+export * from "./signal-words.vibe"
 export type * from "./native-contract.vibe"
 export type { MobileMonitor, MobileSignal, SignalGrants } from "../gen/nativeMobileSignals.effect.vibe"
 
@@ -98,7 +100,7 @@ export error MobileMonitorRefused { reason: string }
 export const mobileSignalsMachine = machine
 
 export function classifyMobileSignal(signal: MobileSignalsSignal): MobileSignal {
-  if (signal.source === "mobile_health") {
+  if (readMobileSignalWord(signal.source) === "mobile_health") {
     if (signal.screenTime.reportAvailable || signal.screenTime.coarseSummaryAvailable) {
       if (!signal.permissions.sleep && !signal.permissions.biometrics) {
         return "ScreenTimeSignal"
@@ -106,7 +108,7 @@ export function classifyMobileSignal(signal: MobileSignalsSignal): MobileSignal 
     }
     return "HealthSignal"
   }
-  if (signal.state === "locked" || signal.idleState === "locked") return "DeviceLock"
+  if (readMobileSignalWord(signal.state) === "locked" || readMobileSignalWord(signal.idleState) === "locked") return "DeviceLock"
   if (signal.onBattery !== null) return "DeviceBattery"
   return "DeviceWake"
 }
@@ -120,7 +122,7 @@ function healthDataPresent(health: Pick<MobileSignalsHealthSnapshot, "permission
 }
 
 function screenTimeDataPresent(signal: MobileSignalsSignal): boolean {
-  return signal.source === "mobile_health" && (
+  return readMobileSignalWord(signal.source) === "mobile_health" && (
     signal.screenTime.reportAvailable || signal.screenTime.coarseSummaryAvailable ||
     (signal.screenTime.android?.totalTimeForegroundMs ?? null) !== null
   )
@@ -128,7 +130,7 @@ function screenTimeDataPresent(signal: MobileSignalsSignal): boolean {
 
 function mayPublishSignal(monitor: MobileMonitor, generation: number, grants: SignalGrants, signal: MobileSignalsSignal): boolean {
   return mayObserveSignal(monitor, generation, grants, classifyMobileSignal(signal)) &&
-    (signal.source !== "mobile_health" || !healthDataPresent(signal) || mayObserveSignal(monitor, generation, grants, "HealthSignal")) &&
+    (readMobileSignalWord(signal.source) !== "mobile_health" || !healthDataPresent(signal) || mayObserveSignal(monitor, generation, grants, "HealthSignal")) &&
     (!screenTimeDataPresent(signal) || mayObserveSignal(monitor, generation, grants, "ScreenTimeSignal"))
 }
 
@@ -142,7 +144,7 @@ export effect function startMobileMonitor(
   options?: MobileSignalsStartOptions,
 ) {
   const monitor = try Machine
-  const started = try nativeReply("MobileSignals", "startMonitoring", StartMonitoringSchema, () => port.startMonitoring(options))
+  const started = try nativeReply("MobileSignals", "startMonitoring", StartMonitoringSchema, () => port.startMonitoring(options).then(readMobileSignalReply))
   const next = monitor.send({ type: "startMonitoring", supported: started.supported && started.enabled }) catch effect () => {
     throw new MobileMonitorRefused({ reason: "Cannot start mobile signals monitor." })
   }
@@ -211,7 +213,7 @@ export effect function readMobileSignalSnapshot(
   if (!mayObserveSignal(before, before.generation, grants(), signalKind)) {
     throw new MobileObservationRefused()
   }
-  const reply = try nativeReply("MobileSignals", "getSnapshot", Snapshot, () => port.getSnapshot())
+  const reply = try nativeReply("MobileSignals", "getSnapshot", Snapshot, () => port.getSnapshot().then(readMobileSignalReply))
   const after = try monitor.get()
   if (!reply.supported || !mayObserveSignal(after, before.generation, grants(), signalKind)) {
     throw new MobileObservationRefused()

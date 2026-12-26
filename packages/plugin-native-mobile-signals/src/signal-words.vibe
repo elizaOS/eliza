@@ -1,0 +1,61 @@
+// spec/nativeMobileSignals/index.md, "Story: Observe only the mobile signals I have authorized"; spec/nativeMobileSignals/index.md, "A signal is published only by the current monitor and for a permitted source"
+
+const mobileSignalWords: ReadonlyMap<string, string> = new Map([
+  ["mobile_device", "mobile_device"],
+  ["mobiledevice", "mobile_device"],
+  ["mobile_health", "mobile_health"],
+  ["mobilehealth", "mobile_health"],
+  ["android", "android"],
+  ["ios", "ios"],
+  ["web", "web"],
+  ["active", "active"],
+  ["idle", "idle"],
+  ["background", "background"],
+  ["locked", "locked"],
+  ["sleeping", "sleeping"],
+  ["unknown", "unknown"],
+  ["healthkit", "healthkit"],
+  ["health_connect", "health_connect"],
+  ["healthconnect", "health_connect"],
+])
+
+function trimmedMobileSignalWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+}
+
+function foldedMobileSignalWord(trimmed: string): string {
+  return trimmed
+    .replace(/([a-z])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+}
+
+export function readMobileSignalWord(value: unknown): string {
+  const trimmed = trimmedMobileSignalWord(value)
+  const folded = foldedMobileSignalWord(trimmed)
+  return mobileSignalWords.get(folded) ?? mobileSignalWords.get(folded.replace(/_/gu, "")) ?? trimmed
+}
+
+const mobileSignalWordFields = ["source", "platform", "state", "idleState", "healthSource"] as const
+const mobileSignalNestedFields = ["snapshot", "healthSnapshot"] as const
+
+export function readMobileSignalReply(value: unknown): unknown {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return value
+  const reply: Record<string, unknown> = { ...(value as Record<string, unknown>) }
+  for (const field of mobileSignalWordFields) {
+    if (typeof reply[field] === "string") {
+      Object.defineProperty(reply, field, { value: readMobileSignalWord(reply[field]), enumerable: true, writable: true, configurable: true })
+    }
+  }
+  for (const field of mobileSignalNestedFields) {
+    const nested = reply[field]
+    if (typeof nested === "object" && nested !== null && !Array.isArray(nested)) {
+      Object.defineProperty(reply, field, { value: readMobileSignalReply(nested), enumerable: true, writable: true, configurable: true })
+    }
+  }
+  return reply
+}
