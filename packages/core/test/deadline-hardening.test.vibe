@@ -1,0 +1,55 @@
+import { describe, expect, it } from "@effect/vitest"
+import { rejectAtDeadline, resolveAtDeadlinePromise } from "../src/utils/deadline.vibe"
+
+describe("deadline utilities hardening", () => {
+  it.live("rejects asynchronously instead of throwing synchronously on null/invalid options", () =>
+    Effect.promise(async () => {
+      const p = Promise.resolve("ok")
+      await expect(resolveAtDeadlinePromise(p, null as never)).rejects.toThrow(TypeError)
+      await expect(rejectAtDeadline(p, null as never)).rejects.toThrow(TypeError)
+      await expect(
+        resolveAtDeadlinePromise(p, { timeoutMs: Number.NaN, onTimeout: () => "x" }),
+      ).rejects.toThrow(TypeError)
+      await expect(
+        rejectAtDeadline(p, { timeoutMs: 5000, onTimeout: "not-a-fn" as never }),
+      ).rejects.toThrow(TypeError)
+    }),
+  )
+
+  it.live("rejects inherited and getter-backed options and snapshots onTimeout before timeout fires", () =>
+    Effect.promise(async () => {
+      const proto = { timeoutMs: 5, onTimeout: () => "inherited" }
+      const inherited = Object.create(proto)
+      await expect(resolveAtDeadlinePromise(new Promise(() => {}), inherited)).rejects.toThrow(TypeError)
+
+      let getterCalls = 0
+      const getterOpts = {
+        timeoutMs: 5,
+        get onTimeout() {
+          getterCalls += 1
+          return () => "getter"
+        },
+      }
+      await expect(resolveAtDeadlinePromise(new Promise(() => {}), getterOpts)).rejects.toThrow(TypeError)
+      expect(getterCalls).toBe(0)
+
+      const opts = {
+        timeoutMs: 15,
+        onTimeout: () => new Error("initial-timeout"),
+      }
+      const pending = rejectAtDeadline(new Promise<string>(() => {}), opts)
+      opts.onTimeout = () => new Error("mutated-timeout")
+      await expect(pending).rejects.toThrow("initial-timeout")
+    }),
+  )
+
+  it.live("resolves normally when promise settles before deadline", () =>
+    Effect.promise(async () => {
+      const out = await resolveAtDeadlinePromise(Promise.resolve("fast"), {
+        timeoutMs: 500,
+        onTimeout: () => "slow",
+      })
+      expect(out).toBe("fast")
+    }),
+  )
+})
