@@ -186,17 +186,24 @@ module node {
     return specifiers
   }
 
-  async function workflowWorker(directory: string | undefined): Promise<WorkerDigest> {
+  export async function workflowWorker(directory: string | undefined): Promise<WorkerDigest> {
     if (directory === undefined) return noWorker
-    const output = join(directory, "dist")
     try {
-      const worker = decodeWorker(await readFile(join(output, "workflow-worker.json"), "utf8"))
+      const root = await realpath(directory)
+      const output = await realpath(join(root, "dist"))
+      if (!inside(root, output) || output === root || !(await stat(output)).isDirectory()) return noWorker
+      const descriptor = await realpath(join(output, "workflow-worker.json"))
+      if (!inside(output, descriptor) || !(await stat(descriptor)).isFile()) return noWorker
+      const worker = decodeWorker(await readFile(descriptor, "utf8"))
       if (worker._tag === "None") return noWorker
-      const executable = resolve(output, worker.value.executable)
-      if (!inside(output, executable) || digest(await readFile(executable)) !== worker.value.sha256) return noWorker
+      const candidate = resolve(output, worker.value.executable)
+      if (!inside(output, candidate) || candidate === output) return noWorker
+      const executable = await realpath(candidate)
+      if (!inside(output, executable) || executable === output || !(await stat(executable)).isFile()) return noWorker
+      if (digest(await readFile(executable)) !== worker.value.sha256) return noWorker
       return { tag: "WorkerSha256", sha256: worker.value.sha256 }
     } catch (error) {
-      if (missing(error)) return noWorker
+      if (fileError(error, "ENOENT", "ENOTDIR", "ELOOP", "EISDIR")) return noWorker
       throw error
     }
   }
@@ -428,7 +435,7 @@ module node {
 import { buildFrom, type BuildAgentBundle } from node
 import { variantLoadList, type DeviceVariant } from "../../gen/agent__plugins__bundle.ts"
 import { groupLists, type BundleManifest } from "./manifest.schema.vibe"
-export { readBundleManifest, type BuildAgentBundle } from node
+export { readBundleManifest, workflowWorker, type BuildAgentBundle } from node
 export { ProfileGroups, type BundleManifest } from "./manifest.schema.vibe"
 export type { DeviceVariant } from "../../gen/agent__plugins__bundle.ts"
 export {
