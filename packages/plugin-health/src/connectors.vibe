@@ -241,8 +241,9 @@ export function healthConnectorId(value: string | undefined): string | undefined
 }
 
 export function healthConnectorOwner(ownerId: string): string | undefined {
-  const trimmed = ownerId.trim()
-  return healthConnectorId(trimmed) === trimmed ? trimmed : undefined
+  // Exact-or-refuse: a blank-edged or padded spelling is never normalised
+  // into the real owner it resembles.
+  return healthConnectorId(ownerId) === ownerId ? ownerId : undefined
 }
 
 export function healthConnectorObservation(item: HealthObservation): HealthObservation | undefined {
@@ -257,9 +258,9 @@ export function healthConnectorEvent(event: RecordedScreenEvent): RecordedScreen
   if (healthConnectorId(event.sourceId) !== event.sourceId) return undefined
   if (event.platform !== "ios" && event.platform !== "android") return undefined
   const { appId: rawAppId, bundleId: rawBundleId, classification: rawClassification, ...rest } = event
-  const appId = rawAppId === undefined ? undefined : healthConnectorText(rawAppId)
-  const bundleId = rawBundleId === undefined ? undefined : healthConnectorText(rawBundleId)
-  const classification = rawClassification === undefined ? undefined : healthConnectorText(rawClassification)
+  const appId = rawAppId !== undefined && healthConnectorId(rawAppId) === rawAppId ? rawAppId : undefined
+  const bundleId = rawBundleId !== undefined && healthConnectorId(rawBundleId) === rawBundleId ? rawBundleId : undefined
+  const classification = rawClassification !== undefined && healthConnectorId(rawClassification) === rawClassification ? rawClassification : undefined
   return {
     ...rest,
     ...(appId === undefined ? {} : { appId }),
@@ -736,9 +737,9 @@ export effect function runtimeHealthStore(cache: HealthCache): RuntimeHealthStor
     if (ownerId === undefined || items.length === 0) return 0
     return try serialize(effect {
       const existing = try readObservations(ownerId)
-      const merged = deduplicateObservations([...existing, ...items])
+      const merged = deduplicateObservations([...existing, ...items].filter((item) => item.subjectId === ownerId))
       try writeObservations(ownerId, merged)
-      return merged.length - existing.length
+      return merged.length - deduplicateObservations(existing.filter((item) => item.subjectId === ownerId)).length
     })
   }
 
@@ -747,9 +748,9 @@ export effect function runtimeHealthStore(cache: HealthCache): RuntimeHealthStor
     if (ownerId === undefined || events.length === 0) return 0
     return try serialize(effect {
       const existing = try readScreenEvents(ownerId)
-      const merged = deduplicateScreenEvents([...existing, ...events])
+      const merged = deduplicateScreenEvents([...existing, ...events].filter((event) => event.subjectId === ownerId))
       try writeScreenEvents(ownerId, merged)
-      return merged.length - existing.length
+      return merged.length - deduplicateScreenEvents(existing.filter((event) => event.subjectId === ownerId)).length
     })
   }
 
@@ -762,12 +763,12 @@ export effect function runtimeHealthStore(cache: HealthCache): RuntimeHealthStor
     allObservations: (rawOwnerId) => effect {
       const ownerId = healthConnectorOwner(rawOwnerId)
       if (ownerId === undefined) return []
-      return deduplicateObservations(try readObservations(ownerId))
+      return deduplicateObservations((try readObservations(ownerId)).filter((item) => item.subjectId === ownerId))
     },
     screenEvents: (rawOwnerId) => effect {
       const ownerId = healthConnectorOwner(rawOwnerId)
       if (ownerId === undefined) return []
-      return deduplicateScreenEvents(try readScreenEvents(ownerId))
+      return deduplicateScreenEvents((try readScreenEvents(ownerId)).filter((event) => event.subjectId === ownerId))
     },
     addObservations: appendObservations,
     addScreenEvents: appendScreenEvents,

@@ -27,7 +27,8 @@ it("blank-rendering text reads as unset", () => {
 it("decode no health batch for a blank-rendering owner id", () => {
   assert.strictEqual(healthConnectorText("owner-1"), "owner-1")
   assert.strictEqual(healthConnectorText("\u200b"), undefined)
-  assert.strictEqual(healthConnectorOwner(" owner-1 "), "owner-1")
+  assert.strictEqual(healthConnectorOwner("owner-1"), "owner-1")
+  assert.strictEqual(healthConnectorOwner(" owner-1 "), undefined)
   assert.strictEqual(healthConnectorOwner("\u200bowner-1"), undefined)
   assert.strictEqual(healthConnectorOwner("\u200b"), undefined)
   const span = { fromMs: 0, untilMs: 3600000 }
@@ -35,8 +36,8 @@ it("decode no health batch for a blank-rendering owner id", () => {
   assert.deepStrictEqual(healthConnectorObservation(good as never), good)
   assert.strictEqual(healthConnectorObservation({ ...good, sourceId: "\u200bphone" } as never), undefined)
   assert.strictEqual(healthConnectorObservation({ ...good, kind: "\u200bSleepInterval" } as never), undefined)
-  const event = { subjectId: "owner-1", sourceId: "phone", fromMs: 0, untilMs: 1000, platform: "ios", appId: "\u200bapp\u200b", classification: "\u200b" }
-  assert.deepStrictEqual(healthConnectorEvent(event as never), { subjectId: "owner-1", sourceId: "phone", fromMs: 0, untilMs: 1000, platform: "ios", appId: "app" })
+  const event = { subjectId: "owner-1", sourceId: "phone", fromMs: 0, untilMs: 1000, platform: "ios", appId: "\u200bapp\u200b", bundleId: "com.example.app", classification: "\u200b" }
+  assert.deepStrictEqual(healthConnectorEvent(event as never), { subjectId: "owner-1", sourceId: "phone", fromMs: 0, untilMs: 1000, platform: "ios", bundleId: "com.example.app" })
   assert.strictEqual(healthConnectorEvent({ ...event, platform: "\u200bios" } as never), undefined)
 })
 
@@ -89,4 +90,17 @@ decodeAppleHealthPayload, healthConnectorEvent, healthConnectorObservation, heal
   assert.deepStrictEqual(deduplicateObservations([good, good, { ...good, sourceId: "watch", kind: "MysteryInterval" }] as never), [good])
   const event = { subjectId: "owner-1", sourceId: "phone", fromMs: 0, untilMs: 1000, platform: "ios" }
   assert.deepStrictEqual(deduplicateScreenEvents([event, event, { ...event, sourceId: "watch", platform: "web" }] as never), [event])
+})
+
+;it.effect("review follow-up: a blank-edged owner batch attributes nothing to the real owner", () => effect {
+  const payload = { samples: [{ type: "HKCategoryTypeIdentifierSleepAnalysis", value: "asleepDeep", startDate: new Date(0).toISOString(), endDate: new Date(3600000).toISOString(), sourceName: "Apple Watch" }] }
+  const blankEdged = try exit(decodeAppleHealthPayload("\u200bowner-1", payload))
+  const padded = try exit(decodeAppleHealthPayload(" owner-1 ", payload))
+  const exact = try decodeAppleHealthPayload("owner-1", payload)
+  try Effect.try(() => {
+    assert.strictEqual(Exit.isFailure(blankEdged), true)
+    assert.strictEqual(Exit.isFailure(padded), true)
+    assert.strictEqual(exact.observations.length > 0, true)
+    assert.strictEqual(exact.observations.every((item) => item.subjectId === "owner-1"), true)
+  })
 })
