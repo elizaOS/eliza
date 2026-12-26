@@ -47,8 +47,9 @@ pure def lawOpenNetworkHasNoDates(request: AvailabilityRequest): bool = request.
 The route parser reads a date directly after "from", "until" or "through"
 in the member's words, letter case aside and with a typographic apostrophe
 read as a typed one: an ISO date `YYYY-MM-DD`, a weekday, or a day of the
-month written "the 14th", "the 14" or "14th". A bare weekday names its next
-occurrence after today, at most a week ahead. A weekday the member places
+month written "the 14th", "the 14" or "14th". A bare weekday, or one the
+member calls "this", names its next occurrence after today, at most a week
+ahead. A weekday the member places
 in next week names that weekday of the next calendar week, which starts on
 Monday: "next Friday", "Friday next week", "Friday of next week", "Friday
 Next Week", "next week Friday", "next week's Friday", "next week on Friday"
