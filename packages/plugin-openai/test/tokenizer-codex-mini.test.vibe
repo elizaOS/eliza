@@ -1,0 +1,9 @@
+// spec/openai/index.md, "Tokenizer cache keys distinguish concrete model encodings"
+import { assert, it } from "@effect/vitest"
+import { resolveTokenizerEncodingName } from "../src/tokenizer.vibe"
+
+it("resolves codex-mini models to the o200k encoding, including provider-prefixed names (spec/openai/index.md, \"Tokenizer cache keys distinguish concrete model encodings\")", () => {
+  assert.strictEqual(resolveTokenizerEncodingName("codex-mini-latest"), "o200k_base")
+  assert.strictEqual(resolveTokenizerEncodingName("openai/codex-mini-latest"), "o200k_base")
+  assert.strictEqual(resolveTokenizerEncodingName("gpt-4"), "cl100k_base")
+})
