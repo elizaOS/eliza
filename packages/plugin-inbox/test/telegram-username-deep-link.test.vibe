@@ -1,0 +1,22 @@
+// spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
+import { assert, it } from "@effect/vitest"
+import { buildDeepLink } from "../src/inbox/deep-links.vibe"
+
+it("links no Telegram username Telegram cannot hold (spec/inbox/display.md, \"Only an absolute web link without credentials is kept, and its shown text is plain\")", () => {
+  assert.strictEqual(buildDeepLink({ source: "telegram", room: { username: "ab" } }), null)
+  assert.strictEqual(buildDeepLink({ source: "telegram", room: { username: "12345" } }), null)
+  assert.strictEqual(buildDeepLink({ source: "telegram", room: { username: "_abcde" } }), null)
+  assert.strictEqual(buildDeepLink({ source: "telegram", room: { username: `a${"b".repeat(32)}` } }), null)
+  assert.strictEqual(
+    buildDeepLink({ source: "telegram", room: { username: "ab", chatId: "-100123" } }),
+    "https://t.me/c/123",
+  )
+})
+
+it("a Telegram username Telegram can hold still links exactly as before (spec/inbox/display.md, \"Only an absolute web link without credentials is kept, and its shown text is plain\")", () => {
+  assert.strictEqual(buildDeepLink({ source: "telegram", room: { username: "@ana_channel" } }), "https://t.me/ana_channel")
+  assert.strictEqual(
+    buildDeepLink({ source: "telegram", room: { username: "release_updates" }, messageId: "42" }),
+    "https://t.me/release_updates/42",
+  )
+})
