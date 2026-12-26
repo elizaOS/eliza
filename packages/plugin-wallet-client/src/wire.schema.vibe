@@ -1,15 +1,18 @@
 // spec/wallet/custody.md, "Story: Hold my own keys on my device"; spec/wallet/requests.md, "A request waits with the exact terms it was asked with"; spec/wallet/index.md, "A review binds the complete immutable wallet operation"; spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"; spec/wallet/index.md, "Story: Enforce exact spend limits when making a payment"; spec/wallet/index.md, "The payment must fit each budget before it spends"
+const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0))
+const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+
 export schema WalletFamilyName = "evm" | "solana"
 
 export schema CustodyState = "none" | "ready" | "off" | "unavailable"
 
 export schema WalletAccount {
   readonly family: WalletFamilyName
-  readonly address: string
+  readonly address: Schema.NonEmptyString
   readonly connected: boolean
-  readonly chainId: string
-  readonly network: string
-  readonly nativeSymbol: string
+  readonly chainId: Schema.NonEmptyString
+  readonly network: Schema.NonEmptyString
+  readonly nativeSymbol: Schema.NonEmptyString
   readonly nativeDecimals: number
   readonly canSend: boolean
 }
@@ -37,11 +40,12 @@ export schema WalletNativeExport {
 }
 
 const NativePrivateKey = Schema.RedactedFromValue(Schema.String)
+const ExportedPrivateKey = Schema.RedactedFromValue(Schema.NonEmptyString)
 
 export schema WalletNativeExported {
   readonly family: WalletFamilyName
-  readonly address: string
-  readonly privateKey: NativePrivateKey
+  readonly address: Schema.NonEmptyString
+  readonly privateKey: ExportedPrivateKey
 }
 
 // spec/wallet/custody.md, "A native import preview is short-lived, exact and consumed once"
@@ -55,11 +59,11 @@ export schema WalletNativeImportPreview {
 }
 
 export schema WalletNativeImportPreviewed {
-  readonly previewId: string
+  readonly previewId: Schema.NonEmptyString
   readonly family: WalletFamilyName
-  readonly address: string
-  readonly keyDigest: string
-  readonly expiresAt: number
+  readonly address: Schema.NonEmptyString
+  readonly keyDigest: Schema.NonEmptyString
+  readonly expiresAt: PositiveInt
 }
 
 export schema WalletNativeImportFinish {
@@ -76,14 +80,14 @@ export schema WalletNativeImportFinish {
 export schema WalletNativeImportFinished {
   readonly kind: "added" | "alreadyHeld" | "cancelled"
   readonly family: WalletFamilyName
-  readonly address: string
+  readonly address: Schema.NonEmptyString
 }
 
 export schema WalletHolding {
   readonly family: WalletFamilyName
-  readonly chainId: string
-  readonly asset: string
-  readonly symbol: string
+  readonly chainId: Schema.NonEmptyString
+  readonly asset: Schema.NonEmptyString
+  readonly symbol: Schema.NonEmptyString
   readonly decimals: number
   readonly atomicUnits: string
 }
@@ -104,12 +108,12 @@ export schema WalletAsk {
 }
 
 export schema WalletRequestRow {
-  readonly id: number
+  readonly id: PositiveInt
   readonly family: WalletFamilyName
   readonly account?: string
-  readonly asset: string
-  readonly symbol: string
-  readonly recipient: string
+  readonly asset: Schema.NonEmptyString
+  readonly symbol: Schema.NonEmptyString
+  readonly recipient: Schema.NonEmptyString
   readonly amount: string
   readonly asker: "owner" | "agent"
 }
@@ -120,36 +124,36 @@ export schema WalletRequests {
 
 export schema WalletQuote {
   readonly family: WalletFamilyName
-  readonly chainId: string
-  readonly network: string
-  readonly account: string
-  readonly recipient: string
-  readonly asset: string
-  readonly symbol: string
+  readonly chainId: Schema.NonEmptyString
+  readonly network: Schema.NonEmptyString
+  readonly account: Schema.NonEmptyString
+  readonly recipient: Schema.NonEmptyString
+  readonly asset: Schema.NonEmptyString
+  readonly symbol: Schema.NonEmptyString
   readonly decimals: number
   readonly atomicUnits: string
   readonly maximumFee: string
-  readonly feeSymbol: string
+  readonly feeSymbol: Schema.NonEmptyString
   readonly feeDecimals: number
 }
 
 export schema WalletReview {
   readonly family: WalletFamilyName
-  readonly chainId: string
-  readonly network: string
-  readonly account: string
-  readonly recipient: string
-  readonly asset: string
-  readonly symbol: string
+  readonly chainId: Schema.NonEmptyString
+  readonly network: Schema.NonEmptyString
+  readonly account: Schema.NonEmptyString
+  readonly recipient: Schema.NonEmptyString
+  readonly asset: Schema.NonEmptyString
+  readonly symbol: Schema.NonEmptyString
   readonly decimals: number
   readonly atomicUnits: string
   readonly maximumFee: string
-  readonly feeSymbol: string
+  readonly feeSymbol: Schema.NonEmptyString
   readonly feeDecimals: number
-  readonly requestId: number
-  readonly intentId: string
-  readonly commitment: string
-  readonly expiresAt: number
+  readonly requestId: PositiveInt
+  readonly intentId: Schema.NonEmptyString
+  readonly commitment: Schema.NonEmptyString
+  readonly expiresAt: PositiveInt
 }
 
 export schema WalletDecision {
@@ -162,22 +166,22 @@ export schema WalletSwitch {
   readonly on: boolean
 }
 
-export schema WalletDecided = { readonly status: "declined" } | { readonly status: "submitted" | "unresolved"; readonly operationRef: string }
+export schema WalletDecided = { readonly status: "declined" } | { readonly status: "submitted" | "unresolved"; readonly operationRef: Schema.NonEmptyString }
 
 export schema WalletOperation {
-  readonly intentId: string
+  readonly intentId: Schema.NonEmptyString
   readonly family: WalletFamilyName
   readonly account?: string
-  readonly chainId: string
-  readonly asset: string
-  readonly symbol: string
+  readonly chainId: Schema.NonEmptyString
+  readonly asset: Schema.NonEmptyString
+  readonly symbol: Schema.NonEmptyString
   readonly decimals: number
   readonly atomicUnits: string
-  readonly recipient: string
+  readonly recipient: Schema.NonEmptyString
   readonly maximumFee: string
-  readonly reservedAt: number
+  readonly reservedAt: PositiveInt
   readonly status: "notSent" | "pending" | "confirmed" | "failed"
-  readonly operationRef: string
+  readonly operationRef: Schema.NonEmptyString
   readonly service?: string
 }
 
@@ -193,14 +197,14 @@ export schema WalletSpendLimits {
 }
 
 export schema WalletSpendRoom {
-  readonly service: string
+  readonly service: Schema.NonEmptyString
   readonly family: WalletFamilyName
-  readonly chainId: string
-  readonly asset: string
+  readonly chainId: Schema.NonEmptyString
+  readonly asset: Schema.NonEmptyString
   readonly spentToday: string
   readonly reservedToday: string
   readonly remaining: WalletSpendLimits
-  readonly autonomousTradesToday: number
+  readonly autonomousTradesToday: NonNegativeInt
 }
 
 export schema WalletOperationKind =
@@ -249,20 +253,20 @@ export schema WalletOperationPreviewRequest {
 }
 
 export schema WalletOperationPreviewResponse {
-  readonly intentId: string
-  readonly commitment: string
+  readonly intentId: Schema.NonEmptyString
+  readonly commitment: Schema.NonEmptyString
   readonly family: WalletFamilyName
-  readonly chainId: string
+  readonly chainId: Schema.NonEmptyString
   readonly backend: WalletBackendKind
   readonly operation: WalletOperationKind
   readonly intentMode: WalletPreviewMode
-  readonly account: string
-  readonly recipient: string
-  readonly asset: string
+  readonly account: Schema.NonEmptyString
+  readonly recipient: Schema.NonEmptyString
+  readonly asset: Schema.NonEmptyString
   readonly atomicUnits: string
-  readonly venueId: string
-  readonly observedAt: number
-  readonly quoteUntil: number
+  readonly venueId: Schema.NonEmptyString
+  readonly observedAt: PositiveInt
+  readonly quoteUntil: PositiveInt
   readonly maximumFee: string
   readonly simulationOk: boolean
   readonly requiresReview: boolean

@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import { HttpClient, HttpClientResponse } from "effect/http"
 import {
-  WalletClientMalformed, WalletClientRefused, WalletSpendLimits, WalletSpendRoom, atomicOf, createWalletClient, shownUnits, walletPaths,
+  WalletClientMalformed, WalletClientRefused, WalletDecided, WalletNativeImportPreviewed, WalletRequestRow, WalletReview, WalletSpendLimits, WalletSpendRoom, atomicOf, createWalletClient, shownUnits, walletPaths,
 } from "../src/index.vibe"
 
 module node {
@@ -166,4 +166,30 @@ it.effect(`Call every wallet HTTP route with typed decoding and surface refusals
       ],
     ))
   }
+})
+
+it.effect(`Decode only wallet answers that name their operation, request, and preview (spec/wallet/index.md, "A review binds the complete immutable wallet operation")`, effect () => {
+  const review = {
+    family: "evm", chainId: "1", network: "Ethereum", account: "0xA1", recipient: "0xB2", asset: "native", symbol: "ETH",
+    decimals: 18, atomicUnits: "1000", maximumFee: "21000", feeSymbol: "ETH", feeDecimals: 18,
+    requestId: 1, intentId: "intent-1", commitment: "commit-1", expiresAt: 60000,
+  }
+  const decided = try Schema.decodeUnknownEffect(WalletDecided)({ status: "submitted", operationRef: "0xabc" })
+  const rejected = [
+    try Effect.flip(Schema.decodeUnknownEffect(WalletDecided)({ status: "submitted", operationRef: "" })),
+    try Effect.flip(Schema.decodeUnknownEffect(WalletReview)({ ...review, intentId: "" })),
+    try Effect.flip(Schema.decodeUnknownEffect(WalletReview)({ ...review, commitment: "" })),
+    try Effect.flip(Schema.decodeUnknownEffect(WalletReview)({ ...review, requestId: 0 })),
+    try Effect.flip(Schema.decodeUnknownEffect(WalletReview)({ ...review, expiresAt: -1 })),
+    try Effect.flip(Schema.decodeUnknownEffect(WalletRequestRow)({
+      id: 1.5, family: "evm", asset: "native", symbol: "ETH", recipient: "0xB2", amount: "0.1", asker: "owner",
+    })),
+    try Effect.flip(Schema.decodeUnknownEffect(WalletNativeImportPreviewed)({
+      previewId: "", family: "evm", address: "0xA1", keyDigest: "digest-1", expiresAt: 60000,
+    })),
+  ]
+  try Effect.try(() => assert.deepStrictEqual(
+    [decided.status, rejected.length, rejected.every((error) => error instanceof Error)],
+    ["submitted", 7, true],
+  ))
 })
