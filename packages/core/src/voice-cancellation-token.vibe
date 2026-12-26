@@ -56,7 +56,9 @@ export function createVoiceCancellationToken(
     unlinkSignal?.()
     unlinkSignal = null
 
-    for (const listener of Array.from(listeners)) notify(listener, reason)
+    for (const listener of Array.from(listeners)) {
+      if (listeners.has(listener)) notify(listener, reason)
+    }
 
     listeners.clear()
     controller.abort()
