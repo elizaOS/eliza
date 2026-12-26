@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedResponseFieldPriority } from "../src/runtime/response-grammar.vibe"
+
+it("NaN response field priority falls back to the default", () => {
+  assert.strictEqual(boundedResponseFieldPriority(Number.NaN), 100)
+  assert.strictEqual(boundedResponseFieldPriority(Number.POSITIVE_INFINITY), 100)
+  assert.strictEqual(boundedResponseFieldPriority(undefined), 100)
+  assert.strictEqual(boundedResponseFieldPriority(5), 5)
+})
