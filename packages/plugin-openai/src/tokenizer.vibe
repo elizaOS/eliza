@@ -41,7 +41,7 @@ module node {
       pending = Promise.resolve().then(() => {
         const enc = getEncoding(encoding)
         return {
-          encode: (text: string) => enc.encode(text),
+          encode: (text: string) => enc.encode(text, [], []),
           decode: (tokens: number[]) => enc.decode(tokens),
         }
       })

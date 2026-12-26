@@ -1,0 +1,19 @@
+// spec/openai/index.md, "Tokenizer cache keys distinguish concrete model encodings"
+import { assert, it } from "@effect/vitest"
+import { ModelType, type IAgentRuntime } from "@elizaos/core"
+import { handleTokenizerDecode, handleTokenizerEncode } from "../src/tokenizer.vibe"
+
+it('Tokenizer encodes literal special-token text as ordinary prompt text (spec/openai/index.md, "Tokenizer cache keys distinguish concrete model encodings")', async () => {
+  const runtime = { getSetting: () => undefined, getSecret: () => undefined } as unknown as IAgentRuntime
+  const prompt = "what does <|endoftext|> mean?"
+  const tokens = await handleTokenizerEncode(runtime, { prompt, modelType: ModelType.TEXT_SMALL })
+  assert.ok(tokens.length > 0)
+  // o200k_base (resolved for the default small model) uses 199999 for
+  // <|endoftext|>; cl100k_base uses 100257. Neither control token may appear.
+  assert.isFalse(tokens.includes(199999))
+  assert.isFalse(tokens.includes(100257))
+  assert.strictEqual(
+    await handleTokenizerDecode(runtime, { tokens, modelType: ModelType.TEXT_SMALL }),
+    prompt,
+  )
+})
