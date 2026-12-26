@@ -1,0 +1,32 @@
+import { assert, describe, it } from "@effect/vitest"
+import { readNativeCallHistory } from "../src/index.vibe"
+
+describe("phone zero-width recent calls number", () => {
+  it.effect("reads recent calls for the number its zero-width characters hide", effect () => {
+    const asked: unknown[] = []
+    const device = {
+      status: async () => ({
+        voiceCapable: true,
+        roles: { dialer: { available: true, held: true } },
+        defaultDialer: "com.android.dialer",
+        permissions: { phoneState: "granted", callLog: "granted" },
+      }),
+      recentCalls: async (ask: unknown) => {
+        asked.push(ask)
+        return { calls: [], next: null }
+      },
+    }
+    try readNativeCallHistory(
+      { limit: 10, number: "+1415\u200b5550199\u2066\u2069\u206a\ufe0f", after: "cur\u200bsor" as never },
+      device as never,
+    )
+    const refused = try Effect.exit(readNativeCallHistory(
+      { limit: 10, number: "\u200b\u2066" },
+      device as never,
+    ))
+    try Effect.try(() => assert.strictEqual(refused._tag, "Failure"))
+    try Effect.try(() => assert.deepStrictEqual(asked, [
+      { limit: 10, number: "+14155550199", after: "cur\u200bsor" },
+    ]))
+  })
+})
