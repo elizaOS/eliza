@@ -1,0 +1,16 @@
+// spec/codingTools/index.md, "Bounded output projection never exceeds line or byte ceilings and spills to an artifact when truncated"
+import { assert, it } from "@effect/vitest"
+import { truncateHead, truncateTail } from "../src/lib/format.vibe"
+
+it.effect('truncated output is bounded by limits a ceiling can hold (spec/codingTools/index.md, "Bounded output projection never exceeds line or byte ceilings and spills to an artifact when truncated")', effect () => {
+  const input = Array.from({ length: 400 }, (_, index) => `line ${index + 1}`).join("\n")
+  const head = truncateHead(input, Number.NaN, Number.NaN)
+  assert.isTrue(head.truncated)
+  assert.strictEqual(head.shownLines, 300)
+  assert.strictEqual(head.startLine, 1)
+  const tail = truncateTail(input, Number.NaN, Number.NaN)
+  assert.isTrue(tail.truncated)
+  assert.strictEqual(tail.shownLines, 300)
+  assert.strictEqual(tail.endLine, 400)
+  assert.strictEqual(truncateHead(input, 2.9, 16384).shownLines, 2)
+})
