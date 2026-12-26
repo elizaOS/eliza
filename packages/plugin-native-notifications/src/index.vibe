@@ -44,6 +44,20 @@ function defaultRowAccess(row: NoticeRow): NoticeRowAccess {
   }
 }
 
+function accessForRow(context: MirrorDisplayContext, row: NoticeRow): NoticeRowAccess {
+  try {
+    return context.rowAccess === undefined ? defaultRowAccess(row) : context.rowAccess(row)
+  } catch {
+    return {
+      liveHandle: false,
+      sameUser: false,
+      signerMatches: false,
+      ownPostingUid: false,
+      secretNotice: true,
+    }
+  }
+}
+
 function appAllowsPreview(status: MirrorStatus, row: NoticeRow, previewsEnabled: boolean): boolean {
   if (!previewsEnabled) return false
   if (row.source === "own") return true
@@ -72,7 +86,7 @@ export effect function listMirroredNotifications(
   }
   const previewsEnabled = context.previewsEnabled !== false
   const items = listed.items.map((row) => {
-    const access = context.rowAccess === undefined ? defaultRowAccess(row) : context.rowAccess(row)
+    const access = accessForRow(context, row)
     return projectNoticePreview(row, access, appAllowsPreview(status, row, previewsEnabled))
   })
   return { outcome, items, scope: listed.scope, totalRows: listed.items.length }
