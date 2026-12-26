@@ -7,6 +7,48 @@ import { findAllMnemonicPhrases } from "./bip39-wordlist.vibe"
 import { CEREBRAS_KEY_PATTERN, CODING_CONFIRMATION_PATTERN } from "./log-redaction.vibe"
 import { findPhoneSpans, PHONE_PATTERN } from "./phone-spans.vibe"
 
+// eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+export function piiText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function piiSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+}
+
+export function piiValue(value: unknown, depth = 0, seen: WeakSet<object> = new WeakSet()): unknown {
+  // A normalised key is defined as an own property (so "__proto__"
+  // cannot set the copy's prototype or silently drop the entry), the
+  // first of two keys that normalise alike wins, and cycles or nesting
+  // past the bound return as-is instead of overflowing the stack.
+  if (typeof value === "string") return piiText(value)
+  if (depth > 64) return value
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return value
+    seen.add(value)
+    const items = value.map((item) => piiValue(item, depth + 1, seen))
+    seen.delete(value)
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    if (seen.has(value)) return value
+    seen.add(value)
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const name = piiText(key)
+      if (Object.hasOwn(plain, name)) continue
+      Object.defineProperty(plain, name, { value: piiValue(item, depth + 1, seen), enumerable: true, writable: true, configurable: true })
+    }
+    seen.delete(value)
+    return plain
+  }
+  return value
+}
+
+export function piiName(value: unknown): string {
+  return typeof value === "string" ? piiText(value) : ""
+}
+
 export interface PiiDetector {
   readonly kind: string
 
@@ -32,6 +74,7 @@ export interface PiiMatch {
 }
 
 export function luhnValid(digits: string): boolean {
+  digits = piiText(digits)
   if (digits.length === 0 || /\D/.test(digits)) return false
   let sum = 0
   let double = false
@@ -48,6 +91,7 @@ export function luhnValid(digits: string): boolean {
 }
 
 export function cardBrand(digits: string): string | null {
+  digits = piiText(digits)
   if (/^4\d{12}(?:\d{3})?(?:\d{3})?$/.test(digits)) return "visa"
   if (
     /^(?:5[1-5]\d{14}|2(?:22[1-9]|2[3-9]\d|[3-6]\d\d|7[01]\d|720)\d{12})$/.test(
@@ -525,18 +569,34 @@ export function detectPii(
   text: string,
   options: { disabledKinds?: ReadonlySet<string> } = {},
 ): PiiMatch[] {
-  const disabled = options.disabledKinds
+  // Detection runs on the stripped text, but spans are mapped back to
+  // offsets in the caller's original string, so redacting
+  // text.slice(match.start, match.end) removes the actual match.
+  const original = text
+  text = piiSource(text)
+  const offsets: number[] = []
+  for (let i = 0; i < original.length;) {
+    const ch = String.fromCodePoint(original.codePointAt(i) as number)
+    // One offset per retained UTF-16 code unit: match indices are
+    // UTF-16 positions in the stripped string, so an astral character
+    // before a match must contribute both of its units.
+    if (piiSource(ch) !== "") for (let unit = 0; unit < ch.length; unit++) offsets.push(i + unit)
+    i += ch.length
+  }
+  offsets.push(original.length)
+  const toOriginal = (at: number): number => offsets[at] ?? original.length
+  const disabled = new Set([...(options.disabledKinds ?? [])].map((kind) => piiText(kind)))
   const candidates: PiiMatch[] = []
   for (const detector of PII_DETECTORS) {
-    if (disabled?.has(detector.kind)) continue
+    if (disabled.has(piiText(detector.kind))) continue
     if (detector.findSpans) {
       for (const span of detector.findSpans(text)) {
         if (span.value) {
           candidates.push({
             kind: detector.kind,
             value: span.value,
-            start: span.start,
-            end: span.end,
+            start: toOriginal(span.start),
+            end: toOriginal(span.end),
           })
         }
       }
@@ -554,8 +614,8 @@ export function detectPii(
       candidates.push({
         kind: detector.kind,
         value,
-        start,
-        end: start + value.length,
+        start: toOriginal(start),
+        end: toOriginal(start + value.length),
       })
     }
   }
