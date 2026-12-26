@@ -1,0 +1,40 @@
+// spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests"; spec/signal/conversation.md, "Story: Read and write a Signal conversation safely"
+import { assert, it } from "@effect/vitest"
+import { signalAccountClient, type SignalAccountFailure, type SignalAccountReply, type SignalAccountTransport } from "../src/index.vibe"
+
+it.effect("refuses read limits outside the bound the account routes accept (spec/signal/chats.md, \"Story: Browse, filter, search and manage my Signal chats and message requests\")", effect () => {
+  const calls: string[] = []
+  const transport: SignalAccountTransport = {
+    request: (method, path) => {
+      calls.push(`${method} ${path}`)
+      const body = path.startsWith("/api/signal/account/chats?")
+        ? { chats: [], cursor: "", found: 0, unread: 0, requests: 0, now: 1000 }
+        : path.startsWith("/api/signal/account/history?")
+          ? { messages: [], cursor: "", unread: 0, readUpTo: 0 }
+          : { messages: [], chats: [], cursor: "" }
+      return Effect.succeed<SignalAccountReply>({ status: 200, body })
+    },
+  }
+  const client = signalAccountClient(transport)
+  const capture = (work: unknown!SignalAccountFailure) =>
+    Effect.match(work, {
+      onFailure: (failure) => failure._tag === "SignalAccountRefused" ? { status: failure.status, code: failure.code } : { status: -1, code: failure._tag },
+      onSuccess: () => ({ status: 200, code: "OK" }),
+    })
+
+  for (const limit of [0, 51, 1.5, Number.NaN]) {
+    assert.deepStrictEqual(try capture(client.chats({ limit })), { status: 0, code: "SIGNAL_INVALID_LIMIT" })
+    assert.deepStrictEqual(try capture(client.history("aci:alice", undefined, limit)), { status: 0, code: "SIGNAL_INVALID_LIMIT" })
+    assert.deepStrictEqual(try capture(client.search("hello", undefined, undefined, limit)), { status: 0, code: "SIGNAL_INVALID_LIMIT" })
+  }
+  assert.deepStrictEqual(calls, [])
+
+  assert.strictEqual((try client.chats({ limit: 50 })).found, 0)
+  assert.strictEqual((try client.history("aci:alice", undefined, 1)).readUpTo, 0)
+  assert.strictEqual((try client.search("hello", undefined, undefined, 50)).cursor, "")
+  assert.deepStrictEqual(calls, [
+    "GET /api/signal/account/chats?limit=50",
+    "GET /api/signal/account/history?chat=aci%3Aalice&limit=1",
+    "GET /api/signal/account/search?query=hello&limit=50",
+  ])
+})
