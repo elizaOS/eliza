@@ -1,0 +1,25 @@
+// spec/wallet/index.md, "The payment must fit each budget before it spends"
+import { assert, it } from "@effect/vitest"
+import { allowedRecipients, walletRecipientText } from "../src/networks.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(walletRecipientText("\u200b"), undefined)
+  assert.strictEqual(walletRecipientText("\u2800"), undefined)
+  assert.strictEqual(walletRecipientText("\uFFFC"), undefined)
+  assert.strictEqual(walletRecipientText("\u{16FE4}"), undefined)
+  assert.strictEqual(walletRecipientText("\u11A7"), undefined)
+  assert.strictEqual(walletRecipientText("\u11FF"), undefined)
+  assert.strictEqual(walletRecipientText("\u0301"), undefined)
+  assert.strictEqual(walletRecipientText("\uFFFF"), undefined)
+  assert.strictEqual(walletRecipientText("\uD800"), undefined)
+  assert.strictEqual(walletRecipientText("\uE000"), undefined)
+  assert.strictEqual(walletRecipientText("\u0378"), undefined)
+  assert.strictEqual(walletRecipientText("e\u0301"), "e\u0301")
+  assert.strictEqual(walletRecipientText("report\u200b"), "report")
+  assert.strictEqual(walletRecipientText("Ana \u0301"), "Ana")
+})
+
+it("list no allowed recipient by a blank-rendering identity", () => {
+  assert.deepStrictEqual(allowedRecipients(() => "0xabc,\u200b,0xdef\u200b, 0x123 "), ["0xabc", "0x123"])
+  assert.deepStrictEqual(allowedRecipients(() => "\u11A7,\u11FF"), [])
+})
