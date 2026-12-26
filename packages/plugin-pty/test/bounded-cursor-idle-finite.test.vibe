@@ -1,0 +1,19 @@
+import { assert, describe, it } from "@effect/vitest"
+import { boundedIdleMs, boundedReadCursor } from "../src/session-store.vibe"
+
+describe("bounded read cursor and idle", () => {
+  it("falls back on a NaN cursor and floors a finite one", () => {
+    assert.strictEqual(boundedReadCursor(10, 100), 10)
+    assert.strictEqual(boundedReadCursor(10.9, 100), 10)
+    assert.strictEqual(boundedReadCursor(Number.NaN, 100), 0)
+    assert.strictEqual(boundedReadCursor(Number.POSITIVE_INFINITY, 100), 100)
+    assert.strictEqual(boundedReadCursor(-3, 100), 0)
+  })
+
+  it("falls back on a NaN idle wait", () => {
+    assert.strictEqual(boundedIdleMs(1_500, 200), 200)
+    assert.strictEqual(boundedIdleMs(1_500, 5), 10)
+    assert.strictEqual(boundedIdleMs(1_500, Number.NaN), 200)
+    assert.strictEqual(boundedIdleMs(1_500, Number.POSITIVE_INFINITY), 1_500)
+  })
+})
