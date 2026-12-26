@@ -80,7 +80,8 @@ export const RECORDING_CONTROLS = ["zoom", "torch"] as const satisfies readonly 
 
 const RECORDING_CONTROL_KIND: Readonly<Record<CameraRecordingControl, RecordingControlKind>> = { zoom: "ZoomControl", torch: "TorchControl" }
 
-schema Resolution { width: number; height: number }
+const FrameSide = Schema.Int.check(Schema.isGreaterThan(0))
+schema Resolution { width: FrameSide; height: FrameSide }
 schema CaptureAspect = "4:3" | "16:9"
 schema Device {
   deviceId: string
@@ -95,8 +96,8 @@ schema Device {
 }
 schema Devices { devices: Device[] }
 schema Preview {
-  width: number
-  height: number
+  width: FrameSide
+  height: FrameSide
   deviceId: string
   previewSize?: Resolution
   captureSize?: Resolution
@@ -110,13 +111,13 @@ schema Photo {
   base64?: string
   thumbnail?: string
   format: string
-  width: number
-  height: number
+  width: FrameSide
+  height: FrameSide
   path?: string
   libraryId?: string
   exif?: Record<string, string | number>
 }
-schema Video { path: string; duration: number; width: number; height: number; fileSize: number; mimeType: string }
+schema Video { path: string; duration: number; width: FrameSide; height: FrameSide; fileSize: number; mimeType: string }
 schema RecordingState { isRecording: boolean; duration: number; fileSize: number }
 schema Settings {
   settings: {
