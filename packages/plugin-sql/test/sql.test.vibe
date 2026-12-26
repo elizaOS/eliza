@@ -245,3 +245,33 @@ it.effect(`createPostgresClient wraps pg Pool, pg Client, and connection strings
     await fromUrl.close()
   })
 })
+
+it.effect(`Component identity columns follow update and upsert (spec/core/storage.md, "Composite component identity keeps worlds and source entities distinct")`, effect () => {
+  const COMP_1 = "00000000-0000-0000-0000-000000000140" as UUID
+  const WORLD_2 = "00000000-0000-0000-0000-000000000111" as UUID
+  const ROOM_2 = "00000000-0000-0000-0000-000000000121" as UUID
+  const adapter = try openEmbeddedPostgresAdapter({ actor: { tenantId: "tenant-identity", agentId: AGENT_A } })
+  try ensuring(tryPromise(async () => {
+    const original = {
+      id: COMP_1, entityId: ENTITY_1, agentId: AGENT_A, roomId: ROOM_1,
+      worldId: WORLD_1, sourceEntityId: ENTITY_1, type: "address",
+      createdAt: 1000, data: { city: "York" },
+    }
+    await adapter.createComponents([original])
+    const renamed = { ...original, type: "home-address" }
+    await adapter.updateComponents([renamed])
+    const key = (c: typeof original) => ({ entityId: c.entityId, type: c.type, worldId: c.worldId, sourceEntityId: c.sourceEntityId })
+    assert.deepStrictEqual(
+      (await adapter.getComponentsByNaturalKeys([key(original), key(renamed)])).map((c) => c?.type ?? null),
+      [null, "home-address"],
+    )
+    const moved = { ...renamed, entityId: ENTITY_2, sourceEntityId: ENTITY_2, roomId: ROOM_2, worldId: WORLD_2 }
+    await adapter.upsertComponents([moved])
+    assert.deepStrictEqual(
+      (await adapter.getComponentsByNaturalKeys([key(renamed), key(moved)])).map((c) => c?.type ?? null),
+      [null, "home-address"],
+    )
+    assert.strictEqual((await adapter.getComponentsForEntities([ENTITY_1])).length, 0)
+    assert.strictEqual((await adapter.getComponentsForEntities([ENTITY_2])).length, 1)
+  }), orDie(tryPromise(() => adapter.close())))
+})
