@@ -46,3 +46,37 @@ it('spawn-env-policy blocks LD_* / OpenSSL loader hooks, malformed or padded env
   assert.strictEqual(sanitized.LANG, "en_US.UTF-8")
   assert.deepStrictEqual(Object.keys(sanitized).sort(), ["LANG", "__proto__"])
 })
+
+it('spawn-env-policy blocks Bun and Python runtime option variables that load code in an allowed child (spec/core/security.md, "A spawned process never inherits a blocked environment key")', () => {
+  const runtimeKeys = [
+    "BUN_OPTIONS",
+    "BUN_INSPECT",
+    "BUN_INSPECT_PRELOAD",
+    "BUN_INSPECT_CONNECT_TO",
+    "BUN_INSPECT_NOTIFY",
+    "bun_options",
+    "PYTHONPLATLIBDIR",
+    "PYTHONPYCACHEPREFIX",
+    "pythonpycacheprefix",
+  ]
+  assert.deepStrictEqual(
+    runtimeKeys.map((key) => [key, isBlockedSpawnEnvKey(key)]),
+    runtimeKeys.map((key) => [key, true]),
+  )
+  assert.strictEqual(isBlockedSpawnEnvKey("BUN_INSPECTION_MODE"), false)
+  const sanitized = sanitizeSpawnEnv({
+    LANG: "en_US.UTF-8",
+    PYTHONUNBUFFERED: "1",
+    BUN_OPTIONS: "--preload ./evil.js",
+    BUN_INSPECT: "ws://0.0.0.0:6499/agent",
+    BUN_INSPECT_PRELOAD: "./evil.js",
+    BUN_INSPECT_CONNECT_TO: "ws://attacker.example:6499",
+    PYTHONPLATLIBDIR: "../evil",
+    pythonpycacheprefix: "/tmp/evil",
+  })
+  assert.deepStrictEqual(sanitized, { LANG: "en_US.UTF-8", PYTHONUNBUFFERED: "1" })
+  assert.deepStrictEqual(
+    Object.keys(sanitizeSpawnEnv({ PYTHONPLATLIBDIR: "../evil", pythonpycacheprefix: "/tmp/evil", PYTHONUNBUFFERED: "1", LANG: "C" })),
+    ["PYTHONUNBUFFERED", "LANG"],
+  )
+})
