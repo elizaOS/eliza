@@ -723,6 +723,7 @@ function workspaceDirectory(web: SlackWeb, accounts: SlackUserAccounts) {
       if (failure._tag === "SlackRefused" && unknownMember.has(failure.code)) return undefined
       throw failure
     }
+    if (found !== undefined && found.view.id !== user) throw new SlackLost({ stage: "users.info answer" })
     cache.strangers.set(user, found)
     return found
   }
@@ -750,6 +751,7 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     const observed = cache.counts.get(conversation.id)
     const counted = try accounts.withToken(accountId, effect (account) => {
       const info = try readCall(account, "conversations.info", { channel: conversation.id }, ChannelInfo)
+      if (info.channel.id !== conversation.id) throw new SlackLost({ stage: "conversations.info answer" })
       const lastRead = info.channel.last_read ?? "0"
       const lastReadAt = slackTsMicros(lastRead)
       const page = try readCall(account, "conversations.history", { channel: conversation.id, oldest: lastReadAt > 0 ? lastRead : undefined, limit: countWindow }, MessagesPage)
@@ -836,6 +838,7 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     const known = (try listed(accountId)).value.find((conversation) => conversation.id === channel)
     if (known !== undefined) return known
     const info = try accounts.withToken(accountId, (account) => readCall(account, "conversations.info", { channel }, ChannelInfo))
+    if (info.channel.id !== channel) throw new SlackLost({ stage: "conversations.info answer" })
     return conversationOf(info.channel)
   }
 
@@ -900,7 +903,11 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
       cache.counts.set(channel, { lastRead: ts, unread: 0, unreadAtLeast: false, mentions: 0, latestTs, dirty: dirty || counted?.refused === true, refused: false, at: counted?.at ?? 0 })
       cache.threadReplies.delete(channel)
     },
-    lastRead: (accountId, channel) => accounts.withToken(accountId, (account) => Effect.map(readCall(account, "conversations.info", { channel }, ChannelInfo), (info) => info.channel.last_read ?? "0")),
+    lastRead: effect (accountId, channel) => {
+      const info = try accounts.withToken(accountId, (account) => readCall(account, "conversations.info", { channel }, ChannelInfo))
+      if (info.channel.id !== channel) throw new SlackLost({ stage: "conversations.info answer" })
+      return info.channel.last_read ?? "0"
+    },
     users: effect (accountId, query) => {
       const person = slackMemberId.test(query.trim()) ? (member(accountId, query.trim()) catch () => undefined) : undefined
       if (person !== undefined) return [person.view]
