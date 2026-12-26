@@ -327,18 +327,29 @@ module node {
 
     /** @throws {ElizaError} */
     private async placeCwd(cwd: string): Promise<{ readonly cwd: string; readonly confined: boolean }> {
-      const resolved = path.resolve(cwd)
+      const namedCwd = cwd.trim()
+      const namedRoot = this.opts.allowedRoot.trim()
+      if (namedCwd === "") {
+        throw new ElizaError("PTY cwd must name a directory.", { code: "PTY_CWD_REQUIRED", context: { cwd } })
+      }
+      if (namedRoot === "") {
+        throw new ElizaError("PTY allowed root must name a directory.", {
+          code: "PTY_ALLOWED_ROOT_REQUIRED",
+          context: { allowedRoot: this.opts.allowedRoot },
+        })
+      }
+      const resolved = path.resolve(namedCwd)
       const realCwd = await resolveExistingDirectory(resolved, "cwd")
-      const realRoot = await resolveExistingDirectory(path.resolve(this.opts.allowedRoot), "allowed root")
+      const realRoot = await resolveExistingDirectory(path.resolve(namedRoot), "allowed root")
       const rel = path.relative(realRoot, realCwd)
       return { cwd: realCwd, confined: rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)) }
     }
 
     /** @throws {ElizaError} */
     private outsideRoot(cwd: string): ElizaError {
-      return new ElizaError(`PTY cwd "${path.resolve(cwd)}" is outside the allowed root "${path.resolve(this.opts.allowedRoot)}".`, {
+      return new ElizaError(`PTY cwd "${path.resolve(cwd.trim())}" is outside the allowed root "${path.resolve(this.opts.allowedRoot.trim())}".`, {
         code: "PTY_CWD_OUTSIDE_ALLOWED_ROOT",
-        context: { cwd: path.resolve(cwd), allowedRoot: path.resolve(this.opts.allowedRoot) },
+        context: { cwd: path.resolve(cwd.trim()), allowedRoot: path.resolve(this.opts.allowedRoot.trim()) },
       })
     }
 
