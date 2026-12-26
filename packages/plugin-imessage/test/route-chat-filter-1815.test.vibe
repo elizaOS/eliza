@@ -1,0 +1,69 @@
+// spec/imessage/context.md, "Setup status, pagination limits, and contact identifiers fail closed"
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime, type Service, type ServiceTypeName, type UUID } from "@elizaos/core"
+import { handleIMessageRoute } from "../src/routes.vibe"
+import { IMessageService } from "../src/service.vibe"
+
+it.effect("The legacy messages route honors its chat filter (spec/imessage/context.md, \"Setup status, pagination limits, and contact identifiers fail closed\")", () => effect {
+  const result = try tryPromise(async () => {
+    const runtime = new AgentRuntime({
+      agentId: "00000000-0000-0000-0000-000000000001" as UUID,
+      character: { name: "Eliza", bio: [], settings: {} },
+      logLevel: "fatal",
+      settings: {},
+    })
+    const calls: Array<{ readonly chatId: string | undefined; readonly limit: number | undefined }> = []
+    const service = {
+      isConnected: () => true,
+      getMessages: async (options?: { readonly chatId?: string; readonly limit?: number }) => {
+        calls.push({ chatId: options?.chatId, limit: options?.limit })
+        return [{ id: "m1", chatId: options?.chatId ?? "all" }]
+      },
+      getRecentMessages: async () => [{ id: "other", chatId: "chat-b" }],
+      getChats: async () => [],
+      listAllContacts: async () => [],
+      sendMessage: async () => ({ success: true }),
+      addContact: async () => null,
+      updateContact: async () => false,
+      deleteContact: async () => false,
+    }
+    runtime.services.set(IMessageService.serviceType as ServiceTypeName, [service as unknown as Service])
+    const payloads: unknown[] = []
+    const helpers = {
+      json: (_res: unknown, payload: unknown) => {
+        payloads.push(payload)
+      },
+      error: () => undefined,
+      readJsonBody: async () => null,
+    }
+    const filtered = await handleIMessageRoute(
+      { url: "/api/imessage/messages?chatId=%20chat-a%20&limit=2" },
+      {},
+      "/api/imessage/messages",
+      "GET",
+      { runtime },
+      helpers,
+    )
+    const unfiltered = await handleIMessageRoute(
+      { url: "/api/imessage/messages?limit=1" },
+      {},
+      "/api/imessage/messages",
+      "GET",
+      { runtime },
+      helpers,
+    )
+    return { filtered, unfiltered, calls, payloads }
+  })
+  try Effect.try(() => assert.deepStrictEqual(result, {
+    filtered: true,
+    unfiltered: true,
+    calls: [
+      { chatId: "chat-a", limit: 2 },
+      { chatId: undefined, limit: 1 },
+    ],
+    payloads: [
+      { messages: [{ id: "m1", chatId: "chat-a" }], count: 1 },
+      { messages: [{ id: "m1", chatId: "all" }], count: 1 },
+    ],
+  }))
+})
