@@ -411,12 +411,12 @@ export function parseSwayOutputs(jsonText: string): DisplayDescriptor[] {
       id: idx,
       name: typeof item.name === "string" ? item.name : `sway-${idx}`,
       bounds: {
-        x: typeof rect.x === "number" ? rect.x : 0,
-        y: typeof rect.y === "number" ? rect.y : 0,
-        width: typeof rect.width === "number" ? rect.width : 1920,
-        height: typeof rect.height === "number" ? rect.height : 1080,
+        x: typeof rect.x === "number" && Number.isFinite(rect.x) ? Math.trunc(rect.x) : 0,
+        y: typeof rect.y === "number" && Number.isFinite(rect.y) ? Math.trunc(rect.y) : 0,
+        width: typeof rect.width === "number" && Number.isFinite(rect.width) && rect.width >= 1 ? Math.trunc(rect.width) : 1920,
+        height: typeof rect.height === "number" && Number.isFinite(rect.height) && rect.height >= 1 ? Math.trunc(rect.height) : 1080,
       },
-      scaleFactor: typeof item.scale === "number" && item.scale > 0 ? item.scale : 1,
+      scaleFactor: typeof item.scale === "number" && Number.isFinite(item.scale) && item.scale > 0 ? item.scale : 1,
       primary: item.primary === true || idx === 0,
     })
     idx += 1
