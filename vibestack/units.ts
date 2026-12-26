@@ -729,7 +729,7 @@ export function typecheckAll(memory: Memory, specs: Spec[], output = memory.root
   }));
 }
 
-const proofFileOf = (m: Model) => m.source.replace(/\.md$/, ".proof.dfy");
+export const proofFileOf = (m: Pick<Model, "source">) => (/\.md$/i.test(m.source) ? m.source.replace(/\.md$/i, ".proof.dfy") : `${m.source}.proof.dfy`);
 const definesAnything = (m: Model) => m.exports.types.length > 0 || m.exports.values.length > 0;
 
 /**
