@@ -1,0 +1,28 @@
+import { assert, it } from "@effect/vitest"
+import { memoizeTurnWork, runWithTrajectoryContext } from "../src/trajectory-context.vibe"
+
+it("turn work that throws before it can promise settles as a rejection and is not kept", async () => {
+  const turnMemo = new Map<string, Promise<unknown>>()
+  let calls = 0
+  const outcome = await runWithTrajectoryContext({ turnMemo }, async () => {
+    const first = memoizeTurnWork("key", () => {
+      calls += 1
+      throw new Error("sync failure")
+    })
+    const firstOutcome = await first.then(
+      () => "resolved",
+      (cause: unknown) => cause instanceof Error ? cause.message : "rejected",
+    )
+    const second = await memoizeTurnWork("key", async () => {
+      calls += 1
+      return "recovered"
+    })
+    return { firstOutcome, second, calls, kept: turnMemo.has("key") }
+  })
+  assert.deepStrictEqual(outcome, {
+    firstOutcome: "sync failure",
+    second: "recovered",
+    calls: 2,
+    kept: true,
+  })
+})
