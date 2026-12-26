@@ -33,24 +33,29 @@ export service KnowledgeStore {
 }
 
 export effect function listDocuments(viewerId: string, indexedOnly: boolean) {
-  if (viewerId === "") return []
-  const rows = try (try KnowledgeStore).list(viewerId)
-  return indexedOnly ? searchableDocuments(rows, viewerId) : visibleDocuments(rows, viewerId)
+  const viewer = viewerId.trim()
+  if (viewer === "") return []
+  const rows = try (try KnowledgeStore).list(viewer)
+  return indexedOnly ? searchableDocuments(rows, viewer) : visibleDocuments(rows, viewer)
 }
 
 export effect function readDocument(viewerId: string, docId: string) {
-  if (viewerId === "" || docId === "") throw new DocumentMissingOrDenied({ docId })
-  const row = try (try KnowledgeStore).document(viewerId, docId)
-  if (row === undefined || row.docId !== docId || !documentReadable(row, viewerId)) {
-    throw new DocumentMissingOrDenied({ docId })
+  const viewer = viewerId.trim()
+  const id = docId.trim()
+  if (viewer === "" || id === "") throw new DocumentMissingOrDenied({ docId: id })
+  const row = try (try KnowledgeStore).document(viewer, id)
+  if (row === undefined || row.docId !== id || !documentReadable(row, viewer)) {
+    throw new DocumentMissingOrDenied({ docId: id })
   }
   return row
 }
 
 export effect function pinDocument(ownerId: string, docId: string, pinned: boolean) {
-  const row = try readDocument(ownerId, docId)
-  if (!documentManageable(row, ownerId)) throw new DocumentMissingOrDenied({ docId })
-  return try (try KnowledgeStore).setPinned(ownerId, docId, pinned)
+  const owner = ownerId.trim()
+  const id = docId.trim()
+  const row = try readDocument(owner, id)
+  if (!documentManageable(row, owner)) throw new DocumentMissingOrDenied({ docId: id })
+  return try (try KnowledgeStore).setPinned(owner, id, pinned)
 }
 
 export interface KnowledgeServiceHost {
@@ -252,7 +257,7 @@ export class KnowledgeService extends Service {
   }
 
   effect getLifecycleEffect(docId: string): KnowledgeLifecycle!DocumentStoreUnavailable {
-    return try this.serial(this.readLifecycleRaw(docId))
+    return try this.serial(this.readLifecycleRaw(docId.trim()))
   }
 
   getLifecycle(docId: string): Promise<KnowledgeLifecycle> {
@@ -361,9 +366,10 @@ export class KnowledgeService extends Service {
 
   effect pinDocumentEffect(actorId: string, docId: string, pinned: boolean) {
     return try this.serial(effect {
-      const machine = try this.machineFor(docId)
-      const accepted = try machine.send({ type: "setPinned", actor: actorId, pinned })
-      return { docId, doc: accepted.doc, lifecycle: accepted, accepted } satisfies KnowledgeStepResult<Extract<Event, { readonly type: "setPinned" }>>
+      const id = docId.trim()
+      const machine = try this.machineFor(id)
+      const accepted = try machine.send({ type: "setPinned", actor: actorId.trim(), pinned })
+      return { docId: id, doc: accepted.doc, lifecycle: accepted, accepted } satisfies KnowledgeStepResult<Extract<Event, { readonly type: "setPinned" }>>
     })
   }
 
@@ -373,10 +379,11 @@ export class KnowledgeService extends Service {
 
   effect shareDocumentEffect(actorId: string, docId: string, scope: DocumentScope, audience: readonly string[]) {
     return try this.serial(effect {
-      const machine = try this.machineFor(docId)
+      const id = docId.trim()
+      const machine = try this.machineFor(id)
       const normalized = normalizeAudience(scope, audience)
-      const accepted = try machine.send({ type: "updateAudience", actor: actorId, scope, audience: normalized })
-      return { docId, doc: accepted.doc, lifecycle: accepted, accepted } satisfies KnowledgeStepResult<Extract<Event, { readonly type: "updateAudience" }>>
+      const accepted = try machine.send({ type: "updateAudience", actor: actorId.trim(), scope, audience: normalized })
+      return { docId: id, doc: accepted.doc, lifecycle: accepted, accepted } satisfies KnowledgeStepResult<Extract<Event, { readonly type: "updateAudience" }>>
     })
   }
 
@@ -386,10 +393,11 @@ export class KnowledgeService extends Service {
 
   effect removeDocumentEffect(actorId: string, docId: string) {
     return try this.serial(effect {
-      const machine = try this.machineFor(docId)
-      const accepted = try machine.send({ type: "removeDocument", actor: actorId })
-      try this.writePayload(docId, "", [])
-      return { docId, doc: accepted.doc, lifecycle: accepted, accepted } satisfies KnowledgeStepResult<Extract<Event, { readonly type: "removeDocument" }>>
+      const id = docId.trim()
+      const machine = try this.machineFor(id)
+      const accepted = try machine.send({ type: "removeDocument", actor: actorId.trim() })
+      try this.writePayload(id, "", [])
+      return { docId: id, doc: accepted.doc, lifecycle: accepted, accepted } satisfies KnowledgeStepResult<Extract<Event, { readonly type: "removeDocument" }>>
     })
   }
 
@@ -409,10 +417,11 @@ export class KnowledgeService extends Service {
 
   effect listDocumentsEffect(viewerId: string, indexedOnly = false): KnowledgeDocument[]!DocumentStoreUnavailable {
     return try this.serial(effect {
-      if (viewerId === "") return []
+      const viewer = viewerId.trim()
+      if (viewer === "") return []
       const lifecycles = try this.allLifecycles()
       const docs = lifecycles.map((item) => item.doc)
-      return indexedOnly ? searchableDocuments(docs, viewerId) : visibleDocuments(docs, viewerId)
+      return indexedOnly ? searchableDocuments(docs, viewer) : visibleDocuments(docs, viewer)
     })
   }
 
@@ -422,10 +431,12 @@ export class KnowledgeService extends Service {
 
   effect readDocumentEffect(viewerId: string, docId: string): (KnowledgeDocumentDetail | undefined)!DocumentStoreUnavailable {
     return try this.serial(effect {
-      if (viewerId === "" || docId === "") return undefined
-      const lifecycle = try this.readLifecycleRaw(docId)
-      if (!lifecycle.created || !documentReadable(lifecycle.doc, viewerId)) return undefined
-      const payload = try this.readPayload(docId)
+      const viewer = viewerId.trim()
+      const id = docId.trim()
+      if (viewer === "" || id === "") return undefined
+      const lifecycle = try this.readLifecycleRaw(id)
+      if (!lifecycle.created || !documentReadable(lifecycle.doc, viewer)) return undefined
+      const payload = try this.readPayload(id)
       return {
         doc: lifecycle.doc,
         lifecycle,
@@ -454,10 +465,11 @@ export class KnowledgeService extends Service {
     options?: KnowledgeSearchOptions,
   ): (readonly KnowledgeSearchHit[])!DocumentStoreUnavailable {
     return try this.serial(effect {
-      if (viewerId === "" || query.trim() === "") return []
+      const viewer = viewerId.trim()
+      if (viewer === "" || query.trim() === "") return []
       const lifecycles = try this.allLifecycles()
       const byId = new Map<string, KnowledgeLifecycle>(lifecycles.map((item) => [item.doc.docId, item] as const))
-      const readyDocs = searchableDocuments(lifecycles.map((item) => item.doc), viewerId)
+      const readyDocs = searchableDocuments(lifecycles.map((item) => item.doc), viewer)
       if (readyDocs.length === 0) return []
       const candidateChunks: KnowledgeChunk[] = []
       for (const doc of readyDocs) {
@@ -516,7 +528,7 @@ export function knowledgeStoreLayer(service: KnowledgeService): Layer.Layer<Know
     document: (viewerId, docId) => Effect.map(service.readDocumentEffect(viewerId, docId), (detail) => detail?.doc),
     setPinned: (ownerId, docId, pinned) => effect {
       const current = try service.getLifecycleEffect(docId)
-      if (!current.created || !documentManageable(current.doc, ownerId)) return false
+      if (!current.created || !documentManageable(current.doc, ownerId.trim())) return false
       if (current.pinned === pinned) return true
       return Effect.map(service.pinDocumentEffect(ownerId, docId, pinned), () => true) catch () => false
     },
@@ -543,7 +555,7 @@ export function runtimeKnowledgeStoreLayer(runtime: IAgentRuntime): Layer.Layer<
           try: () => service.getLifecycle(docId),
           catch: (cause) => new DocumentStoreUnavailable({ reason: `Could not inspect knowledge document ${docId}.`, cause }),
         })
-        if (!current.created || !documentManageable(current.doc, ownerId)) return false
+        if (!current.created || !documentManageable(current.doc, ownerId.trim())) return false
         if (current.pinned === pinned) return true
         return tryPromise({
           try: async () => {

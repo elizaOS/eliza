@@ -171,6 +171,17 @@ describe("Document lifecycle, audience enforcement, and runtime KnowledgeStore L
         assert.strictEqual(ownerPinned, true)
       })
     }
+    const paddedRead = try knowledgeService.readDocumentEffect(" owner-1 ", " doc-indexing ")
+    const paddedList = try knowledgeService.listDocumentsEffect(" owner-1 ", false)
+    const paddedHits = try knowledgeService.searchDocumentsEffect(" viewer-2 ", "consensus")
+    const paddedPin = try knowledgeService.pinDocumentEffect(" owner-1 ", " doc-indexing ", false)
+    try Effect.try(() => {
+      assert.strictEqual(paddedRead?.doc.docId, "doc-indexing")
+      assert.strictEqual(paddedList.length, 1)
+      assert.strictEqual(paddedHits.length, 1)
+      assert.strictEqual(paddedPin.docId, "doc-indexing")
+      assert.strictEqual(paddedPin.lifecycle.pinned, false)
+    })
 
     provide knowledgeStoreLayer(knowledgeService) {
       const ownerDocs = try listDocuments("owner-1", false)
