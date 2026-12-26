@@ -1,0 +1,30 @@
+import { assert, it } from "@effect/vitest"
+import { CanvasOperationRefused, snapshotCanvas, type CanvasFrame, type CanvasPlugin } from "../src/index.vibe"
+
+it.effect("a snapshot reply is bounded by the width and format requested", effect () => {
+  const frame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: false, touchEnabled: true }
+  let reply: { base64: string; width: number; height: number; format: "png" | "jpeg" | "webp" } = { base64: "iVBORw0KGgo=", width: 800, height: 600, format: "png" }
+  const port = { snapshot: async () => reply } as unknown as CanvasPlugin
+
+  const tooWide = snapshotCanvas({ frame, canvasId: "drawing", options: { maxWidth: 400 } }, port) catch (error) =>
+    error instanceof CanvasOperationRefused ? "refused" : "other"
+  assert.strictEqual(tooWide, "refused")
+
+  reply = { base64: "iVBORw0KGgo=", width: 400, height: 300, format: "jpeg" }
+  const wrongFormat = snapshotCanvas({ frame, canvasId: "drawing", options: { maxWidth: 400, format: "png" } }, port) catch (error) =>
+    error instanceof CanvasOperationRefused ? "refused" : "other"
+  assert.strictEqual(wrongFormat, "refused")
+
+  reply = { base64: "not base64!", width: 400, height: 300, format: "png" }
+  const badBytes = snapshotCanvas({ frame, canvasId: "drawing", options: { maxWidth: 400 } }, port) catch (error) =>
+    error instanceof CanvasOperationRefused ? "refused" : "other"
+  assert.strictEqual(badBytes, "refused")
+
+  const nanQuality = snapshotCanvas({ frame, canvasId: "drawing", options: { quality: Number.NaN } }, port) catch (error) =>
+    error instanceof CanvasOperationRefused ? "refused" : "other"
+  assert.strictEqual(nanQuality, "refused")
+
+  reply = { base64: "iVBORw0KGgo=", width: 400, height: 300, format: "png" }
+  const snap = try snapshotCanvas({ frame, canvasId: "drawing", options: { maxWidth: 400, format: "png" } }, port)
+  assert.strictEqual(snap.width, 400)
+})
