@@ -6,7 +6,7 @@ export const DEFAULT_ACCOUNT_ID = "default"
 const VALID_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i
 const INVALID_CHARS_RE = /[^a-z0-9_-]+/g
 const LEADING_INVALID_START_RE = /^[-_]+/
-const TRAILING_DASH_RE = /-+$/
+const TRAILING_SEPARATOR_RE = /[-_]+$/
 
 function trimOptionalString(value: string | undefined | null): string {
   return value ? value.trim() : ""
@@ -124,7 +124,7 @@ function normalizeIdToken(
   }
   const trimmed = rawTrimmed.length > 1024 ? rawTrimmed.slice(0, 1024) : rawTrimmed
   if (VALID_ID_RE.test(trimmed)) {
-    return trimmed.toLowerCase()
+    return trimmed.toLowerCase().replace(TRAILING_SEPARATOR_RE, "") || fallback
   }
   return (
     trimmed
@@ -132,7 +132,7 @@ function normalizeIdToken(
       .replace(INVALID_CHARS_RE, "-")
       .replace(LEADING_INVALID_START_RE, "")
       .slice(0, 64)
-      .replace(TRAILING_DASH_RE, "") || fallback
+      .replace(TRAILING_SEPARATOR_RE, "") || fallback
   )
 }
 

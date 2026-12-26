@@ -1,0 +1,11 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { normalizeAccountId, normalizeAgentId } from "../src/utils/session-key.vibe"
+
+it("reads an agent or account id past its trailing separator", () => {
+  assert.strictEqual(normalizeAgentId("agent-"), "agent")
+  assert.strictEqual(normalizeAgentId("agent_"), "agent")
+  assert.strictEqual(normalizeAgentId("agent!"), "agent")
+  assert.strictEqual(normalizeAgentId("main"), "main")
+  assert.strictEqual(normalizeAccountId("acct--"), "acct")
+})
