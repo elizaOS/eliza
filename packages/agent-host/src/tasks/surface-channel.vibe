@@ -100,22 +100,25 @@ effect function copied(value: unknown, limit: number, what: string): unknown!Sur
 }
 
 effect function parsed<A>(decode: (input: unknown) => Option.Option<A>, body: unknown, limit: number, message: string): A!SurfaceRefused {
-  try copied(body, limit, "The surface request")
-  const value = decode(body)
+  const clean = try copied(body, limit, "The surface request")
+  const value = decode(clean)
   if (Option.isNone(value)) throw invalid(message)
   return value.value
 }
 
 effect function replyOf(body: unknown) {
-  if (hasKey(body, "error")) {
-    const sent = try parsed(decodeErrorReply, body, replyLimitBytes, "Invalid surface reply")
-    const answer: SurfaceAnswer = { kind: "refused", code: sent.error.code, message: sent.error.message }
-    return { connectionId: sent.connectionId, id: sent.id, answer }
+  const clean = try copied(body, replyLimitBytes, "The surface reply")
+  if (hasKey(clean, "error")) {
+    const sent = decodeErrorReply(clean)
+    if (Option.isNone(sent)) throw invalid("Invalid surface reply")
+    const answer: SurfaceAnswer = { kind: "refused", code: sent.value.error.code, message: sent.value.error.message }
+    return { connectionId: sent.value.connectionId, id: sent.value.id, answer }
   }
-  if (!hasKey(body, "result")) throw invalid("A surface reply carries a result or an error")
-  const sent = try parsed(decodeResultReply, body, replyLimitBytes, "Invalid surface reply")
-  const answer: SurfaceAnswer = { kind: "answered", result: try copied(sent.result, replyLimitBytes, "The surface reply result") }
-  return { connectionId: sent.connectionId, id: sent.id, answer }
+  if (!hasKey(clean, "result")) throw invalid("A surface reply carries a result or an error")
+  const sent = decodeResultReply(clean)
+  if (Option.isNone(sent)) throw invalid("Invalid surface reply")
+  const answer: SurfaceAnswer = { kind: "answered", result: sent.value.result }
+  return { connectionId: sent.value.connectionId, id: sent.value.id, answer }
 }
 
 effect function held() {
