@@ -1,0 +1,17 @@
+// spec/files/screen/shared.md, "A file has a number, a name, a revision that changes whenever the file does, a kind, its size, and the storage volume it is on"
+import { assert, describe, it } from "@effect/vitest"
+import { compareFileNames, nameContains } from "../src/screen/items.vibe"
+
+describe("file name order and search", () => {
+  it("orders numbered names by the number they carry", () => {
+    assert.isBelow(compareFileNames("file2.txt", "file10.txt"), 0)
+    assert.isAbove(compareFileNames("file10.txt", "file2.txt"), 0)
+    assert.strictEqual(compareFileNames("file2.txt", "file2.txt"), 0)
+  })
+
+  it("finds an accented name by its unaccented spelling", () => {
+    assert.isTrue(nameContains("Résumé.pdf", "resume"))
+    assert.isTrue(nameContains("cafe-notes.txt", "café"))
+    assert.isFalse(nameContains("Résumé.pdf", "budget"))
+  })
+})
