@@ -353,6 +353,10 @@ module node {
 }
 import { callDecisionBounded } from node
 
+export function boundedDecisionBound(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 function decisionTimeout(config: DecisionRoutingConfig | undefined): number {
   const ms = config?.timeoutMs
   return ms !== undefined && Number.isFinite(ms) ? Math.max(50, Math.min(3_000, Math.trunc(ms))) : DEFAULT_TIMEOUT_MS
@@ -496,10 +500,10 @@ export async function classifyPreTurn(input: {
   if (userText === "") return undefined
 
   const timeoutMs = decisionTimeout(config)
-  const shortlistLimit = Math.max(1, Math.min(MAX_SHORTLIST_LIMIT, config.shortlistLimit ?? DEFAULT_SHORTLIST_LIMIT))
-  const domainThreshold = config.domainThreshold ?? DEFAULT_DOMAIN_THRESHOLD
-  const sourceThreshold = config.sourceThreshold ?? DEFAULT_SOURCE_THRESHOLD
-  const controlConfidenceThreshold = config.controlConfidence ?? DEFAULT_CONTROL_CONFIDENCE
+  const shortlistLimit = Math.max(1, Math.min(MAX_SHORTLIST_LIMIT, boundedDecisionBound(config.shortlistLimit, DEFAULT_SHORTLIST_LIMIT)))
+  const domainThreshold = boundedDecisionBound(config.domainThreshold, DEFAULT_DOMAIN_THRESHOLD)
+  const sourceThreshold = boundedDecisionBound(config.sourceThreshold, DEFAULT_SOURCE_THRESHOLD)
+  const controlConfidenceThreshold = boundedDecisionBound(config.controlConfidence, DEFAULT_CONTROL_CONFIDENCE)
 
   const allCandidates = collectToolSearchCandidates(runtime, message, actions, userText, "all", callerRoles, group)
   const deferredActions = allCandidates.filter((item) => item.kind === "action" && item.deferred)
@@ -842,7 +846,7 @@ export function selectPlannerModel(
     return ModelType.TEXT_LARGE
   }
   const profile = plannerProfileOf(runtime)
-  const minConfidence = profile.decisionRouting?.fastTierConfidence ?? DEFAULT_FAST_TIER_CONFIDENCE
+  const minConfidence = boundedDecisionBound(profile.decisionRouting?.fastTierConfidence, DEFAULT_FAST_TIER_CONFIDENCE)
   const safeFastRoute = decision.turnRoute === "general_chat" || decision.turnRoute === "answer_from_screen"
   if (decision.modelTier === "fast_small"
     && decision.modelTierConfidence >= minConfidence
