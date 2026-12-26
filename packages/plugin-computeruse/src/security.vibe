@@ -1,4 +1,5 @@
 // spec/computerUse/index.md, "A command is scoped to one session generation, surface and authorized operation"; spec/computerUse/index.md, "A session grants only the operations its bound target can carry out, and each command is its own operation"; spec/computerUse/observation.md, "Change detection, image attachment policy, pixel budgets, and coordinate bounds obey pure safety laws"
+import { isProcessOnlyEnvKey } from "@elizaos/core"
 import { pointInDisplayBounds } from "../gen/computerUse__observation.effect.vibe"
 
 export const BROWSER_EXECUTE_DISABLED_MESSAGE =
@@ -219,6 +220,7 @@ export function sanitizeChildEnv(env: Record<string, string | undefined>): Recor
   for (const [key, value] of Object.entries(env)) {
     if (value === undefined) continue
     if (STRIP_EXACT_ENV.has(key)) continue
+    if (isProcessOnlyEnvKey(key)) continue
     if (STRIP_PATTERN_ENV.some((pattern) => pattern.test(key))) continue
     clean[key] = value
   }
