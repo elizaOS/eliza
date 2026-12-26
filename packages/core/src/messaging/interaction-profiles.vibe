@@ -456,6 +456,10 @@ function utf8Bytes(value: string | undefined): number {
   return value ? utf8ByteLength(value) : 0
 }
 
+export function boundedButtonsPerRow(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 1
+}
+
 function nativeBlockLimitations(
   block: InteractionBlock,
   profile: ConnectorInteractionCapabilityProfile,
@@ -470,7 +474,7 @@ function nativeBlockLimitations(
         if (block.options.length > limits.buttons.maxPerMessage) {
           buttonIssues.push("option count")
         }
-        if ((context.buttonsPerRow ?? 1) > limits.buttons.maxPerRow) {
+        if (boundedButtonsPerRow(context.buttonsPerRow) > limits.buttons.maxPerRow) {
           buttonIssues.push("button row count")
         }
         if (
@@ -522,7 +526,7 @@ function nativeBlockLimitations(
       if (block.options.length > limits.buttons.maxPerMessage) {
         issues.push("option count")
       }
-      if ((context.buttonsPerRow ?? 1) > limits.buttons.maxPerRow) {
+      if (boundedButtonsPerRow(context.buttonsPerRow) > limits.buttons.maxPerRow) {
         issues.push("button row count")
       }
       if (
