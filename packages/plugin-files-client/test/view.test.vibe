@@ -1,0 +1,42 @@
+// spec/files/requests.md, "Story: Open the file I asked for, and only from what I was shown"; spec/files/requests.md, "A request waits for the view, then access, then the owner's selection, while it stays current"
+import { assert, it } from "@effect/vitest"
+import { filesView, type OpenPorts } from "../src/storage/view.vibe"
+
+it.effect('only the current overlapping open request can select and open a file (spec/files/requests.md, "A request waits for the view, then access, then the owner\'s selection, while it stays current")', effect () => {
+  const view = try filesView()
+  assert.isTrue(try view.enter())
+  const releaseAccess = try Deferred.make<void>()
+  const allWaiting = try Deferred.make<void>()
+  const selected: string[] = []
+  const released: string[] = []
+  let waiting = 0
+  const ports = (): OpenPorts => ({
+    commitView: () => sync(() => true),
+    access: () => effect {
+      waiting += 1
+      if (waiting === 20) try Deferred.succeed(allWaiting, undefined)
+      try Deferred.await(releaseAccess)
+      return true
+    },
+    select: (path) => sync(() => {
+      selected.push(path)
+      return true
+    }),
+    release: (path) => sync(() => {
+      released.push(path)
+    }),
+  })
+  const fibers = []
+  for (let at = 0; at < 20; at += 1) {
+    fibers.push(try fork view.open({ path: `Download/${at}.txt` }, ports()))
+  }
+  try Deferred.await(allWaiting)
+  try Deferred.succeed(releaseAccess, undefined)
+  const outcomes = []
+  for (const fiber of fibers) outcomes.push(try join fiber)
+  const opened = outcomes.filter((outcome) => outcome.kind === "opened")
+  assert.equal(opened.length, 1)
+  assert.deepEqual(selected, opened.map((outcome) => outcome.kind === "opened" ? outcome.path : ""))
+  assert.deepEqual(released, [])
+  assert.equal(outcomes.filter((outcome) => outcome.kind === "refused" && outcome.reason === "cancelled").length, 19)
+})
