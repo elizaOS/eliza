@@ -76,10 +76,13 @@ module node {
   }
 
   function windowOf(calendar: FiredPrompt["calendar"]): (RecapWindow & { readonly day: string; readonly timezone: string }) | undefined {
-    if (calendar === undefined || !knownZone(calendar.timezone)) return undefined
+    if (calendar === undefined || !knownZone(calendar.timezone) || !Number.isFinite(calendar.cutoff)) return undefined
     const through = new Date(calendar.cutoff)
+    if (Number.isNaN(through.getTime())) return undefined
     const day = through.toLocaleDateString("en-CA", { timeZone: calendar.timezone })
-    const start = new Date(firstOfLocalDay(Date.parse(day), calendar.timezone))
+    const startMs = firstOfLocalDay(Date.parse(day), calendar.timezone)
+    const start = new Date(startMs)
+    if (!Number.isFinite(startMs) || Number.isNaN(start.getTime()) || startMs > calendar.cutoff) return undefined
     return { day, timezone: calendar.timezone, startAt: start.toISOString(), endAt: through.toISOString() }
   }
 
@@ -123,6 +126,7 @@ module node {
       async deliver(conversationId, prompt, triggerId, signal) {
         const conversation = await store.find(conversationId)
         if (conversation === undefined) return { kind: "RoomGone" }
+        if (signal.aborted) return { kind: "Turn", turn: "Cancelled", reason: "aborted" }
         try {
           const window = windowOf(prompt.calendar)
           if (prompt.program !== undefined && window === undefined) return { kind: "Turn", turn: "Denied", reason: "The recap's local time window was unavailable" }
