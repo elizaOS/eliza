@@ -145,14 +145,24 @@ function rowFields(fields: CalendarEventFields): CalendarRowFields {
 export effect function residentCalendar(): CalendarProviderPort!!KeyValueStore.KeyValueStore {
   const store = try KeyValueStore.KeyValueStore
   const serialize = (try Semaphore.make(1)).withPermits(1)
-  const accountScope = (account: CalendarAccount) => `${encodeURIComponent(account.agentId)}.${encodeURIComponent(account.accountId)}`
+  const scopedId = (id: string) => encodeURIComponent(id).replaceAll(".", "%2E")
+  const accountScope = (account: CalendarAccount) => `${scopedId(account.agentId)}.${scopedId(account.accountId)}`
+  const legacyAccountScope = (account: CalendarAccount) => `${encodeURIComponent(account.agentId)}.${encodeURIComponent(account.accountId)}`
   const documentKey = (account: CalendarAccount) => `calendar.resident.rows.${accountScope(account)}`
+  const legacyDocumentKey = (account: CalendarAccount) => `calendar.resident.rows.${legacyAccountScope(account)}`
   const flatKey = (account: CalendarAccount) => `calendar.resident.${accountScope(account)}`
+  const legacyFlatKey = (account: CalendarAccount) => `calendar.resident.${legacyAccountScope(account)}`
   const refused = (code: string, message: string) => new CalendarWriteNotAccepted({ failure: { code, message, retryable: false } })
 
   effect function load(account: CalendarAccount) {
-    const saved = try mapError(store.get(documentKey(account)), () => new ResidentNeedsReview({ reason: "The resident calendar could not be read" }))
-    const flat = saved === undefined ? (store.get(flatKey(account)) catch () => null) : undefined
+    const kept = try mapError(store.get(documentKey(account)), () => new ResidentNeedsReview({ reason: "The resident calendar could not be read" }))
+    const saved = kept === undefined && legacyDocumentKey(account) !== documentKey(account)
+      ? try mapError(store.get(legacyDocumentKey(account)), () => new ResidentNeedsReview({ reason: "The resident calendar could not be read" }))
+      : kept
+    const flatKept = saved === undefined ? (store.get(flatKey(account)) catch () => null) : undefined
+    const flat = flatKept === undefined && saved === undefined && legacyFlatKey(account) !== flatKey(account)
+      ? (store.get(legacyFlatKey(account)) catch () => null)
+      : flatKept
     const imported = typeof flat === "string" ? importResidentDocument(flat) : undefined
     const step = residentImport(saved === undefined ? "NothingSaved" : "SavedRows",
       flat === undefined ? "SourceAbsent" : flat === null ? "SourceUnreadable" : imported === undefined ? "SourceInvalid" : "SourceValid")
