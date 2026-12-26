@@ -57,6 +57,29 @@ function declaredFacets(node: SchemaNode): ShapeFacet[] {
   ]
 }
 
+function additionalPropertiesShape(node: SchemaNode, depth: number, unionDepth: number): boolean | ActionParameterSchema {
+  const patternValues = isSchemaNode(node.patternProperties)
+    ? Object.values(node.patternProperties).filter((value) => value !== false)
+    : []
+  if (node.additionalProperties === true || node.additionalProperties === undefined) return true
+  if (node.additionalProperties === false && patternValues.length === 0) return false
+  const valueShapes: ActionParameterSchema[] = []
+  const seen = new Set<string>()
+  const candidates = [
+    ...(isSchemaNode(node.additionalProperties) ? [node.additionalProperties] : []),
+    ...patternValues,
+  ]
+  for (const candidate of candidates) {
+    const projected = parameterShape(candidate, depth + 1, false, unionDepth)
+    const key = JSON.stringify(projected)
+    if (seen.has(key)) continue
+    seen.add(key)
+    valueShapes.push(projected)
+  }
+  if (valueShapes.length === 0) return false
+  return valueShapes.length === 1 ? (valueShapes[0] ?? false) : { anyOf: valueShapes }
+}
+
 function parameterShape(node: unknown, depth: number, inUnion = false, unionDepth = 0): ActionParameterSchema {
   if (!isSchemaNode(node)) return anyValue(depth)
   const typed = isTypedSchema(node, unionDepth)
@@ -87,9 +110,7 @@ function parameterShape(node: unknown, depth: number, inUnion = false, unionDept
         type,
         properties: Object.fromEntries(Object.entries(properties).map(([name, child]) => [name, parameterShape(child, depth + 1, false, unionDepth)])),
         required: required.filter((name) => typeof name === "string" && Object.hasOwn(properties, name)),
-        additionalProperties: !has("OtherNames") || node.patternProperties !== undefined || node.additionalProperties === true
-          ? true
-          : isSchemaNode(node.additionalProperties) ? parameterShape(node.additionalProperties, depth + 1, false, unionDepth) : false,
+        additionalProperties: has("OtherNames") ? additionalPropertiesShape(node, depth, unionDepth) : true,
       }
     }
     if (type === "array") return { type, items: has("ArrayItems") ? parameterShape(node.items, depth + 1, false, unionDepth) : anyValue(depth + 1) }
