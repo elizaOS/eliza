@@ -789,6 +789,7 @@ module node {
            WHERE tenant_id = $1 AND agent_id = $2 AND entity_id = $3 AND type = $4
              AND ($5::text IS NULL OR world_id = $5)
              AND ($6::text IS NULL OR source_entity_id = $6)
+           ORDER BY created_at, id
            LIMIT 1`,
           [this.actor.tenantId, this.actor.agentId, key.entityId, key.type, key.worldId ?? null, key.sourceEntityId ?? null],
         )
@@ -1512,7 +1513,7 @@ module node {
       const results: (Relationship | null)[] = []
       for (const pair of pairs) {
         const res = await client.query<ScopedDataRow<Relationship>>(
-          "SELECT tenant_id, agent_id, data FROM eliza_relationships WHERE tenant_id = $1 AND agent_id = $2 AND source_entity_id = $3 AND target_entity_id = $4 LIMIT 1",
+          "SELECT tenant_id, agent_id, data FROM eliza_relationships WHERE tenant_id = $1 AND agent_id = $2 AND source_entity_id = $3 AND target_entity_id = $4 ORDER BY created_at, id LIMIT 1",
           [this.actor.tenantId, this.actor.agentId, pair.sourceEntityId, pair.targetEntityId],
         )
         results.push(this.filterVisible(res.rows)[0] ?? null)
