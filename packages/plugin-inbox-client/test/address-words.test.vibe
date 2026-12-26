@@ -1,0 +1,25 @@
+// spec/inbox/reads.md, "Pages keep their first read's identity and expose mailbox shifts"; spec/inbox/handoff.md, "Story: Put the agent's words into an email draft without sending it"
+import { assert, it } from "@effect/vitest"
+import { acceptable, addressCounts } from "../src/screen/words.vibe"
+import { acceptableAddress, addressKey, canonicalEmailAddress, senderEmailOf } from "../src/address-words.vibe"
+import { admitEmailDraft } from "../src/screen/handoff.vibe"
+
+it.effect("address words keep the local part exactly and fold only the domain (spec/inbox/reads.md, \"Pages keep their first read's identity and expose mailbox shifts\"; spec/inbox/handoff.md, \"Story: Put the agent's words into an email draft without sending it\")", () => effect {
+  try Effect.try(() => {
+    assert.strictEqual(senderEmailOf("Ana <Ana.Silva@Example.COM>"), "Ana.Silva@example.com")
+    assert.strictEqual(senderEmailOf("ana@example.com"), "ana@example.com")
+    assert.strictEqual(senderEmailOf("  Bo@EXAMPLE.com  "), "Bo@example.com")
+    assert.strictEqual(senderEmailOf("not an address"), null)
+    assert.strictEqual(senderEmailOf("Ana <ana@localhost>"), null)
+    assert.strictEqual(canonicalEmailAddress("Ana@Example.COM"), "Ana@example.com")
+    assert.strictEqual(addressKey("Ana@Example.COM"), addressKey("Ana@example.com"))
+    assert.notStrictEqual(addressKey("Ana@example.com"), addressKey("ana@example.com"))
+    assert.isTrue(acceptableAddress("ana@example.com"))
+    assert.isTrue(acceptable("ana@example.com"))
+    assert.isFalse(acceptableAddress("bad address"))
+    assert.isFalse(acceptableAddress("ana@localhost"))
+    assert.deepStrictEqual(addressCounts({ to: ["ana@example.com", "invalid"], cc: [], bcc: [] }), { recipients: 2, invalid: 1 })
+    const both = admitEmailDraft({ requestMessageId: "m1", to: ["Ana@example.com", "ana@example.com", "Ana@EXAMPLE.com"], subject: "Plan", body: "Hello" })
+    assert.deepStrictEqual(both?.to, ["Ana@example.com", "ana@example.com"])
+  })
+})

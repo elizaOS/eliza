@@ -1,0 +1,24 @@
+// spec/inbox/reads.md, "Pages keep their first read's identity and expose mailbox shifts"; spec/inbox/handoff.md, "Story: Put the agent's words into an email draft without sending it"; spec/inbox/screen/drafts.md, "Text the owner reviewed goes into the draft it was shown against, as that draft still is, open or set aside; text for a new message or reply starts one with it; a file handed over with no draft open starts a new message with it"
+
+// One shared reader for the package's email address words: whether a draft
+// recipient address is acceptable, how a sender address is read out of a
+// From line, and the key two recipient spellings are deduplicated by. The
+// local part is the mailbox owner's own spelling and is kept exactly as
+// written; only the domain, which is case-insensitive, is folded.
+export function acceptableAddress(address: string): boolean {
+  return /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/u.test(address)
+}
+
+export function canonicalEmailAddress(address: string): string {
+  const at = address.lastIndexOf("@")
+  return at < 0 ? address : `${address.slice(0, at)}@${address.slice(at + 1).toLowerCase()}`
+}
+
+export function addressKey(address: string): string {
+  return canonicalEmailAddress(address)
+}
+
+export function senderEmailOf(from: string): string | null {
+  const candidate = (/<([^<>]+)>\s*$/.exec(from)?.[1] ?? from).trim()
+  return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(candidate) ? canonicalEmailAddress(candidate) : null
+}
