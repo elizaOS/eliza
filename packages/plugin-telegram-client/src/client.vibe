@@ -3,6 +3,7 @@ import {
   AccountEventWire, BotCallbackAnswerWire, BotCommandsWire, ChangeWire, ChatPageWire, ChatPhotoReplyWire, DecisionWire, ForwardResultWire, MeProfileWire, MessageMediaReplyWire, MessagePageWire, MuteWire, PeerProfileWire, PersonWire, PinResultWire, ProposalsWire, ReadWire, SearchPageWire, StatusWire, WebAppWire,
   type AccountEvent, type Change, type ChatFilter, type ChatPage, type Marked, type MessagePage, type Muted, type Person, type Proposals, type SearchPage, type Status, type TelegramBotCallbackAnswer, type TelegramBotCommands, type TelegramChatPhoto, type TelegramForwardResult, type TelegramMediaData, type TelegramMeProfile, type TelegramPeerProfile, type TelegramPinResult, type TelegramProfilePhotoUpload, type TelegramSendMediaKind, type TelegramSendMediaMime, type TelegramWebApp,
 } from "./wire.schema.vibe"
+import { readTelegramFailureWord } from "./failure-words.vibe"
 
 export const telegramAccountRoot = "/api/telegram/account"
 export const telegramAccountEvent = "telegram:account"
@@ -130,7 +131,7 @@ export function telegramAccountClient(transport: TelegramAccountTransport): Tele
     const reply = try transport.request(method, `${telegramAccountRoot}${path}`, body)
     if (reply.status < 200 || reply.status >= 300) {
       const refusal = decodeRefusal(reply.body)
-      throw new TelegramAccountRefused({ status: reply.status, code: Option.isSome(refusal) ? refusal.value.error.code : "TELEGRAM_REFUSED", message: Option.isSome(refusal) ? refusal.value.error.message : "" })
+      throw new TelegramAccountRefused({ status: reply.status, code: Option.isSome(refusal) ? readTelegramFailureWord(refusal.value.error.code) : "TELEGRAM_REFUSED", message: Option.isSome(refusal) ? refusal.value.error.message : "" })
     }
     return (Schema.decodeUnknownEffect(schema)(reply.body) catch effect () => { throw new TelegramAccountInvalid({ path }) })
   }
