@@ -58,7 +58,7 @@ export class AdapterRoomHistoryCache {
       if (memory.roomId === undefined) continue
       const entry = this.rooms.get(String(memory.roomId))
       if (entry === undefined) continue
-      if (memory.id !== undefined && entry.recent.some((existing) => existing.id === memory.id)) continue
+      if (entry.recent.some((existing) => existing === memory || (memory.id !== undefined && existing.id === memory.id))) continue
       if (entry.totalCount !== undefined) entry.totalCount += 1
       if (entry.recent.length < entry.limit) {
         entry.recent.push(memory)

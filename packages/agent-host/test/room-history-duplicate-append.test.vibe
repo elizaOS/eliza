@@ -1,0 +1,29 @@
+// spec/agent/conversation/planning.md, "The model reads what was said in the conversation, in a window taken once for the whole turn"
+import { assert, describe, it } from "@effect/vitest"
+import type { Memory, UUID } from "@elizaos/core"
+import { AdapterRoomHistoryCache } from "../src/conversation/room-history-cache.vibe"
+
+const room = "00000000-0000-4000-8000-0000000000a1" as UUID
+
+describe("AdapterRoomHistoryCache appendInserted", () => {
+  it("counts an id-less inserted memory once however often it is appended", () => {
+    const cache = new AdapterRoomHistoryCache()
+    const first: Memory = { id: "00000000-0000-4000-8000-0000000000b1" as UUID, roomId: room, entityId: room, agentId: room, content: { text: "first" }, createdAt: 1 }
+    const inserted: Memory = { roomId: room, entityId: room, agentId: room, content: { text: "inserted" }, createdAt: 2 }
+    cache.put(room, 2, [first], 1)
+    cache.appendInserted([inserted, inserted])
+    cache.appendInserted([inserted])
+    assert.strictEqual(cache.get(room, 2)?.recent.length, 2)
+    assert.strictEqual(cache.get(room, 2)?.totalCount, 2)
+  })
+
+  it("still appends distinct id-less memories", () => {
+    const cache = new AdapterRoomHistoryCache()
+    const one: Memory = { roomId: room, entityId: room, agentId: room, content: { text: "same words" }, createdAt: 2 }
+    const two: Memory = { roomId: room, entityId: room, agentId: room, content: { text: "same words" }, createdAt: 3 }
+    cache.put(room, 3, [], 0)
+    cache.appendInserted([one, two])
+    assert.strictEqual(cache.get(room, 3)?.recent.length, 2)
+    assert.strictEqual(cache.get(room, 3)?.totalCount, 2)
+  })
+})
