@@ -121,7 +121,15 @@ function timeFloor(now: number): number {
 }
 
 export function exactNumbers(read: KeptNumbers): KeptNumbers | undefined {
+  const names = read.numbers.map(([name]) => name)
+  const ids = read.numbers.map(([, id]) => id)
+  const seenNames = (read.seen ?? []).map(([name]) => name)
   const exact = Number.isSafeInteger(read.last) && read.last > 0
+    && names.every((name) => name !== "")
+    && new Set(names).size === names.length
+    && new Set(ids).size === ids.length
+    && seenNames.every((name) => name !== "")
+    && new Set(seenNames).size === seenNames.length
     && read.numbers.every(([, id, begin]) => Number.isSafeInteger(id) && id > 0 && id <= read.last && (begin === undefined || Number.isFinite(begin)))
     && (read.seen ?? []).every(([, begin]) => Number.isFinite(begin))
   return exact ? read : undefined
@@ -133,6 +141,7 @@ export function numbersUnreadAt(now: number): KeptNumbers {
 }
 
 export function numbersStartAt(read: KeptNumbers | undefined, now: number): KeptNumbers {
+  if (read !== undefined && exactNumbers(read) === undefined) return numbersUnreadAt(now)
   const from = Math.max(read?.last ?? 0, timeFloor(now))
   return from + startGap <= ceiling ? { last: from, numbers: read?.numbers ?? [], seen: read?.seen ?? [] } : { last: restartFloor, numbers: [] }
 }
@@ -180,7 +189,9 @@ export interface ShownStoreOptions {
   readonly onReset?: () => void
 }
 
-export function createShownStore({ kept, keepNumbers, onReset }: ShownStoreOptions = {}): ShownStore {
+export function createShownStore({ kept: read, keepNumbers, onReset }: ShownStoreOptions = {}): ShownStore {
+  const kept = read === undefined ? undefined : exactNumbers(read)
+  const setAside = read !== undefined && kept === undefined
   const numbers = new Map<string, number>((kept?.numbers ?? []).map(([name, id]) => [name, id] as const))
   const begins = new Map<string, number>([
     ...(kept?.numbers ?? []).flatMap(([name, , begin]) => (begin === undefined ? [] : [[name, begin] as const])),
@@ -188,7 +199,7 @@ export function createShownStore({ kept, keepNumbers, onReset }: ShownStoreOptio
   ])
   const named = new Map<number, string>([...numbers].map(([name, id]) => [id, name] as const))
   const given = new Set(numbers.values())
-  const trusted = keepNumbers !== undefined
+  const trusted = keepNumbers !== undefined && !setAside
   const calendars = new Map<string, number>()
   const seen = new Map<string, { readonly content: string; readonly revision: number }>()
   const windows = new Map<Source, ReadonlyArray<ShownRow>>()
@@ -197,7 +208,8 @@ export function createShownStore({ kept, keepNumbers, onReset }: ShownStoreOptio
   const names = new Map<string, string>()
   const version = changes()
   let ownName = ""
-  let nextNumber = kept === undefined ? 0 : kept.last + startGap
+  let nextNumber = read === undefined ? 0
+    : Math.max(Number.isSafeInteger(read.last) ? read.last : 0, ...read.numbers.map(([, id]) => (Number.isSafeInteger(id) ? id : 0))) + startGap
   let present = false
   let unkept = trusted
   let open = true
