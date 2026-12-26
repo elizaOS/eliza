@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { startTriggerEvents } from "../src/schedule/trigger-events.vibe"
+
+it("One event runs a listed trigger once", async () => {
+  const handlers = new Map<string, (payload: unknown) => Promise<void>>()
+  const runtime = { registerEvent: (name: string, handler: never) => handlers.set(name, handler), unregisterEvent: () => {}, reportError: () => {} }
+  let runs = 0
+  const target = { eventTriggers: async () => ["t1", "t1"], receiveEvent: async () => { runs += 1 } }
+  const events = startTriggerEvents(runtime as never, target)
+  const handler = [...handlers.values()][0]
+  await handler?.({ message: { id: "m1" } })
+  await events.idle()
+  assert.strictEqual(runs, 1)
+})

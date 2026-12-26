@@ -40,7 +40,7 @@ module node {
         const event = stopped ? undefined : emitted(payload)
         if (event === undefined) return
         try {
-          for (const triggerId of await target.eventTriggers(name))
+          for (const triggerId of new Set(await target.eventTriggers(name)))
             enqueue(triggerId, () => target.receiveEvent(triggerId, event.eventId, name, event.byTrigger))
         } catch (cause) {
           runtime.reportError("triggers.events", cause, { name })
