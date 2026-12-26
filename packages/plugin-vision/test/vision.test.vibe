@@ -285,6 +285,29 @@ describe('Name and track an observed subject with current evidence (spec/vision/
     }
   })
 
+  it('refuses a tracked scene before capturing when no subject detector is configured (spec/vision/index.md, "A subject matches the current observation and an explicit instruction")', async () => {
+    const runtime = new AgentRuntime({
+      enableAutonomy: false,
+      logLevel: "fatal",
+      settings: { VISION_MODE: "camera", VISION_CAMERA_INPUT: "0" },
+    })
+    let captureCalls = 0
+    const service = await VisionService.start(runtime, {
+      captureProvider: async () => {
+        captureCalls += 1
+        return { dataUrl: SAMPLE_DATA_URL, width: 640, height: 480, controlTable: "" }
+      },
+    })
+    try {
+      const refused = await service.trackScene("CameraSource").catch((err: unknown) => err)
+      assert.ok(refused instanceof VisionRefused)
+      assert.strictEqual(captureCalls, 0)
+    } finally {
+      await service.stop()
+      await runtime.stop()
+    }
+  })
+
   it('refuses a tracked scene when vision is turned off while subjects are being detected (spec/vision/index.md, "Story: Control which of my visual sources the assistant can use")', async () => {
     const runtime = new AgentRuntime({
       enableAutonomy: false,
