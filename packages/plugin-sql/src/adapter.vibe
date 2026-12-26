@@ -37,6 +37,7 @@ module node {
     type World,
   } from "@elizaos/core"
   import { sqlScopeAllows, type SqlActor, type SqlRecordScope } from "../gen/sql.ts"
+  import { readOptionalSqlIdentifierWord, readSqlIdentifierWord } from "./identifier-words.vibe"
 
   export interface SqlQueryResult<T = Record<string, unknown>> {
     readonly rows: readonly T[]
@@ -427,7 +428,7 @@ module node {
       private readonly ownsClient = true,
     ) {
       super()
-      if (actor.tenantId === "" || actor.agentId === "") {
+      if (readSqlIdentifierWord(actor.tenantId) === undefined || readSqlIdentifierWord(actor.agentId) === undefined) {
         throw new ElizaError("SQL adapter requires non-empty tenantId and agentId", { code: "SQL_INVALID_SCOPE" })
       }
       this.db = client
@@ -444,7 +445,22 @@ module node {
       }
     }
 
+    private requireWord(value: string, limit: number, message: string, code: string): string {
+      const word = readSqlIdentifierWord(value, limit)
+      if (word === undefined) throw new ElizaError(message, { code })
+      return word
+    }
+
+    private optionalWord(value: string | undefined, limit: number, message: string, code: string): string | undefined {
+      const word = readOptionalSqlIdentifierWord(value, limit)
+      if (word === null) throw new ElizaError(message, { code })
+      return word
+    }
+
     private own(candidate: UUID | undefined): UUID {
+      if (candidate !== undefined && readSqlIdentifierWord(candidate) === undefined) {
+        throw new ElizaError("SQL row violates active tenant/agent RLS scope", { code: "SQL_RLS_VIOLATION" })
+      }
       const target = (candidate ?? this.actor.agentId) as UUID
       this.assertScope({ rowTenant: this.actor.tenantId, rowAgent: target })
       return target
@@ -1106,9 +1122,9 @@ module node {
       }
     }
 
-    private normalizeMemory(memory: Memory, tableName: string, unique?: boolean): { id: UUID; stored: Memory; embeddingJson: string | null } {
+    private normalizeMemory(memory: Memory, tableName: string, unique?: boolean): { id: UUID; stored: Memory; embeddingJson: string | null; tableName: string } {
       const agentId = this.own(memory.agentId)
-      if (tableName.length === 0) throw new ElizaError("Memory tableName is required", { code: "SQL_INVALID_TABLE" })
+      const table = this.requireWord(tableName, 128, "Memory tableName is required", "SQL_INVALID_TABLE")
       if (memory.embedding) {
         if (this.embeddingDimension !== undefined && memory.embedding.length !== this.embeddingDimension) {
           throw new ElizaError("Memory embedding dimension mismatch", { code: "SQL_EMBEDDING_DIMENSION" })
@@ -1120,11 +1136,11 @@ module node {
       const id = memory.id ?? (randomUUID() as UUID)
       const createdAt = memory.createdAt ?? Date.now()
       const stored: Memory = { ...memory, id, agentId, createdAt, unique: unique ?? memory.unique }
-      return { id, stored, embeddingJson: stored.embedding ? JSON.stringify(stored.embedding) : null }
+      return { id, stored, embeddingJson: stored.embedding ? JSON.stringify(stored.embedding) : null, tableName: table }
     }
 
     private memoryRowParams(item: { memory: Memory; tableName: string; unique?: boolean }): { id: UUID; values: readonly unknown[] } {
-      const { id, stored, embeddingJson } = this.normalizeMemory(item.memory, item.tableName, item.unique)
+      const { id, stored, embeddingJson, tableName } = this.normalizeMemory(item.memory, item.tableName, item.unique)
       return {
         id,
         values: [
@@ -1134,7 +1150,7 @@ module node {
           stored.entityId,
           stored.roomId,
           stored.worldId ?? null,
-          item.tableName,
+          tableName,
           stored.unique === true,
           stored.createdAt ?? Date.now(),
           embeddingJson,
@@ -1221,12 +1237,13 @@ module node {
     }
 
     async getMemoriesByIds(memoryIds: UUID[], tableName?: string): Promise<Memory[]> {
+      const table = this.optionalWord(tableName, 128, "Memory tableName is required", "SQL_INVALID_TABLE")
       if (memoryIds.length === 0) return []
       const res = await this.requireOpen().query<ScopedDataRow<Memory> & { id: UUID }>(
         `SELECT tenant_id, agent_id, id, data FROM eliza_memories
          WHERE tenant_id = $1 AND agent_id = $2 AND id = ANY($3::text[])
            AND ($4::text IS NULL OR table_name = $4)`,
-        [this.actor.tenantId, this.actor.agentId, memoryIds, tableName ?? null],
+        [this.actor.tenantId, this.actor.agentId, memoryIds, table ?? null],
       )
       const byId = new Map<UUID, Memory>()
       for (const row of res.rows) {
@@ -1241,6 +1258,7 @@ module node {
     }
 
     async getMemories(params: Parameters<IDatabaseAdapter["getMemories"]>[0]): Promise<Memory[]> {
+      const table = this.requireWord(params.tableName, 128, "Memory tableName is required", "SQL_INVALID_TABLE")
       if (params.agentId !== undefined) this.own(params.agentId)
       if (params.cursor && params.offset !== undefined) {
         throw new ElizaError("Choose cursor or offset, not both", { code: "SQL_INVALID_PAGINATION" })
@@ -1258,7 +1276,7 @@ module node {
         [
           this.actor.tenantId,
           this.actor.agentId,
-          params.tableName,
+          table,
           params.roomId ?? null,
           params.worldId ?? null,
           params.unique === true,
@@ -1288,7 +1306,7 @@ module node {
           memories,
           params.accessContext,
           this.actor.agentId as UUID,
-          params.tableName === "messages" && params.accessContext.authorizedRoomIds !== undefined ? "room" : "private",
+          table === "messages" && params.accessContext.authorizedRoomIds !== undefined ? "room" : "private",
         )
       }
       const offset = params.offset ?? 0
@@ -1312,19 +1330,21 @@ module node {
     }
 
     async getMemoriesByWorldId(params: { worldIds?: UUID[]; limit?: number; tableName?: string }): Promise<Memory[]> {
+      const table = this.optionalWord(params.tableName, 128, "Memory tableName is required", "SQL_INVALID_TABLE")
       const res = await this.requireOpen().query<ScopedDataRow<Memory>>(
         `SELECT tenant_id, agent_id, data FROM eliza_memories
          WHERE tenant_id = $1 AND agent_id = $2
            AND ($3::text[] IS NULL OR world_id = ANY($3))
            AND ($4::text IS NULL OR table_name = $4)
          ORDER BY created_at DESC, id DESC`,
-        [this.actor.tenantId, this.actor.agentId, params.worldIds && params.worldIds.length > 0 ? params.worldIds : null, params.tableName ?? null],
+        [this.actor.tenantId, this.actor.agentId, params.worldIds && params.worldIds.length > 0 ? params.worldIds : null, table ?? null],
       )
       const memories = this.filterVisible(res.rows)
       return params.limit === undefined ? memories : memories.slice(0, params.limit)
     }
 
     async searchMemories(params: Parameters<IDatabaseAdapter["searchMemories"]>[0]): Promise<Memory[]> {
+      const table = this.requireWord(params.tableName, 128, "Memory tableName is required", "SQL_INVALID_TABLE")
       const res = await this.requireOpen().query<ScopedDataRow<Memory> & { embedding: number[] }>(
         `SELECT tenant_id, agent_id, data, embedding FROM eliza_memories
          WHERE tenant_id = $1 AND agent_id = $2 AND table_name = $3 AND embedding IS NOT NULL
@@ -1335,7 +1355,7 @@ module node {
         [
           this.actor.tenantId,
           this.actor.agentId,
-          params.tableName,
+          table,
           params.roomId ?? null,
           params.worldId ?? null,
           params.entityId ?? null,
@@ -1354,7 +1374,7 @@ module node {
             scored,
             params.accessContext,
             this.actor.agentId as UUID,
-            params.tableName === "messages" && params.accessContext.authorizedRoomIds !== undefined ? "room" : "private",
+            table === "messages" && params.accessContext.authorizedRoomIds !== undefined ? "room" : "private",
           )
         : scored
       const offset = params.offset ?? 0
@@ -1384,15 +1404,18 @@ module node {
     }
 
     async getCachedEmbeddings(params: Parameters<IDatabaseAdapter["getCachedEmbeddings"]>[0]) {
+      const table = this.requireWord(params.query_table_name, 128, "Memory tableName is required", "SQL_INVALID_TABLE")
+      const field = this.requireWord(params.query_field_name, 128, "Cached embedding field name is required", "SQL_INVALID_FIELD")
+      const subField = this.requireWord(params.query_field_sub_name, 128, "Cached embedding field name is required", "SQL_INVALID_FIELD")
       const res = await this.requireOpen().query<ScopedDataRow<Memory> & { embedding: number[] }>(
         "SELECT tenant_id, agent_id, data, embedding FROM eliza_memories WHERE tenant_id = $1 AND agent_id = $2 AND table_name = $3 AND embedding IS NOT NULL",
-        [this.actor.tenantId, this.actor.agentId, params.query_table_name],
+        [this.actor.tenantId, this.actor.agentId, table],
       )
       const results: Array<{ embedding: number[]; levenshtein_score: number }> = []
       for (const row of res.rows) {
         if (!sqlScopeAllows(this.actor, { rowTenant: row.tenant_id, rowAgent: row.agent_id })) continue
-        const fieldObj = Reflect.get(row.data, params.query_field_name)
-        const value = fieldObj && typeof fieldObj === "object" ? Reflect.get(fieldObj, params.query_field_sub_name) : undefined
+        const fieldObj = Reflect.get(row.data, field)
+        const value = fieldObj && typeof fieldObj === "object" ? Reflect.get(fieldObj, subField) : undefined
         if (typeof value !== "string") continue
         const distance = levenshtein(params.query_input, value)
         if (distance <= params.query_threshold) {
@@ -1411,14 +1434,16 @@ module node {
     }
 
     async deleteAllMemories(roomIds: UUID[], tableName: string): Promise<void> {
+      const table = this.requireWord(tableName, 128, "Memory tableName is required", "SQL_INVALID_TABLE")
       if (roomIds.length === 0) return
       await this.requireOpen().query(
         "DELETE FROM eliza_memories WHERE tenant_id = $1 AND agent_id = $2 AND table_name = $3 AND room_id = ANY($4::text[])",
-        [this.actor.tenantId, this.actor.agentId, tableName, roomIds],
+        [this.actor.tenantId, this.actor.agentId, table, roomIds],
       )
     }
 
     async countMemories(params: Parameters<IDatabaseAdapter["countMemories"]>[0]): Promise<number> {
+      const table = this.optionalWord(params.tableName, 128, "Memory tableName is required", "SQL_INVALID_TABLE")
       if (params.agentId !== undefined) this.own(params.agentId)
       const res = await this.requireOpen().query<ScopedDataRow<Memory>>(
         `SELECT tenant_id, agent_id, data FROM eliza_memories
@@ -1430,7 +1455,7 @@ module node {
         [
           this.actor.tenantId,
           this.actor.agentId,
-          params.tableName ?? null,
+          table ?? null,
           params.roomIds && params.roomIds.length > 0 ? params.roomIds : null,
           params.entityId ?? null,
           params.unique === true,
@@ -1694,6 +1719,7 @@ module node {
     }
 
     async getCaches<T>(keys: string[]): Promise<Map<string, T>> {
+      for (const key of keys) this.requireWord(key, 512, "Cache key is required", "SQL_INVALID_CACHE_KEY")
       if (keys.length === 0) return new Map()
       const res = await this.requireOpen().query<{ tenant_id: string; agent_id: string; key: string; value: T }>(
         "SELECT tenant_id, agent_id, key, value FROM eliza_caches WHERE tenant_id = $1 AND agent_id = $2 AND key = ANY($3::text[])",
@@ -1712,6 +1738,7 @@ module node {
       const client = this.requireOpen()
       const now = Date.now()
       for (const entry of entries) {
+        this.requireWord(entry.key, 512, "Cache key is required", "SQL_INVALID_CACHE_KEY")
         await client.query(
           `INSERT INTO eliza_caches (tenant_id, agent_id, key, value, updated_at)
            VALUES ($1, $2, $3, $4::jsonb, $5)
@@ -1723,6 +1750,7 @@ module node {
     }
 
     async deleteCaches(keys: string[]): Promise<boolean> {
+      for (const key of keys) this.requireWord(key, 512, "Cache key is required", "SQL_INVALID_CACHE_KEY")
       if (keys.length === 0) return false
       const res = await this.requireOpen().query<{ key: string }>(
         "DELETE FROM eliza_caches WHERE tenant_id = $1 AND agent_id = $2 AND key = ANY($3::text[]) RETURNING key",
@@ -1732,6 +1760,7 @@ module node {
     }
 
     async compareAndSetCache<T>(key: string, expected: unknown, replacement: T): Promise<boolean> {
+      this.requireWord(key, 512, "Cache key is required", "SQL_INVALID_CACHE_KEY")
       const encodedReplacement = encodeCacheCasValue(replacement)
       const encodedExpected = expected === undefined ? undefined : encodeCacheCasValue(expected)
       const client = this.requireOpen()
@@ -1756,6 +1785,7 @@ module node {
       const results: PairingRequestsResult = []
       for (const query of queries) {
         this.own(query.agentId)
+        this.requireWord(query.channel, 128, "Pairing channel is required", "SQL_INVALID_PAIRING")
         const res = await client.query<ScopedDataRow<Omit<PairingRequest, "createdAt" | "lastSeenAt"> & { createdAt: string; lastSeenAt: string }>>(
           "SELECT tenant_id, agent_id, data FROM eliza_pairing_requests WHERE tenant_id = $1 AND agent_id = $2 AND channel = $3 ORDER BY created_at ASC",
           [this.actor.tenantId, query.agentId, query.channel],
@@ -1781,6 +1811,7 @@ module node {
       const results: PairingAllowlistsResult = []
       for (const query of queries) {
         this.own(query.agentId)
+        this.requireWord(query.channel, 128, "Pairing channel is required", "SQL_INVALID_PAIRING")
         const res = await client.query<ScopedDataRow<Omit<PairingAllowlistEntry, "createdAt"> & { createdAt: string }>>(
           "SELECT tenant_id, agent_id, data FROM eliza_pairing_allowlist WHERE tenant_id = $1 AND agent_id = $2 AND channel = $3 ORDER BY created_at ASC",
           [this.actor.tenantId, query.agentId, query.channel],
@@ -1806,6 +1837,8 @@ module node {
       const ids: UUID[] = []
       for (const item of rows) {
         const agentId = this.own(item.agentId)
+        this.requireWord(item.channel, 128, "Pairing channel is required", "SQL_INVALID_PAIRING")
+        this.requireWord(item.senderId, 256, "Pairing sender is required", "SQL_INVALID_PAIRING")
         const res = await client.query<{ id: UUID }>(
           `INSERT INTO ${table} (tenant_id, agent_id, id, channel, sender_id, created_at, data)
            VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb) ON CONFLICT DO NOTHING RETURNING id`,
@@ -1826,6 +1859,8 @@ module node {
       const client = this.requireOpen()
       for (const req of requests) {
         const agentId = this.own(req.agentId)
+        this.requireWord(req.channel, 128, "Pairing channel is required", "SQL_INVALID_PAIRING")
+        this.requireWord(req.senderId, 256, "Pairing sender is required", "SQL_INVALID_PAIRING")
         await client.query(
           "UPDATE eliza_pairing_requests SET data = $1::jsonb WHERE tenant_id = $2 AND agent_id = $3 AND id = $4",
           [JSON.stringify({ ...req, agentId, createdAt: req.createdAt.toISOString(), lastSeenAt: req.lastSeenAt.toISOString() }), this.actor.tenantId, agentId, req.id],
@@ -1851,6 +1886,8 @@ module node {
       const client = this.requireOpen()
       for (const entry of entries) {
         const agentId = this.own(entry.agentId)
+        this.requireWord(entry.channel, 128, "Pairing channel is required", "SQL_INVALID_PAIRING")
+        this.requireWord(entry.senderId, 256, "Pairing sender is required", "SQL_INVALID_PAIRING")
         await client.query(
           "UPDATE eliza_pairing_allowlist SET data = $1::jsonb WHERE tenant_id = $2 AND agent_id = $3 AND id = $4",
           [JSON.stringify({ ...entry, agentId, createdAt: entry.createdAt.toISOString() }), this.actor.tenantId, agentId, entry.id],

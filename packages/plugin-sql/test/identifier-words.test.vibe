@@ -1,0 +1,38 @@
+// spec/sql/index.md, "A scoped read or mutation must name the active tenant and agent"; spec/sql/index.md, "Applied migrations are a prefix of the desired sequence and must match their recorded checksum"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  readOptionalSqlIdentifierWord,
+  readSqlIdentifierWord,
+  sqlIdentifierWordsValid,
+} from "../src/identifier-words.vibe"
+import { sqlRecordVisible } from "../src/index.vibe"
+
+describe("SQL identifier words", () => {
+  it("reads the shipped tenant, agent, table, cache-key, channel, sender, checksum and tenant-table spellings exact", () => {
+    for (const word of ["tenant-1", "default", "00000000-0000-0000-0000-000000000101", "messages", "message_content_segments", "state", "rolled-back", "scoped:3", "discord", "123456789012345678", "eliza-sql-core-v1", "eliza_agents"]) {
+      assert.strictEqual(readSqlIdentifierWord(word), word)
+    }
+    assert.strictEqual(readSqlIdentifierWord("a".repeat(256)), "a".repeat(256))
+    assert.isUndefined(readOptionalSqlIdentifierWord(undefined))
+    assert.strictEqual(readOptionalSqlIdentifierWord("messages", 128), "messages")
+    assert.strictEqual(sqlIdentifierWordsValid([["tenant-1"], ["messages", 128], ["state", 512]]), true)
+  })
+
+  it("refuses padded, blank, invisible and respelled words instead of scoping or targeting by them", () => {
+    for (const word of ["", " ", " tenant-1", "tenant-1 ", "\u00a0", "\u00a0tenant-1", "tenant\u200b-1", "messages\ufeff", "state\u202e", "ｓtate", "my table", "discord\u0007", "a".repeat(257)]) {
+      assert.isUndefined(readSqlIdentifierWord(word), JSON.stringify(word))
+    }
+    assert.isUndefined(readSqlIdentifierWord(42))
+    assert.isUndefined(readSqlIdentifierWord(null))
+    assert.isNull(readOptionalSqlIdentifierWord("\u00a0messages", 128))
+    assert.isNull(readOptionalSqlIdentifierWord("", 128))
+    assert.strictEqual(sqlIdentifierWordsValid([["tenant-1"], ["\u00a0"]]), false)
+  })
+
+  it("shows a record only for a clean tenant and agent scope match", () => {
+    assert.strictEqual(sqlRecordVisible({ tenantId: "tenant-a", agentId: "agent-1" }, { rowTenant: "tenant-a", rowAgent: "agent-1" }), true)
+    assert.strictEqual(sqlRecordVisible({ tenantId: "\u00a0tenant-a", agentId: "agent-1" }, { rowTenant: "\u00a0tenant-a", rowAgent: "agent-1" }), false)
+    assert.strictEqual(sqlRecordVisible({ tenantId: "tenant-a", agentId: "agent-1" }, { rowTenant: "tenant-a", rowAgent: "agent\u200b-1" }), false)
+    assert.strictEqual(sqlRecordVisible({ tenantId: "tenant-a", agentId: "agent-1" }, { rowTenant: "tenant-b", rowAgent: "agent-1" }), false)
+  })
+})

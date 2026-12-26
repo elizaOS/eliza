@@ -1,0 +1,42 @@
+// spec/sql/index.md, "A scoped read or mutation must name the active tenant and agent"; spec/sql/index.md, "Applied migrations are a prefix of the desired sequence and must match their recorded checksum"
+//
+// One shared reader for the identifier words this plugin binds:
+// the tenant and agent scope words, the memory table name, the
+// cached-embedding table and field names, cache keys, pairing
+// channel and sender words, migration checksums and tenant
+// table names. Each site used to accept these words on its
+// own: the adapter constructor refused only the empty tenant
+// or agent word, so a non-breaking-space tenant, a padded
+// agent or an invisible agent spelling opened its own scope,
+// memory table names were refused only when empty, and cache
+// keys, pairing channel and sender words, migration checksums
+// and tenant table names were forwarded verbatim, so a
+// respelled word named a distinct table, key, channel, sender,
+// checksum or tenant table instead of refusing. These are
+// granting and targeting words, so they read exact-literal
+// only against the shipped spellings: never trimmed, folded or
+// cleaned into the word they resemble, and a refused word
+// scopes, targets or records nothing. Record ids, names,
+// queries and message text are untouched.
+// eslint-disable-next-line no-control-regex -- SQL identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb\uff01-\uff5e]/
+
+export function readSqlIdentifierWord(value: unknown, limit = 256): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value.length === 0 || value.length > limit) return undefined
+  return refusedIdentifierCharacter.test(value) ? undefined : value
+}
+
+// An optional identifier word stays absent only when it is not
+// supplied; a supplied respelling reads null so the caller
+// refuses instead of dropping the word.
+export function readOptionalSqlIdentifierWord(value: unknown, limit = 256): string | undefined | null {
+  if (value === undefined) return undefined
+  return readSqlIdentifierWord(value, limit) ?? null
+}
+
+export function sqlIdentifierWordsValid(
+  words: ReadonlyArray<readonly [unknown, number?]>,
+): boolean {
+  return words.every(([word, limit]) => readSqlIdentifierWord(word, limit) !== undefined)
+}

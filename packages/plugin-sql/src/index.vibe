@@ -24,6 +24,7 @@ import {
   type SqlQueryClient,
   type SqlQueryResult,
 } from "./adapter.vibe"
+import { readSqlIdentifierWord, sqlIdentifierWordsValid } from "./identifier-words.vibe"
 
 export error SqlMigrationFailed { reason: string }
 
@@ -43,7 +44,7 @@ export service SqlMigrationStore {
 }
 
 export effect function prepareSqlStore(desired: readonly SqlMigration[]) {
-  if (desired.some((migration, index) => migration.revision !== index + 1 || migration.checksum === "" || migration.sql === "")) {
+  if (desired.some((migration, index) => migration.revision !== index + 1 || readSqlIdentifierWord(migration.checksum) === undefined || migration.sql === "")) {
     throw new SqlMigrationFailed({ reason: "invalid migration sequence" })
   }
   const store = try SqlMigrationStore
@@ -64,7 +65,8 @@ export effect function prepareSqlStore(desired: readonly SqlMigration[]) {
 }
 
 export function sqlRecordVisible(actor: SqlActor, record: SqlRecordScope) {
-  return sqlScopeAllows(actor, record)
+  return sqlIdentifierWordsValid([[actor.tenantId], [actor.agentId], [record.rowTenant], [record.rowAgent]])
+    && sqlScopeAllows(actor, record)
 }
 
 schema LedgerRow {
@@ -109,6 +111,7 @@ function clientTransaction(client: SqlQueryClient, tenantTables: readonly string
       return decoded[0]?.matched === 1
     },
     effect tenantPoliciesReady() {
+      if (tenantTables.some((table) => readSqlIdentifierWord(table, 128) === undefined)) return false
       const expected = [...new Set(tenantTables)]
       if (expected.length === 0) return true
       const result = try tryPromise({
@@ -337,6 +340,11 @@ export const sqlPlugin: Plugin = {
 
 export default sqlPlugin
 
+export {
+  readOptionalSqlIdentifierWord,
+  readSqlIdentifierWord,
+  sqlIdentifierWordsValid,
+} from "./identifier-words.vibe"
 export {
   createPgliteClient,
   createPostgresClient,
