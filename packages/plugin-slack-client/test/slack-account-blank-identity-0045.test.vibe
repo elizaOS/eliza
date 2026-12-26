@@ -1,0 +1,14 @@
+// spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"
+import { assert, it } from "@effect/vitest"
+import { SlackAccountWire } from "../src/wire.schema.vibe"
+
+it("no Slack account is listed under a blank identity", () => {
+  const account = { accountId: "acct-1", teamId: "T1", teamName: "Acme", userId: "U1", userName: "ada" }
+  const decode = Schema.decodeUnknownOption(SlackAccountWire)
+  assert.isTrue(Option.isNone(decode({ ...account, accountId: "" })))
+  assert.isTrue(Option.isNone(decode({ ...account, teamId: "   " })))
+  assert.isTrue(Option.isNone(decode({ ...account, teamName: "  " })))
+  assert.isTrue(Option.isNone(decode({ ...account, userId: "\t" })))
+  assert.isTrue(Option.isNone(decode({ ...account, userName: "" })))
+  assert.isTrue(Option.isSome(decode(account)))
+})
