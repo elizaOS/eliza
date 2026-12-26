@@ -23,14 +23,28 @@ export interface MapsSelectedObject {
   readonly revision: string
 }
 
-function interned(): (value: string) => number {
+export const observationSourceNumberLimit = 512
+
+export function internedSourceNumbers(): (value: string) => number {
   const table = new Map<string, number>()
+  let next = 1
   return (value) => {
     if (value === "") return 0
     const known = table.get(value)
-    if (known !== undefined) return known
-    table.set(value, table.size + 1)
-    return table.size
+    if (known !== undefined) {
+      table.delete(value)
+      table.set(value, known)
+      return known
+    }
+    const assigned = next
+    next += 1
+    table.set(value, assigned)
+    while (table.size > observationSourceNumberLimit) {
+      const oldest = table.keys().next().value
+      if (oldest === undefined) break
+      table.delete(oldest)
+    }
+    return assigned
   }
 }
 
@@ -41,10 +55,10 @@ effect function session() {
 
 export effect function mapsObservation() {
   const serialize = (try Semaphore.make(1)).withPermits(1)
-  const query = interned()
-  const area = interned()
-  const results = interned()
-  const provider = interned()
+  const query = internedSourceNumbers()
+  const area = internedSourceNumbers()
+  const results = internedSourceNumbers()
+  const provider = internedSourceNumbers()
   const current = try Ref.make(try session())
 
   const numbered = (source: MapsSearchSource): SearchSource => ({
