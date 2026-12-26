@@ -157,7 +157,7 @@ function getAllFlags(parsed: ParsedFlags, name: string): readonly string[] {
 }
 
 function parseHeaderFlags(rawHeaders: readonly string[]): Record<string, string> {
-  const out: Record<string, string> = {};
+  const out: Record<string, string> = Object.create(null) as Record<string, string>;
   for (const raw of rawHeaders) {
     const colon = raw.indexOf(":");
     if (colon <= 0) throw new Error('Invalid --header flag: expected "Key: Value"');
