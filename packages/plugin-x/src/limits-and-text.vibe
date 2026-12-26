@@ -70,7 +70,8 @@ export function countTwitterWeightedLength(text: string): number {
 }
 
 export function quoteTweetText(text: string, quotedTweetId: string): string {
-  return `${text} https://twitter.com/i/status/${quotedTweetId}`
+  const link = `https://twitter.com/i/status/${quotedTweetId}`
+  return text.trim().length > 0 ? `${text} ${link}` : link
 }
 
 export function quoteThreadFirstChunkMaxLength(
