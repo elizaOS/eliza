@@ -37,7 +37,7 @@ function makeStatus(overrides: Partial<WebsiteBlockerStatus> = {}): WebsiteBlock
   }
 }
 
-function createFakeWebsiteBlocker(initialStatus: WebsiteBlockerStatus, permissionOverrides: Partial<WebsiteBlockerPermissionResult> = {}) {
+function createFakeWebsiteBlocker(initialStatus: WebsiteBlockerStatus, permissionOverrides: Partial<WebsiteBlockerPermissionResult> = {}, startFails = false) {
   let current = initialStatus
   const permission: WebsiteBlockerPermissionResult = {
     status: "granted",
@@ -57,6 +57,13 @@ function createFakeWebsiteBlocker(initialStatus: WebsiteBlockerStatus, permissio
       const list = Array.isArray(options.websites) ? options.websites : []
       const minutes = typeof options.durationMinutes === "number" ? options.durationMinutes : null
       calls.push(`startBlock:${list.join(",")}:${minutes ?? "indefinite"}`)
+      if (startFails) {
+        return {
+          success: false,
+          error: "Enable the Eliza Website Blocker extension before starting a block.",
+          status: { active: false, endsAt: null, websites: list, requiresElevation: true },
+        }
+      }
       const endsAt = minutes === null ? null : new Date(minutes * 60000).toISOString()
       current = {
         ...current,
@@ -207,4 +214,16 @@ it.effect('Policy installation, expiry reflection, and stopBlock enforce grants,
     emptyLabelRefused: "refused",
     startedNormalized: true,
   })
+})
+
+it.effect('A failed start reply keeps the device status snapshot it reported (spec/nativeWebsiteblocker/index.md, "Story: See which websites my device is actually blocking")', effect () => {
+  const { port } = createFakeWebsiteBlocker(makeStatus({ engine: "content-blocker", platform: "ios" }), {}, true)
+
+  const failed = try applyWebsiteBlock({ domains: ["example.com"] }, port)
+
+  try equal(JSON.stringify(failed), JSON.stringify({
+    success: false,
+    error: "Enable the Eliza Website Blocker extension before starting a block.",
+    status: { active: false, endsAt: null, websites: ["example.com"], requiresElevation: true },
+  }))
 })
