@@ -410,6 +410,9 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
     try noticed(1)
     try promise(async () => {
       assert.deepEqual(heard().map((notice) => [notice.title, notice.body, notice.priority]), [["Bob Stone", "lunch?", "high"]])
+      await new Promise((resolve) => setTimeout(resolve, 250))
+      const lunchTs = slack.messages("DBOB").find((message) => message.text === "lunch?")?.ts
+      assert.equal((await run(agent.activity(0))).events.filter((event) => event.kind === "message" && event.ts === lunchTs).length, 1)
       assert.deepEqual((await run(agent.accounts())).accounts.map((account) => account.accountId), ["T1"])
       slack.refuseMailbox(false)
       slack.addStranger({ id: "UZOE", name: "zoe", real_name: "Zoe Partner", profile: { real_name: "Zoe Partner", image_72: "https://avatars.slack-edge.com/zoe_72.png" } })
