@@ -37,7 +37,7 @@ export const computerCapabilitiesProvider = defineProvider(capabilitiesInstance,
     }
     return {
       text: `\`\`\`json\n${JSON.stringify(payload)}\n\`\`\``,
-      discoveryText: `ComputerUse(${payload.platform}): screenshot=${payload.capabilities.screenshot}, input=${payload.capabilities.mouseKeyboard}, batch<=16`,
+      discoveryText: `ComputerUse(${payload.platform}): screenshot=${payload.capabilities.screenshot}, input=${payload.capabilities.mouseKeyboard}, batch<=${payload.optimization.maxBatchSteps}`,
       referenceBodyDeferred: true,
       data: payload,
     }
