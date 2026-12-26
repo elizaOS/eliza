@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { findCity, searchCities } from "../src/cities.vibe"
+
+describe("findCity invisible query", () => {
+  it.effect("finds the city its invisible characters hide", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(findCity("Jak\u200barta\u2066\u2069\u206a\ufe0f")?.city, "Jakarta")
+      assert.deepStrictEqual(searchCities("Jak\u2066arta\u2069").map((entry) => entry.city), ["Jakarta"])
+      assert.strictEqual(findCity("Jakarta")?.timeZone, "Asia/Jakarta")
+    })
+  })
+})
