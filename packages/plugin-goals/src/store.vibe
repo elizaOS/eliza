@@ -36,6 +36,7 @@ export interface GoalDirectorySeed {
 
 const decodeRows = Schema.decodeUnknownOption(Schema.Array(Schemas.GoalViewRow))
 const decodeEntries = Schema.decodeUnknownOption(Schema.Array(Schemas.GoalReviewEntry))
+export const goalCheckinHistoryLimit = 512
 const rowsKey = (ownerId: string) => `goals:directory:${ownerId}:rows`
 const checkinsKey = (ownerId: string, goalId: string) => `goals:directory:${ownerId}:checkins:${goalId}`
 
@@ -121,7 +122,8 @@ export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirect
     recordCheckin: (entry) => serialize(effect {
       if (entry.reviewOwner === "" || entry.reviewGoal === "") return false
       const existing = try readEntries(entry.reviewOwner, entry.reviewGoal)
-      const next = [...existing, entry].sort((left, right) => left.recordedAt - right.recordedAt)
+      const sorted = [...existing, entry].sort((left, right) => left.recordedAt - right.recordedAt)
+      const next = sorted.length > goalCheckinHistoryLimit ? sorted.slice(sorted.length - goalCheckinHistoryLimit) : sorted
       try writeEntries(entry.reviewOwner, entry.reviewGoal, next)
       return true
     }),
