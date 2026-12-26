@@ -74,6 +74,7 @@ import { randomId } from node
 
 function parseOptionLines(body: string): InteractionOption[] {
   const options: InteractionOption[] = []
+  const seen = new Set<string>()
   for (const rawLine of body.split("\n")) {
     const line = rawLine.trim()
     if (!line) continue
@@ -81,7 +82,8 @@ function parseOptionLines(body: string): InteractionOption[] {
     if (eq < 0) continue
     const value = line.slice(0, eq).trim()
     const label = line.slice(eq + 1).trim()
-    if (!value || !label) continue
+    if (!value || !label || seen.has(value)) continue
+    seen.add(value)
     options.push({ value, label })
   }
   return options
@@ -128,10 +130,18 @@ function parseFormField(raw: unknown): InteractionField | null {
   if (typeof r.required === "boolean") field.required = r.required
   if (type === "select" && Array.isArray(r.options)) {
     const opts: InteractionOption[] = []
+    const seen = new Set<string>()
     for (const o of r.options) {
       if (o && typeof o === "object") {
         const oo = o as Record<string, unknown>
-        if (typeof oo.value === "string" && typeof oo.label === "string") {
+        if (
+          typeof oo.value === "string"
+          && typeof oo.label === "string"
+          && oo.value.trim()
+          && oo.label.trim()
+          && !seen.has(oo.value)
+        ) {
+          seen.add(oo.value)
           opts.push({ value: oo.value, label: oo.label })
         }
       }
