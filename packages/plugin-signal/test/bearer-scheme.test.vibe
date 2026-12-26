@@ -1,0 +1,12 @@
+// spec/signal/index.md, "The loopback Signal bridge admits only authenticated local requests"
+import { assert, it } from "@effect/vitest"
+import { verifyBearerConstantTime } from "../src/account/wire.ts"
+
+it.effect("the bearer scheme is matched case-insensitively while the token stays exact (spec/signal/index.md, \"The loopback Signal bridge admits only authenticated local requests\")", () => effect {
+  assert.isTrue(verifyBearerConstantTime("Bearer bridge-token-123", "bridge-token-123"))
+  assert.isTrue(verifyBearerConstantTime("bearer bridge-token-123", "bridge-token-123"))
+  assert.isTrue(verifyBearerConstantTime("BEARER bridge-token-123", "bridge-token-123"))
+  assert.isFalse(verifyBearerConstantTime("bearer bridge-token-124", "bridge-token-123"))
+  assert.isFalse(verifyBearerConstantTime("bearerbridge-token-123", "bridge-token-123"))
+  assert.isFalse(verifyBearerConstantTime("Basic bridge-token-123", "bridge-token-123"))
+})
