@@ -614,7 +614,7 @@ effect function sharePlace(service: MapsService, runtime: IAgentRuntime, message
   const decided: ShareDecision = decision.status === "pending" ? "ShareAsked" : decision.status === "confirmed" ? "ShareConfirmed" : "ShareCancelled"
   if (decided === "ShareAsked") {
     const choice = { kind: "choice" as const, id: `maps-share-${String(message.id ?? "request")}`, scope: "maps-share", prompt, options: [
-      { value: `Yes, share the location of ${target.name}.`, label: "Share location" },
+      { value: "Yes, share it.", label: "Share location" },
       { value: "No, do not share it.", label: "Don't share" },
     ] }
     return { success: true, text: prompt, userFacingText: appendInteractionBlock(prompt, choice), verifiedUserFacing: true, data: { state: "confirmation-required", place: target } }

@@ -1400,7 +1400,7 @@ it.live(`Share a place only once I agree, and hear where Maps works: the asking 
     yes: [yes.success, shared?.kind === "handoff" ? [shared.handoffKind, shared.geoUri, shared.webUri] : shared?.kind],
     again: [again.success, (again.data as { readonly state?: string }).state], no: [no.success, no.text],
     shown: [
-      [asked.verifiedUserFacing, (asked.userFacingText ?? "").startsWith("Share the location of Ferry Building?"), (asked.userFacingText ?? "").includes("Share location")],
+      [asked.verifiedUserFacing, (asked.userFacingText ?? "").startsWith("Share the location of Ferry Building?"), (asked.userFacingText ?? "").includes("Yes, share it.=Share location\nNo, do not share it.=Don't share")],
       [yes.verifiedUserFacing, recognizedMapsCards(yes.userFacingText ?? "").length, withoutMapsCards(yes.userFacingText ?? "").trim()],
       [no.verifiedUserFacing, no.userFacingText],
     ],
