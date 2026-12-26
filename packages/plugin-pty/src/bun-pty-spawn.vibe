@@ -64,8 +64,8 @@ module node {
       cwd: opts.cwd,
       env: opts.env,
       terminal: {
-        cols: opts.cols ?? 120,
-        rows: opts.rows ?? 30,
+        cols: boundedPtySize(opts.cols, 120),
+        rows: boundedPtySize(opts.rows, 30),
         ...(opts.name ? { name: opts.name } : {}),
         data: (_terminal, bytes) => emitData(decoder.decode(bytes, { stream: true })),
         exit: () => {},
@@ -106,4 +106,8 @@ module node {
 }
 
 import { bunTruePtySpawn, isBunRuntime } from node
+export function boundedPtySize(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 export { bunTruePtySpawn, isBunRuntime }
