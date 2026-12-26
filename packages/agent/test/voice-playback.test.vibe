@@ -1,5 +1,6 @@
 // spec/agent/voice/clientAudio.md, "Story: Record and play speech in the screen without losing a segment"
 import { assert, it } from "@effect/vitest"
+import { speechSegmentsWithSource } from "../src/voice/playback.vibe"
 
 error PlaybackTestFailed { step: string; cause: unknown }
 
@@ -88,5 +89,17 @@ it.live('Record and play speech in the screen without losing a segment (spec/age
       appended: [[[3]], [[3]]], ended: [true, false], cancelled: [false, true],
       created: ["blob:speech-1", "blob:speech-2"], revoked: ["blob:speech-1", "blob:speech-2"],
     },
+  })
+})
+
+it.effect("Segments end at fullwidth punctuation without a following space", () => effect {
+  try Effect.try(() => {
+    assert.deepStrictEqual(speechSegmentsWithSource("你好世界。今天天气很好！我们去公园散步吧？"), [
+      { text: "你好世界。", sourceEnd: 5 },
+      { text: "今天天气很好！", sourceEnd: 12 },
+      { text: "我们去公园散步吧？", sourceEnd: 21 },
+    ])
+    assert.deepStrictEqual(speechSegmentsWithSource("Hello world. How are you?").map((segment) => segment.text),
+      ["Hello world.", "How are you?"])
   })
 })
