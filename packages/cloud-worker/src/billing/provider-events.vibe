@@ -158,6 +158,10 @@ effect function record(tx: Tx, event: StripeEvent, payload: string, signedAt: nu
   return "revived" satisfies Intake
 }
 
+export function providerEventIdWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 effect function receive(context: RouteContext) {
   const deployment = try Deployment
   const billing = deployment.settings.billing
@@ -168,7 +172,7 @@ effect function receive(context: RouteContext) {
   if (signedAt === undefined) throw refused("InvalidRequest")
   const liveEnvironment = deployment.environment === "production"
   const event = decoded(StripeEvent, parsedJson(raw))
-  if (event === undefined || event.id === "" || !verifiedDelivery(providerEventAt(initial, context.now), true, signedAt, event.livemode, liveEnvironment))
+  if (event === undefined || !providerEventIdWritten(event.id) || !verifiedDelivery(providerEventAt(initial, context.now), true, signedAt, event.livemode, liveEnvironment))
     throw refused("InvalidRequest")
   const payload = JSON.stringify(event)
   const store = try Store
