@@ -230,6 +230,22 @@ describe("webSearchEdgePlugin and edge evidence", () => {
       text: expect.stringContaining("value A 10 USD"),
     })
 
+    const ordered = webSearchSourceEvidence(
+      JSON.stringify({
+        results: [
+          { url: "https://example.com/first", text: "First" },
+          { url: "https://example.com/second", text: "Second" },
+          { url: "https://example.com/third", text: "Third" },
+        ],
+      }),
+    )
+    expect(ordered.sourceUrls).toEqual([
+      "https://example.com/first",
+      "https://example.com/second",
+      "https://example.com/third",
+    ])
+    expect(ordered.sources.map((source) => source.url)).toEqual(ordered.sourceUrls)
+
     const nested: Record<string, unknown> = {}
     let cursor = nested
     for (let i = 0; i < 520; i += 1) {
@@ -496,7 +512,7 @@ describe("Authorized browser-first web search", () => {
         actionName: "WEB_SEARCH",
         provider: "browser",
         query: "train schedules",
-        sourceUrls: ["https://rail.example/fares", "https://rail.example/schedules"],
+        sourceUrls: ["https://rail.example/schedules", "https://rail.example/fares"],
         sources: [],
       },
       promptData: {
@@ -506,8 +522,8 @@ describe("Authorized browser-first web search", () => {
         count: 2,
         totalUrls: 2,
         results: [
-          { url: "https://rail.example/fares", title: "Rail Fares", snippet: "Rail Fares" },
           { url: "https://rail.example/schedules", title: "Rail Schedules", snippet: "Rail Schedules" },
+          { url: "https://rail.example/fares", title: "Rail Fares", snippet: "Rail Fares" },
         ],
       },
     })
