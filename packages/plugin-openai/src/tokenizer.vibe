@@ -141,8 +141,8 @@ export function handleTokenizerDecode(runtime: IAgentRuntime, params: Detokenize
     if (params.tokens.length === 0) return ""
     for (let i = 0; i < params.tokens.length; i++) {
       const token = params.tokens[i]
-      if (typeof token !== "number" || !Number.isFinite(token)) {
-        throw new OpenAiFailure({ reason: `Invalid token at index ${i}: expected finite number.`, retryable: false })
+      if (typeof token !== "number" || !Number.isSafeInteger(token) || token < 0) {
+        throw new OpenAiFailure({ reason: `Invalid token at index ${i}: expected a non-negative integer token id.`, retryable: false })
       }
     }
     const encoder = try resolveSlotEncoder(runtime, params.modelType)
