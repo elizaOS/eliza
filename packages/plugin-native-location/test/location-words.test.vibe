@@ -1,0 +1,65 @@
+// spec/nativeLocation/index.md, "Story: Use a fresh device location and stop updates when I close the view"; spec/nativeLocation/index.md, "A fix is usable only with permission, valid coordinates, and allowed cache age"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  locationGrantForAccess,
+  readLocationAccessWord,
+  readLocationGrantWord,
+  readLocationKindWord,
+  readLocationSourceWord,
+} from "../src/location-words.vibe"
+
+describe("One shared reader for native-location words", () => {
+  it("reads every exact access and grant word", () => {
+    for (const word of ["PreciseAccess", "ApproximateAccess", "NoAccess"]) {
+      assert.strictEqual(readLocationAccessWord(word), word)
+    }
+    for (const word of ["PreciseLocation", "ApproximateLocation", "NoLocation"]) {
+      assert.strictEqual(readLocationGrantWord(word), word)
+    }
+    assert.strictEqual(locationGrantForAccess("PreciseAccess"), "PreciseLocation")
+    assert.strictEqual(locationGrantForAccess("ApproximateAccess"), "ApproximateLocation")
+    assert.strictEqual(locationGrantForAccess("NoAccess"), "NoLocation")
+  })
+
+  it("names no access or grant for a respelled, unknown or prototype word", () => {
+    for (const word of ["preciseaccess", "Precise Access", " PreciseAccess ", "granted", "precise", "", "constructor", "__proto__", "toString", "\u{FF30}reciseAccess"]) {
+      assert.strictEqual(readLocationAccessWord(word), undefined)
+      assert.strictEqual(locationGrantForAccess(word), "NoLocation")
+    }
+    for (const word of ["preciselocation", "Precise Location", " PreciseLocation ", "granted", "precise", "", "constructor", "__proto__", "toString", "\u{FF30}reciseLocation"]) {
+      assert.strictEqual(readLocationGrantWord(word), undefined)
+    }
+  })
+
+  it("reads descriptive kind and source words past case and padding", () => {
+    for (const word of ["fix", "permission-denied", "timeout", "unavailable"]) {
+      assert.strictEqual(readLocationKindWord(word), word)
+      assert.strictEqual(readLocationKindWord(` ${word.toUpperCase()} `), word)
+    }
+    for (const word of ["fresh", "cached"]) {
+      assert.strictEqual(readLocationSourceWord(word), word)
+      assert.strictEqual(readLocationSourceWord(` ${word.toUpperCase()} `), word)
+    }
+    assert.strictEqual(readLocationKindWord("Fix"), "fix")
+    assert.strictEqual(readLocationSourceWord("Cached"), "cached")
+  })
+
+  it("names no kind or source for a respelled, unknown or prototype word", () => {
+    for (const word of ["permission_denied", "permission denied", "denied", "error", "", "constructor", "__proto__", "toString", "\u{FF46}ix", "ＦＩＸ"]) {
+      assert.strictEqual(readLocationKindWord(word), undefined)
+    }
+    for (const word of ["cache", "stale", "live", "from-cache", "", "constructor", "__proto__", "toString", "\u{FF43}ached", "ＣＡＣＨＥＤ"]) {
+      assert.strictEqual(readLocationSourceWord(word), undefined)
+    }
+  })
+
+  it("names nothing for a non-string word", () => {
+    for (const value of [undefined, null, 1, 0, true, {}, []]) {
+      assert.strictEqual(readLocationAccessWord(value), undefined)
+      assert.strictEqual(readLocationGrantWord(value), undefined)
+      assert.strictEqual(readLocationKindWord(value), undefined)
+      assert.strictEqual(readLocationSourceWord(value), undefined)
+      assert.strictEqual(locationGrantForAccess(value), "NoLocation")
+    }
+  })
+})

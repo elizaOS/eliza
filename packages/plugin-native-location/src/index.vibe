@@ -4,6 +4,7 @@ import {
   locationPlugin,
   type LocationClient,
   type LocationOptions,
+  type LocationReading,
   type LocationResult,
   type WatchLocationOptions,
 } from "@elizaos/os-bridges"
@@ -35,6 +36,23 @@ export type {
   WatchLocationOptions,
 } from "@elizaos/os-bridges"
 export type { LocationFix, LocationWatch } from "../gen/nativeLocation.effect.vibe"
+export {
+  locationGrantForAccess,
+  readLocationAccessWord,
+  readLocationGrantWord,
+  readLocationKindWord,
+  readLocationSourceWord,
+  type LocationAccessWord,
+  type LocationGrantWord,
+  type LocationKindWord,
+  type LocationSourceWord,
+} from "./location-words.vibe"
+import {
+  locationGrantForAccess,
+  readLocationGrantWord,
+  readLocationKindWord,
+  readLocationSourceWord,
+} from "./location-words.vibe"
 
 export error NativeLocationRejected
 export error LocationWatchRefused { reason: string }
@@ -42,11 +60,7 @@ export error LocationWatchRefused { reason: string }
 export const locationWatchMachine = machine
 
 function toSpecGrant(access: ReturnType<typeof accessOf>): LocationGrant {
-  return access === "PreciseAccess"
-    ? "PreciseLocation"
-    : access === "ApproximateAccess"
-      ? "ApproximateLocation"
-      : "NoLocation"
+  return locationGrantForAccess(access)
 }
 
 function toSpecFix(coords: LocationResult["coords"], fromCache: boolean) {
@@ -65,8 +79,12 @@ export effect function currentLocationWatch() {
 }
 
 export effect function registerLocationWatch(watchId: string, grant: LocationGrant) {
+  const grantWord = readLocationGrantWord(grant)
+  if (grantWord === undefined) {
+    throw new LocationWatchRefused({ reason: `Cannot register location watch "${watchId}" with grant ${grant}.` })
+  }
   const watch = try Machine
-  return watch.send({ type: "registerWatch", watchId, grant }) catch effect () => {
+  return watch.send({ type: "registerWatch", watchId, grant: grantWord }) catch effect () => {
     throw new LocationWatchRefused({ reason: `Cannot register location watch "${watchId}" with grant ${grant}.` })
   }
 }
@@ -93,18 +111,23 @@ export effect function receiveLocationWatchEvent(input: unknown) {
 
 export effect function readCurrentDeviceLocation(client: LocationClient, options?: LocationOptions) {
   const reading = try tryPromise(() => client.getCurrentPosition(options))
-  if (reading.kind !== "fix") return reading
+  const kind = readLocationKindWord(reading.kind)
+  if (kind === undefined) throw new NativeLocationRejected()
+  if (kind !== "fix") return { kind } as Extract<LocationReading, { kind: typeof kind }>
+  const fixReading = reading as Extract<LocationReading, { kind: "fix" }>
+  const source = readLocationSourceWord(fixReading.source)
+  if (source === undefined) throw new NativeLocationRejected()
   const permission = try tryPromise(() => client.checkPermissions())
   const grant = toSpecGrant(accessOf(permission))
   const nowMs = try Clock.currentTimeMillis
   const maxAgeMs = options?.maxAge ?? 0
-  const fix = toSpecFix(reading.coords, reading.source === "cached")
+  const fix = toSpecFix(fixReading.coords, source === "cached")
   if (!Number.isSafeInteger(fix.latitudeMillionths) || !Number.isSafeInteger(fix.longitudeMillionths) ||
       !Number.isSafeInteger(fix.accuracyMm) || !Number.isSafeInteger(fix.measuredAtMs) ||
       !Number.isSafeInteger(maxAgeMs) || !mayUseLocation(grant, fix, nowMs, maxAgeMs)) {
     throw new NativeLocationRejected()
   }
-  return { ...reading, precise: reading.precise && grant === "PreciseLocation" }
+  return { ...fixReading, kind, source, precise: fixReading.precise && readLocationGrantWord(grant) === "PreciseLocation" }
 }
 
 export effect function watchDeviceLocation(
@@ -114,7 +137,7 @@ export effect function watchDeviceLocation(
 ) {
   const permission = try tryPromise(() => client.checkPermissions())
   const grant = toSpecGrant(accessOf(permission))
-  if (grant === "NoLocation") {
+  if (readLocationGrantWord(grant) === "NoLocation") {
     throw new LocationWatchRefused({ reason: "Location permission is denied." })
   }
   const watch = try Machine
