@@ -491,15 +491,15 @@ export const SCAN_REFUSALS: Readonly<Record<ScanRefusal, string>> = {
 }
 
 export function scanImageAdmitted(image: ScanImage | undefined): boolean {
-  return image !== undefined && SCAN_IMAGE_TYPES.some((type) => type === image.type) && image.size > 0 && image.size <= SCAN_LIMITS.pageBytes
+  return image !== undefined && SCAN_IMAGE_TYPES.some((type) => type === image.type) && Number.isSafeInteger(image.size) && image.size > 0 && image.size <= SCAN_LIMITS.pageBytes
 }
 
 export function scanDimensionsAdmitted(width: number, height: number): boolean {
-  return Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0 && width * height <= SCAN_LIMITS.pixels
+  return Number.isSafeInteger(width) && Number.isSafeInteger(height) && width > 0 && height > 0 && width * height <= SCAN_LIMITS.pixels
 }
 
 export function scanPagesRefusal(images: readonly ScanImage[]): ScanRefusal | null {
-  if (!images.every(scanImageAdmitted)) return "unsupported-image"
+  if (images.length === 0 || !images.every(scanImageAdmitted)) return "unsupported-image"
   if (images.length > SCAN_LIMITS.pages) return "too-many-pages"
   return images.reduce((sum, image) => sum + image.size, 0) > SCAN_LIMITS.documentBytes ? "document-too-large" : null
 }

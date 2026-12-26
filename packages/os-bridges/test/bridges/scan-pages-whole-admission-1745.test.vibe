@@ -1,0 +1,19 @@
+// spec/os/android/camera.md, "Story: Capture with the camera only from the live view"
+import { assert, it } from "@effect/vitest"
+import { scanDimensionsAdmitted, scanImageAdmitted, scanPagesRefusal } from "../../src/bridges/camera.vibe"
+
+it("a scan document holds whole pages of whole bytes and pixels (spec/os/android/camera.md, \"Story: Capture with the camera only from the live view\")", () => {
+  const page = { type: "image/jpeg", size: 1024 }
+  assert.deepStrictEqual(
+    [scanPagesRefusal([]), scanPagesRefusal([page]), scanPagesRefusal([{ type: "image/png", size: 0.5 }])],
+    ["unsupported-image", null, "unsupported-image"],
+  )
+  assert.deepStrictEqual(
+    [scanImageAdmitted(page), scanImageAdmitted({ type: "image/jpeg", size: 1024.5 })],
+    [true, false],
+  )
+  assert.deepStrictEqual(
+    [scanDimensionsAdmitted(8000, 4000), scanDimensionsAdmitted(8000.5, 4000), scanDimensionsAdmitted(8000, 4000.5)],
+    [true, false, false],
+  )
+})
