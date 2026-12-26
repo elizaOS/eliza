@@ -191,6 +191,47 @@ describe('Control visual sources and grounded screen reads (spec/vision/index.md
     }
   })
 
+  it('queues concurrent captures so the successor runs after the active capture retires (spec/vision/index.md, "A capture uses one available and authorized source")', async () => {
+    const runtime = new AgentRuntime({
+      enableAutonomy: false,
+      logLevel: "fatal",
+      settings: {
+        ELIZA_ADMIN_ENTITY_ID: OWNER_ID,
+        VISION_MODE: "screen",
+      },
+    })
+    runtime.registerDatabaseAdapter({ createLogs: async () => undefined } as never)
+    const protection = new ProtectionStub()
+    const originalGetService = runtime.getService.bind(runtime)
+    runtime.getService = (<T extends Service>(name: string): T | null =>
+      name === "screen-capture-protection" ? (protection as unknown as T) : originalGetService<T>(name)) as typeof runtime.getService
+    let activeCaptures = 0
+    let maxActiveCaptures = 0
+    const service = await VisionService.start(runtime, {
+      screenAvailable: true,
+      captureProvider: async () => {
+        activeCaptures += 1
+        maxActiveCaptures = Math.max(maxActiveCaptures, activeCaptures)
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        activeCaptures -= 1
+        return { dataUrl: SAMPLE_DATA_URL, width: 1280, height: 720, controlTable: SAMPLE_TSV }
+      },
+    })
+    try {
+      const [first, second] = await Promise.all([
+        service.observe("ScreenSource", "ReadControls", false),
+        service.observe("ScreenSource", "ReadControls", false),
+      ])
+      assert.strictEqual(first.text, "Submit Order")
+      assert.strictEqual(second.text, "Submit Order")
+      assert.strictEqual(maxActiveCaptures, 1)
+      assert.strictEqual((await service.state()).phase, "FrameReady")
+    } finally {
+      await service.stop()
+      await runtime.stop()
+    }
+  })
+
   it('enforces visionDescriptionAllowed under critical memory pressure and concurrency limits (spec/vision/index.md, "Returning a grounded screen description excludes unrequested images")', async () => {
     let memoryCritical = true
     let modelAvailable = true

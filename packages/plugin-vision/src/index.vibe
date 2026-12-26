@@ -292,6 +292,8 @@ export class VisionService extends Service {
   readonly #concurrencyLimit: number
   readonly #screenAvailableOverride: boolean | undefined
   #outstandingDescriptions = 0
+  #observeQueue: Promise<unknown> = Promise.resolve()
+  #describeReservations = 0
   readonly #namedSubjects = new Map<string, NamedSubject>()
   readonly #trackedSubjects = new Map<string, TrackedSubject>()
 
@@ -400,6 +402,55 @@ export class VisionService extends Service {
   }
 
   observeEffect(
+    source: CaptureSource,
+    purpose: CapturePurpose,
+    includeImage: boolean,
+    prompt: string,
+    signal?: AbortSignal,
+  ): VisionObservation!(VisionRefused | Rejected) {
+    if (purpose === "DescribeScene") {
+      let snapshot: VisionResourceSnapshot
+      try {
+        snapshot = this.#resourceProbe()
+      } catch {
+        return effect {
+          throw new VisionRefused({ reason: "Scene description is paused due to memory pressure, model unavailability, or concurrency limits." })
+        }
+      }
+      if (!visionDescriptionAllowed({
+        memoryCritical: snapshot.memoryCritical,
+        modelAvailable: snapshot.modelAvailable,
+        outstanding: this.#describeReservations,
+        concurrencyLimit: this.#concurrencyLimit,
+      })) {
+        return effect {
+          throw new VisionRefused({ reason: "Scene description is paused due to memory pressure, model unavailability, or concurrency limits." })
+        }
+      }
+    }
+    const inner = this.observeEffectInner(source, purpose, includeImage, prompt)
+    const enqueue = (task: () => Promise<VisionObservation>): Promise<VisionObservation> => {
+      const result = this.#observeQueue.then(task, task)
+      this.#observeQueue = result.then(() => undefined, () => undefined)
+      return result
+    }
+    const runInner = async (): Promise<VisionObservation> => {
+      if (purpose === "DescribeScene") this.#describeReservations += 1
+      try {
+        return await runPromise(inner, { signal })
+      } finally {
+        if (purpose === "DescribeScene") this.#describeReservations = Math.max(0, this.#describeReservations - 1)
+      }
+    }
+    return effect {
+      return try tryPromise({
+        try: () => enqueue(runInner),
+        catch: (err) => err instanceof VisionRefused ? err : new VisionRefused({ reason: "The vision capture was refused." }),
+      })
+    }
+  }
+
+  observeEffectInner(
     source: CaptureSource,
     purpose: CapturePurpose,
     includeImage: boolean,
@@ -595,7 +646,7 @@ export class VisionService extends Service {
     prompt = "",
     signal?: AbortSignal,
   ): Promise<VisionObservation> {
-    return runPromise(this.observeEffect(source, purpose, includeImage, prompt), { signal })
+    return runPromise(this.observeEffect(source, purpose, includeImage, prompt, signal), { signal })
   }
 
   trackScene(
