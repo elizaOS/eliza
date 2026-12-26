@@ -75,10 +75,12 @@ export const SignalQuoteWire = Schema.Struct({
 
 export const SignalReceiptStatusWire = Schema.Literals(["sending", "sent", "delivered", "read", "failed"])
 
+const SenderText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
+
 export const SignalMessageWire = Schema.Struct({
   id: Positive,
   chat: SignalChatIdWire,
-  senderId: Text,
+  senderId: SenderText,
   senderName: Schema.optionalKey(Text),
   timestamp: Count,
   text: Text,
