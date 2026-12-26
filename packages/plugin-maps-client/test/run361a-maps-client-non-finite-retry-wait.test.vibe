@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { retryWait } from "../src/client/cloud-provider.vibe"
+
+describe("retryWait non-finite wait", () => {
+  it.effect("promises no retry wait of infinite hours", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(retryWait(Number.POSITIVE_INFINITY), "a while")
+      assert.strictEqual(retryWait(Number.NaN), "a while")
+      assert.strictEqual(retryWait(5000), "about 5 seconds")
+    })
+  })
+})
