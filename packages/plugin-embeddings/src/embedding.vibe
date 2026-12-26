@@ -115,6 +115,17 @@ function normalizeBaseUrl(baseUrl: string): string {
   return baseUrl.replace(/\/+$/, "")
 }
 
+function embeddingsUrl(baseUrl: string): string {
+  try {
+    const url = new URL(baseUrl)
+    url.pathname = `${url.pathname.replace(/\/+$/, "")}/embeddings`
+    url.hash = ""
+    return url.toString()
+  } catch {
+    return `${baseUrl}/embeddings`
+  }
+}
+
 function isConfidentialDenial(code: string | undefined): boolean {
   return code !== undefined && code.startsWith("CONFIDENTIAL_INFERENCE_")
 }
@@ -160,7 +171,7 @@ effect function requestEndpoint(
   explicitWidth: boolean,
   callerSignal: AbortSignal | undefined,
 ): EndpointReply!EmbeddingProviderFailed {
-  const url = `${endpoint.baseUrl}/embeddings`
+  const url = embeddingsUrl(endpoint.baseUrl)
   logger.debug(`[Embeddings] POST ${url} model=${endpoint.model} role=${endpoint.role}`)
   const response = try tryPromise({
     try: (signal) =>
@@ -419,7 +430,7 @@ effect function embed(
         }) catch effect () => {
           throw providerFailure({
             reason: `${endpoint.role} embedding response did not match expected vector layout.`,
-            url: `${endpoint.baseUrl}/embeddings`,
+            url: embeddingsUrl(endpoint.baseUrl),
           })
         }
         return reply
@@ -446,7 +457,7 @@ effect function embed(
         ? squashed
         : providerFailure({
             reason: squashed instanceof Error ? squashed.message : String(squashed),
-            url: `${endpoint.baseUrl}/embeddings`,
+            url: embeddingsUrl(endpoint.baseUrl),
             cause: squashed,
           })
       failures.push(`${endpoint.role} ${endpoint.baseUrl}: ${failure.reason}`)
