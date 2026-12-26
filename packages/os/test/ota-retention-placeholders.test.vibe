@@ -1,0 +1,11 @@
+// spec/os/update/operator.md, "A release is retained as known-good only from an admitted release-keys record with no placeholder, whose target files and vbmeta match the record"
+import { assert, it } from "@effect/vitest"
+import { placeholders } from "../src/image/ota-retention.vibe"
+
+it.effect("Count a placeholder however the record spells it (spec/os/update/operator.md, \"A release is retained as known-good only from an admitted release-keys record with no placeholder\")", () => effect {
+  assert.strictEqual(placeholders({ signer: "TODO: fill signer" }), 1)
+  assert.strictEqual(placeholders({ signer: "CHANGE_ME" }), 1)
+  assert.strictEqual(placeholders({ signer: "<insert signer> digest" }), 1)
+  assert.strictEqual(placeholders({ signer: "PENDING-123" }), 1)
+  assert.strictEqual(placeholders({ signer: "release-keys", description: "TODO in prose" }), 0)
+})
