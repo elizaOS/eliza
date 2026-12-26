@@ -186,7 +186,12 @@ export effect function mailCaches(): MailCaches!! {
     },
     effect body(key, now) {
       const entry = bodies.get(key)
-      if (entry === undefined || !freshSaved(entry.at, now)) return undefined
+      if (entry === undefined) return undefined
+      if (!freshSaved(entry.at, now)) {
+        bodies.delete(key)
+        try Ref.update(bodyOrder, (order) => order.filter((item) => item.key !== key))
+        return undefined
+      }
       return { entry, skipsRead: bodySkipsRead(entry.at, now) }
     },
     effect restore(restoredLists, restoredBodies, now) {
@@ -198,6 +203,11 @@ export effect function mailCaches(): MailCaches!! {
       }
     },
     effect contents() {
+      const now = try Clock.currentTimeMillis
+      for (const [key, row] of lists) if (!freshSaved(row.at, now)) lists.delete(key)
+      for (const [key, entry] of bodies) if (!freshSaved(entry.at, now)) bodies.delete(key)
+      try Ref.update(listOrder, (order) => order.filter((item) => lists.has(item.key)))
+      try Ref.update(bodyOrder, (order) => order.filter((item) => bodies.has(item.key)))
       const listKeys = (try Ref.get(listOrder)).map((item) => item.key)
       const bodyKeys = (try Ref.get(bodyOrder)).map((item) => item.key)
       return { lists: listKeys.flatMap((key) => lists.get(key) ?? []), bodies: bodyKeys.flatMap((key) => bodies.get(key) ?? []) }
