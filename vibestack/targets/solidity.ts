@@ -344,6 +344,17 @@ export function checkWagmiAbiSync(root: string, ownerDir: string): WagmiSyncResu
   return { checked: true, ok: true };
 }
 
+// eslint-disable-next-line no-control-regex
+export function solTargetText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function solTargetSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+
 export function parseForgeTestJson(stdout: string): ForgeTestSummary {
   const lines = stdout.trim().split("\n").reverse();
   for (const line of lines) {
@@ -355,11 +366,13 @@ export function parseForgeTestJson(stdout: string): ForgeTestSummary {
       let failed = 0;
       let skipped = 0;
       const failures: string[] = [];
-      for (const [suite, body] of Object.entries(parsed)) {
+      for (const [suiteName, body] of Object.entries(parsed)) {
+        const suite = solTargetText(suiteName);
         const results = body?.test_results;
         if (!results || typeof results !== "object") continue;
-        for (const [testName, res] of Object.entries(results)) {
-          const status = String(res?.status ?? "").toLowerCase();
+        for (const [rawTestName, res] of Object.entries(results)) {
+          const testName = solTargetText(rawTestName);
+          const status = solTargetText(String(res?.status ?? "")).toLowerCase();
           if (status === "success") {
             passed++;
           } else if (status === "skipped") {
@@ -385,12 +398,14 @@ export function parseHalmosOutput(output: string): HalmosResult {
   const lines = output.split("\n");
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (/\[PASS\]/.test(line)) {
+    // Only the marker/test-name reading is cleaned; detail stays verbatim.
+    const plain = solTargetSource(line);
+    if (/\[PASS\]/.test(plain)) {
       passed++;
-    } else if (/\[FAIL\]/.test(line)) {
+    } else if (/\[FAIL\]/.test(plain)) {
       failed++;
-      const testMatch = line.match(/\[FAIL\]\s+([^\s(]+)/);
-      const test = testMatch?.[1] ?? "check";
+      const testMatch = plain.match(/\[FAIL\]\s+([^\s(]+)/);
+      const test = solTargetText(testMatch?.[1] ?? "check");
       const detailLines = [line.trim()];
       while (i + 1 < lines.length && /^\s+(?:Counterexample|p_|├|└|│)/.test(lines[i + 1])) {
         i++;
