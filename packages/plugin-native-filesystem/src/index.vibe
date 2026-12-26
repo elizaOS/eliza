@@ -38,20 +38,16 @@ function isSafeChildName(name: string): boolean {
   return name.length > 0 && name !== "." && name !== ".." && !name.includes("/") && !name.includes("\\") && !name.includes("\0")
 }
 
+// Status, access, and outcome words are exact literals only: no shipped
+// producer respells them, so a respelled or unknown word must never be
+// read as the canonical one. Anything that is not an exact status word
+// is uncertain rather than applied, denied, or missing.
 function filesStatusToEffect(status: FilesStatus): FileEffect {
-  return match (status) {
-    when "ready": "FileApplied";
-    when "missing": "FileMissing";
-    when "denied": "FileDenied";
-    when "invalid": "FileDenied";
-    when "unavailable": "FileUnavailable";
-    when "unsupported": "FileUnavailable";
-    when "failed": "FileUncertain";
-    when "changed": "FileUncertain";
-    when "exists": "FileUncertain";
-    when "confirmation-required": "FileUncertain";
-    when "superseded": "FileUncertain";
-  }
+  if (status === "ready") return "FileApplied"
+  if (status === "missing") return "FileMissing"
+  if (status === "denied" || status === "invalid") return "FileDenied"
+  if (status === "unavailable" || status === "unsupported") return "FileUnavailable"
+  return "FileUncertain"
 }
 
 function outcomeRowsToEffect(status: FilesStatus, outcomes: readonly FileOutcomeRow[] | undefined): FileEffect {
@@ -60,6 +56,9 @@ function outcomeRowsToEffect(status: FilesStatus, outcomes: readonly FileOutcome
   if (outcomes.some((row) => row.status === "missing")) return "FileMissing"
   if (outcomes.some((row) => row.status === "invalid")) return "FileDenied"
   if (outcomes.some((row) => row.status === "failed" || row.status === "changed" || row.status === "unchanged")) return "FileUncertain"
+  // Only an exact applied outcome word may report FileApplied; a respelled
+  // or unknown row word (Missing, Failed, Moved, ...) stays uncertain.
+  if (outcomes.some((row) => row.status !== "copied" && row.status !== "moved" && row.status !== "trashed" && row.status !== "restored")) return "FileUncertain"
   return "FileApplied"
 }
 
@@ -70,6 +69,7 @@ effect function resolveDeviceFence(
   writable: boolean,
 ): DeviceRootFence!! {
   const state = tryPromise(() => device.storageState()) catch () => undefined
+  // Access decision: exact literals only. A respelled state/access word must not open the device-root fence.
   const openedRoot = state !== undefined && state.status === "ready" && state.access === "granted"
   return {
     openedRoot,
