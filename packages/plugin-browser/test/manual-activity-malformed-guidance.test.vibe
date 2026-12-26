@@ -1,0 +1,49 @@
+// spec/browser/manualActivity.md, "Upstream validates evidence and scopes the question to the exact recorded activity"
+import { assert, it } from "@effect/vitest"
+import { makeManualActivityGuide } from "../src/manual-activity.vibe"
+
+it.effect('malformed manual-activity evidence clears the guidance it fails (spec/browser/manualActivity.md, "Upstream validates evidence and scopes the question to the exact recorded activity")', effect () => {
+  const guide = makeManualActivityGuide()
+  const landing = {
+    rawActivity: { events: [], overflow: false, captureGap: true },
+    origin: "https://site.example",
+    taskOrigin: "https://site.example",
+    epoch: 2,
+    documentId: "doc-1",
+  }
+  const landingCovered = guide.refresh({
+    ...landing,
+    waiting: {
+      waits: true, theirs: true, commits: false, quietBefore: true, gapBefore: false,
+      leadsAnywhere: true, exactDestination: false, readable: true, pageUnchanged: false, addressPresent: true, addressChanged: true,
+    },
+  })
+  const landingKey = landingCovered.decision === "continue" ? landingCovered.questionKey ?? "" : ""
+  guide.recordShownStep({
+    stepKey: "search-step", origin: "https://site.example", documentId: "doc-1", epoch: 1,
+    idsKnown: true, ids: [], isPerson: true, knownControl: true, hasFormIndex: true, sameTaskOrigin: true, quiet: true, commits: false,
+  })
+  guide.recordShownStep({
+    stepKey: "results-step", origin: "https://site.example", documentId: "doc-1", epoch: 1,
+    idsKnown: true, ids: ["evt-1"], isPerson: true, knownControl: true, hasFormIndex: true, sameTaskOrigin: true, quiet: true, commits: false,
+  })
+  const personAccepted = guide.acceptPersonAnswer("person-question", 2, 2)
+  const windowsBefore = guide.windows().length
+  const malformed = guide.refresh({
+    rawActivity: { events: [], overflow: false, captureGap: false, gapIds: ["00000000-0000-4000-8000-000000000001"] },
+    origin: "https://site.example",
+    taskOrigin: "https://site.example",
+    epoch: 2,
+    documentId: "doc-1",
+  })
+  const afterMalformed = guide.refresh(landing)
+  assert.strictEqual(landingCovered.decision, "continue")
+  assert.isTrue(landingKey.length > 0)
+  assert.isTrue(personAccepted)
+  assert.isTrue(windowsBefore > 0)
+  assert.strictEqual(malformed.decision, "invalid-evidence")
+  assert.isFalse(guide.hasHostAnswer(landingKey))
+  assert.deepStrictEqual(guide.windows(), [])
+  assert.isTrue(guide.hasPersonAnswer("person-question"))
+  assert.strictEqual(afterMalformed.decision, "manual-activity")
+})

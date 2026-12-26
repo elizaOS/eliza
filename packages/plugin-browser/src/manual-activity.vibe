@@ -56,6 +56,13 @@ export function makeManualActivityGuide(): ManualActivityGuide {
   const personAnswers = new Set<string>()
   const hostAnswers = new Set<string>()
 
+  function clearGuidanceState(): void {
+    pointedForm = undefined
+    submitWindows = []
+    explainedGaps.clear()
+    hostAnswers.clear()
+  }
+
   function consumePointedForm(): PointedFormRecord | undefined {
     const taken = pointedForm
     pointedForm = undefined
@@ -84,7 +91,7 @@ export function makeManualActivityGuide(): ManualActivityGuide {
       return { decision: "continue", attributedByWindow: false, hostCoveredLanding: false }
     }
     if (!parsed.valid) {
-      pointedForm = undefined
+      clearGuidanceState()
       return { decision: "invalid-evidence" }
     }
     const unexplainedIds = parsed.gapIdStrings.filter((gapId) => !explainedGaps.has(explainedGapIdentity(input.epoch, input.documentId, gapId)))
@@ -118,7 +125,10 @@ export function makeManualActivityGuide(): ManualActivityGuide {
     const questionKey = buildManualActivityQuestionKey(activity, input.epoch, input.documentId, remainingGapIds, remainingGaps > 0)
     const alreadyAnswered = personAnswers.has(questionKey) || hostAnswers.has(questionKey)
     const question = evaluateActivityQuestion(activity, input.origin, input.epoch, remainingGaps, alreadyAnswered)
-    if (question === "invalid-evidence") return { decision: "invalid-evidence" }
+    if (question === "invalid-evidence") {
+      clearGuidanceState()
+      return { decision: "invalid-evidence" }
+    }
     if (question === "continue") return { decision: "continue", attributedByWindow: false, hostCoveredLanding: false, questionKey }
     if (remainingGaps === 0 && isPointedOnlyActivity(activity, [...submitWindows], input.origin, input.epoch, sameTaskOrigin)) {
       return { decision: "continue", attributedByWindow: true, hostCoveredLanding: false, questionKey }
@@ -136,10 +146,7 @@ export function makeManualActivityGuide(): ManualActivityGuide {
     windows: () => submitWindows,
     acceptPersonAnswer,
     refresh,
-    clearGuidance: () => {
-      pointedForm = undefined
-      hostAnswers.clear()
-    },
+    clearGuidance: clearGuidanceState,
     hasHostAnswer: (questionKey) => hostAnswers.has(questionKey),
     hasPersonAnswer: (questionKey) => personAnswers.has(questionKey),
   }
