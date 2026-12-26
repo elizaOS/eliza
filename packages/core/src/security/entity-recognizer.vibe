@@ -516,6 +516,10 @@ function recognizerCacheKey(prefix: string, text: string): string {
     : `${prefix}\0h\0${text.length}\0${sha256Hex(text)}`
 }
 
+export function boundedRecognizerBound(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 export class CachingEntityRecognizer implements PiiEntityRecognizer {
   readonly name: string
   private readonly inner: PiiEntityRecognizer
@@ -533,8 +537,8 @@ export class CachingEntityRecognizer implements PiiEntityRecognizer {
   ) {
     this.inner = inner
     this.name = `cached(${inner.name})`
-    this.maxEntries = Math.max(1, options.maxEntries ?? DEFAULT_RECOGNIZER_CACHE_MAX_ENTRIES)
-    this.maxTextLength = Math.max(1, options.maxTextLength ?? DEFAULT_RECOGNIZER_CACHE_MAX_TEXT_LENGTH)
+    this.maxEntries = Math.max(1, boundedRecognizerBound(options.maxEntries, DEFAULT_RECOGNIZER_CACHE_MAX_ENTRIES))
+    this.maxTextLength = Math.max(1, boundedRecognizerBound(options.maxTextLength, DEFAULT_RECOGNIZER_CACHE_MAX_TEXT_LENGTH))
     this.keyPrefix = options.cacheKeyPrefix ?? ""
   }
 
