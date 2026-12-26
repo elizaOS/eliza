@@ -342,6 +342,8 @@ it.effect('Canonical privacy screen fails closed on OTPs, PINs, credentials, fin
     { payload: { id: "cred-1", packageName: "com.x8bit.bitwarden", title: "Vault", text: "Sync complete" }, expected: "credential" },
     { payload: { id: "cred-2", packageName: "com.example.mail", title: "Account", text: "Click to use your password reset link" }, expected: "credential" },
     { payload: { id: "cred-app", packageName: "com.example.misc", appName: "Password reset", title: "Action", text: "Tap to continue" }, expected: "credential" },
+    { payload: { id: "cred-password-is", packageName: "com.example.mail", title: "Account", text: "Your password is hunter2" }, expected: "credential" },
+    { payload: { id: "cred-password-colon", packageName: "com.example.mail", title: "Account", text: "Your new password: hunter2" }, expected: "credential" }, 
     { payload: { id: "cred-zw", packageName: "com.example.mail", title: "Alert", text: "Pass\u200bword reset link" }, expected: "credential" },
     { payload: { id: "fin-1", packageName: "com.chase.sig.android", title: "Account", text: "Statement available" }, expected: "financial" },
     { payload: { id: "fin-2", packageName: "com.example.mail", title: "Alert", text: "Unauthorized charge on your credit card" }, expected: "financial" },
