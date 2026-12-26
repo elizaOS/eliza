@@ -127,12 +127,13 @@ module node {
           break
         }
         if (Array.isArray(value)) {
-          for (const item of value) pending.push(item)
+          for (let index = value.length - 1; index >= 0; index -= 1) pending.push(value[index])
           continue
         }
         if (!value || typeof value !== "object") continue
         const record = value as Record<string, unknown>
         const recordUrls = new Set<string>()
+        const childRecords: unknown[] = []
         const scalarRecord: Record<string, unknown> = {}
         let recordContainsUnsafeUrl = false
         for (const [key, item] of Object.entries(record)) {
@@ -157,7 +158,7 @@ module node {
               recordContainsUnsafeUrl = true
             }
           } else if (item && typeof item === "object") {
-            pending.push(item)
+            childRecords.push(item)
           } else {
             scalarRecord[key] = item
             if (typeof item === "string" && containsUnsafeHttpUrl(item)) {
@@ -165,10 +166,11 @@ module node {
             }
           }
         }
+        for (let index = childRecords.length - 1; index >= 0; index -= 1) pending.push(childRecords[index])
         for (const url of recordUrls) sourceUrls.add(url)
         if (recordUrls.size === 1 && !recordContainsUnsafeUrl) {
           const [recordUrl] = recordUrls
-          sourceTextByUrl.set(recordUrl, JSON.stringify(scalarRecord))
+          if (!sourceTextByUrl.has(recordUrl)) sourceTextByUrl.set(recordUrl, JSON.stringify(scalarRecord))
         }
       }
     } catch {

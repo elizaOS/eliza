@@ -230,6 +230,28 @@ describe("webSearchEdgePlugin and edge evidence", () => {
       text: expect.stringContaining("value A 10 USD"),
     })
 
+    const ranked = webSearchSourceEvidence(
+      JSON.stringify({
+        results: [
+          { url: "https://example.com/first", title: "First", text: "top hit" },
+          { url: "https://example.com/second", title: "Second", text: "next hit" },
+          { url: "https://example.com/first", title: "Duplicate", text: "later duplicate" },
+          { url: "https://example.com/third", title: "Third", text: "last hit" },
+        ],
+      }),
+    )
+    expect(ranked.sourceUrls).toEqual([
+      "https://example.com/first",
+      "https://example.com/second",
+      "https://example.com/third",
+    ])
+    expect(ranked.sources.map((source) => source.url)).toEqual(ranked.sourceUrls)
+    expect(ranked.sources[0]?.text).toContain("top hit")
+    expect(compactWebSearchDigest("q", "parallel", "plain", ranked, 2).results.map((entry) => entry.url)).toEqual([
+      "https://example.com/first",
+      "https://example.com/second",
+    ])
+
     const nested: Record<string, unknown> = {}
     let cursor = nested
     for (let i = 0; i < 520; i += 1) {
