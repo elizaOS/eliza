@@ -1,0 +1,32 @@
+// spec/core/stateComposition.md, "Core's own providers are offered in their contexts, the session to users and recent failures to any caller"
+import { assert, describe, it } from "@effect/vitest"
+import { extractSessionContext } from "../src/runtime/session-provider.vibe"
+import type { Memory } from "../src/types/memory.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+
+const entityId = "00000000-0000-4000-8000-0000000000aa" as UUID
+const roomId = "00000000-0000-4000-8000-0000000000bb" as UUID
+
+function message(fields: Record<string, unknown>): Memory {
+  return { entityId, roomId, content: { text: "hi" }, ...fields } as Memory
+}
+
+describe("Session entry binding", () => {
+  it("drops a metadata entry that names a different session than the message", () => {
+    const context = extractSessionContext(message({
+      sessionId: "sess-a",
+      metadata: { session: { sessionId: "sess-b", updatedAt: 1, sendPolicy: "deny" } },
+    }))
+    assert.strictEqual(context?.sessionId, "sess-a")
+    assert.strictEqual(context?.entry, undefined)
+  })
+
+  it("keeps the entry that names the message session and ignores non-string ids", () => {
+    const entry = { sessionId: "sess-a", updatedAt: 1, sendPolicy: "deny" as const }
+    const context = extractSessionContext(message({
+      metadata: { sessionId: 42, session: entry },
+    }))
+    assert.strictEqual(context?.sessionId, "sess-a")
+    assert.strictEqual(context?.entry, entry)
+  })
+})
