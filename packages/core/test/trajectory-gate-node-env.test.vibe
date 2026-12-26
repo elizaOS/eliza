@@ -1,0 +1,23 @@
+// spec/core/trajectories.md, "Trajectory persistence follows the existing precedence order"
+import { assert, describe, it } from "@effect/vitest"
+import { resolveTrajectoryGate } from "../src/runtime/trajectory-gate.vibe"
+
+describe("resolveTrajectoryGate", () => {
+  it("keeps trajectory logging off in a production profile however NODE_ENV is spelled", () => {
+    assert.deepStrictEqual(
+      resolveTrajectoryGate({ NODE_ENV: " Production " }),
+      { enabled: false, reason: "production-opt-in" },
+    )
+    assert.deepStrictEqual(
+      resolveTrajectoryGate({ NODE_ENV: "TEST" }),
+      { enabled: false, reason: "test-default-off" },
+    )
+  })
+
+  it("still defaults on outside a production or test profile", () => {
+    assert.deepStrictEqual(
+      resolveTrajectoryGate({ NODE_ENV: "development" }),
+      { enabled: true, reason: "dev-default-on" },
+    )
+  })
+})
