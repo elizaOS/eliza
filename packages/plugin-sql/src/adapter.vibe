@@ -512,6 +512,7 @@ module node {
             return await callback(txAdapter)
           } finally {
             txAdapter.txDepth = 0
+            txAdapter.closed = true
           }
         })
       } finally {
