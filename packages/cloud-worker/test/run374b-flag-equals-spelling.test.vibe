@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { flagSpelling } from "../src/operator/admin.vibe"
+
+it("An operator flag value reads after an equals sign", () => {
+  assert.deepStrictEqual(flagSpelling("--user=abc"), { name: "user", value: "abc" })
+  assert.deepStrictEqual(flagSpelling("--confirmed"), { name: "confirmed" })
+  assert.strictEqual(flagSpelling("user"), undefined)
+})
