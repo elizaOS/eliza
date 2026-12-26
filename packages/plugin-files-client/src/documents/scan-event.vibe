@@ -257,7 +257,7 @@ module edge {
       candidates: dates.length, unclear: dates.filter(({ value }) => value === undefined).length,
       distinctDays: new Set(dates.flatMap(({ value }) => value === undefined ? [] : [value])).size,
     })
-    const weekdayNames = context === undefined ? [] : [...text.matchAll(new RegExp(`\\b(${weekdays.join("|")})(s)?\\b|\\b(sun|mon|tues?|wed|thu(?:rs?)?|fri|sat)\\.?(?=[ \\t]*,)`, "gi"))]
+    const weekdayNames = context === undefined ? [] : [...text.matchAll(new RegExp(`\\b(${weekdays.join("|")})(s)?\\b|\\b(sun|mon|tues?|wed|thu(?:rs?)?|fri|sat)\\.?(?=[ \\t]*,|[ \\t]+(?:${monthPattern}|\\d{1,2}(?:st|nd|rd|th)?\\b)|[ \\t]*(?:\\)|\\n|$))`, "gim"))]
       .map((match) => ({ day: weekdays.findIndex((day) => day.startsWith((match[1] || match[3] || "").toLowerCase().slice(0, 3))), source: match[0] }))
     const first = weekdayNames[0]
     if (first !== undefined) {

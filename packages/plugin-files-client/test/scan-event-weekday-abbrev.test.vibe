@@ -1,0 +1,16 @@
+// spec/files/scan/event.md, "A date is suggested only when every date printed agrees, and a year, weekday or relative day is inferred only from the device's clock and disclosed"
+import { assert, it } from "@effect/vitest"
+import { suggestScanEventDetails } from "../src/documents/scan-event.vibe"
+
+it('an abbreviated weekday printed beside the date is checked against it (spec/files/scan/event.md, "A date is suggested only when every date printed agrees, and a year, weekday or relative day is inferred only from the device\'s clock and disclosed")', () => {
+  const context = { now: new Date(Date.UTC(2026, 11, 23, 12, 0, 0)), timeZone: "UTC" }
+  const mismatch = suggestScanEventDetails("Concert\nSat December 25, 2026\n19:30", context)
+  assert.strictEqual(mismatch.fields.date, "")
+  assert.isTrue(mismatch.disclosures.some((note) => note.includes("does not match the printed date")))
+  const parenthesised = suggestScanEventDetails("Concert\nDecember 25, 2026 (Sat)\n19:30", context)
+  assert.strictEqual(parenthesised.fields.date, "")
+  assert.strictEqual(suggestScanEventDetails("Concert\nFri December 25, 2026\n19:30", context).fields.date, "2026-12-25")
+  assert.strictEqual(suggestScanEventDetails("Concert\nFri 25 December 2026\n19:30", context).fields.date, "2026-12-25")
+  assert.strictEqual(suggestScanEventDetails("Concert\nSat, December 26, 2026\n19:30", context).fields.date, "2026-12-26")
+  assert.strictEqual(suggestScanEventDetails("Concert\nSat\n19:30", context).fields.date, "2026-12-26")
+})
