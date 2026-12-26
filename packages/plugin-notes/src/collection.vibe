@@ -73,9 +73,10 @@ effect function contentParts(written: string, allowBlank: boolean): { title: str
   const content = written.toWellFormed()
   if (content.trim() === "" && !allowBlank) throw refused("NOTES_VALIDATION_FAILED", "content must not be empty.")
   const first = Math.max(0, content.search(/\S/u))
+  const lineStart = first === 0 ? 0 : content.lastIndexOf("\n", first - 1) + 1
   const newline = content.indexOf("\n", first)
-  const title = wellFormedPrefix(newline < 0 ? content : content.slice(0, newline), noteLimits.title)
-  const body = content.slice(title.length)
+  const title = wellFormedPrefix(newline < 0 ? content.slice(lineStart) : content.slice(lineStart, newline), noteLimits.title)
+  const body = content.slice(lineStart + title.length)
   if (body.length > noteLimits.body) throw refused("NOTES_VALIDATION_FAILED", `content must be at most ${noteLimits.body} characters after its first line.`)
   return { title, body }
 }
