@@ -22,6 +22,10 @@ const readRateLimitTries = 2
 const defaultReadTimeoutMs = 15_000
 const defaultReadMaxRetryWaitMs = 5_000
 
+export function boundedSlackReadOption(value: number | undefined, fallback: number): number {
+  return value === undefined || Number.isNaN(value) ? fallback : value
+}
+
 interface RequestPolicy {
   readonly maxAttempts: number
   readonly timeoutMs?: number
@@ -33,8 +37,8 @@ const writePolicy: RequestPolicy = { maxAttempts: rateLimitTries }
 function readPolicy(web: SlackWeb): RequestPolicy {
   return {
     maxAttempts: readRateLimitTries,
-    timeoutMs: web.readTimeoutMs ?? defaultReadTimeoutMs,
-    maxRetryWaitMs: web.readMaxRetryWaitMs ?? defaultReadMaxRetryWaitMs,
+    timeoutMs: boundedSlackReadOption(web.readTimeoutMs, defaultReadTimeoutMs),
+    maxRetryWaitMs: boundedSlackReadOption(web.readMaxRetryWaitMs, defaultReadMaxRetryWaitMs),
   }
 }
 
@@ -126,7 +130,7 @@ effect function jsonFrom(web: SlackWeb, request: HttpClientRequest.HttpClientReq
     if (response.status < 200 || response.status >= 300) throw new SlackLost({ stage: `status ${response.status}` })
     return response.json catch effect () => { throw new SlackLost({ stage: "answer" }) }
   })
-  const timed = try timeoutOption(executed, Duration.millis(web.readTimeoutMs ?? defaultReadTimeoutMs))
+  const timed = try timeoutOption(executed, Duration.millis(boundedSlackReadOption(web.readTimeoutMs, defaultReadTimeoutMs)))
   if (Option.isNone(timed)) throw new SlackLost({ stage: "timeout" })
   return timed.value
 }

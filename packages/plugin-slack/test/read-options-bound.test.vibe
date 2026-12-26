@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedSlackReadOption } from "../src/user/web.vibe"
+
+it("boundedSlackReadOption reads NaN read options as their defaults instead of a NaN timeout and retry budget", () => {
+  assert.strictEqual(boundedSlackReadOption(Number.NaN, 15_000), 15_000)
+  assert.strictEqual(boundedSlackReadOption(Number.NaN, 5_000), 5_000)
+  assert.strictEqual(boundedSlackReadOption(undefined, 15_000), 15_000)
+  assert.strictEqual(boundedSlackReadOption(100, 15_000), 100)
+})
