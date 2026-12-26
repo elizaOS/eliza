@@ -1,0 +1,23 @@
+// spec/maps/guidanceRecovery.md, "A maneuver is passed only on a nearby position or two clearing fixes"
+import { assert, it } from "@effect/vitest"
+import { advanceStep } from "../src/client/guidance.vibe"
+
+it("a coarse fix near the maneuver does not pass it, a precise one does (spec/maps/guidanceRecovery.md)", () => {
+  const route = {
+    geometry: [
+      { latitude: 37.7946, longitude: -122.3999 },
+      { latitude: 37.7986, longitude: -122.3999 },
+      { latitude: 37.7986, longitude: -122.3899 },
+    ],
+    steps: [
+      { instruction: "Head north", coordinate: { latitude: 37.7946, longitude: -122.3999 }, distanceMeters: 445 },
+      { instruction: "Turn right", coordinate: { latitude: 37.7986, longitude: -122.3999 }, distanceMeters: 880 },
+      { instruction: "Arrive", coordinate: { latitude: 37.7986, longitude: -122.3899 }, distanceMeters: 0 },
+    ],
+  }
+  const progress = { alongMeters: 415, maneuverAlongMeters: [0, 445, 1325] }
+  const near = { latitude: 37.79887, longitude: -122.3999 }
+  assert.deepStrictEqual(advanceStep({ index: 1, cleared: 1 }, route, progress, { coordinate: near, accuracyMeters: 250 }, true), { index: 1, cleared: 0 })
+  assert.deepStrictEqual(advanceStep({ index: 1, cleared: 1 }, route, progress, { coordinate: near, accuracyMeters: Number.NaN }, true), { index: 1, cleared: 0 })
+  assert.deepStrictEqual(advanceStep({ index: 1, cleared: 1 }, route, progress, { coordinate: near, accuracyMeters: 5 }, true), { index: 2, cleared: 0 })
+})
