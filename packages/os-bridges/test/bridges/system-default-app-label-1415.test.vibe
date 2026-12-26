@@ -1,0 +1,19 @@
+// spec/os/android/system.md, "A fact is reported only as Android answered it, and unknown is never off"
+import { assert, it } from "@effect/vitest"
+import { systemClient } from "../../src/bridges/system.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no default app is resolved under a blank label", () => effect {
+  let reply: unknown
+  const system = systemClient({ resolveDefaultApp: async () => reply } as unknown as Parameters<typeof systemClient>[0])
+
+  for (const label of ["", "   "]) {
+    reply = { role: "dial", available: true, packageName: "com.example.dialer", label }
+    assert.strictEqual(try promise(() => failureOf(system.resolveDefaultApp({ role: "dial" }))), "MalformedReply")
+  }
+  reply = { role: "dial", available: true, packageName: "com.example.dialer", label: "Phone" }
+  assert.strictEqual((try promise(() => system.resolveDefaultApp({ role: "dial" }))).label, "Phone")
+  reply = { role: "dial", available: true, packageName: "com.example.dialer" }
+  assert.strictEqual((try promise(() => system.resolveDefaultApp({ role: "dial" }))).available, true)
+})
