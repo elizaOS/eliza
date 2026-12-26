@@ -599,7 +599,7 @@ export function parseWebVtt(value: string): VttCue[] {
     const endMs = vttTimestampMs(timing[1].trim().split(/\s+/)[0] ?? "")
     if (startMs === null || endMs === null || endMs <= startMs) continue
     const cueText = lines.slice(timingIndex + 1).join(" ")
-    const voice = /<v\s+([^>]+)>/.exec(cueText)?.[1]?.trim()
+    const voice = /<v(?:\.[^\s>]+)*\s+([^>]+)>/.exec(cueText)?.[1]?.trim()
     const decodedVoice = voice ? decodeEntities(voice) : undefined
     const voiceLabel = decodedVoice && decodedVoice.length <= 120 ? decodedVoice : undefined
     const rawText = decodeEntities(cueText.replace(/<[^>]+>/g, "")).trim()
