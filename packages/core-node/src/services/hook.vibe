@@ -338,7 +338,8 @@ export class HookService extends Service implements IHookService {
 
     if (requirements.os && requirements.os.length > 0) {
       const platform = currentPlatform()
-      if (!requirements.os.includes(platform)) {
+      const allowed = requirements.os.map((entry) => entry.trim().toLowerCase())
+      if (!allowed.includes(platform.toLowerCase())) {
         reasons.push(
           `OS '${platform}' not in allowed list: ${requirements.os.join(", ")}`,
         )
@@ -364,7 +365,9 @@ export class HookService extends Service implements IHookService {
 
     if (requirements.env && requirements.env.length > 0) {
       for (const envVar of requirements.env) {
-        if (!rawEnv(envVar)) {
+        const name = envVar.trim()
+        const value = name ? rawEnv(name) : undefined
+        if (!value?.trim()) {
           reasons.push(`Required environment variable '${envVar}' not set`)
         }
       }
@@ -389,7 +392,7 @@ export class HookService extends Service implements IHookService {
     config: Record<string, unknown>,
     pathStr: string,
   ): unknown {
-    const parts = pathStr.split(".").filter(Boolean)
+    const parts = pathStr.split(".").map((part) => part.trim()).filter(Boolean)
     let current: unknown = config
 
     for (const part of parts) {
