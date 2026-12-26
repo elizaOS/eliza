@@ -493,15 +493,28 @@ export function readTurnContext(message: { readonly content: Content | { readonl
   }
 }
 
+function withoutSensitiveRecord({ selectedObject: _selected, calendarDay: _day, ...observation }: Observation): Observation {
+  return observation
+}
+
 export function encodeTurnContext(context: TurnContext, peer: { readonly optionalFields: boolean }): TurnContext {
   const { observation, voiceUi, browserPage, reviewedEmail, useSelectedVoiceNoteTranscript, screen } = context
+  const baseObservation = observation === undefined ? undefined
+    : canonical(observation.sensitive ? withoutSensitiveRecord(peer.optionalFields ? observation : withoutOptionalFields(observation))
+      : peer.optionalFields ? observation : withoutOptionalFields(observation))
+  const keepPage = browserPage !== undefined && baseObservation !== undefined && peer.optionalFields
+    && bindingOf(browserPage.tabId, browserPage.revision, baseObservation) === "SelectedTab"
+  const keepVoiceNote = useSelectedVoiceNoteTranscript === true && baseObservation !== undefined && peer.optionalFields
+    && noteBindingOf(baseObservation) === "SelectedSavedNote"
+  const keepScreen = screen !== undefined && baseObservation !== undefined && peer.optionalFields
+    && screenBindingOf(screen.view, screen.revision, baseObservation) === "ObservedScreen"
   return {
-    ...(observation === undefined ? {} : { observation: canonical(peer.optionalFields ? observation : withoutOptionalFields(observation)) }),
+    ...(baseObservation === undefined ? {} : { observation: baseObservation }),
     ...(voiceUi === undefined ? {} : { voiceUi }),
-    ...(browserPage === undefined || observation === undefined || !peer.optionalFields ? {} : { browserPage: canonicalPage(browserPage) }),
+    ...(keepPage ? { browserPage: canonicalPage(browserPage) } : {}),
     ...(reviewedEmail === undefined || !peer.optionalFields ? {} : { reviewedEmail: canonicalEmail(reviewedEmail) }),
-    ...(useSelectedVoiceNoteTranscript !== true || observation === undefined || !peer.optionalFields ? {} : { useSelectedVoiceNoteTranscript: true }),
-    ...(screen === undefined || observation === undefined || observation.sensitive || !peer.optionalFields ? {} : { screen: canonicalScreen(screen) }),
+    ...(keepVoiceNote ? { useSelectedVoiceNoteTranscript: true } : {}),
+    ...(keepScreen ? { screen: canonicalScreen(screen) } : {}),
   }
 }
 

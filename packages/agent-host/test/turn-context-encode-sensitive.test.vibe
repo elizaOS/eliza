@@ -1,0 +1,94 @@
+// spec/agent/conversation/turnContext.md, "An observation is kept only when every field is valid, a sensitive screen names no record, a civil day is on the calendar stated not sensitive in its own zone, and it fits 2,048 bytes"; spec/agent/conversation/turnContext.md, "A Browser page is kept only when every field is valid, it is the Browser tab the kept observation selects at that revision on a screen not sensitive, and it fits 16,384 bytes"; spec/agent/conversation/turnContext.md, "A voice-note transcript flag is kept only when true and bound to a selected canonical note on a non-sensitive screen"; spec/agent/conversation/turnContext.md, "A screen description is kept only when every field is valid, it describes the view and revision of the kept observation on a screen not sensitive, and it fits 8,192 bytes"
+import { assert, it } from "@effect/vitest"
+import { encodeTurnContext, type BrowserPage, type Observation, type ScreenDescription } from "../../agent/src/conversation/turn-context.schema.vibe"
+
+const samplePage: BrowserPage = {
+  tabId: "tab-1",
+  revision: "rev-1",
+  url: "https://bank.example/account",
+  title: "Account Balance",
+  capturedAt: 1_700_000_000_000,
+  text: "Sensitive bank statement",
+  truncated: false,
+}
+
+const sampleScreen: ScreenDescription = {
+  view: "browser",
+  revision: 1,
+  controls: [],
+  text: "Bank screen",
+  truncated: false,
+}
+
+it.effect("encodeTurnContext omits sensitive-screen records, browserPage, voice-note transcript flag, and mismatched screen/page bindings", effect () => {
+  // 1. Sensitive browser observation must strip selectedObject, calendarDay, browserPage, useSelectedVoiceNoteTranscript, and screen
+  const sensitiveObs: Observation = {
+    view: "browser",
+    revision: 1,
+    sensitive: true,
+    timeZone: "UTC",
+    selectedObject: { kind: "browser-tab", id: "tab-1", revision: "rev-1" },
+    calendarDay: { date: "2026-12-23", timeZone: "UTC" },
+  }
+  const encodedSensitive = encodeTurnContext(
+    {
+      observation: sensitiveObs,
+      browserPage: samplePage,
+      useSelectedVoiceNoteTranscript: true,
+      screen: sampleScreen,
+    },
+    { optionalFields: true },
+  )
+  assert.isUndefined(encodedSensitive.observation?.selectedObject)
+  assert.isUndefined(encodedSensitive.observation?.calendarDay)
+  assert.isUndefined(encodedSensitive.browserPage)
+  assert.isUndefined(encodedSensitive.useSelectedVoiceNoteTranscript)
+  assert.isUndefined(encodedSensitive.screen)
+
+  // 2. Non-sensitive observation with mismatched browser tab/revision or non-note selection must omit unbound fields
+  const mismatchedObs: Observation = {
+    view: "browser",
+    revision: 2,
+    sensitive: false,
+    selectedObject: { kind: "browser-tab", id: "tab-other", revision: "rev-2" },
+  }
+  const encodedMismatched = encodeTurnContext(
+    {
+      observation: mismatchedObs,
+      browserPage: samplePage,
+      useSelectedVoiceNoteTranscript: true,
+      screen: sampleScreen,
+    },
+    { optionalFields: true },
+  )
+  assert.isUndefined(encodedMismatched.browserPage)
+  assert.isUndefined(encodedMismatched.useSelectedVoiceNoteTranscript)
+  assert.isUndefined(encodedMismatched.screen)
+
+  // 3. Properly bound non-sensitive browser tab & screen still encode cleanly
+  const matchingBrowser: Observation = {
+    view: "browser",
+    revision: 1,
+    sensitive: false,
+    selectedObject: { kind: "browser-tab", id: "tab-1", revision: "rev-1" },
+  }
+  const encodedMatched = encodeTurnContext(
+    { observation: matchingBrowser, browserPage: samplePage, screen: sampleScreen },
+    { optionalFields: true },
+  )
+  assert.strictEqual(encodedMatched.browserPage?.tabId, "tab-1")
+  assert.strictEqual(encodedMatched.screen?.revision, 1)
+
+  // 4. Properly bound non-sensitive saved-note still encodes useSelectedVoiceNoteTranscript
+  const matchingNote: Observation = {
+    view: "notes",
+    revision: 1,
+    sensitive: false,
+    selectedObject: { kind: "saved-note", id: "note-1" },
+  }
+  const encodedNote = encodeTurnContext(
+    { observation: matchingNote, useSelectedVoiceNoteTranscript: true },
+    { optionalFields: true },
+  )
+  assert.strictEqual(encodedNote.useSelectedVoiceNoteTranscript, true)
+})
