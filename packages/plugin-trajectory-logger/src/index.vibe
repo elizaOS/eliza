@@ -110,18 +110,21 @@ function progressForRecords(records: readonly TrajectoryRecord[], errored: boole
   let planning: PhaseProgress = "PhaseIdle"
   let acting: PhaseProgress = "PhaseIdle"
   let evaluating: PhaseProgress = "PhaseIdle"
+  let latestPhase: TurnPhase | undefined
   for (const rec of records) {
     const phase = phaseOfRecord(rec.kind)
     if (phase === "HandlePhase") handling = "PhaseDone"
     else if (phase === "PlanPhase") planning = "PhaseDone"
     else if (phase === "ActionPhase") acting = "PhaseDone"
     else if (phase === "EvaluatePhase") evaluating = "PhaseDone"
+    else continue
+    latestPhase = phase
   }
   if (errored) {
-    if (evaluating === "PhaseDone") evaluating = "PhaseErrored"
-    else if (acting === "PhaseDone") acting = "PhaseErrored"
-    else if (planning === "PhaseDone") planning = "PhaseErrored"
-    else if (handling === "PhaseDone") handling = "PhaseErrored"
+    if (latestPhase === "EvaluatePhase") evaluating = "PhaseErrored"
+    else if (latestPhase === "ActionPhase") acting = "PhaseErrored"
+    else if (latestPhase === "PlanPhase") planning = "PhaseErrored"
+    else if (latestPhase === "HandlePhase") handling = "PhaseErrored"
   }
   return { handling, planning, acting, evaluating }
 }
