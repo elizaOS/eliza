@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { onCerebras } from "../src/models/binding.vibe"
+
+it("A cerebras host written with its root dot is cerebras", () => {
+  assert.strictEqual(onCerebras("https://api.cerebras.ai./v1"), true)
+  assert.strictEqual(onCerebras("https://api.cerebras.ai/v1"), true)
+  assert.strictEqual(onCerebras("https://cerebras.ai.evil.example/v1"), false)
+})
