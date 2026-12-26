@@ -52,7 +52,8 @@ public final class OwnedMediaSelection {
       case "camera":
         return " AND relative_path LIKE 'DCIM/Camera/%'";
       case "screenshots":
-        return " AND relative_path LIKE '%Screenshots/%'";
+        return " AND (relative_path LIKE 'Screenshots/%'"
+            + " OR relative_path LIKE '%/Screenshots/%')";
       default:
         return "";
     }
@@ -65,7 +66,7 @@ public final class OwnedMediaSelection {
     String path = relativePath == null ? "" : relativePath.toLowerCase(java.util.Locale.ROOT);
     if (path.startsWith("dcim/camera/"))
       return "camera";
-    if (path.contains("screenshots/"))
+    if (path.startsWith("screenshots/") || path.contains("/screenshots/"))
       return "screenshots";
     return "";
   }
