@@ -16,6 +16,7 @@ module android {
     trash: Map<string, TrashEntry>
     unlisted: Set<string>
     malformed: boolean
+    free?: number
     erasures: number
     generation: number
     watching: number
@@ -47,7 +48,7 @@ module android {
       return reviewed !== undefined && reviewed[at] !== token(path, file) ? { path, status: "changed" } : file
     }
     return {
-      storageState: async () => (phone.malformed ? { status: "fine" } as never : { status: "ready", access: "granted", externalStoragePermissions: false, volumes: [{ id: "primary", name: "Internal storage", primary: true, free: 100, total: 200 }] }),
+      storageState: async () => (phone.malformed ? { status: "fine" } as never : { status: "ready", access: "granted", externalStoragePermissions: false, volumes: [{ id: "primary", name: "Internal storage", primary: true, free: phone.free ?? 100, total: 200 }] }),
       storageRequestAccess: async () => ({ status: "ready", access: "granted", externalStoragePermissions: false }),
       storageList: async ({ path }) => ({ status: "ready", truncated: false, entries: [...phone.files].filter(([at]) => parent(at) === path).map(([at, file]) => ({ path: at, name: base(at), directory: false, mimeType: "text/plain", size: file.size, modified: file.version })) }),
       storageCategory: async () => ({ status: "ready", count: 0, entries: [], truncated: false, folders: [] }),
@@ -171,11 +172,14 @@ it.live("Move only what I reviewed, trash and restore it, erase Trash only when 
 
   phone.malformed = true
   const malformed = try refusal(() => files.storageState())
+  phone.malformed = false
+  phone.free = -100
+  const negativeFree = try refusal(() => files.storageState())
   const absent = try refusal(() => filesClient(filesPlugin("DeviceFiles"), "DeviceFiles").storageState())
   const listedRows = listed.items?.map((item) => [item.id === id, item.unreadable === true ? undefined : item.origin])
 
   try Effect.try(() => assert.deepStrictEqual(
-    { state, reviewedTokens: review.reviewed?.map((value) => value.length), moved, inPlace, unacknowledged, docs: docs.entries?.map((entry) => entry.path), trashed: trashed.outcomes?.map((row) => row.status), listed: listedRows, restored, afterRestore, unconfirmed, keptUnconfirmed: keptUnconfirmed.items?.length, erasuresBeforeConfirm, erased, afterErase, shared, opened, goneOpen, selected, watched, heardWatching, unwatched, heardAfterUnwatch, listeners: phone.listeners.size, malformed, absent },
+    { state, reviewedTokens: review.reviewed?.map((value) => value.length), moved, inPlace, unacknowledged, docs: docs.entries?.map((entry) => entry.path), trashed: trashed.outcomes?.map((row) => row.status), listed: listedRows, restored, afterRestore, unconfirmed, keptUnconfirmed: keptUnconfirmed.items?.length, erasuresBeforeConfirm, erased, afterErase, shared, opened, goneOpen, selected, watched, heardWatching, unwatched, heardAfterUnwatch, listeners: phone.listeners.size, malformed, negativeFree, absent },
     {
       state: { status: "ready", access: "granted", externalStoragePermissions: false, volumes: [{ id: "primary", name: "Internal storage", primary: true, free: 100, total: 200 }] },
       reviewedTokens: [43, 43],
@@ -202,6 +206,7 @@ it.live("Move only what I reviewed, trash and restore it, erase Trash only when 
       heardAfterUnwatch: 1,
       listeners: 0,
       malformed: "malformed storageState",
+      negativeFree: "malformed storageState",
       absent: "unavailable DeviceFiles.storageState",
     },
   ))
