@@ -1,0 +1,37 @@
+import { assert, describe, it } from "@effect/vitest"
+import { NativePhoneRefused, openNativePhoneDialer, phoneClient, placeNativePhoneCall, type PhoneNativePlugin, type TelephonyStatus } from "../src/index.vibe"
+
+describe("native phone padded number", () => {
+  it.effect("dials and calls the number its padding names", effect () => {
+    const status: TelephonyStatus = {
+      version: 2, voiceCapable: true, smsCapable: true,
+      permissions: { contacts: "granted", phoneState: "granted", sms: "granted", sendSms: "granted", callLog: "granted" },
+      sendMode: "direct", mmsSend: false,
+      roles: {
+        dialer: { available: true, held: true, eligible: true },
+        sms: { available: true, held: false, eligible: true },
+      },
+      defaultDialer: "com.android.dialer", defaultSms: "com.android.messaging",
+      subscriptions: [{ id: 1, slot: 0, displayName: "SIM 1", carrierName: "Carrier", defaultSms: true, defaultVoice: true }],
+      defaultSmsSubscriptionId: 1,
+    }
+    const dialed: string[] = []
+    const placed: string[] = []
+    const plugin = {
+      status: async () => status,
+      dial: async (number: string) => { dialed.push(number); return { status: "handed-off", target: "dialer", handler: "com.android.dialer", message: "Dialer opened" } },
+      placeCall: async (number: string) => { placed.push(number); return { status: "placed", message: "Call placed via Telecom" } },
+    }
+    const client = phoneClient(plugin as never as PhoneNativePlugin)
+    try openNativePhoneDialer(" +14155550199 ", client)
+    try placeNativePhoneCall(" +14155550199 ", client)
+    const blankDial = openNativePhoneDialer("   ", client) catch (error) =>
+      error instanceof NativePhoneRefused ? error.operation : "unexpected"
+    const blankCall = placeNativePhoneCall("\u200b", client) catch (error) =>
+      error instanceof NativePhoneRefused ? error.operation : "unexpected"
+    try Effect.try(() => assert.deepStrictEqual(
+      [dialed, placed, blankDial, blankCall],
+      [["+14155550199"], ["+14155550199"], "OpenPhoneDialer", "PlaceNativeCall"],
+    ))
+  })
+})
