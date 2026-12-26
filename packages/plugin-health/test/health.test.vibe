@@ -9,6 +9,7 @@ import {
   decodeAppleHealthPayload,
   decodeGoogleFitPayload,
   decodeHealthConnectPayload,
+  decodeHealthConnectorPayload,
   healthPlugin,
   healthSummaryAction,
   healthSummaryProvider,
@@ -477,6 +478,23 @@ describe("Health connectors, interval summaries, and screen-time classification 
       assert.ok(screenAction.text?.includes("1 inactivity/unconfirmed excluded"))
       assert.strictEqual(healthSummaryProvider.disclosureGate?.require, "owner_exclusive")
       assert.ok(providerResult.text?.includes("Sleep: 7h 30m"))
+    })
+  })
+
+  it.effect("Keeps raw screen events that differ only by process name (spec/health/index.md, \"An inactivity signal does not count as active use\")", () => effect {
+    const decoded = try decodeHealthConnectorPayload(ownerId, "raw", {
+      screenEvents: [
+        { subjectId: ownerId, sourceId: "windows:desktop", fromMs: 1000, untilMs: 4000, platform: "windows", processName: "LockApp.exe", foreground: true },
+        { subjectId: ownerId, sourceId: "windows:desktop", fromMs: 1000, untilMs: 4000, platform: "windows", processName: "Code.exe", foreground: true },
+        { subjectId: ownerId, sourceId: "windows:desktop", fromMs: 1000, untilMs: 4000, platform: "windows", processName: "Code.exe", foreground: true },
+      ],
+    })
+
+    try Effect.try(() => {
+      assert.strictEqual(decoded.screenEvents.length, 2)
+      assert.deepStrictEqual(decoded.screenEvents.map((event) => event.processName), ["LockApp.exe", "Code.exe"])
+      assert.strictEqual(decoded.observations.length, 1)
+      assert.strictEqual(decoded.observations[0].kind, "ScreenInterval")
     })
   })
 })
