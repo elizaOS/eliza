@@ -1,0 +1,252 @@
+// spec/os/android/system.md, "A Settings page opens its specific page first and a broader page only where one is listed"; spec/os/android/system.md, "A fact is reported only as Android answered it, and unknown is never off"; spec/os/android/system.md, "A volume, mute or brightness change reports only the value Android read back"
+import { assert, it } from "@effect/vitest"
+import {
+  deviceSetupClient, launcherRefusalCode, parseRoleStatuses, parseSystemFacts,
+  readSystemOutcomeWord, readSystemReplyWords, readSystemWord, sanitizeCrashEntries, systemClient,
+} from "../../src/bridges/system.vibe"
+
+module android {
+  import type { DeviceSetup, SystemHostPlugin, SystemPlugin } from "../../src/bridges/definitions/system.ts"
+
+  /** @throws {never} */
+  export function respelled(): SystemPlugin & SystemHostPlugin {
+    let homeHeld = false
+    return {
+      openSettingsPage: async ({ page }: { page: string }) => page === "wifi"
+        ? { status: "OPENED", page: "Wi-Fi", specific: true }
+        : { status: "Opened", page: "defaultApps", specific: true },
+      openNotificationShade: async () => ({ status: "PermissionMissing" }),
+      getStatus: async () => ({
+        packageName: "org.example.os",
+        roles: [
+          { role: "Home", androidRole: "android.app.role.HOME", held: homeHeld, available: true, holders: [] },
+          { role: "DIALER", androidRole: "android.app.role.DIALER", held: false, available: true, holders: [] },
+          { role: "Sms", androidRole: "android.app.role.SMS", held: true, available: true, holders: ["org.example.os"] },
+          { role: "ASSISTANT", androidRole: "android.app.role.ASSISTANT", held: false, available: false, holders: [] },
+        ],
+      }),
+      requestRole: async () => {
+        homeHeld = true
+        return {}
+      },
+      getDeviceSettings: async () => ({
+        brightness: 0.4,
+        brightnessMode: "AUTOMATIC",
+        canWriteSettings: true,
+        volumes: [
+          { stream: "VoiceCall", current: 2, max: 5 },
+          { stream: "music", current: 4, max: 15 },
+        ],
+      }),
+      setVolume: async ({ stream, volume }: { stream: string; volume: number }) => ({ stream: stream === "ring" ? "RING" : stream, current: volume, max: 7 }),
+      openClock: async () => ({ action: "SET", status: "Opened", message: "OPENED at noon" }),
+      getSystemFacts: async () => ({ wifiEnabled: true, interruptionFilter: "Priority", batteryPercent: 53 }),
+      listLauncherApps: async () => ({
+        apps: [
+          { packageName: "org.example.notes", activityName: "org.example.notes.Main", label: "WORK", profile: "Work", user: "10", locked: true },
+          { packageName: "org.example.maps", activityName: "org.example.maps.Main", label: "Maps", profile: "PRIVATE" },
+        ],
+      }),
+      resolveDefaultApp: async () => ({ role: "DIAL", available: true, packageName: "org.example.dialer", label: "Dial" }),
+      openAppInfo: async (target: { user?: string }) => {
+        if (target.user !== undefined) throw Object.assign(new Error("Work profile is gone"), { code: "ProfileUnavailable" })
+      },
+      crashLog: async () => ({
+        entries: [
+          { at: Date.now(), source: "RENDERER", kind: "Uncaught", errorClass: "TypeError", thread: "MAIN" },
+          { at: Date.now(), source: "Exit", reason: "NativeCrash", errorClass: "com.example.Boom", process: "main" },
+          { at: Date.now(), source: "exit", reason: "rainbow", errorClass: "com.example.Boom", process: "main" },
+        ],
+        exitHistory: true,
+      }),
+    } as never
+  }
+
+  /** @throws {never} */
+  export function rainbowShade(): SystemPlugin & SystemHostPlugin {
+    return { ...respelled(), openNotificationShade: async () => ({ status: "rainbow" }) } as never
+  }
+
+  /** @throws {never} */
+  export function setupRespelled(): DeviceSetup {
+    return {
+      readiness: async () => ({ installedBrowsers: ["org.example.OPENED"], configuredBrowserPackage: "", browserDispatchStatus: "NotConfigured", browserObservationAvailable: false, installedPasswordManagers: [], preferredBrowserPackage: null, preferredBrowserIsSupported: false, autofillProviderPackage: null, autofillProviderIsSupported: false, providerVaultReadinessKnown: false, canChangeDefaultsSilently: false }),
+      open: async ({ target }: { target: string }) => ({ outcome: target === "BROWSER_APP" ? "unsupported-browser" : "opened" }),
+    } as never
+  }
+}
+import { rainbowShade, respelled, setupRespelled } from android
+import { refusalOf } from "../support/refusal.vibe"
+
+effect function refusal(call: () => Promise<unknown>) {
+  return try refusalOf(call, (cause) => cause)
+}
+
+it.live('One reader for the words a system bridge reply carries (spec/os/android/system.md, "A Settings page opens its specific page first and a broader page only where one is listed"; spec/os/android/system.md, "A fact is reported only as Android answered it, and unknown is never off"; spec/os/android/system.md, "A volume, mute or brightness change reports only the value Android read back")', () => effect {
+  for (const [written, word] of [
+    ["Opened", "opened"],
+    ["STANDALONE", "standalone"],
+    ["PermissionMissing", "permission-missing"],
+    ["not in front", "not-in-front"],
+    ["UNAVAILABLE", "unavailable"],
+    ["WiFi", "wifi"],
+    ["Wi-Fi", "wifi"],
+    ["defaultApps", "default-apps"],
+    ["DND", "dnd"],
+    ["VoiceCall", "voiceCall"],
+    ["voice-call", "voiceCall"],
+    ["AUTOMATIC", "automatic"],
+    ["Home", "home"],
+    ["DIALER", "dialer"],
+    ["DIAL", "dial"],
+    ["SET", "set"],
+    ["Snooze", "snooze"],
+    ["NotConfigured", "not-configured"],
+    ["not installed", "not-installed"],
+    ["Work", "work"],
+    ["PRIVATE", "private"],
+    ["Priority", "priority"],
+    ["ALARMS", "alarms"],
+    ["RENDERER", "renderer"],
+    ["Uncaught", "uncaught"],
+    ["NativeCrash", "native-crash"],
+    ["low memory", "low-memory"],
+    ["excessiveResourceUsage", "excessive-resource-usage"],
+    ["MAIN", "main"],
+    ["ProfileUnavailable", "profile-unavailable"],
+    ["noLauncher", "no-launcher"],
+    ["INVALID", "invalid"],
+    [" Priority ", "priority"],
+  ] as const) {
+    assert.strictEqual(readSystemWord(written), word, written)
+  }
+  for (const [written, word] of [
+    ["opened", "OPENED"],
+    ["unsupported-browser", "UNSUPPORTED_BROWSER"],
+    ["UnsupportedPasswordManager", "UNSUPPORTED_PASSWORD_MANAGER"],
+    ["unsupported package", "UNSUPPORTED_PACKAGE"],
+    ["unavailable", "UNAVAILABLE"],
+  ] as const) {
+    assert.strictEqual(readSystemOutcomeWord(written), word, written)
+  }
+  for (const word of ["opened", "permission-missing", "wifi", "default-apps", "voiceCall", "automatic", "home", "dial", "set", "not-configured", "work", "priority", "renderer", "native-crash", "main", "profile-unavailable", "rainbow", "timeout", "granted", "profile", ""]) {
+    assert.strictEqual(readSystemWord(word), word, word)
+  }
+  for (const word of ["OPENED", "UNSUPPORTED_BROWSER", "UNAVAILABLE", "rainbow", ""]) {
+    assert.strictEqual(readSystemOutcomeWord(word), word, word)
+  }
+  assert.strictEqual(readSystemWord(undefined), "")
+  assert.strictEqual(readSystemWord(503), "")
+  assert.strictEqual(readSystemOutcomeWord(null), "")
+
+  assert.deepStrictEqual(
+    readSystemReplyWords({
+      status: "Opened",
+      outcome: "opened",
+      page: "Wi-Fi",
+      roles: [{ role: "HOME", androidRole: "android.app.role.HOME", holders: ["org.example.OPENED"] }],
+      volumes: [{ stream: "VoiceCall", current: 1, max: 5 }],
+      profile: "Work",
+      label: "WORK",
+      message: "OPENED at noon",
+      locale: "en-US",
+    }),
+    {
+      status: "opened",
+      outcome: "OPENED",
+      page: "wifi",
+      roles: [{ role: "home", androidRole: "android.app.role.HOME", holders: ["org.example.OPENED"] }],
+      volumes: [{ stream: "voiceCall", current: 1, max: 5 }],
+      profile: "work",
+      label: "WORK",
+      message: "OPENED at noon",
+      locale: "en-US",
+    },
+  )
+  assert.deepStrictEqual(readSystemReplyWords([{ status: "DENIED" }]), [{ status: "denied" }])
+  assert.strictEqual(readSystemReplyWords("OPENED"), "OPENED")
+  assert.strictEqual(readSystemReplyWords(null), null)
+
+  assert.deepStrictEqual(parseSystemFacts({ interruptionFilter: "Priority", wifiEnabled: true }), { wifiEnabled: true, interruptionFilter: "priority" })
+  assert.deepStrictEqual(parseSystemFacts({ interruptionFilter: "rainbow" }), {})
+  assert.deepStrictEqual(
+    parseRoleStatuses({ roles: [
+      { role: "Home", held: true, available: true, holders: [] },
+      { role: "rainbow", held: true, available: true, holders: [] },
+    ] }).map((row) => row.role),
+    ["home"],
+  )
+  const now = Date.now()
+  assert.deepStrictEqual(
+    sanitizeCrashEntries([
+      { at: now, source: "EXIT", reason: "NativeCrash", errorClass: "com.example.Boom", process: "main" },
+      { at: now, source: "exit", reason: "rainbow", errorClass: "com.example.Boom", process: "main" },
+    ], now).map((entry) => [entry.source, entry.reason]),
+    [["exit", "native-crash"]],
+  )
+  assert.deepStrictEqual(
+    [launcherRefusalCode({ code: "NotInstalled" }), launcherRefusalCode({ code: "profile_locked" }), launcherRefusalCode({ code: "failed" }), launcherRefusalCode({ code: "rainbow" })],
+    ["not-installed", "profile-locked", "failed", undefined],
+  )
+
+  const system = systemClient(respelled(), "TestSystemWords")
+  const setup = deviceSetupClient(setupRespelled(), "TestSetupWords")
+  const wifi = try promise(() => system.openSettingsPage({ page: "wifi" }))
+  const defaultsPage = try promise(() => system.openSettingsPage({ page: "default-apps" }))
+  const shade = try promise(() => system.openNotificationShade())
+  const status = try promise(() => system.getStatus())
+  const home = try promise(() => system.requestRole({ role: "home" }))
+  const settings = try promise(() => system.getDeviceSettings())
+  const ring = try promise(() => system.setVolume({ stream: "ring", volume: 5 }))
+  const clock = try promise(() => system.openClock({ action: "set", hour: 7, minute: 30, label: "Wake" }))
+  const facts = try promise(() => system.getSystemFacts())
+  const listed = try promise(() => system.listLauncherApps())
+  const dial = try promise(() => system.resolveDefaultApp({ role: "dial" }))
+  const workInfo = try promise(() => system.openAppInfo({ packageName: "org.example.notes", user: "10" }))
+  const personalInfo = try promise(() => system.openAppInfo({ packageName: "org.example.notes" }))
+  const crashes = try promise(() => system.crashLog())
+  const readiness = try promise(() => setup.readiness())
+  const browser = try promise(() => setup.open({ target: "BROWSER_APP", packageName: "org.example.browser" }))
+  const defaults = try promise(() => setup.open({ target: "BROWSER_DEFAULTS" }))
+  const unknownShade = try refusal(() => systemClient(rainbowShade(), "TestSystemWordsRainbow").openNotificationShade())
+  assert.deepStrictEqual(
+    {
+      wifi, defaultsPage, shade, roles: status.roles.map((row) => row.role), home, settings, ring, clock, facts,
+      apps: listed.apps.map((app) => [app.label, app.profile]), dial, workInfo, personalInfo,
+      crashes: crashes.entries.map((entry) => [entry.source, entry.kind, entry.reason]),
+      exitHistory: crashes.exitHistory,
+      dispatch: readiness.browserDispatchStatus, browsers: readiness.installedBrowsers,
+      browser, defaults, unknownShade,
+    },
+    {
+      wifi: { outcome: "Opened", page: "wifi", specific: true },
+      defaultsPage: { outcome: "Opened", page: "default-apps", specific: true },
+      shade: { outcome: "Refused", status: "permission-missing" },
+      roles: ["home", "dialer", "sms", "assistant"],
+      home: { role: "home", answer: "held" },
+      settings: {
+        brightness: 0.4,
+        brightnessMode: "automatic",
+        canWriteSettings: true,
+        volumes: [
+          { stream: "voiceCall", current: 2, max: 5 },
+          { stream: "music", current: 4, max: 15 },
+        ],
+      },
+      ring: { stream: "ring", reading: { kind: "reported", level: 5 }, muted: "off" },
+      clock: { outcome: "Opened", status: "opened", message: "OPENED at noon" },
+      facts: { wifiEnabled: true, interruptionFilter: "priority", batteryPercent: 53 },
+      apps: [["WORK", "work"], ["Maps", "private"]],
+      dial: { role: "dial", available: true, packageName: "org.example.dialer", label: "Dial" },
+      workInfo: { outcome: "Refused", refusal: "profile-unavailable" },
+      personalInfo: { outcome: "Opened" },
+      crashes: [["renderer", "uncaught", undefined], ["exit", undefined, "native-crash"]],
+      exitHistory: true,
+      dispatch: "not-configured",
+      browsers: ["org.example.OPENED"],
+      browser: { outcome: "Refused", status: "UNSUPPORTED_BROWSER" },
+      defaults: { outcome: "Opened", status: "OPENED" },
+      unknownShade: "malformed openNotificationShade",
+    },
+  )
+})

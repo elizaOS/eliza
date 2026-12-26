@@ -35,7 +35,10 @@ import {
   type SwitchFact,
 } from "../../gen/os__android__system.effect.vibe"
 import { Machine, machine, routeTap, type DialRole, type LauncherInventory } from "../../gen/os__android__home.effect.vibe"
-import { nativeCall, nativeReply, rejectionCode, settled, type BridgeFailure } from "./bridge.vibe"
+import { decoded, nativeCall, rejectionCode, settled, type BridgeFailure } from "./bridge.vibe"
+import { readSystemReplyWords, readSystemWord } from "./system-words.vibe"
+
+export * from "./system-words.vibe"
 import type {
   AndroidRoleName,
   AndroidRoleStatus,
@@ -181,7 +184,7 @@ const CrashLogReply = Schema.Struct({ entries: Schema.optionalKey(Schema.Unknown
 schema Listed { apps: Schema.Unknown[] }
 
 export function launcherRefusalCode(error: unknown): LauncherRefusalCode | undefined {
-  const code = rejectionCode(error)
+  const code = readSystemWord(rejectionCode(error))
   return LAUNCHER_REFUSAL_CODES.find((known) => known === code)
 }
 
@@ -192,7 +195,7 @@ export function parseSystemFacts(value: unknown): SystemFacts {
     const fact = input[key]
     if (typeof fact === "boolean") facts[key] = fact
   }
-  const filter = input.interruptionFilter
+  const filter = readSystemWord(input.interruptionFilter)
   if (filter === "all" || filter === "priority" || filter === "alarms" || filter === "none") facts.interruptionFilter = filter
   const battery = input.batteryPercent
   if (typeof battery === "number" && Number.isInteger(battery) && battery >= 0 && battery <= 100) facts.batteryPercent = battery
@@ -207,7 +210,8 @@ export function switchStatesOf(facts: SystemFacts): SystemSwitchStates {
 
 export function parseRoleStatuses(status: unknown): AndroidRoleStatus[] {
   const rows = typeof status === "object" && status !== null && "roles" in status && Array.isArray(status.roles) ? status.roles : []
-  return rows.flatMap((row: unknown): AndroidRoleStatus[] => {
+  const answered = rows.map((row: unknown) => typeof row === "object" && row !== null && "role" in row ? { ...row, role: readSystemWord(row.role) } : row)
+  return answered.flatMap((row: unknown): AndroidRoleStatus[] => {
     if (!Schema.is(RoleRow)(row)) return []
     const holders = Array.isArray(row.holders) ? row.holders.filter((holder): holder is string => typeof holder === "string") : []
     return [{ role: row.role, androidRole: typeof row.androidRole === "string" ? row.androidRole : "", held: row.held, available: row.available, holders }]
@@ -279,7 +283,8 @@ export function describeLauncherApps(apps: readonly InstalledApp[], branding: { 
 function installedApp(value: unknown): InstalledApp | undefined {
   if (typeof value !== "object" || value === null) return undefined
   const app: Readonly<Record<string, unknown>> = { ...value }
-  const { packageName, activityName, label, user, profile, locked, icon } = app
+  const { packageName, activityName, label, user, profile: profileAnswer, locked, icon } = app
+  const profile = profileAnswer === undefined ? undefined : readSystemWord(profileAnswer)
   if (typeof packageName !== "string" || packageName === "" || typeof label !== "string") return undefined
   if (activityName !== undefined && (typeof activityName !== "string" || activityName === "")) return undefined
   if (user !== undefined && (typeof user !== "string" || !USER_SERIAL.test(user))) return undefined
@@ -315,6 +320,10 @@ effect function handoff<A>(reply: A!BridgeFailure) {
   return try result(reply)
 }
 
+effect function systemReply<A>(plugin: string, method: string, shape: Schema.ConstraintDecoder<A>, call: () => Promise<unknown>): A!BridgeFailure {
+  return try decoded(plugin, method, shape, readSystemReplyWords(try nativeCall(plugin, method, call)))
+}
+
 function settingsHandoff(page: SettingsHandoff["page"], specific: SettingsPage, opened: boolean): SettingsHandoff {
   return { outcome: pageHandoff(pageReply(specific, opened, false)), page, specific: opened }
 }
@@ -327,7 +336,7 @@ effect function fixedPage(plugin: string, method: keyof SystemPlugin, page: Sett
 effect function settingsPage(plugin: string, system: SystemPlugin, page: SystemSettingsPage) {
   const specific = Object.hasOwn(SETTINGS_PAGES, page) ? SETTINGS_PAGES[page] : undefined
   if (specific === undefined) return { outcome: "Refused" as HandoffOutcome, page, specific: false }
-  const opened = try handoff(nativeReply(plugin, "openSettingsPage", PageOpened, () => system.openSettingsPage({ page })))
+  const opened = try handoff(systemReply(plugin, "openSettingsPage", PageOpened, () => system.openSettingsPage({ page })))
   const narrow = Result.isSuccess(opened) && opened.success.page === page && opened.success.specific
   const broad = Result.isSuccess(opened) && opened.success.page === page && !opened.success.specific
   const reply = pageReply(specific, narrow, broad)
@@ -335,14 +344,14 @@ effect function settingsPage(plugin: string, system: SystemPlugin, page: SystemS
 }
 
 effect function notificationShade(plugin: string, system: SystemPlugin) {
-  const answered = try handoff(nativeReply(plugin, "openNotificationShade", Shade, () => system.openNotificationShade()))
+  const answered = try handoff(systemReply(plugin, "openNotificationShade", Shade, () => system.openNotificationShade()))
   const status: NotificationShadeOutcome = Result.isSuccess(answered) ? answered.success.status : "unsupported"
   return { outcome: shadeHandoff(SHADE[status]), status }
 }
 
 function launchReplyOf(failure: BridgeFailure | undefined): LaunchReply {
   if (failure === undefined) return "LaunchStarted"
-  const code = failure._tag === "NativeRejection" ? failure.code : undefined
+  const code = failure._tag === "NativeRejection" ? readSystemWord(failure.code) : undefined
   return code === "not-installed" || code === "no-launcher" || code === "disabled" ? "LaunchNotFound" : code === "profile-locked" ? "LaunchDenied" : "LaunchFailed"
 }
 
@@ -352,7 +361,7 @@ effect function defaultApp(plugin: string, system: SystemPlugin) {
 }
 
 effect function statusOf(plugin: string, system: SystemPlugin) {
-  const status = try nativeReply(plugin, "getStatus", Status, () => system.getStatus())
+  const status = try systemReply(plugin, "getStatus", Status, () => system.getStatus())
   return { packageName: status.packageName, roles: parseRoleStatuses(status) }
 }
 
@@ -378,7 +387,7 @@ function reading(report: ControlReport): ControlReading {
 }
 
 effect function changeVolume(plugin: string, system: SystemPlugin, stream: SystemVolumeStream, volume: number, showUi: boolean | undefined) {
-  const written = try result(nativeReply(plugin, "setVolume", Volume, () => system.setVolume({ stream, volume, ...(showUi === undefined ? {} : { showUi }) })))
+  const written = try result(systemReply(plugin, "setVolume", Volume, () => system.setVolume({ stream, volume, ...(showUi === undefined ? {} : { showUi }) })))
   if (Result.isFailure(written) && written.failure._tag === "BridgeUnavailable") throw written.failure
   const threw = Result.isFailure(written) && written.failure._tag === "NativeRejection"
   const readback: LevelReadback = Result.isSuccess(written) && written.success.stream === stream && Number.isInteger(written.success.current) && written.success.current >= 0 && written.success.current <= written.success.max
@@ -389,10 +398,10 @@ effect function changeVolume(plugin: string, system: SystemPlugin, stream: Syste
 }
 
 effect function changeBrightness(plugin: string, system: SystemPlugin, brightness: number) {
-  const settings = try nativeReply(plugin, "getDeviceSettings", DeviceSettings, () => system.getDeviceSettings())
+  const settings = try systemReply(plugin, "getDeviceSettings", DeviceSettings, () => system.getDeviceSettings())
   const allowed = brightnessAllowed("SystemBrightness", settings.canWriteSettings, true)
   if (!allowed) return { reading: reading(controlReport(false, false, { tag: "LevelUnreadable" })) }
-  const written = try result(nativeReply(plugin, "setScreenBrightness", DeviceSettings, () => system.setScreenBrightness({ brightness })))
+  const written = try result(systemReply(plugin, "setScreenBrightness", DeviceSettings, () => system.setScreenBrightness({ brightness })))
   if (Result.isFailure(written) && written.failure._tag === "BridgeUnavailable") throw written.failure
   const threw = Result.isFailure(written) && written.failure._tag === "NativeRejection"
   const readback: LevelReadback = Result.isSuccess(written) && written.success.brightness >= 0 && written.success.brightness <= 1
@@ -410,7 +419,7 @@ effect function appInfo(plugin: string, system: SystemHostPlugin, target: Launch
   const entry = entryOf(target)
   if (entry === "MalformedEntry") return { outcome: "Refused" as HandoffOutcome, refusal: APP_INFO_REFUSAL[appInfoReply(entry, "ProfileVisible", "AppInstalled", "LaunchFailed")] }
   const opened = try handoff(nativeCall(plugin, "openAppInfo", () => system.openAppInfo(launchTarget(target))))
-  const code = Result.isFailure(opened) && opened.failure._tag === "NativeRejection" ? opened.failure.code : undefined
+  const code = Result.isFailure(opened) && opened.failure._tag === "NativeRejection" ? readSystemWord(opened.failure.code) : undefined
   const profile: ProfilePresence = code === "profile-unavailable" && entry === "WorkEntry" ? "ProfileGone" : "ProfileVisible"
   const app: AppPresence = code === "not-installed" ? "AppRemoved" : "AppInstalled"
   const launch: LaunchReply = Result.isSuccess(opened) ? "LaunchStarted" : code === "invalid" ? "LaunchNotFound" : "LaunchFailed"
@@ -429,30 +438,32 @@ function clockAsk(request: ClockRequest): ClockAsk {
 
 effect function clock(plugin: string, system: SystemHostPlugin, request: ClockRequest) {
   if (!clockRequestAdmitted(clockAsk(request))) return { outcome: "Refused" as HandoffOutcome, status: "failed" as ClockStatus, message: "This Clock request is not one Android can review." }
-  const reply = try nativeReply(plugin, "openClock", ClockAnswerReply, () => system.openClock(request))
+  const reply = try systemReply(plugin, "openClock", ClockAnswerReply, () => system.openClock(request))
   return { outcome: clockHandoff(CLOCK[reply.status]), status: reply.status, message: reply.message }
 }
 
 function crashEntry(raw: unknown, now: number): NativeCrashEntry | undefined {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined
   const item: Readonly<Record<string, unknown>> = { ...raw }
-  const { at, source } = item
+  const { at } = item
+  const source = readSystemWord(item.source)
   if (typeof at !== "number" || !Number.isSafeInteger(at) || (source !== "uncaught" && source !== "exit" && source !== "renderer")) return undefined
-  const problem = PROBLEM_SOURCE[source]
+  const problem = PROBLEM_SOURCE[source as NativeCrashSource]
   if (!problemRetained(problem, at, now)) return undefined
   const allowed = (field: ProblemField) => problemFieldAllowed(problem, field)
-  const kind = RENDERER_FAILURE_KINDS.find((value) => value === item.kind)
-  const reason = CRASH_EXIT_REASONS.find((value) => value === item.reason)
+  const kind = RENDERER_FAILURE_KINDS.find((value) => value === readSystemWord(item.kind))
+  const reason = CRASH_EXIT_REASONS.find((value) => value === readSystemWord(item.reason))
   if ((allowed("Kind") && kind === undefined) || (allowed("ExitReason") && reason === undefined)) return undefined
   const classPattern = source === "renderer" ? JS_CLASS : JAVA_CLASS
   const text = (value: unknown, pattern: RegExp) => (typeof value === "string" && pattern.test(value) ? value : undefined)
   const errorClass = allowed("FailureClass") ? text(item.errorClass, classPattern) : undefined
   const rootClass = allowed("RootClass") ? text(item.rootClass, JAVA_CLASS) : undefined
   const process = allowed("ProcessLabel") ? text(item.process, PROCESS_LABEL) : undefined
-  const thread = allowed("Thread") && (item.thread === "main" || item.thread === "background") ? item.thread : undefined
+  const threadWord = readSystemWord(item.thread)
+  const thread = allowed("Thread") && (threadWord === "main" || threadWord === "background") ? threadWord as "main" | "background" : undefined
   return {
     at,
-    source,
+    source: source as NativeCrashSource,
     ...(allowed("Kind") && kind !== undefined ? { kind } : {}),
     ...(allowed("ExitReason") && reason !== undefined ? { reason } : {}),
     ...(errorClass === undefined ? {} : { errorClass }),
@@ -473,7 +484,7 @@ export function errorClassOf(error: unknown): string {
 }
 
 effect function crashLog(plugin: string, system: SystemHostPlugin) {
-  const reply = try nativeReply(plugin, "crashLog", CrashLogReply, () => system.crashLog())
+  const reply = try systemReply(plugin, "crashLog", CrashLogReply, () => system.crashLog())
   const now = try Clock.currentTimeMillis
   return { entries: sanitizeCrashEntries(reply.entries, now), exitHistory: reply.exitHistory === true }
 }
@@ -486,13 +497,13 @@ export function systemClient(plugin: SystemPlugin & SystemHostPlugin = systemPlu
   const getSystemFacts: SystemClient["getSystemFacts"] = async (options) =>
     parseSystemFacts(await settled(nativeCall(name, "getSystemFacts", () => plugin.getSystemFacts(options))))
   return {
-    listLauncherApps: async (options) => ({ apps: (await settled(nativeReply(name, "listLauncherApps", Listed, () => plugin.listLauncherApps(options)))).apps.flatMap((app) => {
+    listLauncherApps: async (options) => ({ apps: (await settled(systemReply(name, "listLauncherApps", Listed, () => plugin.listLauncherApps(options)))).apps.flatMap((app) => {
       const parsed = installedApp(app)
       return parsed?.activityName === undefined ? [] : [{ ...parsed, activityName: parsed.activityName }]
     }) }),
     launchApp: (options) => settled(nativeCall(name, "launchApp", () => plugin.launchApp(launchTarget(options)))).then(() => undefined),
     addListener: (eventName, listener) => plugin.addListener(eventName, (change) => listener({ ...change })),
-    resolveDefaultApp: (options) => settled(nativeReply(name, "resolveDefaultApp", DefaultApp, () => plugin.resolveDefaultApp(options))),
+    resolveDefaultApp: (options) => settled(systemReply(name, "resolveDefaultApp", DefaultApp, () => plugin.resolveDefaultApp(options))),
     openDefaultApp: () => settled(defaultApp(name, plugin)),
     getStatus: () => settled(statusOf(name, plugin)),
     requestRole: ({ role }) => settled(askRole(name, plugin, role)),
@@ -503,16 +514,16 @@ export function systemClient(plugin: SystemPlugin & SystemHostPlugin = systemPlu
     openSoundSettings: () => settled(fixedPage(name, "openSoundSettings", "sound", "PageSound", () => plugin.openSoundSettings())),
     openSettingsPage: ({ page }) => settled(settingsPage(name, plugin, page)),
     openNotificationShade: () => settled(notificationShade(name, plugin)),
-    getDeviceSettings: () => settled(nativeReply(name, "getDeviceSettings", DeviceSettings, () => plugin.getDeviceSettings())),
+    getDeviceSettings: () => settled(systemReply(name, "getDeviceSettings", DeviceSettings, () => plugin.getDeviceSettings())),
     setVolume: ({ stream, volume, showUi }) => settled(changeVolume(name, plugin, stream, volume, showUi)),
     mute: ({ stream }) => settled(changeVolume(name, plugin, stream, volumeTarget({ tag: "Mute" }, 0), undefined)),
     setScreenBrightness: ({ brightness }) => settled(changeBrightness(name, plugin, brightness)),
-    setFlashlight: (options) => settled(nativeReply(name, "setFlashlight", Flashlight, () => plugin.setFlashlight(options))),
+    setFlashlight: (options) => settled(systemReply(name, "setFlashlight", Flashlight, () => plugin.setFlashlight(options))),
     getSystemFacts,
     switchStates: async () => switchStatesOf(await getSystemFacts()),
-    getBuildInfo: () => settled(nativeReply(name, "getBuildInfo", BuildInfo, () => plugin.getBuildInfo())),
-    getLaunchInfo: () => settled(nativeReply(name, "getLaunchInfo", LaunchInfo, () => plugin.getLaunchInfo())),
-    getLocaleInfo: () => settled(nativeReply(name, "getLocaleInfo", LocaleInfo, () => plugin.getLocaleInfo())),
+    getBuildInfo: () => settled(systemReply(name, "getBuildInfo", BuildInfo, () => plugin.getBuildInfo())),
+    getLaunchInfo: () => settled(systemReply(name, "getLaunchInfo", LaunchInfo, () => plugin.getLaunchInfo())),
+    getLocaleInfo: () => settled(systemReply(name, "getLocaleInfo", LocaleInfo, () => plugin.getLocaleInfo())),
     openAppInfo: (target) => settled(appInfo(name, plugin, target)),
     openClock: (request) => settled(clock(name, plugin, request)),
     crashLog: () => settled(crashLog(name, plugin)),
@@ -524,13 +535,13 @@ export function systemClient(plugin: SystemPlugin & SystemHostPlugin = systemPlu
 export const System: SystemClient = systemClient()
 
 effect function openSetup(name: string, setup: DeviceSetup, target: DeviceSetupTarget, packageName: string | undefined) {
-  const opened = try nativeReply(name, "open", SetupOpened, () => setup.open({ target, ...(packageName === undefined ? {} : { packageName }) }))
+  const opened = try systemReply(name, "open", SetupOpened, () => setup.open({ target, ...(packageName === undefined ? {} : { packageName }) }))
   return { outcome: SETUP_REPLY[opened.outcome] === "SetupOpened" ? "Opened" as HandoffOutcome : "Refused" as HandoffOutcome, status: opened.outcome }
 }
 
 export function deviceSetupClient(setup: DeviceSetup, name: string): { readiness(): Promise<DeviceSetupReadiness>; open(options: { target: DeviceSetupTarget; packageName?: string }): Promise<DeviceSetupHandoff> } {
   return {
-    readiness: () => settled(nativeReply(name, "readiness", Readiness, () => setup.readiness())),
+    readiness: () => settled(systemReply(name, "readiness", Readiness, () => setup.readiness())),
     open: ({ target, packageName }) => settled(openSetup(name, setup, target, packageName)),
   }
 }
@@ -589,7 +600,7 @@ export function createLauncher(bridge: LauncherBridge, options: { icons?: boolea
 
   effect function readList(ticket: number) {
     const listed = try result(tryPromise(() => bridge.list(options.icons ? { icons: true } : undefined)))
-    const decoded = Result.isSuccess(listed) ? Schema.decodeUnknownOption(Listed)(listed.success) : Option.none()
+    const decoded = Result.isSuccess(listed) ? Schema.decodeUnknownOption(Listed)(readSystemReplyWords(listed.success)) : Option.none()
     if (Option.isNone(decoded)) {
       try send({ type: "receiveListFailure", ticket })
       return try publishIfSettled(ticket)
@@ -609,7 +620,7 @@ export function createLauncher(bridge: LauncherBridge, options: { icons?: boolea
   effect function readDial(ticket: number) {
     const resolve = bridge.resolveDefault
     const answered = resolve === undefined ? undefined : try result(tryPromise(() => resolve({ role: "dial" })))
-    const decoded = answered !== undefined && Result.isSuccess(answered) ? Schema.decodeUnknownOption(DefaultApp)(answered.success) : Option.none()
+    const decoded = answered !== undefined && Result.isSuccess(answered) ? Schema.decodeUnknownOption(DefaultApp)(readSystemReplyWords(answered.success)) : Option.none()
     const role: DialRole = Option.isSome(decoded) && decoded.value.available ? "DialAvailable" : "DialUnavailable"
     if (pending?.ticket === ticket) pending.dial = Option.isSome(decoded) && decoded.value.available ? decoded.value : null
     try send({ type: "receiveDial", ticket, role })
