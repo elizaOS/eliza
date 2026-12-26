@@ -18,11 +18,19 @@ export function modelProviderFailureDetails(
 ): ModelProviderFailureDetails {
   if (typeof error !== "object" || error === null) return {}
   const candidate = error as Record<string, unknown>
+  const read = (key: string): string | undefined => {
+    try {
+      const value = candidate[key]
+      return typeof value === "string" ? value : undefined
+    } catch {
+      return undefined
+    }
+  }
   return {
-    code: typeof candidate.code === "string" ? candidate.code : undefined,
-    modelType: typeof candidate.modelType === "string" ? candidate.modelType : undefined,
-    provider: typeof candidate.provider === "string" ? candidate.provider : undefined,
-    reason: typeof candidate.reason === "string" ? candidate.reason : undefined,
+    code: read("code"),
+    modelType: read("modelType"),
+    provider: read("provider"),
+    reason: read("reason"),
   }
 }
 
