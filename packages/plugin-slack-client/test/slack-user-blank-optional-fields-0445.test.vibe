@@ -1,0 +1,14 @@
+// spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"
+import { assert, it } from "@effect/vitest"
+import { SlackUserWire } from "../src/wire.schema.vibe"
+
+it("no Slack user is listed carrying a present profile field of blanks", () => {
+  const user = { id: "U1", name: "ada", realName: "Ada Lovelace" }
+  const decode = Schema.decodeUnknownOption(SlackUserWire)
+  assert.isTrue(Option.isNone(decode({ ...user, image: "" })))
+  assert.isTrue(Option.isNone(decode({ ...user, title: "   " })))
+  assert.isTrue(Option.isNone(decode({ ...user, statusText: "\t" })))
+  assert.isTrue(Option.isNone(decode({ ...user, statusEmoji: "" })))
+  assert.isTrue(Option.isSome(decode(user)))
+  assert.isTrue(Option.isSome(decode({ ...user, image: "https://example.com/ada.png", title: "Engineer", statusText: "shipping", statusEmoji: ":rocket:" })))
+})

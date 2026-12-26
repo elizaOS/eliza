@@ -119,15 +119,16 @@ export const SlackMessageWire = Schema.Struct({
   files: Schema.optionalKey(Schema.Array(SlackFileWire)),
 })
 export const SlackMessagesWire = Schema.Struct({ messages: Schema.Array(SlackMessageWire), nextCursor: Schema.optionalKey(Text) })
+const UserProfileText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
 export const SlackUserWire = Schema.Struct({
   id: Text,
   name: Text,
   realName: Text,
-  image: Schema.optionalKey(Text),
+  image: Schema.optionalKey(UserProfileText),
   deactivated: Schema.optionalKey(Schema.Boolean),
-  title: Schema.optionalKey(Text),
-  statusText: Schema.optionalKey(Text),
-  statusEmoji: Schema.optionalKey(Text),
+  title: Schema.optionalKey(UserProfileText),
+  statusText: Schema.optionalKey(UserProfileText),
+  statusEmoji: Schema.optionalKey(UserProfileText),
   isBot: Schema.optionalKey(Schema.Boolean),
 })
 export const SlackUsersWire = Schema.Struct({ users: Schema.Array(SlackUserWire) })
