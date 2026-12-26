@@ -16,7 +16,7 @@ import {
   type ProviderDataRecord,
   type Refused,
 } from "@elizaos/core"
-import { clipboardTool, computerUse, computerUseAgent, windowTool, type ImagePolicy } from "../gen/computerUse.effect.vibe"
+import { clipboardTool, computerUse, computerUseAgent, windowTool } from "../gen/computerUse.effect.vibe"
 import type { BatchStep, MaybeButton, MaybeModifiers, MouseButton } from "../gen/computerUse__batching.effect.vibe"
 import type { MaybePoint, MaybeScrollDirection, ScrollDirection } from "../gen/computerUse__observation.effect.vibe"
 import type { MaybeInt, MaybeText } from "../gen/core__actionInput.effect.vibe"
@@ -35,13 +35,15 @@ import {
 import { utf8ByteLength } from "./platform-native.vibe"
 import { type DisplayCapture } from "./platform.vibe"
 import { computerUseServiceKey, type ComputerUseService } from "./service.vibe"
-import type {
-  ApprovalSnapshot,
-  ComputerActionResult,
-  DesktopActionParams,
-  DesktopBatchStep,
-  PendingApproval,
-  WindowActionParams,
+import {
+  readBrainImagePolicy,
+  type ApprovalSnapshot,
+  type BrainImagePolicy,
+  type ComputerActionResult,
+  type DesktopActionParams,
+  type DesktopBatchStep,
+  type PendingApproval,
+  type WindowActionParams,
 } from "./types.vibe"
 
 export const ACTION_PROGRESS_SOURCE = "action_progress"
@@ -587,7 +589,7 @@ export interface ComputerUseAgentParams {
   readonly streamProgress?: boolean
   readonly maxDurationMs?: number
   readonly imageRetentionLast?: number
-  readonly imagePolicy?: "always" | "on-escalation" | "never"
+  readonly imagePolicy?: BrainImagePolicy
   readonly signal?: AbortSignal
 }
 
@@ -654,7 +656,7 @@ export async function runComputerUseAgentLoop(
   const now = deps.now ?? (() => Date.now())
   const startedAt = now()
   const maxSteps = Math.max(1, Math.min(30, params.maxSteps ?? 10))
-  const brain = deps.brain ?? new Brain({ runtime, imagePolicy: params.imagePolicy ?? service.getConfig().brainImagePolicy })
+  const brain = deps.brain ?? new Brain({ runtime, imagePolicy: readBrainImagePolicy(params.imagePolicy) ?? service.getConfig().brainImagePolicy })
   const cascade = new Cascade({ brain, actor: getRegisteredActor(runtime) })
   const iface = deps.computerInterface ?? serviceAsComputerInterface(service, params.signal)
   const trajectorySink: Array<Record<string, unknown>> = []
@@ -796,8 +798,6 @@ export async function runComputerUseAgentLoop(
   }
 }
 
-const IMAGE_POLICY: { readonly [P in ImagePolicy]: NonNullable<ComputerUseAgentParams["imagePolicy"]> } = { Always: "always", Never: "never", OnEscalation: "on-escalation" }
-
 export const computerUseAgentAction: Action = defineAction(computerUseAgent, {
   toolSchemaStrict: true,
   similes: ["DESKTOP_AGENT", "RUN_COMPUTER_AGENT", "SCREEN_AGENT"],
@@ -806,7 +806,7 @@ export const computerUseAgentAction: Action = defineAction(computerUseAgent, {
   descriptionCompressed: "Autonomous desktop loop for multi-step visual goals.",
   describe: {
     goal: "Goal to achieve on screen.",
-    imagePolicy: "Image attachment policy: on_escalation, always, or never.",
+    imagePolicy: "Image attachment policy: on-escalation (also on_escalation/OnEscalation), always, or never.",
     imageRetentionLast: "Max recent step screenshots retained.",
     maxDurationMs: "Wall-clock budget in ms.",
     maxSteps: "Maximum loop steps (default 10).",
@@ -828,7 +828,7 @@ export const computerUseAgentAction: Action = defineAction(computerUseAgent, {
         streamProgress: given(streamProgress),
         maxDurationMs: given(maxDurationMs),
         imageRetentionLast: given(imageRetentionLast),
-        imagePolicy: policy === undefined ? undefined : IMAGE_POLICY[policy],
+        imagePolicy: policy === undefined ? undefined : readBrainImagePolicy(policy),
         signal: tools.signal,
       }
       const report = await relayed(service, tools, () => runComputerUseAgentLoop(tools.runtime, params, service, {

@@ -9,7 +9,7 @@ import {
   type Event as ApprovalEvent, type ApprovalVerdict,
 } from "../gen/computerUse__approvals.effect.vibe"
 import { createDeferredPromise } from "./platform-native.vibe"
-import type { ApprovalMode, ApprovalResolution, ApprovalSnapshot, PendingApproval } from "./types.vibe"
+import { readApprovalMode, type ApprovalMode, type ApprovalResolution, type ApprovalSnapshot, type PendingApproval } from "./types.vibe"
 
 const READ_ONLY_COMMANDS = new Set<string>([
   "screenshot",
@@ -56,22 +56,16 @@ const DESTRUCTIVE_COMMANDS = new Set<string>([
   "browser_execute",
 ])
 
-export function isApprovalMode(value: unknown): value is ApprovalMode {
-  return value === "full_control" || value === "smart_approve" || value === "approve_all" || value === "off"
+const SPEC_APPROVAL_MODE: { readonly [M in ApprovalMode]: SpecApprovalMode } = {
+  full_control: "FullControl", smart_approve: "SmartApprove", approve_all: "ApproveAll", off: "Off",
 }
 
 export function toSpecApprovalMode(mode: ApprovalMode): SpecApprovalMode {
-  if (mode === "full_control") return "FullControl"
-  if (mode === "approve_all") return "ApproveAll"
-  if (mode === "off") return "Off"
-  return "SmartApprove"
+  return SPEC_APPROVAL_MODE[readApprovalMode(mode) ?? "smart_approve"]
 }
 
 export function fromSpecApprovalMode(mode: SpecApprovalMode): ApprovalMode {
-  if (mode === "FullControl") return "full_control"
-  if (mode === "ApproveAll") return "approve_all"
-  if (mode === "Off") return "off"
-  return "smart_approve"
+  return readApprovalMode(mode) ?? "smart_approve"
 }
 
 export function classifyCommandRisk(command: string): CommandRisk {
@@ -100,8 +94,9 @@ export class ComputerUseApprovalManager {
 
   constructor(initialMode: ApprovalMode = "smart_approve") {
     this.queueState = initialApprovalQueue
-    if (initialMode !== "smart_approve") {
-      this.stepQueue({ type: "setMode", nextMode: toSpecApprovalMode(initialMode) })
+    const initial = readApprovalMode(initialMode) ?? "smart_approve"
+    if (initial !== "smart_approve") {
+      this.stepQueue({ type: "setMode", nextMode: toSpecApprovalMode(initial) })
     }
   }
 
@@ -144,13 +139,15 @@ export class ComputerUseApprovalManager {
   }
 
   setMode(mode: ApprovalMode): ApprovalSnapshot {
-    const specMode = toSpecApprovalMode(mode)
+    const read = readApprovalMode(mode)
+    if (read === undefined) return this.getSnapshot()
+    const specMode = toSpecApprovalMode(read)
     if (specMode === this.queueState.mode) {
       return this.getSnapshot()
     }
     const previousPending = [...this.pending.values()]
     this.stepQueue({ type: "setMode", nextMode: specMode })
-    if (mode === "off") {
+    if (read === "off") {
       this.pending.clear()
       this.cancelEntries(previousPending, "off", "Approval mode switched to off")
     }

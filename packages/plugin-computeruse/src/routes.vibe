@@ -1,7 +1,7 @@
 // spec/computerUse/sessions.md, "Story: Manage leased computer-use sessions with fresh observations"; spec/computerUse/approvals.md, "Story: Gate computer-use commands by approval mode and operator decisions"; spec/computerUse/index.md, "A command is scoped to one session generation, surface and authorized operation"
 import { ElizaError } from "@elizaos/core"
 import type { LocalRoute, RouteInput } from "@elizaos/agent-host"
-import { isApprovalMode } from "./approvals.vibe"
+import { readApprovalMode } from "./types.vibe"
 import { currentPlatform } from "./platform.vibe"
 import type { ComputerUseService } from "./service.vibe"
 import { LOCAL_HOST_PRINCIPAL, type ComputerUseSessionAction, type CreateComputerUseSessionInput } from "./sessions.vibe"
@@ -143,10 +143,11 @@ export function computerUseRoutes(target: ComputerUseRouteTarget): LocalRoute[] 
     })),
     route("POST", "/api/computer-use/approval-mode", (input, service) => {
       const body = (input.body && typeof input.body === "object" ? input.body : {}) as { readonly mode?: unknown }
-      if (!isApprovalMode(body.mode)) {
+      const mode = readApprovalMode(body.mode)
+      if (mode === undefined) {
         return { status: 400, body: { error: "Invalid approval mode" } }
       }
-      return { status: 200, body: service.setApprovalMode(body.mode) }
+      return { status: 200, body: service.setApprovalMode(mode) }
     }),
     route("POST", "/api/computer-use/approvals/{id}", (input, service) => {
       const body = (input.body && typeof input.body === "object" ? input.body : {}) as { readonly approved?: unknown; readonly reason?: string }

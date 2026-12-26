@@ -11,6 +11,40 @@ export type PermissionType =
 
 export type ApprovalMode = "full_control" | "smart_approve" | "approve_all" | "off"
 
+export type BrainImagePolicy = "always" | "on-escalation" | "never"
+
+// Only the canonical and spec spellings read, folded for case, padding and
+// separators: a safety gate does not guess a mode from a loose synonym, so
+// "unrestricted", "autoapprove", "deny all" and their kin stay unread.
+const approvalModeAliases: Readonly<Record<string, ApprovalMode>> = {
+  fullcontrol: "full_control",
+  smartapprove: "smart_approve",
+  approveall: "approve_all",
+  off: "off",
+}
+
+const brainImagePolicyAliases: Readonly<Record<string, BrainImagePolicy>> = {
+  always: "always", attachalways: "always",
+  onescalation: "on-escalation", attachonescalation: "on-escalation",
+  never: "never", attachnever: "never",
+}
+
+function foldPolicyWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  return value.normalize("NFKC").replace(/[\u200b-\u200d\ufeff]/g, "")
+    .trim().toLowerCase().replace(/[-_\s]+/g, "")
+}
+
+export function readApprovalMode(value: unknown): ApprovalMode | undefined {
+  const folded = foldPolicyWord(value)
+  return folded !== undefined && Object.hasOwn(approvalModeAliases, folded) ? approvalModeAliases[folded] : undefined
+}
+
+export function readBrainImagePolicy(value: unknown): BrainImagePolicy | undefined {
+  const folded = foldPolicyWord(value)
+  return folded !== undefined && Object.hasOwn(brainImagePolicyAliases, folded) ? brainImagePolicyAliases[folded] : undefined
+}
+
 export interface PendingApproval {
   readonly id: string
   readonly command: string
@@ -328,7 +362,7 @@ export interface ComputerUseConfig {
   readonly browserHeadless: boolean
   readonly maxHistoryEntries: number
   readonly maxRetainedImages: number
-  readonly brainImagePolicy: "always" | "on-escalation" | "never"
+  readonly brainImagePolicy: BrainImagePolicy
   readonly maxBatchSteps: number
 }
 
