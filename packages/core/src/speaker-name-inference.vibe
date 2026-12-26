@@ -256,10 +256,6 @@ function hasSource(
   return candidate.sources.includes(source)
 }
 
-function hasStrongSource(candidate: SpeakerNameCandidate): boolean {
-  return candidate.sources.some((source) => STRONG_SOURCES.has(source))
-}
-
 function findExistingEntities(
   candidate: SpeakerNameCandidate,
   existingEntities: readonly ExistingSpeakerEntity[],
@@ -431,9 +427,13 @@ effect function inferSpeakerName(
     reasonCodes.push("user_correction_applied")
   }
 
+  const supporting = (chosen?.provenance ?? []).filter(
+    (item) => item.confidence >= minConfirmedConfidence,
+  )
   const canConfirm = chosen !== null
     && chosen.confidence >= minConfirmedConfidence
-    && (hasStrongSource(chosen) || chosen.sources.length > 1)
+    && (supporting.some((item) => STRONG_SOURCES.has(item.source))
+      || new Set(supporting.map((item) => item.source)).size > 1)
     && !sameFirstNameAmbiguity
     && !unresolvedConflict
     && (!borrowedDeviceConflict || correction !== undefined)

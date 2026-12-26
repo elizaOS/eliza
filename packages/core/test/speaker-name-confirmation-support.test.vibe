@@ -1,0 +1,47 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { inferSpeakerNameOrThrow as inferSpeakerName } from "../src/speaker-name-inference.vibe"
+
+it("does not confirm a roster name on the strength of a negligible second source", () => {
+  const inference = inferSpeakerName({
+    speakerId: "speaker-1",
+    evidence: [
+      { source: "platform_roster", name: "Alice", confidence: 0.9 },
+      { source: "calendar_attendee", name: "Alice", confidence: 0.01 },
+    ],
+  })
+  assert.strictEqual(inference.resolution, "needs_confirmation")
+  assert.strictEqual(inference.displayName, undefined)
+  assert.strictEqual(inference.bindingPlan.action, "none")
+})
+
+it("does not let a negligible strong source confirm a roster name", () => {
+  const inference = inferSpeakerName({
+    speakerId: "speaker-1",
+    evidence: [
+      { source: "platform_roster", name: "Alice", confidence: 0.9 },
+      { source: "self_introduction", name: "Alice", confidence: 0.01 },
+    ],
+  })
+  assert.strictEqual(inference.resolution, "needs_confirmation")
+  assert.strictEqual(inference.bindingPlan.action, "none")
+})
+
+it("still confirms when the supporting evidence itself clears the threshold", () => {
+  const agreement = inferSpeakerName({
+    speakerId: "speaker-1",
+    evidence: [
+      { source: "platform_roster", name: "Alice", confidence: 0.9 },
+      { source: "calendar_attendee", name: "Alice", confidence: 0.86 },
+    ],
+  })
+  assert.strictEqual(agreement.resolution, "confirmed")
+  assert.strictEqual(agreement.displayName, "Alice")
+
+  const strong = inferSpeakerName({
+    speakerId: "speaker-1",
+    evidence: [{ source: "self_introduction", name: "Alice", confidence: 0.94 }],
+  })
+  assert.strictEqual(strong.resolution, "confirmed")
+  assert.strictEqual(strong.displayName, "Alice")
+})
