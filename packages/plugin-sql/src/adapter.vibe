@@ -559,10 +559,11 @@ module node {
         const id = this.own(entry.agentId)
         const [existing] = await this.getAgentsByIds([id])
         if (!existing) continue
-        const merged = { ...existing, ...entry.agent, id, updatedAt: Date.now() }
+        const createdAt = Number(entry.agent.createdAt ?? existing.createdAt ?? Date.now())
+        const merged = { ...existing, ...entry.agent, id, createdAt, updatedAt: Date.now() }
         await client.query(
-          "UPDATE eliza_agents SET data = $1::jsonb WHERE tenant_id = $2 AND agent_id = $3 AND id = $4",
-          [JSON.stringify(merged), this.actor.tenantId, id, id],
+          "UPDATE eliza_agents SET created_at = $1, data = $2::jsonb WHERE tenant_id = $3 AND agent_id = $4 AND id = $5",
+          [createdAt, JSON.stringify(merged), this.actor.tenantId, id, id],
         )
         updated = true
       }
@@ -578,7 +579,7 @@ module node {
         await client.query(
           `INSERT INTO eliza_agents (tenant_id, agent_id, id, created_at, data)
            VALUES ($1, $2, $3, $4, $5::jsonb)
-           ON CONFLICT (tenant_id, agent_id, id) DO UPDATE SET data = EXCLUDED.data`,
+           ON CONFLICT (tenant_id, agent_id, id) DO UPDATE SET created_at = EXCLUDED.created_at, data = EXCLUDED.data`,
           [this.actor.tenantId, id, id, createdAt, JSON.stringify(stored)],
         )
       }
@@ -802,8 +803,8 @@ module node {
       for (const comp of components) {
         const agentId = this.own(comp.agentId)
         await client.query(
-          "UPDATE eliza_components SET data = $1::jsonb WHERE tenant_id = $2 AND agent_id = $3 AND id = $4",
-          [JSON.stringify({ ...comp, agentId }), this.actor.tenantId, agentId, comp.id],
+          "UPDATE eliza_components SET entity_id = $1, room_id = $2, world_id = $3, source_entity_id = $4, type = $5, created_at = $6, data = $7::jsonb WHERE tenant_id = $8 AND agent_id = $9 AND id = $10",
+          [comp.entityId, comp.roomId, comp.worldId, comp.sourceEntityId, comp.type, comp.createdAt, JSON.stringify({ ...comp, agentId }), this.actor.tenantId, agentId, comp.id],
         )
       }
     }
@@ -816,7 +817,7 @@ module node {
         await client.query(
           `INSERT INTO eliza_components (tenant_id, agent_id, id, entity_id, room_id, world_id, source_entity_id, type, created_at, data)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb)
-           ON CONFLICT (tenant_id, agent_id, id) DO UPDATE SET data = EXCLUDED.data, type = EXCLUDED.type`,
+           ON CONFLICT (tenant_id, agent_id, id) DO UPDATE SET entity_id = EXCLUDED.entity_id, room_id = EXCLUDED.room_id, world_id = EXCLUDED.world_id, source_entity_id = EXCLUDED.source_entity_id, type = EXCLUDED.type, created_at = EXCLUDED.created_at, data = EXCLUDED.data`,
           [this.actor.tenantId, agentId, id, comp.entityId, comp.roomId, comp.worldId, comp.sourceEntityId, comp.type, comp.createdAt, JSON.stringify({ ...comp, id, agentId })],
         )
       }
@@ -1166,7 +1167,7 @@ module node {
           `INSERT INTO eliza_memories (tenant_id, agent_id, id, entity_id, room_id, world_id, table_name, is_unique, created_at, embedding, data)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb)
            ON CONFLICT (tenant_id, agent_id, id) DO UPDATE
-           SET table_name = EXCLUDED.table_name, is_unique = EXCLUDED.is_unique, embedding = EXCLUDED.embedding, data = EXCLUDED.data`,
+           SET entity_id = EXCLUDED.entity_id, room_id = EXCLUDED.room_id, world_id = EXCLUDED.world_id, table_name = EXCLUDED.table_name, is_unique = EXCLUDED.is_unique, created_at = EXCLUDED.created_at, embedding = EXCLUDED.embedding, data = EXCLUDED.data`,
           values,
         )
       }
@@ -1186,8 +1187,8 @@ module node {
           const merged: Memory = { ...row.data, ...patch, id: patch.id }
           const { stored, embeddingJson } = this.normalizeMemory(merged, row.table_name)
           await client.query(
-            "UPDATE eliza_memories SET is_unique = $1, embedding = $2::jsonb, data = $3::jsonb WHERE tenant_id = $4 AND agent_id = $5 AND id = $6",
-            [stored.unique === true, embeddingJson, JSON.stringify(stored), this.actor.tenantId, this.actor.agentId, patch.id],
+            "UPDATE eliza_memories SET entity_id = $1, room_id = $2, world_id = $3, is_unique = $4, created_at = $5, embedding = $6::jsonb, data = $7::jsonb WHERE tenant_id = $8 AND agent_id = $9 AND id = $10",
+            [stored.entityId, stored.roomId, stored.worldId ?? null, stored.unique === true, stored.createdAt ?? Date.now(), embeddingJson, JSON.stringify(stored), this.actor.tenantId, this.actor.agentId, patch.id],
           )
         }
       })
@@ -1539,9 +1540,14 @@ module node {
       const client = this.requireOpen()
       for (const rel of relationships) {
         const agentId = this.own(rel.agentId)
+        const [existing] = await this.getRelationshipsByIds([rel.id])
+        const nextCreatedAt = rel.createdAt ?? existing?.createdAt
+        const parsedCreatedAt = nextCreatedAt === undefined ? Number.NaN : Date.parse(nextCreatedAt)
+        const createdAt = Number.isFinite(parsedCreatedAt) ? parsedCreatedAt : Date.now()
+        const stored: Relationship = { ...rel, agentId, createdAt: new Date(createdAt).toISOString() }
         await client.query(
-          "UPDATE eliza_relationships SET source_entity_id = $1, target_entity_id = $2, data = $3::jsonb WHERE tenant_id = $4 AND agent_id = $5 AND id = $6",
-          [rel.sourceEntityId, rel.targetEntityId, JSON.stringify({ ...rel, agentId }), this.actor.tenantId, agentId, rel.id],
+          "UPDATE eliza_relationships SET source_entity_id = $1, target_entity_id = $2, created_at = $3, data = $4::jsonb WHERE tenant_id = $5 AND agent_id = $6 AND id = $7",
+          [rel.sourceEntityId, rel.targetEntityId, createdAt, JSON.stringify(stored), this.actor.tenantId, agentId, rel.id],
         )
       }
     }
@@ -1610,10 +1616,11 @@ module node {
         for (const item of updates) {
           const [existing] = await tx.getTasksByIds([item.id])
           if (!existing) continue
-          const merged: Task = { ...existing, ...item.task, id: item.id, agentId: this.actor.agentId as UUID }
+          const createdAt = Number(item.task.createdAt ?? existing.createdAt ?? Date.now())
+          const merged: Task = { ...existing, ...item.task, id: item.id, agentId: this.actor.agentId as UUID, createdAt }
           await client.query(
-            "UPDATE eliza_tasks SET name = $1, room_id = $2, world_id = $3, entity_id = $4, data = $5::jsonb WHERE tenant_id = $6 AND agent_id = $7 AND id = $8",
-            [merged.name, merged.roomId ?? null, merged.worldId ?? null, merged.entityId ?? null, JSON.stringify(merged), this.actor.tenantId, this.actor.agentId, item.id],
+            "UPDATE eliza_tasks SET name = $1, room_id = $2, world_id = $3, entity_id = $4, created_at = $5, data = $6::jsonb WHERE tenant_id = $7 AND agent_id = $8 AND id = $9",
+            [merged.name, merged.roomId ?? null, merged.worldId ?? null, merged.entityId ?? null, createdAt, JSON.stringify(merged), this.actor.tenantId, this.actor.agentId, item.id],
           )
         }
       })
@@ -1678,9 +1685,10 @@ module node {
         const [existing] = await this.getLogsByIds([item.id])
         if (!existing) continue
         const nextCreatedAt = (item.updates.createdAt ?? existing.createdAt).toISOString()
+        const merged = { ...existing, ...item.updates, id: item.id, createdAt: nextCreatedAt }
         await client.query(
-          "UPDATE eliza_logs SET data = $1::jsonb WHERE tenant_id = $2 AND agent_id = $3 AND id = $4",
-          [JSON.stringify({ ...existing, ...item.updates, id: item.id, createdAt: nextCreatedAt }), this.actor.tenantId, this.actor.agentId, item.id],
+          "UPDATE eliza_logs SET entity_id = $1, room_id = $2, type = $3, created_at = $4, data = $5::jsonb WHERE tenant_id = $6 AND agent_id = $7 AND id = $8",
+          [merged.entityId, merged.roomId ?? null, merged.type, Date.parse(nextCreatedAt), JSON.stringify(merged), this.actor.tenantId, this.actor.agentId, item.id],
         )
       }
     }
@@ -1827,8 +1835,8 @@ module node {
       for (const req of requests) {
         const agentId = this.own(req.agentId)
         await client.query(
-          "UPDATE eliza_pairing_requests SET data = $1::jsonb WHERE tenant_id = $2 AND agent_id = $3 AND id = $4",
-          [JSON.stringify({ ...req, agentId, createdAt: req.createdAt.toISOString(), lastSeenAt: req.lastSeenAt.toISOString() }), this.actor.tenantId, agentId, req.id],
+          "UPDATE eliza_pairing_requests SET channel = $1, sender_id = $2, created_at = $3, data = $4::jsonb WHERE tenant_id = $5 AND agent_id = $6 AND id = $7",
+          [req.channel, req.senderId, req.createdAt.getTime(), JSON.stringify({ ...req, agentId, createdAt: req.createdAt.toISOString(), lastSeenAt: req.lastSeenAt.toISOString() }), this.actor.tenantId, agentId, req.id],
         )
       }
     }
@@ -1852,8 +1860,8 @@ module node {
       for (const entry of entries) {
         const agentId = this.own(entry.agentId)
         await client.query(
-          "UPDATE eliza_pairing_allowlist SET data = $1::jsonb WHERE tenant_id = $2 AND agent_id = $3 AND id = $4",
-          [JSON.stringify({ ...entry, agentId, createdAt: entry.createdAt.toISOString() }), this.actor.tenantId, agentId, entry.id],
+          "UPDATE eliza_pairing_allowlist SET channel = $1, sender_id = $2, created_at = $3, data = $4::jsonb WHERE tenant_id = $5 AND agent_id = $6 AND id = $7",
+          [entry.channel, entry.senderId, entry.createdAt.getTime(), JSON.stringify({ ...entry, agentId, createdAt: entry.createdAt.toISOString() }), this.actor.tenantId, agentId, entry.id],
         )
       }
     }

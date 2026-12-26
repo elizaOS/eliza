@@ -245,3 +245,112 @@ it.effect(`createPostgresClient wraps pg Pool, pg Client, and connection strings
     await fromUrl.close()
   })
 })
+
+it.effect(`Keep indexed columns in step with stored data when components, memories, logs, pairing rows, tasks, agents and relationships are updated or upserted (spec/sql/index.md, "An attached SQL adapter serves scoped reads and mutations only while ready and open")`, effect () => {
+  const WORLD_2 = "00000000-0000-0000-0000-000000000111" as UUID
+  const ROOM_2 = "00000000-0000-0000-0000-000000000121" as UUID
+  const COMP_1 = "00000000-0000-0000-0000-000000000140" as UUID
+  const PAIR_1 = "00000000-0000-0000-0000-000000000170" as UUID
+  const ALLOW_1 = "00000000-0000-0000-0000-000000000171" as UUID
+  const adapter = try openEmbeddedPostgresAdapter({ actor: { tenantId: "tenant-1", agentId: AGENT_A } })
+  try ensuring(tryPromise(async () => {
+    await adapter.createComponents([
+      { id: COMP_1, entityId: ENTITY_1, agentId: AGENT_A, roomId: ROOM_1, worldId: WORLD_1, sourceEntityId: ENTITY_1, type: "profile", createdAt: 10, data: { v: 1 } },
+    ])
+    await adapter.updateComponents([
+      { id: COMP_1, entityId: ENTITY_2, agentId: AGENT_A, roomId: ROOM_2, worldId: WORLD_2, sourceEntityId: ENTITY_2, type: "settings", createdAt: 20, data: { v: 2 } },
+    ])
+    assert.strictEqual((await adapter.getComponentsForEntities([ENTITY_2], WORLD_2, ENTITY_2)).length, 1)
+    assert.strictEqual((await adapter.getComponentsForEntities([ENTITY_1])).length, 0)
+    assert.strictEqual(
+      (await adapter.getComponentsByNaturalKeys([{ entityId: ENTITY_2, type: "settings", worldId: WORLD_2, sourceEntityId: ENTITY_2 }]))[0]?.id,
+      COMP_1,
+    )
+    await adapter.upsertComponents([
+      { id: COMP_1, entityId: ENTITY_1, agentId: AGENT_A, roomId: ROOM_1, worldId: WORLD_1, sourceEntityId: ENTITY_1, type: "profile", createdAt: 10, data: { v: 3 } },
+    ])
+    assert.strictEqual((await adapter.getComponentsForEntities([ENTITY_1], WORLD_1, ENTITY_1)).length, 1)
+    assert.strictEqual((await adapter.getComponentsForEntities([ENTITY_2])).length, 0)
+
+    await adapter.createMemories([
+      { tableName: "messages", memory: { id: MEM_1, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, worldId: WORLD_1, content: { text: "movable" }, createdAt: 10 } },
+    ])
+    await adapter.updateMemories([{ id: MEM_1, entityId: ENTITY_2, roomId: ROOM_2, worldId: WORLD_2, createdAt: 30 }])
+    assert.strictEqual((await adapter.getMemories({ tableName: "messages", roomId: ROOM_2 })).length, 1)
+    assert.strictEqual((await adapter.getMemories({ tableName: "messages", roomId: ROOM_1 })).length, 0)
+    assert.strictEqual((await adapter.getMemoriesByWorldId({ worldIds: [WORLD_2] })).length, 1)
+    await adapter.upsertMemories([
+      { tableName: "messages", memory: { id: MEM_1, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, worldId: WORLD_1, content: { text: "movable" }, createdAt: 10 } },
+    ])
+    assert.strictEqual((await adapter.getMemories({ tableName: "messages", roomId: ROOM_1 })).length, 1)
+    assert.strictEqual((await adapter.getMemories({ tableName: "messages", roomId: ROOM_2 })).length, 0)
+
+    await adapter.createLogs([{ entityId: ENTITY_1, roomId: ROOM_1, type: "audit", body: { kind: "action" } as never }])
+    const [log] = await adapter.getLogs({ type: "audit" })
+    assert.isDefined(log?.id)
+    await adapter.updateLogs([{ id: log!.id!, updates: { entityId: ENTITY_2, roomId: ROOM_2, type: "alert" } }])
+    assert.strictEqual((await adapter.getLogs({ type: "alert", roomId: ROOM_2, entityId: ENTITY_2 })).length, 1)
+    assert.strictEqual((await adapter.getLogs({ type: "audit" })).length, 0)
+
+    await adapter.createPairingRequests([
+      { id: PAIR_1, agentId: AGENT_A, channel: "telegram", senderId: "sender-1", code: "123456", createdAt: new Date(1000), lastSeenAt: new Date(1000) },
+    ])
+    await adapter.updatePairingRequests([
+      { id: PAIR_1, agentId: AGENT_A, channel: "discord", senderId: "sender-2", code: "123456", createdAt: new Date(2000), lastSeenAt: new Date(2000) },
+    ])
+    assert.strictEqual((await adapter.getPairingRequests([{ agentId: AGENT_A, channel: "discord" }]))[0]?.requests.length, 1)
+    assert.strictEqual((await adapter.getPairingRequests([{ agentId: AGENT_A, channel: "telegram" }]))[0]?.requests.length, 0)
+
+    await adapter.createPairingAllowlistEntries([
+      { id: ALLOW_1, agentId: AGENT_A, channel: "telegram", senderId: "sender-1", createdAt: new Date(1000) },
+    ])
+    await adapter.updatePairingAllowlistEntries([
+      { id: ALLOW_1, agentId: AGENT_A, channel: "discord", senderId: "sender-2", createdAt: new Date(2000) },
+    ])
+    assert.strictEqual((await adapter.getPairingAllowlists([{ agentId: AGENT_A, channel: "discord" }]))[0]?.entries.length, 1)
+    assert.strictEqual((await adapter.getPairingAllowlists([{ agentId: AGENT_A, channel: "telegram" }]))[0]?.entries.length, 0)
+
+    const TASK_2 = "00000000-0000-0000-0000-000000000161" as UUID
+    await adapter.createTasks([
+      { id: TASK_1, agentId: AGENT_A, name: "first", createdAt: 100 },
+      { id: TASK_2, agentId: AGENT_A, name: "second", createdAt: 200 },
+    ])
+    await adapter.updateTasks([{ id: TASK_1, task: { createdAt: 300 } }])
+    assert.deepStrictEqual((await adapter.getTasks({ agentIds: [AGENT_A] })).map((t) => t.id), [TASK_2, TASK_1])
+    assert.strictEqual(Number((await adapter.getTasksByIds([TASK_1]))[0]?.createdAt), 300)
+
+    const connection = await adapter.getConnection()
+    const agentCreatedAtColumn = async () => {
+      const res = await connection.query<{ created_at: string | number }>(
+        "SELECT created_at FROM eliza_agents WHERE tenant_id = $1 AND agent_id = $2 AND id = $3",
+        ["tenant-1", AGENT_A, AGENT_A],
+      )
+      return Number(res.rows[0]?.created_at)
+    }
+    await adapter.createAgents([{ id: AGENT_A, name: "Agent", createdAt: 1000 }])
+    assert.strictEqual(await agentCreatedAtColumn(), 1000)
+    await adapter.updateAgents([{ agentId: AGENT_A, agent: { createdAt: 5000 } }])
+    assert.strictEqual(Number((await adapter.getAgents())[0]?.createdAt), 5000)
+    assert.strictEqual(await agentCreatedAtColumn(), 5000)
+    await adapter.upsertAgents([{ id: AGENT_A, name: "Agent", createdAt: 7000 }])
+    assert.strictEqual(await agentCreatedAtColumn(), 7000)
+    await adapter.upsertAgents([{ id: AGENT_A, name: "Agent renamed" }])
+    assert.strictEqual(await agentCreatedAtColumn(), Number((await adapter.getAgents())[0]?.createdAt))
+
+    const [rel1, rel2] = await adapter.createRelationships([
+      { sourceEntityId: ENTITY_1, targetEntityId: ENTITY_2 },
+      { sourceEntityId: ENTITY_2, targetEntityId: ENTITY_1 },
+    ])
+    const [storedRel1, storedRel2] = await adapter.getRelationshipsByIds([rel1!, rel2!])
+    await adapter.updateRelationships([
+      { ...storedRel1!, createdAt: new Date(3000).toISOString() },
+      { ...storedRel2!, createdAt: new Date(2000).toISOString() },
+    ])
+    const relColumns = await connection.query<{ id: string; created_at: string | number }>(
+      "SELECT id, created_at FROM eliza_relationships WHERE tenant_id = $1 AND agent_id = $2 ORDER BY created_at, id",
+      ["tenant-1", AGENT_A],
+    )
+    assert.deepStrictEqual(relColumns.rows.map((r) => [r.id, Number(r.created_at)]), [[rel2, 2000], [rel1, 3000]])
+    assert.deepStrictEqual((await adapter.getRelationships({})).map((r) => r.id), [rel2, rel1])
+  }), orDie(tryPromise(() => adapter.close())))
+})
