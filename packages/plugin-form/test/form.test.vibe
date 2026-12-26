@@ -327,6 +327,14 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
     try Effect.try(() => assert.strictEqual(Exit.isFailure(tooEarly), true))
 
     clock = 1_500
+    const listedAfterDeadline = try formService.listSessionsEffect(ownerId)
+    const activeAfterDeadline = try formService.getActiveSessionEffect(ownerId)
+    const contextAfterDeadline = try promise(() => formContextProvider.get(runtime, msg, emptyState))
+    try Effect.try(() => {
+      assert.deepStrictEqual(listedAfterDeadline.map((record) => record.sessionId), ["s-cancel"])
+      assert.strictEqual(activeAfterDeadline, undefined)
+      assert.strictEqual(contextAfterDeadline.values?.hasActiveForm, false)
+    })
     const expired = try formService.expireSessionEffect({ ownerId, sessionId: "s-expire" })
     try Effect.try(() => assert.strictEqual(expired.session.formPhase, "ExpiredForm"))
 
