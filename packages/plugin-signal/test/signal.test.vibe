@@ -27,6 +27,8 @@ import {
   signalBridgeAdmits,
   verifyBearerConstantTime,
 } from "../src/index.vibe"
+import { registerSignalAccountConnector } from "../src/account/connector.vibe"
+import type { SignalAccount } from "../src/index.vibe"
 import { Schemas as SignalSchemas } from "../gen/signal.effect.vibe"
 import { Schemas as AccountSchemas } from "../gen/signal__account.effect.vibe"
 import { createSignalFake } from "./signal-fake.vibe"
@@ -770,5 +772,35 @@ it.effect("Wire protobuf round-trips, AttachmentPointer decode, real X25519 DH, 
     assert.strictEqual(signalBridgeAdmits(true, verifyBearerConstantTime("Bearer secret-token-123456", "secret-token-123456")), true)
     assert.strictEqual(signalBridgeAdmits(false, true), false)
     assert.strictEqual(verifyBearerConstantTime("Bearer wrong-token-123456", "secret-token-123456"), false)
+  })
+})
+
+it.effect("Signal connector reads and searches only for its own account", effect () => {
+  let connector: {
+    fetchMessages: (context: unknown, params: unknown) => Promise<Memory[]>
+    searchMessages: (context: unknown, params: unknown) => Promise<Memory[]>
+  } | undefined
+  const runtime = {
+    agentId: "00000000-0000-0000-0000-000000000001",
+    registerMessageConnector: (registration: unknown) => { connector = registration as typeof connector },
+  } as unknown as IAgentRuntime
+  let historyCalls = 0
+  let searchCalls = 0
+  const message = { chat: "aci:alice", id: 7, out: false, senderId: "aci:alice", timestamp: 1700000000000, text: "hello" }
+  const account = {
+    history: effect () => { historyCalls += 1; return { messages: [message] } },
+    search: effect () => { searchCalls += 1; return { messages: [message] } },
+    chats: effect () => { return { chats: [] } },
+  } as unknown as SignalAccount
+  registerSignalAccountConnector(runtime, account, "aci:owner:signal")
+  try tryPromise(async () => {
+    const other = { source: "signal", accountId: "aci:other:signal", channelId: "aci:alice" }
+    const own = { source: "signal", accountId: "aci:owner:signal", channelId: "aci:alice" }
+    assert.deepStrictEqual(await connector?.fetchMessages({ runtime }, { target: other }), [])
+    assert.deepStrictEqual(await connector?.searchMessages({ runtime }, { query: "hello", target: other }), [])
+    assert.deepStrictEqual([historyCalls, searchCalls], [0, 0])
+    assert.strictEqual((await connector?.fetchMessages({ runtime }, { target: own }))?.length, 1)
+    assert.strictEqual((await connector?.searchMessages({ runtime }, { query: "hello", target: own }))?.length, 1)
+    assert.deepStrictEqual([historyCalls, searchCalls], [1, 1])
   })
 })
