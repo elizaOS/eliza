@@ -92,9 +92,13 @@ export effect function timezoneState(key: string) {
   }
 }
 
+export function isBoundedTravelWindow(startAt: number, endAt: number): boolean {
+  return Number.isSafeInteger(startAt) && Number.isSafeInteger(endAt) && endAt > startAt
+}
+
 export effect function recordTravel(startAt: number, endAt: number, named: string) {
   const zone = resolveZone(named)
-  if (zone === undefined || endAt <= startAt) return false
+  if (zone === undefined || !isBoundedTravelWindow(startAt, endAt)) return false
   try keepTrip({ startAt, endAt, zone })
   return true
 }

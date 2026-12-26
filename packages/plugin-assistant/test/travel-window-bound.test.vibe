@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { isBoundedTravelWindow } from "../src/timezone.vibe"
+
+it("a NaN travel window is refused instead of a trip that never ends", () => {
+  assert.strictEqual(isBoundedTravelWindow(Number.NaN, 1_800_000_000_000), false)
+  assert.strictEqual(isBoundedTravelWindow(1_700_000_000_000, Number.NaN), false)
+  assert.strictEqual(isBoundedTravelWindow(1_700_000_000_000, Number.POSITIVE_INFINITY), false)
+  assert.strictEqual(isBoundedTravelWindow(1_700_000_000_000, 1_700_000_000_000), false)
+  assert.strictEqual(isBoundedTravelWindow(1_700_000_000_000, 1_800_000_000_000), true)
+})
