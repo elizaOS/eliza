@@ -60,9 +60,14 @@ function wordsOf(value: unknown): Words | undefined {
 export function readWords(text: string | undefined): Record<string, Words> | undefined {
   const found = text === undefined ? undefined : Option.getOrUndefined(decodeObject(text))
   if (found === undefined) return undefined
-  return Object.fromEntries(Object.entries(found).flatMap(([id, value]) => {
+  const seen = new Set<string>()
+  return Object.fromEntries(Object.entries(found).flatMap(([rawId, value]) => {
+    const id = rawId.trim()
+    if (id === "" || seen.has(id)) return []
     const words = wordsOf(value)
-    return words === undefined ? [] : [[id, words]]
+    if (words === undefined) return []
+    seen.add(id)
+    return [[id, words]]
   }))
 }
 
@@ -72,7 +77,16 @@ export function readOneWords(text: string | undefined): Words | undefined {
 }
 
 export function readDraftIds(text: string | undefined): string[] | undefined {
-  return text === undefined ? undefined : Option.getOrUndefined(Option.map(decodeIds(text), (ids) => [...ids]))
+  if (text === undefined) return undefined
+  const decoded = Option.getOrUndefined(decodeIds(text))
+  if (decoded === undefined) return undefined
+  const seen = new Set<string>()
+  return decoded.flatMap((rawId) => {
+    const id = rawId.trim()
+    if (id === "" || seen.has(id)) return []
+    seen.add(id)
+    return [id]
+  })
 }
 
 export function acceptable(address: string): boolean {
