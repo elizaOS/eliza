@@ -15,7 +15,12 @@ export effect function readJson<T = unknown>(file: string) {
 }
 
 effect function writeJson(file: string, value: unknown, options?: { spaces?: number }) {
-  const serialized = JSON.stringify(value, null, options?.spaces) as string | undefined
+  let serialized: string | undefined
+  try {
+    serialized = JSON.stringify(value, null, options?.spaces) as string | undefined
+  } catch {
+    throw new UnserializableJson({ message: `Converting ${typeof value} value to JSON is not supported` })
+  }
   if (serialized === undefined) throw new UnserializableJson({ message: `Converting ${typeof value} value to JSON is not supported` })
   try (try FileSystem.FileSystem).writeFileString(file, `${serialized}\n`)
 }
