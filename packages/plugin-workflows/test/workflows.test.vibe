@@ -1367,6 +1367,14 @@ it.live('Acknowledge a page of digests only after it is stored (spec/workflow/ho
     try check(() => assert.equal(second._tag, "DigestInboxFailed"))
     const replay = try inbox.sync(protocol, 1)
     try check(() => assert.equal(replay.length, 2))
+    const earlier = due - 2 * 86_400_000
+    const storedRun = try rig.service.runOf(first[0].runId)
+    const orphaned = { ...storedRun, id: `${workflowId}-o${earlier}`, anchorAt: new Date(earlier).toISOString(), missedOccurrenceAt: new Date(earlier).toISOString(),
+      output: { ...storedRun.output, scheduledAt: new Date(earlier).toISOString() }, hostedDigest: { ...storedRun.hostedDigest, scheduledAt: new Date(earlier).toISOString() } }
+    try rig.service.store.insertRun(orphaned, Date.now())
+    try rig.service.fire({ workflowId, armVersion: version, scheduledAt: earlier }, rig.digests.fire)
+    const reconciled = try inbox.sync(protocol, 1)
+    try check(() => assert.deepStrictEqual([reconciled.length, reconciled.some((result) => (result.output as { readonly scheduledAt?: string }).scheduledAt === new Date(earlier).toISOString())], [3, true]))
     try check(() => assert.deepStrictEqual(replay.slice(0, 1).map((result) => result.runId), first.map((result) => result.runId)))
     const store = try KeyValueStore.KeyValueStore
     const raw = try store.get("scope-a")

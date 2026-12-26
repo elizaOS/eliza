@@ -217,7 +217,8 @@ export function hostedDigests(service: WorkflowService) {
       output: { scheduledAt: new Date(scheduledAt).toISOString(), ...output }, values: {}, results: [], next: 0, allowed: false, approvals: [], events: [],
       hostedDigest: provenance(spec, source, scheduledAt),
     }
-    if (try db(store.insertRun(entry, at))) try service.persist(entry)
+    try db(store.insertRun(entry, at))
+    try service.persist(entry)
   }
 
   effect function liveText(source: DigestSourceRecord, spec: DigestSpec, at: number): string!WorkflowRefused {
@@ -255,7 +256,8 @@ export function hostedDigests(service: WorkflowService) {
     }
     if (host.nextCron(digestCron(spec), scheduledAt - 60000, spec.timeZone) !== scheduledAt) return
     const runs = try db(store.runs({ owner, workflowId: row.id }))
-    if (runs.some((candidate) => candidate.hostedDigest?.scheduledAt === new Date(scheduledAt).toISOString())) return
+    const recorded = runs.find((candidate) => candidate.hostedDigest?.scheduledAt === new Date(scheduledAt).toISOString())
+    if (recorded !== undefined) return try service.persist(recorded)
     const state = digestSourceState(source, at)
     if (state !== "current") {
       try record(row, spec, source, scheduledAt, { status: "unavailable", sourceState: state, paused: true, text: DIGEST_PAUSED_TEXT[state] })
