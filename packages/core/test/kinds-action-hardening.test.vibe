@@ -1,0 +1,70 @@
+import { assert, it } from "@effect/vitest"
+import { raw, receiptsOf, variantsIn, type ActionInstance } from "../src/kinds/action.vibe"
+import type { AppliedEffectReceipt } from "../src/types/effects.vibe"
+
+const OptionalText = Schema.Union([
+  Schema.Struct({ tag: Schema.Literal("NoNote") }),
+  Schema.Struct({ tag: Schema.Literal("SomeNote"), given: Schema.String }),
+])
+
+const UpdateInput = Schema.Struct({
+  tag: Schema.Literal("Update"),
+  title: Schema.String,
+  note: OptionalText,
+})
+
+const variants = variantsIn(UpdateInput.ast)
+const updateVariant = variants[0]!
+
+it("raw() ignores prototype-inherited parameters instead of leaking them into decoded input", () => {
+  const protoParams = Object.create({ title: "injected-title", note: "injected-note" }) as Record<string, unknown>
+  const out = raw(updateVariant, protoParams) as { tag: string; title: unknown; note: { tag: string } }
+  assert.strictEqual(out.tag, "Update")
+  assert.isUndefined(out.title)
+  assert.deepStrictEqual(out.note, { tag: "NoNote" })
+})
+
+it("raw() with allowEmptyText preserves empty string while still mapping null to None", () => {
+  const withEmpty = raw(updateVariant, { title: "ok", note: "" }, { allowEmptyText: ["note"] }) as {
+    note: { tag: string; given?: string }
+  }
+  assert.deepStrictEqual(withEmpty.note, { tag: "SomeNote", given: "" })
+
+  const withNull = raw(updateVariant, { title: "ok", note: null }, { allowEmptyText: ["note"] }) as {
+    note: { tag: string }
+  }
+  assert.deepStrictEqual(withNull.note, { tag: "NoNote" })
+})
+
+it("receiptsOf() returns TypeError on sparse/undefined or invalid recorded receipts instead of fabricating receipts or throwing", () => {
+  const instance: Pick<ActionInstance, "name" | "machine" | "effects"> = {
+    name: "NOTES",
+    machine: { spec: "notes" },
+    effects: [
+      {
+        name: "save_note",
+        on: "Update",
+        resource: "note",
+        binding: { tag: "Step", value: "save" },
+        commit: "Durable",
+      },
+    ],
+  }
+  const filed = [{ spec: "notes", effect: "save_note", step: "save" }]
+
+  // Sparse array with matching length must fail with TypeError instead of fabricating a receipt
+  const sparse = new Array<AppliedEffectReceipt>(1)
+  const sparseResult = receiptsOf(instance, updateVariant, filed, "note-1", undefined, sparse)
+  assert.instanceOf(sparseResult, TypeError)
+
+  // Malformed receipt object must return TypeError instead of throwing an uncaught error
+  const invalidResult = receiptsOf(
+    instance,
+    updateVariant,
+    filed,
+    "note-1",
+    undefined,
+    [{ bad: true } as unknown as AppliedEffectReceipt],
+  )
+  assert.instanceOf(invalidResult, TypeError)
+})

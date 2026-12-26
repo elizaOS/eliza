@@ -6,7 +6,7 @@ import type { RoleGateRole } from "../access-control/role-primitives.vibe"
 import { resolveActionCallerRolesPromise } from "../runtime/action-gate.vibe"
 import type { Action, ActionParameter, ActionResult, HandlerCallback, HandlerOptions, Validator } from "../types/components.vibe"
 import type { AgentContext } from "../types/contexts.vibe"
-import { normalizeEffectReceiptOrThrow, type AppliedEffectReceipt } from "../types/effects.vibe"
+import { normalizeEffectReceipt, type AppliedEffectReceipt } from "../types/effects.vibe"
 import type { Memory } from "../types/memory.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
 import type { ActionParameterSchema } from "../types/schema.vibe"
@@ -213,20 +213,23 @@ function parametersOf(variants: readonly Variant[], describe: Readonly<Record<st
 }
 
 function earlierIn(options: unknown): readonly ActionResult[] {
-  if (typeof options !== "object" || options === null || !("actionContext" in options)) return []
-  const context: unknown = options.actionContext
-  return typeof context === "object" && context !== null && "previousResults" in context && Array.isArray(context.previousResults) ? context.previousResults as ActionResult[] : []
+  if (typeof options !== "object" || options === null || !Object.hasOwn(options, "actionContext")) return []
+  const context: unknown = (options as Record<string, unknown>).actionContext
+  return typeof context === "object" && context !== null && Object.hasOwn(context, "previousResults") && Array.isArray((context as Record<string, unknown>).previousResults)
+    ? (context as Record<string, unknown>).previousResults as ActionResult[]
+    : []
 }
 
 function parametersIn(options: unknown): Record<string, unknown> {
   if (typeof options !== "object" || options === null) return {}
   const record = options as Record<string, unknown>
-  return typeof record.parameters === "object" && record.parameters !== null && !Array.isArray(record.parameters) ? record.parameters as Record<string, unknown> : record
+  const nested = Object.hasOwn(record, "parameters") ? record.parameters : undefined
+  return typeof nested === "object" && nested !== null && !Array.isArray(nested) ? nested as Record<string, unknown> : record
 }
 
-function fromWire(ast: SchemaAST.AST, value: unknown, exact = false): unknown {
+function fromWire(ast: SchemaAST.AST, value: unknown, exact = false, allowEmptyString = false): unknown {
   const optional = optionalOf(ast)
-  if (optional) return value === undefined || (!exact && (value === null || value === ""))
+  if (optional) return value === undefined || (!exact && (value === null || (!allowEmptyString && value === "")))
     ? { tag: optional.none }
     : { tag: optional.some, given: fromWire(optional.given, value, exact) }
   const literals = literalsOf(ast)
@@ -237,7 +240,8 @@ function fromWire(ast: SchemaAST.AST, value: unknown, exact = false): unknown {
   if (tagged.length > 0) {
     if (typeof value !== "object" || value === null || Array.isArray(value)) return exact ? undefined : value
     const record = value as Record<string, unknown>
-    const selected = exact ? record.action : normalizeSubaction(record.action)
+    const rawAction = Object.hasOwn(record, "action") ? record.action : undefined
+    const selected = exact ? rawAction : normalizeSubaction(rawAction)
     const variant = tagged.find((v) => v.wire === selected)
     return variant ? raw(variant, record, exact ? { discriminator: "action" } : {}) : exact ? undefined : value
   }
@@ -246,7 +250,7 @@ function fromWire(ast: SchemaAST.AST, value: unknown, exact = false): unknown {
     const record = value as Record<string, unknown>
     const fields = membersOf(ast)
     if (exact && Object.keys(record).some((key) => !fields.some((field) => field.name === key))) return undefined
-    return Object.fromEntries(fields.map((field) => [field.name, fromWire(field.ast, record[field.name], exact)]))
+    return Object.fromEntries(fields.map((field) => [field.name, fromWire(field.ast, Object.hasOwn(record, field.name) ? record[field.name] : undefined, exact)]))
   }
   if (exact && ast._tag === "Number" && !Number.isInteger(value)) return undefined
   return value
@@ -265,11 +269,12 @@ export function raw(variant: Variant, params: Record<string, unknown>, { allowEm
   return {
     tag: variant.tag,
     ...Object.fromEntries(variant.fields.map((field) => {
-      const value = params[field.name]
-      const present = preserveTextPresence.includes(field.name) && Object.hasOwn(params, field.name) ? optionalOf(field.ast) : undefined
+      const hasOwn = Object.hasOwn(params, field.name)
+      const value = hasOwn ? params[field.name] : undefined
+      const present = preserveTextPresence.includes(field.name) && hasOwn ? optionalOf(field.ast) : undefined
       return [field.name, present?.given._tag === "String"
         ? { tag: present.some, given: typeof value === "string" ? value : "" }
-        : fromWire(field.ast, value, exact || allowEmptyText.includes(field.name))]
+        : fromWire(field.ast, value, exact, allowEmptyText.includes(field.name))]
     })),
   }
 }
@@ -306,12 +311,25 @@ export function receiptsOf(instance: Effecting, variant: Variant, filed: readonl
   const due = instance.effects.filter((effect) => effect.on === variant.tag)
   const declared = filed.length === due.length && filed.every((receipt, at) => receipt.spec === instance.machine.spec && receipt.effect === due[at].name && receipt.step === (due[at].binding.tag === "Step" ? due[at].binding.value : null))
   if (!declared) return new TypeError(`${instance.name} ${variant.wire} must file ${due.map((effect) => effect.name).join(", ") || "nothing"}, each from its own step of ${instance.machine.spec}`)
-  if (recorded !== undefined && recorded.length !== due.length) return new TypeError(`${instance.name} ${variant.wire} must report one commit per filed effect`)
+  if (recorded !== undefined && (!Array.isArray(recorded) || recorded.length !== due.length)) return new TypeError(`${instance.name} ${variant.wire} must report one commit per filed effect`)
   const receipts: AppliedEffectReceipt[] = []
   for (const [at, receipt] of filed.entries()) {
-    const committed = recorded === undefined ? undefined : normalizeEffectReceiptOrThrow(recorded[at])
     const effect = due[at]
-    if (committed !== undefined && (committed.outcome !== "applied" || committed.operation !== effect.name || committed.resource.kind !== effect.resource || committed.resource.id !== resourceId
+    let committed: AppliedEffectReceipt | undefined
+    if (recorded !== undefined) {
+      if (!Object.hasOwn(recorded, at) || recorded[at] === undefined) {
+        return new TypeError(`${instance.name} ${variant.wire} reported a missing commit for ${effect.name}`)
+      }
+      const normalized = Effect.runSyncExit(normalizeEffectReceipt(recorded[at]))
+      if (Exit.isFailure(normalized)) {
+        return new TypeError(`${instance.name} ${variant.wire} reported an invalid commit for ${effect.name}`)
+      }
+      if (normalized.value.outcome !== "applied") {
+        return new TypeError(`${instance.name} ${variant.wire} filed a different commit than ${effect.name} for ${resourceId}`)
+      }
+      committed = normalized.value
+    }
+    if (committed !== undefined && (committed.operation !== effect.name || committed.resource.kind !== effect.resource || committed.resource.id !== resourceId
       || committed.resource.version !== resourceVersion || committed.commit.kind !== (effect.commit === "Durable" ? "durable" : "provider_accepted"))) {
       return new TypeError(`${instance.name} ${variant.wire} filed a different commit than ${effect.name} for ${resourceId}`)
     }
@@ -324,7 +342,7 @@ async function senderOf(instance: ActionInstance, runtime: IAgentRuntime, messag
   const roles: readonly RoleGateRole[] = await resolveActionCallerRolesPromise(runtime, message)
   const top = [...roles].map((role) => gateRoleKey(role)).sort((a, b) => gateRoleRank(b) - gateRoleRank(a))[0]
   const role = top !== undefined && Object.hasOwn(roleOfGate, top) ? roleOfGate[top as keyof typeof roleOfGate] : undefined
-  const sender = role === undefined ? undefined : instance.via[role]
+  const sender = role !== undefined && Object.hasOwn(instance.via, role) ? instance.via[role] : undefined
   return sender !== undefined && instance.actsAs.includes(sender) ? sender : undefined
 }
 
@@ -356,7 +374,7 @@ export function defineAction<B extends ActionBound, By = undefined>(
         defaultValue: variants.length === 1 ? variants[0].wire : assumed === undefined ? undefined : snake(assumed),
       })
       const variant = variants.find((v) => v.wire === wire)
-      if (!variant) return refusal(`Unsupported ${instance.name} operation "${String(DEFAULT_SUBACTION_KEYS.map((key) => params[key]).find((named) => named !== undefined) ?? "")}".`)
+      if (!variant) return refusal(`Unsupported ${instance.name} operation "${String(DEFAULT_SUBACTION_KEYS.map((key) => (Object.hasOwn(params, key) ? params[key] : undefined)).find((named) => named !== undefined) ?? "")}".`)
       const decoded = Schema.decodeUnknownExit(bound.input)(raw(variant, params, { allowEmptyText, preserveTextPresence }))
       if (Exit.isFailure(decoded)) return refusal(`Invalid ${instance.name} ${variant.wire} parameters: ${String(Cause.squash(decoded.cause))}`)
       const sender = instance.actsAs.length === 0 ? undefined : instance.role === "Guest" && instance.actsAs.length === 1 ? instance.actsAs[0] : await senderOf(instance, runtime, message)
@@ -365,15 +383,15 @@ export function defineAction<B extends ActionBound, By = undefined>(
       const purpose = options?.executionPurpose === "scheduled-communications-recap" ? "scheduled-communications-recap" : undefined
       const signal = options?.abortSignal instanceof AbortSignal ? options.abortSignal : undefined
       const done = await arms[variant.tag](decoded.value, { by, runtime, message, state, callback, purpose, signal, earlier: earlierIn(options) })
-      if ("refused" in done) {
-        const { refused, ...told } = done
+      if (Object.hasOwn(done, "refused")) {
+        const { refused, ...told } = done as Refused
         return refusal(refused, told)
       }
-      if ("asked" in done) {
-        const { asked, ...told } = done
+      if (Object.hasOwn(done, "asked")) {
+        const { asked, ...told } = done as Asked
         return { ...told, success: true, text: asked }
       }
-      const { filed, committed, ...handled } = done
+      const { filed, committed, ...handled } = done as Handled<readonly Filed[]>
       const { resourceId = instance.name, resourceVersion, reported, ...result }: typeof handled & { readonly resourceId?: string; readonly resourceVersion?: string; readonly reported?: boolean } = handled
       const effectReceipts = receiptsOf(instance, variant, filed, resourceId, resourceVersion, committed)
       if (effectReceipts instanceof TypeError) throw effectReceipts
