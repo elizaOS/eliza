@@ -1,0 +1,13 @@
+// spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport"
+import { assert, it } from "@effect/vitest"
+import { validateStdioArgs } from "../src/policy.vibe"
+
+it("a value flag before a blocked deno subcommand does not hide the subcommand", () => {
+  assert.isDefined(validateStdioArgs("deno", ["eval", "console.log(1)"]))
+  assert.isDefined(validateStdioArgs("deno", ["--config", "deno.json", "eval", "console.log(1)"]))
+  assert.isDefined(validateStdioArgs("deno", ["-c", "deno.json", "repl"]))
+  assert.isDefined(validateStdioArgs("deno", ["--import-map", "imports.json", "eval", "console.log(1)"]))
+  assert.isDefined(validateStdioArgs("deno", ["--config=deno.json", "eval", "console.log(1)"]))
+  assert.isUndefined(validateStdioArgs("deno", ["--config", "deno.json", "run", "server.ts"]))
+  assert.isUndefined(validateStdioArgs("deno", ["run", "--config", "deno.json", "server.ts"]))
+})
