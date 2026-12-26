@@ -402,7 +402,8 @@ export class DeliveryJobTracker {
       return { accepted: false, state: current }
     }
     const updated = stepDeliveryJob(current, event)
-    this.jobs.set(key, updated)
+    if (event.type === "cleanupStaging") this.jobs.delete(key)
+    else this.jobs.set(key, updated)
     return { accepted: true, state: updated }
   }
 
