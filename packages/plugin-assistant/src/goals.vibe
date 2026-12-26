@@ -79,7 +79,8 @@ effect function reconcileTasks(record: GoalRecord, goal: Goal, key: string) {
     const name = String(slot)
     const taskId = tasks[name]
     const live = goal.liveSlots.includes(slot)
-    if (live && taskId === undefined) {
+    const row = live && taskId !== undefined ? try scheduler.find(taskId) : undefined
+    if (live && row === undefined) {
       const generation = (generations[name] ?? 0) + 1
       const made = try scheduler.create({
         kind: goalCheckinKind, ownerVisible: true, promptInstructions: `Check in on "${record.title}"`,
