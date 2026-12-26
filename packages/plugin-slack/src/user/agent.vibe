@@ -375,7 +375,7 @@ export function slackActions(ports: SlackAgentPorts): Action[] {
       }, ({ account, conversations, uncounted }) => ({
         text: [
           ...(conversations.length === 0 ? [`Nothing in ${account.teamName} for that.`] : [`${account.teamName}:`, ...conversations.map((conversation) =>
-            `${conversation.kind === "channel" || conversation.kind === "private" ? "#" : ""}${conversation.title}${conversation.counted ? ` — ${conversation.unread}${conversation.unreadAtLeast ? "+" : ""} unread, ${conversation.mentions} mentions` : " — not counted yet"}${conversation.latestTs === "" ? "" : `, newest message ${timeOf(conversation.latestTs)}`} [${conversation.id}]`)]),
+            `${conversation.kind === "channel" || conversation.kind === "private" ? "#" : ""}${conversation.title}${conversation.counted ? ` — ${conversation.unread}${conversation.unreadAtLeast ? "+" : ""} unread, ${conversation.mentions}${conversation.unreadAtLeast ? "+" : ""} mentions` : " — not counted yet"}${conversation.latestTs === "" ? "" : `, newest message ${timeOf(conversation.latestTs)}`} [${conversation.id}]`)]),
           ...(uncounted === 0 ? [] : [`${uncounted} conversations in ${account.teamName} are not counted yet, so this may be missing some: say so, and that asking again shortly shows the rest.`]),
         ].join("\n"),
         data: { workspace: account.teamName, uncounted, conversations: conversations.map((conversation) => ({ ...conversation })) },
@@ -492,10 +492,15 @@ export function slackAccessProvider(ports: SlackAgentPorts): Provider {
       const lines: string[] = []
       for (const account of all) {
         const page = ports.workspaces.conversations(account.accountId, "unread", "") catch () => undefined
-        const counted = page?.conversations ?? []
+        if (page === undefined) {
+          lines.push(`${account.teamName} (as ${account.userName}): unread counts could not be read right now`)
+          continue
+        }
+        const counted = page.conversations
         const unread = counted.reduce((sum, conversation) => sum + conversation.unread, 0)
         const mentions = counted.reduce((sum, conversation) => sum + conversation.mentions, 0)
-        lines.push(`${account.teamName} (as ${account.userName}): ${unread} unread in ${counted.length} conversations, ${mentions} mentions`)
+        const partial = page.nextCursor !== undefined || counted.some((conversation) => conversation.unreadAtLeast)
+        lines.push(`${account.teamName} (as ${account.userName}): ${partial ? "at least " : ""}${unread} unread in ${counted.length}${partial ? " or more" : ""} conversations, ${partial ? "at least " : ""}${mentions} mentions`)
       }
       return { text: `Slack, signed in as the owner. Sends are reviewed by the owner before posting.\n${lines.join("\n")}`, values: { slackWorkspaces: all.length } }
     }),
