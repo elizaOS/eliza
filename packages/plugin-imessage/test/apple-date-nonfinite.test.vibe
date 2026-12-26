@@ -1,0 +1,14 @@
+// spec/imessage/index.md, "The native cursor commits rows in order, with bounded persistence and attachment retries"
+import { assert, it } from "@effect/vitest"
+import { appleDateToJsMs } from "../src/chatdb.vibe"
+
+it("an Apple date that cannot land inside the Date range reads as no timestamp, while ordinary second and nanosecond dates keep converting", () => {
+  assert.strictEqual(appleDateToJsMs(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(appleDateToJsMs(1e308), 0)
+  assert.strictEqual(appleDateToJsMs("9".repeat(400)), 0)
+  assert.strictEqual(appleDateToJsMs(Number.NaN), 0)
+  assert.strictEqual(appleDateToJsMs(0), 0)
+  assert.strictEqual(appleDateToJsMs(-5), 0)
+  assert.strictEqual(appleDateToJsMs(700_000_000), Date.UTC(2001, 0, 1) + 700_000_000_000)
+  assert.isAbove(appleDateToJsMs("750000000000000000"), Date.UTC(2020, 0, 1))
+})
