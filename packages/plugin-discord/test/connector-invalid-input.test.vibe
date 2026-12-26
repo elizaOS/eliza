@@ -1,0 +1,33 @@
+import { assert, it } from "@effect/vitest"
+import { DiscordService } from "../src/index.vibe"
+
+it.effect("connector sends refuse too many attachments and blank thread names without calling Discord", () => effect {
+  const service = new DiscordService()
+  let fetches = 0
+  const fakeClient = {
+    channels: {
+      fetch: async (_id: string) => {
+        fetches += 1
+        return { isSendable: () => true, threads: { create: async (opts: { name: string }) => ({ id: "900000000000000001", name: opts.name }) } }
+      },
+    },
+  }
+  service.pool.set(service.getDefaultAccountId(), {
+    accountId: service.getDefaultAccountId(),
+    account: {} as never,
+    client: fakeClient as never,
+    settings: {} as never,
+    dynamicChannelIds: new Set(),
+    clientReadyPromise: null,
+    loginFailed: false,
+    connected: true,
+    epoch: 0,
+  } as never)
+  const attachments = Array.from({ length: 11 }, (_, index) => ({ id: `att-${index}`, url: "https://example.invalid/file.png", title: "file.png", source: "discord" }))
+  const sent = try promise(() => service.sendConnectorMessage({ channelId: "800000000000000001", text: "hi", attachments }))
+  assert.isFalse(sent.ok)
+  assert.deepEqual(sent.messageIds, [])
+  const thread = try promise(() => service.createConnectorThread({ channelId: "800000000000000001", name: "   " }))
+  assert.isNull(thread)
+  assert.strictEqual(fetches, 0)
+})

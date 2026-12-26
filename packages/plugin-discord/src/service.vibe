@@ -900,6 +900,9 @@ export class DiscordService extends Service {
     readonly attachments?: readonly Media[]
     readonly replyToMessageId?: string
   }): Promise<{ readonly ok: boolean; readonly messageIds: readonly string[]; readonly error?: string }> {
+    if ((params.attachments ?? []).length > MAX_ATTACHMENTS_PER_MESSAGE) {
+      return { ok: false, messageIds: [], error: "Discord accepts at most ten attachments per message." }
+    }
     const client = this.getClient(params.accountId)
     if (!client) return { ok: false, messageIds: [], error: "Discord client is not connected." }
     const channel = await client.channels.fetch(params.channelId).catch(() => null)
@@ -1021,6 +1024,7 @@ export class DiscordService extends Service {
     readonly messageId?: string
     readonly accountId?: string
   }): Promise<{ readonly id: string; readonly name: string } | null> {
+    if (params.name.trim() === "") return null
     const client = this.getClient(params.accountId)
     if (!client) return null
     const ch = await client.channels.fetch(params.channelId).catch(() => null)
