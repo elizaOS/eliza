@@ -1,0 +1,91 @@
+// spec/cloud/services/google/mailRead.md, "Story: Read my mail through the grant I chose"
+import { assert, describe, it } from "@effect/vitest"
+import { compareMailIdentity, compareMailTriage } from "../src/google-read.vibe"
+
+type Card = {
+  readonly triageScore: number
+  readonly receivedAt: string
+  readonly id: string
+  readonly threadId: string
+  readonly subject: string
+  readonly from: string
+  readonly snippet: string
+}
+
+const mail = (id: string, over: Partial<Card> = {}): Card => ({
+  triageScore: 5,
+  receivedAt: "2026-12-24T01:00:00.000Z",
+  id,
+  threadId: `thread-${id}`,
+  subject: `Subject ${id}`,
+  from: `${id}@example.org`,
+  snippet: `Snippet ${id}`,
+  ...over,
+})
+
+function permutations<T>(items: readonly T[]): T[][] {
+  if (items.length < 2) return [[...items]]
+  return items.flatMap((item, index) =>
+    permutations([...items.slice(0, index), ...items.slice(index + 1)]).map((rest) => [item, ...rest]))
+}
+
+describe("Inbox mail triage order", () => {
+  it("orders equally scored, same-millisecond mail by exact identity, not listing order", () => {
+    const tied = ["m-delta", "m-alpha", "m-charlie", "m-bravo", "m-echo"].map((id) => mail(id))
+    const urgent = mail("m-urgent", { triageScore: 9 })
+    const expected = ["m-urgent", "m-alpha", "m-bravo", "m-charlie", "m-delta", "m-echo"]
+    const orders = permutations([...tied, urgent])
+    assert.strictEqual(orders.length, 720)
+    for (const order of orders) {
+      const sorted = [...order].sort(compareMailTriage).map((card) => card.id)
+      assert.deepStrictEqual(sorted, expected)
+      assert.deepStrictEqual(sorted.slice(0, 2), expected.slice(0, 2))
+      assert.deepStrictEqual(sorted.slice(0, 5), expected.slice(0, 5))
+    }
+  })
+
+  it("keeps score and recency ahead of identity in both directions", () => {
+    const highScore = mail("m-zzz", { triageScore: 6 })
+    const lowScore = mail("m-aaa", { triageScore: 1 })
+    assert.isTrue(compareMailTriage(highScore, lowScore) < 0)
+    assert.isTrue(compareMailTriage(lowScore, highScore) > 0)
+    const newer = mail("m-zzz", { receivedAt: "2026-12-24T02:00:00.000Z" })
+    const older = mail("m-aaa")
+    assert.isTrue(compareMailTriage(newer, older) < 0)
+    assert.isTrue(compareMailTriage(older, newer) > 0)
+  })
+
+  it("breaks collator-equal identity fields by their exact text", () => {
+    const plain = mail("m-same", { subject: "K plan" })
+    const kelvin = mail("m-same", { subject: "\u212A plan" })
+    assert.strictEqual("K plan".localeCompare("\u212A plan"), 0)
+    assert.isTrue(compareMailTriage(plain, kelvin) < 0)
+    assert.isTrue(compareMailTriage(kelvin, plain) > 0)
+    assert.isTrue(compareMailIdentity(plain, kelvin) < 0)
+    assert.isTrue(compareMailIdentity(kelvin, plain) > 0)
+  })
+
+  it("ranks unreadable scores and dates below readable ones, then by identity", () => {
+    const dated = mail("m-zzz")
+    const undated = mail("m-aaa", { receivedAt: "not-a-date" })
+    assert.isTrue(compareMailTriage(dated, undated) < 0)
+    assert.isTrue(compareMailTriage(undated, dated) > 0)
+    const alsoUndated = mail("m-bbb", { receivedAt: "also-not-a-date" })
+    assert.isTrue(compareMailTriage(undated, alsoUndated) < 0)
+    assert.isTrue(compareMailTriage(alsoUndated, undated) > 0)
+    const scored = mail("m-zzz", { triageScore: 1 })
+    const unscored = mail("m-aaa", { triageScore: Number.NaN })
+    assert.isTrue(compareMailTriage(scored, unscored) < 0)
+    assert.isTrue(compareMailTriage(unscored, scored) > 0)
+  })
+
+  it("reads offset spellings of one instant as one instant, then by exact identity", () => {
+    const zulu = mail("m-same")
+    const offset = mail("m-same", { receivedAt: "2026-12-24T08:00:00.000+07:00" })
+    assert.strictEqual(Date.parse(zulu.receivedAt), Date.parse(offset.receivedAt))
+    assert.isTrue(compareMailTriage(zulu, offset) < 0)
+    assert.isTrue(compareMailTriage(offset, zulu) > 0)
+    assert.strictEqual(compareMailTriage(mail("m-x"), mail("m-x")), 0)
+    assert.strictEqual(compareMailIdentity(mail("m-x"), mail("m-x")), 0)
+  })
+})

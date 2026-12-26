@@ -132,10 +132,47 @@ export function mailListCount(list: MailList, raw: string | null): number | null
   return count.tag === "CountAccepted" ? count.accepted : null
 }
 
-type RankedMail = { readonly triageScore: number; readonly receivedAt: string }
+type RankedMail = {
+  readonly triageScore: number
+  readonly receivedAt: string
+  readonly id: string
+  readonly threadId: string
+  readonly subject: string
+  readonly from: string
+  readonly snippet: string
+}
 
+const exactMailTextOrder = (left: string, right: string): number => left < right ? -1 : left > right ? 1 : 0
+const mailTextOrder = (left: string, right: string): number => left.localeCompare(right) || exactMailTextOrder(left, right)
+
+/** Total order over a mail card's own facts, so equal-ranked inbox lists never follow listing order. */
+export function compareMailIdentity(left: RankedMail, right: RankedMail): number {
+  return mailTextOrder(left.id, right.id)
+    || mailTextOrder(left.threadId, right.threadId)
+    || mailTextOrder(left.subject, right.subject)
+    || mailTextOrder(left.from, right.from)
+    || mailTextOrder(left.snippet, right.snippet)
+    || exactMailTextOrder(left.receivedAt, right.receivedAt)
+}
+
+/**
+ * Inbox triage order: score, then newest received instant, then exact mail
+ * identity. An unreadable score or date ranks below every readable one, and
+ * equally scored mail received in the same millisecond (bulk sends, imports)
+ * keeps one order however Gmail listed the page.
+ */
 export function compareMailTriage(left: RankedMail, right: RankedMail): number {
-  return right.triageScore - left.triageScore || Date.parse(right.receivedAt) - Date.parse(left.receivedAt)
+  const leftScored = Number.isFinite(left.triageScore)
+  const rightScored = Number.isFinite(right.triageScore)
+  if (leftScored && rightScored && left.triageScore !== right.triageScore) return right.triageScore - left.triageScore
+  if (leftScored !== rightScored) return leftScored ? -1 : 1
+  const leftMs = Date.parse(left.receivedAt)
+  const rightMs = Date.parse(right.receivedAt)
+  const leftDated = Number.isFinite(leftMs)
+  const rightDated = Number.isFinite(rightMs)
+  if (leftDated && rightDated && leftMs !== rightMs) return rightMs - leftMs
+  if (leftDated !== rightDated) return leftDated ? -1 : 1
+  return compareMailIdentity(left, right)
 }
 
 effect function mailCard(message: MailMessage, selfEmail: string) {
