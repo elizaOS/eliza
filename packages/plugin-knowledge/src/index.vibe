@@ -83,8 +83,12 @@ export function createKnowledgePlugin(): KnowledgePlugin {
   let activeRuntime: IAgentRuntime | undefined
   async function resolveService(): Promise<KnowledgeRouteService | undefined> {
     if (activeRuntime === undefined) return undefined
-    const found = serviceOf(activeRuntime, knowledgeServiceKey)
-    return found === null ? undefined : found
+    try {
+      const found = serviceOf(activeRuntime, knowledgeServiceKey)
+      return found === null ? undefined : found
+    } catch {
+      return undefined
+    }
   }
   return {
     name: "@elizaos/plugin-knowledge",

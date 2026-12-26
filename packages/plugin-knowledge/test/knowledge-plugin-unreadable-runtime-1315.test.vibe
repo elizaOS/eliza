@@ -1,0 +1,14 @@
+// spec/knowledge/index.md, "Story: Expose knowledge search, management, and context through the agent runtime"
+import { assert, it } from "@effect/vitest"
+import { createKnowledgePlugin } from "../src/index.vibe"
+
+it("a runtime that cannot answer reads as no knowledge service", async () => {
+  const input = { principalId: "owner", parameters: new Map(), query: new Map(), body: undefined }
+  const plugin = createKnowledgePlugin()
+  await plugin.init?.({} as never, { getService: () => { throw new Error("down") } } as never)
+  const route = plugin.routes[0] ?? assert.fail("the knowledge plugin names a first route")
+  assert.strictEqual((await route.handler(input)).status, 503)
+  const fresh = createKnowledgePlugin()
+  const freshRoute = fresh.routes[0] ?? assert.fail("the knowledge plugin names a first route")
+  assert.strictEqual((await freshRoute.handler(input)).status, 503)
+})
