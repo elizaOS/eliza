@@ -127,3 +127,25 @@ it.effect('Preview a perspective correction and replace my page only by adoption
   assert.equal((try stale.state()).hasText, true)
   assert.equal(replaced.length, 1)
 })
+
+it.effect('A Keep whose store fails resolves as unknown and can be retried (spec/files/scan/review.md, "A captured page reaches Photos only by explicit Keep")', effect () => {
+  const image = try page(60, 40)
+  let calls = 0
+  const document = try createScanDocument({
+    first: image,
+    native: true,
+    keepPort: effect () => {
+      calls += 1
+      if (calls === 1) throw new Error("store down")
+      return { status: "saved" as const, message: "Saved" }
+    },
+  })
+  try document.openKeep("SourceUnsaved")
+  assert.equal((try document.snapshot()).controls.keep, true)
+  const failed = try document.keep(image)
+  assert.equal(failed?.status, "unknown")
+  assert.equal((try document.snapshot()).controls.keep, true)
+  const retried = try document.keep(image)
+  assert.equal(retried?.status, "saved")
+  assert.equal(calls, 2)
+})
