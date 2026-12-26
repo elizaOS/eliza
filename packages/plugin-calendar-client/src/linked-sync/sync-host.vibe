@@ -69,6 +69,10 @@ export interface CalendarSyncLocalSource {
   readonly deviceEnabled?: boolean
 }
 
+export function boundedCalendarLocalChangeDelay(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 export interface CalendarSyncHostOptions {
   prepare(signal: AbortSignal, request: { readonly interactive: boolean }): Promise<CalendarSyncPrepared>
   readonly settings: CalendarSyncSettingsStore
@@ -392,7 +396,7 @@ export effect function createCalendarSyncHost(options: CalendarSyncHostOptions) 
     }
     if (pendingTimer !== undefined) try Fiber.interrupt(pendingTimer)
     pendingTimer = fork.detached (effect {
-      try sleep(Duration.millis(options.localChangeDelayMs ?? 400))
+      try sleep(Duration.millis(boundedCalendarLocalChangeDelay(options.localChangeDelayMs, 400)))
       if (!running && enabled && options.foreground()) map(syncPass(), () => undefined) catch () => undefined
     })
   }
