@@ -21,12 +21,15 @@ import { profile, type TestProfile } from "./testing/profile.ts";
 
 export { invalidateCheckInputs, parsePnpmWorkspacePackages, shellQuote, workspaceGlobs, workspaceMemberDirs, writeWhole, type WorkspaceGlobs };
 
+/** Quote an executable path for a Windows command line; undefined when it holds shell metacharacters. */
+export function quoteWindowsCommandBin(binPath: string): string | undefined {
+  if (/["%&^]/.test(binPath)) return undefined;
+  return /\s/.test(binPath) ? `"${binPath.replace(/(\\+)$/, "$1$1")}"` : binPath;
+}
+
 /** Quote an executable path for a shell command on the current platform; undefined on Windows when it holds shell metacharacters. */
 export function quoteCommandBin(binPath: string): string | undefined {
-  if (process.platform === "win32") {
-    if (/["%&^]/.test(binPath)) return undefined;
-    return /\s/.test(binPath) ? `"${binPath}"` : binPath;
-  }
+  if (process.platform === "win32") return quoteWindowsCommandBin(binPath);
   return shellQuote(binPath);
 }
 
