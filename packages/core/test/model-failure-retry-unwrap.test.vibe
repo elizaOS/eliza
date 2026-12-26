@@ -1,0 +1,60 @@
+// spec/core/models.md, "A failure is eligible only as a refused connection, a busy or failing provider or a spent retry budget, and never for speech"
+import { assert, it } from "@effect/vitest"
+import {
+  isAuthError,
+  isInsufficientCreditsError,
+  isModelProviderFallbackError,
+  isRateLimitError,
+} from "../src/security/model-failure.vibe"
+
+it.effect("model-failure classifiers unwrap retry wrappers and plain error payloads", effect () => {
+  const retryRateLimit = Object.assign(new Error("Failed after 3 attempts"), {
+    lastError: new Error("rate limit exceeded"),
+  })
+  const retryErrorsArrayTransient = {
+    errors: [new Error("initial"), new Error("socket hang up")],
+  }
+  const retryNestedTransient = {
+    lastError: {
+      errors: [new Error("503 service unavailable")],
+    },
+  }
+  const retryAuth = Object.assign(new Error("Failed after 2 attempts"), {
+    lastError: new Error("Invalid API key"),
+  })
+  const plainCredits = {
+    error: { message: "You have insufficient credits on this account" },
+  }
+  const plainRateLimit = {
+    error: { message: "Too many requests, please slow down" },
+  }
+  const cyclic: { lastError?: unknown; message: string } = {
+    message: "socket hang up",
+  }
+  cyclic.lastError = cyclic
+  const clientBadRequest = Object.assign(new Error("socket hang up"), {
+    statusCode: 400,
+  })
+
+  assert.deepStrictEqual({
+    retryRateLimit: isRateLimitError(retryRateLimit),
+    retryRateLimitFailover: isModelProviderFallbackError(retryRateLimit),
+    plainRateLimit: isRateLimitError(plainRateLimit),
+    retryErrorsArrayFailover: isModelProviderFallbackError(retryErrorsArrayTransient),
+    retryNestedFailover: isModelProviderFallbackError(retryNestedTransient),
+    retryAuth: isAuthError(retryAuth),
+    plainCredits: isInsufficientCreditsError(plainCredits),
+    cyclicFailover: isModelProviderFallbackError(cyclic),
+    clientBadRequestNoFailover: isModelProviderFallbackError(clientBadRequest),
+  }, {
+    retryRateLimit: true,
+    retryRateLimitFailover: true,
+    plainRateLimit: true,
+    retryErrorsArrayFailover: true,
+    retryNestedFailover: true,
+    retryAuth: true,
+    plainCredits: true,
+    cyclicFailover: true,
+    clientBadRequestNoFailover: false,
+  })
+})
