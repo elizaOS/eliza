@@ -108,3 +108,25 @@ it(`An earlier message is read with its local date and minute, its year when tha
     ],
   })
 })
+
+it('A literal history search returns a bounded set of matches, preferring messages outside the current view (spec/core/context.md, "Story: Keep a long conversation within reach on a host with no reviewer")', () => {
+  const candidates: Row[] = Array.from({ length: 8 }, (_, index) => ({
+    id: `m${index}`,
+    fromUser: index % 2 === 0,
+    text: `Locker note ${index}.`,
+  }))
+  const allOutside = searchHistory(candidates, "locker", () => false)
+  assert.deepStrictEqual(
+    { matches: allOutside.matches.map(({ id }) => id), byWords: allOutside.byWords },
+    { matches: ["m3", "m4", "m5", "m6", "m7"], byWords: false },
+  )
+  const newestInView = searchHistory(
+    candidates,
+    "locker",
+    (source) => ["m5", "m6", "m7"].includes(source.id),
+  )
+  assert.deepStrictEqual(
+    newestInView.matches.map(({ id }) => id),
+    ["m0", "m1", "m2", "m3", "m4"],
+  )
+})
