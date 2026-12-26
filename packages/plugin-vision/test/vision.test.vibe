@@ -307,6 +307,44 @@ describe('Name and track an observed subject with current evidence (spec/vision/
     }
   })
 
+  it('reads a vision mode however its letter case names it (spec/vision/index.md, "Story: Control which of my visual sources the assistant can use")', async () => {
+    const runtime = new AgentRuntime({
+      enableAutonomy: false,
+      logLevel: "fatal",
+      settings: { VISION_MODE: "BOTH", VISION_CAMERA_INPUT: "0" },
+    })
+    runtime.registerDatabaseAdapter({ createLogs: async () => undefined } as never)
+    const protection = new ProtectionStub()
+    const originalGetService = runtime.getService.bind(runtime)
+    runtime.getService = (<T extends Service>(name: string): T | null =>
+      name === "screen-capture-protection" ? (protection as unknown as T) : originalGetService<T>(name)) as typeof runtime.getService
+    const service = await VisionService.start(runtime, {
+      screenAvailable: true,
+      captureProvider: async (_source, _camera, ocr) => ({
+        dataUrl: SAMPLE_DATA_URL,
+        width: 1280,
+        height: 720,
+        controlTable: ocr ? SAMPLE_TSV : "",
+      }),
+    })
+    try {
+      const screenRead = await service.observe("ScreenSource", "ReadControls", false)
+      assert.strictEqual(screenRead.text, "Submit Order")
+      assert.strictEqual((await service.state()).mode, "CameraAndScreen")
+      runtime.setSetting("VISION_MODE", "Camera")
+      const cameraStill = await service.observe("CameraSource", "CameraStill", false)
+      assert.strictEqual(cameraStill.image, SAMPLE_DATA_URL)
+      assert.strictEqual((await service.state()).mode, "CameraOnly")
+      runtime.setSetting("VISION_MODE", "banana")
+      const refused = await service.observe("CameraSource", "CameraStill", false).catch((err: unknown) => err)
+      assert.ok(refused instanceof VisionRefused)
+      assert.strictEqual((await service.state()).mode, "VisionOff")
+    } finally {
+      await service.stop()
+      await runtime.stop()
+    }
+  })
+
   it('resolves macOS, Linux, and Windows screen and camera capture commands including DirectShow dshow (spec/vision/index.md, "VISION captures a still, reads the screen or describes a scene")', async () => {
     const macScreen = resolveCaptureCommand("darwin", "ScreenSource", "0", "/tmp/a.png")
     assert.strictEqual(macScreen.bin, "/usr/sbin/screencapture")
