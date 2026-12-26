@@ -1,0 +1,14 @@
+// spec/cloud/services/speech.md, "Story: Speak a reply as audio"
+import { assert, describe, it } from "@effect/vitest"
+import { Schema } from "effect"
+import { SynthesisBody } from "../src/index.vibe"
+
+describe("Batch speech normalization", () => {
+  it.live("A synthesis accepts every normalization the spec names (spec/cloud/services/speech.md, \"Story: Speak a reply as audio\")", () => Effect.try(() => {
+    const decode = Schema.decodeUnknownOption(SynthesisBody)
+    for (const applyTextNormalization of ["auto", "on", "off"]) {
+      assert.equal(JSON.stringify(Option.getOrUndefined(decode({ text: "Hello there", applyTextNormalization }))), JSON.stringify({ text: "Hello there", applyTextNormalization }))
+    }
+    assert.equal(Option.getOrUndefined(decode({ text: "Hello there", applyTextNormalization: "sometimes" })), undefined)
+  }))
+})

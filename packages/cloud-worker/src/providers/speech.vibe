@@ -26,7 +26,7 @@ export interface Synthesis {
   readonly modelId: string
   readonly format: "mp3" | "wav"
   readonly speed: number
-  readonly applyTextNormalization: "auto" | "off"
+  readonly applyTextNormalization: "auto" | "on" | "off"
 }
 
 export interface Alignment {
