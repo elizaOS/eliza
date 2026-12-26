@@ -1172,10 +1172,8 @@ export class TeamsCaptionRouter {
     if (trimmedSpeaker !== this.lastCaptionSpeaker) {
       this.lastFlushedTextLength = 0
       const cutoff = nowMs - this.lookbackMs
-      while (this.queue.length > 0 && (this.queue[0]?.timestamp ?? cutoff) < cutoff) {
-        this.queue.shift()
-      }
       const previous = this.lastCaptionSpeaker
+      this.flushQueuedBefore(cutoff, previous)
       this.flushQueueTo(trimmedSpeaker)
       if (previous) this.sink.flushSpeaker(previous)
       this.lastCaptionSpeaker = trimmedSpeaker
@@ -1195,9 +1193,7 @@ export class TeamsCaptionRouter {
       if (this.voiceFallbackSpeaker !== name) {
         const previous = this.voiceFallbackSpeaker
         const cutoff = this.now() - this.lookbackMs
-        while (this.queue.length > 0 && (this.queue[0]?.timestamp ?? cutoff) < cutoff) {
-          this.queue.shift()
-        }
+        this.flushQueuedBefore(cutoff, previous)
         if (previous) this.sink.flushSpeaker(previous)
         this.voiceFallbackSpeaker = name
       }
@@ -1217,6 +1213,20 @@ export class TeamsCaptionRouter {
     } else {
       this.queue.length = 0
     }
+  }
+
+  private flushQueuedBefore(cutoff: number, speaker: string | null): void {
+    const queued: QueuedChunk[] = []
+    while (this.queue.length > 0 && (this.queue[0]?.timestamp ?? cutoff) < cutoff) {
+      const entry = this.queue.shift()
+      if (entry) queued.push(entry)
+    }
+    if (speaker === null || queued.length === 0) return
+    if (!this.namedSpeakers.has(speaker)) {
+      this.namedSpeakers.add(speaker)
+      this.sink.setSpeakerName(speaker, speaker)
+    }
+    for (const entry of queued) this.sink.pushSpeakerAudio(speaker, entry.data)
   }
 
   private flushQueueTo(speaker: string): void {

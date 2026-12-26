@@ -1150,4 +1150,27 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
       try Effect.tryPromise(() => service.stop())
     },
   )
+
+  it.effect('A late Teams caption keeps the previous speaker queued audio with that speaker (spec/meetings/streams.md, "Story: Buffer per-speaker audio with LocalAgreement confirmation, hard-cap flushes, and generation isolation")', () =>
+    effect {
+      const routed: string[] = []
+      let nowMs = 5000
+      const router = new TeamsCaptionRouter({
+        botName: "Eliza Bot",
+        sink: {
+          pushSpeakerAudio: (speaker) => routed.push(speaker),
+          setSpeakerName: () => undefined,
+          flushSpeaker: () => undefined,
+          participantJoined: () => undefined,
+          participantLeft: () => undefined,
+        },
+        now: () => nowMs,
+      })
+      router.onCaption("Alice", "Starting the quarterly sync now")
+      router.onAudioChunk(new Float32Array([0.5]), 5100)
+      nowMs = 9000
+      router.onCaption("Bob", "Thanks Alice, moving to the budget")
+      try Effect.try(() => assert.deepStrictEqual(routed, ["Alice"]))
+    },
+  )
 })
