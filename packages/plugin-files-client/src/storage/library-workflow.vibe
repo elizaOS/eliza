@@ -68,7 +68,7 @@ export effect function saveWorkflowAttachment(input: MailAttachment & { readonly
   const name = validName(input.name)
   const reviewed = try mapError(reviewMailAttachment(input), (failure) => refused("invalid", failure.message))
   const bytes = decodeBase64(input.dataBase64)
-  if (name === undefined || bytes === undefined) throw refused("invalid", "Choose a valid file name.")
+  if (name === undefined || name.startsWith(".") || bytes === undefined) throw refused("invalid", "Choose a valid file name.")
   const fingerprint = JSON.stringify([name, input.mimeType, reviewed.sha256])
   const library = try LibraryStore
   const now = try Clock.currentTimeMillis
@@ -142,11 +142,11 @@ export effect function importLibraryFolder(folderName: string, files: readonly I
   const rows: LibraryRow[] = [top]
   const folders = new Map<string, string>([["", top.id]])
   const places = new Set<string>()
-  let namesValid = name !== undefined
+  let namesValid = name !== undefined && !name.startsWith(".")
   let duplicateEntry = false
   for (const file of files) {
     const parts = file.path.split("/").map((part) => validName(part))
-    if (parts.some((part) => part === undefined)) {
+    if (parts.some((part) => part === undefined || part.startsWith("."))) {
       namesValid = false
       continue
     }

@@ -420,7 +420,7 @@ export effect function importLibraryFile(folderPath: string, file: { readonly na
   const library = try LibraryStore
   const name = validName(file.name)
   const at = visiblePath(folderPath, true)
-  if (name === undefined || at === undefined) throw refused("invalid", "Choose a valid file name.")
+  if (name === undefined || name.startsWith(".") || at === undefined) throw refused("invalid", "Choose a valid file name.")
   const all = try mapError(library.rows(), (failure) => refused("unavailable", failure.message))
   const folderId = folderIdAt(all, at)
   if (folderId === undefined) throw refused("missing", "Choose a folder.")
