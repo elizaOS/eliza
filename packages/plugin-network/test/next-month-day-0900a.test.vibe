@@ -1,0 +1,22 @@
+import { assert, describe, it } from "@effect/vitest"
+import { isoEpochDay, statedNetworkWindow } from "../src/dates.vibe"
+
+const stated = (text: string, today: string) => {
+  const window = statedNetworkWindow(text, isoEpochDay(today))
+  return [text, window.begins < 0 ? null : new Date(window.begins * 86_400_000).toISOString().slice(0, 10), window.ends < 0 ? null : new Date(window.ends * 86_400_000).toISOString().slice(0, 10)]
+}
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+describe(`Network next-month day (spec/network/index.md, "A stated weekday or day of the month is read on the member's own calendar")`, () => {
+  it.effect(`reads a day placed in next month before the day itself, however it is worded (spec/network/index.md, "A stated weekday or day of the month is read on the member's own calendar")`, effect () => {
+    const texts = ["I'm in Lisbon until next month on the 14th", "I'm in Lisbon until next month, the 14th", "I'm in Lisbon until next month 14th", "I'm in Lisbon until next month's 14th", "I'm away from next month on the 20th until next month on the 25th", "I'm in Lisbon until next month on the 31st"]
+    try equal(texts.map((text) => stated(text, "2026-10-14")), [
+      ["I'm in Lisbon until next month on the 14th", null, "2026-11-14"],
+      ["I'm in Lisbon until next month, the 14th", null, "2026-11-14"],
+      ["I'm in Lisbon until next month 14th", null, "2026-11-14"],
+      ["I'm in Lisbon until next month's 14th", null, "2026-11-14"],
+      ["I'm away from next month on the 20th until next month on the 25th", "2026-11-20", "2026-11-25"],
+      ["I'm in Lisbon until next month on the 31st", null, null],
+    ])
+  })
+})
