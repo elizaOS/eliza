@@ -1,0 +1,17 @@
+// spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits"
+import { assert, it } from "@effect/vitest"
+import { readProviderOptions } from "../src/provider-options.vibe"
+
+it("keeps provider options whose array carries an explicit undefined element", () => {
+  const copied = readProviderOptions({
+    anthropic: {
+      effort: "high",
+      cacheBreakpoints: [undefined, { segmentIndex: 1, ttl: "long" }],
+    },
+  })
+  assert.strictEqual(copied?.anthropic?.effort, "high")
+  const breakpoints = copied?.anthropic?.cacheBreakpoints
+  assert.strictEqual(breakpoints?.length, 2)
+  assert.strictEqual(breakpoints?.[0], undefined)
+  assert.deepStrictEqual(breakpoints?.[1], { segmentIndex: 1, ttl: "long" })
+})

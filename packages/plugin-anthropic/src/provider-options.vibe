@@ -133,6 +133,10 @@ effect function readProviderOptionValue(
           if (!("value" in descriptor)) {
             try failUnbounded({ accessor: true, side: "array", index })
           }
+          if (descriptor.value === undefined) {
+            out[index] = undefined as unknown as ProviderOptionValue
+            continue
+          }
           const nested = try readProviderOptionValue(descriptor.value, depth + 1, ctx, true)
           if (nested === undefined) return undefined
           out[index] = nested
