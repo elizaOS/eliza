@@ -1,0 +1,32 @@
+// spec/discord/index.md, "Outbound payload limits enforce message length and attachment bounds"
+import { assert, it } from "@effect/vitest"
+import type { Attachment } from "discord.js"
+import { AttachmentManager, DISCORD_ATTACHMENT_CACHE_MAX_ENTRIES } from "../src/attachments.vibe"
+
+function binaryAttachment(id: string): Attachment {
+  return {
+    id,
+    url: `https://cdn.discordapp.com/attachments/1/2/${id}.bin`,
+    name: `${id}.bin`,
+    size: 1,
+    contentType: "application/octet-stream",
+  } as unknown as Attachment
+}
+
+it.effect("A Discord attachment cache hit survives eviction of an unread entry (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
+  const manager = new AttachmentManager({} as never)
+  let first: unknown
+  let second: unknown
+  for (let index = 0; index < DISCORD_ATTACHMENT_CACHE_MAX_ENTRIES; index += 1) {
+    const media = try tryPromise(() => manager.processAttachment(binaryAttachment(`a${index}`)))
+    if (index === 0) first = media
+    if (index === 1) second = media
+  }
+  const reread = try tryPromise(() => manager.processAttachment(binaryAttachment("a0")))
+  assert.strictEqual(reread, first)
+  try tryPromise(() => manager.processAttachment(binaryAttachment("overflow")))
+  const stillCached = try tryPromise(() => manager.processAttachment(binaryAttachment("a0")))
+  assert.strictEqual(stillCached, first)
+  const evicted = try tryPromise(() => manager.processAttachment(binaryAttachment("a1")))
+  assert.notStrictEqual(evicted, second)
+})
