@@ -44,9 +44,28 @@ export function openChoice(runtime: IAgentRuntime, message: Memory, choice: Plac
   openQuestions(runtime).set(conversationOf(message), { choice, askedBy: message.id, answeredBy: undefined })
 }
 
+const placeWordExpansions: Readonly<Record<string, string>> = {
+  ste: "sainte", mt: "mount", ave: "avenue", blvd: "boulevard", rd: "road", ln: "lane",
+  pl: "place", sq: "square", ter: "terrace", cir: "circle", hwy: "highway", pkwy: "parkway",
+  fwy: "freeway", trl: "trail", aly: "alley",
+  "1st": "first", "2nd": "second", "3rd": "third", "4th": "fourth", "5th": "fifth",
+  "6th": "sixth", "7th": "seventh", "8th": "eighth", "9th": "ninth", "10th": "tenth",
+  "11th": "eleventh", "12th": "twelfth", "13th": "thirteenth", "14th": "fourteenth", "15th": "fifteenth",
+  "16th": "sixteenth", "17th": "seventeenth", "18th": "eighteenth", "19th": "nineteenth", "20th": "twentieth",
+  "21st": "twenty first", "22nd": "twenty second", "23rd": "twenty third", "24th": "twenty fourth",
+  "25th": "twenty fifth", "26th": "twenty sixth", "27th": "twenty seventh", "28th": "twenty eighth",
+  "29th": "twenty ninth", "30th": "thirtieth", "31st": "thirty first",
+}
+
 export function placeKey(value: string): string {
-  return value.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/&/g, " and ").replace(/['’`]/g, "")
-    .replace(/[^\p{L}\p{N}]+/gu, " ").trim().replace(/^the\s+/u, "")
+  const words = value.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/&/g, " and ").replace(/['’`]/g, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ").trim().replace(/^the\s+/u, "").split(" ").filter((word) => word !== "")
+  return words.map((word, index) => {
+    if (word === "st") return index === 0 ? "saint" : index === words.length - 1 ? "street" : word
+    if (word === "ft") return index === 0 ? "fort" : word
+    if (word === "dr") return index === words.length - 1 && words.length > 1 ? "drive" : word
+    return placeWordExpansions[word] ?? word
+  }).join(" ")
 }
 
 function turnOf(question: OpenQuestion, message: Memory): ChoiceTurn {
