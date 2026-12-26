@@ -11,6 +11,10 @@ module node {
 
   export function fileExtension(name: string): string {
     const suffixes = name.toLowerCase().split(".").slice(1)
+    // A trailing numeric version does not change the payload kind:
+    // embed.gguf.1 is still a weight and addon.node.2 is still an addon,
+    // just as libggml.so.1.2 is still a shared library.
+    while (suffixes.length > 1 && /^\d+$/.test(suffixes.at(-1) ?? "")) suffixes.pop()
     const library = suffixes.lastIndexOf(sharedLibraryExtension)
     if (library >= 0 && suffixes.slice(library + 1).every((suffix) => /^\d+$/.test(suffix))) return sharedLibraryExtension
     return suffixes.at(-1) ?? ""
