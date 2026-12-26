@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { selectorWritten } from "../browser/src/task-bindings.mjs"
+
+it("No target selector renders as nothing", () => {
+  assert.isFalse(selectorWritten("\u200b"))
+  assert.isFalse(selectorWritten("\u2060"))
+  assert.isFalse(selectorWritten("\u00ad"))
+  assert.isFalse(selectorWritten("  "))
+  assert.isTrue(selectorWritten("#send"))
+  assert.isFalse(selectorWritten("\u2800"))
+  assert.isFalse(selectorWritten("\u3164"))
+  assert.isFalse(selectorWritten("\ufe0f"))
+  assert.isFalse(selectorWritten("\u0301"))
+  assert.isFalse(selectorWritten("\u115f"))
+  assert.isFalse(selectorWritten("\uffa0"))
+})
