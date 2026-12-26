@@ -676,11 +676,12 @@ it.effect('A goal checks in on its cadence, a dismissed check-in stays gone, an 
       try changeGoal({ op: "create", title: "Run a half marathon", cadence: "none" }, "g6"),
       try changeGoal({ op: "create", title: "Run a marathon", cadence: "none" }, "g7"),
       try changeGoal({ op: "create", title: " run a MARATHON ", cadence: "none" }, "g8"),
+      try changeGoal({ op: "create", title: "Run  a   marathon", cadence: "none" }, "g8b"),
       try changeGoal({ op: "update", target: "Run a half marathon", status: "archived" }, "g9"),
       try changeGoal({ op: "create", title: "Run a half marathon", cadence: "none" }, "g10"),
     ]
     const ambiguous: ActionResult = try changeGoal({ op: "update", target: "run a half marathon", status: "paused" }, "g11")
-    try equal([...saved, ambiguous].map(outcomeOf).map(({ success, outcome }) => [success, outcome ?? null]), [[true, null], [true, null], [true, "existing"], [true, null], [true, null], [false, "ambiguous"]])
+    try equal([...saved, ambiguous].map(outcomeOf).map(({ success, outcome }) => [success, outcome ?? null]), [[true, null], [true, null], [true, "existing"], [true, "existing"], [true, null], [true, null], [false, "ambiguous"]])
     const candidates = ambiguous.data?.candidates
     const halfMarathons = (try listGoals()).filter(({ record }) => record.title === "Run a half marathon").map(({ record }) => record.goalId)
     try equal(candidates, halfMarathons)
