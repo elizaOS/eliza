@@ -1,0 +1,89 @@
+// spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"
+import { assert, it } from "@effect/vitest"
+
+module node {
+  import {
+    AgentRuntime, ModelType, stringToUuid,
+    type Action, type DecisionResult, type IDatabaseAdapter, type Memory, type UUID,
+  } from "@elizaos/core"
+  import { configurePlannerProfile } from "../src/index.vibe"
+  import { classifyPreTurn } from "../src/conversation/decision-router.vibe"
+
+  function makeAction(name: string, description: string): Action {
+    return {
+      name,
+      description,
+      validate: async () => true,
+      handler: async () => ({ success: true, text: `${name} ok` }),
+    }
+  }
+
+  export async function runDecisionRouterHardeningTest() {
+    const adapter = { createLogs: async () => {} } as unknown as IDatabaseAdapter
+    const runtime = new AgentRuntime({ character: { name: "Alpha", bio: [] }, adapter })
+    configurePlannerProfile(runtime, {
+      coreTools: ["CORE_TIMER"],
+      decisionRouting: { enabled: true },
+    })
+    runtime.registerModel(ModelType.DECISION, async (): Promise<DecisionResult> => ({
+      provider: "test",
+      model: "test-decision",
+      latencyMs: 1,
+      usage: { inputTokens: 1, outputTokens: 0 },
+      answers: {
+        turn_route: { type: "choice", choice: "other_app_action", confidence: 0.9, probabilities: { other_app_action: 0.9 } },
+        model_tier: { type: "choice", choice: "standard_large", confidence: 0.9, probabilities: { standard_large: 0.9 } },
+        primary_domain: {
+          type: "choice",
+          choice: "drive",
+          confidence: 0.8,
+          probabilities: {
+            drive: 99,
+            calendar: -5,
+            notes: Number.NaN,
+          },
+        },
+        secondary_domain: {
+          type: "choice",
+          choice: "none",
+          confidence: 0.9,
+          probabilities: { none: 0.9 },
+        },
+      },
+    }), "test")
+
+    const actions = [
+      makeAction("CONSTRUCTOR_BUILD", "Construct a project artifact."),
+      makeAction("DRIVE_LIST_FILES", "List files in Google Drive."),
+      makeAction("CALENDAR_LIST", "List calendar events."),
+      makeAction("NOTES_LIST", "List notes."),
+    ]
+    const message: Memory & { readonly id: UUID } = {
+      id: stringToUuid("decision-hardening-msg") as UUID,
+      entityId: stringToUuid("owner-entity") as UUID,
+      agentId: runtime.agentId,
+      roomId: stringToUuid("owner-room") as UUID,
+      content: { text: "list my drive files and check constructor build", source: "device" },
+    }
+    return classifyPreTurn({
+      runtime,
+      message,
+      actions,
+      callerRoles: ["OWNER"],
+      config: { enabled: true },
+    })
+  }
+}
+import { runDecisionRouterHardeningTest } from node
+
+it.effect("classifyPreTurn ignores inherited Object.prototype properties and clamps out-of-range or NaN domain probabilities", effect () => {
+  const decision = try Effect.promise(() => runDecisionRouterHardeningTest())
+  try Effect.try(() => {
+    assert.isDefined(decision)
+    assert.isTrue(decision!.usedDecisionModel)
+    assert.strictEqual(decision!.domainScores["constructor"], 0)
+    assert.strictEqual(decision!.domainScores["drive"], 1)
+    assert.strictEqual(decision!.domainScores["calendar"], 0)
+    assert.strictEqual(decision!.domainScores["notes"], 0)
+  })
+})
