@@ -58,11 +58,44 @@ export interface IntegrationTelemetrySpan {
   failure: (args?: IntegrationSpanFailureArgs) => void
 }
 
+// eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+export function integrationText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function integrationValue(value: unknown, seen: WeakSet<object> = new WeakSet()): unknown {
+  if (typeof value === "string") return integrationText(value)
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return null
+    seen.add(value)
+    try { return value.map((item) => integrationValue(item, seen)) } finally { seen.delete(value) }
+  }
+  if (typeof value === "object" && value !== null) {
+    if (seen.has(value)) return null
+    seen.add(value)
+    try {
+      const plain: Record<string, unknown> = {}
+      for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+        const normalized = integrationText(key)
+        // Exact spelling wins over a decorated twin, in either order.
+        if (key !== normalized && Object.prototype.hasOwnProperty.call(plain, normalized)) continue
+        Object.defineProperty(plain, normalized, { value: integrationValue(item, seen), enumerable: true, writable: true, configurable: true })
+      }
+      return plain
+    } finally { seen.delete(value) }
+  }
+  return value
+}
+
+export function integrationName(value: unknown): string {
+  return typeof value === "string" ? integrationText(value) : ""
+}
+
 const EVENT_PREFIX = "[integration]"
 
 function sanitizeToken(value: string | undefined): string | undefined {
   if (!value) return undefined
-  const lower = value.toLowerCase()
+  const lower = integrationText(value).toLowerCase()
   let normalized = ""
   let pendingUnderscore = false
   for (let index = 0; index < lower.length; index++) {
@@ -85,10 +118,10 @@ function sanitizeToken(value: string | undefined): string | undefined {
 
 function inferErrorKind(error: unknown): string | undefined {
   if (error instanceof Error) {
-    const message = error.message.toLowerCase()
+    const message = integrationText(error.message).toLowerCase()
     if (
-      error.name === "AbortError"
-      || error.name === "TimeoutError"
+      integrationText(error.name) === "AbortError"
+      || integrationText(error.name) === "TimeoutError"
       || message.includes("timeout")
       || message.includes("timed out")
     ) {
@@ -102,13 +135,13 @@ function inferErrorKind(error: unknown): string | undefined {
 export const defaultIntegrationSeverityPolicy: IntegrationSeverityPolicy = (
   event,
 ) => {
-  if (event.outcome === "success") return "info"
+  if (integrationName(event.outcome) === "success") return "info"
   if (
-    (event.boundary === "assistant"
-      && (event.errorKind === "runtime_unavailable"
-        || event.errorKind === "assistant_storage_unavailable"
-        || event.errorKind === "assistant_auth_invalid"))
-    || (event.boundary === "marketplace" && event.errorKind === "timeout")
+    (integrationName(event.boundary) === "assistant"
+      && (integrationName(event.errorKind) === "runtime_unavailable"
+        || integrationName(event.errorKind) === "assistant_storage_unavailable"
+        || integrationName(event.errorKind) === "assistant_auth_invalid"))
+    || (integrationName(event.boundary) === "marketplace" && integrationName(event.errorKind) === "timeout")
   ) {
     return "info"
   }
@@ -133,9 +166,9 @@ export function createIntegrationTelemetrySpan(
     settled = true
     const event: IntegrationObservabilityEvent = {
       schema: "integration_boundary_v1",
-      boundary: meta.boundary,
-      operation: meta.operation,
-      outcome,
+      boundary: integrationText(meta.boundary) as IntegrationBoundary,
+      operation: integrationText(meta.operation),
+      outcome: integrationText(outcome) as IntegrationOutcome,
       durationMs: Math.max(0, now() - startedAt),
     }
     if (typeof meta.timeoutMs === "number") event.timeoutMs = meta.timeoutMs
@@ -147,7 +180,10 @@ export function createIntegrationTelemetrySpan(
       event.errorKind = sanitizeToken(failure?.errorKind) ?? inferErrorKind(failure?.error)
     }
     const line = `${EVENT_PREFIX} ${JSON.stringify(event)}`
-    sink[severityForEvent(event)](line)
+    // A custom policy returning an unknown severity falls back to info
+    // instead of throwing at emit time on a missing sink key.
+    const severity = integrationText(severityForEvent(event))
+    sink[severity === "warn" ? "warn" : "info"](line)
   }
 
   return {
