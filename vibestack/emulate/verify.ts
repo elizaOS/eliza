@@ -212,6 +212,7 @@ export function extractShape(value: unknown, options?: ExtractShapeOptions): Sha
   const ignore = new Set((options?.ignoreKeys ?? []).map((k) => k.toLowerCase()));
   const stripVolatileKeys = options?.stripVolatileKeys ?? true;
 
+  const ancestors = new Set<object>();
   const visit = (val: unknown, key?: string): ShapeNode => {
     if (val === null || val === undefined) return { kind: "null" };
     if (typeof val === "boolean") return { kind: "boolean" };
@@ -223,22 +224,34 @@ export function extractShape(value: unknown, options?: ExtractShapeOptions): Sha
       return volatile ? { kind: "string", volatile } : { kind: "string" };
     }
     if (Array.isArray(val)) {
+      if (ancestors.has(val)) return { kind: "unknown" };
       if (val.length === 0) return { kind: "array", item: { kind: "unknown" }, empty: true };
-      let merged: ShapeNode = visit(val[0]);
-      for (let i = 1; i < val.length; i += 1) {
-        merged = mergeShapes(merged, visit(val[i]));
+      ancestors.add(val);
+      try {
+        let merged: ShapeNode = visit(val[0]);
+        for (let i = 1; i < val.length; i += 1) {
+          merged = mergeShapes(merged, visit(val[i]));
+        }
+        return { kind: "array", item: merged };
+      } finally {
+        ancestors.delete(val);
       }
-      return { kind: "array", item: merged };
     }
     if (typeof val === "object") {
-      const fields: Record<string, ShapeNode> = {};
-      for (const fieldKey of Object.keys(val as Record<string, unknown>).sort()) {
-        const lower = fieldKey.toLowerCase();
-        if (ignore.has(lower)) continue;
-        if (stripVolatileKeys && DEFAULT_VOLATILE_KEYS.has(lower)) continue;
-        fields[fieldKey] = visit((val as Record<string, unknown>)[fieldKey], fieldKey);
+      if (ancestors.has(val)) return { kind: "unknown" };
+      ancestors.add(val);
+      try {
+        const fields: Record<string, ShapeNode> = {};
+        for (const fieldKey of Object.keys(val as Record<string, unknown>).sort()) {
+          const lower = fieldKey.toLowerCase();
+          if (ignore.has(lower)) continue;
+          if (stripVolatileKeys && DEFAULT_VOLATILE_KEYS.has(lower)) continue;
+          fields[fieldKey] = visit((val as Record<string, unknown>)[fieldKey], fieldKey);
+        }
+        return { kind: "object", fields };
+      } finally {
+        ancestors.delete(val);
       }
-      return { kind: "object", fields };
     }
     return { kind: "unknown" };
   };
