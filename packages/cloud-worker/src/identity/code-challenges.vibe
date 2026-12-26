@@ -11,7 +11,7 @@ import { Deployment } from "@elizaos/cloud"
 import { deliverMail } from "../providers/mail.vibe"
 import { deliverSms } from "../providers/sms.vibe"
 import { s256 } from "../shared/credential-crypto.vibe"
-import { admitAll, admitCheck, perWindow, type LimitCheck } from "../shared/rate-limit.vibe"
+import { admitAll, admitAllWithBudget, perWindow, type LimitCheck } from "../shared/rate-limit.vibe"
 import { keyedDigest, newId, sameText } from "../shared/sealing.vibe"
 import { loadRow, stepRow, type Columns, type MachineRows } from "../store/rows.vibe"
 import { Store, toText, type Tx } from "../store/connection.vibe"
@@ -133,13 +133,6 @@ function sendChecks(request: SendRequest, digest: string): ReadonlyArray<LimitCh
   return sendLimits(request.method).map((rule) => ({ subject: rule.name === sendPerDestination.name ? digest : request.address, rule }))
 }
 
-effect function admitSmsBudget(hourlyBudget: number): void!Refused!Store {
-  admitCheck({ subject: "deployment", rule: perWindow(smsSendBudget.name, hourlyBudget, smsSendBudget.windowMs) }) catch effect (failure) => {
-    const wait = failure.refusal.wait
-    throw failure.refusal.code === "RateLimited" && wait.tag === "RetryAt" ? new Refused({ refusal: smsBudgetRefusal(wait.retryAtMs) }) : failure
-  }
-}
-
 effect function deliverCode(destination: string, code: string, due: Extract<ChallengeEffect, { tag: "DeliverCode" }>, now: number) {
   const text = `Your code is ${code}. It expires in ${Math.round((due.expiresAt - now) / 60_000)} minutes. Do not share it.`
   if (due.method === "PhoneSignIn") try deliverSms({ to: destination, text })
@@ -152,8 +145,12 @@ effect function sendCode(request: SendRequest) {
   const countryAllowed = smsCountries.some((prefix) => request.destination.startsWith(prefix))
   if (!sendAllowed(request.method, request.purpose, countryAllowed)) throw refused("InvalidRequest")
   const digest = try keyedDigest(request.destination)
-  try admitAll(sendChecks(request, digest))
-  if (request.method === "PhoneSignIn") try admitSmsBudget(smsHourlyBudget)
+  const checks = sendChecks(request, digest)
+  if (request.method === "PhoneSignIn") {
+    try admitAllWithBudget(checks, { subject: "deployment", rule: perWindow(smsSendBudget.name, smsHourlyBudget, smsSendBudget.windowMs) }, smsBudgetRefusal)
+  } else {
+    try admitAll(checks)
+  }
   const key = newId()
   const code = newCode()
   const codeDigest = try keyedDigest(`${key}:${code}`)
