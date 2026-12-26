@@ -54,7 +54,13 @@ effect function recordSemanticStage(
   stage: RecordedStage,
 ): void!Foreign {
   try foreignSync(() => {
-    void inner.recordStage(trajectoryId, stage).catch((error: unknown) => runDetached(reportStageFailure(
+    let persisted: Promise<void>
+    try {
+      persisted = Promise.resolve(inner.recordStage(trajectoryId, stage))
+    } catch (error) {
+      persisted = Promise.reject(error)
+    }
+    void persisted.catch((error: unknown) => runDetached(reportStageFailure(
       runtime,
       "TrajectorySemanticStageSink.persistStage",
       "[TrajectoryRecorder] failed to persist stage file",

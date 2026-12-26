@@ -1,0 +1,30 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { runWithTrajectoryContext } from "../src/trajectory-context.vibe"
+import { withSemanticStageFanOut } from "../src/runtime/trajectory-semantic-stage-sink.vibe"
+
+it("mirrors and reports a semantic stage whose inner recorder throws synchronously (spec/core/execution.md, \"Story: Settle an action before publishing its callback\")", async () => {
+  const mirrored: string[] = []
+  const reported: string[] = []
+  const inner = {
+    startTrajectory: () => "t1",
+    recordStage: () => { throw new Error("disk full") },
+    endTrajectory: async () => {},
+    load: async () => null,
+    list: async () => [],
+  }
+  const runtime = {
+    getService: (key: string) => key === "trajectories"
+      ? { logSemanticStage: ({ stepId }: { stepId: string }) => mirrored.push(stepId) }
+      : null,
+    reportError: (scope: string) => reported.push(scope),
+    logger: { warn: () => {} },
+  }
+  const fanOut = withSemanticStageFanOut(inner as never, runtime as never)
+  await runWithTrajectoryContext({ trajectoryStepId: "step-1" }, () =>
+    fanOut.recordStage("t1", { kind: "llm_call" } as never))
+  await Promise.resolve()
+  await Promise.resolve()
+  assert.deepStrictEqual(mirrored, ["step-1"])
+  assert.deepStrictEqual(reported, ["TrajectorySemanticStageSink.persistStage"])
+})
