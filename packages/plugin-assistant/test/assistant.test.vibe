@@ -19,7 +19,7 @@ import { answerReminder, checkOriginalMessage, createReminder, deliverReminder, 
 import type { ReminderDue } from "../src/requests.schema.vibe"
 import { Calendar, CalendarUnavailable, Model, Scheduler, issueReminderPresentation, onAgent, writeRecord } from "../src/host.vibe"
 import { deliverEscalation, escalationKind } from "../src/escalation.vibe"
-import { changeRoutine, createRoutine, deleteRoutine, deliverRoutine, deliverRoutineNudge, listRoutines, routineKind, routineNudgeKind, routineRoutes, updateRoutine } from "../src/routines.vibe"
+import { changeRoutine, createRoutine, deleteRoutine, deliverRoutine, deliverRoutineNudge, listRoutines, routineKind, routineNudgeKind, routineRoutes, seedStarter, updateRoutine } from "../src/routines.vibe"
 import { ownerCalendarZone, ownerClockAt, ownerFacts, recordTravel, stateOwnerZone } from "../src/timezone.vibe"
 import { normalizeClockTimeZone } from "../src/clock.vibe"
 import { changeTodos, currentTodos } from "../src/todos.vibe"
@@ -1939,5 +1939,19 @@ it.effect('Stale evaluator evidence prepares an audit and retires affected reduc
     const blank = try issueReminderPresentation("", "Reminder: Check passport", "Reminder")
     try equal([staged.kind, committed.kind, reconciled.kind, retiredIds, issued?.title, issued?.chatText, mismatch, blank],
       ["kept", "kept", "kept", [turn.id], "Reminder", "Check passport — reply done", undefined, undefined])
+  }
+})
+
+it.effect('A starter routine seeds only for a named template, never for an inherited object member, and an unknown template consumes no offer (spec/assistant/routines.md, "A starter routine is created at most once for each template")', effect () => {
+  const seen = ports()
+  provide portsLayer(seen) {
+    const unknown = try seedStarter("nope")
+    const inherited = try seedStarter("constructor")
+    const proto = try seedStarter("__proto__")
+    const seeded = try seedStarter("brush-teeth")
+    const again = try seedStarter("brush-teeth")
+    const titles = (try listRoutines()).map((routine) => routine.title)
+    try equal({ unknown, inherited, proto, seeded: seeded?.routine?.title, again, titles },
+      { unknown: undefined, inherited: undefined, proto: undefined, seeded: "Brush teeth", again: undefined, titles: ["Brush teeth"] })
   }
 })
