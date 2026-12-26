@@ -31,6 +31,8 @@ public class TalkModePlugin: CAPPlugin, CAPBridgedPlugin {
     // MARK: - State
 
     private var enabled = false
+    private var startGeneration = 0
+    private var audioFramesGeneration = 0
     private var state: String = "idle"
     private var statusText: String = "Off"
 
@@ -115,14 +117,24 @@ public class TalkModePlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
 
+        startGeneration += 1
+        let generation = startGeneration
         Task { @MainActor in
             let micOk = await self.requestMicrophonePermission()
+            guard generation == self.startGeneration else {
+                call.resolve(["started": false, "error": "Start superseded by stop"])
+                return
+            }
             guard micOk else {
                 call.resolve(["started": false, "error": "Microphone permission denied"])
                 return
             }
 
             let speechOk = await self.requestSpeechPermission()
+            guard generation == self.startGeneration else {
+                call.resolve(["started": false, "error": "Start superseded by stop"])
+                return
+            }
             guard speechOk else {
                 call.resolve(["started": false, "error": "Speech recognition permission denied"])
                 return
@@ -143,6 +155,8 @@ public class TalkModePlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func stop(_ call: CAPPluginCall) {
+        startGeneration += 1
+        audioFramesGeneration += 1
         enabled = false
         stopAudioFramesInternal(resumeStt: false)
         stopRecognition()
@@ -247,8 +261,14 @@ public class TalkModePlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
 
+        audioFramesGeneration += 1
+        let generation = audioFramesGeneration
         Task { @MainActor in
             let micOk = await self.requestMicrophonePermission()
+            guard generation == self.audioFramesGeneration else {
+                call.resolve(["started": false, "error": "Start superseded by stop"])
+                return
+            }
             guard micOk else {
                 call.resolve(["started": false, "error": "Microphone permission denied"])
                 return
@@ -282,6 +302,7 @@ public class TalkModePlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func stopAudioFrames(_ call: CAPPluginCall) {
+        audioFramesGeneration += 1
         stopAudioFramesInternal(resumeStt: true)
         call.resolve()
     }
