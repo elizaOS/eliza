@@ -78,7 +78,7 @@ function titledRow(id: string, url: string, title: unknown, privateTab: boolean)
 function visitTimes(record: unknown): VisitTime[] {
   const times = field(record, "visitTimes")
   if (typeof times !== "object" || times === null || Array.isArray(times)) return []
-  return Object.entries(times as Readonly<Record<string, unknown>>).flatMap(([visited, millis]) => typeof millis === "number" && Number.isSafeInteger(millis) ? [{ visited, millis }] : [])
+  return Object.entries(times as Readonly<Record<string, unknown>>).flatMap(([visited, millis]) => typeof millis === "number" && Number.isSafeInteger(millis) && millis > 0 ? [{ visited, millis }] : [])
 }
 
 function timed(hrefs: readonly string[], times: VisitTime[]): { readonly visitTimes?: VisitTimes } {

@@ -1,0 +1,13 @@
+// spec/os/browser/tabHost/storage.md, "A visit time is kept only for a kept history address, as a positive whole number of milliseconds"
+import { assert, it } from "@effect/vitest"
+import { normalizeBrowsing } from "../../src/bridges/browsing-session.vibe"
+
+it.live("no visit time is kept that is not a positive whole moment", () => effect {
+  const address = "https://example.com/"
+  for (const millis of [-5, 0, 1.5]) {
+    const saved = normalizeBrowsing({ tabs: [], history: [address], cur: "", visitTimes: { [address]: millis } })
+    assert.strictEqual(saved.visitTimes?.[address], undefined)
+  }
+  const kept = normalizeBrowsing({ tabs: [], history: [address], cur: "", visitTimes: { [address]: 1_700_000_010_000 } })
+  assert.strictEqual(kept.visitTimes?.[address], 1_700_000_010_000)
+})
