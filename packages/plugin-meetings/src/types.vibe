@@ -145,7 +145,8 @@ export class SpecMachineTracker<S, E> {
   stepMachine(key: string, event: E): { readonly accepted: boolean; readonly state: S } {
     const current = this.getState(key)
     const allowed = this.isEnabled(current, event)
-    const next = allowed ? this.applyStep(current, event) : current
+    if (!allowed) return { accepted: false, state: current }
+    const next = this.applyStep(current, event)
     if (!this.states.has(key) && this.states.size >= this.maxEntries) {
       const oldest = this.states.keys().next().value
       if (oldest !== undefined) this.states.delete(oldest)

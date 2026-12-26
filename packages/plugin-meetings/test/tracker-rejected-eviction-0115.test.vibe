@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { SpecMachineTracker } from "../src/types.vibe"
+
+it("a refused step for an untracked key evicts no tracked state", () => {
+  const tracker = new SpecMachineTracker<number, boolean>(0, (_state, event) => event, (state) => state + 1, 1)
+  assert.deepStrictEqual(tracker.stepMachine("a", true), { accepted: true, state: 1 })
+  assert.deepStrictEqual(tracker.stepMachine("b", false), { accepted: false, state: 0 })
+  assert.strictEqual(tracker.getState("a"), 1)
+  assert.strictEqual(tracker.size(), 1)
+})
