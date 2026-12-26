@@ -901,6 +901,7 @@ module mtproto {
         const kept = cacheOf(c)
         const target = peerOf(chat)
         const cursor = readCursor(cursorText)
+        if (cursor !== undefined && keyOf(cursor.peer) !== chat) throw new tl.RpcError(400, "CURSOR_INVALID")
         const size = pageSize(limit)
         const [page, [dialog]] = await Promise.all([c.getHistory(target, { limit: size + 1, offset: { id: cursor?.id ?? 0, date: cursor?.offset ?? 0 } }), c.getPeerDialogs([target])])
         const slice = page.slice(0, size)
@@ -916,6 +917,7 @@ module mtproto {
         const c = signed()
         const kept = cacheOf(c)
         const cursor = readCursor(cursorText)
+        if (chat !== "" && cursor !== undefined && keyOf(cursor.peer) !== chat) throw new tl.RpcError(400, "CURSOR_INVALID")
         const size = pageSize(limit)
         const page = chat !== ""
           ? await c.searchMessages({ chatId: peerOf(chat), query: text, limit: size, ...(cursor === undefined ? {} : { offset: cursor.id }) })

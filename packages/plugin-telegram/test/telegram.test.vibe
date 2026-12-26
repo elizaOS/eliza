@@ -283,6 +283,7 @@ it.live('Sign in with a code and the two-factor password, browse and read, send 
     const newest = await run(phone.history("user:2001", undefined, 2))
     const older = await run(phone.history("user:2001", newest.cursor, 2))
     assert.deepStrictEqual([newest.messages.map((m) => m.id), older.messages.map((m) => m.id), older.cursor], [[109, 102], [101], ""])
+    assert.strictEqual(await refusal(phone.history("chat:3001", newest.cursor, 2)), 400)
 
     fake.setPhoto("user:2002", 908, photo)
     assert.strictEqual(await run(phone.chatPhoto("user:2002", "908")), undefined)
