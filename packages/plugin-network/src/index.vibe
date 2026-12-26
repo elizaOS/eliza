@@ -89,6 +89,16 @@ export effect function postNetwork(options: NetworkServiceOptions, path: "/inter
 function units(text: string): number[] { return Array.from({ length: text.length }, (_, index) => text.charCodeAt(index)) }
 function isoDay(value: number): string | null { return value < 0 ? null : new Date(value * 86400000).toISOString() }
 function given(value: MaybeText): string | undefined { return value.tag === "SomeText" ? value.given : undefined }
+
+// Canonicalisation, deliberately: invisible/format characters anywhere in
+// the id are deleted, so two stored ids differing only by such characters
+// relay to the same item, and an all-invisible id relays as no item (null
+// at the call site). Visible characters, interior whitespace included, are
+// untouched; only the ends are trimmed.
+export function relayItemId(value: MaybeText): string {
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  return given(value)?.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim() ?? ""
+}
 function cue(text: string): AvailabilityCue {
   if (/\b(?:travel(?:ing|ling)?|out of town|away)\b/i.test(text)) return "TravelCue"
   if (/\b(?:pause|stop matching|take a break)\b/i.test(text)) return "PauseCue"
@@ -150,7 +160,7 @@ export function createNetworkEdgePlugin(options: { readonly service: NetworkServ
 
   effect function relay(input: NetworkRelayInput, by: typeof From.host) {
     if (host.singlePlayer) return failed("Relays are unavailable for this Network account.")
-    const itemId = given(input.itemId)?.trim() ?? ""
+    const itemId = relayItemId(input.itemId)
     const relays = try journal()
     const dispatched = try relays.requestRelay(itemId, by)
     const receipt = try Schema.decodeUnknownEffect(RelayReceipt)(try postNetwork(options.service, "/internal/relay", turn.messageId, { ...bound, itemId: itemId === "" ? null : itemId, text: host.text }))
