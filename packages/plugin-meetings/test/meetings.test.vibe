@@ -555,6 +555,29 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
             res.end(audioBytes)
             return
           }
+          if (url.startsWith("/past_meetings/555/participants")) {
+            res.writeHead(200, { "content-type": "application/json" })
+            res.end(JSON.stringify({ participants: [{ id: "u1", name: "Alice" }] }))
+            return
+          }
+          if (url === "/past_meetings/555") {
+            res.writeHead(200, { "content-type": "application/json" })
+            res.end(JSON.stringify({ id: "555", uuid: "uuid-555", topic: "Expired Transcript" }))
+            return
+          }
+          if (url === "/meetings/555/recordings") {
+            res.writeHead(200, { "content-type": "application/json" })
+            res.end(
+              JSON.stringify({
+                id: "555",
+                recording_files: [
+                  { id: "f-vtt-expired", file_type: "TRANSCRIPT", file_extension: "VTT", recording_type: "audio_transcript" },
+                  { id: "f-audio", file_type: "M4A", file_extension: "M4A", recording_type: "audio_only", download_url: `${baseUrl}/files/audio.m4a` },
+                ],
+              }),
+            )
+            return
+          }
           res.writeHead(404)
           res.end("not found")
         }),
@@ -607,6 +630,21 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
           }
         })
         try Effect.try(() => assert.ok(tooBigErr instanceof ZoomCloudImportError && tooBigErr.code === "max_bytes"))
+
+        const expiredTranscript = try Effect.tryPromise(() =>
+          importZoomCloudMeeting({
+            meetingId: "555",
+            accessToken: "tok-secret-123",
+            apiBaseUrl: server.baseUrl,
+            fetchImpl: loopbackFetch,
+            stateDir,
+          }),
+        )
+        try Effect.try(() => {
+          assert.strictEqual(expiredTranscript.artifact.transcriptSpans.length, 0)
+          assert.ok(expiredTranscript.warnings.includes("expired_media_url:f-vtt-expired"))
+          assert.ok(expiredTranscript.warnings.includes("transcript_unavailable"))
+        })
 
         const cues = parseWebVtt(vttBody)
         try Effect.try(() => assert.strictEqual(cues.length, 2))
