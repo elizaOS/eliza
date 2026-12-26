@@ -216,9 +216,17 @@ const PROVIDER_CONTEXT_MAP: Record<string, AgentContext[]> = {
 function normalizeContexts(
   contexts: AgentContext[] | undefined,
 ): AgentContext[] {
-  return Array.isArray(contexts)
-    ? contexts.filter((context): context is AgentContext => Boolean(context))
-    : []
+  if (!Array.isArray(contexts)) return []
+  const seen = new Set<AgentContext>()
+  const normalized: AgentContext[] = []
+  for (const context of contexts) {
+    if (typeof context !== "string") continue
+    const trimmed = context.trim() as AgentContext
+    if (trimmed.length === 0 || seen.has(trimmed)) continue
+    seen.add(trimmed)
+    normalized.push(trimmed)
+  }
+  return normalized
 }
 
 export function resolveActionContexts(action: Action): AgentContext[] {
