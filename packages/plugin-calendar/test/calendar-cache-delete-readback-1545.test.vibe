@@ -1,0 +1,25 @@
+// spec/calendar/mutationLedger.md, "A restart quarantines an executing claim instead of retrying it"
+import { assert, it } from "@effect/vitest"
+import { cacheKeyValueStore, type CalendarCache } from "../src/plugin/runtime-store.vibe"
+
+it.effect("removing a calendar entry the cache refuses to delete keeps it indexed and reports the refusal (spec/calendar/mutationLedger.md, \"A restart quarantines an executing claim instead of retrying it\")", effect () => {
+  const rows = new Map<string, unknown>()
+  let refuseDelete = false
+  const cache: CalendarCache = {
+    getCache: <T>(key: string) => Promise.resolve(rows.get(key) as T | undefined),
+    setCache: <T>(key: string, value: T) => Promise.resolve(rows.set(key, value) !== undefined),
+    deleteCache: (key: string) => Promise.resolve(refuseDelete ? false : rows.delete(key)),
+  }
+  const store = try cacheKeyValueStore(cache)
+  try store.set("claim", "executing")
+  refuseDelete = true
+  const refused = store.remove("claim") catch () => "refused"
+  assert.strictEqual(refused, "refused")
+  assert.strictEqual(try store.get("claim"), "executing")
+  assert.deepStrictEqual(try store.keys, ["claim"])
+  refuseDelete = false
+  try store.remove("claim")
+  assert.strictEqual(try store.get("claim"), undefined)
+  assert.deepStrictEqual(try store.keys, [])
+  try store.remove("claim")
+})

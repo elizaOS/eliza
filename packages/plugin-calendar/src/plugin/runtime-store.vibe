@@ -49,13 +49,23 @@ export effect function cacheKeyValueStore(cache: CalendarCache) {
   effect function remove(key: string) {
     try serialize(effect {
       try call("remove", key, () => cache.deleteCache(prefix + key))
+      if ((try get(key)) !== undefined) {
+        throw new KeyValueStore.KeyValueStoreError({ message: "The calendar cache did not keep remove", method: "remove", key })
+      }
       try setIndex((try index()).filter((other) => other !== key))
     })
   }
 
   const clear = serialize(effect {
-    for (const key of try index()) try call("clear", key, () => cache.deleteCache(prefix + key))
-    try setIndex([])
+    const remaining: string[] = []
+    for (const key of try index()) {
+      try call("clear", key, () => cache.deleteCache(prefix + key))
+      if ((try get(key)) !== undefined) remaining.push(key)
+    }
+    try setIndex(remaining)
+    if (remaining.length > 0) {
+      throw new KeyValueStore.KeyValueStoreError({ message: "The calendar cache did not keep clear", method: "clear", key: remaining[0] })
+    }
   })
 
   return KeyValueStore.makeStringOnly({ get, set, remove, clear, size: map(index(), (keys) => keys.length), keys: index() })
