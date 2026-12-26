@@ -102,6 +102,9 @@ export function indexEntries(entries: RegistryEntry[]): LoadedRegistry {
   const byNpmName = new Map<string, RegistryEntry>()
 
   for (const entry of entries) {
+    if (byId.has(entry.id)) {
+      throw new RegistryValidationError(entry.id, `duplicate id "${entry.id}" — every registry entry must have a unique id`)
+    }
     byId.set(entry.id, entry)
     byKind.get(entry.kind)?.push(entry)
 
