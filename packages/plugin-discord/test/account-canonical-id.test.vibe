@@ -1,0 +1,51 @@
+// spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"
+import { assert, it } from "@effect/vitest"
+import { listDiscordAccountIds, listEnabledDiscordAccounts, resolveDiscordAccount } from "../src/accounts.vibe"
+
+function runtimeWithAccounts(accounts: Record<string, unknown>, settings: Record<string, string> = {}) {
+  return {
+    character: { settings: { discord: { accounts } } },
+    getSetting: (key: string) => settings[key],
+    getSecret: () => undefined,
+  } as never
+}
+
+it('A Discord account configured under a non-canonical key still connects (spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them")', () => {
+  const runtime = runtimeWithAccounts({
+    Work: { token: "work-token", name: "Work bot", dm: { policy: "disabled" } },
+  })
+  assert.include(listDiscordAccountIds(runtime), "work")
+  const account = resolveDiscordAccount(runtime, "work")
+  assert.strictEqual(account.accountId, "work")
+  assert.isTrue(account.enabled)
+  assert.strictEqual(account.token, "work-token")
+  assert.strictEqual(account.name, "Work bot")
+  assert.strictEqual(account.config.dm?.policy, "disabled")
+  assert.deepStrictEqual(listEnabledDiscordAccounts(runtime).map((acc) => acc.accountId), ["work"])
+})
+
+it('Conflicting spellings of one Discord account id fail closed instead of picking a token (spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them")', () => {
+  const runtime = runtimeWithAccounts({
+    Work: { token: "first-token", enabled: false },
+    work: { token: "second-token" },
+  })
+  const account = resolveDiscordAccount(runtime, "work")
+  assert.isFalse(account.enabled)
+  assert.strictEqual(account.token, "")
+  assert.strictEqual(account.tokenSource, "none")
+})
+
+it('Conflicting spellings stay disabled even with a pool token for the id (spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them")', () => {
+  const runtime = runtimeWithAccounts(
+    {
+      Work: { enabled: false },
+      work: { token: "second-token" },
+    },
+    { DISCORD_BOT_TOKENS: JSON.stringify({ work: "pool-token" }) },
+  )
+  const account = resolveDiscordAccount(runtime, "work")
+  assert.isFalse(account.enabled)
+  assert.strictEqual(account.token, "")
+  assert.strictEqual(account.tokenSource, "none")
+  assert.deepStrictEqual(listEnabledDiscordAccounts(runtime), [])
+})

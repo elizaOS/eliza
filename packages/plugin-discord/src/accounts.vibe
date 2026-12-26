@@ -128,6 +128,19 @@ function readTokenPoolSetting(runtime: IAgentRuntime): Readonly<Record<string, s
   return result
 }
 
+function accountConfigFor(
+  multi: DiscordMultiAccountConfig,
+  normalizedId: string,
+): { config: DiscordAccountConfig | undefined; ambiguous: boolean } {
+  const matches = Object.entries(multi.accounts ?? {}).filter(
+    ([key]) => normalizeAccountId(key) === normalizedId,
+  )
+  return {
+    config: matches.length === 1 ? matches[0]?.[1] : undefined,
+    ambiguous: matches.length > 1,
+  }
+}
+
 function toSecretDiscordToken(raw: string): Redacted.Redacted<SecretDiscordToken> {
   return Redacted.make(Schema.decodeUnknownSync(Schemas.SecretDiscordToken)(raw))
 }
@@ -138,7 +151,8 @@ export function resolveDiscordToken(
 ): DiscordTokenResolution {
   const normalizedId = normalizeAccountId(accountId)
   const multi = getMultiAccountConfig(runtime)
-  const accountCfg = multi.accounts?.[normalizedId]
+  const { config: accountCfg, ambiguous } = accountConfigFor(multi, normalizedId)
+  if (ambiguous) return { token: "", source: "none" }
   const accountToken = normalizeDiscordToken(accountCfg?.token)
   if (accountToken) return { token: accountToken, secretToken: toSecretDiscordToken(accountToken), source: "config" }
 
@@ -191,16 +205,17 @@ export function resolveDiscordAccount(
 ): ResolvedDiscordAccount {
   const normalizedId = normalizeAccountId(accountId)
   const multi = getMultiAccountConfig(runtime)
-  const perAccount = multi.accounts?.[normalizedId]
+  const { config: perAccount, ambiguous } = accountConfigFor(multi, normalizedId)
   const mergedConfig: DiscordAccountConfig = {
     ...multi,
     ...(perAccount ?? {}),
+    ...(ambiguous ? { enabled: false } : {}),
     dm: { ...(multi.dm ?? {}), ...(perAccount?.dm ?? {}) },
     guilds: { ...(multi.guilds ?? {}), ...(perAccount?.guilds ?? {}) },
     actions: { ...(multi.actions ?? {}), ...(perAccount?.actions ?? {}) },
   }
   const tokenRes = resolveDiscordToken(runtime, normalizedId)
-  const enabled = mergedConfig.enabled !== false && (tokenRes.token.length > 0 || tokenRes.secretToken !== undefined)
+  const enabled = !ambiguous && mergedConfig.enabled !== false && (tokenRes.token.length > 0 || tokenRes.secretToken !== undefined)
   return {
     accountId: normalizedId,
     enabled,
