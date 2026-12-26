@@ -523,7 +523,9 @@ export function workflowClient(request: WorkflowRequest, options: WorkflowClient
     return try parsePhoneWorkflowCatalog(try request(path("phone", "catalog"), undefined))
   }
 
-  effect function verifyPhoneValidation(value: unknown, spec: PhoneWorkflowSpec, catalog: PhoneWorkflowCatalog) {
+  effect function verifyPhoneValidation(value: unknown, specInput: PhoneWorkflowSpec, catalogInput: PhoneWorkflowCatalog) {
+    const spec = structuredClone(specInput)
+    const catalog = structuredClone(catalogInput)
     const p = try obj(value)
     const canonical = try normalize(p.spec)
     if (JSON.stringify(canonical) !== JSON.stringify(spec) || p.specDigest !== (try workflowSpecDigest(spec)) || p.compilerRevision !== catalog.compilerRevision
@@ -531,7 +533,11 @@ export function workflowClient(request: WorkflowRequest, options: WorkflowClient
     return { spec: canonical, specDigest: p.specDigest as string }
   }
 
-  effect function generatePhone(prompt: string, catalog: PhoneWorkflowCatalog, operations: readonly string[], existingInput?: PhoneWorkflowSpec, device?: PhoneDeviceTarget) {
+  effect function generatePhone(prompt: string, catalogInput: PhoneWorkflowCatalog, operationsInput: readonly string[], existingSpec?: PhoneWorkflowSpec, deviceInput?: PhoneDeviceTarget) {
+    const catalog = structuredClone(catalogInput)
+    const operations = [...operationsInput]
+    const existingInput = existingSpec === undefined ? undefined : structuredClone(existingSpec)
+    const device = deviceInput === undefined ? undefined : structuredClone(deviceInput)
     if (catalog.generationProtocol !== 1) return try invalid("Typed generation is unavailable on this agent")
     if (prompt.trim() === "" || prompt.length > 4000 || prompt.includes("\0")) return try invalid("Describe the workflow in 1–4000 characters")
     const existing = existingInput === undefined ? undefined : try normalize(existingInput)
@@ -562,12 +568,17 @@ export function workflowClient(request: WorkflowRequest, options: WorkflowClient
     return (try verifyPhoneValidation(response, spec, catalog)).spec
   }
 
-  effect function validatePhone(spec: PhoneWorkflowSpec, catalog: PhoneWorkflowCatalog) {
+  effect function validatePhone(specInput: PhoneWorkflowSpec, catalogInput: PhoneWorkflowCatalog) {
+    const spec = structuredClone(specInput)
+    const catalog = structuredClone(catalogInput)
     const body = { spec, catalogRevision: catalog.catalogRevision, compilerRevision: catalog.compilerRevision }
     return try verifyPhoneValidation(try request(path("phone", "validate"), body), spec, catalog)
   }
 
-  effect function savePhone(spec: PhoneWorkflowSpec, catalog: PhoneWorkflowCatalog, expected: PhoneWorkflowSaveExpectation) {
+  effect function savePhone(specInput: PhoneWorkflowSpec, catalogInput: PhoneWorkflowCatalog, expectedInput: PhoneWorkflowSaveExpectation) {
+    const spec = structuredClone(specInput)
+    const catalog = structuredClone(catalogInput)
+    const expected = structuredClone(expectedInput)
     const target = expected.workflowId === undefined ? path("phone", "workflows") : path("workflows", expected.workflowId, "phone-spec")
     const body = {
       spec, catalogRevision: catalog.catalogRevision, compilerRevision: catalog.compilerRevision, mutationId: expected.mutationId,
@@ -582,19 +593,23 @@ export function workflowClient(request: WorkflowRequest, options: WorkflowClient
     return try parsePhoneWorkflowSaveReceipt((try obj(response)).receipt, expected)
   }
 
-  effect function phoneSaveReceipt(expected: PhoneWorkflowSaveExpectation) {
+  effect function phoneSaveReceipt(expectedInput: PhoneWorkflowSaveExpectation) {
+    const expected = structuredClone(expectedInput)
     if (!uuidV4.test(expected.mutationId)) return try invalid("Invalid save identity")
     const result = try obj(try request(path("phone", "mutations", expected.mutationId), undefined))
     if (result.mutationId !== expected.mutationId) return try invalid("Save identity changed")
     return result.receipt === null ? null : try parsePhoneWorkflowSaveReceipt(result.receipt, expected)
   }
 
-  effect function approvals(run: WorkflowRun) {
+  effect function approvals(runInput: WorkflowRun) {
+    const run = structuredClone(runInput)
     if (!(try status()).approvals) return null
     return try parseWorkflowApprovalReceipt(try request(path("executions", run.id, "approvals"), undefined), run)
   }
 
-  effect function decideApproval(run: WorkflowRun, approval: WorkflowApproval, approved: boolean) {
+  effect function decideApproval(runInput: WorkflowRun, approvalInput: WorkflowApproval, approved: boolean) {
+    const run = structuredClone(runInput)
+    const approval = structuredClone(approvalInput)
     if (approval.runId !== run.id || approval.workflowVersionId !== run.versionId || approval.workflowId !== run.workflowId || approval.status !== "pending"
       || (approved && !approval.supported)) return try invalid("Approval is not reviewable")
     const body = { approved, expectedVersionId: run.versionId, requestDigest: approval.requestDigest }
@@ -764,7 +779,8 @@ export function workflowClient(request: WorkflowRequest, options: WorkflowClient
     return found
   }
 
-  effect function phoneReview(run: Pick<WorkflowRun, "id" | "workflowId" | "versionId">) {
+  effect function phoneReview(runInput: Pick<WorkflowRun, "id" | "workflowId" | "versionId">) {
+    const run = structuredClone(runInput)
     return try parseWorkflowPhoneReview(try request(path("executions", run.id, "phone-review"), undefined), run, normalize)
   }
 
