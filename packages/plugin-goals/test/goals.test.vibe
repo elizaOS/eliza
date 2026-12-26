@@ -139,6 +139,37 @@ describe("Goals directory views and check-in history (spec/goals/index.md, \"Sto
     }
   })
 
+  it.effect("Keeps valid stored goals and check-ins readable beside one unreadable record, and imports past another owner's stored id", () => effect {
+    const cache = createMemoryGoalCache()
+    try tryPromise(() => cache.setCache(`goals:directory:${ownerId}:rows`, [
+      { ownerId, goalId: "goal-kept", title: "Kept goal", goalStatus: "GoalActive", goalReview: "OnTrack" },
+      { ownerId, goalId: 42, title: "Unreadable goal", goalStatus: "GoalActive", goalReview: "OnTrack" },
+      { ownerId: otherId, goalId: "goal-shared-id", title: "Other owner row", goalStatus: "GoalActive", goalReview: "OnTrack" },
+    ]))
+    try tryPromise(() => cache.setCache(`goals:directory:${ownerId}:checkins:goal-kept`, [
+      { reviewOwner: ownerId, reviewGoal: "goal-kept", recordedAt: 1000, reviewText: "First kept entry" },
+      { reviewOwner: ownerId, reviewGoal: "goal-kept", recordedAt: "soon", reviewText: "Unreadable entry" },
+      { reviewOwner: ownerId, reviewGoal: "goal-kept", recordedAt: 2000, reviewText: "Second kept entry" },
+    ]))
+    const layer = runtimeGoalDirectoryLayer(cache)
+    provide layer {
+      const visible = try listGoals(ownerId, "AllGoals")
+      const history = try listGoalHistory(ownerId, "goal-kept")
+      const imported = try importGoal(ownerId, {
+        ownerId,
+        goalId: "goal-shared-id",
+        title: "Owner goal with the shared id",
+        goalStatus: "GoalActive",
+        goalReview: "ReviewIdle",
+      })
+      try Effect.try(() => {
+        assert.deepStrictEqual(visible.map((row) => row.goalId), ["goal-kept"])
+        assert.deepStrictEqual(history.map((entry) => entry.reviewText), ["First kept entry", "Second kept entry"])
+        assert.strictEqual(imported, true)
+      })
+    }
+  })
+
   it.effect("Runs GOAL_VIEWS action, goals-overview provider, and HTTP routes over runtime cache (spec/goals/index.md, \"GOAL_VIEWS lists the owner's goals, reads check-in history, and imports eligible records\"; spec/goals/index.md, \"The owner's goal overview is offered in the goals and general contexts\")", () => effect {
     const runtime = try Effect.try(() => makeRuntime(ownerId))
     const plugin = createGoalsPlugin()
