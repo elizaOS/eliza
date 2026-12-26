@@ -283,7 +283,7 @@ export class TrajectoryLoggerService extends Service {
     target.steps.push({
       stepId,
       parentStepId: envState?.parentStepId,
-      timestamp: envState?.timestamp ?? Date.now(),
+      timestamp: typeof envState?.timestamp === "number" && Number.isFinite(envState.timestamp) ? envState.timestamp : Date.now(),
       llmCalls: [],
       providerAccesses: [],
     })
