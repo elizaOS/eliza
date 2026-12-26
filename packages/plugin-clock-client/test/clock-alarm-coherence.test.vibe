@@ -1,0 +1,58 @@
+// spec/clock/index.md, "Story: Move between Clock tabs and sheets"; spec/clock/alarms.md, "Story: Manage my alarms"; spec/clock/timers.md, "Story: Run multiple countdown timers"; spec/clock/world.md, "Story: Track times around the world"
+import { assert, it } from "@effect/vitest"
+import { decodeSnapshot } from "../src/index.vibe"
+
+const NOW = Date.UTC(2026, 11, 19, 3, 0)
+const alarm = (over: Record<string, unknown> = {}) => ({
+  id: 1, hour: 7, minute: 30, daysMask: 0, enabled: true, snoozeMinutes: 10, vibrate: true,
+  phase: "Idle", fireAt: NOW + 3_600_000, snoozeUntil: 0, missed: false, revision: 1, label: "Wake", sound: "Radar", ...over,
+})
+const noAlarm = {
+  id: 0, hour: 0, minute: 0, daysMask: 0, enabled: false, snoozeMinutes: 10, vibrate: true,
+  phase: "Idle", fireAt: 0, snoozeUntil: 0, missed: false, revision: 0, label: "", sound: "Radar",
+}
+const timer = (over: Record<string, unknown> = {}) => ({
+  id: 1, durationMs: 60_000, remainingMs: 60_000, status: "Ready",
+  startedAt: 0, endAt: 0, ringStartedAt: 0, revision: 1, label: "Tea", ...over,
+})
+const snap = (over: Record<string, unknown> = {}) => ({
+  now: NOW, zone: "Asia/Jakarta",
+  alarms: { issued: 1, items: [alarm()], hidden: noAlarm, hasHidden: false, undo: { holding: "Free", until: 0 } },
+  timers: { issued: 1, items: [timer()] },
+  world: { cities: [118] },
+  ...over,
+})
+const withAlarm = (a: Record<string, unknown>) => snap({
+  alarms: { issued: 1, items: [a], hidden: noAlarm, hasHidden: false, undo: { holding: "Free", until: 0 } },
+})
+const withTimer = (t: Record<string, unknown>) => snap({ timers: { issued: 1, items: [t] } })
+const withUndo = (hasHidden: boolean, undo: Record<string, unknown>, hidden: Record<string, unknown> = noAlarm) => snap({
+  alarms: { issued: 2, items: [alarm()], hidden, hasHidden, undo },
+})
+
+it.effect('Clock snapshot alarms arm and snooze only in the states that name it (spec/clock/alarms.md, "Story: Ring, snooze, dismiss, and recover alarms")', () => effect {
+  const disabledArmed = try Effect.flip(decodeSnapshot(withAlarm(alarm({ enabled: false }))))
+  const disabledSnoozed = try Effect.flip(decodeSnapshot(withAlarm(alarm({ enabled: false, fireAt: 0, snoozeUntil: NOW + 600_000 }))))
+  const idleSnoozed = try Effect.flip(decodeSnapshot(withAlarm(alarm({ snoozeUntil: NOW + 600_000 }))))
+  const ringingSnoozed = try Effect.flip(decodeSnapshot(withAlarm(alarm({ phase: "Ringing", fireAt: NOW, snoozeUntil: NOW + 600_000 }))))
+  const disabledMissed = try decodeSnapshot(withAlarm(alarm({ enabled: false, fireAt: 0, missed: true })))
+  const snoozed = try decodeSnapshot(withAlarm(alarm({ phase: "Snoozed", fireAt: NOW, snoozeUntil: NOW + 600_000 })))
+  const awaiting = try decodeSnapshot(withAlarm(alarm({ daysMask: 62, fireAt: 0, missed: true })))
+  const importedRinging = try decodeSnapshot(withAlarm(alarm({ phase: "Ringing", fireAt: 0, missed: true })))
+  const hiddenDisabledArmed = try Effect.flip(decodeSnapshot(withUndo(true, { holding: "Held", until: NOW + 30_000 }, alarm({ enabled: false }))))
+  const hiddenIdleSnoozed = try Effect.flip(decodeSnapshot(withUndo(true, { holding: "Held", until: NOW + 30_000 }, alarm({ snoozeUntil: NOW + 600_000 }))))
+  const hiddenHeld = try decodeSnapshot(withUndo(true, { holding: "Held", until: NOW + 30_000 }, alarm()))
+  try Effect.try(() => {
+    assert.strictEqual(disabledArmed.reason, "alarms")
+    assert.strictEqual(disabledSnoozed.reason, "alarms")
+    assert.strictEqual(idleSnoozed.reason, "alarms")
+    assert.strictEqual(ringingSnoozed.reason, "alarms")
+    assert.strictEqual(disabledMissed.alarms.items[0]?.missed, true)
+    assert.strictEqual(snoozed.alarms.items[0]?.phase, "Snoozed")
+    assert.strictEqual(awaiting.alarms.items[0]?.fireAt, 0)
+    assert.strictEqual(importedRinging.alarms.items[0]?.phase, "Ringing")
+    assert.strictEqual(hiddenDisabledArmed.reason, "alarms")
+    assert.strictEqual(hiddenIdleSnoozed.reason, "alarms")
+    assert.strictEqual(hiddenHeld.alarms.hidden.enabled, true)
+  })
+})
