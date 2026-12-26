@@ -614,6 +614,12 @@ it.live(`WebPage link previews with thumbnail refresh and all four bot replyMark
   const badPreviewMsg = fake.deliver("user:2001", "Bad link", {
     media: { kind: "webpage", id: 7103, url: "javascript:alert(1)", title: "Unsafe" },
   })
+  const spoofDisplayMsg = fake.deliver("user:2001", "Spoofed display link", {
+    media: { kind: "webpage", id: 7104, url: "https://news.example.test/post", displayUrl: "javascript:alert(1)", title: "Spoofed" },
+  })
+  const authorityDisplayMsg = fake.deliver("user:2001", "Authority display link", {
+    media: { kind: "webpage", id: 7105, url: "https://evil.example.test/post", displayUrl: "trusted.example@evil.example.test", title: "Authority" },
+  })
   const callbackBytes = new TextEncoder().encode("action:approve:42")
   const inlineMsg = fake.deliver("user:2001", "Pick an action", {
     replyMarkup: {
@@ -671,6 +677,8 @@ it.live(`WebPage link previews with thumbnail refresh and all four bot replyMark
     photo: { kind: "photo", id: "7102", mime: "image/jpeg", size: jpegBytes.length, width: 640, height: 360 },
   })
   assert.isUndefined(byId.get(badPreviewMsg)?.webPage)
+  assert.deepStrictEqual(byId.get(spoofDisplayMsg)?.webPage, { url: "https://news.example.test/post", title: "Spoofed" })
+  assert.deepStrictEqual(byId.get(authorityDisplayMsg)?.webPage, { url: "https://evil.example.test/post", title: "Authority" })
   assert.deepStrictEqual(await run(phone.messageMedia("user:2001", previewMsg, "7102")), { mime: "image/jpeg", base64: sampleJpeg })
 
   assert.deepStrictEqual(byId.get(inlineMsg)?.replyMarkup, {
