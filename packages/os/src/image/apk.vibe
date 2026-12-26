@@ -985,16 +985,19 @@ function exportInventory(output: string): Inventory {
   if (/Could not find provider|Unknown authority|No content provider found/i.test(output)) return UNAVAILABLE
   if (/Permission Denial|SecurityException|Exception|Error while accessing provider/.test(output)) return FAILED
   const files: FileDigest[] = []
+  const seen = new Set<string>()
   let end: number | undefined
   for (const line of output.split(/\r?\n/)) {
     const match = /^Row: \d+ domain=(.+?), key=([0-9a-f]{64}|\d+), digest=([0-9a-f]{64})$/.exec(line.trim())
     if (match === null) continue
     const [, domain = "", key = "", digest = ""] = match
     if (domain === "#end") {
+      if (end !== undefined) return FAILED
       end = Number(key)
-    } else if (!HEX64.test(key) || /[/,=]/.test(domain)) {
+    } else if (end !== undefined || !HEX64.test(key) || /[/,=]/.test(domain) || seen.has(`${domain}/${key}`)) {
       return FAILED
     } else {
+      seen.add(`${domain}/${key}`)
       files.push({ domain, file: `${domain}/${key}`, digest })
     }
   }
