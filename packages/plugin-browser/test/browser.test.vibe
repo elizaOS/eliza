@@ -1167,3 +1167,40 @@ it.effect(`Verify website goal contracts, completion reviews, observed answers, 
     assert.strictEqual(boardAfterExpiry.length, 0)
   })
 })
+
+it.effect('Erase a clipboard secret whose write was still in flight when finishing began (spec/browser/clipboardLease.md, "Story: A copied credential is erased by the command that wrote it"; spec/browser/clipboardLease.md, "An active lease is always cleaned up")', effect () => {
+  const gate = try Deferred.make<void>()
+  let value = "initial-other"
+  let writeStarted = false
+  let clears = 0
+  const port: ClipboardBackendPort = {
+    port: 0,
+    executable: "/usr/bin/pbcopy",
+    env: { DISPLAY: ":0" },
+    isAvailable: () => Effect.sync(() => true),
+    read: () => Effect.sync(() => value),
+    write: (next: string) => effect {
+      writeStarted = true
+      try Deferred.await(gate)
+      value = next
+      return true
+    },
+    clear: () => Effect.sync(() => { clears += 1; value = ""; return true }),
+  }
+  const lease = try makeClipboardLease([port])
+  const admitting = fork lease.admit("in-flight-secret")
+  while (!writeStarted) try Effect.yieldNow
+  const finishing = fork lease.finish()
+  try Effect.yieldNow
+  try Deferred.succeed(gate, undefined)
+  const admitted = try join admitting
+  const finished = try join finishing
+  const secretAfter = try lease.activeSecret()
+  try Effect.try(() => {
+    assert.strictEqual(admitted?.phase, "LeaseActive")
+    assert.strictEqual(finished?.phase, "LeaseFinished")
+    assert.strictEqual(value, "")
+    assert.strictEqual(clears, 1)
+    assert.isUndefined(secretAfter)
+  })
+})
