@@ -39,7 +39,7 @@ export const MessageMediaWire = Schema.Struct({
   kind: MediaKindWire,
   id: PhotoVersionWire,
   mime: Text,
-  size: Schema.optionalKey(Count),
+  size: Schema.optionalKey(Id),
   width: Schema.optionalKey(Count),
   height: Schema.optionalKey(Count),
   name: Schema.optionalKey(Text),
