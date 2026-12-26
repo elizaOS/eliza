@@ -1,0 +1,30 @@
+// spec/files/pdfInterpretation.md, "The PDF service reads a copied byte array and checks every rendered page"
+import { assert, it } from "@effect/vitest"
+import { interpretPdf, PdfInterpretationFailed, type ParsedPage, type PdfPorts } from "../src/documents/pdf-interpretation.vibe"
+
+const pdfBytes = new TextEncoder().encode("%PDF-1.7\n1 0 obj<<>>endobj\n%%EOF\n")
+const held = { ownerCurrent: true, notAborted: true, outboundAllowed: true, exactAuthority: true, ambientAttribution: false }
+
+function portsWithRender(render: string): PdfPorts {
+  const page: ParsedPage = {
+    width: 612, height: 792, nativeText: "Lease", nativePositionedText: [], operatorCount: 1, hasVisualContent: false,
+    render: effect () => render,
+  }
+  return {
+    open: effect () => ({ pageCount: 1, page: effect () => page }),
+    describe: effect () => "Lease terms",
+    scope: () => held,
+    lifecycle: effect () => {},
+  }
+}
+
+it.effect("Refuse a rendered page image that decodes to no bytes (spec/files/pdfInterpretation.md, \"The PDF service reads a copied byte array and checks every rendered page\")", effect () => {
+  const refusal = <A>(plan: A!PdfInterpretationFailed) => map(Effect.flip(plan), ({ reason, pageNumber }) => [reason, pageNumber])
+  const mapper = effect () => "mapped"
+  for (const render of ["data:image/png;base64,", "data:image/png;base64,A", "data:image/png;base64,QQ"]) {
+    assert.deepEqual(try refusal(interpretPdf("application/pdf", pdfBytes, portsWithRender(render), 1, mapper)), ["page-failed", 1])
+  }
+  const ordinary = try interpretPdf("application/pdf", pdfBytes, portsWithRender("data:image/png;base64,iVBORw0KGgo="), 1,
+    effect (document) => document.pages.map((page) => [page.pageNumber, page.method]))
+  assert.deepEqual(ordinary, [[1, "native+vision"]])
+})
