@@ -1,0 +1,16 @@
+import { assert, describe, it } from "@effect/vitest"
+import { chunkText, scoreChunksBm25AndCosine, tokenizeText } from "../src/index.vibe"
+
+describe("Knowledge token compatibility folding", () => {
+  it.effect("Finds a fullwidth or ligature document by its plain spelling", () => effect {
+    try Effect.try(() => {
+      assert.deepStrictEqual(tokenizeText("\uFF2B\uFF4E\uFF4F\uFF57\uFF4C\uFF45\uFF44\uFF47\uFF45 \uFF42\uFF41\uFF53\uFF45 \uFF12\uFF10\uFF12\uFF16"), ["knowledge", "base", "2026"])
+      assert.deepStrictEqual(tokenizeText("The \uFB01le o\uFB03ce"), ["the", "file", "office"])
+      assert.deepStrictEqual(tokenizeText("Cafe\u0301 re\u0301sume\u0301"), ["caf\u00e9", "r\u00e9sum\u00e9"])
+      const chunks = chunkText("doc-fullwidth", "\uFF2B\uFF4E\uFF4F\uFF57\uFF4C\uFF45\uFF44\uFF47\uFF45 \uFF42\uFF41\uFF53\uFF45 notes")
+      const hits = scoreChunksBm25AndCosine("knowledge base", chunks)
+      assert.strictEqual(hits.length, 1)
+      assert.strictEqual(hits[0].chunk.docId, "doc-fullwidth")
+    })
+  })
+})
