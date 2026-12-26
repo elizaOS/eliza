@@ -100,7 +100,7 @@ function repairWhitespaceSpans(original: string, texts: readonly string[]): read
 }
 
 export function cleanHttpsAddress(address: string): string | undefined {
-  const parsed = URL.parse(address.trim())
+  const parsed = URL.parse(address.replace(/[\u200b\ufeff\u2060]/gu, "").trim())
   if (parsed === null || parsed.protocol !== "https:" || parsed.username.length > 0 || parsed.password.length > 0) return undefined
   return `${parsed.origin}${parsed.pathname}`
 }

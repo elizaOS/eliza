@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { cleanHttpsAddress } from "../src/website-goal.vibe"
+
+describe("cleanHttpsAddress zero-width characters", () => {
+  it.effect("reads a board address past its zero-width characters", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(cleanHttpsAddress("https://example.test/fe\u200brry"), "https://example.test/ferry")
+      assert.strictEqual(cleanHttpsAddress("https://example.test/ferry"), "https://example.test/ferry")
+    })
+  })
+})
