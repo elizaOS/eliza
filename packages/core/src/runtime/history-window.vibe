@@ -310,9 +310,13 @@ function renderCompactionSummary(
   ].join("\n")
 }
 
+export function boundedHistoryBound(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 export function compactHistory<S extends HistorySource>(sources: readonly S[], options: CompactionOptions = {}): CompactionResult<S> {
-  const threshold = options.compactThresholdTokens ?? DEFAULT_COMPACT_THRESHOLD_TOKENS
-  const keepRecent = Math.max(0, options.keepRecentTokens ?? DEFAULT_KEEP_RECENT_TOKENS)
+  const threshold = boundedHistoryBound(options.compactThresholdTokens, DEFAULT_COMPACT_THRESHOLD_TOKENS)
+  const keepRecent = Math.max(0, boundedHistoryBound(options.keepRecentTokens, DEFAULT_KEEP_RECENT_TOKENS))
   const previousCheckpoint = options.previousCheckpoint
   const checkpointIndex = previousCheckpoint === undefined
     ? -1
