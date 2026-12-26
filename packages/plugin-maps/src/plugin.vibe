@@ -261,19 +261,41 @@ type Resolved = { readonly kind: "place"; readonly place: Place; readonly attrib
 
 const holds = (text: string, key: string) => ` ${text} `.includes(` ${key} `)
 
+const localityAliases: Readonly<Record<string, string>> = {
+  alabama: "al", alaska: "ak", arizona: "az", arkansas: "ar", california: "ca", colorado: "co", connecticut: "ct",
+  delaware: "de", "district of columbia": "dc", florida: "fl", georgia: "ga", hawaii: "hi", idaho: "id", illinois: "il",
+  indiana: "in", iowa: "ia", kansas: "ks", kentucky: "ky", louisiana: "la", maine: "me", maryland: "md",
+  massachusetts: "ma", michigan: "mi", minnesota: "mn", mississippi: "ms", missouri: "mo", montana: "mt",
+  nebraska: "ne", nevada: "nv", "new hampshire": "nh", "new jersey": "nj", "new mexico": "nm", "new york": "ny",
+  "north carolina": "nc", "north dakota": "nd", ohio: "oh", oklahoma: "ok", oregon: "or", pennsylvania: "pa",
+  "rhode island": "ri", "south carolina": "sc", "south dakota": "sd", tennessee: "tn", texas: "tx", utah: "ut",
+  vermont: "vt", virginia: "va", washington: "wa", "west virginia": "wv", wisconsin: "wi", wyoming: "wy",
+  "united states": "usa", "united states of america": "usa", "united kingdom": "uk",
+}
+
+function addressLocalities(address: string): readonly string[] {
+  const segments = address.replace(/^\s*\d[^,]*,\s*/u, "").split(",")
+    .map((segment) => placeKey(segment.split(/\s+/u).filter((word) => !/\d/u.test(word)).join(" ")))
+    .filter((segment) => segment !== "")
+  const forms = [segments, segments.map((segment) => localityAliases[segment] ?? segment)]
+  return forms.flatMap((form) => form.flatMap((_segment, start) =>
+    form.slice(start).map((_part, length) => form.slice(start, start + length + 1).join(" "))))
+}
+
 function inNamedLocality(query: string, places: readonly Place[]): readonly Place[] | undefined {
   const qualifiers = [/^([^,]+),\s*(.+)$/u.exec(query), /^(.+)\s+in\s+(.+)$/iu.exec(query)].flatMap((match) => {
     const name = placeKey(match?.[1] ?? "")
     const locality = placeKey(match?.[2] ?? "")
-    return name !== "" && locality !== "" ? [{ name, locality }] : []
+    return name !== "" && locality !== "" ? [{ name, localities: [locality, localityAliases[locality] ?? locality] }] : []
   })
   if (qualifiers.length === 0) return undefined
   const whole = placeKey(query)
   return places.filter((place) => {
     const name = placeKey(place.name)
     const address = place.address ?? ""
-    const locality = placeKey(address.replace(/^\s*\d[^,]*,\s*/u, ""))
-    return holds(name, whole) || holds(placeKey(address), whole) || qualifiers.some((qualifier) => holds(name, qualifier.name) && holds(locality, qualifier.locality))
+    const localities = addressLocalities(address)
+    return holds(name, whole) || holds(placeKey(address), whole)
+      || qualifiers.some((qualifier) => holds(name, qualifier.name) && qualifier.localities.some((locality) => localities.includes(locality)))
   })
 }
 
@@ -463,12 +485,17 @@ effect function estimate(service: MapsService, here: Coordinate, destinationQuer
   const planned = try service.routes(here, destination.place.coordinate, travelMode, offer.alternatives)
   const [fastest] = planned.routes
   if (fastest === undefined) return reply(false, `No ${travelMode} route is available from where you are to ${destination.place.name}.`, { code: "unsupported" })
+  const choice = kept.routeIndex === undefined ? 1 : kept.routeIndex
+  if (typeof choice !== "number" || !Number.isInteger(choice) || choice < 1 || choice > planned.routes.length) return reply(false, `Route ${typeof choice === "number" ? choice : JSON.stringify(choice)} is not available; this trip has only ${planned.routes.length} route${planned.routes.length === 1 ? "" : "s"}.`, { code: "unsupported" })
+  const chosen = planned.routes[choice - 1] ?? fastest
   const target = agentPlace(destination.place)
+  const alternatives: MapsCardRouteOption[] = planned.routes.map((option, index) => ({ distanceMeters: option.distanceMeters, durationSeconds: option.durationSeconds, recommended: index === 0 }))
   const said = [
-    `By ${travelMode}, from where you are to ${target.name}${target.formattedAddress === undefined ? "" : `, ${target.formattedAddress}`}: ${durationText(fastest.durationSeconds)}, ${distanceText(fastest.distanceMeters)}${fastest.traffic === "live" ? ", with live traffic" : ""}.`,
+    `By ${travelMode}, from where you are to ${target.name}${target.formattedAddress === undefined ? "" : `, ${target.formattedAddress}`}: ${durationText(chosen.durationSeconds)}, ${distanceText(chosen.distanceMeters)}${chosen === fastest ? " (recommended)" : ""}${chosen.traffic === "live" ? ", with live traffic" : ""}.`,
+    ...(planned.routes.length > 1 ? [`Alternatives: ${planned.routes.map((option, index) => `${index + 1}. ${durationText(option.durationSeconds)}, ${distanceText(option.distanceMeters)}`).join("; ")}.`] : []),
     planned.attribution,
   ].join("\n").trim()
-  return reply(true, said, { origin: "where you are", destination: target, travelMode, distanceMeters: fastest.distanceMeters, durationSeconds: fastest.durationSeconds })
+  return reply(true, said, { origin: "where you are", destination: target, travelMode, routeIndex: planned.routes.indexOf(chosen) + 1, routes: alternatives, distanceMeters: chosen.distanceMeters, durationSeconds: chosen.durationSeconds })
 }
 
 const routeTraffic = { none: "NoTraffic", approximated: "ApproximatedTraffic", live: "LiveTraffic" } as const
@@ -574,8 +601,9 @@ effect function removeSaved<R>(saves: AgentSavedPlaceStore | undefined, message:
   const listed = try kept.list(message.entityId)
   const savedId = input.savedPlaceId.tag === "SomeText" ? text(input.savedPlaceId.given) : undefined
   const words = placeKey(input.query.tag === "SomeText" ? input.query.given : "")
+  const exact = words === "" ? [] : listed.filter((saved) => placeKey(saved.label) === words || placeKey(saved.place.name) === words)
   const holding = savedId !== undefined ? listed.filter((saved) => saved.id === savedId)
-    : words === "" ? [] : listed.filter((saved) => holds(placeKey(saved.label), words) || holds(placeKey(saved.place.name), words))
+    : words === "" ? [] : exact.length > 0 ? exact : listed.filter((saved) => holds(placeKey(saved.label), words) || holds(placeKey(saved.place.name), words))
   const [only] = holding
   const course = removeCourse(savedId !== undefined, holding.length > 0, holding.length)
   const phoneOnly = "Places saved only on the phone's Maps screen aren't your assistant's to remove."
