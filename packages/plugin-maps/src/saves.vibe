@@ -80,11 +80,12 @@ export interface AgentSavedPlaceStore {
 }
 
 const Label = Schema.String.check(Schema.makeFilter((value: string) => boundedText(value, 120)))
+const CommittedAt = Schema.String.check(Schema.makeFilter((value: string) => Number.isFinite(Date.parse(value))))
 const PlaceRef = AgentPlaceRef
 
 export schema AgentSavedPlace { id: string; ownerEntityId: string; place: PlaceRef; label: Label; createdAt: string; updatedAt: string }
 
-schema Change { key: string; digest: string; mutationId: string; committedAt: string; result: AgentSavedPlace }
+schema Change { key: string; digest: string; mutationId: string; committedAt: CommittedAt; result: AgentSavedPlace }
 schema Saves { version: 1; ownerEntityId: string; savedPlaces: readonly AgentSavedPlace[]; changes: readonly Change[] }
 const decodeSaves = Schema.decodeUnknownEffect(Schema.fromJsonString(Saves))
 
