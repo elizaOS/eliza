@@ -365,7 +365,7 @@ effect function deviceFrame(shell: Shell, ports: RelayPorts, sessionId: string, 
     return { kind: "handled", opens: false }
   }
   try applyRelayAnswer(shell, writer, answer)
-  if (frame.kind === "cancel") try dropCancelledSpeech(shell, arrivals, frame.id)
+  if (frame.kind === "cancel") dropCancelledSpeech(shell, frame.id)
   if (result?.kind === "failed") {
     try annotateLogs(logError("a speech provider link failed"), { sessionId, failure: result.failure._tag })
     try advance(shell, writer, { tag: "ProviderFailed" })
@@ -455,13 +455,17 @@ effect function holdForSpeakingLink(shell: Shell, ports: RelayPorts, arrivals: A
   try openSpeakingLink(shell, ports, arrivals)
 }
 
-effect function dropCancelledSpeech(shell: Shell, arrivals: Arrivals, id: string): void!!Scope.Scope {
+function dropCancelledSpeech(shell: Shell, id: string): void {
   const wait = shell.speakingWait
   if (wait === undefined) return
   const kept = wait.frames.filter(({ frame }) => speakingIdOf(frame) !== id)
   for (const each of wait.frames) if (!kept.includes(each)) freeQueueRoom(shell, each)
-  if (kept[0] === wait.frames[0]) wait.frames = kept
-  else try waitForSpeakingLink(shell, arrivals, kept)
+  if (kept[0] === wait.frames[0]) {
+    wait.frames = kept
+    return
+  }
+  shell.speakingWait = undefined
+  shell.devices.unshift(...kept)
 }
 
 effect function openProviders(shell: Shell, ports: RelayPorts, sessionId: string, arrivals: Arrivals) {
