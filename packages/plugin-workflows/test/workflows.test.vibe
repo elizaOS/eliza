@@ -19,7 +19,7 @@ import { workflowOwner } from "../src/owner.auth.vibe"
 import { runtimeWorkflowHost } from "../src/runtime.vibe"
 import { IMPORTED_RUN_STOPPED_TEXT } from "../src/service/import.vibe"
 import { workflowRoutes } from "../src/routes.vibe"
-import type { ManagedGoogleReads } from "../src/service/google.vibe"
+import { liveGoogleAccounts, readHostedGoogleSource, type ManagedGoogleReads } from "../src/service/google.vibe"
 
 module node {
   import { PGlite } from "@electric-sql/pglite"
@@ -2301,5 +2301,61 @@ it.live(`Workflow search strips edge punctuation and NoMatches instructs listing
     genericList: [false, [], true, true],
     deictic: [false, [], true],
     unfiltered: [true, ["Taco Night Prep"]],
+  }))
+})
+
+it.effect(`Keep a hosted Google read inside its reviewed window (spec/workflow/hostedDigest.md, "Story: Read my evening brief over the evening's window")`, effect () => {
+  const at = Date.parse("2026-03-02T12:00:00.000Z")
+  const message = (id: string, receivedAt: string) => ({
+    id, threadId: `t-${id}`, subject: id, from: "a@example.com", to: [], cc: [], snippet: id,
+    receivedAt, labels: [], isUnread: true, isImportant: false, likelyReplyNeeded: false,
+    triageScore: 1, triageReason: "", metadata: { historyId: null },
+  })
+  const event = (externalId: string, startAt: string, endAt: string) => ({
+    externalId, title: externalId, startAt, endAt, status: "confirmed",
+  })
+  const google: ManagedGoogleReads = {
+    googleStatus: () => Promise.resolve({
+      provider: "google", side: "owner", mode: "managed", configured: true, connected: true, reason: "connected", identity: { email: "owner@example.com" },
+      grantedCapabilities: ["google.gmail.triage", "google.calendar.read"], grantedScopes: [], expiresAt: null, hasRefreshToken: true, connectionId: "conn-1", linkedAt: "2026-11-01T00:00:00.000Z", lastUsedAt: null,
+    }),
+    calendarCalendars: () => Promise.resolve([{ calendarId: "work@example.com", accountId: "acct", accountEmail: "owner@example.com", label: "Work", accessRole: "reader", read: true, write: false }]),
+    gmailSearch: () => Promise.resolve({
+      messages: [
+        message("future", "2026-03-02T13:00:00.000Z"),
+        message("inside", "2026-03-02T11:00:00.000Z"),
+        message("stale", "2026-03-01T11:00:00.000Z"),
+        message("undated", "not-a-time"),
+      ],
+      nextPageToken: null, syncedAt: new Date(at).toISOString(), mailboxHistoryId: "1", supportsSpamTrash: false,
+    }),
+    calendarFeed: () => Promise.resolve({
+      calendarId: "work@example.com",
+      events: [
+        event("after-window", "2026-03-04T12:00:00.000Z", "2026-03-04T13:00:00.000Z"),
+        event("later", "2026-03-02T18:00:00.000Z", "2026-03-02T19:00:00.000Z"),
+        event("sooner", "2026-03-02T13:00:00.000Z", "2026-03-02T14:00:00.000Z"),
+        event("before-window", "2026-03-01T12:00:00.000Z", "2026-03-01T13:00:00.000Z"),
+      ],
+      syncedAt: new Date(at).toISOString(),
+    } as Awaited<ReturnType<ManagedGoogleReads["calendarFeed"]>>),
+  }
+  const [account] = try liveGoogleAccounts(google)
+  const email = JSON.parse(try readHostedGoogleSource(google, {
+    provider: "google", accountId: account!.accountId, accountRevision: account!.accountRevision,
+    kind: "email", windowHours: 12, maxItems: 5,
+  }, at)) as { readonly items: readonly { readonly id: string }[] }
+  const calendar = JSON.parse(try readHostedGoogleSource(google, {
+    provider: "google", accountId: account!.accountId, accountRevision: account!.accountRevision,
+    kind: "calendar", calendarId: "work@example.com", windowHours: 12, maxItems: 1,
+  }, at)) as { readonly items: readonly { readonly id: string }[]; readonly possiblyTruncated: boolean }
+  try check(() => assert.deepStrictEqual({
+    email: email.items.map((item) => item.id),
+    calendar: calendar.items.map((item) => item.id),
+    calendarTruncated: calendar.possiblyTruncated,
+  }, {
+    email: ["inside"],
+    calendar: ["sooner"],
+    calendarTruncated: true,
   }))
 })

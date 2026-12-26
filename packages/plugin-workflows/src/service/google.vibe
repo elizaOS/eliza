@@ -80,16 +80,22 @@ export effect function readHostedGoogleSource(google: ManagedGoogleReads, input:
   const items: Bag[] = []
   let truncated: boolean
   if (selection.kind === "email") {
-    const page = try call(() => google.gmailSearch({ query: `in:inbox after:${Math.floor((at - span) / 1000)}`, maxResults: selection.maxItems }))
+    const page = try call(() => google.gmailSearch({ query: `in:inbox after:${Math.floor((at - span) / 1000)} before:${Math.floor(at / 1000) + 1}`, maxResults: selection.maxItems }))
     if (page.messages.length > selection.maxItems) return try unavailable()
     truncated = page.messages.length >= selection.maxItems || page.nextPageToken !== null
     for (const message of page.messages) {
+      const received = typeof message.receivedAt === "string" ? Date.parse(message.receivedAt) : Number.NaN
+      if (!Number.isFinite(received) || received < at - span || received > at) continue
       items.push({ id: try field(message.id, 256), subject: try field(message.subject, 256), snippet: try field(message.snippet, 512), receivedAt: try field(message.receivedAt, 64) })
     }
   } else {
     const feed = try call(() => google.calendarFeed({ calendarId: selection.calendarId, timeMin: new Date(at).toISOString(), timeMax: new Date(at + span).toISOString() }))
-    truncated = feed.events.length > selection.maxItems
-    for (const event of feed.events.slice(0, selection.maxItems)) {
+    const inWindow = feed.events
+      .map((event) => ({ event, start: typeof event.startAt === "string" ? Date.parse(event.startAt) : Number.NaN, end: typeof event.endAt === "string" ? Date.parse(event.endAt) : Number.NaN }))
+      .filter(({ start, end }) => Number.isFinite(start) && Number.isFinite(end) && start < at + span && end > at)
+      .sort((left, right) => left.start - right.start || String(left.event.externalId).localeCompare(String(right.event.externalId)))
+    truncated = inWindow.length > selection.maxItems
+    for (const { event } of inWindow.slice(0, selection.maxItems)) {
       items.push({ id: try field(event.externalId, 256), title: try field(event.title, 256), start: try field(event.startAt, 64), end: try field(event.endAt, 64), status: try field(event.status, 32) })
     }
   }
