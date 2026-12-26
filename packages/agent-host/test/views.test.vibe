@@ -579,6 +579,9 @@ it.live('A completed turn prepares the saved editor for the note the model named
   const createdClaim = (try claimed(created)).body as { target?: { noteId: string } }
   try Effect.sync(() => cloud.script(toolCalls("", create("Packing")), toolCalls("", editor("Ferry checklist")), text("Which note?")))
   const notCreated = handoff(try send("make a packing note and open my ferry checklist", metadata))
+  try Effect.sync(() => cloud.script(toolCalls("", create("Weekend bag")), toolCalls("", create("Train tickets")), toolCalls("", editor("Train tickets")), text("Created both and opened the tickets.")))
+  const createdSecond = handoff(try send("make a weekend bag note and a train tickets note, then open the train tickets one", metadata))
+  const createdSecondClaim = (try claimed(createdSecond)).body as { target?: { noteId: string } }
   const savedNoteCoaching = "To open one saved note the owner asks for, in any words, first resolve it with NOTES_GET."
   try Effect.try(() => {
     assert.strictEqual(found?.subview, "saved-note-v1")
@@ -601,6 +604,7 @@ it.live('A completed turn prepares the saved editor for the note the model named
     assert.deepStrictEqual(noted, ["note-calendar", "note-offsite", "note-shopping", "note-shopping"].map((noteId) => ({ subview: "saved-note-v1", noteId: undefined, target: { kind: "saved-note", noteId } })))
     assert.deepStrictEqual([created?.subview, createdClaim.target?.noteId], ["saved-note-v1", "note-created-5"])
     assert.isUndefined(notCreated?.navigationBinding)
+    assert.deepStrictEqual([createdSecond?.subview, createdSecondClaim.target?.noteId], ["saved-note-v1", "note-created-8"])
     assert.deepStrictEqual([listedOpen?.subview, listedOpen?.noteId, listedClaim.target?.noteId], ["saved-note-v1", undefined, "note-shoot"])
     assert.isUndefined(listedByTitle?.navigationBinding)
     assert.isUndefined(notListed?.navigationBinding)

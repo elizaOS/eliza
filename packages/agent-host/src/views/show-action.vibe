@@ -75,8 +75,9 @@ function createdNote(results: readonly ActionResult[], query: string | undefined
     const title = typeof note === "object" && note !== null && "title" in note && typeof note.title === "string" ? note.title : undefined
     return typeof id === "string" && noteIdPattern.test(id) && title !== undefined ? [[id, title] as const] : []
   })).entries()]
-  const [only] = notes
-  return notes.length === 1 && only !== undefined && query !== undefined && sameTitle(only[1], query) ? only[0] : undefined
+  const matching = query === undefined ? [] : notes.filter(([, title]) => sameTitle(title, query))
+  const [only] = matching
+  return matching.length === 1 && only !== undefined ? only[0] : undefined
 }
 
 interface NotesSnapshotService {
