@@ -1,0 +1,21 @@
+// spec/video/index.md, "Story: Read metadata and captions from a video"
+import { assert, describe, it } from "@effect/vitest"
+import { normalizeCaptionText } from "../src/index.vibe"
+
+describe("Caption text normalization", () => {
+  it("drops minute-only inline timestamps and reads numeric character references", () => {
+    const vtt = [
+      "WEBVTT",
+      "",
+      "00:01.000 --> 00:04.000",
+      "Hello <00:01.500>world &#x27;again&#39; &amp; welcome &#8230;",
+      "",
+      "00:04.000 --> 00:06.000",
+      "Next <00:00:05.000>line &amp;#x27;literal&#x27;",
+    ].join("\n")
+    assert.strictEqual(
+      normalizeCaptionText(vtt),
+      "Hello world 'again' & welcome \u2026 Next line &#x27;literal'",
+    )
+  })
+})
