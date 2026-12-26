@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { validateDriveListPagination } from "../src/drive/validation.vibe"
+
+describe("validateDriveListPagination zero-width token", () => {
+  it.effect("pages a Drive list by the token its zero-width characters hide", effect () => {
+    const page = try validateDriveListPagination(10, "tok\u200ben-2\u2066\u2069\u206a\ufe0f")
+    const plain = try validateDriveListPagination(10, "token-2")
+    try Effect.try(() => {
+      assert.strictEqual(page.pageToken, "token-2")
+      assert.strictEqual(plain.pageToken, "token-2")
+    })
+  })
+})
