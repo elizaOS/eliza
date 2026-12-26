@@ -271,7 +271,7 @@ export class FormService extends Service {
     if (cleanForm === "") throw new FormCallbackInvalid({ reason: "Form identifier must not be empty." })
     const meta: SubmissionCallback = { callbackId: cleanId, formId: cleanForm, active: true }
     this.callbacks.set(cleanId, { meta, handler })
-    return meta
+    return { ...meta }
   }
 
   registerSubmissionCallback(
@@ -291,7 +291,7 @@ export class FormService extends Service {
   }
 
   listSubmissionCallbacks(formId?: string): readonly SubmissionCallback[] {
-    const all = [...this.callbacks.values()].map((entry) => entry.meta)
+    const all = [...this.callbacks.values()].map((entry) => ({ ...entry.meta }))
     return formId === undefined ? all : all.filter((entry) => entry.formId === formId.trim())
   }
 
