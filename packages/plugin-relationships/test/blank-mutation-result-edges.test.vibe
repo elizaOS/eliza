@@ -1,6 +1,6 @@
 // spec/relationships/index.md, "Story: Resolve people and manage the graph inside my agent"; spec/relationships/index.md, "Identity evidence is scoped by tenant and namespace before it can resolve a person"; spec/relationships/index.md, "The two endpoints of a relationship must belong to the requested tenant"; spec/relationships/index.md, "Merging duplicates retargets the edges of that tenant and preserves other tenants"; spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges"; spec/relationships/index.md, "RELATIONSHIPS manages non-identity graph nodes and edges and RELATIONSHIPS_CONTEXT summarizes them"
 import { assert, it } from "@effect/vitest"
-import { graphMutationResultId, graphMutationResultText, graphMutationResultGraph } from "../src/index.vibe"
+import { graphMutationResultId, graphMutationResultText, graphMutationResultGraph, makeDatabaseGraphStore, makeMemoryGraphStore, type GraphCacheAdapter } from "../src/index.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(graphMutationResultText("\u200b"), undefined)
@@ -68,4 +68,29 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(graphMutationResultText("Ship" + "\u200b\u0301".repeat(4000)), "Ship")
   assert.strictEqual(graphMutationResultText("\u180B"), undefined)
   assert.strictEqual(graphMutationResultText("\u034F"), undefined)
+})
+
+it.effect("stored graph matches the mutation result for a blank-edged entity", effect () => {
+  const memory = makeMemoryGraphStore()
+  const returned = try memory.mutate({ type: "addEntity", space: "tenant-1", entityId: "\u200bbo-1", entityName: "Bo" })
+  const snapshot = try memory.snapshot("tenant-1")
+  const backing = new Map<string, unknown>()
+  const adapter: GraphCacheAdapter = {
+    getCaches: <T,>(keys: string[]) => Promise.resolve(new Map(keys.filter((k) => backing.has(k)).map((k) => [k, backing.get(k) as T]))),
+    setCaches: <T,>(entries: Array<{ key: string; value: T }>) => {
+      entries.forEach(({ key, value }) => backing.set(key, value))
+      return Promise.resolve(true)
+    },
+  }
+  const database = makeDatabaseGraphStore(adapter, "test:blank-graph")
+  const persistedReturn = try database.mutate({ type: "addEntity", space: "tenant-1", entityId: "ana-1", entityName: "\u200bAda\u200b" })
+  const reloaded = try database.snapshot("tenant-1")
+  try Effect.try(() => {
+    assert.deepStrictEqual(returned.entities, [])
+    assert.deepStrictEqual(snapshot.entities, returned.entities)
+    assert.strictEqual(snapshot.revision, returned.revision)
+    assert.deepStrictEqual(persistedReturn.entities.map((entity) => entity.entityName), ["Ada"])
+    assert.deepStrictEqual(reloaded.entities, persistedReturn.entities)
+    assert.strictEqual(reloaded.revision, persistedReturn.revision)
+  })
 })

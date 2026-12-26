@@ -160,8 +160,8 @@ export function makeMemoryGraphStore(start: RelationshipGraph = initial): GraphS
       const next = apply(state, event) catch effect () => {
         throw new RelationshipStoreFailure({ reason: `Graph mutation refused: ${event.type}` })
       }
-      state = next
-      return graphMutationResultGraph(state)
+      state = graphMutationResultGraph(next)
+      return state
     },
     effect merge(tenant: string, seenRevision: number, targetId: string, sourceIds: readonly string[], _edges: readonly GraphEdge[]) {
       if (state.revision !== seenRevision) return false
@@ -172,7 +172,7 @@ export function makeMemoryGraphStore(start: RelationshipGraph = initial): GraphS
         sourceIds: [...new Set(sourceIds)],
       }) catch () => undefined
       if (next === undefined) return false
-      state = next
+      state = graphMutationResultGraph(next)
       return true
     },
   }
@@ -216,8 +216,9 @@ export function makeDatabaseGraphStore(adapter: GraphCacheAdapter, cacheKey = GR
       const next = apply(current, event) catch effect () => {
         throw new RelationshipStoreFailure({ reason: `Graph mutation refused: ${event.type}` })
       }
-      try persist(next)
-      return graphMutationResultGraph(next)
+      const stored = graphMutationResultGraph(next)
+      try persist(stored)
+      return stored
     }),
     merge: (tenant, seenRevision, targetId, sourceIds, _edges) => lock.withPermits(1)(effect {
       const current = try load
@@ -229,7 +230,7 @@ export function makeDatabaseGraphStore(adapter: GraphCacheAdapter, cacheKey = GR
         sourceIds: [...new Set(sourceIds)],
       }) catch () => undefined
       if (next === undefined) return false
-      try persist(next)
+      try persist(graphMutationResultGraph(next))
       return true
     }),
   }
