@@ -1,0 +1,19 @@
+// spec/anthropic/index.md, "Transport must support the request and keeps the requested output budget"
+import { assert, describe, it } from "@effect/vitest"
+import { isAlwaysAdaptiveModel, isOpus4Model, supportsEffortParameter } from "../src/config.vibe"
+
+describe("Anthropic model family boundaries", () => {
+  it("reads a family only as a whole model-name segment", () => {
+    assert.strictEqual(isOpus4Model("claude-opus-4-6"), true)
+    assert.strictEqual(isOpus4Model("anthropic/claude-opus-4.6"), true)
+    assert.strictEqual(isOpus4Model("claude-opus-40"), false)
+    assert.strictEqual(isOpus4Model("myopus-4-clone"), false)
+    assert.strictEqual(isAlwaysAdaptiveModel("claude-fable-5"), true)
+    assert.strictEqual(isAlwaysAdaptiveModel("claude-fable-50"), false)
+    assert.strictEqual(supportsEffortParameter("claude-sonnet-4-6"), true)
+    assert.strictEqual(supportsEffortParameter("claude-haiku-4-5"), false)
+    assert.strictEqual(supportsEffortParameter("claude-3-5-sonnet"), false)
+    assert.strictEqual(supportsEffortParameter("claude-30-sonnet"), true)
+    assert.strictEqual(supportsEffortParameter("claude-sonnet-xhaiku"), true)
+  })
+})
