@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto"
-import { mkdtempSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import http from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -9,6 +9,7 @@ import { createAndroidLoopbackSignalApi, createSignalServiceHttpApi } from "../s
 import { openSignalAccount } from "../src/account/service.vibe"
 import { openSignalAgent } from "../src/account/agent.vibe"
 import { signalAccountRoutes } from "../src/account/routes.vibe"
+import { wipePersistedState } from "../src/account/backend-shared.ts"
 import { SignalWireError } from "../src/account/wire.ts"
 
 const OWNER_UUID = "11111111-2222-3333-4444-555555555555"
@@ -1083,4 +1084,22 @@ it('rejects a refused device link instead of fabricating a linked session (spec/
   assert.ok(linkErr instanceof SignalWireError)
   assert.strictEqual(linkErr.status, 401)
   assert.strictEqual(linkErr.code, "LINK_REJECTED")
+})
+
+it('wipes the random-suffix state temp file a crashed save left behind (spec/signal/account.md, "Restoring on restart, revocation and sign-out maintain session durability and wipe secrets cleanly")', async () => {
+  const tempDir = mkdtempSync(join(tmpdir(), "signal-wipe-"))
+  try {
+    const stateFile = join(tempDir, "state.json")
+    const crashedSave = `${stateFile}.0123456789ab.tmp`
+    const unrelated = join(tempDir, "keep.txt")
+    writeFileSync(stateFile, "{\"password\":\"secret\"}")
+    writeFileSync(crashedSave, "{\"password\":\"secret\"}")
+    writeFileSync(unrelated, "keep")
+    await wipePersistedState({ stateFile })
+    assert.strictEqual(existsSync(stateFile), false)
+    assert.strictEqual(existsSync(crashedSave), false)
+    assert.strictEqual(existsSync(unrelated), true)
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true })
+  }
 })
