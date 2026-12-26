@@ -1,0 +1,18 @@
+// spec/core/security.md, "A secret never appears in a log line"
+import { assert, describe, it } from "@effect/vitest"
+import { redactSensitiveLogText, redactSensitiveText } from "../src/index.vibe"
+
+describe('GitHub token prefix redaction (spec/core/security.md, "A secret never appears in a log line")', () => {
+  it("redacts every classic GitHub token prefix in bare log and tool text", () => {
+    const body = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    for (const prefix of ["ghp", "gho", "ghu", "ghs", "ghr"]) {
+      const input = `deploy used ${prefix}_${body} today`
+      assert.isFalse(redactSensitiveLogText(input).includes("KLMNOPQRST"), prefix)
+      assert.isFalse(redactSensitiveText(input).includes("KLMNOPQRST"), prefix)
+    }
+    const unknown = `deploy used ghx_${body} today`
+    assert.strictEqual(redactSensitiveLogText(unknown), unknown)
+    const short = "deploy used gho_short today"
+    assert.strictEqual(redactSensitiveLogText(short), short)
+  })
+})
