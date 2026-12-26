@@ -2685,19 +2685,114 @@ public enum OnDeviceIntelligence {
     }
 
     private static func stripTrailingCommas(_ text: String) -> String {
-        guard let regex = try? NSRegularExpression(pattern: #",\s*([}\]])"#, options: []) else {
-            return text
+        // String-aware scan: a comma inside a quoted value (e.g. "meet, } soon")
+        // is data, not syntax, and must survive repair untouched.
+        let chars = Array(text)
+        var out: [Character] = []
+        out.reserveCapacity(chars.count)
+        var inDouble = false
+        var inSingle = false
+        var escaped = false
+        for (index, ch) in chars.enumerated() {
+            if inDouble || inSingle {
+                out.append(ch)
+                if escaped {
+                    escaped = false
+                } else if ch == "\\" {
+                    escaped = true
+                } else if inDouble && ch == "\"" {
+                    inDouble = false
+                } else if inSingle && ch == "'" {
+                    inSingle = false
+                }
+                continue
+            }
+            if ch == "\"" {
+                inDouble = true
+                out.append(ch)
+            } else if ch == "'" {
+                inSingle = true
+                out.append(ch)
+            } else if ch == "," {
+                var next = index + 1
+                while next < chars.count && chars[next].isWhitespace {
+                    next += 1
+                }
+                if next < chars.count && (chars[next] == "}" || chars[next] == "]") {
+                    continue
+                }
+                out.append(ch)
+            } else {
+                out.append(ch)
+            }
         }
-        let ns = text as NSString
-        return regex.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: ns.length), withTemplate: "$1")
+        return String(out)
     }
 
     private static func quoteUnquotedJSONKeys(_ text: String) -> String {
-        guard let regex = try? NSRegularExpression(pattern: #"([{,]\s*)([A-Za-z_][A-Za-z0-9_-]*)\s*:"#, options: []) else {
-            return text
+        // String-aware scan: only an identifier after `{`/`,` outside any
+        // quoted value is a key; `y:` inside "x, y: z" is data.
+        let chars = Array(text)
+        var out: [Character] = []
+        out.reserveCapacity(chars.count + 8)
+        var inDouble = false
+        var inSingle = false
+        var escaped = false
+        var index = 0
+        while index < chars.count {
+            let ch = chars[index]
+            if inDouble || inSingle {
+                out.append(ch)
+                if escaped {
+                    escaped = false
+                } else if ch == "\\" {
+                    escaped = true
+                } else if inDouble && ch == "\"" {
+                    inDouble = false
+                } else if inSingle && ch == "'" {
+                    inSingle = false
+                }
+                index += 1
+                continue
+            }
+            if ch == "\"" {
+                inDouble = true
+                out.append(ch)
+                index += 1
+                continue
+            }
+            if ch == "'" {
+                inSingle = true
+                out.append(ch)
+                index += 1
+                continue
+            }
+            out.append(ch)
+            index += 1
+            guard ch == "{" || ch == "," else { continue }
+            var cursor = index
+            while cursor < chars.count && chars[cursor].isWhitespace {
+                cursor += 1
+            }
+            guard cursor < chars.count,
+                  chars[cursor].isLetter || chars[cursor] == "_" else { continue }
+            var end = cursor
+            while end < chars.count
+                    && (chars[end].isLetter || chars[end].isNumber || chars[end] == "_" || chars[end] == "-") {
+                end += 1
+            }
+            var colon = end
+            while colon < chars.count && chars[colon].isWhitespace {
+                colon += 1
+            }
+            guard colon < chars.count && chars[colon] == ":" else { continue }
+            out.append(contentsOf: chars[index..<cursor])
+            out.append("\"")
+            out.append(contentsOf: chars[cursor..<end])
+            out.append("\"")
+            index = end
         }
-        let ns = text as NSString
-        return regex.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: ns.length), withTemplate: "$1\"$2\":")
+        return String(out)
     }
 
     private static func convertSingleQuotedJSONStrings(_ text: String) -> String {
