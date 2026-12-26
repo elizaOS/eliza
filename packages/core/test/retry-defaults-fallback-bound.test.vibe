@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedRetryFallback, resolveRetryConfig } from "../src/utils/retry.vibe"
+
+it("NaN retry defaults fall back", () => {
+  assert.strictEqual(boundedRetryFallback(Number.NaN, 1), 1)
+  assert.strictEqual(boundedRetryFallback(Number.POSITIVE_INFINITY, 0), 0)
+  assert.strictEqual(boundedRetryFallback(4, 1), 4)
+  assert.strictEqual(resolveRetryConfig({ attempts: Number.NaN, minDelayMs: Number.NaN, maxDelayMs: Number.NaN, jitter: Number.NaN }).attempts, 1)
+})

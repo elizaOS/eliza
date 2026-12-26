@@ -81,7 +81,7 @@ const clampNumber = (
 ): number => {
   const next = asFiniteNumber(value)
   if (next === undefined) {
-    return fallback
+    return boundedRetryFallback(fallback, min)
   }
   const floor = typeof min === "number" ? min : Number.NEGATIVE_INFINITY
   const ceiling = typeof max === "number" ? max : Number.POSITIVE_INFINITY
@@ -106,4 +106,8 @@ export function resolveRetryConfig(
   )
   const jitter = clampNumber(overrides?.jitter, defaults.jitter, 0, 1)
   return { attempts, minDelayMs, maxDelayMs, jitter }
+}
+
+export function boundedRetryFallback(fallback: number, min?: number): number {
+  return Number.isFinite(fallback) ? fallback : (min ?? 0)
 }
