@@ -103,8 +103,11 @@ function toBlockGrant(status: BlockStatus): BlockGrant {
 function deadlineInterval(endsAt: string | null): AppBlockInterval {
   if (endsAt === null) return { tag: "IndefiniteAppBlock" }
   const parsed = Date.parse(endsAt)
-  const deadline = Number.isSafeInteger(parsed) ? parsed : 0
-  return { tag: "TimedAppBlock", deadline }
+  // An end the bridge cannot name is not an end that has passed: keep the
+  // native active flag in force instead of projecting an epoch deadline,
+  // which would also let unblockApps skip the canUnblockEarly check.
+  if (!Number.isSafeInteger(parsed)) return { tag: "IndefiniteAppBlock" }
+  return { tag: "TimedAppBlock", deadline: parsed }
 }
 
 export effect function getStatus(port: AppBlockerPlugin = AppBlocker) {
