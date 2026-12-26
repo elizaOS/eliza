@@ -32,6 +32,7 @@ module node {
     seenPaths: string[]
     embeddingDimensions: Array<number | undefined>
     chatBodies: string[]
+    transcriptionBodies: string[]
   }
 
   export interface LoopbackCloudServer {
@@ -64,6 +65,7 @@ module node {
       seenPaths: [],
       embeddingDimensions: [],
       chatBodies: [],
+      transcriptionBodies: [],
     }
     const server = createServer((req, res) => {
       void (async () => {
@@ -169,6 +171,7 @@ module node {
         }
         if (req.method === "POST" && path === "/api/v1/voice/stt") {
           const raw = await readBody(req)
+          state.transcriptionBodies.push(raw)
           if (!(req.headers["content-type"] ?? "").startsWith("multipart/form-data") || !raw.includes('name="audio"')) {
             sendJson(res, 400, { error: "invalid_request" })
             return
@@ -420,6 +423,49 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
         assert.strictEqual(refused, "refused")
         assert.isFalse(server.state.seenPaths.includes("/api/v1/embeddings"))
         assert.deepStrictEqual(server.state.embeddingDimensions, [])
+      })
+    }),
+  )
+
+  it.live('sends only the image count, stop sequences, and audio type the request names', () =>
+    withLoopbackCloud((origin) => ({
+      ELIZAOS_CLOUD_BASE_URL: origin,
+ELIZAOS_CLOUD_API_KEY: <redacted>
+    }), (server, runtime) => effect {
+      const fractionalCount = (tryPromise({
+        try: () => handleCloudImageGeneration(runtime, { prompt: "sunrise", count: 1.5 }),
+        catch: () => "refused",
+      })) catch (tag) => tag
+      const zeroCount = (tryPromise({
+        try: () => handleCloudImageGeneration(runtime, { prompt: "sunrise", count: 0 }),
+        catch: () => "refused",
+      })) catch (tag) => tag
+      const nonAudio = (tryPromise({
+        try: () => handleCloudTranscription(runtime, {
+          audioUrl: "",
+          audio: new TextEncoder().encode("spoken-words"),
+          mimeType: "text/html",
+        }),
+        catch: () => "refused",
+      })) catch (tag) => tag
+      const flacTranscript = try tryPromise(() => handleCloudTranscription(runtime, {
+        audioUrl: "",
+        audio: new TextEncoder().encode("spoken-words"),
+        mimeType: "audio/flac",
+      }))
+      const stopped = try tryPromise(() => handleCloudTextSmall(runtime, {
+        prompt: "hello stops",
+        stopSequences: ["", "END", "END"],
+      }))
+      try Effect.try(() => {
+        assert.strictEqual(fractionalCount, "refused")
+        assert.strictEqual(zeroCount, "refused")
+        assert.strictEqual(nonAudio, "refused")
+        assert.isFalse(server.state.seenPaths.includes("/api/v1/images/generations"))
+        assert.strictEqual(flacTranscript, "transcript:spoken-words")
+        assert.isTrue(server.state.transcriptionBodies.some((body) => body.includes('filename="audio.flac"')))
+        assert.include(stopped, "hello stops")
+        assert.isTrue(server.state.chatBodies.some((body) => body.includes('"stop":["END"]')))
       })
     }),
   )
