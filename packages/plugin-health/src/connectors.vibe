@@ -196,6 +196,11 @@ function normalizeSourceSegment(raw: string | undefined, fallback: string): stri
   return cleaned === "" ? fallback : cleaned
 }
 
+function trimmedIdentity(raw: string | undefined): string | undefined {
+  const cleaned = (raw ?? "").trim()
+  return cleaned === "" ? undefined : cleaned
+}
+
 function parseTimestampMs(raw: string | number | undefined): number | undefined {
   if (typeof raw === "number") return Number.isSafeInteger(raw) ? raw : Number.isFinite(raw) ? Math.trunc(raw) : undefined
   if (typeof raw !== "string") return undefined
@@ -292,15 +297,18 @@ export effect function decodeAppleHealthPayload(ownerId: string, payload: unknow
       if (appleExcludedSleepValues.has(valueText) && !appleSleepValues.has(valueText)) continue
       observations.push({ subjectId, sourceId, kind: "SleepInterval", span })
     } else if (lowerType.includes("screen")) {
+      const appId = trimmedIdentity(sample.appId)
+      const bundleId = trimmedIdentity(sample.bundleId)
+      const classification = trimmedIdentity(sample.classification)
       const event: RecordedScreenEvent = {
         subjectId,
         sourceId,
         fromMs: span.fromMs,
         untilMs: span.untilMs,
         platform: "ios",
-        ...(sample.appId === undefined ? {} : { appId: sample.appId }),
-        ...(sample.bundleId === undefined ? {} : { bundleId: sample.bundleId }),
-        ...(sample.classification === undefined ? {} : { classification: sample.classification }),
+        ...(appId === undefined ? {} : { appId }),
+        ...(bundleId === undefined ? {} : { bundleId }),
+        ...(classification === undefined ? {} : { classification }),
         ...(sample.screenOn === undefined ? {} : { screenOn: sample.screenOn }),
         ...(sample.deviceLocked === undefined ? {} : { deviceLocked: sample.deviceLocked }),
         ...(sample.foreground === undefined ? {} : { foreground: sample.foreground }),
@@ -347,7 +355,8 @@ export effect function decodeHealthConnectPayload(ownerId: string, payload: unkn
   for (const screen of decoded.value.screenEvents ?? []) {
     const span = makeSpan(parseTimestampMs(screen.startTime), parseTimestampMs(screen.endTime))
     if (span === undefined) continue
-    const appId = screen.appId ?? screen.packageName
+    const appId = trimmedIdentity(screen.appId) ?? trimmedIdentity(screen.packageName)
+    const classification = trimmedIdentity(screen.classification)
     const event: RecordedScreenEvent = {
       subjectId,
       sourceId: healthConnectSourceId(screen),
@@ -355,7 +364,7 @@ export effect function decodeHealthConnectPayload(ownerId: string, payload: unkn
       untilMs: span.untilMs,
       platform: "android",
       ...(appId === undefined ? {} : { appId }),
-      ...(screen.classification === undefined ? {} : { classification: screen.classification }),
+      ...(classification === undefined ? {} : { classification }),
       ...(screen.screenOn === undefined ? {} : { screenOn: screen.screenOn }),
       ...(screen.deviceLocked === undefined ? {} : { deviceLocked: screen.deviceLocked }),
       ...(screen.foreground === undefined ? {} : { foreground: screen.foreground }),
@@ -396,7 +405,7 @@ export effect function decodeGoogleFitPayload(ownerId: string, payload: unknown)
         if (segmentCode === 1 || segmentCode === 3) continue
         observations.push({ subjectId, sourceId, kind: "SleepInterval", span })
       } else if (dataType.includes("screen")) {
-        const label = point.value?.[0]?.stringVal
+        const label = trimmedIdentity(point.value?.[0]?.stringVal)
         const event: RecordedScreenEvent = {
           subjectId,
           sourceId,
