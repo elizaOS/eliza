@@ -7,7 +7,7 @@ import type { WorkflowRefused, WorkflowService } from "./service/workflows.vibe"
 import { spokenName } from "./when.vibe"
 
 export function normalizeWorkflowName(value: string): string {
-  return value.normalize("NFKC").toLowerCase().replace(/[“”"‘’']/g, "").replace(/\s+/g, " ").trim()
+  return value.normalize("NFKC").toLowerCase().replace(/[“”"‘’']/g, "").replace(/[\u200b\ufeff\u2060]/gu, " ").replace(/\s+/g, " ").trim()
 }
 
 function foldLatinMarks(value: string): string {
