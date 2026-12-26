@@ -84,7 +84,10 @@ it.effect(`Coordinate registries and exclusive reminder tick hooks via Schedulin
   service.registerCompletionCheck({ id: "done-check", isCompleted: ({ taskId }) => taskId === "already-done" })
   service.registerEscalationLadder({ id: "urgent", delaysMs: [60_000, 300_000], maxSteps: 2 })
   service.registerAnchorProvider({ id: "morning", resolveAnchorTimeMs: () => 10_000 })
+  service.registerAnchorProvider({ id: "broken-anchor", resolveAnchorTimeMs: () => { throw new Error("provider down") } })
+  service.registerAnchorProvider({ id: "rejecting-anchor", resolveAnchorTimeMs: () => Promise.reject(new Error("provider down")) })
   service.registerConsolidationPolicy({ id: "dedup", consolidate: (ids) => [...new Set(ids)] })
+  service.registerConsolidationPolicy({ id: "broken-consolidation", consolidate: () => { throw new Error("policy down") } })
   service.registerTickHook({
     id: "reminders",
     onTick: async ({ epoch }) => {
@@ -99,7 +102,10 @@ it.effect(`Coordinate registries and exclusive reminder tick hooks via Schedulin
     assert.strictEqual(service.resolveEscalationDelayMs("urgent", 0), 60_000)
     assert.strictEqual(service.resolveEscalationDelayMs("urgent", 2), null)
     assert.strictEqual(await service.resolveAnchorTimeMs("morning", "dossier", 15_000), 10_000)
+    assert.isNull(await service.resolveAnchorTimeMs("broken-anchor", "dossier", 15_000))
+    assert.isNull(await service.resolveAnchorTimeMs("rejecting-anchor", "dossier", 15_000))
     assert.deepStrictEqual(service.consolidateTaskIds("dedup", ["a", "a", "b"]), ["a", "b"])
+    assert.deepStrictEqual(service.consolidateTaskIds("broken-consolidation", ["a", "b"]), ["a", "b"])
 
     const summary = await service.runTick(15_000)
     assert.deepStrictEqual(summary, { epoch: 1, hooksExecuted: 1 })
