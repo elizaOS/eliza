@@ -26,10 +26,15 @@ module words {
     if (!/^\d+$/.test(minute) || !/^\d+$/.test(hour) || date !== "*" || Number(minute) > 59 || Number(hour) > 23) return undefined
     const time = clockWords(Number(hour), Number(minute))
     if (weekday === "*") return `Every day at ${time}`
-    if (weekday === "1-5") return `Every weekday at ${time}`
-    if (weekday === "0,6") return `Every weekend at ${time}`
-    if (/^[0-7]$/.test(weekday)) return `Every ${dayNames[Number(weekday) % 7] ?? ""} at ${time}`
-    return undefined
+    const allowed = days(weekday)
+    if (allowed === undefined || allowed.length === 0) return undefined
+    const ordered = [...allowed].sort((left, right) => ((left + 6) % 7) - ((right + 6) % 7))
+    if (ordered.length === 7) return `Every day at ${time}`
+    if (ordered.length === 5 && ordered.every((day, index) => day === index + 1)) return `Every weekday at ${time}`
+    if (ordered.length === 2 && ordered[0] === 6 && ordered[1] === 0) return `Every weekend at ${time}`
+    const names = ordered.map((day) => dayNames[day] ?? "")
+    const listed = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? ""}`
+    return `Every ${listed} at ${time}`
   }
 
   function days(field: string): number[] | undefined {
