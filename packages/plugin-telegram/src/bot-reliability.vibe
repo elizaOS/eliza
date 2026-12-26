@@ -89,9 +89,11 @@ export interface TelegramWebhookGuard {
 export function createTelegramWebhookGuard(): TelegramWebhookGuard {
   const states = new Map<string, TelegramWebhookGuardState>()
   const secrets = new Map<string, Redacted.Redacted<string>>()
+  const configured = new Set<string>()
 
   return {
     configure(accountId, secret, options) {
+      configured.add(accountId)
       const trimmed = secret?.trim() ?? ""
       const existing = states.get(accountId) ?? initialWebhookGuard
       if (trimmed.length > 0) {
@@ -107,7 +109,7 @@ export function createTelegramWebhookGuard(): TelegramWebhookGuard {
     },
     verifyAndAccept(accountId, updateId, providedSecret) {
       const current = states.get(accountId)
-      if (current === undefined || !current.configured) return { accepted: false, reason: "not_configured" }
+      if (current === undefined || !configured.has(accountId)) return { accepted: false, reason: "not_configured" }
       const stored = secrets.get(accountId)
       const secretMatched = stored !== undefined && verifyTelegramWebhookSecret(Redacted.value(stored), providedSecret)
       if (current.requireSecret && !secretMatched) return { accepted: false, reason: "invalid_secret" }
