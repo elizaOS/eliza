@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { scrubbed } from "../src/conversation/redact.vibe"
+
+it("The private text a log key carries redacts too", () => {
+  const out = scrubbed({ "my secret": { note: "my secret" }, keep: 1 }, "my secret") as Record<string, unknown>
+  assert.strictEqual(Object.keys(out).length, 2)
+  assert.ok("keep" in out)
+  assert.ok(!JSON.stringify(out).includes("my secret"))
+  const notice = Object.keys(scrubbed({ "my secret": 0 }, "my secret") as Record<string, unknown>)[0] ?? ""
+  const collided = scrubbed({ "my secret": 1, [notice]: 2 }, "my secret") as Record<string, unknown>
+  assert.strictEqual(Object.keys(collided).length, 2)
+  assert.deepStrictEqual(Object.values(collided).sort(), [1, 2])
+})

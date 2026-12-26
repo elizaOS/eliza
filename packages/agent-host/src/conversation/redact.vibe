@@ -20,17 +20,31 @@ module node {
   const failure = (status: number, error: string) => ({ status, body: { error } })
   const noticeOnly = ({ messageTextSource: _source, toolRecord: _record, wireText: _wire, ...content }: Content): Content => ({ ...content, text: privateNotice })
 
-  function scrubbed(value: unknown, text: string): unknown {
+  export function scrubbed(value: unknown, text: string): unknown {
     if (typeof value === "string") return value.replaceAll(text, privateNotice)
     if (Array.isArray(value)) return value.map((item) => scrubbed(item, text))
-    if (value !== null && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, scrubbed(item, text)]))
+    if (value !== null && typeof value === "object") {
+      const seen = new Set<string>()
+      const entries: Array<[string, unknown]> = []
+      for (const [key, item] of Object.entries(value)) {
+        let scrubbedKey = key.replaceAll(text, privateNotice)
+        if (seen.has(scrubbedKey)) {
+          let suffix = 2
+          while (seen.has(`${scrubbedKey} (${suffix})`)) suffix += 1
+          scrubbedKey = `${scrubbedKey} (${suffix})`
+        }
+        seen.add(scrubbedKey)
+        entries.push([scrubbedKey, scrubbed(item, text)])
+      }
+      return Object.fromEntries(entries)
+    }
     return value
   }
 
   const holds = (value: unknown, text: string): boolean =>
     typeof value === "string" ? value.includes(text)
       : Array.isArray(value) ? value.some((item) => holds(item, text))
-      : value !== null && typeof value === "object" ? Object.values(value).some((item) => holds(item, text))
+      : value !== null && typeof value === "object" ? Object.entries(value).some(([key, item]) => key.includes(text) || holds(item, text))
       : false
 
   async function scrubLogs(adapter: IDatabaseAdapter, record: ConversationRecord, text: string): Promise<number> {
