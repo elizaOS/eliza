@@ -124,6 +124,8 @@ it.effect(`A streamed reply is said a sentence at a time, with dates, times, ran
     "The U.S. economy grew.",
     "Done.",
   ]))
+  const ellipsised = takeCompleteSentences("Wait… Then go. Done…", false)
+  try Effect.try(() => assert.deepStrictEqual(ellipsised.ready, ["Wait…", "Then go.", "Done…"]))
   for (const partial of ["J. K.", "The U.S."]) {
     const held = takeCompleteSentences(partial, false)
     try Effect.try(() => assert.deepStrictEqual([held.ready, held.consumed], [[], 0]))
