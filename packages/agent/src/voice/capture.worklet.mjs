@@ -9,7 +9,19 @@ class CaptureSamples extends AudioWorkletProcessor {
     this.block = new Float32Array(blockSamples)
     this.filled = 0
     this.stopped = false
-    this.port.onmessage = () => { this.stopped = true }
+    this.port.onmessage = (event) => {
+      if (event.data === "flush") {
+        if (!this.stopped && this.filled > 0) {
+          const partial = this.block.slice(0, this.filled)
+          this.port.postMessage(partial, [partial.buffer])
+          this.block = new Float32Array(blockSamples)
+          this.filled = 0
+        }
+        this.port.postMessage("flushed")
+        return
+      }
+      this.stopped = true
+    }
   }
 
   process(inputs = emptyInputs) {

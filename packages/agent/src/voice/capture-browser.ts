@@ -7,11 +7,27 @@ export const browserCaptureAudio: CaptureAudioPort<MediaStream, AudioContext> = 
   open: (sampleRate) => new AudioContext({ sampleRate }),
   samples: (context, receive) => {
     const node = new AudioWorkletNode(context, captureProcessorName, { channelCount: 1, channelCountMode: "explicit" })
-    node.port.onmessage = (event: MessageEvent<unknown>) => receive(event.data)
+    let flushWaiters: Array<() => void> = []
+    node.port.onmessage = (event: MessageEvent<unknown>) => {
+      if (event.data === "flushed") {
+        const waiters = flushWaiters
+        flushWaiters = []
+        for (const resolve of waiters) resolve()
+        return
+      }
+      receive(event.data)
+    }
     return {
       node,
+      flush: () => new Promise<void>((resolve) => {
+        flushWaiters.push(resolve)
+        node.port.postMessage("flush")
+      }),
       stop: () => {
         node.port.onmessage = null
+        const waiters = flushWaiters
+        flushWaiters = []
+        for (const resolve of waiters) resolve()
         node.port.postMessage("stop")
         node.port.close()
       },

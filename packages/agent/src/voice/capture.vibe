@@ -28,6 +28,7 @@ export interface CaptureContext<Stream> {
 
 export interface CaptureSamples {
   readonly node: CaptureNode
+  readonly flush?: () => Promise<void>
   readonly stop: () => void
 }
 
@@ -176,6 +177,14 @@ function tick<S, C extends CaptureContext<S>>(c: Capture<S, C>, minimumNew: numb
 }
 
 async function snapshot<S, C extends CaptureContext<S>>(c: Capture<S, C>): Promise<boolean> {
+  while (c.inflight !== undefined) await c.inflight
+  if (!c.closed) {
+    try {
+      await c.samples?.flush?.()
+    } catch {
+      // A flush that cannot be answered leaves the full blocks already received to offer.
+    }
+  }
   while (c.inflight !== undefined) await c.inflight
   return (await offer(c, 1)) ?? false
 }
