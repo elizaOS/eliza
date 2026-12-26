@@ -1,0 +1,24 @@
+// spec/agent/models/binding.md, "A tool call, a structured answer and the token use reach the caller as one result"; spec/agent/conversation/planning.md, "Story: Let my plugins learn from a finished turn"; spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"
+//
+// One shared writer for the agent-host records built entry by entry
+// from words the host does not mint: the arguments of a tool call a
+// model wrote as text, whose parameter names arrive in the model's
+// own markup; the compacted parameter properties of a shortlisted
+// action, whose names arrive in the action's schema; and the merged
+// turn-evaluator schema properties, whose names are the evaluators'
+// own. Each site used to assign into a plain record directly, so an
+// entry named "__proto__" never landed as an entry at all: a written
+// argument object became the arguments record's prototype (and a
+// written text argument was dropped outright), where the same call
+// written as JSON keeps that argument as its own entry; the compacted
+// property vanished from the shortlist preamble; and the merged
+// evaluator schema named "__proto__" in `required` while its
+// `properties` held no such entry, under `additionalProperties:
+// false`. An entry lands as the record's own entry under the exact
+// word it arrived with, never trimmed, case-folded or cleaned, and a
+// repeated word overwrites exactly as assignment did, so each record
+// names everything that was read.
+
+export function putRecordEntry<Value>(record: Record<string, Value>, word: string, value: Value): void {
+  Object.defineProperty(record, word, { value, enumerable: true, writable: true, configurable: true })
+}

@@ -1,0 +1,85 @@
+// spec/agent/models/binding.md, "A tool call, a structured answer and the token use reach the caller as one result"; spec/agent/conversation/planning.md, "Story: Let my plugins learn from a finished turn"; spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"
+import { assert, describe, it } from "@effect/vitest"
+import { putRecordEntry } from "../src/record-entries.vibe"
+
+const inherited = ["__proto__", "constructor", "toString", "valueOf", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString", "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__"]
+
+describe("record entries", () => {
+  it("lands every written argument, compacted property and evaluator schema under its own name, exactly as read", () => {
+    const args: Record<string, unknown> = {}
+    putRecordEntry(args, "city", "Jakarta")
+    putRecordEntry(args, "limit", 5)
+    assert.deepStrictEqual(Object.keys(args).sort(), ["city", "limit"])
+    assert.strictEqual(args.city, "Jakarta")
+    const compactProps: Record<string, unknown> = {}
+    putRecordEntry(compactProps, "city", { type: "string" })
+    assert.deepStrictEqual(compactProps, { city: { type: "string" } })
+    const properties: Record<string, { type: string }> = {}
+    putRecordEntry(properties, "sentiment", { type: "object" })
+    assert.deepStrictEqual(Object.keys(properties), ["sentiment"])
+  })
+
+  it("keeps an entry named like an inherited Object member as an own entry, in all three record shapes", () => {
+    for (const word of inherited) {
+      const args: Record<string, unknown> = {}
+      putRecordEntry(args, word, { nested: true })
+      assert.strictEqual(Object.hasOwn(args, word), true, word)
+      assert.deepStrictEqual(Object.keys(args), [word], word)
+      assert.deepStrictEqual(args[word], { nested: true }, word)
+      const compactProps: Record<string, unknown> = {}
+      putRecordEntry(compactProps, word, { type: "string" })
+      assert.strictEqual(Object.hasOwn(compactProps, word), true, word)
+      assert.deepStrictEqual(JSON.parse(JSON.stringify(compactProps)), JSON.parse(`{"${word}":{"type":"string"}}`), word)
+      const properties: Record<string, { type: string }> = {}
+      putRecordEntry(properties, word, { type: "object" })
+      assert.strictEqual(Object.hasOwn(properties, word), true, word)
+      assert.deepStrictEqual(Object.keys(properties), [word], word)
+    }
+  })
+
+  it("keeps a written __proto__ argument visible beside the ordinary arguments, prototype untouched", () => {
+    const args: Record<string, unknown> = {}
+    putRecordEntry(args, "__proto__", { nested: true })
+    putRecordEntry(args, "city", "Jakarta")
+    assert.deepStrictEqual(Object.keys(args).sort(), ["__proto__", "city"])
+    assert.strictEqual(JSON.stringify(args), '{"__proto__":{"nested":true},"city":"Jakarta"}')
+    assert.strictEqual(Object.getPrototypeOf(args), Object.prototype)
+    const textArgs: Record<string, unknown> = {}
+    putRecordEntry(textArgs, "__proto__", "written as text")
+    assert.strictEqual(textArgs["__proto__"], "written as text")
+    assert.deepStrictEqual(Object.keys(textArgs), ["__proto__"])
+  })
+
+  it("keeps every required evaluator name present in the merged schema properties", () => {
+    const properties: Record<string, { type: string }> = {}
+    const required: string[] = []
+    for (const name of ["__proto__", "sentiment"]) {
+      putRecordEntry(properties, name, { type: "object" })
+      required.push(name)
+    }
+    assert.deepStrictEqual(Object.keys(properties).sort(), [...required].sort())
+    assert.strictEqual(Object.getPrototypeOf(properties), Object.prototype)
+  })
+
+  it("overwrites a repeated word exactly as assignment did, and leaves the prototype alone", () => {
+    const args: Record<string, unknown> = {}
+    putRecordEntry(args, "city", "first")
+    putRecordEntry(args, "city", "second")
+    putRecordEntry(args, "__proto__", "first")
+    putRecordEntry(args, "__proto__", "second")
+    assert.strictEqual(args.city, "second")
+    assert.strictEqual(args["__proto__"], "second")
+    assert.deepStrictEqual(Object.keys(args).sort(), ["__proto__", "city"])
+    assert.strictEqual(Object.getPrototypeOf(args), Object.prototype)
+  })
+
+  it("never trims, case-folds or cleans a word into the entry it resembles", () => {
+    const args: Record<string, unknown> = {}
+    for (const word of [" __proto__", "__proto__ ", "__PROTO__", "City", "city ", "\u00a0city"]) {
+      putRecordEntry(args, word, word)
+    }
+    assert.deepStrictEqual(Object.keys(args).sort(), [" __proto__", "City", "__PROTO__", "__proto__ ", "city ", "\u00a0city"].sort())
+    assert.strictEqual(Object.hasOwn(args, "__proto__"), false)
+    assert.strictEqual(Object.hasOwn(args, "city"), false)
+  })
+})

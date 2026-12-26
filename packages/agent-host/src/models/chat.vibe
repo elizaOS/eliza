@@ -3,6 +3,7 @@
 import { readCloudError, type CloudFailure } from "@elizaos/cloud"
 import { isModelOutputLimitFinishReason, logger, MODEL_PROVIDER_ATTEMPTS, MODEL_USAGE_RESULT, type GenerateTextParams, type GenerateTextResult, type IAgentRuntime, type ModelProviderAttempt, type ModelRegistrationMetadata, type StreamChunkCallback, type TokenUsage, type ToolCall } from "@elizaos/core"
 import { runSquashed } from "./run-squashed.vibe"
+import { putRecordEntry } from "../record-entries.vibe"
 import { FetchHttpClient, HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http"
 import {
   cacheKeySent, capSent, chatReturn, clockAt, effortFor, writtenCallsRead, failureOf, fundsCodeName, fundsCodeOf, limitOriginOf, outageRetryWait, outcomeOf, reportedRetryAt, retryKey, samplingControl, shellOutcome, streamIdleSeconds, temperatureSent, usageAsked, warmUpSent,
@@ -381,7 +382,7 @@ module wireFormat {
     if (tool === undefined) return undefined
     const args: WrittenArguments = {}
     const rest = (named[2] ?? "").replace(writtenParameter, (_whole: string, key: string, raw: string) => {
-      args[key] = writtenValue(tool, key, raw)
+      putRecordEntry(args, key, writtenValue(tool, key, raw))
       return ""
     })
     return rest.trim() === "" ? { name: tool.name, arguments: args } : undefined
