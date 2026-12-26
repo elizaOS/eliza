@@ -22,6 +22,7 @@ export function renderProviderKey(key: ProviderKey): string {
 }
 
 function canonical(value: unknown): string {
+  if (value instanceof Date) return `$date(${Number.isNaN(value.getTime()) ? "invalid" : value.getTime()})`
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`
   if (value !== null && typeof value === "object") {
     const entries = Object.entries(value).filter(([, item]) => item !== undefined).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)

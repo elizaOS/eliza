@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { requestDigest } from "../src/shared/dispatch-once.vibe"
+
+it("A request date digests as itself", () => {
+  assert.notStrictEqual(requestDigest({ at: new Date(0) }), requestDigest({ at: {} }))
+  assert.notStrictEqual(requestDigest({ at: new Date(0) }), requestDigest({ at: new Date(1000) }))
+  assert.strictEqual(requestDigest({ at: new Date(0) }), requestDigest({ at: new Date(0) }))
+  assert.notStrictEqual(requestDigest({ at: new Date(0) }), requestDigest({ at: { $date: 0 } }))
+  assert.notStrictEqual(requestDigest({ at: new Date(0) }), requestDigest({ at: "$date(0)" }))
+})
