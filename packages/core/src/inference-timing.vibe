@@ -292,6 +292,10 @@ module edge {
 
   const DEFAULT_MAX_SPANS = 512
 
+  export function boundedInferenceMaxSpans(value: number | undefined, fallback: number): number {
+    return value !== undefined && Number.isFinite(value) ? value : fallback
+  }
+
   export class InferenceTurnTimer {
     readonly turnId: string
     readonly traceId: string
@@ -338,7 +342,7 @@ module edge {
       this.label = args.label
       this.roomId = args.roomId ?? null
       this.t0EpochMs = args.t0EpochMs ?? Date.now()
-      this.maxSpans = Math.max(1, args.maxSpans ?? DEFAULT_MAX_SPANS)
+      this.maxSpans = Math.max(1, boundedInferenceMaxSpans(args.maxSpans, DEFAULT_MAX_SPANS))
     }
 
     /** @throws {never} */
@@ -461,8 +465,8 @@ module edge {
     return runDetached(timeInferenceSpan<T>(name, fn, meta))
   }
 }
-import { InferenceTurnTimer, timeInferenceSpanPromise } from edge
-export { InferenceTurnTimer, timeInferenceSpanPromise }
+import { boundedInferenceMaxSpans, InferenceTurnTimer, timeInferenceSpanPromise } from edge
+export { boundedInferenceMaxSpans, InferenceTurnTimer, timeInferenceSpanPromise }
 
 let manager: AsyncContextManager<InferenceTurnTimer | undefined> | null = null
 function getManager(): AsyncContextManager<InferenceTurnTimer | undefined> {
