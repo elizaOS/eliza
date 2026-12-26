@@ -404,11 +404,12 @@ module mtproto {
     return { peer: peerOf(fields[0]), id: Number(fields[1]), offset: Number(fields[2]) }
   }
 
-  type DialogCursor = { readonly kind: "pinned"; readonly skip: number } | { readonly kind: "after"; readonly peer: tl.TypePeer; readonly id: number; readonly date: number }
+  type DialogCursor = { readonly kind: "pinned"; readonly skip: number } | { readonly kind: "rest" } | { readonly kind: "after"; readonly peer: tl.TypePeer; readonly id: number; readonly date: number }
 
   function readDialogCursor(cursor: string): DialogCursor | undefined {
     const pinned = /^pinned\/(\d{1,4})$/.exec(cursor)
     if (pinned !== null) return { kind: "pinned", skip: Number(pinned[1]) }
+    if (cursor === "rest/0") return { kind: "rest" }
     const after = readCursor(cursor)
     return after === undefined ? undefined : { kind: "after", peer: after.peer, id: after.id, date: after.offset }
   }
@@ -543,9 +544,10 @@ module mtproto {
           if (keep(item)) pinned.push(item)
         }
         page.push(...pinned.slice(skip, skip + limit))
-        if (page.length === limit) next = `pinned/${skip + limit}`
+        if (skip + limit < pinned.length) next = `pinned/${skip + limit}`
+        else if (page.length === limit) next = "rest/0"
       }
-      if (next === "" && page.length < limit) {
+      if ((next === "" && page.length < limit) || cursor?.kind === "rest") {
         const after = cursor?.kind === "after" ? cursor : undefined
         const iter = c.iterDialogs({
           pinned: "exclude", archived, chunkSize: 100,

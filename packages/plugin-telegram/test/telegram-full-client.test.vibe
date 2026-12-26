@@ -821,3 +821,14 @@ it.live(`POST /bot-callback, GET /bot-commands, and POST /web-app enforce auth, 
   fake.setWebViewUrl("javascript:alert(1)")
   assert.deepStrictEqual(await refused(phone.requestWebApp({ chat: "user:2001", url: "https://mini.example.test/app", simple: true })), { status: 400, code: "WEB_APP_URL_INVALID" })
 }))
+
+it.live(`GET /chats pages past a pinned page that exactly fills the limit (spec/telegram/chats.md, "Story: Browse and search my Telegram chats")`, () => withHost(async (host) => {
+  const { phone } = host
+  await signInHost(phone)
+  const first = await run(phone.chats({ limit: 1 }))
+  assert.deepStrictEqual(first.chats.map((chat) => chat.chat), ["user:2001"])
+  assert.notStrictEqual(first.cursor, "")
+  const second = await run(phone.chats({ limit: 1, cursor: first.cursor }))
+  assert.strictEqual(second.chats.length, 1)
+  assert.notStrictEqual(second.chats[0]?.chat, "user:2001")
+}))
