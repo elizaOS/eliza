@@ -194,7 +194,7 @@ export effect function proposeManagedSafariAction(action: SafariActionPayload, p
     })
   }
   const nowMs = try Clock.currentTimeMillis
-  const actionId = action.id !== undefined ? action.id.trim() : `safari-action-${nowMs}`
+  const actionId = action.id !== undefined ? action.id.replace(/(?:\p{Cf}|[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}])/gu, "").trim() : `safari-action-${nowMs}`
   const gate = try Machine
   gate.send({
     type: "proposeAction",
@@ -226,7 +226,7 @@ export effect function proposeManagedSafariAction(action: SafariActionPayload, p
 
 export effect function approveManagedSafariAction(actionId: string) {
   const gate = try Machine
-  return gate.send({ type: "approveAction", actionId }) catch effect (error) => {
+  return gate.send({ type: "approveAction", actionId: actionId.replace(/(?:\p{Cf}|[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}])/gu, "").trim() }) catch effect (error) => {
     throw new SafariActionRefused({
       reason: `Cannot approve Safari action "${actionId}" in phase ${error.state.phase}.`,
       domain: error.state.targetDomain,
@@ -236,7 +236,7 @@ export effect function approveManagedSafariAction(actionId: string) {
 
 export effect function executeManagedSafariAction(actionId: string) {
   const gate = try Machine
-  return gate.send({ type: "executeAction", actionId }) catch effect (error) => {
+  return gate.send({ type: "executeAction", actionId: actionId.replace(/(?:\p{Cf}|[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}])/gu, "").trim() }) catch effect (error) => {
     throw new SafariActionRefused({
       reason: `Cannot execute Safari action "${actionId}" in phase ${error.state.phase}.`,
       domain: error.state.targetDomain,
@@ -246,7 +246,7 @@ export effect function executeManagedSafariAction(actionId: string) {
 
 export effect function dismissManagedSafariAction(actionId: string) {
   const gate = try Machine
-  return gate.send({ type: "dismissAction", actionId }) catch effect (error) => {
+  return gate.send({ type: "dismissAction", actionId: actionId.replace(/(?:\p{Cf}|[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}])/gu, "").trim() }) catch effect (error) => {
     throw new SafariActionRefused({
       reason: `Cannot dismiss Safari action "${actionId}" in phase ${error.state.phase}.`,
       domain: error.state.targetDomain,
