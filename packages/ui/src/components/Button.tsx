@@ -2,6 +2,7 @@ import type { ComponentProps, MouseEvent } from "react";
 import { Slot, Slottable } from "@radix-ui/react-slot";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn, focusRing } from "../lib/cn.ts";
+import { buttonSizeWord, buttonTypeWord, buttonVariantWord } from "../lib/words.ts";
 import { Spinner } from "./Spinner.tsx";
 
 const buttonVariants = cva(
@@ -30,7 +31,10 @@ export type ButtonProps = ComponentProps<"button"> &
   };
 
 /** An action a person can take. Give one without text, such as an icon, an `aria-label`. */
-export function Button({ variant, size, loading = false, asChild = false, type = "button", disabled, className, children, ...props }: ButtonProps) {
+export function Button({ variant: askedVariant, size: askedSize, loading = false, asChild = false, type: askedType = "button", disabled, className, children, ...props }: ButtonProps) {
+  const variant = buttonVariantWord(askedVariant);
+  const size = buttonSizeWord(askedSize);
+  const type = buttonTypeWord(askedType);
   const Comp = asChild ? Slot : "button";
   const off = disabled || loading;
   const state = asChild ? off && { "aria-disabled": true, tabIndex: -1, onClickCapture: (event: MouseEvent) => { event.preventDefault(); event.stopPropagation(); } } : { type, disabled: off };
