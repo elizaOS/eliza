@@ -246,3 +246,38 @@ it.effect("mark-read from the chat list sends the last message id (spec/signal/c
     assert.deepStrictEqual(readBodies, [{ chat: "aci:alice", upTo: 42 }])
 })
 })
+
+it.effect("Signal client refuses dot-segment and empty path ids and malformed reply statuses", effect () => {
+  const calls: string[] = []
+  let replyStatus = 200
+  const transport: SignalAccountTransport = {
+    request: (method, path) => {
+      calls.push(`${method} ${path}`)
+      return Effect.succeed<SignalAccountReply>({ status: replyStatus, body: { outcome: "delivered" } })
+    },
+  }
+  const client = signalAccountClient(transport)
+  const dotDot = try Effect.flip(client.pinChat("..", true))
+  const dot = try Effect.flip(client.deleteChat("."))
+  const empty = try Effect.flip(client.getAttachment(""))
+  const groupDotDot = try Effect.flip(client.updateGroup("..", { title: "Renamed" }))
+  try Effect.try(() => {
+    assert.strictEqual(dotDot._tag, "SignalAccountInvalid")
+    assert.strictEqual(dot._tag, "SignalAccountInvalid")
+    assert.strictEqual(empty._tag, "SignalAccountInvalid")
+    assert.strictEqual(groupDotDot._tag, "SignalAccountInvalid")
+    assert.deepStrictEqual(calls, [])
+  })
+  replyStatus = Number.NaN
+  const nanStatus = try Effect.flip(client.pinChat("aci:alice", true))
+  replyStatus = 200.5
+  const fractionalStatus = try Effect.flip(client.pinChat("aci:alice", true))
+  replyStatus = 99
+  const lowStatus = try Effect.flip(client.pinChat("aci:alice", true))
+  try Effect.try(() => {
+    assert.strictEqual(nanStatus._tag, "SignalAccountInvalid")
+    assert.strictEqual(fractionalStatus._tag, "SignalAccountInvalid")
+    assert.strictEqual(lowStatus._tag, "SignalAccountInvalid")
+    assert.strictEqual(calls.length, 3)
+  })
+})
