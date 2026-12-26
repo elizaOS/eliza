@@ -6,6 +6,7 @@ import {
   evaluateTrigger,
   makeDatabaseScheduleAnchors,
   makeDatabaseScheduleAnchorsLayer,
+  makeMemoryScheduleAnchors,
   makeMemoryScheduleAnchorsLayer,
   schedulingPlugin,
   SchedulingService,
@@ -169,5 +170,45 @@ it.effect(`Persist, compare-and-swap, and validate anchors via makeDatabaseSched
   try Effect.try(() => {
     assert.strictEqual(malformedErr._tag, "AnchorStoreUnavailable")
     assert.include(malformedErr.reason, "malformed")
+  })
+})
+
+it.effect(`Swap a claimed anchor only for the next revision of its own occurrence (spec/scheduling/index.md, "A claimed anchor advances its revision without changing task or occurrence")`, effect () => {
+  const waiting = { anchorTask: "dossier", anchorRevision: 1, anchorOccurrence: 1, eligible: true, consumed: false }
+  const claimed = { ...waiting, anchorRevision: 2, consumed: true }
+  const memory = makeMemoryScheduleAnchors({ dossier: waiting })
+  const memoryClaim = try memory.compareAndSwap("dossier", 1, waiting, claimed)
+  const memoryRevive = try memory.compareAndSwap("dossier", 1, claimed, { ...waiting, anchorRevision: 2 })
+  const memoryRegress = try memory.compareAndSwap("dossier", 1, claimed, waiting)
+  const memoryKept = try memory.read("dossier")
+  const cache = new Map<string, unknown>([["sched:test:dossier", claimed]])
+  const adapter: ScheduleAnchorCacheAdapter = {
+    async getCaches<T>(keys: string[]) {
+      const out = new Map<string, T>()
+      for (const k of keys) {
+        if (cache.has(k)) out.set(k, cache.get(k) as T)
+      }
+      return out
+    },
+    async setCaches<T>(entries: Array<{ key: string; value: T }>) {
+      for (const e of entries) cache.set(e.key, e.value)
+      return true
+    },
+    async compareAndSetCache<T>(key: string, expected: unknown, replacement: T) {
+      if (JSON.stringify(cache.get(key)) !== JSON.stringify(expected)) return false
+      cache.set(key, replacement)
+      return true
+    },
+  }
+  const database = makeDatabaseScheduleAnchors(adapter, "sched:test:")
+  const databaseRevive = try database.compareAndSwap("dossier", 1, claimed, { ...waiting, anchorRevision: 2 })
+  const databaseKept = try database.read("dossier")
+  try Effect.try(() => {
+    assert.isTrue(memoryClaim)
+    assert.isFalse(memoryRevive)
+    assert.isFalse(memoryRegress)
+    assert.deepStrictEqual(memoryKept, claimed)
+    assert.isFalse(databaseRevive)
+    assert.deepStrictEqual(databaseKept, claimed)
   })
 })
