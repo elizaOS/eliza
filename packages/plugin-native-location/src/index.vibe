@@ -92,12 +92,15 @@ export effect function receiveLocationWatchEvent(input: unknown) {
 }
 
 export effect function readCurrentDeviceLocation(client: LocationClient, options?: LocationOptions) {
+  const maxAgeMs = options?.maxAge ?? 0
+  if (!Number.isSafeInteger(maxAgeMs) || maxAgeMs < 0) {
+    throw new NativeLocationRejected()
+  }
   const reading = try tryPromise(() => client.getCurrentPosition(options))
   if (reading.kind !== "fix") return reading
   const permission = try tryPromise(() => client.checkPermissions())
   const grant = toSpecGrant(accessOf(permission))
   const nowMs = try Clock.currentTimeMillis
-  const maxAgeMs = options?.maxAge ?? 0
   const fix = toSpecFix(reading.coords, reading.source === "cached")
   if (!Number.isSafeInteger(fix.latitudeMillionths) || !Number.isSafeInteger(fix.longitudeMillionths) ||
       !Number.isSafeInteger(fix.accuracyMm) || !Number.isSafeInteger(fix.measuredAtMs) ||
@@ -112,13 +115,16 @@ export effect function watchDeviceLocation(
   onFix: (result: LocationResult, state: LocationWatch) => void,
   options?: WatchLocationOptions,
 ) {
+  const maxAgeMs = options?.maxAge ?? 0
+  if (!Number.isSafeInteger(maxAgeMs) || maxAgeMs < 0) {
+    throw new LocationWatchRefused({ reason: "Location watch maxAge must be a non-negative integer number of milliseconds." })
+  }
   const permission = try tryPromise(() => client.checkPermissions())
   const grant = toSpecGrant(accessOf(permission))
   if (grant === "NoLocation") {
     throw new LocationWatchRefused({ reason: "Location permission is denied." })
   }
   const watch = try Machine
-  const maxAgeMs = options?.maxAge ?? 0
   const started = try acquireRelease(
     effect {
       const registered = try tryPromise(() => client.watchPosition(options))
