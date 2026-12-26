@@ -303,6 +303,35 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
     try Effect.try(() => assert.strictEqual(Exit.isFailure(frozenEdit), true))
   })
 
+  it.effect("Refuses to stash an unnamed session when two working sessions match, and stashes the named one", () => effect {
+    const { runtime, formService } = formRuntime(() => 1_000)
+    const ownerId = "00000000-0000-4000-8000-0000000000ac"
+    const msg = participantMessage(ownerId, "stash it")
+    try formService.startSessionEffect(
+      { ownerId, sessionId: "s-1" },
+      { formId: "survey", visible: ["q1"], required: ["q1"], deadline: 9_000 },
+    )
+    try formService.startSessionEffect(
+      { ownerId, sessionId: "s-2" },
+      { formId: "intake", visible: ["name"], required: ["name"], deadline: 9_000 },
+    )
+    const unnamed = try promise(() => formStashAction.handler(runtime, msg, emptyState, { parameters: {} }, undefined))
+    const afterUnnamed = try promise(() => formService.listSessions(ownerId))
+    try Effect.try(() => {
+      assert.strictEqual(unnamed.success, false)
+      assert.deepStrictEqual(afterUnnamed.map((record) => record.session.formPhase), ["WorkingForm", "WorkingForm"])
+    })
+    const named = try promise(() => formStashAction.handler(runtime, msg, emptyState, { parameters: { sessionId: "s-2" } }, undefined))
+    const afterNamed = try promise(() => formService.listSessions(ownerId))
+    try Effect.try(() => {
+      assert.strictEqual(named.success, true)
+      assert.deepStrictEqual(
+        afterNamed.map((record) => [record.sessionId, record.session.formPhase]),
+        [["s-1", "WorkingForm"], ["s-2", "StashedForm"]],
+      )
+    })
+  })
+
   it.effect("Supports cancelling and expiring sessions as well as KeyValueStore session helpers (spec/form/index.md, \"The participant can shelve and resume an unexpired form, cancel it, or let it expire\")", () => effect {
     let clock = 500
     const { runtime, formService } = formRuntime(() => clock)

@@ -46,7 +46,8 @@ async function resolveTargetSession(
     return expectedPhases.includes(session.formPhase) ? { sessionId: requestedId, session } : undefined
   }
   const sessions = await service.listSessions(ownerId)
-  return sessions.find((record) => expectedPhases.includes(record.session.formPhase))
+  const matching = sessions.filter((record) => expectedPhases.includes(record.session.formPhase))
+  return matching.length === 1 ? matching[0] : undefined
 }
 
 export const formContextProvider: Provider = defineProvider(formContextInstance, {
