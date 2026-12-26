@@ -59,6 +59,7 @@ import {
 } from "../gen/imessage__context.effect.vibe"
 import {
   DEFAULT_ACCOUNT_ID as IMESSAGE_LOCAL_ACCOUNT_ID,
+  isFalseFlag,
   normalizeAccountId as normalizeIMessageAccountId,
 } from "./accounts.vibe"
 import {
@@ -1666,7 +1667,7 @@ export class IMessageService extends Service implements IIMessageService {
     const allowFrom = allowFromRaw
       ? allowFromRaw.split(",").map((entry) => entry.trim()).filter(Boolean)
       : []
-    const enabled = getStringSetting("IMESSAGE_ENABLED", "true").trim().toLowerCase() !== "false"
+    const enabled = !isFalseFlag(getStringSetting("IMESSAGE_ENABLED", "true"))
     return {
       transport: transportRaw,
       dbPath,
