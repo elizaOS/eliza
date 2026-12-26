@@ -81,7 +81,12 @@ export const MessageEntityWire = Schema.Struct({
   userId: Schema.optionalKey(Id),
   documentId: Schema.optionalKey(PhotoVersionWire),
   collapsed: Schema.optionalKey(Schema.Boolean),
-})
+}).check(Schema.makeFilter((entity) =>
+  (entity.url === undefined || entity.type === "textUrl")
+  && (entity.language === undefined || entity.type === "pre")
+  && (entity.userId === undefined || entity.type === "mentionName")
+  && (entity.documentId === undefined || entity.type === "customEmoji")
+  && (entity.collapsed === undefined || entity.type === "blockquote")))
 
 export const WebPageWire = Schema.Struct({
   url: Text,
