@@ -191,9 +191,10 @@ schema OwnerFence { withdrawn: number; suspended: Suspended[] }
 const Tap = Schema.Record(Schema.String, Schema.Unknown)
 schema Channel { id: string; name: string; importance: number; blocked: boolean; groupBlocked: boolean }
 schema Delivery { appEnabled: boolean; permissionGranted: boolean; interruption: "all" | "priority" | "alarms" | "none" | "unknown"; channels: Channel[]; scope: string }
-schema MirrorApp { packageName: string; label: string; preview: boolean; available: boolean }
-schema Mirror { revision: string; enabled: boolean; accessGranted: boolean; connected: boolean; paused: boolean; history: boolean; historyUnavailable: boolean; apps: MirrorApp[] }
-schema Choice { packageName: string; label: string }
+const MirrorText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
+schema MirrorApp { packageName: string; label: MirrorText; preview: boolean; available: boolean }
+schema Mirror { revision: MirrorText; enabled: boolean; accessGranted: boolean; connected: boolean; paused: boolean; history: boolean; historyUnavailable: boolean; apps: MirrorApp[] }
+schema Choice { packageName: string; label: MirrorText }
 schema Choices { apps: Choice[] }
 schema HistoryRow { id: string; appLabel: string; at: number; state: string }
 schema History { items: HistoryRow[] }
