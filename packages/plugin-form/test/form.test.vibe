@@ -156,6 +156,12 @@ describe("Composite controls and dependency graph (spec/form/index.md, \"Composi
   }))
   try Effect.try(() => assert.strictEqual(Exit.isFailure(parentThenLeaf), true))
 
+  const emptyComposite = try exit(resolveFormDefinition({
+    formId: "empty-composite",
+    controls: [{ name: "name" }, { name: "billing", children: [] }],
+  }))
+  try Effect.try(() => assert.strictEqual(Exit.isFailure(emptyComposite), true))
+
     const protoNamed = try resolveFormDefinition({
       formId: "proto-named",
       controls: [
