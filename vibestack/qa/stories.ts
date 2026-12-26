@@ -528,6 +528,10 @@ function isSupportFile(file: string) {
   return /(?:^|\/)(?:src\/bin\/driver[^/]*|tests?|androidTest|__tests__|emulators|fixtures|prototype|drivers|generated|gen)\/|(?:^|\/)(?:driver(?:_[^/]+)?|bombadil)\.[^/]+$/.test(file);
 }
 
+export function ruleCodeWritten(value: string): boolean {
+  return value.replace(/(?:\p{Cc}|\p{Cf}|\p{Cs}|\p{Co}|\p{Cn}|\p{M}|\p{Default_Ignorable_Code_Point}|[\u11a7\u11ff\u{16fe4}]|[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}])/gu, "").trim().length > 0;
+}
+
 export function storyLinkProblems(root: string, stories: readonly QaStory[], markup: StoryMarkup, auditAll = false, invalid = new Set<string>()): string[] {
   const problems = [...markup.errors];
   const report = (id: string, message: string) => {
@@ -549,7 +553,7 @@ export function storyLinkProblems(root: string, stories: readonly QaStory[], mar
   for (const story of stories) {
     if (story.bindings.length === 0 && (!auditAll || (!story.srcFiles.length && !story.testFiles.length))) continue;
     const at = story.spec + ":" + story.line + " " + story.title;
-    if (story.rules.length === 0 || story.rules.some((rule) => !rule.code.trim())) report(story.id, at + " needs rules with Quint");
+    if (story.rules.length === 0 || story.rules.some((rule) => !ruleCodeWritten(rule.code))) report(story.id, at + " needs rules with Quint");
     const cfg = ownerConfigFor(root, story.owner ? story.owner + "/" : "");
     if (cfg.lang === "specs-only") continue;
     if (!story.srcFiles.length) report(story.id, at + " cite " + story.id + " in the implementation");

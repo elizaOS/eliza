@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { ruleCodeWritten } from "../../qa/stories.ts"
+
+it("No QA rule code renders as nothing", () => {
+  assert.isFalse(ruleCodeWritten("\u200b"))
+  assert.isFalse(ruleCodeWritten("  "))
+  assert.isTrue(ruleCodeWritten("rule code"))
+  assert.isFalse(ruleCodeWritten("\u2060"))
+  assert.isFalse(ruleCodeWritten("\u00ad"))
+  assert.isFalse(ruleCodeWritten("\u2800"))
+  assert.isFalse(ruleCodeWritten("\u0301"))
+})
