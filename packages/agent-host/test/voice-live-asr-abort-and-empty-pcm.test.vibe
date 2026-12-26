@@ -1,0 +1,107 @@
+// spec/agent/voice/clientAudio.md, "A live session recognises each segment once, from its speech start through the speech end or close that ends it, and at most four sessions are open"
+import { assert, it } from "@effect/vitest"
+
+module node {
+  import { Base64 } from "effect/encoding"
+  import { AgentRuntime, ModelType, type IDatabaseAdapter } from "@elizaos/core"
+  import { liveAsrPath, liveAsrRoutes, liveAsrStatusPath } from "../src/voice/live-asr.vibe"
+
+  const silence = (samples: number) => ({
+    pcm16: Base64.encode(new Uint8Array(samples * 2)),
+    sampleRate: 16_000,
+    channels: 1,
+    samples,
+    timestamp: 0,
+  })
+
+  export async function runLiveAsrAbortAndEmptyPcmTest() {
+    const runtime = new AgentRuntime({ character: { name: "ASRTest", bio: [] } })
+    runtime.registerDatabaseAdapter({ createLogs: async () => undefined } as unknown as IDatabaseAdapter)
+    let releaseFirst = () => {}
+    const firstBlocked = new Promise<void>((resolve) => { releaseFirst = resolve })
+    let enteredFirst = () => {}
+    const firstStarted = new Promise<void>((resolve) => { enteredFirst = resolve })
+    let calls = 0
+
+    runtime.registerModel(ModelType.TRANSCRIPTION, async (_agent, params) => {
+      calls += 1
+      const purpose = (params as { transcriptionPurpose?: string }).transcriptionPurpose
+      if (calls === 1 && purpose === "interim") {
+        enteredFirst()
+        await firstBlocked
+        return "interim ok"
+      }
+      return "final utterance"
+    }, "local-test-asr", 10, { local: true })
+
+    let clock = 10_000
+    const routes = liveAsrRoutes(runtime, () => clock)
+    const statusRoute = routes.find((r) => r.path === liveAsrStatusPath)!
+    const liveRoute = routes.find((r) => r.path === liveAsrPath)!
+
+    const invoke = async (body: unknown, signal: AbortSignal = new AbortController().signal) => {
+      const res = await liveRoute.handler({
+        parameters: new Map(),
+        query: new Map(),
+        headers: new Map(),
+        body,
+        rawBodyBytes: 256,
+        signal,
+      })
+      return res instanceof Response ? { status: res.status, body: await res.json() } : res
+    }
+    const status = async () => {
+      const res = await statusRoute.handler({
+        parameters: new Map(),
+        query: new Map(),
+        headers: new Map(),
+        body: undefined,
+        rawBodyBytes: 0,
+        signal: new AbortController().signal,
+      })
+      return (res instanceof Response ? await res.json() : res.body) as { sessions: number }
+    }
+
+    // 1. Pre-aborted POST must NOT allocate a live session slot
+    const preAborted = new AbortController()
+    preAborted.abort("client-gone")
+    await invoke({ sessionId: "aborted-session", frames: [silence(160)] }, preAborted.signal)
+    const sessionsAfterPreAborted = (await status()).sessions
+
+    // 2. Queued speech-end aborted while waiting behind an in-flight interim request must NOT destroy the open segment
+    await invoke({ sessionId: "s-live", vad: [{ type: "speech-start" }], frames: [silence(320)] })
+    clock += 500
+    const inflight = invoke({ sessionId: "s-live", frames: [silence(160)], soFar: true })
+    await firstStarted
+
+    const queuedAbort = new AbortController()
+    const queuedSpeechEnd = invoke({ sessionId: "s-live", vad: [{ type: "speech-end" }], frames: [] }, queuedAbort.signal)
+    queuedAbort.abort("cancelled-while-queued")
+
+    releaseFirst()
+    await inflight
+    await queuedSpeechEnd
+
+    // Segment must still be open so a subsequent non-aborted speech-end recognizes it!
+    const validEnd = await invoke({ sessionId: "s-live", vad: [{ type: "speech-end" }], frames: [] })
+    const validEndBody = validEnd.body as { final?: { text?: string } }
+
+    return {
+      sessionsAfterPreAborted,
+      validEndStatus: validEnd.status,
+      validEndFinalText: validEndBody.final?.text,
+      calls,
+    }
+  }
+}
+import { runLiveAsrAbortAndEmptyPcmTest } from node
+
+it.effect('liveAsrRoutes skips pre-aborted and queued-aborted requests without leaking session slots or destroying open segments (spec/agent/voice/clientAudio.md, "A live session recognises each segment once, from its speech start through the speech end or close that ends it, and at most four sessions are open")', effect () => {
+  const res = try Effect.promise(() => runLiveAsrAbortAndEmptyPcmTest())
+  try Effect.try(() => {
+    assert.strictEqual(res.sessionsAfterPreAborted, 0)
+    assert.strictEqual(res.validEndStatus, 200)
+    assert.strictEqual(res.validEndFinalText, "final utterance")
+    assert.strictEqual(res.calls, 2)
+  })
+})
