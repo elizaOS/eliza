@@ -91,6 +91,7 @@ module node {
         onData = (chunk: Buffer | Uint8Array | string) => {
           if (finished) return
           controller.enqueue(typeof chunk === "string" ? new TextEncoder().encode(chunk) : new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength))
+          if ((controller.desiredSize ?? 1) <= 0) response.pause()
         }
         onEnd = () => {
           if (finished) return
@@ -107,6 +108,9 @@ module node {
         response.on("data", onData)
         response.once("end", onEnd)
         response.once("error", onError)
+      },
+      pull() {
+        if (!finished) response.resume()
       },
       cancel() {
         if (finished) return

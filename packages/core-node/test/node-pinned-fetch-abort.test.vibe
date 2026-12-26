@@ -124,3 +124,75 @@ describe('nodePinnedFetch content-encoding negotiation (spec/core/media.md, "Fet
     assert.deepStrictEqual(server.seenAcceptEncoding, ["identity", "gzip"])
   })
 })
+
+module floodServer {
+  import { createServer, type Server } from "node:http"
+  import type { AddressInfo } from "node:net"
+
+  export interface FloodServer {
+    readonly port: number
+    flushed(): number
+    close(): Promise<void>
+  }
+
+  /** @throws {never} */
+  export function startFloodServer(chunks: number, chunkBytes: number): Promise<FloodServer> {
+    let flushed = 0
+    const payload = Buffer.alloc(chunkBytes, "x")
+    const server: Server = createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "application/octet-stream" })
+      let sent = 0
+      const writeMore = () => {
+        while (sent < chunks) {
+          sent += 1
+          if (!res.write(payload, () => { flushed += 1 })) {
+            res.once("drain", writeMore)
+            return
+          }
+        }
+        res.end()
+      }
+      writeMore()
+    })
+    return new Promise((resolve) => {
+      server.listen(0, "127.0.0.1", () => {
+        resolve({
+          port: (server.address() as AddressInfo).port,
+          flushed: () => flushed,
+          close: () => new Promise<void>((done) => { server.closeAllConnections(); server.close(() => done()) }),
+        })
+      })
+    })
+  }
+}
+import { startFloodServer } from floodServer
+
+describe('nodePinnedFetch response backpressure (spec/core/media.md, "Fetching requires a screened endpoint and finishing requires complete bounded bytes")', () => {
+  it("pauses the upstream when the consumer has not read, instead of queueing the whole body", async () => {
+    const chunks = 256
+    const server = await startFloodServer(chunks, 65_536)
+    const lookup: PinnedLookupFetchParams["lookup"] = ((_hostname: string, options: unknown, callback: (err: NodeJS.ErrnoException | null, address: string | Array<{ address: string; family: number }>, family?: number) => void) => {
+      if (typeof options === "object" && options !== null && (options as { all?: boolean }).all) {
+        callback(null, [{ address: "127.0.0.1", family: 4 }])
+      } else {
+        callback(null, "127.0.0.1", 4)
+      }
+    }) as PinnedLookupFetchParams["lookup"]
+    try {
+      const response = await nodePinnedFetchPromise({
+        url: new URL(`http://127.0.0.1:${server.port}/flood.bin`),
+        init: { method: "GET" },
+        lookup,
+        addresses: ["127.0.0.1"],
+      })
+      await new Promise((done) => setTimeout(done, 500))
+      assert.ok(server.flushed() < chunks / 2, `upstream flushed ${server.flushed()}/${chunks} chunks to an unread body`)
+      const reader = response.body!.getReader()
+      const first = await reader.read()
+      assert.strictEqual(first.done, false)
+      await reader.cancel()
+    } finally {
+      await server.close()
+    }
+  })
+})
