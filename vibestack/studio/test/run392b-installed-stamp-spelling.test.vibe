@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { installedText, stampsMatchRestored } from "../../installed.ts"
+
+it("An installed stamp reads past its spelling", () => {
+  assert.strictEqual(installedText(" stamp\u2066 "), "stamp")
+  assert.strictEqual(stampsMatchRestored("a:1\u2069", "a:1\u206a"), true)
+  assert.strictEqual(stampsMatchRestored("a:1\ufe0f", "a:2"), false)
+  assert.strictEqual(installedText("a:1\nb:2"), "a:1\nb:2")
+  assert.strictEqual(stampsMatchRestored("a:1\nb:2", "a:1b:2"), false)
+})
