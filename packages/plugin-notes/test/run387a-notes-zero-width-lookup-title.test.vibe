@@ -1,0 +1,20 @@
+import { assert, describe, it } from "@effect/vitest"
+import { lookupMatches, noteContentKey, plainNoteContentKey, sameTitle } from "../src/lookup.vibe"
+
+describe("notes zero-width lookup title", () => {
+  it.effect("finds the note title its zero-width characters hide", effect () => {
+    const note = { id: "note-1", title: "Packing List", body: "passport", color: "blue" }
+    const matches = lookupMatches([note] as never, "title", "Pack\u200bing List\u2066\u2069\u206a\ufe0f")
+    try Effect.try(() => {
+      assert.strictEqual(sameTitle("Packing List", "Pack\u200bing List"), true)
+      assert.deepStrictEqual(matches.map(({ index }) => index), [0])
+      assert.strictEqual(sameTitle("Pack\u200cing List", "Packing List"), false)
+      assert.strictEqual(sameTitle("Pack\u200cing List", "Pack\u200cing List"), true)
+      assert.notStrictEqual(plainNoteContentKey("a^@b", "c", "blue"), plainNoteContentKey("a", "b^@c", "blue"))
+      assert.notStrictEqual(
+        noteContentKey({ id: "1", title: "a^@b", body: "c", color: "blue" } as never),
+        noteContentKey({ id: "1", title: "a", body: "b^@c", color: "blue" } as never),
+      )
+    })
+  })
+})
