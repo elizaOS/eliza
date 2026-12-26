@@ -353,6 +353,16 @@ module node {
 }
 import { callDecisionBounded } from node
 
+export function boundedShortlistLimit(value: number | undefined): number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0
+    ? Math.min(MAX_SHORTLIST_LIMIT, value)
+    : DEFAULT_SHORTLIST_LIMIT
+}
+
+export function boundedDecisionThreshold(value: number | undefined, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1 ? value : fallback
+}
+
 function decisionTimeout(config: DecisionRoutingConfig | undefined): number {
   const ms = config?.timeoutMs
   return ms !== undefined && Number.isFinite(ms) ? Math.max(50, Math.min(3_000, Math.trunc(ms))) : DEFAULT_TIMEOUT_MS
@@ -496,10 +506,10 @@ export async function classifyPreTurn(input: {
   if (userText === "") return undefined
 
   const timeoutMs = decisionTimeout(config)
-  const shortlistLimit = Math.max(1, Math.min(MAX_SHORTLIST_LIMIT, config.shortlistLimit ?? DEFAULT_SHORTLIST_LIMIT))
-  const domainThreshold = config.domainThreshold ?? DEFAULT_DOMAIN_THRESHOLD
-  const sourceThreshold = config.sourceThreshold ?? DEFAULT_SOURCE_THRESHOLD
-  const controlConfidenceThreshold = config.controlConfidence ?? DEFAULT_CONTROL_CONFIDENCE
+  const shortlistLimit = boundedShortlistLimit(config.shortlistLimit)
+  const domainThreshold = boundedDecisionThreshold(config.domainThreshold, DEFAULT_DOMAIN_THRESHOLD)
+  const sourceThreshold = boundedDecisionThreshold(config.sourceThreshold, DEFAULT_SOURCE_THRESHOLD)
+  const controlConfidenceThreshold = boundedDecisionThreshold(config.controlConfidence, DEFAULT_CONTROL_CONFIDENCE)
 
   const allCandidates = collectToolSearchCandidates(runtime, message, actions, userText, "all", callerRoles, group)
   const deferredActions = allCandidates.filter((item) => item.kind === "action" && item.deferred)
