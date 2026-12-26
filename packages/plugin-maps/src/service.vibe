@@ -97,6 +97,12 @@ const unusable = () => new MapsFailure({ code: "invalid-response", message: unus
 const offerCacheTtlMs = 5 * 60_000
 const offerCache = new WeakMap<MapsCloudLink, { readonly offer: MapsOffer; readonly expiresAt: number }>()
 
+export function boundedPlacesSearchLimit(limit: number | undefined): number | undefined {
+  return limit === undefined || !Number.isFinite(limit)
+    ? undefined
+    : Math.max(1, Math.min(20, Math.round(limit)))
+}
+
 export function mapsService(link: MapsCloudLink) {
   effect function call<A>(request: Omit<CloudLinkRequest, "signal" | "idempotencyKey">, schema: Schema.Codec<A>, metered: boolean): A!MapsFailure {
     const reply = try tryPromise({
@@ -153,7 +159,7 @@ export function mapsService(link: MapsCloudLink) {
       method: "POST", path: "/api/v1/maps/places/search",
       body: {
         query: text, ...(near === undefined ? {} : { near }), ...(asksForClosest(aroundPoint, cloudRanks) ? { rank: "distance" } : {}),
-        ...(limit === undefined ? {} : { limit: Math.max(1, Math.min(20, Math.round(limit))) }),
+        ...(boundedPlacesSearchLimit(limit) === undefined ? {} : { limit: boundedPlacesSearchLimit(limit) }),
       },
     }, Places, true)
     const places: Place[] = []

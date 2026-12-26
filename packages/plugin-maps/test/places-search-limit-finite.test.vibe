@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { boundedPlacesSearchLimit } from "../src/service.vibe"
+
+describe("bounded places search limit", () => {
+  it("omits a non-finite limit instead of sending NaN or the cap", () => {
+    assert.strictEqual(boundedPlacesSearchLimit(undefined), undefined)
+    assert.strictEqual(boundedPlacesSearchLimit(5), 5)
+    assert.strictEqual(boundedPlacesSearchLimit(5.6), 6)
+    assert.strictEqual(boundedPlacesSearchLimit(0), 1)
+    assert.strictEqual(boundedPlacesSearchLimit(99), 20)
+    assert.strictEqual(boundedPlacesSearchLimit(Number.NaN), undefined)
+    assert.strictEqual(boundedPlacesSearchLimit(Number.POSITIVE_INFINITY), undefined)
+    assert.strictEqual(boundedPlacesSearchLimit(Number.NEGATIVE_INFINITY), undefined)
+  })
+})
