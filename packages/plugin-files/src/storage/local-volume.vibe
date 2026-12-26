@@ -64,7 +64,7 @@ effect function walk(children: (folder: string) => { readonly entries: readonly 
       if (keep(child)) found.push(child)
       if (child.directory) queue.push(child.path)
     }
-    if (visited >= WALK_LIMIT) return { found, known, partial: true }
+    if (visited >= WALK_LIMIT && queue.length > 0) return { found, known, partial: true }
   }
   return { found, known, partial: false }
 }
