@@ -1,0 +1,68 @@
+// spec/os/android/networkPolicy.md, "Story: Download a large file only on a link I do not pay for"; spec/os/android/bridge.md, "Story: Report a device change only as Android confirmed it"
+import { assert, it } from "@effect/vitest"
+import { networkPolicyClient, readNetworkPolicyReply, readNetworkPolicyWord } from "../../src/bridges/network-policy.vibe"
+import type { NetworkPolicyPlugin } from "../../src/bridges/definitions/network-policy.ts"
+
+function fakePolicy(reply: unknown) {
+  const plugin = {
+    getMeteredHint: () => reply instanceof Error ? Promise.reject(reply) : Promise.resolve(reply),
+  }
+  return plugin as unknown as NetworkPolicyPlugin
+}
+
+function rejection(code: string): Error {
+  return Object.assign(new Error(code), { code })
+}
+
+it.effect('One reader for the words network-policy replies carry (spec/os/android/networkPolicy.md, "Story: Download a large file only on a link I do not pay for")', () => effect {
+  for (const [written, word] of [
+    ["unimplemented", "UNIMPLEMENTED"],
+    ["Unimplemented", "UNIMPLEMENTED"],
+    [" UNIMPLEMENTED ", "UNIMPLEMENTED"],
+    ["disabled", "DISABLED"],
+    ["Disabled", "DISABLED"],
+    ["AndroidOS", "android-os"],
+    ["androidOS", "android-os"],
+    ["android_os", "android-os"],
+    ["ANDROID-OS", "android-os"],
+    ["android os", "android-os"],
+  ] as const) {
+    assert.strictEqual(readNetworkPolicyWord(written), word, written)
+  }
+  for (const word of ["UNIMPLEMENTED", "DISABLED", "android-os", "implemented", "enabled", "android", "os", "ios", "metered", "unmetered", "__proto__", "constructor", ""]) {
+    assert.strictEqual(readNetworkPolicyWord(word), word, word)
+  }
+  assert.strictEqual(readNetworkPolicyWord(undefined), "")
+  assert.strictEqual(readNetworkPolicyWord(503), "")
+  assert.strictEqual(readNetworkPolicyWord(null), "")
+
+  const raw = { metered: true, source: "AndroidOS" }
+  assert.deepStrictEqual(readNetworkPolicyReply(raw), { metered: true, source: "android-os" })
+  assert.deepStrictEqual(raw, { metered: true, source: "AndroidOS" })
+  assert.deepStrictEqual(readNetworkPolicyReply({ metered: true, source: "ios" }), { metered: true, source: "ios" })
+  assert.strictEqual(readNetworkPolicyReply(null), null)
+  assert.strictEqual(readNetworkPolicyReply("android-os"), "android-os")
+  const protoRaw = JSON.parse('{"__proto__":{"polluted":true},"source":"android_os"}') as Record<string, unknown>
+  const protoRead = readNetworkPolicyReply(protoRaw) as Record<string, unknown>
+  assert.strictEqual(protoRead.source, "android-os")
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(protoRead, "__proto__"), true)
+  assert.strictEqual(({} as Record<string, unknown>).polluted, undefined)
+
+  const metered = try promise(() => networkPolicyClient(fakePolicy({ metered: true, source: "AndroidOS" })).getMeteredHint())
+  const unmetered = try promise(() => networkPolicyClient(fakePolicy({ metered: false, source: "android_os" })).getMeteredHint())
+  const exact = try promise(() => networkPolicyClient(fakePolicy({ metered: true, source: "android-os" })).getMeteredHint())
+  const unknownSource = try promise(() => networkPolicyClient(fakePolicy({ metered: true, source: "ios" })).getMeteredHint())
+  const disabled = try promise(() => networkPolicyClient(fakePolicy(rejection("disabled"))).getMeteredHint())
+  const unimplemented = try promise(() => networkPolicyClient(fakePolicy(rejection("unimplemented"))).getMeteredHint())
+  const strange = try promise(() => networkPolicyClient(fakePolicy(rejection("something-else"))).getMeteredHint())
+
+  try Effect.try(() => {
+    assert.deepStrictEqual(metered, { metered: true, source: "android-os" })
+    assert.deepStrictEqual(unmetered, { metered: false, source: "android-os" })
+    assert.deepStrictEqual(exact, { metered: true, source: "android-os" })
+    assert.deepStrictEqual(unknownSource, { metered: null, source: "android-os" })
+    assert.deepStrictEqual(disabled, { metered: null, source: "android-os" })
+    assert.deepStrictEqual(unimplemented, { metered: null, source: "android-os" })
+    assert.deepStrictEqual(strange, { metered: null, source: "android-os" })
+  })
+})

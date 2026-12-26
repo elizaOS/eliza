@@ -1,0 +1,42 @@
+// spec/os/android/networkPolicy.md, "Story: Download a large file only on a link I do not pay for"; spec/os/android/bridge.md, "Story: Report a device change only as Android confirmed it"
+
+const networkPolicyWords: ReadonlyMap<string, string> = new Map([
+  ["unimplemented", "UNIMPLEMENTED"],
+  ["disabled", "DISABLED"],
+  ["android_os", "android-os"],
+  ["androidos", "android-os"],
+])
+
+function trimmedNetworkPolicyWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+}
+
+function foldedNetworkPolicyWord(trimmed: string): string {
+  return trimmed
+    .replace(/([a-z])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+}
+
+export function readNetworkPolicyWord(value: unknown): string {
+  const trimmed = trimmedNetworkPolicyWord(value)
+  const folded = foldedNetworkPolicyWord(trimmed)
+  return networkPolicyWords.get(folded) ?? networkPolicyWords.get(folded.replace(/_/gu, "")) ?? trimmed
+}
+
+const networkPolicyWordFields = ["source"] as const
+
+export function readNetworkPolicyReply(value: unknown): unknown {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return value
+  const reply: Record<string, unknown> = { ...(value as Record<string, unknown>) }
+  for (const field of networkPolicyWordFields) {
+    if (typeof reply[field] === "string") {
+      Object.defineProperty(reply, field, { value: readNetworkPolicyWord(reply[field]), enumerable: true, writable: true, configurable: true })
+    }
+  }
+  return reply
+}

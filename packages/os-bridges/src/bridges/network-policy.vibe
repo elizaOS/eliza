@@ -3,6 +3,9 @@ import type { HostFacts, PluginPresence } from "../../gen/os__android__bridge.ts
 import { meteredHint, type CostRead } from "../../gen/os__android__networkPolicy.effect.vibe"
 import { nativeReply } from "./bridge.vibe"
 import type { MeteredHint, NetworkPolicyPlugin } from "./definitions/network-policy.ts"
+import { readNetworkPolicyReply, readNetworkPolicyWord } from "./network-policy-words.vibe"
+
+export * from "./network-policy-words.vibe"
 
 module capacitor {
   import { registerPlugin } from "@capacitor/core"
@@ -23,13 +26,13 @@ const NOT_REGISTERED = new Set(["UNIMPLEMENTED", "DISABLED"])
 schema Metered { metered: boolean | null; source: "android-os" }
 
 effect function hint(name: string, plugin: NetworkPolicyPlugin) {
-  const read = try result(nativeReply(name, "getMeteredHint", Metered, () => plugin.getMeteredHint()))
+  const read = try result(nativeReply(name, "getMeteredHint", Metered, () => plugin.getMeteredHint().then(readNetworkPolicyReply)))
   const code = Result.isSuccess(read) ? undefined : match (read.failure) {
     when { _tag: "BridgeUnavailable" }: "UNIMPLEMENTED";
     when { _tag: "NativeRejection", let code }: code;
     default: undefined;
   }
-  const presence: PluginPresence = code !== undefined && NOT_REGISTERED.has(code) ? "PluginNotRegistered" : "PluginRegistered"
+  const presence: PluginPresence = code !== undefined && NOT_REGISTERED.has(readNetworkPolicyWord(code)) ? "PluginNotRegistered" : "PluginRegistered"
   const metered = Result.isSuccess(read) ? read.success.metered : null
   const androidCost: CostRead = { answered: Result.isSuccess(read), activeNetwork: metered !== null, capabilitiesRead: metered !== null, notMetered: metered === false }
   const cost = meteredHint(presence, ANSWERED, androidCost)
