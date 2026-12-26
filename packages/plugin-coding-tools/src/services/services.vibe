@@ -1259,6 +1259,7 @@ export class BackgroundShellService extends Service {
     conversationId: string,
     handle: string,
   ): { readonly ok: true; readonly session: InternalBgSession } | { readonly ok: false; readonly message: string } {
+    this.evictEnded(Date.now())
     const session = this.sessions.get(handle)
     if (!session || session.conversationId !== conversationId) {
       return { ok: false, message: `unknown background session handle: ${handle}` }
@@ -1332,6 +1333,7 @@ export class BackgroundShellService extends Service {
   }
 
   list(conversationId: string): BackgroundShellSessionSnapshot[] {
+    this.evictEnded(Date.now())
     return [...this.sessions.values()]
       .filter((s) => s.conversationId === conversationId)
       .sort((a, b) => a.handle.localeCompare(b.handle))
