@@ -1,0 +1,33 @@
+// spec/wallet/index.md, "Story: Preview an exact wallet operation before executing it"
+import { assert, it } from "@effect/vitest"
+import { HttpClient, HttpClientResponse } from "effect/http"
+import { WalletClientMalformed, createWalletClient } from "../src/index.vibe"
+
+module node {
+  /** @throws {never} */
+  export function jsonResponse(body: object, status: number): Response {
+    return Response.json(body, { status })
+  }
+}
+import { jsonResponse } from node
+
+function clientAnswering(payload: object) {
+  const fakeHttp = HttpClient.make((req) => effect {
+    return HttpClientResponse.fromWeb(req, jsonResponse(payload, 200))
+  })
+  return { client: createWalletClient({ baseUrl: "https://agent.local" }), layer: Layer.succeed(HttpClient.HttpClient, fakeHttp) }
+}
+
+it.effect("a review answer naming another request is refused whole", effect () => {
+  const { client, layer } = clientAnswering({
+    family: "evm", chainId: "1", network: "Ethereum", account: "0xA1", recipient: "0xB2", asset: "native", symbol: "ETH",
+    decimals: 18, atomicUnits: "1000", maximumFee: "21000", feeSymbol: "ETH", feeDecimals: 18,
+    requestId: 2, intentId: "intent-2", commitment: "commit-2", expiresAt: 60000,
+  })
+  provide layer {
+    const failure = try Effect.flip(client.review(1))
+    try Effect.try(() => {
+      assert.instanceOf(failure, WalletClientMalformed)
+    })
+  }
+})

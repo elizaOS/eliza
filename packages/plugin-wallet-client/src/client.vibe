@@ -57,6 +57,7 @@ export function createWalletClient(options: WalletClientOptions = {}): WalletCli
     path: string,
     schema: Schema.Decoder<A, never>,
     body?: object,
+    binds?: (answer: A) => boolean,
   ): A!WalletClientError!HttpClient.HttpClient {
     const http = try HttpClient.HttpClient
     const url = endpointUrl(baseUrl, path)
@@ -75,7 +76,11 @@ export function createWalletClient(options: WalletClientOptions = {}): WalletCli
         reason: refusal?.error ?? `HTTP ${response.status}`,
       })
     }
-    return Schema.decodeUnknownEffect(schema)(raw) catch effect (cause) => { throw new WalletClientMalformed({ path, cause }) }
+    const answer = try Schema.decodeUnknownEffect(schema)(raw) catch effect (cause) => { throw new WalletClientMalformed({ path, cause }) }
+    if (binds !== undefined && !binds(answer)) {
+      throw new WalletClientMalformed({ path, cause: "The wallet answer does not bind to the request it answers." })
+    }
+    return answer
   }
 
   return {
@@ -92,7 +97,7 @@ export function createWalletClient(options: WalletClientOptions = {}): WalletCli
     activity: () => request("GET", walletPaths.activity, WalletActivity),
     requests: () => request("GET", walletPaths.requests, WalletRequests),
     ask: (input) => request("POST", walletPaths.requests, WalletRequestRow, input),
-    review: (id) => request("POST", walletPaths.review(id), WalletReview, {}),
+    review: (id) => request("POST", walletPaths.review(id), WalletReview, {}, (answer) => answer.requestId === id),
     decide: (id, decision) => request("POST", walletPaths.decide(id), WalletDecided, decision),
     spendRoom: (query) => {
       const params = [`family=${encodeURIComponent(query.family)}`]
