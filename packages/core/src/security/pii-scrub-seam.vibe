@@ -116,11 +116,15 @@ function replacementEchoesSpan(replacement: string, trimmedSpan: string): boolea
   while (from <= normReplacement.length - normSpan.length) {
     const idx = normReplacement.indexOf(normSpan, from)
     if (idx < 0) break
-    if (shortSpacedSpan && idx !== 0) {
+    const end = idx + normSpan.length
+    if (
+      shortSpacedSpan
+      && !((idx === 0 || normReplacement[idx - 1] === " ")
+        && (end === normReplacement.length || normReplacement[end] === " "))
+    ) {
       from = idx + 1
       continue
     }
-    const end = idx + normSpan.length
 
     let startOk = true
     if (checkStartBoundary && idx > 0) {
