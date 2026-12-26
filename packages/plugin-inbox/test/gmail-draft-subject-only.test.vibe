@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { normalizeGeneratedGmailReplyDraftBody } from "../src/inbox/aggregate.vibe"
+
+describe("normalizeGeneratedGmailReplyDraftBody subject-only generation", () => {
+  it("admits no draft body that is only a subject header", () => {
+    assert.strictEqual(normalizeGeneratedGmailReplyDraftBody("Subject: Hello"), null)
+    assert.strictEqual(normalizeGeneratedGmailReplyDraftBody("Subject:"), null)
+  })
+
+  it("still strips the subject line ahead of a body and keeps a plain body", () => {
+    assert.strictEqual(normalizeGeneratedGmailReplyDraftBody("Subject: Hello\n\nBody text"), "Body text")
+    assert.strictEqual(normalizeGeneratedGmailReplyDraftBody("Body text"), "Body text")
+  })
+})
