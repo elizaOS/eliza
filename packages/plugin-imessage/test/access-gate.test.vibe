@@ -1,0 +1,33 @@
+// spec/imessage/context.md, "Setup status, pagination limits, and contact identifiers fail closed"
+import { assert, it } from "@effect/vitest"
+import { createIMessageConnectorAccountProvider } from "../src/adapters.vibe"
+
+function runtimeWithDmPolicy(dmPolicy?: string) {
+  return {
+    character: {
+      settings: {
+        imessage: {
+          accounts: { default: dmPolicy ? { dmPolicy } : {} },
+        },
+      },
+    },
+    services: new Map(),
+    getSetting: () => undefined,
+  } as never
+}
+
+it("reports a fail-closed access gate unless the DM policy is open", async () => {
+  const cases: Array<[string | undefined, string]> = [
+    [undefined, "pairing"],
+    ["pairing", "pairing"],
+    ["allowlist", "pairing"],
+    ["open", "open"],
+    ["disabled", "disabled"],
+  ]
+  for (const [dmPolicy, expected] of cases) {
+    const provider = createIMessageConnectorAccountProvider(runtimeWithDmPolicy(dmPolicy))
+    const accounts = await provider.listAccounts!({} as never)
+    assert.strictEqual(accounts[0]?.accessGate, expected, `dmPolicy=${String(dmPolicy)}`)
+    assert.strictEqual(accounts[0]?.metadata?.dmPolicy, dmPolicy ?? "pairing")
+  }
+})
