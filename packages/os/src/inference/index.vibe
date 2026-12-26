@@ -195,6 +195,10 @@ function utf8ByteOffsetsToUtf16(text: string): Map<number, number> {
   return offsets
 }
 
+export function spanKindWritten(value: string): boolean {
+  return value.replace(/(?:\p{Cc}|\p{Cf}|\p{Cs}|\p{Co}|\p{Cn}|\p{M}|\p{Default_Ignorable_Code_Point}|[\u11a7\u11ff\u{16fe4}]|[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}])/gu, "").trim().length > 0
+}
+
 function decodePiiSpans(text: string, wireSpans: readonly (typeof PiiWireSpan.Type)[]): PiiDetectedSpan[] | undefined {
   if (wireSpans.length === 0) return []
   const offsets = utf8ByteOffsetsToUtf16(text)
@@ -202,7 +206,7 @@ function decodePiiSpans(text: string, wireSpans: readonly (typeof PiiWireSpan.Ty
   for (const span of wireSpans) {
     const start = offsets.get(span.startByte)
     const end = offsets.get(span.endByte)
-    if (start === undefined || end === undefined || end <= start || !Number.isFinite(span.score) || !span.kind.trim()) return undefined
+    if (start === undefined || end === undefined || end <= start || !Number.isFinite(span.score) || !spanKindWritten(span.kind)) return undefined
     const slice = text.slice(start, end)
     if (slice !== span.value) return undefined
     spans.push({ kind: span.kind, value: slice, start, end, score: span.score })
