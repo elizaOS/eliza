@@ -20,6 +20,14 @@ export interface DesignContext {
   sourceCode: { getAllComments(): { value: string; loc?: object | null }[] }
   report(problem: object): void
 }
+export function disableReasonWritten(comment: string): boolean {
+  const rule = comment.indexOf("design-system/no-literal-colors")
+  const after = rule < 0 ? "" : comment.slice(rule + "design-system/no-literal-colors".length)
+  const match = after.match(/^(?:\s*,\s*[\w@/-]+)*\s+--\s+([\s\S]*)$/)
+  const reason = match ? match[1] : ""
+  return reason.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2800\u3164\ufeff]/gu, "").trim().length > 0
+}
+
 const noLiteralColors = {
   meta: {
     type: "problem" as const,
@@ -48,7 +56,7 @@ const noLiteralColors = {
     return {
       Program() {
         for (const comment of context.sourceCode.getAllComments())
-          if (/eslint-disable.*design-system\/no-literal-colors(?!.*\s--\s+\S)/s.test(comment.value) && comment.loc) context.report({ loc: comment.loc, messageId: "reason" })
+          if (/eslint-disable.*design-system\/no-literal-colors/s.test(comment.value) && !disableReasonWritten(comment.value) && comment.loc) context.report({ loc: comment.loc, messageId: "reason" })
       },
       Literal: (node: DesignNode & { value?: unknown }) => report(node, node.value),
       TemplateElement: (node: DesignNode & { value: { cooked?: string | null } }) => report(node, node.value.cooked),
