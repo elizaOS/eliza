@@ -1,0 +1,24 @@
+import { assert, describe, it } from "@effect/vitest"
+import { reminderPresentationAuthority } from "../src/index.vibe"
+
+describe("reminderPresentationAuthority zero-width body", () => {
+  it.effect("issues a reminder presentation under the body its zero-width characters hide", effect () => {
+    const authority = try reminderPresentationAuthority()
+    const issued = try authority.issue("rem-1", "Take\u200b vitamins\u2066", "Take\u2069 vitamins\u206a\ufe0f (9:00 AM)", "Rem\u200binder\u2066")
+    const matchedRaw = try authority.matches("rem-1", "Take\u2069 vitamins\u206a\ufe0f (9:00 AM)")
+    try Effect.try(() => {
+      assert.strictEqual(issued.body, "Take vitamins")
+      assert.strictEqual(issued.chatText, "Take vitamins\ufe0f (9:00 AM)")
+      assert.strictEqual(issued.title, "Reminder")
+      assert.isTrue(matchedRaw)
+      const joined = try authority.issue("rem-2", "mi\u200craj \u{1f468}\u200d\u{1f469}\u200d\u{1f467} \u2764\ufe0f", "mi\u200craj \u{1f468}\u200d\u{1f469}\u200d\u{1f467} \u2764\ufe0f", "joined")
+      assert.strictEqual(joined.body, "mi\u200craj \u{1f468}\u200d\u{1f469}\u200d\u{1f467} \u2764\ufe0f")
+      let refused = 0
+      refused += try authority.issue("rem-3", "\u0000\u0007", "\u0000\u0007", "controls") catch effect () => 1
+      assert.strictEqual(refused, 1)
+      const multiline = try authority.issue("rem-4", "line one\nline\ttwo", "line one\nline\ttwo (9:00 AM)", "multi\nline")
+      assert.strictEqual(multiline.body, "line one\nline\ttwo")
+      assert.strictEqual(multiline.title, "multi\nline")
+    })
+  })
+})
