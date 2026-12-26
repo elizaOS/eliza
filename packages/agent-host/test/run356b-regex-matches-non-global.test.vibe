@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { regexMatches } from "../src/device-actions/proposal/regex-matches.vibe"
+
+it("Every match of a non-global pattern is collected", () => {
+  assert.strictEqual(regexMatches("banana", /a/).length, 3)
+  assert.strictEqual(regexMatches("banana", /a/g).length, 3)
+  assert.strictEqual(regexMatches("banana", /z/).length, 0)
+})
