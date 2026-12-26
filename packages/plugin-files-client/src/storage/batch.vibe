@@ -1,7 +1,7 @@
 // spec/files/reviewedOperations.md, "Story: Keep every batch outcome, including the ones I cannot be sure of"; spec/files/reviewedOperations.md, "A retired batch dispatches nothing new, and an unknown chunk is never confirmed"
 import { mayDispatchChunk, settleChunk, type ChunkOutcome } from "../../gen/files__reviewedOperations.effect.vibe"
-import { parentOf } from "./model.vibe"
-import { FilesVolume, VolumeRefused, type RowOutcome } from "./volume.vibe"
+import { baseName, parentOf } from "./model.vibe"
+import { FilesVolume, VolumeRefused, succeeded, type RowOutcome } from "./volume.vibe"
 
 export type BatchChange =
   | { readonly kind: "trash"; readonly paths: readonly string[]; readonly reviewed?: readonly string[] }
@@ -14,7 +14,7 @@ export type ChunkReport = {
   readonly undo?: BatchUndo
   readonly refusal?: VolumeRefused
 }
-export type BatchUndo = { readonly kind: "restore"; readonly ids: readonly string[] } | { readonly kind: "moveBack"; readonly moves: readonly { readonly from: string; readonly to: string }[] }
+export type BatchUndo = { readonly kind: "restore"; readonly ids: readonly string[] } | { readonly kind: "moveBack"; readonly moves: readonly { readonly from: string; readonly to: string; readonly name: string }[] }
 export type BatchReport = { readonly chunks: readonly ChunkReport[]; readonly stopped: "finished" | "retired" | "unknown" | "refused" }
 
 export const CHUNK_ROWS = 50
@@ -35,7 +35,7 @@ function undoOf(change: BatchChange, rows: readonly RowOutcome[]): BatchUndo | u
     return ids.length === 0 ? undefined : { kind: "restore", ids }
   }
   if (change.kind === "copy") return undefined
-  const moves = rows.flatMap((row) => row.status === "moved" && row.to !== undefined ? [{ from: row.to, to: parentOf(row.path) }] : [])
+  const moves = rows.flatMap((row) => row.status === "moved" && row.to !== undefined ? [{ from: row.to, to: parentOf(row.path), name: baseName(row.path) }] : [])
   return moves.length === 0 ? undefined : { kind: "moveBack", moves }
 }
 
@@ -68,7 +68,12 @@ export effect function undoBatch(report: BatchReport) {
     const undo = chunk.outcome === "ChunkConfirmed" ? chunk.undo : undefined
     if (undo === undefined) continue
     if (undo.kind === "restore") undone.push(...(try volume.restore(undo.ids)))
-    else for (const move of undo.moves) undone.push(...(try volume.transfer({ paths: [move.from], dest: move.to, copy: false })))
+    else for (const move of undo.moves) {
+      const movedBack = try volume.transfer({ paths: [move.from], dest: move.to, copy: false })
+      undone.push(...movedBack)
+      const landed = movedBack.find((row) => row.status === "moved" && row.to !== undefined)?.to
+      if (landed !== undefined && baseName(landed) !== move.name) try succeeded(volume.rename(landed, move.name))
+    }
   }
   return undone
 }
