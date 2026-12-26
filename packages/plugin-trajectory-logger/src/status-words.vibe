@@ -1,0 +1,21 @@
+// spec/trajectoryLogger/index.md, "Captured trajectories flow through bounded active and completed buffers"
+
+const statusWords: ReadonlyMap<string, string> = new Map([
+  ["completed", "completed"],
+  ["error", "error"],
+  ["timeout", "timeout"],
+  ["terminated", "terminated"],
+])
+
+export function readTrajectoryStatusWord(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./,+]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return statusWords.get(folded) ?? statusWords.get(folded.replace(/_/gu, "")) ?? trimmed
+}
