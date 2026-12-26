@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { cloudCmdText } from "../src/main.vibe"
+
+it("reads past its spelling", () => {
+  assert.strictEqual(cloudCmdText(" se\u2066rve "), "serve")
+  assert.strictEqual(cloudCmdText("--prof\u2069ile"), "--profile")
+  assert.strictEqual(cloudCmdText("prod\u206auction"), "production")
+  assert.strictEqual(cloudCmdText("a\ufe0f"), "a")
+})
