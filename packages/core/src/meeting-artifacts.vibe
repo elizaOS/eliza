@@ -312,9 +312,20 @@ function validateMeetingMetadata(meeting: unknown, errors: string[]): void {
       "meeting.captureMode",
       errors,
     )
-    if (!isNonEmptyString(meeting.platform)) {
-      errors.push("meeting.platform is required")
-    }
+    requireEnum(
+      meeting.platform,
+      [
+        "google_meet",
+        "teams",
+        "zoom",
+        "discord",
+        "local",
+        "imported_corpus",
+        "unknown",
+      ],
+      "meeting.platform",
+      errors,
+    )
     const consent = meeting.consent
     if (!isObjectRecord(consent)) {
       errors.push("meeting.consent must be an object")
