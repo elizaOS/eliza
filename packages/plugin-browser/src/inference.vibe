@@ -80,6 +80,10 @@ export effect function makeInferenceSession(start: InferenceState = Inf.initial)
     redaction: RedactionContext = {},
   ): (PreparedInferencePayload | undefined)!! {
     const accountRoute = route !== undefined && route.credential.trim().length > 0 && route.endpoint.trim().length > 0 ? route.routeId : 0
+    if (messages.length === 0) {
+      try step({ type: "prepareInference", bodyId, accountRoute, content: "UnwalkableStructure" })
+      return undefined
+    }
     const preparedMessages: Array<{ readonly role: InferenceMessagePart["role"]; readonly content: unknown }> = []
     let dominantKind: InferenceContentKind = "SystemText"
     for (const part of messages) {
@@ -93,9 +97,15 @@ export effect function makeInferenceSession(start: InferenceState = Inf.initial)
       else if (result.contentKind === "NonText" && dominantKind === "SystemText") dominantKind = "NonText"
       preparedMessages.push({ role: part.role, content: result.value })
     }
+    const serializedBytes = (() => {
+      try { return JSON.stringify({ messages: preparedMessages }) } catch { return undefined }
+    })()
+    if (serializedBytes === undefined) {
+      try step({ type: "prepareInference", bodyId, accountRoute, content: "UnwalkableStructure" })
+      return undefined
+    }
     const next = try step({ type: "prepareInference", bodyId, accountRoute, content: dominantKind })
     if (next === undefined || route === undefined) return undefined
-    const serializedBytes = JSON.stringify({ messages: preparedMessages })
     return { bodyId, route, serializedBytes, contentKind: dominantKind }
   }
 
@@ -123,15 +133,18 @@ export effect function makeInferenceSession(start: InferenceState = Inf.initial)
         const current = try machine.get()
         return { state: current, result: current.result, prepared: payload }
       }
-      const rawReply = try transport.send(payload)
+      const rawReply = transport.send(payload) catch () => ({ kind: "refused" as const })
       const classified = classifyInferenceReply(rawReply)
       const lookCurrent = !(try look.isCancelled()) && (try look.isCurrent())
       const retryAfter = rawReply.retryAfterMs ?? 0
-      const waitAcceptable = retryAfter >= 0 && retryAfter <= maxRetryWaitMs
+      const waitAcceptable = Number.isFinite(retryAfter) && Number.isFinite(maxRetryWaitMs) && retryAfter >= 0 && retryAfter <= maxRetryWaitMs
       const reported = try step({ type: "reportInference", reply: classified.replyKind, waitAcceptable, lookCurrent })
       const after = reported ?? (try machine.get())
       if (after.phase === "WaitingQuota") {
-        if (options.waitForQuota !== undefined) try options.waitForQuota(retryAfter)
+        if (options.waitForQuota !== undefined) {
+          const waitFailed = Effect.as(options.waitForQuota(retryAfter), false) catch () => true
+          if (waitFailed) return (try cancelledOutcome(payload))!
+        }
         if (try look.isCancelled()) return (try cancelledOutcome(payload))!
         try step({ type: "finishQuotaWait" })
         continue

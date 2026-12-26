@@ -847,6 +847,40 @@ it.effect(`Redact non-system inference text, retry only current quota refusals w
   })
 })
 
+it.effect('Inference sends nothing for an empty request, reports a failed transport as refused, and never waits an unbounded quota delay (spec/browser/inference.md, "Story: Send each model call through my account\'s route with private text removed, and drop stale results"; spec/browser/inference.md, "Only a quota refusal retries, at most twice, with the same prepared request")', effect () => {
+  const account = () => Effect.succeed({ routeId: 1, endpoint: "https://api.example/v1", credential: "acct-token-1" })
+  const look = { isCancelled: () => Effect.succeed(false), isCurrent: () => Effect.succeed(true) }
+  let emptySends = 0
+  const emptyOutcome = try (try makeInferenceSession()).execute(1, account, [], look, {
+    send: () => Effect.sync(() => { emptySends += 1; return { kind: "ok", message: "{}" } }),
+  })
+  let failedSends = 0
+  const failedOutcome = try (try makeInferenceSession()).execute(2, account, [{ role: "user", content: "Check page" }], look, {
+    send: () => Effect.flatMap(Effect.sync(() => { failedSends += 1 }), () => Effect.fail(new Error("transport down"))),
+  })
+  const waits: number[] = []
+  let quotaSends = 0
+  const quotaOutcome = try (try makeInferenceSession()).execute(3, account, [{ role: "user", content: "Check page" }], look, {
+    send: () => Effect.sync(() => { quotaSends += 1; return { kind: "quota", retryAfterMs: Number.POSITIVE_INFINITY } }),
+  }, { maxRetryWaitMs: Number.POSITIVE_INFINITY, waitForQuota: (ms) => Effect.sync(() => { waits.push(ms) }) })
+  let waitFailSends = 0
+  const waitFailOutcome = try (try makeInferenceSession()).execute(4, account, [{ role: "user", content: "Check page" }], look, {
+    send: () => Effect.sync(() => { waitFailSends += 1; return { kind: "quota", retryAfterMs: 10 } }),
+  }, { maxRetryWaitMs: 1000, waitForQuota: () => Effect.fail(new Error("wait interrupted")) })
+  try Effect.try(() => {
+    assert.strictEqual(emptySends, 0)
+    assert.strictEqual(emptyOutcome.state.phase, "Unprepared")
+    assert.strictEqual(failedSends, 1)
+    assert.notStrictEqual(failedOutcome.result, "AcceptedObject")
+    assert.isUndefined(failedOutcome.advice)
+    assert.strictEqual(quotaSends, 1)
+    assert.deepStrictEqual(waits, [])
+    assert.notStrictEqual(quotaOutcome.result, "AcceptedObject")
+    assert.strictEqual(waitFailSends, 1)
+    assert.notStrictEqual(waitFailOutcome.result, "AcceptedObject")
+  })
+})
+
 it.effect(`Validate manual activity evidence, explain pointed gaps once, attribute closed submit windows, and withdraw host landing answers on risky page changes (spec/browser/manualActivity.md, "Story: Ask about manual activity when the browser's record leaves it uncertain"; spec/browser/manualActivity.md, "Story: Let a known harmless form step explain only its own readback"; spec/browser/manualActivity.md, "Upstream validates evidence and scopes the question to the exact recorded activity"; spec/browser/manualActivity.md, "A named gap can follow the upstream's own pointed form for only one observation"; spec/browser/manualActivity.md, "Each observed submit must fit its own closed window"; spec/browser/manualActivity.md, "A host answer can cover a harmless landing and expires at the next risky page change")`, effect () => {
   const guide = makeManualActivityGuide()
   const absent = guide.refresh({ rawActivity: undefined, origin: "https://site.example", taskOrigin: "https://site.example", epoch: 2, documentId: "doc-1" })
