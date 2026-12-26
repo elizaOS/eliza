@@ -137,6 +137,8 @@ export function toSpeakerNameAttribution(
 
 interface MutableCandidate extends SpeakerNameCandidate {
   score: number
+  displayPriority: number
+  displayConfidence: number
 }
 
 const DEFAULT_MIN_CONFIRMED_CONFIDENCE = 0.85
@@ -165,10 +167,16 @@ effect function assertRatio(field: string, value: number): void!RatioOutOfRange 
 }
 
 function normalizeName(name: string): string {
-  return trimEndCharacters(
-    name.trim().replace(/\s+/g, " "),
-    ".,;:!?",
-  ).toLocaleLowerCase()
+  // One person, one key: fold accents and name punctuation so spellings of
+  // the same name group, compare, and bind as one candidate. The display
+  // spelling is kept untouched on the candidate itself.
+  return displayName(name)
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[-'\u2019.]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLocaleLowerCase()
 }
 
 function displayName(name: string): string {
@@ -204,7 +212,21 @@ effect function groupCandidates(
         sources: [],
         provenance: [],
         score: 0,
+        displayPriority: -1,
+        displayConfidence: -1,
       } satisfies MutableCandidate)
+    // The shown spelling comes from the strongest evidence for this name
+    // (source priority, then confidence), not whichever arrived first.
+    const priority = SOURCE_PRIORITY[item.source]
+    if (
+      priority > candidate.displayPriority
+      || (priority === candidate.displayPriority
+        && item.confidence > candidate.displayConfidence)
+    ) {
+      candidate.name = name
+      candidate.displayPriority = priority
+      candidate.displayConfidence = item.confidence
+    }
     candidate.confidence = Math.max(candidate.confidence, item.confidence)
     candidate.score = Math.max(
       candidate.score,
@@ -264,8 +286,23 @@ function findExistingEntities(
   candidate: SpeakerNameCandidate,
   existingEntities: readonly ExistingSpeakerEntity[],
 ): ExistingSpeakerEntity[] {
+  // An entity is the same person when the name matches OR the identifiers
+  // the evidence itself carries (voice profile, entity) name it — a
+  // renamed entity must not be duplicated because its display name moved.
+  // The speaker id alone never binds: it names a session/device slot, so a
+  // stale speakerIds entry on a shared device must not bind or merge an
+  // entity whose name the evidence contradicts.
+  const profileIds = new Set(
+    candidate.provenance.flatMap((item) => item.profileId ? [item.profileId] : []),
+  )
+  const entityIds = new Set(
+    candidate.provenance.flatMap((item) => item.entityId ? [item.entityId] : []),
+  )
   return existingEntities.filter(
-    (entity) => normalizeName(entity.displayName) === candidate.normalizedName,
+    (entity) =>
+      normalizeName(entity.displayName) === candidate.normalizedName
+      || entityIds.has(entity.entityId)
+      || (entity.profileIds ?? []).some((id) => profileIds.has(id)),
   )
 }
 
@@ -355,6 +392,23 @@ function buildBindingPlan(
       ]),
     }
   }
+  if (
+    existing.length === 1
+    && directEntityId
+    && existing[0]?.entityId !== directEntityId
+  ) {
+    return {
+      action: "merge_duplicate_entities",
+      displayName: candidate.name,
+      entityId: existing[0]?.entityId,
+      ...(profileId ? { profileId } : {}),
+      mergeEntityIds: [existing[0]?.entityId ?? "", directEntityId],
+      reasonCodes: uniqueReasonCodes([
+        ...reasonCodes,
+        "duplicate_entity_merge_required",
+      ]),
+    }
+  }
   if (existing.length === 1 || directEntityId) {
     return {
       action: "bind_existing_entity",
@@ -410,9 +464,15 @@ effect function inferSpeakerName(
     ?? null
 
   const sameFirstNameAmbiguity = correction === undefined && detectSameFirstNameAmbiguity(candidates)
-  const unresolvedConflict = correction === undefined
-    && !borrowedDeviceConflict
-    && detectUnresolvedConflict(candidates)
+  // Two user corrections naming different people, with no unique latest
+  // correction to settle it, are a conflict however far apart their
+  // confidences sit — confidence alone must not confirm one of them.
+  const correctionConflict = correction === undefined
+    && candidates.filter((candidate) => hasSource(candidate, "user_correction")).length > 1
+  const unresolvedConflict = correctionConflict
+    || (correction === undefined
+      && !borrowedDeviceConflict
+      && detectUnresolvedConflict(candidates))
   if (sameFirstNameAmbiguity) reasonCodes.push("same_first_name_ambiguity")
   if (unresolvedConflict) reasonCodes.push("conflicting_name_evidence")
   if (input.sensitiveAttributeGuardrail) {
@@ -481,7 +541,7 @@ effect function inferSpeakerName(
       : {}),
     confidence: chosen?.confidence ?? 0,
     candidateNames: candidates.map(
-      ({ score: _score, ...candidate }) => candidate,
+      ({ score: _score, displayPriority: _p, displayConfidence: _c, ...candidate }) => candidate,
     ),
     provenance: chosen?.provenance ?? [],
     reasonCodes: uniqueReasons,
