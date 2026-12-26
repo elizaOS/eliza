@@ -6,6 +6,7 @@ module node {
   export class HostUnreachable extends Error {}
 
   const MAX_FRAME_BYTES = 16 * 1024 * 1024
+  const MAX_IDLE_CONNECTIONS = 8
 
   const idleConnections = new Map<string, Socket>()
 
@@ -58,6 +59,11 @@ module node {
     connection.once("end", evict)
     connection.unref()
     idleConnections.set(key, connection)
+    while (idleConnections.size > MAX_IDLE_CONNECTIONS) {
+      const oldestKey = idleConnections.keys().next().value
+      if (oldestKey === undefined || oldestKey === key) break
+      detachIdleConnection(oldestKey)?.destroy()
+    }
   }
 
   function exchangeOnConnection(
@@ -169,6 +175,7 @@ module node {
   export async function exchange(socket: string, request: object, signal?: AbortSignal): Promise<unknown> {
     if (signal?.aborted) throw cancellationError(signal.reason)
     const body = Buffer.from(JSON.stringify(request), "utf8")
+    if (body.length > MAX_FRAME_BYTES) throw new HostUnreachable("the request exceeds the inference frame limit")
     const head = Buffer.alloc(4)
     head.writeInt32BE(body.length)
     const frame = Buffer.concat([head, body])
