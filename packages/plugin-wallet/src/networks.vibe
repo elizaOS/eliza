@@ -1,6 +1,7 @@
 // spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"; spec/wallet/index.md, "An approval and fresh quote belong to the same operation"; spec/wallet/index.md, "The payment must fit each budget before it spends"
 import type { WalletFamilyName } from "@elizaos/plugin-wallet-client"
 import { validAtomicAmount, type WalletFamily } from "../gen/wallet.effect.vibe"
+import { readWalletConfigWord, readWalletExactWord, readWalletIdentifierWord, walletRefusedWord, walletServiceBucketWord } from "./identifier-words.vibe"
 
 export interface SpendCaps {
   readonly globalRequest: string
@@ -47,11 +48,17 @@ const listedTokens: Record<string, readonly string[]> = {
 export const familyNames: Record<WalletFamily, WalletFamilyName> = { EvmWallet: "evm", SolanaWallet: "solana" }
 
 export function familyOf(name: string): WalletFamily | undefined {
-  return name === "evm" ? "EvmWallet" : name === "solana" ? "SolanaWallet" : undefined
+  const word = readWalletExactWord(name, ["evm", "solana"])
+  return word === "evm" ? "EvmWallet" : word === "solana" ? "SolanaWallet" : undefined
 }
 
 function listed(text: string): string[] {
-  return text.split(",").map((entry) => entry.trim()).filter((entry) => entry !== "")
+  // A respelled entry stays present as a word that never matches,
+  // so a respelled allowlist never reads as empty and unrestricted.
+  return text.split(",").map((entry) => {
+    const word = readWalletConfigWord(entry, 512)
+    return word === undefined ? (entry.replace(/^ +| +$/gu, "") === "" ? "" : walletRefusedWord) : (readWalletIdentifierWord(word, 512) ?? walletRefusedWord)
+  }).filter((entry) => entry !== "")
 }
 
 export function allowedRecipients(setting: Setting): readonly string[] {
@@ -59,14 +66,15 @@ export function allowedRecipients(setting: Setting): readonly string[] {
 }
 
 function validCap(raw: string, fallback: string): string | undefined {
-  const value = raw === "" ? fallback : raw
+  const value = raw === "" ? fallback : readWalletConfigWord(raw, 128)
+  if (value === undefined) return undefined
   if (!/^[0-9]+$/.test(value)) return undefined
   const digitList = [...value].map((digit) => digit.charCodeAt(0) - 48)
   return validAtomicAmount(digitList) ? value : undefined
 }
 
 function serviceSettingKey(service: string): string {
-  return service.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "")
+  return walletServiceBucketWord(service).toUpperCase()
 }
 
 export function spendCaps(setting: Setting, family: WalletFamily, service = "default"): SpendCaps | undefined {
@@ -87,10 +95,11 @@ export function spendCaps(setting: Setting, family: WalletFamily, service = "def
 export function networkPlan(setting: Setting, family: WalletFamily): NetworkPlan | undefined {
   const evm = family === "EvmWallet"
   const prefix = evm ? "WALLET_EVM" : "WALLET_SOLANA"
-  const rpc = setting(`${prefix}_RPC_URL`)
-  const chainId = setting(`${prefix}_CHAIN_ID`)
+  const rpc = readWalletIdentifierWord(readWalletConfigWord(setting(`${prefix}_RPC_URL`), 2048), 2048) ?? ""
+  const chainId = readWalletIdentifierWord(readWalletConfigWord(setting(`${prefix}_CHAIN_ID`), 128), 128) ?? ""
   if (rpc === "" || chainId === "") return undefined
-  const feeCap = setting(`${prefix}_MAX_FEE_ATOMIC`)
+  const feeCap = readWalletConfigWord(setting(`${prefix}_MAX_FEE_ATOMIC`), 128) ?? ""
+  if (setting(`${prefix}_MAX_FEE_ATOMIC`) !== "" && !/^[0-9]+$/.test(feeCap)) return undefined
   return {
     family,
     name: familyNames[family],

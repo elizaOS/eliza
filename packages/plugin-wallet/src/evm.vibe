@@ -8,6 +8,7 @@ module node {
   import { randomBytes } from "node:crypto"
   import type { AssetTransfer, ChainAccount, ChainReceipt, ChainSigner, SignedSubmission, TokenFacts, TokenHolding, TransferQuote, WalletNetwork } from "./chain.vibe"
   import { field, jsonRpc, type Rpc } from "./rpc.vibe"
+  import { readWalletIdentifierWord, walletRefusedWord } from "./identifier-words.vibe"
 
   const erc20 = new Interface([
     "function balanceOf(address) view returns (uint256)",
@@ -22,9 +23,11 @@ module node {
   }
 
   export function evmSigns(chainId: string, address: string): boolean {
+    if (readWalletIdentifierWord(chainId, 128) === undefined || readWalletIdentifierWord(address, 2048) === undefined) return false
     if (chainId === "1" || chainId === "11155111") return true
     if (chainId !== "31337" && chainId !== "1337") return false
-    const rpc = new URL(address)
+    let rpc: URL
+    try { rpc = new URL(address) } catch { return false }
     return ["http:", "https:"].includes(rpc.protocol) && ["localhost", "127.0.0.1", "[::1]"].includes(rpc.hostname)
   }
 
@@ -76,7 +79,7 @@ module node {
   async function receipt(rpc: Rpc, operationRef: string): Promise<ChainReceipt> {
     const found = await rpc("eth_getTransactionReceipt", [operationRef])
     const hash = field(found, "transactionHash")
-    if (typeof hash !== "string" || hash.toLowerCase() !== operationRef.toLowerCase()) return "unresolved"
+    if (typeof hash !== "string" || readWalletIdentifierWord(hash, 128) === undefined || readWalletIdentifierWord(operationRef, 128) === undefined || hash.replace(/[A-Z]/gu, (ch) => ch.toLowerCase()) !== operationRef.replace(/[A-Z]/gu, (ch) => ch.toLowerCase())) return "unresolved"
     const mined = quantity(field(found, "blockNumber"), "receipt block")
     const finalized = await rpc("eth_getBlockByNumber", ["finalized", false])
     if (finalized === null || finalized === undefined || quantity(field(finalized, "number"), "finalized block") < mined) return "unresolved"
@@ -92,12 +95,12 @@ module node {
       chainId: network.chainId,
       account: address,
       supportsSigning,
-      recipient: getAddress,
-      token: getAddress,
+      recipient: (input: string) => getAddress(readWalletIdentifierWord(input, 128) ?? walletRefusedWord),
+      token: (input: string) => getAddress(readWalletIdentifierWord(input, 128) ?? walletRefusedWord),
       nativeBalance: async () => quantity(await rpc("eth_getBalance", [address, "latest"]), "balance").toString(),
       tokenFacts: (token) => tokenFacts(rpc, token),
       tokenHoldings: async (listed) => {
-        const unique = [...new Set(listed.map(getAddress))]
+        const unique = [...new Set(listed.map((entry) => getAddress(readWalletIdentifierWord(entry, 128) ?? walletRefusedWord)))]
         const rows = await Promise.all(unique.map(async (token): Promise<TokenHolding> => {
           const facts = await tokenFacts(rpc, token)
           const held = await read(rpc, facts.address, "balanceOf", [address])
@@ -127,7 +130,7 @@ module node {
   }
 
   export function canonicalEvmAddress(address: string): string {
-    return getAddress(address)
+    return getAddress(readWalletIdentifierWord(address, 128) ?? walletRefusedWord)
   }
 
   export async function openEvmAccount(network: WalletNetwork, address: string): Promise<ChainAccount> {
