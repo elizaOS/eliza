@@ -711,25 +711,38 @@ public class ElizaCanvasPlugin: CAPPlugin, CAPBridgedPlugin {
                 return
             }
 
-            // Determine the region to extract.
-            let region: CGRect
-            if let rectObj = rectObj {
-                region = self.rectFromObject(rectObj)
-            } else {
-                region = CGRect(origin: .zero, size: canvas.size)
+            // Determine the region to extract, clamped to the canvas. An
+            // unclamped caller-supplied rect could overflow Int conversion
+            // (width 1e30) or the byte-count multiplication and trap.
+            let requestedRegion = rectObj.map { self.rectFromObject($0) }
+                ?? CGRect(origin: .zero, size: canvas.size)
+            // Reject non-positive/non-finite sizes before intersecting:
+            // CGRect.intersection standardizes negative-size rects into a
+            // different valid region instead of surfacing the bad request.
+            guard requestedRegion.width > 0, requestedRegion.height > 0,
+                  requestedRegion.width.isFinite, requestedRegion.height.isFinite else {
+                call.reject("Invalid dimensions")
+                return
             }
-
-            let pixelW = Int(region.width)
-            let pixelH = Int(region.height)
-            guard pixelW > 0, pixelH > 0 else {
+            let region = requestedRegion.intersection(CGRect(origin: .zero, size: canvas.size))
+            guard !region.isNull, region.width >= 1, region.height >= 1,
+                  region.origin.x.isFinite, region.origin.y.isFinite else {
                 call.reject("Invalid dimensions")
                 return
             }
 
+            let pixelW = Int(region.width)
+            let pixelH = Int(region.height)
+
             // Extract RGBA pixel data.
             let bytesPerPixel = 4
-            let bytesPerRow = bytesPerPixel * pixelW
-            var pixelData = [UInt8](repeating: 0, count: bytesPerRow * pixelH)
+            let (bytesPerRow, rowOverflow) = bytesPerPixel.multipliedReportingOverflow(by: pixelW)
+            let (totalBytes, totalOverflow) = bytesPerRow.multipliedReportingOverflow(by: pixelH)
+            guard !rowOverflow, !totalOverflow, totalBytes <= 128 * 1024 * 1024 else {
+                call.reject("Region too large")
+                return
+            }
+            var pixelData = [UInt8](repeating: 0, count: totalBytes)
 
             guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
                   let context = CGContext(
