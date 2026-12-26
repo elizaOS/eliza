@@ -16,14 +16,17 @@ import {
 
 const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
 
-function makeFakeTasksPort(options: { scheduled?: boolean; processingScheduled?: boolean; cancelled?: boolean; cancelThrows?: boolean } = {}) {
+function makeFakeTasksPort(options: { scheduled?: boolean; processingScheduled?: boolean; cancelled?: boolean; cancelThrows?: boolean; nativeRefreshScheduled?: boolean; nativeProcessingScheduled?: boolean } = {}) {
   let listener: ((event: ElizaTasksWakeEvent) => void) | undefined
   let removed = 0
   let cancelCalls = 0
+  let nativeRefresh = options.nativeRefreshScheduled ?? false
+  let nativeProcessing = options.nativeProcessingScheduled ?? false
   const port: ElizaTasksPlugin = {
     async scheduleNext(opts) {
       const scheduled = options.scheduled ?? true
       const processingScheduled = opts?.alsoProcessing === true ? (options.processingScheduled ?? scheduled) : undefined
+      if (scheduled) { nativeRefresh = true; if (processingScheduled === true) nativeProcessing = true }
       return {
         scheduled,
         identifier: processingScheduled === false ? "ai.eliza.tasks.processing" : "ai.eliza.tasks.refresh",
@@ -36,8 +39,8 @@ function makeFakeTasksPort(options: { scheduled?: boolean; processingScheduled?:
       return {
         supported: true,
         platform: "ios",
-        refreshScheduled: true,
-        processingScheduled: false,
+        refreshScheduled: nativeRefresh,
+        processingScheduled: nativeProcessing,
         lastWakeFiredAtMs: null,
         lastWakeKind: null,
         reason: null,
@@ -46,6 +49,7 @@ function makeFakeTasksPort(options: { scheduled?: boolean; processingScheduled?:
     async cancelAll() {
       cancelCalls += 1
       if (options.cancelThrows === true) throw new Error("cancelAll unavailable")
+      if (options.cancelled ?? true) { nativeRefresh = false; nativeProcessing = false }
       return { cancelled: options.cancelled ?? true }
     },
     async addListener(_name, fn) {
@@ -201,6 +205,37 @@ it.effect('A failed or refused platform cancellation keeps both wake slots pendi
       retriedCancelled: true,
       afterRetryRefresh: 0,
       afterRetryProcessing: 0,
+    })
+  }
+})
+
+it.effect('Cancellation retires wakes the platform still holds after a relaunch emptied the local schedule (spec/nativeElizaTasks/index.md, "Refresh and processing have separate pending slots")', effect () => {
+  const { port, getCancelCalls } = makeFakeTasksPort({ nativeRefreshScheduled: true, nativeProcessingScheduled: true })
+  const { port: idlePort, getCancelCalls: idleCancelCalls } = makeFakeTasksPort()
+
+  provide elizaTasksMachine() {
+    const idleCancel = cancelTaskWakes(idlePort) catch (error) => error instanceof TaskScheduleRefused ? "empty" : "other"
+    const cancelled = try cancelTaskWakes(port)
+    const status = try readTaskStatus(port)
+
+    try equal({
+      idleCancel,
+      idleCancelCalls: idleCancelCalls(),
+      cancelledFlag: cancelled.cancelled,
+      afterCancelRefresh: cancelled.schedule.refreshAt,
+      afterCancelProcessing: cancelled.schedule.processingAt,
+      nativeRefreshAfter: status.refreshScheduled,
+      nativeProcessingAfter: status.processingScheduled,
+      cancelCalls: getCancelCalls(),
+    }, {
+      idleCancel: "empty",
+      idleCancelCalls: 0,
+      cancelledFlag: true,
+      afterCancelRefresh: 0,
+      afterCancelProcessing: 0,
+      nativeRefreshAfter: false,
+      nativeProcessingAfter: false,
+      cancelCalls: 1,
     })
   }
 })
