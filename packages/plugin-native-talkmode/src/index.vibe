@@ -197,7 +197,7 @@ export effect function observeTalkTranscript(session: () => TalkSession, forward
       const parsed = Schema.decodeUnknownOption(TalkTranscriptPayload)(raw)
       if (Option.isNone(parsed)) return
       const report = parsed.value
-      if (report.transcript.trim() === "") return
+      if (report.transcript.replace(/[\s\u200b\ufeff\u2060]/gu, "") === "") return
       forward({ ...report })
     })), (listener) => effect {
       retired = true
