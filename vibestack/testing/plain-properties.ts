@@ -165,13 +165,36 @@ function generateMalformedPayloads(rng: SeededRng, template: unknown, count: num
   return out;
 }
 
-function collectParsedUnique(candidates: readonly unknown[], parse: (input: unknown) => unknown): unknown[] {
+function distinctKey(value: unknown, ancestors: Set<object> = new Set()): string {
+  if (value === null) return "null";
+  if (typeof value === "bigint") return `bigint:${value.toString()}`;
+  if (typeof value === "number") return `number:${Object.is(value, -0) ? "-0" : String(value)}`;
+  if (typeof value !== "object") return `${typeof value}:${JSON.stringify(String(value))}`;
+  const obj = value as object;
+  if (ancestors.has(obj)) return "circular";
+  ancestors.add(obj);
+  try {
+    if (Array.isArray(value)) return `array:[${value.map((item) => distinctKey(item, ancestors)).join(",")}]`;
+    if (value instanceof Set) return `set:{${[...value].map((item) => distinctKey(item, ancestors)).sort().join(",")}}`;
+    if (value instanceof Map) {
+      const entries = [...value.entries()].map(([k, v]) => `${distinctKey(k, ancestors)}=>${distinctKey(v, ancestors)}`).sort();
+      return `map:{${entries.join(",")}}`;
+    }
+    if (value instanceof Date) return `date:${String(value.getTime())}`;
+    const entries = Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${distinctKey((value as Record<string, unknown>)[k], ancestors)}`);
+    return `object:{${entries.join(",")}}`;
+  } finally {
+    ancestors.delete(obj);
+  }
+}
+
+export function collectParsedUnique(candidates: readonly unknown[], parse: (input: unknown) => unknown): unknown[] {
   const found: unknown[] = [];
   const seen = new Set<string>();
   for (const candidate of candidates) {
     const parsed = parse(candidate);
     if (parsed === undefined) continue;
-    const key = JSON.stringify(wireValue(parsed));
+    const key = distinctKey(parsed);
     if (seen.has(key)) continue;
     seen.add(key);
     found.push(parsed);
