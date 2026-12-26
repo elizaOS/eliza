@@ -136,7 +136,8 @@ effect function moveEpochs(tx: Tx, userId: string, out: ReadonlyArray<SessionEff
 effect function liveFamily(tx: Tx, key: string, now: number, userId?: string): { readonly family: Family; readonly epoch: number; readonly userId: string }!(StoreFailure | RowCorrupt | Refused) {
   const owner = toText((try tx.query("SELECT user_id FROM sessions WHERE key = $1", [key]))[0]?.user_id)
   if (owner === undefined || (userId !== undefined && owner !== userId)) throw refused("AuthenticationRequired", "CredentialUnknown")
-  const { epoch } = try lockAccount(tx, owner)
+  const { epoch, active } = try lockAccount(tx, owner)
+  if (!active) throw refused("AuthenticationRequired", "CredentialRevoked")
   return { family: advanced((try loadRow(tx, familyRows, key)).state, now), epoch, userId: owner }
 }
 
@@ -185,7 +186,7 @@ export effect function revokeAllSessions(tx: Tx, userId: string, now: number): v
 
 effect function lockedRefresh(tx: Tx, digest: string, kind: "browser" | "device_lease", now: number) {
   const account = (try tx.query(`
-    SELECT a.key, a.sessions_revoked_before FROM accounts a WHERE a.key = (
+    SELECT a.key, a.sessions_revoked_before, a.status, a.device_epoch FROM accounts a WHERE a.key = (
       SELECT s.user_id FROM sessions s WHERE s.kind = $2 AND (s.refresh_digest = $1 OR s.offered_refresh_digest = $1)
       UNION ALL
       SELECT s.user_id FROM cloud_spent_refresh r JOIN sessions s ON s.key = r.session_key WHERE r.digest = $1 AND s.kind = $2
@@ -208,18 +209,23 @@ effect function lockedRefresh(tx: Tx, digest: string, kind: "browser" | "device_
   const family = advanced(loaded.state, now)
   const slot = toInt(found.slot)
   const presented = slot === 0 ? family.generation : slot === 1 ? offeredGeneration(family) : toInt(found.generation)
-  return { key, userId, family, epoch: toInt(account.sessions_revoked_before), presented, accessDigest: toText(found.access_digest) ?? "" }
+  return {
+    key, userId, family, epoch: toInt(account.sessions_revoked_before),
+    accountActive: account.status === "active", deviceEpoch: toInt(account.device_epoch),
+    presented, accessDigest: toText(found.access_digest) ?? ""
+  }
 }
 
 effect function refreshFamily(tx: Tx, token: string, now: number): Refreshed!SessionFailure {
   const presentedDigest = tokenDigest(token)
   const found = try lockedRefresh(tx, presentedDigest, "browser", now)
   if (found === undefined) return { kind: "refused", reason: "CredentialUnknown" }
-  const { key, family, epoch, userId, presented, accessDigest } = found
+  const { key, family, epoch, accountActive, userId, presented, accessDigest } = found
   if (!canRefresh(family, presented, epoch)) {
     const reason = refreshRefusal(presented, family, epoch)
     return { kind: "refused", reason: reason === "NoReason" ? "CredentialRevoked" : reason }
   }
+  if (!accountActive && presented >= family.generation) return { kind: "refused", reason: "CredentialRevoked" }
   const { accessToken, refreshToken, access_digest, refresh_digest } = mintPair()
   const refreshed = try stepFamily(tx, key, { type: "refresh", presented, personEpoch: epoch }, now, (next): Columns => next.phase === "Reused" ? {} : { access_digest, refresh_digest })
   const { state, out } = refreshed
@@ -347,12 +353,27 @@ effect function commitOffered(tx: Tx, key: string, generation: number): void!Sto
   try tx.query("UPDATE sessions SET refresh_digest = offered_refresh_digest, access_digest = offered_access_digest, offered_refresh_digest = NULL, offered_access_digest = NULL WHERE key = $1", [key])
 }
 
-export effect function presentedLease(tx: Tx, refresh: string, now: number): (PresentedLease | undefined)!(StoreFailure | RowCorrupt | Refused) {
+effect function lockedLease(tx: Tx, refresh: string, now: number) {
   if (!leaseRefreshPattern.test(refresh)) return undefined
   const found = try lockedRefresh(tx, tokenDigest(refresh), "device_lease", now)
   if (found === undefined || found.family.kind.tag !== "DeviceLease") return undefined
-  const { key, family, epoch, userId, presented } = found
-  return { key, userId, grantKey: found.family.kind.grantKey, family, epoch, presented }
+  const { key, family, epoch, accountActive, deviceEpoch, userId, presented } = found
+  const lease: PresentedLease = { key, userId, grantKey: found.family.kind.grantKey, family, epoch, presented }
+  return { lease, accountActive, deviceEpoch }
+}
+
+effect function leaseGrantStanding(tx: Tx, lease: PresentedLease, accountActive: boolean, deviceEpoch: number): boolean!StoreFailure {
+  if (!accountActive) return false
+  const row = (try tx.query(
+    "SELECT phase, device_epoch FROM device_grants WHERE key = $1 AND user_id = $2 FOR UPDATE",
+    [lease.grantKey, lease.userId]
+  ))[0]
+  if (row === undefined) return false
+  return (row.phase === "active" || row.phase === "expired") && toInt(row.device_epoch) === deviceEpoch
+}
+
+export effect function presentedLease(tx: Tx, refresh: string, now: number): (PresentedLease | undefined)!(StoreFailure | RowCorrupt | Refused) {
+  return (try lockedLease(tx, refresh, now))?.lease
 }
 
 effect function endStolenLease(tx: Tx, lease: PresentedLease, stepped: FamilyStepped): void!(StoreFailure | RowCorrupt | RowConflict) {
@@ -371,10 +392,14 @@ function refusedLease<T>(reason: RefusalReason): LeaseAnswer<T> {
 }
 
 export effect function rotateLease(tx: Tx, refresh: string, now: number): LeaseAnswer<LeasePair>!SessionFailure {
-  const lease = try presentedLease(tx, refresh, now)
-  if (lease === undefined) return refusedLease("CredentialUnknown")
+  const found = try lockedLease(tx, refresh, now)
+  if (found === undefined) return refusedLease("CredentialUnknown")
+  const { lease, accountActive, deviceEpoch } = found
   const { family, epoch, presented } = lease
   if (!canRefresh(family, presented, epoch)) return refusedLease(refreshRefusal(presented, family, epoch))
+  if (presented >= family.generation && !(try leaseGrantStanding(tx, lease, accountActive, deviceEpoch))) {
+    return refusedLease("CredentialRevoked")
+  }
   if (presented === offeredGeneration(family) && presented !== family.generation) try commitOffered(tx, lease.key, family.generation)
   const access = secretText("eliza_lease_", 32, "base64url")
   const next = secretText("eliza_lease_refresh_", 40, "base64url")
@@ -389,14 +414,16 @@ export effect function rotateLease(tx: Tx, refresh: string, now: number): LeaseA
 }
 
 export effect function admitLeaseRefresh(tx: Tx, refresh: string, now: number): LeaseAnswer<PresentedLease>!SessionFailure {
-  const lease = try presentedLease(tx, refresh, now)
-  if (lease === undefined) return refusedLease("CredentialUnknown")
+  const found = try lockedLease(tx, refresh, now)
+  if (found === undefined) return refusedLease("CredentialUnknown")
+  const { lease, accountActive, deviceEpoch } = found
   if (lease.presented < lease.family.generation) {
     const rotated = try rotateLease(tx, refresh, now)
     return rotated.kind === "refused" ? rotated : refusedLease("CredentialRevoked")
   }
   const reason = refreshRefusal(lease.presented, lease.family, lease.epoch)
   if (reason !== "NoReason") return refusedLease(reason)
+  if (!(try leaseGrantStanding(tx, lease, accountActive, deviceEpoch))) return refusedLease("CredentialRevoked")
   if (lease.presented !== lease.family.generation) try useOfferedPair(tx, lease.key, lease.family.generation, lease.epoch, "OfferedRefresh", now)
   return { kind: "done", value: lease }
 }
