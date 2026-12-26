@@ -59,6 +59,7 @@ function parseIntegerParam(raw: string | undefined): number | undefined {
 function windowFromQuery(query: ReadonlyMap<string, string>): HealthWindow | undefined {
   const day = query.get("day")?.trim()
   if (day !== undefined && day !== "") {
+    if ((query.get("fromMs")?.trim() ?? "") !== "" || (query.get("untilMs")?.trim() ?? "") !== "") return undefined
     const timeZone = query.get("timeZone")?.trim() || "UTC"
     return localDayWindow(day, timeZone)
   }
