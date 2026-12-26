@@ -167,6 +167,7 @@ module android {
   export interface Picker {
     selections: Map<string, string>
     grants: Set<string>
+    pdfPage?: number
   }
 
   /** @throws {never} */
@@ -186,7 +187,7 @@ module android {
       restoreSelected: async () => described([...device.selections.keys()].at(-1) ?? ""),
       describeSelected: async ({ selectionId }) => described(selectionId),
       renameSelected: unimplemented,
-      pdfSelected: unimplemented,
+      pdfSelected: async ({ page }) => ({ status: "rendered", message: "PDF rendered on this device. Nothing was uploaded.", page: device.pdfPage ?? page, pageCount: 3, imageUri: "file:///cache/preview.png" }),
       readSelected: async ({ selectionId }) => (device.selections.has(selectionId) ? { status: "read", message: "Read.", text: "notes", mimeType: "text/plain", bytes: 5 } : { status: "unavailable", message: "Select this document again." }),
       openSelected: unimplemented,
       shareSelected: unimplemented,
@@ -246,6 +247,9 @@ it.live("Page my photos with a cursor, trash two, reject an overstated batch, de
   const selectionId = restored.selectionId
   if (selectionId === undefined) throw new MalformedReply({ plugin: "DeviceDocuments", method: "restoreSelected", issue: "The restored document names no selection" })
   const before = try promise(() => selected.read(selectionId))
+  const preview = try promise(() => selected.pdf(selectionId, 1))
+  grants.pdfPage = 2
+  const wrongPage = try refusal(() => selected.pdf(selectionId, 1))
   try promise(() => selected.forget(selectionId))
   const after = try promise(() => selected.describe(selectionId))
 
@@ -276,6 +280,8 @@ it.live("Page my photos with a cursor, trash two, reject an overstated batch, de
       albumsAfter: albumsAfter.map((entry) => [entry.name, entry.revision, entry.count, entry.memberIds]),
       restored: [restored.status, restored.name],
       before: before.status,
+      previewPage: preview.page,
+      wrongPage,
       after: after.status,
       grants: [...grants.grants],
       malformed,
@@ -303,6 +309,8 @@ it.live("Page my photos with a cursor, trash two, reject an overstated batch, de
       albumsAfter: [["Trips", "a2", 1, ["m2"]]],
       restored: ["selected", "notes.txt"],
       before: "read",
+      previewPage: 1,
+      wrongPage: "malformed pdfSelected",
       after: "unavailable",
       grants: ["report.pdf"],
       malformed: "malformed list",
