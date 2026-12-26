@@ -334,15 +334,24 @@ module node {
       }
     }
 
-    private async applyMemoryUpdates(updates: Parameters<IDatabaseAdapter["updateMemories"]>[0]): Promise<Memory[]> {
+    private async applyMemoryUpdates(updates: Parameters<IDatabaseAdapter["updateMemories"]>[0]): Promise<{ readonly patched: Memory[]; readonly movedFromRooms: UUID[] }> {
       const existing = await this.records<Memory>("memories", { keys: updates.map((value) => value.id) })
       const rows = new Map(existing.map((row) => [row.key, row]))
+      const movedFromRooms: UUID[] = []
       const writes = updates.flatMap((update) => {
         const found = rows.get(update.id)
-        return found?.table_name ? [this.memory({ ...found.data, ...update }, found.table_name)] : []
+        if (!found?.table_name) return []
+        const next = this.memory({ ...found.data, ...update }, found.table_name)
+        if (found.table_name === "messages" && found.data.roomId !== undefined && found.data.roomId !== (next.data as Memory).roomId) {
+          movedFromRooms.push(found.data.roomId)
+        }
+        return [next]
       })
       await this.write("memories", writes, "update")
-      return writes.filter((entry) => entry.tableName === "messages").map((entry) => entry.data as Memory)
+      return {
+        patched: writes.filter((entry) => entry.tableName === "messages").map((entry) => entry.data as Memory),
+        movedFromRooms,
+      }
     }
 
     async patchMessageContentFields(id: UUID, fields: Partial<Memory["content"]>): Promise<void> {
@@ -363,7 +372,8 @@ module node {
     async updateMemories(updates: Parameters<IDatabaseAdapter["updateMemories"]>[0]): Promise<void> {
       if (this.db instanceof PGlite) {
         const db = this.db
-        const patched = await this.dispatch(() => db.transaction((tx) => new DeviceAdapter(tx, this.agentId, this.dimensions).applyMemoryUpdates(updates)))
+        const { patched, movedFromRooms } = await this.dispatch(() => db.transaction((tx) => new DeviceAdapter(tx, this.agentId, this.dimensions).applyMemoryUpdates(updates)))
+        if (movedFromRooms.length > 0) this.historyCache?.invalidateRooms(movedFromRooms)
         if (patched.length > 0) this.historyCache?.patchUpdated(patched)
         return
       }
@@ -482,7 +492,7 @@ module node {
       const ranked = await this.dispatch(() => this.db.query<{ data: Memory; similarity: number }>(
         `SELECT data, 1 - (embedding <=> $1::vector) AS similarity FROM device_records
           WHERE collection = 'memories' AND table_name = $2 AND embedding IS NOT NULL
-            AND ($3::text IS NULL OR room_id = $3) AND NOT (room_id = ANY($4::text[]))
+            AND ($3::text IS NULL OR room_id = $3) AND (room_id IS NULL OR NOT (room_id = ANY($4::text[])))
             AND ($5::text IS NULL OR world_id = $5)
             AND ($6::text IS NULL OR data->>'entityId' = $6)
             AND (NOT $7::boolean OR data->'unique' = 'true'::jsonb)
@@ -510,7 +520,12 @@ module node {
             AND room_id = $4 AND data->>'entityId' = $5 AND data->'content'->>'text' = $6`,
         [id, sized, expected.agentId, expected.roomId, expected.entityId, expected.text],
       ))
-      return (result.affectedRows ?? 0) > 0
+      const updated = (result.affectedRows ?? 0) > 0
+      if (updated) {
+        this.onTxMemoryWrite?.()
+        this.historyCache?.invalidateRooms([expected.roomId])
+      }
+      return updated
     }
 
     async ensureEmbeddingDimension(dimension: number): Promise<void> {
@@ -566,9 +581,11 @@ module node {
     deleteCaches(keys: string[]): Promise<boolean> { return this.remove("cache", keys) }
 
     async compareAndSetCache<A>(key: string, expected: unknown, replacement: A): Promise<boolean> {
+      refuseUnkeepableText(JSON.stringify(key))
       const value = encodeCacheCasValue(replacement)
       const seen = expected === undefined ? undefined : encodeCacheCasValue(expected)
       refuseUnkeepableText(value)
+      if (seen !== undefined) refuseUnkeepableText(seen)
       const result = await this.dispatch(() => (seen === undefined
         ? this.db.query<{ key: string }>(
           `INSERT INTO device_records (collection,key,data,created_at,table_name)

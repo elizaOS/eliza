@@ -1,0 +1,104 @@
+// spec/agent/storage/database.md, "A data directory serves only the agent, account and embedding size it was created for"
+import { assert, it } from "@effect/vitest"
+
+module node {
+  import { randomUUID } from "node:crypto"
+  import { mkdtempSync, rmSync } from "node:fs"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+  import type { Memory, UUID } from "@elizaos/core"
+  import { adapterRoomHistoryCache } from "../src/conversation/room-history-cache.vibe"
+  import { openDeviceStorage } from "../src/storage/index.vibe"
+
+  export async function runStorageHardeningTest() {
+    const dir = mkdtempSync(join(tmpdir(), "eliza-storage-hardening-"))
+    const opened = await openDeviceStorage({
+      stateDirectory: dir,
+      persistMemory: false,
+      account: null,
+      embeddingDimensions: 3,
+    })
+    try {
+      const { adapter, agentId } = opened
+      const entityId = randomUUID() as UUID
+      const roomA = randomUUID() as UUID
+      const roomB = randomUUID() as UUID
+
+      // 1. searchMemories with excludeRoomIds must retain roomless (room_id IS NULL) rows
+      const [, roomlessId] = await adapter.createMemories([
+        {
+          memory: { entityId, roomId: roomA, content: { text: "in-room-a" }, embedding: [1, 0, 0] },
+          tableName: "facts",
+        },
+        {
+          memory: { entityId, content: { text: "roomless-fact" }, embedding: [1, 0, 0] } as unknown as Memory,
+          tableName: "facts",
+        },
+      ])
+      const found = await adapter.searchMemories({
+        tableName: "facts",
+        embedding: [1, 0, 0],
+        excludeRoomIds: [roomA],
+      })
+
+      // 2. compareAndSetCache validates key pre-flight for NUL and lone surrogates (before hitting SQL)
+      const badKeyNulCode = await adapter.compareAndSetCache("bad\u0000key", undefined, { ok: true }).then(
+        () => undefined,
+        (err: unknown) => (err as { code?: unknown }).code,
+      )
+      const badKeySurrogateCode = await adapter.compareAndSetCache("bad\ud800key", undefined, { ok: true }).then(
+        () => undefined,
+        (err: unknown) => (err as { code?: unknown }).code,
+      )
+
+      // 3. updateMemories moving a message out of roomA invalidates roomA in historyCache
+      const [msgId] = await adapter.createMemories([{
+        memory: { entityId, roomId: roomA, content: { text: "movable-message" } },
+        tableName: "messages",
+      }])
+      const [storedMsg] = await adapter.getMemoriesByIds([msgId], "messages")
+      const cache = adapterRoomHistoryCache(adapter)
+      cache?.put(roomA, 10, [storedMsg], 1)
+      await adapter.updateMemories([{ id: msgId, roomId: roomB }])
+      const roomAAfterMove = cache?.get(roomA, 10)
+
+      // 4. updateMemoryEmbedding invalidates expected.roomId in historyCache
+      const [movedMsg] = await adapter.getMemoriesByIds([msgId], "messages")
+      cache?.put(roomB, 10, [movedMsg], 1)
+      const embedded = await adapter.updateMemoryEmbedding({
+        id: msgId,
+        embedding: [0, 1, 0],
+        expected: { agentId, roomId: roomB, entityId, text: "movable-message" },
+      })
+      const roomBAfterEmbed = cache?.get(roomB, 10)
+
+      return {
+        foundIds: found.map((m) => m.id),
+        roomlessId,
+        badKeyNulCode,
+        badKeySurrogateCode,
+        hasCache: cache !== undefined,
+        roomAAfterMove,
+        embedded,
+        roomBAfterEmbed,
+      }
+    } finally {
+      await opened.adapter.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+}
+import { runStorageHardeningTest } from node
+
+it.effect('DeviceAdapter searchMemories retains roomless rows with excludeRoomIds, compareAndSetCache validates key and expected pre-flight, and room-move/embedding updates invalidate room history cache', effect () => {
+  const res = try Effect.promise(() => runStorageHardeningTest())
+  try Effect.try(() => {
+    assert.deepStrictEqual(res.foundIds, [res.roomlessId])
+    assert.strictEqual(res.badKeyNulCode, "SQL_JSON_UNSUPPORTED_NUL")
+    assert.strictEqual(res.badKeySurrogateCode, "SQL_JSON_UNSUPPORTED_SURROGATE")
+    assert.isTrue(res.hasCache)
+    assert.isUndefined(res.roomAAfterMove)
+    assert.isTrue(res.embedded)
+    assert.isUndefined(res.roomBAfterEmbed)
+  })
+})
