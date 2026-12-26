@@ -250,7 +250,19 @@ describe("Health connectors, interval summaries, and screen-time classification 
       androidLauncher: classifyScreenSignal({ platform: "android", appId: "com.android.launcher" }),
       unconfirmed: classifyScreenSignal({ platform: "ios", appId: "com.example.notes" }),
       foreground: classifyScreenSignal({ platform: "ios", appId: "com.example.notes", foreground: true }),
+      windowsLockPath: classifyScreenSignal({ platform: "windows", processName: "C:\\Windows\\System32\\LockApp.exe", foreground: true }),
+      windowsLogonPath: classifyScreenSignal({ platform: "windows", processName: "C:/Windows/System32/LogonUI.exe", foreground: true }),
+      windowsLockTrailingSeparator: classifyScreenSignal({ platform: "windows", processName: "C:\\Windows\\System32\\LockApp.exe\\", foreground: true }),
+      windowsDwmPath: classifyScreenSignal({ platform: "windows", processName: "C:\\Windows\\System32\\dwm.exe", foreground: true }),
+      windowsScreensaverPath: classifyScreenSignal({ platform: "windows", processName: "C:\\Windows\\System32\\scrnsave.scr", foreground: true }),
+      macosScreensaverPath: classifyScreenSignal({ platform: "macos", processName: "/System/Library/CoreServices/ScreenSaverEngine.app/Contents/MacOS/ScreenSaverEngine", foreground: true }),
+      windowsOrdinaryPath: classifyScreenSignal({ platform: "windows", processName: "C:\\Apps\\notes.exe", foreground: true }),
+      windowsLockNamedFolder: classifyScreenSignal({ platform: "windows", processName: "C:\\LockApp.exe\\notes.exe", foreground: true }),
     }
+    const pathBreakdown = screenBreakdown(ownerId, window, [
+      { subjectId: ownerId, sourceId: "windows", fromMs: 1000, untilMs: 4000, processName: "C:\\Windows\\System32\\LockApp.exe", foreground: true },
+      { subjectId: ownerId, sourceId: "windows", fromMs: 5000, untilMs: 8000, appId: "com.example.notes", foreground: true },
+    ])
     const breakdown = screenBreakdown(ownerId, window, [
       { subjectId: ownerId, sourceId: "ios", fromMs: 1000, untilMs: 4000, appId: "com.example.notes", foreground: true },
       { subjectId: ownerId, sourceId: "macos", fromMs: 3000, untilMs: 5000, appId: "com.example.editor", foreground: true },
@@ -271,6 +283,18 @@ describe("Health connectors, interval summaries, and screen-time classification 
       assert.strictEqual(classified.androidLauncher, "InactivityPlaceholder")
       assert.strictEqual(classified.unconfirmed, "UnconfirmedUse")
       assert.strictEqual(classified.foreground, "ForegroundUse")
+      assert.strictEqual(classified.windowsLockPath, "DeviceLocked")
+      assert.strictEqual(classified.windowsLogonPath, "DeviceLocked")
+      assert.strictEqual(classified.windowsLockTrailingSeparator, "DeviceLocked")
+      assert.strictEqual(classified.windowsDwmPath, "InactivityPlaceholder")
+      assert.strictEqual(classified.windowsScreensaverPath, "ScreenBlank")
+      assert.strictEqual(classified.macosScreensaverPath, "ScreenBlank")
+      assert.strictEqual(classified.windowsOrdinaryPath, "ForegroundUse")
+      assert.strictEqual(classified.windowsLockNamedFolder, "ForegroundUse")
+      assert.strictEqual(pathBreakdown.activeMs, 3000)
+      assert.strictEqual(pathBreakdown.excludedCount, 1)
+      assert.strictEqual(pathBreakdown.signalCounts.DeviceLocked, 1)
+      assert.strictEqual(pathBreakdown.signalCounts.ForegroundUse, 1)
       assert.strictEqual(screenSignalIsActive("ForegroundUse"), true)
       assert.strictEqual(screenSignalIsActive("DeviceLocked"), false)
       assert.strictEqual(screenSignalIsActive("ScreenBlank"), false)
