@@ -39,7 +39,7 @@ export effect function readDriveAccessContext(runtime: IAgentRuntime): ProviderR
     : (client.getAbout(driveGrantScope(firstGrant)) catch () => null)
   if (firstGrant !== undefined) {
     const current = observeDriveGrants(client) catch () => null
-    if (!current || !observation.grants.every(before => current.grants.some(after =>
+    if (!current || current.grants.length !== observation.grants.length || !observation.grants.every(before => current.grants.some(after =>
       sameDriveLink(before, after) && driveAccountGrantTier(before) === driveAccountGrantTier(after)))) return EMPTY_ACCESS
   }
   const quotaText = about === null
