@@ -123,7 +123,8 @@ export effect function makeInferenceSession(start: InferenceState = Inf.initial)
         const current = try machine.get()
         return { state: current, result: current.result, prepared: payload }
       }
-      const rawReply = try transport.send(payload)
+      const rawReply = (transport.send(payload) catch () => undefined)
+      if (rawReply === undefined) return (try cancelledOutcome(payload))!
       const classified = classifyInferenceReply(rawReply)
       const lookCurrent = !(try look.isCancelled()) && (try look.isCurrent())
       const retryAfter = rawReply.retryAfterMs ?? 0
