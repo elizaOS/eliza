@@ -467,7 +467,7 @@ export function beginTrustedDeliveryAudienceTurn(
   options: { signal?: AbortSignal; nowMs?: number } = {},
 ): () => void {
   const record = getAudienceRecord(message)
-  const nowMs = options.nowMs ?? Date.now()
+  const nowMs = boundedTrustedNowMs(options.nowMs ?? Date.now())
   if (
     !record
     || record.runtime !== runtime
@@ -532,7 +532,7 @@ effect function renewTrustedDeliveryAudience(
     return { renewed: false, reason: "turn_cancelled" }
   }
   const current = record.audience
-  if (current.expiresAtMs > nowMs) {
+  if (!Number.isFinite(nowMs) || current.expiresAtMs > nowMs) {
     return { renewed: false, reason: "not_expired" }
   }
   if (
@@ -623,10 +623,10 @@ function decisionFromAudience(
   if (!audience) {
     return { allowed: false, reason: "missing_attestation" }
   }
-  if (audience.issuedAtMs > nowMs + MAX_CLOCK_SKEW_MS) {
+  if (audience.issuedAtMs > boundedTrustedNowMs(nowMs) + MAX_CLOCK_SKEW_MS) {
     return { allowed: false, reason: "future_attestation", audience }
   }
-  if (audience.expiresAtMs <= nowMs) {
+  if (audience.expiresAtMs <= boundedTrustedNowMs(nowMs)) {
     return { allowed: false, reason: "expired_attestation", audience }
   }
   if (audience.actorEntityId !== message.entityId) {
@@ -895,4 +895,8 @@ export function disclosureGateFailure(
 
   if (message) recordOwnerExclusiveSuppression(message, decision.reason)
   return `Owner-private disclosure denied: ${decision.reason}`
+}
+
+export function boundedTrustedNowMs(nowMs: number): number {
+  return Number.isFinite(nowMs) ? nowMs : Number.POSITIVE_INFINITY
 }
