@@ -42,6 +42,12 @@ effect function requireVaultAuthority(authority: VaultAuthority, operation: Vaul
   }
 }
 
+effect function requireVaultCallerAuthority(authority: VaultAuthority, operation: VaultAction): void!VaultOperationRefused {
+  if (!mayUseVault({ ...authority, freshUnlock: true }, operation)) {
+    throw new VaultOperationRefused({ operation, reason: "authority" })
+  }
+}
+
 export effect function readVaultStatus(
   options: { readonly appOwner: boolean },
   device: PasswordsClient = createPasswordsClient(),
@@ -55,6 +61,7 @@ export effect function listVaultMetadata(
   options: { readonly appOwner: boolean },
   device: PasswordsClient = createPasswordsClient(),
 ): PasswordEntrySummary[]!(VaultOperationRefused | Cause.UnknownError) {
+  try requireVaultCallerAuthority({ appOwner: options.appOwner, freshUnlock: false, nativeAffordance: false, expectedRevisionMatches: false }, "ListVaultMetadata")
   const status = try tryPromise(() => device.status())
   try requireVaultAuthority(vaultAuthorityFromStatus(status, options), "ListVaultMetadata")
   const entries = try tryPromise(() => device.list())
@@ -65,6 +72,7 @@ export effect function openVaultEditor(
   options: { readonly appOwner: boolean; readonly input?: PasswordEditorInput },
   device: PasswordsClient = createPasswordsClient(),
 ): PasswordEditorResult!(VaultOperationRefused | Cause.UnknownError) {
+  try requireVaultCallerAuthority({ appOwner: options.appOwner, freshUnlock: false, nativeAffordance: false, expectedRevisionMatches: false }, "OpenVaultEditor")
   const status = try tryPromise(() => device.status())
   try requireVaultAuthority(vaultAuthorityFromStatus(status, options), "OpenVaultEditor")
   const result = try tryPromise(() => device.openEditor(options.input))
@@ -75,6 +83,12 @@ export effect function removeVaultEntry(
   options: { readonly appOwner: boolean; readonly id: string; readonly expectedRevision: number; readonly currentRevision: number },
   device: PasswordsClient = createPasswordsClient(),
 ) {
+  try requireVaultCallerAuthority({
+    appOwner: options.appOwner,
+    freshUnlock: false,
+    nativeAffordance: false,
+    expectedRevisionMatches: options.expectedRevision === options.currentRevision,
+  }, "RemoveVaultEntry")
   const status = try tryPromise(() => device.status())
   const authority = vaultAuthorityFromStatus(status, {
     appOwner: options.appOwner,
@@ -89,6 +103,7 @@ export effect function resetVault(
   options: { readonly appOwner: boolean },
   device: PasswordsClient = createPasswordsClient(),
 ) {
+  try requireVaultCallerAuthority({ appOwner: options.appOwner, freshUnlock: false, nativeAffordance: false, expectedRevisionMatches: false }, "ResetVault")
   const status = try tryPromise(() => device.status())
   try requireVaultAuthority(vaultAuthorityFromStatus(status, options), "ResetVault")
   try tryPromise(() => device.reset())
@@ -108,6 +123,12 @@ effect function runNativeAffordance<R>(
   device: PasswordsClient,
   invoke: () => Promise<R>,
 ) {
+  try requireVaultCallerAuthority({
+    appOwner: options.appOwner,
+    freshUnlock: false,
+    nativeAffordance: options.nativeAffordance,
+    expectedRevisionMatches: false,
+  }, operation)
   const status = try tryPromise(() => device.status())
   const authority = vaultAuthorityFromStatus(status, { appOwner: options.appOwner, nativeAffordance: options.nativeAffordance })
   try requireVaultAuthority(authority, operation)
