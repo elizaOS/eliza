@@ -1,0 +1,57 @@
+import { assert, describe, it } from "@effect/vitest"
+import { WebFrames } from "../src/screen/frames.vibe"
+
+describe("browser frame history", () => {
+  it.effect("navigating to the shown page reloads it instead of duplicating it", effect () => {
+    try Effect.try(() => {
+      const frames = new WebFrames(() => {})
+      frames.create("t", false)
+      frames.navigate("t", 1, "https://a.example/")
+      frames.navigate("t", 2, "https://b.example/")
+      frames.navigate("t", 3, "https://b.example/")
+      assert.isTrue(frames.move("t", 4, "Backward"))
+      assert.strictEqual(frames.address("t"), "https://a.example/")
+      assert.isTrue(frames.move("t", 5, "Onward"))
+      assert.strictEqual(frames.address("t"), "https://b.example/")
+    })
+  })
+
+  it.effect("reloading the shown page keeps forward history", effect () => {
+    try Effect.try(() => {
+      const frames = new WebFrames(() => {})
+      frames.create("t", false)
+      frames.navigate("t", 1, "https://a.example/")
+      frames.navigate("t", 2, "https://b.example/")
+      frames.navigate("t", 3, "https://c.example/")
+      frames.move("t", 4, "Backward")
+      frames.navigate("t", 5, "https://b.example/")
+      assert.isTrue(frames.move("t", 6, "Onward"))
+      assert.strictEqual(frames.address("t"), "https://c.example/")
+    })
+  })
+
+  it.effect("a restored tab is the same entry navigate would create", effect () => {
+    try Effect.try(() => {
+      const frames = new WebFrames(() => {})
+      frames.restore("t", "https://EXAMPLE.com", "Example")
+      assert.strictEqual(frames.address("t"), "https://example.com/")
+      frames.navigate("t", 1, "https://example.com/")
+      assert.deepStrictEqual(frames.info("t"), {
+        url: "https://example.com/",
+        title: "Example",
+      })
+      assert.isFalse(frames.move("t", 2, "Backward"))
+    })
+  })
+
+  it.effect("a placement cannot name a tab that does not exist", effect () => {
+    try Effect.try(() => {
+      const frames = new WebFrames(() => {})
+      frames.present({ id: "ghost", x: 0, y: 0, width: 100, height: 100 })
+      assert.isNull(frames.snapshot().placement)
+      frames.create("t", false)
+      frames.present({ id: "t", x: 0, y: 0, width: 100, height: 100 })
+      assert.strictEqual(frames.snapshot().placement?.id, "t")
+    })
+  })
+})
