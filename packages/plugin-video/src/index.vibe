@@ -306,7 +306,7 @@ export function normalizeCaptionText(text: string): string {
         .replace(/&(?:apos|#39);/g, "'")
         .replace(/&amp;/g, "&")
         .trim()
-      if (clean !== "") spoken.push(clean)
+      if (clean !== "" && clean !== spoken[spoken.length - 1]) spoken.push(clean)
     }
   }
   return spoken.join(" ")
