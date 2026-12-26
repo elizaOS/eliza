@@ -12,6 +12,21 @@ describe('domain-lookalike detection (spec/os/browser/protection.md, "Story: Blo
     });
   });
 
+  it("flags a known brand carried as a subdomain label of another domain", () => {
+    expect(detectDomainLookalike("https://paypal.evil.example/login", ["paypal.com"])).toEqual({
+      status: "lookalike",
+      suggested: "https://paypal.com/",
+      reason: "similar-domain",
+    });
+    expect(detectDomainLookalike("https://login.paypal.evil.example/login", ["paypal.com"])).toEqual({
+      status: "lookalike",
+      suggested: "https://paypal.com/",
+      reason: "similar-domain",
+    });
+    expect(detectDomainLookalike("https://www.paypal.com/signin", ["paypal.com"])).toBeNull();
+    expect(detectDomainLookalike("https://paypal-login.evil.example/login", ["paypal.com"])).toBeNull();
+  });
+
   it("normalizes uppercase and trailing-dot knownSites without falsely flagging the official site", () => {
     expect(detectDomainLookalike("https://paypal.com/signin", ["PayPal.com."])).toBeNull();
     expect(detectDomainLookalike("https://paypa1.com/", ["PayPal.com."])).toEqual({
