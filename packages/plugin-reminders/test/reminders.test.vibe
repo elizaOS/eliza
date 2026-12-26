@@ -380,7 +380,7 @@ it.effect("Import saved reminder lists into the agent (spec/reminders/lists.md, 
   try Effect.try(() => assert.deepStrictEqual(said, { first: { ...earlier }, second: ["rem-1"], unreadable: 503 }))
 })
 
-it.effect("Repeat a reminder, take back what I did, rename and snooze it: its one task follows and never comes back as a second reminder (spec/reminders/lists.md, \"Completing a repeating reminder moves it to its next occurrence whose alert has not passed, and completing a one-off marks it completed\"; spec/reminders/lists.md, \"A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder\")", () => effect {
+it.effect("Repeat a reminder, take back what I did, rename and snooze it: its one task follows and never comes back as a second reminder (spec/reminders/lists.md, \"Completing a repeating reminder moves it to its next occurrence whose alert has not passed, and completing a one-off marks it completed\"; spec/reminders/lists.md, \"A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder\"; spec/reminders/lists.md, \"A change the agent makes carries an applied receipt for the reminder or list it changed, and a list or a search carries none\")", () => effect {
   const scheduled = scheduler()
   const phone = phoneOver(scratch(), scheduled.port)
   const task = (item: ReminderItem | undefined) => {
@@ -397,6 +397,8 @@ it.effect("Repeat a reminder, take back what I did, rename and snooze it: its on
     const milk = task((try wrote({ kind: "createItem", item: { id: "rem-milk", title: "Buy milk", notes: "2%, the organic one", dueDate: "2026-12-01", dueMinute: 9 * 60, alertMinutes: 0 } }, "k4")).item)?.id
     const done = (try wrote({ kind: "completeItem", id: "rem-milk" }, "k5")).item
     const afterComplete = task(done)?.status
+    const phoneAgain = try wrote({ kind: "completeItem", id: "rem-milk" }, "k5-again")
+    const chatAgain = try tryPromise(() => remindersAction(phone.book).handler(runtime, message(), undefined, { parameters: { op: "complete", id: "rem-milk" } }))
     const back = (try wrote({ kind: "restoreItem", id: "rem-milk" }, "k6")).item
     const afterRestore = { completed: back?.completed, task: task(back), notes: scheduled.tasks.get(back?.agentTaskId ?? "")?.metadata, reminders: (try readReminders()).items.length }
     const renamed = (try wrote({ kind: "updateItem", id: "rem-milk", item: { title: "Buy oat milk" } }, "k7")).item
@@ -405,6 +407,7 @@ it.effect("Repeat a reminder, take back what I did, rename and snooze it: its on
     const said = {
       created, again: { kind: again.kind, due: again.item?.dueDate }, afterAdvance, afterUndo,
       milk, afterComplete, afterRestore, renamed: task(renamed)?.says,
+      completedAgain: { phone: [phoneAgain.kind, phoneAgain.item?.revision === done?.revision], chat: [chatAgain.success, chatAgain.effectReceipts?.map((receipt) => receipt.operation)] },
       early: early.error, snoozed: { until: snoozed?.snoozedUntilMs, task: task(snoozed)?.trigger }, tasks: scheduled.tasks.size,
     }
     try Effect.try(() => assert.deepStrictEqual(said, {
@@ -414,6 +417,7 @@ it.effect("Repeat a reminder, take back what I did, rename and snooze it: its on
       afterUndo: { item: { due: "2026-12-01", completed: false }, task: { id: "task-1", status: "Scheduled", trigger: { kind: "once", atIso: "2026-12-01T23:00:00.000Z" }, says: "Take pills" }, reminders: 1 },
       milk: "task-2",
       afterComplete: "Completed",
+      completedAgain: { phone: ["item", true], chat: [false, undefined] },
       afterRestore: {
         completed: false, task: { id: "task-2", status: "Scheduled", trigger: { kind: "once", atIso: "2026-12-01T14:00:00.000Z" }, says: "Buy milk" },
         notes: { title: "Buy milk", notes: "2%, the organic one", reminderId: "rem-milk", listId: "default", priority: "none" }, reminders: 2,

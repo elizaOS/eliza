@@ -297,6 +297,7 @@ export effect function changeReminder<R>(book: Book, target: ReminderTarget, cha
     case "complete": {
       const completed = try book.store.change((document, at) => completeItem(document, at, item.id, zone))
       if (completed === undefined) return refused("Reminder not found.")
+      if (completed.outcome === "AlreadyCompleted") return kept("is already completed.", { item, followed: false })
       try book.store.stash(item)
       const followed = try followTask(book, item, completed.item)
       if (!followed.followed) return kept("kept its scheduled task, so it will not stay completed.", followed)
