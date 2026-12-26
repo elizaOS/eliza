@@ -163,3 +163,21 @@ it.effect('Escaped paths, link traversal, read-only roots, and ungranted storage
     deniedCalls: { list: 0, select: 0, createFolder: 0, transfer: 0, trash: 0 },
   })
 })
+
+it.effect('A transfer whose files would land on one another or on themselves is denied before reaching the bridge (spec/nativeFilesystem/index.md, "A native request stays within the selected root and its operation grant")', effect () => {
+  const { client, calls } = createFakeFilesBridge()
+  const colliding = try moveDeviceFiles({ rootPath: "/Documents", paths: ["/Documents/a/notes.txt", "/Documents/b/notes.txt"], dest: "/Documents/reports" }, client)
+  const ontoItself = try moveDeviceFiles({ rootPath: "/Documents", paths: ["/Documents/notes.txt"], dest: "/Documents/", copy: true }, client)
+  const distinct = try moveDeviceFiles({ rootPath: "/Documents", paths: ["/Documents/a/notes.txt", "/Documents/b/todo.txt"], dest: "/Documents/reports" }, client)
+  try equal({
+    colliding: colliding.outcome,
+    ontoItself: ontoItself.outcome,
+    distinct: distinct.outcome,
+    transfers: calls.transfer,
+  }, {
+    colliding: "FileDenied",
+    ontoItself: "FileDenied",
+    distinct: "FileApplied",
+    transfers: 1,
+  })
+})
