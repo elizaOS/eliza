@@ -33,6 +33,7 @@ import {
 import {
   assertPublicXEndpoint,
   resolveCloudApiKeyForXEndpoint,
+  resolveTwitterDmPolicy,
 } from "./security.vibe"
 import {
   X_BROKER_FETCH_TIMEOUT_MS,
@@ -216,6 +217,11 @@ export function getXSetting(runtime: IAgentRuntime, key: string): string | undef
   }
   if (typeof val === "boolean" || typeof val === "number") return String(val)
   return undefined
+}
+
+export function xAccessGate(runtime: IAgentRuntime): "open" | "pairing" | "disabled" {
+  const dmPolicy = resolveTwitterDmPolicy(getXSetting(runtime, "TWITTER_DM_POLICY"))
+  return dmPolicy === "open" ? "open" : dmPolicy === "disabled" ? "disabled" : "pairing"
 }
 
 export function resolveDefaultXAccountId(
@@ -864,7 +870,7 @@ export function createXConnectorAccountProvider(
           label: name,
           role: "OWNER",
           purpose: [...DEFAULT_PURPOSES],
-          accessGate: "open",
+          accessGate: xAccessGate(runtime),
           status: "connected",
           metadata: accountMetadata,
         },
@@ -898,14 +904,20 @@ export async function materializeEnvAccountIfMissing(runtime: IAgentRuntime): Pr
   try {
     const manager = getConnectorAccountManager(runtime)
     const existing = await manager.getAccount(X_PROVIDER, X_DEFAULT_ACCOUNT_ID)
-    if (existing) return
+    if (existing) {
+      const accessGate = xAccessGate(runtime)
+      if (existing.metadata?.source === "env" && existing.accessGate !== accessGate) {
+        await manager.patchAccount(X_PROVIDER, existing.id, { accessGate })
+      }
+      return
+    }
     await manager.upsertAccount(X_PROVIDER, {
       id: X_DEFAULT_ACCOUNT_ID,
       provider: X_PROVIDER,
       label: "X (Environment)",
       role: "OWNER",
       purpose: [...DEFAULT_PURPOSES],
-      accessGate: "open",
+      accessGate: xAccessGate(runtime),
       status: "connected",
       createdAt: Date.now(),
       updatedAt: Date.now(),
