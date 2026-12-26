@@ -1,0 +1,40 @@
+import { afterEach, assert, describe, it } from "@effect/vitest"
+import {
+  expandConnectorSourceFilter,
+  getConnectorSourceAliases,
+  getConnectorSourceMetadata,
+  registerConnectorSourceMetadata,
+  unregisterConnectorSourceMetadataOwner,
+} from "../src/connectors.vibe"
+
+const TEST_OWNER = "test-connectors-metadata-owner"
+
+afterEach(() => {
+  unregisterConnectorSourceMetadataOwner(TEST_OWNER)
+})
+
+describe("connector source metadata lookup and alias normalization", () => {
+  it("returns null for unregistered connector sources", () => {
+    assert.isNull(getConnectorSourceMetadata("never-registered-source"))
+    assert.isNull(getConnectorSourceMetadata("   "))
+    assert.isNull(getConnectorSourceMetadata(undefined))
+  })
+
+  it("ignores blank and whitespace-only aliases during registration", () => {
+    registerConnectorSourceMetadata(
+      "custom-chat",
+      { aliases: ["", "   ", "CustomChat", "  cchat  "], sourceKind: "active" },
+      TEST_OWNER,
+    )
+
+    const meta = getConnectorSourceMetadata("custom-chat")
+    assert.isNotNull(meta)
+    assert.deepStrictEqual(meta?.aliases, ["custom-chat", "customchat", "cchat"])
+    assert.deepStrictEqual(getConnectorSourceAliases("custom-chat"), [
+      "custom-chat",
+      "customchat",
+      "cchat",
+    ])
+    assert.isFalse(expandConnectorSourceFilter(["custom-chat"]).has(""))
+  })
+})

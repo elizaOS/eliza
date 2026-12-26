@@ -119,7 +119,9 @@ export function registerConnectorSourceMetadata(
   const mergedAliases = new Set([
     key,
     ...(existing?.aliases ?? []),
-    ...(metadata.aliases ?? []).map((alias) => alias.trim().toLowerCase()),
+    ...(metadata.aliases ?? [])
+      .map((alias) => alias.trim().toLowerCase())
+      .filter(Boolean),
   ])
   ownerMetadata.set(key, {
     ...existing,
@@ -184,8 +186,7 @@ export function getConnectorSourceMetadata(
   if (!canonical) {
     return null
   }
-  const metadata = getMergedMetadata(canonical)
-  return Object.keys(metadata).length > 0 ? metadata : null
+  return mergedByCanonical.get(canonical) ?? null
 }
 
 export function isPassiveConnectorSource(
