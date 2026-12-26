@@ -169,6 +169,28 @@ describe("Composite controls and dependency graph (spec/form/index.md, \"Composi
       assert.strictEqual(protoNamed.ranks["__proto__"], 0)
       assert.strictEqual(protoNamed.ranks["after"], 1)
     })
+
+    const dottedLeaf = try resolveFormDefinition({
+      formId: "dotted-leaf",
+      controls: [{ name: "contact.email" }, { name: "billing", children: [{ name: "address.zip" }] }],
+    })
+    const nestedLeaf = try resolveFormDefinition({
+      formId: "nested-leaf",
+      controls: [{ name: "contact", children: [{ name: "email" }] }],
+    })
+    try Effect.try(() => {
+      assert.deepStrictEqual(
+        dottedLeaf.fields.map((field) => [field.path, field.segments, field.parentPath]),
+        [
+          ["contact.email", ["contact", "email"], "contact"],
+          ["billing.address.zip", ["billing", "address", "zip"], "billing.address"],
+        ],
+      )
+      assert.deepStrictEqual(
+        nestedLeaf.fields.map((field) => [field.path, field.segments, field.parentPath]),
+        [["contact.email", ["contact", "email"], "contact"]],
+      )
+    })
   })
 })
 
