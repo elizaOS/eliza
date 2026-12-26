@@ -15,7 +15,7 @@ import { CALENDAR_AVAILABILITY_CAPABILITY, addDaysToLocalDate, buildUtcDateFromL
 import { fieldsSpanValid } from "../mutations/provider-port.vibe"
 import { tripEvents } from "./lookup.vibe"
 import { calendarDraftOffered, phoneCalendarOffered, phoneReadOffered } from "./phone-turn.vibe"
-import { blockingSpans, hourOfDay, openingText, openings, spanText, windowFitsWeek } from "./free-time.vibe"
+import { allDayDates, blockingSpans, hourOfDay, openingText, openings, spanText, windowFitsWeek } from "./free-time.vibe"
 import type { CalendarChangeResult, CalendarFound, CalendarHost, CalendarSearch, CalendarSearchResult } from "./host.vibe"
 import { guestAddresses } from "./providers.vibe"
 import { calendarServiceKey } from "./service.vibe"
@@ -192,6 +192,10 @@ function candidatesOf(groups: readonly (readonly CalendarEvent[])[], now: number
 }
 
 function startsOn(event: CalendarEvent, date: LocalDate, zone: string): boolean {
+  if (event.isAllDay) {
+    const first = allDayDates(event, Date.parse(event.startAt), Date.parse(event.endAt))?.first
+    if (first !== undefined) return first.year === date.year && first.month === date.month && first.day === date.day
+  }
   const parts = getZonedDateParts(new Date(Date.parse(event.startAt)), event.isAllDay ? "UTC" : zone)
   return parts !== undefined && parts.year === date.year && parts.month === date.month && parts.day === date.day
 }
@@ -210,7 +214,8 @@ function wallTime(event: CalendarEvent, zone: string): string {
     const format = event.isAllDay
       ? new Intl.DateTimeFormat("en-US", { timeZone: "UTC", dateStyle: "medium" })
       : new Intl.DateTimeFormat("en-US", { timeZone: zone, dateStyle: "medium", timeStyle: "short" })
-    return format.format(new Date(Date.parse(event.startAt)))
+    const first = event.isAllDay ? allDayDates(event, Date.parse(event.startAt), Date.parse(event.endAt))?.first : undefined
+    return format.format(first === undefined ? new Date(Date.parse(event.startAt)) : new Date(Date.UTC(first.year, first.month - 1, first.day)))
   } catch {
     return event.startAt
   }

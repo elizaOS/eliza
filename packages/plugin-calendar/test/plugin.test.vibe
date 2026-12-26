@@ -1386,3 +1386,18 @@ it.effect(`The managed Google calendar is changed only for its owner account (sp
   try managed.create(owner, source, fields, null, "owner-1")
   assert.strictEqual(writes, 1)
 })
+
+it.effect(`Name an all-day event by the civil date it holds in its own zone (spec/calendar/actions.md, "Story: Ask the agent about my calendar and get my active account's events")`, effect () => {
+  const host = try calendarHost({ cache: memoryCache(), agentId: "agent", approvals: () => undefined })
+  const google = googleCalendar()
+  try host.register(google.port)
+  try host.bindAccount(owner)
+  google.events.set("tokyo-day", {
+    id: "tokyo-day", externalId: "tokyo-day", agentId: "agent", provider: "google", side: "owner", calendarId: "work", title: "Tokyo day", description: "", location: "", status: "confirmed",
+    startAt: "2030-03-03T15:00:00.000Z", endAt: "2030-03-04T15:00:00.000Z", isAllDay: true, timezone: "Asia/Tokyo", htmlLink: null, conferenceLink: null, organizer: null, attendees: [], metadata: { etag: "tokyo-day" },
+    syncedAt: "2030-01-01T00:00:00.000Z", updatedAt: "2030-01-01T00:00:00.000Z", connectorAccountId: owner.accountId, grantId: "grant",
+  })
+  const found = try runCalendarAction(host, { by: "owner-entity", conversation: "room:owner", id: "message-tokyo-day", text: "", ownerZone: "Asia/Tokyo" },
+    { subaction: "search_events", query: "Tokyo day", ...march })
+  assert.deepStrictEqual([found.success, found.text], [true, "Tokyo day, Mar 4, 2030"])
+})
