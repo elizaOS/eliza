@@ -1,0 +1,10 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { WebPageWire } from "../src/wire.schema.vibe"
+
+it("no Telegram web page preview is shown carrying a document as its photo", () => {
+  const decode = Schema.decodeUnknownOption(WebPageWire)
+  assert.isTrue(Option.isNone(decode({ url: "https://example.com/page", photo: { kind: "document", id: "123", mime: "application/pdf", size: 2048, name: "page.pdf" } })))
+  assert.isTrue(Option.isSome(decode({ url: "https://example.com/page", photo: { kind: "photo", id: "123", mime: "image/jpeg", width: 640, height: 360 } })))
+  assert.isTrue(Option.isSome(decode({ url: "https://example.com/page" })))
+})
