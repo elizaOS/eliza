@@ -1,0 +1,18 @@
+// spec/core/diagnostics.md, "Story: Observe a failure without failing the reporting path"
+import { assert, it } from "@effect/vitest"
+import { serializeContext } from "../src/runtime/recent-errors-provider.vibe"
+
+it("serializes an error context JSON cannot spell instead of dropping it whole", () => {
+  assert.strictEqual(
+    serializeContext({ count: 2n, label: "x" }),
+    '{"count":"2n","label":"x"}',
+  )
+  const circular: Record<string, unknown> = { name: "x" }
+  circular.self = circular
+  assert.strictEqual(
+    serializeContext(circular),
+    '{"name":"x","self":"[Circular]"}',
+  )
+  assert.strictEqual(serializeContext({ label: "x" }), '{"label":"x"}')
+  assert.strictEqual(serializeContext({}), undefined)
+})
