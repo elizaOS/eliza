@@ -285,6 +285,9 @@ function readPath(value: unknown, segments: readonly string[]): unknown {
 }
 
 export function normalizeXReceiptId(value: unknown): string | undefined {
+  if (typeof value === "number") {
+    return Number.isSafeInteger(value) && value > 0 ? String(value) : undefined
+  }
   if (typeof value !== "string") return undefined
   const id = value.trim()
   return id.length > 0 ? id : undefined
