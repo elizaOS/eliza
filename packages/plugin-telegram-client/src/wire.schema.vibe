@@ -145,7 +145,7 @@ export function parseTelegramUrl(raw: string): URL | undefined {
 export function isHttpsUrl(raw: string): boolean {
   if (raw === "" || raw.length > telegramMaxUrlLength || /\s/.test(raw)) return false
   const parsed = parseUrl(raw)
-  return parsed !== undefined && parsed.protocol === "https:" && parsed.hostname !== ""
+  return parsed !== undefined && parsed.protocol === "https:" && parsed.hostname !== "" && parsed.username === "" && parsed.password === ""
 }
 
 export const HttpsUrlWire = Schema.String.check(

@@ -146,6 +146,8 @@ it.effect(`telegramAccountClient encodes routes, decodes replies, maps failures,
     assert.strictEqual(telegramProposalDeepLink(7), "/telegram/proposals/7")
     assert.isTrue(isHttpsUrl("https://mini.example.test/app"))
     assert.isFalse(isHttpsUrl("http://mini.example.test/app"))
+    assert.isFalse(isHttpsUrl("https://mini.example.test@evil.example.test/app"))
+    assert.isFalse(isHttpsUrl("https://user:secret@mini.example.test/app"))
     assert.isDefined(parseTelegramUrl("https://mini.example.test/app"))
     assert.isUndefined(parseTelegramUrl("not a url"))
   })
