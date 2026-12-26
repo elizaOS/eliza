@@ -17,7 +17,8 @@ export { agentPlugin }
 
 const PLUGIN = "ElizaAgent"
 
-const statusFacts = { available: Schema.Boolean, epoch: Schema.Int, requestBodyLimit: Schema.Int }
+const StatusCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+const statusFacts = { available: Schema.Boolean, epoch: StatusCount, requestBodyLimit: StatusCount }
 const Status = Schema.Union([
   Schema.Struct({ ...statusFacts, state: Schema.Literals(["unavailable", "stopped", "starting", "running"]) }),
   Schema.Struct({
