@@ -484,8 +484,8 @@ function buildZoomSharedMeetingArtifact(input: {
       platform: "zoom",
       captureMode: "cloud_agent_capture",
       title: input.meeting.topic,
-      startedAt: input.meeting.start_time,
-      endedAt: input.meeting.end_time,
+      startedAt: zoomInstantText(input.meeting.start_time),
+      endedAt: zoomInstantText(input.meeting.end_time),
       consent: { state: "unknown" },
       retentionPolicy: {
         retainAudio: input.files.some((file) => file.mimeType.startsWith("audio/")),
@@ -566,10 +566,36 @@ function boundMs(current: number | undefined, next: number | undefined, pick: (a
   return pick(current, next)
 }
 
+const ZOOM_INSTANT = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|[+-](\d{2}):?(\d{2}))?)?$/
+
+export function parseZoomInstantMs(value: string): number | undefined {
+  const text = value.trim()
+  const match = ZOOM_INSTANT.exec(text)
+  if (match === null) return undefined
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const civil = new Date(0)
+  civil.setUTCFullYear(year, month - 1, day)
+  if (civil.getUTCFullYear() !== year || civil.getUTCMonth() !== month - 1 || civil.getUTCDate() !== day) return undefined
+  const hour = match[4] === undefined ? 0 : Number(match[4])
+  const minute = match[5] === undefined ? 0 : Number(match[5])
+  const second = match[6] === undefined ? 0 : Number(match[6])
+  const endOfDay = hour === 24 && minute === 0 && second === 0 && (match[7] === undefined || /^0+$/.test(match[7]))
+  if (!endOfDay && (hour > 23 || minute > 59 || second > 59)) return undefined
+  if (Number(match[9] ?? 0) > 23 || Number(match[10] ?? 0) > 59) return undefined
+  const parsed = Date.parse(text)
+  return Number.isFinite(parsed) ? parsed : undefined
+}
+
+function zoomInstantText(value: string | undefined): string | undefined {
+  if (!value) return undefined
+  return parseZoomInstantMs(value) === undefined ? undefined : value.trim()
+}
+
 function epochMs(value: string | undefined): number | undefined {
   if (!value) return undefined
-  const parsed = Date.parse(value)
-  return Number.isFinite(parsed) ? parsed : undefined
+  return parseZoomInstantMs(value)
 }
 
 export function parseWebVtt(value: string): VttCue[] {
