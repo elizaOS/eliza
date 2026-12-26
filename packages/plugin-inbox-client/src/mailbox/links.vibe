@@ -3,7 +3,7 @@ import { linkKept, textMismatch } from "../../gen/inbox__display.effect.vibe"
 import { hasAsciiControlChar, replaceAsciiControlChars } from "./preview.vibe"
 import type { GmailLink } from "./types.vibe"
 
-const closing = ".,;:!?)]}>"
+const closing = ".,;:!?)]}>*"
 
 export function safeMailLink(value: unknown): GmailLink | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null
