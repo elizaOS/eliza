@@ -1,0 +1,61 @@
+// spec/agent/tasks/store.md, "A sealed record reads as a task only under the launch account's task-record key"
+import { assert, it } from "@effect/vitest"
+import { host } from "./support/kernel.vibe"
+
+module node {
+  import { createDecipheriv } from "node:crypto"
+  import { createTaskSealer, deriveTaskKeys } from "../src/tasks/sealing.vibe"
+
+  function decryptsWithZeroKey(sealed: string, account: string, namespace: string): boolean {
+    const prefix = `${namespace}-sealed-v1.`
+    if (!sealed.startsWith(prefix)) return false
+    const bytes = Buffer.from(sealed.slice(prefix.length), "base64url")
+    try {
+      const decipher = createDecipheriv("aes-256-gcm", Buffer.alloc(32, 0), bytes.subarray(0, 12))
+      decipher.setAAD(Buffer.concat([Buffer.from("sealed/"), Buffer.from(JSON.stringify([namespace, account, "TaskRecord", "v1"]))]))
+      decipher.setAuthTag(bytes.subarray(bytes.length - 16))
+      Buffer.concat([decipher.update(bytes.subarray(12, bytes.length - 16)), decipher.final()])
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  export async function runKeyIsolationCheck() {
+    const master = Uint8Array.from({ length: 32 }, (_, i) => i + 1)
+    const keys = deriveTaskKeys(master, { account: "owner-1", namespace: "agent" })
+    const sealer = createTaskSealer(keys)
+
+    const before = sealer.seal("secret-task-record", "TaskRecord")
+    const callerCopy = keys.key("TaskRecord")
+    callerCopy.fill(0)
+
+    const reopened = (() => {
+      try { return sealer.open(before, "TaskRecord") }
+      catch (err) { return `ERR:${String(err)}` }
+    })()
+
+    const after = sealer.seal("next-task-record", "TaskRecord")
+    const sealedWithZeroKey = decryptsWithZeroKey(after, "owner-1", "agent")
+    const afterOpened = sealer.open(after, "TaskRecord")
+
+    keys.wipe()
+    const retiredAfterWipe = (() => {
+      try { keys.key("TaskRecord"); return false }
+      catch { return true }
+    })()
+
+    return { reopened, sealedWithZeroKey, afterOpened, retiredAfterWipe }
+  }
+}
+import { runKeyIsolationCheck } from node
+
+it.effect("isolates derived task keys so wiping a caller's key buffer cannot zero out future sealing or break opening", effect () => {
+  const result = try host("task sealing key isolation", () => runKeyIsolationCheck())
+  assert.deepStrictEqual(result, {
+    reopened: "secret-task-record",
+    sealedWithZeroKey: false,
+    afterOpened: "next-task-record",
+    retiredAfterWipe: true,
+  })
+})

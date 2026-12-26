@@ -58,7 +58,7 @@ module node {
         key(purpose: TaskPurpose) {
           const found = keys.get(purpose)
           if (wiped || found === undefined) throw storageUnavailable("The task keys were retired")
-          return found
+          return Uint8Array.from(found)
         },
         wipe() {
           wiped = true
@@ -82,25 +82,34 @@ module node {
     const aad = (purpose: TaskPurpose) => Buffer.concat([Buffer.from("sealed/"), context(keys.account, keys.namespace, purpose)])
     return Object.freeze({
       seal(text: string, purpose: TaskPurpose) {
-        const iv = randomBytes(IV_BYTES)
-        const cipher = createCipheriv("aes-256-gcm", keys.key(purpose), iv)
-        cipher.setAAD(aad(purpose))
-        const body = Buffer.concat([cipher.update(text, "utf8"), cipher.final()])
-        return prefix + Buffer.concat([iv, body, cipher.getAuthTag()]).toString("base64url")
+        const key = keys.key(purpose)
+        try {
+          const iv = randomBytes(IV_BYTES)
+          const cipher = createCipheriv("aes-256-gcm", key, iv)
+          cipher.setAAD(aad(purpose))
+          const body = Buffer.concat([cipher.update(text, "utf8"), cipher.final()])
+          return prefix + Buffer.concat([iv, body, cipher.getAuthTag()]).toString("base64url")
+        } finally {
+          key.fill(0)
+        }
       },
       open(value: string, purpose: TaskPurpose) {
         const key = keys.key(purpose)
-        if (!value.startsWith(prefix)) throw storageCorrupt("Not a sealed task value")
-        const encoded = value.slice(prefix.length)
-        const bytes = Buffer.from(encoded, "base64url")
-        if (bytes.length < IV_BYTES + TAG_BYTES || bytes.toString("base64url") !== encoded) throw storageCorrupt("A sealed task value is torn")
         try {
-          const decipher = createDecipheriv("aes-256-gcm", key, bytes.subarray(0, IV_BYTES))
-          decipher.setAAD(aad(purpose))
-          decipher.setAuthTag(bytes.subarray(bytes.length - TAG_BYTES))
-          return Buffer.concat([decipher.update(bytes.subarray(IV_BYTES, bytes.length - TAG_BYTES)), decipher.final()]).toString("utf8")
-        } catch {
-          throw storageCorrupt("A sealed task value did not authenticate")
+          if (!value.startsWith(prefix)) throw storageCorrupt("Not a sealed task value")
+          const encoded = value.slice(prefix.length)
+          const bytes = Buffer.from(encoded, "base64url")
+          if (bytes.length < IV_BYTES + TAG_BYTES || bytes.toString("base64url") !== encoded) throw storageCorrupt("A sealed task value is torn")
+          try {
+            const decipher = createDecipheriv("aes-256-gcm", key, bytes.subarray(0, IV_BYTES))
+            decipher.setAAD(aad(purpose))
+            decipher.setAuthTag(bytes.subarray(bytes.length - TAG_BYTES))
+            return Buffer.concat([decipher.update(bytes.subarray(IV_BYTES, bytes.length - TAG_BYTES)), decipher.final()]).toString("utf8")
+          } catch {
+            throw storageCorrupt("A sealed task value did not authenticate")
+          }
+        } finally {
+          key.fill(0)
         }
       },
       isSealed: (value: string) => value.startsWith(prefix),
