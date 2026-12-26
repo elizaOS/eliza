@@ -205,10 +205,13 @@ function parseSendBody(raw: unknown): { readonly ok: true; readonly data: Parsed
     readonly mediaUrl?: string
     readonly maxBytes?: number
   }
-  const to = body.to?.trim() ?? ""
-  const chatId = body.chatId?.trim() ?? ""
-  const text = body.text?.trim() ?? ""
-  const mediaUrl = body.mediaUrl?.trim() || undefined
+  const to = typeof body.to === "string" ? body.to.trim() : ""
+  const chatId = typeof body.chatId === "string" ? body.chatId.trim() : ""
+  const text = typeof body.text === "string" ? body.text.trim() : ""
+  const mediaUrl = typeof body.mediaUrl === "string" ? body.mediaUrl.trim() || undefined : undefined
+  if (body.maxBytes !== undefined && (!Number.isSafeInteger(body.maxBytes) || body.maxBytes <= 0)) {
+    return { ok: false, error: "maxBytes must be a positive safe integer" }
+  }
   if (!to && !chatId) return { ok: false, error: "either to or chatId is required" }
   if (!text && !mediaUrl) return { ok: false, error: "either text or mediaUrl is required" }
   const destination = chatId ? (chatId.startsWith("chat_id:") ? chatId : `chat_id:${chatId}`) : to
