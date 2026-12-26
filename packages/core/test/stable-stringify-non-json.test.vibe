@@ -1,0 +1,12 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { stableStringify } from "../src/utils/deterministic.vibe"
+
+it.effect("stableStringify renders a non-JSON top-level value as null instead of returning undefined", () =>
+  effect {
+    assert.strictEqual(stableStringify(undefined), "null")
+    assert.strictEqual(stableStringify(() => 1), "null")
+    assert.strictEqual(stableStringify(Symbol("x")), "null")
+    assert.strictEqual(stableStringify({ b: 1, a: 2 }), '{"a":2,"b":1}')
+    assert.strictEqual(stableStringify("x"), '"x"')
+  })
