@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { readTaskStatus } from "../src/index.vibe"
+
+describe("eliza tasks zero-width last wake kind", () => {
+  it.effect("reports the last wake kind its zero-width characters hide", effect () => {
+    const port = {
+      getStatus: async () => ({
+        supported: true, platform: "ios", refreshScheduled: true, processingScheduled: false,
+        lastWakeFiredAtMs: 1700000000000,
+        lastWakeKind: "ref\u200bresh\u2066\u2069\u206a\ufe0f",
+        reason: null,
+      }),
+    }
+    const status = try readTaskStatus(port as never)
+    try Effect.try(() => assert.strictEqual(status.lastWakeKind, "refresh"))
+  })
+})
