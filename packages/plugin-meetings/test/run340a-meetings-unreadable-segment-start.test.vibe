@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { formatBoundedTranscriptWindow } from "../src/transcript-writer.vibe"
+
+describe("formatBoundedTranscriptWindow unreadable start", () => {
+  it.effect("stamps no transcript segment at a time that cannot be read", effect () => {
+    const bounded = formatBoundedTranscriptWindow([
+      { id: "seg-1", speakerLabel: "Alice", startMs: Number.NaN, endMs: 1000, text: "Hello everyone", words: [] },
+    ])
+    try Effect.try(() => assert.strictEqual(bounded.text, "[00:00] Alice: Hello everyone"))
+  })
+})
