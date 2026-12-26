@@ -38,12 +38,53 @@ module node {
     if (/@ts-(?:ignore|expect-error|nocheck|check)\b/i.test(source)) rejected.push("TypeScript suppression and directive comments are not supported")
     if (parsed.referencedFiles.length > 0 || parsed.typeReferenceDirectives.length > 0 || parsed.libReferenceDirectives.length > 0 || parsed.hasNoDefaultLib) rejected.push("Source reference directives are not supported")
     const reflectiveNames = new Set(["constructor", "__proto__", "prototype"])
-    const reflectiveKeys = new Set<string>()
+    const stringValues = new Map<string, string>()
+    const methodAliases = new Map<string, string>()
+    const folded = (node: SyntaxNode): string | undefined => {
+      if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text
+      if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) return folded(node.expression)
+      if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+        const left = folded(node.left)
+        const right = folded(node.right)
+        return left === undefined || right === undefined ? undefined : left + right
+      }
+      if (ts.isTemplateExpression(node)) {
+        let text = node.head.text
+        for (const span of node.templateSpans) {
+          const part = folded(span.expression)
+          if (part === undefined) return undefined
+          text += part + span.literal.text
+        }
+        return text
+      }
+      return ts.isIdentifier(node) ? stringValues.get(node.text) : undefined
+    }
+    const unwrapped = (node: SyntaxNode): SyntaxNode =>
+      ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node) ? unwrapped(node.expression) : node
     const collect = (node: SyntaxNode): void => {
-      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer !== undefined && ts.isStringLiteral(node.initializer) && reflectiveNames.has(node.initializer.text)) reflectiveKeys.add(node.name.text)
+      if (ts.isVariableDeclaration(node) && node.initializer !== undefined) {
+        const initializer = unwrapped(node.initializer)
+        if (ts.isIdentifier(node.name)) {
+          const value = folded(node.initializer)
+          if (value !== undefined) stringValues.set(node.name.text, value)
+          if (ts.isPropertyAccessExpression(initializer) && ts.isIdentifier(initializer.expression) && methods.includes(initializer.name.text)) {
+            methodAliases.set(node.name.text, initializer.name.text)
+          }
+          const alias = ts.isIdentifier(initializer) ? methodAliases.get(initializer.text) : undefined
+          if (alias !== undefined) methodAliases.set(node.name.text, alias)
+        }
+        if (ts.isObjectBindingPattern(node.name) && ts.isIdentifier(initializer)) {
+          for (const element of node.name.elements) {
+            const property = element.propertyName !== undefined && (ts.isIdentifier(element.propertyName) || ts.isStringLiteral(element.propertyName))
+              ? element.propertyName.text : ts.isIdentifier(element.name) ? element.name.text : ""
+            if (ts.isIdentifier(element.name) && methods.includes(property)) methodAliases.set(element.name.text, property)
+          }
+        }
+      }
       ts.forEachChild(node, collect)
     }
-    collect(parsed)
+    for (let pass = 0; pass < 4; pass++) collect(parsed)
+    const reflectiveKeys = new Set([...stringValues].filter(([, value]) => reflectiveNames.has(value)).map(([name]) => name))
     const visit = (node: SyntaxNode): void => {
       if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier !== undefined) {
         const typeOnly = ts.isImportDeclaration(node) ? node.importClause?.isTypeOnly === true : node.isTypeOnly
@@ -57,9 +98,12 @@ module node {
         || (ts.isElementAccessExpression(node) && ts.isIdentifier(node.argumentExpression) && reflectiveKeys.has(node.argumentExpression.text))) {
         rejected.push("Reflective property access is not supported")
       }
-      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && ts.isIdentifier(node.expression.expression) && methods.includes(node.expression.name.text)) {
+      if (ts.isCallExpression(node)) {
+        const callee = unwrapped(node.expression)
+        const method = ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression) && methods.includes(callee.name.text)
+          ? callee.name.text : ts.isIdentifier(callee) ? methodAliases.get(callee.text) : undefined
         const first = node.arguments[0]
-        if (first !== undefined && (ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first))) calls.push({ id: first.text, method: node.expression.name.text })
+        if (method !== undefined && first !== undefined && (ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first))) calls.push({ id: first.text, method })
       }
       ts.forEachChild(node, visit)
     }
