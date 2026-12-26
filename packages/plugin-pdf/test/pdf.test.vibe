@@ -212,6 +212,35 @@ describe('Extract a complete document while active (spec/pdf/index.md, "Story: E
     }
   })
 
+  it('refuses a page range that complete extraction cannot honor instead of sending excluded pages to vision (spec/pdf/index.md, "Complete extraction visits every selected page in order")', async () => {
+    const pdf = buildMinimalPdf({
+      pages: [["First"], ["Second"]],
+    })
+    const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+    runtime.registerDatabaseAdapter({ createLogs: async () => undefined } as never)
+    let visionCalls = 0
+    runtime.registerModel(
+      ModelType.IMAGE_DESCRIPTION,
+      async () => {
+        visionCalls += 1
+        return { title: "Page", description: "Visual text" }
+      },
+      "pdf-range-test",
+    )
+    const service = await PdfService.start(runtime)
+    try {
+      for (const range of [{ startPage: 2 }, { endPage: 1 }, { startPage: 1, endPage: 1 }]) {
+        const refused = await service.extractCompleteDocument(pdf, range).catch((err: unknown) => err)
+        assert.ok(refused instanceof PdfExtractionFailed)
+        assert.strictEqual(refused.reason, "PDF extraction settings are invalid.")
+      }
+      assert.strictEqual(visionCalls, 0)
+    } finally {
+      await service.stop()
+      await runtime.stop()
+    }
+  })
+
   it('transitions machine to PdfCancelled on abort and PdfRefused on authority or visual failure (spec/pdf/index.md, "Complete extraction visits every selected page in order"; spec/pdf/index.md, "Publication needs every page and current authority")', async () => {
     const pdf = buildMinimalPdf({
       pages: [["First"], ["Second"]],
