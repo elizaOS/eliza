@@ -256,8 +256,18 @@ export function stripAnsi(text: string): string {
 }
 
 export function stripToolTranscript(text: string): string {
-  const stripped = text.replace(/\[tool output:[^\]]*\][\s\S]*?(?:\[\/tool output\]|$)/giu, "").trim()
-  return stripped
+  const marker = /\[tool output:[^\]]*\]|\[\/tool output\]/giu
+  let stripped = ""
+  let depth = 0
+  let cursor = 0
+  for (const match of text.matchAll(marker)) {
+    const at = match.index ?? 0
+    if (depth === 0) stripped += text.slice(cursor, at)
+    depth = match[0].startsWith("[/") ? Math.max(0, depth - 1) : depth + 1
+    cursor = at + match[0].length
+  }
+  if (depth === 0) stripped += text.slice(cursor)
+  return stripped.trim()
 }
 
 export function stripEnvelopeSummaryLines(text: string): string {
