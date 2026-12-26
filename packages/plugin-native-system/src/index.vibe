@@ -49,8 +49,12 @@ export effect function readNativeLocale(
   if (native === undefined) {
     return try webLocaleFallback(options)
   }
+  const locale = native.locale.trim()
+  if (locale === "") {
+    return try webLocaleFallback(options)
+  }
   return {
-    locale: native.locale,
+    locale,
     hour24: native.hour24,
     source: "native",
     nativeAvailable: true,
