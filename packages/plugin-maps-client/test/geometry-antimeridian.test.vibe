@@ -1,0 +1,30 @@
+// spec/maps/screen/credits.md, "When the camera settles outside the area the shown copyright covers, the copyright is asked for that view, and within it nothing changes"
+import { assert, describe, it } from "@effect/vitest"
+import { creditedArea, viewWithin, type MapView } from "../src/screen/geometry.vibe"
+
+const crossing: MapView = { north: 10, south: 0, east: -170, west: 170, zoom: 5 }
+
+describe("credited area across the antimeridian", () => {
+  it("credits one view of margin on each side of a crossing view, not the whole world", () => {
+    assert.deepStrictEqual(creditedArea(crossing), { north: 20, south: -10, east: -150, west: 150, zoom: 5 })
+    assert.isTrue(viewWithin(crossing, creditedArea(crossing)))
+    assert.isFalse(viewWithin({ north: 10, south: 0, east: 10, west: -10, zoom: 5 }, creditedArea(crossing)))
+  })
+
+  it("keeps the margin that crosses the antimeridian beside an edge view", () => {
+    const edge: MapView = { north: 10, south: 0, east: 179, west: 170, zoom: 5 }
+    assert.deepStrictEqual(creditedArea(edge), { north: 20, south: -10, east: -172, west: 161, zoom: 5 })
+    assert.isTrue(viewWithin(edge, creditedArea(edge)))
+    assert.isTrue(viewWithin({ north: 10, south: 0, east: -175, west: 175, zoom: 5 }, creditedArea(edge)))
+  })
+
+  it("leaves an ordinary view and a world-wide view as they were", () => {
+    assert.deepStrictEqual(
+      creditedArea({ north: 10, south: 0, east: 30, west: 10, zoom: 5 }),
+      { north: 20, south: -10, east: 50, west: -10, zoom: 5 },
+    )
+    const world = creditedArea({ north: 10, south: 0, east: 60, west: -60, zoom: 5 })
+    assert.deepStrictEqual(world, { north: 20, south: -10, east: 180, west: -180, zoom: 5 })
+    assert.isTrue(viewWithin(crossing, world))
+  })
+})

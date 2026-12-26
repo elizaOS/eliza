@@ -117,15 +117,19 @@ export function creditedArea(raw: MapView): MapView {
   const view = normalizedView(raw)
   const tall = Math.max(0, view.north - view.south)
   const wide = view.east >= view.west ? view.east - view.west : (360 - view.west) + view.east
-  const wraps = view.east < view.west || wide * 3 >= 360
+  const wraps = wide * 3 >= 360
   return {
     north: Math.min(90, view.north + tall), south: Math.max(-90, view.south - tall),
-    east: wraps ? 180 : Math.min(180, view.east + wide), west: wraps ? -180 : Math.max(-180, view.west - wide), zoom: view.zoom,
+    east: wraps ? 180 : normalizeLng(view.east + wide), west: wraps ? -180 : normalizeLng(view.west - wide), zoom: view.zoom,
   }
 }
 
 export function viewWithin(rawView: MapView, area: MapView): boolean {
   const view = normalizedView(rawView)
-  return view.zoom === area.zoom && view.north <= area.north && view.south >= area.south
-    && (area.west === -180 && area.east === 180 || (view.east >= view.west && view.east <= area.east && view.west >= area.west))
+  const span = (east: number, west: number) => east >= west ? east - west : east + 360 - west
+  const areaSpan = span(area.east, area.west)
+  const viewSpan = span(view.east, view.west)
+  const within = areaSpan >= 360
+    || [0, 360, -360].some((shift) => view.west + shift >= area.west && view.west + shift + viewSpan <= area.west + areaSpan)
+  return view.zoom === area.zoom && view.north <= area.north && view.south >= area.south && within
 }
