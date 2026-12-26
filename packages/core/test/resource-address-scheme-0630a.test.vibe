@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import { containsResourceAddress } from "../src/utils/resource-address.vibe"
+
+it("containsResourceAddress counts no scheme parseWebResourceAddress refuses", () => {
+  assert.strictEqual(containsResourceAddress("see file:///etc/passwd"), false)
+  assert.strictEqual(containsResourceAddress("ftp://files.example.com/x"), false)
+  assert.strictEqual(containsResourceAddress("a://"), false)
+  assert.strictEqual(containsResourceAddress("javascript://alert(1)"), false)
+  assert.strictEqual(containsResourceAddress("https://user:pass@example.com/"), false)
+})
+
+it("containsResourceAddress still finds web addresses however they are wrapped", () => {
+  assert.strictEqual(containsResourceAddress("see https://example.com/docs."), true)
+  assert.strictEqual(containsResourceAddress("[docs](https://example.com/docs)"), true)
+  assert.strictEqual(containsResourceAddress("go to example.com/docs"), true)
+  assert.strictEqual(containsResourceAddress("no address here"), false)
+})

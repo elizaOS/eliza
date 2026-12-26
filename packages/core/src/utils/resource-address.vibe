@@ -32,8 +32,14 @@ export function parseWebResourceAddress(value: string): URL | undefined {
 }
 
 export function containsResourceAddress(text: string): boolean {
+  const embedded = text.match(/https?:\/\/[^\s<>"'`]+/giu) ?? []
   return (
-    /\b[a-z][a-z0-9+.-]*:\/\/\S*/iu.test(text)
+    embedded.some(
+      (candidate) =>
+        parseWebResourceAddress(
+          candidate.replace(/[)\]}>"'`.,!?;]+$/gu, ""),
+        ) !== undefined,
+    )
     || text
       .split(/\s+/u)
       .some(
