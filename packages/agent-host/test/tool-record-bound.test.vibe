@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { boundedToolRecordBytes, compactToolSearchContent } from "../src/conversation/tool-record.vibe"
+
+it("NaN byte maximum falls back to the default", () => {
+  assert.strictEqual(boundedToolRecordBytes(Number.NaN), 1536)
+  assert.strictEqual(boundedToolRecordBytes(Number.POSITIVE_INFINITY), 1536)
+  assert.strictEqual(boundedToolRecordBytes(100), 100)
+  assert.strictEqual(boundedToolRecordBytes(0), 1536)
+  assert.strictEqual(boundedToolRecordBytes(-1), 1536)
+  assert.strictEqual(boundedToolRecordBytes(2.5), 1536)
+  assert.strictEqual(boundedToolRecordBytes(1e9), 1536)
+  assert.strictEqual(compactToolSearchContent("hello", Number.NaN), "hello")
+})
