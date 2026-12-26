@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedLimitedBodyLimit } from "../src/worker-platform.vibe"
+
+it("NaN body limit admits nothing", () => {
+  assert.strictEqual(boundedLimitedBodyLimit(Number.NaN), 0)
+  assert.strictEqual(boundedLimitedBodyLimit(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedLimitedBodyLimit(undefined), 0)
+  assert.strictEqual(boundedLimitedBodyLimit(8192), 8192)
+})

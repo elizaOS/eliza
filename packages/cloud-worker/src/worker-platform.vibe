@@ -14,7 +14,12 @@ module edge {
 
   export const cacheDeadline = () => AbortSignal.timeout(2500)
 
-  export async function limitedBody(request: Pick<Request, "body">, limit: number): Promise<Uint8Array | null> {
+  export function boundedLimitedBodyLimit(value: number | undefined): number {
+    return typeof value === "number" && Number.isFinite(value) ? value : 0
+  }
+
+  export async function limitedBody(request: Pick<Request, "body">, limitOption: number): Promise<Uint8Array | null> {
+    const limit = boundedLimitedBodyLimit(limitOption)
     const reader = request.body?.getReader()
     if (!reader) return new Uint8Array()
     const chunks: Uint8Array[] = []
@@ -58,6 +63,6 @@ module edge {
   }
 }
 
-import { cacheDeadline, limitedBody, safeIntegerTypes, withRequestBody, workerFetch, WorkerHeaders, WorkerRequest, WorkerResponse } from edge
+import { boundedLimitedBodyLimit, cacheDeadline, limitedBody, safeIntegerTypes, withRequestBody, workerFetch, WorkerHeaders, WorkerRequest, WorkerResponse } from edge
 
-export { cacheDeadline, limitedBody, safeIntegerTypes, withRequestBody, workerFetch, WorkerHeaders, WorkerRequest, WorkerResponse }
+export { boundedLimitedBodyLimit, cacheDeadline, limitedBody, safeIntegerTypes, withRequestBody, workerFetch, WorkerHeaders, WorkerRequest, WorkerResponse }
