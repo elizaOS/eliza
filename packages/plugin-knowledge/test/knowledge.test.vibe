@@ -284,6 +284,41 @@ describe("Document lifecycle, audience enforcement, and runtime KnowledgeStore L
     try Effect.try(() => assert.strictEqual(searchableAfterRetry.length, 1))
   })
 
+  it.effect("Reports success to both callers when the same pin is set concurrently through KnowledgeStore (spec/knowledge/index.md, \"Ownership is required for changes to a document or its audience\")", effect () => {
+    const { knowledgeService } = knowledgeRuntime()
+    try knowledgeService.ingestDocumentEffect({
+      docId: "doc-concurrent-pin",
+      ownerId: "owner-1",
+      title: "Concurrent Pin",
+      content: "Architecture notes about distributed consensus.",
+    })
+    // Hold the first caller's pre-check open until the second caller has
+    // also checked, so both observe the unpinned state before either pins.
+    const originalGetLifecycle = knowledgeService.getLifecycleEffect.bind(knowledgeService)
+    let checks = 0
+    knowledgeService.getLifecycleEffect = (docId: string) => effect {
+      const current = try originalGetLifecycle(docId)
+      checks += 1
+      if (checks < 2) {
+        try tryPromise(() => new Promise<void>((resolve) => { setTimeout(resolve, 10) }))
+      }
+      return current
+    }
+    provide knowledgeStoreLayer(knowledgeService) {
+      const results = try Effect.all([
+        pinDocument("owner-1", "doc-concurrent-pin", true),
+        pinDocument("owner-1", "doc-concurrent-pin", true),
+      ], { concurrency: "unbounded" })
+      try Effect.try(() => {
+        assert.deepStrictEqual(results, [true, true])
+      })
+    }
+    const lifecycle = try originalGetLifecycle("doc-concurrent-pin")
+    try Effect.try(() => {
+      assert.strictEqual(lifecycle.pinned, true)
+    })
+  })
+
   it.effect("A second completion of a ready document fails without replacing its stored chunks (spec/knowledge/index.md, \"A document begins indexing on ingest, transitions to ready with indexed chunks or failed, and can be pinned, shared, or removed only by its owner\")", () => effect {
     const { knowledgeService } = knowledgeRuntime()
     try knowledgeService.ingestDocumentEffect({
