@@ -288,6 +288,7 @@ module node {
 
   export class PtySessionStore {
     private readonly sessions = new Map<string, LiveSession>()
+    private readonly stoppingSessions = new Map<string, Promise<PoolProof<"stopPoolSession">>>()
     private resolvedSpawn: PtySpawn | null = null
     private poolState: PtyPool
     private readonly scheduleTimer: (delayMs: number, run: () => void) => PtyTimerHandle
@@ -498,8 +499,20 @@ module node {
     }
 
     async stop(sessionId: string, by: StoreDriver): Promise<PoolProof<"stopPoolSession">> {
+      const stopping = this.stoppingSessions.get(sessionId)
+      if (stopping !== undefined) return stopping
       const session = this.sessions.get(sessionId)
       if (!session) throw sessionNotFound(sessionId)
+      const attempt = this.stopSession(sessionId, session, by)
+      this.stoppingSessions.set(sessionId, attempt)
+      try {
+        return await attempt
+      } finally {
+        if (this.stoppingSessions.get(sessionId) === attempt) this.stoppingSessions.delete(sessionId)
+      }
+    }
+
+    private async stopSession(sessionId: string, session: LiveSession, by: StoreDriver): Promise<PoolProof<"stopPoolSession">> {
       const killSucceeded = session.info.exited || (await this.terminate(sessionId, session))
       const stopped = this.settle(apply(this.poolState, { type: "stopPoolSession", sessionId, killSucceeded }, by), stopFailed(sessionId, session.info.pid))
       session.reapTimer?.cancel()

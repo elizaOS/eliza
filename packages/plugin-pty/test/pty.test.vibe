@@ -949,3 +949,18 @@ describe("Optimized PTY incremental reads, send_wait batching, and real OS PTY",
     })
   })
 })
+
+describe("PtySessionStore concurrent stop", () => {
+  it('settles one teardown when stop and stopAll race for the same session (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', async () => {
+    const { store, fake } = makeStore({ idleTimeoutMs: 0 })
+    const info = await store.start(makeSpec())
+    const results = await Promise.allSettled([
+      store.stop(info.sessionId, routeOperator),
+      store.stop(info.sessionId, routeOperator),
+      store.stopAll(),
+    ])
+    expect(results.map((result) => result.status)).toEqual(["fulfilled", "fulfilled", "fulfilled"])
+    expect(fake.ptys[0].killed).toBe(true)
+    expect(store.has(info.sessionId)).toBe(false)
+  })
+})
