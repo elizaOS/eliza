@@ -25,9 +25,10 @@ export function defineMain(dir: string, options: Omit<Options, "root"> = {}) {
   const initialPaths = new Set<string>();
   run((file) => initialPaths.add(file));
   let initialObserved: InitialObservation | undefined = { paths: initialPaths, stamps: stampObserved(initialPaths) };
+  const generated = relative(dir, resolve(root, options.out ?? outOf(root))).replaceAll("\\", "/");
   return {
     framework: "@storybook/react-vite",
-    stories: [`${relative(dir, resolve(root, options.out ?? outOf(root))).replaceAll("\\", "/")}/*.stories.tsx`, "../src/**/*.stories.@(ts|tsx)"],
+    stories: [`${generated || "."}/*.stories.tsx`, "../src/**/*.stories.@(ts|tsx)"],
     addons: ["@storybook/addon-a11y", "@storybook/addon-vitest"],
     core: { disableTelemetry: true },
     viteFinal: <Config extends { plugins?: unknown[] }>(config: Config) => {
