@@ -1,0 +1,20 @@
+// spec/video/index.md, "Story: Transcribe a video and reuse only completed work"
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime } from "@elizaos/core"
+import { VideoFailure, VideoService } from "../src/index.vibe"
+
+it("a supported video page is refused where direct media bytes are expected", async () => {
+  const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+  const service = await VideoService.start(runtime)
+  try {
+    for (const page of ["https://www.youtube.com/watch?v=fixture", "https://youtu.be/fixture", "https://vimeo.com/123456789"]) {
+      const downloaded = await service.downloadVideo(page).catch((failure: unknown) => failure)
+      assert.strictEqual(downloaded instanceof VideoFailure && downloaded.reason, "A supported video page is not direct media; pass a direct media URL or local file path.")
+      const converted = await service.convertMedia(page, "wav").catch((failure: unknown) => failure)
+      assert.strictEqual(converted instanceof VideoFailure && converted.reason, "A supported video page is not direct media; pass a direct media URL or local file path.")
+    }
+  } finally {
+    await service.stop()
+    await runtime.stop()
+  }
+})
