@@ -1,0 +1,65 @@
+import { assert, it } from "@effect/vitest"
+import { compareFileOpsNames } from "../src/actions/file-ops.vibe"
+
+function permutations<T>(rows: T[]): T[][] {
+  if (rows.length <= 1) return [rows]
+  return rows.flatMap((one, at) =>
+    permutations([...rows.slice(0, at), ...rows.slice(at + 1)]).map((rest) => [one, ...rest]))
+}
+
+// Names the locale collator calls equal in pairs: composed vs decomposed
+// accents, Kelvin sign vs K, Ohm sign vs Omega, Angstrom sign vs A-ring.
+// All can coexist in one directory, and walk/readdir order for them varies
+// by filesystem, so a locale-only comparator keeps that raw order.
+const tied = ["K.txt", "\u212a.txt", "\u03a9.txt", "\u2126.txt", "\u00e9.txt", "e\u0301.txt"]
+const tiedPairs = [
+  ["e\u0301.txt", "\u00e9.txt"],
+  ["K.txt", "\u212a.txt"],
+  ["\u03a9.txt", "\u2126.txt"],
+  ["\u00c5.txt", "\u212b.txt"],
+] as const
+
+it("orders collator-equal listing names the same however the walk visits them", () => {
+  const orders = new Set(permutations(tied).map((walk) => [...walk].sort(compareFileOpsNames).join("|")))
+  assert.strictEqual(orders.size, 1)
+  const pathOrders = new Set(
+    permutations(tied.map((name) => `/ws/${name}`)).map((walk) => [...walk].sort(compareFileOpsNames).join("|")),
+  )
+  assert.strictEqual(pathOrders.size, 1)
+})
+
+it("puts exactly one of two collator-equal names first, by exact name", () => {
+  for (const [first, second] of tiedPairs) {
+    assert.strictEqual(first.localeCompare(second), 0)
+    assert.strictEqual(Math.sign(compareFileOpsNames(first, second)), -1)
+    assert.strictEqual(Math.sign(compareFileOpsNames(second, first)), 1)
+  }
+  for (const first of tied) {
+    for (const second of tied) {
+      if (first === second) continue
+      assert.notStrictEqual(compareFileOpsNames(first, second), 0)
+      assert.strictEqual(
+        Math.sign(compareFileOpsNames(first, second)),
+        -Math.sign(compareFileOpsNames(second, first)),
+      )
+    }
+  }
+  assert.strictEqual(compareFileOpsNames("same.txt", "same.txt"), 0)
+})
+
+it("keeps the same first entry under head truncation for every walk order", () => {
+  const firsts = new Set(permutations(tied).map((walk) => [...walk].sort(compareFileOpsNames)[0]))
+  assert.deepEqual([...firsts], ["e\u0301.txt"])
+})
+
+it("keeps locale order wherever the collator itself decides", () => {
+  assert.strictEqual(Math.sign(compareFileOpsNames("a.txt", "B.txt")), -1)
+  assert.strictEqual(Math.sign(compareFileOpsNames("B.txt", "a.txt")), 1)
+  assert.strictEqual(Math.sign(compareFileOpsNames("apple", "banana")), -1)
+  assert.strictEqual(
+    Math.sign(compareFileOpsNames("file10.txt", "file2.txt")),
+    Math.sign("file10.txt".localeCompare("file2.txt")),
+  )
+  assert.deepEqual([].sort(compareFileOpsNames), [])
+  assert.deepEqual(["only.txt"].sort(compareFileOpsNames), ["only.txt"])
+})

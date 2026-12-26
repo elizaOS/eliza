@@ -1014,6 +1014,15 @@ async function readSearchOutput(runtime: IAgentRuntime, message: Memory, read: F
   return successActionResult(text, summary, summary)
 }
 
+// Locale order decides first; names the collator calls equal (composed vs
+// decomposed accents, Kelvin sign vs K, Ohm sign vs Omega, Angstrom sign vs
+// A-ring) fall back to exact code-unit order, so glob and directory listings
+// do not keep raw walk/readdir order for those names. That order matters
+// because both listings are head-truncated: it decides which entries show.
+export function compareFileOpsNames(left: string, right: string): number {
+  return left.localeCompare(right) || (left < right ? -1 : left > right ? 1 : 0)
+}
+
 async function globFiles(runtime: IAgentRuntime, message: Memory, glob: FileRequest<"Glob">): Promise<ActionResult> {
   const { pattern } = glob
   if (!pattern) return failureToActionResult({ reason: "missing_param", message: "pattern is required" })
@@ -1042,7 +1051,7 @@ async function globFiles(runtime: IAgentRuntime, message: Memory, glob: FileRequ
     }))
     matched.push(...batch.filter((entry) => entry !== undefined))
   }
-  matched.sort((a, b) => b.mtimeMs - a.mtimeMs || a.path.localeCompare(b.path))
+  matched.sort((a, b) => b.mtimeMs - a.mtimeMs || compareFileOpsNames(a.path, b.path))
   const files = matched.map((m) => m.path)
   const raw = files.length === 0 ? "0 files" : `${files.length} files\n${files.join("\n")}`
   const { capped, unreadableDirs } = walked.value
@@ -1077,8 +1086,8 @@ async function listFiles(runtime: IAgentRuntime, message: Memory, ls: FileReques
     }))
     filtered.push(...batch.filter((entry) => entry !== undefined))
   }
-  const dirs = filtered.filter((e) => e.type === "dir").sort((a, b) => a.name.localeCompare(b.name))
-  const files = filtered.filter((e) => e.type !== "dir").sort((a, b) => a.name.localeCompare(b.name))
+  const dirs = filtered.filter((e) => e.type === "dir").sort((a, b) => compareFileOpsNames(a.name, b.name))
+  const files = filtered.filter((e) => e.type !== "dir").sort((a, b) => compareFileOpsNames(a.name, b.name))
   const sorted = [...dirs, ...files]
   const lines = [`Directory: ${root.resolved}`, ...sorted.map((e) => (e.type === "dir" ? `${e.name}/` : e.name))]
   const bounded = truncateHead(lines.join("\n"), DEFAULT_OUTPUT_MAX_LINES, DEFAULT_OUTPUT_MAX_BYTES)
