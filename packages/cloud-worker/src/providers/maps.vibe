@@ -37,6 +37,14 @@ export interface MapsProvider {
 export const providerKindOf: Readonly<Record<MapsSettings["provider"], ProviderKind>> = { google: "GoogleMaps", osm: "OsmMaps", none: "NoMaps" }
 export const specModeOf: Readonly<Record<TravelMode, SpecMode>> = { drive: "Drive", walk: "Walk", bicycle: "Bicycle", transit: "Transit" }
 
+export function boundedMapsLimit(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 10
+}
+
+export function boundedMapsRadiusMeters(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 60
+}
+
 export function mapsProvider(settings: MapsSettings | undefined): MapsProvider | undefined {
   if (settings === undefined) return undefined
   switch (settings.provider) {
@@ -425,7 +433,7 @@ function googleMapsProvider(settings: GoogleSettings): MapsProvider {
       if (point !== undefined && !covered(point)) throw new Refused({ code: "UnsupportedRegion" })
       const body = {
         textQuery: request.query,
-        pageSize: request.limit,
+        pageSize: boundedMapsLimit(request.limit),
         ...(request.rank === "RankByDistance" ? { rankPreference: "DISTANCE" } : {}),
         ...(point === undefined ? {} : { locationBias: { circle: { center: point, radius: 50_000 } } }),
       }
@@ -436,7 +444,7 @@ function googleMapsProvider(settings: GoogleSettings): MapsProvider {
       const point = request.near
       if (point !== undefined && !covered(point)) throw new Refused({ code: "UnsupportedRegion" })
       const bounds: Readonly<Record<string, string>> = point === undefined ? {} : { bounds: `${Math.max(-90, point.latitude - 0.25)},${Math.max(-180, point.longitude - 0.25)}|${Math.min(90, point.latitude + 0.25)},${Math.min(180, point.longitude + 0.25)}` }
-      return answer((try geocoding(meter, { address: request.query, ...bounds })).slice(0, request.limit ?? 10))
+      return answer((try geocoding(meter, { address: request.query, ...bounds })).slice(0, boundedMapsLimit(request.limit)))
     }),
     reverse: (request) => metered(effect (meter) => {
       const point = request.coordinate
@@ -444,7 +452,7 @@ function googleMapsProvider(settings: GoogleSettings): MapsProvider {
       const prefer = request.preferPlace === true
       const nearest: MapsPlace[] = []
       if (prefer) {
-        const nearby = try google(url("places", "/v1/places:searchNearby"), placeFields, { maxResultCount: 1, rankPreference: "DISTANCE", locationRestriction: { circle: { center: point, radius: request.radiusMeters ?? 60 } } })
+        const nearby = try google(url("places", "/v1/places:searchNearby"), placeFields, { maxResultCount: 1, rankPreference: "DISTANCE", locationRestriction: { circle: { center: point, radius: boundedMapsRadiusMeters(request.radiusMeters) } } })
         const reply = try decoded(try send(meter, nearby, nearbyPrice), PlacesReply)
         nearest.push(...(try places(reply.places ?? [])).slice(0, 1))
       }
