@@ -154,8 +154,29 @@ export effect function stopTalkMode(session: TalkSession, port: TalkModePlugin =
   return { ...session, active: false, captureLease: false, outputFocus: false }
 }
 
+function validSpeakDirective(options: SpeakOptions): boolean {
+  if (options.useLocalInferenceTts === true && options.useSystemTts === true) return false
+  const directive = options.directive
+  if (directive === undefined) return true
+  const named = [directive.voiceId, directive.modelId, directive.outputFormat]
+  if (named.some((value) => value !== undefined && value.trim() === "")) return false
+  if (directive.speed !== undefined && directive.rateWpm !== undefined) return false
+  if (directive.speed !== undefined &&
+      (!Number.isFinite(directive.speed) || directive.speed < 0.5 || directive.speed > 2)) return false
+  if (directive.rateWpm !== undefined &&
+      (!Number.isSafeInteger(directive.rateWpm) || directive.rateWpm < 88 || directive.rateWpm > 350)) return false
+  const units = [directive.stability, directive.similarity, directive.style]
+  if (units.some((value) => value !== undefined && (!Number.isFinite(value) || value < 0 || value > 1))) return false
+  if (directive.seed !== undefined &&
+      (!Number.isSafeInteger(directive.seed) || directive.seed < 0 || directive.seed > 4_294_967_295)) return false
+  if (directive.latencyTier !== undefined &&
+      (!Number.isSafeInteger(directive.latencyTier) || directive.latencyTier < 1 || directive.latencyTier > 4)) return false
+  if (directive.language !== undefined && !/^[A-Za-z]{2}$/u.test(directive.language.trim())) return false
+  return true
+}
+
 export effect function speakTalkMode(session: TalkSession, options: SpeakOptions, port: TalkModePlugin = TalkMode) {
-  if (options.text.trim() === "" || !mayPublishTalkEvent(session, session.conversationId, "TalkPlaybackFrame")) {
+  if (options.text.trim() === "" || !validSpeakDirective(options) || !mayPublishTalkEvent(session, session.conversationId, "TalkPlaybackFrame")) {
     throw new TalkSessionRefused({ conversationId: session.conversationId, eventKind: "TalkPlaybackFrame" })
   }
   return try callTalkMode("speak", SpeakReply, () => port.speak(options))

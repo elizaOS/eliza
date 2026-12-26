@@ -1,0 +1,38 @@
+import { assert, it } from "@effect/vitest"
+import { TalkSessionRefused, speakTalkMode, type TalkModePlugin, type TalkSession } from "../src/index.vibe"
+
+it.effect("speech is refused when its directive cannot hold as stated", effect () => {
+  const session: TalkSession = {
+    conversationId: "talk-1", ownerSession: true, active: true,
+    captureLease: true, outputFocus: true, onCall: false,
+  }
+  let speaks = 0
+  const port = {
+    speak: async () => { speaks += 1; return { completed: true, interrupted: false, usedSystemTts: false } },
+  } as unknown as TalkModePlugin
+
+  const badOptions = [
+    { text: "hi", useLocalInferenceTts: true, useSystemTts: true },
+    { text: "hi", directive: { voiceId: "  " } },
+    { text: "hi", directive: { speed: 3 } },
+    { text: "hi", directive: { speed: 1, rateWpm: 175 } },
+    { text: "hi", directive: { rateWpm: 40 } },
+    { text: "hi", directive: { stability: 1.5 } },
+    { text: "hi", directive: { seed: -1 } },
+    { text: "hi", directive: { latencyTier: 9 } },
+    { text: "hi", directive: { language: "english" } },
+  ]
+  for (const options of badOptions) {
+    const refused = speakTalkMode(session, options, port) catch (error) =>
+      error instanceof TalkSessionRefused ? "refused" : "other"
+    assert.strictEqual(refused, "refused")
+  }
+  assert.strictEqual(speaks, 0)
+
+  const spoken = try speakTalkMode(session, {
+    text: "hi",
+    directive: { voiceId: "voice-1", speed: 1.2, stability: 0.5, seed: 7, latencyTier: 2, language: "en" },
+  }, port)
+  assert.strictEqual(spoken.completed, true)
+  assert.strictEqual(speaks, 1)
+})
