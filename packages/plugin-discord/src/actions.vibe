@@ -287,8 +287,8 @@ export const discordVoiceAction: Action = defineAction(discordVoice, {
     source: "Audio source text or URL for play_audio.",
   },
   handle: {
-    Status: async (input, { runtime }) => withService(runtime, input.accountId, async (service) => {
-      const targets = service.voice.registry.list()
+    Status: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
+      const targets = service.voice.registry.list({ accountId })
       const text = targets.length > 0
         ? targets.map((t) => `${t.accountId} in ${t.guildId}/${t.channelId} (transcribing=${t.transcribing}, lane=${t.activeLane ?? "idle"})`).join("\n")
         : "No active Discord voice connections."
