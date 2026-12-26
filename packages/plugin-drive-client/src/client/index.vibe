@@ -71,6 +71,11 @@ effect function present(field: string, value: string): string!DriveValidationFai
   return trimmed
 }
 
+effect function presentExact(field: string, value: string): string!DriveValidationFailed {
+  if (value.trim() === "") throw new DriveValidationFailed({ field, detail: `${field} must not be empty` })
+  return value
+}
+
 function query(entries: Readonly<Record<string, string | undefined>>): string {
   const params = new URLSearchParams()
   for (const [key, value] of Object.entries(entries)) {
@@ -917,7 +922,7 @@ function driveCollabMethods(call: DriveCall) {
       scope?: DriveScopeContext,
     ): DriveComment!DriveFailure {
       const id = try assertValidDriveId("fileId", fileId)
-      const content = try present("content", input.content)
+      const content = try presentExact("content", input.content)
       const raw = try decoded(DriveCommentEnvelopeWire, try call(`${driveBase}/files/${id}/comments`, {
         method: "POST",
         body: {
@@ -943,9 +948,10 @@ function driveCollabMethods(call: DriveCall) {
     ): DriveComment!DriveFailure {
       const id = try assertValidDriveId("fileId", fileId)
       const cid = try assertValidDriveId("commentId", commentId)
+      const content = input.content === undefined ? undefined : try presentExact("content", input.content)
       const raw = try decoded(DriveCommentEnvelopeWire, try call(`${driveBase}/files/${id}/comments/${cid}`, {
         method: "PATCH",
-        body: { ...scopeBody(scope), ...input },
+        body: { ...scopeBody(scope), ...input, ...(content === undefined ? {} : { content }) },
       }))
       return commentOf(raw.comment)
     },
@@ -964,7 +970,7 @@ function driveCollabMethods(call: DriveCall) {
     ): DriveReply!DriveFailure {
       const id = try assertValidDriveId("fileId", fileId)
       const cid = try assertValidDriveId("commentId", commentId)
-      const content = try present("content", input.content)
+      const content = try presentExact("content", input.content)
       const raw = try decoded(DriveReplyEnvelopeWire, try call(`${driveBase}/files/${id}/comments/${cid}/replies`, {
         method: "POST",
         body: { ...scopeBody(scope), content, ...(input.action === undefined ? {} : { action: input.action }) },
@@ -978,7 +984,7 @@ function driveCollabMethods(call: DriveCall) {
       const rid = try assertValidDriveId("replyId", replyId)
       const raw = try decoded(DriveReplyEnvelopeWire, try call(`${driveBase}/files/${id}/comments/${cid}/replies/${rid}`, {
         method: "PATCH",
-        body: { ...scopeBody(scope), content: try present("content", content) },
+        body: { ...scopeBody(scope), content: try presentExact("content", content) },
       }))
       return replyOf(raw.reply)
     },
