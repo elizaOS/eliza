@@ -8,7 +8,7 @@ const previewTextBytes = 512 * 1024
 const exactFileBytes = 5 * 1024 * 1024
 
 export function canPreviewAttachment(file: MailFilePart): boolean {
-  const type = file.mimeType.toLowerCase()
+  const type = (file.mimeType.split(";")[0] ?? "").trim().toLowerCase()
   return file.partId !== "" && file.size >= 0 && (type === "text/plain" ? file.size <= previewTextBytes
     : (type === "application/pdf" || scanImageTypes.includes(type)) && file.size <= exactFileBytes)
 }
