@@ -12,9 +12,9 @@ export error NativeMessageSendRefused { kind: NativeMessageKind; authority: Mess
 export function messageAuthorityFromStatus(status: TelephonyStatus, confirmedExactContent: boolean): MessageAuthority {
   return {
     canRead: status.permissions.sms === "granted",
-    canSend: status.smsCapable && status.permissions.sendSms === "granted" && status.permissions.phoneState === "granted",
-    ownsSmsRole: status.roles.sms.held,
-    confirmedExactContent,
+    canSend: status.smsCapable === true && status.permissions.sendSms === "granted" && status.permissions.phoneState === "granted",
+    ownsSmsRole: status.roles.sms.held === true,
+    confirmedExactContent: confirmedExactContent === true,
   }
 }
 
