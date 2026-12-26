@@ -1,0 +1,26 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, describe, it } from "@effect/vitest"
+import { parseInteractionBlocks } from "../src/messaging/interaction-parse.vibe"
+
+describe("interaction form parsing", () => {
+  it("keeps only the first field when a form repeats a field name", () => {
+    const body = JSON.stringify({
+      id: "signup",
+      fields: [
+        { name: "email", type: "text", label: "Email" },
+        { name: "email", type: "secret", label: "Again" },
+        { name: "name", type: "text" },
+      ],
+    })
+    const { blocks } = parseInteractionBlocks(`[FORM]\n${body}\n[/FORM]`)
+    assert.strictEqual(blocks.length, 1)
+    const block = blocks[0]
+    assert.strictEqual(block?.kind, "form")
+    if (block?.kind === "form") {
+      assert.deepStrictEqual(
+        block.fields.map((field) => `${field.name}:${field.type}`),
+        ["email:text", "name:text"],
+      )
+    }
+  })
+})
