@@ -4,7 +4,7 @@ import type { WallTime } from "../../gen/calendar__screen__writing.ts"
 import { deviceTimeZone } from "../clock.vibe"
 
 const dayMs = 86_400_000
-const ambiguityShifts = [-3_600_000, -1_800_000, 1_800_000, 3_600_000] as const
+const ambiguityShifts = [-7_200_000, -3_600_000, -1_800_000, 1_800_000, 3_600_000, 7_200_000] as const
 
 export interface ResolvedWallTime {
   readonly kind: WallTime
