@@ -752,4 +752,31 @@ describe('Confidential inference, bounded fallback, HTTP diagnostics, and cancel
       await server.close()
     }
   })
+
+  it('reports the primary failure when the fallback endpoint is removed while the primary attempt is in flight (spec/embeddings/index.md, "A failed primary can use a configured fallback once")', async () => {
+    const settings: Record<string, string> = { EMBEDDING_DIMENSIONS: "384" }
+    const server = await startEmbeddingServer((captured, _req, res) => {
+      if (captured.path === "/embeddings") {
+        settings.EMBEDDING_FALLBACK_BASE_URL = ""
+        res.writeHead(503, { "content-type": "application/json" })
+        res.end(JSON.stringify({ error: { message: "primary overloaded" } }))
+        return
+      }
+      res.writeHead(502, { "content-type": "application/json" })
+      res.end(JSON.stringify({ error: { message: "fallback bad gateway" } }))
+    })
+    try {
+      settings.EMBEDDING_BASE_URL = server.baseUrl
+      settings.EMBEDDING_FALLBACK_BASE_URL = `${server.baseUrl}/fallback`
+      const { runtime } = makeRuntime(settings)
+      const err = await expectRejects(() => handleTextEmbedding(runtime, "hello"))
+      assert.ok(err instanceof Error)
+      assert.ok(err.message.includes("primary overloaded"))
+      assert.strictEqual(err.message.includes("No embedding endpoint configured"), false)
+      assert.strictEqual(modelProviderErrorDetail(err)?.status, 503)
+      assert.deepStrictEqual(server.requests.map((r) => r.path), ["/embeddings"])
+    } finally {
+      await server.close()
+    }
+  })
 })
