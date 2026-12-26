@@ -34,7 +34,19 @@ function askedWords(query: string, norm: (s: string) => string): readonly string
 
 function coverage(event: CalendarEvent, asked: readonly string[], whole: string, norm: (s: string) => string): { readonly found: number; readonly titleFound: number } {
   const every = Math.max(asked.length, 1)
-  const wholeIn = (field: string) => whole !== "" && norm(field).includes(whole)
+  const wholeIn = (field: string) => {
+    if (whole === "") return false
+    const haystack = norm(field)
+    if (denseScript.test(whole)) return haystack.includes(whole)
+    let at = haystack.indexOf(whole)
+    while (at !== -1) {
+      const before = at === 0 ? "" : haystack[at - 1]
+      const after = haystack[at + whole.length] ?? ""
+      if (!/[\p{L}\p{N}]/u.test(before) && !/[\p{L}\p{N}]/u.test(after)) return true
+      at = haystack.indexOf(whole, at + 1)
+    }
+    return false
+  }
   if (wholeIn(event.title)) return { found: every, titleFound: every }
   const fields = fieldsOf(event)
   return {
