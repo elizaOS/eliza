@@ -353,3 +353,36 @@ describe('Name and track an observed subject with current evidence (spec/vision/
     })
   })
 })
+
+describe('Bounded subject memory (spec/vision/index.md, "Story: Name and track an observed subject with current evidence")', () => {
+  it('keeps only the most recent named and tracked subjects instead of growing without bound', async () => {
+    const runtime = new AgentRuntime({
+      enableAutonomy: false,
+      logLevel: "fatal",
+      settings: { VISION_MODE: "camera", VISION_CAMERA_INPUT: "0" },
+    })
+    let batch = 0
+    const service = await VisionService.start(runtime, {
+      captureProvider: async () => ({ dataUrl: SAMPLE_DATA_URL, width: 640, height: 480, controlTable: "" }),
+      subjectDetector: async ({ frameRef, revision }) => {
+        batch += 1
+        return [{ subjectId: `person-${batch}`, frameRef, revision, visible: true }]
+      },
+    })
+    try {
+      for (let i = 0; i < 200; i += 1) {
+        const tracked = await service.trackScene("CameraSource")
+        const subject = tracked.subjects[0]!
+        await service.nameSubject(subject, `Name ${batch}`, true)
+        await service.selectTrackedSubject(subject)
+      }
+      assert.strictEqual(service.getNamedSubject("person-1"), undefined)
+      assert.strictEqual(service.getTrackedSubject("person-1"), undefined)
+      assert.strictEqual(service.getNamedSubject("person-200")?.label, "Name 200")
+      assert.strictEqual(service.getTrackedSubject("person-200")?.label, "Name 200")
+    } finally {
+      await service.stop()
+      await runtime.stop()
+    }
+  })
+})

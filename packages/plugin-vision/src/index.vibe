@@ -281,6 +281,21 @@ function captureScale(returned: number, source: number | undefined): number {
 
 const activeVisionServices = new WeakMap<IAgentRuntime, VisionService>()
 
+// Named/tracked subjects are per-frame evidence, not a lifetime registry: keep
+// only the most recent subjects so a long-lived service cannot grow these maps
+// without bound as new subject ids are observed.
+const MAX_REMEMBERED_SUBJECTS = 128
+
+function rememberSubject<V>(subjects: Map<string, V>, subjectId: string, value: V): void {
+  subjects.delete(subjectId)
+  subjects.set(subjectId, value)
+  while (subjects.size > MAX_REMEMBERED_SUBJECTS) {
+    const oldest = subjects.keys().next().value
+    if (oldest === undefined) break
+    subjects.delete(oldest)
+  }
+}
+
 export class VisionService extends Service {
   static override serviceType = "vision"
   override capabilityDescription = "Owner-authorized camera and desktop vision with OCR, grounded coordinates, resource gating, and scene subject tracking."
@@ -621,7 +636,7 @@ export class VisionService extends Service {
       frameRef: subject.frameRef,
       revision: subject.revision,
     }
-    this.#namedSubjects.set(subject.subjectId, named)
+    rememberSubject(this.#namedSubjects, subject.subjectId, named)
     return named
   }
 
@@ -636,7 +651,7 @@ export class VisionService extends Service {
       revision: subject.revision,
       label: this.#namedSubjects.get(subject.subjectId)?.label,
     }
-    this.#trackedSubjects.set(subject.subjectId, tracked)
+    rememberSubject(this.#trackedSubjects, subject.subjectId, tracked)
     return tracked
   }
 
