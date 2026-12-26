@@ -1,0 +1,72 @@
+// spec/nativeCanvas/index.md, "Story: Render and interact with the current canvas only"
+import { assert, it } from "@effect/vitest"
+import {
+  observeCanvasTouch,
+  readCanvasReply,
+  readCanvasWord,
+  snapshotCanvas,
+  type CanvasFrame,
+  type CanvasPlugin,
+  type CanvasTouchEvent,
+} from "../src/index.vibe"
+
+it.effect('One reader for the words canvas replies and touch events carry (spec/nativeCanvas/index.md, "Story: Render and interact with the current canvas only")', effect () => {
+  for (const [written, word] of [
+    ["PNG", "png"],
+    ["Jpeg", "jpeg"],
+    ["JPEG", "jpeg"],
+    ["WebP", "webp"],
+    ["WEBP", "webp"],
+    ["web-p", "webp"],
+    ["Start", "start"],
+    ["MOVE", "move"],
+    ["End", "end"],
+    ["Cancel", "cancel"],
+    [" CANCEL ", "cancel"],
+  ] as const) {
+    assert.strictEqual(readCanvasWord(written), word, written)
+  }
+  for (const word of ["png", "jpeg", "webp", "start", "move", "end", "cancel", "jpg", "gif", "tap", "swipe", "begin", "finish", "__proto__", "constructor", ""]) {
+    assert.strictEqual(readCanvasWord(word), word, word)
+  }
+  assert.strictEqual(readCanvasWord(undefined), "")
+  assert.strictEqual(readCanvasWord(503), "")
+  assert.strictEqual(readCanvasWord(null), "")
+
+  const snapshot = { base64: "WebP", width: 800, height: 600, format: "WebP" }
+  assert.deepStrictEqual(readCanvasReply(snapshot), { ...snapshot, format: "webp" })
+  assert.strictEqual(snapshot.format, "WebP")
+  const touch = { type: "Start", touches: [{ id: 1, x: 10, y: 20 }], timestamp: 500 }
+  assert.deepStrictEqual(readCanvasReply(touch), { ...touch, type: "start" })
+  assert.strictEqual(readCanvasReply(null), null)
+  assert.strictEqual(readCanvasReply("png"), "png")
+  const protoRaw = JSON.parse('{"__proto__":{"polluted":true},"format":"PNG"}') as Record<string, unknown>
+  const protoRead = readCanvasReply(protoRaw) as Record<string, unknown>
+  assert.strictEqual(protoRead.format, "png")
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(protoRead, "__proto__"), true)
+  assert.strictEqual(({} as Record<string, unknown>).polluted, undefined)
+
+  const frame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: true, touchEnabled: true }
+  let touchHandler: ((event: unknown) => void) | undefined
+  const port = {
+    snapshot: async () => ({ base64: "iVBORw0KGgo=", width: 800, height: 600, format: "WebP" }),
+    addListener: async (eventName: string, listener: (event: unknown) => void) => {
+      if (eventName === "touch") touchHandler = listener
+      return { remove: async () => {} }
+    },
+  } as unknown as CanvasPlugin
+  const touches: CanvasTouchEvent[] = []
+
+  const snap = try snapshotCanvas({ frame, canvasId: "drawing" }, port)
+  try scoped(effect {
+    try observeCanvasTouch(() => frame, "drawing", (event) => { touches.push(event) }, port)
+    touchHandler?.({ type: "Start", touches: [{ id: 1, x: 10, y: 20 }], timestamp: 500 })
+    touchHandler?.({ type: "tap", touches: [{ id: 1, x: 10, y: 20 }], timestamp: 516 })
+  })
+
+  try Effect.try(() => {
+    assert.strictEqual(snap.format, "webp")
+    assert.strictEqual(touches.length, 1)
+    assert.strictEqual(touches[0]?.type, "start")
+  })
+})
