@@ -17,6 +17,10 @@ import type { UUID } from "../types/primitives.vibe"
 
 export const DOCUMENT_LIST_QUERY_CAPABILITY_VERSION = 4 as const
 export const DOCUMENT_LIST_MAX_LIMIT = 100
+
+export function boundedDocumentMatchThreshold(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
 export const DOCUMENT_LIST_MAX_OFFSET = 10_000
 export const DOCUMENT_LIST_MAX_QUERY_LENGTH = 512
 export const DOCUMENT_LIST_MAX_TAGS = 32
@@ -472,7 +476,7 @@ module listing {
         (memory) =>
           !params.embedding
           || (typeof memory.similarity === "number"
-            && memory.similarity >= (params.matchThreshold ?? 0)),
+            && memory.similarity >= boundedDocumentMatchThreshold(params.matchThreshold, 0)),
       )
     if (params.embedding) {
       fragments.sort(

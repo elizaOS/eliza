@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedDocumentMatchThreshold } from "../src/database/document-list-query.vibe"
+
+it("NaN document match threshold falls back to the default", () => {
+  assert.strictEqual(boundedDocumentMatchThreshold(Number.NaN, 0), 0)
+  assert.strictEqual(boundedDocumentMatchThreshold(Number.POSITIVE_INFINITY, 0), 0)
+  assert.strictEqual(boundedDocumentMatchThreshold(undefined, 0), 0)
+  assert.strictEqual(boundedDocumentMatchThreshold(0.5, 0), 0.5)
+})
