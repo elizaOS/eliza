@@ -1,0 +1,52 @@
+// spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"; spec/slack/rich.md, "Only built-in user-scope slash commands execute, and commands that take text require non-empty input"
+
+export const slackSlashCommandWords = ["me", "shrug", "topic", "leave", "mute", "unmute"] as const
+export type SlackSlashCommandWord = typeof slackSlashCommandWords[number]
+
+export const slackNamedColourWords = ["good", "warning", "danger"] as const
+export type SlackNamedColourWord = typeof slackNamedColourWords[number]
+
+export const slackButtonStyleWords = ["primary", "danger"] as const
+export type SlackButtonStyleWord = typeof slackButtonStyleWords[number]
+
+export const slackRichTypeWords = ["header", "section", "divider", "context", "image", "actions", "rich_text", "button", "user", "channel", "link"] as const
+export type SlackRichTypeWord = typeof slackRichTypeWords[number]
+
+const invisible = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/u
+
+export function slackRichWordCarriesInvisible(value: unknown): boolean {
+  return typeof value === "string" && invisible.test(value)
+}
+
+// These words only name how a rich message renders, so they are read trimmed
+// and case-folded and returned in their canonical shipped spelling; a word
+// carrying invisible characters is refused rather than cleaned into a match.
+function readRichWord<W extends string>(value: unknown, words: readonly W[]): W | undefined {
+  if (typeof value !== "string") return undefined
+  if (invisible.test(value)) return undefined
+  const word = value.trim().toLowerCase()
+  return (words as readonly string[]).includes(word) ? word as W : undefined
+}
+
+// A slash command is the word that runs a built-in workspace command (leave
+// and mute change the conversation), so it keeps the padding, leading-slash
+// and case fold it already had, but a word carrying invisible characters is
+// refused before trimming instead of being cleaned into a command.
+export function slackSlashCommandWordOf(value: unknown): SlackSlashCommandWord | undefined {
+  if (typeof value !== "string") return undefined
+  if (invisible.test(value)) return undefined
+  const word = value.trim().replace(/^\/+/, "").toLowerCase()
+  return (slackSlashCommandWords as readonly string[]).includes(word) ? word as SlackSlashCommandWord : undefined
+}
+
+export function slackNamedColourWordOf(value: unknown): SlackNamedColourWord | undefined {
+  return readRichWord(value, slackNamedColourWords)
+}
+
+export function slackButtonStyleWordOf(value: unknown): SlackButtonStyleWord | undefined {
+  return readRichWord(value, slackButtonStyleWords)
+}
+
+export function slackRichTypeWordOf(value: unknown): SlackRichTypeWord | undefined {
+  return readRichWord(value, slackRichTypeWords)
+}

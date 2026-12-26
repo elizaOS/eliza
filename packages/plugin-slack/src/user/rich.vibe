@@ -18,6 +18,7 @@ import {
   type SlackLinkScheme,
   type SlackSlashCommand,
 } from "../../gen/slack__rich.effect.vibe"
+import { slackButtonStyleWordOf, slackNamedColourWordOf, slackRichTypeWordOf, slackRichWordCarriesInvisible, slackSlashCommandWordOf } from "./rich-words.vibe"
 
 const OptText = Schema.optionalKey(Schema.NullOr(Schema.String))
 const OptInt = Schema.optionalKey(Schema.NullOr(Schema.Number))
@@ -66,7 +67,6 @@ export const SlackRawFile = Schema.Struct({
 export type SlackRawAttachmentRecord = typeof SlackRawAttachment.Type
 export type SlackRawFileRecord = typeof SlackRawFile.Type
 
-const namedColors = new Set(["good", "warning", "danger"])
 const hexColor = /^#?(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/
 
 const slackShrugSuffix = "\u00af\\_(\u30c4)_/\u00af"
@@ -94,8 +94,8 @@ const commandMap: Readonly<Record<string, SlackSlashCommand>> = {
 }
 
 export function parseSlackSlashCommand(raw: string): SlackSlashCommand {
-  const normalized = raw.trim().replace(/^\/+/, "").toLowerCase()
-  return commandMap[normalized] ?? "SlackCmdUnknown"
+  const word = slackSlashCommandWordOf(raw)
+  return word === undefined ? "SlackCmdUnknown" : commandMap[word]
 }
 
 export function decideSlackCommand(command: SlackSlashCommand, channel: string, text: string): SlackCommandEffect {
@@ -117,10 +117,11 @@ export function safeSlackHttpsUrl(raw: string | null | undefined): string | unde
 
 function normalizeSlackColor(raw: string | null | undefined): string | undefined {
   if (typeof raw !== "string") return undefined
+  if (slackRichWordCarriesInvisible(raw)) return undefined
   const trimmed = raw.trim()
   if (trimmed === "") return undefined
-  const lower = trimmed.toLowerCase()
-  if (namedColors.has(lower)) return lower
+  const named = slackNamedColourWordOf(raw)
+  if (named !== undefined) return named
   if (!hexColor.test(trimmed)) return undefined
   return trimmed.startsWith("#") ? trimmed : `#${trimmed}`
 }
@@ -160,13 +161,13 @@ function confirmOf(value: unknown): SlackBlockConfirmView | undefined {
 
 function buttonOf(value: unknown, index: number): SlackBlockButtonView | undefined {
   const obj = recordOf(value)
-  if (obj === undefined || obj["type"] !== "button") return undefined
+  if (obj === undefined || slackRichTypeWordOf(obj["type"]) !== "button") return undefined
   const text = textObjectOf(obj["text"])
   if (text === undefined) return undefined
   const actionId = cleanText(obj["action_id"]) ?? `button_${index}`
   const val = cleanText(obj["value"])
   const url = safeSlackHttpsUrl(typeof obj["url"] === "string" ? obj["url"] : undefined)
-  const style = obj["style"] === "primary" || obj["style"] === "danger" ? obj["style"] : undefined
+  const style = slackButtonStyleWordOf(obj["style"])
   const confirm = confirmOf(obj["confirm"])
   return {
     type: "button",
@@ -181,7 +182,7 @@ function buttonOf(value: unknown, index: number): SlackBlockButtonView | undefin
 
 function imageElementOf(value: unknown): SlackBlockImageElementView | undefined {
   const obj = recordOf(value)
-  if (obj === undefined || obj["type"] !== "image") return undefined
+  if (obj === undefined || slackRichTypeWordOf(obj["type"]) !== "image") return undefined
   const imageUrl = safeSlackHttpsUrl(typeof obj["image_url"] === "string" ? obj["image_url"] : undefined)
   if (imageUrl === undefined) return undefined
   const altText = cleanText(obj["alt_text"]) ?? "Image"
@@ -241,7 +242,7 @@ export function normalizeSlackBlocks(rawBlocks: readonly unknown[] | null | unde
   for (const raw of rawBlocks) {
     const obj = recordOf(raw)
     if (obj === undefined) continue
-    const type = obj["type"]
+    const type = slackRichTypeWordOf(obj["type"])
     const blockId = cleanText(obj["block_id"])
     if (type === "header") {
       const text = textObjectOf(obj["text"], resolveText)
@@ -273,9 +274,10 @@ function richTextLeafText(node: unknown): string {
   const obj = recordOf(node)
   if (obj === undefined) return ""
   if (typeof obj["text"] === "string") return obj["text"]
-  if (obj["type"] === "user" && typeof obj["user_id"] === "string") return `<@${obj["user_id"]}>`
-  if (obj["type"] === "channel" && typeof obj["channel_id"] === "string") return `<#${obj["channel_id"]}>`
-  if (obj["type"] === "link" && typeof obj["url"] === "string") return typeof obj["text"] === "string" ? obj["text"] : obj["url"]
+  const leafType = slackRichTypeWordOf(obj["type"])
+  if (leafType === "user" && typeof obj["user_id"] === "string") return `<@${obj["user_id"]}>`
+  if (leafType === "channel" && typeof obj["channel_id"] === "string") return `<#${obj["channel_id"]}>`
+  if (leafType === "link" && typeof obj["url"] === "string") return typeof obj["text"] === "string" ? obj["text"] : obj["url"]
   const nested = Array.isArray(obj["elements"]) ? obj["elements"] : []
   return nested.map(richTextLeafText).join("")
 }
@@ -286,7 +288,7 @@ export function blockFallbackText(rawBlocks: readonly unknown[] | null | undefin
   for (const raw of rawBlocks) {
     const obj = recordOf(raw)
     if (obj === undefined) continue
-    const type = obj["type"]
+    const type = slackRichTypeWordOf(obj["type"])
     if (type === "header" || type === "section") {
       const text = textObjectOf(obj["text"])
       if (text !== undefined) lines.push(text)
