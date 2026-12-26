@@ -1,0 +1,66 @@
+import { assert, describe, it } from "@effect/vitest"
+import { parseInteractionBlocks } from "../src/messaging/interaction-parse.vibe"
+import { serializeInteractionBlock } from "../src/messaging/interaction-serialize.vibe"
+
+describe("interaction serialize roundtrip", () => {
+  it("keeps a reply followup whose payload starts with a kind prefix", () => {
+    const text = serializeInteractionBlock({
+      kind: "followups",
+      id: "fu-1",
+      options: [
+        { kind: "reply", payload: "navigate:/settings", label: "Settings" },
+        { kind: "navigate", payload: "/settings", label: "Open settings" },
+      ],
+    })
+    assert.deepStrictEqual(parseInteractionBlocks(text).blocks, [
+      {
+        kind: "followups",
+        id: "fu-1",
+        options: [
+          { kind: "reply", payload: "navigate:/settings", label: "Settings" },
+          { kind: "navigate", payload: "/settings", label: "Open settings" },
+        ],
+      },
+    ])
+  })
+
+  it("keeps the choice prompt", () => {
+    const text = serializeInteractionBlock({
+      kind: "choice",
+      id: "choice-1",
+      scope: "deploy",
+      prompt: "Deploy = production?",
+      options: [
+        { value: "yes", label: "Yes" },
+        { value: "no", label: "No" },
+      ],
+    })
+    assert.deepStrictEqual(parseInteractionBlocks(text).blocks, [
+      {
+        kind: "choice",
+        id: "choice-1",
+        scope: "deploy",
+        prompt: "Deploy = production?",
+        options: [
+          { value: "yes", label: "Yes" },
+          { value: "no", label: "No" },
+        ],
+      },
+    ])
+  })
+
+  it("keeps a later option whose value starts with a question mark", () => {
+    const text = "[CHOICE:deploy id=choice-2]\nyes=Yes\n? maybe=Maybe\n[/CHOICE]"
+    assert.deepStrictEqual(parseInteractionBlocks(text).blocks, [
+      {
+        kind: "choice",
+        id: "choice-2",
+        scope: "deploy",
+        options: [
+          { value: "yes", label: "Yes" },
+          { value: "? maybe", label: "Maybe" },
+        ],
+      },
+    ])
+  })
+})
