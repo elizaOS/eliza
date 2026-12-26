@@ -229,11 +229,18 @@ function inputDigests(worktree: string, setupInputs: readonly string[], provisio
  * does more, it runs again when what it installs changes, not on every edit of a setup input: the steps after it
  * answer for the rest, so what an install's lifecycle scripts make from other inputs belongs in such a step.
  */
-function installsPackages(command: string): boolean {
+export function installsPackages(command: string): boolean {
   if (/[;&|<>`$()]/.test(command)) return false;
   const [tool, ...args] = command.trim().split(/\s+/);
   if (tool === "pnpm") return ["install", "i"].includes(pnpmSubcommand(args).name ?? "");
-  return (tool === "npm" && ["ci", "install", "i"].includes(args[0] ?? "")) || (tool === "yarn" && (args.length === 0 || args[0] === "install"));
+  if (tool !== "npm" && tool !== "yarn") return false;
+  let name: string | null = null;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === "--prefix" || arg === "--cwd" || arg === "-C" || arg === "--dir") i++;
+    else if (!arg.startsWith("-")) { name = arg; break; }
+  }
+  return tool === "npm" ? ["ci", "install", "i"].includes(name ?? "") : name === null || name === "install";
 }
 
 const isInstall = (argv: readonly string[]) => /^(?:pnpm|npm|yarn)$/.test(argv[0] ?? "") && ["install", "i", "add", "remove", "rm", "update", "up"].includes(argv[1] ?? "");
