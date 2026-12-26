@@ -15,10 +15,11 @@ type Reading =
   | { readonly kind: "dayOfMonth"; readonly dayOfMonth: number; readonly month: NetworkDayMonth }
 
 export function isoEpochDay(value: string | undefined): number {
-  if (value === undefined || value === "") return absentDay
-  const match = /^(\d{4}-\d{2}-\d{2})(?:T.*)?$/u.exec(value)
+  const trimmed = value?.trim()
+  if (trimmed === undefined || trimmed === "") return absentDay
+  const match = /^(\d{4}-\d{2}-\d{2})(?:T.*)?$/u.exec(trimmed)
   if (match === null || typeof parseIsoInstant(`${match[1]}T00:00:00Z`) !== "object") return -2
-  const parsed = Date.parse(value)
+  const parsed = Date.parse(trimmed)
   return Number.isFinite(parsed) ? Math.floor(parsed / dayMs) : -2
 }
 
