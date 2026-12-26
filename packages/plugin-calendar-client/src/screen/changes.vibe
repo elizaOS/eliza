@@ -11,7 +11,7 @@ export function changes(): Changes {
   const listeners = new Set<() => void>()
   const tell = (next: number) => {
     count = next
-    for (const listener of [...listeners]) listener()
+    for (const listener of [...listeners]) { try { listener() } catch { /* one listener must not silence the rest */ } }
   }
   return {
     snapshot: () => count,

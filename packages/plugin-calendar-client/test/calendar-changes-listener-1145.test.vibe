@@ -1,0 +1,16 @@
+// spec/calendar/screen/index.md, "Rows shown are for the day the calendar is anchored to, from a source it may read"
+import { assert, it } from "@effect/vitest"
+import { changes } from "../src/screen/changes.vibe"
+
+it("every calendar listener is told even when an earlier one throws", () => {
+  const feed = changes()
+  let told = 0
+  feed.subscribe(() => { throw new Error("broken listener") })
+  feed.subscribe(() => { told += 1 })
+  feed.told()
+  assert.strictEqual(feed.snapshot(), 1)
+  assert.strictEqual(told, 1)
+  feed.reset()
+  assert.strictEqual(feed.snapshot(), 0)
+  assert.strictEqual(told, 2)
+})
