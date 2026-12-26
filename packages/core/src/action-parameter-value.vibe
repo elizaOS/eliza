@@ -230,9 +230,13 @@ module walk {
       if (!visitAlreadyReserved) reserve(ctx, 1)
       return toWellFormedUnicode(value)
     }
-    if (typeof value === "number" || typeof value === "boolean") {
+    if (typeof value === "boolean") {
       if (!visitAlreadyReserved) reserve(ctx, 1)
       return value
+    }
+    if (typeof value === "number") {
+      if (!visitAlreadyReserved) reserve(ctx, 1)
+      return Number.isFinite(value) ? value : null
     }
     if (typeof value !== "object") {
       if (!visitAlreadyReserved) reserve(ctx, 1)
@@ -257,7 +261,10 @@ module walk {
         const out = new Array<ActionParameters[string]>(length)
         for (let index = 0; index < length; index += 1) {
           const descriptor = ownDescriptor(value, String(index))
-          if (!descriptor) continue
+          if (!descriptor) {
+            out[index] = null
+            continue
+          }
           if (!("value" in descriptor)) {
             failUnbounded({ accessor: true, side: "array", index })
           }
