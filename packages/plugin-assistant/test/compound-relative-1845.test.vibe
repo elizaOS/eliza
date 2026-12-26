@@ -1,0 +1,40 @@
+// spec/assistant/reminders.md, "A new phone reminder is due when the owner's words say, counted from the turn's start for a relative time"
+import { assert, it } from "@effect/vitest"
+import type { UUID } from "@elizaos/core"
+import { negotiatedOwnerTurn, type DeviceTurn } from "@elizaos/agent-host"
+import { readOperation, type CheckedOperation } from "@elizaos/agent"
+import { reminderProposalFamily } from "../src/device-proposals.vibe"
+
+const phoneCapabilities = ["reminders.local-record.v2", "reminders.create.v1", "device.named-target.v1", "clock.handoff.v1"]
+const listed = { kind: "reminder-source", id: "phone", revision: "a".repeat(64) }
+
+function reminderTurn(ownerText: string, startedAt: number): DeviceTurn {
+  const observation = { view: "reminders", revision: 1, sensitive: false, timeZone: "Europe/Berlin", selectedObject: listed } as DeviceTurn["observation"]
+  return negotiatedOwnerTurn(phoneCapabilities, {
+    runtime: { actions: [{ name: "OWNER_REMINDERS" }] } as never, by: {} as DeviceTurn["by"],
+    message: { id: "00000000-0000-4000-8000-000000000002" as UUID, content: { text: ownerText } } as DeviceTurn["message"],
+    ownerText, observation, completedActionNavigation: false, completesReads: false, conversationId: "c1", requestId: "r1",
+    startedAt, timeZone: "Europe/Berlin",
+  })
+}
+
+effect function groundedReminder(operation: unknown, turn: DeviceTurn) {
+  const result = try reminderProposalFamily.ground(readOperation(operation) as CheckedOperation, turn)
+  return result.kind === "Grounded" ? result.operation : result.code
+}
+
+it.effect('a compound relative reminder keeps every component of its delay (spec/assistant/reminders.md, "A new phone reminder is due when the owner's words say, counted from the turn's start for a relative time")', effect () => {
+  const startedAt = Date.UTC(2030, 0, 1, 12)
+  const guessed = { at: 2_000_000_000_000, recurrence: null, dueAt: 2_000_000_000_000, alertMinutes: 0 }
+  const create = (schedule: object) => ({ type: "reminder_create", fields: { title: "Call mom", body: "", schedule } })
+  const compound = try groundedReminder(create(guessed), reminderTurn("Remind me in 1 hour and 30 minutes to call mom", startedAt))
+  const plain = try groundedReminder(create(guessed), reminderTurn("Remind me in 20 minutes to call mom", startedAt))
+  const half = try groundedReminder(create(guessed), reminderTurn("Remind me in an hour and a half to call mom", startedAt))
+  try Effect.try(() => {
+    const due = startedAt + 90 * 60_000
+    assert.deepStrictEqual(compound, create({ at: due, recurrence: null, dueAt: due, alertMinutes: 0 }))
+    assert.deepStrictEqual(half, create({ at: due, recurrence: null, dueAt: due, alertMinutes: 0 }))
+    const plainDue = startedAt + 20 * 60_000
+    assert.deepStrictEqual(plain, create({ at: plainDue, recurrence: null, dueAt: plainDue, alertMinutes: 0 }))
+  })
+})
