@@ -1,0 +1,40 @@
+// spec/computerUse/index.md, "A command is scoped to one session generation, surface and authorized operation"
+import { assert, describe, it } from "@effect/vitest"
+import { dispatchComputerUseMcpTool } from "../src/mcp.vibe"
+
+describe("computer-use MCP argument validation", () => {
+  it("does not dispatch null or wrongly typed declared arguments", async () => {
+    const calls: Array<{ command: string; parameters?: Record<string, unknown> }> = []
+    const runner = {
+      executeCommand: async (command: string, parameters?: Record<string, unknown>) => {
+        calls.push({ command, parameters })
+        return { success: true }
+      },
+    }
+
+    const nullText = await dispatchComputerUseMcpTool(runner, "computer_type", { text: null })
+    const numericText = await dispatchComputerUseMcpTool(runner, "computer_type", { text: 123 })
+    const badCoordinate = await dispatchComputerUseMcpTool(runner, "computer_left_click", {
+      coordinate: ["10", 20],
+    })
+    const arrayArguments = await dispatchComputerUseMcpTool(
+      runner,
+      "computer_type",
+      [] as unknown as Record<string, unknown>,
+    )
+
+    assert.strictEqual(nullText.success, false)
+    assert.strictEqual(nullText.errorCode, "missing_param")
+    assert.strictEqual(numericText.success, false)
+    assert.strictEqual(numericText.errorCode, "invalid_param")
+    assert.strictEqual(badCoordinate.success, false)
+    assert.strictEqual(badCoordinate.errorCode, "invalid_param")
+    assert.strictEqual(arrayArguments.success, false)
+    assert.strictEqual(arrayArguments.errorCode, "invalid_param")
+    assert.strictEqual(calls.length, 0)
+
+    const valid = await dispatchComputerUseMcpTool(runner, "computer_type", { text: "hello" })
+    assert.strictEqual(valid.success, true)
+    assert.deepStrictEqual(calls, [{ command: "type", parameters: { text: "hello" } }])
+  })
+})

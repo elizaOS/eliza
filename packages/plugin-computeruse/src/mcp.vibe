@@ -62,6 +62,48 @@ export function findComputerUseMcpTool(name: string): ComputerUseMcpTool | undef
   return COMPUTERUSE_MCP_TOOLS.find((tool) => tool.name === name)
 }
 
+function isArgumentRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value))
+}
+
+function valueMatchesMcpType(value: unknown, type: string): boolean {
+  switch (type) {
+    case "string":
+      return typeof value === "string"
+    case "number":
+      return typeof value === "number" && Number.isFinite(value)
+    case "boolean":
+      return typeof value === "boolean"
+    case "array":
+      return Array.isArray(value)
+    case "object":
+      return isArgumentRecord(value)
+    default:
+      return false
+  }
+}
+
+function invalidMcpArgument(
+  tool: ComputerUseMcpTool,
+  args: unknown,
+): { readonly field: string; readonly missing: boolean } | undefined {
+  if (!isArgumentRecord(args)) return { field: "arguments", missing: false }
+  for (const field of tool.required ?? []) {
+    if (args[field] === undefined || args[field] === null) return { field, missing: true }
+  }
+  for (const [field, property] of Object.entries(tool.properties)) {
+    const value = args[field]
+    if (value === undefined) continue
+    if (!valueMatchesMcpType(value, property.type)) return { field, missing: false }
+    if (property.type === "array" && property.items && Array.isArray(value)) {
+      if (value.some((item) => !valueMatchesMcpType(item, property.items?.type ?? ""))) {
+        return { field, missing: false }
+      }
+    }
+  }
+  return undefined
+}
+
 export async function dispatchComputerUseMcpTool(
   runner: ComputerUseCommandRunner,
   toolName: string,
@@ -71,10 +113,11 @@ export async function dispatchComputerUseMcpTool(
   if (!tool) {
     return { success: false, error: `Unknown MCP tool: ${toolName}`, errorCode: "unknown_tool" }
   }
-  for (const reqField of tool.required ?? []) {
-    if (args[reqField] === undefined) {
-      return { success: false, error: `Missing required parameter "${reqField}" for ${toolName}`, errorCode: "missing_param" }
-    }
+  const invalid = invalidMcpArgument(tool, args)
+  if (invalid) {
+    return invalid.missing
+      ? { success: false, error: `Missing required parameter "${invalid.field}" for ${toolName}`, errorCode: "missing_param" }
+      : { success: false, error: `Invalid parameter "${invalid.field}" for ${toolName}`, errorCode: "invalid_param" }
   }
   return runner.executeCommand(tool.command, args)
 }
