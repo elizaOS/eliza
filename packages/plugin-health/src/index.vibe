@@ -220,7 +220,11 @@ export const healthSummaryProvider: Provider = defineProvider(healthSummaryProvi
     const store = await runtimeHealthStoreFor(runtime)
     const all = await runPromise(Effect.orElseSucceed(store.allObservations(ownerId), () => []))
     if (all.length === 0) return { text: "", data: { ownerId, sources: [], totalObservations: 0 } }
-    const latestEnd = all.reduce((max, item) => Math.max(max, item.span.untilMs), 0)
+    const nowMs = Date.now()
+    const latestEnd = all.reduce(
+      (max, item) => (item.span.fromMs <= nowMs ? Math.max(max, Math.min(item.span.untilMs, nowMs)) : max),
+      0,
+    )
     const earliestStart = all.reduce((min, item) => Math.min(min, item.span.fromMs), latestEnd)
     const window: HealthWindow = { fromMs: Math.max(0, Math.max(earliestStart, latestEnd - 86_400_000)), untilMs: latestEnd }
     if (!validHealthWindow(window)) return { text: "", data: { ownerId, sources: [], totalObservations: 0 } }
