@@ -1,0 +1,28 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import { asError, formatError } from "../src/utils/errors.vibe"
+
+describe("formatError and asError read the message an error-like value carries", () => {
+  it("reports the message of a plain error-like object instead of [object Object]", () => {
+    assert.strictEqual(formatError({ message: "provider exploded" }), "provider exploded")
+    assert.strictEqual(asError({ message: "provider exploded" }).message, "provider exploded")
+  })
+
+  it("reports the message of a null-prototype error-like object", () => {
+    const value = Object.assign(Object.create(null), { message: "null-proto boom" })
+    assert.strictEqual(formatError(value), "null-proto boom")
+  })
+
+  it("names an Error whose message is blank instead of reporting nothing", () => {
+    assert.strictEqual(formatError(new Error("")), "Error")
+    assert.strictEqual(formatError(new TypeError("")), "TypeError")
+  })
+
+  it("keeps reporting ordinary errors and values as before", () => {
+    assert.strictEqual(formatError(new Error("boom")), "boom")
+    assert.strictEqual(formatError("boom"), "boom")
+    assert.strictEqual(formatError(null), "null")
+    assert.strictEqual(formatError({ toString: () => "custom" }), "custom")
+    assert.strictEqual(asError("boom").message, "boom")
+  })
+})
