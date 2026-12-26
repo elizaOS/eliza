@@ -1,0 +1,11 @@
+// spec/files/scan/drafts.md, "A stored draft decodes to complete, ordered pages"
+import { assert, it } from "@effect/vitest"
+import { field } from "../src/documents/record-field.vibe"
+
+it("a draft field counts only when the record itself holds it", () => {
+  assert.strictEqual(field({}, "toString"), undefined)
+  assert.strictEqual(field({}, "constructor"), undefined)
+  assert.strictEqual(field({ toString: 1 }, "toString"), 1)
+  assert.strictEqual(field({ pages: 2 }, "pages"), 2)
+  assert.strictEqual(field(null, "pages"), undefined)
+})
