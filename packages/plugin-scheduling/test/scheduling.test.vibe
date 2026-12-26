@@ -171,3 +171,43 @@ it.effect(`Persist, compare-and-swap, and validate anchors via makeDatabaseSched
     assert.include(malformedErr.reason, "malformed")
   })
 })
+
+it.effect(`Refuse an anchor write the database cache declines to persist (spec/scheduling/index.md, "A claimed anchor advances its revision without changing task or occurrence")`, effect () => {
+  const cache = new Map<string, unknown>()
+  let declines = true
+  const adapter: ScheduleAnchorCacheAdapter = {
+    async getCaches<T>(keys: string[]) {
+      const out = new Map<string, T>()
+      for (const k of keys) {
+        if (cache.has(k)) out.set(k, cache.get(k) as T)
+      }
+      return out
+    },
+    async setCaches<T>(entries: Array<{ key: string; value: T }>) {
+      if (declines) return false
+      for (const e of entries) cache.set(e.key, e.value)
+      return true
+    },
+    async compareAndSetCache() {
+      return false
+    },
+  }
+
+  const store = makeDatabaseScheduleAnchors(adapter, "sched:declined:")
+  const anchor = {
+    anchorTask: "dossier",
+    anchorRevision: 1,
+    anchorOccurrence: 1,
+    eligible: true,
+    consumed: false,
+  }
+  const declinedErr = try Effect.flip(store.write("dossier", anchor))
+  declines = false
+  try store.write("dossier", anchor)
+  const persisted = try store.read("dossier")
+  try Effect.try(() => {
+    assert.strictEqual(declinedErr._tag, "AnchorStoreUnavailable")
+    assert.include(declinedErr.reason, "Failed to write anchor")
+    assert.deepStrictEqual(persisted, anchor)
+  })
+})
