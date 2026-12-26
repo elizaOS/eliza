@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { ImagePart } from "../src/services/chat-request.schema.ts"
+
+it("An image data url reads however its media type is cased", () => {
+  const decode = Schema.decodeUnknownOption(ImagePart)
+  assert.strictEqual(decode({ type: "image_url", image_url: { url: "data:image/PNG;base64,abcd" } })._tag, "Some")
+  assert.strictEqual(decode({ type: "image_url", image_url: { url: "data:text/plain;base64,abcd" } })._tag, "None")
+})
