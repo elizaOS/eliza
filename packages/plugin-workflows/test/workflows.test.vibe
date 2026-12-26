@@ -383,9 +383,12 @@ it.live('Every workflow request reaches the drafting model, which refuses what t
     const catalog = try rig.client.phoneCatalog()
     const refused = try Effect.flip(rig.client.generatePhone("call Maya at noon", catalog, ["supplied_text"]))
     const drafted = try rig.client.generatePhone("give me a good morning line", catalog, ["supplied_text"])
+    const existing = { version: 1, name: "Big", description: "", trigger: { kind: "manual" }, steps: ["s1", "s2", "s3", "s4"].map((id) => ({ id, kind: "Read", operation: "supplied_text", text: "a".repeat(16000) })) }
+    const fullBody = { prompt: "\u754c".repeat(4000), operations: ["supplied_text"], existing, catalogRevision: catalog.catalogRevision, compilerRevision: catalog.compilerRevision }
     try check(() => assert.deepStrictEqual(
-      [asked.length, refused._tag, JSON.stringify(refused).includes("cannot place phone calls"), drafted.name, drafted.steps.map((step) => step.operation)],
-      [2, "WorkflowResponseInvalid", true, "Greeting", ["supplied_text"]],
+      [asked.length, refused._tag, JSON.stringify(refused).includes("cannot place phone calls"), drafted.name, drafted.steps.map((step) => step.operation),
+        (rig.routes.find((route) => route.path === "/api/workflow/phone/generate")?.maxBodyBytes ?? 0) >= new TextEncoder().encode(JSON.stringify(fullBody)).byteLength],
+      [2, "WorkflowResponseInvalid", true, "Greeting", ["supplied_text"], true],
     ))
   }
 })
