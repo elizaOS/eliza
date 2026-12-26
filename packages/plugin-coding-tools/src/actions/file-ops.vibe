@@ -1064,7 +1064,7 @@ async function listFiles(runtime: IAgentRuntime, message: Memory, ls: FileReques
   if (!root.ok) return root.result
   const listed = await readDirSafely(() => readDirEntriesNode(root.resolved))
   if (!listed.ok) return listed.result
-  const ignorePatterns = (given(ls.ignore) ?? []).map((p) => globToRegExp(p))
+  const ignorePatterns = (given(ls.ignore) ?? []).map((p) => globToRegExp(normalizeGlobPattern(p)))
   const filtered: typeof listed.value = []
   for (let i = 0; i < listed.value.length; i += 8) {
     const batch = await Promise.all(listed.value.slice(i, i + 8).map(async (entry) => {
@@ -1291,7 +1291,7 @@ async function listDeviceFiles(runtime: IAgentRuntime, message: Memory, ls: File
   if (targetPath === undefined) return devicePathRefusal(givenPath)
   const listed = await deviceCall("list", () => device.bridge.list(targetPath))
   if (!listed.ok) return listed.result
-  const ignorePatterns = (given(ls.ignore) ?? []).map((p) => globToRegExp(p))
+  const ignorePatterns = (given(ls.ignore) ?? []).map((p) => globToRegExp(normalizeGlobPattern(p)))
   const entries = listed.value.filter((e) => !isProtectedSegment(e.name) && !ignorePatterns.some((rx) => rx.test(e.name)))
   const raw = entries.map((e) => (e.type === "directory" ? `${e.name}/` : e.name)).sort().join("\n")
   const bounded = truncateHeadWithFooter(raw || "(empty)")
