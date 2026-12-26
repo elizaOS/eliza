@@ -3,9 +3,11 @@ import { thrown } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
 import {
   CAPABILITY_RISK_LEVELS,
+  CAPABILITY_UNAVAILABLE_CODES,
   type CapabilityPolicyDenialCode,
   type CapabilityRiskLevel,
   type CapabilityUnavailableCode,
+  CONNECTED_ACCOUNT_MODES,
   CONNECTED_ACCOUNT_STATUSES,
   type ConnectedAccount,
   type ConnectedAccountMode,
@@ -84,6 +86,10 @@ function invalidSelectionInput(
   })
 }
 
+function isNonBlankString(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0
+}
+
 function isUnitCostMicros(value: number): boolean {
   return Number.isSafeInteger(value) && value >= 0
 }
@@ -99,6 +105,16 @@ effect function validateSelectionFacts(
     throw invalidSelectionInput("Account selection policy maxRiskLevel is invalid.", {
       maxRiskLevel: policy.maxRiskLevel,
     })
+  }
+  if (policy.allowedModes !== null) {
+    for (const mode of policy.allowedModes) {
+      if (!CONNECTED_ACCOUNT_MODES.includes(mode)) {
+        throw invalidSelectionInput(
+          "Account selection policy allowedModes contains an unknown mode.",
+          { mode },
+        )
+      }
+    }
   }
   if (
     policy.maxUnitCostMicros !== null
@@ -124,6 +140,23 @@ effect function validateSelectionFacts(
     }
   }
   for (const account of accounts) {
+    if (!isNonBlankString(account.accountId)) {
+      throw invalidSelectionInput("Connected account accountId must be non-empty.", {
+        accountId: account.accountId,
+      })
+    }
+    if (!isNonBlankString(account.providerId)) {
+      throw invalidSelectionInput("Connected account providerId must be non-empty.", {
+        accountId: account.accountId,
+        providerId: account.providerId,
+      })
+    }
+    if (!CONNECTED_ACCOUNT_MODES.includes(account.mode)) {
+      throw invalidSelectionInput("Connected account has an unknown mode.", {
+        accountId: account.accountId,
+        mode: account.mode,
+      })
+    }
     if (!CONNECTED_ACCOUNT_STATUSES.includes(account.status)) {
       throw invalidSelectionInput("Connected account has an unknown status.", {
         accountId: account.accountId,
@@ -145,14 +178,44 @@ effect function validateSelectionFacts(
         { accountId: account.accountId, lastUsedAt: account.lastUsedAt },
       )
     }
-    const capabilityIds = new Set(
-      account.capabilities.map((entry) => entry.capabilityId),
-    )
-    if (capabilityIds.size !== account.capabilities.length) {
-      throw invalidSelectionInput(
-        "Connected account has a duplicate capability grant.",
-        { accountId: account.accountId },
-      )
+    const capabilityIds = new Set<string>()
+    for (const capability of account.capabilities) {
+      if (!isNonBlankString(capability.capabilityId)) {
+        throw invalidSelectionInput(
+          "Connected account capabilityId must be non-empty.",
+          { accountId: account.accountId, capabilityId: capability.capabilityId },
+        )
+      }
+      if (!CAPABILITY_RISK_LEVELS.includes(capability.riskLevel)) {
+        throw invalidSelectionInput(
+          "Connected account capability riskLevel is invalid.",
+          {
+            accountId: account.accountId,
+            capabilityId: capability.capabilityId,
+            riskLevel: capability.riskLevel,
+          },
+        )
+      }
+      if (
+        capability.status !== "available"
+        && !CAPABILITY_UNAVAILABLE_CODES.includes(capability.status)
+      ) {
+        throw invalidSelectionInput(
+          "Connected account capability status is invalid.",
+          {
+            accountId: account.accountId,
+            capabilityId: capability.capabilityId,
+            status: capability.status,
+          },
+        )
+      }
+      if (capabilityIds.has(capability.capabilityId)) {
+        throw invalidSelectionInput(
+          "Connected account has a duplicate capability grant.",
+          { accountId: account.accountId },
+        )
+      }
+      capabilityIds.add(capability.capabilityId)
     }
   }
 }
@@ -264,10 +327,19 @@ effect function selectConnectedAccount(
   policy: AccountSelectionPolicy,
   signals: readonly AccountSelectionSignal[],
 ): AccountSelectionResult!ElizaError {
-  if (intent.capabilityId.trim().length === 0) {
+  if (!isNonBlankString(intent.capabilityId)) {
     throw invalidSelectionInput(
       "Account selection intent capabilityId must be non-empty.",
       {},
+    )
+  }
+  if (
+    intent.requestedAccountId !== null
+    && !isNonBlankString(intent.requestedAccountId)
+  ) {
+    throw invalidSelectionInput(
+      "Account selection intent requestedAccountId must be non-empty when provided.",
+      { requestedAccountId: intent.requestedAccountId },
     )
   }
   if (!CAPABILITY_RISK_LEVELS.includes(intent.riskLevel)) {

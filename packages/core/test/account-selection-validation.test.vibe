@@ -1,0 +1,219 @@
+// spec/core/capabilityRouting.md, "A request uses only a connected account the agent holds"
+import { assert, it } from "@effect/vitest"
+import {
+  type AccountSelectionIntent,
+  type AccountSelectionPolicy,
+  type AccountSelectionSignal,
+  selectConnectedAccountOrThrow,
+} from "../src/capabilities/account-selection.vibe"
+import { ElizaError } from "../src/errors.vibe"
+import {
+  PROVIDER_INTEGRATION_CONTRACT_VERSION,
+  type ConnectedAccount,
+} from "../src/types/provider-integrations.vibe"
+
+function makePolicy(
+  overrides: Partial<AccountSelectionPolicy> = {},
+): AccountSelectionPolicy {
+  return {
+    allowedModes: null,
+    allowedProviderIds: null,
+    blockedAccountIds: [],
+    maxRiskLevel: "R3",
+    preferredRegion: null,
+    maxUnitCostMicros: null,
+    ...overrides,
+  }
+}
+
+function makeAccount(
+  overrides: Partial<ConnectedAccount> = {},
+): ConnectedAccount {
+  return {
+    contractVersion: PROVIDER_INTEGRATION_CONTRACT_VERSION,
+    accountId: "acct-1",
+    providerId: "prov-1",
+    mode: "cloud",
+    status: "connected",
+    displayName: "Primary",
+    capabilities: [
+      {
+        capabilityId: "cap.send",
+        riskLevel: "R1",
+        status: "available",
+      },
+    ],
+    lastUsedAt: null,
+    ...overrides,
+  }
+}
+
+function makeSignal(
+  overrides: Partial<AccountSelectionSignal> = {},
+): AccountSelectionSignal {
+  return {
+    accountId: "acct-1",
+    healthy: true,
+    region: "us-east",
+    unitCostMicros: 100,
+    ...overrides,
+  }
+}
+
+function makeIntent(
+  overrides: Partial<AccountSelectionIntent> = {},
+): AccountSelectionIntent {
+  return {
+    capabilityId: "cap.send",
+    riskLevel: "R3",
+    requestedAccountId: null,
+    ...overrides,
+  }
+}
+
+function expectInvalidInput(fn: () => unknown, pattern: RegExp, label: string): void {
+  let caught: unknown
+  try {
+    fn()
+  } catch (err) {
+    caught = err
+  }
+  assert.instanceOf(caught, ElizaError, `${label}: expected ElizaError`)
+  assert.strictEqual(
+    (caught as ElizaError).code,
+    "INVALID_ACCOUNT_SELECTION_INPUT",
+    `${label}: expected INVALID_ACCOUNT_SELECTION_INPUT`,
+  )
+  assert.match((caught as ElizaError).message, pattern, `${label}: message mismatch`)
+}
+
+it("fails closed instead of bypassing risk checks when a capability has an invalid riskLevel", () => {
+  const account = makeAccount({
+    capabilities: [
+      {
+        capabilityId: "cap.send",
+        riskLevel: "R9" as never,
+        status: "available",
+      },
+    ],
+  })
+  expectInvalidInput(
+    () =>
+      selectConnectedAccountOrThrow(
+        makeIntent({ riskLevel: "R3" }),
+        [account],
+        makePolicy(),
+        [makeSignal()],
+      ),
+    /riskLevel/i,
+    "invalid capability riskLevel",
+  )
+})
+
+it("rejects unknown capability status values instead of returning undefined retryable or corrupting precedence", () => {
+  const account = makeAccount({
+    capabilities: [
+      {
+        capabilityId: "cap.send",
+        riskLevel: "R3",
+        status: "bogus_status" as never,
+      },
+    ],
+  })
+  expectInvalidInput(
+    () =>
+      selectConnectedAccountOrThrow(
+        makeIntent(),
+        [account],
+        makePolicy(),
+        [makeSignal()],
+      ),
+    /status/i,
+    "unknown capability status",
+  )
+})
+
+it("rejects unknown account modes and unknown policy.allowedModes entries", () => {
+  const badModeAccount = makeAccount({
+    mode: "invalid-mode" as never,
+  })
+  expectInvalidInput(
+    () =>
+      selectConnectedAccountOrThrow(
+        makeIntent({ riskLevel: "R1" }),
+        [badModeAccount],
+        makePolicy(),
+        [makeSignal()],
+      ),
+    /mode/i,
+    "unknown account mode",
+  )
+
+  expectInvalidInput(
+    () =>
+      selectConnectedAccountOrThrow(
+        makeIntent({ riskLevel: "R1" }),
+        [makeAccount()],
+        makePolicy({ allowedModes: ["invalid-mode" as never] }),
+        [makeSignal()],
+      ),
+    /allowedModes/i,
+    "unknown policy allowedModes",
+  )
+})
+
+it("rejects blank or whitespace-only accountId, providerId, capabilityId, and requestedAccountId", () => {
+  expectInvalidInput(
+    () =>
+      selectConnectedAccountOrThrow(
+        makeIntent({ riskLevel: "R1", requestedAccountId: "   " }),
+        [makeAccount()],
+        makePolicy(),
+        [makeSignal()],
+      ),
+    /requestedAccountId/i,
+    "blank requestedAccountId",
+  )
+
+  expectInvalidInput(
+    () =>
+      selectConnectedAccountOrThrow(
+        makeIntent({ riskLevel: "R1" }),
+        [makeAccount({ accountId: "  " })],
+        makePolicy(),
+        [makeSignal({ accountId: "  " })],
+      ),
+    /accountId/i,
+    "blank accountId",
+  )
+
+  expectInvalidInput(
+    () =>
+      selectConnectedAccountOrThrow(
+        makeIntent({ riskLevel: "R1" }),
+        [makeAccount({ providerId: " " })],
+        makePolicy(),
+        [makeSignal()],
+      ),
+    /providerId/i,
+    "blank providerId",
+  )
+
+  expectInvalidInput(
+    () =>
+      selectConnectedAccountOrThrow(
+        makeIntent({ riskLevel: "R1" }),
+        [
+          makeAccount({
+            capabilities: [
+              { capabilityId: "  ", riskLevel: "R1", status: "available" },
+            ],
+          }),
+        ],
+        makePolicy(),
+        [makeSignal()],
+      ),
+    /capabilityId/i,
+    "blank capabilityId",
+  )
+})
