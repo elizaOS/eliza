@@ -237,6 +237,31 @@ describe("Health connectors, interval summaries, and screen-time classification 
     })
   })
 
+  it.effect("Stores no observation or screen event that does not belong to the owner or has no valid window (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
+    const store = try runtimeHealthStore(createMemoryHealthCache())
+    const addedObservations = try store.addObservations(ownerId, [
+      { subjectId: ownerId, sourceId: "watch", kind: "SleepInterval", span: { fromMs: 1000, untilMs: 2000 } },
+      { subjectId: otherId, sourceId: "watch", kind: "SleepInterval", span: { fromMs: 1000, untilMs: 9000 } },
+      { subjectId: ownerId, sourceId: "   ", kind: "SleepInterval", span: { fromMs: 2000, untilMs: 3000 } },
+      { subjectId: ownerId, sourceId: "watch", kind: "SleepInterval", span: { fromMs: 4000, untilMs: 4000 } },
+      { subjectId: ownerId, sourceId: "watch", kind: "SleepInterval", span: { fromMs: 5000, untilMs: Number.POSITIVE_INFINITY } },
+    ])
+    const addedScreenEvents = try store.addScreenEvents(ownerId, [
+      { subjectId: ownerId, sourceId: "phone", fromMs: 1000, untilMs: 2000, foreground: true },
+      { subjectId: otherId, sourceId: "phone", fromMs: 1000, untilMs: 9000, foreground: true },
+      { subjectId: ownerId, sourceId: "", fromMs: 2000, untilMs: 3000, foreground: true },
+      { subjectId: ownerId, sourceId: "phone", fromMs: 3000, untilMs: 3000, foreground: true },
+    ])
+    const all = try store.allObservations(ownerId)
+    const events = try store.screenEvents(ownerId)
+    try Effect.try(() => {
+      assert.strictEqual(addedObservations, 1)
+      assert.strictEqual(addedScreenEvents, 2)
+      assert.deepStrictEqual(all.map((item) => item.subjectId), [ownerId])
+      assert.deepStrictEqual(events.map((event) => event.subjectId), [ownerId, ownerId])
+    })
+  }))
+
   it.effect("Classifies platform lock, screen-blank, inactivity placeholders, and unconfirmed signals as non-active use (spec/health/index.md, \"An inactivity signal does not count as active use\")", () => effect {
     const window = { fromMs: 1000, untilMs: 10_000 }
     const classified = {

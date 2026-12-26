@@ -521,20 +521,31 @@ export effect function runtimeHealthStore(cache: HealthCache): RuntimeHealthStor
   }
 
   effect function appendObservations(ownerId: string, items: readonly HealthObservation[]): number!HealthReadFailed {
-    if (ownerId === "" || items.length === 0) return 0
+    const eligible = items.filter((item) =>
+      item.subjectId === ownerId
+      && item.sourceId.trim() !== ""
+      && Number.isSafeInteger(item.span.fromMs)
+      && Number.isSafeInteger(item.span.untilMs)
+      && validHealthWindow(item.span))
+    if (ownerId === "" || eligible.length === 0) return 0
     return try serialize(effect {
       const existing = try readObservations(ownerId)
-      const merged = deduplicateObservations([...existing, ...items])
+      const merged = deduplicateObservations([...existing, ...eligible])
       try writeObservations(ownerId, merged)
       return merged.length - existing.length
     })
   }
 
   effect function appendScreenEvents(ownerId: string, events: readonly RecordedScreenEvent[]): number!HealthReadFailed {
-    if (ownerId === "" || events.length === 0) return 0
+    const eligible = events.filter((event) =>
+      event.subjectId === ownerId
+      && Number.isSafeInteger(event.fromMs)
+      && Number.isSafeInteger(event.untilMs)
+      && validHealthWindow({ fromMs: event.fromMs, untilMs: event.untilMs }))
+    if (ownerId === "" || eligible.length === 0) return 0
     return try serialize(effect {
       const existing = try readScreenEvents(ownerId)
-      const merged = deduplicateScreenEvents([...existing, ...events])
+      const merged = deduplicateScreenEvents([...existing, ...eligible])
       try writeScreenEvents(ownerId, merged)
       return merged.length - existing.length
     })
@@ -557,8 +568,9 @@ export effect function runtimeHealthStore(cache: HealthCache): RuntimeHealthStor
     addScreenEvents: appendScreenEvents,
     ingest: (ownerId, provider, payload) => effect {
       const batch = try decodeHealthConnectorPayload(ownerId, provider, payload)
-      const ingestedObservations = try appendObservations(ownerId, batch.observations)
-      const ingestedScreenEvents = try appendScreenEvents(ownerId, batch.screenEvents)
+      const subjectId = ownerId.trim()
+      const ingestedObservations = try appendObservations(subjectId, batch.observations)
+      const ingestedScreenEvents = try appendScreenEvents(subjectId, batch.screenEvents)
       const byKind = {
         SleepInterval: batch.observations.filter((item) => item.kind === "SleepInterval").length,
         ScreenInterval: batch.observations.filter((item) => item.kind === "ScreenInterval").length,
