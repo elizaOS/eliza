@@ -1,0 +1,35 @@
+import { assert, describe, it } from "@effect/vitest"
+import { mobileSignalsMachine, observeMobileSignals } from "../src/index.vibe"
+
+describe("observeMobileSignals health warnings gate", () => {
+  it.effect("publishes no health signal carrying warnings under the screen-time grant alone", effect () => {
+    const seen: string[] = []
+    const grants = { deviceAllowed: true, screenTimeAllowed: true, healthAllowed: false, protectedDataAvailable: true }
+    let listener: ((signal: unknown) => void) | undefined
+    const port = {
+      startMonitoring: async () => ({ enabled: true, supported: true, platform: "ios", snapshot: null, healthSnapshot: null }),
+      stopMonitoring: async () => ({ stopped: true }),
+      addListener: async (_name: string, fn: (signal: unknown) => void) => {
+        listener = fn
+        return { remove: async () => { listener = undefined } }
+      },
+    }
+    const signal = {
+      source: "mobile_health", state: "idle",
+      screenTime: { reportAvailable: true, coarseSummaryAvailable: false },
+      permissions: { sleep: false, biometrics: false },
+      sleep: { available: false, isSleeping: false, asleepAt: null, awakeAt: null, durationMinutes: null, stage: null },
+      biometrics: { sampleAt: null, heartRateBpm: null, restingHeartRateBpm: null, heartRateVariabilityMs: null, respiratoryRate: null, bloodOxygenPercent: null },
+      warnings: ["heart rate unavailable"],
+      metadata: {},
+    }
+    provide mobileSignalsMachine() {
+      try Effect.scoped(effect {
+        try observeMobileSignals(() => grants as never, (_signal, kind) => { seen.push(kind) }, { emitInitial: false }, port as never)
+        listener?.(signal)
+        listener?.({ ...signal, warnings: [] })
+      })
+    }
+    try Effect.try(() => assert.deepStrictEqual(seen, ["ScreenTimeSignal"]))
+  })
+})
