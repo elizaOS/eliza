@@ -1,0 +1,16 @@
+import { assert, describe, it } from "@effect/vitest"
+import { normalizeControlPath, resolveFormDefinition } from "../src/definition.vibe"
+
+describe("normalizeControlPath invisible segment", () => {
+  it.effect("names a form field by the path its invisible characters hide", effect () => {
+    const path = try normalizeControlPath(["contact", "em\u200bail\u2066\u2069\u206a\ufe0f"])
+    const definition = try resolveFormDefinition({
+      formId: "intake",
+      controls: [{ name: "contact", children: [{ name: "email" }] }, { name: "receipt", dependsOn: ["contact.email"] }],
+    })
+    try Effect.try(() => {
+      assert.strictEqual(path, "contact.email")
+      assert.deepStrictEqual(definition.fields[1]?.dependsOn, ["contact.email"])
+    })
+  })
+})
