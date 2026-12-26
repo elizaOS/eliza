@@ -1,0 +1,126 @@
+// spec/nativeLocation/index.md, "A watch reports under the identifier it acquired until that watch is cleared"; spec/nativeLocation/index.md, "An active watch keeps its identity until cleared"
+import { assert, it } from "@effect/vitest"
+import {
+  LocationWatchRefused,
+  clearLocationWatch,
+  currentLocationWatch,
+  locationWatchMachine,
+  registerLocationWatch,
+  watchDeviceLocation,
+  type LocationClient,
+  type LocationResult,
+} from "../src/index.vibe"
+import { locationWatchWordsValid, readLocationWatchWord } from "../src/identifier-words.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+function makeFakeLocationClient(watchId: string) {
+  let listener: ((location: LocationResult) => void) | undefined
+  const clearedIds: string[] = []
+  const client: LocationClient = {
+    async checkPermissions() {
+      return { location: "granted", accuracy: "precise" }
+    },
+    async requestPermissions() {
+      return { location: "granted", accuracy: "precise" }
+    },
+    async getCurrentPosition() {
+      return { kind: "unavailable" }
+    },
+    async watchPosition() {
+      return { watchId }
+    },
+    async clearWatch(options) {
+      clearedIds.push(options.watchId)
+    },
+    async onLocation(fn) {
+      listener = fn
+      return {
+        remove: async () => {
+          listener = undefined
+        },
+      }
+    },
+    async onError() {
+      return { remove: async () => undefined }
+    },
+  }
+  return {
+    client,
+    emitFix: (result: LocationResult) => listener?.(result),
+    getClearedIds: () => clearedIds,
+  }
+}
+
+it.effect('Watch identifier words read exact-literal only (spec/nativeLocation/index.md, "An active watch keeps its identity until cleared")', effect () => {
+  // Shipped spellings read exactly, case and interior spelling preserved.
+  try equal(readLocationWatchWord("watch-1", 128), "watch-1")
+  try equal(readLocationWatchWord("watch-sf", 128), "watch-sf")
+  try equal(readLocationWatchWord("watch-first", 128), "watch-first")
+  try equal(readLocationWatchWord("Watch-1", 128), "Watch-1")
+  try equal(locationWatchWordsValid([["watch-1", 128], [undefined, 128]]), true)
+  try equal(locationWatchWordsValid([[" watch-1", 128]]), false)
+
+  // Padded, blank and respelled words are refused, never cleaned.
+  for (const word of [" watch-1", "watch-1 ", "\twatch-1", "", " ", "watch-1\u200b", "\u00a0watch-1", "watch\u00a01", "watch-1\u202e", "watch-1\u0085", "\ufeffwatch-1", "watch 1"]) {
+    try equal(readLocationWatchWord(word, 128), undefined)
+  }
+  try equal(readLocationWatchWord("x".repeat(129), 128), undefined)
+  try equal(readLocationWatchWord(42, 128), undefined)
+})
+
+it.effect('Clean watch words register, publish and clear; respelled words refuse before the watch machine (spec/nativeLocation/index.md, "A watch reports under the identifier it acquired until that watch is cleared")', effect () => {
+  const nowMs = try Clock.currentTimeMillis
+  const clean = makeFakeLocationClient("watch-sf")
+  const respelled = makeFakeLocationClient("watch-sf\u200b")
+  const published: number[] = []
+
+  provide locationWatchMachine() {
+    // A watch word respelled the same way at registration and clear
+    // names no watch this package granted, however equal the two are.
+    const badRegister = registerLocationWatch("watch-sf\u200b", "PreciseLocation") catch (error) => error instanceof LocationWatchRefused ? "refused" : "unexpected"
+    const badClear = clearLocationWatch(" watch-sf") catch (error) => error instanceof LocationWatchRefused ? "refused" : "unexpected"
+
+    // A respelled word handed back by the client refuses registration
+    // and the acquired native watch is cleared instead of leaking.
+    const badWatch = Effect.scoped(watchDeviceLocation(respelled.client, () => undefined)) catch (error) => error instanceof LocationWatchRefused ? "refused" : "unexpected"
+    const afterBad = try currentLocationWatch()
+
+    let activeWatchId = ""
+    try Effect.scoped(effect {
+      const handle = try watchDeviceLocation(clean.client, (res) => {
+        published.push(res.coords.latitude)
+      }, { maxAge: 1000 })
+      activeWatchId = handle.watchId
+      clean.emitFix({
+        coords: { latitude: 37.77, longitude: -122.41, accuracy: 5, timestamp: nowMs },
+        cached: false,
+      })
+    })
+    const afterClose = try currentLocationWatch()
+
+    try equal({
+      badRegister,
+      badClear,
+      badWatch,
+      afterBadWatching: afterBad.watching,
+      respelledClearedIds: respelled.getClearedIds(),
+      activeWatchId,
+      published,
+      afterWatching: afterClose.watching,
+      afterWatchId: afterClose.watchId,
+      cleanClearedIds: clean.getClearedIds(),
+    }, {
+      badRegister: "refused",
+      badClear: "refused",
+      badWatch: "refused",
+      afterBadWatching: false,
+      respelledClearedIds: ["watch-sf\u200b"],
+      activeWatchId: "watch-sf",
+      published: [37.77],
+      afterWatching: false,
+      afterWatchId: "watch-sf",
+      cleanClearedIds: ["watch-sf"],
+    })
+  }
+})

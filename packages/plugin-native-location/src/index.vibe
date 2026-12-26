@@ -17,6 +17,7 @@ import {
   type LocationGrant,
   type LocationWatch,
 } from "../gen/nativeLocation.effect.vibe"
+import { locationWatchWordsValid, readLocationWatchWord } from "./identifier-words.vibe"
 
 export { locationClient, locationPlugin } from "@elizaos/os-bridges"
 export type {
@@ -35,11 +36,18 @@ export type {
   WatchLocationOptions,
 } from "@elizaos/os-bridges"
 export type { LocationFix, LocationWatch } from "../gen/nativeLocation.effect.vibe"
+export { locationWatchWordsValid, readLocationWatchWord }
 
 export error NativeLocationRejected
 export error LocationWatchRefused { reason: string }
 
 export const locationWatchMachine = machine
+
+const WATCH_WORD_LIMIT = 128
+
+function watchWordsValid(...watchIds: readonly (string | undefined)[]): boolean {
+  return locationWatchWordsValid(watchIds.map((watchId) => [watchId, WATCH_WORD_LIMIT] as const))
+}
 
 function toSpecGrant(access: ReturnType<typeof accessOf>): LocationGrant {
   return access === "PreciseAccess"
@@ -65,6 +73,9 @@ export effect function currentLocationWatch() {
 }
 
 export effect function registerLocationWatch(watchId: string, grant: LocationGrant) {
+  if (!watchWordsValid(watchId)) {
+    throw new LocationWatchRefused({ reason: `Cannot register location watch "${watchId}" with grant ${grant}.` })
+  }
   const watch = try Machine
   return watch.send({ type: "registerWatch", watchId, grant }) catch effect () => {
     throw new LocationWatchRefused({ reason: `Cannot register location watch "${watchId}" with grant ${grant}.` })
@@ -72,6 +83,9 @@ export effect function registerLocationWatch(watchId: string, grant: LocationGra
 }
 
 export effect function clearLocationWatch(watchId: string) {
+  if (!watchWordsValid(watchId)) {
+    throw new LocationWatchRefused({ reason: `Cannot clear location watch "${watchId}".` })
+  }
   const watch = try Machine
   return watch.send({ type: "clearWatch", watchId }) catch effect () => {
     throw new LocationWatchRefused({ reason: `Cannot clear location watch "${watchId}".` })
@@ -139,7 +153,7 @@ export effect function watchDeviceLocation(
       const current = runSync(watch.get())
       const nowMs = runSync(Clock.currentTimeMillis)
       const fix = toSpecFix(update.coords, update.cached)
-      if (!mayPublishWatch(current, watchId, grant)) return
+      if (!watchWordsValid(current.watchId, watchId) || !mayPublishWatch(current, watchId, grant)) return
       if (!Number.isSafeInteger(fix.latitudeMillionths) || !Number.isSafeInteger(fix.longitudeMillionths) ||
           !Number.isSafeInteger(fix.accuracyMm) || !Number.isSafeInteger(fix.measuredAtMs) ||
           !Number.isSafeInteger(maxAgeMs) || !mayUseLocation(grant, fix, nowMs, maxAgeMs)) return

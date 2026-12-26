@@ -1,0 +1,35 @@
+// spec/nativeLocation/index.md, "A watch reports under the identifier it acquired until that watch is cleared"; spec/nativeLocation/index.md, "An active watch keeps its identity until cleared"
+//
+// One shared reader for the watch identifier word every native-location
+// site binds: the word a caller registers, the word a caller clears,
+// the word the client hands back when a watch is acquired, and the
+// word the active watch reports under while fixes publish. The word
+// is matched exactly wherever it is compared (active watch against
+// acquired watch) and issued clean by its producers (shipped
+// spellings: "watch-1", "watch-sf", "watch-first"), while each site
+// only asked for plain equality, so a padded, blank or respelled
+// word (zero-width, NBSP, bidi or control characters) respelled the
+// same way on both sides of a comparison was registered, cleared and
+// published under as an identity that names a different watch — or
+// none — and another layer might strip it into the clean word. Case
+// and interior spelling are preserved and nothing folds or trims the
+// watch word: naming the watch a registration, clear or publication
+// acts on is granting, so its word reads exact-literal only, and a
+// refused word is refused rather than cleaned into the clean word.
+// Access, grant, kind and source words keep their own handling.
+// eslint-disable-next-line no-control-regex -- Watch identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readLocationWatchWord(value: unknown, limit: number): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value === "" || value.length > limit || refusedIdentifierCharacter.test(value)) return undefined
+  return value
+}
+
+export function locationWatchWordsValid(
+  identifiers: readonly (readonly [string | undefined, number])[],
+): boolean {
+  return identifiers.every(
+    ([value, limit]) => value === undefined || readLocationWatchWord(value, limit) === value,
+  )
+}
