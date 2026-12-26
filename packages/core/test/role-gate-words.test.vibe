@@ -1,0 +1,173 @@
+// spec/core/roles.md, "Gate role names map USER to MEMBER and rank unknown names zero"; spec/core/authorization.md, "Role gates combine exclusions, minimum rank and all required memberships"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  CANONICAL_ROLE_RANK,
+  hasAtLeastRole,
+  isAdminRank,
+  normalizeGateRole,
+  ROLE_RANK,
+  roleRank,
+  satisfiesRoleGate,
+} from "../src/access-control/role-primitives.vibe"
+import { readGateRoleWord } from "../src/access-control/role-gate-words.vibe"
+
+const asGate = (value: unknown) => value as never
+const asRoles = (value: unknown) => value as never
+
+describe("role gate words", () => {
+  it("reads clean gates exactly as before", () => {
+    assert.strictEqual(satisfiesRoleGate(["ADMIN"], { roles: ["ADMIN"] }), true)
+    assert.strictEqual(satisfiesRoleGate(["GUEST"], { roles: ["ADMIN"] }), false)
+    assert.strictEqual(satisfiesRoleGate([], undefined), true)
+    assert.strictEqual(satisfiesRoleGate(["USER"], { minRole: "MEMBER" }), true)
+    assert.strictEqual(satisfiesRoleGate(["MEMBER"], { roles: ["USER"] }), true)
+    assert.strictEqual(
+      satisfiesRoleGate(["ADMIN", "AUDITOR" as never], {
+        allOf: ["ADMIN", "AUDITOR" as never],
+        noneOf: ["GUEST"],
+        anyOf: ["OWNER", "ADMIN"],
+        minRole: "MEMBER",
+      }),
+      true,
+    )
+    assert.strictEqual(satisfiesRoleGate(["ADMIN"], { noneOf: ["ADMIN"] }), false)
+    assert.strictEqual(satisfiesRoleGate([], { minRole: "NONE" }), true)
+    assert.strictEqual(satisfiesRoleGate([], {}), true)
+    assert.strictEqual(hasAtLeastRole("admin", "ADMIN"), true)
+    assert.strictEqual(isAdminRank("OWNER"), true)
+    assert.strictEqual(isAdminRank("GUEST"), false)
+    assert.strictEqual(roleRank(" user "), 2)
+    assert.strictEqual(normalizeGateRole(" user "), "MEMBER")
+  })
+
+  it("keeps custom and blank names as rank-zero members", () => {
+    assert.strictEqual(readGateRoleWord(" auditor "), "AUDITOR")
+    assert.strictEqual(readGateRoleWord("  "), "")
+    assert.strictEqual(roleRank("AUDITOR" as never), 0)
+    assert.strictEqual(
+      satisfiesRoleGate(["" as never], { allOf: ["" as never] }),
+      true,
+    )
+    assert.strictEqual(satisfiesRoleGate([], { minRole: "" as never }), true)
+  })
+
+  it("never ranks a respelled name as the name it resembles", () => {
+    assert.strictEqual(roleRank("AD\u200bMIN" as never), 0)
+    assert.strictEqual(
+      satisfiesRoleGate(["AD\u200bMIN" as never], { roles: ["ADMIN"] }),
+      false,
+    )
+    assert.strictEqual(hasAtLeastRole(" admin", "ADMIN"), false)
+  })
+
+  it("names no role by stringification", () => {
+    assert.strictEqual(readGateRoleWord(["ADMIN"]), undefined)
+    assert.strictEqual(readGateRoleWord({ toString: () => "ADMIN" }), undefined)
+    assert.strictEqual(readGateRoleWord(123), undefined)
+    assert.strictEqual(
+      satisfiesRoleGate(asRoles([["ADMIN"]]), { roles: ["ADMIN"] }),
+      false,
+    )
+    assert.strictEqual(
+      satisfiesRoleGate(asRoles([{ toString: () => "ADMIN" }]), {
+        roles: ["ADMIN"],
+      }),
+      false,
+    )
+    assert.strictEqual(hasAtLeastRole(123 as never, "ADMIN"), false)
+    assert.strictEqual(hasAtLeastRole(null, "NONE"), true)
+  })
+
+  it("denies a present gate that cannot be read", () => {
+    assert.strictEqual(satisfiesRoleGate(["GUEST"], asGate("ADMIN")), false)
+    assert.strictEqual(satisfiesRoleGate(["GUEST"], asGate(42)), false)
+    assert.strictEqual(satisfiesRoleGate(["GUEST"], asGate(["ADMIN"])), false)
+    assert.strictEqual(
+      satisfiesRoleGate(["ADMIN"], asGate(Object.create({ roles: ["ADMIN"] }))),
+      false,
+    )
+    assert.strictEqual(
+      satisfiesRoleGate(["GUEST"], asGate(Object.create({ minRole: "ADMIN" }))),
+      false,
+    )
+    assert.strictEqual(
+      satisfiesRoleGate(["ADMIN"], asGate({ roles: "ADMIN" })),
+      false,
+    )
+    assert.strictEqual(
+      satisfiesRoleGate(["GUEST"], asGate({ allOf: [, ,] })),
+      false,
+    )
+    assert.strictEqual(
+      satisfiesRoleGate(["GUEST"], asGate({ minRole: 123 })),
+      false,
+    )
+    assert.strictEqual(
+      satisfiesRoleGate(["ADMIN"], asGate({
+        get roles() {
+          throw new Error("unreadable")
+        },
+      })),
+      false,
+    )
+  })
+
+  it("reads each gate field once", () => {
+    let reads = 0
+    const gate = {
+      get roles() {
+        reads++
+        return reads === 1 ? ["GUEST"] : ["ADMIN"]
+      },
+    }
+    assert.strictEqual(satisfiesRoleGate(["ADMIN"], asGate(gate)), false)
+  })
+
+  it("grants no membership to holes or junk caller entries", () => {
+    assert.strictEqual(
+      satisfiesRoleGate(asRoles([, ,]), { allOf: ["UNDEFINED" as never] }),
+      false,
+    )
+    assert.strictEqual(
+      satisfiesRoleGate(asRoles([null]), { allOf: ["NULL" as never] }),
+      false,
+    )
+    assert.strictEqual(
+      satisfiesRoleGate(asRoles(new Set(["ADMIN"])), { roles: ["ADMIN"] }),
+      false,
+    )
+    assert.strictEqual(
+      satisfiesRoleGate(asRoles([{ toString() { throw new Error("x") } }, "ADMIN"]), {
+        roles: ["ADMIN"],
+      }),
+      true,
+    )
+  })
+
+  it("enforces a padded or lowercased minimum", () => {
+    assert.strictEqual(hasAtLeastRole("GUEST", " admin " as never), false)
+    assert.strictEqual(hasAtLeastRole("ADMIN", " admin " as never), true)
+    assert.strictEqual(
+      satisfiesRoleGate(["GUEST"], { minRole: " admin " as never }),
+      false,
+    )
+  })
+
+  it("freezes the rank tables", () => {
+    assert.strictEqual(Object.isFrozen(ROLE_RANK), true)
+    assert.strictEqual(Object.isFrozen(CANONICAL_ROLE_RANK), true)
+    assert.strictEqual(ROLE_RANK.ADMIN, 3)
+    assert.strictEqual(CANONICAL_ROLE_RANK.MEMBER, 2)
+    assert.strictEqual(CANONICAL_ROLE_RANK.NONE, 0)
+  })
+
+  it("reads no partial prefix of an over-long list", () => {
+    const longGate = { roles: ["ADMIN", ...Array(10_000).fill("GUEST")] }
+    assert.strictEqual(satisfiesRoleGate(["ADMIN"], asGate(longGate)), false)
+    const longCaller = ["ADMIN", ...Array(10_000).fill("GUEST")]
+    assert.strictEqual(
+      satisfiesRoleGate(asRoles(longCaller), { roles: ["ADMIN"] }),
+      false,
+    )
+  })
+})
