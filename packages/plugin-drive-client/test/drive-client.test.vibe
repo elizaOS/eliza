@@ -201,6 +201,32 @@ it.effect(`Drive ID validation, single query escaper, export pairs, SSRF checks,
   assert.isFalse(isPermissionTargetValid({ type: "domain", role: "owner", domain: "b.com" }))
 })
 
+it.effect(`Doc plain text keeps person, date, and rich-link smart chips (${story.workspace})`, effect () => {
+  const doc = {
+    documentId: "doc_1",
+    title: "Meeting",
+    revisionId: "rev_1",
+    tabs: [],
+    raw: {},
+    body: {
+      content: [{
+        paragraph: {
+          elements: [
+            { textRun: { content: "Meet " } },
+            { person: { personId: "p1", personProperties: { name: "Ada Lovelace", email: "ada@example.com" } } },
+            { textRun: { content: " on " } },
+            { dateElement: { dateElementProperties: { displayText: "Dec 18, 2026", timestamp: "2026-12-18T00:00:00Z" } } },
+            { textRun: { content: " about " } },
+            { richLink: { richLinkId: "r1", richLinkProperties: { title: "Q1 Budget", uri: "https://docs.google.com/spreadsheets/d/x" } } },
+            { textRun: { content: ".\n" } },
+          ],
+        },
+      }],
+    },
+  }
+  assert.equal(extractDocPlainText(doc), "Meet Ada Lovelace on Dec 18, 2026 about Q1 Budget.")
+})
+
 it.effect(`managedDriveClient calls aligned /api/v1/eliza/google/drive/* routes, validates inputs, and falls back from 413 export to files.download (${story.exportCap})`, effect () => {
   const calls: Array<{ readonly method: string; readonly path: string; readonly body?: unknown }> = []
   const sampleFile = {
