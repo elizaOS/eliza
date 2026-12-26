@@ -1,0 +1,11 @@
+// spec/cloud/shared/rateLimit.md, "Story: Refuse excess requests with a usable retry time"
+import { assert, it } from "@effect/vitest"
+import { windowKey } from "../src/shared/rate-limit.vibe"
+
+const check = (name: string, subject: string) => ({ subject, rule: { name, limit: 2, windowMs: 60_000 } }) as never
+
+it("rate-limit windows stay apart however the rule name and subject are split", () => {
+  assert.notStrictEqual(windowKey(check("a|b", "c")), windowKey(check("a", "b|c")))
+  assert.strictEqual(windowKey(check("journeyPerIp", "203.0.113.7")), "journeyPerIp|203.0.113.7")
+  assert.strictEqual(windowKey(check("journeyPerIp", "203.0.113.7")), windowKey(check("journeyPerIp", "203.0.113.7")))
+})
