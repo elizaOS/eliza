@@ -430,7 +430,7 @@ export effect function eraseIn(document: NotesDocument, review: NotesTrashErase 
   const kept: TrashedNote[] = []
   const erasedIds = new Set<string>()
   for (const entry of document.trash) {
-    const selected = review === undefined || review.scope === "all" || entry.note.id === review.id
+    const selected = review === undefined || review.scope === "all" || (entry.note.id === review.id && entry.deletedAt === review.deletedAt)
     if (!selected) {
       kept.push(entry)
       continue
