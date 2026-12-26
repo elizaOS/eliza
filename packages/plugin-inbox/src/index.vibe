@@ -147,6 +147,8 @@ export {
 } from "./inbox/unsubscribe.vibe"
 export {
   INBOX_PLATFORMS,
+  readTriageClassification,
+  readTriageUrgency,
   type DeferredInboxDraft,
   type EmailSubscriptionScanResult,
   type EmailSubscriptionScanSummary,

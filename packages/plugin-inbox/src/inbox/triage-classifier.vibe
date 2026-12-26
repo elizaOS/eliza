@@ -2,7 +2,7 @@
 import { ModelType, parseJsonModelArray, parseJsonModelRecord, runWithTrajectoryPurpose, type IAgentRuntime } from "@elizaos/core"
 import { compactMailSnippet } from "@elizaos/plugin-inbox-client"
 import { readableTriageAnswer, type TriageWrapper } from "../../gen/inbox__triage.effect.vibe"
-import type { InboundMessage, InboxTriageConfig, TriageClassification, TriageExample, TriageResult, TriageUrgency } from "./types.vibe"
+import { readTriageClassification, readTriageUrgency, type InboundMessage, type InboxTriageConfig, type TriageExample, type TriageResult } from "./types.vibe"
 
 export error InboxTriageClassificationError { readonly message: string }
 
@@ -12,8 +12,6 @@ export const INBOX_TRIAGE_INSTRUCTIONS = [
   "Return a JSON array of objects in input order with keys: classification, urgency (low|medium|high), confidence (0..1), reasoning, suggestedResponse (optional).",
 ].join("\n")
 
-const VALID_CLASSIFICATIONS = new Set<TriageClassification>(["ignore", "info", "notify", "needs_reply", "urgent"])
-const VALID_URGENCIES = new Set<TriageUrgency>(["low", "medium", "high"])
 const REASONING_OPEN_START = /^<(think|thinking|reasoning|analysis)\b[^>]*>/i
 const REASONING_OPEN_ANY = /<(think|thinking|reasoning|analysis)\b[^>]*>/gi
 
@@ -109,10 +107,10 @@ export effect function parseTriageResults(raw: string, expectedCount: number): T
       throw new InboxTriageClassificationError({ message: "Inbox classification omitted one or more messages." })
     }
     const rec = item as Record<string, unknown>
-    const cls = typeof rec.classification === "string" ? rec.classification.trim().toLowerCase() as TriageClassification : null
-    const urg = typeof rec.urgency === "string" ? rec.urgency.trim().toLowerCase() as TriageUrgency : null
+    const cls = readTriageClassification(rec.classification)
+    const urg = readTriageUrgency(rec.urgency)
     const numConf = typeof rec.confidence === "string" && rec.confidence.trim() !== "" ? Number(rec.confidence.trim()) : rec.confidence
-    if (!cls || !VALID_CLASSIFICATIONS.has(cls) || !urg || !VALID_URGENCIES.has(urg) || typeof numConf !== "number" || !Number.isFinite(numConf) || numConf < 0 || numConf > 1) {
+    if (cls === undefined || urg === undefined || typeof numConf !== "number" || !Number.isFinite(numConf) || numConf < 0 || numConf > 1) {
       throw new InboxTriageClassificationError({ message: "Inbox classification returned invalid structured fields." })
     }
     const rawSuggested = rec.suggestedResponse ?? rec.suggested_response

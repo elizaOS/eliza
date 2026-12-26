@@ -5,6 +5,42 @@ export type TriageClassification = "ignore" | "info" | "notify" | "needs_reply" 
 
 export type TriageUrgency = "low" | "medium" | "high"
 
+const triageClassificationAliases: Readonly<Record<string, TriageClassification>> = {
+  ignore: "ignore", ignored: "ignore", skip: "ignore", dismiss: "ignore",
+  dismissed: "ignore", noise: "ignore",
+  info: "info", informational: "info", information: "info", fyi: "info",
+  foryourinformation: "info",
+  notify: "notify", notification: "notify", alert: "notify", headsup: "notify",
+  needsreply: "needs_reply", reply: "needs_reply", replyneeded: "needs_reply",
+  needsresponse: "needs_reply", respond: "needs_reply", needsanswer: "needs_reply",
+  actionrequired: "needs_reply", action: "needs_reply",
+  urgent: "urgent", important: "urgent", critical: "urgent", asap: "urgent",
+}
+
+const triageUrgencyAliases: Readonly<Record<string, TriageUrgency>> = {
+  low: "low",
+  medium: "medium", med: "medium", moderate: "medium", normal: "medium", mid: "medium",
+  high: "high", elevated: "high", urgent: "high", critical: "high",
+}
+
+function foldTriageWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  return value.normalize("NFKC").replace(/[\u200b-\u200d\ufeff]/g, "")
+    .trim().toLowerCase().replace(/[-_\s']+/g, "")
+}
+
+export function readTriageClassification(value: unknown): TriageClassification | undefined {
+  const folded = foldTriageWord(value)
+  return folded !== undefined && Object.hasOwn(triageClassificationAliases, folded)
+    ? triageClassificationAliases[folded] : undefined
+}
+
+export function readTriageUrgency(value: unknown): TriageUrgency | undefined {
+  const folded = foldTriageWord(value)
+  return folded !== undefined && Object.hasOwn(triageUrgencyAliases, folded)
+    ? triageUrgencyAliases[folded] : undefined
+}
+
 export type OwnerAction = "confirmed" | "reclassified" | "edited_draft" | "ignored"
 
 export const INBOX_PLATFORMS = ["gmail", "slack", "discord", "telegram", "imessage", "whatsapp"] as const
