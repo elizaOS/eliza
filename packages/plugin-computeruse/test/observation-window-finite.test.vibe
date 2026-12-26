@@ -1,0 +1,26 @@
+import { assert, describe, it } from "@effect/vitest"
+import { boundedObservationMaxEntries, boundedObservationMaxImages, ScreenStateStore } from "../src/scene.vibe"
+
+describe("bounded observation window", () => {
+  it("falls back on non-finite entry and image bounds", () => {
+    assert.strictEqual(boundedObservationMaxEntries(undefined, 12), 12)
+    assert.strictEqual(boundedObservationMaxEntries(4.9, 12), 4)
+    assert.strictEqual(boundedObservationMaxEntries(0, 12), 1)
+    assert.strictEqual(boundedObservationMaxEntries(Number.NaN, 12), 12)
+    assert.strictEqual(boundedObservationMaxEntries(Number.POSITIVE_INFINITY, 12), 12)
+    assert.strictEqual(boundedObservationMaxImages(undefined, 3, 12), 3)
+    assert.strictEqual(boundedObservationMaxImages(2.9, 3, 12), 2)
+    assert.strictEqual(boundedObservationMaxImages(99, 3, 12), 12)
+    assert.strictEqual(boundedObservationMaxImages(Number.NaN, 3, 12), 3)
+    assert.strictEqual(boundedObservationMaxImages(Number.POSITIVE_INFINITY, 3, 12), 3)
+  })
+
+  it("keeps the default window for non-finite store options", () => {
+    const fallback = new ScreenStateStore().getObservationWindow()
+    for (const value of [Number.NaN, Number.POSITIVE_INFINITY]) {
+      const window = new ScreenStateStore({ maxEntries: value, maxImages: value }).getObservationWindow()
+      assert.strictEqual(window.maxEntries, fallback.maxEntries)
+      assert.strictEqual(window.maxImages, fallback.maxImages)
+    }
+  })
+})
