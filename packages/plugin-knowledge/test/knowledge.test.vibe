@@ -471,3 +471,29 @@ describe("Knowledge agent action, context provider, and HTTP routes (spec/knowle
     })
   })
 })
+
+describe("Composed and decomposed identities (spec/knowledge/index.md, \"Access follows the document owner, the resolved sharing audience, and the document's removal state\")", () => {
+  it.effect("Finds, reads, searches and pins a document however its identities are composed (spec/knowledge/index.md, \"Access follows the document owner, the resolved sharing audience, and the document's removal state\"; spec/knowledge/index.md, \"Ownership is required for changes to a document or its audience\")", () => effect {
+    const { knowledgeService } = knowledgeRuntime()
+    const ingested = try knowledgeService.ingestDocumentEffect({
+      docId: "cafe\u0301-doc",
+      ownerId: "owner-cafe\u0301",
+      title: "Cafe notes",
+      content: "Architecture notes about distributed consensus.",
+      scope: "SharedDocument",
+      audience: ["viewer-cafe\u0301"],
+    })
+    const detail = try knowledgeService.readDocumentEffect("viewer-caf\u00e9", "caf\u00e9-doc")
+    const listed = try knowledgeService.listDocumentsEffect("viewer-caf\u00e9", true)
+    const hits = try knowledgeService.searchDocumentsEffect("viewer-caf\u00e9", "consensus")
+    const pinned = try knowledgeService.pinDocumentEffect("owner-caf\u00e9", "caf\u00e9-doc", true)
+    try Effect.try(() => {
+      assert.strictEqual(ingested.docId, "caf\u00e9-doc")
+      assert.deepStrictEqual(ingested.doc.audience, ["viewer-caf\u00e9"])
+      assert.strictEqual(detail?.doc.docId, "caf\u00e9-doc")
+      assert.deepStrictEqual(listed.map((doc) => doc.docId), ["caf\u00e9-doc"])
+      assert.strictEqual(hits.length, 1)
+      assert.strictEqual(pinned.lifecycle.pinned, true)
+    })
+  })
+})
