@@ -235,14 +235,37 @@ export effect function calendarDeleteEvent(
   )
 }
 
+const DRIVE_EXPORT_MIME_TYPES: Readonly<Record<string, string>> = {
+  "application/vnd.google-apps.document": "text/plain",
+  "application/vnd.google-apps.spreadsheet": "text/csv",
+  "application/vnd.google-apps.presentation": "text/plain",
+  "application/vnd.google-apps.drawing": "image/svg+xml",
+}
+
 export effect function driveReadFile(
   principal: WorkspacePrincipal,
   fileId: string,
   endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS,
 ) {
   const url = `${endpoints.driveBaseUrl}/drive/v3/files/${encodeURIComponent(fileId)}`
+  const metadata = try authorizedWorkspaceRequest(principal, ["DriveRead"], "drive", (token) =>
+    googleAuthorized(HttpClientRequest.get(url, { urlParams: { fields: "mimeType", supportsAllDrives: "true" } }), token).pipe(HttpClientRequest.acceptJson),
+  )
+  const mimeType = typeof metadata === "object" && metadata !== null && "mimeType" in metadata && typeof metadata.mimeType === "string"
+    ? metadata.mimeType
+    : ""
+  const exportMimeType = DRIVE_EXPORT_MIME_TYPES[mimeType]
+  if (exportMimeType !== undefined) {
+    return try authorizedWorkspaceRequest(principal, ["DriveRead"], "drive", (token) =>
+      googleAuthorized(HttpClientRequest.get(`${url}/export`, { urlParams: { mimeType: exportMimeType, supportsAllDrives: "true" } }), token),
+      true,
+    )
+  }
+  if (mimeType.startsWith("application/vnd.google-apps.")) {
+    throw new GoogleWorkspaceFailure({ source: "drive", status: 400 })
+  }
   return try authorizedWorkspaceRequest(principal, ["DriveRead"], "drive", (token) =>
-    googleAuthorized(HttpClientRequest.get(url, { urlParams: { alt: "media" } }), token),
+    googleAuthorized(HttpClientRequest.get(url, { urlParams: { alt: "media", supportsAllDrives: "true" } }), token),
     true,
   )
 }
