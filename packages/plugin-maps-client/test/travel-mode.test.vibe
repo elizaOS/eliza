@@ -1,0 +1,60 @@
+// spec/maps/navigation.md, "Story: Plan directions and keep me in control of guidance"; spec/maps/routing.md, "A route is planned only in a travel mode Cloud Maps offers, by car when the owner named none"
+import { assert, describe, it } from "@effect/vitest"
+import { readTravelMode, travelModeNames, travelModeWords } from "../src/client/contracts.vibe"
+
+describe("one shared travel-mode reader", () => {
+  it("keeps the canonical spellings reading as themselves", () => {
+    assert.strictEqual(readTravelMode("drive"), "drive")
+    assert.strictEqual(readTravelMode("walk"), "walk")
+    assert.strictEqual(readTravelMode("bicycle"), "bicycle")
+    assert.strictEqual(readTravelMode("transit"), "transit")
+    assert.strictEqual(readTravelMode(" Drive "), "drive")
+    assert.strictEqual(readTravelMode("WALK"), "walk")
+  })
+
+  it("reads the words Maps itself offers and the provider spellings", () => {
+    assert.strictEqual(readTravelMode("driving"), "drive")
+    assert.strictEqual(readTravelMode("walking"), "walk")
+    assert.strictEqual(readTravelMode("cycling"), "bicycle")
+    assert.strictEqual(readTravelMode("bicycling"), "bicycle")
+    assert.strictEqual(readTravelMode("car"), "drive")
+    assert.strictEqual(readTravelMode("automobile"), "drive")
+    assert.strictEqual(readTravelMode("motorcycle"), "drive")
+    assert.strictEqual(readTravelMode("foot"), "walk")
+    assert.strictEqual(readTravelMode("on foot"), "walk")
+    assert.strictEqual(readTravelMode("on-foot"), "walk")
+    assert.strictEqual(readTravelMode("pedestrian"), "walk")
+    assert.strictEqual(readTravelMode("bike"), "bicycle")
+    assert.strictEqual(readTravelMode("public transit"), "transit")
+    assert.strictEqual(readTravelMode("public-transit"), "transit")
+    assert.strictEqual(readTravelMode("publicTransport"), "transit")
+    assert.strictEqual(readTravelMode("public transport"), "transit")
+    assert.strictEqual(readTravelMode("bus"), "transit")
+    assert.strictEqual(readTravelMode("train"), "transit")
+    assert.strictEqual(readTravelMode("subway"), "transit")
+    assert.strictEqual(readTravelMode("Drive"), "drive")
+    assert.strictEqual(readTravelMode("BICYCLE"), "bicycle")
+    assert.strictEqual(readTravelMode("ｄｒｉｖｉｎｇ"), "drive")
+    assert.strictEqual(readTravelMode("walk\u200bing"), "walk")
+  })
+
+  it("leaves a mode Maps does not offer unread", () => {
+    assert.strictEqual(readTravelMode("flying"), undefined)
+    assert.strictEqual(readTravelMode("boat"), undefined)
+    assert.strictEqual(readTravelMode("scooter"), undefined)
+    assert.strictEqual(readTravelMode(""), undefined)
+    assert.strictEqual(readTravelMode("drive walk"), undefined)
+    assert.strictEqual(readTravelMode(42), undefined)
+    assert.strictEqual(readTravelMode(null), undefined)
+    assert.strictEqual(readTravelMode(undefined), undefined)
+  })
+
+  it("names each mode once for every surface", () => {
+    assert.deepStrictEqual(travelModeNames, { drive: "Drive", walk: "Walk", bicycle: "Bicycle", transit: "Transit" })
+    assert.deepStrictEqual(travelModeWords, { drive: "driving", walk: "walking", bicycle: "cycling", transit: "transit" })
+    for (const mode of ["drive", "walk", "bicycle", "transit"] as const) {
+      assert.strictEqual(readTravelMode(travelModeNames[mode]), mode)
+      assert.strictEqual(readTravelMode(travelModeWords[mode]), mode)
+    }
+  })
+})

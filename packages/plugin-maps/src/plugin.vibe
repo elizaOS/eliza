@@ -9,7 +9,7 @@ import {
 import { destinationSource, mapsSavedRemove, removeCourse, type MapsSavedRemoveInput } from "../gen/maps__savedPlaces.effect.vibe"
 import { appendInteractionBlock, ChannelType, defineAction, defineProvider, requireConfirmation, unwrapUserMessageText, type Action, type ActionResult, type ContextDefinition, type Handled, type IAgentRuntime, type Memory, type Refused } from "@elizaos/core"
 import {
-  appendMapsCard, recognizedMapsCards, serializeMapsCard, type MapsCard, type MapsCardPlace, type MapsCardRouteOption, MapsFailure, TravelMode, travelModes, type Coordinate, type Place, type AgentPlaceRef, type DeviceNavigationFailure, type MapsDeviceNavigationStatus,
+  appendMapsCard, readTravelMode, recognizedMapsCards, serializeMapsCard, travelModeWords, type MapsCard, type MapsCardPlace, type MapsCardRouteOption, MapsFailure, TravelMode, travelModes, type Coordinate, type Place, type AgentPlaceRef, type DeviceNavigationFailure, type MapsDeviceNavigationStatus,
 } from "@elizaos/plugin-maps-client"
 import type { MapsDeviceNavigation } from "./relay.vibe"
 import {
@@ -88,8 +88,7 @@ function preparePlaces(operation: PlaceOperation, params: Params): PreparedPlace
 
 function travelModeOf(value: unknown): TravelMode | "invalid" | undefined {
   if (value === undefined) return undefined
-  const normalized = typeof value === "string" ? value.trim().toLowerCase() : undefined
-  return Schema.is(TravelMode)(normalized) ? normalized : "invalid"
+  return readTravelMode(value) ?? "invalid"
 }
 
 function refuseTravelMode(): ActionResult {
@@ -628,7 +627,7 @@ effect function sharePlace(service: MapsService, runtime: IAgentRuntime, message
   return reply(true, said, { state: "shared", place: target, sharedAt }, card)
 }
 
-const modeNames: Readonly<Record<TravelMode, string>> = { drive: "driving", walk: "walking", bicycle: "cycling", transit: "transit" }
+const modeNames: Readonly<Record<TravelMode, string>> = travelModeWords
 
 function listed(items: readonly string[], conjunction: "and" | "or"): string {
   return items.length <= 1 ? items[0] ?? "" : `${items.slice(0, -1).join(", ")} ${conjunction} ${items.at(-1) ?? ""}`

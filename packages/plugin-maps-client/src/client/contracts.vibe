@@ -29,6 +29,35 @@ export const travelModes = ["drive", "walk", "bicycle", "transit"] as const
 export const TravelMode = Schema.Literals(travelModes)
 export type TravelMode = typeof TravelMode.Type
 
+export type TravelModeName = "Drive" | "Walk" | "Bicycle" | "Transit"
+
+export const travelModeNames: Readonly<Record<TravelMode, TravelModeName>> = {
+  drive: "Drive", walk: "Walk", bicycle: "Bicycle", transit: "Transit",
+}
+
+export const travelModeWords: Readonly<Record<TravelMode, string>> = {
+  drive: "driving", walk: "walking", bicycle: "cycling", transit: "transit",
+}
+
+const travelModeAliases: Readonly<Record<string, TravelMode>> = {
+  drive: "drive", driving: "drive", car: "drive", automobile: "drive", auto: "drive",
+  motor: "drive", motorcycle: "drive", motorbike: "drive", vehicle: "drive",
+  walk: "walk", walking: "walk", foot: "walk", "on foot": "walk", pedestrian: "walk",
+  hike: "walk", hiking: "walk",
+  bicycle: "bicycle", bicycling: "bicycle", cycling: "bicycle", cycle: "bicycle",
+  bike: "bicycle", biking: "bicycle",
+  transit: "transit", "public transit": "transit", "public transport": "transit",
+  publictransport: "transit", bus: "transit", train: "transit", subway: "transit",
+  metro: "transit", rail: "transit", tram: "transit", ferry: "transit",
+}
+
+export function readTravelMode(value: unknown): TravelMode | undefined {
+  if (typeof value !== "string") return undefined
+  const folded = value.normalize("NFKC").replace(/[\u200b-\u200d\ufeff]/g, "")
+    .trim().toLowerCase().replace(/[-_]+/g, " ").replace(/\s+/g, " ")
+  return Object.hasOwn(travelModeAliases, folded) ? travelModeAliases[folded] : undefined
+}
+
 export schema Maneuver = "depart" | "continue" | "slight-left" | "left" | "sharp-left" | "slight-right" | "right" | "sharp-right" | "keep-left" | "keep-right" | "u-turn" | "roundabout" | "arrive"
 export const isManeuver = Schema.is(Maneuver)
 
