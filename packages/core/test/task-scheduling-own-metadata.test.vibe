@@ -1,0 +1,71 @@
+import { describe, expect, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { TaskDrain, startTaskDrain } from "../src/utils/task-scheduling.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+import type { Task } from "../src/types/task.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+
+describe("task-scheduling own-metadata matching", () => {
+  it.effect("does not match or delete a task whose matching metadata key is only inherited or an accessor getter", () =>
+    Effect.gen(function* () {
+      const deleted: string[] = []
+      let getterCalls = 0
+      const inheritedMeta = Object.create({ tenant: "A" })
+      const getterMeta = {}
+      Object.defineProperty(getterMeta, "tenant", {
+        enumerable: true,
+        configurable: true,
+        get() {
+          getterCalls += 1
+          return "A"
+        },
+      })
+
+      const tasks: Task[] = [
+        {
+          id: "00000000-0000-0000-0000-000000000001" as UUID,
+          name: "TEST_DRAIN",
+          agentId: "agent-1" as UUID,
+          tags: ["queue", "repeat"],
+          metadata: { tenant: "A" },
+        } as unknown as Task,
+        {
+          id: "00000000-0000-0000-0000-000000000002" as UUID,
+          name: "TEST_DRAIN",
+          agentId: "agent-1" as UUID,
+          tags: ["queue", "repeat"],
+          metadata: inheritedMeta,
+        } as unknown as Task,
+        {
+          id: "00000000-0000-0000-0000-000000000003" as UUID,
+          name: "TEST_DRAIN",
+          agentId: "agent-1" as UUID,
+          tags: ["queue", "repeat"],
+          metadata: getterMeta,
+        } as unknown as Task,
+      ]
+
+      const runtime = {
+        agentId: "agent-1" as UUID,
+        registerTaskWorker: () => {},
+        getTasksByName: async () => tasks,
+        createTask: async () => "00000000-0000-0000-0000-000000000099" as UUID,
+        deleteTask: async (id: UUID) => {
+          deleted.push(String(id))
+        },
+      } as unknown as IAgentRuntime
+
+      const drain = new TaskDrain({
+        taskName: "TEST_DRAIN",
+        description: "desc",
+        intervalMs: 1000,
+        taskMetadata: { tenant: "A" },
+        onDrain: async () => 0,
+      })
+
+      yield* startTaskDrain(drain, runtime)
+      expect(deleted).toEqual([])
+      expect(getterCalls).toBe(0)
+    }),
+  )
+})
