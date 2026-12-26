@@ -116,6 +116,7 @@ function readVarint(bytes: Uint8Array, offset: number): { readonly value: bigint
   let cursor = offset
   while (cursor < bytes.length) {
     const byte = bytes[cursor] ?? 0
+    if (shift === 63n && (byte & 0x7e) !== 0) throw new SignalWireError(400, "SIGNAL_MALFORMED_PROTO", "Protobuf varint overflow.")
     result |= BigInt(byte & 0x7f) << shift
     cursor += 1
     if ((byte & 0x80) === 0) return { value: result, next: cursor }
@@ -133,7 +134,9 @@ function decodeFields(bytes: Uint8Array): readonly ProtoField[] {
     cursor = tag.next
     const fieldNumber = Number(tag.value >> 3n)
     const wireType = Number(tag.value & 0x7n)
-    if (fieldNumber <= 0) throw new SignalWireError(400, "SIGNAL_MALFORMED_PROTO", "Invalid protobuf field number.")
+    if (fieldNumber <= 0 || fieldNumber > 536_870_911 || (fieldNumber >= 19_000 && fieldNumber <= 19_999)) {
+      throw new SignalWireError(400, "SIGNAL_MALFORMED_PROTO", "Invalid protobuf field number.")
+    }
     if (wireType === 0) {
       const value = readVarint(bytes, cursor)
       cursor = value.next
