@@ -219,13 +219,15 @@ const isStayOn = (value: unknown): value is StayOn => isRecord(value) && Array.i
 const isPackRemote = (value: unknown): value is PackRemote =>
   isRecord(value) && typeof value.apiUrl === "string" && typeof value.token === "string" && (value.mode === "rw" || value.mode === "r");
 
+const isGlobs = (value: unknown): value is string[] => Array.isArray(value) && value.every((glob) => typeof glob === "string");
+
 function isRunRequest(run: unknown): run is RunRequest {
   return isRecord(run) && isName(run.repoKey) && isName(run.key) && isSha(run.state) && isSha(run.tree)
     && (run.upstream === null || isSha(run.upstream)) && typeof run.home === "string"
     && typeof run.cwd === "string" && (run.cwd === "" || safePath(run.cwd))
     && Array.isArray(run.argv) && run.argv.length > 0 && run.argv.every((arg) => typeof arg === "string")
     && isJobKey(run.job) && (run.stayOn === null || isStayOn(run.stayOn)) && (run.packs === null || isPackRemote(run.packs))
-    && isRecord(run.needs) && isLifetime(run.needs.lifetime);
+    && isRecord(run.needs) && isLifetime(run.needs.lifetime) && isGlobs(run.needs.include) && isGlobs(run.needs.outputs) && isGlobs(run.needs.lazyOutputs);
 }
 
 function toBox(frame: Record<string, unknown>): ToBox {
