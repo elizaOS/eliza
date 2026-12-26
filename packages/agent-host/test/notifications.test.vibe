@@ -250,6 +250,15 @@ it.effect('Notification summaries start off, persist owner consent, reject malfo
     text: "Save 20% today with free shipping.",
     category: "promo",
   })
+  const third = try summarizeNotice(agent, {
+    id: "n-sam-1",
+    packageName: "com.example.chat",
+    sender: "Sam",
+    title: "Samantha sent a photo",
+    text: "Tap to view it.",
+    isConversation: true,
+    category: "msg",
+  })
   const digestBefore = (try summaryDigest(agent)).body as NotificationSummaryDigest
   const optedOut = try updateSummaryPolicy(agent, { optedOutPackages: ["com.example.chat"] })
   const digestAfterOptOut = (try summaryDigest(agent)).body as NotificationSummaryDigest
@@ -263,7 +272,8 @@ it.effect('Notification summaries start off, persist owner consent, reject malfo
     assert.strictEqual((first.body as NotificationSummaryResult).redacted, false)
     assert.strictEqual((first.body as NotificationSummaryResult).bundle, "other")
     assert.strictEqual((second.body as NotificationSummaryResult).bundle, "promotions")
-    assert.deepStrictEqual(digestBefore.entries.map((entry) => entry.id), ["n-chat-1", "n-shop-1"])
+    assert.strictEqual((third.body as NotificationSummaryResult).summary, "Sam - Samantha sent a photo: Tap to view it.")
+    assert.deepStrictEqual(digestBefore.entries.map((entry) => entry.id), ["n-chat-1", "n-shop-1", "n-sam-1"])
     assert.strictEqual(optedOut.status, 200)
     assert.deepStrictEqual(digestAfterOptOut.entries.map((entry) => entry.id), ["n-shop-1"])
     assert.strictEqual(disabledAgain.status, 200)

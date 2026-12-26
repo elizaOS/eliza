@@ -355,7 +355,11 @@ export function buildDeterministicNotificationSummary(notice: NotificationSummar
   const title = (notice.title ?? "").trim()
   const lead = (notice.sender ?? notice.appName ?? "").trim()
   const parts: string[] = []
-  if (lead !== "" && !title.toLowerCase().startsWith(lead.toLowerCase())) parts.push(lead)
+  const foldedTitle = title.toLowerCase()
+  const foldedLead = lead.toLowerCase()
+  const titleRest = foldedTitle.startsWith(foldedLead) ? foldedTitle.slice(foldedLead.length) : undefined
+  const titleNamesLead = lead !== "" && titleRest !== undefined && (titleRest === "" || !/[\p{L}\p{N}]/u.test(titleRest[0] ?? ""))
+  if (lead !== "" && !titleNamesLead) parts.push(lead)
   if (title !== "") parts.push(title)
   const header = parts.join(" - ")
   if (header !== "" && primary !== "") return sanitizeNotificationSummary(`${header}: ${primary}`)
