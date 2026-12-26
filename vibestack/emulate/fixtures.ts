@@ -547,6 +547,7 @@ export function extractWavTranscriptTag(wav: Uint8Array): string | undefined {
     const id = buf.toString("ascii", offset, offset + 4);
     const size = buf.readUInt32LE(offset + 4);
     const dataStart = offset + 8;
+    if (dataStart + size > buf.byteLength) return undefined;
     const dataEnd = Math.min(buf.byteLength, dataStart + size);
     if (id === "LIST" && dataEnd - dataStart >= 4 && buf.toString("ascii", dataStart, dataStart + 4) === "INFO") {
       let inner = dataStart + 4;
@@ -554,6 +555,7 @@ export function extractWavTranscriptTag(wav: Uint8Array): string | undefined {
         const subId = buf.toString("ascii", inner, inner + 4);
         const subSize = buf.readUInt32LE(inner + 4);
         const subStart = inner + 8;
+        if (subStart + subSize > dataEnd) return undefined;
         const subEnd = Math.min(dataEnd, subStart + subSize);
         if (subId === "ICMT") {
           return buf.toString("utf8", subStart, subEnd).replace(/\0+$/, "");
