@@ -644,7 +644,9 @@ export function acceptWebSocket(
           : Buffer.isBuffer(payload)
             ? payload
             : Buffer.from(payload.buffer, payload.byteOffset, payload.byteLength);
-      writeFrame(0x9, buf);
+      // Control frames cap at 125 payload bytes (RFC 6455 §5.5); a longer
+      // ping would be emitted with an extended length and fail the peer.
+      writeFrame(0x9, buf.byteLength > 125 ? buf.subarray(0, 125) : buf);
     },
     close(code = 1000, reason = ""): void {
       if (!open) return;
