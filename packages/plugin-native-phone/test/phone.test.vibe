@@ -126,6 +126,10 @@ it.effect('Dialer handoff works without Telecom or call grant, while placing cal
     error instanceof NativePhoneRefused ? error.operation : "unexpected"
   const historyRefusedBadLimit = readNativeCallHistory({ limit: TELEPHONY_CALL_LOG_MAX + 1 }, full.client) catch (error) =>
     error instanceof NativePhoneRefused ? error.operation : "unexpected"
+  const dialRefusedBlank = openNativePhoneDialer("   ", full.client) catch (error) =>
+    error instanceof NativePhoneRefused ? error.operation : "unexpected"
+  const callRefusedBlank = placeNativePhoneCall("", full.client) catch (error) =>
+    error instanceof NativePhoneRefused ? error.operation : "unexpected"
 
   try equal({
     statusVersion: statusStillReadable.status.version,
@@ -134,6 +138,8 @@ it.effect('Dialer handoff works without Telecom or call grant, while placing cal
     historyRefusedNoGrant,
     callRefusedNoCallGrant,
     historyRefusedBadLimit,
+    dialRefusedBlank,
+    callRefusedBlank,
     dialOnlyCalls: dialOnly.calls,
     fullCalls: full.calls,
   }, {
@@ -143,6 +149,8 @@ it.effect('Dialer handoff works without Telecom or call grant, while placing cal
     historyRefusedNoGrant: "ReadCallHistory",
     callRefusedNoCallGrant: "PlaceNativeCall",
     historyRefusedBadLimit: "ReadCallHistory",
+    dialRefusedBlank: "OpenPhoneDialer",
+    callRefusedBlank: "PlaceNativeCall",
     dialOnlyCalls: { dial: 1, placeCall: 0, listRecentCalls: 0 },
     fullCalls: { dial: 0, placeCall: 0, listRecentCalls: 0 },
   })
