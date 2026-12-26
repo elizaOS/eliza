@@ -160,8 +160,11 @@ export function makeMemoryGraphStore(start: RelationshipGraph = initial): GraphS
       const next = apply(state, event) catch effect () => {
         throw new RelationshipStoreFailure({ reason: `Graph mutation refused: ${event.type}` })
       }
-      state = graphMutationResultGraph(next)
-      return state
+      // Filter only the returned result: state keeps the whole graph,
+      // so a mutation never deletes pre-existing blank-edged rows or
+      // rewrites names in storage.
+      state = next
+      return graphMutationResultGraph(state)
     },
     effect merge(tenant: string, seenRevision: number, targetId: string, sourceIds: readonly string[], _edges: readonly GraphEdge[]) {
       if (state.revision !== seenRevision) return false
@@ -172,7 +175,7 @@ export function makeMemoryGraphStore(start: RelationshipGraph = initial): GraphS
         sourceIds: [...new Set(sourceIds)],
       }) catch () => undefined
       if (next === undefined) return false
-      state = graphMutationResultGraph(next)
+      state = next
       return true
     },
   }
@@ -216,9 +219,8 @@ export function makeDatabaseGraphStore(adapter: GraphCacheAdapter, cacheKey = GR
       const next = apply(current, event) catch effect () => {
         throw new RelationshipStoreFailure({ reason: `Graph mutation refused: ${event.type}` })
       }
-      const stored = graphMutationResultGraph(next)
-      try persist(stored)
-      return stored
+      try persist(next)
+      return graphMutationResultGraph(next)
     }),
     merge: (tenant, seenRevision, targetId, sourceIds, _edges) => lock.withPermits(1)(effect {
       const current = try load
@@ -230,7 +232,7 @@ export function makeDatabaseGraphStore(adapter: GraphCacheAdapter, cacheKey = GR
         sourceIds: [...new Set(sourceIds)],
       }) catch () => undefined
       if (next === undefined) return false
-      try persist(graphMutationResultGraph(next))
+      try persist(next)
       return true
     }),
   }

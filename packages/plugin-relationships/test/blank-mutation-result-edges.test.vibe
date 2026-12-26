@@ -70,10 +70,23 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(graphMutationResultText("\u034F"), undefined)
 })
 
-it.effect("stored graph matches the mutation result for a blank-edged entity", effect () => {
-  const memory = makeMemoryGraphStore()
-  const returned = try memory.mutate({ type: "addEntity", space: "tenant-1", entityId: "\u200bbo-1", entityName: "Bo" })
-  const snapshot = try memory.snapshot("tenant-1")
+it.effect("only the returned result is filtered; stored graph retains blank-edged rows", effect () => {
+  const seed = () => ({
+    revision: 3,
+    entities: [
+      { space: "tenant-1", entityId: "ana-1", entityName: "\u200bAda\u200b" },
+      { space: "tenant-1", entityId: "\u200bbo-1", entityName: "Bo" },
+      { space: "tenant-1", entityId: "cy-1", entityName: "Cy" },
+    ],
+    edges: [
+      { edgeSpace: "tenant-1", fromId: "ana-1", toId: "cy-1", relation: "\u200bknows\u200b" },
+      { edgeSpace: "tenant-1", fromId: "ana-1", toId: "\u200bbo-1", relation: "knows" },
+    ],
+    identities: [
+      { tenant: "tenant-1", entity: "ana-1", identitySource: "email", identityValue: "ada@example.com" },
+      { tenant: "tenant-1", entity: "\u200bbo-1", identitySource: "email", identityValue: "bo@example.com" },
+    ],
+  })
   const backing = new Map<string, unknown>()
   const adapter: GraphCacheAdapter = {
     getCaches: <T,>(keys: string[]) => Promise.resolve(new Map(keys.filter((k) => backing.has(k)).map((k) => [k, backing.get(k) as T]))),
@@ -82,15 +95,45 @@ it.effect("stored graph matches the mutation result for a blank-edged entity", e
       return Promise.resolve(true)
     },
   }
+  // Memory mutate: returned projection filtered, state retains everything.
+  const memory = makeMemoryGraphStore(seed() as never)
+  const returned = try memory.mutate({ type: "addEntity", space: "tenant-1", entityId: "di-1", entityName: "Di" })
+  const memoryStored = try memory.snapshot("tenant-1")
+  // Database mutate: returned projection filtered, persisted graph whole.
+  backing.set("test:blank-graph", seed())
   const database = makeDatabaseGraphStore(adapter, "test:blank-graph")
-  const persistedReturn = try database.mutate({ type: "addEntity", space: "tenant-1", entityId: "ana-1", entityName: "\u200bAda\u200b" })
-  const reloaded = try database.snapshot("tenant-1")
+  const persistedReturn = try database.mutate({ type: "addEntity", space: "tenant-1", entityId: "di-1", entityName: "Di" })
+  const persisted = backing.get("test:blank-graph") as { entities: Array<{ entityId: string; entityName: string }>; edges: unknown[]; identities: unknown[]; revision: number }
+  // Merge paths (both stores): stored/persisted graph stays whole.
+  const memoryMerge = makeMemoryGraphStore(seed() as never)
+  const mergedMemory = try memoryMerge.merge("tenant-1", 3, "ana-1", ["cy-1"], [])
+  const memoryMergeStored = try memoryMerge.snapshot("tenant-1")
+  backing.set("test:blank-merge", seed())
+  const databaseMerge = makeDatabaseGraphStore(adapter, "test:blank-merge")
+  const mergedDatabase = try databaseMerge.merge("tenant-1", 3, "ana-1", ["cy-1"], [])
+  const persistedMerge = backing.get("test:blank-merge") as { entities: Array<{ entityId: string; entityName: string }>; edges: unknown[]; identities: unknown[] }
   try Effect.try(() => {
-    assert.deepStrictEqual(returned.entities, [])
-    assert.deepStrictEqual(snapshot.entities, returned.entities)
-    assert.strictEqual(snapshot.revision, returned.revision)
-    assert.deepStrictEqual(persistedReturn.entities.map((entity) => entity.entityName), ["Ada"])
-    assert.deepStrictEqual(reloaded.entities, persistedReturn.entities)
-    assert.strictEqual(reloaded.revision, persistedReturn.revision)
+    assert.deepStrictEqual(returned.entities.map((entity) => entity.entityName), ["Ada", "Cy", "Di"])
+    assert.deepStrictEqual(returned.edges.map((edge) => edge.relation), ["knows"])
+    assert.strictEqual(returned.identities.length, 1)
+    assert.deepStrictEqual(memoryStored.entities.map((entity) => entity.entityId), ["ana-1", "\u200bbo-1", "cy-1", "di-1"])
+    assert.strictEqual(memoryStored.entities[0]?.entityName, "\u200bAda\u200b")
+    assert.strictEqual(memoryStored.edges.length, 2)
+    assert.strictEqual(memoryStored.identities.length, 2)
+    assert.strictEqual(memoryStored.revision, returned.revision)
+    assert.deepStrictEqual(persistedReturn.entities.map((entity) => entity.entityName), ["Ada", "Cy", "Di"])
+    assert.deepStrictEqual(persisted.entities.map((entity) => entity.entityId), ["ana-1", "\u200bbo-1", "cy-1", "di-1"])
+    assert.strictEqual(persisted.entities[0]?.entityName, "\u200bAda\u200b")
+    assert.strictEqual(persisted.edges.length, 2)
+    assert.strictEqual(persisted.identities.length, 2)
+    assert.strictEqual(persisted.revision, persistedReturn.revision)
+    assert.strictEqual(mergedMemory, true)
+    assert.ok(memoryMergeStored.entities.some((entity) => entity.entityId === "\u200bbo-1"))
+    assert.strictEqual(memoryMergeStored.entities[0]?.entityName, "\u200bAda\u200b")
+    assert.strictEqual(memoryMergeStored.identities.length, 2)
+    assert.strictEqual(mergedDatabase, true)
+    assert.ok(persistedMerge.entities.some((entity) => entity.entityId === "\u200bbo-1"))
+    assert.strictEqual(persistedMerge.entities[0]?.entityName, "\u200bAda\u200b")
+    assert.strictEqual(persistedMerge.identities.length, 2)
   })
 })
