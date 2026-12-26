@@ -28,9 +28,16 @@ it("return no parsed MCP server config with blank-rendering edges", () => {
   assert.strictEqual(mcpParseServersText("node"), "node")
   assert.strictEqual(mcpParseServersText("\u200b"), undefined)
   assert.strictEqual(mcpParseServersId("srv-1"), "srv-1")
-  assert.deepStrictEqual(parseMcpServersSetting({ a: { transport: "StdioTransport", command: "\u200bnode\u200b", args: [], env: {} }, b: { transport: "StdioTransport", command: "\u200b", args: [], env: {} }, c: { transport: "HttpTransport", url: "\u200bhttps://example.com\u200b" }, d: { transport: "HttpTransport", url: "\u200b" } }), {})
+  // Blank-edged or padded command/url spellings configure under their
+  // visible spelling; only a blank-only command/url omits the server.
+  assert.deepStrictEqual(parseMcpServersSetting({ a: { transport: "StdioTransport", command: "\u200bnode\u200b", args: [], env: {} }, b: { transport: "StdioTransport", command: "\u200b", args: [], env: {} }, c: { transport: "HttpTransport", url: "\u200bhttps://example.com\u200b" }, d: { transport: "HttpTransport", url: "\u200b" }, padded: { transport: "StdioTransport", command: " node ", args: [], env: {} }, paddedUrl: { transport: "HttpTransport", url: " https://example.com " } }), { a: { transport: "StdioTransport", command: "node", args: [], env: {}, enabled: true, serverEpoch: 1 }, c: { transport: "HttpTransport", url: "https://example.com", enabled: true, serverEpoch: 1 }, padded: { transport: "StdioTransport", command: "node", args: [], env: {}, enabled: true, serverEpoch: 1 }, paddedUrl: { transport: "HttpTransport", url: "https://example.com", enabled: true, serverEpoch: 1 } })
   assert.deepStrictEqual(parseMcpServersSetting({ ok: { transport: "StdioTransport", command: "node", args: ["--flag", ""], env: { TOKEN: "s3cret", EMPTY: "" } } }), { ok: { transport: "StdioTransport", command: "node", args: ["--flag", ""], env: { TOKEN: "s3cret", EMPTY: "" }, enabled: true, serverEpoch: 1 } })
-  assert.deepStrictEqual(parseMcpServersSetting({ badArg: { transport: "StdioTransport", command: "node", args: ["\u200b--flag"], env: {} }, badEnv: { transport: "StdioTransport", command: "node", args: [], env: { TOKEN: "s3cret\u2800" } }, badKey: { transport: "StdioTransport", command: "node", args: [], env: { "\u200bTOKEN": "s3cret" } }, "\u200bbadId": { transport: "HttpTransport", url: "https://example.com" } }), {})
+  // Blank-edged args/env values/env keys/server ids strip to their visible
+  // spelling and the server stays configured.
+  assert.deepStrictEqual(parseMcpServersSetting({ edgedArg: { transport: "StdioTransport", command: "node", args: ["\u200b--flag"], env: {} }, edgedEnv: { transport: "StdioTransport", command: "node", args: [], env: { TOKEN: "s3cret\u2800" } }, edgedKey: { transport: "StdioTransport", command: "node", args: [], env: { "\u200bTOKEN": "s3cret" } }, "\u200bedgedId": { transport: "HttpTransport", url: "https://example.com" } }), { edgedArg: { transport: "StdioTransport", command: "node", args: ["--flag"], env: {}, enabled: true, serverEpoch: 1 }, edgedEnv: { transport: "StdioTransport", command: "node", args: [], env: { TOKEN: "s3cret" }, enabled: true, serverEpoch: 1 }, edgedKey: { transport: "StdioTransport", command: "node", args: [], env: { TOKEN: "s3cret" }, enabled: true, serverEpoch: 1 }, edgedId: { transport: "HttpTransport", url: "https://example.com", enabled: true, serverEpoch: 1 } })
+  // A blank-only arg/env entry is omitted on its own; the server still runs.
+  // A blank-only server id omits only that server.
+  assert.deepStrictEqual(parseMcpServersSetting({ srv: { transport: "StdioTransport", command: "node", args: ["\u200b", "--flag", ""], env: { "\u200b": "x", TOKEN: "\u2800", MODE: "prod", EMPTY: "" } }, "\u200b": { transport: "HttpTransport", url: "https://example.com" } }), { srv: { transport: "StdioTransport", command: "node", args: ["--flag", ""], env: { MODE: "prod", EMPTY: "" }, enabled: true, serverEpoch: 1 } })
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {
@@ -77,9 +84,13 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
 })
 
 it("parsed stdio args and env carry no blank-rendering edges", () => {
-  assert.strictEqual(mcpParseServersArgs(["\u200bserver.js\u200b", "", "--flag"]), undefined)
+  assert.deepStrictEqual(mcpParseServersArgs(["\u200bserver.js\u200b", "", "--flag"]), ["server.js", "", "--flag"])
   assert.deepStrictEqual(mcpParseServersArgs(["server.js", "", "--flag"]), ["server.js", "", "--flag"])
-  assert.strictEqual(mcpParseServersEnv({ MODE: "\u200bprod\u200b", EMPTY: "" }), undefined)
+  assert.deepStrictEqual(mcpParseServersArgs(["\u200b", "--flag"]), ["--flag"])
+  assert.deepStrictEqual(mcpParseServersEnv({ MODE: "\u200bprod\u200b", EMPTY: "" }), { MODE: "prod", EMPTY: "" })
   assert.deepStrictEqual(mcpParseServersEnv({ MODE: "prod", EMPTY: "" }), { MODE: "prod", EMPTY: "" })
-  assert.deepStrictEqual(parseMcpServersSetting({ a: { transport: "StdioTransport", command: "node", args: ["\u200bserver.js"], env: { MODE: "prod" } } }), {})
+  assert.deepStrictEqual(mcpParseServersEnv({ "\u200bMODE": "prod", TOKEN: "\u200b" }), { MODE: "prod" })
+  assert.strictEqual(mcpParseServersId("\u200bsrv-1\u200b"), "srv-1")
+  assert.strictEqual(mcpParseServersId("\u200b"), undefined)
+  assert.deepStrictEqual(parseMcpServersSetting({ a: { transport: "StdioTransport", command: "node", args: ["\u200bserver.js"], env: { MODE: "prod" } } }), { a: { transport: "StdioTransport", command: "node", args: ["server.js"], env: { MODE: "prod" }, enabled: true, serverEpoch: 1 } })
 })
