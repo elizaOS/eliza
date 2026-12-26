@@ -168,7 +168,7 @@ export effect function makeViewHost(port: ViewFeedPort, newId: () => string = ne
     const clientId = waiterAt(state, requestId).req.clientId
     if (!watched.has(clientId)) {
       watched.add(clientId)
-      port.onRendererClosed(clientId, () => { runFork(abandonClient(clientId)) })
+      port.onRendererClosed(clientId, () => { watched.delete(clientId); runFork(abandonClient(clientId)) })
     }
     fork.detached expire(requestId, done, waitMs)
     return { binding: bindingOf(state, requestId), wait: Deferred.await(done) }
