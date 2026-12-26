@@ -700,8 +700,20 @@ function worktreeDir(run: RunRequest, stateDir: string): string {
 /** A git lock this old, that no process has open, was left by a git that died, or by a box stopped in the middle of one. */
 const STALE_GIT_LOCK_MS = 5 * 60_000;
 
+/**
+ * Pure. When this boot began (epoch ms) from `/proc/stat` text; 0 where the kernel does not say
+ * a time this boot can have begun. `clearStaleGitLocks` removes every lock older than this, so
+ * an unbounded or future `btime` would read as every lock predating the boot — live ones too.
+ * 0 is the safe answer: locks then fall to the age-and-held-open rule alone.
+ */
+export function bootedAtFrom(stat: string, now = Date.now()): number {
+  const seconds = Number(/^btime (\d+)[ \t]*$/m.exec(stat)?.[1] ?? NaN);
+  const ms = seconds * 1000;
+  return Number.isSafeInteger(seconds) && seconds > 0 && Number.isSafeInteger(ms) && ms <= now ? ms : 0;
+}
+
 /** When this boot of the box began (epoch ms); 0 where the kernel does not say. */
-const bootedAt = () => Number(/^btime (\d+)$/m.exec(readText("/proc/stat"))?.[1] ?? 0) * 1000;
+const bootedAt = () => bootedAtFrom(readText("/proc/stat"));
 
 /** Whether a process has `file` open; false where there is no /proc to ask. */
 function heldOpen(file: string): boolean {
