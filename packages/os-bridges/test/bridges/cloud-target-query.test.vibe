@@ -1,0 +1,18 @@
+// spec/os/signIn/cloudRequests.md, "A request is sent only to the deployment origin, admitted by the gate, with headers its route admits"
+import { assert, it } from "@effect/vitest"
+import { cloudClient, type CloudPath } from "../../src/bridges/cloud.vibe"
+import type { ElizaCloudPlugin } from "../../src/bridges/definitions/cloud.ts"
+
+it.live('a cloud request query joins a path that already carries one, ahead of its fragment (spec/os/signIn/cloudRequests.md, "A request is sent only to the deployment origin, admitted by the gate, with headers its route admits")', () => effect {
+  const targets: string[] = []
+  const plugin: ElizaCloudPlugin = {
+    request: async ({ target }) => { targets.push(target); return { status: 200, body: "" } },
+    readGrant: async () => { throw new Error("no grant") },
+    cancel: async () => ({ cancelled: false }),
+    openExternal: async () => ({ opened: true }),
+  }
+  const cloud = cloudClient(plugin)
+  try promise(() => cloud.request({ method: "GET", path: "/api/items?sort=asc#top" as CloudPath, query: { page: "2" } }))
+  try promise(() => cloud.request({ method: "GET", path: "/api/items" as CloudPath, query: { q: "a b" } }))
+  assert.deepStrictEqual(targets, ["/api/items?sort=asc&page=2#top", "/api/items?q=a%20b"])
+})

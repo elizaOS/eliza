@@ -110,7 +110,12 @@ effect function answer<A, I>(method: string, shape: Schema.Codec<A, I>, run: () 
 
 function targetOf(request: CloudRequest): string {
   const pairs = Object.entries(request.query ?? {}).map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`)
-  return pairs.length === 0 ? request.path : `${request.path}?${pairs.join("&")}`
+  if (pairs.length === 0) return request.path
+  const hashAt = request.path.indexOf("#")
+  const beforeFragment = hashAt === -1 ? request.path : request.path.slice(0, hashAt)
+  const fragment = hashAt === -1 ? "" : request.path.slice(hashAt)
+  const separator = beforeFragment.endsWith("?") || beforeFragment.endsWith("&") ? "" : beforeFragment.includes("?") ? "&" : "?"
+  return `${beforeFragment}${separator}${pairs.join("&")}${fragment}`
 }
 
 effect function malformed(issue: string): never!MalformedReply {
