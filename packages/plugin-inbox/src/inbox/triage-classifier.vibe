@@ -15,7 +15,6 @@ export const INBOX_TRIAGE_INSTRUCTIONS = [
 const VALID_CLASSIFICATIONS = new Set<TriageClassification>(["ignore", "info", "notify", "needs_reply", "urgent"])
 const VALID_URGENCIES = new Set<TriageUrgency>(["low", "medium", "high"])
 const REASONING_OPEN_START = /^<(think|thinking|reasoning|analysis)\b[^>]*>/i
-const REASONING_OPEN_ANY = /<(think|thinking|reasoning|analysis)\b[^>]*>/gi
 
 function formatScalar(value: unknown, maxLen = 180): string {
   if (value === null || value === undefined) return ""
@@ -46,9 +45,23 @@ function inspectReasoningAndWrapper(raw: string): {
   }
 
   if (reasoningClosed) {
-    REASONING_OPEN_ANY.lastIndex = 0
-    for (const match of body.matchAll(REASONING_OPEN_ANY)) {
-      const idx = match.index ?? 0
+    let inString = false
+    let escaped = false
+    for (let idx = 0; idx < body.length; idx += 1) {
+      const ch = body[idx] ?? ""
+      if (inString) {
+        if (escaped) escaped = false
+        else if (ch === "\\") escaped = true
+        else if (ch === "\"") inString = false
+        continue
+      }
+      if (ch === "\"") {
+        inString = true
+        continue
+      }
+      if (ch !== "<") continue
+      const match = /^<(think|thinking|reasoning|analysis)\b[^>]*>/i.exec(body.slice(idx))
+      if (match === null) continue
       const tag = match[1] ?? "think"
       const closePattern = new RegExp(`</${tag}>`, "i")
       if (!closePattern.test(body.slice(idx + match[0].length))) {
