@@ -1,0 +1,21 @@
+import { assert, describe, it } from "@effect/vitest"
+import { readSafariStatus } from "../src/bridge.vibe"
+
+describe("Safari zero-width active tab url", () => {
+  it.effect("reports the active tab at the url its zero-width characters hide", effect () => {
+    const port = {
+      getStatus: async () => ({
+        ok: true, engine: "content-blocker", passiveCaptureEnabled: true, overlayPillEnabled: false,
+        allowedDomains: ["example.com"], blockedDomains: [],
+        activeTabUrl: "https://exa\u200bmple.com/\u2066page\u2069\u206a\ufe0f",
+        activeTabTitle: "Exa\u200bmple\u2066 Page\u2069\u{1f468}\u200d\u{1f469}\ufe0f",
+        capturedCount: 1,
+      }),
+    }
+    const status = try readSafariStatus(port as never)
+    try Effect.try(() => {
+      assert.strictEqual(status.activeTabUrl, "https://example.com/page")
+      assert.strictEqual(status.activeTabTitle, "Example Page \u{1f468}\u200d\u{1f469}\ufe0f")
+    })
+  })
+})
