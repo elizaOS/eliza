@@ -692,6 +692,34 @@ effect function buildSamplingAndThinking(options: {
   )
   const thinkingOn = thinkingMode.tag !== "ThinkingOff"
 
+  if (
+    params.temperature !== undefined
+    && (!Number.isFinite(params.temperature) || params.temperature < 0 || params.temperature > 1)
+  ) {
+    throw new ElizaError("Anthropic temperature must be a finite number between 0 and 1", {
+      code: "ANTHROPIC_INVALID_SAMPLING",
+      context: { temperature: params.temperature },
+    })
+  }
+  if (
+    params.topP !== undefined
+    && (!Number.isFinite(params.topP) || params.topP <= 0 || params.topP > 1)
+  ) {
+    throw new ElizaError("Anthropic topP must be a finite number greater than 0 and at most 1", {
+      code: "ANTHROPIC_INVALID_SAMPLING",
+      context: { topP: params.topP },
+    })
+  }
+  if (
+    params.topK !== undefined
+    && (!Number.isSafeInteger(params.topK) || params.topK < 1)
+  ) {
+    throw new ElizaError("Anthropic topK must be a positive integer", {
+      code: "ANTHROPIC_INVALID_SAMPLING",
+      context: { topK: params.topK },
+    })
+  }
+
   if (params.temperature !== undefined && params.topP !== undefined) {
     logger.warn(
       "[Anthropic] Both temperature and topP provided; using temperature only (Anthropic API limitation).",
@@ -717,6 +745,10 @@ effect function buildSamplingAndThinking(options: {
           ? 0.7
           : undefined
   const topP = sampling === "RequestedTopP" ? params.topP : undefined
+  if (params.topK !== undefined && (thinkingOn || temperatureLocked)) {
+    logger.warn("[Anthropic] dropping topK: not accepted alongside extended thinking or on temperature-locked models")
+  }
+  const topK = params.topK !== undefined && !thinkingOn && !temperatureLocked ? params.topK : undefined
 
   const thinkingWire =
     thinkingMode.tag === "ThinkingAdaptive"
@@ -727,7 +759,7 @@ effect function buildSamplingAndThinking(options: {
   const effortWire =
     thinkingMode.tag === "ThinkingAdaptive" ? fromSpecEffort(thinkingMode.effort) : undefined
 
-  return { temperature, topP, thinkingWire, effortWire }
+  return { temperature, topP, topK, thinkingWire, effortWire }
 }
 
 effect function buildSerializedWireBody(options: {
@@ -744,15 +776,19 @@ effect function buildSerializedWireBody(options: {
   maxTokens: number
   temperature: number | undefined
   topP: number | undefined
+  topK: number | undefined
   thinkingWire: unknown
   effortWire: string | undefined
   stream: boolean
 }): string!ElizaError {
   const sanitizedMessages = try sanitizeWireValueEffect(options.messages)
   const sanitizedSystem = options.systemBlocks !== undefined ? try sanitizeWireValueEffect(options.systemBlocks) : undefined
+  const uniqueStopSequences = options.stopSequences
+    ? [...new Set(options.stopSequences.filter((sequence) => sequence.length > 0))]
+    : []
   const sanitizedStopSequences =
-    options.stopSequences && options.stopSequences.length > 0
-      ? try sanitizeWireValueEffect(options.stopSequences)
+    uniqueStopSequences.length > 0
+      ? try sanitizeWireValueEffect(uniqueStopSequences)
       : undefined
   const toolsWire = options.parsedTools
     ? serializeToolsForWire(options.parsedTools, options.cacheTools ? options.cacheControl : undefined)
@@ -778,6 +814,7 @@ effect function buildSerializedWireBody(options: {
     max_tokens: options.maxTokens,
     ...(options.temperature !== undefined ? { temperature: options.temperature } : {}),
     ...(options.topP !== undefined ? { top_p: options.topP } : {}),
+    ...(options.topK !== undefined ? { top_k: options.topK } : {}),
     ...(options.thinkingWire !== undefined ? { thinking: options.thinkingWire } : {}),
     ...(options.stream ? { stream: true } : {}),
     ...(sanitizedStopSequences !== undefined ? { stop_sequences: sanitizedStopSequences } : {}),
@@ -1029,7 +1066,7 @@ effect function inference(
 
   const runtimeCache = getRuntimeCacheControl(runtime)
   const anthropicOpts = providerOptions?.anthropic
-  const { temperature, topP, thinkingWire, effortWire } = try buildSamplingAndThinking({
+  const { temperature, topP, topK, thinkingWire, effortWire } = try buildSamplingAndThinking({
     runtime,
     params,
     modelName,
@@ -1088,6 +1125,7 @@ effect function inference(
       maxTokens,
       temperature,
       topP,
+      topK,
       thinkingWire,
       effortWire,
       stream: transport === "SdkStream",
