@@ -218,7 +218,12 @@ export function settled(result: ActionResult): Handled<readonly []> | Refused {
 }
 
 export function readPositiveIntSetting(runtime: IAgentRuntime, key: string): number | undefined {
-  const raw = runtime.getSetting(key)
+  let raw: unknown
+  try {
+    raw = runtime.getSetting(key)
+  } catch {
+    return undefined
+  }
   if (typeof raw === "number" && Number.isSafeInteger(raw) && raw > 0) return raw
   if (typeof raw === "string" && /^[1-9]\d*$/.test(raw.trim())) {
     const parsed = Number(raw.trim())
@@ -228,7 +233,12 @@ export function readPositiveIntSetting(runtime: IAgentRuntime, key: string): num
 }
 
 export function readStringSetting(runtime: IAgentRuntime, key: string): string | undefined {
-  const raw = runtime.getSetting(key)
+  let raw: unknown
+  try {
+    raw = runtime.getSetting(key)
+  } catch {
+    return undefined
+  }
   return typeof raw === "string" && raw.trim().length > 0 ? raw.trim() : undefined
 }
 
