@@ -9,6 +9,11 @@ import type { AccountNamed, OperatorCommandHandler, OperatorFlags } from "./admi
 
 const wholeMicros = /^\d{1,16}$/
 
+export function creditAmountMicros(amount: string): number {
+  const parsed = wholeMicros.test(amount) ? Number(amount) : Number.NaN
+  return Number.isSafeInteger(parsed) ? parsed : Number.NaN
+}
+
 effect function organizationNamed(flags: OperatorFlags) {
   const named: AccountNamed = { kind: "organization", organizationId: try flags.required("organization") }
   return named
@@ -23,7 +28,7 @@ effect function addCreditsFromFlags(tx: Tx, flags: OperatorFlags, now: number) {
   const amount = try flags.required("amount")
   const added = try addCreditsIn(tx, {
     organizationId: try flags.required("organization"),
-    amount: wholeMicros.test(amount) ? Number(amount) : Number.NaN,
+    amount: creditAmountMicros(amount),
     requestKey: try flags.required("request")
   }, now)
   return [`organization ${added.organizationId}: ${added.replayed ? "credits already added by this request" : `${amount} µUSD added`}, balance ${added.balance} µUSD`]
