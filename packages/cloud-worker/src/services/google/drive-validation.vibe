@@ -31,6 +31,7 @@ import {
   type WorkspaceMime
 } from "../../../gen/cloud__services__google__drive.effect.vibe"
 import { Refused, refused } from "../../http/refusal.vibe"
+import { readTableWord } from "../../shared/table-words.vibe"
 
 export type GoogleApiService = "drive" | "docs" | "sheets" | "slides"
 
@@ -263,11 +264,11 @@ export effect function assertCorpora(raw: string | null, driveId: string | undef
 }
 
 function workspaceMimeOf(mime: string): WorkspaceMime {
-  return workspaceMimeMap[mime] ?? "MimeBinaryFile"
+  return readTableWord(workspaceMimeMap, mime) ?? "MimeBinaryFile"
 }
 
 export effect function assertExportPair(sourceMime: string, targetMime: string, outputBytes = 0): void!Refused {
-  const target = exportMimeMap[targetMime]
+  const target = readTableWord(exportMimeMap, targetMime)
   if (target === undefined) throw refused("InvalidRequest")
   const outcome = exportOutcome(workspaceMimeOf(sourceMime), target, outputBytes)
   if (outcome.tag === "ExportRefused") throw new Refused({ refusal: outcome.refusal })
@@ -294,14 +295,14 @@ export effect function parseByteRange(rangeHeader: string | undefined, startPara
 
 export effect function previewLimitFor(rawKind: string | null): (number | undefined)!Refused {
   if (rawKind === null) return undefined
-  const kind = previewKindMap[rawKind]
+  const kind = readTableWord(previewKindMap, rawKind)
   if (kind === undefined) throw refused("InvalidRequest")
   return previewCapBytes(kind)
 }
 
 export effect function assertPreviewBytes(rawKind: string | null, byteLength: number): void!Refused {
   if (rawKind === null) return
-  const kind = previewKindMap[rawKind]
+  const kind = readTableWord(previewKindMap, rawKind)
   if (kind === undefined) throw refused("InvalidRequest")
   if (!previewFits(kind, byteLength)) throw refused("ContentTooLarge")
 }
@@ -414,8 +415,8 @@ export effect function assertPermissionAsk(input: {
   readonly externalRecipient?: boolean
   readonly ownerConfirmed?: boolean
 }): void!Refused {
-  const permType = permTypeMap[input.type]
-  const permRole = permRoleMap[input.role]
+  const permType = readTableWord(permTypeMap, input.type)
+  const permRole = readTableWord(permRoleMap, input.role)
   if (permType === undefined || permRole === undefined) throw refused("InvalidRequest")
   const email = input.emailAddress?.trim()
   const domain = input.domain?.trim()

@@ -10,6 +10,7 @@ import { baseType, json, owner as ownerOf, type CloudContext, type Route, type R
 import { receiptWirePhase, requestDigest, type ReceiptWirePhase } from "../../shared/dispatch-once.vibe"
 import { receiptOwner } from "../../shared/receipt-owner.auth.vibe"
 import { sha256Hex } from "../../shared/sealing.vibe"
+import { readTableWord } from "../../shared/table-words.vibe"
 import { loadRow, machineRows, stepRow, type Columns } from "../../store/rows.vibe"
 import { Store, toText, type Row, type Tx } from "../../store/connection.vibe"
 import { googleJson, type GoogleFailure } from "../../providers/google.vibe"
@@ -807,7 +808,7 @@ export effect function readCalendarWriteState(tx: Tx, key: string, fallbackNow =
     }
   }
   const receipt = try decodeState(row.state)
-  const op = opOfWriteKind[toText(row.kind) ?? ""] ?? "NoWrite"
+  const op = readTableWord(opOfWriteKind, toText(row.kind) ?? "") ?? "NoWrite"
   const resultEtag = toText(row.etag) ?? ""
   return try decodeCalendarWrite({
     op,

@@ -5,6 +5,7 @@ import { decide, type OperatorCommand, type OperatorVerdict } from "../../gen/cl
 import { refusalBody, type Refusal } from "../http/refusal.vibe"
 import { deploymentLayer, Deployment, parseEnvironment, readProfile, specProfile, type CloudEnvironment } from "@elizaos/cloud"
 import { sha256Hex } from "../shared/credential-crypto.vibe"
+import { readTableWord } from "../shared/table-words.vibe"
 import { RowCorrupt } from "../store/rows.vibe"
 import { migrate, observeIdentity, parseStoreLocation, readIdentity, Store, storeLayer, type DatabaseIdentity, type StoreFailure, type StoreLocation, toText, type Tx } from "../store/store.vibe"
 import { commands as accounts } from "./accounts.vibe"
@@ -125,7 +126,7 @@ effect function accountSeen(tx: Tx, named: AccountNamed): AccountStatus!(StoreFa
   const key = named.kind === "user" ? named.userId : named.organizationId
   const row = (try tx.query(`SELECT status FROM accounts WHERE ${named.kind === "user" ? "key" : "organization_id"} = $1 FOR UPDATE`, [key]))[0]
   if (row === undefined) return "Unopened"
-  const status = statusOfColumn[toText(row.status) ?? ""]
+  const status = readTableWord(statusOfColumn, toText(row.status) ?? "")
   if (status === undefined) throw new RowCorrupt({ table: "accounts", key, cause: row.status })
   return status
 }

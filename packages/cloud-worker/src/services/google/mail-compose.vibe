@@ -1,5 +1,6 @@
 // spec/cloud/services/google/mailOperations.md, "Story: Change or send from my mailbox once, as I reviewed it"
 import { refused } from "../../http/refusal.vibe"
+import { readTableWord } from "../../shared/table-words.vibe"
 import { googleJson } from "../../providers/google.vibe"
 import { composeAddress, composeMailboxAddress } from "../../google-read.vibe"
 import { rfc822Id } from "./mail-operations.vibe"
@@ -229,7 +230,7 @@ effect function replyBinding(context: ComposeContext, messageId: string, subject
 }
 
 effect function localFile(file: { readonly name: string; readonly mimeType: string; readonly dataBase64: string }) {
-  if (!fileName.test(file.name) || file.name.trim() === "" || !(Object.hasOwn(sendable, file.mimeType) && sendable[file.mimeType].test(file.name))) throw refused("InvalidRequest")
+  if (!fileName.test(file.name) || file.name.trim() === "" || readTableWord(sendable, file.mimeType)?.test(file.name) !== true) throw refused("InvalidRequest")
   const facts = inspectBase64(file.dataBase64)
   if (!facts.canonical || facts.size === 0 || facts.content !== file.mimeType) throw refused("InvalidRequest")
   return { name: file.name, mimeType: file.mimeType, size: facts.size, sha256: facts.sha256, dataBase64: file.dataBase64 } satisfies File

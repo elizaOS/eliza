@@ -11,6 +11,7 @@ import { settlementOf as meteredSettlementOf, type Settlement } from "../shared/
 import type { PublicInferenceOperation } from "./public-inference-capacity.vibe"
 import { takeProviderCapacity, dispatchInference } from "./inference-metering.vibe"
 import { newId } from "../shared/sealing.vibe"
+import { readTableWord } from "../shared/table-words.vibe"
 
 type SpeechSettings = NonNullable<EnvironmentProfile["speech"]>
 
@@ -373,7 +374,7 @@ effect function readUpload(context: RouteContext, profile: SpeechProfile): Uploa
   const durationMs = uploadDurationMs(audio.bytes, audio.mimeType)
   if (durationMs === undefined || durationMs <= 0) throw refused("InvalidRequest")
   const checked = sttCheck(profile, {
-    audio: audio.bytes.length === 0 ? { tag: "NoAudio" } : { tag: "AudioFile", mime: audio.mimeType, bytesMatch: Object.hasOwn(leadingBytes, audio.mimeType) && leadingBytes[audio.mimeType]?.(audio.bytes) === true },
+    audio: audio.bytes.length === 0 ? { tag: "NoAudio" } : { tag: "AudioFile", mime: audio.mimeType, bytesMatch: readTableWord(leadingBytes, audio.mimeType)?.(audio.bytes) === true },
     language: pickOf(languageCode),
     provider: pickOf(provider),
     durationMs

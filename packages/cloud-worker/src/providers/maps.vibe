@@ -5,6 +5,7 @@ import type { Micros } from "../../gen/cloud__shared__types.ts"
 import {
   cacheDirectivesOf, deltaSecondsOf, type MapsSettings as MapsSettingsSchema, Deployment, MapsPlace, MapsRoute, tileUrlTemplate, type Coordinate, type MapsCapabilities, type MapsPlaceResponse, type MapsPlacesResponse, type MapsRouteStep, type MapsRoutesResponse, type MapsTransitDetails, type MapsViewportResponse, type Maneuver, type PlaceDetailsRequest, type ReverseRequest, type RoutesRequest, type TextSearchRequest, type TileAddress, type TravelMode, type ViewportRequest,
 } from "@elizaos/cloud"
+import { readTableWord } from "../shared/table-words.vibe"
 import { osmAttribution, osmMapsProvider, routeId } from "./maps-osm.vibe"
 
 export type MapsSettings = typeof MapsSettingsSchema.Type
@@ -279,7 +280,7 @@ function transitOf(reply: TransitReply | undefined): MapsTransitDetails | undefi
   const color = reply.transitLine?.color?.toLowerCase()
   const stops = reply.stopDetails
   return {
-    line, vehicle: vehicles[reply.transitLine?.vehicle?.type ?? ""] ?? "transit", departureStop, arrivalStop,
+    line, vehicle: readTableWord(vehicles, reply.transitLine?.vehicle?.type ?? "") ?? "transit", departureStop, arrivalStop,
     ...(reply.headsign === undefined ? {} : { headsign: reply.headsign }),
     ...(stops?.departureTime === undefined ? {} : { departureTime: stops.departureTime }),
     ...(stops?.arrivalTime === undefined ? {} : { arrivalTime: stops.arrivalTime }),
@@ -293,7 +294,7 @@ function stepsOf(route: RouteReply, end: Coordinate): MapsRouteStep[] {
     const transit = transitOf(step.transitDetails)
     const instruction = step.navigationInstruction?.instructions ??
       (transit === undefined ? undefined : `Take the ${transit.vehicle} ${transit.line}${transit.headsign === undefined ? "" : ` toward ${transit.headsign}`} from ${transit.departureStop} to ${transit.arrivalStop}.`)
-    const maneuver = maneuvers[step.navigationInstruction?.maneuver ?? ""]
+    const maneuver = readTableWord(maneuvers, step.navigationInstruction?.maneuver ?? "")
     if (step.startLocation === undefined || instruction === undefined) return []
     return [{ instruction, coordinate: step.startLocation.latLng, distanceMeters: step.distanceMeters ?? 0, ...(maneuver === undefined ? {} : { maneuver }), ...(transit === undefined ? {} : { transit }) }]
   })

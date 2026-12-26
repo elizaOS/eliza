@@ -1,0 +1,29 @@
+// spec/cloud/nativeClients/registry.md, "Story: Admit only a registered native client"; spec/cloud/services/google/drive.md, "Story: Manage Trash, Sharing and Rate Limits without accidental loss or abuse"; spec/cloud/identity/accounts.md, "Story: Read my account"
+//
+// One shared reader for the word tables this package binds from
+// words it does not mint: the account-status column, the native
+// client environment query word, the Drive workspace and export
+// mime, preview-kind and permission type and role words, the
+// calendar write-kind column, the speech event-type word, the
+// maps vehicle and maneuver words, the mail operation-kind and
+// label-change words, and the sendable-attachment and audio
+// leading-byte mime words. Each site used to index its table
+// directly, so a word naming an inherited Object member --
+// "constructor", "toString", "__proto__" and their kin -- read
+// back as a function or the prototype object instead of as the
+// unknown word it is: an unreadable account status was not
+// "Erased" or corrupt, an unregistered environment passed the
+// undefined check, a preview kind carried no cap, a permission
+// type was neither refused nor a type, and a speech event kind
+// was forwarded as a function. A table word reads only when the
+// table itself names it, exact-literal: never trimmed,
+// case-folded or cleaned into the word it resembles, and an
+// inherited name is unknown like any other unlisted word.
+
+export function readTableWord<Value>(table: Readonly<Record<string, Value>>, word: string): Value | undefined {
+  return Object.hasOwn(table, word) ? table[word] : undefined
+}
+
+export function isTableWord(table: Readonly<Record<string, unknown>>, word: string): boolean {
+  return Object.hasOwn(table, word)
+}
