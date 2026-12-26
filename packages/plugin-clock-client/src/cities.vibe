@@ -1,4 +1,5 @@
 // spec/clock/world.md, "Story: Track times around the world"
+import { foldClockWord } from "./words.vibe"
 
 export interface City {
   readonly id: number
@@ -157,20 +158,22 @@ const fold = (value: string) => value.normalize("NFD").replace(/\p{Diacritic}/gu
 const plain = (value: string) => fold(value).replace(/[.'’]/g, "")
 
 export function cityForZone(timeZone: string, city = ""): City | undefined {
-  const name = fold(city)
-  return cities.find((entry) => entry.timeZone === timeZone && fold(entry.city) === name)
-    ?? cities.find((entry) => entry.timeZone === timeZone)
-    ?? (name === "" ? undefined : cities.find((entry) => fold(entry.city) === name))
+  const zone = foldClockWord(timeZone)
+  const name = foldClockWord(city)
+  return cities.find((entry) => foldClockWord(entry.timeZone) === zone && foldClockWord(entry.city) === name)
+    ?? cities.find((entry) => zone !== "" && foldClockWord(entry.timeZone) === zone)
+    ?? (name === "" ? undefined : cities.find((entry) => foldClockWord(entry.city) === name))
 }
 
 export function findCity(query: string): City | undefined {
-  const needle = fold(query)
+  const needle = foldClockWord(query)
   if (needle === "") return undefined
-  const exact = cities.find((entry) => fold(entry.city) === needle || plain(entry.city) === plain(query) || entry.timeZone.toLowerCase() === needle || entry.aliases.some((alias) => fold(alias) === needle))
+  const exact = cities.find((entry) => foldClockWord(entry.city) === needle || foldClockWord(entry.timeZone) === needle || entry.aliases.some((alias) => foldClockWord(alias) === needle))
   if (exact !== undefined) return exact
+  const written = fold(query)
   const named = cities.filter((entry) => {
     const name = fold(entry.city)
-    return name.startsWith(needle) || needle.startsWith(`${name},`) || needle.startsWith(`${name} `)
+    return name.startsWith(written) || written.startsWith(`${name},`) || written.startsWith(`${name} `) || foldClockWord(entry.city).startsWith(needle)
   })
   return named.length === 1 ? named[0] : undefined
 }
@@ -179,7 +182,9 @@ export function searchCities(query: string): readonly City[] {
   const needle = fold(query)
   if (needle === "") return cities
   const plainNeedle = plain(query)
+  const word = foldClockWord(query)
   return cities.filter((entry) =>
     fold(entry.city).includes(needle) || (plainNeedle !== "" && plain(entry.city).includes(plainNeedle)) || fold(entry.region).includes(needle)
-    || entry.timeZone.toLowerCase().includes(needle) || entry.aliases.some((alias) => fold(alias) === needle))
+    || entry.timeZone.toLowerCase().includes(needle) || entry.aliases.some((alias) => fold(alias) === needle)
+    || (word !== "" && (foldClockWord(entry.city) === word || foldClockWord(entry.region) === word || foldClockWord(entry.timeZone) === word || entry.aliases.some((alias) => foldClockWord(alias) === word))))
 }

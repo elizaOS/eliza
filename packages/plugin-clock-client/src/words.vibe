@@ -1,0 +1,48 @@
+// spec/clock/world.md, "Story: Track times around the world"
+//
+// One reader for the words that name a catalog city, its region,
+// its aliases and its time zone. The three lookups in cities.vibe
+// each folded those words their own way -- trim and lower-case for
+// a city or an alias, lower-case only for a time zone, dots and
+// apostrophes dropped for one comparison and not the others -- so
+// "new-york", "NewYork", a quoted "London", a fullwidth spelling
+// or "America/New York" named no city at all, and a city named
+// with a hyphen inside a shared zone ("san-francisco" in
+// America/Los_Angeles) fell back to the zone's first city. Those
+// words are now folded once, here, for case, camel-case humps,
+// padding, separators, trailing stops, quotes, accents and
+// fullwidth spellings before any comparison; invisible
+// characters neither hide a city nor invent one. Only a spelling
+// of a word already in the catalog reads as that word: no synonym
+// or plural is widened in ("londons" and "not london" still name
+// nothing), an ambiguous prefix still names nothing, and the
+// numeric city ids that world intents carry stay exact and
+// untouched -- folding only ever reads a lookup word, it never
+// admits a city the catalog does not hold.
+
+function cleanWord(value: string): string {
+  const unquoted = value
+    .normalize("NFKC")
+    .replace(/\p{Cf}/gu, "")
+    .trim()
+  const pair = unquoted.length >= 2
+    && ((unquoted.startsWith("\"") && unquoted.endsWith("\""))
+      || (unquoted.startsWith("'") && unquoted.endsWith("'"))
+      || (unquoted.startsWith("`") && unquoted.endsWith("`"))
+      || (unquoted.startsWith("“") && unquoted.endsWith("”"))
+      || (unquoted.startsWith("‘") && unquoted.endsWith("’"))
+      || (unquoted.startsWith("(") && unquoted.endsWith(")"))
+      || (unquoted.startsWith("[") && unquoted.endsWith("]")))
+  return (pair ? unquoted.slice(1, -1) : unquoted).trim()
+}
+
+export function foldClockWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return cleanWord(value)
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1 $2")
+    .toLowerCase()
+    .replace(/[-_\s'/+.]+/gu, "")
+}
