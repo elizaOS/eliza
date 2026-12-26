@@ -173,6 +173,12 @@ describe("The agent's calendar as the phone shows it", () => {
     expect([invited.answer, invited.answerable, invited.cancel, invited.link !== "", invited.version, invited.people.map((one) => one.name), invited.changedAt])
       .toEqual(["AnswerAwaited", true, "DeclineInvitation", true, "\"e1\"", ["Host"], Date.parse("2026-11-24T08:00:00.123Z")])
     expect([managed.answerable, managed.managed, managed.link, unversioned.editable]).toEqual([false, true, "", false])
+    expect([
+      feedRow(feedEvent({ conferenceLink: "https://meet.example.com/abc" })).video,
+      feedRow(feedEvent({ conferenceLink: "javascript:alert(1)" })).video,
+      feedRow(feedEvent({ conferenceLink: "https://user:pw@meet.example.com/abc" })).video,
+      feedRow(feedEvent({ conferenceLink: "http://meet.example.com/abc" })).video,
+    ]).toEqual(["https://meet.example.com/abc", "", "", ""])
     const asked = feedParams(civilDay(Date.UTC(2026, 10, 24)))
     const whole = feedRows({
       state: "partial", timeMin: asked.timeMin, timeMax: asked.timeMax,

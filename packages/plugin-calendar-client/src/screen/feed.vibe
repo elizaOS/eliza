@@ -33,6 +33,7 @@ export function feedRow(event: FeedEvent): ShownRead {
   const recurring = (event.recurringEventId ?? "") !== ""
   const mode = cancellation(organizes, own !== undefined, false, false)
   const page = event.htmlLink ?? ""
+  const video = event.conferenceLink ?? ""
   const people: ReadonlyArray<ShownPerson> = event.attendees.filter((person) => !person.self).map((person) => ({
     name: person.displayName ?? person.email ?? "", email: person.email ?? "", organizer: person.organizer, status: person.responseStatus ?? "",
   }))
@@ -40,7 +41,7 @@ export function feedRow(event: FeedEvent): ShownRead {
   return {
     key: event.id, calendarId: event.calendarId, title: event.title, place: event.location, notes: event.description,
     begin, end, allDay: event.isAllDay, recurring, repeat: repeatText(event.recurrence ?? [], recurring),
-    link: pageOffered(event.provider === "google", plainHttps(page), false) ? page : "", video: event.conferenceLink ?? "",
+    link: pageOffered(event.provider === "google", plainHttps(page), false) ? page : "", video: plainHttps(video) ? video : "",
     people, answer, answerable: answersOffered(mode, answer, true, managed(event), recurring), managed: managed(event), series: event.recurringEventId ?? "",
     editable: mutability(Object.hasOwn(providers, event.provider) ? providers[event.provider] : "IcsProvider", version !== "") === "Editable", cancel: mode,
     version, changedAt: Date.parse(event.updatedAt),
