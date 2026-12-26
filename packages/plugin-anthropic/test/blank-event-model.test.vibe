@@ -1,0 +1,32 @@
+// spec/anthropic/index.md, "Completion follows the provider terminal reason"
+import { assert, it } from "@effect/vitest"
+import { anthropicEventModelId, anthropicEventModelText, emitModelUsageEvent } from "../src/events.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(anthropicEventModelText("\u200b"), undefined)
+  assert.strictEqual(anthropicEventModelText("\u2800"), undefined)
+  assert.strictEqual(anthropicEventModelText("\uFFFC"), undefined)
+  assert.strictEqual(anthropicEventModelText("\u{16FE4}"), undefined)
+  assert.strictEqual(anthropicEventModelText("\u11A7"), undefined)
+  assert.strictEqual(anthropicEventModelText("\u11FF"), undefined)
+  assert.strictEqual(anthropicEventModelText("\u0301"), undefined)
+  assert.strictEqual(anthropicEventModelText("\uFFFF"), undefined)
+  assert.strictEqual(anthropicEventModelText("\uD800"), undefined)
+  assert.strictEqual(anthropicEventModelText("\uE000"), undefined)
+  assert.strictEqual(anthropicEventModelText("\u0378"), undefined)
+  assert.strictEqual(anthropicEventModelText("e\u0301"), "e\u0301")
+  assert.strictEqual(anthropicEventModelText("report\u200b"), "report")
+  assert.strictEqual(anthropicEventModelText("Ana \u0301"), "Ana")
+})
+
+it("attribute no model usage event to a blank-rendering model name", () => {
+  assert.strictEqual(anthropicEventModelId("claude-1"), "claude-1")
+  assert.strictEqual(anthropicEventModelId("\u200b"), undefined)
+  assert.strictEqual(anthropicEventModelId("claude\u200b-1"), undefined)
+  const seen: unknown[] = []
+  const runtime = { emitEvent: (_type: unknown, payload: unknown) => { seen.push(payload) } } as never
+  emitModelUsageEvent(runtime, "TEXT_GENERATION" as never, {}, "\u200b")
+  emitModelUsageEvent(runtime, "TEXT_GENERATION" as never, {}, "claude-1")
+  assert.strictEqual((seen[0] as { readonly model: string }).model, "TEXT_GENERATION")
+  assert.strictEqual((seen[1] as { readonly model: string }).model, "claude-1")
+})
