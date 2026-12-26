@@ -75,7 +75,7 @@ const itemFields = {
   name: Schema.optionalKey(Schema.String),
   mutationRevision: Schema.optionalKey(MediaRevision),
   contentRevision: Schema.optionalKey(Schema.String),
-  identity: Schema.optionalKey(Schema.String),
+  identity: Schema.optionalKey(Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))),
   favorite: Schema.optionalKey(Schema.Boolean),
   owned: Schema.optionalKey(Schema.Boolean),
   trashed: Schema.optionalKey(Schema.Boolean),
