@@ -53,6 +53,29 @@ effect function hiddenSections() {
 const unchecked = (title: string) => `# ${title}\nThis could not be read; say it was not checked, and tell the rest.`
 const listed = (title: string, empty: string, lines: readonly string[]) => lines.length === 0 ? `# ${title}\n${empty}` : [`# ${title}`, ...lines].join("\n")
 
+const exactText = (left: string, right: string): number => left < right ? -1 : left > right ? 1 : 0
+const localeText = (left: string, right: string): number => left.localeCompare(right) || exactText(left, right)
+const exactNumber = (left: number, right: number): number => left < right ? -1 : left > right ? 1 : 0
+const compareInstant = (left: number, right: number): number =>
+  Number.isFinite(left) && Number.isFinite(right) ? exactNumber(left, right)
+    : Number.isFinite(left) ? -1 : Number.isFinite(right) ? 1 : 0
+const compareOptionalInstant = (left: number | undefined, right: number | undefined): number =>
+  left === undefined ? right === undefined ? 0 : 1 : right === undefined ? -1 : compareInstant(left, right)
+
+export function compareBriefCalendarEvents(left: CalendarEventFacts, right: CalendarEventFacts): number {
+  return compareInstant(left.startAt, right.startAt)
+    || compareOptionalInstant(left.endAt, right.endAt)
+    || exactText(left.allDay?.first ?? "", right.allDay?.first ?? "")
+    || exactText(left.allDay?.until ?? "", right.allDay?.until ?? "")
+    || localeText(left.title, right.title)
+    || localeText(left.location ?? "", right.location ?? "")
+    || exactText(left.providerCreatedAt ?? "", right.providerCreatedAt ?? "")
+    || exactText(left.providerEditedAt ?? "", right.providerEditedAt ?? "")
+    || compareInstant(left.copyUpdatedAt, right.copyUpdatedAt)
+    || exactNumber(Number(left.synced), Number(right.synced))
+    || exactNumber(Number(left.metadataValid), Number(right.metadataValid))
+}
+
 function calendarTime(event: CalendarEventFacts, zone: string): string {
   if (event.allDay === undefined) return `${wallText(event.startAt, zone)}${event.endAt === undefined ? "" : ` to ${wallText(event.endAt, zone)}`}`
   const { first, until } = event.allDay
@@ -76,7 +99,7 @@ effect function briefFacts(kind: BriefKind, covers: BriefPeriod, now: number, zo
   const active = goals?.filter(({ goal }) => goal.status === "GoalActive")
   const habits = routines?.filter((routine) => routine.status === "active" && !routine.muted)
   const sections: Readonly<Record<Section, string>> = {
-    calendar: events === undefined ? unchecked("Calendar") : listed("Calendar", "No events.", [...events].sort((a, b) => a.startAt - b.startAt).map(eventLine)),
+    calendar: events === undefined ? unchecked("Calendar") : listed("Calendar", "No events.", [...events].sort(compareBriefCalendarEvents).map(eventLine)),
     todos: list === undefined ? unchecked("Open to-dos") : renderTodos(list.todos, false) || "# Current todos\nNo open to-dos.",
     goals: active === undefined ? unchecked("Goals") : listed("Goals", "No active goals.", active.map(({ record, goal }) => `- ${record.title}: ${standingWords[goalStanding(record, goal, now)] ?? goal.reviewState}`)),
     routines: habits === undefined ? unchecked("Routines") : listed("Routines", "No active routines.", habits.map((routine) => `- ${routine.title}, ${routineTimes(routine)}`)),

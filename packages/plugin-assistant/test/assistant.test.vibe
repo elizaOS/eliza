@@ -7,7 +7,7 @@ import { readOperation, type CheckedOperation, admitRoute } from "@elizaos/agent
 import { reminderProposalFamily } from "../src/device-proposals.vibe"
 import { attestAuthenticatedApiDeliveryAudience, canActionRun, ContextRegistry, executePlannedToolCall, loadService, readReminderPresentation, resolveActionContexts, validateToolArgs, ChannelType, ModelType, stringToUuid, type ActionResult, type IAgentRuntime, type Memory, type RegisteredEvaluator, type UUID } from "@elizaos/core"
 import { calendarHost, CalendarService, cloudCalendar, runCalendarAction } from "@elizaos/plugin-calendar"
-import { briefAction, composeBrief, recalibrateBrief } from "../src/brief.vibe"
+import { briefAction, compareBriefCalendarEvents, composeBrief, recalibrateBrief } from "../src/brief.vibe"
 import { checkinKind, checkinSchedules, collectFacts, followOwnerClock, reconcileCheckins, runCheckin, checkinReport, setCheckinTimes } from "../src/checkin.vibe"
 import { dossierControl, ownerActivity, setDossier } from "../src/dossier.vibe"
 import { restoreEarlier } from "../src/evaluators/pages.vibe"
@@ -1940,4 +1940,49 @@ it.effect('Stale evaluator evidence prepares an audit and retires affected reduc
     try equal([staged.kind, committed.kind, reconciled.kind, retiredIds, issued?.title, issued?.chatText, mismatch, blank],
       ["kept", "kept", "kept", [turn.id], "Reminder", "Check passport — reply done", undefined, undefined])
   }
+})
+
+it.effect('Order simultaneous brief calendar events by exact event facts, not calendar listing order', effect () => {
+  const hour = 3600000
+  const facts = { synced: true, metadataValid: true, providerEditedAt: undefined, providerCreatedAt: undefined, copyUpdatedAt: 0 }
+  const rows = [
+    { ...facts, title: "Zulu early", startAt: 8 * hour, endAt: 9 * hour },
+    { ...facts, title: "Caf\u00e9", startAt: 9 * hour, endAt: 10 * hour, location: "Composed room" },
+    { ...facts, title: "Cafe\u0301", startAt: 9 * hour, endAt: 10 * hour, location: "Decomposed room" },
+    { ...facts, title: "Same", startAt: 9 * hour, endAt: 9.5 * hour, location: "B room" },
+    { ...facts, title: "Same", startAt: 9 * hour, endAt: 9.5 * hour, location: "A room" },
+    { ...facts, title: "Alpha late", startAt: 11 * hour, endAt: 12 * hour },
+    { ...facts, title: "Undated", startAt: Number.NaN },
+  ] as const
+  const permutations = (items: readonly typeof rows[number][]): (readonly typeof rows[number][])[] =>
+    items.length < 2 ? [items] : items.flatMap((item, index) =>
+      permutations([...items.slice(0, index), ...items.slice(index + 1)]).map((rest) => [item, ...rest]))
+  const orders = new Set(permutations(rows).map((items) =>
+    [...items].sort(compareBriefCalendarEvents)
+      .map((row) => "location" in row && row.location !== undefined ? `${row.title}@${row.location}` : row.title).join("|")))
+  try Effect.try(() => assert.deepStrictEqual({
+    permutations: permutations(rows).length,
+    orders: [...orders],
+    startBeatsTitle: compareBriefCalendarEvents(rows[0], rows[5]) < 0,
+    endBeatsTitle: compareBriefCalendarEvents(rows[3], rows[1]) < 0,
+    undatedLast: compareBriefCalendarEvents(rows[6], rows[5]) > 0,
+    allDayUntilBreaksTie: compareBriefCalendarEvents(
+      { ...rows[3], allDay: { first: "2026-12-24", until: "2026-12-25" } },
+      { ...rows[3], allDay: { first: "2026-12-24", until: "2026-12-26" } }) < 0,
+    provenanceBreaksTie: compareBriefCalendarEvents(
+      { ...rows[3], providerCreatedAt: "2026-12-20T00:00:00.000Z", copyUpdatedAt: 2, synced: false },
+      { ...rows[3], providerCreatedAt: "2026-12-21T00:00:00.000Z", copyUpdatedAt: 1, synced: true }) < 0
+      && compareBriefCalendarEvents({ ...rows[3], copyUpdatedAt: 1 }, { ...rows[3], copyUpdatedAt: 2 }) < 0
+      && compareBriefCalendarEvents({ ...rows[3], synced: false }, rows[3]) < 0,
+    identical: compareBriefCalendarEvents(rows[3], rows[3]),
+  }, {
+    permutations: 5040,
+    orders: ["Zulu early|Same@A room|Same@B room|Cafe\u0301@Decomposed room|Caf\u00e9@Composed room|Alpha late|Undated"],
+    startBeatsTitle: true,
+    endBeatsTitle: true,
+    undatedLast: true,
+    allDayUntilBreaksTie: true,
+    provenanceBreaksTie: true,
+    identical: 0,
+  }))
 })
