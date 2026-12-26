@@ -27,7 +27,8 @@ const answered = {
 }
 schema Volume { id: string; name: string; primary: boolean; free: number; total: number }
 schema Entry { path: string; name: string; directory: boolean; mimeType: string; size: number; modified: number; children?: number }
-schema Folder { folder: string; count: number; latest: Entry }
+const NamedText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
+schema Folder { folder: NamedText; count: number; latest: Entry }
 schema TrashItem { id: string; name: string; origin: string; directory: boolean; mimeType: string; size: number; deletedAt: number; unreadable?: Schema.Undefined }
 schema UnreadableTrashItem { id: Schema.NonEmptyString; name: string; unreadable: true }
 schema Row { path: string; status: "copied" | "moved" | "unchanged" | "trashed" | "restored" | "changed" | "missing" | "invalid" | "failed"; to?: string }
