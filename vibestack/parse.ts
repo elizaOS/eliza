@@ -173,7 +173,7 @@ function parseSpecInternal(root: string, file: string, text = fs.readFileSync(lo
     } else if (kind === "prose" || kind === "fenced") {
       if (kind === "prose") {
         const prose = text.replace(/(`+).*?\1/g, "");
-        for (const link of prose.matchAll(/(?<!!)\[[^\]]*\]\(\s*(?:<([^>]+)>|([^\s)]+))(?:\s+[^)]*)?\)/g)) {
+        for (const link of prose.matchAll(/(?<!!)\[[^\]]*\]\(\s*(?:<([^>]+)>|((?:[^\s()]|\([^()\s]*\))+))(?:\s+[^)]*)?\)/g)) {
           const target = link[1] ?? link[2];
           if (!/^(?:[a-z][a-z0-9+.-]*:|#|\/\/)/i.test(target) && (target.endsWith("/") || /\.md(?:[?#]|$)/.test(target) || !path.posix.extname(target)))
             references.push({ target, line: i + 1 });
