@@ -137,7 +137,7 @@ export const discordMessageAction: Action = defineAction(discordMessage, {
       if (!isValidSnowflake(input.channelId)) return { refused: "DISCORD_MESSAGE requires valid snowflake channelId." }
       const query = nonEmpty(input.query)
       if (!query) return { refused: "search requires query." }
-      const limit = Math.max(1, Math.min(maybeInt(input.limit) ?? 10, 25))
+      const limit = Math.max(1, Math.min(maybeInt(input.limit) ?? 10, 50))
       const matches = await service.searchConnectorMessages({ channelId: input.channelId, query, limit, accountId })
       const lines = matches.map((m) => `[${m.id}] ${m.authorName}: ${truncateWellFormed(m.content, 240)}`)
       return { text: lines.join("\n") || "No matching messages.", data: { count: matches.length }, filed: [] }

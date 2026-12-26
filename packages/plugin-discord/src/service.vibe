@@ -970,7 +970,7 @@ export class DiscordService extends Service {
     const q = params.query.trim().toLowerCase()
     if (!q) return []
     const recent = await this.fetchConnectorMessages({ channelId: params.channelId, limit: 50, accountId: params.accountId })
-    const cap = Math.max(1, Math.min(params.limit ?? 10, 25))
+    const cap = Math.max(1, Math.min(params.limit ?? 10, 50))
     return recent.filter((m) => m.content.toLowerCase().includes(q)).slice(-cap)
   }
 
