@@ -417,12 +417,22 @@ module pinning {
       const candidates = requestedFamily === 4 || requestedFamily === 6
         ? records.filter((entry) => entry.family === requestedFamily)
         : records
-      const usable = candidates.length > 0 ? candidates : records
-      if (opts.all) {
-        cb(null, usable)
+      if (candidates.length === 0) {
+        // node:dns answers ENOTFOUND when the requested family has no record;
+        // falling back to the other family would hand the caller an address
+        // it explicitly ruled out.
+        const error = Object.assign(
+          new Error(`getaddrinfo ENOTFOUND ${host}`),
+          { code: "ENOTFOUND", syscall: "getaddrinfo", hostname: host },
+        )
+        cb(error)
         return
       }
-      const chosen = usable[index % usable.length]
+      if (opts.all) {
+        cb(null, candidates)
+        return
+      }
+      const chosen = candidates[index % candidates.length]
       index += 1
       cb(null, chosen.address, chosen.family)
     }
