@@ -525,6 +525,17 @@ export function validateCapturedExchange(raw: unknown, source = "capture"): Capt
   if (!isResponseShape(rec.shape)) {
     throw new Error(`Invalid capture file (${source}): missing or malformed response shape`);
   }
+  const shapeStatus = (rec.shape as Record<string, unknown>).status;
+  if (
+    typeof shapeStatus !== "number" ||
+    !Number.isInteger(shapeStatus) ||
+    shapeStatus < 100 ||
+    shapeStatus > 599
+  ) {
+    throw new Error(
+      `Invalid capture file (${source}): shape.status must be an HTTP status code (100-599)`,
+    );
+  }
   return raw as CapturedExchange;
 }
 
