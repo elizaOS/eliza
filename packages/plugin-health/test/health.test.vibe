@@ -204,6 +204,34 @@ describe("Health connectors, interval summaries, and screen-time classification 
     }
   })
 
+  it.effect("Apple Health flights, stand time, and move time samples count as activity (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
+    const t0 = Date.UTC(2026, 2, 10, 0, 0, 0)
+    const hour = 3_600_000
+    const sample = (type: string, value: number, startHour: number) => ({
+      type,
+      value,
+      startDate: t0 + startHour * hour,
+      endDate: t0 + (startHour + 1) * hour,
+      sourceName: "Apple Watch",
+    })
+    const decoded = try decodeAppleHealthPayload(ownerId, {
+      samples: [
+        sample("HKQuantityTypeIdentifierFlightsClimbed", 2, 0),
+        sample("HKQuantityTypeIdentifierAppleStandTime", 10, 1),
+        sample("HKQuantityTypeIdentifierAppleMoveTime", 5, 2),
+        sample("HKQuantityTypeIdentifierHeartRate", 70, 3),
+      ],
+    })
+    try Effect.try(() => {
+      assert.strictEqual(decoded.observations.length, 3)
+      assert.ok(decoded.observations.every((item) => item.kind === "ActivityInterval"))
+      assert.deepStrictEqual(
+        decoded.observations.map((item) => item.span.fromMs),
+        [t0, t0 + hour, t0 + 2 * hour],
+      )
+    })
+  })
+
   it.effect("Google Fit sleep segments skip awake and out-of-bed stages (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
     const ownerId = "owner-1"
     const t0 = Date.UTC(2026, 2, 10, 0, 0, 0)
