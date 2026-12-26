@@ -214,14 +214,16 @@ export function summarizeUsageRows(rows: readonly OrchestratorTaskUsage[]): Task
   let cacheReadTokens = 0
   let cacheWriteTokens = 0
   let costUsd = 0
-  let hasMeasured = false
+  let allMeasured = true
+  let anyKnown = false
   for (const row of rows) {
     inputTokens += row.inputTokens
     outputTokens += row.outputTokens
     cacheReadTokens += row.cacheReadTokens
     cacheWriteTokens += row.cacheWriteTokens
     costUsd += row.costUsd
-    if (row.state === "measured") hasMeasured = true
+    if (row.state !== "measured") allMeasured = false
+    if (row.state === "measured" || row.state === "estimated") anyKnown = true
   }
   return {
     inputTokens,
@@ -229,7 +231,7 @@ export function summarizeUsageRows(rows: readonly OrchestratorTaskUsage[]): Task
     cacheReadTokens,
     cacheWriteTokens,
     costUsd,
-    state: hasMeasured ? "measured" : "estimated",
+    state: allMeasured ? "measured" : anyKnown ? "estimated" : "unavailable",
   }
 }
 

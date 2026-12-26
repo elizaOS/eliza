@@ -1,0 +1,24 @@
+import { assert, it } from "@effect/vitest"
+import { summarizeUsageRows } from "../src/index.vibe"
+
+const row = (state: "measured" | "estimated" | "unavailable", inputTokens = 0) => ({
+  id: `usage-${state}-${inputTokens}`,
+  taskId: "task-1",
+  model: "test-model",
+  inputTokens,
+  outputTokens: 0,
+  cacheReadTokens: 0,
+  cacheWriteTokens: 0,
+  costUsd: 0,
+  state,
+  createdAt: "2026-12-20T00:00:00.000Z",
+})
+
+it("reports usage at the confidence its rows actually carry", () => {
+  assert.strictEqual(summarizeUsageRows([row("unavailable")]).state, "unavailable")
+  assert.strictEqual(summarizeUsageRows([row("measured", 100), row("unavailable")]).state, "estimated")
+  assert.strictEqual(summarizeUsageRows([row("estimated", 100), row("unavailable")]).state, "estimated")
+  assert.strictEqual(summarizeUsageRows([row("measured", 100), row("measured", 50)]).state, "measured")
+  assert.strictEqual(summarizeUsageRows([row("measured", 100), row("unavailable")]).inputTokens, 100)
+  assert.strictEqual(summarizeUsageRows([]).state, "unavailable")
+})
