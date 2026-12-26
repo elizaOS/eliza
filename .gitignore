@@ -43,3 +43,4 @@ test/__traces__/
 /packages/os/android/browser-surface/resources/control-channel.js
 /packages/plugin-native-*/.build/
 /packages/plugin-native-*/.swiftpm/
+hs_err_pid*.log
