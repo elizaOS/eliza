@@ -1,0 +1,20 @@
+// spec/codingTools/shellSession.md, "Background stdin reaches a command interpreter only through the command policy"
+import { assert, it } from "@effect/vitest"
+import { splitShellArgs } from "../src/index.vibe"
+
+it("PowerShell argument tokenization honors backtick escapes and keeps backslashes literal (spec/codingTools/shellSession.md, \"Background stdin reaches a command interpreter only through the command policy\")", () => {
+  const powershell = (raw: string) => splitShellArgs(raw, "powershell")
+  assert.deepStrictEqual(powershell("echo a` b"), ["echo", "a b"])
+  assert.deepStrictEqual(powershell('echo `"hi`"'), ["echo", '"hi"'])
+  assert.deepStrictEqual(powershell("echo `$HOME"), ["echo", "$HOME"])
+  assert.deepStrictEqual(powershell("r`m -rf /"), ["rm", "-rf", "/"])
+  assert.deepStrictEqual(powershell('echo "a`"b"'), ["echo", 'a"b'])
+  assert.deepStrictEqual(powershell("echo a`tb"), ["echo", "a\tb"])
+  assert.deepStrictEqual(powershell("echo 'it''s ok'"), ["echo", "it's ok"])
+  assert.deepStrictEqual(powershell(String.raw`echo C:\Users\me`), ["echo", String.raw`C:\Users\me`])
+  assert.deepStrictEqual(powershell("echo a$IFS b"), ["echo", "a$IFS", "b"])
+  assert.deepStrictEqual(powershell("echo '' x"), ["echo", "", "x"])
+  assert.deepStrictEqual(powershell('echo "" x'), ["echo", "", "x"])
+  assert.deepStrictEqual(splitShellArgs("echo a\\ b"), ["echo", "a b"])
+  assert.deepStrictEqual(splitShellArgs("echo a$IFS b"), ["echo", "a", "b"])
+})

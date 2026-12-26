@@ -301,6 +301,21 @@ export function maskFileSecrets(text: string): string {
 
 export type ShellDialect = "posix" | "powershell"
 
+function powershellEscape(next: string): string {
+  switch (next) {
+    case "n": return "\n"
+    case "r": return "\r"
+    case "t": return "\t"
+    case "0": return "\0"
+    case "a": return "\x07"
+    case "b": return "\b"
+    case "e": return "\x1b"
+    case "f": return "\f"
+    case "v": return "\v"
+    default: return next
+  }
+}
+
 export function splitShellArgs(raw: string, dialect: ShellDialect = "posix"): string[] | null {
   const tokens: string[] = []
   let buf = ""
@@ -323,15 +338,31 @@ export function splitShellArgs(raw: string, dialect: ShellDialect = "posix"): st
       escaped = false
       continue
     }
-    if (!inSingle && ch === "\\" && raw[i + 1] === "\n") {
+    if (dialect === "powershell" && !inSingle && ch === "`") {
+      const next = raw[i + 1]
+      if (next === undefined) {
+        started = true
+        buf += ch
+        continue
+      }
+      if (next === "\n" || (next === "\r" && raw[i + 2] === "\n")) {
+        i += next === "\n" ? 1 : 2
+        continue
+      }
+      started = true
+      buf += powershellEscape(next)
       i += 1
       continue
     }
-    if (!inSingle && !inDouble && ch === "\\") {
+    if (dialect === "posix" && !inSingle && ch === "\\" && raw[i + 1] === "\n") {
+      i += 1
+      continue
+    }
+    if (dialect === "posix" && !inSingle && !inDouble && ch === "\\") {
       escaped = true
       continue
     }
-    if (!inSingle && !inDouble && ch === "$") {
+    if (dialect === "posix" && !inSingle && !inDouble && ch === "$") {
       if (raw.startsWith("${IFS}", i)) {
         pushToken()
         i += 5
@@ -344,7 +375,10 @@ export function splitShellArgs(raw: string, dialect: ShellDialect = "posix"): st
       }
     }
     if (inSingle) {
-      if (ch === "'") inSingle = false
+      if (ch === "'" && dialect === "powershell" && raw[i + 1] === "'" && (buf !== "" || /[A-Za-z0-9]/.test(raw[i + 2] ?? ""))) {
+        buf += "'"
+        i += 1
+      } else if (ch === "'") inSingle = false
       else buf += ch
       continue
     }
@@ -354,7 +388,10 @@ export function splitShellArgs(raw: string, dialect: ShellDialect = "posix"): st
         i += 1
         continue
       }
-      if (ch === '"') inDouble = false
+      if (ch === '"' && dialect === "powershell" && raw[i + 1] === '"' && (buf !== "" || /[A-Za-z0-9]/.test(raw[i + 2] ?? ""))) {
+        buf += '"'
+        i += 1
+      } else if (ch === '"') inDouble = false
       else buf += ch
       continue
     }
