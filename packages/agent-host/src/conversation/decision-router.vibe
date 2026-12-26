@@ -83,6 +83,10 @@ const MAX_CONTROL_CHOICES = 48
 const MAX_PREAMBLE_CHARS = 2_800
 const MIN_FAST_ROUTE_CONFIDENCE = 0.6
 
+export function boundedShortlistLimit(limit: number | undefined): number {
+  return limit !== undefined && Number.isFinite(limit) ? Math.max(1, Math.min(MAX_SHORTLIST_LIMIT, limit)) : DEFAULT_SHORTLIST_LIMIT
+}
+
 const CANDIDATE_SCORE_CRITERIA: readonly string[] = [
   "Irrelevant",
   "Weakly related",
@@ -496,7 +500,7 @@ export async function classifyPreTurn(input: {
   if (userText === "") return undefined
 
   const timeoutMs = decisionTimeout(config)
-  const shortlistLimit = Math.max(1, Math.min(MAX_SHORTLIST_LIMIT, config.shortlistLimit ?? DEFAULT_SHORTLIST_LIMIT))
+  const shortlistLimit = boundedShortlistLimit(config.shortlistLimit)
   const domainThreshold = config.domainThreshold ?? DEFAULT_DOMAIN_THRESHOLD
   const sourceThreshold = config.sourceThreshold ?? DEFAULT_SOURCE_THRESHOLD
   const controlConfidenceThreshold = config.controlConfidence ?? DEFAULT_CONTROL_CONFIDENCE
