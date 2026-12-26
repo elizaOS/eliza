@@ -40,8 +40,18 @@ function conversationOf(message: Memory): string {
   return `${message.roomId}|${message.entityId}`
 }
 
+const MAX_OPEN_QUESTIONS = 500
+
 export function openChoice(runtime: IAgentRuntime, message: Memory, choice: PlaceChoice): void {
-  openQuestions(runtime).set(conversationOf(message), { choice, askedBy: message.id, answeredBy: undefined })
+  const open = openQuestions(runtime)
+  const conversation = conversationOf(message)
+  open.delete(conversation)
+  open.set(conversation, { choice, askedBy: message.id, answeredBy: undefined })
+  while (open.size > MAX_OPEN_QUESTIONS) {
+    const oldest = open.keys().next().value
+    if (oldest === undefined) break
+    open.delete(oldest)
+  }
 }
 
 export function placeKey(value: string): string {
