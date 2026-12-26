@@ -245,3 +245,23 @@ it.effect(`createPostgresClient wraps pg Pool, pg Client, and connection strings
     await fromUrl.close()
   })
 })
+
+it.effect(`Setting a cache entry to undefined clears it without failing the batch (spec/sql/index.md, "An attached SQL adapter serves scoped reads and mutations only while ready and open")`, effect () => {
+  const adapter = try openEmbeddedPostgresAdapter({ actor: { tenantId: "tenant-cache-clear", agentId: AGENT_A } })
+  try ensuring(tryPromise(async () => {
+    assert.isTrue(await adapter.setCaches([{ key: "gone", value: "here" }]))
+    assert.strictEqual((await adapter.getCaches<string>(["gone"])).get("gone"), "here")
+    assert.isTrue(await adapter.setCaches([{ key: "gone", value: undefined }]))
+    assert.isFalse((await adapter.getCaches<string>(["gone"])).has("gone"))
+    assert.isTrue(await adapter.setCaches([
+      { key: "kept", value: 1 },
+      { key: "gone", value: undefined },
+      { key: "nulled", value: null },
+    ]))
+    const values = await adapter.getCaches<unknown>(["kept", "gone", "nulled"])
+    assert.strictEqual(values.get("kept"), 1)
+    assert.isFalse(values.has("gone"))
+    assert.isTrue(values.has("nulled"))
+    assert.strictEqual(values.get("nulled"), null)
+  }), orDie(tryPromise(() => adapter.close())))
+})

@@ -1712,6 +1712,13 @@ module node {
       const client = this.requireOpen()
       const now = Date.now()
       for (const entry of entries) {
+        if (entry.value === undefined) {
+          await client.query(
+            "DELETE FROM eliza_caches WHERE tenant_id = $1 AND agent_id = $2 AND key = $3",
+            [this.actor.tenantId, this.actor.agentId, entry.key],
+          )
+          continue
+        }
         await client.query(
           `INSERT INTO eliza_caches (tenant_id, agent_id, key, value, updated_at)
            VALUES ($1, $2, $3, $4::jsonb, $5)
