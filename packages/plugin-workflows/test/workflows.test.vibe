@@ -1533,6 +1533,11 @@ it.live('Turn on generated code only after review and resume it without repeatin
   try check(() => assert.deepStrictEqual(
   [bypassConst, bypassLiteral, bypassContext].map((refused) => refused._tag === "WorkflowHttpError" ? refused.status : 0),
   [422, 422, 422]))
+  const duplicateCallId = try Effect.flip(rig.request("/api/workflow/workflows", { name: "DuplicateCallId", source: generatedSource.replace('ctx.sleep("pause", 1)', 'ctx.sleep("count", 1)'), mutationId: "99999999-9999-4999-8999-999999999995" }))
+  const emptyCallId = try Effect.flip(rig.request("/api/workflow/workflows", { name: "EmptyCallId", source: generatedSource.replace('ctx.sleep("pause", 1)', 'ctx.sleep("", 1)'), mutationId: "99999999-9999-4999-8999-999999999996" }))
+  try check(() => assert.deepStrictEqual(
+    [duplicateCallId, emptyCallId].map((refused) => refused._tag === "WorkflowHttpError" ? refused.status : 0),
+    [422, 422]))
   const legitIndex = (try rig.request("/api/workflow/workflows", { name: "LegitIndex", description: "Indexes", source: generatedSource.replace("return { text, signal }", "const items = [1, 2, 3]; const i = 1; return String(items[i])"), mutationId: "88888888-8888-4888-8888-888888888888" })) as { readonly receipt: { readonly workflowId: string } }
   try check(() => assert.isString(legitIndex.receipt.workflowId))
   const created = try rig.request("/api/workflow/workflows", { name: "Summary", description: "Drafts a summary", source: generatedSource, mutationId: "44444444-4444-4444-8444-444444444444" })
