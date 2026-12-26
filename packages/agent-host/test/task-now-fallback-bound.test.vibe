@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedTaskNow } from "../src/tasks/host.vibe"
+
+it("NaN task clock falls back to the finite side", () => {
+  assert.strictEqual(boundedTaskNow(Number.NaN, 123), 123)
+  assert.strictEqual(boundedTaskNow(456, Number.POSITIVE_INFINITY), 456)
+  assert.strictEqual(boundedTaskNow(Number.NaN, Number.NaN), 0)
+  assert.strictEqual(boundedTaskNow(100, 200), 200)
+})

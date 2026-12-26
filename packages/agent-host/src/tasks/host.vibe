@@ -113,13 +113,13 @@ function settledOperation(operation: TaskOperation): boolean {
 }
 
 function modelTask(task: InteractiveTask | null, clock: number): Interactive {
-  if (task === null) return { ...emptyTask, now: clock }
+  if (task === null) return { ...emptyTask, now: boundedTaskNow(clock, undefined) }
   const seen = task.observation
   const latest = task.operations.at(-1)
   const chain = (task.originChain ?? []).map((step) => ({ ...step }))
   return {
     taskId: task.id, authorizationId: task.authorization.decisionId, owner: modelOwner(task.owner), status: statusNames[task.status],
-    authorized: task.authorization.state === "active", revision: task.revision, epoch: task.epoch, now: Math.max(clock, task.updatedAt),
+    authorized: task.authorization.state === "active", revision: task.revision, epoch: task.epoch, now: boundedTaskNow(clock, task.updatedAt),
     origins: [...task.allowedOrigins], grantedOrigins: [...new Set((task.originGrants ?? []).map((grant) => grant.origin))],
     capabilities: [...task.allowedCapabilities], observed: seen !== null, observationId: seen?.id ?? "", observationOrigin: seen?.origin ?? "",
     observationVersion: seen?.version ?? 0, inputRevision: seen?.inputRevision ?? 0, observedAt: seen?.observedAt ?? 0,
@@ -761,3 +761,9 @@ export effect function openTaskHostCustody() {
 }
 
 export type TaskHostHandle = Effect.Success<ReturnType<typeof createTaskHost>>
+
+export function boundedTaskNow(clock: number | undefined, updatedAt: number | undefined): number {
+  const left = typeof clock === "number" && Number.isFinite(clock) ? clock : undefined
+  const right = typeof updatedAt === "number" && Number.isFinite(updatedAt) ? updatedAt : undefined
+  return left === undefined ? (right ?? 0) : right === undefined ? left : Math.max(left, right)
+}
