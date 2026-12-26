@@ -76,5 +76,17 @@ describe("Session key parsing and ID normalization (spec/core/protocols.md, \"St
       toAgentStoreSessionKey({ agentId: "alpha", requestKey: " main ", mainKey: "custom" }),
       "agent:alpha:custom",
     )
+    assert.strictEqual(
+      toAgentStoreSessionKey({ agentId: "alpha", requestKey: "agent:beta:main" }),
+      "agent:alpha:main",
+    )
+    assert.strictEqual(
+      toAgentStoreSessionKey({ agentId: "alpha", requestKey: "agent:alpha:discord:channel:42" }),
+      "agent:alpha:discord:channel:42",
+    )
+    assert.strictEqual(
+      toAgentStoreSessionKey({ agentId: "My Agent", requestKey: "agent:my-agent:main" }),
+      "agent:my-agent:main",
+    )
   })
 })
