@@ -1,0 +1,17 @@
+// spec/agent/conversation/planning.md, "A reply that says it opened, started or created something while nothing ran in this turn is asked to do it, and a sentence that it was not done is the last resort"
+import { assert, it } from "@effect/vitest"
+import { asksWhatIs } from "../src/conversation/claims.vibe"
+
+it("a question after a greeting is still a question", () => {
+  assert.deepStrictEqual(
+    [
+      asksWhatIs("Hey! What is the weather today?"),
+      asksWhatIs("Hi, how do I get to the station?"),
+      asksWhatIs("Hello there. Where is my next meeting?"),
+      asksWhatIs("What is the weather today?"),
+      asksWhatIs("Hey! Open the calendar"),
+      asksWhatIs("Hi, create a reminder for noon"),
+    ],
+    [true, true, true, true, false, false],
+  )
+})
