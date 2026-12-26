@@ -652,6 +652,48 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
 
             const like1 = try promise(() => service.engageTweetForAccount(undefined, { verb: "like", targetId: "999" }))
             const like2 = try promise(() => service.engageTweetForAccount(undefined, { verb: "like", targetId: "999" }))
+            const concurrentLikes = try promise(() =>
+              Promise.all([
+                service.engageTweetForAccount(undefined, { verb: "like", targetId: "1000" }),
+                service.engageTweetForAccount(undefined, { verb: "like", targetId: "1000" }),
+              ]),
+            )
+            const likeApiCalls = receivedQueries.filter(
+              (r) => r.method === "POST" && r.path === "/2/users/500/likes",
+            ).length
+            const originalGetCache = runtime.getCache.bind(runtime)
+            runtime.getCache = async <T>(key: string) => {
+              if (key.endsWith("/engage_barrier/like/1001")) {
+                throw new Error("cache unavailable")
+              }
+              return originalGetCache<T>(key)
+            }
+            const failedConcurrentLikes = try promise(() =>
+              Promise.allSettled([
+                service.engageTweetForAccount(undefined, { verb: "like", targetId: "1001" }),
+                service.engageTweetForAccount(undefined, { verb: "like", targetId: "1001" }),
+              ]),
+            )
+            runtime.getCache = originalGetCache
+            const retriedLike = try promise(() =>
+              service.engageTweetForAccount(undefined, { verb: "like", targetId: "1001" }),
+            )
+            const likeApiCallsAfterRetry = receivedQueries.filter(
+              (r) => r.method === "POST" && r.path === "/2/users/500/likes",
+            ).length
+            const { runtime: dryRuntime } = makeRuntime({
+              TWITTER_AUTH_MODE: "env", TWITTER_API_KEY: "k", TWITTER_API_SECRET_KEY: "s",
+              TWITTER_ACCESS_TOKEN: "t", TWITTER_ACCESS_TOKEN_SECRET: "ts",
+              TWITTER_DRY_RUN: "true", TWITTER_ENABLE_ACTIONS: "true",
+              TWITTER_API_BASE_URL: server.baseUrl,
+            })
+            const dryService = new XService(dryRuntime, { allowLoopback: true })
+            const dryConcurrentLikes = try promise(() =>
+              Promise.all([
+                dryService.engageTweetForAccount(undefined, { verb: "like", targetId: "1002" }),
+                dryService.engageTweetForAccount(undefined, { verb: "like", targetId: "1002" }),
+              ]),
+            )
 
             const adapter = new XDmAdapter()
             const inbox = try promise(() => adapter.listMessages(runtime, { channelIds: ["888-500"] }))
@@ -693,6 +735,20 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.strictEqual(getEpochMs(Number.NaN), undefined)
               assert.strictEqual(like1.ok, true)
               assert.strictEqual(like2.alreadyEngaged, true)
+              assert.strictEqual(concurrentLikes.filter((r) => r.ok).length, 2)
+              assert.strictEqual(concurrentLikes.filter((r) => r.alreadyEngaged).length, 1)
+              assert.strictEqual(likeApiCalls, 2)
+              assert.strictEqual(failedConcurrentLikes.filter((r) => r.status === "rejected").length, 2)
+              assert.ok(
+                failedConcurrentLikes.every(
+                  (r) => r.status === "rejected" && String(r.reason).includes("cache unavailable"),
+                ),
+              )
+              assert.strictEqual(retriedLike.ok, true)
+              assert.strictEqual(retriedLike.alreadyEngaged, undefined)
+              assert.strictEqual(likeApiCallsAfterRetry, 3)
+              assert.strictEqual(dryConcurrentLikes.filter((r) => r.dryRun).length, 2)
+              assert.strictEqual(dryConcurrentLikes.filter((r) => r.alreadyEngaged).length, 0)
               assert.strictEqual(inbox.length, 1)
               assert.strictEqual(sentDraft.externalId, "dm-sent-1")
               assert.strictEqual(metrics.umbrellaPrivate, true)
