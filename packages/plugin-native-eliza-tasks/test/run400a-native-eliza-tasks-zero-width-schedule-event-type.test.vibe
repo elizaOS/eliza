@@ -1,0 +1,23 @@
+import { assert, describe, it } from "@effect/vitest"
+import { currentTaskSchedule, elizaTasksMachine, receiveTaskScheduleEvent, scheduleTaskWake } from "../src/index.vibe"
+
+describe("eliza tasks zero-width schedule event type", () => {
+  it.effect("receives the schedule event its zero-width characters hide", effect () => {
+    const port = {
+      scheduleNext: async () => ({
+        scheduled: true, identifier: "ai.eliza.tasks.refresh",
+        earliestBeginAtMs: 2000, reason: null,
+      }),
+    }
+    provide elizaTasksMachine() {
+      const { schedule } = try scheduleTaskWake({ earliestBeginSec: 1 }, port as never)
+      try receiveTaskScheduleEvent({ type: "cancel\u200bWakes\u2066\u2069\u206a\ufe0f" })
+      const current = try currentTaskSchedule()
+      try Effect.try(() => {
+        assert.notStrictEqual(schedule.refreshAt, 0)
+        assert.strictEqual(current.refreshAt, 0)
+        assert.strictEqual(current.processingAt, 0)
+      })
+    }
+  })
+})
