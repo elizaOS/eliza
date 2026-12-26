@@ -1,0 +1,32 @@
+// spec/workflow/lifecycle.md, "A search ranks workflows by how many of its words their name or description holds"
+import { assert, it } from "@effect/vitest"
+import { searchWorkflows, type WorkflowView } from "../src/request.vibe"
+
+const view = (id: string, name: string, description: string): WorkflowView => ({
+  id,
+  name,
+  description,
+  active: true,
+  versionId: `${id}-version`,
+  createdAt: "2026-12-20T00:00:00.000Z",
+  updatedAt: "2026-12-20T00:00:00.000Z",
+  removed: false,
+  origin: "test",
+  steps: [],
+})
+
+const workflows = [
+  view("education", "Education party", "Plan the party"),
+  view("cat", "Cat care", "Feed the cat"),
+  view("mail", "E-mail digest", "Send the e-mail summary"),
+  view("cafe", "Café menu", "Read the café menu"),
+]
+const ids = (query: string) => searchWorkflows(workflows, query).map((workflow) => workflow.id)
+
+it("matches a workflow search word only as a whole word", () => {
+  assert.deepStrictEqual(ids("cat"), ["cat"])
+  assert.deepStrictEqual(ids("art"), [])
+  assert.deepStrictEqual(ids("party"), ["education"])
+  assert.deepStrictEqual(ids("e-mail"), ["mail"])
+  assert.deepStrictEqual(ids("cafe"), ["cafe"])
+})
