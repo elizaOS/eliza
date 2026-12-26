@@ -355,6 +355,13 @@ describe("Keyless search and public article fetch transport", () => {
     }
     expect(okFetch).toHaveBeenCalledTimes(1)
 
+    const astralObjective = await fetchKeylessWebTransport(urls, { fetchImpl: okFetch, objective: "🤖".repeat(501) })
+    expect(astralObjective?.text).toBe(payload)
+    await expect(
+      fetchKeylessWebTransport(urls, { fetchImpl: okFetch, objective: "🤖".repeat(1001) }),
+    ).rejects.toThrow("Bounded web fetch objective required")
+    expect(okFetch).toHaveBeenCalledTimes(2)
+
     const redirectFetch = vi.fn(async () => httpResponse(null, { status: 302, headers: { Location: "https://other.example/" } }))
     await expect(fetchKeylessWeb(["https://publisher.example/a"], { fetchImpl: redirectFetch })).rejects.toMatchObject({
       reason: "http_error",
