@@ -61,7 +61,8 @@ export function changedSpeechResults(event: SpeechRecognitionResultEvent): Recog
       stability: entry.isFinal ? "FinalSpeech" : "InterimSpeech",
       confidenceMillionths: Math.round(entry[0].confidence * 1000000),
     }
-    if (Number.isSafeInteger(segment.confidenceMillionths) && validSegment(segment)) changed.push(segment)
+    if (Number.isSafeInteger(segment.confidenceMillionths) && validSegment(segment) &&
+        !changed.some((kept) => kept.transcript === segment.transcript && kept.stability === segment.stability && kept.confidenceMillionths === segment.confidenceMillionths)) changed.push(segment)
   }
   return changed
 }
