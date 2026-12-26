@@ -135,12 +135,15 @@ export effect function startGitHubDeviceConnection(runtime: IAgentRuntime, agent
       let storageFailed = false
       if (response?.access_token) {
         const token = Redacted.make(response.access_token)
-        const identity = (effect {
-          const request = HttpClientRequest.get("https://api.github.com/user").pipe(HttpClientRequest.setHeaders({ Authorization: `Bearer ${Redacted.value(token)}`, Accept: "application/vnd.github+json", "User-Agent": "elizaos-github" }))
-          const result = try timeout(Effect.provideService(HttpClient.execute(request), FetchHttpClient.RequestInit, { redirect: "error" }), "10 seconds")
-          if (result.status !== 200) throw new GitHubDeviceConnectionFailed({ stage: "identity" })
-          return try Schema.decodeUnknownEffect(GitHubIdentity)(try result.json)
-        }) catch () => undefined
+        let identity: GitHubIdentity | undefined
+        for (let attempt = 0; attempt < 3 && identity === undefined; attempt += 1) {
+          identity = (effect {
+            const request = HttpClientRequest.get("https://api.github.com/user").pipe(HttpClientRequest.setHeaders({ Authorization: `Bearer ${Redacted.value(token)}`, Accept: "application/vnd.github+json", "User-Agent": "elizaos-github" }))
+            const result = try timeout(Effect.provideService(HttpClient.execute(request), FetchHttpClient.RequestInit, { redirect: "error" }), "10 seconds")
+            if (result.status !== 200) throw new GitHubDeviceConnectionFailed({ stage: "identity" })
+            return try Schema.decodeUnknownEffect(GitHubIdentity)(try result.json)
+          }) catch () => undefined
+        }
         const awaiting = try model.state()
         if (awaiting.phase !== "GitHubDevicePolling" || awaiting.pollStartedAt !== nowMs) throw new GitHubDeviceConnectionFailed({ stage: "expired" })
         const candidateLogin = identity?.login.trim()
