@@ -1,0 +1,14 @@
+// spec/slack/reviewedSend.md, "A post ends sent, not sent, or unconfirmed, and an unconfirmed post is read back, never sent again"
+import { assert, it } from "@effect/vitest"
+import { SlackSendOutcomeWire } from "../src/wire.schema.vibe"
+
+it("no Slack send is reported sent at a blank time or not sent for a blank reason", () => {
+  const decode = Schema.decodeUnknownOption(SlackSendOutcomeWire)
+  assert.isTrue(Option.isNone(decode({ kind: "sent", ts: "" })))
+  assert.isTrue(Option.isNone(decode({ kind: "sent", ts: "   " })))
+  assert.isTrue(Option.isNone(decode({ kind: "not_sent", reason: "" })))
+  assert.isTrue(Option.isNone(decode({ kind: "not_sent", reason: "\t" })))
+  assert.isTrue(Option.isSome(decode({ kind: "sent", ts: "1700000000.000100" })))
+  assert.isTrue(Option.isSome(decode({ kind: "not_sent", reason: "channel_not_found" })))
+  assert.isTrue(Option.isSome(decode({ kind: "unconfirmed" })))
+})
