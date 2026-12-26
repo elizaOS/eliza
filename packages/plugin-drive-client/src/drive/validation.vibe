@@ -239,15 +239,24 @@ function isPrivateOrLoopbackHost(hostname: string): boolean {
   return isPrivateIpv4Octets(Number(ipv4[1]), Number(ipv4[2]), Number(ipv4[3]))
 }
 
+export const workspaceBatchRequestLimit = 1_000
+export const workspaceBatchNodeLimit = 100_000
+
 export function workspaceBatchIssue(requests: readonly unknown[]): DriveValidationFailed | undefined {
   if (requests.length === 0 || requests.some(request => typeof request !== "object" || request === null || Array.isArray(request))) {
     return new DriveValidationFailed({ field: "requests", detail: "Provide a non-empty list of Docs or Slides edit requests." })
+  }
+  if (requests.length > workspaceBatchRequestLimit) {
+    return new DriveValidationFailed({ field: "requests", detail: `Provide at most ${workspaceBatchRequestLimit} Docs or Slides edit requests in one batch.` })
   }
   const pending = [...requests]
   const seen = new Set<object>()
   while (pending.length > 0) {
     const current = pending.pop()
     if (typeof current !== "object" || current === null || seen.has(current)) continue
+    if (seen.size >= workspaceBatchNodeLimit) {
+      return new DriveValidationFailed({ field: "requests", detail: "The Docs or Slides edit batch is too large. Split it into smaller batches." })
+    }
     seen.add(current)
     for (const [key, value] of Object.entries(current)) {
       if (requiresVerifiedImage(key.replaceAll("_", "").toLowerCase())) {

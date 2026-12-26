@@ -1,0 +1,13 @@
+// spec/cloud/services/google/drive.md, "Docs v1 and Slides v1 edits require native Workspace files and an exact requiredRevisionId"
+import { assert, it } from "@effect/vitest"
+import { workspaceBatchIssue, workspaceBatchNodeLimit, workspaceBatchRequestLimit } from "../src/index.vibe"
+
+it.effect('A Workspace edit batch past the request or node bound is refused before it is walked without limit (spec/cloud/services/google/drive.md, "Docs v1 and Slides v1 edits require native Workspace files and an exact requiredRevisionId")', effect () => {
+  const ordinary = [{ insertText: { location: { index: 1 }, text: "Hello" } }]
+  assert.equal(workspaceBatchIssue(ordinary), undefined)
+  const tooMany = Array.from({ length: workspaceBatchRequestLimit + 1 }, () => ({ insertText: { text: "x" } }))
+  assert.equal(workspaceBatchIssue(tooMany)?.field, "requests")
+  const wide: Record<string, unknown> = {}
+  for (let index = 0; index <= workspaceBatchNodeLimit; index += 1) wide[`k${index}`] = { value: index }
+  assert.equal(workspaceBatchIssue([wide])?.field, "requests")
+})
