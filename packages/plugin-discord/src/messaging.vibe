@@ -328,6 +328,15 @@ export interface EnvelopeResult {
   readonly replyContext?: DiscordReplyContext
 }
 
+function attributionField(value: string): string {
+  return toWellFormedUnicode(value)
+    .replace(/[\p{Cc}\u2028\u2029]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .replace(/\[/g, "(")
+    .replace(/\]/g, ")")
+    .trim()
+}
+
 export function formatInboundEnvelope(params: {
   readonly text: string
   readonly senderName: string
@@ -337,11 +346,12 @@ export function formatInboundEnvelope(params: {
   readonly replyContext?: DiscordReplyContext
 }): EnvelopeResult {
   const cleanText = toWellFormedUnicode(params.text).trim()
+  const sender = attributionField(params.senderName) || "unknown"
   const header = params.chatType === "dm"
-    ? `[DM from ${params.senderName}]`
-    : `[${params.guildName ?? "Discord"} #${params.channelName ?? "channel"} | ${params.senderName}]`
+    ? `[DM from ${sender}]`
+    : `[${attributionField(params.guildName ?? "") || "Discord"} #${attributionField(params.channelName ?? "") || "channel"} | ${sender}]`
   const replyLine = params.replyContext
-    ? `\n[Replying to ${params.replyContext.authorName}: ${truncateWellFormed(params.replyContext.text, 180)}]`
+    ? `\n[Replying to ${attributionField(params.replyContext.authorName) || "unknown"}: ${truncateWellFormed(toWellFormedUnicode(params.replyContext.text).replace(/\s+/g, " ").trim(), 180)}]`
     : ""
   return {
     chatType: params.chatType,
@@ -395,7 +405,7 @@ export function formatCoalescedDiscordMessages(
   const attachments = bounded.flatMap((entry) => entry.attachments ?? [])
   const text = bounded.length === 1
     ? bounded[0].text
-    : bounded.map((entry) => `${entry.authorName}: ${entry.text}`).join("\n")
+    : bounded.map((entry) => `${attributionField(entry.authorName) || "unknown"}: ${entry.text}`).join("\n")
   return {
     text,
     attachments,
