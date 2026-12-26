@@ -34,7 +34,14 @@ export function compactStepOutput(text: string, maxChars: number = defaultContex
   const target = compactedLength(text.length, maxChars)
   if (target <= 0) return { text: "", compacted: text.length > 0, originalChars: text.length, retainedChars: 0 }
   if (text.length <= target) return { text, compacted: false, originalChars: text.length, retainedChars: text.length }
-  const marker = `\n...[compacted ${text.length - target} chars of ${text.length}]...\n`
+  let omitted = text.length - target
+  let marker = `\n...[compacted ${omitted} chars of ${text.length}]...\n`
+  for (;;) {
+    const actual = text.length - (target - marker.length)
+    if (actual === omitted) break
+    omitted = actual
+    marker = `\n...[compacted ${omitted} chars of ${text.length}]...\n`
+  }
   if (marker.length >= target) {
     const sliced = text.slice(0, target)
     return { text: sliced, compacted: true, originalChars: text.length, retainedChars: sliced.length }
