@@ -177,14 +177,69 @@ export interface SwarmCoordinatorRuntime {
   getService(serviceType: string): unknown
 }
 
+const REQUIRED_SWARM_COORDINATOR_METHODS = [
+  "subscribe",
+  "setChatCallback",
+  "setWsBroadcast",
+  "setAgentDecisionCallback",
+  "setSwarmCompleteCallback",
+] as const
+
+const OPTIONAL_SWARM_COORDINATOR_METHODS = [
+  "getTaskContext",
+  "getAllTaskContexts",
+  "getTaskThread",
+] as const
+
+function readNonProtoDescriptor(
+  target: object,
+  key: string,
+): PropertyDescriptor | undefined {
+  let current: object | null = target
+  while (current !== null && current !== Object.prototype) {
+    const desc = Object.getOwnPropertyDescriptor(current, key)
+    if (desc !== undefined) return desc
+    current = Object.getPrototypeOf(current) as object | null
+  }
+  return undefined
+}
+
+function isSwarmCoordinatorService(
+  found: unknown,
+): found is ISwarmCoordinatorService {
+  if (typeof found !== "object" || found === null || Array.isArray(found)) {
+    return false
+  }
+  for (const method of REQUIRED_SWARM_COORDINATOR_METHODS) {
+    const desc = readNonProtoDescriptor(found, method)
+    if (!desc || !("value" in desc) || typeof desc.value !== "function") {
+      return false
+    }
+  }
+  for (const method of OPTIONAL_SWARM_COORDINATOR_METHODS) {
+    const desc = readNonProtoDescriptor(found, method)
+    if (desc === undefined) continue
+    if (!("value" in desc) || (desc.value !== undefined && typeof desc.value !== "function")) {
+      return false
+    }
+  }
+  return true
+}
+
 const swarmCoordinatorServiceKey = serviceContractKey(
   SWARM_COORDINATOR_SERVICE_TYPE,
-  (found): found is ISwarmCoordinatorService => typeof found === "object" && found !== null,
+  isSwarmCoordinatorService,
 )
 
 export function getSwarmCoordinatorService(
   runtime: SwarmCoordinatorRuntime | null | undefined,
 ): ISwarmCoordinatorService | null {
-  if (!runtime) return null
+  if (typeof runtime !== "object" || runtime === null || Array.isArray(runtime)) {
+    return null
+  }
+  const getServiceDesc = readNonProtoDescriptor(runtime, "getService")
+  if (!getServiceDesc || !("value" in getServiceDesc) || typeof getServiceDesc.value !== "function") {
+    return null
+  }
   return serviceOf(runtime, swarmCoordinatorServiceKey)
 }
