@@ -1,0 +1,19 @@
+import { assert, it } from "@effect/vitest"
+import { baseName, breadcrumbs, joinPath, parentOf, within } from "../src/storage/model.vibe"
+
+it("path helpers read a folder path past its trailing slash", () => {
+  assert.equal(baseName("Download/Photos/"), "Photos")
+  assert.equal(parentOf("Download/Photos/"), "Download")
+  assert.equal(joinPath("Download/", "a.txt"), "Download/a.txt")
+  assert.equal(joinPath("Download", "/a.txt"), "Download/a.txt")
+  assert.isTrue(within("Download/a.txt", "Download/"))
+  assert.isFalse(within("Download2/a.txt", "Download/"))
+  assert.deepStrictEqual(breadcrumbs("Download/Photos/"), [
+    { label: "Internal storage", path: "" },
+    { label: "Download", path: "Download" },
+    { label: "Photos", path: "Download/Photos" },
+  ])
+  assert.equal(baseName("Download/a.txt"), "a.txt")
+  assert.equal(parentOf("a.txt"), "")
+  assert.equal(joinPath("", "a.txt"), "a.txt")
+})
