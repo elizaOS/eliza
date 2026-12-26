@@ -1,16 +1,29 @@
 // spec/console/index.md, "The console excludes its listed file-writing agent tools from a launch"
+import { fromAgentKindWord, namingWord, restartCauseWord, toAgentKindWord } from "./launch-words.vibe"
+
 module node {
   import { readFileSync } from "node:fs"
 
-  export function launchPlugins(launch: string): string[] {
-    const document: { policy?: { plugins?: { load?: unknown; product?: unknown } } } = JSON.parse(readFileSync(launch, "utf8"))
-    const plugins = document.policy?.plugins
-    const load = Array.isArray(plugins?.load) ? plugins.load.filter((name): name is string => typeof name === "string") : []
-    return typeof plugins?.product === "string" ? [...load, plugins.product] : load
+  export function launchDocument(launch: string): unknown {
+    return JSON.parse(readFileSync(launch, "utf8"))
   }
 }
+import { launchDocument } from node
 
-export { launchPlugins } from node
+function recordOf(value: unknown): Readonly<Record<string, unknown>> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? value as Readonly<Record<string, unknown>>
+    : undefined
+}
+
+export function launchPlugins(launch: string): string[] {
+  const plugins = recordOf(recordOf(recordOf(launchDocument(launch))?.policy)?.plugins)
+  const load = Array.isArray(plugins?.load)
+    ? plugins.load.map((name) => namingWord(name)).filter((name): name is string => name !== undefined)
+    : []
+  const product = namingWord(plugins?.product)
+  return [...new Set(product === undefined ? load : [...load, product])]
+}
 
 export interface PluginModule {
   readonly name: string
@@ -27,26 +40,80 @@ export type FromAgent =
   | { readonly kind: "console"; readonly event: unknown }
   | { readonly kind: "restart"; readonly cause: "AdapterChanged" | "AgentCrashed" }
 
-export function fromAgent(message: unknown): FromAgent | undefined {
-  if (typeof message !== "object" || message === null || !("kind" in message)) return undefined
-  if (message.kind === "restart" && "cause" in message && (message.cause === "AdapterChanged" || message.cause === "AgentCrashed")) return { kind: "restart", cause: message.cause }
-  if (message.kind === "console" && "event" in message) return { kind: "console", event: message.event }
-  if (message.kind === "invoke" && "id" in message && typeof message.id === "string" && "payload" in message) return { kind: "invoke", id: message.id, payload: message.payload }
-  return undefined
+function field(value: unknown, key: string): unknown {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? Object.getOwnPropertyDescriptor(value, key)?.value
+    : undefined
 }
 
-function isPluginModule(value: unknown): value is PluginModule {
-  return typeof value === "object" && value !== null && "name" in value && typeof value.name === "string" && "id" in value && typeof value.id === "string"
+function hasField(value: unknown, key: string): boolean {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    && Object.getOwnPropertyDescriptor(value, key) !== undefined
+}
+
+export function fromAgent(message: unknown): FromAgent | undefined {
+  switch (fromAgentKindWord(field(message, "kind"))) {
+    case "restart": {
+      const cause = restartCauseWord(field(message, "cause"))
+      return cause === undefined ? undefined : { kind: "restart", cause }
+    }
+    case "console":
+      return hasField(message, "event") ? { kind: "console", event: field(message, "event") } : undefined
+    case "invoke": {
+      const id = namingWord(field(message, "id"))
+      return id !== undefined && hasField(message, "payload")
+        ? { kind: "invoke", id, payload: field(message, "payload") }
+        : undefined
+    }
+    default:
+      return undefined
+  }
+}
+
+function pluginModule(value: unknown): PluginModule | undefined {
+  const name = namingWord(field(value, "name"))
+  const id = namingWord(field(value, "id"))
+  return name === undefined || id === undefined ? undefined : { name, id }
+}
+
+function pluginModules(value: unknown): PluginModule[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const modules: PluginModule[] = []
+  const seen = new Set<string>()
+  for (const entry of value) {
+    const module = pluginModule(entry)
+    if (module === undefined || seen.has(module.name)) return undefined
+    seen.add(module.name)
+    modules.push(module)
+  }
+  return modules
 }
 
 export function toAgent(message: unknown): ToAgent | undefined {
-  if (typeof message !== "object" || message === null || !("kind" in message)) return undefined
-  if (message.kind === "invoked" && "id" in message && typeof message.id === "string" && "answer" in message) return { kind: "invoked", id: message.id, answer: message.answer }
-  if (!("plugins" in message)) return undefined
-  const plugins = message.plugins
-  if (!Array.isArray(plugins) || !plugins.every(isPluginModule)) return undefined
-  if (message.kind === "start") return { kind: "start", plugins }
-  if (message.kind !== "swap" || !("invalidate" in message)) return undefined
-  const invalidate = message.invalidate
-  return Array.isArray(invalidate) && invalidate.every((file) => typeof file === "string") ? { kind: "swap", invalidate, plugins } : undefined
+  switch (toAgentKindWord(field(message, "kind"))) {
+    case "invoked": {
+      const id = namingWord(field(message, "id"))
+      return id !== undefined && hasField(message, "answer")
+        ? { kind: "invoked", id, answer: field(message, "answer") }
+        : undefined
+    }
+    case "start": {
+      const plugins = pluginModules(field(message, "plugins"))
+      return plugins === undefined ? undefined : { kind: "start", plugins }
+    }
+    case "swap": {
+      const plugins = pluginModules(field(message, "plugins"))
+      const rawInvalidate = field(message, "invalidate")
+      if (plugins === undefined || !Array.isArray(rawInvalidate)) return undefined
+      const invalidate: string[] = []
+      for (const file of rawInvalidate) {
+        const name = namingWord(file)
+        if (name === undefined) return undefined
+        invalidate.push(name)
+      }
+      return { kind: "swap", invalidate, plugins }
+    }
+    default:
+      return undefined
+  }
 }
