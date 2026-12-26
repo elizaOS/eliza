@@ -181,7 +181,7 @@ export interface ZoomMeetingImportRequest {
   maxTotalBytes?: number
 }
 
-const sensitiveMeetingUrlKeys: ReadonlySet<string> = new Set(["pwd", "passcode", "password", "token", "access_token", "zak"])
+const sensitiveMeetingUrlKeys: ReadonlySet<string> = new Set(["pwd", "passcode", "password", "token", "accesstoken", "zak"])
 
 function redactMeetingUrlParams(params: string): string {
   return params
@@ -197,7 +197,7 @@ function redactMeetingUrlParams(params: string): string {
         } catch {
           return folded
         }
-      })()
+      })().replace(/[-_]/g, "")
       return sensitiveMeetingUrlKeys.has(key) ? `${rawKey}=[redacted]` : part
     })
     .join("")

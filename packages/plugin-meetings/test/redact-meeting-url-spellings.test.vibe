@@ -1,0 +1,26 @@
+import { assert, describe, it } from "@effect/vitest"
+import { redactMeetingUrl } from "../src/types.vibe"
+
+describe("redactMeetingUrl key spellings", () => {
+  it("redacts the listed secrets in camel, kebab and snake spellings", () => {
+    assert.strictEqual(
+      redactMeetingUrl("https://meet.example.com/join?accessToken=examplevalue&theme=dark"),
+      "https://meet.example.com/join?accessToken=[redacted]&theme=dark",
+    )
+    assert.strictEqual(
+      redactMeetingUrl("https://meet.example.com/join?access-token=examplevalue"),
+      "https://meet.example.com/join?access-token=[redacted]",
+    )
+    assert.strictEqual(
+      redactMeetingUrl("https://meet.example.com/join?pass_code=examplevalue"),
+      "https://meet.example.com/join?pass_code=[redacted]",
+    )
+  })
+
+  it("keeps the spellings already redacted and leaves other parameters alone", () => {
+    assert.strictEqual(
+      redactMeetingUrl("https://meet.example.com/join?pwd=examplevalue&access_token=examplevalue&room=blue-room"),
+      "https://meet.example.com/join?pwd=[redacted]&access_token=[redacted]&room=blue-room",
+    )
+  })
+})
