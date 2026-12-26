@@ -95,8 +95,7 @@ const account = effect {
   const read = effect {
     const event = accountEvent(try voice.get(), try device.account())
     if (event === undefined) return
-    try device.forgetAccount()
-    try sent(event)
+    if (try sent(event)) try device.forgetAccount()
   }
   try read
   try Stream.runForEach(Stream.merge(Stream.as(Stream.filter(device.visible, (shown) => shown), undefined), device.accountChanges), () => read)
