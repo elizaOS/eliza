@@ -33,21 +33,41 @@ module node {
         let unread = 0
         let writing = 0
         let live = true
+        let closed = false
         let wake = () => {}
         let detach = () => {}
         const end = (after: () => void) => {
           if (!live) return
           live = false
+          unread = 0
+          writing = 0
           detach()
           queue.length = 0
           wake()
           after()
         }
+        const closeFeed = (liveFeed: LiveFeed) => {
+          if (closed) return
+          closed = true
+          try {
+            liveFeed.close()
+          } catch {
+            // Ensure teardown completes cleanly even if the hub close hook throws.
+          }
+        }
         const feed = hub.subscribe({ ...request, streams: [...new Set(request.streams)] }, {
           deliver: (event, ready) => {
             if (!live || feed.kind !== "live") return
             const bytes = frameBytes(event)
-            if (!feed.backlog(unread, bytes)) return end(cut)
+            if (!feed.backlog(unread, bytes)) {
+              return end(() => {
+                try {
+                  closeFeed(feed)
+                } finally {
+                  cut()
+                }
+              })
+            }
             unread += bytes
             queue.push({ event, bytes, ready })
             wake()
@@ -55,14 +75,14 @@ module node {
           end: () => end(cut),
         })
         if (feed.kind !== "live") return feed
-        const hangUp = () => end(feed.close)
+        const hangUp = () => end(() => closeFeed(feed))
         detach = () => signal.removeEventListener("abort", hangUp)
         signal.addEventListener("abort", hangUp, { once: true })
         if (signal.aborted) hangUp()
         return {
           [Symbol.asyncIterator]: () => ({
             next: async () => {
-              unread -= writing
+              unread = Math.max(0, unread - writing)
               writing = 0
               while (live) {
                 if (queue.length === 0) await new Promise<void>((resolve) => { wake = resolve })
@@ -76,7 +96,7 @@ module node {
                   })
                   wake = () => {}
                   if (!durable || !live) {
-                    unread -= next.bytes
+                    unread = Math.max(0, unread - next.bytes)
                     continue
                   }
                 }
