@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { checkoutOutcomeText } from "../src/pages/CheckoutOutcome.tsx"
+
+it("A checkout outcome reads past its spelling", () => {
+  assert.strictEqual(checkoutOutcomeText(" Paid "), "paid")
+  assert.strictEqual(checkoutOutcomeText("cancelled"), "canceled")
+  assert.strictEqual(checkoutOutcomeText("pa\\u2066id"), "paid")
+  assert.strictEqual(checkoutOutcomeText("can\\u2069celed"), "canceled")
+  assert.strictEqual(checkoutOutcomeText("paid\\u206a"), "paid")
+  assert.strictEqual(checkoutOutcomeText("paid\\ufe0f"), "paid")
+})
