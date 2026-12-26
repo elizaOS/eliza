@@ -11,7 +11,7 @@ import {
 import { mapsModule, mapsPlugin } from "../src/index.vibe"
 import { addressArea, createMapsPlugin, phonePositionProvider } from "../src/plugin.vibe"
 import { mapsNavigationRelay, type MapsDeviceNavigation } from "../src/relay.vibe"
-import { AgentSavedPlace, type AgentSavedPlaceStore } from "../src/saves.vibe"
+import { agentSaves, AgentSavedPlace, type AgentSavedPlaceStore } from "../src/saves.vibe"
 import { mapsService, type MapsCloudLink } from "../src/service.vibe"
 
 const ferry = { latitude: 37.7955, longitude: -122.3937 }
@@ -765,6 +765,29 @@ it.effect('Keep my saved places safe on this phone: saving the same place again 
     try Effect.try(() => assert.deepStrictEqual({ sameId: first.id === again.id, labels: listed.map((item) => item.label), refused: refused.code, kept },
       { sameId: true, labels: ["Ferry Building", "Pin"], refused: "storage", kept: "{\"version\":2}" }))
   }
+})
+
+it.effect('List no saved place another owner holds: a stored document whose rows or change history name a different owner is refused, not listed (spec/maps/savedPlaces.md, "Story: Save a place with my assistant once")', effect () => {
+  const place = { provider: "eliza-cloud", providerPlaceId: "ferry", name: "Ferry Building", coordinates: ferry, formattedAddress: "", categories: [] }
+  const row = {
+    id: "maps-place:other-owner", ownerEntityId: "owner-2", place, label: "Ferry",
+    createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
+  }
+  const storeWith = (text: string): AgentSavedPlaceStore => ({
+    read: () => sync(() => ({ revision: 1, text })),
+    write: () => sync(() => true),
+  })
+  const rowsRefused = try Effect.flip(agentSaves(storeWith(JSON.stringify({
+    version: 1, ownerEntityId: "owner-1", savedPlaces: [row], changes: [],
+  }))).list("owner-1"))
+  const historyRefused = try Effect.flip(agentSaves(storeWith(JSON.stringify({
+    version: 1, ownerEntityId: "owner-1", savedPlaces: [],
+    changes: [{ key: "k", digest: "d", mutationId: "m", committedAt: row.createdAt, result: row }],
+  }))).list("owner-1"))
+  try Effect.try(() => assert.deepStrictEqual(
+    [rowsRefused.code, historyRefused.code],
+    ["storage", "storage"],
+  ))
 })
 
 function linkFake(offered: unknown = offer) {
