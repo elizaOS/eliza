@@ -1,0 +1,44 @@
+// spec/embeddings/index.md, "Story: Embed every input in the configured vector space"; spec/embeddings/index.md, "An endpoint's API key leaves only as the bearer of that endpoint's request"
+import { assert, it } from "@effect/vitest"
+import { embeddingErrorId, embeddingErrorText } from "../src/embedding.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(embeddingErrorText("\u200b"), undefined)
+  assert.strictEqual(embeddingErrorText("\u2800"), undefined)
+  assert.strictEqual(embeddingErrorText("\uFFFC"), undefined)
+  assert.strictEqual(embeddingErrorText("\u{16FE4}"), undefined)
+  assert.strictEqual(embeddingErrorText("\u11A7"), undefined)
+  assert.strictEqual(embeddingErrorText("\u11FF"), undefined)
+  assert.strictEqual(embeddingErrorText("\u0301"), undefined)
+  assert.strictEqual(embeddingErrorText("\uFFFF"), undefined)
+  assert.strictEqual(embeddingErrorText("\uD800"), undefined)
+  assert.strictEqual(embeddingErrorText("\uE000"), undefined)
+  assert.strictEqual(embeddingErrorText("\u0378"), undefined)
+  assert.strictEqual(embeddingErrorText("e\u0301"), "e\u0301")
+  assert.strictEqual(embeddingErrorText("report\u200b"), "report")
+  assert.strictEqual(embeddingErrorText("Ana \u0301"), "Ana")
+  assert.strictEqual(embeddingErrorText("status"), "status")
+  assert.strictEqual(embeddingErrorText("class"), "class")
+  assert.strictEqual(embeddingErrorText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(embeddingErrorText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(embeddingErrorText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("report no blank-rendering endpoint error detail for an embedding request", () => {
+  assert.strictEqual(embeddingErrorText("connection refused"), "connection refused")
+  assert.strictEqual(embeddingErrorText("\u200bconnection refused"), "connection refused")
+  assert.strictEqual(embeddingErrorText("\u200b"), undefined)
+  assert.strictEqual(embeddingErrorId("ECONNREFUSED"), "ECONNREFUSED")
+  assert.strictEqual(embeddingErrorId("ECONN\u200bREFUSED"), undefined)
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(embeddingErrorText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(embeddingErrorText("hello \u{E0100}"), "hello")
+  assert.strictEqual(embeddingErrorText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(embeddingErrorText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(embeddingErrorText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(embeddingErrorText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(embeddingErrorText("\u180B"), undefined)
+  assert.strictEqual(embeddingErrorText("\u034F"), undefined)
+})
