@@ -1,0 +1,165 @@
+// spec/os/agentService/channel.md, "Story: Ask the agent only on the routes my app allows"; spec/os/agentService/channel.md, "Story: Stream a reply and stop it"; spec/os/agentService/channel.md, "Story: Receive the agent's live events for my screen"
+import { assert, it } from "@effect/vitest"
+import {
+  agentClient, readAgentReplyWords, readAgentWord,
+} from "../../src/bridges/agent.vibe"
+
+module android {
+  import type { ElizaAgentPlugin } from "../../src/bridges/definitions/agent.ts"
+
+  const unimplemented = () => Promise.reject(Object.assign(new Error("Not implemented"), { code: "UNIMPLEMENTED" }))
+
+  /** @throws {never} */
+  export function respelled(listeners: Map<string, (event: unknown) => void>): ElizaAgentPlugin {
+    return {
+      getStatus: async () => ({
+        available: true, state: "FAILED", failure: "Storage", error: "RUNNING", epoch: 4, requestBodyLimit: 1048576,
+      }),
+      start: unimplemented,
+      stop: unimplemented,
+      restart: unimplemented,
+      request: async () => ({ status: 200, data: { kind: "FAILED", state: "RUNNING", code: "route-refused" } }),
+      requestStream: unimplemented,
+      abort: unimplemented,
+      subscribeEvents: unimplemented,
+      unsubscribeEvents: unimplemented,
+      reviewRecovery: async () => ({ kind: "Reviewable", reviewToken: "FAILED", retainedCount: 2 }),
+      archiveRecovery: async () => ({ kind: "ARCHIVED", archivedCount: 2 }),
+      revealWalletPrivateKey: async () => ({ kind: "Shown" }),
+      importWalletPrivateKey: async () => ({ kind: "already-held", family: "EVM", address: "0x0000000000000000000000000000000000000001" }),
+      reviewScheduledMessages: async () => ({ kind: "DISMISSED" }),
+      addListener: async (eventName, listener) => {
+        listeners.set(eventName, listener as (event: unknown) => void)
+        return { remove: async () => void listeners.delete(eventName) }
+      },
+    }
+  }
+}
+import { respelled } from android
+
+it.live('One reader for the words an agent bridge reply carries (spec/os/agentService/channel.md, "Story: Ask the agent only on the routes my app allows")', () => effect {
+  for (const [written, word] of [
+    ["UNAVAILABLE", "unavailable"],
+    ["Stopped", "stopped"],
+    ["STARTING", "starting"],
+    [" Running ", "running"],
+    ["FAILED", "failed"],
+    ["Payload", "payload"],
+    ["STORAGE", "storage"],
+    ["Config", "config"],
+    ["CREDENTIAL", "credential"],
+    ["Agent", "agent"],
+    ["Runtime", "runtime"],
+    ["HEAD", "head"],
+    ["Chunk", "chunk"],
+    ["END", "end"],
+    ["Error", "error"],
+    ["ABORTED", "aborted"],
+    ["Event", "event"],
+    ["REVIEWABLE", "reviewable"],
+    ["Archived", "archived"],
+    ["SHOWN", "shown"],
+    ["Cancelled", "cancelled"],
+    ["ADDED", "added"],
+    ["already-held", "alreadyHeld"],
+    ["already_held", "alreadyHeld"],
+    ["ALREADY HELD", "alreadyHeld"],
+    ["Authorized", "authorized"],
+    ["REVOKED", "revoked"],
+    ["Stale", "stale"],
+    ["DISMISSED", "dismissed"],
+    ["EVM", "evm"],
+    ["Solana", "solana"],
+    ["not-ready", "NotReady"],
+    ["notReady", "NotReady"],
+    ["NOT READY", "NotReady"],
+    ["route-refused", "RouteRefused"],
+    ["routeRefused", "RouteRefused"],
+    ["too_large", "TooLarge"],
+    ["id-in-use", "IdInUse"],
+    ["idInUse", "IdInUse"],
+    ["topic in use", "TopicInUse"],
+    ["topicInUse", "TopicInUse"],
+    ["busy", "Busy"],
+    ["BUSY", "Busy"],
+    ["restarted", "Restarted"],
+    ["BROKEN", "Broken"],
+  ] as const) {
+    assert.strictEqual(readAgentWord(written), word, written)
+  }
+  for (const word of ["unavailable", "stopped", "starting", "running", "failed", "payload", "storage", "config", "credential", "agent", "runtime", "head", "chunk", "end", "error", "aborted", "event", "reviewable", "archived", "shown", "cancelled", "added", "alreadyHeld", "authorized", "revoked", "stale", "dismissed", "evm", "solana", "NotReady", "RouteRefused", "TooLarge", "IdInUse", "TopicInUse", "Busy", "Restarted", "Broken", "granted", "authorize", "done", ""]) {
+    assert.strictEqual(readAgentWord(word), word, word)
+  }
+  assert.strictEqual(readAgentWord(undefined), "")
+  assert.strictEqual(readAgentWord(503), "")
+  assert.strictEqual(readAgentWord(null), "")
+
+  assert.deepStrictEqual(
+    readAgentReplyWords({
+      state: "FAILED",
+      failure: "Storage",
+      error: "RUNNING",
+      kind: "already-held",
+      family: "EVM",
+      code: "route-refused",
+      id: "FAILED",
+      address: "0x0000000000000000000000000000000000000001",
+      reviewToken: "RUNNING",
+      data: { kind: "FAILED", state: "RUNNING", code: "route-refused" },
+      event: { type: "voice-transcript", kind: "FAILED", text: "RUNNING" },
+      headers: { "content-type": "text/event-stream", kind: "FAILED" },
+      dataBase64: "aGk=",
+    }),
+    {
+      state: "failed",
+      failure: "storage",
+      error: "RUNNING",
+      kind: "alreadyHeld",
+      family: "evm",
+      code: "RouteRefused",
+      id: "FAILED",
+      address: "0x0000000000000000000000000000000000000001",
+      reviewToken: "RUNNING",
+      data: { kind: "FAILED", state: "RUNNING", code: "route-refused" },
+      event: { type: "voice-transcript", kind: "FAILED", text: "RUNNING" },
+      headers: { "content-type": "text/event-stream", kind: "FAILED" },
+      dataBase64: "aGk=",
+    },
+  )
+  assert.deepStrictEqual(readAgentReplyWords([{ kind: "FAILED" }]), [{ kind: "FAILED" }])
+  assert.strictEqual(readAgentReplyWords("FAILED"), "FAILED")
+  assert.strictEqual(readAgentReplyWords(null), null)
+
+  const listeners = new Map<string, (event: unknown) => void>()
+  const client = agentClient(respelled(listeners))
+  const status = try promise(() => client.getStatus())
+  const answer = try promise(() => client.request({ method: "GET", path: "/api/health" }))
+  const review = try promise(() => client.reviewRecovery())
+  const archive = try promise(() => client.archiveRecovery({ reviewToken: "FAILED" }))
+  const revealed = try promise(() => client.revealWalletPrivateKey({ family: "evm", address: "0x0000000000000000000000000000000000000001" }))
+  const imported = try promise(() => client.importWalletPrivateKey({ family: "evm", address: "0x0000000000000000000000000000000000000001" }))
+  const messages = try promise(() => client.reviewScheduledMessages({
+    triggerId: "recap", revision: 2, conversationId: "room", decision: "authorize", grantExpiresAt: 1_800_000_000_000,
+  }))
+  const heard: string[] = []
+  try promise(() => client.addListener("streamEnd", (end) => heard.push(end.kind === "failed" ? `failed ${end.code}` : `end ${end.kind}`)))
+  try promise(() => client.addListener("agentEvent", (event) => heard.push(event.kind === "event" ? `event ${String(event.event.kind)} ${String(event.event.text)}` : `event-end ${event.kind}`)))
+  try promise(() => client.addListener("status", (heardStatus) => heard.push(`status ${heardStatus.state}`)))
+  listeners.get("streamEnd")?.({ id: "reply-0001", kind: "FAILED", code: "route-refused" })
+  listeners.get("agentEvent")?.({ id: "voice-0001", kind: "EVENT", index: 0, event: { type: "voice-transcript", kind: "FAILED", text: "RUNNING" } })
+  listeners.get("status")?.({ available: true, state: "STARTING", epoch: 4, requestBodyLimit: 1048576 })
+  try sleep("10 millis")
+  assert.deepStrictEqual(
+    [status, answer, review, archive, revealed, imported, messages, heard],
+    [
+      { available: true, state: "failed", failure: "storage", error: "RUNNING", epoch: 4, requestBodyLimit: 1048576 },
+      { status: 200, data: { kind: "FAILED", state: "RUNNING", code: "route-refused" } },
+      { kind: "reviewable", reviewToken: "FAILED", retainedCount: 2 },
+      { kind: "archived", archivedCount: 2 },
+      { kind: "shown" },
+      { kind: "alreadyHeld", family: "evm", address: "0x0000000000000000000000000000000000000001" },
+      { kind: "dismissed" },
+      ["failed RouteRefused", "event FAILED RUNNING", "status starting"],
+    ],
+  )
+})

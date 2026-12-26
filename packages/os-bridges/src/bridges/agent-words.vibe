@@ -1,0 +1,69 @@
+// spec/os/agentService/channel.md, "Story: Ask the agent only on the routes my app allows"; spec/os/agentService/channel.md, "Story: Stream a reply and stop it"; spec/os/agentService/channel.md, "Story: Receive the agent's live events for my screen"
+
+const agentWords: ReadonlyMap<string, string> = new Map([
+  ["unavailable", "unavailable"],
+  ["stopped", "stopped"],
+  ["starting", "starting"],
+  ["running", "running"],
+  ["failed", "failed"],
+  ["payload", "payload"],
+  ["storage", "storage"],
+  ["config", "config"],
+  ["credential", "credential"],
+  ["agent", "agent"],
+  ["runtime", "runtime"],
+  ["head", "head"],
+  ["chunk", "chunk"],
+  ["end", "end"],
+  ["error", "error"],
+  ["aborted", "aborted"],
+  ["event", "event"],
+  ["reviewable", "reviewable"],
+  ["archived", "archived"],
+  ["shown", "shown"],
+  ["cancelled", "cancelled"],
+  ["added", "added"],
+  ["already_held", "alreadyHeld"],
+  ["authorized", "authorized"],
+  ["revoked", "revoked"],
+  ["stale", "stale"],
+  ["dismissed", "dismissed"],
+  ["evm", "evm"],
+  ["solana", "solana"],
+  ["not_ready", "NotReady"],
+  ["route_refused", "RouteRefused"],
+  ["too_large", "TooLarge"],
+  ["id_in_use", "IdInUse"],
+  ["topic_in_use", "TopicInUse"],
+  ["busy", "Busy"],
+  ["restarted", "Restarted"],
+  ["broken", "Broken"],
+])
+
+const agentWordKeys: ReadonlySet<string> = new Set([
+  "state", "failure", "kind", "family", "code",
+])
+
+export function readAgentWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return agentWords.get(folded) ?? trimmed
+}
+
+export function readAgentReplyWords(value: unknown): unknown {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return value
+  const reply: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(value)) {
+    reply[key] = agentWordKeys.has(key) && typeof item === "string"
+      ? readAgentWord(item)
+      : item
+  }
+  return reply
+}
