@@ -7,7 +7,7 @@ import { filesContext, filesProposalFamily } from "./device-proposals.vibe"
 import { workspace, workspaceRoot, type DirectoryEntry, type FileEncoding } from "./workspace.vibe"
 
 export { filesProposalFamily } from "./device-proposals.vibe"
-export { normalizeWorkspacePath, workspace, workspaceRoot, WorkspaceRefused, type DirectoryEntry, type FileEncoding } from "./workspace.vibe"
+export { hasFilesRefusedCharacter, normalizeWorkspacePath, readFilesEncodingWord, readFilesIdentifierWord, readFilesPathSegmentWord, readFilesRootWord, workspace, workspaceRoot, WorkspaceRefused, type DirectoryEntry, type FileEncoding } from "./workspace.vibe"
 export * from "./storage/local-volume.vibe"
 export * from "./documents/pdf-interpretation.vibe"
 

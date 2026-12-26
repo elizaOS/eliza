@@ -67,6 +67,8 @@ module node {
 }
 import { listTarget, prepareWrite, readTarget, resolveExisting, workspaceRoot, writeTarget } from node
 import { pathAdmitted, touches, type WorkspaceCall } from "../gen/files__workspace.effect.vibe"
+import { readFilesEncodingWord, readFilesPathSegmentWord, readFilesRootWord } from "./identifier-words.vibe"
+export { hasFilesRefusedCharacter, readFilesEncodingWord, readFilesIdentifierWord, readFilesPathSegmentWord, readFilesRootWord } from "./identifier-words.vibe"
 
 export { workspaceRoot }
 export type FileEncoding = "utf8" | "base64"
@@ -83,7 +85,9 @@ export function normalizeWorkspacePath(input: string, folderCall = false): strin
     nul: input.includes("\0"),
     namesRoot: segments.length === 0,
   }, folderCall)
-  return admitted ? segments.join("/") : undefined
+  if (!admitted) return undefined
+  if (segments.some((segment) => readFilesPathSegmentWord(segment) === undefined)) return undefined
+  return segments.join("/")
 }
 
 effect function admitted(input: string, call: WorkspaceCall): string!WorkspaceRefused {
@@ -99,20 +103,30 @@ effect function resolved(input: string, call: WorkspaceCall, resolve: () => Prom
 }
 
 export function workspace(root: string) {
+  const rootWord = readFilesRootWord(root)
   return {
     effect read(input: string, encoding: FileEncoding = "utf8"): string!WorkspaceRefused {
       const relative = try admitted(input, "WorkspaceRead")
-      const target = try resolved(input, "WorkspaceRead", () => resolveExisting(root, relative))
-      return try tryPromise({ try: () => readTarget(target, encoding), catch: () => new WorkspaceRefused({ path: input, reason: "failed" }) })
+      const encodingWord = readFilesEncodingWord(encoding)
+      if (rootWord === undefined || encodingWord === undefined) {
+        throw new WorkspaceRefused({ path: input, reason: "failed" })
+      }
+      const target = try resolved(input, "WorkspaceRead", () => resolveExisting(rootWord, relative))
+      return try tryPromise({ try: () => readTarget(target, encodingWord), catch: () => new WorkspaceRefused({ path: input, reason: "failed" }) })
     },
     effect write(input: string, content: string, encoding: FileEncoding = "utf8"): void!WorkspaceRefused {
       const relative = try admitted(input, "WorkspaceWrite")
-      const target = try resolved(input, "WorkspaceWrite", () => prepareWrite(root, relative))
-      try tryPromise({ try: () => writeTarget(target, content, encoding), catch: () => new WorkspaceRefused({ path: input, reason: "failed" }) })
+      const encodingWord = readFilesEncodingWord(encoding)
+      if (rootWord === undefined || encodingWord === undefined) {
+        throw new WorkspaceRefused({ path: input, reason: "failed" })
+      }
+      const target = try resolved(input, "WorkspaceWrite", () => prepareWrite(rootWord, relative))
+      try tryPromise({ try: () => writeTarget(target, content, encodingWord), catch: () => new WorkspaceRefused({ path: input, reason: "failed" }) })
     },
     effect list(input: string): readonly DirectoryEntry[]!WorkspaceRefused {
       const relative = try admitted(input, "WorkspaceList")
-      const target = try resolved(input, "WorkspaceList", () => resolveExisting(root, relative))
+      if (rootWord === undefined) throw new WorkspaceRefused({ path: input, reason: "failed" })
+      const target = try resolved(input, "WorkspaceList", () => resolveExisting(rootWord, relative))
       return try tryPromise({ try: () => listTarget(target), catch: () => new WorkspaceRefused({ path: input, reason: "failed" }) })
     },
   }

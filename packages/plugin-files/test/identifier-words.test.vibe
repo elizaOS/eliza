@@ -1,0 +1,57 @@
+// spec/files/workspace.md, "Story: Keep the agent's working files inside its workspace"; spec/files/workspace.md, "A workspace path is relative, has no parent segment or NUL, and names the root only where a folder is asked for"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  hasFilesRefusedCharacter,
+  readFilesEncodingWord,
+  readFilesIdentifierWord,
+  readFilesPathSegmentWord,
+  readFilesRootWord,
+} from "../src/identifier-words.vibe"
+import { normalizeWorkspacePath } from "../src/workspace.vibe"
+
+describe("files workspace identifier words", () => {
+  it("reads shipped path segments exactly, case and interior spaces preserved", () => {
+    assert.strictEqual(readFilesPathSegmentWord("notes"), "notes")
+    assert.strictEqual(readFilesPathSegmentWord("today.md"), "today.md")
+    assert.strictEqual(readFilesPathSegmentWord("my notes"), "my notes")
+    assert.strictEqual(readFilesPathSegmentWord("today file.md"), "today file.md")
+    assert.strictEqual(readFilesPathSegmentWord("lease (1).pdf"), "lease (1).pdf")
+    assert.strictEqual(readFilesPathSegmentWord(".gitignore"), ".gitignore")
+    assert.strictEqual(readFilesPathSegmentWord("Notes"), "Notes")
+    assert.strictEqual(normalizeWorkspacePath("notes/today.md"), "notes/today.md")
+    assert.strictEqual(normalizeWorkspacePath("./notes//today.md"), "notes/today.md")
+    assert.strictEqual(normalizeWorkspacePath("my notes/today file.md"), "my notes/today file.md")
+    assert.strictEqual(normalizeWorkspacePath("", true), "")
+  })
+
+  it("refuses respelled path segments instead of cleaning them into the clean file", () => {
+    for (const value of [" today.md", "today.md ", "today.md.", ".", "..", "", " ", "\u00a0today.md", "today.md\u200b", "today\ufeff.md", "\u202etoday.md", "today\u0007.md", "notes\uff0ftoday.md", "notes\uff3ctoday.md", "\u3000today.md", "today\u00ad.md"]) {
+      assert.strictEqual(readFilesPathSegmentWord(value), undefined, JSON.stringify(value))
+    }
+    for (const path of ["notes/today.md\u200b", "notes/\u00a0today.md", "notes/ today.md", "notes/today.md ", "notes/today.md.", "notes\uff0ftoday.md", "notes/\u202etoday.md", "notes/\ufefftoday.md", "notes/\u3000today.md", "notes/today\u0007.md", "../secret.txt", "/etc/passwd", ""]) {
+      assert.strictEqual(normalizeWorkspacePath(path), undefined, JSON.stringify(path))
+    }
+    assert.strictEqual(readFilesPathSegmentWord(42), undefined)
+    assert.strictEqual(readFilesPathSegmentWord(null), undefined)
+  })
+
+  it("reads only the shipped encoding words, exact-literal", () => {
+    assert.strictEqual(readFilesEncodingWord("utf8"), "utf8")
+    assert.strictEqual(readFilesEncodingWord("base64"), "base64")
+    for (const value of ["utf8\u200b", " utf8", "utf8 ", "UTF8", "utf-8", "base64\u00a0", "", "hex"]) {
+      assert.strictEqual(readFilesEncodingWord(value), undefined, JSON.stringify(value))
+    }
+    assert.strictEqual(readFilesIdentifierWord("utf8"), "utf8")
+    assert.strictEqual(readFilesIdentifierWord("my notes"), undefined)
+  })
+
+  it("reads a clean root with interior spaces and refuses a respelled root", () => {
+    assert.strictEqual(readFilesRootWord("/state/workspace"), "/state/workspace")
+    assert.strictEqual(readFilesRootWord("/Users/John Doe/state/workspace"), "/Users/John Doe/state/workspace")
+    for (const value of ["", " ", "/state\u00a0dir/workspace", "/state/workspace\u200b", " /state/workspace", "/state/workspace ", "/state/\u202eworkspace"]) {
+      assert.strictEqual(readFilesRootWord(value), undefined, JSON.stringify(value))
+    }
+    assert.strictEqual(hasFilesRefusedCharacter("notes/today.md"), false)
+    assert.strictEqual(hasFilesRefusedCharacter("notes/today.md\u200b"), true)
+  })
+})
