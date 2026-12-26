@@ -11,6 +11,7 @@ import {
 } from "@elizaos/plugin-notes-client"
 import { notesCollection, notesServiceClass, type NotesFailure, type NotesHost, type VerifyRecordingCleanup } from "../src/service.vibe"
 import type { NotesStorage } from "../src/store.vibe"
+import { importNoteDocument, importedNotesLimit } from "../src/import.vibe"
 
 const day = 86_400_000
 const start = Date.parse("2026-11-20T10:00:00.000Z")
@@ -1248,4 +1249,19 @@ it.effect('Decode a list filter only by text and kind, and refuse the rest (spec
     try refusedReason({ type: "notes_list_filter" }),
     try refusedReason({ type: "notes_list_filter", text: "g".repeat(200) + " " }),
   ], ["Unexpected Notes field", "Invalid note kind", "Empty Notes filter", "Invalid Notes text"])
+})
+
+it.effect('A saved Notes document past the record count bound is refused before import (spec/notes/records.md, "A saved Notes document is imported once, exactly, and never over the collection")', effect () => {
+  const oversized = JSON.stringify({
+    schemaVersion: 3, revision: 1, persistedAt: "2026-10-02T08:00:00.000Z",
+    notes: Array.from({ length: importedNotesLimit + 1 }, () => ({})),
+  })
+  const refused = try Effect.flip(importNoteDocument({ raw: oversized, digest: "a".repeat(64) }, "2026-11-20T10:00:00.000Z"))
+  assert.include(refused.reason, "more records than a Notes document can hold")
+  const small = JSON.stringify({
+    schemaVersion: 3, revision: 1, persistedAt: "2026-10-02T08:00:00.000Z",
+    notes: [{ id: "trip-plan", title: "Trip", body: "\npack the tent", color: "green", createdAt: "2026-10-01T08:00:00.000Z", updatedAt: "2026-10-02T08:00:00.000Z" }],
+  })
+  const imported = try importNoteDocument({ raw: small, digest: "a".repeat(64) }, "2026-11-20T10:00:00.000Z")
+  assert.deepEqual(imported.notes.map((note) => note.id), ["trip-plan"])
 })
