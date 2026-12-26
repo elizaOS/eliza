@@ -728,6 +728,7 @@ export class MeetingService extends Service {
       endReason = "error"
       errorMessage = errorMessage ?? (err instanceof Error ? err.message : String(err))
     }
+    const transcriptFinalizedCleanly = finalizedTranscript !== null && endReason !== "error"
     try {
       await this.reconcileBillingOnce(session, endReason)
     } catch (err) {
@@ -742,7 +743,7 @@ export class MeetingService extends Service {
     this.emitter.dispose(session.id)
     const dto = this.toDto(session)
     this.emitter.emitStatus(dto)
-    await this.emitTranscriptFinalized(session, dto, finalizedTranscript)
+    await this.emitTranscriptFinalized(session, dto, finalizedTranscript, transcriptFinalizedCleanly)
     this.sessions.delete(session.id)
     this.recordTerminatedSession(dto)
   }
@@ -760,8 +761,9 @@ export class MeetingService extends Service {
     session: InternalSession,
     dto: MeetingSession,
     transcript: Transcript | null,
+    transcriptFinalizedCleanly = false,
   ): Promise<void> {
-    if (!transcript || session.status !== "ended") return
+    if (!transcript || (session.status !== "ended" && !transcriptFinalizedCleanly)) return
     const payload: EventPayload & MeetingTranscriptFinalizedPayload = {
       runtime: this.runtime,
       session: dto,
