@@ -1,0 +1,39 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime, stringToUuid, type IAgentRuntime } from "@elizaos/core"
+import { InboxService, inboxRoutes } from "../src/index.vibe"
+
+it.effect("a fractional triage limit below one does not become a limit of zero (spec/inbox/triage.md, \"Story: Triage cross-channel messages once and never double-send a reply\")", effect () => {
+  const runtime: IAgentRuntime = try Effect.try(() => new AgentRuntime({
+    agentId: stringToUuid("inbox-fractional-limit-1530c"),
+    character: { name: "InboxFractionalLimit", bio: [] },
+  }))
+  new InboxService(runtime).getRepository().storeTriage({
+    source: "slack",
+    sourceMessageId: "fractional-limit-1",
+    channelName: "ops",
+    channelType: "dm",
+    classification: "urgent",
+    urgency: "high",
+    confidence: 0.9,
+    snippet: "Alert",
+  })
+  const routes = inboxRoutes(() => runtime)
+  const getTriage = routes.find((route) => route.method === "GET" && route.path === "/api/inbox/triage")!
+  const postTriage = routes.find((route) => route.method === "POST" && route.path === "/api/inbox/triage")!
+  const input = (body: unknown, query: ReadonlyMap<string, string> = new Map()) => ({
+    query,
+    parameters: new Map<string, string>(),
+    headers: new Map<string, string>(),
+    body,
+    signal: new AbortController().signal,
+  })
+  const listed = try promise(() => Promise.resolve(getTriage.handler(input(undefined, new Map([["limit", "0.5"]])))))
+  assert.equal(listed.status, 200)
+  assert.equal((listed.body as { readonly entries: readonly unknown[] }).entries.length, 1)
+  const rejected = try promise(() => Promise.resolve(postTriage.handler(input({
+    messages: [{ source: "slack", text: "hello" }],
+    exampleLimit: 0.5,
+  }))))
+  assert.equal(rejected.status, 400)
+})
