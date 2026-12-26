@@ -28,6 +28,7 @@ import {
   type EmbeddingApiKey,
   type VectorDimension,
 } from "./config.vibe"
+import { attemptWord, requestKindWord, runEventWord } from "./attempt-words.vibe"
 import { EmbeddingProviderFailed, providerFailure } from "./errors.vibe"
 import { emitModelUsageEvent } from "./events.vibe"
 
@@ -120,7 +121,9 @@ function isConfidentialDenial(code: string | undefined): boolean {
 }
 
 function resolveEndpoint(runtime: IAgentRuntime, attempt: EmbeddingAttempt): EndpointConfig | undefined {
-  if (attempt === "PrimaryAttempt") {
+  const attemptName = attemptWord(attempt)
+  if (attemptName === undefined) return undefined
+  if (attemptName === "PrimaryAttempt") {
     const baseUrl = getEmbeddingBaseURL(runtime)
     if (baseUrl === undefined) return undefined
     return {
@@ -130,6 +133,7 @@ function resolveEndpoint(runtime: IAgentRuntime, attempt: EmbeddingAttempt): End
       model: getEmbeddingModel(runtime),
     }
   }
+  if (attemptName !== "FallbackAttempt") return undefined
   const fallbackBaseUrl = getEmbeddingFallbackBaseURL(runtime)
   if (fallbackBaseUrl === undefined) return undefined
   return {
@@ -286,6 +290,9 @@ export interface EmbeddingRunSession {
 }
 
 effect function stepEmbeddingRun(run: Machine.Shape, event: EmbeddingRunEvent) {
+  if (runEventWord(event.type) === undefined) {
+    throw providerFailure({ reason: "Unknown embedding run event." })
+  }
   if (event.type === "beginEmbedding") {
     return try run.send({
       type: "beginEmbedding",
@@ -308,7 +315,10 @@ effect function stepEmbeddingRun(run: Machine.Shape, event: EmbeddingRunEvent) {
       allowFallback: event.allowFallback,
     })
   }
-  return try run.send({ type: "cancelEmbedding" })
+  if (event.type === "cancelEmbedding") {
+    return try run.send({ type: "cancelEmbedding" })
+  }
+  throw providerFailure({ reason: "Unknown embedding run event." })
 }
 
 export function createEmbeddingSession(): EmbeddingRunSession {
@@ -334,6 +344,9 @@ effect function embed(
   request: EmbedRequest,
   callerSignal: AbortSignal | undefined,
 ): number[][]!EmbeddingProviderFailed {
+  if (requestKindWord(request.kind) === undefined) {
+    throw providerFailure({ reason: "Unknown embedding request kind." })
+  }
   if (request.kind === "EmbedBatch" && request.texts.length === 0) {
     const empty = embeddingAdmission("EmbedBatch", 0, "", DEFAULT_EMBEDDING_DIMENSIONS, false)
     if (empty.tag === "NoInputs") return []

@@ -1,0 +1,47 @@
+// spec/embeddings/index.md, "Story: Embed every input in the configured vector space"; spec/embeddings/index.md, "An endpoint's API key leaves only as the bearer of that endpoint's request"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  ATTEMPT_WORDS,
+  attemptWord,
+  REQUEST_KIND_WORDS,
+  requestKindWord,
+  RUN_EVENT_WORDS,
+  runEventWord,
+} from "../src/attempt-words.vibe"
+
+describe("Embedding attempt, request-kind and run-event words", () => {
+  it("reads the exact shipped literals through frozen tables", () => {
+    assert.equal(Object.isFrozen(ATTEMPT_WORDS), true)
+    assert.equal(Object.isFrozen(REQUEST_KIND_WORDS), true)
+    assert.equal(Object.isFrozen(RUN_EVENT_WORDS), true)
+    assert.deepEqual([...ATTEMPT_WORDS], ["PrimaryAttempt", "FallbackAttempt"])
+    assert.deepEqual([...REQUEST_KIND_WORDS], ["EmbedOne", "EmbedBatch"])
+    assert.deepEqual([...RUN_EVENT_WORDS], ["beginEmbedding", "finishEmbedding", "failEmbedding", "cancelEmbedding"])
+    assert.equal(attemptWord("PrimaryAttempt"), "PrimaryAttempt")
+    assert.equal(attemptWord("FallbackAttempt"), "FallbackAttempt")
+    assert.equal(requestKindWord("EmbedOne"), "EmbedOne")
+    assert.equal(requestKindWord("EmbedBatch"), "EmbedBatch")
+    assert.equal(runEventWord("beginEmbedding"), "beginEmbedding")
+    assert.equal(runEventWord("finishEmbedding"), "finishEmbedding")
+    assert.equal(runEventWord("failEmbedding"), "failEmbedding")
+    assert.equal(runEventWord("cancelEmbedding"), "cancelEmbedding")
+  })
+
+  it("reads no respelled, padded or unknown attempt word as the fallback", () => {
+    for (const word of ["primaryattempt", "Primaryattempt", " PrimaryAttempt", "PrimaryAttempt ", "fallbackattempt", "Fallbackattempt", " FallbackAttempt", "FallbackAttempt ", "primary", "fallback", "Primary", "Fallback", "", "Primary\u200bAttempt", "Fallback\u200bAttempt", "ＰrimaryAttempt", undefined, null, 0, 1, true, ["PrimaryAttempt"], { attempt: "PrimaryAttempt" }]) {
+      assert.equal(attemptWord(word), undefined, String(word))
+    }
+  })
+
+  it("reads no respelled, padded or unknown request-kind word as a batch", () => {
+    for (const word of ["embedone", "Embedone", " EmbedOne", "EmbedOne ", "embedbatch", "Embedbatch", " EmbedBatch", "EmbedBatch ", "one", "batch", "Embed", "", "Embed\u200bOne", "Embed\u200bBatch", undefined, null, 0, 1, false, ["EmbedBatch"], { kind: "EmbedBatch" }]) {
+      assert.equal(requestKindWord(word), undefined, String(word))
+    }
+  })
+
+  it("reads no respelled, padded or unknown run-event word as a cancellation", () => {
+    for (const word of ["beginembedding", "BeginEmbedding", " beginEmbedding", "beginEmbedding ", "finishembedding", "FinishEmbedding", "failembedding", "FailEmbedding", "cancelembedding", "CancelEmbedding", " cancelEmbedding", "cancelEmbedding ", "cancel", "begin", "finish", "fail", "", "cancel\u200bEmbedding", undefined, null, 0, 1, true, ["cancelEmbedding"], { type: "cancelEmbedding" }]) {
+      assert.equal(runEventWord(word), undefined, String(word))
+    }
+  })
+})
