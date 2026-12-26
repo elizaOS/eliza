@@ -1,0 +1,51 @@
+// spec/nativeLocation/index.md, "A fix is usable only with permission, valid coordinates, and allowed cache age"
+import { assert, it } from "@effect/vitest"
+import { readCurrentDeviceLocation, type LocationClient, type LocationPermissionStatus } from "../src/index.vibe"
+
+it.effect('a denied location permission is answered without asking the device for a fix (spec/nativeLocation/index.md, "A fix is usable only with permission, valid coordinates, and allowed cache age")', effect () => {
+  const nowMs = try Clock.currentTimeMillis
+  let fixRequests = 0
+  const permissions: LocationPermissionStatus[] = [
+    { location: "denied", accuracy: "none" },
+    { location: "granted", accuracy: "precise" },
+    { location: "denied", accuracy: "none" },
+  ]
+  const client: LocationClient = {
+    async checkPermissions() {
+      return permissions.shift() ?? { location: "denied", accuracy: "none" }
+    },
+    async requestPermissions() {
+      return { location: "denied", accuracy: "none" }
+    },
+    async getCurrentPosition() {
+      fixRequests += 1
+      return {
+        kind: "fix",
+        source: "fresh",
+        coords: { latitude: 37.7749, longitude: -122.4194, accuracy: 8, timestamp: nowMs },
+        precise: true,
+      }
+    },
+    async watchPosition() {
+      return { watchId: "watch-denied" }
+    },
+    async clearWatch() {
+      return undefined
+    },
+    async onLocation() {
+      return { remove: async () => undefined }
+    },
+    async onError() {
+      return { remove: async () => undefined }
+    },
+  }
+
+  const denied = try readCurrentDeviceLocation(client)
+  const revokedDuringFix = readCurrentDeviceLocation(client) catch () => "rejected" as const
+
+  try Effect.try(() => {
+    assert.deepStrictEqual(denied, { kind: "permission-denied" })
+    assert.strictEqual(revokedDuringFix, "rejected")
+    assert.strictEqual(fixRequests, 1)
+  })
+})
