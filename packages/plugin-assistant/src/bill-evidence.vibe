@@ -1,5 +1,6 @@
 // spec/assistant/billEvidence.md, "Story: Keep the evidence of an owner-submitted bill payment"
 import { mayLookUpBillReceipt, reconcileBillOutcome, sameBill, type BillEvidence, type BillObservation } from "../gen/assistant__billEvidence.effect.vibe"
+import { readAssistantIdentifierWord } from "./identifier-words.vibe"
 
 export error BillEvidenceUnavailable { reason: string }
 
@@ -18,6 +19,7 @@ export service BillEvidencePort {
 }
 
 export effect function keepObservedBill(observation: BillObservation) {
+  if (readAssistantIdentifierWord(observation.observedOwner) === undefined || readAssistantIdentifierWord(observation.observedBill) === undefined) return false
   const port = try BillEvidencePort
   const current = try port.get(observation.observedOwner, observation.observedBill)
   if (current === undefined || !sameBill(current.evidence, observation) || current.evidence.progress !== "SubmissionUnknown") return false
@@ -26,6 +28,7 @@ export effect function keepObservedBill(observation: BillObservation) {
 }
 
 export effect function findBillReceipt(ownerId: string, billKey: string) {
+  if (readAssistantIdentifierWord(ownerId) === undefined || readAssistantIdentifierWord(billKey) === undefined) return undefined
   const port = try BillEvidencePort
   const current = try port.get(ownerId, billKey)
   const at = try Clock.currentTimeMillis
@@ -33,5 +36,5 @@ export effect function findBillReceipt(ownerId: string, billKey: string) {
     !mayLookUpBillReceipt(current.evidence, current.attempts, current.lastAttemptAt, at)) return undefined
   if (!(try port.reserveReceiptAttempt(ownerId, billKey, current.revision, at))) return undefined
   const matches = try port.matchingReceipts(ownerId, current.evidence.outcomeRef)
-  return matches.length === 1 ? matches[0] : undefined
+  return matches.length === 1 ? readAssistantIdentifierWord(matches[0], 512) : undefined
 }

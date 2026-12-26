@@ -5,6 +5,7 @@ import type { MaybeText } from "../gen/core__actionInput.effect.vibe"
 import { Facts, onAgent, readRecord, requestOf, writeRecord } from "./host.vibe"
 import { appliedReceipt, attributed, failedReceipt, forTheOwner, previewReceipt, settledActionResult, unchangedReceipt } from "./replies.vibe"
 import { TodoRequest } from "./requests.schema.vibe"
+import { readAssistantDescriptiveWord, readAssistantIdentifierWord } from "./identifier-words.vibe"
 
 const listKey = "todos"
 const questionKey = "todos:duplicate-question"
@@ -63,9 +64,10 @@ export effect function changeTodos(input: unknown, message: Memory) {
     const list = try Machine
     const before = try list.get()
     if (request.op === "list") return { success: true, text: renderTodos(before.todos, true) || "Your to-do list is empty.", data: { todos: before.todos } } satisfies ActionResult
+    if (readAssistantIdentifierWord(messageId) === undefined) return { success: false, text: "Say what to add or which to-do to change.", data: { outcome: "TODO_REQUEST_INVALID" } } satisfies ActionResult
     const targetText = request.op === "create" || request.op === "clear" ? undefined : request.target
     const trimmedTarget = targetText?.trim()
-    const digits = trimmedTarget === undefined ? undefined : /^t-(\d+)$/u.exec(trimmedTarget)?.[1]
+    const digits = targetText === undefined || readAssistantIdentifierWord(targetText) === undefined ? undefined : /^t-(\d+)$/u.exec(targetText)?.[1]
     const parsedId = Number(digits)
     const todoId = digits === undefined ? 0 : Number.isSafeInteger(parsedId) && parsedId > 0 ? parsedId : -1
     const reference = todoId > 0 ? `t-${todoId}` : trimmedTarget
@@ -79,9 +81,9 @@ export effect function changeTodos(input: unknown, message: Memory) {
         data: { outcome: "ambiguous", candidates: candidates.map((todo) => todo.todoId), awaitingUserInput: true },
       } satisfies ActionResult
     }
-    const selector = request.op === "create" ? request.content.trim() : request.op === "clear" ? "" : named[0] ?? reference ?? ""
+    const selector = request.op === "create" ? readAssistantDescriptiveWord(request.content) ?? "" : request.op === "clear" ? "" : named[0] ?? reference ?? ""
     const content = todoId === 0 ? selector : matching(before, selector, todoId)[0]?.content ?? selector
-    if ((request.op === "create" || request.op === "rename") && request.content.trim() === "") {
+    if ((request.op === "create" || request.op === "rename") && readAssistantDescriptiveWord(request.content) === undefined) {
       return { success: false, text: "What should the to-do say?", data: { outcome: "TODO_CONTENT_MISSING" } } satisfies ActionResult
     }
     const key = keyOf(selector)
@@ -92,7 +94,7 @@ export effect function changeTodos(input: unknown, message: Memory) {
     const twin = request.op === "create" && !affirmed ? before.todos.find((todo) => isOpen(todo) && plain(todo.content) === plain(content))?.content : undefined
     const event: Event = request.op === "create" ? { type: "createTodo", key, content: twin ?? content, affirmed }
       : request.op === "delete" ? { type: "deleteTodo", key, content: selector, todoId }
-      : request.op === "rename" ? { type: "renameTodo", key, content: selector, todoId, renamed: request.content.trim() }
+      : request.op === "rename" ? { type: "renameTodo", key, content: selector, todoId, renamed: readAssistantDescriptiveWord(request.content) ?? "" }
       : request.op === "clear" ? (awaitsClearConfirmation(before) ? { type: "confirmClear", key, affirmed } : { type: "previewClear", key })
       : { type: "setTodoStatus", key, content: selector, todoId, status: statusOf[request.op], at }
     const replay = before.mutations.some((mutation) => mutation.key === key)

@@ -5,6 +5,7 @@ import { sharedReminderPresentationAuthority } from "@elizaos/plugin-assistant-c
 import { ownerApprovals, type ScheduledTasksApi } from "@elizaos/agent-host"
 import { calendarServiceKey, type CalendarEventFacts, type CalendarService } from "@elizaos/plugin-calendar"
 import { sentAgain, type DeliveryEnd } from "../gen/assistant__reminderEscalation.effect.vibe"
+import { readAssistantIdentifierWord } from "./identifier-words.vibe"
 
 export error SchedulerUnavailable { reason: string }
 export error ModelUnavailable { reason: string }
@@ -235,6 +236,8 @@ function runtimePresenter(runtime: IAgentRuntime): Presenter.Shape {
   const failed = (ending: DeliveryEnd) => (cause: unknown) => new DeliveryFailed({ reason: cause instanceof Error ? cause.message : String(cause), ending })
   return {
     effect present({ taskId, kind, roomId, presentation, conversationOnly, opensChat }) {
+      if (readAssistantIdentifierWord(taskId, 512) === undefined || readAssistantIdentifierWord(kind) === undefined
+        || (roomId !== undefined && readAssistantIdentifierWord(roomId) === undefined)) throw new DeliveryFailed({ reason: "The reminder names no exact task, kind or room", ending: "NothingSent" })
       const issuedId = issuedPresentations.get(presentation)
       if (issuedId !== undefined) {
         const authority = sharedReminderPresentationAuthority()
@@ -303,7 +306,7 @@ function runtimeApprovals(runtime: IAgentRuntime): Approvals.Shape {
     effect observeFollowups(trackedIds) {
       const queue = serviceOf(runtime, ownerApprovals)
       if (queue === null) throw new ApprovalsUnavailable({ reason: "The agent has no owner approval queue" })
-      return try tryPromise({ try: () => queue.observeFollowups(trackedIds), catch: (cause) => new ApprovalsUnavailable({ reason: String(cause) }) })
+      return try tryPromise({ try: () => queue.observeFollowups(trackedIds.filter((id) => readAssistantIdentifierWord(id) !== undefined)), catch: (cause) => new ApprovalsUnavailable({ reason: String(cause) }) })
     },
   }
 }
@@ -334,7 +337,8 @@ export type AssistantPorts = KeyValueStore.KeyValueStore | Scheduler | Model | P
 
 export function requestOf(message: Memory) {
   return {
-    messageId: message.id ?? "", text: typeof message.content.text === "string" ? message.content.text : "", roomId: message.roomId,
+    messageId: readAssistantIdentifierWord(message.id) ?? "", text: typeof message.content.text === "string" ? message.content.text : "",
+    roomId: readAssistantIdentifierWord(message.roomId) as UUID | undefined,
     askedAt: typeof message.createdAt === "number" && Number.isSafeInteger(message.createdAt) ? message.createdAt : undefined,
   }
 }

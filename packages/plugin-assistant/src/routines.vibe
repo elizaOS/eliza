@@ -9,6 +9,7 @@ import { appliedReceipt, attributed, failedReceipt, forTheOwner, settledActionRe
 import { OccurrenceAnswer, RoutineCreate, RoutineRequest, RoutineUpdate } from "./requests.schema.vibe"
 import { hhmm, minuteOf } from "./time.vibe"
 import { ownerClockAt } from "./timezone.vibe"
+import { readAssistantDescriptiveWord, readAssistantIdentifierWord } from "./identifier-words.vibe"
 
 export const routineKind = "personal-assistant.routine"
 export const routineNudgeKind = "personal-assistant.routine-nudge"
@@ -92,8 +93,9 @@ effect function routineState(routineId: string) {
 }
 
 export effect function createRoutine(input: RoutineCreate) {
+  if (readAssistantIdentifierWord(input.idempotencyKey, 512) === undefined || readAssistantDescriptiveWord(input.title) === undefined) return { created: false, routine: undefined }
   const index = try routineIndex()
-  const known = index.keys[input.idempotencyKey]
+  const known = readAssistantIdentifierWord(index.keys[input.idempotencyKey], 512)
   const routineId = known ?? `routine-${try Effect.orDie(Effect.try(() => stringToUuid(input.idempotencyKey)))}`
   if (known === undefined) {
     const crons = routineCrons(input)
@@ -135,6 +137,7 @@ effect function seedStarter(templateKey: string) {
 }
 
 export effect function updateRoutine(routineId: string, input: RoutineUpdate) {
+  if (readAssistantIdentifierWord(routineId, 512) === undefined) return undefined
   const record = (try routineIndex()).routines.find((routine) => routine.routineId === routineId)
   if (record === undefined) return undefined
   const state = stepRoutine(routineId, { type: "updateDefinition", status: statusNames[input.status] }) catch () => undefined
@@ -147,6 +150,7 @@ export effect function updateRoutine(routineId: string, input: RoutineUpdate) {
 }
 
 export effect function deleteRoutine(routineId: string) {
+  if (readAssistantIdentifierWord(routineId, 512) === undefined) return false
   const index = try routineIndex()
   const record = index.routines.find((routine) => routine.routineId === routineId)
   if (record === undefined) return false
@@ -163,6 +167,7 @@ const occurrenceEvents = {
 } as const satisfies Record<OccurrenceAnswer["op"], Event["type"]>
 
 effect function answerOccurrence(routineId: string, answer: OccurrenceAnswer) {
+  if (readAssistantIdentifierWord(routineId, 512) === undefined) return undefined
   const record = (try routineIndex()).routines.find((routine) => routine.routineId === routineId)
   if (record === undefined) return undefined
   const refusal = (state: Routines, reason: string, acceptance: "rejected" | "unknown" = "rejected") =>
@@ -222,7 +227,7 @@ export effect function followRoutineClock(zone: string, key: string) {
 
 export effect function deliverRoutine(task: TaskRow) {
   const routineId = task.metadata.routineId
-  if (typeof routineId !== "string") return { kind: "undeliverable", error: "The occurrence names no routine" } satisfies DeliveryAnswer
+  if (readAssistantIdentifierWord(routineId, 512) === undefined || readAssistantIdentifierWord(task.taskId) === undefined) return { kind: "undeliverable", error: "The occurrence names no routine" } satisfies DeliveryAnswer
   const record = (try routineIndex()).routines.find((routine) => routine.routineId === routineId)
   if (record === undefined || !taskIdsOf(record).includes(task.taskId)) {
     return { kind: "undeliverable", error: "The task is not scheduled for this routine" } satisfies DeliveryAnswer
@@ -286,7 +291,7 @@ effect function scheduleRoutineNudges(routineId: string, title: string, occurren
 
 export effect function deliverRoutineNudge(task: TaskRow) {
   const { routineId, occurrence } = task.metadata
-  if (typeof routineId !== "string" || typeof occurrence !== "number") return { kind: "undeliverable", error: "The nudge names no routine occurrence" } satisfies DeliveryAnswer
+  if (readAssistantIdentifierWord(routineId, 512) === undefined || readAssistantIdentifierWord(task.taskId) === undefined || typeof occurrence !== "number") return { kind: "undeliverable", error: "The nudge names no routine occurrence" } satisfies DeliveryAnswer
   const snoozes = typeof task.metadata.snoozes === "number" ? task.metadata.snoozes : 0
   const state = try routineState(routineId)
   const waiting = state.definition === "DefinitionActive" && !state.muted && state.occurrence === "OccurrenceVisible" && state.occurrences === occurrence && state.snoozes === snoozes
@@ -369,17 +374,20 @@ const statusOf = { pause: "paused", resume: "active", archive: "archived" } as c
 const answeredWords = { complete: "Marked done", skip: "Skipped", snooze: "Snoozed", mute: "Muted", unmute: "Unmuted" } as const satisfies Record<OccurrenceAnswer["op"], string>
 
 export effect function namedRoutines(target: string) {
-  const name = target.trim().toLowerCase()
-  return (try routineIndex()).routines.filter((record) => record.routineId === target || record.title.trim().toLowerCase() === name)
+  const descriptive = readAssistantDescriptiveWord(target)
+  const name = descriptive?.toLowerCase()
+  return (try routineIndex()).routines.filter((record) => (readAssistantIdentifierWord(target, 512) !== undefined && readAssistantIdentifierWord(record.routineId, 512) !== undefined && record.routineId === target)
+    || (name !== undefined && readAssistantDescriptiveWord(record.title)?.toLowerCase() === name))
 }
 
 export effect function listRoutines() {
   const listed = []
-  for (const record of (try routineIndex()).routines) listed.push(wireRoutine(record, try routineState(record.routineId)))
+  for (const record of (try routineIndex()).routines) if (readAssistantIdentifierWord(record.routineId, 512) !== undefined) listed.push(wireRoutine(record, try routineState(record.routineId)))
   return listed
 }
 
 export effect function changeRoutine(input: unknown, messageId: string) {
+  if (readAssistantIdentifierWord(messageId) === undefined) return { success: false, text: "Say which routine to add or change.", data: { outcome: "ROUTINE_REQUEST_INVALID" } } satisfies ActionResult
   const decoded = decodeRequest(input)
   if (Option.isNone(decoded)) return { success: false, text: "Say which routine to add or change.", data: { outcome: "ROUTINE_REQUEST_INVALID" } } satisfies ActionResult
   const request = decoded.value

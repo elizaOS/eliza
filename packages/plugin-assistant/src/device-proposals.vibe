@@ -8,6 +8,7 @@ import { localDueGrounded, phoneZoneGrounded, reminderShownZone } from "../gen/a
 import { clockCapability, clockHandoffDispatch, clockRepeatCapability, describeClockHandoff, normalizeClockTimeZone } from "./clock.vibe"
 import { ownerRemindersAction } from "./reminders.vibe"
 import { phoneWallTime, recordTimeText, wallText } from "./time.vibe"
+import { readAssistantPatternWord } from "./identifier-words.vibe"
 
 type Op<T extends DeviceOperation["type"]> = Extract<DeviceOperation, { readonly type: T }>
 type ReminderTarget = Op<"reminder_read_selected">["target"]
@@ -68,8 +69,9 @@ function selectedReminder(selected: Selection | undefined): ReminderTarget | und
     sourceId: selected.accountId, sourceRevision: selected.sourceRevision, reminderId: selected.id, occurrenceId: selected.occurrenceId, revision: selected.revision,
     ...(selected.timingVersion === 2 ? { timingVersion: 2 as const } : {}),
   }
-  return identifier.test(target.sourceId) && reminderId.test(target.reminderId) && identifier.test(target.occurrenceId) && revision.test(target.sourceRevision) && revision.test(target.revision)
-    ? target : undefined
+  return readAssistantPatternWord(target.sourceId, identifier, 128) !== undefined && readAssistantPatternWord(target.reminderId, reminderId, 100) !== undefined
+    && readAssistantPatternWord(target.occurrenceId, identifier, 128) !== undefined && readAssistantPatternWord(target.sourceRevision, revision, 64) !== undefined
+    && readAssistantPatternWord(target.revision, revision, 64) !== undefined ? target : undefined
 }
 
 function screenSelection(turn: DeviceTurn): { readonly reminder: ReminderTarget | undefined; readonly phoneRecord: boolean } {

@@ -18,6 +18,7 @@ import { ReminderAnswer, ReminderCheck, ReminderDue, ReminderEscalation, Reminde
 import { namedRoutines } from "./routines.vibe"
 import { ownerClockAt } from "./timezone.vibe"
 import { plain } from "./todos.vibe"
+import { readAssistantDescriptiveWord, readAssistantIdentifierWord } from "./identifier-words.vibe"
 
 import { civilDate, fireTimeText, hhmm, localMinutes, minuteOf, nextDate, offsetInstant, phoneWallTime, wallText, zonedInstant } from "./time.vibe"
 
@@ -192,10 +193,10 @@ const answerSystem = [
 ].join("\n")
 
 effect function keptReminderFor(request: ReminderRequest, now: number) {
-  if (request.roomId === undefined) return undefined
+  if (request.roomId === undefined || readAssistantIdentifierWord(request.roomId) === undefined || readAssistantIdentifierWord(request.messageId) === undefined) return undefined
   const kept = try readRecord(keptKey(request.roomId), decodeKept)
   if (kept === undefined) return undefined
-  const sameMessage = kept.messageId === request.messageId
+  const sameMessage = readAssistantIdentifierWord(kept.messageId) !== undefined && kept.messageId === request.messageId
   if (!answersKeptReminder(kept.keptAt, now, sameMessage, true)) {
     if (!sameMessage) {
       try removeRecord(keptKey(request.roomId))
@@ -208,6 +209,8 @@ effect function keptReminderFor(request: ReminderRequest, now: number) {
 }
 
 export effect function createReminder(request: ReminderRequest) {
+  if (readAssistantIdentifierWord(request.messageId) === undefined
+    || (request.roomId !== undefined && readAssistantIdentifierWord(request.roomId) === undefined)) return { kind: "malformed" } satisfies ReminderOutcome
   const planned = decodePlan(request.plan)
   if (Option.isNone(planned)) return { kind: "malformed" } satisfies ReminderOutcome
   const check = try checkOriginalMessage(request.text)
@@ -309,11 +312,12 @@ function metadataText(task: TaskRow, name: string): string {
 }
 
 export effect function deliverReminder(task: TaskRow) {
+  if (readAssistantIdentifierWord(task.taskId) === undefined) return { kind: "undeliverable", error: "The reminder names no exact task" } satisfies DeliveryAnswer
   const body = metadataText(task, "body").trim() || task.promptInstructions.trim() || metadataText(task, "title").trim()
   const presentation = try issueReminderPresentation(body, body, "Reminder")
   if (presentation === undefined) return { kind: "undeliverable", error: "The reminder has no text to present" } satisfies DeliveryAnswer
   const room = task.metadata.roomId
-  const roomId = typeof room === "string" ? room as UUID : undefined
+  const roomId = readAssistantIdentifierWord(room) as UUID | undefined
   const notice = firstAlert(task.metadata.alert === "silent" ? "SecondChoice" : "FirstChoice", roomId !== undefined)
   const answer: DeliveryAnswer = notice === "Unannounced" ? { kind: "delivered" }
     : try presentOnce({ taskId: task.taskId, kind: task.kind, roomId, presentation, ...(notice === "ConversationOnly" ? { conversationOnly: true } : {}) })
@@ -357,8 +361,10 @@ const decodeAnswer = Schema.decodeUnknownOption(ReminderAnswer, { onExcessProper
 const decodeEscalation = Schema.decodeUnknownOption(ReminderEscalation, { onExcessProperty: "error" })
 
 export function namedAmong<A>(items: readonly A[], target: string, idOf: (item: A) => string, titleOf: (item: A) => string): readonly A[] {
-  const name = plain(target)
-  const same = items.filter((item) => idOf(item) === target || plain(titleOf(item)) === name)
+  const descriptive = readAssistantDescriptiveWord(target, 2000)
+  const name = descriptive === undefined ? "" : plain(descriptive)
+  const same = items.filter((item) => (readAssistantIdentifierWord(target) !== undefined && readAssistantIdentifierWord(idOf(item)) !== undefined && idOf(item) === target)
+    || (descriptive !== undefined && readAssistantDescriptiveWord(titleOf(item), 2000) !== undefined && plain(titleOf(item)) === name))
   const holds = (title: string) => {
     const words = plain(title).split(" ")
     let at = 0
@@ -369,7 +375,7 @@ export function namedAmong<A>(items: readonly A[], target: string, idOf: (item: 
     }
     return true
   }
-  const holding = name === "" ? [] : items.filter((item) => holds(titleOf(item)))
+  const holding = name === "" ? [] : items.filter((item) => readAssistantDescriptiveWord(titleOf(item), 2000) !== undefined && holds(titleOf(item)))
   return namedCount(same.length, holding.length) === same.length ? same : holding
 }
 
@@ -398,6 +404,7 @@ function schedulerReceipt(facts: Parameters<typeof failedReceipt>[0], reply: Ver
 }
 
 export effect function answerReminder(input: unknown, messageId: string) {
+  if (readAssistantIdentifierWord(messageId) === undefined) return { success: false, text: "Say which reminder and what to do with it.", data: { outcome: "REMINDER_ANSWER_INVALID" } } satisfies ActionResult
   const decoded = decodeAnswer(input)
   if (Option.isNone(decoded)) return { success: false, text: "Say which reminder and what to do with it.", data: { outcome: "REMINDER_ANSWER_INVALID" } } satisfies ActionResult
   const answer = decoded.value
@@ -433,13 +440,14 @@ export effect function answerReminder(input: unknown, messageId: string) {
 }
 
 export effect function escalateReminder(input: unknown, messageId: string) {
+  if (readAssistantIdentifierWord(messageId) === undefined) return { success: false, text: "Say which reminder should escalate and how, such as: nudge me again if I don't respond in 30 minutes.", data: { outcome: "REMINDER_ESCALATION_INVALID" } } satisfies ActionResult
   const decoded = decodeEscalation(input)
   if (Option.isNone(decoded)) {
     return { success: false, text: "Say which reminder should escalate and how, such as: nudge me again if I don't respond in 30 minutes.", data: { outcome: "REMINDER_ESCALATION_INVALID" } } satisfies ActionResult
   }
   const request = decoded.value
-  const target = request.target?.trim() ?? ""
-  if (target === "") {
+  const target = request.target ?? ""
+  if (target.trim() === "") {
     return { success: false, text: "Global escalation rules are not supported yet. Name a reminder and I'll set its escalation.", data: { outcome: "GLOBAL_ESCALATION_UNSUPPORTED" } } satisfies ActionResult
   }
   const matches = try namedReminders(target)
@@ -460,10 +468,10 @@ function nothingToRetract(request: Pick<ReminderRequest, "messageId">, at: numbe
 }
 
 export effect function retractRecentSave(request: Pick<ReminderRequest, "messageId" | "text" | "roomId">, target: unknown) {
-  if (request.roomId === undefined) return nothingToRetract(request, try (try Facts).now())
+  if (request.roomId === undefined || readAssistantIdentifierWord(request.roomId) === undefined || readAssistantIdentifierWord(request.messageId) === undefined) return nothingToRetract(request, try (try Facts).now())
   const key = recentSaveKey(request.roomId)
   const recent = try readRecord(key, decodeRecentSave)
-  if (recent === undefined) return nothingToRetract(request, try (try Facts).now())
+  if (recent === undefined || readAssistantIdentifierWord(recent.taskId) === undefined || readAssistantIdentifierWord(recent.messageId) === undefined) return nothingToRetract(request, try (try Facts).now())
   const rows = try liveReminders()
   const live = rows.some((task) => task.taskId === recent.taskId)
   const now = try (try Facts).now()
@@ -514,11 +522,12 @@ export interface MoveRequest {
 }
 
 export effect function moveReminder(move: MoveRequest, request: OwnerRequest) {
+  if (readAssistantIdentifierWord(request.messageId) === undefined) return { success: false, text: "Which reminder should I move?", data: { outcome: "not_found" } } satisfies ActionResult
   const host = try Facts
   const now = try host.now()
   const named = namedTarget(move.target)
-  const recent = named !== undefined || request.roomId === undefined ? undefined : try readRecord(recentSaveKey(request.roomId), decodeRecentSave)
-  const matches = named !== undefined ? try namedReminders(named) : (try liveReminders()).filter((task) => task.taskId === recent?.taskId)
+  const recent = named !== undefined || request.roomId === undefined || readAssistantIdentifierWord(request.roomId) === undefined ? undefined : try readRecord(recentSaveKey(request.roomId), decodeRecentSave)
+  const matches = named !== undefined ? try namedReminders(named) : (try liveReminders()).filter((task) => readAssistantIdentifierWord(recent?.taskId) !== undefined && task.taskId === recent?.taskId)
   const key = `reminder:move:${request.messageId}`
   if (named === undefined && matches.length === 0) return { success: false, text: "Which reminder should I move?", data: { outcome: "not_found" } } satisfies ActionResult
   if (matches.length !== 1) return unmatched("move", named ?? "", matches, key, now)
@@ -560,9 +569,9 @@ export effect function moveReminder(move: MoveRequest, request: OwnerRequest) {
 }
 
 export effect function renameReminder(target: unknown, title: unknown, messageId: string) {
-  const named = typeof target === "string" ? target.trim() : ""
-  const renamed = typeof title === "string" ? title.trim() : ""
-  const matches = named === "" ? [] : try namedReminders(named)
+  const named = typeof target === "string" ? target : ""
+  const renamed = readAssistantDescriptiveWord(title) ?? ""
+  const matches = named.trim() === "" || readAssistantIdentifierWord(messageId) === undefined ? [] : try namedReminders(named)
   const at = try (try Facts).now()
   const key = `reminder:rename:${messageId}`
   if (!renameAdmitted(matches.length, renamed)) {
@@ -611,6 +620,7 @@ effect function intensityInWords(text: string) {
 }
 
 export effect function setReminderIntensity(intensity: unknown, target: unknown, request: Pick<OwnerRequest, "messageId" | "text">) {
+  if (readAssistantIdentifierWord(request.messageId) === undefined) return { success: false, text: "I need to know whether you want reminders minimal, normal, persistent, or high priority only.", data: { outcome: "REMINDER_INTENSITY_MISSING" } } satisfies ActionResult
   const chosen: IntensityName | undefined = isIntensityName(intensity) ? intensity : try intensityInWords(request.text)
   if (chosen === undefined) {
     return { success: false, text: "I need to know whether you want reminders minimal, normal, persistent, or high priority only.", data: { outcome: "REMINDER_INTENSITY_MISSING" } } satisfies ActionResult

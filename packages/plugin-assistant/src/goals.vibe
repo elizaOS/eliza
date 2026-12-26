@@ -11,6 +11,7 @@ import { listRoutines, routineTimes } from "./routines.vibe"
 import { currentTodos, renderTodos } from "./todos.vibe"
 import { wallText } from "./time.vibe"
 import { ownerClockAt } from "./timezone.vibe"
+import { readAssistantDescriptiveWord, readAssistantIdentifierWord } from "./identifier-words.vibe"
 
 export const goalCheckinKind = "personal-assistant.goal-checkin"
 
@@ -46,6 +47,7 @@ export effect function listGoals() {
   const goals = (try readRecord(indexKey, decodeIndex))?.goals ?? []
   const found: Array<{ readonly record: GoalRecord; readonly goal: Goal }> = []
   for (const record of goals) {
+    if (readAssistantIdentifierWord(record.goalId, 512) === undefined) continue
     provide stored(stateKey(record.goalId)) {
       const goal = try (try Machine).get()
       if (goal.status !== "GoalDeleted" && goal.status !== "NoGoal") found.push({ record, goal })
@@ -204,12 +206,13 @@ effect function reviewGoals(target: string | undefined, key: string) {
 const decodeRequest = Schema.decodeUnknownOption(GoalRequest, { onExcessProperty: "error" })
 
 export effect function changeGoal(input: unknown, messageId: string) {
+  if (readAssistantIdentifierWord(messageId) === undefined) return { success: false, text: "Say which goal and what to change.", data: { outcome: "GOAL_REQUEST_INVALID" } } satisfies ActionResult
   const decoded = decodeRequest(input)
   if (Option.isNone(decoded)) return { success: false, text: "Say which goal and what to change.", data: { outcome: "GOAL_REQUEST_INVALID" } } satisfies ActionResult
   const request = decoded.value
   const key = `goal:${request.op}:${messageId}`
   if (request.op === "create") {
-    const title = request.title.trim()
+    const title = readAssistantDescriptiveWord(request.title) ?? ""
     const same = (try listGoals()).find(({ record, goal }) => duplicatesGoal(goal.status, titleKey(record.title), titleKey(title)))
     if (!createGoalAdmitted(title, same !== undefined)) {
       return same === undefined || title === ""
@@ -242,7 +245,7 @@ export effect function changeGoal(input: unknown, messageId: string) {
         `"${record.title}" is now ${request.status}${request.status === "active" && cadence !== "none" ? `, with ${cadence} check-ins` : ""}.`, `"${record.title}" was not changed.`)
     }
     case "rename": {
-      const title = request.title.trim()
+      const title = readAssistantDescriptiveWord(request.title) ?? ""
       const taken = (try listGoals()).some((other) => other.record.goalId !== record.goalId && duplicatesGoal(other.goal.status, titleKey(other.record.title), titleKey(title)))
       if (!renameGoalAdmitted(title, taken)) {
         return {
@@ -284,7 +287,7 @@ export effect function changeGoal(input: unknown, messageId: string) {
 export effect function deliverGoalCheckin(task: TaskRow) {
   const goalId = task.metadata.goalId
   const slot = task.metadata.slot
-  if (typeof goalId !== "string" || typeof slot !== "number") return { kind: "undeliverable", error: "The check-in names no goal" } satisfies DeliveryAnswer
+  if (readAssistantIdentifierWord(goalId, 512) === undefined || typeof slot !== "number") return { kind: "undeliverable", error: "The check-in names no goal" } satisfies DeliveryAnswer
   const record = (((try readRecord(indexKey, decodeIndex))?.goals ?? []).find((goal) => goal.goalId === goalId))
   if (record === undefined) return { kind: "undeliverable", error: "The goal is gone" } satisfies DeliveryAnswer
   const goal = try goalState(goalId)
@@ -293,7 +296,7 @@ export effect function deliverGoalCheckin(task: TaskRow) {
   const presentation = try issueReminderPresentation(body, body, "Goal check-in")
   if (presentation === undefined) return { kind: "undeliverable", error: "The check-in has no text to present" } satisfies DeliveryAnswer
   const room = task.metadata.roomId
-  const answer = try presentOnce({ taskId: task.taskId, kind: task.kind, roomId: typeof room === "string" ? room as UUID : undefined, presentation })
+  const answer = try presentOnce({ taskId: task.taskId, kind: task.kind, roomId: readAssistantIdentifierWord(room) as UUID | undefined, presentation })
   if (answer.kind !== "delivered") return answer
   stepGoal({ ...record, lastFired: slot }, { type: "fireCheckin", slot }, `goal:fire:${task.taskId}:${task.revision}`) catch effect (failure) => {
     try annotateLogs(logWarning("a shown goal check-in was not counted fired, so its answer will be refused"), { goalId, slot, failure: failure._tag })
