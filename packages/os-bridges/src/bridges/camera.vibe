@@ -118,18 +118,19 @@ schema Photo {
 }
 schema Video { path: string; duration: number; width: number; height: number; fileSize: number; mimeType: string }
 schema RecordingState { isRecording: boolean; duration: number; fileSize: number }
-schema Settings {
-  settings: {
-    flash: "auto" | "on" | "off" | "torch"
-    zoom: number
-    focusMode: "auto" | "continuous" | "manual"
-    exposureMode: "auto" | "continuous" | "manual"
-    exposureCompensation: number
-    whiteBalance: "auto" | "daylight" | "cloudy" | "tungsten" | "fluorescent"
-    iso?: number
-    shutterSpeed?: number
-  }
-}
+const PositiveSetting = Schema.Number.check(Schema.makeFilter((value: number) => Number.isFinite(value) && value > 0))
+const Settings = Schema.Struct({
+  settings: Schema.Struct({
+    flash: Schema.Literals(["auto", "on", "off", "torch"]),
+    zoom: PositiveSetting,
+    focusMode: Schema.Literals(["auto", "continuous", "manual"]),
+    exposureMode: Schema.Literals(["auto", "continuous", "manual"]),
+    exposureCompensation: Schema.Number.check(Schema.makeFilter((value: number) => Number.isFinite(value))),
+    whiteBalance: Schema.Literals(["auto", "daylight", "cloudy", "tungsten", "fluorescent"]),
+    iso: Schema.optionalKey(PositiveSetting),
+    shutterSpeed: Schema.optionalKey(PositiveSetting),
+  }),
+})
 schema CameraAccess { camera: "granted" | "denied" | "prompt" }
 schema Permissions { camera: "granted" | "denied" | "prompt"; microphone: "granted" | "denied" | "prompt"; photos: "granted" | "denied" | "prompt" | "limited" }
 schema KeepAnswer = { status: "saved"; id?: string; message?: string } | { status: "failed" | "unknown"; message?: string }
