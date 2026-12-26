@@ -2,13 +2,23 @@
 export { wifiClient, wifiPlugin } from "@elizaos/os-bridges"
 export type { WiFiSecurity, JoinableWiFiSecurity, WiFiNetwork, ListNetworksOptions, ConnectOptions, WifiStateResult, ConnectedNetworkResult, ListNetworksResult, ConnectResult, ConnectivityResult, WiFiCapabilities, WiFiPermissionStatus, ApprovedJoinResult, WiFiPlugin, WiFiClient } from "@elizaos/os-bridges"
 export type { WifiJoinReport, WifiRead } from "../gen/nativeWifi.effect.vibe"
+export {
+  readWifiJoinStatusWord,
+  readWifiPanelWord,
+  wifiJoinDisposition,
+  wifiPanelAwaitingApproval,
+  type WifiJoinDisposition,
+  type WifiJoinStatusWord,
+  type WifiPanelWord,
+} from "./wifi-words.vibe"
+import { wifiJoinDisposition, wifiPanelAwaitingApproval } from "./wifi-words.vibe"
 
 import { wifiClient, type ApprovedJoinResult, type ConnectOptions, type WiFiClient } from "@elizaos/os-bridges"
 import { wifiJoinReport, type WifiRead } from "../gen/nativeWifi.effect.vibe"
 
 export effect function openNativeWifiPanel(requestedNetworkId: string, device: WiFiClient = wifiClient()) {
   const panel = try tryPromise(() => device.openInternetPanel())
-  const awaitingApproval = panel === "Opened"
+  const awaitingApproval = wifiPanelAwaitingApproval(panel)
   return { panel, report: wifiJoinReport(requestedNetworkId, awaitingApproval, { tag: "WifiNoAnswer" }) }
 }
 
@@ -17,18 +27,18 @@ export effect function joinNativeWifi(network: ConnectOptions, device: WiFiClien
   if (capabilities !== undefined && !capabilities.approvedJoin && capabilities.internetPanel) {
     const panel = try tryPromise(() => device.openInternetPanel())
     const receipt: ApprovedJoinResult = { status: "savedNetwork" }
-    return { receipt, report: wifiJoinReport(network.ssid, panel === "Opened", { tag: "WifiNoAnswer" }) }
+    return { receipt, report: wifiJoinReport(network.ssid, wifiPanelAwaitingApproval(panel), { tag: "WifiNoAnswer" }) }
   }
   const receipt = try tryPromise(() => device.addNetworkWithApproval(network))
-  if (receipt.status === "savedNetwork") {
+  const disposition = wifiJoinDisposition(receipt.status)
+  if (disposition === "saved") {
     const panel = capabilities?.internetPanel === false
       ? ("Refused" as const)
       : (tryPromise(() => device.openInternetPanel()) catch () => "Refused" as const)
-    return { receipt, report: wifiJoinReport(network.ssid, panel === "Opened", { tag: "WifiNoAnswer" }) }
+    return { receipt, report: wifiJoinReport(network.ssid, wifiPanelAwaitingApproval(panel), { tag: "WifiNoAnswer" }) }
   }
-  if (receipt.status !== "connected" && receipt.status !== "captivePortal") {
-    const disconnected = receipt.status === "declined" || receipt.status === "notConnected" || receipt.status === "wrongPassword"
-    return { receipt, report: wifiJoinReport(network.ssid, false, disconnected ? { tag: "WifiDisconnected" } : { tag: "WifiNoAnswer" }) }
+  if (disposition !== "joined") {
+    return { receipt, report: wifiJoinReport(network.ssid, false, disposition === "disconnected" ? { tag: "WifiDisconnected" } : { tag: "WifiNoAnswer" }) }
   }
   const read = tryPromise(() => device.getConnectivity()) catch () => undefined
   const observed: WifiRead = read === undefined ? { tag: "WifiNoAnswer" } :
