@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { RuntimeRetirement, retireText, retireValue } from "../src/runtime/retirement.vibe"
+
+it("A retirement scope reads past its spelling", async () => {
+  assert.strictEqual(retireText(" shut\u2066down "), "shutdown")
+  const retirement = new RuntimeRetirement()
+  retirement.recordFailure("shut\u2069down", new Error(" keep\u200cme\u2066 "))
+  let message = ""
+  try { await retirement.drain() } catch (error) { message = String((error as { cause?: { errors?: Error[] } }).cause?.errors?.[0]?.message ?? error) }
+  assert.ok(message.includes("during shutdown"))
+  assert.deepStrictEqual(retireValue({ scope: "a\u206a", note: " keep\u200cme\ufe0f " }), { scope: "a", note: " keep\u200cme\ufe0f " })
+})
