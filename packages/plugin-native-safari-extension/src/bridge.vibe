@@ -187,6 +187,21 @@ export effect function proposeManagedSafariAction(action: SafariActionPayload, p
       domain: access.domain || action.targetDomain,
     })
   }
+  const selector = action.selector?.trim()
+  if ((action.kind === "click" || action.kind === "type" || action.kind === "submit") &&
+      (selector === undefined || selector === "")) {
+    throw new SafariActionRefused({
+      reason: `A Safari ${action.kind} action needs a selector naming the element it acts on.`,
+      domain: access.domain || action.targetDomain,
+    })
+  }
+  if (action.kind === "scroll" && action.value !== undefined && action.value.trim() !== "" &&
+      !Number.isFinite(Number(action.value))) {
+    throw new SafariActionRefused({
+      reason: "A Safari scroll action needs a numeric scroll amount.",
+      domain: access.domain || action.targetDomain,
+    })
+  }
   if (action.id !== undefined && action.id.trim() === "") {
     throw new SafariActionRefused({
       reason: "A non-empty Safari action identifier is required when provided.",
@@ -211,6 +226,7 @@ export effect function proposeManagedSafariAction(action: SafariActionPayload, p
   }
   const queued = try nativeReply("ElizaSafariExtension", "enqueueAction", SafariEnqueueReplySchema, () => port.enqueueAction({
     ...action,
+    ...(selector === undefined ? {} : { selector }),
     id: actionId,
     targetDomain: access.domain,
     reason,

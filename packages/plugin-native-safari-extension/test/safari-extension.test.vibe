@@ -508,6 +508,24 @@ it.effect('Proposed Safari actions refuse blocked or unlisted domains and always
       reason: "Unlisted domain test",
     }, port) catch (error) => error instanceof SafariActionRefused ? error.domain : "unexpected"
 
+    const selectorlessOutcome = proposeManagedSafariAction({
+      kind: "click",
+      targetDomain: "amazon.com",
+      reason: "Click without naming an element",
+    }, port) catch (error) => error instanceof SafariActionRefused ? error.domain : "unexpected"
+    const blankSelectorOutcome = proposeManagedSafariAction({
+      kind: "submit",
+      targetDomain: "amazon.com",
+      selector: "   ",
+      reason: "Submit without naming a form",
+    }, port) catch (error) => error instanceof SafariActionRefused ? error.domain : "unexpected"
+    const badScrollOutcome = proposeManagedSafariAction({
+      kind: "scroll",
+      targetDomain: "amazon.com",
+      value: "to-the-bottom",
+      reason: "Scroll by an amount that is not a number",
+    }, port) catch (error) => error instanceof SafariActionRefused ? error.domain : "unexpected"
+
     const allowed = try proposeManagedSafariAction({
       id: "act-amazon-1",
       kind: "click",
@@ -520,6 +538,9 @@ it.effect('Proposed Safari actions refuse blocked or unlisted domains and always
     try equal({
       blockedOutcome,
       unlistedOutcome,
+      selectorlessOutcome,
+      blankSelectorOutcome,
+      badScrollOutcome,
       allowed,
       queuedCount: queued.length,
       queuedDomain: queued[0]?.targetDomain,
@@ -527,6 +548,9 @@ it.effect('Proposed Safari actions refuse blocked or unlisted domains and always
     }, {
       blockedOutcome: "secure.chase.com",
       unlistedOutcome: "unknown-site.example",
+      selectorlessOutcome: "amazon.com",
+      blankSelectorOutcome: "amazon.com",
+      badScrollOutcome: "amazon.com",
       allowed: { ok: true, id: "act-amazon-1", targetDomain: "amazon.com", approvedByOwner: false },
       queuedCount: 1,
       queuedDomain: "amazon.com",
@@ -606,6 +630,7 @@ it.effect('Managed Safari action machine enforces propose, approve, execute, dis
       id: "act-life-1",
       kind: "click",
       targetDomain: "amazon.com",
+      selector: "#compare",
       reason: "Click compare button",
     }, port)
     const prematureExec = executeManagedSafariAction("act-life-1") catch (error) => error instanceof SafariActionRefused ? "unapproved" : "other"
