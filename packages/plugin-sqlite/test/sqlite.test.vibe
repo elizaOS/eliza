@@ -116,6 +116,8 @@ it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart reco
           const ranked = await adapter.searchMemories({ tableName: "messages", embedding: [0.95, 0.05, 0], match_threshold: 0.5, count: 1 })
           assert.strictEqual(ranked.length, 1)
           assert.strictEqual(ranked[0]?.id, MEM_1)
+          assert.deepStrictEqual(await adapter.searchMemories({ tableName: "messages", embedding: [], count: 10 }), [])
+          assert.deepStrictEqual(await adapter.searchMemories({ tableName: "messages", embedding: [0, 0, 0], count: 10 }), [])
 
           const relIds = await adapter.createRelationships([{ sourceEntityId: ENTITY_1, targetEntityId: ENTITY_2, tags: ["colleague"] }])
           assert.strictEqual(relIds.length, 1)
