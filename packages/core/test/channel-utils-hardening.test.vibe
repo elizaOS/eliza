@@ -1,0 +1,60 @@
+import { assert, it } from "@effect/vitest"
+import { Effect } from "effect"
+import {
+  formatLocationText,
+  removeAckReactionAfterReply,
+  resolveSenderLabel,
+  shouldAckReactionForWhatsApp,
+} from "../src/utils/channel-utils.vibe"
+
+it.live(
+  "channel-utils ignores whitespace-only ackReactionValue and tolerates non-string labels, emoji, and captions",
+  () =>
+    Effect.promise(async () => {
+      // 1. Whitespace-only ackReactionValue must not trigger remove callback
+      let removeCalls = 0
+      removeAckReactionAfterReply({
+        removeAfterReply: true,
+        ackReactionPromise: Promise.resolve(true),
+        ackReactionValue: "   ",
+        remove: async () => {
+          removeCalls += 1
+        },
+      })
+      await Promise.resolve()
+      await Promise.resolve()
+      assert.strictEqual(removeCalls, 0)
+
+      // 2. Non-string emoji returns false instead of throwing TypeError
+      assert.isFalse(
+        shouldAckReactionForWhatsApp({
+          emoji: null as unknown as string,
+          isDirect: true,
+          isGroup: false,
+          directEnabled: true,
+          groupMode: "always",
+          wasMentioned: true,
+          groupActivated: true,
+        }),
+      )
+
+      // 3. Non-string sender label fields and location caption/name do not throw TypeError
+      assert.strictEqual(
+        resolveSenderLabel({
+          name: 123 as unknown as string,
+          username: "alice",
+          id: "u1",
+        }),
+        "alice (u1)",
+      )
+      assert.strictEqual(
+        formatLocationText({
+          latitude: 37.7749,
+          longitude: -122.4194,
+          name: 42 as unknown as string,
+          caption: { bad: true } as unknown as string,
+        }),
+        "📍 37.774900, -122.419400",
+      )
+    }),
+)

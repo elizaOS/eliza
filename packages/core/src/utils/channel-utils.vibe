@@ -175,7 +175,7 @@ export function shouldAckReactionForWhatsApp(params: {
   wasMentioned: boolean
   groupActivated: boolean
 }): boolean {
-  if (!params.emoji.trim()) {
+  if (typeof params.emoji !== "string" || !params.emoji.trim()) {
     return false
   }
   if (params.isDirect) {
@@ -218,7 +218,12 @@ export function removeAckReactionAfterReply(
   params: RemoveAckReactionParams,
 ): void {
   const ack = params.ackReactionPromise
-  if (!params.removeAfterReply || !ack || !params.ackReactionValue) return
+  if (
+    !params.removeAfterReply
+    || !ack
+    || typeof params.ackReactionValue !== "string"
+    || !params.ackReactionValue.trim()
+  ) return
   runFork(reportFailure(removeAfterAck(ack, params.remove), (err) => params.onError?.(err)))
 }
 
@@ -231,7 +236,8 @@ export type SenderLabelParams = {
 }
 
 function normalizeLabel(value?: string): string | undefined {
-  const trimmed = value?.trim()
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
   return trimmed ? trimmed : undefined
 }
 
@@ -351,7 +357,7 @@ export function formatLocationText(location: NormalizedLocation): string {
   const resolved = resolveLocation(location)
   const coords = formatCoords(resolved.latitude, resolved.longitude)
   const accuracy = formatAccuracy(resolved.accuracy)
-  const caption = resolved.caption?.trim()
+  const caption = normalizeLabel(resolved.caption)
   let header: string
 
   if (resolved.source === "live" || resolved.isLive) {
