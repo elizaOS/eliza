@@ -15,9 +15,896 @@ function unparsable(cause: unknown): UnparsableModelJson {
 }
 
 function parseJson5(source: string) {
-  return Effect.try({ try: (): unknown => JSON5.parse(source.trim()), catch: unparsable })
+  return Effect.try({ try: (): unknown => parseJson5WithRepairs(source.trim()), catch: unparsable })
 }
 
+
+// Models sometimes drop the colon after an object key and
+// delimit strings with curly quotes or backticks in the
+// same complete output, emitting {a \u201cx\u201d, b \u201cy\u201d} or
+// {a `x`, b `y`} with no colon after either key and
+// typographic or template quotation marks around both
+// values, while the comma between the entries and the
+// closing brace are present. JSON5 rejects those sources,
+// and so does each narrower repair on its own: converting
+// only the delimiters still leaves the keys without
+// colons, and inserting only the colons still leaves
+// delimiters JSON5 rejects, so parseJSONObjectFromText
+// returned null for complete payloads whose only defects
+// are missing colons together with curly-quoted strings,
+// and likewise for missing colons together with backtick
+// strings. The two repairs below each insert a colon where
+// a value token directly follows an object key, at any
+// nesting depth, and convert each delimited string (in key
+// or value position) to a double-quoted string preserving
+// its cooked value under JSON5 string escape rules: for
+// curly quotes a \u2019 flanked by word characters inside a
+// single-curly string is an apostrophe rather than the
+// closer and a nested same-type opener counts as content
+// only when word-flanked or balanced by its own closer
+// before the outer closer; for backticks raw line
+// terminators cook to \n (a CRLF pair to one \n),
+// U+2028/U+2029 are escaped, \u{...} is validated and
+// converted, and a ${ interpolation refuses. Each repair
+// fires only when at least one colon insertion and at
+// least one conversion of its own delimiter were both
+// needed in a complete payload whose root closed, so a
+// truncated payload stays with the truncation chain
+// repairs and a source missing either defect stays with
+// the narrower sibling repairs. A next-entry token
+// directly after a complete value means a comma is
+// missing, which is a different defect owned by the
+// missing-comma chain repairs, so both repairs refuse
+// rather than inserting a comma. An alternate separator
+// (= or ;), a numeric key, a non-JSON5 number (a leading
+// zero, a 0b/0o radix, a separator underscore, a glued
+// identifier character), a Python literal (True, None), a
+// bare identifier value, an unbalanced nested curly
+// opener, a raw line terminator or C0 control or an
+// invalid escape inside a string, a zero-width character,
+// or the other pair's delimiter (backtick for the curly
+// repair, curly quotes for the backtick repair) or a
+// guillemet or single-guillemet delimiter outside strings
+// and comments all refuse, keeping the firing partitions
+// disjoint from each other and from the sibling JSON5
+// repairs. Delimiters inside normal strings and comments
+// are content, not delimiters. The repairs run only after
+// the raw parse fails, so any source JSON5 already accepts
+// keeps its exact value.
+function parseJson5WithRepairs(source: string): unknown {
+  try {
+    return JSON5.parse(source)
+  } catch (error) {
+    for (const candidate of repairedJson5Sources(source)) {
+      try {
+        return JSON5.parse(candidate)
+      } catch {
+        // fall through to the next repair candidate
+      }
+    }
+    throw error
+  }
+}
+
+function repairedJson5Sources(source: string): string[] {
+  const candidates: string[] = []
+  const missingColonsWithCurlyQuoteStrings = repairJson5MissingColonsWithCurlyQuoteStrings(source)
+  if (missingColonsWithCurlyQuoteStrings !== source) candidates.push(missingColonsWithCurlyQuoteStrings)
+  const missingColonsWithBacktickStrings = repairJson5MissingColonsWithBacktickStrings(source)
+  if (missingColonsWithBacktickStrings !== source) candidates.push(missingColonsWithBacktickStrings)
+  return candidates
+}
+
+function repairJson5MissingColonsWithCurlyQuoteStrings(raw: string): string {
+  const stack: { object: boolean; state: string }[] = []
+  let output = ""
+  let colonInsertions = 0
+  let curlyConversions = 0
+  let rootClosed = false
+
+  const isWhitespace = (char: string): boolean =>
+    char === " " || char === "\t" || char === "\n" || char === "\r"
+    || char === "\v" || char === "\f" || char === "\u00a0"
+    || char === "\ufeff" || char === "\u2028" || char === "\u2029"
+  const isDigit = (char: string): boolean =>
+    char !== undefined && char >= "0" && char <= "9"
+  const isHex = (char: string): boolean =>
+    char !== undefined && /^[0-9A-Fa-f]$/.test(char)
+  const isZeroWidth = (char: string): boolean =>
+    char === "\u200b" || char === "\u200c" || char === "\u200d"
+    || char === "\u2060"
+  const isForeignDelimiter = (char: string): boolean =>
+    char === "`" || char === "\u00ab" || char === "\u00bb"
+    || char === "\u2039" || char === "\u203a"
+    || char === "\u201d" || char === "\u2019"
+  const isIdentStart = (char: string): boolean =>
+    char !== "" && !isWhitespace(char) && !isZeroWidth(char)
+    && !isForeignDelimiter(char)
+    && char !== "\u201c" && char !== "\u2018"
+    && (/^[A-Za-z_$]$/.test(char) || char.charCodeAt(0) >= 0x80)
+  const isIdentChar = (char: string): boolean =>
+    char !== "" && !isWhitespace(char) && !isZeroWidth(char)
+    && !isForeignDelimiter(char)
+    && char !== "\u201c" && char !== "\u2018"
+    && (/^[0-9A-Za-z_$]$/.test(char) || char.charCodeAt(0) >= 0x80)
+
+  // End index (inclusive) of the string starting at `start`, or -1
+  // when it is unterminated, holds a raw line terminator, or holds
+  // an escape JSON5 rejects (\x without two hex digits, \u without
+  // four, \0 followed by a digit, \1-\9).
+  const scanStringEnd = (start: number): number => {
+    const quote = raw[start]
+    let index = start + 1
+    while (index < raw.length) {
+      const char = raw[index]
+      if (char === quote) return index
+      if (char === "\n" || char === "\r" || char === "\u2028" || char === "\u2029") return -1
+      if (char !== "\\") { index++; continue }
+      const next = raw[index + 1]
+      if (next === undefined) return -1
+      if (next === "\r" && raw[index + 2] === "\n") { index += 3; continue }
+      if (next === "\n" || next === "\r" || next === "\u2028" || next === "\u2029") { index += 2; continue }
+      if (next === "u") {
+        for (let k = 2; k <= 5; k++) if (!isHex(raw[index + k])) return -1
+        index += 6
+        continue
+      }
+      if (next === "x") {
+        if (!isHex(raw[index + 2]) || !isHex(raw[index + 3])) return -1
+        index += 4
+        continue
+      }
+      if (next === "0") {
+        if (isDigit(raw[index + 2])) return -1
+        index += 2
+        continue
+      }
+      if (next >= "1" && next <= "9") return -1
+      index += 2
+    }
+    return -1
+  }
+
+  const isTerminator = (char: string): boolean =>
+    char === "\n" || char === "\r" || char === "\u2028" || char === "\u2029"
+
+  const isWord = (char: string): boolean =>
+    char !== "" && char !== "\u201c" && char !== "\u201d"
+    && char !== "\u2018" && char !== "\u2019"
+    && (/^[0-9A-Za-z_$]$/.test(char) || char.charCodeAt(0) >= 0x80)
+
+  // Convert the curly-quoted string starting at `start` to a
+  // double-quoted string. Returns { converted, end } with `end` the
+  // index of the closing curly quote, or null when the string is
+  // unterminated, holds a raw line terminator or C0 control, or
+  // carries an invalid escape. A U+2019 whose cooked predecessor
+  // and raw successor are both word characters is an apostrophe
+  // (don\u2019t), not the closer of a single-curly string.
+  const convertCurlyString = (start: number): { converted: string; end: number } | null => {
+    const opener = raw[start]
+    const single = opener === "\u2018"
+    const closer = single ? "\u2019" : "\u201d"
+    let converted = "\""
+    let lastWord = false
+    for (let index = start + 1; index < raw.length; index++) {
+      const char = raw[index] ?? ""
+      if (char === closer) {
+        if (single && lastWord && isWord(raw[index + 1] ?? "")) {
+          converted += "\u2019"
+          lastWord = false
+          continue
+        }
+        return { converted: converted + "\"", end: index }
+      }
+      if (char === opener && !(lastWord && isWord(raw[index + 1] ?? ""))) {
+        // Nested opener: content only when balanced (a closer for it
+        // appears before the outer closer); otherwise the string is
+        // unterminated mid-payload and refuses.
+        let closersAhead = 0
+        for (let scan = index + 1; scan < raw.length; scan++) {
+          const scanned = raw[scan] ?? ""
+          if (scanned === "\\") { scan++; continue }
+          if (isTerminator(scanned)) break
+          if (scanned === closer) closersAhead++
+        }
+        if (closersAhead < 2) return null
+      }
+      if (isTerminator(char)) return null
+      if (char.charCodeAt(0) < 0x20 && char !== "\t") return null
+      if (char === "\"") {
+        converted += "\\\""
+        lastWord = false
+        continue
+      }
+      if (char !== "\\") {
+        converted += char
+        lastWord = isWord(char)
+        continue
+      }
+      const escaped = raw[index + 1] ?? ""
+      if (escaped === "") return null
+      if (escaped === opener || escaped === closer) {
+        converted += escaped
+        lastWord = false
+        index++
+        continue
+      }
+      if (escaped === "\"") { converted += "\\\""; lastWord = false; index++; continue }
+      if (escaped === "'") { converted += "'"; lastWord = false; index++; continue }
+      if (escaped === "\\") { converted += "\\\\"; lastWord = false; index++; continue }
+      if (
+        escaped === "n" || escaped === "r" || escaped === "t"
+        || escaped === "b" || escaped === "f" || escaped === "v"
+      ) {
+        converted += "\\" + escaped
+        lastWord = false
+        index++
+        continue
+      }
+      if (escaped === "0") {
+        if (isDigit(raw[index + 2])) return null
+        converted += "\\0"
+        lastWord = false
+        index++
+        continue
+      }
+      if (escaped >= "1" && escaped <= "9") return null
+      if (escaped === "x") {
+        if (!isHex(raw[index + 2]) || !isHex(raw[index + 3])) return null
+        converted += "\\x" + raw.slice(index + 2, index + 4)
+        lastWord = isWord(String.fromCharCode(parseInt(raw.slice(index + 2, index + 4), 16)))
+        index += 3
+        continue
+      }
+      if (escaped === "u") {
+        if (
+          !isHex(raw[index + 2]) || !isHex(raw[index + 3])
+          || !isHex(raw[index + 4]) || !isHex(raw[index + 5])
+        ) return null
+        converted += "\\u" + raw.slice(index + 2, index + 6)
+        lastWord = isWord(String.fromCharCode(parseInt(raw.slice(index + 2, index + 6), 16)))
+        index += 5
+        continue
+      }
+      if (isTerminator(escaped)) {
+        // Line continuation: cooks to nothing.
+        index += escaped === "\r" && raw[index + 2] === "\n" ? 2 : 1
+        continue
+      }
+      converted += escaped
+      lastWord = isWord(escaped)
+      index++
+    }
+    // Input ended mid-string: the payload is truncated, which
+    // this complete-payload repair refuses.
+    return null
+  }
+
+  // End index (exclusive) of the strict JSON5 number starting at
+  // `start`, or -1 when the token is not a JSON5 number (a leading
+  // zero, a separator underscore, a 0b/0o radix, a glued identifier
+  // character, a bare sign or dot, an empty exponent).
+  const scanNumberEnd = (start: number): number => {
+    let index = start
+    if (raw[index] === "+" || raw[index] === "-") index++
+    if (raw.startsWith("Infinity", index)) return index + 8
+    if (raw.startsWith("NaN", index)) return index + 3
+    if (raw[index] === "0" && (raw[index + 1] === "x" || raw[index + 1] === "X")) {
+      let end = index + 2
+      while (end < raw.length && isHex(raw[end])) end++
+      if (end === index + 2) return -1
+      return isIdentChar(raw[end] ?? "") || raw[end] === "_" ? -1 : end
+    }
+    let digits = 0
+    let leadingZero = false
+    while (index < raw.length && isDigit(raw[index])) {
+      if (digits === 0 && raw[index] === "0") leadingZero = true
+      index++
+      digits++
+    }
+    if (leadingZero && digits > 1) return -1
+    if (raw[index] === ".") {
+      index++
+      while (index < raw.length && isDigit(raw[index])) {
+        index++
+        digits++
+      }
+    }
+    if (digits === 0) return -1
+    if (raw[index] === "e" || raw[index] === "E") {
+      let end = index + 1
+      if (raw[end] === "+" || raw[end] === "-") end++
+      let exponentDigits = 0
+      while (end < raw.length && isDigit(raw[end])) {
+        end++
+        exponentDigits++
+      }
+      if (exponentDigits === 0) return -1
+      index = end
+    }
+    return isIdentChar(raw[index] ?? "") || raw[index] === "_" ? -1 : index
+  }
+
+  const startsNumber = (index: number): boolean => {
+    const char = raw[index]
+    if (isDigit(char)) return true
+    if (char === ".") return isDigit(raw[index + 1])
+    if (char === "+" || char === "-") {
+      const next = raw[index + 1]
+      return isDigit(next)
+        || (next === "." && isDigit(raw[index + 2]))
+        || raw.startsWith("Infinity", index + 1)
+        || raw.startsWith("NaN", index + 1)
+    }
+    return false
+  }
+
+  const literals: string[] = ["true", "false", "null", "Infinity", "NaN"]
+  const literalAt = (index: number): string | null => {
+    for (const literal of literals) {
+      if (raw.startsWith(literal, index) && !isIdentChar(raw[index + literal.length] ?? "")) return literal
+    }
+    return null
+  }
+
+  // A next-entry token arriving while a frame is in
+  // "afterValue" (handled at each token site below) means a
+  // comma is missing. That is a different defect, owned by
+  // the missing-comma chain repairs, so this repair refuses
+  // rather than inserting a comma, keeping the firing
+  // partitions disjoint.
+
+  const completeValue = (): boolean => {
+    const parent = stack[stack.length - 1]
+    if (!parent) {
+      rootClosed = true
+      return true
+    }
+    if (parent.state !== "value") return false
+    parent.state = "afterValue"
+    return true
+  }
+
+  for (let index = 0; index < raw.length; index++) {
+    const char = raw[index] ?? ""
+    if (isWhitespace(char)) {
+      output += char
+      continue
+    }
+    if (isZeroWidth(char) || isForeignDelimiter(char)) return raw
+    if (char === "/" && (raw[index + 1] === "/" || raw[index + 1] === "*")) {
+      let end
+      if (raw[index + 1] === "/") {
+        end = index + 2
+        while (
+          end < raw.length
+          && raw[end] !== "\n" && raw[end] !== "\r"
+          && raw[end] !== "\u2028" && raw[end] !== "\u2029"
+        ) end++
+      } else {
+        end = raw.indexOf("*/", index + 2)
+        if (end < 0) return raw
+        end += 2
+      }
+      output += raw.slice(index, end)
+      index = end - 1
+      continue
+    }
+    if (rootClosed) return raw
+    const top = stack[stack.length - 1]
+    if (!top) {
+      if (char === "{") stack.push({ object: true, state: "key" })
+      else if (char === "[") stack.push({ object: false, state: "value" })
+      else return raw
+      output += char
+      continue
+    }
+    if (top.object && top.state === "colon") {
+      if (char === ":") {
+        top.state = "value"
+        output += char
+        continue
+      }
+      // A value token directly after the key: the colon is missing.
+      // Anything else (a comma, a closing brace, an alternate
+      // separator, a bare identifier) is a different defect or
+      // shorthand, and refuses.
+      const startsValue = char === "\"" || char === "'"
+        || char === "\u201c" || char === "\u2018"
+        || char === "{" || char === "["
+        || startsNumber(index)
+        || literalAt(index) !== null
+      if (!startsValue) return raw
+      output += ":"
+      colonInsertions++
+      top.state = "value"
+      // fall through: consume the value token below
+    }
+    if (char === "\"" || char === "'") {
+      if (top.state === "afterValue") return raw
+      const end = scanStringEnd(index)
+      if (end < 0) return raw
+      if (top.object && top.state === "key") {
+        top.state = "colon"
+      } else if (top.state === "value") {
+        top.state = "afterValue"
+      } else return raw
+      output += raw.slice(index, end + 1)
+      index = end
+      continue
+    }
+    if (char === "\u201c" || char === "\u2018") {
+      if (top.state === "afterValue") return raw
+      const converted = convertCurlyString(index)
+      if (converted === null) return raw
+      if (top.object && top.state === "key") {
+        top.state = "colon"
+      } else if (top.state === "value") {
+        top.state = "afterValue"
+      } else return raw
+      output += converted.converted
+      curlyConversions++
+      index = converted.end
+      continue
+    }
+    if (char === "{" || char === "[") {
+      if (top.state === "afterValue") return raw
+      if (top.state !== "value") return raw
+      stack.push(char === "{" ? { object: true, state: "key" } : { object: false, state: "value" })
+      output += char
+      continue
+    }
+    if (char === "}") {
+      if (!top.object || (top.state !== "key" && top.state !== "afterValue")) return raw
+      stack.pop()
+      if (!completeValue()) return raw
+      output += char
+      continue
+    }
+    if (char === "]") {
+      if (top.object || (top.state !== "value" && top.state !== "afterValue")) return raw
+      stack.pop()
+      if (!completeValue()) return raw
+      output += char
+      continue
+    }
+    if (char === ",") {
+      if (top.state !== "afterValue") return raw
+      top.state = top.object ? "key" : "value"
+      output += char
+      continue
+    }
+    if (top.object && top.state === "key" && isIdentStart(char)) {
+      let end = index + 1
+      while (end < raw.length && isIdentChar(raw[end] ?? "")) end++
+      output += raw.slice(index, end)
+      index = end - 1
+      top.state = "colon"
+      continue
+    }
+    if (top.state === "afterValue") return raw
+    if (top.state !== "value") return raw
+    if (startsNumber(index)) {
+      const end = scanNumberEnd(index)
+      if (end < 0) return raw
+      output += raw.slice(index, end)
+      index = end - 1
+      top.state = "afterValue"
+      continue
+    }
+    const literal = literalAt(index)
+    if (literal === null) return raw
+    output += literal
+    index += literal.length - 1
+    top.state = "afterValue"
+  }
+
+  if (stack.length > 0 || !rootClosed) return raw
+  return colonInsertions > 0 && curlyConversions > 0 ? output : raw
+}
+
+function repairJson5MissingColonsWithBacktickStrings(raw: string): string {
+  const stack: { object: boolean; state: string }[] = []
+  let output = ""
+  let colonInsertions = 0
+  let backtickConversions = 0
+  let rootClosed = false
+
+  const isWhitespace = (char: string): boolean =>
+    char === " " || char === "\t" || char === "\n" || char === "\r"
+    || char === "\v" || char === "\f" || char === "\u00a0"
+    || char === "\ufeff" || char === "\u2028" || char === "\u2029"
+  const isDigit = (char: string): boolean =>
+    char !== undefined && char >= "0" && char <= "9"
+  const isHex = (char: string): boolean =>
+    char !== undefined && /^[0-9A-Fa-f]$/.test(char)
+  const isZeroWidth = (char: string): boolean =>
+    char === "\u200b" || char === "\u200c" || char === "\u200d"
+    || char === "\u2060"
+  const isForeignDelimiter = (char: string): boolean =>
+    char === "\u201c" || char === "\u201d"
+    || char === "\u2018" || char === "\u2019"
+    || char === "\u00ab" || char === "\u00bb"
+    || char === "\u2039" || char === "\u203a"
+  const isIdentStart = (char: string): boolean =>
+    char !== "" && !isWhitespace(char) && !isZeroWidth(char)
+    && !isForeignDelimiter(char)
+    && char !== "`"
+    && (/^[A-Za-z_$]$/.test(char) || char.charCodeAt(0) >= 0x80)
+  const isIdentChar = (char: string): boolean =>
+    char !== "" && !isWhitespace(char) && !isZeroWidth(char)
+    && !isForeignDelimiter(char)
+    && char !== "`"
+    && (/^[0-9A-Za-z_$]$/.test(char) || char.charCodeAt(0) >= 0x80)
+
+  // End index (inclusive) of the string starting at `start`, or -1
+  // when it is unterminated, holds a raw line terminator, or holds
+  // an escape JSON5 rejects (\x without two hex digits, \u without
+  // four, \0 followed by a digit, \1-\9).
+  const scanStringEnd = (start: number): number => {
+    const quote = raw[start]
+    let index = start + 1
+    while (index < raw.length) {
+      const char = raw[index]
+      if (char === quote) return index
+      if (char === "\n" || char === "\r" || char === "\u2028" || char === "\u2029") return -1
+      if (char !== "\\") { index++; continue }
+      const next = raw[index + 1]
+      if (next === undefined) return -1
+      if (next === "\r" && raw[index + 2] === "\n") { index += 3; continue }
+      if (next === "\n" || next === "\r" || next === "\u2028" || next === "\u2029") { index += 2; continue }
+      if (next === "u") {
+        for (let k = 2; k <= 5; k++) if (!isHex(raw[index + k])) return -1
+        index += 6
+        continue
+      }
+      if (next === "x") {
+        if (!isHex(raw[index + 2]) || !isHex(raw[index + 3])) return -1
+        index += 4
+        continue
+      }
+      if (next === "0") {
+        if (isDigit(raw[index + 2])) return -1
+        index += 2
+        continue
+      }
+      if (next >= "1" && next <= "9") return -1
+      index += 2
+    }
+    return -1
+  }
+
+  const isTerminator = (char: string): boolean =>
+    char === "\n" || char === "\r" || char === "\u2028" || char === "\u2029"
+
+  // Convert the backtick string starting at `start` to a
+  // double-quoted string preserving its cooked template
+  // value. Returns { converted, end } with `end` the index
+  // of the closing backtick, or null when the string is
+  // unterminated, on interpolation (${), a C0 control other than tab or a
+  // line terminator, or an invalid escape. Raw line
+  // terminators cook to \n (a CRLF pair to one \n), and
+  // U+2028/U+2029 cook to themselves, escaped so the
+  // double-quoted form stays valid.
+  const convertBacktickString = (start: number): { converted: string; end: number } | null => {
+    let converted = "\""
+    for (let index = start + 1; index < raw.length; index++) {
+      const char = raw[index] ?? ""
+      if (char === "`") {
+        return { converted: converted + "\"", end: index }
+      }
+      if (char === "$" && raw[index + 1] === "{") return null
+      if (char === "\"") {
+        converted += "\\\""
+        continue
+      }
+      if (char === "\n") {
+        converted += "\\n"
+        continue
+      }
+      if (char === "\r") {
+        converted += "\\n"
+        if (raw[index + 1] === "\n") index++
+        continue
+      }
+      if (char === "\u2028" || char === "\u2029") {
+        converted += char === "\u2028" ? "\\u2028" : "\\u2029"
+        continue
+      }
+      if (char.charCodeAt(0) < 0x20 && char !== "\t") return null
+      if (char !== "\\") {
+        converted += char
+        continue
+      }
+      const escaped = raw[index + 1] ?? ""
+      if (escaped === "") return null
+      if (escaped === "`") { converted += "`"; index++; continue }
+      if (escaped === "$") { converted += "$"; index++; continue }
+      if (escaped === "\"") { converted += "\\\""; index++; continue }
+      if (escaped === "'") { converted += "'"; index++; continue }
+      if (escaped === "\\") { converted += "\\\\"; index++; continue }
+      if (
+        escaped === "n" || escaped === "r" || escaped === "t"
+        || escaped === "b" || escaped === "f" || escaped === "v"
+      ) {
+        converted += "\\" + escaped
+        index++
+        continue
+      }
+      if (escaped === "0") {
+        if (isDigit(raw[index + 2])) return null
+        converted += "\\0"
+        index++
+        continue
+      }
+      if (escaped >= "1" && escaped <= "9") return null
+      if (escaped === "x") {
+        if (!isHex(raw[index + 2]) || !isHex(raw[index + 3])) return null
+        converted += "\\x" + raw.slice(index + 2, index + 4)
+        index += 3
+        continue
+      }
+      if (escaped === "u") {
+        if (raw[index + 2] === "{") {
+          const closeBrace = raw.indexOf("}", index + 3)
+          if (closeBrace === -1) return null
+          const hex = raw.slice(index + 3, closeBrace)
+          if (!/^[0-9A-Fa-f]{1,6}$/.test(hex)) return null
+          const codePoint = parseInt(hex, 16)
+          if (codePoint > 0x10FFFF) return null
+          if (codePoint <= 0xFFFF) {
+            converted += "\\u" + hex.padStart(4, "0")
+          } else {
+            const rest = codePoint - 0x10000
+            converted += "\\u" + (0xD800 + (rest >> 10)).toString(16).padStart(4, "0")
+              + "\\u" + (0xDC00 + (rest & 0x3FF)).toString(16).padStart(4, "0")
+          }
+          index = closeBrace
+          continue
+        }
+        if (
+          !isHex(raw[index + 2]) || !isHex(raw[index + 3])
+          || !isHex(raw[index + 4]) || !isHex(raw[index + 5])
+        ) return null
+        converted += "\\u" + raw.slice(index + 2, index + 6)
+        index += 5
+        continue
+      }
+      if (isTerminator(escaped)) {
+        // Line continuation: cooks to nothing.
+        index += escaped === "\r" && raw[index + 2] === "\n" ? 2 : 1
+        continue
+      }
+      converted += escaped
+      index++
+    }
+    // Input ended mid-string: the payload is truncated, which
+    // this complete-payload repair refuses.
+    return null
+  }
+
+  // End index (exclusive) of the strict JSON5 number starting at
+  // `start`, or -1 when the token is not a JSON5 number (a leading
+  // zero, a separator underscore, a 0b/0o radix, a glued identifier
+  // character, a bare sign or dot, an empty exponent).
+  const scanNumberEnd = (start: number): number => {
+    let index = start
+    if (raw[index] === "+" || raw[index] === "-") index++
+    if (raw.startsWith("Infinity", index)) return index + 8
+    if (raw.startsWith("NaN", index)) return index + 3
+    if (raw[index] === "0" && (raw[index + 1] === "x" || raw[index + 1] === "X")) {
+      let end = index + 2
+      while (end < raw.length && isHex(raw[end])) end++
+      if (end === index + 2) return -1
+      return isIdentChar(raw[end] ?? "") || raw[end] === "_" ? -1 : end
+    }
+    let digits = 0
+    let leadingZero = false
+    while (index < raw.length && isDigit(raw[index])) {
+      if (digits === 0 && raw[index] === "0") leadingZero = true
+      index++
+      digits++
+    }
+    if (leadingZero && digits > 1) return -1
+    if (raw[index] === ".") {
+      index++
+      while (index < raw.length && isDigit(raw[index])) {
+        index++
+        digits++
+      }
+    }
+    if (digits === 0) return -1
+    if (raw[index] === "e" || raw[index] === "E") {
+      let end = index + 1
+      if (raw[end] === "+" || raw[end] === "-") end++
+      let exponentDigits = 0
+      while (end < raw.length && isDigit(raw[end])) {
+        end++
+        exponentDigits++
+      }
+      if (exponentDigits === 0) return -1
+      index = end
+    }
+    return isIdentChar(raw[index] ?? "") || raw[index] === "_" ? -1 : index
+  }
+
+  const startsNumber = (index: number): boolean => {
+    const char = raw[index]
+    if (isDigit(char)) return true
+    if (char === ".") return isDigit(raw[index + 1])
+    if (char === "+" || char === "-") {
+      const next = raw[index + 1]
+      return isDigit(next)
+        || (next === "." && isDigit(raw[index + 2]))
+        || raw.startsWith("Infinity", index + 1)
+        || raw.startsWith("NaN", index + 1)
+    }
+    return false
+  }
+
+  const literals: string[] = ["true", "false", "null", "Infinity", "NaN"]
+  const literalAt = (index: number): string | null => {
+    for (const literal of literals) {
+      if (raw.startsWith(literal, index) && !isIdentChar(raw[index + literal.length] ?? "")) return literal
+    }
+    return null
+  }
+
+  // A next-entry token arriving while a frame is in
+  // "afterValue" (handled at each token site below) means a
+  // comma is missing. That is a different defect, owned by
+  // the missing-comma chain repairs, so this repair refuses
+  // rather than inserting a comma, keeping the firing
+  // partitions disjoint.
+
+  const completeValue = (): boolean => {
+    const parent = stack[stack.length - 1]
+    if (!parent) {
+      rootClosed = true
+      return true
+    }
+    if (parent.state !== "value") return false
+    parent.state = "afterValue"
+    return true
+  }
+
+  for (let index = 0; index < raw.length; index++) {
+    const char = raw[index] ?? ""
+    if (isWhitespace(char)) {
+      output += char
+      continue
+    }
+    if (isZeroWidth(char) || isForeignDelimiter(char)) return raw
+    if (char === "/" && (raw[index + 1] === "/" || raw[index + 1] === "*")) {
+      let end
+      if (raw[index + 1] === "/") {
+        end = index + 2
+        while (
+          end < raw.length
+          && raw[end] !== "\n" && raw[end] !== "\r"
+          && raw[end] !== "\u2028" && raw[end] !== "\u2029"
+        ) end++
+      } else {
+        end = raw.indexOf("*/", index + 2)
+        if (end < 0) return raw
+        end += 2
+      }
+      output += raw.slice(index, end)
+      index = end - 1
+      continue
+    }
+    if (rootClosed) return raw
+    const top = stack[stack.length - 1]
+    if (!top) {
+      if (char === "{") stack.push({ object: true, state: "key" })
+      else if (char === "[") stack.push({ object: false, state: "value" })
+      else return raw
+      output += char
+      continue
+    }
+    if (top.object && top.state === "colon") {
+      if (char === ":") {
+        top.state = "value"
+        output += char
+        continue
+      }
+      // A value token directly after the key: the colon is missing.
+      // Anything else (a comma, a closing brace, an alternate
+      // separator, a bare identifier) is a different defect or
+      // shorthand, and refuses.
+      const startsValue = char === "\"" || char === "'"
+        || char === "`"
+        || char === "{" || char === "["
+        || startsNumber(index)
+        || literalAt(index) !== null
+      if (!startsValue) return raw
+      output += ":"
+      colonInsertions++
+      top.state = "value"
+      // fall through: consume the value token below
+    }
+    if (char === "\"" || char === "'") {
+      if (top.state === "afterValue") return raw
+      const end = scanStringEnd(index)
+      if (end < 0) return raw
+      if (top.object && top.state === "key") {
+        top.state = "colon"
+      } else if (top.state === "value") {
+        top.state = "afterValue"
+      } else return raw
+      output += raw.slice(index, end + 1)
+      index = end
+      continue
+    }
+    if (char === "`") {
+      if (top.state === "afterValue") return raw
+      const converted = convertBacktickString(index)
+      if (converted === null) return raw
+      if (top.object && top.state === "key") {
+        top.state = "colon"
+      } else if (top.state === "value") {
+        top.state = "afterValue"
+      } else return raw
+      output += converted.converted
+      backtickConversions++
+      index = converted.end
+      continue
+    }
+    if (char === "{" || char === "[") {
+      if (top.state === "afterValue") return raw
+      if (top.state !== "value") return raw
+      stack.push(char === "{" ? { object: true, state: "key" } : { object: false, state: "value" })
+      output += char
+      continue
+    }
+    if (char === "}") {
+      if (!top.object || (top.state !== "key" && top.state !== "afterValue")) return raw
+      stack.pop()
+      if (!completeValue()) return raw
+      output += char
+      continue
+    }
+    if (char === "]") {
+      if (top.object || (top.state !== "value" && top.state !== "afterValue")) return raw
+      stack.pop()
+      if (!completeValue()) return raw
+      output += char
+      continue
+    }
+    if (char === ",") {
+      if (top.state !== "afterValue") return raw
+      top.state = top.object ? "key" : "value"
+      output += char
+      continue
+    }
+    if (top.object && top.state === "key" && isIdentStart(char)) {
+      let end = index + 1
+      while (end < raw.length && isIdentChar(raw[end] ?? "")) end++
+      output += raw.slice(index, end)
+      index = end - 1
+      top.state = "colon"
+      continue
+    }
+    if (top.state === "afterValue") return raw
+    if (top.state !== "value") return raw
+    if (startsNumber(index)) {
+      const end = scanNumberEnd(index)
+      if (end < 0) return raw
+      output += raw.slice(index, end)
+      index = end - 1
+      top.state = "afterValue"
+      continue
+    }
+    const literal = literalAt(index)
+    if (literal === null) return raw
+    output += literal
+    index += literal.length - 1
+    top.state = "afterValue"
+  }
+
+  if (stack.length > 0 || !rootClosed) return raw
+  return colonInsertions > 0 && backtickConversions > 0 ? output : raw
+}
 function isContainer(value: unknown, allowArray: boolean): value is JsonContainer {
   return value !== null && typeof value === "object" && (allowArray || !Array.isArray(value))
 }
