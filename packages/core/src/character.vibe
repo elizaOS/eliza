@@ -83,7 +83,8 @@ function normalizeDocumentItem(
   item: CharacterDocumentItem,
 ): DocumentSourceItem | null {
   if (typeof item === "string") {
-    return { item: { case: "path", value: item } }
+    const trimmed = item.trim()
+    return trimmed.length > 0 ? { item: { case: "path", value: trimmed } } : null
   }
   if (!isRecord(item)) {
     return null
@@ -91,29 +92,47 @@ function normalizeDocumentItem(
   if ("item" in item && isRecord(item.item)) {
     const caseValue = item.item.case
     if (caseValue === "path" && typeof item.item.value === "string") {
-      return item as DocumentSourceItem
+      const trimmed = item.item.value.trim()
+      return trimmed.length > 0
+        ? { item: { case: "path", value: trimmed } }
+        : null
     }
     if (
       caseValue === "directory"
       && isRecord(item.item.value)
       && typeof item.item.value.path === "string"
     ) {
-      return item as DocumentSourceItem
+      const trimmed = item.item.value.path.trim()
+      return trimmed.length > 0
+        ? {
+          item: {
+            case: "directory",
+            value: {
+              path: trimmed,
+              shared: typeof item.item.value.shared === "boolean" ? item.item.value.shared : undefined,
+            },
+          },
+        }
+        : null
     }
   }
   if ("path" in item && typeof item.path === "string") {
-    return { item: { case: "path", value: item.path } }
+    const trimmed = item.path.trim()
+    return trimmed.length > 0 ? { item: { case: "path", value: trimmed } } : null
   }
   if ("directory" in item && typeof item.directory === "string") {
-    return {
-      item: {
-        case: "directory",
-        value: {
-          path: item.directory,
-          shared: typeof item.shared === "boolean" ? item.shared : undefined,
+    const trimmed = item.directory.trim()
+    return trimmed.length > 0
+      ? {
+        item: {
+          case: "directory",
+          value: {
+            path: trimmed,
+            shared: typeof item.shared === "boolean" ? item.shared : undefined,
+          },
         },
-      },
-    }
+      }
+      : null
   }
   return null
 }
@@ -129,8 +148,8 @@ export function normalizeCharacterInput(
     : [bioValue]
 
   const documentInput = [
-    ...(input.documents ?? []),
-    ...(input.knowledge ?? []),
+    ...(Array.isArray(input.documents) ? input.documents : []),
+    ...(Array.isArray(input.knowledge) ? input.knowledge : []),
   ]
   const normalizedDocuments = documentInput
     .map((item) => normalizeDocumentItem(item))
@@ -141,16 +160,16 @@ export function normalizeCharacterInput(
     name: input.name,
     username: input.username,
     system: input.system,
-    templates: input.templates ?? {},
+    templates: isRecord(input.templates) ? input.templates : {},
     bio: normalizedBio,
     messageExamples: normalizeMessageExamples(input.messageExamples),
-    postExamples: input.postExamples ?? [],
-    topics: input.topics ?? [],
-    adjectives: input.adjectives ?? [],
+    postExamples: Array.isArray(input.postExamples) ? input.postExamples : [],
+    topics: Array.isArray(input.topics) ? input.topics : [],
+    adjectives: Array.isArray(input.adjectives) ? input.adjectives : [],
     documents: normalizedDocuments,
-    plugins: input.plugins ?? [],
-    settings: input.settings ?? {},
-    secrets: input.secrets ?? {},
+    plugins: Array.isArray(input.plugins) ? input.plugins : [],
+    settings: isRecord(input.settings) ? input.settings : {},
+    secrets: isRecord(input.secrets) ? input.secrets : {},
     style: input.style,
     advancedPlanning: input.advancedPlanning,
     advancedMemory: input.advancedMemory,
@@ -185,9 +204,12 @@ effect function parseCharacter(
   }
 
   if (typeof input === "object") {
-    const normalized = input
-      ? normalizeCharacterInput(input as CharacterInput)
-      : input
+    if (input === null || Array.isArray(input)) {
+      throw new CharacterInvalid({
+        message: "Character validation failed: Expected a character object",
+      })
+    }
+    const normalized = normalizeCharacterInput(input as CharacterInput)
     const validationResult = validateCharacter(normalized)
 
     if (!validationResult.success) {

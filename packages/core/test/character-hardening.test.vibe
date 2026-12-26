@@ -1,0 +1,40 @@
+// spec/core/runtime.md, "Story: Initialize an explicit host composition"
+import { assert, it } from "@effect/vitest"
+import {
+  normalizeCharacterInput,
+  parseCharacterOrThrow,
+  type CharacterInput,
+} from "../src/character.vibe"
+
+it.live("normalizeCharacterInput drops blank document/directory paths and tolerates non-array documents/knowledge", () => effect {
+  const normalized = normalizeCharacterInput({
+    name: "Alice",
+    documents: [
+      "",
+      "   ",
+      { path: "   " },
+      { directory: "  " },
+      { item: { case: "path", value: "   " } },
+      { item: { case: "directory", value: { path: "   " } } },
+      " docs/guide.md ",
+      { directory: " docs/kb ", shared: true },
+    ],
+    knowledge: "not-an-array" as unknown as CharacterInput["knowledge"],
+  })
+
+  assert.strictEqual(normalized.documents.length, 2)
+  assert.deepStrictEqual(normalized.documents[0], { item: { case: "path", value: "docs/guide.md" } })
+  assert.deepStrictEqual(normalized.documents[1], {
+    item: { case: "directory", value: { path: "docs/kb", shared: true } },
+  })
+})
+
+it.live("parseCharacterOrThrow rejects array inputs instead of coercing them into normalized character objects", () => effect {
+  const err = try Effect.flip(
+    Effect.try({
+      try: () => parseCharacterOrThrow(Object.assign([], { name: "ArrChar" }) as unknown as CharacterInput),
+      catch: (cause) => cause,
+    }),
+  )
+  assert.match(String(err), /Expected a character object|validation failed/i)
+})
