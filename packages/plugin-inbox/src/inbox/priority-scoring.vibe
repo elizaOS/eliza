@@ -161,7 +161,8 @@ export effect function scoreInboxMessages(
   for (let i = 0; i < uncached.length; i += BATCH_SIZE) {
     batches.push(uncached.slice(i, i + BATCH_SIZE))
   }
-  const concurrency = Math.max(1, Math.min(8, Math.floor(opts.concurrency ?? DEFAULT_CONCURRENCY)))
+  const requestedConcurrency = Math.floor(opts.concurrency ?? DEFAULT_CONCURRENCY)
+  const concurrency = Number.isFinite(requestedConcurrency) ? Math.max(1, Math.min(8, requestedConcurrency)) : DEFAULT_CONCURRENCY
   const scoredBatches = try Effect.forEach(batches, (batch) => scoreBatch(runtime, batch, modelId, opts), { concurrency })
   for (const map of scoredBatches) {
     for (const [id, score] of map) results.set(id, score)
