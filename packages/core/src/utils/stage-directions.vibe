@@ -123,6 +123,8 @@ const STAGE_DIRECTION_MODIFIERS = new Set([
   "around",
   "away",
   "back",
+  "broadly",
+  "deeply",
   "down",
   "gently",
   "happily",
@@ -137,6 +139,7 @@ const STAGE_DIRECTION_MODIFIERS = new Set([
   "softly",
   "up",
   "warmly",
+  "widely",
 ])
 
 function collapseInlineWhitespace(input: string): string {
