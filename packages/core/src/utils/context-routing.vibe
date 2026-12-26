@@ -5,6 +5,19 @@ import type { Content, ContentValue } from "../types/primitives.vibe"
 import type { State } from "../types/state.vibe"
 import { resolveActionContexts, resolveProviderContexts } from "./context-catalog.vibe"
 
+module node {
+  /** @throws {never} */
+  export function isPlainRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === "object" && value !== null && !Array.isArray(value)
+  }
+
+  /** @throws {never} */
+  export function ownProp(record: Record<string, unknown>, key: string): unknown {
+    return Object.hasOwn(record, key) ? record[key] : undefined
+  }
+}
+import { isPlainRecord, ownProp } from node
+
 export const AVAILABLE_CONTEXTS_STATE_KEY = "availableContexts"
 export const CONTEXT_CAPABILITIES_STATE_KEY = "__contextCapabilities"
 export const CONTEXT_ROUTING_METADATA_KEY = "__responseContext"
@@ -118,13 +131,12 @@ export function shouldSurfaceContextCapabilities(
 export function parseContextRoutingMetadata(
   raw: unknown,
 ): ContextRoutingDecision {
-  if (!raw || typeof raw !== "object") {
+  if (!isPlainRecord(raw)) {
     return {}
   }
 
-  const value = raw as Record<string, unknown>
-  const primaryContext = normalizeContext(value.primaryContext)
-  const secondaryContexts = parseContextList(value.secondaryContexts)
+  const primaryContext = normalizeContext(ownProp(raw, "primaryContext"))
+  const secondaryContexts = parseContextList(ownProp(raw, "secondaryContexts"))
 
   return {
     primaryContext,
@@ -135,19 +147,22 @@ export function parseContextRoutingMetadata(
 export function getContextRoutingFromState(
   state: State | null | undefined,
 ): ContextRoutingDecision {
-  if (!state?.values) return {}
-  return parseContextRoutingMetadata(state.values[CONTEXT_ROUTING_STATE_KEY])
+  if (!state || !isPlainRecord(state.values)) return {}
+  return parseContextRoutingMetadata(ownProp(state.values, CONTEXT_ROUTING_STATE_KEY))
 }
 
 export function getContextRoutingFromMessage(
   message: Memory,
 ): ContextRoutingDecision {
-  const metadata = message.content.metadata
-  if (!metadata || typeof metadata !== "object") {
+  if (!message || !isPlainRecord(message.content)) {
+    return {}
+  }
+  const metadata = ownProp(message.content, "metadata")
+  if (!isPlainRecord(metadata)) {
     return {}
   }
   return parseContextRoutingMetadata(
-    (metadata as Record<string, unknown>)[CONTEXT_ROUTING_METADATA_KEY],
+    ownProp(metadata, CONTEXT_ROUTING_METADATA_KEY),
   )
 }
 
@@ -223,10 +238,10 @@ export function withActiveRoutingContexts<T extends State | null | undefined>(
     return state
   }
   const primaryContext = routing.primaryContext ?? wanted[0]
-  const secondaryContexts = dedupeStringValues([
+  const secondaryContexts = normalizeRoutingContexts([
     ...(routing.secondaryContexts ?? []),
     ...wanted,
-  ]).filter((context) => context !== primaryContext) as AgentContext[]
+  ]).filter((context) => context !== primaryContext)
   return {
     ...state,
     values: {
@@ -255,13 +270,14 @@ export function setContextRoutingMetadata(
   message: Memory,
   routing: ContextRoutingDecision,
 ): void {
-  const existingMetadata = message.content && typeof message.content.metadata === "object"
-    ? (message.content.metadata as Record<string, ContentValue>)
-    : {}
-
-  if (!message.content || typeof message.content !== "object") {
+  if (!message || !isPlainRecord(message.content)) {
     return
   }
+
+  const rawMeta = ownProp(message.content, "metadata")
+  const existingMetadata = isPlainRecord(rawMeta)
+    ? (rawMeta as Record<string, ContentValue>)
+    : {}
 
   const routingMetadata: Record<string, ContentValue> = {}
   if (routing.primaryContext) {
