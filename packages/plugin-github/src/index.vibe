@@ -251,7 +251,9 @@ export effect function githubChange(runtime: IAgentRuntime, message: Memory, inp
   const requested: GitHubRequest = { requestId: message.id, accountId: account, credentialEpoch: previewEpoch, repoOwner: repo.owner, repoName: repo.name, mutation: op }
   if (!validGitHubRequest(requested)) return { outcome: failed("The GitHub operation is missing required fields.") }
   const credential = gitHubCredentialFingerprint(token)
-  const signature = stableStringify({ account, credential, repo, op })
+  const canonicalNames = (names: readonly string[]) => [...new Set(names.map(name => name.toLowerCase()))].sort()
+  const canonicalOp = op.tag === "CreateIssue" ? { ...op, labels: canonicalNames(op.labels), assignees: canonicalNames(op.assignees) } : op.tag === "AssignIssue" ? { ...op, assignees: canonicalNames(op.assignees) } : op.tag === "LabelIssue" ? { ...op, labels: canonicalNames(op.labels) } : op
+  const signature = stableStringify({ account, credential, repo: { owner: repo.owner.toLowerCase(), name: repo.name.toLowerCase() }, op: canonicalOp })
   const prompt = `${account} account · ${repo.owner}/${repo.name}\n${JSON.stringify(op)}\nReply yes to confirm or no to cancel.`
   const ask = () => requireConfirmation({ runtime, message, actionName: "GITHUB", pendingKey: account, prompt, ...(callback === undefined ? {} : { callback }), metadata: { signature, requestId: requested.requestId, credentialEpoch: previewEpoch } })
   let decision = try tryPromise(ask)

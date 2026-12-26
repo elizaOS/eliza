@@ -315,6 +315,26 @@ describe(`Review the exact GitHub operation before it changes a repository (spec
     ))
   })
 
+  it.effect(`A confirmation spelled with the repository and labels in another case and order still approves the previewed labeling (spec/github/index.md, "Only the owner may approve the exact preview while the captured account is current")`, () => effect {
+    const api = try Effect.try(() => githubApi({
+      "POST /repos/octo/projects/issues/42/labels": [{ id: 501, name: "bug" }, { id: 502, name: "security" }],
+    }))
+    const runtime = try ownerRuntime()
+    const previewed = { parameters: { action: "issue_label", repo: "Octo/Projects", number: 42, labels: ["BUG", "security"] } }
+    const preview = try run(runtime, turn("00000000-0000-4000-8000-000000000046", "label issue 42"), previewed, api.layer)
+    const confirmed = { parameters: { action: "issue_label", repo: "octo/projects", number: 42, labels: ["security", "bug"] } }
+    const result = try run(runtime, turn("00000000-0000-4000-8000-000000000047", "yes"), confirmed, api.layer)
+    try Effect.try(() => assert.deepStrictEqual({
+      preview: preview.data,
+      result: { ...outcome(result), data: result.data },
+      sent: api.sent.map(entry => ({ method: entry.method, url: entry.url, body: JSON.parse(entry.body) })),
+    }, {
+      preview: { status: "pending" },
+      result: { success: true, text: "Updated labels on #42.", data: { receiptId: 501, labels: ["bug", "security"] } },
+      sent: [{ method: "POST", url: "https://api.github.com/repos/octo/projects/issues/42/labels", body: { labels: ["security", "bug"] } }],
+    }))
+  })
+
   it.live(`issue_close, issue_reopen, and issue_comment execute over loopback HTTP after owner approval and file matching receipts (spec/github/index.md, "Story: Ask the agent to work on GitHub"; spec/github/index.md, "Each GitHub mutation requires the fields appropriate to its operation"; spec/github/index.md, "GITHUB reads under the chosen account and changes a repository only once the owner approves")`, () => scoped(effect {
     const loopback = try acquireRelease(
       tryPromise((signal) =>
