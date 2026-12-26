@@ -199,14 +199,15 @@ export const PersonWire = Schema.Struct({
 
 export const CodeWire = Schema.Struct({ delivery: Text, length: Count, phone: Text })
 
+const StatusText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
 export const StatusWire = Schema.Struct({
   configured: Schema.Boolean,
   auth: AuthWire,
   now: Count,
   user: Schema.optionalKey(PersonWire),
   code: Schema.optionalKey(CodeWire),
-  passwordHint: Schema.optionalKey(Text),
-  qrUrl: Schema.optionalKey(Text),
+  passwordHint: Schema.optionalKey(StatusText),
+  qrUrl: Schema.optionalKey(StatusText),
 })
 
 export const ReactionWire = Schema.Struct({ emoji: Text, count: Count, chosen: Schema.Boolean })
