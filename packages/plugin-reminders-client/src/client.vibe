@@ -38,7 +38,8 @@ export effect function readReminders(): RemindersSnapshot!RemindersUnanswered!Ht
   return try Effect.mapError(decodeRemindersSnapshot(answer.body), unanswered)
 }
 
-export effect function writeReminder(write: ReminderWrite, key: string): ReminderWriteOutcome!RemindersUnanswered!HttpClient.HttpClient {
+export effect function writeReminder(requested: ReminderWrite, key: string): ReminderWriteOutcome!RemindersUnanswered!HttpClient.HttpClient {
+  const write = structuredClone(requested)
   const answer = try sent(reminderWriteRequest(write, key))
   if (answer.status < 200 || answer.status >= 300) {
     const refusal = decodeRemindersRefusal(answer.body)
