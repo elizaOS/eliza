@@ -1055,7 +1055,7 @@ function classifyGit(args: readonly string[]): string | undefined {
     if (
       hasShortFlag("f") || hasShortFlag("d") ||
       rest.some((a) => a.startsWith("--force") || longFlagMatches(a, "--force") || longFlagMatches(a, "--mirror") || longFlagMatches(a, "--delete") || longFlagMatches(a, "--prune")) ||
-      positional.slice(1).some((ref) => ref.startsWith("+") || ref.startsWith(":"))
+      positional.some((ref) => ref.startsWith("+") || ref.startsWith(":"))
     ) {
       return "git push that forces, deletes, or mirrors remote refs rewrites remote history"
     }
