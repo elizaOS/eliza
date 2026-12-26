@@ -165,7 +165,8 @@ async function restoring(cli = "boat", known: string | null = null): Promise<{ r
   try {
     const { sandbox } = JSON.parse(info.stdout) as { sandbox?: { hydrated?: unknown; hydration?: { percent?: unknown } | null } };
     if (typeof sandbox?.hydrated !== "boolean") return { done: true, percent: null };
-    return { done: sandbox.hydrated, percent: typeof sandbox.hydration?.percent === "number" ? Math.floor(sandbox.hydration.percent) : null };
+    const percent = sandbox.hydration?.percent;
+    return { done: sandbox.hydrated, percent: typeof percent === "number" && Number.isFinite(percent) ? Math.min(100, Math.max(0, Math.floor(percent))) : null };
   } catch { return { done: true, percent: null }; }
 }
 
