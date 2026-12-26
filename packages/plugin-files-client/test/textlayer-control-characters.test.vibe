@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { admittedTextLayer } from "../src/documents/scan-text-layer.vibe"
+
+const line = (text: string) => [{ text, x: 0, y: 0, width: 0.5, height: 0.1 }]
+
+it("a scanned text line carrying a control character or a lone surrogate is not admitted", () => {
+  assert.notStrictEqual(admittedTextLayer(line("total 42")), undefined)
+  assert.strictEqual(admittedTextLayer(line("total\u007f42")), undefined)
+  assert.strictEqual(admittedTextLayer(line("total\u008542")), undefined)
+  assert.strictEqual(admittedTextLayer(line("total\ud80042")), undefined)
+})
