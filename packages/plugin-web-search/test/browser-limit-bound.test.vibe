@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedBrowserSearchLimit } from "../src/browser-search.vibe"
+
+it("a NaN browser search limit reads as no limit instead of an empty result set", () => {
+  assert.strictEqual(boundedBrowserSearchLimit(Number.NaN), undefined)
+  assert.strictEqual(boundedBrowserSearchLimit(Number.POSITIVE_INFINITY), undefined)
+  assert.strictEqual(boundedBrowserSearchLimit(undefined), undefined)
+  assert.strictEqual(boundedBrowserSearchLimit(5), 5)
+})
