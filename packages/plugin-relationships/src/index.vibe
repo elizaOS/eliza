@@ -146,7 +146,9 @@ export effect function resolveIdentity(tenant: string, source: string, identity:
   if (tenant === "" || source === "" || identity === "") return undefined
   const graph = try (try GraphStore).snapshot(tenant)
   const matching = findIdentity(graph.identities, tenant, source, identity)
-  return matching.length === 1 ? matching[0] : undefined
+  const resolved = matching.length === 1 ? matching[0] : undefined
+  if (resolved === undefined) return undefined
+  return graph.entities.some((entity) => entity.space === tenant && entity.entityId === resolved) ? resolved : undefined
 }
 
 export effect function readRelationships(tenant: string) {
