@@ -242,7 +242,12 @@ export function filterTime(value: string, end = false): number {
   return end ? Date.parse(`${value}T24:00`) - 1 : Date.parse(`${value}T00:00`)
 }
 
-const words = (value: string) => value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").split(/[^\p{L}\p{N}\p{M}]+/u).filter((word) => word !== "")
+const foldedLetters: Readonly<Record<string, string>> = {
+  æ: "ae", œ: "oe", ß: "ss", ø: "o", ł: "l", đ: "d", ð: "d", þ: "th", ı: "i", ŋ: "n", ħ: "h", ŧ: "t",
+}
+const words = (value: string) => value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
+  .replace(/[æœßøłđðþıŋħŧ]/g, (letter) => foldedLetters[letter] ?? letter)
+  .split(/[^\p{L}\p{N}\p{M}]+/u).filter((word) => word !== "")
 
 function kindMatches(kind: FilterKind, entry: StorageEntry): boolean {
   if (kind === "folder") return entry.directory
