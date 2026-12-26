@@ -1,0 +1,47 @@
+// spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"
+import { assert, it } from "@effect/vitest"
+import { listDiscordAccountIds, listEnabledDiscordAccounts, resolveDiscordAccount, resolveDiscordToken } from "../src/index.vibe"
+
+it.effect("resolves a Discord account configured under a padded, cased key by its normalized id", () => effect {
+  const runtime = {
+    character: {
+      settings: {
+        discord: {
+          accounts: {
+            " Work ": { token: "tok-work", name: "Work bot", enabled: true },
+          },
+        },
+      },
+    },
+    getSetting: () => undefined,
+  } as never
+  try Effect.try(() => {
+    assert.deepStrictEqual(listDiscordAccountIds(runtime), ["work"])
+    const account = resolveDiscordAccount(runtime, "work")
+    assert.strictEqual(account.enabled, true)
+    assert.strictEqual(account.name, "Work bot")
+    assert.strictEqual(resolveDiscordToken(runtime, "WORK").source, "config")
+    assert.deepStrictEqual(listEnabledDiscordAccounts(runtime).map((entry) => entry.accountId), ["work"])
+  })
+})
+
+it.effect("defines precedence when Discord account keys normalize to the same id", () => effect {
+  const runtimeWith = (accounts: Record<string, { token: string; name: string; enabled: boolean }>) => ({
+    character: { settings: { discord: { accounts } } },
+    getSetting: () => undefined,
+  }) as never
+  try Effect.try(() => {
+    const exactWins = runtimeWith({
+      " Work ": { token: "tok-padded", name: "Padded", enabled: true },
+      work: { token: "tok-exact", name: "Exact", enabled: true },
+    })
+    assert.strictEqual(resolveDiscordToken(exactWins, "work").token, "tok-exact")
+    assert.strictEqual(resolveDiscordAccount(exactWins, "work").name, "Exact")
+    const firstConfiguredWins = runtimeWith({
+      Work: { token: "tok-first", name: "First", enabled: true },
+      " work ": { token: "tok-second", name: "Second", enabled: true },
+    })
+    assert.strictEqual(resolveDiscordToken(firstConfiguredWins, "work").token, "tok-first")
+    assert.strictEqual(resolveDiscordAccount(firstConfiguredWins, "work").name, "First")
+  })
+})
