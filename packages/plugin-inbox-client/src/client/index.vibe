@@ -9,10 +9,13 @@ import type {
   GmailAccount, GmailDraftContent, GmailDraftSummary, GmailInboxCapabilities, GmailInboxOperationKind, GmailInboxReceipt, GmailMessage,
   GmailReadResult, GmailSearchPage, GmailThreadPage, GoogleConnection,
 } from "../mailbox/types.vibe"
+import { inboxIdentifierWordsValid, readInboxIdentifierWord } from "./identifier-words.vibe"
 import {
   AccountsWire, AttachmentWire, CapabilitiesWire, ConnectionWire, ConnectWire, DisconnectWire, DraftsWire, DraftWire, type MailCardWire, MessageWire,
   OperationWire, SearchWire, ThreadWire,
 } from "./wire.schema.vibe"
+
+export { inboxIdentifierWordsValid, readInboxIdentifierWord }
 
 export interface ManagedGmailTransport {
   request(path: string, options: { readonly body?: unknown; readonly timeoutMs?: number }): unknown!(MailProtocolFailed | MailUnreachable)
@@ -42,6 +45,16 @@ effect function present(value: string): string!MailProtocolFailed {
   return value
 }
 
+effect function identifier(value: string): string!MailProtocolFailed {
+  const read = readInboxIdentifierWord(value)
+  if (read === undefined) throw invalid()
+  return read
+}
+
+effect function optionalIdentifier(value: string | undefined): (string | undefined)!MailProtocolFailed {
+  return value === undefined ? undefined : try identifier(value)
+}
+
 function query(entries: Readonly<Record<string, string | undefined>>): string {
   return new URLSearchParams(Object.entries(entries).flatMap(([name, value]) => value === undefined ? [] : [[name, value]])).toString()
 }
@@ -53,8 +66,8 @@ function senderEmail(from: string): string | null {
 
 effect function messageOf(card: typeof MailCardWire.Type): GmailMessage!MailProtocolFailed {
   return {
-    id: try present(card.id),
-    threadId: try present(card.threadId),
+    id: try identifier(card.id),
+    threadId: try identifier(card.threadId),
     subject: card.subject,
     from: card.from,
     ...(card.replyTo === undefined ? {} : { replyTo: card.replyTo }),
@@ -135,12 +148,12 @@ function capabilitiesOf(value: typeof CapabilitiesWire.Type): GmailInboxCapabili
 }
 
 effect function nextToken(next: string | null, asked: string | undefined): (string | null)!MailProtocolFailed {
-  if (next !== null && (next === "" || next.length > 4096 || next === asked)) throw invalid()
+  if (next !== null && (readInboxIdentifierWord(next) === undefined || next.length > 4096 || next === asked)) throw invalid()
   return next
 }
 
 effect function pageToken(token: string | undefined): void!MailProtocolFailed {
-  if (token !== undefined && (token === "" || token.length > 4096)) throw invalid()
+  if (token !== undefined && (readInboxIdentifierWord(token) === undefined || token.length > 4096)) throw invalid()
 }
 
 export function managedGmailClient(transport: ManagedGmailTransport) {
@@ -159,7 +172,7 @@ export function managedGmailClient(transport: ManagedGmailTransport) {
     },
 
     effect gmailStatus(grantId?: string): GoogleConnection!MailFailure {
-      return connectionOf(try decoded(ConnectionWire, try call(`${google}/status?${query({ side: "owner", grantId })}`)))
+      return connectionOf(try decoded(ConnectionWire, try call(`${google}/status?${query({ side: "owner", grantId: try optionalIdentifier(grantId) })}`)))
     },
 
     effect gmailConnect(capabilities: readonly string[], redirectUrl?: string): { readonly authUrl: string }!MailFailure {
@@ -167,12 +180,12 @@ export function managedGmailClient(transport: ManagedGmailTransport) {
     },
 
     effect disconnectGmail(connectionId: string): void!MailFailure {
-      try decoded(DisconnectWire, try call(`${google}/disconnect`, { body: { side: "owner", connectionId: try present(connectionId) } }))
+      try decoded(DisconnectWire, try call(`${google}/disconnect`, { body: { side: "owner", connectionId: try identifier(connectionId) } }))
     },
 
     effect gmailSearch(grantId: string, search: string, maxResults: SearchSize = 25, token?: string): GmailSearchPage!MailFailure {
       try pageToken(token)
-      const page = try decoded(SearchWire, try call(`${google}/gmail/search?${query({ side: "owner", grantId: try present(grantId), query: try present(search), maxResults: String(maxResults), pageToken: token })}`))
+      const page = try decoded(SearchWire, try call(`${google}/gmail/search?${query({ side: "owner", grantId: try identifier(grantId), query: try present(search), maxResults: String(maxResults), pageToken: token })}`))
       if (!revision.test(page.mailboxHistoryId) || page.messages.length > maxResults) throw invalid()
       const messages: GmailMessage[] = []
       const sentIds: string[] = []
@@ -188,20 +201,21 @@ export function managedGmailClient(transport: ManagedGmailTransport) {
     },
 
     effect gmailRead(grantId: string, messageId: string): GmailReadResult!MailFailure {
-      const value = try decoded(MessageWire, try call(`${google}/gmail/read?${query({ side: "owner", grantId: try present(grantId), messageId: try present(messageId) })}`))
+      const value = try decoded(MessageWire, try call(`${google}/gmail/read?${query({ side: "owner", grantId: try identifier(grantId), messageId: try identifier(messageId) })}`))
       if (value.message.id !== messageId) throw invalid()
       return try readOf(value, value.message.metadata.historyId)
     },
 
     effect gmailInboxCapabilities(grantId: string): GmailInboxCapabilities!MailFailure {
-      const value = try decoded(CapabilitiesWire, try call(`${inbox}/capabilities?${query({ grantId: try present(grantId) })}`))
+      const value = try decoded(CapabilitiesWire, try call(`${inbox}/capabilities?${query({ grantId: try identifier(grantId) })}`))
       try present(value.from)
       return capabilitiesOf(value)
     },
 
     effect gmailThread(grantId: string, threadId: string, cursor?: { readonly offset: number; readonly historyId: string }): GmailThreadPage!MailFailure {
       const value = try decoded(ThreadWire, try call(`${inbox}/thread?${query({
-        grantId, threadId, offset: cursor === undefined ? undefined : String(cursor.offset), historyId: cursor?.historyId,
+        grantId: try identifier(grantId), threadId: try identifier(threadId), offset: cursor === undefined ? undefined : String(cursor.offset),
+        historyId: try optionalIdentifier(cursor?.historyId),
       })}`))
       const offset = cursor?.offset ?? 0
       if (value.threadId !== threadId || value.messages.length > 25 || !Number.isSafeInteger(value.total) || value.offset !== offset ||
@@ -217,7 +231,7 @@ export function managedGmailClient(transport: ManagedGmailTransport) {
     },
 
     effect gmailAttachment(grantId: string, messageId: string, partId: string, historyId: string): (ReviewedMailAttachment & { readonly dataBase64: string })!MailFailure {
-      const value = try decoded(AttachmentWire, try call(`${inbox}/attachment?${query({ grantId, messageId, partId, historyId })}`))
+      const value = try decoded(AttachmentWire, try call(`${inbox}/attachment?${query({ grantId: try identifier(grantId), messageId: try identifier(messageId), partId: try identifier(partId), historyId: try identifier(historyId) })}`))
       if (value.messageId !== messageId || value.partId !== partId || value.historyId !== historyId) throw invalid()
       const checked = try transport.reviewAttachment({ name: try present(value.name), mimeType: value.mimeType, dataBase64: try present(value.dataBase64) })
       if (checked.sha256 !== value.sha256 || checked.size !== value.size) throw invalid()
@@ -225,7 +239,7 @@ export function managedGmailClient(transport: ManagedGmailTransport) {
     },
 
     effect gmailOpaqueAttachment(grantId: string, messageId: string, partId: string, historyId: string): OpaqueMailAttachment!MailFailure {
-      const value = try decoded(AttachmentWire, try call(`${inbox}/attachment?${query({ grantId, messageId, partId, historyId })}`))
+      const value = try decoded(AttachmentWire, try call(`${inbox}/attachment?${query({ grantId: try identifier(grantId), messageId: try identifier(messageId), partId: try identifier(partId), historyId: try identifier(historyId) })}`))
       if (value.messageId !== messageId || value.partId !== partId || value.historyId !== historyId) throw invalid()
       const checked = reviewOpaqueAttachment({ name: value.name, mimeType: value.mimeType, dataBase64: value.dataBase64 }) catch effect () => { throw invalid() }
       if (checked.sha256 !== value.sha256 || checked.size !== value.size) throw invalid()
@@ -234,36 +248,36 @@ export function managedGmailClient(transport: ManagedGmailTransport) {
 
     effect gmailDrafts(grantId: string, token?: string): { readonly drafts: readonly GmailDraftSummary[]; readonly nextPageToken: string | null }!MailFailure {
       try pageToken(token)
-      const value = try decoded(DraftsWire, try call(`${inbox}/drafts?${query({ grantId, pageToken: token })}`))
+      const value = try decoded(DraftsWire, try call(`${inbox}/drafts?${query({ grantId: try identifier(grantId), pageToken: token })}`))
       if (value.drafts.length > 50) throw invalid()
       const drafts: GmailDraftSummary[] = []
-      for (const draft of value.drafts) drafts.push({ ...draft, draftId: try present(draft.draftId), messageId: try present(draft.messageId) })
+      for (const draft of value.drafts) drafts.push({ ...draft, draftId: try identifier(draft.draftId), messageId: try identifier(draft.messageId) })
       return { drafts, nextPageToken: try nextToken(value.nextPageToken, token) }
     },
 
     effect gmailDraftContent(grantId: string, draftId: string): GmailDraftContent!MailFailure {
-      const value = try decoded(DraftWire, try call(`${inbox}/draft?${query({ grantId, draftId })}`))
+      const value = try decoded(DraftWire, try call(`${inbox}/draft?${query({ grantId: try identifier(grantId), draftId: try identifier(draftId) })}`))
       const content = value.content
       if (value.id !== draftId || !sha.test(value.providerDigest) || [content.to, content.cc, content.bcc].some((list) => list.length > 50) ||
         !Number.isSafeInteger(content.attachmentCount) || content.attachmentCount < 0) throw invalid()
       return {
-        draftId, messageId: try present(value.messageId), providerDigest: value.providerDigest, to: content.to, cc: content.cc, bcc: content.bcc,
+        draftId, messageId: try identifier(value.messageId), providerDigest: value.providerDigest, to: content.to, cc: content.cc, bcc: content.bcc,
         subject: content.subject, bodyText: content.bodyText, threaded: content.threaded, attachmentCount: content.attachmentCount, plainText: content.plainText,
       }
     },
 
     effect gmailPrepareOperation(grantId: string, requestId: string, proposal: Readonly<Record<string, unknown>>): { readonly receipt: GmailInboxReceipt; readonly review: Readonly<Record<string, unknown>> }!MailFailure {
-      const { value, receipt } = try operation(`${inbox}/operations`, requestId, { grantId, requestId, proposal })
+      const { value, receipt } = try operation(`${inbox}/operations`, try identifier(requestId), { grantId: try identifier(grantId), requestId, proposal })
       if (value.review === undefined) throw invalid()
       return { receipt, review: value.review }
     },
 
     effect gmailDispatchOperation(grantId: string, requestId: string, reviewDigest: string, proposal: Readonly<Record<string, unknown>>): GmailInboxReceipt!MailFailure {
-      return (try operation(`${inbox}/operations/${encodeURIComponent(requestId)}/dispatch`, requestId, { grantId, reviewDigest, proposal }, dispatchTimeoutMs)).receipt
+      return (try operation(`${inbox}/operations/${encodeURIComponent(try identifier(requestId))}/dispatch`, requestId, { grantId: try identifier(grantId), reviewDigest: try identifier(reviewDigest), proposal }, dispatchTimeoutMs)).receipt
     },
 
     effect gmailOperation(grantId: string, requestId: string): GmailInboxReceipt!MailFailure {
-      return (try operation(`${inbox}/operations/${encodeURIComponent(requestId)}?${query({ grantId })}`, requestId)).receipt
+      return (try operation(`${inbox}/operations/${encodeURIComponent(try identifier(requestId))}?${query({ grantId: try identifier(grantId) })}`, requestId)).receipt
     },
   }
 }
