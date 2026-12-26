@@ -179,6 +179,7 @@ module node {
         stdio: "ignore",
         env,
       })
+      child.on("error", () => undefined)
       child.unref()
       return child.pid ?? 0
     } catch {
