@@ -868,6 +868,7 @@ public enum DirectLlmWire {
         }
 
         var wireMessages: [[String: Any]] = []
+        var announcedToolUseIds: Set<String> = []
 
         func appendTurn(role: String, blocks: [[String: Any]]) {
             guard !blocks.isEmpty else { return }
@@ -900,6 +901,9 @@ public enum DirectLlmWire {
                     ])
                 }
                 for call in message.toolCalls {
+                    if !call.id.isEmpty {
+                        announcedToolUseIds.insert(call.id)
+                    }
                     blocks.append([
                         "type": "tool_use",
                         "id": call.id,
@@ -913,12 +917,23 @@ public enum DirectLlmWire {
                 appendTurn(role: "assistant", blocks: blocks)
             case "tool":
                 let toolUseId = message.toolCallId ?? ""
-                let block: [String: Any] = [
-                    "type": "tool_result",
-                    "tool_use_id": toolUseId,
-                    "content": message.content,
-                ]
-                appendTurn(role: "user", blocks: [block])
+                if !toolUseId.isEmpty, announcedToolUseIds.contains(toolUseId) {
+                    announcedToolUseIds.remove(toolUseId)
+                    let block: [String: Any] = [
+                        "type": "tool_result",
+                        "tool_use_id": toolUseId,
+                        "content": message.content,
+                    ]
+                    appendTurn(role: "user", blocks: [block])
+                } else {
+                    // Orphan/duplicate result: Anthropic rejects a tool_result
+                    // whose tool_use_id was never announced (or is empty), so
+                    // downgrade it to plain user text like the OpenAI path.
+                    appendTurn(role: "user", blocks: [[
+                        "type": "text",
+                        "text": "[tool result]\n\(message.content)",
+                    ]])
+                }
             default:
                 let block: [String: Any] = [
                     "type": "text",
