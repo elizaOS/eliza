@@ -47,7 +47,7 @@ export function formatStateValue(value: unknown, compact = false): string {
 export function splitComponents(index: ComponentIndex) {
   const byName = new Map<string, Component>();
   for (const c of index.components) if (!byName.has(c.name)) byName.set(c.name, c);
-  const isLayout = (c: Component) => !c.part && (Boolean(c.model) || (c.children?.filter((ch) => byName.has(ch)).length ?? 0) >= 2);
+  const isLayout = (c: Component) => !c.part && (Boolean(c.model) || [...new Set(c.children ?? [])].filter((ch) => byName.has(ch)).length >= 2);
   const layoutCandidates = index.components.filter(isLayout);
   const childNames = new Set<string>();
   for (const c of layoutCandidates) for (const ch of c.children ?? []) {
@@ -99,7 +99,7 @@ if (import.meta.hot) {
 
 function isLayoutContainer(component: Component, byName: Map<string, Component>): boolean {
   if (component.model) return true;
-  const cataloguedChildren = (component.children ?? []).filter((ch) => byName.has(ch));
+  const cataloguedChildren = [...new Set(component.children ?? [])].filter((ch) => byName.has(ch));
   return cataloguedChildren.length >= 2;
 }
 
