@@ -246,6 +246,20 @@ export function resolveRequestedXAccountId(
   return resolveDefaultXAccountId(runtime, state)
 }
 
+export function getXAccountSecret(
+  runtime: IAgentRuntime,
+  state: TwitterClientState | undefined,
+  setting: SecretSettingInstance,
+  fromState?: Redacted.Redacted<SecretXCredential>,
+  fromPlain?: string,
+): Redacted.Redacted<SecretXCredential> | undefined {
+  const accountId = typeof state?.accountId === "string" ? state.accountId.trim() : ""
+  if (accountId.length > 0 && accountId !== resolveDefaultXAccountId(runtime, state)) {
+    return fromState ?? sealXCredential(fromPlain)
+  }
+  return getXSecret(runtime, setting, fromState, fromPlain)
+}
+
 function parseAccountsJson(runtime: IAgentRuntime): Map<string, Record<string, unknown>> {
   const map = new Map<string, Record<string, unknown>>()
   const raw = getXSetting(runtime, "TWITTER_ACCOUNTS")
@@ -318,6 +332,7 @@ export async function resolveTwitterAccountConfig(
       ...options.state,
       accountId,
       TWITTER_ACCOUNT_ID: accountId,
+      TWITTER_DEFAULT_ACCOUNT_ID: defaultAccountId,
       TWITTER_AUTH_MODE: mode ?? options.state?.TWITTER_AUTH_MODE,
       secretAppKey: sealXCredential(readRecordString(merged, ["TWITTER_API_KEY", "apiKey"])),
       secretAppSecret: sealXCredential(
@@ -340,6 +355,7 @@ export async function resolveTwitterAccountConfig(
       ...options.state,
       accountId,
       TWITTER_ACCOUNT_ID: accountId,
+      TWITTER_DEFAULT_ACCOUNT_ID: defaultAccountId,
       TWITTER_AUTH_MODE:
         options.state?.TWITTER_AUTH_MODE ??
         normalizeAuthMode(getXSetting(runtime, "TWITTER_AUTH_MODE")) ??
@@ -382,6 +398,7 @@ export async function resolveTwitterAccountConfig(
     ...options.state,
     accountId,
     TWITTER_ACCOUNT_ID: accountId,
+    TWITTER_DEFAULT_ACCOUNT_ID: defaultAccountId,
     TWITTER_AUTH_MODE: options.state?.TWITTER_AUTH_MODE,
     TWITTER_API_KEY: options.state?.TWITTER_API_KEY ?? "",
     TWITTER_API_SECRET_KEY: options.state?.TWITTER_API_SECRET_KEY ?? "",
@@ -470,26 +487,30 @@ export class EnvAuthProvider {
   ) {}
 
   async getOAuth1Credentials(): Promise<OAuth1Credentials> {
-    const appKey = getXSecret(
+    const appKey = getXAccountSecret(
       this.runtime,
+      this.state,
       xAppKey.instance,
       this.state?.secretAppKey,
       this.state?.TWITTER_API_KEY,
     )
-    const appSecret = getXSecret(
+    const appSecret = getXAccountSecret(
       this.runtime,
+      this.state,
       xAppSecret.instance,
       this.state?.secretAppSecret,
       this.state?.TWITTER_API_SECRET_KEY,
     )
-    const accessToken = getXSecret(
+    const accessToken = getXAccountSecret(
       this.runtime,
+      this.state,
       xAccessToken.instance,
       this.state?.secretAccessToken,
       this.state?.TWITTER_ACCESS_TOKEN,
     )
-    const accessSecret = getXSecret(
+    const accessSecret = getXAccountSecret(
       this.runtime,
+      this.state,
       xAccessSecret.instance,
       this.state?.secretAccessSecret,
       this.state?.TWITTER_ACCESS_TOKEN_SECRET,

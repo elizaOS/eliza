@@ -35,6 +35,7 @@ import {
   EnvAuthProvider,
   OAuth2PKCEAuthProvider,
   XAuthMachineController,
+  getXAccountSecret,
   getXSecret,
   getXSetting,
   materializeEnvAccountIfMissing,
@@ -129,14 +130,14 @@ function buildWritePolicy(runtime: IAgentRuntime, state?: TwitterClientState): X
 function resolveMissingSettings(authMode: TwitterAuthMode, state: TwitterClientState, runtime: IAgentRuntime): string[] {
   const missing: string[] = []
   if (authMode === "env") {
-    if (!getXSecret(runtime, xAppKey.instance, state.secretAppKey, state.TWITTER_API_KEY)) missing.push("TWITTER_API_KEY")
-    if (!getXSecret(runtime, xAppSecret.instance, state.secretAppSecret, state.TWITTER_API_SECRET_KEY)) {
+    if (!getXAccountSecret(runtime, state, xAppKey.instance, state.secretAppKey, state.TWITTER_API_KEY)) missing.push("TWITTER_API_KEY")
+    if (!getXAccountSecret(runtime, state, xAppSecret.instance, state.secretAppSecret, state.TWITTER_API_SECRET_KEY)) {
       missing.push("TWITTER_API_SECRET_KEY")
     }
-    if (!getXSecret(runtime, xAccessToken.instance, state.secretAccessToken, state.TWITTER_ACCESS_TOKEN)) {
+    if (!getXAccountSecret(runtime, state, xAccessToken.instance, state.secretAccessToken, state.TWITTER_ACCESS_TOKEN)) {
       missing.push("TWITTER_ACCESS_TOKEN")
     }
-    if (!getXSecret(runtime, xAccessSecret.instance, state.secretAccessSecret, state.TWITTER_ACCESS_TOKEN_SECRET)) {
+    if (!getXAccountSecret(runtime, state, xAccessSecret.instance, state.secretAccessSecret, state.TWITTER_ACCESS_TOKEN_SECRET)) {
       missing.push("TWITTER_ACCESS_TOKEN_SECRET")
     }
   } else if (authMode === "oauth") {
