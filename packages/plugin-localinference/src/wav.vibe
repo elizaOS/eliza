@@ -51,7 +51,7 @@ module pure {
     view.setUint16(34, 16, true)
     text(36, "data")
     view.setUint32(40, pcm.samples.length * 2, true)
-    pcm.samples.forEach((sample, index) => view.setInt16(44 + index * 2, Math.round(Math.max(-1, Math.min(1, sample)) * 32767), true))
+    pcm.samples.forEach((sample, index) => view.setInt16(44 + index * 2, Math.max(-32768, Math.min(32767, Math.round(Math.max(-1, Math.min(1, sample)) * 32768))), true))
     return bytes
   }
 }
