@@ -1,0 +1,42 @@
+// spec/computerUse/index.md, "Story: Control an authorized computer session"; spec/computerUse/index.md, "A window command acts on the matched window with the host's own tool, or fails"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  CLIPBOARD_MODE_WORDS,
+  INPUT_EDGE_WORDS,
+  WINDOW_COMMAND_WORDS,
+  clipboardModeWord,
+  inputEdgeWord,
+  windowCommandWord,
+} from "../src/input-words.vibe"
+
+describe("Computer-use input words", () => {
+  it("reads the exact shipped literals through frozen tables", () => {
+    for (const table of [INPUT_EDGE_WORDS, CLIPBOARD_MODE_WORDS, WINDOW_COMMAND_WORDS]) {
+      assert.equal(Object.isFrozen(table), true)
+    }
+    assert.deepEqual([...INPUT_EDGE_WORDS], ["down", "up"])
+    assert.deepEqual([...CLIPBOARD_MODE_WORDS], ["read", "write"])
+    assert.deepEqual([...WINDOW_COMMAND_WORDS], ["focus", "switch", "arrange", "move", "minimize", "maximize", "restore", "close", "set_bounds"])
+    for (const word of INPUT_EDGE_WORDS) assert.equal(inputEdgeWord(word), word)
+    for (const word of CLIPBOARD_MODE_WORDS) assert.equal(clipboardModeWord(word), word)
+    for (const word of WINDOW_COMMAND_WORDS) assert.equal(windowCommandWord(word), word)
+  })
+
+  it("reads no respelled, padded or unknown edge as up", () => {
+    for (const word of ["Down", "UP", " down", "up ", "down\u200b", "press", "release", "constructor", "toString", "__proto__", "", undefined, null, 0, true, ["down"], { edge: "down" }]) {
+      assert.equal(inputEdgeWord(word), undefined, String(word))
+    }
+  })
+
+  it("reads no respelled, padded or unknown clipboard mode as write", () => {
+    for (const word of ["Read", "WRITE", " read", "write ", "read\u200b", "copy", "paste", "constructor", "toString", "__proto__", "", undefined, null, true, ["read"], { mode: "read" }]) {
+      assert.equal(clipboardModeWord(word), undefined, String(word))
+    }
+  })
+
+  it("reads no respelled, padded or unknown window command as set_bounds", () => {
+    for (const word of ["Focus", "CLOSE", " focus", "close ", "set-bounds", "setBounds", "set_bounds\u200b", "list", "get_window_size", "constructor", "toString", "__proto__", "", undefined, null, 0, ["close"], { action: "close" }]) {
+      assert.equal(windowCommandWord(word), undefined, String(word))
+    }
+  })
+})

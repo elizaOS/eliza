@@ -1,0 +1,59 @@
+// spec/computerUse/index.md, "Story: Control an authorized computer session"; spec/computerUse/index.md, "A window command acts on the matched window with the host's own tool, or fails"
+
+export const INPUT_EDGE_WORDS: readonly string[] = Object.freeze(["down", "up"])
+export const CLIPBOARD_MODE_WORDS: readonly string[] = Object.freeze(["read", "write"])
+export const WINDOW_COMMAND_WORDS: readonly string[] = Object.freeze([
+  "focus",
+  "switch",
+  "arrange",
+  "move",
+  "minimize",
+  "maximize",
+  "restore",
+  "close",
+  "set_bounds",
+])
+
+export type InputEdgeWord = "down" | "up"
+export type ClipboardModeWord = "read" | "write"
+export type WindowCommandWord =
+  | "focus"
+  | "switch"
+  | "arrange"
+  | "move"
+  | "minimize"
+  | "maximize"
+  | "restore"
+  | "close"
+  | "set_bounds"
+
+export function inputEdgeWord(word: unknown): InputEdgeWord | undefined {
+  switch (word) {
+    case "down": return "down"
+    case "up": return "up"
+    default: return undefined
+  }
+}
+
+export function clipboardModeWord(word: unknown): ClipboardModeWord | undefined {
+  switch (word) {
+    case "read": return "read"
+    case "write": return "write"
+    default: return undefined
+  }
+}
+
+export function windowCommandWord(word: unknown): WindowCommandWord | undefined {
+  switch (word) {
+    case "focus": return "focus"
+    case "switch": return "switch"
+    case "arrange": return "arrange"
+    case "move": return "move"
+    case "minimize": return "minimize"
+    case "maximize": return "maximize"
+    case "restore": return "restore"
+    case "close": return "close"
+    case "set_bounds": return "set_bounds"
+    default: return undefined
+  }
+}

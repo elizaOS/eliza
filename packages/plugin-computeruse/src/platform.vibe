@@ -3,6 +3,12 @@ import { hostWindowActionSupported, killTargetAllowed } from "../gen/computerUse
 import type { HostWindowAction, HostWindowTool } from "../gen/computerUse.ts"
 import { clampCoord, pointInDisplayBounds } from "../gen/computerUse__observation.effect.vibe"
 import {
+  clipboardModeWord,
+  inputEdgeWord,
+  windowCommandWord,
+  type WindowCommandWord,
+} from "./input-words.vibe"
+import {
   base64ToBytes,
   bytesToBase64,
   clearCommandExistsCache,
@@ -661,9 +667,13 @@ effect function nativeEncodeBase64(bytes: Uint8Array): string!! {
 }
 
 effect function runClipboardCommand(mode: "read" | "write", text?: string): string!ClipboardUnavailableError {
+  const modeWord = clipboardModeWord(mode)
+  if (modeWord === undefined) {
+    throw new ClipboardUnavailableError({ reason: "Unknown clipboard mode" })
+  }
   const platform = try nativePlatform()
   const env = try nativeCleanEnv()
-  const isRead = mode === "read"
+  const isRead = modeWord === "read"
   const opts = text !== undefined ? { timeoutMs: 4000, env, input: text } : { timeoutMs: 4000, env }
   const cmd = platform === "darwin"
     ? { bin: isRead ? "pbpaste" : "pbcopy", args: [] as string[] }
@@ -679,7 +689,7 @@ effect function runClipboardCommand(mode: "read" | "write", text?: string): stri
   }
   const res = try promise(() => runNativeCommand(cmd.bin, cmd.args, opts))
   if (res.exitCode !== 0) {
-    throw new ClipboardUnavailableError({ reason: res.stderr || `Clipboard ${mode} failed` })
+    throw new ClipboardUnavailableError({ reason: res.stderr || `Clipboard ${modeWord} failed` })
   }
   return res.stdout
 }
@@ -880,6 +890,13 @@ function xdotoolButtonCode(button: DesktopInputButton): string {
   return button === "right" ? "3" : button === "middle" ? "2" : "1"
 }
 
+function requireInputWord<T>(word: T | undefined, label: string): T {
+  if (word === undefined) {
+    throw new PermissionDeniedError({ permissionType: "accessibility", reason: `Unknown ${label}` })
+  }
+  return word
+}
+
 function winMouseFlags(button: DesktopInputButton): { readonly down: string; readonly up: string } {
   if (button === "right") return { down: "0x0008", up: "0x0010" }
   if (button === "middle") return { down: "0x0020", up: "0x0040" }
@@ -975,28 +992,29 @@ effect function performDesktopMouseButton(
   edge: "down" | "up",
   button: DesktopInputButton = "left",
 ): void!PermissionDeniedError {
+  const edgeWord = requireInputWord(inputEdgeWord(edge), "mouse edge")
   const { platform, env, rx, ry } = try resolvePointerAction(x, y)
   if (platform === "darwin") {
-    try runCheckedInputTool("cliclick", [`${edge === "down" ? "dd" : "du"}:${rx},${ry}`], {
+    try runCheckedInputTool("cliclick", [`${edgeWord === "down" ? "dd" : "du"}:${rx},${ry}`], {
       env,
       requireCmd: true,
-      missingReason: `cliclick is required for macOS mouse_${edge}`,
-      failLabel: `cliclick mouse_${edge}`,
+      missingReason: `cliclick is required for macOS mouse_${edgeWord}`,
+      failLabel: `cliclick mouse_${edgeWord}`,
       darwinClassify: true,
     })
     return
   }
   if (platform === "linux") {
-    try runCheckedInputTool("xdotool", ["mousemove", String(rx), String(ry), `mouse${edge}`, xdotoolButtonCode(button)], {
+    try runCheckedInputTool("xdotool", ["mousemove", String(rx), String(ry), `mouse${edgeWord}`, xdotoolButtonCode(button)], {
       env,
       requireCmd: true,
-      missingReason: `xdotool is required for Linux mouse_${edge}`,
-      failLabel: `xdotool mouse${edge}`,
+      missingReason: `xdotool is required for Linux mouse_${edgeWord}`,
+      failLabel: `xdotool mouse${edgeWord}`,
     })
     return
   }
   const flags = winMouseFlags(button)
-  try runWinMouseEvents(rx, ry, [{ flag: edge === "down" ? flags.down : flags.up }], `PowerShell mouse_${edge}`, env)
+  try runWinMouseEvents(rx, ry, [{ flag: edgeWord === "down" ? flags.down : flags.up }], `PowerShell mouse_${edgeWord}`, env)
 }
 
 export effect function performDesktopMouseDown(x: number, y: number, button: DesktopInputButton = "left"): void!PermissionDeniedError {
@@ -1182,6 +1200,7 @@ export effect function performDesktopKeypress(key: string): void!PermissionDenie
 }
 
 export effect function performDesktopKeyHold(key: string, direction: "down" | "up"): void!PermissionDeniedError {
+  const directionWord = requireInputWord(inputEdgeWord(direction), "key edge")
   const safe = validateKeypress(key)
   if (!safe) {
     throw new PermissionDeniedError({ permissionType: "accessibility", reason: "Invalid key hold specification" })
@@ -1190,30 +1209,30 @@ export effect function performDesktopKeyHold(key: string, direction: "down" | "u
   const env = try nativeCleanEnv()
   if (platform === "darwin") {
     const mapped = CLICLICK_MODIFIER_NAME[safe.toLowerCase()] ?? safe.toLowerCase()
-    try runCheckedInputTool("cliclick", [`${direction === "down" ? "kd" : "ku"}:${mapped}`], {
+    try runCheckedInputTool("cliclick", [`${directionWord === "down" ? "kd" : "ku"}:${mapped}`], {
       env,
       requireCmd: true,
-      missingReason: `cliclick is required for macOS key_${direction}`,
-      failLabel: `cliclick key_${direction}`,
+      missingReason: `cliclick is required for macOS key_${directionWord}`,
+      failLabel: `cliclick key_${directionWord}`,
       darwinClassify: true,
     })
     return
   }
   if (platform === "linux") {
-    try runCheckedInputTool("xdotool", [direction === "down" ? "keydown" : "keyup", safeXdotoolKey(safe)], {
+    try runCheckedInputTool("xdotool", [directionWord === "down" ? "keydown" : "keyup", safeXdotoolKey(safe)], {
       env,
       requireCmd: true,
-      missingReason: `xdotool is required for Linux key_${direction}`,
-      failLabel: `xdotool key${direction}`,
+      missingReason: `xdotool is required for Linux key_${directionWord}`,
+      failLabel: `xdotool key${directionWord}`,
     })
     return
   }
-  throw new PermissionDeniedError({ permissionType: "accessibility", reason: `key_${direction} requires native driver support on ${platform}` })
+  throw new PermissionDeniedError({ permissionType: "accessibility", reason: `key_${directionWord} requires native driver support on ${platform}` })
 }
 
 export error WindowControlUnsupported { action: string; reason: string }
 
-type HostWindowCommand = "focus" | "switch" | "arrange" | "move" | "minimize" | "maximize" | "restore" | "close" | "set_bounds"
+type HostWindowCommand = WindowCommandWord
 
 function toHostWindowAction(action: HostWindowCommand): HostWindowAction {
   switch (action) {
@@ -1254,6 +1273,9 @@ export effect function performHostWindowControl(
   target: WindowInfo | undefined,
   params: { readonly arrangement?: string; readonly x?: number; readonly y?: number; readonly width?: number; readonly height?: number },
 ): boolean!(PermissionDeniedError | WindowControlUnsupported) {
+  if (windowCommandWord(action) === undefined) {
+    throw new WindowControlUnsupported({ action, reason: `Unknown window command ${action}.` })
+  }
   const wanted = toHostWindowAction(action)
   if (wanted === "WindowArrange") throw new WindowControlUnsupported({ action, reason: "Arranging windows has no host tool." })
   if (!target) throw new WindowControlUnsupported({ action, reason: `Window ${action} needs a matched window.` })
