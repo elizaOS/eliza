@@ -3,6 +3,11 @@ import type { LocalInferencePriority } from "../types/model.vibe"
 import { toError, foreign, runDetached } from "../edge.vibe"
 import { unrefSleep, whenAborted } from "./retry.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function gateText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
 export class InferenceBackgroundWaitTimeoutError extends Data.TaggedError("InferenceBackgroundWaitTimeoutError")<{
   readonly code: "INFERENCE_BACKGROUND_WAIT_TIMEOUT"
 }> {
@@ -62,7 +67,7 @@ interface Lane {
 }
 
 function queueOf(lane: Lane, priority: LocalInferencePriority): GateWaiter[] {
-  return priority === "interactive" ? lane.interactive : lane.background
+  return gateText(priority).toLowerCase() === "interactive" ? lane.interactive : lane.background
 }
 
 function dequeue(lane: Lane, waiter: GateWaiter): boolean {
@@ -94,8 +99,8 @@ effect function abortOn(lane: Lane, waiter: GateWaiter, signal: AbortSignal) {
 }
 
 effect function acquire(lane: Lane, opts: RunExclusiveOptions) {
-  const label = opts.label ?? "generate"
-  const priority = opts.priority
+  const label = gateText(opts.label ?? "") || "generate"
+  const priority = gateText(opts.priority).toLowerCase() as LocalInferencePriority
   if (opts.signal?.aborted) {
     throw new InferenceAcquireAborted({ message: `[InferencePriorityGate] ${priority} ${label} aborted before acquiring the local model lane` })
   }
