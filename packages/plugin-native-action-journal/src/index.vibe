@@ -1,5 +1,6 @@
 // spec/nativeActionJournal/index.md, "Story: Resume an approved operation after the device restarts"; spec/nativeActionJournal/index.md, "A reservation binds the owner scope, proposal, operation and record digest"; spec/nativeActionJournal/index.md, "Only a reservation starts applying and a terminal receipt cannot change"; spec/nativeActionJournal/index.md, "Every non-vacant journal entry holds a valid reservation and applying attempt identity"
-import type { ActionJournalClient, ActionJournalStatus } from "@elizaos/os-bridges"
+import type { ActionJournalClient } from "@elizaos/os-bridges"
+import { journalTerminalBridgeStatus, journalTerminalWord } from "./terminal-words.vibe"
 import {
   Machine,
   NotAnEvent,
@@ -9,23 +10,22 @@ import {
   type Entry,
   type Receipt,
   type Reservation,
-  type TerminalStatus,
 } from "../gen/nativeActionJournal.effect.vibe"
 
 export { actionJournalPlugin as registerActionJournal, createActionJournalClient, createDeferredDeletions } from "@elizaos/os-bridges"
 export type { ActionJournalClient, ActionJournalEntry, ActionJournalPlugin, ActionJournalTarget, JournalScope } from "@elizaos/os-bridges"
 export type { Dispatch, Entry, Receipt, Reservation, TerminalStatus } from "../gen/nativeActionJournal.effect.vibe"
+export {
+  JOURNAL_TERMINAL_WORDS,
+  journalTerminalBridgeStatus,
+  journalTerminalWord,
+  readJournalTerminalWord,
+  type JournalTerminalWord,
+} from "./terminal-words.vibe"
 
 export error ActionJournalRefused { reason: string }
 
 export const nativeActionJournalMachine = machine
-
-const terminalToBridgeStatus = {
-  JournalSucceeded: "succeeded",
-  JournalFailed: "failed",
-  JournalUnknown: "unknown",
-  JournalCancelled: "cancelled",
-} as const satisfies Record<TerminalStatus, ActionJournalStatus>
 
 export effect function currentJournalEntry() {
   const journal = try Machine
@@ -77,17 +77,24 @@ export effect function finishJournalEntry(
   client?: ActionJournalClient,
   result?: Readonly<Record<string, unknown>>,
 ) {
-  const journal = try Machine
-  const next = journal.send({ type: "finish", receipt }) catch effect (error) => {
+  const terminalWord = journalTerminalWord(receipt.terminal)
+  const bridgeStatus = terminalWord === undefined ? undefined : journalTerminalBridgeStatus(terminalWord)
+  if (terminalWord === undefined || bridgeStatus === undefined) {
     throw new ActionJournalRefused({
-      reason: `Cannot finish proposal "${receipt.reserved.proposalId}" as ${receipt.terminal} from phase ${error.state.tag}.`,
+      reason: `Journal terminal "${receipt.terminal}" is not a known terminal word; cannot finish proposal "${receipt.reserved.proposalId}".`,
+    })
+  }
+  const journal = try Machine
+  const next = journal.send({ type: "finish", receipt: { ...receipt, terminal: terminalWord } }) catch effect (error) => {
+    throw new ActionJournalRefused({
+      reason: `Cannot finish proposal "${receipt.reserved.proposalId}" as ${terminalWord} from phase ${error.state.tag}.`,
     })
   }
   if (client !== undefined) {
     try tryPromise(() => client.finish({
       scope: receipt.reserved.ownerScope,
       proposalId: receipt.reserved.proposalId,
-      status: terminalToBridgeStatus[receipt.terminal],
+      status: bridgeStatus,
       summary: receipt.summaryDigest,
       ...(result === undefined ? {} : { result }),
     }))

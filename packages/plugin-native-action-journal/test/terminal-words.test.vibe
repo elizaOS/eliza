@@ -1,0 +1,64 @@
+// spec/nativeActionJournal/index.md, "Story: Resume an approved operation after the device restarts"; spec/nativeActionJournal/index.md, "Only a reservation starts applying and a terminal receipt cannot change"
+import { assert, it } from "@effect/vitest"
+import type { ActionJournalClient, ActionJournalEntry } from "@elizaos/os-bridges"
+import {
+  ActionJournalRefused,
+  JOURNAL_TERMINAL_WORDS,
+  currentJournalEntry,
+  finishJournalEntry,
+  journalTerminalBridgeStatus,
+  journalTerminalWord,
+  markJournalEntryApplying,
+  nativeActionJournalMachine,
+  readJournalTerminalWord,
+  reserveJournalEntry,
+  type Receipt,
+  type Reservation,
+} from "../src/index.vibe"
+
+it("Exact journal terminal literals only, respellings name no terminal status (spec/nativeActionJournal/index.md, \"Only a reservation starts applying and a terminal receipt cannot change\")", () => {
+  const bridge = { JournalSucceeded: "succeeded", JournalFailed: "failed", JournalUnknown: "unknown", JournalCancelled: "cancelled" } as const
+  for (const word of JOURNAL_TERMINAL_WORDS) {
+    assert.strictEqual(readJournalTerminalWord(word), word, word)
+    assert.strictEqual(journalTerminalWord(word), word, word)
+    assert.strictEqual(journalTerminalBridgeStatus(word), bridge[word], word)
+  }
+  for (const word of ["journalsucceeded", "Journalsucceeded", " JournalSucceeded", "JournalSucceeded ", "journalfailed", "Journal Failed", "journalunknown", "JournalUnknown ", "journalcancelled", "JournalCanceled", "succeeded", "failed", "unknown", "cancelled", "canceled", "", "__proto__", "constructor", "toString"]) {
+    assert.isUndefined(readJournalTerminalWord(word), word)
+    assert.isUndefined(journalTerminalWord(word), word)
+    assert.isUndefined(journalTerminalBridgeStatus(word), word)
+  }
+  for (const value of [undefined, null, 1, true, {}, []]) {
+    assert.isUndefined(journalTerminalWord(value), String(value))
+    assert.isUndefined(journalTerminalBridgeStatus(value), String(value))
+  }
+})
+
+it.effect('An unknown terminal word is refused before the machine or the durable client sees it, canonical finish still lands (spec/nativeActionJournal/index.md, "Only a reservation starts applying and a terminal receipt cannot change")', effect () => {
+  const calls: string[] = []
+  const entry = (phase: ActionJournalEntry["phase"]): ActionJournalEntry => ({ phase, scope: "owner-1", proposalId: "prop-42", operationId: "op-42", operationHash: "sha256:op42", record: {}, createdAt: 1 } as ActionJournalEntry)
+  const client: ActionJournalClient = {
+    reserve: async () => { calls.push("reserve"); return { created: true, entry: entry("reserved") } },
+    markApplying: async () => { calls.push("markApplying"); return entry("applying") },
+    finish: async (input) => { calls.push(`finish:${input.status}`); return entry("terminal") },
+    get: async () => null,
+    list: async () => [],
+  }
+  const reserved: Reservation = { ownerScope: "owner-1", proposalId: "prop-42", operationId: "op-42", operationHash: "sha256:op42", recordDigest: "sha256:rec42" }
+  const receipt: Receipt = { reserved, terminal: "JournalSucceeded", summaryDigest: "sha256:sum", resultDigest: "sha256:res" }
+  provide nativeActionJournalMachine() {
+    try reserveJournalEntry(reserved, client)
+    try markJournalEntryApplying("attempt-1", client)
+    const unknown = finishJournalEntry({ ...receipt, terminal: "journalsucceeded" as never }, client) catch (error) =>
+      error instanceof ActionJournalRefused ? error.reason : "unexpected"
+    const proto = finishJournalEntry({ ...receipt, terminal: "constructor" as never }, client) catch (error) =>
+      error instanceof ActionJournalRefused ? error.reason : "unexpected"
+    const stillApplying = try currentJournalEntry()
+    const finished = try finishJournalEntry(receipt, client)
+    assert.strictEqual(unknown, 'Journal terminal "journalsucceeded" is not a known terminal word; cannot finish proposal "prop-42".')
+    assert.strictEqual(proto, 'Journal terminal "constructor" is not a known terminal word; cannot finish proposal "prop-42".')
+    assert.strictEqual(stillApplying.tag, "Applying")
+    assert.strictEqual(finished.tag, "Terminal")
+    assert.deepStrictEqual(calls, ["reserve", "markApplying", "finish:succeeded"])
+  }
+})
