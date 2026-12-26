@@ -123,24 +123,49 @@ export interface MessageInteractionHost {
 
 const rawInteractionHostServiceKey = serviceContractKey(
   MESSAGE_INTERACTION_HOST_SERVICE,
-  (found): found is Record<string, unknown> => typeof found === "object" && found !== null,
+  (found): found is unknown => found !== null && found !== undefined,
 )
 
-function isMessageInteractionHost(candidate: Record<string, unknown>): candidate is Record<string, unknown> & MessageInteractionHost {
-  return (
-    typeof candidate.prepare === "function"
-    && typeof candidate.consume === "function"
-    && typeof candidate.revoke === "function"
-    && typeof candidate.get === "function"
-    && typeof candidate.registerEffectHandler === "function"
-  )
+const REQUIRED_INTERACTION_HOST_METHODS = [
+  "prepare",
+  "consume",
+  "revoke",
+  "get",
+  "registerEffectHandler",
+] as const
+
+function hasNonProtoMethod(candidate: object, key: string): boolean {
+  let current: object | null = candidate
+  while (current !== null && current !== Object.prototype) {
+    const desc = Object.getOwnPropertyDescriptor(current, key)
+    if (desc !== undefined) {
+      return !("get" in desc) && !("set" in desc) && typeof desc.value === "function"
+    }
+    current = Object.getPrototypeOf(current) as object | null
+  }
+  return false
+}
+
+function isMessageInteractionHost(candidate: unknown): candidate is Record<string, unknown> & MessageInteractionHost {
+  if (typeof candidate !== "object" || candidate === null || Array.isArray(candidate)) {
+    return false
+  }
+  for (const method of REQUIRED_INTERACTION_HOST_METHODS) {
+    if (!hasNonProtoMethod(candidate, method)) {
+      return false
+    }
+  }
+  return true
 }
 
 effect function resolveMessageInteractionHost(
   runtime: IAgentRuntime,
 ): (MessageInteractionHost | null)!(ElizaError | Foreign) {
+  if (typeof runtime !== "object" || runtime === null || Array.isArray(runtime)) {
+    return null
+  }
   const service = try foreignSync(() => serviceOf(runtime, rawInteractionHostServiceKey))
-  if (!service) return null
+  if (service === null || service === undefined) return null
   if (!isMessageInteractionHost(service)) {
     throw new ElizaError("Registered interaction host is malformed.", {
       code: "INVALID_MESSAGE_INTERACTION_HOST_SERVICE",
