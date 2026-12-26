@@ -1,0 +1,52 @@
+// spec/notes/trash.md, "A pending cleanup reserves the note and recording until its exact receipt is acknowledged"
+import { assert, it } from "@effect/vitest"
+import type { NoteJson } from "@elizaos/plugin-notes-client"
+import { eraseIn, type NotesDocument } from "../src/collection.vibe"
+
+const deletedAt = "2026-11-20T10:00:00.000Z"
+const operationId = "00000001-0000-4000-8000-000000000000"
+
+function trashedVoice(data: { [key: string]: NoteJson }): NotesDocument {
+  return {
+    schemaVersion: 1,
+    revision: 1,
+    notes: [],
+    trash: [{
+      note: {
+        id: "note-1", title: "Stopped recording", body: "", color: "yellow",
+        format: { kind: "voice", data },
+        createdAt: deletedAt, updatedAt: deletedAt,
+      },
+      deletedAt,
+    }],
+    creations: {},
+    recordingCleanup: [],
+  }
+}
+
+it.effect('Erasing a voice note that names its recording only by recordingId leaves its exact cleanup receipt (spec/notes/trash.md, "A pending cleanup reserves the note and recording until its exact receipt is acknowledged")', effect () => {
+  const erased = try eraseIn(
+    trashedVoice({ recordingId: "audio-memo", lines: [{ s: "speaker-1", t: "Said in note-1" }] }),
+    { scope: "entry", expectedRevision: 1, id: "note-1", deletedAt },
+    { ms: Date.parse(deletedAt), iso: deletedAt },
+    true,
+    () => operationId,
+  )
+  assert.deepStrictEqual(erased.value, {
+    erased: 1,
+    recordingCleanup: [{ operationId, noteId: "note-1", audioId: "audio-memo", deletedAt }],
+  })
+  assert.deepStrictEqual(erased.next?.trash, [])
+  assert.deepStrictEqual(erased.next?.recordingCleanup, erased.value.recordingCleanup)
+})
+
+it.effect('Erasing a voice note with no recording reference leaves no cleanup receipt (spec/notes/trash.md, "A pending cleanup reserves the note and recording until its exact receipt is acknowledged")', effect () => {
+  const erased = try eraseIn(
+    trashedVoice({ lines: [{ s: "speaker-1", t: "Said in note-1" }] }),
+    { scope: "entry", expectedRevision: 1, id: "note-1", deletedAt },
+    { ms: Date.parse(deletedAt), iso: deletedAt },
+    true,
+    () => operationId,
+  )
+  assert.deepStrictEqual(erased.value, { erased: 1, recordingCleanup: [] })
+})
