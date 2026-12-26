@@ -244,18 +244,17 @@ function sanitizeJsonValue(
   seen: WeakSet<object> = new WeakSet<object>(),
 ): JsonSanitizeResult {
   if (value === null) return null
-  if (
-    typeof value === "string"
-    || typeof value === "number"
-    || typeof value === "boolean"
-  ) {
-    return Number.isNaN(value) ? null : value
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value : null
+  }
+  if (typeof value === "string" || typeof value === "boolean") {
+    return value
   }
   if (typeof value === "bigint") {
     return value.toString()
   }
   if (value instanceof Date) {
-    return value.toISOString()
+    return Number.isFinite(value.getTime()) ? value.toISOString() : null
   }
   if (Array.isArray(value)) {
     if (seen.has(value)) return undefined
@@ -275,7 +274,7 @@ function sanitizeJsonValue(
     for (const [key, entry] of Object.entries(value)) {
       const sanitized = sanitizeJsonValue(entry, seen)
       if (sanitized !== undefined) {
-        out[key] = sanitized
+        setOwnJsonEntry(out, key, sanitized)
       }
     }
     seen.delete(value)
@@ -296,7 +295,7 @@ function sanitizeJsonObject(
 function hasContextEvents(
   value: unknown,
 ): value is Record<string, unknown> & { events: readonly unknown[] } {
-  return isObjectRecord(value) && Array.isArray(value.events)
+  return isObjectRecord(value) && hasOwnProp(value, "events") && Array.isArray(value.events)
 }
 
 function readContextObjectFromUnknown(value: unknown): ContextObject | null {
@@ -380,9 +379,9 @@ export function buildContextObjectTrajectoryExport(
     ?? (typeof metadata?.contextObjectId === "string"
       ? metadata.contextObjectId
       : undefined)
-  const createdAt = input.createdAt
-    ?? contextObject?.createdAt
-    ?? (typeof metadata?.createdAt === "number" ? metadata.createdAt : undefined)
+  const createdAt = [input.createdAt, contextObject?.createdAt, metadata?.createdAt].find(
+    (candidate): candidate is number => typeof candidate === "number" && Number.isFinite(candidate),
+  )
 
   const sanitizedContextObject = contextObject
     ? sanitizeJsonObject({ ...contextObject, events })
@@ -527,8 +526,27 @@ module node {
       ? performance.now()
       : Date.now()
   }
+
+  /** @throws {never} */
+  export function setOwnJsonEntry<T>(
+    target: Record<string, T>,
+    key: string,
+    value: T,
+  ): void {
+    Object.defineProperty(target, key, {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
+  }
+
+  /** @throws {never} */
+  export function hasOwnProp(obj: object, key: string): boolean {
+    return Object.hasOwn(obj, key)
+  }
 }
-import { monotonicNow } from node
+import { hasOwnProp, monotonicNow, setOwnJsonEntry } from node
 
 function getLlmInputSubstringAttestationContextManager(): LlmInputSubstringAttestationContextManager {
   return getAmbientSingleton(

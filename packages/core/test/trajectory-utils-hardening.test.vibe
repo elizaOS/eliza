@@ -1,0 +1,75 @@
+import { assert, it } from "@effect/vitest"
+import {
+  buildContextObjectTrajectoryExport,
+  extractContextObjectFromTrajectory,
+  serializeContextObjectTrajectoryExport,
+} from "../src/trajectory-utils.vibe"
+
+module node {
+  /** @throws {never} */
+  export function makeProtoMetadata(): Record<string, unknown> {
+    const obj: Record<string, unknown> = { ok: 1 }
+    Object.defineProperty(obj, "__proto__", {
+      value: { polluted: true },
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
+    return obj
+  }
+
+  /** @throws {never} */
+  export function makeInheritedEventsObject(): unknown {
+    return Object.create({ events: [] })
+  }
+
+  /** @throws {never} */
+  export function hasOwnKey(obj: object, key: string): boolean {
+    return Object.hasOwn(obj, key)
+  }
+}
+
+import { hasOwnKey, makeInheritedEventsObject, makeProtoMetadata } from node
+
+it.live("trajectory-utils hardening: sanitizes Infinity/invalid Date, preserves __proto__ as own property, rejects inherited events, and guards non-finite createdAt", () =>
+  Effect.promise(async () => {
+    // 1. Invalid Date and +/-Infinity do not crash or leak non-JSON numbers
+    const exported = buildContextObjectTrajectoryExport({
+      createdAt: Number.NaN,
+      metadata: {
+        ...makeProtoMetadata(),
+        badDate: new Date(Number.NaN),
+        posInf: Number.POSITIVE_INFINITY,
+        negInf: Number.NEGATIVE_INFINITY,
+        createdAt: 1_700_000_000_000,
+      },
+      metrics: {
+        score: Number.POSITIVE_INFINITY,
+        finite: 42,
+      },
+      events: [],
+    })
+
+    assert.strictEqual(exported.createdAt, 1_700_000_000_000)
+    assert.strictEqual(exported.metadata?.badDate, null)
+    assert.strictEqual(exported.metadata?.posInf, null)
+    assert.strictEqual(exported.metadata?.negInf, null)
+    assert.strictEqual(exported.metrics?.score, null)
+    assert.strictEqual(exported.metrics?.finite, 42)
+    assert.strictEqual(hasOwnKey(exported.metadata as object, "__proto__"), true)
+    assert.strictEqual(Object.getPrototypeOf(exported.metadata), Object.prototype)
+
+    // Serialization succeeds cleanly with invalid Date / Infinity inputs
+    const serialized = serializeContextObjectTrajectoryExport({
+      metadata: { invalid: new Date(Number.NaN), inf: Number.POSITIVE_INFINITY },
+      events: [],
+    })
+    assert.strictEqual(typeof serialized, "string")
+
+    // 2. Inherited prototype `events` array is not treated as an own ContextObject
+    assert.strictEqual(
+      extractContextObjectFromTrajectory({ contextObject: makeInheritedEventsObject() }),
+      null,
+    )
+  }),
+)
