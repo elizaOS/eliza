@@ -12,7 +12,7 @@ import {
 } from "./identity-store.vibe"
 
 import { endKey, fileCarried, inspectKey, supersedeGrant, type GrantStepped } from "./native-clients/grants.vibe"
-import { activateLease, admitLeaseRefresh, bearerToken, endLease, leaseAccessPattern, leaseRefreshExpiresIn, leaseRefreshPattern, moveLease, offerLease, presentedLease, leaseRefusedOr, rotateLease } from "./identity/sessions.vibe"
+import { activateLease, admitLeaseRefresh, bearerToken, endLease, leaseAccessPattern, leaseRefreshExpiresIn, leaseRefreshPattern, moveLease, offerLease, leaseRefusedOr, rotateLease } from "./identity/sessions.vibe"
 import { refusalResponse, refused, Refused } from "./http/refusal.vibe"
 import { authenticate } from "./http/request-auth.vibe"
 import { Store, toText, type Tx } from "./store/connection.vibe"
@@ -617,17 +617,22 @@ effect function revokeDevice(request: Request, db: Client) {
   const refresh = leaseBearer(request)
   if (hash === null && refresh === null) throw new Unauthorized()
   const now = try Clock.currentTimeMillis
-  try transact(db, effect (tx: Tx) => {
-    const lease = refresh === null ? undefined : try presentedLease(tx, refresh, now)
-    if (refresh !== null && lease !== undefined && lease.presented < lease.family.generation) try rotateLease(tx, refresh, now)
+  const outcome = try transact(db, effect (tx: Tx) => {
+    let grantKeyByLease: string | null = null
+    if (refresh !== null) {
+      const admitted = try admitLeaseRefresh(tx, refresh, now)
+      if (admitted.kind === "refused") return admitted
+      grantKeyByLease = admitted.value.grantKey
+    }
     const row = (try tx.query(`
       SELECT d.key, d.state, d.phase, d.key_expires_at, d.device_epoch AS grant_epoch, a.device_epoch AS account_epoch, a.status
       FROM device_grants d JOIN accounts a ON a.key = d.user_id WHERE d.secret_digest = $1 OR d.key = $2 FOR UPDATE OF a, d
-    `, [hash, lease?.grantKey ?? null]))[0]
+    `, [hash, grantKeyByLease]))[0]
     const grantKey = toText(row?.key)
-    if (row === undefined || grantKey === undefined) return
+    if (row === undefined || grantKey === undefined) return { kind: "done", value: undefined } as const
     let ended: GrantStepped | undefined
     if (row.phase === "exchanged") {
+      if (row.status !== "active" || Number(row.grant_epoch) !== Number(row.account_epoch)) throw new Unauthorized()
       try tx.query("UPDATE device_grants SET phase = 'ended', state = state || jsonb_build_object('endedBy','SelfRevoked'), code_digest = NULL, sealed_copy = NULL, sealed_lease = NULL, revision = revision + 1, updated_at = $2 WHERE key = $1 AND state->>'flatDeviceGrant' = 'FlatTokenStarted'", [grantKey, now])
     } else if (row.phase === "active") {
       if (row.status !== "active") throw new Unauthorized()
@@ -637,7 +642,9 @@ effect function revokeDevice(request: Request, db: Client) {
     }
     try endLease(tx, grantKey, now)
     if (ended !== undefined) fileCarried(ended, ["EndLease"])
+    return { kind: "done", value: undefined } as const
   })
+  if (outcome.kind === "refused") throw new Unauthorized()
   return empty()
 }
 
@@ -669,11 +676,14 @@ effect function renewDevice(request: Request, env: IdentityEnv, db: Client) {
     const lease = admitted.value
     const previous = (try tx.query(`
       SELECT d.credential_id, d.sealed_copy, d.key_expires_at
-      FROM device_grants d JOIN cloud_device_proofs p ON p.grant_key = d.key
+      FROM device_grants d
+      JOIN cloud_device_proofs p ON p.grant_key = d.key
+      JOIN accounts a ON a.key = d.user_id
       WHERE d.renewed_from = $1 AND d.user_id = $2 AND p.session_key = $3 AND d.phase = 'exchanged'
+        AND d.client_id = $5 AND d.device_epoch = a.device_epoch AND a.status = 'active'
         AND d.code_expires_at > $4 AND d.key_expires_at > $4
-      ORDER BY d.issued_at DESC LIMIT 1 FOR UPDATE OF d
-    `, [lease.grantKey, lease.userId, lease.key, now]))[0]
+      ORDER BY d.issued_at DESC LIMIT 1 FOR UPDATE OF a, d
+    `, [lease.grantKey, lease.userId, lease.key, now, registration.clientId]))[0]
     if (previous !== undefined) return { kind: "done", value: {
       token: try openDeviceReply(sealKey, toText(previous.sealed_copy)),
       credentialId: toText(previous.credential_id), accountId: lease.userId,
