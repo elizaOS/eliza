@@ -357,3 +357,17 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
     })
   })
 })
+
+describe("Submission callback registration (spec/form/index.md, \"External submission callbacks fire only for active registrations matching a submitted form\")", () => {
+  it.effect("Keep submission callbacks registered under one id for different forms", () => effect {
+    const { formService } = formRuntime(() => 1_000)
+    try formService.registerSubmissionCallbackEffect("cb-shared", "intake", () => undefined)
+    try formService.registerSubmissionCallbackEffect("cb-shared", "survey", () => undefined)
+    try Effect.try(() => {
+      assert.deepStrictEqual(formService.listSubmissionCallbacks("intake").map((cb) => [cb.callbackId, cb.formId, cb.active]), [["cb-shared", "intake", true]])
+      assert.deepStrictEqual(formService.listSubmissionCallbacks("survey").map((cb) => [cb.callbackId, cb.formId, cb.active]), [["cb-shared", "survey", true]])
+      assert.strictEqual(formService.unregisterSubmissionCallback("cb-shared"), true)
+      assert.deepStrictEqual(formService.listSubmissionCallbacks().map((cb) => cb.active), [false, false])
+    })
+  })
+})

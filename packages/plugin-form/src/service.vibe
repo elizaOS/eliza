@@ -270,7 +270,7 @@ export class FormService extends Service {
     if (cleanId === "") throw new FormCallbackInvalid({ reason: "Callback identifier must not be empty." })
     if (cleanForm === "") throw new FormCallbackInvalid({ reason: "Form identifier must not be empty." })
     const meta: SubmissionCallback = { callbackId: cleanId, formId: cleanForm, active: true }
-    this.callbacks.set(cleanId, { meta, handler })
+    this.callbacks.set(JSON.stringify([cleanForm, cleanId]), { meta, handler })
     return meta
   }
 
@@ -284,10 +284,13 @@ export class FormService extends Service {
 
   unregisterSubmissionCallback(callbackId: string): boolean {
     const cleanId = callbackId.trim()
-    const existing = this.callbacks.get(cleanId)
-    if (existing === undefined) return false
-    this.callbacks.set(cleanId, { ...existing, meta: { ...existing.meta, active: false } })
-    return true
+    let found = false
+    for (const [key, existing] of this.callbacks) {
+      if (existing.meta.callbackId !== cleanId) continue
+      found = true
+      this.callbacks.set(key, { ...existing, meta: { ...existing.meta, active: false } })
+    }
+    return found
   }
 
   listSubmissionCallbacks(formId?: string): readonly SubmissionCallback[] {
@@ -445,7 +448,7 @@ export class FormService extends Service {
     const answers = Object.fromEntries(session.answers.map((a) => [a.question, a.answerText] as const))
     const results: CallbackDispatchResult[] = []
     for (const cb of eligible) {
-      const registered = this.callbacks.get(cb.callbackId)
+      const registered = this.callbacks.get(JSON.stringify([cb.formId, cb.callbackId]))
       if (registered === undefined) continue
       const ran = tryPromise(() => Promise.resolve(registered.handler({ sessionId, session, answers }))) catch (cause) => ({
         failed: cause instanceof Error ? cause.message : String(cause),
