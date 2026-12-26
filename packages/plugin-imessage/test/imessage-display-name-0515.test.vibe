@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { chatDisplayName, parseChatsFromAppleScript } from "../src/chatdb.vibe"
+
+it("a whitespace-only chat display name names no chat", () => {
+  assert.strictEqual(chatDisplayName("   "), undefined)
+  assert.strictEqual(chatDisplayName("  Family  "), "Family")
+  assert.strictEqual(chatDisplayName(null), undefined)
+  const chats = parseChatsFromAppleScript('{"chat123", "   "}{"chat456", "  Family  "}')
+  assert.strictEqual(chats[0]?.displayName, undefined)
+  assert.strictEqual(chats[1]?.displayName, "Family")
+})
