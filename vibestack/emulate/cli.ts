@@ -221,11 +221,26 @@ function envNameForService(service: string): string {
 
 function collectCaptureFiles(dirPath: string): string[] {
   const out: string[] = [];
+  const visitedDirs = new Set<string>();
   const walk = (dir: string): void => {
+    let realDir: string;
+    try {
+      realDir = fs.realpathSync(dir);
+    } catch {
+      return;
+    }
+    if (visitedDirs.has(realDir)) return;
+    visitedDirs.add(realDir);
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) walk(full);
-      else if (entry.isFile() && entry.name.endsWith(".json")) out.push(full);
+      let stat: fs.Stats;
+      try {
+        stat = fs.statSync(full);
+      } catch {
+        continue;
+      }
+      if (stat.isDirectory()) walk(full);
+      else if (stat.isFile() && entry.name.endsWith(".json")) out.push(full);
     }
   };
   walk(dirPath);
