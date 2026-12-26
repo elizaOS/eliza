@@ -320,7 +320,7 @@ export const relationshipsAction = defineAction(relationshipsActionInstance, {
         return {
           filed: [] as const,
           text: lines.length === 0 ? "No relationships recorded." : lines.join("\n"),
-          data: { count: filtered.length },
+          data: { count: filtered.length, relationships: filtered },
         }
       }),
     ResolveIdentity: (input, tools) =>
@@ -340,13 +340,13 @@ export const relationshipsContextProvider = defineProvider(relationshipsContextP
   dynamic: true,
   get: async (runtime) => {
     const service = getService(runtime)
-    if (!service) return { text: "", data: { relationships: [] } }
+    if (!service) return { text: "", data: { relationships: [], count: 0 } }
     const tenant = tenantOf(runtime)
     const edges = await service.listRelationships(tenant)
     const text = edges.length === 0
       ? ""
       : ["# Relationships", ...edges.map((e) => `- ${e.fromId} -[${e.relation}]-> ${e.toId}`)].join("\n")
-    return { text, data: { count: edges.length } }
+    return { text, data: { relationships: edges, count: edges.length } }
   },
 })
 
