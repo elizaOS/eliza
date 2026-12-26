@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { stepsJsonWritten } from "../src/activity-plaintext.vibe"
+
+it("No trajectory steps JSON renders as nothing", () => {
+  assert.isFalse(stepsJsonWritten("\u200b"))
+  assert.isFalse(stepsJsonWritten("  "))
+  assert.isTrue(stepsJsonWritten("[]"))
+})
