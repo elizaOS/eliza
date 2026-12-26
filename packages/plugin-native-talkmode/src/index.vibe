@@ -158,7 +158,13 @@ export effect function speakTalkMode(session: TalkSession, options: SpeakOptions
   if (options.text.trim() === "" || !mayPublishTalkEvent(session, session.conversationId, "TalkPlaybackFrame")) {
     throw new TalkSessionRefused({ conversationId: session.conversationId, eventKind: "TalkPlaybackFrame" })
   }
-  return try callTalkMode("speak", SpeakReply, () => port.speak(options))
+  const reply = try callTalkMode("speak", SpeakReply, () => port.speak(options))
+  const hasError = reply.error !== undefined && reply.error.trim() !== ""
+  const blankError = reply.error !== undefined && reply.error.trim() === ""
+  if (blankError || (reply.completed && reply.interrupted) || (hasError && (reply.completed || reply.interrupted)) || (!reply.completed && !reply.interrupted && !hasError)) {
+    throw new TalkBridgeError({ method: "speak", cause: new Error("The native speak reply does not describe one outcome.") })
+  }
+  return reply
 }
 
 export effect function startTalkAudioFrames(session: TalkSession, options?: AudioFrameOptions, port: TalkModePlugin = TalkMode) {
