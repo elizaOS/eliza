@@ -178,14 +178,18 @@ export effect function observeMobileSignals(
   port: MobileSignalsPlugin = MobileSignals,
 ) {
   const monitor = try Machine
+  let generation = -1
   const acquired = try acquireRelease(
     startMobileMonitor(port, options),
     () => effect {
-      monitor.send({ type: "stopMonitoring" }) catch () => undefined
-      nativeCall("MobileSignals", "stopMonitoring", () => port.stopMonitoring()) catch () => undefined
+      const current = runSync(monitor.get())
+      if (current.running && current.generation === generation) {
+        monitor.send({ type: "stopMonitoring" }) catch () => undefined
+        nativeCall("MobileSignals", "stopMonitoring", () => port.stopMonitoring()) catch () => undefined
+      }
     },
   )
-  const generation = acquired.state.generation
+  generation = acquired.state.generation
   const handle = try acquireRelease(
     tryPromise(() => port.addListener("signal", (signal) => {
       const current = runSync(monitor.get())
