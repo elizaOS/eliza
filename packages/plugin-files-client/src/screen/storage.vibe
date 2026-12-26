@@ -1,11 +1,11 @@
 // spec/files/screen/index.md, "Story: Browse my storage"; spec/files/screen/trash.md, "Story: Delete into the Trash"; spec/files/screen/change.md, "Story: Change my files"
-import type { CategoryFolder, ElizaFilesPlugin, FileOutcomeRow, FilesCategory, StorageEntry, TrashEntry } from "@elizaos/os-bridges"
+import type { CategoryFolder, ElizaFilesPlugin, FileOutcomeRow, FilesCategory, StorageEntry, StorageVolume, TrashEntry } from "@elizaos/os-bridges"
 import * as Browser from "../../gen/files__screen.effect.vibe"
 import type { Count, Event, Tally, Volume } from "../../gen/files__screen.effect.vibe"
 import { type Filter, type Where, everything, inDates, ofKind } from "../../gen/files__screen__search.effect.vibe"
 import { type Item, type Kind, fitsKind } from "../../gen/files__screen__shared.effect.vibe"
 import * as Bin from "../../gen/files__screen__trash.effect.vibe"
-import { groupByFolder, joinPath, parentOf, validPath } from "../storage/model.vibe"
+import { baseName, groupByFolder, joinPath, parentOf, validName, validPath } from "../storage/model.vibe"
 import { newerFirst } from "../storage/trash-journal.vibe"
 import { FilesAnswers, type FilesReceipt, type ReviewedBatch } from "./answers.vibe"
 import { FileHandles, type FileSpot } from "./handles.vibe"
@@ -80,6 +80,44 @@ const categories: Partial<Record<Kind, FilesCategory>> = { Download: "downloads"
 
 const primary = "primary"
 
+// A native answer is adopted only for the place, volume, or item it was asked
+// about: an entry names itself by its path, a listing holds each path once and
+// only where it was read, and a volume list names each volume once with room
+// that cannot exceed the volume.
+function entrySound(entry: StorageEntry): boolean {
+  return validPath(entry.path) === entry.path && entry.name === baseName(entry.path)
+    && Number.isFinite(entry.size) && Number.isFinite(entry.modified)
+    && (entry.children === undefined || Number.isFinite(entry.children))
+}
+
+function listingSound(entries: ReadonlyArray<StorageEntry>, folder?: string): boolean {
+  const seen = new Set<string>()
+  for (const entry of entries) {
+    if (!entrySound(entry) || seen.has(entry.path) || (folder !== undefined && parentOf(entry.path) !== folder)) return false
+    seen.add(entry.path)
+  }
+  return true
+}
+
+function volumesSound(volumes: ReadonlyArray<StorageVolume>): boolean {
+  const seen = new Set<string>()
+  let primaries = 0
+  for (const volume of volumes) {
+    if (volume.id === "" || volume.id.trim() !== volume.id || seen.has(volume.id)) return false
+    if (!Number.isFinite(volume.free) || !Number.isFinite(volume.total) || volume.total < 0 || volume.free < 0 || volume.free > volume.total) return false
+    seen.add(volume.id)
+    if (volume.primary) primaries += 1
+  }
+  return primaries <= 1
+}
+
+function categorySound(category: Kind, entries: ReadonlyArray<StorageEntry>): boolean {
+  if (!listingSound(entries)) return false
+  return entries.every((entry) => category === "Download"
+    ? parentOf(entry.path) === "Download"
+    : !entry.directory && fitsKind(category, itemKindOf(entry)))
+}
+
 effect function itemsOf(volume: string, entries: ReadonlyArray<StorageEntry>, kind?: Kind): Item[]!!FileHandles {
   if (entries.length === 0) return []
   const [root, ...items] = try (try FileHandles).many([{ volume, path: "" }, ...entries.map((entry) => ({ volume, path: entry.path }))])
@@ -112,7 +150,16 @@ export effect function trailOf(path: string): ReadonlyArray<number>!!FileHandles
 }
 
 // spec/files/screen/index.md, "Images and Videos show the phone's folder groups with their counts and open the folder chosen"
-effect function groupsFor(ticket: number, entries: ReadonlyArray<StorageEntry>, folders: ReadonlyArray<CategoryFolder> | undefined): void!!(FilesCategoryGroups | FileHandles) {
+effect function groupsFor(ticket: number, entries: ReadonlyArray<StorageEntry>, folders: ReadonlyArray<CategoryFolder> | undefined): boolean!!(FilesCategoryGroups | FileHandles) {
+  if (folders !== undefined) {
+    const seen = new Set<string>()
+    for (const group of folders) {
+      if (seen.has(group.folder) || validPath(group.folder, true) !== group.folder
+        || !Number.isSafeInteger(group.count) || group.count <= 0
+        || !entrySound(group.latest) || parentOf(group.latest.path) !== group.folder) return false
+      seen.add(group.folder)
+    }
+  }
   const groups = groupByFolder([...entries], folders === undefined ? undefined : [...folders])
     .filter((group) => validPath(group.folder, true) === group.folder && Number.isSafeInteger(group.count) && group.count > 0)
   const rows = groups.map((group) => {
@@ -125,13 +172,14 @@ effect function groupsFor(ticket: number, entries: ReadonlyArray<StorageEntry>, 
   try (try FilesCategoryGroups).hold(ticket, rows.map(({ group, paths }) => ({
     folder: group.folder, name: group.name, count: group.count, trail: paths.map((path) => ids.get(path) ?? 0),
   })))
+  return true
 }
 
 // spec/files/screen/index.md, "The top shows each volume with a storage bar that is never fuller than the volume, or says the storage is unavailable"
 effect function measured(ticket: number): Event!!(FilesScreenHost | FileHandles) {
   return effect {
     const state = try storageCall("storageState", (plugin) => plugin.storageState())
-    if (state.status !== "ready") return { type: "storageRead", ticket, ok: false, volumes: [], tally: Browser.untallied }
+    if (state.status !== "ready" || !volumesSound(state.volumes ?? [])) return { type: "storageRead", ticket, ok: false, volumes: [], tally: Browser.untallied }
     const numbered = try FileHandles
     const volumes: Volume[] = []
     for (const volume of [...(state.volumes ?? [])].sort((a, b) => Number(b.primary) - Number(a.primary))) {
@@ -172,7 +220,8 @@ effect function looked(ticket: number, trail: ReadonlyArray<number>, category: K
       const reply = try storageCall("storageCategory", (plugin) => plugin.storageCategory({ category: wanted }))
       if (reply.status !== "ready") return failed
       const entries = reply.entries ?? []
-      if (category === "Image" || category === "Video") try groupsFor(ticket, entries, reply.folders)
+      if (!categorySound(category, entries)) return failed
+      if ((category === "Image" || category === "Video") && !(try groupsFor(ticket, entries, reply.folders))) return failed
       return { type: "listed", ticket, ok: true, gone: false, complete: reply.truncated !== true, entries: try itemsOf(primary, entries, category === "Download" ? "Download" : undefined) }
     }
     const found = try folderOf(trail)
@@ -180,7 +229,7 @@ effect function looked(ticket: number, trail: ReadonlyArray<number>, category: K
     const { volume, path } = found.value
     const reply = try storageCall("storageList", (plugin) => plugin.storageList({ volume, path }))
     if (reply.status === "missing") return { type: "listed", ticket, ok: false, gone: true, complete: false, entries: [] }
-    if (reply.status !== "ready") return failed
+    if (reply.status !== "ready" || !listingSound(reply.entries ?? [], path)) return failed
     return { type: "listed", ticket, ok: true, gone: false, complete: reply.truncated !== true, entries: try itemsOf(volume, reply.entries ?? []) }
   } catch () => failed
 }
@@ -220,14 +269,16 @@ effect function searched(ticket: number, where: Where, wanted: Filter): Event!!(
     const { volume, ...asked } = try query(where, wanted)
     if (volume !== primary) {
       const reply = try storageCall("storageList", (plugin) => plugin.storageList({ volume, path: asked.folder ?? "" }))
-      if (reply.status !== "ready") return failed
+      if (reply.status !== "ready" || !listingSound(reply.entries ?? [], asked.folder ?? "")) return failed
       const entries = (try itemsOf(volume, reply.entries ?? [])).filter((item) => matches(wanted, item))
       return { type: "searched", ticket, ok: true, complete: reply.truncated !== true && !(reply.entries ?? []).some((entry) => entry.directory), entries }
     }
     const reply = try storageCall("storageQuery", (plugin) => plugin.storageQuery(asked))
-    if (reply.status !== "ready") return failed
+    if (reply.status !== "ready" || !listingSound(reply.entries ?? [])) return failed
+    if (asked.folder !== undefined && !(reply.entries ?? []).every((entry) => entry.path.startsWith(`${asked.folder}/`))) return failed
     const items = try itemsOf(volume, reply.entries ?? [])
     const entries = where.inCategory && where.category !== "Download" ? items.filter((item) => fitsKind(where.category, item.kind)) : items
+    if (!entries.every((item) => matches(wanted, item))) return failed
     return { type: "searched", ticket, ok: true, complete: whole(reply), entries }
   } catch () => failed
 }
@@ -239,7 +290,7 @@ effect function lookedInto(ticket: number, trail: ReadonlyArray<number>): Event!
     if (Option.isNone(found)) return { type: "destRead", ticket, ok: false, entries: [] }
     const { volume, path } = found.value
     const reply = try storageCall("storageList", (plugin) => plugin.storageList({ volume, path }))
-    if (reply.status !== "ready") return { type: "destRead", ticket, ok: false, entries: [] }
+    if (reply.status !== "ready" || !listingSound(reply.entries ?? [], path)) return { type: "destRead", ticket, ok: false, entries: [] }
     return { type: "destRead", ticket, ok: true, entries: try itemsOf(volume, reply.entries ?? []) }
   } catch () => ({ type: "destRead", ticket, ok: false, entries: [] })
 }
@@ -251,7 +302,7 @@ effect function peeked(ticket: number, folder: number, wanted: Filter): Event!!(
     if (Option.isNone(found)) return { type: "agentLooked", ticket, ok: false, entries: [] }
     const { volume, path } = found.value
     const reply = try storageCall("storageList", (plugin) => plugin.storageList({ volume, path }))
-    if (reply.status !== "ready") return { type: "agentLooked", ticket, ok: false, entries: [] }
+    if (reply.status !== "ready" || !listingSound(reply.entries ?? [], path)) return { type: "agentLooked", ticket, ok: false, entries: [] }
     const entries = (try itemsOf(volume, reply.entries ?? [])).filter((item) => matches(wanted, item))
     return { type: "agentLooked", ticket, ok: true, entries }
   } catch () => ({ type: "agentLooked", ticket, ok: false, entries: [] })
@@ -289,12 +340,12 @@ effect function batched(method: string, paths: ReadonlyArray<string>, call: (plu
   return { rows, unsent: [], lost: [] }
 }
 
-function sorted(rows: ReadonlyArray<FileOutcomeRow>, paths: Map<string, number>, done: number[], failed: number[], result: "moved" | "copied") {
+function sorted(rows: ReadonlyArray<FileOutcomeRow>, paths: Map<string, number>, done: number[], failed: number[], result: "moved" | "copied", dest: string) {
   for (const [path, id] of paths) {
     const replies = rows.filter((row) => row.path === path)
     const [row] = replies
     if (replies.length !== 1 || row === undefined) continue
-    if (row.status === result && row.to !== undefined) done.push(id)
+    if (row.status === result && row.to === joinPath(dest, baseName(path))) done.push(id)
     else if (row.status !== result) failed.push(id)
   }
 }
@@ -328,7 +379,7 @@ effect function asShown(volume: string, paths: ReadonlyMap<string, number>, item
   const parents = [...new Set([...paths.keys()].map(parentOf))]
   const listings = try Effect.forEach(parents, effect (folder) => {
     const there = storageCall("storageList", (plugin) => plugin.storageList({ volume, path: folder })) catch () => undefined
-    return there?.status === "ready" ? (there.entries ?? []) : []
+    return there?.status === "ready" && listingSound(there.entries ?? [], folder) ? (there.entries ?? []) : []
   }, { concurrency: 4 })
   const now = new Map(listings.flat().map((entry) => [entry.path, entry]))
   const kept: string[] = []
@@ -336,7 +387,8 @@ effect function asShown(volume: string, paths: ReadonlyMap<string, number>, item
   for (const [path, id] of paths) {
     const item = items.find((one) => one.id === id)
     const entry = now.get(path)
-    const same = item !== undefined && entry !== undefined && Math.trunc(entry.modified) === item.revision && (entry.directory || Math.trunc(entry.size) === item.bytes)
+    const same = item !== undefined && entry !== undefined && entry.name === item.name && entry.directory === (item.kind === "Folder")
+      && Math.trunc(entry.modified) === item.revision && (entry.directory || Math.trunc(entry.size) === item.bytes)
     if (same) kept.push(path)
     else changed.push(id)
   }
@@ -351,7 +403,9 @@ effect function cleared(volume: string, folder: string, paths: ReadonlyMap<strin
   const wanted = new Map([...paths.keys()].map((path) => [path.slice(path.lastIndexOf("/") + 1), path]))
   const there = storageCall("storageList", (plugin) => plugin.storageList({ volume, path: folder })) catch () => undefined
   if (there?.status !== "ready") return [...paths.keys()]
-  const clashing = (there.entries ?? []).filter((entry) => wanted.has(entry.name) && wanted.get(entry.name) !== entry.path)
+  const clashing = (there.entries ?? []).filter((entry) => entrySound(entry) && entry.path === joinPath(folder, entry.name)
+    && wanted.has(entry.name) && wanted.get(entry.name) !== entry.path)
+    .filter((entry, at, all) => all.findIndex((one) => one.path === entry.path) === at)
   if (clashing.length === 0) return []
   const reviewed = storageCall("storageReviewedIdentities", (plugin) => plugin.storageReviewedIdentities({ volume, paths: clashing.map((entry) => entry.path) })) catch () => undefined
   if (reviewed?.status !== "ready" || reviewed.reviewed?.length !== clashing.length) return clashing.map((entry) => wanted.get(entry.name) ?? "")
@@ -398,8 +452,9 @@ effect function performed(ticket: number, work: string, items: ReadonlyArray<Ite
       }
       const reply = try storageCall("storageCreateFolder", (plugin) => plugin.storageCreateFolder({ volume: at.value.volume, parent: target, name }))
       if (reply.status === "ready") {
-        if (reply.path === undefined || reply.path === "" || parentOf(reply.path) !== target) return unknown
-        done.push(try (try FileHandles).of({ volume: at.value.volume, path: reply.path }))
+        const created = reply.path
+        if (created !== joinPath(target, name)) return unknown
+        done.push(try (try FileHandles).of({ volume: at.value.volume, path: created }))
       } else failed.push(folder)
       return { type: "finished", ticket, done, failed }
     }
@@ -452,7 +507,7 @@ effect function performed(ticket: number, work: string, items: ReadonlyArray<Ite
         for (const path of kept) paths.delete(path)
       }
       const batch = try batched("storageTransfer", [...paths.keys()], (plugin, part) => plugin.storageTransfer({ volume, paths: part, dest: into.value.path, copy, reviewed: part.map((path) => identity.get(path) ?? "") }))
-      sorted(batch.rows, paths, done, failed, copy ? "copied" : "moved")
+      sorted(batch.rows, paths, done, failed, copy ? "copied" : "moved", into.value.path)
       for (const path of batch.unsent) failed.push(paths.get(path) ?? 0)
     }
     return { type: "finished", ticket, done, failed }
@@ -549,7 +604,7 @@ const trashPath = (id: string) => `\u0000trash/${id}`
 
 effect function volumesOf(): string[]!!FilesScreenHost {
   const state = storageCall("storageState", (plugin) => plugin.storageState()) catch () => undefined
-  const named = (state?.volumes ?? []).map((volume) => volume.id)
+  const named = state?.status === "ready" && volumesSound(state.volumes ?? []) ? (state.volumes ?? []).map((volume) => volume.id) : []
   return named.length === 0 ? [primary] : named
 }
 
@@ -557,10 +612,22 @@ effect function volumesOf(): string[]!!FilesScreenHost {
 effect function trashed(): Bin.Entry[]!FilesUnreachable!(FilesScreenHost | FileHandles | FilesTrashFacts) {
   const numbered = try FileHandles
   const read: { volume: string; item: TrashEntry }[] = []
+  const seenTrash = new Set<string>()
   for (const volume of try volumesOf()) {
     const reply = try storageCall("storageTrashList", (plugin) => plugin.storageTrashList({ volume }))
     if (reply.status !== "ready") throw new FilesUnreachable({ method: "storageTrashList", cause: reply.status })
-    for (const item of reply.items ?? []) read.push({ volume, item })
+    for (const item of reply.items ?? []) {
+      const key = `${volume}\u0000${item.id}`
+      if (item.id === "" || item.id.includes("\u0000") || seenTrash.has(key)) {
+        throw new FilesUnreachable({ method: "storageTrashList", cause: "a trash item names no single record" })
+      }
+      seenTrash.add(key)
+      const readable = item.unreadable !== true && validName(item.name) === item.name
+        && validPath(item.origin, true) === item.origin
+        && Number.isFinite(item.size) && Number.isFinite(item.deletedAt)
+      read.push({ volume, item: readable || (item.unreadable === true && item.name.trim() !== "") ? item
+        : { id: item.id, name: item.name.trim() === "" ? item.id : item.name, unreadable: true } })
+    }
   }
   read.sort((a, b) => newerFirst(a.item, b.item))
   const handles = try numbered.many(read.flatMap(({ volume, item }) => [
@@ -626,7 +693,7 @@ effect function binned(number: number, items: ReadonlyArray<number>): Bin.Event!
         const [row] = replies
         if (replies.length !== 1 || row === undefined) continue
         if (row.status === "trashed") {
-          if (row.to === undefined) continue
+          if (row.to === undefined || row.to === "" || row.to.includes("\u0000")) continue
           ids.add(`${volume}\u0000${row.to}`)
         }
         answered += 1
@@ -663,7 +730,7 @@ effect function restored(number: number, entries: ReadonlyArray<Bin.Entry>): Bin
   for (const [volume, mine] of try idsOf(entries)) {
     const byId = new Map<string, Bin.Entry>()
     for (const entry of mine) byId.set(try idOf(entry), entry)
-    const batch = try batched("storageRestore", [...byId.keys()], (plugin, ids) => plugin.storageRestore({ volume, ids }))
+    const batch = try batched("storageRestore", [...byId.keys()].filter((id) => id !== ""), (plugin, ids) => plugin.storageRestore({ volume, ids }))
     const unsent = new Set(batch.unsent)
     const outcomes = new Map<string, FileOutcomeRow | null>()
     for (const row of batch.rows) outcomes.set(row.path, outcomes.has(row.path) ? null : row)
@@ -672,7 +739,7 @@ effect function restored(number: number, entries: ReadonlyArray<Bin.Entry>): Bin
       if (unsent.has(id)) answered += 1
       else if (row) {
         if (row.status !== "restored") answered += 1
-        else if (row.to !== undefined) { results.push(entry); answered += 1 }
+        else if (row.to !== undefined && validPath(row.to) === row.to) { results.push(entry); answered += 1 }
       }
     }
   }
@@ -683,9 +750,16 @@ effect function restored(number: number, entries: ReadonlyArray<Bin.Entry>): Bin
 effect function erased(number: number, entries: ReadonlyArray<Bin.Entry>): Bin.Event!!(FilesScreenHost | FileHandles) {
   const results: Bin.Entry[] = []
   let known = true
-  for (const [volume, mine] of try idsOf(entries)) {
+  for (const [volume, listed] of try idsOf(entries)) {
+    const mine: Bin.Entry[] = []
     const ids: string[] = []
-    for (const entry of mine) ids.push(try idOf(entry))
+    for (const entry of listed) {
+      const id = try idOf(entry)
+      if (id === "" || ids.includes(id)) { known = false; continue }
+      ids.push(id)
+      mine.push(entry)
+    }
+    if (ids.length === 0) continue
     const reply = storageCall("storageEmptyTrash", (plugin) => plugin.storageEmptyTrash({ volume, ids, confirmed: true })) catch () => undefined
     if (reply === undefined) { known = false; continue }
     if (reply.status === "ready" && reply.count === ids.length) results.push(...mine)
@@ -725,9 +799,11 @@ export effect function watchPlace(place: { readonly trail: ReadonlyArray<number>
 // spec/files/screen/index.md, "Another area opens Files at Downloads: the Download folder of the main volume where the phone has one, else the Downloads category; the owner's own move to the top, a volume or a category ends that walk"
 export effect function downloadsTrail(): ReadonlyArray<number>!!(FilesScreenHost | FileHandles) {
   const state = storageCall("storageState", (plugin) => plugin.storageState()) catch () => undefined
-  const main = (state?.volumes ?? []).find((volume) => volume.primary)?.id ?? primary
+  const main = state?.status === "ready" && volumesSound(state.volumes ?? [])
+    ? (state.volumes ?? []).find((volume) => volume.primary)?.id ?? primary : primary
   const root = storageCall("storageList", (plugin) => plugin.storageList({ volume: main, path: "" })) catch () => undefined
-  const folder = root?.status === "ready" ? (root.entries ?? []).find((entry) => entry.directory && entry.path === "Download") : undefined
+  const folder = root?.status === "ready" && listingSound(root.entries ?? [], "")
+    ? (root.entries ?? []).find((entry) => entry.directory && entry.path === "Download") : undefined
   if (folder === undefined) return []
   const numbered = try FileHandles
   return [try numbered.of({ volume: main, path: "" }), try numbered.of({ volume: main, path: folder.path })]
