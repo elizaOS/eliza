@@ -4,7 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices"
 import { isSecureWebAddress, isWebAddress, parseBrowserAddressInput } from "../src/browser/address.ts"
 import { bookmarkBrowserUrl, browsingSnapshot, normalizeBrowsing, restoreBrowsing, savedBrowserUrl } from "../src/bridges/browsing-session.vibe"
 import { createReadingSupport, pageQuestionReading, SENSITIVE_PAGE, sensitiveReadingText, sensitiveReadingUrl } from "../src/bridges/page-reading.vibe"
-import { readPublicPageSource } from "../src/bridges/page-source.vibe"
+import { pageSourceText, readPublicPageSource, type PageSourceFragment } from "../src/bridges/page-source.vibe"
 
 effect function scratch(name: string) {
   const files = try FileSystem.FileSystem
@@ -311,4 +311,14 @@ it.live("Ask about a page even when it cannot be read privately: the public page
   const stopped = try promise(() => outcome(() => readPublicPageSource("https://example.test/article", aborted.signal, { fetch: () => Promise.reject(new Error("offline")) })))
   const refused = try promise(() => outcome(() => readPublicPageSource("https://example.test/sign-in", new AbortController().signal)))
   assert.deepStrictEqual(["failed" in stopped, refused], [true, { ok: { blocked: true } }])
+  let nested: PageSourceFragment["childNodes"][number] = { nodeType: 3, nodeValue: "Garden journal", textContent: "Garden journal", childNodes: [] }
+  for (let depth = 0; depth < 11_000; depth += 1) {
+    nested = { nodeType: 1, nodeValue: null, textContent: null, tagName: "DIV", childNodes: [nested] }
+  }
+  const main: PageSourceFragment["childNodes"][number] = { nodeType: 1, nodeValue: null, textContent: null, tagName: "MAIN", childNodes: [nested] }
+  const fragment: PageSourceFragment = {
+    nodeType: 11, nodeValue: null, textContent: null, childNodes: [main],
+    querySelector: () => main, querySelectorAll: () => [],
+  }
+  assert.strictEqual(pageSourceText(fragment)?.trim(), "Garden journal")
 })
