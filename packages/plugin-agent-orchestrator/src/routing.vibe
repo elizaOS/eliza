@@ -114,6 +114,10 @@ export interface LanePlan {
   readonly maxParallel: number
 }
 
+export function boundedLanePlanMaxParallel(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(1, Math.min(value, 8)) : 3
+}
+
 export function extractScopePaths(text: string): readonly string[] {
   const matches = text.match(/\b(?:src|packages|spec|test|apps)\/[A-Za-z0-9_./-]+\b/gu) ?? []
   return [...new Set(matches)].sort()
@@ -179,7 +183,7 @@ export function createDeterministicLanePlan(input: {
   })
   return {
     lanes,
-    maxParallel: Math.max(1, Math.min(input.maxParallel ?? 3, 8)),
+    maxParallel: boundedLanePlanMaxParallel(input.maxParallel),
   }
 }
 
