@@ -457,6 +457,7 @@ export class VideoService extends Service {
   readonly #committedBytes = new Map<string, Uint8Array>()
   readonly #inFlight = new Map<string, Promise<Uint8Array>>()
   readonly #sessions = new Map<string, VideoRunSession>()
+  #stopGeneration = 0
 
   constructor(runtime?: IAgentRuntime, options: VideoServiceOptions = {}) {
     super(runtime)
@@ -487,6 +488,7 @@ export class VideoService extends Service {
     signal?: AbortSignal,
   ): Promise<Uint8Array> {
     const key = artifactCacheKey(sourceRef, job, formatName)
+    const stopGeneration = this.#stopGeneration
     const inMemory = this.#committedBytes.get(key)
     if (inMemory !== undefined) return Uint8Array.from(inMemory)
 
@@ -536,7 +538,9 @@ export class VideoService extends Service {
     this.#inFlight.set(key, execution)
     try {
       const committed = await execution
-      this.#committedBytes.set(key, committed)
+      if (stopGeneration === this.#stopGeneration) {
+        this.#committedBytes.set(key, committed)
+      }
       return Uint8Array.from(committed)
     } finally {
       this.#inFlight.delete(key)
@@ -639,6 +643,15 @@ export class VideoService extends Service {
   }
 
   override async stop(): Promise<void> {
+    this.#stopGeneration += 1
+    // Drain work that was already in flight before disposing sessions or
+    // removing the ephemeral cache. Otherwise a conversion that finishes
+    // after stop() promotes its artifact with writeAndPromoteArtifact,
+    // whose mkdir recreates the ephemeral cache directory stop() just
+    // removed, leaking it (and its artifact) on disk.
+    while (this.#inFlight.size > 0) {
+      await Promise.allSettled(Array.from(this.#inFlight.values()))
+    }
     for (const session of this.#sessions.values()) {
       await session.dispose()
     }

@@ -1,0 +1,83 @@
+// spec/video/index.md, "Story: Transcribe a video and reuse only completed work"
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime } from "@elizaos/core"
+import { VideoService } from "../src/index.vibe"
+
+module node {
+  import { access, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
+  import { tmpdir } from "node:os"
+  import { delimiter, join } from "node:path"
+
+  export interface SlowToolEnv {
+    readonly dir: string
+    readonly clip: string
+    readonly cacheDirs: () => Promise<readonly string[]>
+    readonly waitForFfmpegStart: () => Promise<void>
+  }
+
+  export async function withSlowFfmpeg(run: (env: SlowToolEnv) => Promise<void>): Promise<void> {
+    const dir = await mkdtemp(join(tmpdir(), "eliza-video-stop-"))
+    const clip = join(dir, "sample.mp4")
+    const startedFile = join(dir, "ffmpeg-started.txt")
+    const { PATH: previousPath, TMPDIR: previousTmpdir } = process.env
+    const fakeFfmpeg = [
+      "#!/usr/bin/env node",
+      'const fs = require("node:fs");',
+      `fs.writeFileSync(${JSON.stringify(startedFile)}, "started");`,
+      "setTimeout(() => {",
+      "  const out = process.argv[process.argv.length - 1];",
+      '  const inputIndex = process.argv.indexOf("-i");',
+      '  const src = inputIndex >= 0 ? fs.readFileSync(process.argv[inputIndex + 1]) : Buffer.from("raw");',
+      '  fs.writeFileSync(out, Buffer.concat([Buffer.from("RIFF"), src]));',
+      "}, 400);",
+    ].join("\n")
+    try {
+      await writeFile(clip, Buffer.from("fake-mp4-payload-bytes"))
+      await writeFile(join(dir, "ffmpeg"), fakeFfmpeg, { mode: 0o700 })
+      process.env.PATH = `${dir}${delimiter}${previousPath ?? ""}`
+      process.env.TMPDIR = dir
+      await run({
+        dir,
+        clip,
+        cacheDirs: async () =>
+          (await readdir(dir)).filter((entry) => entry.startsWith("eliza-video-cache-")).sort(),
+        waitForFfmpegStart: async () => {
+          for (let attempt = 0; attempt < 200; attempt += 1) {
+            try {
+              await access(startedFile)
+              return
+            } catch {
+              await new Promise((resolve) => setTimeout(resolve, 10))
+            }
+          }
+          throw new Error("fake ffmpeg never started")
+        },
+      })
+    } finally {
+      if (previousPath === undefined) delete process.env.PATH
+      else process.env.PATH = previousPath
+      if (previousTmpdir === undefined) delete process.env.TMPDIR
+      else process.env.TMPDIR = previousTmpdir
+      await rm(dir, { recursive: true, force: true })
+    }
+  }
+}
+import { withSlowFfmpeg } from node
+
+it("stop drains an in-flight conversion instead of letting it recreate the ephemeral cache (spec/video/index.md, \"Story: Transcribe a video and reuse only completed work\")", async () => {
+  await withSlowFfmpeg(async (env) => {
+    const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+    runtime.registerDatabaseAdapter({ createLogs: async () => undefined } as never)
+    const service = await VideoService.start(runtime, { allowedLocalRoot: env.dir })
+    try {
+      const conversion = service.convertMedia(env.clip, "wav")
+      await env.waitForFfmpegStart()
+      const stopping = service.stop()
+      const [converted] = await Promise.all([conversion, stopping])
+      assert.strictEqual(new TextDecoder().decode(converted), "RIFFfake-mp4-payload-bytes")
+      assert.deepStrictEqual(await env.cacheDirs(), [])
+    } finally {
+      await runtime.stop()
+    }
+  })
+})
