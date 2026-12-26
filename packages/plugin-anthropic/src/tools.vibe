@@ -317,6 +317,13 @@ export effect function readToolSetEffect(
         severity: "ephemeral",
       })
     }
+    if (byKey.has(sanitizedKey)) {
+      throw new ElizaError("[Anthropic] Native tool set contains two tools with the same name.", {
+        code: "ANTHROPIC_TOOL_NAME_COLLISION",
+        context: { toolName: sanitizedKey },
+        severity: "ephemeral",
+      })
+    }
     sourceBySanitizedKey.set(sanitizedKey, sourceKey)
     return sanitizedKey
   }

@@ -1,0 +1,24 @@
+// spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits"
+import { assert, it } from "@effect/vitest"
+import { readToolSet } from "../src/index.vibe"
+
+it("refuses a native tool set carrying two tools with the same name", () => {
+  const failure = (() => {
+    try {
+      readToolSet([
+        { name: "search", description: "first", parameters: { type: "object" } },
+        { name: "search", description: "second", parameters: { type: "object" } },
+      ] as never)
+      return undefined
+    } catch (cause) {
+      return cause
+    }
+  })()
+  assert.isTrue(failure instanceof Error)
+  assert.include((failure as Error).message, "two tools with the same name")
+  const distinct = readToolSet([
+    { name: "search", parameters: { type: "object" } },
+    { name: "fetch", parameters: { type: "object" } },
+  ] as never)
+  assert.deepStrictEqual(distinct?.map((tool) => tool.name), ["search", "fetch"])
+})
