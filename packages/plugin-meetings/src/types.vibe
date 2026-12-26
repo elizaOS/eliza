@@ -193,7 +193,7 @@ function redactMeetingUrlParams(params: string): string {
       const folded = rawKey.slice(rawKey.lastIndexOf("?") + 1).trim().toLowerCase()
       const key = ((): string => {
         try {
-          return decodeURIComponent(folded.replace(/\+/g, " "))
+          return decodeURIComponent(folded.replace(/\+/g, " ")).trim()
         } catch {
           return folded
         }
@@ -212,7 +212,7 @@ export function redactMeetingUrl(rawUrl: string): string {
   const queryIndex = beforeHash.indexOf("?")
   const base = queryIndex < 0 ? beforeHash : beforeHash.slice(0, queryIndex)
   const query = queryIndex < 0 ? undefined : beforeHash.slice(queryIndex + 1)
-  const redactedBase = base.replace(/^([a-z][a-z0-9+.-]*:\/\/[^/@:?#]+):[^/@]*@/i, "$1:[redacted]@")
+  const redactedBase = base.replace(/^([a-z][a-z0-9+.-]*:\/\/[^/@:?#]+):[^/]*@/i, "$1:[redacted]@")
   return redactedBase
     + (query === undefined ? "" : `?${redactMeetingUrlParams(query)}`)
     + (fragment === undefined ? "" : `#${redactMeetingUrlParams(fragment)}`)
