@@ -153,19 +153,26 @@ function fnv1aPositive31(input: string): number {
   return masked === 0 ? 1 : masked
 }
 
-function numericMessageId(rawId: unknown, timestamp: number, state: LoopbackState): number {
-  if (typeof rawId === "number" && Number.isSafeInteger(rawId) && rawId > 0) return rawId
-  const key = typeof rawId === "string" && rawId.trim() !== ""
+function numericMessageId(rawId: unknown, timestamp: number, state: LoopbackState, scope = ""): number {
+  // An already-numeric id is only returned as-is when unscoped: within a chat
+  // scope the same numeric id in two chats must not share one alias.
+  if (scope === "" && typeof rawId === "number" && Number.isSafeInteger(rawId) && rawId > 0) return rawId
+  const rawKey = typeof rawId === "string" && rawId.trim() !== ""
     ? rawId.trim()
-    : `ts:${Math.max(0, Math.trunc(timestamp))}`
-  if (/^[1-9][0-9]{0,9}$/.test(key)) {
-    const parsed = Number(key)
+    : typeof rawId === "number" && Number.isSafeInteger(rawId) && rawId > 0
+      ? String(rawId)
+      : `ts:${Math.max(0, Math.trunc(timestamp))}`
+  // Bridge ids and timestamp fallbacks are only unique within a chat, so the
+  // numeric alias must be scoped by chat or two chats share one message id.
+  const key = scope === "" ? rawKey : `${scope}\u0000${rawKey}`
+  if (scope === "" && /^[1-9][0-9]{0,9}$/.test(rawKey)) {
+    const parsed = Number(rawKey)
     if (Number.isSafeInteger(parsed) && parsed > 0) return parsed
   }
   const existing = state.bridgeMsgIdToNum.get(key)
   if (existing !== undefined) return existing
   let candidate = fnv1aPositive31(key)
-  while (state.numToBridgeMsgId.has(candidate) && state.numToBridgeMsgId.get(candidate) !== key) {
+  while (state.numToBridgeMsgId.has(candidate)) {
     candidate = candidate >= 0x7fffffff ? 1 : candidate + 1
   }
   while (state.bridgeMsgIdToNum.size >= MAX_BRIDGE_MSG_IDS) {
@@ -176,7 +183,7 @@ function numericMessageId(rawId: unknown, timestamp: number, state: LoopbackStat
     if (oldestNum !== undefined) state.numToBridgeMsgId.delete(oldestNum)
   }
   state.bridgeMsgIdToNum.set(key, candidate)
-  state.numToBridgeMsgId.set(candidate, key)
+  state.numToBridgeMsgId.set(candidate, rawKey)
   return candidate
 }
 
@@ -300,7 +307,7 @@ function decodeBridgeMessage(raw: unknown, fallbackWireChat: string, state: Loop
   const timestamp = Math.max(0, Math.trunc(readNum(rec, "timestamp") ?? 0))
   const rawId = rec.id ?? rec.messageId
   if (rawId === undefined && timestamp === 0 && readStr(rec, "text") === undefined) return undefined
-  const id = numericMessageId(rawId, timestamp, state)
+  const id = numericMessageId(rawId, timestamp, state, wireChat)
   const direction = readStr(rec, "direction")
   const out = readBool(rec, "out") ?? (direction === "outbound")
   const rawSenderId = readStr(rec, "senderId")?.trim()
@@ -389,7 +396,7 @@ function decodeBridgeChat(raw: unknown, state: LoopbackState): SignalChat | unde
     const lastMessageAt = Math.max(0, Math.trunc(readNum(rec, "lastMessageAt") ?? 0))
     if (preview !== undefined && preview !== "") {
       lastMessage = {
-        id: numericMessageId(`${rawId}:last:${lastMessageAt}`, lastMessageAt, state),
+        id: numericMessageId(`${rawId}:last:${lastMessageAt}`, lastMessageAt, state, wireId),
         chat: wireId,
         senderId: aci ?? wireId,
         senderName: title,
