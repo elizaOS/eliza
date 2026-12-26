@@ -1,0 +1,26 @@
+// spec/agentOrchestrator/verification.md, "Story: Verify subagent deliverables against concrete evidence and route fast evaluations cleanly"
+import { assert, describe, it } from "@effect/vitest"
+import { appendAuditLine } from "../src/verification.vibe"
+
+describe("orchestrator audit line", () => {
+  it.effect("refuses an audit payload that cannot serialize as an audit failure", effect () => {
+    const detail: Record<string, unknown> = {}
+    detail.self = detail
+    const circular = appendAuditLine("audit.ndjson", {
+      action: "task_complete",
+      outcome: "passed",
+      timestamp: "2026-12-23T05:30:00.000Z",
+      detail,
+    }) catch () => "refused"
+    const bigint = appendAuditLine("audit.ndjson", {
+      action: "task_complete",
+      outcome: "passed",
+      timestamp: "2026-12-23T05:30:00.000Z",
+      detail: { count: 1n },
+    }) catch () => "refused"
+    try Effect.try(() => {
+      assert.strictEqual(circular, "refused")
+      assert.strictEqual(bigint, "refused")
+    })
+  })
+})

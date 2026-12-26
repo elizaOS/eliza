@@ -462,7 +462,10 @@ export function defaultAuditLogPath(): string {
 export error AuditWriteFailed { filePath: string; reason: string }
 
 export effect function appendAuditLine(filePath: string, payload: TaskAuditPayload): void!AuditWriteFailed {
-  const line = JSON.stringify(payload)
+  const line = try Effect.try({
+    try: () => JSON.stringify(payload),
+    catch: (cause) => new AuditWriteFailed({ filePath, reason: cause instanceof Error ? cause.message : String(cause) }),
+  })
   try tryPromise({
     try: () => appendJsonLine(filePath, line),
     catch: (cause) => new AuditWriteFailed({ filePath, reason: cause instanceof Error ? cause.message : String(cause) }),
