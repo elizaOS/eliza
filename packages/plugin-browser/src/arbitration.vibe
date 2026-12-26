@@ -247,6 +247,8 @@ export effect function makeBrowserArbitrator(config: ArbitratorConfig): BrowserA
     const entry = try ensureTask(taskKey)
     return effect {
       const next = try entry.machine.receive(input)
+      const eventType = typeof input === "object" && input !== null && "type" in input ? input.type : undefined
+      if (eventType === "beginBind" || eventType === "revokeBrowser" || eventType === "otherBind") recordFenceOrder(taskKey)
       return next
     } catch () => undefined
   }
