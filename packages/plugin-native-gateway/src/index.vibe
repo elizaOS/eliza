@@ -111,13 +111,16 @@ export effect function confirmGatewayHandshake(endpointId: string, generation: n
 
 export effect function disconnectGatewayConnection(port?: GatewayPlugin) {
   const gateway = try Machine
-  const disconnected = gateway.send({ type: "disconnectGateway" }) catch effect () => {
-    throw new GatewaySessionRefused()
-  }
   if (port !== undefined) {
-    nativeCall("Gateway", "disconnect", () => port.disconnect()) catch () => undefined
+    nativeCall("Gateway", "disconnect", () => port.disconnect()) catch effect () => {
+      throw new GatewaySessionRefused()
+    }
   }
-  return disconnected
+  const disconnected = gateway.send({ type: "disconnectGateway" }) catch effect () => undefined
+  if (disconnected !== undefined) return disconnected
+  const current = try gateway.get()
+  if (current.phase === "NoGateway") return current
+  throw new GatewaySessionRefused()
 }
 
 export effect function receiveGatewayEvent(input: unknown) {
