@@ -80,7 +80,9 @@ export const RECORDING_CONTROLS = ["zoom", "torch"] as const satisfies readonly 
 
 const RECORDING_CONTROL_KIND: Readonly<Record<CameraRecordingControl, RecordingControlKind>> = { zoom: "ZoomControl", torch: "TorchControl" }
 
-schema Resolution { width: number; height: number }
+const PositivePixels = Schema.Number.check(Schema.makeFilter((value: number) => Number.isSafeInteger(value) && value > 0))
+const PositiveRatio = Schema.Number.check(Schema.makeFilter((value: number) => Number.isFinite(value) && value > 0))
+const Resolution = Schema.Struct({ width: PositivePixels, height: PositivePixels })
 schema CaptureAspect = "4:3" | "16:9"
 schema Device {
   deviceId: string
@@ -94,18 +96,18 @@ schema Device {
   supportedCaptureAspectRatios?: CaptureAspect[]
 }
 schema Devices { devices: Device[] }
-schema Preview {
-  width: number
-  height: number
-  deviceId: string
-  previewSize?: Resolution
-  captureSize?: Resolution
-  minZoom: number
-  maxZoom: number
-  zoom: number
-  hasFlash: boolean
-  flash: "on" | "off"
-}
+const Preview = Schema.Struct({
+  width: PositivePixels,
+  height: PositivePixels,
+  deviceId: Schema.String,
+  previewSize: Schema.optionalKey(Resolution),
+  captureSize: Schema.optionalKey(Resolution),
+  minZoom: PositiveRatio,
+  maxZoom: PositiveRatio,
+  zoom: PositiveRatio,
+  hasFlash: Schema.Boolean,
+  flash: Schema.Literals(["on", "off"]),
+}).check(Schema.makeFilter((preview) => preview.minZoom <= preview.zoom && preview.zoom <= preview.maxZoom))
 schema Photo {
   base64?: string
   thumbnail?: string

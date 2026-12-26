@@ -1,0 +1,26 @@
+// spec/os/android/camera.md, "Story: See the live view I opened"
+import { assert, it } from "@effect/vitest"
+import { cameraClient } from "../../src/bridges/camera.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no camera preview opens at a size or zoom it cannot hold", () => effect {
+  let reply: unknown
+  const camera = cameraClient({ startPreview: async () => reply } as unknown as Parameters<typeof cameraClient>[0])
+  const preview = { width: 1280, height: 720, deviceId: "back", minZoom: 1, maxZoom: 8, zoom: 2, hasFlash: true, flash: "off" }
+
+  for (const bad of [
+    { ...preview, width: 0 },
+    { ...preview, height: -720 },
+    { ...preview, width: 1280.5 },
+    { ...preview, previewSize: { width: 0, height: 480 } },
+    { ...preview, minZoom: 0 },
+    { ...preview, zoom: 9 },
+    { ...preview, zoom: 0.5 },
+  ]) {
+    reply = bad
+    assert.strictEqual(try promise(() => failureOf(camera.startPreview({} as never))), "MalformedReply")
+  }
+  reply = { ...preview, zoom: 8, captureSize: { width: 4032, height: 3024 } }
+  assert.strictEqual((try promise(() => camera.startPreview({} as never))).zoom, 8)
+})
