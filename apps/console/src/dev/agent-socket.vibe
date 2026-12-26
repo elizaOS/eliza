@@ -5,7 +5,7 @@ module node {
   export interface Answer {
     readonly status: number
     readonly headers: Record<string, string>
-    readonly body: string
+    readonly body: Buffer
   }
 
   export function socketRequest(socket: string, line: object): Promise<Answer> {
@@ -23,11 +23,11 @@ module node {
         try {
           frame = JSON.parse(pending.slice(0, end))
         } catch {
-          return done({ status: 502, headers: {}, body: "" })
+          return done({ status: 502, headers: {}, body: Buffer.alloc(0) })
         }
         const result = frame.ok === true ? frame.result : undefined
-        if (result === undefined) return done({ status: 502, headers: {}, body: "" })
-        const body = typeof result.bodyBase64 === "string" ? Buffer.from(result.bodyBase64, "base64").toString("utf8") : typeof result.body === "string" ? result.body : ""
+        if (result === undefined) return done({ status: 502, headers: {}, body: Buffer.alloc(0) })
+        const body = typeof result.bodyBase64 === "string" ? Buffer.from(result.bodyBase64, "base64") : Buffer.from(typeof result.body === "string" ? result.body : "", "utf8")
         const headers = Object.fromEntries(Object.entries(result.headers ?? {}).filter(([name]) => name.toLowerCase() === "content-type").map(([name, value]) => [name, String(value)]))
         done({ status: Number(result.status), headers, body })
       })

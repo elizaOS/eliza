@@ -2,12 +2,14 @@
 import { cpSync, existsSync, readdirSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { createServer as createNetServer, type AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Duration, Effect } from "effect";
 import { chromium, type Page } from "playwright";
 import { expect, it } from "vitest";
 import { serveConsole } from "../src/dev/environment.vibe";
+import { socketRequest } from "../src/dev/agent-socket.vibe";
 
 const consoleRoot = fileURLToPath(new URL("..", import.meta.url));
 const fixtureName = "console-fixture";
@@ -330,3 +332,24 @@ else {
     rmSync(scratch, { recursive: true, force: true });
   }
 }, 300_000);
+
+it("A binary agent answer reaches the console page byte-for-byte, not as mangled UTF-8 (spec/console/index.md, \"Story: Reach my running agent only from my own console\")", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "console-sock-"));
+  const socket = join(dir, "agent.sock");
+  const bytes = Buffer.from([0, 255, 254, 128, 10, 13, 65]);
+  const server = createNetServer((connection) => {
+    connection.once("data", () => {
+      connection.end(`${JSON.stringify({ ok: true, result: { status: 200, headers: { "content-type": "application/octet-stream" }, bodyBase64: bytes.toString("base64") } })}\n`);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(socket, resolve));
+  try {
+    const answer = await socketRequest(socket, { id: "binary", method: "http_request", payload: { path: "/api/blob", method: "GET", headers: {} } });
+    expect(answer.status).toBe(200);
+    expect(answer.headers["content-type"]).toBe("application/octet-stream");
+    expect(Buffer.compare(answer.body, bytes)).toBe(0);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
