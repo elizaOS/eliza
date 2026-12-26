@@ -64,11 +64,18 @@ function isCredentialKey(key: string): boolean {
   return !NON_CREDENTIAL_SECRET_KEYS.has(key.trim().toUpperCase())
 }
 
+function validConversationLength(value: number): number | undefined {
+  return Number.isFinite(value) && value >= 0 ? Math.floor(value) : undefined
+}
+
 function conversationLengthOf(options: AgentRuntimeOptions): number {
-  if (options.conversationLength !== undefined) return options.conversationLength
-  if (options.settings?.CONVERSATION_LENGTH) {
-    const parsed = parseInt(String(options.settings.CONVERSATION_LENGTH), 10)
-    return Number.isNaN(parsed) ? 100 : parsed
+  if (options.conversationLength !== undefined) {
+    return validConversationLength(options.conversationLength) ?? 100
+  }
+  const raw = options.settings?.CONVERSATION_LENGTH
+  if (raw !== undefined && raw !== "") {
+    const parsed = typeof raw === "number" ? raw : Number(String(raw).trim())
+    return validConversationLength(parsed) ?? 100
   }
   return 100
 }
@@ -231,9 +238,7 @@ export effect function isActionPlanningEnabled(): boolean!SettingsFailure!Runtim
   const { actionPlanning } = try payload()
   if (actionPlanning !== undefined) return actionPlanning
   const setting = try instanceSetting("ACTION_PLANNING")
-  if (typeof setting === "boolean") return setting
-  if (typeof setting === "string") return setting.toLowerCase() === "true"
-  return true
+  return parseBooleanValue(setting) ?? true
 }
 
 export effect function getLLMMode(): LLMModeType!SettingsFailure!RuntimeKernel {
@@ -241,7 +246,7 @@ export effect function getLLMMode(): LLMModeType!SettingsFailure!RuntimeKernel {
   if (llmMode !== undefined) return llmMode
   const setting = try instanceSetting("LLM_MODE")
   if (typeof setting === "string") {
-    const upper = setting.toUpperCase()
+    const upper = setting.trim().toUpperCase()
     if (upper === "SMALL" || upper === "LARGE" || upper === "DEFAULT") return upper
   }
   return "DEFAULT"
@@ -251,9 +256,7 @@ export effect function isCheckShouldRespondEnabled(): boolean!SettingsFailure!Ru
   const { checkShouldRespond } = try payload()
   if (checkShouldRespond !== undefined) return checkShouldRespond
   const setting = try instanceSetting("CHECK_SHOULD_RESPOND")
-  if (typeof setting === "boolean") return setting
-  if (typeof setting === "string") return setting.toLowerCase() !== "false"
-  return true
+  return parseBooleanValue(setting) ?? true
 }
 
 export effect function getOptimizationDir(): string!SettingsFailure!RuntimeKernel {
