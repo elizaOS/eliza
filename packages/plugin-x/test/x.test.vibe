@@ -781,7 +781,13 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
             }
             if (req.path === "/2/users/600/likes" && req.method === "POST") {
               likeCalls += 1
+              if ((req.body as { tweet_id?: string }).tweet_id === "3000000000123456789") {
+                return { status: 500, body: { detail: "indeterminate like" } }
+              }
               return { body: { data: { liked: true } } }
+            }
+            if (req.path.startsWith("/2/users/600/likes/") && req.method === "DELETE") {
+              return { body: { data: { liked: false } } }
             }
             if (req.path === "/2/media/upload" && req.method === "POST") {
               const body = req.body as { media_data_base64?: string }
@@ -899,6 +905,20 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
             const engageA = try promise(() => service.engageTweetForAccount(undefined, { verb: "like", targetId: sf1 }))
             const engageB = try promise(() => service.engageTweetForAccount(undefined, { verb: "like", targetId: sf2 }))
             const engageADup = try promise(() => service.engageTweetForAccount(undefined, { verb: "like", targetId: sf1 }))
+            const unlikeA = try promise(() => service.engageTweetForAccount(undefined, { verb: "unlike", targetId: sf1 }))
+            const relikeA = try promise(() => service.engageTweetForAccount(undefined, { verb: "like", targetId: sf1 }))
+            const sf3 = "3000000000123456789"
+            const indeterminateLikeErr = try promise(() =>
+              service.engageTweetForAccount(undefined, { verb: "like", targetId: sf3 }).catch((e: unknown) => e),
+            )
+            const unlikeIndeterminate = try promise(() =>
+              service.engageTweetForAccount(undefined, { verb: "unlike", targetId: sf3 }),
+            )
+            const relikeIndeterminate = try promise(() =>
+              service.engageTweetForAccount(undefined, { verb: "like", targetId: sf3 }).catch(
+                (e: unknown) => ({ ok: false, alreadyEngaged: undefined, error: e }),
+              ),
+            )
 
             const { runtime: dryRuntime } = makeRuntime({
               TWITTER_AUTH_MODE: "env",
@@ -1020,7 +1040,13 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.strictEqual(engageA.ok, true)
               assert.strictEqual(engageB.ok, true)
               assert.strictEqual(engageADup.alreadyEngaged, true)
-              assert.strictEqual(likeCalls, 2)
+              assert.strictEqual(unlikeA.ok, true)
+              assert.strictEqual(relikeA.ok, true)
+              assert.strictEqual(relikeA.alreadyEngaged, undefined)
+              assert.ok(indeterminateLikeErr instanceof Error)
+              assert.strictEqual(unlikeIndeterminate.ok, true)
+              assert.strictEqual(relikeIndeterminate.alreadyEngaged, true)
+              assert.strictEqual(likeCalls, 4)
               assert.strictEqual(dryOutcome.kind, "not_delivered")
               if (dryOutcome.kind === "not_delivered") {
                 assert.strictEqual(dryOutcome.code, "X_DRY_RUN")
