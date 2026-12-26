@@ -195,7 +195,9 @@ export function linkProjectAgents(project: string, warn: (message: string) => vo
         }
         for (const name of skills) ensureLink(path.join(canonical, name), path.join(destination, name), "dir");
       } else ensureLink(canonical, destination, "dir");
-      if (agent === ".claude" && fs.existsSync(settingsPath)) {
+      if (agent === ".claude" && fs.lstatSync(settingsPath, { throwIfNoEntry: false })?.isSymbolicLink() && !fs.existsSync(settingsPath)) {
+        warn(`Preserved ${settingsPath}. It is a link to nothing, so the permissions in .agents/claude-settings.json do not apply.`);
+      } else if (agent === ".claude" && fs.existsSync(settingsPath)) {
         const own = path.join(parent, "settings.json");
         const holds = ownClaudeSettingsHold(project);
         const missing = [...holds.hooks ? [] : [`Vibestack's hooks are in ${CLAUDE_LOCAL_SETTINGS}`], ...holds.permissions ? [] : ["the permissions in .agents/claude-settings.json do not apply"]];
