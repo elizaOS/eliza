@@ -20,6 +20,7 @@ module browser {
   }
 }
 import { assert, it } from "@effect/vitest"
+import { fileArchive } from "../src/documents/archive.vibe"
 import { encoded, rasterOf, readBytes } from "../src/documents/images.vibe"
 import { correctionReview, validateScanCorners } from "../src/documents/scan-correction.vibe"
 import { createScanDocument } from "../src/documents/scan-document.vibe"
@@ -126,4 +127,14 @@ it.effect('Preview a perspective correction and replace my page only by adoption
   assert.equal(try stale.adopt(), false)
   assert.equal((try stale.state()).hasText, true)
   assert.equal(replaced.length, 1)
+})
+
+it.effect('Refuse archive names Windows extraction would rename or reserve (spec/files/archive.md, "A multi-file download holds exactly the selected bytes in selection order under distinct names")', effect () => {
+  const bytes = new Uint8Array([1])
+  assert.equal(try reason(fileArchive([
+    { path: "report.txt.", bytes },
+    { path: "report.txt", bytes: new Uint8Array([2]) },
+  ])), "unsafe-path")
+  assert.equal(try reason(fileArchive([{ path: "folder /report.txt", bytes }])), "unsafe-path")
+  assert.equal(try reason(fileArchive([{ path: "CON.txt", bytes }])), "unsafe-path")
 })
