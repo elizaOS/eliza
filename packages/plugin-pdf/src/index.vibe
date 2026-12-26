@@ -62,10 +62,21 @@ export interface PdfDocumentExtraction {
   readonly metadata: PdfDocumentMetadata
 }
 
+function expandLigatures(value: string): string {
+  return value
+    .replace(/\uFB00/g, "ff")
+    .replace(/\uFB01/g, "fi")
+    .replace(/\uFB02/g, "fl")
+    .replace(/\uFB03/g, "ffi")
+    .replace(/\uFB04/g, "ffl")
+    .replace(/\uFB05/g, "st")
+    .replace(/\uFB06/g, "st")
+}
+
 function readInfoText(info: Record<string, unknown>, key: string): string | undefined {
   const value = info[key]
   if (typeof value !== "string") return undefined
-  const trimmed = value.trim()
+  const trimmed = expandLigatures(value).trim()
   return trimmed === "" ? undefined : trimmed
 }
 
@@ -98,7 +109,7 @@ function normalizeMetadata(raw: unknown): PdfDocumentMetadata {
 
 function textRun(item: unknown): TextRun[] {
   if (typeof item !== "object" || item === null || !("str" in item) || typeof item.str !== "string") return []
-  return [{ letters: item.str, hardBreak: "hasEOL" in item && item.hasEOL === true }]
+  return [{ letters: expandLigatures(item.str), hardBreak: "hasEOL" in item && item.hasEOL === true }]
 }
 
 function joinRuns(runs: readonly TextRun[]): string {
