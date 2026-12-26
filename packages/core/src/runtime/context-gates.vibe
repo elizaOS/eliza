@@ -57,13 +57,16 @@ export function filterByContextGate<T extends ContextGateCandidate>(
 ): T[] {
   return items.filter((item) => {
     const explicit = item.contextGate
-    const gate: ContextGate = explicit
-      ? {
-        ...explicit,
-        contexts: explicit.contexts ?? item.contexts,
-        roleGate: explicit.roleGate ?? item.roleGate,
+    const declaresContextTerms = (explicit?.contexts?.length ?? 0) > 0
+      || (explicit?.anyOf?.length ?? 0) > 0
+      || (explicit?.allOf?.length ?? 0) > 0
+      || (explicit?.noneOf?.length ?? 0) > 0
+    const gate: ContextGate = explicit && declaresContextTerms
+      ? { ...explicit, roleGate: explicit.roleGate ?? item.roleGate }
+      : {
+        contexts: item.contexts,
+        roleGate: explicit?.roleGate ?? item.roleGate,
       }
-      : { contexts: item.contexts, roleGate: item.roleGate }
     return satisfiesContextGate(activeContexts, gate, userRoles)
   })
 }
