@@ -243,6 +243,8 @@ import {
   buildPromotedTaskActions,
   captureGitBaseline,
   captureWorkspaceChangeSet,
+  cleanForChat,
+  compactProgressText,
   classifyIpLiteral,
   codingAgentExamplesProvider,
   codingSessionChangesProvider,
@@ -258,6 +260,7 @@ import {
   enforcePiProviderCredentialIsolation,
   ensureTaskWorkdir,
   estimateTextTokens,
+  extractCompletionSummary,
   forwardableSubAgentEnv,
   generateDefaultAcceptanceCriteria,
   laneReadiness,
@@ -275,6 +278,7 @@ import {
   runFastCodeEval,
   sanitizeCompletionRelay,
   sendChildDirective,
+  storeOutputArtifact,
   stripAnsi,
   stripSubscriptionApiEnvironment,
   subAgentCompletionResponseEvaluator,
@@ -1554,6 +1558,22 @@ it.effect('Backend routing, Pi credential isolation, multi-lane waves, real git 
   const tiny = compactContextWindow({ turns: ["A".repeat(2_000), "B".repeat(2_000)], windowTokens: 64, retainTailTurns: 1, taskGoal: "Fix".repeat(100) })
   const headTrunc = truncateHead(bigLog, 50, 2_048)
   const tailTrunc = truncateTail(bigLog, 50, 2_048)
+  assert.ok(new TextEncoder().encode(headTrunc.text).byteLength <= 2_048)
+  assert.ok(new TextEncoder().encode(tailTrunc.text).byteLength <= 2_048)
+  const nanTrunc = truncateHead(bigLog, Number.NaN, Number.NaN)
+  assert.strictEqual(nanTrunc.truncated, true)
+  assert.ok(nanTrunc.shownLines > 0 && new TextEncoder().encode(nanTrunc.text).byteLength <= 16_384)
+  const stored = storeOutputArtifact("one\ntwo\nthree")
+  ;(stored as { content: string; totalLines: number }).content = "mutated"
+  ;(stored as { content: string; totalLines: number }).totalLines = 99
+  assert.deepStrictEqual(readOutputArtifactSlice(stored.ref, Number.NaN, Number.NaN), { found: true, text: "one\ntwo\nthree", totalLines: 3, nextOffset: 3 })
+  assert.deepStrictEqual(readOutputArtifactSlice(stored.ref, 1.9, 1.9), { found: true, text: "two", totalLines: 3, nextOffset: 2 })
+  const emojiClip = cleanForChat("a".repeat(1_496) + "\u{1F600}" + "b".repeat(100), 1_500)
+  assert.strictEqual(emojiClip.length, 1_499)
+  assert.ok(emojiClip.charCodeAt(1_495) < 0xd800 || emojiClip.charCodeAt(1_495) > 0xdbff)
+  assert.strictEqual(cleanForChat("hello world this is long", 2), "he")
+  assert.strictEqual(extractCompletionSummary("hello world this is long", 2), "he")
+  assert.strictEqual(compactProgressText("hello world this is long", 2), "he")
   const recovered = headTrunc.artifactRef ? readOutputArtifactSlice(headTrunc.artifactRef, 50, 10) : undefined
   const compacted = compactContextWindow({
     turns: Array.from({ length: 20 }, (_, i) => `Turn ${i + 1}: ${"detail ".repeat(120)}`),
