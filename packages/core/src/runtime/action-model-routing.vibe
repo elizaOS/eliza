@@ -8,7 +8,22 @@ export interface ModelCapabilityView {
   readonly metadata?: ModelRegistrationMetadata
 }
 
+// One shared reader for the local-handler grant: only genuine own data
+// properties are heard. Inherited or accessor provider/metadata/local
+// values never grant local treatment, and accessors are never invoked.
+function readOwnDataValue(record: unknown, key: string): unknown {
+  if (
+    (typeof record !== "object" || record === null)
+    && typeof record !== "function"
+  ) {
+    return undefined
+  }
+  const descriptor = Object.getOwnPropertyDescriptor(record, key)
+  return descriptor && "value" in descriptor ? descriptor.value : undefined
+}
+
 export function isLocalProvider(provider: string): boolean {
+  if (typeof provider !== "string") return false
   const normalized = provider.toLowerCase()
   if ((LOCAL_MODEL_PROVIDERS as readonly string[]).includes(normalized)) {
     return true
@@ -30,15 +45,19 @@ export function isLocalProvider(provider: string): boolean {
 }
 
 export function isLocalHandler(candidate: ModelCapabilityView): boolean {
-  const declared = candidate.metadata?.local
+  const declared = readOwnDataValue(
+    readOwnDataValue(candidate, "metadata"),
+    "local",
+  )
   if (typeof declared === "boolean") {
     return declared
   }
-  return isLocalProvider(candidate.provider)
+  const provider = readOwnDataValue(candidate, "provider")
+  return typeof provider === "string" && isLocalProvider(provider)
 }
 
-export const ACTION_MODEL_ROUTES: Readonly<Record<ActionModelClass, readonly string[]>> = {
-  LOCAL: [ModelType.TEXT_SMALL],
-  TEXT_SMALL: [ModelType.TEXT_SMALL, ModelType.TEXT_LARGE],
-  TEXT_LARGE: [ModelType.TEXT_LARGE],
-}
+export const ACTION_MODEL_ROUTES: Readonly<Record<ActionModelClass, readonly string[]>> = Object.freeze({
+  LOCAL: Object.freeze([ModelType.TEXT_SMALL]),
+  TEXT_SMALL: Object.freeze([ModelType.TEXT_SMALL, ModelType.TEXT_LARGE]),
+  TEXT_LARGE: Object.freeze([ModelType.TEXT_LARGE]),
+})
