@@ -1,0 +1,204 @@
+// spec/cloud/billing/providerEvents.md, "Story: Apply each payment event once, whatever the delivery order"; spec/cloud/billing/allowance.md, "Story: Lose the allowance of a refunded invoice, and get it back if I win the dispute"
+import { assert, describe, it } from "@effect/vitest"
+import { drainProviderEvents, webhookPath } from "../../src/billing/provider-events.vibe"
+import { cancelSubscriptionNow } from "../../src/providers/stripe.vibe"
+import { signedCaller } from "../support/caller.vibe"
+import { createStripeFake, type SignedEvent, type StripeFake } from "../support/fakes/stripe.ts"
+import { check, sql, testCloud, type TestCloud } from "../support/cloud.vibe"
+
+schema OpenCheckout { readonly sessionId: string }
+const checkoutPath = "/api/v1/subscriptions/checkout"
+
+effect function subscribeAndConfirm(cloud: TestCloud, stripe: StripeFake, idempotencyKey: string) {
+  const owner = try signedCaller(cloud, `${idempotencyKey}@example.com`)
+  const opened = try cloud.call(checkoutPath, { headers: owner.headers, json: { planKey: "plus_monthly", presentation: "shared", idempotencyKey } })
+  const { sessionId } = try Schema.decodeUnknownEffect(OpenCheckout)(opened.body)
+  const completed = try sync(() => stripe.completeSession(sessionId))
+  if (completed.kind !== "paid") return try Effect.die("The provider fixture did not pay for Checkout")
+  const confirmed = try cloud.call(`${checkoutPath}/confirm`, { headers: owner.headers, json: { sessionId } })
+  try check(() => assert.equal(confirmed.status, 200))
+  return { owner, completed, allowanceKey: `renewal/staging/${completed.invoice.id}` }
+}
+
+effect function deliverAndDrain(cloud: TestCloud, event: SignedEvent, at?: number) {
+  const json: unknown = try Effect.try(() => JSON.parse(event.raw))
+  const answer = try cloud.call(webhookPath, { json, headers: { "stripe-signature": event.header } })
+  try check(() => assert.equal(answer.status, 200))
+  const now = at ?? (try Clock.currentTimeMillis)
+  return try cloud.inside(drainProviderEvents(now))
+}
+
+effect function readAllowance(cloud: TestCloud, key: string, organizationId: string) {
+  const row = (try sql(cloud, "SELECT status, revision, state FROM allowance_periods WHERE key = $1 AND organization_id = $2", [key, organizationId]))[0]
+  const state = (row?.state ?? {}) as { readonly phase?: string; readonly clawbackCause?: string; readonly available?: number; readonly clawedBack?: number }
+  return {
+    status: row?.status,
+    revision: Number(row?.revision ?? 0),
+    phase: state.phase,
+    clawbackCause: state.clawbackCause,
+    available: Number(state.available ?? -1),
+    clawedBack: Number(state.clawedBack ?? -1)
+  }
+}
+
+describe("Provider event live dispute and refund reconciliation", () => {
+  it.live("charge.dispute.funds_reinstated on a refunded charge never restores allowance and escalates to RefundClawback", () => scoped(effect {
+    const stripe = try sync(() => createStripeFake())
+    const cloud = try testCloud({ stripe })
+    const { owner, completed, allowanceKey } = try subscribeAndConfirm(cloud, stripe, "reinstated-after-refund")
+    const now = try Clock.currentTimeMillis
+
+    const dispute = try sync(() => stripe.disputeCharge(completed.charge.id))
+    try deliverAndDrain(cloud, try sync(() => stripe.signedEvent("charge.dispute.funds_withdrawn", dispute)), now + 10_000)
+    const canceled = try cloud.inside(cancelSubscriptionNow(completed.subscription.id, { timeout: 5_000 }))
+    try deliverAndDrain(cloud, try sync(() => stripe.signedEvent("customer.subscription.deleted", canceled)), now + 20_000)
+
+    const won = try sync(() => stripe.resolveDispute(dispute.id, "won"))
+    try sync(() => stripe.refundCharge(completed.charge.id))
+    // Out-of-order funds_reinstated arrives after live charge is already refunded (and before charge.refunded).
+    try deliverAndDrain(cloud, try sync(() => stripe.signedEvent("charge.dispute.funds_reinstated", won)), now + 30_000)
+    const after = try readAllowance(cloud, allowanceKey, owner.organizationId)
+
+    try check(() => {
+      assert.strictEqual(after.status, "clawed_back")
+      assert.strictEqual(after.phase, "PeriodClawedBack")
+      assert.strictEqual(after.clawbackCause, "RefundClawback")
+      assert.strictEqual(after.available, 0)
+    })
+  }), 90_000)
+
+  it.live("charge.dispute.funds_reinstated refuses to restore when dispute is unwon or another live dispute remains open", () => scoped(effect {
+    const baseStripe = try sync(() => createStripeFake())
+    let extraOpenDisputeForCharge: string | null = null
+    const stripe: StripeFake = {
+      ...baseStripe,
+      handler: (request) => {
+        const answer = baseStripe.handler(request)
+        if (request.method === "GET" && request.path === "/v1/disputes" && extraOpenDisputeForCharge !== null && answer !== undefined && !("then" in answer) && answer.status === 200) {
+          const body = answer.body as { readonly object: string; readonly data: ReadonlyArray<unknown>; readonly has_more: boolean; readonly url: string }
+          const charge = request.query.get("charge")
+          if (charge === extraOpenDisputeForCharge) {
+            return {
+              ...answer,
+              body: {
+                ...body,
+                data: [...body.data, { id: "dp_second_open", object: "dispute", charge, status: "needs_response", livemode: false }]
+              }
+            }
+          }
+        }
+        return answer
+      }
+    }
+    const cloud = try testCloud({ stripe })
+    const now = try Clock.currentTimeMillis
+
+    // Case A: dispute is still open (needs_response), then lost — neither may restore allowance.
+    const a = try subscribeAndConfirm(cloud, stripe, "reinstated-unwon")
+    const disputeA = try sync(() => stripe.disputeCharge(a.completed.charge.id))
+    try deliverAndDrain(cloud, try sync(() => stripe.signedEvent("charge.dispute.funds_withdrawn", disputeA)), now + 10_000)
+    const canceledA = try cloud.inside(cancelSubscriptionNow(a.completed.subscription.id, { timeout: 5_000 }))
+    try deliverAndDrain(cloud, try sync(() => stripe.signedEvent("customer.subscription.deleted", canceledA)), now + 20_000)
+    try deliverAndDrain(cloud, try sync(() => stripe.signedEvent("charge.dispute.funds_reinstated", disputeA)), now + 30_000)
+    const afterOpen = try readAllowance(cloud, a.allowanceKey, a.owner.organizationId)
+    const lostA = try sync(() => stripe.resolveDispute(disputeA.id, "lost"))
+    try deliverAndDrain(cloud, try sync(() => stripe.signedEvent("charge.dispute.funds_reinstated", lostA)), now + 40_000)
+    const afterLost = try readAllowance(cloud, a.allowanceKey, a.owner.organizationId)
+
+    // Case B: dispute #1 is won, but a second live dispute on the same charge is still needs_response.
+    const b = try subscribeAndConfirm(cloud, stripe, "reinstated-sibling-open")
+    const disputeB = try sync(() => stripe.disputeCharge(b.completed.charge.id))
+    try deliverAndDrain(cloud, try sync(() => stripe.signedEvent("charge.dispute.funds_withdrawn", disputeB)), now + 50_000)
+    const canceledB = try cloud.inside(cancelSubscriptionNow(b.completed.subscription.id, { timeout: 5_000 }))
+    try deliverAndDrain(cloud, try sync(() => stripe.signedEvent("customer.subscription.deleted", canceledB)), now + 60_000)
+    const wonB = try sync(() => stripe.resolveDispute(disputeB.id, "won"))
+    extraOpenDisputeForCharge = b.completed.charge.id
+    try deliverAndDrain(cloud, try sync(() => stripe.signedEvent("charge.dispute.funds_reinstated", wonB)), now + 70_000)
+    const afterSiblingOpen = try readAllowance(cloud, b.allowanceKey, b.owner.organizationId)
+
+    try check(() => {
+      assert.strictEqual(afterOpen.status, "clawed_back")
+      assert.strictEqual(afterOpen.phase, "PeriodClawedBack")
+      assert.strictEqual(afterOpen.clawbackCause, "DisputeClawback")
+      assert.strictEqual(afterOpen.available, 0)
+      assert.strictEqual(afterLost.status, "clawed_back")
+      assert.strictEqual(afterLost.phase, "PeriodClawedBack")
+      assert.strictEqual(afterLost.clawbackCause, "DisputeClawback")
+      assert.strictEqual(afterLost.available, 0)
+      assert.strictEqual(afterSiblingOpen.status, "clawed_back")
+      assert.strictEqual(afterSiblingOpen.phase, "PeriodClawedBack")
+      assert.strictEqual(afterSiblingOpen.clawbackCause, "DisputeClawback")
+      assert.strictEqual(afterSiblingOpen.available, 0)
+    })
+  }), 90_000)
+
+  it.live("delayed charge.dispute.funds_withdrawn arriving after live dispute is won does not claw back allowance", () => scoped(effect {
+    const baseStripe = try sync(() => createStripeFake())
+    let hideLatestInvoiceAsProration: string | null = null
+    const stripe: StripeFake = {
+      ...baseStripe,
+      handler: (request) => {
+        const answer = baseStripe.handler(request)
+        if (request.method === "GET" && hideLatestInvoiceAsProration !== null && request.path === `/v1/invoices/${hideLatestInvoiceAsProration}` && answer !== undefined && !("then" in answer) && answer.status === 200) {
+          const invoice = answer.body as Record<string, unknown>
+          return { ...answer, body: { ...invoice, billing_reason: "subscription_update" } }
+        }
+        return answer
+      }
+    }
+    const cloud = try testCloud({ stripe })
+    const { owner, completed, allowanceKey } = try subscribeAndConfirm(cloud, stripe, "delayed-withdrawn-after-won")
+    const before = try readAllowance(cloud, allowanceKey, owner.organizationId)
+
+    const dispute = try sync(() => stripe.disputeCharge(completed.charge.id))
+    try sync(() => stripe.resolveDispute(dispute.id, "won"))
+    // Simulate mid-period upgrade where latest_invoice is a subscription_update invoice (reconcileOrganization does not restore the base renewal).
+    hideLatestInvoiceAsProration = completed.invoice.id
+
+    const now = try Clock.currentTimeMillis
+    try deliverAndDrain(cloud, try sync(() => stripe.signedEvent("charge.dispute.funds_withdrawn", dispute)), now + 10_000)
+    const after = try readAllowance(cloud, allowanceKey, owner.organizationId)
+
+    try check(() => {
+      assert.strictEqual(before.status, "open")
+      assert.strictEqual(after.status, "open")
+      assert.strictEqual(after.phase, "PeriodOpen")
+      assert.strictEqual(after.available, before.available)
+      assert.strictEqual(after.revision, before.revision)
+    })
+  }), 90_000)
+
+  it.live("normal dispute withdrawal, won reinstatement on unrefunded charge, and subsequent refund transition cleanly", () => scoped(effect {
+    const stripe = try sync(() => createStripeFake())
+    const cloud = try testCloud({ stripe })
+    const { owner, completed, allowanceKey } = try subscribeAndConfirm(cloud, stripe, "normal-dispute-lifecycle")
+    const now = try Clock.currentTimeMillis
+    const initial = try readAllowance(cloud, allowanceKey, owner.organizationId)
+
+    const dispute = try sync(() => stripe.disputeCharge(completed.charge.id))
+    try deliverAndDrain(cloud, try sync(() => stripe.signedEvent("charge.dispute.funds_withdrawn", dispute)), now + 10_000)
+    const disputed = try readAllowance(cloud, allowanceKey, owner.organizationId)
+
+    const won = try sync(() => stripe.resolveDispute(dispute.id, "won"))
+    try deliverAndDrain(cloud, try sync(() => stripe.signedEvent("charge.dispute.funds_reinstated", won)), now + 20_000)
+    const restored = try readAllowance(cloud, allowanceKey, owner.organizationId)
+
+    const refunded = try sync(() => stripe.refundCharge(completed.charge.id))
+    try deliverAndDrain(cloud, try sync(() => stripe.signedEvent("charge.refunded", refunded)), now + 30_000)
+    const afterRefund = try readAllowance(cloud, allowanceKey, owner.organizationId)
+
+    try check(() => {
+      assert.strictEqual(initial.status, "open")
+      assert.strictEqual(disputed.status, "clawed_back")
+      assert.strictEqual(disputed.phase, "PeriodClawedBack")
+      assert.strictEqual(disputed.clawbackCause, "DisputeClawback")
+      assert.strictEqual(restored.status, "open")
+      assert.strictEqual(restored.phase, "PeriodOpen")
+      assert.strictEqual(restored.available, initial.available)
+      assert.strictEqual(afterRefund.status, "clawed_back")
+      assert.strictEqual(afterRefund.phase, "PeriodClawedBack")
+      assert.strictEqual(afterRefund.clawbackCause, "RefundClawback")
+      assert.strictEqual(afterRefund.available, 0)
+    })
+  }), 90_000)
+})
