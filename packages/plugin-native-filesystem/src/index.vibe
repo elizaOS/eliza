@@ -105,10 +105,15 @@ effect function runDeviceRowOperation(
     return { outcome: deviceFileOutcome(fence, op, "FileDenied"), rows: emptyRows }
   }
   const reply = tryPromise(invoke) catch () => undefined
-  const observed: FileEffect = reply === undefined ? "FileUnavailable" : outcomeRowsToEffect(reply.status, reply.outcomes)
+  const rows = (reply?.outcomes ?? emptyRows).map((row) => ({
+    ...row,
+    // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+    status: (["ready", "missing", "denied", "invalid", "unavailable", "unsupported", "failed", "changed", "exists", "confirmation-required", "superseded", "unchanged"].includes(row.status.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()) ? row.status.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim() : "unavailable") as typeof row.status,
+  }))
+  const observed: FileEffect = reply === undefined ? "FileUnavailable" : outcomeRowsToEffect(reply.status, rows)
   return {
     outcome: deviceFileOutcome(fence, op, observed),
-    rows: reply?.outcomes ?? emptyRows,
+    rows,
   }
 }
 

@@ -1,0 +1,23 @@
+import { assert, describe, it } from "@effect/vitest"
+import { deleteDeviceFiles } from "../src/index.vibe"
+
+describe("device file zero-width outcome row status", () => {
+  it.effect("reports each file outcome under the status its zero-width characters hide", effect () => {
+    const device = {
+      storageState: async () => ({ status: "ready", access: "granted", volumes: [] }),
+      storageTrash: async () => ({
+        status: "ready",
+        outcomes: [{ path: "/Documents/notes.txt", status: "miss\u200b\u2066\u2069\u206a\ufe0fing" }, { path: "/Documents/other.txt", status: "\u2066\u200b" }],
+      }),
+    }
+    const result = try deleteDeviceFiles({
+      rootPath: "/Documents",
+      paths: ["/Documents/notes.txt"],
+    }, device as never)
+    try Effect.try(() => {
+      assert.strictEqual(result.rows[0]?.status, "missing")
+      assert.strictEqual(result.rows[0]?.path, "/Documents/notes.txt")
+      assert.strictEqual(result.rows[1]?.status, "unavailable")
+    })
+  })
+})
