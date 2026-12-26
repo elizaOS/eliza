@@ -668,6 +668,8 @@ it.live("HTTP backend wires live WS inbound -> SSE/notices, binary getAttachment
   const pin = try Schema.decodeUnknownEffect(AccountSchemas.SecretPin)("2468")
   try account.registerProfilePin("Alice", pin, true)
   try account.createChat("aci:alice", "Alice")
+  const upperChat = try account.createChat("550E8400-E29B-41D4-A716-446655440000", "Upper")
+  const phoneChat = try account.createChat(" +15550100 ")
   try sleep("100 millis")
 
   try Effect.try(() => server.pushWsJson({ type: "message", sourceAci: "aci:alice", senderName: "Alice", body: "Live WS push", timestamp: Date.now() }))
@@ -719,6 +721,8 @@ it.live("HTTP backend wires live WS inbound -> SSE/notices, binary getAttachment
     assert.strictEqual(reactBlockedOnChanged._tag, "Failure")
     assert.strictEqual(editBlockedOnChanged._tag, "Failure")
     assert.strictEqual(delEveryoneBlockedOnChanged._tag, "Failure")
+    assert.strictEqual(upperChat.chat, "aci:550e8400-e29b-41d4-a716-446655440000")
+    assert.strictEqual(phoneChat.chat, "+15550100")
     assert.strictEqual(captionless.outcome, "delivered")
     assert.strictEqual(captionless.message?.attachments?.[0]?.id, uploaded.id)
     assert.strictEqual(captionless.message?.attachments?.[0]?.size, 8)
