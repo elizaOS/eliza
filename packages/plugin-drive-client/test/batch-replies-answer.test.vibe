@@ -1,0 +1,46 @@
+// spec/cloud/services/google/drive.md, "Story: Edit Docs, Sheets and Slides safely with optimistic concurrency, bounds and SSRF protection"
+import { assert, it } from "@effect/vitest"
+import {
+  batchRepliesIssue,
+  managedDriveClient,
+  type ManagedDriveTransport,
+} from "../src/index.vibe"
+
+const story = 'spec/cloud/services/google/drive.md, "Story: Edit Docs, Sheets and Slides safely with optimistic concurrency, bounds and SSRF protection"'
+
+it.effect(`batch answers carry one reply per request sent (${story})`, effect () => {
+  assert.isUndefined(batchRepliesIssue(3, 3))
+  assert.isUndefined(batchRepliesIssue(1, 1))
+  assert.isDefined(batchRepliesIssue(0, 3))
+  assert.isDefined(batchRepliesIssue(1, 3))
+  assert.isDefined(batchRepliesIssue(4, 3))
+})
+
+it.effect(`managedDriveClient refuses batch answers whose replies do not cover the requests (${story})`, effect () => {
+  let answer: unknown = { documentId: "doc_1", writeControl: { requiredRevisionId: "rev_2" }, replies: [{}, {}] }
+  const transport: ManagedDriveTransport = {
+    effect request() {
+      return answer
+    },
+  }
+  const client = managedDriveClient(transport)
+
+  const doc = try client.batchUpdateDoc("doc_1", "rev_1", [{ insertText: { text: "a" } }, { insertText: { text: "b" } }])
+  assert.equal(doc.replies.length, 2)
+
+  answer = { documentId: "doc_1", writeControl: { requiredRevisionId: "rev_2" }, replies: [{}] }
+  const short = try Effect.flip(client.batchUpdateDoc("doc_1", "rev_1", [{ insertText: { text: "a" } }, { insertText: { text: "b" } }]))
+  assert.equal(short._tag, "DriveProtocolFailed")
+
+  answer = { spreadsheetId: "sheet_1" }
+  const missing = try Effect.flip(client.batchUpdateSheet("sheet_1", [{ addSheet: { properties: { title: "Summary" } } }]))
+  assert.equal(missing._tag, "DriveProtocolFailed")
+
+  answer = { spreadsheetId: "sheet_1", replies: [{ addSheet: { properties: { sheetId: 7 } } }] }
+  const sheet = try client.batchUpdateSheet("sheet_1", [{ addSheet: { properties: { title: "Summary" } } }])
+  assert.equal(sheet.replies.length, 1)
+
+  answer = { presentationId: "deck_1", writeControl: { requiredRevisionId: "srev_2" }, replies: [{}, {}, {}] }
+  const extra = try Effect.flip(client.batchUpdateSlide("deck_1", "srev_1", [{ createSlide: {} }]))
+  assert.equal(extra._tag, "DriveProtocolFailed")
+})
