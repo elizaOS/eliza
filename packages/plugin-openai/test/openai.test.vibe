@@ -970,6 +970,15 @@ it('Embeddings, images, audio transcription/TTS, deep research, and lazy BPE tok
             ] },
           ],
         },
+        "hosted tool research": {
+          id: "resp_hosted",
+          status: "completed",
+          output: [
+            { id: "mcp_1", type: "mcp_call", server_label: "docs", name: "search", arguments: "{\"q\":\"eliza\"}", output: "found", error: null, status: "completed" },
+            { id: "fs_1", type: "file_search_call", queries: ["eliza report"], status: "completed", results: [{ file_id: "file_123", filename: "report.pdf", score: 0.9, text: "excerpt" }] },
+            { id: "ci_1", type: "code_interpreter_call", code: "print(42)", container_id: "cntr_1", status: "completed", outputs: [{ type: "logs", logs: "42\n" }] },
+          ],
+        },
         "malformed research": { id: "resp_bad", status: "completed", output: "not-an-array" },
         "queued research": { id: "resp_queued", status: "queued", output: null },
       }
@@ -1109,6 +1118,20 @@ it('Embeddings, images, audio transcription/TTS, deep research, and lazy BPE tok
       { type: "file_search_call", id: "file_search_1", status: "completed", query: "report", results: undefined },
       { type: "file_search_call", id: "file_search_2", status: "completed", query: "report", results: [{ fileId: "file_123", fileName: "report.pdf", score: 0.9 }] },
     ])
+    const hosted = await handleResearch(rt, {
+      input: "hosted tool research",
+      tools: [
+        { type: "mcp", serverLabel: "docs", serverUrl: "https://example.com/mcp" },
+        { type: "file_search", vectorStoreIds: ["vs_1"] },
+        { type: "code_interpreter" },
+      ],
+    })
+    assert.deepStrictEqual(hosted.outputItems, [
+      { type: "mcp_tool_call", id: "mcp_1", status: "completed", serverLabel: "docs", toolName: "search", arguments: { q: "eliza" }, result: "found" },
+      { type: "file_search_call", id: "fs_1", status: "completed", query: "eliza report", results: [{ fileId: "file_123", fileName: "report.pdf", score: 0.9 }] },
+      { type: "code_interpreter_call", id: "ci_1", status: "completed", code: "print(42)", output: "42\n" },
+    ])
+    assert.deepStrictEqual(srv.requests.at(-1)?.json?.include, ["file_search_call.results", "code_interpreter_call.outputs"])
     const malformed = await handleResearch(rt, { input: "malformed research" }).then(() => undefined, (cause: unknown) => cause)
     assert.isTrue(malformed instanceof OpenAiFailure && malformed.retryable === false)
     const queued = await handleResearch(rt, { input: "queued research" })
