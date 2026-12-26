@@ -89,18 +89,96 @@ export const INTIMIDATION_KEYWORDS: readonly string[] = [
   "authorities",
 ]
 
+const COMBINING_AND_INVISIBLE = /[\p{Mn}\p{Default_Ignorable_Code_Point}]/gu
+
+const CONFUSABLE_TO_LATIN: Record<string, string> = {
+  А: "A",
+  В: "B",
+  Е: "E",
+  Ѕ: "S",
+  І: "I",
+  Ј: "J",
+  К: "K",
+  М: "M",
+  Н: "H",
+  О: "O",
+  Р: "P",
+  С: "C",
+  Т: "T",
+  У: "Y",
+  Х: "X",
+  а: "a",
+  в: "b",
+  е: "e",
+  ѕ: "s",
+  і: "i",
+  ј: "j",
+  к: "k",
+  м: "m",
+  н: "h",
+  о: "o",
+  р: "p",
+  с: "c",
+  т: "t",
+  у: "y",
+  х: "x",
+  Α: "A",
+  Β: "B",
+  Ε: "E",
+  Ζ: "Z",
+  Η: "H",
+  Ι: "I",
+  Κ: "K",
+  Μ: "M",
+  Ν: "N",
+  Ο: "O",
+  Ρ: "P",
+  Τ: "T",
+  Υ: "Y",
+  Χ: "X",
+  α: "a",
+  β: "b",
+  ε: "e",
+  ζ: "z",
+  η: "n",
+  ι: "i",
+  κ: "k",
+  μ: "m",
+  ν: "v",
+  ο: "o",
+  ρ: "p",
+  τ: "t",
+  υ: "u",
+  χ: "x",
+}
+
+const CONFUSABLE_PATTERN = new RegExp(
+  `[${Object.keys(CONFUSABLE_TO_LATIN).join("")}]`,
+  "g",
+)
+
 export function normalizeForScan(input: string): string {
-  return input.toLowerCase().replace(/[^a-z0-9]/g, "")
+  return input
+    .normalize("NFKD")
+    .replace(COMBINING_AND_INVISIBLE, "")
+    .replace(CONFUSABLE_PATTERN, (char) => CONFUSABLE_TO_LATIN[char] ?? char)
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "")
 }
 
 export function reverseString(input: string): string {
-  return input.split("").reverse().join("")
+  return Array.from(input).reverse().join("")
 }
 
+const NEVER_MATCH_PATTERN = /(?!)/
+const MAX_KEYWORD_PATTERN_CACHE_SIZE = 512
 const keywordPatternCache = new Map<string, RegExp>()
 
 export function getKeywordPattern(keyword: string): RegExp {
   const normalizedKeyword = normalizeForScan(keyword)
+  if (!normalizedKeyword) {
+    return NEVER_MATCH_PATTERN
+  }
   const cached = keywordPatternCache.get(normalizedKeyword)
   if (cached) {
     return cached
@@ -109,6 +187,12 @@ export function getKeywordPattern(keyword: string): RegExp {
     normalizedKeyword.split("").join("[\\s_\\-.:/\\\\]*"),
     "i",
   )
+  if (keywordPatternCache.size >= MAX_KEYWORD_PATTERN_CACHE_SIZE) {
+    const oldest = keywordPatternCache.keys().next().value
+    if (oldest !== undefined) {
+      keywordPatternCache.delete(oldest)
+    }
+  }
   keywordPatternCache.set(normalizedKeyword, pattern)
   return pattern
 }
