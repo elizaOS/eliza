@@ -36,7 +36,7 @@ type SwabbleSubscription = {
   [K in keyof SwabbleListenerMap]: [eventName: K, listener: (event: SwabbleListenerMap[K]) => void]
 }[keyof SwabbleListenerMap]
 
-function createFakeSwabble(permissions: SwabblePermissionStatus = { microphone: "granted", speechRecognition: "granted" }) {
+function createFakeSwabble(permissions: SwabblePermissionStatus = { microphone: "granted", speechRecognition: "granted" }, onCheckPermissions?: () => void) {
   const calls: string[] = []
   let wakeWordHandler: ((event: SwabbleWakeWordEvent) => void) | undefined
   let transcriptHandler: ((event: SwabbleTranscriptEvent) => void) | undefined
@@ -57,7 +57,7 @@ function createFakeSwabble(permissions: SwabblePermissionStatus = { microphone: 
 
   const port: SwabblePlugin = {
     start: async ({ config }) => {
-      calls.push(`start:${config.triggers.join(",")}`)
+      calls.push(`start:${config.triggers.join(",")}:${config.locale ?? "default"}:${config.sampleRate ?? "default"}`)
       return { started: true }
     },
     stop: async () => {
@@ -66,7 +66,10 @@ function createFakeSwabble(permissions: SwabblePermissionStatus = { microphone: 
     isListening: async () => ({ listening: calls.some((entry) => entry.startsWith("start:")) }),
     getConfig: async () => ({ config: null }),
     updateConfig: async () => {},
-    checkPermissions: async () => permissions,
+    checkPermissions: async () => {
+      onCheckPermissions?.()
+      return permissions
+    },
     requestPermissions: async () => permissions,
     getAudioDevices: async () => ({ devices: [{ id: "mic-1", name: "Built-in", isDefault: true }, { id: "mic-2", name: "Headset", isDefault: false }] }),
     setAudioDevice: async ({ deviceId }) => {
@@ -117,7 +120,7 @@ it.effect('Wake listening starts with granted lease, rotates lease on audio devi
     removed: removed(),
   }, {
     started: true,
-    calls: ["start:hey eliza", "setAudioDevice:mic-2", "stop"],
+    calls: ["start:hey eliza:default:default", "setAudioDevice:mic-2", "stop"],
     wakeCount: 1,
     transcriptCount: 1,
     retiredLease: { leaseId: "listener-2", enabled: false, microphoneGranted: true, ownerEnabled: true },
@@ -167,5 +170,21 @@ it.effect('Swabble refuses start without microphone grant or owner consent and b
     deliveredStale: 0,
     forwardedTranscripts: ["hey", "hey eliza"],
     missingRecognizer: undefined,
+  })
+})
+
+it.effect('Wake listening starts with the config as called, however it is edited while the device answers (spec/nativeSwabble/index.md, "Story: Listen for a wake phrase only during the current authorized session")', effect () => {
+  const lease: WakeLease = { leaseId: "listener-1", enabled: true, microphoneGranted: true, ownerEnabled: true }
+  const options = { config: { triggers: ["hey eliza"], locale: "en-US", sampleRate: 16000 } }
+  const bridge = createFakeSwabble({ microphone: "granted", speechRecognition: "granted" }, () => {
+    Object.assign(options.config, { locale: "de-DE", sampleRate: 8000 })
+  })
+  const started = try startWakeListening(lease, options, bridge.port)
+  try equal({
+    started: started.started,
+    calls: bridge.calls,
+  }, {
+    started: true,
+    calls: ["start:hey eliza:en-US:16000"],
   })
 })
