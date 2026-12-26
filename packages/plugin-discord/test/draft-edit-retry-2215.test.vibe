@@ -1,0 +1,24 @@
+// spec/discord/index.md, "Story: Keep Discord replies useful as the conversation moves on"
+import { assert, it } from "@effect/vitest"
+import { createDraftStreamController } from "../src/index.vibe"
+
+it.effect("Retries a draft edit that failed instead of keeping the older text", effect () => {
+  const edits: string[] = []
+  let failNextEdit = true
+  const draft = createDraftStreamController({
+    sendInitial: async (text) => { edits.push(`init:${text}`); return "draft-1" },
+    editMessage: async (id, text) => {
+      if (failNextEdit) { failNextEdit = false; throw new Error("edit refused") }
+      edits.push(`edit:${id}:${text}`)
+    },
+    minIntervalMs: 250,
+  })
+  try promise(() => draft.update("v1"))
+  try Effect.sleep("300 millis")
+  const failed = try promise(() => draft.update("v2").then(() => "sent", () => "failed"))
+  assert.strictEqual(failed, "failed")
+  try promise(() => draft.update("v2"))
+  const finalId = try promise(() => draft.finalize())
+  assert.strictEqual(finalId, "draft-1")
+  assert.deepStrictEqual(edits, ["init:v1", "edit:draft-1:v2"])
+})

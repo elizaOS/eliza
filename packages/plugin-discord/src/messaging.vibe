@@ -742,16 +742,22 @@ export function createDraftStreamController(opts: {
       if (closed) return
       const clipped = truncateWellFormed(toWellFormedUnicode(text), MAX_MESSAGE_LENGTH)
       if (!clipped || clipped === latestText) return
+      const previous = latestText
       latestText = clipped
       const now = Date.now()
-      if (!messageId) {
-        messageId = await opts.sendInitial(clipped)
-        lastEditAt = now
-        return
-      }
-      if (now - lastEditAt >= minIntervalMs) {
-        await opts.editMessage(messageId, clipped)
-        lastEditAt = now
+      try {
+        if (!messageId) {
+          messageId = await opts.sendInitial(clipped)
+          lastEditAt = now
+          return
+        }
+        if (now - lastEditAt >= minIntervalMs) {
+          await opts.editMessage(messageId, clipped)
+          lastEditAt = now
+        }
+      } catch (error) {
+        latestText = previous
+        throw error
       }
     },
     async finalize(finalText?: string): Promise<string | undefined> {
@@ -759,10 +765,15 @@ export function createDraftStreamController(opts: {
       closed = true
       const text = truncateWellFormed(toWellFormedUnicode(finalText ?? latestText), MAX_MESSAGE_LENGTH)
       if (!text) return messageId
-      if (!messageId) {
-        messageId = await opts.sendInitial(text)
-      } else if (text !== latestText) {
-        await opts.editMessage(messageId, text)
+      try {
+        if (!messageId) {
+          messageId = await opts.sendInitial(text)
+        } else if (text !== latestText) {
+          await opts.editMessage(messageId, text)
+        }
+      } catch (error) {
+        closed = false
+        throw error
       }
       return messageId
     },
