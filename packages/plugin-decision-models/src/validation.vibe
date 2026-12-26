@@ -82,7 +82,7 @@ export effect function validateOriginUrl(rawUrl: string, provider: string) {
       retryable: false,
     })
   }
-  if (parsed.search !== "" || parsed.hash !== "") {
+  if (/[?#]/u.test(rawUrl)) {
     throw new DecisionModelFailed({
       provider,
       stage: "origin",
