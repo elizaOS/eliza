@@ -1,0 +1,15 @@
+// spec/os/android/reset.md, "The renderer hears only that nothing was reset"
+import { assert, it } from "@effect/vitest"
+import { DATA_RESET_UNCONFIRMED, reviewDataReset } from "../../src/bridges/reset.vibe"
+
+it.live("no reset sentence carrying line breaks or control characters is shown", () => effect {
+  const unavailable = { notice: "ShellUnavailable", message: DATA_RESET_UNCONFIRMED }
+
+  for (const message of ["Nothing was reset.\nReset complete.", "Nothing was reset.\tReset complete.", "Nothing was reset.\u0007"]) {
+    const result = try promise(() => reviewDataReset({ review: async () => ({ status: "cancelled", message }) }))
+    assert.deepStrictEqual(result, unavailable)
+  }
+
+  const cancelled = try promise(() => reviewDataReset({ review: async () => ({ status: "cancelled", message: "Nothing was reset." }) }))
+  assert.deepStrictEqual(cancelled, { notice: "NativeCancelled", message: "Nothing was reset." })
+})
