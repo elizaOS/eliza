@@ -18,7 +18,8 @@ export { clockAlertsPlugin }
 
 schema Delivery { notificationsEnabled: boolean; exact: boolean }
 schema Grant { notifications: "granted" | "denied" | "prompt" | "prompt-with-rationale" }
-schema Tap { token: Schema.NonEmptyString; kind: "alarm" | "timer"; remoteId: Schema.NonEmptyString }
+const TapName = Schema.String.check(Schema.isPattern(/^\S(?:[^\r\n]*\S)?$/))
+schema Tap { token: TapName; kind: "alarm" | "timer"; remoteId: TapName }
 
 effect function pendingTap(name: string, plugin: ClockAlertsPlugin) {
   const raw = try nativeCall(name, "pendingTap", () => plugin.pendingTap())
