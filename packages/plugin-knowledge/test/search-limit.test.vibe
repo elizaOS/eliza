@@ -1,0 +1,19 @@
+// spec/knowledge/index.md, "Access follows the document owner, the resolved sharing audience, and the document's removal state"
+import { assert, describe, it } from "@effect/vitest"
+import { KnowledgeService } from "../src/service.vibe"
+
+describe("Knowledge search limit", () => {
+  it("returns no more hits than a fractional limit names and defaults a NaN limit", async () => {
+    const service = new KnowledgeService()
+    for (let index = 0; index < 12; index += 1) {
+      await service.ingestDocument({
+        docId: `doc-${index}`,
+        ownerId: "owner-1",
+        title: `Consensus ${index}`,
+        content: `Distributed consensus note ${index}.`,
+      })
+    }
+    assert.strictEqual((await service.searchDocuments("owner-1", "consensus", { limit: 1.5 })).length, 1)
+    assert.strictEqual((await service.searchDocuments("owner-1", "consensus", { limit: Number.NaN })).length, 10)
+  })
+})
