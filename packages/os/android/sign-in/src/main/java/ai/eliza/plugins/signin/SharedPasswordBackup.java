@@ -84,7 +84,7 @@ public final class SharedPasswordBackup {
     CodeSignIn.Answer reply = post("/native/challenge", CodeSignIn.json(
       "approval", proof.body(), "googleChallenge", SignInPolicy.s256(verifier)), deviceCredential);
     JSONObject body = reply.body();
-    String id = body.optString("challengeId", "");
+    String id = challengeId(body);
     String nonce = body.optString("nonce", "");
     String audience = body.optString("serverClientId", "");
     long now = System.currentTimeMillis();
@@ -132,8 +132,8 @@ public final class SharedPasswordBackup {
       requireCurrent();
       JSONObject body = answer.body();
       if (!body.has("code") || !body.has("revision")) throw new IOException("Incomplete password backup approval");
-      Grant grant = new Grant(body.isNull("code") ? null : body.opt("code"), body.optString("scope", null),
-        body.optString("ownerId", null), body.opt("organizationId"),
+      Grant grant = new Grant(body.isNull("code") ? null : body.opt("code"), nullableString(body, "scope"),
+        nullableString(body, "ownerId"), body.opt("organizationId"),
         body.isNull("revision") ? null : body.opt("revision"), body.opt("present"));
       return PasswordBackupApproval.admit(endpoint, purpose, proof.state(), proof.verifier(), owner, grant, active);
     }
@@ -155,6 +155,16 @@ public final class SharedPasswordBackup {
 
   private static void requireActive(BooleanSupplier active) throws IOException {
     if (!active.getAsBoolean()) throw new IOException("Password backup account changed");
+  }
+
+  /** An explicit null challengeId is no challenge: empty, so begin() reports unavailable. */
+  static String challengeId(JSONObject body) {
+    return body.isNull("challengeId") ? "" : body.optString("challengeId", "");
+  }
+
+  /** An explicit null reads as absent (null), never the word null. */
+  static String nullableString(JSONObject body, String key) {
+    return body.isNull(key) ? null : body.optString(key, null);
   }
 
   private static String encode(String value) throws IOException {
