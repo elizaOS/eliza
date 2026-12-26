@@ -720,6 +720,10 @@ export effect function retrieveCharge(chargeId: string, call: StripeRead): Strip
   return try read(StripeCharge, { method: "GET", path: `/v1/charges/${id(chargeId)}`, params: [], timeout: call.timeout })
 }
 
+export function webhookSecretWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 export function verifiedWebhookTime(raw: string, header: string, secret: string, now: number): number | undefined {
   const fields = header.split(",").map((field) => {
     const at = field.indexOf("=")
@@ -727,7 +731,7 @@ export function verifiedWebhookTime(raw: string, header: string, secret: string,
   })
   const stamps = fields.filter(([name]) => name === "t").map(([, value]) => value)
   const stamp = stamps.length === 1 ? stamps[0] : undefined
-  if (stamp === undefined || !/^\d{1,12}$/.test(stamp) || secret === "" || Math.abs(now - Number(stamp) * 1000) > webhookTolerance) return undefined
+  if (stamp === undefined || !/^\d{1,12}$/.test(stamp) || !webhookSecretWritten(secret) || Math.abs(now - Number(stamp) * 1000) > webhookTolerance) return undefined
   const expected = signatureOf(secret, `${stamp}.${raw}`)
   return fields.filter(([name]) => name === "v1").reduce((matched, [, signature]) => sameText(signature, expected) || matched, false)
     ? Number(stamp) * 1000 : undefined
