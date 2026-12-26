@@ -266,8 +266,8 @@ it.live("Ask about a page even when it cannot be read privately: an empty review
   const leaked = try promise(() => outcome(() => pageQuestionReading(async () => ({ text: "Your verification code is 482913" }))))
   assert.strictEqual("failed" in leaked && typeof leaked.failed === "object" && leaked.failed !== null && "code" in leaked.failed ? leaked.failed.code : undefined, SENSITIVE_PAGE)
   assert.deepStrictEqual(
-    ["https://example.test/article", "https://accounts.google.com/x", "https://vault.bitwarden.com/", "https://example.test/login?next=1", "https://example.test/%E0%A4%A", "file:///notes", "https://example.test/designing-blogs"].map(sensitiveReadingUrl),
-    [false, true, true, true, true, true, false],
+    ["https://example.test/article", "https://accounts.google.com/x", "https://vault.bitwarden.com/", "https://example.test/login?next=1", "https://example.test/%E0%A4%A", "file:///notes", "https://example.test/designing-blogs", "https://example.test/sign_in", "https://example.test/log_in", "https://example.test/log_out", "https://example.test/sign-out", "https://example.test/sign_out", "https://example.test/signout"].map(sensitiveReadingUrl),
+    [false, true, true, true, true, true, false, true, true, true, true, true, true],
   )
   assert.deepStrictEqual(["Designing a blog in a dialog-inner layout", "Enter your signInCode", "Use 123456 to continue", "Order 12345 shipped"].map(sensitiveReadingText), [false, true, true, false])
 })
