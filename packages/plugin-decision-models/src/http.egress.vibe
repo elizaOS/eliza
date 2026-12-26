@@ -1,6 +1,7 @@
 // spec/core/models.md, "Admission checks the complete request without changing its source bytes"; spec/core/models.md, "An aborted active dispatch eventually settles as cancelled"
 // spec/core/settings.md, "A key declared secret never reads as text"; spec/core/settings.md, "A sealed key reaches its owner only through the owner's Schema"
 import { processEnv, readSecretSetting, resolveSetting, type IAgentRuntime, type SecretSettingInstance } from "@elizaos/core"
+import { readDecisionLabelWord } from "./identifier-words.vibe"
 import { DecisionModelFailed } from "./validation.vibe"
 
 export const cloudflareToken = { key: "CLOUDFLARE_API_TOKEN", aliases: ["CLOUDFLARE_AUTH_TOKEN"], secret: true, fromProcess: true } as const
@@ -17,11 +18,12 @@ export function decisionCredential(runtime: IAgentRuntime | undefined, setting: 
 }
 
 export function readRuntimeOrEnvString(runtime: IAgentRuntime | undefined, key: string): string {
-  return resolveSetting(runtime, key)?.trim() ?? ""
+  return readDecisionLabelWord(resolveSetting(runtime, key)) ?? ""
 }
 
 module node {
   import { Redacted } from "effect"
+  import { readDecisionIdentifierWord } from "./identifier-words.vibe"
   import { fetchWithConfidentialInference } from "@elizaos/core"
 
   export type DecisionFetch = typeof globalThis.fetch
@@ -36,6 +38,8 @@ module node {
     signal: AbortSignal | undefined,
     fetchFn: DecisionFetch | undefined,
   ): Promise<Response> {
+    const bearer = readDecisionIdentifierWord(Redacted.value(bearerToken), 8192)
+    if (bearer === undefined) throw new Error("Decision credential must be a clean identifier word")
     const timeoutSignal = AbortSignal.timeout(Math.trunc(timeoutMs))
     const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal
     const init: RequestInit = {
@@ -45,7 +49,7 @@ module node {
       headers: {
         "Content-Type": "application/json",
         ...extraHeaders,
-        Authorization: `Bearer ${Redacted.value(bearerToken).trim()}`,
+        Authorization: `Bearer ${bearer}`,
       },
       body,
     }

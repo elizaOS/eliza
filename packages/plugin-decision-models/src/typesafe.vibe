@@ -6,6 +6,7 @@ import {
   type IAgentRuntime,
 } from "@elizaos/core"
 import { decisionCredential, typeSafeKey, readRuntimeOrEnvString, requestDecision, type DecisionFetch } from "./http.egress.vibe"
+import { readDecisionIdentifierWord } from "./identifier-words.vibe"
 import {
   DEFAULT_DECISION_TIMEOUT_MS,
   DecisionModelFailed,
@@ -65,15 +66,18 @@ function attachMissingImageRefs(state: DecisionJsonValue, missingRefs: readonly 
 }
 
 export function createTypeSafeJevAdapter(options: TypeSafeJevAdapterOptions): DecisionModel {
-  const redactedKey = typeof options.apiKey === "string" ? Redacted.make(options.apiKey.trim()) : options.apiKey
+  const redactedKey = typeof options.apiKey === "string" ? Redacted.make(readDecisionIdentifierWord(options.apiKey, 8192) ?? "") : options.apiKey
   const rawBaseUrl = options.baseUrl ?? DEFAULT_TYPESAFE_BASE_URL
-  const defaultModel = (options.model ?? DEFAULT_TYPESAFE_JEV_MODEL).trim() || DEFAULT_TYPESAFE_JEV_MODEL
+  const rawDefaultModel = options.model
+  const defaultModel = rawDefaultModel === undefined || /^ *$/u.test(rawDefaultModel)
+    ? DEFAULT_TYPESAFE_JEV_MODEL
+    : readDecisionIdentifierWord(rawDefaultModel) ?? ""
   const allowBetaImages = options.allowBetaImages === true
   const allowLongContext = options.allowLongContext === true
   const defaultTimeoutMs = options.defaultTimeoutMs ?? DEFAULT_DECISION_TIMEOUT_MS
 
   const decideEffect = effect (params: DecisionParams): DecisionResult!DecisionModelFailed => {
-    if (typeof options.apiKey === "string" && options.apiKey.trim() === "") {
+    if (readDecisionIdentifierWord(Redacted.value(redactedKey), 8192) === undefined) {
       throw new DecisionModelFailed({
         provider: TYPESAFE_DECISION_PROVIDER,
         stage: "config",
@@ -84,7 +88,19 @@ export function createTypeSafeJevAdapter(options: TypeSafeJevAdapterOptions): De
     }
     const baseUrl = try validateOriginUrl(rawBaseUrl, TYPESAFE_DECISION_PROVIDER)
     try validateDecisionParams(params, TYPESAFE_DECISION_PROVIDER)
-    const modelName = (params.model ?? defaultModel).trim() || defaultModel
+    const rawModel = params.model
+    const modelName = rawModel === undefined || /^ *$/u.test(rawModel)
+      ? defaultModel
+      : readDecisionIdentifierWord(rawModel)
+    if (!modelName) {
+      throw new DecisionModelFailed({
+        provider: TYPESAFE_DECISION_PROVIDER,
+        stage: "validation",
+        status: 400,
+        detail: "TypeSafe Jev model must be a clean identifier word.",
+        retryable: false,
+      })
+    }
     const encodedImages = try encodeDecisionImages(params.images, TYPESAFE_DECISION_PROVIDER, MAX_CLEF2_IMAGES, MAX_CLEF2_IMAGE_BYTES)
 
     const extraHeaders: Record<string, string> = {}
@@ -121,8 +137,8 @@ export function createTypeSafeJevAdapter(options: TypeSafeJevAdapterOptions): De
           })
         }
         const format: "png" | "jpg" = img.mediaType === "image/png" ? "png" : "jpg"
-        const rawRef = img.refId?.trim()
-        const refId = rawRef && rawRef.length > 0 ? rawRef : `eliza-decision-img-${idx}`
+        const rawRef = img.refId
+        const refId = rawRef !== undefined && !/^ *$/u.test(rawRef) ? rawRef : `eliza-decision-img-${idx}`
         if (existingRefs.has(refId)) {
           throw new DecisionModelFailed({
             provider: TYPESAFE_DECISION_PROVIDER,

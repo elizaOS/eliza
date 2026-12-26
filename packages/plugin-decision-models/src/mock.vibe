@@ -17,6 +17,7 @@ import {
   validateDecisionParams,
   type DecisionJsonValue,
 } from "./validation.vibe"
+import { readDecisionIdentifierWord } from "./identifier-words.vibe"
 
 export const MOCK_DECISION_PROVIDER = "mock-decision-model"
 export const DEFAULT_MOCK_DECISION_MODEL = "mock-calibrated-v1"
@@ -147,8 +148,8 @@ function scoreRubric(stateTokens: ReadonlySet<string>, question: DecisionScoreQu
 }
 
 export function createCalibratedMockDecisionModel(options: CalibratedMockOptions = {}): DecisionModel {
-  const provider = options.provider ?? MOCK_DECISION_PROVIDER
-  const defaultModel = options.model ?? DEFAULT_MOCK_DECISION_MODEL
+  const provider = readDecisionIdentifierWord(options.provider) ?? MOCK_DECISION_PROVIDER
+  const defaultModel = readDecisionIdentifierWord(options.model) ?? DEFAULT_MOCK_DECISION_MODEL
   const temperature = options.temperature ?? 0.5
 
   const decideEffect = effect (params: DecisionParams): DecisionResult!DecisionModelFailed => {
@@ -183,7 +184,7 @@ export function createCalibratedMockDecisionModel(options: CalibratedMockOptions
     const imageTokens = encodedImages.length * 256
     return {
       provider,
-      model: params.model ?? defaultModel,
+      model: readDecisionIdentifierWord(params.model) ?? defaultModel,
       answers,
       usage: {
         inputTokens: Math.max(1, Math.ceil(serializedLen / 4) + imageTokens),

@@ -6,6 +6,7 @@ import {
   type IAgentRuntime,
 } from "@elizaos/core"
 import { decisionCredential, cloudflareToken, readRuntimeOrEnvString, requestDecision, type DecisionFetch } from "./http.egress.vibe"
+import { readDecisionIdentifierWord, readDecisionLabelWord } from "./identifier-words.vibe"
 import {
   DEFAULT_DECISION_TIMEOUT_MS,
   DecisionModelFailed,
@@ -82,14 +83,15 @@ effect function unwrapCloudflareEnvelope(parsed: unknown) {
 }
 
 export function createCloudflareClefAdapter(options: CloudflareClefAdapterOptions): DecisionModel {
-  const accountId = options.accountId.trim()
-  const redactedToken = typeof options.apiToken === "string" ? Redacted.make(options.apiToken.trim()) : options.apiToken
+  const accountId = readDecisionIdentifierWord(options.accountId) ?? ""
+  const redactedToken = typeof options.apiToken === "string" ? Redacted.make(readDecisionIdentifierWord(options.apiToken, 8192) ?? "") : options.apiToken
   const rawBaseUrl = options.baseUrl ?? DEFAULT_CLOUDFLARE_AI_BASE_URL
   const rawDefaultModel = options.model ?? DEFAULT_CLOUDFLARE_CLEF_MODEL
   const defaultTimeoutMs = options.defaultTimeoutMs ?? DEFAULT_DECISION_TIMEOUT_MS
-  const cleanedLabel = rawDefaultModel.trim().startsWith("@cf/cloudflare/")
-    ? rawDefaultModel.trim()
-    : `@cf/cloudflare/${rawDefaultModel.trim() || DEFAULT_CLOUDFLARE_CLEF_MODEL}`
+  const labelModel = readDecisionLabelWord(rawDefaultModel) ?? DEFAULT_CLOUDFLARE_CLEF_MODEL
+  const cleanedLabel = labelModel.startsWith("@cf/cloudflare/")
+    ? labelModel
+    : `@cf/cloudflare/${labelModel}`
 
   const decideEffect = effect (params: DecisionParams): DecisionResult!DecisionModelFailed => {
     if (accountId === "") {
@@ -101,7 +103,7 @@ export function createCloudflareClefAdapter(options: CloudflareClefAdapterOption
         retryable: false,
       })
     }
-    if (typeof options.apiToken === "string" && options.apiToken.trim() === "") {
+    if (readDecisionIdentifierWord(Redacted.value(redactedToken), 8192) === undefined) {
       throw new DecisionModelFailed({
         provider: CLOUDFLARE_DECISION_PROVIDER,
         stage: "config",
