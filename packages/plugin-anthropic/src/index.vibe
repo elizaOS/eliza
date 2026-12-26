@@ -549,9 +549,12 @@ effect function validateToolCallsEffect(
   tools: readonly NormalizedAnthropicTool[] | undefined,
 ): ToolCall[]!AnthropicFailed {
   const validatorByName = new Map<string, NormalizedAnthropicTool["validate"]>()
+  const knownToolNames = new Set<string>()
   for (const tool of tools ?? []) {
+    knownToolNames.add(tool.name)
     if (tool.validate) validatorByName.set(tool.name, tool.validate)
   }
+  const seenToolCallIds = new Set<string>()
   const calls: ToolCall[] = []
   for (const part of content) {
     if (part.type !== "tool_use") continue
@@ -559,6 +562,19 @@ effect function validateToolCallsEffect(
       throw new AnthropicFailed({
         reason: "Provider tool call requires an id and name",
         cause: new TypeError("Provider tool call requires an id and name"),
+      })
+    }
+    if (seenToolCallIds.has(part.id)) {
+      throw new AnthropicFailed({
+        reason: "Provider returned a duplicate tool call id",
+        cause: new TypeError("Provider returned a duplicate tool call id"),
+      })
+    }
+    seenToolCallIds.add(part.id)
+    if (!knownToolNames.has(part.name)) {
+      throw new AnthropicFailed({
+        reason: "Provider returned a tool call for a tool that was not offered",
+        cause: new TypeError("Provider returned a tool call for a tool that was not offered"),
       })
     }
     const input = part.input

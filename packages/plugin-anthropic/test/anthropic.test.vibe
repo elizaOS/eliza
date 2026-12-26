@@ -390,6 +390,53 @@ describe('Anthropic prompt-cache breakpoints and telemetry (spec/anthropic/index
   })
 })
 
+describe('Anthropic provider tool-call identity (spec/anthropic/index.md, "Story: Ask an Anthropic model for a complete response")', () => {
+  it('refuses duplicate tool call ids and tool calls for tools that were not offered', async () => {
+    let replyContent: unknown[] = []
+    const server = await startAnthropicServer((_captured, _req, res) => {
+      res.writeHead(200, { "content-type": "application/json" })
+      res.end(JSON.stringify({
+        content: replyContent,
+        stop_reason: "tool_use",
+        usage: { input_tokens: 10, output_tokens: 5 },
+      }))
+    })
+    const tools = [
+      { name: "SHELL", description: "Run shell.", parameters: { type: "object", properties: { command: { type: "string" } } } },
+    ]
+    try {
+      replyContent = [
+        { type: "tool_use", id: "toolu_dup", name: "SHELL", input: { command: "ls" } },
+        { type: "tool_use", id: "toolu_dup", name: "SHELL", input: { command: "pwd" } },
+      ]
+      const duplicate = await handleTextLarge(makeRuntime(server.baseUrl), {
+        prompt: "List workspace files.",
+        tools,
+      }).then(() => undefined, (error: unknown) => error)
+      assert.match(String((duplicate as Error | undefined)?.message ?? duplicate), /duplicate tool call id/)
+
+      replyContent = [
+        { type: "tool_use", id: "toolu_unknown", name: "DELETE_EVERYTHING", input: {} },
+      ]
+      const unknown = await handleTextLarge(makeRuntime(server.baseUrl), {
+        prompt: "List workspace files.",
+        tools,
+      }).then(() => undefined, (error: unknown) => error)
+      assert.match(String((unknown as Error | undefined)?.message ?? unknown), /tool that was not offered/)
+
+      replyContent = [
+        { type: "tool_use", id: "toolu_no_tools", name: "SHELL", input: { command: "ls" } },
+      ]
+      const unoffered = await handleTextLarge(makeRuntime(server.baseUrl), {
+        prompt: "List workspace files.",
+      }).then(() => undefined, (error: unknown) => error)
+      assert.match(String((unoffered as Error | undefined)?.message ?? unoffered), /tool that was not offered/)
+    } finally {
+      await server.close()
+    }
+  })
+})
+
 describe('Anthropic model tiers, output caps, thinking/effort, and sampling (spec/anthropic/index.md, "Transport must support the request and keeps the requested output budget"; spec/anthropic/index.md, "Temperature and nucleus sampling are mutually exclusive")', () => {
   it('Completes a long CLI stream before reading its duplicated text and terminal usage (spec/anthropic/index.md, "Story: Ask an Anthropic model for a complete response"; spec/anthropic/index.md, "Completion follows the provider terminal reason")', async () => {
     await withClaudeFixture(async () => {
