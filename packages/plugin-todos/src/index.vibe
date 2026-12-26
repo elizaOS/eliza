@@ -54,7 +54,7 @@ function toViewRows(ownerId: string, state: Todos): TodoViewRow[] {
 
 export function renderTodos(todos: readonly Todo[], includeClosed: boolean): string {
   const shown = todos.filter((todo) => includeClosed || todo.todoStatus === "TodoPending" || todo.todoStatus === "TodoInProgress")
-  return shown.length === 0 ? "" : ["# Current todos", ...shown.map((todo) => `- ${statusMarks[todo.todoStatus]} ${todo.content} (t-${todo.todoId})`)].join("\n")
+  return shown.length === 0 ? "" : ["# Current todos", ...shown.map((todo) => `- ${statusMarks[todo.todoStatus]} ${todo.content.replace(/\s+/gu, " ").trim()} (t-${todo.todoId})`)].join("\n")
 }
 
 const loosePunctuation = /(?<![\p{L}\p{N}])#|#(?=[\p{L}\p{N}])|(?!#)\p{P}/gu
