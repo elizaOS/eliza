@@ -39,17 +39,27 @@ export function calendarCapabilities(offered: readonly string[]): string[] {
 
 const spoken = (at: string, zone: string) => {
   const ms = Date.parse(at)
-  return Number.isFinite(ms) ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", timeZone: zone }).format(ms) : at
+  if (!Number.isFinite(ms)) return at
+  try {
+    return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", timeZone: zone }).format(ms)
+  } catch {
+    return at
+  }
 }
 
 export function checkTime(value: string, timeZone: string): string {
   const at = new Date(value)
-  return new Intl.DateTimeFormat("en-US", {
-    timeZone, year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit",
-    ...(at.getUTCSeconds() !== 0 || at.getUTCMilliseconds() !== 0 ? { second: "2-digit" as const } : {}),
-    ...(at.getUTCMilliseconds() !== 0 ? { fractionalSecondDigits: 3 as const } : {}),
-    timeZoneName: "short",
-  }).format(at)
+  if (!Number.isFinite(at.getTime())) return value
+  try {
+    return new Intl.DateTimeFormat("en-US", {
+      timeZone, year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit",
+      ...(at.getUTCSeconds() !== 0 || at.getUTCMilliseconds() !== 0 ? { second: "2-digit" as const } : {}),
+      ...(at.getUTCMilliseconds() !== 0 ? { fractionalSecondDigits: 3 as const } : {}),
+      timeZoneName: "short",
+    }).format(at)
+  } catch {
+    return value
+  }
 }
 
 function detailOf(fields: ReviewedFields, where: "phone" | "chosen" | "open"): string {
