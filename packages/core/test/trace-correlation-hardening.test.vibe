@@ -1,0 +1,36 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { resolveTraceCorrelationFromEnv, TRACE_ENV } from "../src/runtime/trace-correlation.vibe"
+
+it("freezes TRACE_ENV, guards null/non-string env values, preserves inherited/getter env values, and returns a mutable Partial<TraceCorrelation>", () => {
+  assert.strictEqual(Object.isFrozen(TRACE_ENV), true)
+
+  assert.deepStrictEqual(resolveTraceCorrelationFromEnv(null as unknown as NodeJS.ProcessEnv), {})
+
+  const baseEnv = {
+    [TRACE_ENV.TRACE_ID]: "  inherited-trace  ",
+    [TRACE_ENV.TASK_ID]: "inherited-task",
+  }
+  const derivedEnv = Object.create(baseEnv) as NodeJS.ProcessEnv
+  derivedEnv[TRACE_ENV.SESSION_ID] = "  sess-override  "
+  assert.deepStrictEqual(resolveTraceCorrelationFromEnv(derivedEnv), {
+    traceId: "inherited-trace",
+    taskId: "inherited-task",
+    sessionId: "sess-override",
+  })
+
+  const mixed = {
+    get [TRACE_ENV.TRACE_ID]() {
+      return "  lazy-trace  "
+    },
+    [TRACE_ENV.TASK_ID]: 12345,
+    [TRACE_ENV.SESSION_ID]: "  sess-42  ",
+    [TRACE_ENV.PARENT_STEP_ID]: "   ",
+  } as unknown as NodeJS.ProcessEnv
+
+  const result = resolveTraceCorrelationFromEnv(mixed)
+  assert.deepStrictEqual(result, { traceId: "lazy-trace", sessionId: "sess-42" })
+  assert.strictEqual(Object.isFrozen(result), false)
+  result.taskId = "default-task"
+  assert.strictEqual(result.taskId, "default-task")
+})

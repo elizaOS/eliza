@@ -17,20 +17,35 @@ export interface TraceCorrelation {
   childTrajectoryId?: string
 }
 
-export const TRACE_ENV = {
+export const TRACE_ENV = Object.freeze({
   TRACE_ID: "ELIZA_TRACE_ID",
   TASK_ID: "ELIZA_TASK_ID",
   SESSION_ID: "ORCHESTRATOR_SESSION_ID",
   PARENT_STEP_ID: "ELIZA_PARENT_TRAJECTORY_STEP_ID",
-} as const
+} as const)
+
+function readTrimmedString(env: unknown, key: string): string | undefined {
+  if (!env || typeof env !== "object") return undefined
+  let value: unknown
+  try {
+    value = (env as Record<string, unknown>)[key]
+  } catch {
+    return undefined
+  }
+  if (typeof value !== "string") {
+    return undefined
+  }
+  const trimmed = value.trim()
+  return trimmed.length > 0 ? trimmed : undefined
+}
 
 export function resolveTraceCorrelationFromEnv(
   env: NodeJS.ProcessEnv = processEnv(),
 ): Partial<TraceCorrelation> {
-  const traceId = env[TRACE_ENV.TRACE_ID]?.trim()
-  const taskId = env[TRACE_ENV.TASK_ID]?.trim()
-  const sessionId = env[TRACE_ENV.SESSION_ID]?.trim()
-  const parentStepId = env[TRACE_ENV.PARENT_STEP_ID]?.trim()
+  const traceId = readTrimmedString(env, TRACE_ENV.TRACE_ID)
+  const taskId = readTrimmedString(env, TRACE_ENV.TASK_ID)
+  const sessionId = readTrimmedString(env, TRACE_ENV.SESSION_ID)
+  const parentStepId = readTrimmedString(env, TRACE_ENV.PARENT_STEP_ID)
   return {
     ...(traceId && { traceId }),
     ...(taskId && { taskId }),
