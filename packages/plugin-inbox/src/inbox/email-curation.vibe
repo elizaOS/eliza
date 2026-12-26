@@ -310,10 +310,11 @@ export function curateEmailCandidates(input: EmailCurationInput): EmailCurationO
       quote: string,
       semantic: boolean,
     ) => {
+      const quoted = quote.slice(0, 140)
       const citation: EmailCurationCitation = {
         id: `${candidate.id}:${kind}:${citations.length + 1}`,
         candidateId: candidate.id,
-        span: { source, start: 0, end: quote.length, quote: quote.slice(0, 140) },
+        span: { source, start: 0, end: quoted.length, quote: quoted },
       }
       citations.push(citation)
       evidence.push({ kind, effect, strength, label, detail, citations: [citation], semantic })

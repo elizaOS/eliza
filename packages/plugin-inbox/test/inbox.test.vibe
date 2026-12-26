@@ -1300,6 +1300,12 @@ it.effect(`Curate emails deterministically with VIP protection and prompt-inject
   assert.equal(ceoDecision?.action, "review")
   assert.include(ceoDecision?.blockedActions ?? [], "delete")
   assert.isAbove(service.curate(messages).decisions.length, 0)
+  const longLabel = curateEmailCandidates({
+    candidates: [{ id: "long-label", from: "Deals <deals@shop.test>", fromEmail: "deals@shop.test", subject: "Sale", snippet: "50% off", bodyText: "50% off", labels: ["IMPORTANT", "X".repeat(200)] }],
+  })
+  const labelCitation = longLabel.decisions[0]?.citations.find((citation) => citation.span.source === "metadata")
+  assert.equal(labelCitation?.span.quote.length, 140)
+  assert.equal(labelCitation?.span.end, labelCitation?.span.quote.length)
 })
 
 it.effect(`Enforce RFC 8058 unsubscribe method selection, explicit owner authorization, and SSRF guards (${story.unsubscribe})`, effect () => {
