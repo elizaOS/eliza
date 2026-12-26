@@ -49,9 +49,14 @@ function deepMergeConfig(
 export function loadInboxTriageConfig(
   runtime?: Pick<IAgentRuntime, "getSetting">,
 ): InboxTriageConfig {
-  const raw = typeof runtime?.getSetting === "function"
-    ? runtime.getSetting(INBOX_TRIAGE_CONFIG_SETTING)
-    : null
+  let raw: unknown = null
+  try {
+    raw = typeof runtime?.getSetting === "function"
+      ? runtime.getSetting(INBOX_TRIAGE_CONFIG_SETTING)
+      : null
+  } catch {
+    raw = null
+  }
   if (typeof raw === "string" && raw.trim().length > 0) {
     try {
       const parsed = JSON.parse(raw) as Partial<InboxTriageConfig>
