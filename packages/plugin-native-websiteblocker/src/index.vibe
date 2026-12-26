@@ -172,7 +172,11 @@ export effect function stopBlock(port: WebsiteBlockerPlugin = WebsiteBlocker) {
   if (!status.available || (status.active && !status.canUnblockEarly)) {
     throw new WebsiteBlockSelectionRefused()
   }
-  return try nativeReply("ElizaWebsiteBlocker", "stopBlock", StopBlockResult, () => port.stopBlock())
+  const reply = try nativeReply("ElizaWebsiteBlocker", "stopBlock", StopBlockResult, () => port.stopBlock())
+  if ((reply.success && reply.status.active) || (!reply.success && reply.error.trim() === "")) {
+    throw new WebsiteBlockSelectionRefused()
+  }
+  return reply
 }
 
 export effect function blockWebsite(domain: string, port: WebsiteBlockerPlugin = WebsiteBlocker) {

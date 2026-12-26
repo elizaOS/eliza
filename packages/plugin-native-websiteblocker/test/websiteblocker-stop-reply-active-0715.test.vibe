@@ -1,0 +1,65 @@
+import { assert, it } from "@effect/vitest"
+import {
+  WebsiteBlockSelectionRefused,
+  stopBlock,
+  type WebsiteBlockerPlugin,
+  type WebsiteBlockerStatus,
+} from "../src/index.vibe"
+
+function makeStatus(overrides: Partial<WebsiteBlockerStatus> = {}): WebsiteBlockerStatus {
+  return {
+    status: "active",
+    available: true,
+    active: true,
+    hostsFilePath: null,
+    endsAt: null,
+    websites: [],
+    requestedWebsites: [],
+    blockedWebsites: [],
+    allowedWebsites: [],
+    matchMode: "subdomain",
+    canUnblockEarly: true,
+    requiresElevation: false,
+    engine: "vpn-dns",
+    platform: "android",
+    supportsElevationPrompt: false,
+    elevationPromptMethod: "vpn-consent",
+    permissionStatus: "granted",
+    ...overrides,
+  }
+}
+
+it.effect("a stopped block the native reply still shows active is refused", effect () => {
+  const status = makeStatus({ websites: ["example.com"], blockedWebsites: ["example.com"] })
+  let reply: unknown = {
+    success: true,
+    removed: false,
+    status: { active: true, endsAt: null, websites: ["example.com"], canUnblockEarly: true, requiresElevation: false },
+  }
+  const port = {
+    getStatus: async () => status,
+    stopBlock: async () => reply,
+  } as unknown as WebsiteBlockerPlugin
+
+  const stillActive = stopBlock(port) catch (error) =>
+    error instanceof WebsiteBlockSelectionRefused ? "refused" : "other"
+  assert.strictEqual(stillActive, "refused")
+
+  reply = { success: false, error: "   " }
+  const blankFailure = stopBlock(port) catch (error) =>
+    error instanceof WebsiteBlockSelectionRefused ? "refused" : "other"
+  assert.strictEqual(blankFailure, "refused")
+
+  reply = { success: false, error: "Elevation denied" }
+  const failed = try stopBlock(port)
+  assert.strictEqual(failed.success, false)
+
+  reply = {
+    success: true,
+    removed: true,
+    status: { active: false, endsAt: null, websites: [], canUnblockEarly: true, requiresElevation: false },
+  }
+  const stopped = try stopBlock(port)
+  assert.strictEqual(stopped.success, true)
+  if (stopped.success) assert.strictEqual(stopped.status.active, false)
+})
