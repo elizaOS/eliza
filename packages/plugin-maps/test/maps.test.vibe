@@ -9,7 +9,7 @@ import {
   appendMapsCard, recognizedMapsCards, withoutMapsCards, cloudMaps, viewportAttribution, type CloudMapsBasemap, type MapsCloud, MapsFailure, type MapsProvider, type Place, type ProviderConfig, type Route, backgroundNavigation, deviceMapsNavigation, RelayUnavailable, withMapsNavigationRelay, type ActiveGuidance, type MapsNavigationSurface, type NavigationSnapshot, advanceStep, GuidanceSpeechStopped, navigationVoice, nativeMapsLocation, type NativeFix, type Position, usableNavigationFix, mapsObservation, routeProgress, savedPlaces,
 } from "@elizaos/plugin-maps-client"
 import { mapsModule, mapsPlugin } from "../src/index.vibe"
-import { addressArea, createMapsPlugin, phonePositionProvider } from "../src/plugin.vibe"
+import { addressArea, createMapsPlugin, orderAround, phonePositionProvider } from "../src/plugin.vibe"
 import { mapsNavigationRelay, type MapsDeviceNavigation } from "../src/relay.vibe"
 import { AgentSavedPlace, type AgentSavedPlaceStore } from "../src/saves.vibe"
 import { mapsService, type MapsCloudLink } from "../src/service.vibe"
@@ -1669,4 +1669,51 @@ it.live(`Hear Maps answer in its own words and isolate navigation relays per run
     rerouteDisconnected: [false, "MAPS_DEVICE_UNAVAILABLE"],
     isolated: [200, 409],
   }))
+})
+
+it.effect('Places found around a point are listed nearest first, and equally near places keep one order however Cloud listed them (spec/maps/routing.md, "Places found around a point are listed nearest first with how far each is")', effect () => {
+  const site = { latitude: 37.7955, longitude: -122.3937 }
+  const place = (providerId: string, id: string, name: string, coordinate: { readonly latitude: number; readonly longitude: number }, address?: string): Place => ({
+    providerId, id, name, coordinate, attribution: "Google", fetchedAt: 1, ...(address === undefined ? {} : { address }),
+  })
+  const tied = [
+    place("google", "c-cafe", "Cafe", site),
+    place("google", "a-bakery", "Bakery", site),
+    place("apple", "z-market", "Market", site),
+  ]
+  const permutations = [
+    tied, [tied[0]!, tied[2]!, tied[1]!], [tied[1]!, tied[0]!, tied[2]!],
+    [tied[1]!, tied[2]!, tied[0]!], [tied[2]!, tied[0]!, tied[1]!], [tied[2]!, tied[1]!, tied[0]!],
+  ]
+  const ids = (places: readonly Place[]) => places.map((found) => `${found.providerId}:${found.id}`)
+  const nearer = place("google", "z-nearer", "Nearer", { latitude: site.latitude + 0.001, longitude: site.longitude })
+  const farther = place("apple", "a-farther", "Farther", { latitude: site.latitude + 0.01, longitude: site.longitude })
+  try Effect.try(() => assert.deepStrictEqual({
+    tiedOrders: permutations.map((listed) => ids(orderAround(listed, site))),
+    listedFive: permutations.map((listed) => ids(orderAround([...listed, nearer, farther, place("google", "d-deli", "Deli", site)], site)).slice(0, 5)),
+    distanceWins: ids(orderAround([farther, nearer], site)),
+    nameBreaksIdTie: ids(orderAround([place("google", "same", "Zebra", site), place("google", "same", "Apple", site)], site)),
+    addressBreaksNameTie: orderAround([
+      place("google", "same", "Shop", site, "2 Main St"), place("google", "same", "Shop", site, "1 Main St"), place("google", "same", "Shop", site),
+    ], site).map((found) => found.address),
+    coordinateBreaksAddressTie: orderAround([
+      place("google", "same", "Shop", { latitude: site.latitude, longitude: site.longitude + 0.001 }),
+      place("google", "same", "Shop", { latitude: site.latitude, longitude: site.longitude - 0.001 }),
+    ], site).map((found) => found.coordinate.longitude),
+    cloudOrderKept: ids(orderAround(tied, undefined)),
+    empty: orderAround([], site),
+  }, {
+    tiedOrders: Array.from({ length: 6 }, () => ["apple:z-market", "google:a-bakery", "google:c-cafe"]),
+    listedFive: Array.from({ length: 6 }, () => ["apple:z-market", "google:a-bakery", "google:c-cafe", "google:d-deli", "google:z-nearer"]),
+    distanceWins: ["google:z-nearer", "apple:a-farther"],
+    nameBreaksIdTie: ["google:same", "google:same"],
+    addressBreaksNameTie: [undefined, "1 Main St", "2 Main St"],
+    coordinateBreaksAddressTie: [site.longitude - 0.001, site.longitude + 0.001],
+    cloudOrderKept: ["google:c-cafe", "google:a-bakery", "apple:z-market"],
+    empty: [],
+  }))
+  try Effect.try(() => assert.deepStrictEqual(
+    orderAround([place("google", "same", "Zebra", site), place("google", "same", "Apple", site)], site).map((found) => found.name),
+    ["Apple", "Zebra"],
+  ))
 })
