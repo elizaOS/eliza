@@ -106,18 +106,22 @@ schema Preview {
   hasFlash: boolean
   flash: "on" | "off"
 }
-schema Photo {
-  base64?: string
-  thumbnail?: string
-  format: string
-  width: number
-  height: number
-  path?: string
-  libraryId?: string
-  exif?: Record<string, string | number>
-}
-schema Video { path: string; duration: number; width: number; height: number; fileSize: number; mimeType: string }
-schema RecordingState { isRecording: boolean; duration: number; fileSize: number }
+const NamedText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
+const PositivePixels = Schema.Number.check(Schema.makeFilter((value: number) => Number.isSafeInteger(value) && value > 0))
+const PositiveMeasure = Schema.Number.check(Schema.makeFilter((value: number) => Number.isFinite(value) && value > 0))
+const NonNegativeMeasure = Schema.Number.check(Schema.makeFilter((value: number) => Number.isFinite(value) && value >= 0))
+const Photo = Schema.Struct({
+  base64: Schema.optionalKey(Schema.String),
+  thumbnail: Schema.optionalKey(Schema.String),
+  format: NamedText,
+  width: PositivePixels,
+  height: PositivePixels,
+  path: Schema.optionalKey(NamedText),
+  libraryId: Schema.optionalKey(NamedText),
+  exif: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number]))),
+})
+const Video = Schema.Struct({ path: NamedText, duration: PositiveMeasure, width: PositivePixels, height: PositivePixels, fileSize: PositiveMeasure, mimeType: NamedText })
+const RecordingState = Schema.Struct({ isRecording: Schema.Boolean, duration: NonNegativeMeasure, fileSize: NonNegativeMeasure })
 schema Settings {
   settings: {
     flash: "auto" | "on" | "off" | "torch"
