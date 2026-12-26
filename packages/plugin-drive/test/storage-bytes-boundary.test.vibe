@@ -1,0 +1,11 @@
+// spec/drive/index.md, "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval"
+import { assert, it } from "@effect/vitest"
+import { formatStorageBytes } from "../src/agent/safety.vibe"
+
+it('a storage size just under a unit boundary does not read as 1024 of the smaller unit (spec/drive/index.md, "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval")', () => {
+  assert.strictEqual(formatStorageBytes(1024 * 1024 - 1), "1.0 MB")
+  assert.strictEqual(formatStorageBytes(1024 * 1024 * 1024 - 1), "1.00 GB")
+  assert.strictEqual(formatStorageBytes(1536), "1.5 KB")
+  assert.strictEqual(formatStorageBytes(512), "512 B")
+  assert.strictEqual(formatStorageBytes(Number.NaN), "unknown")
+})
