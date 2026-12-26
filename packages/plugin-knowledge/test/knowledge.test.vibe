@@ -151,6 +151,14 @@ describe("Document lifecycle, audience enforcement, and runtime KnowledgeStore L
     const unauthorizedPin = try exit(knowledgeService.pinDocumentEffect("viewer-2", "doc-indexing", true))
     try Effect.try(() => assert.strictEqual(Exit.isFailure(unauthorizedPin), true))
 
+    const beforeUnpin = try knowledgeService.getLifecycleEffect("doc-indexing")
+    const ownerUnpinned = try knowledgeService.pinDocumentEffect("owner-1", "doc-indexing", false)
+    try Effect.try(() => {
+      assert.strictEqual(ownerUnpinned.lifecycle.pinned, false)
+      assert.strictEqual(ownerUnpinned.lifecycle.revision, beforeUnpin.revision)
+      assert.strictEqual(ownerUnpinned.accepted, undefined)
+    })
+
     try knowledgeService.shareDocumentEffect("owner-1", "doc-indexing", "SharedDocument", ["viewer-2"])
     const sharedHits = try knowledgeService.searchDocumentsEffect("viewer-2", "consensus")
     const outsiderHits = try knowledgeService.searchDocumentsEffect("outsider-3", "consensus")
@@ -176,6 +184,16 @@ describe("Document lifecycle, audience enforcement, and runtime KnowledgeStore L
       const ownerDocs = try listDocuments("owner-1", false)
       try Effect.try(() => assert.strictEqual(ownerDocs.length, 1))
     }
+
+    const beforeRepin = try knowledgeService.getLifecycleEffect("doc-indexing")
+    const ownerRepinned = try knowledgeService.pinDocumentEffect("owner-1", "doc-indexing", true)
+    const viewerUnpin = try exit(knowledgeService.pinDocumentEffect("viewer-2", "doc-indexing", true))
+    try Effect.try(() => {
+      assert.strictEqual(ownerRepinned.lifecycle.pinned, true)
+      assert.strictEqual(ownerRepinned.lifecycle.revision, beforeRepin.revision)
+      assert.strictEqual(ownerRepinned.accepted, undefined)
+      assert.strictEqual(Exit.isFailure(viewerUnpin), true)
+    })
 
     const failedDoc = try knowledgeService.ingestDocumentEffect({
       docId: "doc-empty",

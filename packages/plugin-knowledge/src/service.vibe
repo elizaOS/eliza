@@ -111,6 +111,13 @@ export interface KnowledgeStepResult<E extends Event = Event> {
   readonly accepted: Proven<KnowledgeLifecycle, "knowledge", E>
 }
 
+export interface KnowledgePinResult {
+  readonly docId: string
+  readonly doc: KnowledgeDocument
+  readonly lifecycle: KnowledgeLifecycle
+  readonly accepted: Proven<KnowledgeLifecycle, "knowledge", Extract<Event, { readonly type: "setPinned" }>> | undefined
+}
+
 schema DocumentIndex = {
   readonly ids: readonly string[]
 }
@@ -362,8 +369,12 @@ export class KnowledgeService extends Service {
   effect pinDocumentEffect(actorId: string, docId: string, pinned: boolean) {
     return try this.serial(effect {
       const machine = try this.machineFor(docId)
+      const current = try machine.get()
+      if (current.created && documentManageable(current.doc, actorId) && current.pinned === pinned) {
+        return { docId, doc: current.doc, lifecycle: current, accepted: undefined } satisfies KnowledgePinResult
+      }
       const accepted = try machine.send({ type: "setPinned", actor: actorId, pinned })
-      return { docId, doc: accepted.doc, lifecycle: accepted, accepted } satisfies KnowledgeStepResult<Extract<Event, { readonly type: "setPinned" }>>
+      return { docId, doc: accepted.doc, lifecycle: accepted, accepted } satisfies KnowledgePinResult
     })
   }
 
