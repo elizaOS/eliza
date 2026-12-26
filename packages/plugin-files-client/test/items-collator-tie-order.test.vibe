@@ -1,0 +1,64 @@
+// spec/files/screen/index.md, "Folders come before files in every sort: by name in the phone's order of names, by date the newest first, by size the largest first; choosing the sort again turns the order within the folders and within the files"
+import { assert, it } from "@effect/vitest"
+import { compareFileNames } from "../src/screen/items.vibe"
+
+function permutations<T>(rows: T[]): T[][] {
+  if (rows.length <= 1) return [rows]
+  return rows.flatMap((one, at) =>
+    permutations([...rows.slice(0, at), ...rows.slice(at + 1)]).map((rest) => [one, ...rest]))
+}
+
+// Distinct names the default collator cannot tell apart: ignorable
+// characters, composed vs decomposed accents, Ohm sign vs Omega.
+const tied = [
+  "ab.txt",
+  "a\u00adb.txt",
+  "a\u2060b.txt",
+  "a\ufe0fb.txt",
+  "Caf\u00e9.pdf",
+  "Cafe\u0301.pdf",
+  "\u03a9.txt",
+  "\u2126.txt",
+]
+const tiedOrder = [
+  "ab.txt",
+  "a\u00adb.txt",
+  "a\u2060b.txt",
+  "a\ufe0fb.txt",
+  "Cafe\u0301.pdf",
+  "Caf\u00e9.pdf",
+  "\u03a9.txt",
+  "\u2126.txt",
+].join("|")
+
+it("orders collator-equal names the same however the host lists them", () => {
+  for (const listing of permutations(tied)) {
+    assert.strictEqual([...listing].sort(compareFileNames).join("|"), tiedOrder)
+  }
+})
+
+it("puts exactly one of two collator-equal names before the other", () => {
+  for (const [first, second] of [[0, 1], [0, 2], [0, 3], [1, 2], [4, 5], [6, 7]] as const) {
+    assert.notStrictEqual(compareFileNames(tied[first], tied[second]), 0)
+    assert.strictEqual(
+      Math.sign(compareFileNames(tied[first], tied[second])),
+      -Math.sign(compareFileNames(tied[second], tied[first])),
+    )
+  }
+})
+
+it("keeps the collator's order wherever the collator itself decides", () => {
+  const collator = new Intl.Collator()
+  const sample = ["apple.txt", "Banana.txt", "report.pdf", "r\u00e9port.pdf", "Report.pdf",
+    "a-b.txt", "ab.txt", "zebra.txt", "\u00c5ngstr\u00f6m.txt", "notes.md"]
+  for (const first of sample) {
+    for (const second of sample) {
+      if (collator.compare(first, second) !== 0) {
+        assert.strictEqual(Math.sign(compareFileNames(first, second)), Math.sign(collator.compare(first, second)))
+      }
+    }
+  }
+  assert.strictEqual(compareFileNames("same.txt", "same.txt"), 0)
+  assert.deepEqual(["zebra.txt", "apple.txt", "mango.txt"].sort(compareFileNames),
+    ["apple.txt", "mango.txt", "zebra.txt"])
+})
