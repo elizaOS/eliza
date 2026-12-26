@@ -505,6 +505,9 @@ it('Android loopback Signal bridge adapter honors safety events before chat load
     const awaitingOwner = await send("awaiting owner")
     await api.respondRequest(chat, "accept", signal)
     const accepted = await send("approved")
+    bridge.state.requestState = "PendingRequest"
+    await refresh()
+    const stillAccepted = await send("still approved")
     bridge.state.requestState = "Blocked"
     await refresh()
     const blocked = await send("blocked")
@@ -512,7 +515,7 @@ it('Android loopback Signal bridge adapter honors safety events before chat load
       cold, restored, safety: rotated.chats[0]?.safetyState, staleVerification, changedNumber, requests: pending.requests,
       missingDigits, blockedAfterMissingDigits, incompleteList, missingId, unknownState,
       incomplete, unconfirmed, unavailable, unavailableCreation, unavailableSend, incoming: incoming.requestState,
-      request, awaitingOwner, accepted, blocked, readUpTo: unread.readUpTo,
+      request, awaitingOwner, accepted, stillAccepted, blocked, readUpTo: unread.readUpTo,
       receipts: bridge.requests.filter((r) => r.path === "/read").length,
       sent: bridge.requests.filter((r) => r.path === "/send").map((r) => r.body?.text),
     }, {
@@ -522,8 +525,8 @@ it('Android loopback Signal bridge adapter honors safety events before chat load
       missingId: "BRIDGE_MALFORMED_RESPONSE", unknownState: "BRIDGE_MALFORMED_RESPONSE",
       unavailable: "LIST_UNAVAILABLE", unavailableCreation: "LIST_UNAVAILABLE", unavailableSend: "LIST_UNAVAILABLE",
       incoming: "PendingRequest", request: "REQUEST_NOT_ACCEPTED", awaitingOwner: "REQUEST_NOT_ACCEPTED",
-      accepted: "allowed", blocked: "REQUEST_NOT_ACCEPTED", readUpTo: 0, receipts: 0,
-      sent: ["approved"],
+      accepted: "allowed", stillAccepted: "allowed", blocked: "REQUEST_NOT_ACCEPTED", readUpTo: 0, receipts: 0,
+      sent: ["approved", "still approved"],
     })
   } finally {
     await api.close()

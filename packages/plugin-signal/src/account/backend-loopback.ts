@@ -190,7 +190,8 @@ function chatAccess(
   remote?: LoopbackChatOverlay,
 ): Pick<SignalChat, "blocked" | "requestState" | "safetyState"> {
   const blocked = overlay?.blocked === true || remote?.blocked === true || overlay?.requestState === "Blocked" || remote?.requestState === "Blocked"
-  const pending = overlay?.requestState === "PendingRequest" || remote?.requestState === "PendingRequest"
+  const pending = overlay?.requestState === "PendingRequest"
+    || (overlay?.requestState === undefined && remote?.requestState === "PendingRequest")
   return {
     blocked,
     requestState: blocked ? "Blocked" : pending ? "PendingRequest" : "Accepted",
