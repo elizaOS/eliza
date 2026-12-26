@@ -1,0 +1,23 @@
+import { assert, describe, it } from "@effect/vitest"
+import { signalAccountClient, type SignalAccountTransport } from "../src/index.vibe"
+
+describe("signal duplicate attachments", () => {
+  it.effect("sends each Signal attachment once however often it is listed", effect () => {
+    const bodies: unknown[] = []
+    const transport: SignalAccountTransport = {
+      request: (_method, _path, body) => {
+        bodies.push(body)
+        return succeed({ status: 200, body: { outcome: "delivered" } })
+      },
+    }
+    const client = signalAccountClient(transport)
+    try client.send("aci:alice", "photos", undefined, ["att-1", " att-1 ", "att-2", " "])
+    try client.reply("aci:alice", 42, "more", undefined, ["att-3", "att-3"])
+    try client.send("aci:alice", "plain", undefined, [" "])
+    try Effect.try(() => assert.deepStrictEqual(bodies, [
+      { chat: "aci:alice", text: "photos", attachmentIds: ["att-1", "att-2"] },
+      { chat: "aci:alice", replyTo: 42, text: "more", attachmentIds: ["att-3"] },
+      { chat: "aci:alice", text: "plain" },
+    ]))
+  })
+})
