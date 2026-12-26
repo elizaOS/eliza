@@ -1,0 +1,53 @@
+// spec/os/android/files/storage.md, "Story: Change files only as reviewed"; spec/os/android/files/handoff.md, "Story: Open or share a file without granting write"
+
+const filesWords: ReadonlyMap<string, string> = new Map([
+  ["ready", "ready"],
+  ["denied", "denied"],
+  ["unavailable", "unavailable"],
+  ["invalid", "invalid"],
+  ["exists", "exists"],
+  ["missing", "missing"],
+  ["failed", "failed"],
+  ["changed", "changed"],
+  ["confirmation_required", "confirmation-required"],
+  ["superseded", "superseded"],
+  ["unsupported", "unsupported"],
+  ["granted", "granted"],
+  ["copied", "copied"],
+  ["moved", "moved"],
+  ["unchanged", "unchanged"],
+  ["trashed", "trashed"],
+  ["restored", "restored"],
+  ["opened", "opened"],
+  ["selected", "selected"],
+  ["files", "files"],
+])
+
+const filesWordKeys: ReadonlySet<string> = new Set([
+  "status", "access", "action",
+])
+
+export function readFilesWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return filesWords.get(folded) ?? trimmed
+}
+
+export function readFilesReplyWords(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => readFilesReplyWords(item))
+  if (typeof value !== "object" || value === null) return value
+  const reply: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(value)) {
+    reply[key] = filesWordKeys.has(key) && typeof item === "string"
+      ? readFilesWord(item)
+      : readFilesReplyWords(item)
+  }
+  return reply
+}

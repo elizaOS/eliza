@@ -1,0 +1,156 @@
+// spec/os/android/files/storage.md, "Story: Change files only as reviewed"; spec/os/android/files/handoff.md, "Story: Open or share a file without granting write"
+import { assert, it } from "@effect/vitest"
+import {
+  filesClient, readFilesReplyWords, readFilesWord,
+} from "../src/bridges/files.vibe"
+
+module android {
+  import type { ElizaFilesPlugin } from "../src/bridges/definitions/files.ts"
+
+  /** @throws {never} */
+  export function respelled(): ElizaFilesPlugin {
+    return {
+      storageState: async () => ({ status: "READY", access: "Granted", externalStoragePermissions: false, volumes: [{ id: "primary", name: "GRANTED", primary: true, free: 100, total: 200 }] }) as never,
+      storageRequestAccess: async () => ({ status: "Denied", access: "DENIED", message: "DENIED" }) as never,
+      storageList: async () => ({ status: "Ready", truncated: false, entries: [{ path: "READY/CHANGED", name: "READY", directory: false, mimeType: "text/plain", size: 10, modified: 1 }] }) as never,
+      storageCategory: async () => ({ status: "READY", count: 0, entries: [], truncated: false, folders: [] }) as never,
+      storageQuery: async () => ({ status: "unavailable", message: "UNAVAILABLE" }) as never,
+      storageReviewedIdentities: async () => ({ status: "CHANGED", message: "CHANGED", reviewed: ["READY"] }) as never,
+      storageTransfer: async ({ copy }) => ({
+        status: "READY",
+        outcomes: copy
+          ? [
+              { path: "a.txt", status: "COPIED", to: "Docs/a.txt" },
+              { path: "c.txt", status: "UNCHANGED", to: "c.txt" },
+              { path: "d.txt", status: "Missing" },
+            ]
+          : [{ path: "b.txt", status: "Moved", to: "Docs/b.txt" }],
+      }) as never,
+      storageRename: async () => ({ status: "EXISTS", message: "EXISTS", path: "READY" }) as never,
+      storageCreateFolder: async () => ({ status: "Invalid", message: "INVALID" }) as never,
+      storageTrash: async () => ({ status: "READY", outcomes: [{ path: "Docs/a.txt", status: "TRASHED", to: "trash-1" }] }) as never,
+      storageTrashList: async () => ({ status: "Ready", items: [{ id: "trash-1", name: "TRASHED", origin: "Docs/a.txt", directory: false, mimeType: "text/plain", size: 10, deletedAt: 1 }] }) as never,
+      storageRestore: async () => ({ status: "READY", outcomes: [{ path: "trash-1", status: "Restored", to: "Docs/a.txt" }] }) as never,
+      storageEmptyTrash: async () => ({ status: "FAILED", message: "FAILED", count: 0 }) as never,
+      storageShare: async () => ({ status: "OPENED", count: 2 }) as never,
+      storageOpen: async () => ({ status: "Superseded", message: "SUPERSEDED" }) as never,
+      storageSelect: async () => ({ status: "SELECTED", action: "FILES", selectionId: "SELECTED", name: "SELECTED", mimeType: "text/plain", canRename: false, uri: "READY" }) as never,
+      storageWatch: async () => ({ status: "Unsupported", access: "UNSUPPORTED", message: "UNSUPPORTED" }) as never,
+      storageUnwatch: async () => ({ status: "READY" }) as never,
+      addListener: async () => ({ remove: async () => undefined }),
+    }
+  }
+}
+import { respelled } from android
+
+it.live('One reader for the words a files bridge reply carries (spec/os/android/files/storage.md, "Story: Change files only as reviewed")', () => effect {
+  for (const [written, word] of [
+    ["READY", "ready"],
+    ["Denied", "denied"],
+    ["UNAVAILABLE", "unavailable"],
+    ["Invalid", "invalid"],
+    ["EXISTS", "exists"],
+    ["Missing", "missing"],
+    ["FAILED", "failed"],
+    ["Changed", "changed"],
+    ["confirmationRequired", "confirmation-required"],
+    ["CONFIRMATION_REQUIRED", "confirmation-required"],
+    ["confirmation required", "confirmation-required"],
+    ["Superseded", "superseded"],
+    ["UNSUPPORTED", "unsupported"],
+    ["Granted", "granted"],
+    ["COPIED", "copied"],
+    ["Moved", "moved"],
+    ["UNCHANGED", "unchanged"],
+    ["Trashed", "trashed"],
+    ["RESTORED", "restored"],
+    ["Opened", "opened"],
+    ["SELECTED", "selected"],
+    ["FILES", "files"],
+    [" Files ", "files"],
+  ] as const) {
+    assert.strictEqual(readFilesWord(written), word, written)
+  }
+  for (const word of ["ready", "denied", "unavailable", "invalid", "exists", "missing", "failed", "changed", "confirmation-required", "superseded", "unsupported", "granted", "copied", "moved", "unchanged", "trashed", "restored", "opened", "selected", "files", "fine", "done", "ok", "prompt", ""]) {
+    assert.strictEqual(readFilesWord(word), word, word)
+  }
+  assert.strictEqual(readFilesWord(undefined), "")
+  assert.strictEqual(readFilesWord(503), "")
+  assert.strictEqual(readFilesWord(null), "")
+
+  assert.deepStrictEqual(
+    readFilesReplyWords({
+      status: "READY",
+      access: "Granted",
+      message: "READY",
+      entries: [{ path: "READY/CHANGED", name: "READY" }],
+      outcomes: [{ path: "a.txt", status: "COPIED", to: "READY" }],
+      action: "FILES",
+      selectionId: "SELECTED",
+    }),
+    {
+      status: "ready",
+      access: "granted",
+      message: "READY",
+      entries: [{ path: "READY/CHANGED", name: "READY" }],
+      outcomes: [{ path: "a.txt", status: "copied", to: "READY" }],
+      action: "files",
+      selectionId: "SELECTED",
+    },
+  )
+  assert.deepStrictEqual(readFilesReplyWords([{ status: "READY" }]), [{ status: "ready" }])
+  assert.strictEqual(readFilesReplyWords("READY"), "READY")
+  assert.strictEqual(readFilesReplyWords(null), null)
+
+  const client = filesClient(respelled())
+  const state = try promise(() => client.storageState())
+  const requested = try promise(() => client.storageRequestAccess())
+  const listed = try promise(() => client.storageList({ path: "READY" }))
+  const queried = try promise(() => client.storageQuery({ text: "READY" }))
+  const reviewed = try promise(() => client.storageReviewedIdentities({ paths: ["a.txt"] }))
+  const transferred = try promise(() => client.storageTransfer({ paths: ["a.txt", "c.txt", "d.txt"], dest: "Docs", copy: true }))
+  const moved = try promise(() => client.storageTransfer({ paths: ["b.txt"], dest: "Docs", copy: false }))
+  const renamed = try promise(() => client.storageRename({ path: "a.txt", name: "READY" }))
+  const created = try promise(() => client.storageCreateFolder({ parent: "", name: "Docs" }))
+  const trashed = try promise(() => client.storageTrash({ paths: ["Docs/a.txt"] }))
+  const trashListed = try promise(() => client.storageTrashList())
+  const restored = try promise(() => client.storageRestore({ ids: ["trash-1"] }))
+  const emptied = try promise(() => client.storageEmptyTrash({ ids: ["trash-1"], confirmed: true }))
+  const unconfirmed = try promise(() => client.storageEmptyTrash({ ids: ["trash-1"], confirmed: false }))
+  const shared = try promise(() => client.storageShare({ paths: ["b.txt", "Docs/d.txt"] }))
+  const opened = try promise(() => client.storageOpen({ path: "b.txt" }))
+  const selected = try promise(() => client.storageSelect({ path: "b.txt" }))
+  const watched = try promise(() => client.storageWatch({ path: "Docs" }))
+  const unwatched = try promise(() => client.storageUnwatch())
+  assert.deepStrictEqual(
+    [state, requested, listed, queried, reviewed, transferred, moved, renamed, created, trashed, trashListed, restored, emptied, unconfirmed, shared, opened, selected, watched, unwatched],
+    [
+      { status: "ready", access: "granted", externalStoragePermissions: false, volumes: [{ id: "primary", name: "GRANTED", primary: true, free: 100, total: 200 }] },
+      { status: "denied", access: "denied", message: "DENIED" },
+      { status: "ready", truncated: false, entries: [{ path: "READY/CHANGED", name: "READY", directory: false, mimeType: "text/plain", size: 10, modified: 1 }] },
+      { status: "unavailable", message: "UNAVAILABLE" },
+      { status: "changed", message: "CHANGED", reviewed: ["READY"] },
+      {
+        status: "ready",
+        outcomes: [
+          { path: "a.txt", status: "copied", to: "Docs/a.txt" },
+          { path: "c.txt", status: "unchanged", to: "c.txt" },
+          { path: "d.txt", status: "missing" },
+        ],
+      },
+      { status: "ready", outcomes: [{ path: "b.txt", status: "moved", to: "Docs/b.txt" }] },
+      { status: "exists", message: "EXISTS", path: "READY" },
+      { status: "invalid", message: "INVALID" },
+      { status: "ready", outcomes: [{ path: "Docs/a.txt", status: "trashed", to: "trash-1" }] },
+      { status: "ready", items: [{ id: "trash-1", name: "TRASHED", origin: "Docs/a.txt", directory: false, mimeType: "text/plain", size: 10, deletedAt: 1 }] },
+      { status: "ready", outcomes: [{ path: "trash-1", status: "restored", to: "Docs/a.txt" }] },
+      { status: "failed", message: "FAILED", count: 0 },
+      { status: "confirmation-required", message: "Confirm before deleting permanently." },
+      { status: "opened", count: 2 },
+      { status: "superseded", message: "SUPERSEDED" },
+      { status: "selected", action: "files", selectionId: "SELECTED", name: "SELECTED", mimeType: "text/plain", canRename: false, uri: "READY" },
+      { status: "unsupported", access: "unsupported", message: "UNSUPPORTED" },
+      { status: "ready" },
+    ],
+  )
+})
