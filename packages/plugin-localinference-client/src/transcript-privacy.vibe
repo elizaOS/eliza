@@ -77,7 +77,7 @@ export effect function shareStoredTranscript(requester: Requester, grantee: stri
   return try (try TranscriptPrivacyMachine).send({
     type: "shareTranscript",
     requester,
-    grantee,
+    grantee: grantee.trim().replace(/^[[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff]+|[[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff]+$/gu, "").trim(),
     mode,
     detailsFound: evidence.detailsFound,
     audioVerified: evidence.audioVerified,

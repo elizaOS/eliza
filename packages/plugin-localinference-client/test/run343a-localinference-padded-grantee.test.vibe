@@ -1,0 +1,19 @@
+import { assert, describe, it } from "@effect/vitest"
+import {
+  currentTranscriptPrivacy, recordTranscriptConsent, redactStoredTranscript,
+  shareStoredTranscript, transcriptPrivacy,
+} from "../src/index.vibe"
+
+describe("shareStoredTranscript padded grantee", () => {
+  it.effect("shares a transcript with the grantee its padding names", effect () => {
+    provide transcriptPrivacy() {
+      try recordTranscriptConsent("ConsentGranted")
+      try redactStoredTranscript("OwnerRequester", { detailsFound: true, audioVerified: true })
+      try shareStoredTranscript("OwnerRequester", " participant1 ", "RedactedShare", { detailsFound: true, audioVerified: true })
+      try shareStoredTranscript("OwnerRequester", "participant1\u200b", "RedactedShare", { detailsFound: true, audioVerified: true })
+      try shareStoredTranscript("OwnerRequester", "parti\u200ccipant1", "RedactedShare", { detailsFound: true, audioVerified: true })
+      const view = try currentTranscriptPrivacy()
+      try Effect.try(() => assert.deepStrictEqual(view.grants.map((grant) => grant.grantee), ["participant1", "participant1", "parti\u200ccipant1"]))
+    }
+  })
+})
