@@ -1,0 +1,211 @@
+// spec/core/connectionLocks.md, "Story: Reconcile overlapping records without lost in-process updates"
+import { assert, it } from "@effect/vitest"
+import {
+  __getConnectionReconciliationRegistrySizeForTests,
+  ensureConnectionPromise,
+  ensureConnectionsPromise,
+} from "../src/connection.vibe"
+import { foreign } from "../src/edge.vibe"
+import type { IDatabaseAdapter, ParticipantsForRoomsResult } from "../src/types/database.vibe"
+import type { Entity, Room, World } from "../src/types/environment.vibe"
+import { ChannelType, type UUID } from "../src/types/primitives.vibe"
+
+const AGENT_ID: UUID = "00000000-0000-0000-0000-000000000001"
+const ENTITY_A: UUID = "00000000-0000-0000-0000-000000000011"
+const ENTITY_B: UUID = "00000000-0000-0000-0000-000000000012"
+const WORLD_A: UUID = "00000000-0000-0000-0000-000000000021"
+const SERVER_A: UUID = "00000000-0000-0000-0000-000000000031"
+const ROOM_A: UUID = "00000000-0000-0000-0000-000000000041"
+const ROOM_B: UUID = "00000000-0000-0000-0000-000000000042"
+
+interface RecordedAdapter {
+  readonly adapter: IDatabaseAdapter
+  readonly upsertedEntities: Entity[][]
+  readonly upsertedWorlds: World[][]
+  readonly upsertedRooms: Room[][]
+  readonly createdParticipants: Array<{ roomId: UUID; entityIds: UUID[] }>
+}
+
+function makeMockAdapter(options: {
+  existingEntities?: Entity[]
+  existingWorlds?: World[]
+  existingRooms?: Room[]
+  participantsForRooms?: (roomIds: UUID[]) => ParticipantsForRoomsResult
+}): RecordedAdapter {
+  const upsertedEntities: Entity[][] = []
+  const upsertedWorlds: World[][] = []
+  const upsertedRooms: Room[][] = []
+  const createdParticipants: Array<{ roomId: UUID; entityIds: UUID[] }> = []
+
+  const adapter = {
+    getEntitiesByIds: async () => options.existingEntities ?? [],
+    upsertEntities: async (entities: Entity[]) => {
+      upsertedEntities.push(entities)
+    },
+    getWorldsByIds: async () => options.existingWorlds ?? [],
+    upsertWorlds: async (worlds: World[]) => {
+      upsertedWorlds.push(worlds)
+    },
+    getRoomsByIds: async () => options.existingRooms ?? [],
+    upsertRooms: async (rooms: Room[]) => {
+      upsertedRooms.push(rooms)
+    },
+    getParticipantsForRooms: async (roomIds: UUID[]) =>
+      options.participantsForRooms ? options.participantsForRooms(roomIds) : [],
+    createRoomParticipants: async (entityIds: UUID[], roomId: UUID) => {
+      createdParticipants.push({ roomId, entityIds: [...entityIds] })
+      return entityIds
+    },
+  } as unknown as IDatabaseAdapter
+
+  return {
+    adapter,
+    upsertedEntities,
+    upsertedWorlds,
+    upsertedRooms,
+    createdParticipants,
+  }
+}
+
+it.effect('reconciles room participants by roomId when getParticipantsForRooms returns out-of-order or sparse entries (spec/core/connectionLocks.md, "Story: Reconcile overlapping records without lost in-process updates")', effect () => {
+  const reordered = makeMockAdapter({
+    participantsForRooms: () => [
+      { roomId: ROOM_B, entityIds: [ENTITY_B, AGENT_ID] },
+      { roomId: ROOM_A, entityIds: [AGENT_ID] },
+    ],
+  })
+
+  const res1 = try foreign(() =>
+    ensureConnectionsPromise(reordered.adapter, {
+      agentId: AGENT_ID,
+      connections: [
+        { agentId: AGENT_ID, entityId: ENTITY_A, roomId: ROOM_A, worldId: WORLD_A, source: "discord" },
+        { agentId: AGENT_ID, entityId: ENTITY_B, roomId: ROOM_B, worldId: WORLD_A, source: "discord" },
+      ],
+    }),
+  )
+
+  assert.strictEqual(res1.createdRoomParticipants, 1)
+  assert.deepStrictEqual(reordered.createdParticipants, [
+    { roomId: ROOM_A, entityIds: [ENTITY_A] },
+  ])
+
+  const sparse = makeMockAdapter({
+    participantsForRooms: () => [
+      { roomId: ROOM_B, entityIds: [ENTITY_B, AGENT_ID] },
+    ],
+  })
+
+  const res2 = try foreign(() =>
+    ensureConnectionsPromise(sparse.adapter, {
+      agentId: AGENT_ID,
+      connections: [
+        { agentId: AGENT_ID, entityId: ENTITY_A, roomId: ROOM_A, worldId: WORLD_A, source: "discord" },
+        { agentId: AGENT_ID, entityId: ENTITY_B, roomId: ROOM_B, worldId: WORLD_A, source: "discord" },
+      ],
+    }),
+  )
+
+  assert.strictEqual(res2.createdRoomParticipants, 2)
+  assert.deepStrictEqual(sparse.createdParticipants, [
+    { roomId: ROOM_A, entityIds: [ENTITY_A, AGENT_ID] },
+  ])
+})
+
+it.effect('preserves batched world and room fields when later connections in the same batch omit optional fields (spec/core/connectionLocks.md, "Story: Reconcile overlapping records without lost in-process updates")', effect () => {
+  const mock = makeMockAdapter({})
+
+  try foreign(() =>
+    ensureConnectionsPromise(mock.adapter, {
+      agentId: AGENT_ID,
+      connections: [
+        {
+          agentId: AGENT_ID,
+          entityId: ENTITY_A,
+          roomId: ROOM_A,
+          roomName: "General",
+          worldId: WORLD_A,
+          worldName: "Primary World",
+          source: "discord",
+          type: ChannelType.GROUP,
+          channelId: "chan-general",
+          serverId: "guild-1",
+          messageServerId: SERVER_A,
+          metadata: { region: "us" },
+        },
+        {
+          agentId: AGENT_ID,
+          entityId: ENTITY_B,
+          roomId: ROOM_A,
+          worldId: WORLD_A,
+          source: "",
+          metadata: { tier: "pro" },
+        },
+      ],
+    }),
+  )
+
+  assert.strictEqual(mock.upsertedWorlds.length, 1)
+  const world = mock.upsertedWorlds[0][0]
+  assert.strictEqual(world.name, "Primary World")
+  assert.strictEqual(world.messageServerId, SERVER_A)
+  assert.deepStrictEqual(world.metadata, { region: "us", tier: "pro" })
+
+  assert.strictEqual(mock.upsertedRooms.length, 1)
+  const room = mock.upsertedRooms[0][0]
+  assert.strictEqual(room.name, "General")
+  assert.strictEqual(room.source, "discord")
+  assert.strictEqual(room.type, ChannelType.GROUP)
+  assert.strictEqual(room.channelId, "chan-general")
+  assert.strictEqual(room.serverId, "guild-1")
+  assert.strictEqual(room.messageServerId, SERVER_A)
+})
+
+it.effect('preserves single-connection validation, entity merge, and lock registry cleanup (spec/core/connectionLocks.md, "Story: Reconcile overlapping records without lost in-process updates")', effect () => {
+  const mock = makeMockAdapter({
+    existingEntities: [
+      {
+        id: ENTITY_A,
+        names: ["Alice"],
+        metadata: { discord: { id: "u1" } },
+        agentId: AGENT_ID,
+      },
+    ],
+  })
+
+  const result = try foreign(() =>
+    ensureConnectionPromise(mock.adapter, {
+      agentId: AGENT_ID,
+      entityId: ENTITY_A,
+      roomId: ROOM_A,
+      worldId: WORLD_A,
+      source: "discord",
+      name: "Alice Cooper",
+      userName: "alice",
+    }),
+  )
+
+  assert.strictEqual(result.createdRoomParticipants, 2)
+  assert.strictEqual(__getConnectionReconciliationRegistrySizeForTests(mock.adapter), 0)
+  assert.deepStrictEqual(mock.upsertedEntities[0][0].names, ["Alice", "Alice Cooper", "alice"])
+  assert.deepStrictEqual(mock.upsertedEntities[0][0].metadata, {
+    discord: { id: "u1", name: "Alice Cooper", userName: "alice" },
+  })
+
+  const caughtSource = try foreign(() =>
+    ensureConnectionPromise(mock.adapter, {
+      agentId: AGENT_ID,
+      entityId: ENTITY_A,
+      roomId: ROOM_A,
+      worldId: WORLD_A,
+      source: "",
+    }).then(
+      () => undefined,
+      (error: unknown) => error,
+    ),
+  )
+  assert.instanceOf(caughtSource, Error)
+  if (caughtSource instanceof Error) {
+    assert.include(caughtSource.message, "Source is required for ensureConnection")
+  }
+})
