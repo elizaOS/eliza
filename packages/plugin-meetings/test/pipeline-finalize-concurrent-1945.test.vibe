@@ -1,0 +1,46 @@
+// spec/meetings/streams.md, "Story: Buffer per-speaker audio with LocalAgreement confirmation, hard-cap flushes, and generation isolation"
+import { assert, describe, it } from "@effect/vitest"
+import { createMeetingTranscriptionPipeline, type AsrBackend, type AsrTranscribeResult } from "../src/pipeline.vibe"
+
+describe("meeting pipeline finalize", () => {
+  it("makes a concurrent finalize call await the in-progress flush", async () => {
+    let resolveTranscribe: ((result: AsrTranscribeResult) => void) | null = null
+    const backend: AsrBackend = {
+      transcribe: () =>
+        new Promise<AsrTranscribeResult>((resolve) => {
+          resolveTranscribe = resolve
+        }),
+    }
+    const pipeline = createMeetingTranscriptionPipeline(
+      {
+        runtime: {} as never,
+        sessionId: "00000000-0000-4000-8000-000000001945" as never,
+        retainAudio: false,
+      },
+      backend,
+    )
+    pipeline.pushSpeakerAudio("speaker-1", new Float32Array(16000).fill(0.1))
+
+    const first = pipeline.finalize()
+    let secondSettled = false
+    const second = pipeline.finalize().then((segments) => {
+      secondSettled = true
+      return segments
+    })
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      assert.strictEqual(secondSettled, false)
+      assert.ok(resolveTranscribe !== null)
+    } finally {
+      ;(resolveTranscribe as ((result: AsrTranscribeResult) => void) | null)?.({
+        text: "We agreed to ship the meetings update today.",
+      })
+    }
+
+    const [firstSegments, secondSegments] = await Promise.all([first, second])
+    assert.strictEqual(firstSegments.length, 1)
+    assert.strictEqual(secondSegments.length, 1)
+    assert.strictEqual(secondSegments[0]?.text, "We agreed to ship the meetings update today.")
+    assert.deepStrictEqual(secondSegments, firstSegments)
+  })
+})
