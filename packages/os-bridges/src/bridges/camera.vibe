@@ -25,7 +25,10 @@ import {
   type RecordingControlKind,
   type Work,
 } from "../../gen/os__android__camera.effect.vibe"
-import { nativeCall, nativeReply, settled, type BridgeUnavailable, type NativeRejection } from "./bridge.vibe"
+import { decoded, nativeCall, settled, type BridgeFailure, type BridgeUnavailable, type NativeRejection } from "./bridge.vibe"
+import { readCameraReplyWords, readCameraWord } from "./camera-words.vibe"
+
+export * from "./camera-words.vibe"
 import type {
   CameraAccessKind,
   CameraClient,
@@ -138,26 +141,30 @@ function done(method: keyof CameraClient, call: () => Promise<unknown>): Promise
   return settled(asVoid(nativeCall(PLUGIN, method, call)))
 }
 
+effect function cameraReply<A>(name: string, method: string, shape: Schema.ConstraintDecoder<A>, call: () => Promise<unknown>): A!BridgeFailure {
+  return try decoded(name, method, shape, readCameraReplyWords(try nativeCall(name, method, call)))
+}
+
 export function cameraClient(plugin: CameraPlugin = cameraPlugin()): CameraClient {
   return {
-    checkCameraPermission: () => settled(nativeReply(PLUGIN, "checkCameraPermission", CameraAccess, () => plugin.checkCameraPermission())),
-    requestCameraPermission: () => settled(nativeReply(PLUGIN, "requestCameraPermission", CameraAccess, () => plugin.requestCameraPermission())),
-    getDevices: () => settled(nativeReply(PLUGIN, "getDevices", Devices, () => plugin.getDevices())),
-    startPreview: (options) => settled(nativeReply(PLUGIN, "startPreview", Preview, () => plugin.startPreview(options))),
+    checkCameraPermission: () => settled(cameraReply(PLUGIN, "checkCameraPermission", CameraAccess, () => plugin.checkCameraPermission())),
+    requestCameraPermission: () => settled(cameraReply(PLUGIN, "requestCameraPermission", CameraAccess, () => plugin.requestCameraPermission())),
+    getDevices: () => settled(cameraReply(PLUGIN, "getDevices", Devices, () => plugin.getDevices())),
+    startPreview: (options) => settled(cameraReply(PLUGIN, "startPreview", Preview, () => plugin.startPreview(options))),
     stopPreview: () => done("stopPreview", () => plugin.stopPreview()),
     setCaptureMode: (options) => done("setCaptureMode", () => plugin.setCaptureMode(options)),
-    switchCamera: (options) => settled(nativeReply(PLUGIN, "switchCamera", Preview, () => plugin.switchCamera(options))),
-    capturePhoto: (options) => settled(nativeReply(PLUGIN, "capturePhoto", Photo, () => plugin.capturePhoto(options))),
+    switchCamera: (options) => settled(cameraReply(PLUGIN, "switchCamera", Preview, () => plugin.switchCamera(options))),
+    capturePhoto: (options) => settled(cameraReply(PLUGIN, "capturePhoto", Photo, () => plugin.capturePhoto(options))),
     startRecording: (options) => done("startRecording", () => plugin.startRecording(options)),
-    stopRecording: () => settled(nativeReply(PLUGIN, "stopRecording", Video, () => plugin.stopRecording())),
-    getRecordingState: () => settled(nativeReply(PLUGIN, "getRecordingState", RecordingState, () => plugin.getRecordingState())),
-    getSettings: () => settled(nativeReply(PLUGIN, "getSettings", Settings, () => plugin.getSettings())),
+    stopRecording: () => settled(cameraReply(PLUGIN, "stopRecording", Video, () => plugin.stopRecording())),
+    getRecordingState: () => settled(cameraReply(PLUGIN, "getRecordingState", RecordingState, () => plugin.getRecordingState())),
+    getSettings: () => settled(cameraReply(PLUGIN, "getSettings", Settings, () => plugin.getSettings())),
     setSettings: (options) => done("setSettings", () => plugin.setSettings(options)),
     setZoom: (options) => done("setZoom", () => plugin.setZoom(options)),
     setFocusPoint: (options) => done("setFocusPoint", () => plugin.setFocusPoint(options)),
     setExposurePoint: (options) => done("setExposurePoint", () => plugin.setExposurePoint(options)),
-    checkPermissions: () => settled(nativeReply(PLUGIN, "checkPermissions", Permissions, () => plugin.checkPermissions())),
-    requestPermissions: () => settled(nativeReply(PLUGIN, "requestPermissions", Permissions, () => plugin.requestPermissions())),
+    checkPermissions: () => settled(cameraReply(PLUGIN, "checkPermissions", Permissions, () => plugin.checkPermissions())),
+    requestPermissions: () => settled(cameraReply(PLUGIN, "requestPermissions", Permissions, () => plugin.requestPermissions())),
   }
 }
 
@@ -167,7 +174,7 @@ function codeOf(failure: unknown): string | undefined {
 }
 
 export function cameraAccessDenied(failure: unknown): CameraAccessKind | undefined {
-  const code = codeOf(failure)
+  const code = readCameraWord(codeOf(failure))
   return code === CAMERA_PERMISSION_DENIED ? "camera" : code === MICROPHONE_DENIED ? "microphone" : undefined
 }
 
@@ -189,12 +196,13 @@ function answerOfAttempt(seen: Attempt): CameraAnswer {
 }
 
 function videoAnswerOf(seen: Attempt): CameraAnswer {
-  return seen.kind === "rejected" && seen.rejection._tag === "NativeRejection" && seen.rejection.code === PREVIEW_STOPPED ? "AnswerPreviewLost" : answerOfAttempt(seen)
+  return seen.kind === "rejected" && seen.rejection._tag === "NativeRejection" && readCameraWord(seen.rejection.code) === PREVIEW_STOPPED ? "AnswerPreviewLost" : answerOfAttempt(seen)
 }
 
 function grantOf(seen: unknown): GrantRead {
   const camera = typeof seen === "object" && seen !== null && "camera" in seen ? seen.camera : undefined
-  return camera === "granted" ? "AccessGranted" : camera === "denied" || camera === "prompt" ? "AccessNotGranted" : "AccessUnreadable"
+  const grant = readCameraWord(camera)
+  return grant === "granted" ? "AccessGranted" : grant === "denied" || grant === "prompt" ? "AccessNotGranted" : "AccessUnreadable"
 }
 
 function positive(value: unknown): boolean {
@@ -464,7 +472,7 @@ export function createCameraSession<Preview, Recording, Video extends CameraReco
 effect function kept<Item>(port: CameraKeepPort<Item>, item: Item, operationId: string, noun: "photo" | "video"): CameraKeepOutcome!! {
   const lost: CameraKeepOutcome = { status: "unknown", message: `Keeping this ${noun} could not be confirmed. Check the library before trying again.` }
   return effect {
-    const answer = try Schema.decodeUnknownEffect(KeepAnswer)(try tryPromise(() => port.run(item, operationId)))
+    const answer = try Schema.decodeUnknownEffect(KeepAnswer)(readCameraReplyWords(try tryPromise(() => port.run(item, operationId))))
     if (answer.status === "saved") return answer
     return { status: answer.status, message: answer.message || `The ${noun} was not kept.` }
   } catch () => lost
