@@ -66,7 +66,18 @@ export interface ModuleContext {
 export type ModuleFactory<R> = (context: ModuleContext) => AgentModule!ModuleRefused!R
 
 export function routePrefix(path: string): string {
-  return `/${path.split("/").filter((segment) => segment !== "").slice(0, 2).join("/")}`
+  const segments: string[] = []
+  for (const raw of (path.split(/[?#]/, 1)[0] ?? "").split("/")) {
+    if (!raw) continue
+    let decoded = raw
+    try { decoded = decodeURIComponent(raw) } catch { /* keep the written segment */ }
+    for (const segment of decoded.split("/")) {
+      if (!segment || segment === ".") continue
+      if (segment === "..") { segments.pop(); continue }
+      segments.push(segment)
+    }
+  }
+  return `/${segments.slice(0, 2).join("/")}`
 }
 
 export function routePrefixes(plugin: AgentPlugin): string[] {

@@ -1,0 +1,12 @@
+// spec/agent/plugins/profile.md, "A product route never claims a route prefix an agent module owns"
+import { assert, it } from "@effect/vitest"
+import { routePrefix } from "../src/host/module.vibe"
+
+it("a route prefix counts past its query and dot segments", () => {
+  assert.strictEqual(routePrefix("/api/status?verbose=1"), "/api/status")
+  assert.strictEqual(routePrefix("/api/./status"), "/api/status")
+  assert.strictEqual(routePrefix("/public/../api/auth"), "/api/auth")
+  assert.strictEqual(routePrefix("/api/%73tatus"), "/api/status")
+  assert.strictEqual(routePrefix("/api/agents/123"), "/api/agents")
+  assert.strictEqual(routePrefix("/"), "/")
+})
