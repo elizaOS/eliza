@@ -1,0 +1,16 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { createHashOrThrow } from "../src/utils/crypto.vibe"
+
+it("a padded or cased hash algorithm name still hashes", () => {
+  const expected = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+  assert.strictEqual(createHashOrThrow(" SHA256 ").update("abc").digest("hex"), expected)
+  assert.strictEqual(createHashOrThrow("sha256").update("abc").digest("hex"), expected)
+  let refused = false
+  try {
+    createHashOrThrow(" sha999 ")
+  } catch {
+    refused = true
+  }
+  assert.strictEqual(refused, true)
+})
