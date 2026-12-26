@@ -561,7 +561,10 @@ export async function executeGuildManagement(
     }
     case "timeout": {
       if (!input.memberId) return { ok: false, operation: input.operation, guildId: input.guildId, summary: "memberId is required.", error: "DISCORD_MISSING_MEMBER_ID" }
-      const secs = Math.max(10, Math.min(input.durationSeconds ?? 300, 28 * 86400))
+      const secs = input.durationSeconds ?? 300
+      if (!Number.isSafeInteger(secs) || secs < 1 || secs > 28 * 86400) {
+        return { ok: false, operation: input.operation, guildId: input.guildId, summary: "durationSeconds must be a whole number from 1 to 2419200.", error: "DISCORD_INVALID_TIMEOUT_DURATION" }
+      }
       await backend.timeoutMember(input.memberId, secs, reason)
       return { ok: true, operation: input.operation, guildId: input.guildId, summary: `Timed out member ${input.memberId} for ${secs}s.` }
     }
