@@ -35,6 +35,10 @@ public final class OwnedCapturesTest {
     rejects(()
                 -> CaptureAdmission.jpeg(
                     Base64.getEncoder().encodeToString(new byte[] {(byte) 0xFF, (byte) 0xD8, 1})));
+    rejects(() -> CaptureAdmission.jpeg(Base64.getEncoder().encodeToString(
+        new byte[] {(byte) 0xFF, (byte) 0xD8, 1, 2, 3})));
+    rejects(() -> CaptureAdmission.jpeg(Base64.getEncoder().encodeToString(
+        new byte[] {(byte) 0xFF, (byte) 0xD8, 1, (byte) 0xFF, (byte) 0xD9, 0})));
     byte[] large = new byte[CaptureAdmission.MAX_BYTES + 2];
     large[0] = (byte) 0xFF;
     large[1] = (byte) 0xD8;

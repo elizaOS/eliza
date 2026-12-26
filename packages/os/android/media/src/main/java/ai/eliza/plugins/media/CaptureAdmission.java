@@ -19,8 +19,12 @@ public final class CaptureAdmission {
     } catch (IllegalArgumentException invalid) {
       bytes = new byte[0];
     }
+    // Exact bytes of a whole JPEG: it opens with SOI and ends with EOI, so a
+    // capture cut short in transit is refused instead of kept as a broken photo.
     if (bytes.length < 4 || bytes.length > MAX_BYTES || (bytes[0] & 255) != 0xFF
-        || (bytes[1] & 255) != 0xD8)
+        || (bytes[1] & 255) != 0xD8
+        || (bytes[bytes.length - 2] & 255) != 0xFF
+        || (bytes[bytes.length - 1] & 255) != 0xD9)
       throw new IllegalArgumentException("Only a captured JPEG up to 16 MB can be kept.");
     return bytes;
   }
