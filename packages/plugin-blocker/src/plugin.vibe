@@ -149,7 +149,7 @@ export function createFocusStatusProvider(options?: BlockerPluginOptions): Provi
       if ("error" in owner) {
         return {
           text: "",
-          values: { websitePhase: "BlockIdle", applicationPhase: "BlockIdle" },
+          values: { websitePhase: "BlockIdle", applicationPhase: "BlockIdle", websiteTargetCount: 0, applicationTargetCount: 0 },
           data: { website: null, application: null },
         }
       }
@@ -167,8 +167,8 @@ export function createFocusStatusProvider(options?: BlockerPluginOptions): Provi
         values: {
           websitePhase: website.phase,
           applicationPhase: application.phase,
-          websiteTargetCount: website.targets.length,
-          applicationTargetCount: application.targets.length,
+          websiteTargetCount: website.phase === "BlockIdle" ? 0 : website.targets.length,
+          applicationTargetCount: application.phase === "BlockIdle" ? 0 : application.targets.length,
         },
         data: { website, application },
       }
