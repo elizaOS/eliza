@@ -151,6 +151,9 @@ it.effect(`Drive ID validation, single query escaper, export pairs, SSRF checks,
     q,
     `trashed = false and 'folder_1' in parents and starred = true and mimeType = '${DRIVE_MIME_TYPES.sheet}' and name contains 'Bob\\'s \\\\ Budget'`,
   )
+  assert.equal(buildDriveQuery({ sharedWithMe: false }), "trashed = false and sharedWithMe = false")
+  assert.equal(buildDriveQuery({ parentId: "   " }), "trashed = false")
+  assert.equal(buildDriveQuery({ folderId: " folder_2 " }), "trashed = false and 'folder_2' in parents")
 
   assert.isTrue(isExportPairSupported(DRIVE_MIME_TYPES.doc, DRIVE_MIME_TYPES.pdf))
   assert.isTrue(isExportPairSupported(DRIVE_MIME_TYPES.sheet, DRIVE_MIME_TYPES.csv))
