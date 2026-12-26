@@ -73,6 +73,10 @@ const flagName = /^--([a-z][a-z0-9-]*)$/
 const batchSize = /^\d{1,9}$/
 const statusOfColumn: Readonly<Record<string, AccountStatus | undefined>> = { active: "Active", deleting: "Deleting", erased: "Erased" }
 
+export function accountStatusOfColumn(value: string): AccountStatus | undefined {
+  return Object.hasOwn(statusOfColumn, value) ? statusOfColumn[value] : undefined
+}
+
 effect function commandOf(args: ReadonlyArray<string>, table: ReadonlyArray<OperatorCommandHandler>): OperatorCommandHandler!OperatorUsageInvalid {
   const handler = table.find((each) => each.words.every((word, index) => args[index] === word))
   if (handler === undefined) throw new OperatorUsageInvalid({ problem: `the operator commands are: ${table.map((each) => each.words.join(" ")).join(" | ")}` })
@@ -125,7 +129,7 @@ effect function accountSeen(tx: Tx, named: AccountNamed): AccountStatus!(StoreFa
   const key = named.kind === "user" ? named.userId : named.organizationId
   const row = (try tx.query(`SELECT status FROM accounts WHERE ${named.kind === "user" ? "key" : "organization_id"} = $1 FOR UPDATE`, [key]))[0]
   if (row === undefined) return "Unopened"
-  const status = statusOfColumn[toText(row.status) ?? ""]
+  const status = accountStatusOfColumn(toText(row.status) ?? "")
   if (status === undefined) throw new RowCorrupt({ table: "accounts", key, cause: row.status })
   return status
 }

@@ -1,0 +1,13 @@
+// spec/cloud/operator.md, "Story: Operate the deployment without reading secrets"
+import { assert, it } from "@effect/vitest"
+import { accountStatusOfColumn } from "../src/operator/admin.vibe"
+
+it("an operator account status named like an Object member is not a status", () => {
+  assert.strictEqual(accountStatusOfColumn("toString"), undefined)
+  assert.strictEqual(accountStatusOfColumn("constructor"), undefined)
+  assert.strictEqual(accountStatusOfColumn("__proto__"), undefined)
+  assert.strictEqual(accountStatusOfColumn("active"), "Active")
+  assert.strictEqual(accountStatusOfColumn("deleting"), "Deleting")
+  assert.strictEqual(accountStatusOfColumn("erased"), "Erased")
+  assert.strictEqual(accountStatusOfColumn(""), undefined)
+})
