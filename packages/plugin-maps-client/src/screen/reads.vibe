@@ -7,10 +7,14 @@ export service MapsReads {
 }
 
 export const mapsReads = Layer.sync(MapsReads, () => {
-  const held = new Set<number>()
+  const held = new Map<number, number>()
   return {
-    hold: (ticket) => sync(() => { held.add(ticket) }),
-    release: (ticket) => sync(() => { held.delete(ticket) }),
+    hold: (ticket) => sync(() => { held.set(ticket, (held.get(ticket) ?? 0) + 1) }),
+    release: (ticket) => sync(() => {
+      const remaining = (held.get(ticket) ?? 0) - 1
+      if (remaining > 0) held.set(ticket, remaining)
+      else held.delete(ticket)
+    }),
     holds: (ticket) => sync(() => held.has(ticket)),
   }
 })
