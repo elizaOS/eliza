@@ -1,8 +1,8 @@
 // spec/cloud/identity/federatedSignIn.md, "Story: Sign in with Google in the browser"; spec/cloud/identity/federatedSignIn.md, "Story: Sign in with the device's Google account"; spec/cloud/identity/federatedSignIn.md, "A callback returns a one-minute code only after Google's verified identity and the code are stored, and otherwise one error of the closed list"
 import { assert, describe, it } from "@effect/vitest"
-import { decodeRegistration, registerClient } from "../../src/native-clients/registry.vibe"
+import { decodeRegistration, disableClient, registerClient, updateClient } from "../../src/native-clients/registry.vibe"
 import type { Tx } from "../../src/store/connection.vibe"
-import { check, testCloud, type Answer, type TestCloud } from "../support/cloud.vibe"
+import { check, sql, testCloud, type Answer, type TestCloud } from "../support/cloud.vibe"
 import { fragment, googleIdentityFake, visit } from "../support/google-identity-fake.ts"
 import { s256 } from "../support/identity-fixture.ts"
 import { manualClock } from "../support/clock.ts"
@@ -22,9 +22,17 @@ function refusal(answer: Answer): string {
   return `${answer.status} ${body.error}${body.reason === undefined ? "" : ` ${body.reason}`}`
 }
 
-effect function googleCloud() {
+effect function googleCloud(onTokenRequest?: () => Promise<boolean | void>) {
   const google = try Effect.try(() => googleIdentityFake(secrets.GOOGLE_CLIENT_SECRET ?? ""))
-  const cloud = try testCloud({ mount: (fakes) => fakes.mount("/google/", google.handler) })
+  const cloud = try testCloud({
+    mount: (fakes) => fakes.mount("/google/", async (request) => {
+      if (request.method === "POST" && request.path === "/token") {
+        const failExchange = await onTokenRequest?.()
+        if (failExchange === true) return { status: 400, body: { error: "invalid_grant" } }
+      }
+      return google.handler(request)
+    })
+  })
   const now = try Clock.currentTimeMillis
   try cloud.inside(cloud.store.transaction(effect (tx: Tx) => { try registerClient(tx, try decodeRegistration(app), now) }))
   return { cloud, google }
@@ -151,4 +159,67 @@ describe("WP1 Identity: Google sign-in", () => {
       ))
     }
   }), 120_000)
+
+  it.live("A return withdrawn during token exchange never redirects back or issues a code, and exchange refuses a disabled client or replaced return (spec/cloud/identity/federatedSignIn.md, \"A callback returns a one-minute code only after Google's verified identity and the code are stored, and otherwise one error of the closed list\"; spec/cloud/nativeClients/registry.md, \"Every entry point admits only an enabled registration of the served environment with the exact client id and, where it names a return, that exact return\")", () => scoped(effect {
+    let inFlight: (() => Promise<boolean | void>) | undefined
+    const { cloud } = try googleCloud(() => inFlight ? inFlight() : Promise.resolve())
+    const now = try Clock.currentTimeMillis
+    const { callbackPath } = try throughGoogle(cloud, { state: "app-state-withdrawn" })
+    inFlight = () => Effect.runPromise(cloud.inside(cloud.store.transaction((tx: Tx) => disableClient(tx, app.clientId, now + 1))))
+    const withdrawnCallback = try tryPromise(() => visit(`${cloud.url}${callbackPath}`))
+    inFlight = undefined
+    const withdrawnBody = try Effect.try(() => (withdrawnCallback.body === "" ? {} : JSON.parse(withdrawnCallback.body)) as { readonly error?: string })
+    const withdrawnRow = (try sql(cloud, "SELECT pending, code_digest, google_subject, google_verifier FROM oauth_attempts ORDER BY updated_at DESC LIMIT 1", []))[0]
+    const replayWithdrawn = try tryPromise(() => visit(`${cloud.url}${callbackPath}`))
+    const replayBody = try Effect.try(() => (replayWithdrawn.body === "" ? {} : JSON.parse(replayWithdrawn.body)) as { readonly error?: string })
+
+    try cloud.inside(cloud.store.transaction(effect (tx: Tx) => { try updateClient(tx, try decodeRegistration(app), now + 2) }))
+    const failedWithdraw = try throughGoogle(cloud, { state: "app-state-withdrawn-fail" })
+    inFlight = async () => {
+      await Effect.runPromise(cloud.inside(cloud.store.transaction((tx: Tx) => disableClient(tx, app.clientId, now + 3))))
+      return true
+    }
+    const withdrawnFailedCallback = try tryPromise(() => visit(`${cloud.url}${failedWithdraw.callbackPath}`))
+    inFlight = undefined
+    const withdrawnFailedBody = try Effect.try(() => (withdrawnFailedCallback.body === "" ? {} : JSON.parse(withdrawnFailedCallback.body)) as { readonly error?: string })
+
+    try cloud.inside(cloud.store.transaction(effect (tx: Tx) => { try updateClient(tx, try decodeRegistration(app), now + 4) }))
+    const fresh = try throughGoogle(cloud, { state: "app-state-exchange" })
+    const freshBack = try tryPromise(() => visit(`${cloud.url}${fresh.callbackPath}`))
+    const issuedCode = fragment(freshBack.location).get("code") ?? ""
+
+    try cloud.inside(cloud.store.transaction((tx: Tx) => disableClient(tx, app.clientId, now + 5)))
+    const disabledExchange = try exchange(cloud, issuedCode)
+    const accountsAfterDisabled = try sql(cloud, "SELECT count(*)::int AS n FROM accounts", [])
+
+    try cloud.inside(cloud.store.transaction(effect (tx: Tx) => {
+      try updateClient(tx, try decodeRegistration({ ...app, signInReturn: `${web}/apps/one/replaced` }), now + 6)
+    }))
+    const replacedReturnExchange = try exchange(cloud, issuedCode)
+    const accountsAfterReplaced = try sql(cloud, "SELECT count(*)::int AS n FROM accounts", [])
+
+    try cloud.inside(cloud.store.transaction(effect (tx: Tx) => { try updateClient(tx, try decodeRegistration(app), now + 7) }))
+    const restoredExchange = try exchange(cloud, issuedCode)
+
+    try check(() => assert.deepStrictEqual(
+      {
+        withdrawnCallback: [withdrawnCallback.status, withdrawnCallback.location, withdrawnBody.error],
+        withdrawnRow: [withdrawnRow?.pending, withdrawnRow?.code_digest, withdrawnRow?.google_subject, withdrawnRow?.google_verifier],
+        replayWithdrawn: [replayWithdrawn.status, replayWithdrawn.location, replayBody.error],
+        withdrawnFailedCallback: [withdrawnFailedCallback.status, withdrawnFailedCallback.location, withdrawnFailedBody.error],
+        disabledExchange: [refusal(disabledExchange), accountsAfterDisabled[0]?.n],
+        replacedReturnExchange: [refusal(replacedReturnExchange), accountsAfterReplaced[0]?.n],
+        restoredExchange: [restoredExchange.status, (restoredExchange.body as { readonly status?: string }).status]
+      },
+      {
+        withdrawnCallback: [400, "", "oauth_redirect_invalid"],
+        withdrawnRow: [false, null, null, null],
+        replayWithdrawn: [400, "", "oauth_state_consumed"],
+        withdrawnFailedCallback: [400, "", "oauth_redirect_invalid"],
+        disabledExchange: ["403 client_disabled", 0],
+        replacedReturnExchange: ["400 redirect_mismatch", 0],
+        restoredExchange: [200, "signed_in"]
+      }
+    ))
+  }))
 })
