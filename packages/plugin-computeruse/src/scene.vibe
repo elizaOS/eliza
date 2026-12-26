@@ -84,6 +84,7 @@ export function decodePng(bytes: Uint8Array): RawImage | undefined {
   if (bitDepth !== 8) return undefined
   const channels = colorType === 6 ? 4 : colorType === 2 ? 3 : colorType === 0 ? 1 : colorType === 4 ? 2 : 0
   if (channels === 0) return undefined
+  if ((bytes[28] ?? 0) !== 0) return undefined
   const idatChunks: Uint8Array[] = []
   let offset = 8
   while (offset + 8 <= bytes.length) {
