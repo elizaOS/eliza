@@ -313,7 +313,7 @@ export effect function workflowOperationAdmitted(review: WorkflowPhoneReview, bi
       case "read_selected_reminders":
         return step.kind === "Read" && try reminderMatches(step, operation, anchor, grace)
       case "create_note":
-        return step.kind === "Write" && step.operation === "save_note" && step.title === operation.title && typeof operation.body === "string"
+        return step.kind === "Write" && step.operation === "save_note" && step.title === operation.title && boundedBody(operation.body, 32_000)
           && keysAre(["type", "title", "body"])
       case "post_notification":
         return step.kind === "Notify" && step.operation === "app_notification" && step.title === operation.title && boundedBody(operation.body, 2000)
