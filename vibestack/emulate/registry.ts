@@ -226,6 +226,11 @@ export function upsertManifestEntry(manifest: EmulatorManifest, entry: EmulatorE
   };
 }
 
+function escapesRoot(relative: string): boolean {
+  // Only ".." itself or a leading "../" climbs out; a file named "..foo" stays inside the root.
+  return relative === "" || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative);
+}
+
 function resolveSafeContractPath(resolvedRoot: string, rel: string): string {
   if (path.isAbsolute(rel)) {
     throw new Error(`Emulator contract file must be relative to project root: ${rel}`);
@@ -233,13 +238,13 @@ function resolveSafeContractPath(resolvedRoot: string, rel: string): string {
   const canonicalRoot = fs.existsSync(resolvedRoot) ? fs.realpathSync(resolvedRoot) : resolvedRoot;
   const abs = path.resolve(canonicalRoot, rel);
   const relative = path.relative(canonicalRoot, abs);
-  if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) {
+  if (escapesRoot(relative)) {
     throw new Error(`Emulator contract file escapes project root: ${rel}`);
   }
   if (fs.existsSync(abs)) {
     const realAbs = fs.realpathSync(abs);
     const realRel = path.relative(canonicalRoot, realAbs);
-    if (realRel === "" || realRel.startsWith("..") || path.isAbsolute(realRel)) {
+    if (escapesRoot(realRel)) {
       throw new Error(`Emulator contract file escapes project root via symlink: ${rel}`);
     }
     return realAbs;
@@ -248,7 +253,7 @@ function resolveSafeContractPath(resolvedRoot: string, rel: string): string {
   if (lstat?.isSymbolicLink()) {
     const target = path.resolve(path.dirname(abs), fs.readlinkSync(abs));
     const targetRel = path.relative(canonicalRoot, target);
-    if (targetRel === "" || targetRel.startsWith("..") || path.isAbsolute(targetRel)) {
+    if (escapesRoot(targetRel)) {
       throw new Error(`Emulator contract file escapes project root via symlink: ${rel}`);
     }
   }
