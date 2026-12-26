@@ -9,6 +9,7 @@ import {
   PtySessionStore,
   defaultSpawnResolver,
   formatBoundedTail,
+  bunTruePtySpawn,
   isBunRuntime,
   ptyLocalRoutes,
   ptyPlugin,
@@ -947,5 +948,24 @@ describe("Optimized PTY incremental reads, send_wait batching, and real OS PTY",
       assert.equal(probe.stubbornStopped, true)
       assert.equal(typeof isBunRuntime(), "boolean")
     })
+  })
+})
+
+describe("bunTruePtySpawn terminal handle", () => {
+  it('fails closed when Bun spawn returns no terminal instead of silently dropping writes (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', () => {
+    const killed: unknown[] = []
+    const host = globalThis as { Bun?: unknown }
+    const previous = host.Bun
+    host.Bun = { spawn: () => ({ pid: 4242, exited: Promise.resolve(0), kill: (signal?: unknown) => { killed.push(signal) } }) }
+    try {
+      assert.throws(
+        () => bunTruePtySpawn("sh", [], { cwd: ".", env: {} }),
+        (error: unknown) => error instanceof Error && (error as { code?: unknown }).code === "PTY_BUN_TERMINAL_UNAVAILABLE",
+      )
+      assert.deepEqual(killed, [undefined])
+    } finally {
+      if (previous === undefined) delete host.Bun
+      else host.Bun = previous
+    }
   })
 })
