@@ -1,0 +1,21 @@
+// spec/knowledge/index.md, "Access follows the document owner, the resolved sharing audience, and the document's removal state"
+import { assert, describe, it } from "@effect/vitest"
+import { scoreChunksBm25AndCosine, tokenizeText } from "../src/retrieval.vibe"
+
+describe("knowledge tokenization case folding", () => {
+  it("folds the dotted capital I to the same token as its other cases", () => {
+    assert.deepStrictEqual(tokenizeText("\u0130stanbul"), ["istanbul"])
+    assert.deepStrictEqual(tokenizeText("\u0130STANBUL"), ["istanbul"])
+    assert.deepStrictEqual(tokenizeText("i\u0307stanbul"), ["istanbul"])
+    assert.deepStrictEqual(tokenizeText("ISTANBUL"), ["istanbul"])
+    assert.deepStrictEqual(tokenizeText("Caf\u00e9"), ["caf\u00e9"])
+    const chunks = [{
+      chunkId: "doc#0",
+      docId: "doc",
+      index: 0,
+      text: "\u0130stanbul guide",
+      tokens: tokenizeText("\u0130stanbul guide"),
+    }]
+    assert.strictEqual(scoreChunksBm25AndCosine("ISTANBUL", chunks).length, 1)
+  })
+})
