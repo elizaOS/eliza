@@ -1,0 +1,12 @@
+// spec/browser/control.md, "A history receipt proves dispatch only, and any other answer is a typed refusal or uncertain"
+import { assert, it } from "@effect/vitest"
+import { historyActionResult } from "../src/native-browser.vibe"
+
+it.effect("a history refusal with a blank message still tells the owner what happened (spec/browser/control.md, \"A history receipt proves dispatch only, and any other answer is a typed refusal or uncertain\")", () => effect {
+  const uncertain = historyActionResult({ report: "HistoryUncertain", code: "UNCERTAIN_OUTCOME", message: "   " })
+  const refused = historyActionResult({ report: "HistoryRefused", code: "UNAVAILABLE", message: "" })
+  const told = historyActionResult({ report: "HistoryRefused", code: "STALE_REF", message: "That tab is gone." })
+  assert.strictEqual("refused" in uncertain ? uncertain.refused : "", "The browser command may have run; read the same browser before retrying.")
+  assert.strictEqual("refused" in refused ? refused.refused : "", "Native browser command failed.")
+  assert.strictEqual("refused" in told ? told.refused : "", "That tab is gone.")
+})

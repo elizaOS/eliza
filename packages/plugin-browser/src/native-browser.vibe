@@ -71,6 +71,10 @@ const browserCommandGrant: BrowserViewGrant = { roleAllowed: true, standard: fal
 const viewHostServiceType = "agent_view_host"
 const uncertainMessage = "The browser command may have run; read the same browser before retrying."
 
+function toldMessage(value: unknown, fallback: string): string {
+  return typeof value === "string" && value.trim().length > 0 ? value : fallback
+}
+
 function typedRefusal(code: unknown): code is (typeof TYPED_REFUSAL_CODES)[number] {
   return TYPED_REFUSAL_CODES.some((known) => known === code)
 }
@@ -83,7 +87,7 @@ const undelivered: HistoryReceipt = { ...unanswered, delivered: false }
 function receiptOf(wait: BrowserViewWait): ReadReceipt {
   if (wait.kind !== "Replied") return { receipt: unanswered, code: "UNCERTAIN_OUTCOME", message: uncertainMessage }
   const malformed = { receipt: { ...unanswered, answer: "AnswerFailed" }, code: "UNCERTAIN_OUTCOME", message: uncertainMessage } as const
-  if (!wait.answer.success) return { ...malformed, message: wait.answer.error ?? uncertainMessage }
+  if (!wait.answer.success) return { ...malformed, message: toldMessage(wait.answer.error, uncertainMessage) }
   const envelope = record(wait.answer.result)
   if (envelope === undefined) return malformed
   if (field(envelope, "ok") === false) {
@@ -92,7 +96,7 @@ function receiptOf(wait: BrowserViewWait): ReadReceipt {
     return {
       receipt: { ...unanswered, answer: "AnswerRefusal", typedCode: typedRefusal(code) },
       code: typedRefusal(code) ? code : "UNCERTAIN_OUTCOME",
-      message: typeof told === "string" ? told : "Native browser command failed.",
+      message: toldMessage(told, "Native browser command failed."),
     }
   }
   const data = field(envelope, "ok") === true ? record(field(envelope, "data")) : undefined
@@ -150,7 +154,7 @@ const dispatchedFact: Readonly<Record<NativeHistorySubaction, string>> = {
 type Answered = Handled<readonly []> | Refused
 
 function failed(code: BrowserFailureCode, text: string): Refused {
-  return { refused: text, data: { actionName: "BROWSER", dispatchFailure: { kind: code, fallbackSafe: code === "UNSUPPORTED" || code === "UNAVAILABLE", targetId: "native-client" } } }
+  return { refused: toldMessage(text, code === "UNCERTAIN_OUTCOME" ? uncertainMessage : "Native browser command failed."), data: { actionName: "BROWSER", dispatchFailure: { kind: code, fallbackSafe: code === "UNSUPPORTED" || code === "UNAVAILABLE", targetId: "native-client" } } }
 }
 
 export function historyActionResult(outcome: HistoryOutcome): Answered {
