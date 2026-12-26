@@ -1,0 +1,18 @@
+// spec/os/android/files/storage.md, "Story: Change files only as reviewed"
+import { assert, it } from "@effect/vitest"
+import { filesClient } from "../../src/bridges/files.vibe"
+import type { ElizaFilesPlugin } from "../../src/bridges/definitions/files.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no storage volume is listed holding more free space than it has", () => effect {
+  let reply: unknown
+  const files = filesClient({ storageState: async () => reply } as unknown as ElizaFilesPlugin)
+  const volume = { id: "primary", name: "Internal", primary: true, free: 10, total: 10 }
+  reply = { status: "ready", volumes: [{ ...volume, free: 11 }] }
+  assert.strictEqual(try promise(() => failureOf(files.storageState())), "MalformedReply")
+  reply = { status: "ready", volumes: [volume, { ...volume, id: "card", name: "Card", primary: false, free: 3 }] }
+  assert.strictEqual((try promise(() => files.storageState())).volumes?.length, 2)
+  reply = { status: "ready", volumes: [] }
+  assert.strictEqual((try promise(() => files.storageState())).status, "ready")
+})
