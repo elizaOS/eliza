@@ -168,10 +168,11 @@ export const BotCallbackDataWire = Schema.String.check(
   }),
 )
 
+const CallbackAnswerText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
 export const BotCallbackAnswerWire = Schema.Struct({
-  message: Schema.optionalKey(Text),
+  message: Schema.optionalKey(CallbackAnswerText),
   alert: Schema.Boolean,
-  url: Schema.optionalKey(Text),
+  url: Schema.optionalKey(CallbackAnswerText),
 })
 
 export const BotCommandWire = Schema.Struct({
