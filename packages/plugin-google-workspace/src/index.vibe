@@ -52,6 +52,7 @@ import {
 import { signGoogleChatPayload } from "./credentials.egress.vibe"
 import {
   DEFAULT_GOOGLE_API_ENDPOINTS,
+  expandLegacyGoogleScopes,
   formatGoogleScopes,
   getGoogleWorkspaceService,
   GoogleWorkspaceService,
@@ -152,7 +153,7 @@ effect function executeWorkspaceAction(
         return { text: `Searched Gmail for "${input.query}".`, data: toDataRecord(data), filed: [] } satisfies Handled<readonly []>
       }
       case "GmailSend": {
-        const data = try runOp(["GmailWrite"], gmailSendMessage(principal, {
+        const data = try runOp(["GmailSend"], gmailSendMessage(principal, {
           claim: input.fromContact ? "ConfirmedContact" : "DirectAddress",
           contactAddress: input.fromContact ? input.to : "",
           exactAddresses: input.fromContact ? [] : [input.to],
@@ -299,6 +300,7 @@ schema RevokeBody {
 
 const VALID_SCOPES: ReadonlySet<string> = new Set([
   "GmailRead",
+  "GmailSend",
   "GmailWrite",
   "CalendarRead",
   "CalendarWrite",
@@ -423,6 +425,7 @@ export {
   DEFAULT_GOOGLE_API_ENDPOINTS,
   driveReadFile,
   driveUploadFile,
+  expandLegacyGoogleScopes,
   formatGoogleScopes,
   getGoogleWorkspaceService,
   gmailCreateDraft,
