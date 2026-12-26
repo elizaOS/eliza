@@ -205,3 +205,26 @@ it.effect('Attached touch listener forwards only while attached and enabled, and
     wrongIdPush: "PushCanvasUi",
   })
 })
+
+it.effect('Touch events forward only as a coherent gesture sequence for each touch id (spec/nativeCanvas/index.md, "Story: Render and interact with the current canvas only")', effect () => {
+  const { port, emitTouch } = createFakeCanvas(["fg"])
+  const frame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: true, touchEnabled: true }
+  const forwarded: string[] = []
+
+  try scoped(effect {
+    try observeCanvasTouch(() => frame, "drawing", (event) => {
+      forwarded.push(`${event.type}:${event.touches.map((touch) => touch.id).join(",")}`)
+    }, port)
+    emitTouch({ type: "move", touches: [{ id: 1, x: 10, y: 20 }], timestamp: 100 })
+    emitTouch({ type: "start", touches: [{ id: 1, x: 10, y: 20 }], timestamp: 116 })
+    emitTouch({ type: "start", touches: [{ id: 1, x: 12, y: 22 }], timestamp: 132 })
+    emitTouch({ type: "move", touches: [{ id: 1, x: 15, y: 25 }, { id: 9, x: 30, y: 40 }], timestamp: 148 })
+    emitTouch({ type: "move", touches: [{ id: 1, x: 15, y: 25 }], timestamp: 164 })
+    emitTouch({ type: "end", touches: [{ id: 1, x: 15, y: 25 }], timestamp: 180 })
+    emitTouch({ type: "move", touches: [{ id: 1, x: 18, y: 28 }], timestamp: 196 })
+    emitTouch({ type: "start", touches: [{ id: 1, x: 18, y: 28 }], timestamp: 212 })
+    emitTouch({ type: "cancel", touches: [{ id: 1, x: 18, y: 28 }], timestamp: 228 })
+  })
+
+  try equal({ forwarded }, { forwarded: ["start:1", "move:1", "end:1", "start:1", "cancel:1"] })
+})
