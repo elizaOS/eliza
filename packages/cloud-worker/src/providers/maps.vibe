@@ -88,7 +88,7 @@ error Lost { cause: string; code: LostReplyRefusal }
 type Stop = Refused | Rejected | Lost
 type Meter = { observed: Micros }
 type Got = { readonly status: number; readonly bytes: Uint8Array; readonly headers: HttpClientResponse.HttpClientResponse["headers"] }
-type TileSession = { readonly token: string; readonly expiresAt: number; readonly format: MapsTile["contentType"] }
+type TileSession = { readonly token: string; readonly createdAt: number; readonly expiresAt: number; readonly format: MapsTile["contentType"] }
 
 effect function capped(response: HttpClientResponse.HttpClientResponse): Uint8Array!(Refused | Lost) {
   const chunks: Uint8Array[] = []
@@ -367,7 +367,7 @@ function googleMapsProvider(settings: GoogleSettings): MapsProvider {
       throw new Refused({ code: "ProviderInvalidResponse" })
     }
     const format = reply.imageFormat?.trim().toLowerCase()
-    return { token, expiresAt, format: format === "jpeg" ? "image/jpeg" : format === "webp" ? "image/webp" : "image/png" } satisfies TileSession
+    return { token, createdAt: now, expiresAt, format: format === "jpeg" ? "image/jpeg" : format === "webp" ? "image/webp" : "image/png" } satisfies TileSession
   }
 
   effect function settleTileSession(created: Deferred.Deferred<TileSession, Refused>): void!!MapsContext {
@@ -390,7 +390,8 @@ function googleMapsProvider(settings: GoogleSettings): MapsProvider {
     if (held === undefined) return try Deferred.await(try startTileSession())
     const session = Deferred.await(held) catch () => undefined
     const now = try Clock.currentTimeMillis
-    if (session !== undefined && tileSessionFresh(session.expiresAt, now)) return session
+    if (session !== undefined && session.expiresAt > now &&
+      (tileSessionFresh(session.expiresAt, now) || !tileSessionFresh(session.expiresAt, session.createdAt))) return session
     if (tileSessions.get(base) === held) tileSessions.delete(base)
     return try tileSession()
   }
