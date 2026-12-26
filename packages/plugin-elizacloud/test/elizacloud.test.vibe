@@ -279,9 +279,23 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
         suppliedEpoch: 1,
         checkoutUrl: "http://evil.example.com/steal",
       })) catch (err) => err._tag
+      const foreignOutcome = (resolveCloudFundingUrl(status1.view.link, {
+        boundAccount: "acct-owner-1",
+        originUrl: server.origin,
+        suppliedEpoch: 1,
+        checkoutUrl: "https://evil.example.com/steal",
+      })) catch (err) => err._tag
+      const spoofedOutcome = (resolveCloudFundingUrl(status1.view.link, {
+        boundAccount: "acct-owner-1",
+        originUrl: server.origin,
+        suppliedEpoch: 1,
+        checkoutUrl: "https://elizaos.cloud.evil.example.com/steal",
+      })) catch (err) => err._tag
       try Effect.try(() => {
         assert.strictEqual(expiredOutcome, "CloudFundingRefused")
         assert.strictEqual(insecureOutcome, "CloudFundingRefused")
+        assert.strictEqual(foreignOutcome, "CloudFundingRefused")
+        assert.strictEqual(spoofedOutcome, "CloudFundingRefused")
       })
       const detached = try detachCloudAccount(runtime)
       try Effect.try(() => {

@@ -60,10 +60,16 @@ export interface FundingDestinationRequest {
   readonly checkoutUrl: string
 }
 
+function approvedCheckoutDestination(parsed: URL, checkedOrigin: string): boolean {
+  if (parsed.origin === checkedOrigin) return true
+  const host = parsed.hostname.toLowerCase()
+  return parsed.protocol === "https:" && (host === "elizaos.cloud" || host.endsWith(".elizaos.cloud"))
+}
+
 export effect function resolveCloudFundingUrl(link: CloudLink, request: FundingDestinationRequest): URL!CloudFundingRefused {
   const checked = validateCloudOrigin(request.originUrl)
   const parsed = parseSecureCheckoutUrl(request.checkoutUrl)
-  const secureCheckout = parsed !== undefined && checked.allowed
+  const secureCheckout = parsed !== undefined && checked.allowed && approvedCheckoutDestination(parsed, checked.origin)
   if (!mayOpenCloudFunding(link, request.boundAccount, checked.origin, request.suppliedEpoch, secureCheckout) || parsed === undefined) {
     throw new CloudFundingRefused({ reason: "Cloud funding destination does not match the current authenticated connection." })
   }
