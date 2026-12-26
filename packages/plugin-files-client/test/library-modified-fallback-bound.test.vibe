@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedLibraryModified } from "../src/storage/library-volume.vibe"
+
+it("NaN modified time falls back to the default", () => {
+  assert.strictEqual(boundedLibraryModified(Number.NaN), 0)
+  assert.strictEqual(boundedLibraryModified(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedLibraryModified(undefined), 0)
+  assert.strictEqual(boundedLibraryModified(123), 123)
+})

@@ -292,7 +292,7 @@ export function libraryVolume(archiveName = "Files.zip") {
           return { ...downloadsListing("DownloadFolderListed", found, { metadataKnown: true, partial: false }), count: found.length }
         }
         const { found, partial } = try walkRows(try rows(), "", (entry) => inCategory(category, entry))
-        const sorted = [...found].sort((a, b) => b.modified - a.modified)
+        const sorted = [...found].sort((a, b) => boundedLibraryModified(b.modified) - boundedLibraryModified(a.modified))
         return { ...listing(sorted, { metadataKnown: true, partial, failed: false }), count: sorted.length }
       },
       effect query(filter) {
@@ -501,4 +501,8 @@ export effect function librarySelections() {
       return next
     }),
   }
+}
+
+export function boundedLibraryModified(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0
 }
