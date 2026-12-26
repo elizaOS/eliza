@@ -1,0 +1,234 @@
+// spec/core/capabilityAuthority.md, "Confirmation and consumption compare their full immutable records"
+import { assert, it } from "@effect/vitest"
+import { ElizaError } from "../src/errors.vibe"
+import {
+  authorizeCapabilityDispatchPromise,
+  bindCapabilityRequestOrThrow,
+  CapabilityAuthorizationCoordinator,
+  type CapabilityConfirmationGrant,
+  type CapabilityPolicyDecision,
+  type ConnectedAccount,
+  normalizeCapabilityPolicyDecisionOrThrow,
+  normalizeCapabilityRequestOrThrow,
+  PROVIDER_INTEGRATION_CONTRACT_VERSION,
+} from "../src/types/provider-integrations.vibe"
+
+const BOUND_AT = "2026-12-21T00:00:00.000Z"
+const ISSUED_AT = "2026-12-21T00:01:00.000Z"
+const CONFIRMED_AT = "2026-12-21T00:05:00.000Z"
+const DECISION_EXPIRES_AT = "2026-12-21T01:00:00.000Z"
+const DIGEST = "a".repeat(64)
+
+function makeAccount(): ConnectedAccount {
+  return {
+    contractVersion: PROVIDER_INTEGRATION_CONTRACT_VERSION,
+    accountId: "acct-1",
+    providerId: "github",
+    mode: "cloud",
+    status: "connected",
+    displayName: "Primary",
+    capabilities: [
+      {
+        capabilityId: "github.issue.create",
+        riskLevel: "R2",
+        status: "available",
+      },
+    ],
+    lastUsedAt: null,
+  }
+}
+
+function makeBound() {
+  return bindCapabilityRequestOrThrow(
+    {
+      contractVersion: PROVIDER_INTEGRATION_CONTRACT_VERSION,
+      requestId: "req-1",
+      capabilityId: "github.issue.create",
+      operation: "create_issue",
+      riskLevel: "R2",
+      accountId: "acct-1",
+      inputDigest: DIGEST,
+    },
+    makeAccount(),
+    BOUND_AT,
+  )
+}
+
+function makeConfirmDecision(requestDigest: string): CapabilityPolicyDecision & { outcome: "confirmation_required" } {
+  return {
+    contractVersion: PROVIDER_INTEGRATION_CONTRACT_VERSION,
+    decisionId: "dec-confirm-1",
+    requestDigest,
+    riskLevel: "R2",
+    issuedAt: ISSUED_AT,
+    expiresAt: DECISION_EXPIRES_AT,
+    outcome: "confirmation_required",
+    confirmationId: "conf-1",
+  }
+}
+
+it.effect("rejects future-dated confirmationGrant.confirmedAt in both consume and authorizeCapabilityDispatchPromise", effect () => {
+  const bound = makeBound()
+  const decision = makeConfirmDecision(bound.requestDigest)
+  const coordinator = new CapabilityAuthorizationCoordinator({
+    isSnapshotCurrent: () => true,
+  })
+  try Effect.try(() => coordinator.register(decision, bound, Date.parse(ISSUED_AT)))
+  const grant = try Effect.try(() =>
+    coordinator.issue(
+      "conf-1",
+      decision,
+      bound,
+      CONFIRMED_AT,
+      Date.parse(CONFIRMED_AT),
+    ),
+  )
+
+  // Before CONFIRMED_AT (clock at ISSUED_AT + 10s), confirmedAt is in the future
+  const earlyNow = Date.parse(ISSUED_AT) + 10_000
+  const consumeRes = try Effect.exit(
+    Effect.tryPromise(() => coordinator.consume(bound, decision, grant, earlyNow)),
+  )
+  assert.isTrue(Exit.isFailure(consumeRes), "coordinator.consume must reject future confirmedAt")
+  if (Exit.isFailure(consumeRes)) {
+    const err = Cause.findErrorOption(consumeRes.cause)
+    const cause = Option.isSome(err) ? (err.value as { cause?: unknown }).cause : undefined
+    assert.instanceOf(cause, ElizaError, "coordinator.consume must fail with ElizaError")
+    assert.strictEqual((cause as ElizaError).code, "STALE_CAPABILITY_AUTHORIZATION")
+  }
+
+  const dispatchRes = try Effect.exit(
+    Effect.tryPromise(() =>
+      authorizeCapabilityDispatchPromise(bound, decision, {
+        authorizationConsumer: { consume: async () => {} },
+        confirmationGrant: grant,
+        now: earlyNow,
+      }),
+    ),
+  )
+  assert.isTrue(Exit.isFailure(dispatchRes), "authorizeCapabilityDispatch must reject future confirmedAt")
+  if (Exit.isFailure(dispatchRes)) {
+    const err = Cause.findErrorOption(dispatchRes.cause)
+    const cause = Option.isSome(err) ? (err.value as { cause?: unknown }).cause : undefined
+    assert.instanceOf(cause, ElizaError, "authorizeCapabilityDispatch must fail with ElizaError")
+    assert.strictEqual((cause as ElizaError).code, "STALE_CAPABILITY_CONFIRMATION")
+  }
+})
+
+it("rejects confirmation grants whose expiresAt outlives decision.expiresAt in authorizeCapabilityDispatchPromise", async () => {
+  const bound = makeBound()
+  const decision = makeConfirmDecision(bound.requestDigest)
+  const overlongGrant: CapabilityConfirmationGrant = {
+    contractVersion: PROVIDER_INTEGRATION_CONTRACT_VERSION,
+    confirmationId: "conf-1",
+    decisionId: decision.decisionId,
+    requestDigest: bound.requestDigest,
+    confirmedAt: CONFIRMED_AT,
+    expiresAt: "2026-12-21T02:00:00.000Z",
+  }
+
+  let caught: unknown
+  try {
+    await authorizeCapabilityDispatchPromise(bound, decision, {
+      authorizationConsumer: { consume: async () => {} },
+      confirmationGrant: overlongGrant,
+      now: Date.parse(CONFIRMED_AT) + 1_000,
+    })
+  } catch (err) {
+    caught = err
+  }
+  assert.instanceOf(caught, ElizaError, "grant outliving decision must be rejected")
+  assert.strictEqual((caught as ElizaError).code, "STALE_CAPABILITY_CONFIRMATION")
+})
+
+module helper {
+  /** @throws {never} */
+  export function makeThrowingSnapshotCheck(getShouldThrow: () => boolean): () => boolean {
+    return () => {
+      if (getShouldThrow()) {
+        throw new Error("snapshot store unavailable")
+      }
+      return true
+    }
+  }
+}
+import { makeThrowingSnapshotCheck } from helper
+
+it.effect("removes the registered single-use entry even when isSnapshotCurrent throws during consume", effect () => {
+  const bound = makeBound()
+  const decision: CapabilityPolicyDecision = {
+    contractVersion: PROVIDER_INTEGRATION_CONTRACT_VERSION,
+    decisionId: "dec-throw-1",
+    requestDigest: bound.requestDigest,
+    riskLevel: "R2",
+    issuedAt: ISSUED_AT,
+    expiresAt: DECISION_EXPIRES_AT,
+    outcome: "allowed",
+    confirmation: "not_required",
+  }
+  let shouldThrow = true
+  const coordinator = new CapabilityAuthorizationCoordinator({
+    isSnapshotCurrent: makeThrowingSnapshotCheck(() => shouldThrow),
+  })
+  try Effect.try(() => coordinator.register(decision, bound, Date.parse(ISSUED_AT)))
+
+  const firstRes = try Effect.exit(
+    Effect.tryPromise(() =>
+      coordinator.consume(bound, decision, null, Date.parse(ISSUED_AT) + 1_000),
+    ),
+  )
+  assert.isTrue(Exit.isFailure(firstRes), "first consume must fail when isSnapshotCurrent throws")
+
+  // Second attempt must not succeed because the single-use entry must already be consumed
+  shouldThrow = false
+  const secondRes = try Effect.exit(
+    Effect.tryPromise(() =>
+      coordinator.consume(bound, decision, null, Date.parse(ISSUED_AT) + 2_000),
+    ),
+  )
+  assert.isTrue(Exit.isFailure(secondRes), "second consume after throw must be rejected as stale")
+  if (Exit.isFailure(secondRes)) {
+    const err = Cause.findErrorOption(secondRes.cause)
+    const cause = Option.isSome(err) ? (err.value as { cause?: unknown }).cause : undefined
+    assert.instanceOf(cause, ElizaError)
+    assert.strictEqual((cause as ElizaError).code, "STALE_CAPABILITY_AUTHORIZATION")
+  }
+})
+
+it("rejects prototype-inherited objects and non-plain built-in objects in contract normalizers", () => {
+  const validReq = {
+    contractVersion: PROVIDER_INTEGRATION_CONTRACT_VERSION,
+    requestId: "req-proto",
+    capabilityId: "github.issue.create",
+    operation: "create_issue",
+    riskLevel: "R1",
+    accountId: null,
+    inputDigest: DIGEST,
+  }
+  const inheritedReq = Object.create(validReq)
+  let protoErr: unknown
+  try {
+    normalizeCapabilityRequestOrThrow(inheritedReq)
+  } catch (err) {
+    protoErr = err
+  }
+  assert.instanceOf(protoErr, ElizaError, "prototype-inherited request must be rejected")
+
+  const mapPayload = Object.assign(new Map(), {
+    contractVersion: PROVIDER_INTEGRATION_CONTRACT_VERSION,
+    decisionId: "dec-map",
+    requestDigest: DIGEST,
+    riskLevel: "R1",
+    issuedAt: ISSUED_AT,
+    expiresAt: DECISION_EXPIRES_AT,
+    outcome: "allowed",
+    confirmation: "not_required",
+  })
+  let mapErr: unknown
+  try {
+    normalizeCapabilityPolicyDecisionOrThrow(mapPayload)
+  } catch (err) {
+    mapErr = err
+  }
+  assert.instanceOf(mapErr, ElizaError, "Map-backed policy decision must be rejected")
+})
