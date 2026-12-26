@@ -235,7 +235,7 @@ effect function extractPdfOnMachine(runtime: IAgentRuntime, bytes: Uint8Array, o
 }
 
 export class PdfReadSession {
-  readonly #runtime = ManagedRuntime.make(machine())
+  #runtime = ManagedRuntime.make(machine())
 
   state(): Promise<PdfRead> {
     return this.#runtime.runPromise(effect {
@@ -298,7 +298,12 @@ export class PdfReadSession {
     })
   }
 
-  extract(runtime: IAgentRuntime, bytes: Uint8Array, options: PdfReadOptions, mode: PdfReadMode): Promise<PdfDocumentExtraction> {
+  async extract(runtime: IAgentRuntime, bytes: Uint8Array, options: PdfReadOptions, mode: PdfReadMode): Promise<PdfDocumentExtraction> {
+    const current = await this.state()
+    if (current.phase === "PdfReady" || current.phase === "PdfRefused" || current.phase === "PdfCancelled") {
+      await this.#runtime.dispose()
+      this.#runtime = ManagedRuntime.make(machine())
+    }
     return this.#runtime.runPromise(extractPdfOnMachine(runtime, bytes, { ...options }, mode), { signal: options.signal })
   }
 
