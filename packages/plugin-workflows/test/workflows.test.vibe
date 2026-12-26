@@ -11,7 +11,7 @@ import {
   appendDraft, builderJob, draftWords, readWorkflowList, renameDraft, workflowDefinitions, workflowRows,
 } from "@elizaos/plugin-workflow-client"
 import { importWorkflowSource, publishWorkflowSource, SourceRefused } from "../src/worker/source.vibe"
-import { WORKFLOW_MODEL_DRAFT_STATIC_PREFIX } from "../src/worker/protocol.vibe"
+import { serveWorker, WORKFLOW_MODEL_DRAFT_STATIC_PREFIX, type ParentMessage, type WorkerMessage } from "../src/worker/protocol.vibe"
 import { verifyWorkerArtifact, workerArtifactClosure, workerProvenance, WorkerArtifactRefused } from "@elizaos/plugin-workflow-worker"
 import { createWorkflowDispatchService, generatedDraftPrompt, generatedWorkflows, hostedDigests, openWorkflows, registerWorkflowDispatchService, unregisterWorkflowDispatchService, workflowPlugin, WORKFLOW_DEVICE_SERVICE, WORKFLOW_DISPATCH_SERVICE_TYPE, WORKFLOW_NATIVE_DIGEST_SERVICE, type WorkflowDevicePort, type WorkflowDraftOptions, type WorkflowHost, type WorkflowNativeDigests, type WorkflowNotice, type WorkflowSql } from "../src/index.vibe"
 import { inProcessWorkerPort, type WorkflowWorkerPort } from "../src/service/host.vibe"
@@ -2302,4 +2302,29 @@ it.live(`Workflow search strips edge punctuation and NoMatches instructs listing
     deictic: [false, [], true],
     unfiltered: [true, ["Taco Night Prep"]],
   }))
+})
+
+it.live('Refuse a parallel draft batch answer that does not name each requested step once (spec/workflow/budget.md, "Parallel DAG waves batch only ready non-barrier steps")', effect () => {
+  const sent: WorkerMessage[] = []
+  const answers: ParentMessage[] = [
+    {
+      type: "start", runId: "run-batch", specDigest: "", anchorAt: "2026-12-21T00:00:00.000Z",
+      spec: manual("Parallel drafts", [
+        { id: "root", kind: "Read", operation: "supplied_text", text: "alpha data" },
+        { id: "branchA", kind: "Write", operation: "model_draft", source: "root", instruction: "Summarize A" },
+        { id: "branchB", kind: "Write", operation: "model_draft", source: "root", instruction: "Summarize B" },
+      ]),
+      values: { root: "alpha data" }, results: [{ id: "root", status: "completed", text: "alpha data" }], next: 1, allowed: true,
+    },
+    { type: "draftBatch", results: [
+      { stepId: "branchA", ok: true, text: "A" },
+      { stepId: "branchA", ok: true, text: "A again" },
+    ] },
+  ]
+  try serveWorker({
+    receive: sync(() => answers.shift() as ParentMessage),
+    send: (message) => sync(() => { sent.push(message) }),
+  })
+  try check(() => assert.deepStrictEqual(sent.map((message) => message.type), ["needsDraftBatch", "failed"]))
+  try check(() => assert.isTrue(sent.some((message) => message.type === "failed" && message.message.includes("did not match"))))
 })
