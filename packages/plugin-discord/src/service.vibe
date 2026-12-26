@@ -115,6 +115,10 @@ import {
 } from "./types.vibe"
 import { VoiceManager } from "./voice.vibe"
 
+export function boundedDiscordMessageLimit(limit: number | undefined, fallback: number, cap: number): number {
+  return limit === undefined || !Number.isFinite(limit) ? fallback : Math.max(1, Math.min(Math.floor(limit), cap))
+}
+
 export interface DiscordConnection {
   readonly accountId: string
   readonly token: Redacted.Redacted<SecretDiscordToken>
@@ -940,7 +944,7 @@ export class DiscordService extends Service {
     if (!client) return []
     const channel = await client.channels.fetch(params.channelId).catch(() => null)
     if (!channel || !("messages" in channel)) return []
-    const boundedLimit = Math.max(1, Math.min(params.limit ?? 20, 50))
+    const boundedLimit = boundedDiscordMessageLimit(params.limit, 20, 50)
     const fetched = await (channel as { messages: { fetch: (opts: { limit: number }) => Promise<Map<string, Message>> } }).messages.fetch({ limit: boundedLimit }).catch(() => new Map<string, Message>())
     return Array.from(fetched.values())
       .sort((a, b) => a.createdTimestamp - b.createdTimestamp)
@@ -970,7 +974,7 @@ export class DiscordService extends Service {
     const q = params.query.trim().toLowerCase()
     if (!q) return []
     const recent = await this.fetchConnectorMessages({ channelId: params.channelId, limit: 50, accountId: params.accountId })
-    const cap = Math.max(1, Math.min(params.limit ?? 10, 25))
+    const cap = boundedDiscordMessageLimit(params.limit, 10, 25)
     return recent.filter((m) => m.content.toLowerCase().includes(q)).slice(-cap)
   }
 
