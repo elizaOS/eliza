@@ -48,6 +48,7 @@ module node {
   export function runDevAgent(): void {
     process.once("disconnect", () => process.kill(process.pid, "SIGTERM"))
     const requests = Effect.runSync(Queue.unbounded<PluginReload>())
+    let work: Promise<void> = Promise.resolve()
     process.on("message", (raw: unknown) => {
       const message = toAgent(raw)
       if (message === undefined) return
@@ -55,10 +56,15 @@ module node {
         invocations.get(message.id)?.(message.answer)
         return void invocations.delete(message.id)
       }
-      if (message.kind === "start") return void start(message.plugins)
-      for (const file of message.invalidate) for (const node of runner.evaluatedModules.getModulesByFile(file) ?? []) runner.evaluatedModules.invalidateModule(node)
-      void (async () => {
-        for (const module of message.plugins) {
+      if (message.kind === "start") {
+        const plugins = message.plugins
+        work = work.then(() => start(plugins)).catch((error: unknown) => process.stderr.write(`agent could not be started: ${String(error)}\n`))
+        return
+      }
+      const swap = message
+      work = work.then(async () => {
+        for (const file of swap.invalidate) for (const node of runner.evaluatedModules.getModulesByFile(file) ?? []) runner.evaluatedModules.invalidateModule(node)
+        for (const module of swap.plugins) {
           const plugin = await pluginOf(module).then((loaded) => ({ loaded }), (error: unknown) => {
             process.stderr.write(`${module.name} could not be imported: ${String(error)}\n`)
             return undefined
@@ -66,7 +72,7 @@ module node {
           if (plugin === undefined) toConsole({ type: "notLoaded", name: module.name, loadCause: "ImportFailed" })
           else Queue.offerUnsafe(requests, { packageName: module.name, plugin: plugin.loaded })
         }
-      })()
+      }).catch((error: unknown) => process.stderr.write(`plugin swap could not be queued: ${String(error)}\n`))
     })
 
     async function start(plugins: readonly PluginModule[]) {

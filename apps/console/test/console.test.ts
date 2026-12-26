@@ -330,3 +330,27 @@ else {
     rmSync(scratch, { recursive: true, force: true });
   }
 }, 300_000);
+
+it("Rapid saves swap in save order, so a slow import cannot put stale code back (spec/console/index.md, \"Story: See each saved change reach my running agent\")", async () => {
+  const scratch = scratchConsole();
+  const port = await freePort();
+  const { server } = await serveConsole({ root: pathToFileURL(`${scratch}/`), launch: pathToFileURL(join(scratch, "launch.json")), port });
+  const url = `http://localhost:${port}/`;
+  const hmr = hmrMessages(url, server.config.webSocketToken);
+  try {
+    await hmr.next(hmr.agent("agentUp"));
+    const home = await call(port, "/", {});
+    const cookie = (home.headers["set-cookie"]?.[0] ?? "").split(";")[0];
+    const session = { cookie, "sec-fetch-site": "same-origin" };
+    expect((await call(port, "/agent/api/fixture/ping", session)).json).toEqual({ pong: 1 });
+    writeFileSync(join(scratch, "fixture/index.js"), `await new Promise((ready) => setTimeout(ready, 2500));\n${fixturePlugin(2)}`);
+    await new Promise((ready) => setTimeout(ready, 600));
+    writeFileSync(join(scratch, "fixture/index.js"), fixturePlugin(3));
+    await expect.poll(() => hmr.seen.filter(hmr.agent("swapDone")).length, { interval: 100, timeout: 60_000 }).toBeGreaterThanOrEqual(2);
+    await expect.poll(async () => (await call(port, "/agent/api/fixture/ping", session)).json, { interval: 100, timeout: 60_000 }).toEqual({ pong: 3 });
+  } finally {
+    hmr.close();
+    await server.close();
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}, 300_000);
