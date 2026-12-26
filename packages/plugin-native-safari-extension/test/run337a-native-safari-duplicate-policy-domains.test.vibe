@@ -1,0 +1,22 @@
+import { assert, describe, it } from "@effect/vitest"
+import { updateSafariPolicy } from "../src/bridge.vibe"
+
+describe("updateSafariPolicy duplicate domains", () => {
+  it.effect("sends each Safari policy domain once however often it is spelled", effect () => {
+    const sent: unknown[] = []
+    const port = {
+      updatePolicy: async (policy: unknown) => {
+        sent.push(policy)
+        return { ok: true }
+      },
+    }
+    try updateSafariPolicy({
+      allowedDomains: ["www.amazon.com", "https://amazon.com/dp/1", "amazon.com"],
+      blockedDomains: ["chase.com", "www.chase.com"],
+    }, port as never)
+    try Effect.try(() => assert.deepStrictEqual(sent, [{
+      allowedDomains: ["amazon.com"],
+      blockedDomains: ["chase.com"],
+    }]))
+  })
+})
