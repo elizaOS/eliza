@@ -206,3 +206,29 @@ it.live("Move only what I reviewed, trash and restore it, erase Trash only when 
     },
   ))
 })
+
+
+it.live("Confirm no trash restore whose outcome rows name another item (spec/os/android/files/storage.md, \"Story: Get back exactly what I trashed\")", () => effect {
+  const phone = device(["a.txt"])
+  const honest = androidFiles(phone)
+  const other = filesClient({
+    ...honest,
+    storageRestore: async () => ({ status: "ready", outcomes: [{ path: "other-id", status: "restored", to: "a.txt" }] }),
+  })
+  const swapped = filesClient({
+    ...honest,
+    storageRestore: async () => ({ status: "ready", outcomes: [{ path: "id-2", status: "restored", to: "b.txt" }, { path: "id-1", status: "restored", to: "a.txt" }] }),
+  })
+  const trashed = filesClient({
+    ...honest,
+    storageRestore: async () => ({ status: "ready", outcomes: [{ path: "id-1", status: "trashed", to: "a.txt" }] }),
+  })
+  const refusedOther = try refusal(() => other.storageRestore({ ids: ["id-1"] }))
+  const refusedSwapped = try refusal(() => swapped.storageRestore({ ids: ["id-1", "id-2"] }))
+  const refusedTrashed = try refusal(() => trashed.storageRestore({ ids: ["id-1"] }))
+  const missing = try promise(() => filesClient(honest).storageRestore({ ids: ["id-1"] }))
+  try Effect.try(() => assert.deepStrictEqual(
+    [refusedOther, refusedSwapped, refusedTrashed, missing.outcomes],
+    ["malformed storageRestore", "malformed storageRestore", "malformed storageRestore", [{ path: "id-1", status: "missing" }]],
+  ))
+})
