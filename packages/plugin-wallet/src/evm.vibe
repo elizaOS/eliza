@@ -49,11 +49,19 @@ module node {
     return { address: token, symbol: named ? symbol : `${token.slice(0, 6)}…${token.slice(-4)}`, decimals }
   }
 
+  const largestUnits = 2n ** 256n - 1n
+
+  function atomic(units: string): bigint {
+    if (!/^(?:0|[1-9]\d*)$/.test(units) || BigInt(units) > largestUnits) throw new Error("An EVM amount is a canonical decimal count of at most 256 bits")
+    return BigInt(units)
+  }
+
   function call(account: string, transfer: AssetTransfer): { readonly to: string; readonly value: bigint; readonly data: string } {
-    const amount = BigInt(transfer.atomicUnits)
+    const amount = atomic(transfer.atomicUnits)
+    const recipient = getAddress(transfer.recipient)
     return transfer.asset.kind === "native"
-      ? { to: transfer.recipient, value: amount, data: "0x" }
-      : { to: getAddress(transfer.asset.address), value: 0n, data: erc20.encodeFunctionData("transfer", [transfer.recipient, amount]) }
+      ? { to: recipient, value: amount, data: "0x" }
+      : { to: getAddress(transfer.asset.address), value: 0n, data: erc20.encodeFunctionData("transfer", [recipient, amount]) }
   }
 
   async function quote(rpc: Rpc, account: string, transfer: AssetTransfer): Promise<TransferQuote> {

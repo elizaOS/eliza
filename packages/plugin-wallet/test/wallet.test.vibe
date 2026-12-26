@@ -10,6 +10,7 @@ import type { ModuleContext } from "@elizaos/agent-host"
 import { openWallet, walletModule, walletPlugin, type RemoteSignerBackend, type Wallet, type WalletHost, type WalletRoute } from "../src/index.vibe"
 import type { AssetTransfer, WalletNetwork } from "../src/chain.vibe"
 import { openSolanaAccount, openSolanaSigner, solanaAccountOf } from "../src/solana.vibe"
+import { openEvmAccount } from "../src/evm.vibe"
 import { scratch, signedHash, startChain, storageKey, type Chain, type Gateway, type Scratch } from "./support/evm-chain.ts"
 import { startSolanaChain, type SolanaChain, type SolanaGateway, type TokenProgram } from "./support/solana-chain.ts"
 
@@ -1053,17 +1054,22 @@ it.live('Read holdings and quote an EVM token whose symbol returns bytes32, and 
     const routes = walletPlugin(dup, OWNER).routes ?? []
     const holdings = (try called<WalletHoldings>(routes, "GET", "/api/wallet/holdings")).body
     const quoted = try acted(dup, OWNER, { subaction: "quote", chain: "evm", token: started.chain.token, recipient: started.chain.recipient, amount: "2.5" })
+    const reader = try promise(() => openEvmAccount({ family: "EvmWallet", chainId: "31337", rpc: started.chain.url }, started.chain.recipient))
+    const malformedAmounts = try Effect.forEach(["", "0x10", " 10", "+10", "010", String(2n ** 256n)], effect (atomicUnits) =>
+      try solanaOutcome(() => reader.quote({ asset: { kind: "native" }, recipient: started.chain.recipient, atomicUnits })))
     const expectedToken = { family: "evm", chainId: "31337", asset: started.chain.token, symbol: "MKR", decimals: 6, atomicUnits: "50000000" }
     try Effect.try(() => assert.deepStrictEqual({
       count: holdings.holdings.length,
       unread: holdings.unread,
       token: holdings.holdings[1],
       quoted: [quoted.success, quoted.data?.atomicUnits, quoted.data?.symbol],
+      malformedAmounts,
     }, {
       count: 2,
       unread: [],
       token: expectedToken,
       quoted: [true, "2500000", "MKR"],
+      malformedAmounts: Array(6).fill("An EVM amount is a canonical decimal count of at most 256 bits"),
     }))
   }
 }, 60_000)
