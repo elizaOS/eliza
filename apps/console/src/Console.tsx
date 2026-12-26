@@ -59,6 +59,10 @@ function reportDetail(report: DevReport): string {
   }
 }
 
+export function emptyStateTitle(logLength: number): string {
+  return logLength === 0 ? "No changes yet" : "No matching changes";
+}
+
 /** @model spec/console/index.md */
 export function Console({ runtime }: ConsoleProps) {
   const { state, cause, can, send } = useMachine(runtime);
@@ -86,7 +90,7 @@ export function Console({ runtime }: ConsoleProps) {
         </nav>
       )}
       <Input aria-label="Filter" value={filter} onChange={(event) => setFilter(event.target.value)} />
-      {shown.length === 0 ? <EmptyState title="No changes yet" /> : (
+      {shown.length === 0 ? <EmptyState title={emptyStateTitle(log.length)} /> : (
         <ol aria-label="Changes" className="flex flex-col gap-2"
           data-story='spec/console/index.md, "Story: See each saved change reach my running agent"' data-quint="logged">
           {shown.map(({ report, key }) => (
