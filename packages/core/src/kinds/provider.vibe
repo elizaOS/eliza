@@ -18,7 +18,7 @@ export type ProviderShell = Omit<Provider, "name" | "contexts" | "contextGate" |
 
 export function defineProvider(bound: { readonly instance: ProviderInstance }, shell: ProviderShell): Provider {
   const { instance } = bound
-  const contexts: AgentContext[] = [...instance.contexts.map((context) => snake(context) as AgentContext), ...instance.ownContexts]
+  const contexts: AgentContext[] = [...new Set([...instance.contexts.map((context) => snake(context) as AgentContext), ...instance.ownContexts])]
   return {
     ...shell,
     name: instance.name,
