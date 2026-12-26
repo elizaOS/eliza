@@ -100,6 +100,33 @@ effect function sum(cursor: Cursor): Num!ExpressionRefused {
   }
 }
 
+function pow10(n: number): bigint {
+  let result = 1n
+  let base = 10n
+  let exp = n
+  while (exp > 0) {
+    if ((exp & 1) === 1) result *= base
+    exp >>= 1
+    if (exp > 0) base *= base
+  }
+  return result
+}
+
+function divideBigIntsToFloat(numerator: bigint, denominator: bigint): number {
+  const numFloat = Number(numerator)
+  const denFloat = Number(denominator)
+  if (Number.isFinite(numFloat) && Number.isFinite(denFloat)) return numFloat / denFloat
+  const sign = (numerator < 0n) !== (denominator < 0n) ? -1 : 1
+  const a = numerator < 0n ? -numerator : numerator
+  const b = denominator < 0n ? -denominator : denominator
+  const diff = digits(a) - digits(b)
+  if (diff > 310) return sign * Number.POSITIVE_INFINITY
+  if (diff < -325) return sign * 0
+  const shift = 25 - diff
+  const scaled = shift >= 0 ? (a * pow10(shift)) / b : a / (b * pow10(-shift))
+  return sign * Number(`${scaled.toString()}e${-shift}`)
+}
+
 effect function product(cursor: Cursor): Num!ExpressionRefused {
   let left = try unary(cursor)
   for (;;) {
@@ -112,6 +139,11 @@ effect function product(cursor: Cursor): Num!ExpressionRefused {
     } else if (left.kind === "Int" && right.kind === "Int" && op === "%") {
       if (right.value === 0n) throw refused(cursor, { kind: "DivisionByZero" })
       left = try integer(cursor, left.value % right.value)
+    } else if (left.kind === "Int" && right.kind === "Int" && op === "/") {
+      if (right.value === 0n) throw refused(cursor, { kind: "DivisionByZero" })
+      left = left.value % right.value === 0n
+        ? try integer(cursor, left.value / right.value)
+        : float(divideBigIntsToFloat(left.value, right.value))
     } else {
       const divisor = toFloat(right)
       if (divisor === 0) throw refused(cursor, { kind: "DivisionByZero" })
