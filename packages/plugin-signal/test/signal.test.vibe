@@ -758,6 +758,30 @@ it.effect("Wire protobuf round-trips, AttachmentPointer decode, real X25519 DH, 
     const s2 = computeSafetyNumber60("keyB", "keyA", "aci:b", "aci:a")
 
     assert.strictEqual(decodedProv.aci, "aci:owner-1")
+    assert.throws(() => decodeProvisionMessage(encodeProvisionMessage({
+      aciIdentityKeyPublic: new Uint8Array(0),
+      aciIdentityKeyPrivate: new Uint8Array([4, 5, 6]),
+      aci: "aci:owner-1",
+      provisioningCode: "code-123",
+    })))
+    assert.throws(() => decodeProvisionMessage(encodeProvisionMessage({
+      aciIdentityKeyPublic: new Uint8Array([1, 2, 3]),
+      aciIdentityKeyPrivate: new Uint8Array(0),
+      aci: "aci:owner-1",
+      provisioningCode: "code-123",
+    })))
+    const blankOptionals = decodeProvisionMessage(encodeProvisionMessage({
+      aciIdentityKeyPublic: new Uint8Array([1, 2, 3]),
+      aciIdentityKeyPrivate: new Uint8Array([4, 5, 6]),
+      aci: "aci:owner-1",
+      provisioningCode: "code-123",
+      number: "   ",
+      pni: "   ",
+      userAgent: "  ",
+    }))
+    assert.strictEqual(blankOptionals.number, undefined)
+    assert.strictEqual(blankOptionals.pni, undefined)
+    assert.strictEqual(blankOptionals.userAgent, undefined)
     assert.strictEqual(decodedEnv.publicKey.length, 2)
     assert.strictEqual(decodedContent.dataMessage?.body, "Encrypted hello")
     assert.strictEqual(decodedSigEnv.sourceServiceId, "aci:alice")

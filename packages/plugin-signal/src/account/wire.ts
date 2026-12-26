@@ -249,7 +249,18 @@ export function decodeProvisionMessage(bytes: Uint8Array): DecodedProvisionMessa
     else if (field.fieldNumber === 11) pniIdentityKeyPublic = bytesOf(field)
     else if (field.fieldNumber === 12) pniIdentityKeyPrivate = bytesOf(field)
   }
-  if (aciIdentityKeyPublic === undefined || aciIdentityKeyPrivate === undefined || aci === undefined || aci.trim() === "" || provisioningCode === undefined || provisioningCode.trim() === "") {
+  const trimmedNumber = number?.trim()
+  const trimmedPni = pni?.trim()
+  const trimmedUserAgent = userAgent?.trim()
+  if (
+    aciIdentityKeyPublic === undefined || aciIdentityKeyPublic.length === 0
+    || aciIdentityKeyPrivate === undefined || aciIdentityKeyPrivate.length === 0
+    || (pniIdentityKeyPublic !== undefined && pniIdentityKeyPublic.length === 0)
+    || (pniIdentityKeyPrivate !== undefined && pniIdentityKeyPrivate.length === 0)
+    || (profileKey !== undefined && profileKey.length === 0)
+    || aci === undefined || aci.trim() === ""
+    || provisioningCode === undefined || provisioningCode.trim() === ""
+  ) {
     throw new SignalWireError(400, "SIGNAL_INVALID_PROVISION_MESSAGE", "ProvisionMessage is missing required identity, ACI, or provisioning code.")
   }
   return {
@@ -257,11 +268,11 @@ export function decodeProvisionMessage(bytes: Uint8Array): DecodedProvisionMessa
     aciIdentityKeyPrivate,
     ...(pniIdentityKeyPublic === undefined ? {} : { pniIdentityKeyPublic }),
     ...(pniIdentityKeyPrivate === undefined ? {} : { pniIdentityKeyPrivate }),
-    ...(number === undefined || number === "" ? {} : { number }),
+    ...(trimmedNumber === undefined || trimmedNumber === "" ? {} : { number: trimmedNumber }),
     aci: aci.trim(),
-    ...(pni === undefined || pni === "" ? {} : { pni: pni.trim() }),
+    ...(trimmedPni === undefined || trimmedPni === "" ? {} : { pni: trimmedPni }),
     provisioningCode: provisioningCode.trim(),
-    ...(userAgent === undefined ? {} : { userAgent }),
+    ...(trimmedUserAgent === undefined || trimmedUserAgent === "" ? {} : { userAgent: trimmedUserAgent }),
     ...(profileKey === undefined ? {} : { profileKey }),
   }
 }
