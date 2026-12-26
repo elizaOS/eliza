@@ -1,0 +1,10 @@
+// spec/files/screen/shared.md, "A file has a number, a name, a revision that changes whenever the file does, a kind, its size, and the storage volume it is on"
+import { assert, it } from "@effect/vitest"
+import { mimeFromName } from "../src/storage/model.vibe"
+
+it.effect('a file kind comes only from a known extension (spec/files/screen/shared.md, "a kind")', effect () => {
+  assert.equal(mimeFromName("photo.png"), "image/png")
+  assert.equal(mimeFromName("notes.constructor"), "application/octet-stream")
+  assert.equal(mimeFromName("notes.__proto__"), "application/octet-stream")
+  assert.equal(mimeFromName("notes.unknown"), "application/octet-stream")
+})
