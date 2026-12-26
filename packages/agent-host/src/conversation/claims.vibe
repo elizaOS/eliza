@@ -23,9 +23,13 @@ function claimingSentences(reply: string): string[] {
   return reply.split(/(?<=[.!?])\s+|\n+|\s+[—–]\s+/).map((sentence) => sentence.trim()).filter((sentence) => sentence !== "" && !negation.test(sentence))
 }
 
+function unquoted(sentence: string): string {
+  return sentence.replace(/"[^"]*"|\u201c[^\u201d]*\u201d/g, " ")
+}
+
 export function claimsWork(reply: string): boolean {
   const guided = ownersMove.test(reply)
-  return claimingSentences(reply).some((sentence) => workClaim.test(sentence) || (readyClaim.test(sentence) && !guided))
+  return claimingSentences(reply).map(unquoted).some((sentence) => workClaim.test(sentence) || (readyClaim.test(sentence) && !guided))
 }
 
 export function asksWhatIs(request: string): boolean {
