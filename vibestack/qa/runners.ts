@@ -88,13 +88,13 @@ export function assertPathWithinRoot(root: string, relFile: string): string {
   const canonicalRoot = fs.realpathSync(path.resolve(root));
   const abs = path.resolve(canonicalRoot, relFile);
   const rel = path.relative(canonicalRoot, abs);
-  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) {
+  if (!rel || rel === ".." || rel.startsWith(".." + path.sep) || path.isAbsolute(rel)) {
     throw new Error(`QA test path escapes project root: ${relFile}`);
   }
   if (fs.existsSync(abs)) {
     const realAbs = fs.realpathSync(abs);
     const realRel = path.relative(canonicalRoot, realAbs);
-    if (!realRel || realRel.startsWith("..") || path.isAbsolute(realRel)) {
+    if (!realRel || realRel === ".." || realRel.startsWith(".." + path.sep) || path.isAbsolute(realRel)) {
       throw new Error(`QA test path escapes project root via symlink: ${relFile}`);
     }
     return realAbs;
