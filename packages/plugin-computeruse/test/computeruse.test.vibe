@@ -55,6 +55,7 @@ import {
   registerOcrProvider,
   renderPlainData,
   runComputerUseAgentLoop,
+  scrollStepsForDelta,
   sandboxOpToRpc,
   sanitizeChildEnv,
   sceneProvider,
@@ -734,6 +735,10 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
       const clickablesRes = try promise(() => service.executeBrowserAction({ action: "clickables" }))
       const browserClick = try promise(() => service.executeBrowserAction({ action: "click", coordinate: [25, 35] }))
       const browserShot = try promise(() => service.executeBrowserAction({ action: "screenshot" }))
+      const scrollRightOnly = scrollStepsForDelta(5, 0)
+      const scrollLeftDown = scrollStepsForDelta(-3, -2)
+      const scrollZero = scrollStepsForDelta(0, 0)
+      const scrollUpOnly = scrollStepsForDelta(0, 4)
 
       const delegatedCalls: string[] = []
       const delegatedRuntime = try Effect.orDie(Effect.try({ try: () => new TestComputerUseRuntime({ character: { name: "DelegatedTest", bio: [] } }), catch: (e) => e }))
@@ -805,6 +810,10 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
         assert.strictEqual(clickablesRes.clickables?.length, 1)
         assert.strictEqual(browserClick.success, true)
         assert.strictEqual(browserShot.screenshot, png)
+        assert.deepStrictEqual(scrollRightOnly, [{ direction: "right", amount: 5 }])
+        assert.deepStrictEqual(scrollLeftDown, [{ direction: "left", amount: 3 }, { direction: "down", amount: 2 }])
+        assert.deepStrictEqual(scrollZero, [])
+        assert.deepStrictEqual(scrollUpOnly, [{ direction: "up", amount: 4 }])
         assert.strictEqual(cdpLog.some((e) => e.startsWith("cdp:Page.navigate:")), true)
         assert.strictEqual(cdpLog.some((e) => e.startsWith("cdp:Input.dispatchMouseEvent:")), true)
         assert.strictEqual(delegatedRes.success, true)
