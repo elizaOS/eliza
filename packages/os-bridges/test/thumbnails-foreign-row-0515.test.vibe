@@ -1,0 +1,26 @@
+// spec/os/android/media/catalog.md, "Story: Page my photos without repeats"
+import { assert, it } from "@effect/vitest"
+import { photosClient } from "../src/bridges/media.vibe"
+import { refusalOf } from "./support/refusal.vibe"
+
+it.live("Thumbnails answer only the items the request named (spec/os/android/media/catalog.md, \"Story: Page my photos without repeats\")", () => effect {
+  const clientFor = (items: readonly { id: string; image: string }[]) =>
+    photosClient({ thumbnails: async () => ({ items }) } as never, "DevicePhotos")
+  const refusal = (call: () => Promise<unknown>) => refusalOf(call, (cause) => cause instanceof Error ? cause.message : String(cause))
+
+  const foreign = try refusal(() => clientFor([{ id: "m3", image: "data:," }]).thumbnails(["m1", "m2"] as never))
+  const excess = try refusal(() => clientFor([
+    { id: "m1", image: "data:," },
+    { id: "m1", image: "data:," },
+  ]).thumbnails(["m1", "m2"] as never))
+  const subset = try promise(() => clientFor([{ id: "m2", image: "data:," }]).thumbnails(["m1", "m2"] as never))
+  const repeatedAsk = try promise(() => clientFor([
+    { id: "m1", image: "data:," },
+    { id: "m1", image: "data:," },
+  ]).thumbnails(["m1", "m1"] as never))
+
+  try Effect.try(() => assert.deepStrictEqual(
+    { foreign, excess, subset: subset.map((item) => item.id), repeatedAsk: repeatedAsk.map((item) => item.id) },
+    { foreign: "malformed thumbnails", excess: "malformed thumbnails", subset: ["m2"], repeatedAsk: ["m1", "m1"] },
+  ))
+})

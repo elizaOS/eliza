@@ -123,6 +123,18 @@ effect function oneRow(plugin: string, method: string, item: Reviewed, call: () 
   return changed
 }
 
+effect function checkedThumbnails(plugin: string, port: PhotosPlugin, ids: readonly string[]) {
+  const answered = try reply(plugin, "thumbnails", Thumbnails, () => port.thumbnails({ ids }))
+  const remaining = new Map<string, number>()
+  for (const id of ids) remaining.set(id, (remaining.get(id) ?? 0) + 1)
+  for (const item of answered.items) {
+    const left = remaining.get(item.id) ?? 0
+    if (left === 0) throw new MalformedReply({ plugin, method: "thumbnails", issue: "The reply names a thumbnail the request did not ask for" })
+    remaining.set(item.id, left - 1)
+  }
+  return answered.items
+}
+
 effect function oneItem(plugin: string, method: string, id: string, call: () => Promise<unknown>) {
   const item: MediaItem = try reply(plugin, method, Item, call)
   try sameRows(plugin, method, [id], [item.id])
@@ -175,7 +187,7 @@ export function photosClient(plugin: PhotosPlugin = photosPlugin(), name = "Eliz
     cancelVideoEdit: (sessionId) => settled(done(name, "cancelVideoEdit", () => plugin.cancelVideoEdit(sessionId === undefined ? {} : { sessionId }))),
     reviewRemovedVideoCopy: (operationId) => settled(receipt(name, "reviewRemovedVideoCopy", operationId, () => plugin.reviewRemovedVideoCopy({ operationId }))),
     list: async (options = {}) => paged(await settled(reply(name, "list", MediaPage, () => plugin.list(options)))),
-    thumbnails: async (ids) => (await settled(reply(name, "thumbnails", Thumbnails, () => plugin.thumbnails({ ids })))).items,
+    thumbnails: (ids) => settled(checkedThumbnails(name, plugin, ids)),
     read: (options) => settled(oneItem(name, "read", options.id, () => plugin.read(options))),
     keepCapture: (options) => settled(reply(name, "keepCapture", KeepOutcome, () => plugin.keepCapture(options))),
     shareMany: (items) => settled(reply(name, "shareMany", SharedMany, () => plugin.shareMany({ items }))),
