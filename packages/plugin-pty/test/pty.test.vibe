@@ -556,6 +556,19 @@ describe("PtySessionStore and PtyConsoleBridge", () => {
       detach()
     }
   })
+  it('hands out a copy of the pool state, not the live pool (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', async () => {
+    const { store } = makeStore({ maxSessions: 2, idleTimeoutMs: 0 })
+    const info = await store.start(makeSpec({ label: "pool-copy" }))
+    const handed = store.getPoolState() as { maxSessions: number; entries: unknown[] }
+    handed.maxSessions = 999
+    handed.entries.length = 0
+    const again = store.getPoolState()
+    expect(again.maxSessions).toBe(2)
+    expect(again.entries.map((entry) => entry.sessionId)).toEqual([info.sessionId])
+    expect(store.getPoolState().entries[0]).not.toBe(again.entries[0])
+    await store.stopAll()
+  })
+
 })
 
 describe("PtyService idle-timeout configuration and routes", () => {

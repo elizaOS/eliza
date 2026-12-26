@@ -322,7 +322,7 @@ module node {
 
     /** @throws {never} */
     getPoolState(): PtyPool {
-      return this.poolState
+      return { ...this.poolState, entries: this.poolState.entries.map((entry) => ({ ...entry })) }
     }
 
     /** @throws {ElizaError} */
