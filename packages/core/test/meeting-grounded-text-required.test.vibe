@@ -1,0 +1,92 @@
+import { assert, describe, it } from "@effect/vitest"
+import { validateMeetingArtifact } from "../src/meeting-artifacts.vibe"
+
+function baseArtifact(): Record<string, unknown> {
+  return {
+    schemaVersion: "eliza.meeting_artifact.v1",
+    artifactId: "artifact-1",
+    meeting: {
+      id: "meeting-1",
+      platform: "local",
+      captureMode: "local_capture",
+      consent: { state: "granted" },
+      retentionPolicy: {
+        retainAudio: false,
+        retainTranscript: true,
+        scope: "owner-private",
+      },
+    },
+    media: [
+      {
+        id: "media-1",
+        url: "/api/media/0123456789abcdef.mp3",
+        mimeType: "audio/mpeg",
+      },
+    ],
+    sourceStreams: [
+      { id: "stream-1", kind: "local_mic", mediaRefId: "media-1" },
+    ],
+    platformParticipants: [],
+    diarizedSpeakers: [{ id: "speaker-1", sourceStreamIds: ["stream-1"] }],
+    entityBindings: [],
+    transcriptSpans: [
+      {
+        id: "span-1",
+        startMs: 0,
+        endMs: 1000,
+        text: "hello",
+        sourceStreamId: "stream-1",
+        speakerId: "speaker-1",
+        words: [{ text: "hello", startMs: 0, endMs: 1000 }],
+      },
+    ],
+    notes: [{ id: "note-1", text: "summary", transcriptSpanIds: ["span-1"] }],
+    actionItems: [
+      { id: "action-1", text: "ship it", transcriptSpanIds: ["span-1"] },
+    ],
+    decisions: [
+      { id: "decision-1", text: "agreed", transcriptSpanIds: ["span-1"] },
+    ],
+    evidenceArtifacts: [],
+  }
+}
+
+describe("meeting artifact grounded text validation", () => {
+  it("accepts grounded rows that carry text", () => {
+    const result = validateMeetingArtifact(baseArtifact())
+    assert.isTrue(result.valid)
+    assert.deepStrictEqual(result.errors, [])
+  })
+
+  it("rejects notes, action items and decisions without text", () => {
+    const missing = baseArtifact()
+    delete (missing.notes as Record<string, unknown>[])[0].text
+    const missingResult = validateMeetingArtifact(missing)
+    assert.isFalse(missingResult.valid)
+    assert.isTrue(
+      missingResult.errors.some((e) => e.includes("notes[0].text")),
+    )
+
+    const empty = baseArtifact()
+    ;(empty.actionItems as Record<string, unknown>[])[0].text = ""
+    const emptyResult = validateMeetingArtifact(empty)
+    assert.isFalse(emptyResult.valid)
+    assert.isTrue(
+      emptyResult.errors.some((e) => e.includes("actionItems[0].text")),
+    )
+
+    const nonString = baseArtifact()
+    ;(nonString.decisions as Record<string, unknown>[])[0].text = 42
+    const nonStringResult = validateMeetingArtifact(nonString)
+    assert.isFalse(nonStringResult.valid)
+    assert.isTrue(
+      nonStringResult.errors.some((e) => e.includes("decisions[0].text")),
+    )
+
+    const blank = baseArtifact()
+    ;(blank.notes as Record<string, unknown>[])[0].text = "   "
+    const blankResult = validateMeetingArtifact(blank)
+    assert.isFalse(blankResult.valid)
+    assert.isTrue(blankResult.errors.some((e) => e.includes("notes[0].text")))
+  })
+})
