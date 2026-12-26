@@ -67,6 +67,8 @@ module edge {
   }
 
   function clockTime(text: string): string | undefined {
+    const named = /^12(?::00)?\s*(noon|midnight)$/i.exec(text)
+    if (named !== null) return named[1]?.toLowerCase() === "noon" ? "12:00" : "00:00"
     const clock = /^(\d{1,2})(?::([0-5]\d))?\s*(a\.?m\.?|p\.?m\.?)$/i.exec(text)
     if (clock !== null) {
       const hour = Number(clock[1])
@@ -281,7 +283,7 @@ module edge {
     const timeLines = lines
       .map((line) => line.replace(/^(?:\d{4}-\d{2}-\d{2}[T ]+)?(?:at\s+|time:\s*|starts?(?:\s+at)?\s*:?\s*)?/i, ""))
       .map((line) => context === undefined ? line : line.replace(trailingZone, "").replace(new RegExp(`\\s*\\(?\\s*${abbreviation.source}\\s*\\)?$`, "i"), ""))
-      .filter((line) => /^\d{1,2}(?::|\s*[ap]\.?m|\s*(?:[-–—]|\s+to\s+)\s*\d+(?::\d+)?\s*[ap]\.?m)/i.test(line))
+      .filter((line) => /^\d{1,2}(?::|\s*[ap]\.?m|\s+(?:noon|midnight)\b|\s*(?:[-–—]|\s+to\s+)\s*\d+(?::\d+)?\s*[ap]\.?m)/i.test(line))
     const windows = timeLines.map(timeWindow)
     const times = windows.map((window) => window?.time)
     const durations = windows.flatMap((window) => window?.minutes === undefined ? [] : [window.minutes])
