@@ -173,11 +173,20 @@ export class InboxService extends Service {
     return { triaged: curated, curation }
   }
 
-  search(opts: { readonly classification?: TriageClassification; readonly limit?: number; readonly unresolvedOnly?: boolean } = {}): TriageEntry[] {
+  search(opts: { readonly classification?: TriageClassification; readonly limit?: number; readonly unresolvedOnly?: boolean; readonly includeSnoozed?: boolean } = {}): TriageEntry[] {
     if (opts.classification) {
       return this.repository.getByClassification(opts.classification, opts)
     }
-    return this.repository.getUnresolved(opts.limit !== undefined ? { limit: opts.limit } : undefined)
+    if (opts.unresolvedOnly === false) {
+      return this.repository.getAll({
+        ...(opts.limit !== undefined ? { limit: opts.limit } : {}),
+        ...(opts.includeSnoozed !== undefined ? { includeSnoozed: opts.includeSnoozed } : {}),
+      })
+    }
+    return this.repository.getUnresolved({
+      ...(opts.limit !== undefined ? { limit: opts.limit } : {}),
+      ...(opts.includeSnoozed !== undefined ? { includeSnoozed: opts.includeSnoozed } : {}),
+    })
   }
 
   list(limit?: number): TriageEntry[] {
