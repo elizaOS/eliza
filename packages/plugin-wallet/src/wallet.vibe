@@ -25,7 +25,7 @@ import { newSolanaSeed, openKeystore, type Keystore, type WalletKeys } from "./k
 import * as From from "./senders.auth.vibe"
 import { allowedRecipients, familyNames, largestAtomic, networkPlan, spendCaps, type NetworkPlan, type Setting } from "./networks.vibe"
 import {
-  buildWalletIntent, prepareWalletOperationRun,
+  buildWalletIntent, prepareWalletOperationRun, walletOperationCommitment,
   type RemoteSignerBackend, type WalletOperationPreview, type WalletOperationTerms, type WalletVenueAdapter,
 } from "./operations.vibe"
 import { importedSolanaKeypair, openImportedSolanaSigner, openSolanaAccount, openSolanaSigner, solanaAccountOf, solanaKeypairText } from "./solana.vibe"
@@ -684,7 +684,7 @@ function walletOperations(
     const now = try Clock.currentTimeMillis
     const service = terms.service ?? defaultService
     if (terms.atomicUnits !== "0") try ensureSpendFits(state, net, terms.asset, terms.atomicUnits, service, now)
-    const intentId = try checked(() => walletDigest([host.agentId, host.ownerId, terms.operation, terms.intentMode, terms.chainId, terms.account, terms.recipient, terms.asset, terms.atomicUnits, String(now)]), "The operation has no identity.")
+    const intentId = try checked(() => walletDigest([host.agentId, host.ownerId, terms.operation, terms.intentMode, terms.chainId, terms.account, terms.recipient, terms.asset, terms.atomicUnits, walletOperationCommitment(terms), String(now)]), "The operation has no identity.")
     const intent = buildWalletIntent(intentId, terms)
     const venue = (host.venues ?? []).find((candidate) => (terms.venueId === undefined || candidate.venueId === terms.venueId) && candidate.operations.includes(terms.operation))
     const venueQuoted = venue !== undefined
@@ -712,7 +712,7 @@ function walletOperations(
       const now = try Clock.currentTimeMillis
       const service = terms.service ?? defaultService
       try ensureSpendFits(state, net, terms.asset, terms.atomicUnits, service, now)
-      const intentId = try checked(() => walletDigest([host.agentId, host.ownerId, terms.operation, terms.backend, terms.chainId, terms.account, terms.recipient, terms.asset, terms.atomicUnits, String(now)]), "The operation has no identity.")
+      const intentId = try checked(() => walletDigest([host.agentId, host.ownerId, terms.operation, terms.backend, terms.chainId, terms.account, terms.recipient, terms.asset, terms.atomicUnits, walletOperationCommitment(terms), String(now)]), "The operation has no identity.")
       const intent = buildWalletIntent(intentId, terms)
       const quoted = terms.backend === "RemoteSigner" && host.remoteSigner !== undefined
         ? try reach(() => host.remoteSigner!.quote(intent, terms))

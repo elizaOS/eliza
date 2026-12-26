@@ -866,11 +866,19 @@ it.effect('A review refuses terms outside the wallet\'s limits and an approval t
     const sentLate = chain.sent.length
     const fresh = try wallet.review(asked.id)
     const timely = try outcome(wallet.decide(asked.id, { decision: "approve", intentId: fresh.intentId, commitment: fresh.commitment }))
+    const previewTerms = {
+      family: "EvmWallet" as const, chainId: "31337", backend: "LocalSigner" as const, operation: "TokenSwap" as const, intentMode: "WalletSimulation" as const,
+      account: fresh.account, recipient: chain.recipient, asset: "native", atomicUnits: "1000",
+    }
+    const previewA = try wallet.previewOperation({ ...previewTerms, slippageBps: 50 })
+    const previewB = try wallet.previewOperation({ ...previewTerms, slippageBps: 51 })
     try Effect.try(() => assert.deepStrictEqual({
       outside, late: late.reason, sentLate, timely: timely.value?.status, sends: chain.sent.length, paid: String(chain.balance(chain.recipient)),
+      previewIdentities: [previewA.run.intent.intentId === previewB.run.intent.intentId, previewA.run.intent.commitment === previewB.run.intent.commitment],
     }, {
       outside: ["The recipient or the network fee is outside this wallet's limits.", "The recipient or the network fee is outside this wallet's limits."],
       late: "This wallet review expired.", sentLate: 0, timely: "submitted", sends: 1, paid: AMOUNT,
+      previewIdentities: [false, false],
     }))
   }
 }, 60_000)
