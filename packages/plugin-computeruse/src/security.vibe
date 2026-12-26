@@ -106,7 +106,7 @@ const DANGEROUS_COMMAND_PATTERNS: readonly DangerousPattern[] = [
   { pattern: /\brm\s+-[^\n;|&]*r[^\n;|&]*\s+(?:~[A-Za-z0-9_.-]*|\$\{?HOME\}?)\/?(\s|$|;|&|\|)/im, reason: "Recursive deletion of the entire home directory." },
   { pattern: /\bRemove-Item\b(?=[^;|&]*-Recurse)(?=[^;|&]*[\s'"][A-Z]:[\\/](?=[^a-zA-Z0-9]|$))/im, reason: "PowerShell recursive deletion of drive root." },
   { pattern: /\bmkfs(?:\.[a-z0-9]+)?\b/i, reason: "Filesystem formatting command (mkfs) is blocked." },
-  { pattern: /\bdd\s+if=.*\bof=\/dev\/(?:sd|nvme|disk|hd)/i, reason: "Raw block device overwrite (dd to /dev/*) is blocked." },
+  { pattern: /\bdd\b[^;|&\n]*\bof=\/dev\/(?:sd|nvme|mmcblk|vd|xvd|disk|hd)/i, reason: "Raw block device overwrite (dd to /dev/*) is blocked." },
   { pattern: /:\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:/, reason: "Fork bomb detected and blocked." },
   { pattern: /\b(?:shutdown|reboot|halt|poweroff)\b/i, reason: "System power-state command is blocked." },
   { pattern: /\bFormat-Volume\b/i, reason: "PowerShell disk formatting (Format-Volume) is blocked." },
