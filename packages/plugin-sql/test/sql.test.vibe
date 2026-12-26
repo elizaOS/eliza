@@ -13,6 +13,9 @@ import {
   openEmbeddedPostgresAdapter,
   openPostgresAdapter,
   prepareEmbeddedPostgres,
+  prepareSqlStore,
+  SqlMigrationStore,
+  type SqlMigration,
   sqlPlugin,
   sqlRecordVisible,
 } from "../src/index.vibe"
@@ -132,6 +135,36 @@ it.effect(`Enforce RLS tenant/agent scoping and reject cross-agent writes (spec/
       assert.strictEqual((await viaFactory.getCaches<string>(["secret"])).get("secret"), "alpha-only")
     })
   }, orDie(tryPromise(() => client.close())))
+})
+
+it.effect(`Apply the migrations as called, however the desired list is edited while the ledger is read (spec/sql/index.md, \"Applied migrations are a prefix of the desired sequence and must match their recorded checksum\")`, effect () => {
+  const desired: SqlMigration[] = [{ revision: 1, checksum: "original-checksum", sql: "CREATE TABLE original_table (id integer)" }]
+  const applied: SqlMigration[] = []
+  let ledgerReads = 0
+  const transaction = {
+    ledger: () => effect {
+      ledgerReads += 1
+      if (ledgerReads === 1) {
+        const edited = desired[0] as { checksum: string; sql: string }
+        edited.checksum = "edited-checksum"
+        edited.sql = "DROP TABLE original_table"
+        desired.push({ revision: 2, checksum: "appended-checksum", sql: "DROP TABLE appended_table" })
+        return []
+      }
+      return applied.map(({ revision, checksum }) => ({ revision, checksum }))
+    },
+    apply: (migration: SqlMigration) => effect { applied.push({ ...migration }) },
+    vectorInstalled: () => effect { return true },
+    tenantPoliciesReady: () => effect { return true },
+  }
+  const store = { exclusive: (run: (tx: typeof transaction) => unknown) => run(transaction) }
+  provide Layer.succeed(SqlMigrationStore, store as never) {
+    const settled = try prepareSqlStore(desired)
+    try Effect.try(() => {
+      assert.deepStrictEqual(applied, [{ revision: 1, checksum: "original-checksum", sql: "CREATE TABLE original_table (id integer)" }])
+      assert.deepStrictEqual(settled, [{ revision: 1, checksum: "original-checksum" }])
+    })
+  }
 })
 
 it.effect(`Detect migration checksum conflicts and support durable PGlite reopening via sqlPlugin (spec/sql/index.md, "Applied migrations are a prefix of the desired sequence and must match their recorded checksum")`, effect () => {
