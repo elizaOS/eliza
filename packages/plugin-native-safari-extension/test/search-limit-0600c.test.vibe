@@ -1,0 +1,54 @@
+// spec/nativeSafariExtension/index.md, "Story: Capture allowed Safari pages while never reading blocked domains"
+import { assert, it } from "@effect/vitest"
+import {
+  SafariActionRefused,
+  searchSafariMemory,
+  type SafariExtensionPlugin,
+} from "../src/index.vibe"
+
+it.effect('A Safari memory search limit that cannot hold is refused before the native bridge is asked, and a valid limit is capped (spec/nativeSafariExtension/index.md, "Story: Capture allowed Safari pages while never reading blocked domains")', effect () => {
+  const askedLimits: Array<number | undefined> = []
+  const port: SafariExtensionPlugin = {
+    getStatus: async () => ({
+      ok: true,
+      engine: "test",
+      passiveCaptureEnabled: true,
+      overlayPillEnabled: true,
+      allowedDomains: ["amazon.com"],
+      blockedDomains: [],
+      activeTabUrl: null,
+      activeTabTitle: null,
+      capturedCount: 1,
+    }),
+    getCapturedPages: async (options) => {
+      askedLimits.push(options?.limit)
+      return {
+        pages: [{
+          id: "safari:sony",
+          url: "https://www.amazon.com/dp/B0SONYWH1000",
+          domain: "www.amazon.com",
+          title: "Sony WH-1000XM6",
+          summary: "Price: $348.00",
+          kind: "product",
+          amountText: "$348.00",
+          capturedAt: "2026-11-29T11:00:00Z",
+        }],
+      }
+    },
+    updatePolicy: async () => ({ ok: true }),
+    enqueueAction: async (payload) => ({ ok: true, id: payload.id ?? "queued-1" }),
+    analyzeActiveTab: async () => ({ ok: true, answer: "ok", engine: "test" }),
+  }
+  const refused: string[] = []
+  for (const limit of [0, -5, Number.NaN, 2.5]) {
+    const outcome = searchSafariMemory("sony", limit, port) catch (error) =>
+      error instanceof SafariActionRefused ? "refused" : "unexpected"
+    refused.push(typeof outcome === "string" ? outcome : "searched")
+  }
+  const found = try searchSafariMemory("sony", 5, port)
+  const capped = try searchSafariMemory("sony", 500, port)
+  try Effect.try(() => assert.deepStrictEqual(
+    { refused, askedLimits, found: found.pages.length, capped: capped.pages.length },
+    { refused: ["refused", "refused", "refused", "refused"], askedLimits: [5, 200], found: 1, capped: 1 },
+  ))
+})
