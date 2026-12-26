@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { isPublicInternetAddress } from "../src/network/public-endpoint.vibe"
+
+it("The AS112 range is not a public endpoint", () => {
+  assert.isFalse(isPublicInternetAddress("192.12.109.1"))
+  assert.isTrue(isPublicInternetAddress("192.12.110.1"))
+})
