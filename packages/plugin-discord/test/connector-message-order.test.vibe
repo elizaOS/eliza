@@ -1,0 +1,45 @@
+// spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"
+import { assert, it } from "@effect/vitest"
+import { connectorMessageOrder } from "../src/service.vibe"
+
+const permutations = [
+  [0, 1, 2],
+  [0, 2, 1],
+  [1, 0, 2],
+  [1, 2, 0],
+  [2, 0, 1],
+  [2, 1, 0],
+] as const
+
+it.effect("fetched messages sharing a created millisecond order by snowflake id, not fetch order", () => effect {
+  const message = (id: string, createdTimestamp: number) => ({ id, createdTimestamp })
+  // createdTimestamp is millisecond-granular (derived from the snowflake
+  // timestamp bits), so a bot burst lands several messages in one
+  // millisecond. The fetch result is keyed by snowflake id, so no two
+  // fetched messages share one, and the id's low bits order the tie.
+  const tied = [
+    message("1400000000000000003", 1700000000000),
+    message("1400000000000000001", 1700000000000),
+    message("1400000000000000002", 1700000000000),
+  ]
+  const expected = ["1400000000000000001", "1400000000000000002", "1400000000000000003"]
+  for (const order of permutations) {
+    const fetched = order.map((index) => tied[index])
+    assert.deepStrictEqual([...fetched].sort(connectorMessageOrder).map((row) => row.id), expected)
+    // Which tied messages a bounded tail slice keeps (searchConnectorMessages
+    // takes slice(-cap) of this order) is the same in every fetch order.
+    assert.deepStrictEqual([...fetched].sort(connectorMessageOrder).slice(-2).map((row) => row.id), expected.slice(-2))
+  }
+  // Snowflake comparison is numeric, not lexicographic: a 19-digit id
+  // outranks an 18-digit one even though "1…" sorts before "9…" as text,
+  // and ids beyond Number.MAX_SAFE_INTEGER still order by their low bits.
+  assert.isBelow(connectorMessageOrder(message("999999999999999999", 1700000000000), message("1000000000000000000", 1700000000000)), 0)
+  assert.isBelow(connectorMessageOrder(message("1400000000000000001", 1700000000000), message("1400000000000000002", 1700000000000)), 0)
+  // Positive controls: an earlier millisecond still lists first and beats
+  // the tie-break, a message compared with itself is equal, and the order
+  // is antisymmetric across the tie.
+  assert.isBelow(connectorMessageOrder(message("1400000000000000009", 1699999999999), message("1400000000000000001", 1700000000000)), 0)
+  assert.isAbove(connectorMessageOrder(message("1400000000000000001", 1700000000000), message("1400000000000000009", 1699999999999)), 0)
+  assert.strictEqual(connectorMessageOrder(message("1400000000000000001", 1700000000000), message("1400000000000000001", 1700000000000)), 0)
+  assert.isAbove(connectorMessageOrder(message("1400000000000000002", 1700000000000), message("1400000000000000001", 1700000000000)), 0)
+})
