@@ -212,7 +212,17 @@ export function redactMeetingUrl(rawUrl: string): string {
   const queryIndex = beforeHash.indexOf("?")
   const base = queryIndex < 0 ? beforeHash : beforeHash.slice(0, queryIndex)
   const query = queryIndex < 0 ? undefined : beforeHash.slice(queryIndex + 1)
-  const redactedBase = base.replace(/^([a-z][a-z0-9+.-]*:\/\/[^/@:?#]+):[^/@]*@/i, "$1:[redacted]@")
+  const redactedBase = base.replace(
+    /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)((?:\/[^?#]*)?)$/i,
+    (_match, prefix: string, authority: string, path: string) => {
+      const at = authority.lastIndexOf("@")
+      if (at < 0) return `${prefix}${authority}${path}`
+      const userinfo = authority.slice(0, at)
+      const colon = userinfo.indexOf(":")
+      if (colon < 0) return `${prefix}${authority}${path}`
+      return `${prefix}${userinfo.slice(0, colon)}:[redacted]@${authority.slice(at + 1)}${path}`
+    },
+  )
   return redactedBase
     + (query === undefined ? "" : `?${redactMeetingUrlParams(query)}`)
     + (fragment === undefined ? "" : `#${redactMeetingUrlParams(fragment)}`)
