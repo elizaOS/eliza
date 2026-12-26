@@ -1,0 +1,76 @@
+// spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary"
+import { assert, it } from "@effect/vitest"
+import { createPinnedLookup } from "../src/network/ssrf.vibe"
+
+it("pinned lookup answers an explicit family with only that family", () => {
+  const lookup = createPinnedLookup({
+    hostname: "example.com",
+    addresses: ["93.184.216.34", "2606:4700:4700::1111"],
+  })
+  const seen: Array<{ error: unknown; address: string | undefined; family: number | undefined }> = []
+  lookup("example.com", 4, (error, address, family) => {
+    seen.push({ error, address, family })
+  })
+  lookup("example.com", 4, (error, address, family) => {
+    seen.push({ error, address, family })
+  })
+  lookup("example.com", 6, (error, address, family) => {
+    seen.push({ error, address, family })
+  })
+  assert.strictEqual(seen.length, 3)
+  for (const entry of seen) {
+    assert.strictEqual(entry.error, null)
+  }
+  assert.strictEqual(seen[0].address, "93.184.216.34")
+  assert.strictEqual(seen[0].family, 4)
+  assert.strictEqual(seen[1].address, "93.184.216.34")
+  assert.strictEqual(seen[1].family, 4)
+  assert.strictEqual(seen[2].address, "2606:4700:4700::1111")
+  assert.strictEqual(seen[2].family, 6)
+})
+
+it("pinned lookup fails ENOTFOUND for a family it has no record of instead of handing out the other family", () => {
+  const ipv6Only = createPinnedLookup({
+    hostname: "example.com",
+    addresses: ["2606:4700:4700::1111"],
+  })
+  let error: unknown
+  let address: string | undefined
+  ipv6Only("example.com", { family: 4 }, (err, resolved) => {
+    error = err
+    address = typeof resolved === "string" ? resolved : undefined
+  })
+  assert.ok(error instanceof Error)
+  assert.strictEqual((error as Error & { code?: string }).code, "ENOTFOUND")
+  assert.strictEqual(address, undefined)
+
+  const ipv4Only = createPinnedLookup({
+    hostname: "example.com",
+    addresses: ["93.184.216.34"],
+  })
+  let allError: unknown
+  let allAddresses: Array<{ address: string; family: number }> | undefined
+  ipv4Only("example.com", { all: true, family: 6 }, (err, resolved) => {
+    allError = err
+    allAddresses = Array.isArray(resolved) ? resolved : undefined
+  })
+  assert.ok(allError instanceof Error)
+  assert.strictEqual((allError as Error & { code?: string }).code, "ENOTFOUND")
+  assert.strictEqual(allAddresses, undefined)
+})
+
+it("pinned lookup still returns every record when no family is requested", () => {
+  const lookup = createPinnedLookup({
+    hostname: "example.com",
+    addresses: ["93.184.216.34", "2606:4700:4700::1111"],
+  })
+  let all: Array<{ address: string; family: number }> | undefined
+  lookup("example.com", { all: true }, (error, resolved) => {
+    assert.strictEqual(error, null)
+    all = Array.isArray(resolved) ? resolved : undefined
+  })
+  assert.deepStrictEqual(all, [
+    { address: "93.184.216.34", family: 4 },
+    { address: "2606:4700:4700::1111", family: 6 },
+  ])
+})
