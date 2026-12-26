@@ -85,4 +85,12 @@ final class OnDeviceVoiceEngineTests: XCTestCase {
         engine.stopPlayback(requestId: nil)
         XCTAssertEqual(stoppedIds, ["req-a", "req-b"])
     }
+
+
+    func testSplitSpeechChunksHardSplitsSingleOverLimitWord() {
+        let word = String(repeating: "a", count: 130)
+        let chunks = OnDeviceVoiceEngine.splitSpeechChunks(word, maxChunkChars: 60)
+        XCTAssertTrue(chunks.allSatisfy { $0.count <= 60 }, "chunks: \(chunks.map(\.count))")
+        XCTAssertEqual(chunks.joined(), word)
+    }
 }

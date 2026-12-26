@@ -1250,6 +1250,22 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate, A
                 // Split an extra-long sentence on word boundaries.
                 var wordBucket = ""
                 for word in sentence.split(whereSeparator: \.isWhitespace) {
+                    if word.count > limit {
+                        // A single over-limit word (URL, hash, no-space text)
+                        // must still be hard-split, or downstream synthesis
+                        // truncates it and the rest is never spoken.
+                        if !wordBucket.isEmpty {
+                            chunks.append(wordBucket)
+                            wordBucket = ""
+                        }
+                        var rest = String(word)
+                        while rest.count > limit {
+                            chunks.append(String(rest.prefix(limit)))
+                            rest = String(rest.dropFirst(limit))
+                        }
+                        wordBucket = rest
+                        continue
+                    }
                     let candidate = wordBucket.isEmpty ? String(word) : "\(wordBucket) \(word)"
                     if candidate.count > limit && !wordBucket.isEmpty {
                         chunks.append(wordBucket)
