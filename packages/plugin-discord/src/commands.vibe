@@ -166,10 +166,13 @@ function validateCredentialInput(value: string | undefined, field: string): { re
 }
 
 const credentialPresets = new Map<string, CredentialPreset>()
+const builtInPresetNames = new Set<string>()
 
 export function registerPreset(preset: CredentialPreset): boolean {
   if (!SAFE_PRESET_NAME_RE.test(preset.name)) return false
-  credentialPresets.set(preset.name.toLowerCase(), preset)
+  const key = preset.name.toLowerCase()
+  if (builtInPresetNames.has(key)) return false
+  credentialPresets.set(key, preset)
   return true
 }
 
@@ -261,6 +264,7 @@ function registerBuiltInCredentialPresets(): void {
 }
 
 registerBuiltInCredentialPresets()
+for (const key of credentialPresets.keys()) builtInPresetNames.add(key)
 
 export interface DiscordInteractionChoice {
   readonly value: string
@@ -638,17 +642,22 @@ function registerBuiltInSlashCommands(): void {
 }
 
 registerBuiltInSlashCommands()
+const builtInCommandNames = new Set(commandRegistry.keys())
 
 export function getRegisteredCommands(): ReadonlyMap<string, SlashCommand> {
-  return commandRegistry
+  return new Map(commandRegistry)
 }
 
 export function addCommand(command: SlashCommand): void {
-  commandRegistry.set(command.name.toLowerCase(), command)
+  const key = command.name.trim().toLowerCase()
+  if (key === "" || builtInCommandNames.has(key)) return
+  commandRegistry.set(key, command)
 }
 
 export function removeCommand(name: string): boolean {
-  return commandRegistry.delete(name.toLowerCase())
+  const key = name.trim().toLowerCase()
+  if (builtInCommandNames.has(key)) return false
+  return commandRegistry.delete(key)
 }
 
 export async function handleSlashCommand(
