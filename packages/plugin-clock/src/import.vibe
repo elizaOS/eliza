@@ -28,6 +28,7 @@ const ImportedTimer = Schema.Struct({
 schema ImportedCity {
   readonly city: string
   readonly timeZone: string
+  readonly order?: number
 }
 const ImportedClock = Schema.Struct({
   alarms: Schema.optionalKey(Schema.Array(Schema.Unknown)), timers: Schema.optionalKey(Schema.Array(Schema.Unknown)), world: Schema.optionalKey(Schema.Array(Schema.Unknown)),
@@ -89,7 +90,10 @@ export effect function importClockSnapshot(text: string, at: Moment) {
   if (snapshot === undefined) throw new ClockImportUnreadable({ reason: "The Clock snapshot is not a valid Clock records snapshot." })
   const alarms = present(snapshot.alarms, readAlarm).slice(0, maxAlarms).map((row, index) => importAlarm(row, index + 1, at))
   const timers = present(snapshot.timers, readTimer).slice(0, maxTimers).map((row, index) => importTimer(row, index + 1, at))
-  const cities = [...new Set(present(snapshot.world, readCity).flatMap((row) => cityForZone(row.timeZone, row.city)?.id ?? []))].slice(0, maxCities)
+  const cities = [...new Set(present(snapshot.world, readCity)
+    .map((row, index) => ({ row, index, order: row.order !== undefined && Number.isFinite(row.order) ? row.order : index }))
+    .sort((a, b) => a.order - b.order || a.index - b.index)
+    .flatMap(({ row }) => cityForZone(row.timeZone, row.city)?.id ?? []))].slice(0, maxCities)
   return {
     alarms: decodeAlarms({ ...noAlarms, issued: alarms.length, items: alarms }) catch () => noAlarms,
     timers: decodeTimers({ issued: timers.length, items: timers }) catch () => noTimers,
