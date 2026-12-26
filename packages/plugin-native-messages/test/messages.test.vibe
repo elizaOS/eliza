@@ -236,3 +236,30 @@ it.effect('MMS without the SMS role and unconfirmed or ungranted sends are refus
     noGrantCalls: { sendSms: 0, sendMms: 0, smsSendResult: 0 },
   })
 })
+
+it.effect('A send whose reviewed subscription is no longer present is refused before reaching the native bridge (spec/nativeMessages/index.md, "Sending requires a current review and its provider-specific authority")', effect () => {
+  const recipient = normalizePhoneNumber("+14155550101")!
+  const smsReview: DirectSmsReview = { recipients: [recipient], body: "Hello", subscriptionId: 2 }
+  const mmsReview: MmsReview = {
+    recipients: [recipient],
+    body: "Photo",
+    attachments: [{ contentType: "image/jpeg", name: "photo.jpg", bytes: new Uint8Array([1, 2, 3, 4]) }],
+    subscriptionId: 2,
+  }
+
+  const gone = createFakeMessagesBridge({ status: makeTelephonyStatus({ ownsSmsRole: true }) })
+  const smsRefused = sendNativeSms({ review: smsReview, operationId: operationIdOf("op-sms-gone-sim")!, confirmedExactContent: true }, gone.client) catch (error) =>
+    error instanceof NativeMessageSendRefused ? error.kind : "unexpected"
+  const mmsRefused = sendNativeMms({ review: mmsReview, operationId: operationIdOf("op-mms-gone-sim")!, confirmedExactContent: true }, gone.client) catch (error) =>
+    error instanceof NativeMessageSendRefused ? error.kind : "unexpected"
+
+  try equal({
+    smsRefused,
+    mmsRefused,
+    calls: gone.calls,
+  }, {
+    smsRefused: "NativeSms",
+    mmsRefused: "NativeMms",
+    calls: { sendSms: 0, sendMms: 0, smsSendResult: 0 },
+  })
+})
