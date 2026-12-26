@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { spokenForm } from "../src/screen/speech-text.vibe"
+
+describe("spokenForm identical and not-identical signs", () => {
+  it.effect("says an identical or not-identical sign in words", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(spokenForm("a ≡ b."), "a is identical to b.")
+      assert.strictEqual(spokenForm("c ≢ d"), "c is not identical to d")
+    })
+  })
+})
