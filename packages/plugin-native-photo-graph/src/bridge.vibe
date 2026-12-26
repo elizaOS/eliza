@@ -102,6 +102,8 @@ export function selectGeofenceCandidates<
   for (const place of places) {
     const id = place.id.trim()
     if (id === "" || place.latitude === null || place.longitude === null || uniqueIds.has(id)) continue
+    if (!Number.isFinite(place.latitude) || place.latitude < -90 || place.latitude > 90) continue
+    if (!Number.isFinite(place.longitude) || place.longitude < -180 || place.longitude > 180) continue
     uniqueIds.add(id)
     eligible.push(place)
   }
@@ -179,9 +181,13 @@ export effect function runPhotoGraphDemoOCR(port: PhotoGraphPlugin = PhotoGraph)
 }
 
 export effect function searchPhotoGraph(query: string, limit = 40, port: PhotoGraphPlugin = PhotoGraph) {
+  const trimmed = query.trim()
+  if (trimmed === "") {
+    throw new PhotoGraphRefused({ reason: "Provide a non-empty query for the Photo Graph." })
+  }
   const boundedLimit = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 200) : 40
   return try nativeReply("ElizaPhotoGraph", "searchMemory", PhotoGraphRecordsReplySchema, () => port.searchMemory({
-    query: query.trim(),
+    query: trimmed,
     limit: boundedLimit,
   }))
 }
