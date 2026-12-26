@@ -1,0 +1,12 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { isDiscordDmSenderAllowed } from "../src/discord-dm-policy.vibe"
+
+it.effect("a statically allowed sender is admitted under the pairing DM policy (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () =>
+  effect {
+    assert.isTrue(isDiscordDmSenderAllowed({ dmPolicy: "pairing", dmAllowFrom: ["42"] }, "42"))
+    assert.isFalse(isDiscordDmSenderAllowed({ dmPolicy: "pairing", dmAllowFrom: ["42"] }, "43"))
+    assert.isTrue(isDiscordDmSenderAllowed({ dmPolicy: "pairing", ownerDiscordUserId: "7" }, "7"))
+    assert.isTrue(isDiscordDmSenderAllowed({ dmPolicy: "allowlist", dmAllowFrom: ["42"] }, "42"))
+    assert.isFalse(isDiscordDmSenderAllowed({ dmPolicy: "disabled", dmAllowFrom: ["42"] }, "42"))
+  })
