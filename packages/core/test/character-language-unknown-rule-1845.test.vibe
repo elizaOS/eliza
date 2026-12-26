@@ -1,0 +1,20 @@
+// spec/core/runtime.md, "Story: Initialize an explicit host composition"
+import { assert, describe, it } from "@effect/vitest"
+import { addLanguageRule, LANGUAGE_REPLY_RULES } from "../src/character-language.vibe"
+
+describe("addLanguageRule", () => {
+  it("adds the rule a language tag names and never an undefined rule", () => {
+    assert.strictEqual(
+      addLanguageRule("You are helpful.", "ko-KR" as never),
+      `You are helpful. ${LANGUAGE_REPLY_RULES.ko}`,
+    )
+    assert.strictEqual(
+      addLanguageRule("You are helpful.", "fr" as never),
+      `You are helpful. ${LANGUAGE_REPLY_RULES.en}`,
+    )
+    assert.strictEqual(
+      addLanguageRule("You are helpful.", "toString" as never),
+      `You are helpful. ${LANGUAGE_REPLY_RULES.en}`,
+    )
+  })
+})
