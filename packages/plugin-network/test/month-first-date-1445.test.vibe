@@ -1,0 +1,16 @@
+// spec/network/index.md, "A stated weekday or day of the month is read on the member's own calendar"
+import { assert, it } from "@effect/vitest"
+import { isoEpochDay, statedNetworkWindow } from "../src/dates.vibe"
+
+const ends = (text: string) => {
+  const window = statedNetworkWindow(text, isoEpochDay("2026-10-14"))
+  return window.ends < 0 ? null : new Date(window.ends * 86_400_000).toISOString().slice(0, 10)
+}
+
+it("a stated day of the month is read however the month and day are ordered (spec/network/index.md, \"A stated weekday or day of the month is read on the member's own calendar\")", () => {
+  assert.strictEqual(ends("I'm in Lisbon until November 20"), "2026-11-20")
+  assert.strictEqual(ends("I'm in Lisbon until November 20th"), "2026-11-20")
+  assert.strictEqual(ends("I'm in Lisbon until 20 November"), "2026-11-20")
+  assert.strictEqual(ends("I'm in Lisbon until 20th of November"), "2026-11-20")
+  assert.strictEqual(ends("I'm in Lisbon until 14"), null)
+})
