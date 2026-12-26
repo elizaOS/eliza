@@ -6,12 +6,12 @@ import { appliedReceipt, attributed } from "./replies.vibe"
 import type { ReminderEscalation } from "./requests.schema.vibe"
 import { hhmm, localMinutes, minuteOf } from "./time.vibe"
 import { ownerClockAt } from "./timezone.vibe"
+import { readEscalationChannelName, type EscalationChannelName, type IntensityName } from "./escalation-words.vibe"
+export { readEscalationChannelName, readIntensityName, type EscalationChannelName, type IntensityName } from "./escalation-words.vibe"
 
 export const escalationKind = "personal-assistant.reminder-escalation"
 
-const channels = { in_app: "InApp", push: "Push" } as const satisfies Record<string, ReminderChannel>
-type ChannelName = keyof typeof channels
-const isChannelName = (name: unknown): name is ChannelName => typeof name === "string" && Object.hasOwn(channels, name)
+const channels: Readonly<Record<EscalationChannelName, ReminderChannel>> = { in_app: "InApp", push: "Push" }
 
 const EscalationRecord = Schema.Struct({
   inAppAfter: Schema.Array(Schema.Number), pushAfter: Schema.Array(Schema.Number), quiet: Schemas.QuietHours,
@@ -38,9 +38,10 @@ effect function escalationOf(taskId: string) {
 
 export effect function changeEscalation(task: TaskRow, request: ReminderEscalation, messageId: string) {
   const title = task.promptInstructions
-  const steps: ReadonlyArray<{ readonly channel: string; readonly afterMinutes: number }> =
+  const asked: ReadonlyArray<{ readonly channel: string; readonly afterMinutes: number }> =
     request.steps ?? (request.afterMinutes === undefined ? [] : [{ channel: "push", afterMinutes: request.afterMinutes }])
-  const unreachable = [...new Set(steps.map((step) => step.channel).filter((channel) => !isChannelName(channel)))]
+  const steps = asked.map((step) => ({ channel: readEscalationChannelName(step.channel) ?? step.channel, afterMinutes: step.afterMinutes }))
+  const unreachable = [...new Set(steps.map((step) => step.channel).filter((channel) => readEscalationChannelName(channel) === undefined))]
   if (unreachable.length > 0) {
     return {
       success: false, text: `I can't send reminders by ${unreachable.join(", ")}. Use one of: ${Object.keys(channels).join(", ")}.`,
@@ -76,12 +77,10 @@ export effect function changeEscalation(task: TaskRow, request: ReminderEscalati
   }, { taskId: task.taskId })
 }
 
-const intensities = {
+const intensities: Readonly<Record<IntensityName, ReminderIntensity>> = {
   minimal: "IntensityMinimal", normal: "IntensityNormal", persistent: "IntensityPersistent", high_priority_only: "IntensityHighPriorityOnly",
-} as const satisfies Record<string, ReminderIntensity>
-export type IntensityName = keyof typeof intensities
+}
 const intensityWords: Readonly<Record<IntensityName, string>> = { minimal: "minimal", normal: "normal", persistent: "persistent", high_priority_only: "high priority only" }
-export const isIntensityName = (name: unknown): name is IntensityName => typeof name === "string" && Object.hasOwn(intensities, name)
 const decodeIntensity = Schema.decodeUnknownOption(Schema.Struct({ intensity: Schema.Literals(["minimal", "normal", "persistent", "high_priority_only"]) }))
 const ownerIntensityKey = "reminder-intensity"
 const intensityKey = (taskId: string) => `reminder-intensity:${taskId}`
@@ -148,8 +147,9 @@ export effect function scheduleEscalation(task: TaskRow) {
 }
 
 export effect function deliverEscalation(task: TaskRow) {
-  const { reminderTaskId, firedAt, channel, roomId } = task.metadata
-  if (typeof reminderTaskId !== "string" || typeof firedAt !== "number" || !isChannelName(channel)) {
+  const { reminderTaskId, firedAt, roomId } = task.metadata
+  const channel = readEscalationChannelName(task.metadata.channel)
+  if (typeof reminderTaskId !== "string" || typeof firedAt !== "number" || channel === undefined) {
     return { kind: "undeliverable", error: "The escalation names no reminder firing" } satisfies DeliveryAnswer
   }
   const record = try escalationOf(reminderTaskId)

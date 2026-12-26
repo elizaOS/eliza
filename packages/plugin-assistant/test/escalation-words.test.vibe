@@ -1,0 +1,29 @@
+// spec/assistant/reminderEscalation.md, "Story: Nudge me again about a reminder I did not answer, never in my quiet hours"; spec/assistant/reminderEscalation.md, "Story: Chase me about my reminders only as hard as I asked"
+import { assert, it } from "@effect/vitest"
+import { readEscalationChannelName, readIntensityName } from "../src/escalation-words.vibe"
+
+it.effect(`Read escalation channel and intensity words through one shared reader (spec/assistant/reminderEscalation.md, "Story: Chase me about my reminders only as hard as I asked")`, effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(readEscalationChannelName("in_app"), "in_app")
+    assert.strictEqual(readEscalationChannelName("push"), "push")
+    assert.strictEqual(readEscalationChannelName(" Push "), "push")
+    assert.strictEqual(readEscalationChannelName("IN_APP"), "in_app")
+    assert.isUndefined(readEscalationChannelName("voice"))
+    assert.isUndefined(readEscalationChannelName("in app"))
+    assert.isUndefined(readEscalationChannelName("push\u200b"))
+    assert.isUndefined(readEscalationChannelName(""))
+    assert.isUndefined(readEscalationChannelName(undefined))
+    assert.isUndefined(readEscalationChannelName({ toString: () => "push" }))
+    assert.strictEqual(readIntensityName("minimal"), "minimal")
+    assert.strictEqual(readIntensityName("normal"), "normal")
+    assert.strictEqual(readIntensityName("persistent"), "persistent")
+    assert.strictEqual(readIntensityName("high_priority_only"), "high_priority_only")
+    assert.strictEqual(readIntensityName(" Persistent "), "persistent")
+    assert.strictEqual(readIntensityName("HIGH_PRIORITY_ONLY"), "high_priority_only")
+    assert.isUndefined(readIntensityName("high priority only"))
+    assert.isUndefined(readIntensityName("none"))
+    assert.isUndefined(readIntensityName("persistent\ufeff"))
+    assert.isUndefined(readIntensityName(null))
+    assert.isUndefined(readIntensityName(["persistent"]))
+  })
+})
