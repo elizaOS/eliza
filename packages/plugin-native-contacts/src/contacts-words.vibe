@@ -1,0 +1,225 @@
+// spec/nativeContacts/index.md, "Story: Read or add contacts only within my device permissions"; spec/nativeContacts/index.md, "A contacts read needs a read grant and a write needs a write grant"
+
+// One shared reader for the native contacts word family: the authority
+// words an address-book status delivers (available, readable, writable),
+// the page ask (its query, limit, cursor, and read kind), the page that
+// comes back (its rows and continuation), and the contact draft handed
+// over for creation (its name words, notes, phone numbers, and email
+// addresses with their type words). Every status word grants something,
+// so each is read exactly as delivered and never folded: a grant names
+// itself only as the boolean true (the string "false" grants nothing),
+// and a status whose flags are not the booleans they claim to be, or
+// that claims a write grant without a read grant or a read grant while
+// unavailable, names no authority at all. The ask and the draft are read
+// before any native call, so a malformed ask never reaches the device
+// list and a malformed draft is never handed over for creation. Name, number, and address words are descriptive, so they keep the trim
+// a typed or modelled word arrives with, but a word carrying invisible
+// or direction-spoofing characters is refused rather than cleaned.
+// Type words are descriptive labels too, so a shipped kind keeps its
+// trim-and-lowercase reading (" Mobile " names the mobile kind) and a
+// custom label keeps its own spelling after the custom prefix; a type
+// word naming no shipped kind and no custom label is refused. Notes
+// keep their line breaks and tabs, as shipped, and refuse every other
+// invisible character. The cursor and the read kind are opaque words
+// carried through exactly as delivered. Platform and bridge objects may
+// carry these fields as accessors, so each field is read exactly once
+// into a local and judged there; a flipping getter cannot split the
+// verdict by read order.
+
+const INVISIBLE = /[\p{Cc}\p{Cf}]/u
+const NOTES_INVISIBLE = /[^\P{Cc}\t\n\r]|\p{Cf}/u
+const CUSTOM_PREFIX = "custom:"
+
+const PHONE_KINDS: readonly string[] = [
+  "home", "mobile", "work", "fax_work", "fax_home", "pager", "other",
+  "callback", "car", "company_main", "isdn", "main", "other_fax",
+  "radio", "telex", "tty_tdd", "work_mobile", "work_pager", "assistant",
+  "mms",
+]
+const EMAIL_KINDS: readonly string[] = ["home", "work", "other", "mobile"]
+
+export interface ContactsStatusWords {
+  readonly available: boolean
+  readonly readable: boolean
+  readonly writable: boolean
+}
+
+export const NO_CONTACTS_AUTHORITY: ContactsStatusWords = {
+  available: false,
+  readable: false,
+  writable: false,
+}
+
+export interface ContactPageAskWords {
+  readonly query: string
+  readonly limit?: number
+  readonly cursor?: string
+  readonly kind?: unknown
+}
+
+export interface AddressBookPageWords<Row> {
+  readonly contacts: readonly Row[]
+  readonly next: string | null
+}
+
+export interface ContactPhoneWords {
+  readonly number: string
+  readonly type: string
+}
+
+export interface ContactEmailWords {
+  readonly address: string
+  readonly type: string
+}
+
+export interface ContactDraftWords {
+  readonly displayName: string
+  readonly givenName?: string
+  readonly familyName?: string
+  readonly notes?: string
+  readonly phoneNumbers: readonly ContactPhoneWords[]
+  readonly emailAddresses: readonly ContactEmailWords[]
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+// A grant or availability flag names its word only as the boolean it is.
+export function booleanWord(word: unknown): boolean | undefined {
+  return word === true ? true : word === false ? false : undefined
+}
+
+// A descriptive word: trimmed as typed, visible, never coerced. An empty
+// word is a word only where the caller says the shipped shape allows it.
+export function descriptiveWord(word: unknown, allowEmpty = false): string | undefined {
+  if (typeof word !== "string" || INVISIBLE.test(word)) return undefined
+  const trimmed = word.trim()
+  return trimmed === "" && !allowEmpty ? undefined : trimmed
+}
+
+// A type word names a shipped kind under trim-and-lowercase, or a custom
+// label whose own spelling is kept; anything else names no type.
+export function typeWord(word: unknown, kinds: readonly string[]): string | undefined {
+  if (typeof word !== "string" || INVISIBLE.test(word)) return undefined
+  const folded = word.trim().toLowerCase()
+  if (kinds.includes(folded)) return folded
+  if (folded.startsWith(CUSTOM_PREFIX)) {
+    const label = word.trim().slice(CUSTOM_PREFIX.length).trim()
+    return label === "" ? undefined : CUSTOM_PREFIX + label
+  }
+  return undefined
+}
+
+// The whole authority a status names, or nothing when the status does
+// not read as delivered: three boolean flags, no read grant while
+// unavailable, and no write grant without a read grant.
+export function readContactsStatus(status: unknown): ContactsStatusWords | undefined {
+  if (!isObject(status)) return undefined
+  const available = booleanWord(status.available)
+  const readable = booleanWord(status.readable)
+  const writable = booleanWord(status.writable)
+  if (available === undefined || readable === undefined || writable === undefined) return undefined
+  if ((readable && !available) || (writable && !readable)) return undefined
+  return { available, readable, writable }
+}
+
+// The page ask as delivered, read before the device is asked: a visible
+// query (the empty query browses, as shipped), a limit that counts, a
+// visible cursor carried exactly, and the read kind carried opaquely.
+export function readContactPageAsk(ask: unknown): ContactPageAskWords | undefined {
+  if (!isObject(ask)) return undefined
+  const query: unknown = ask.query
+  const limit: unknown = ask.limit
+  const cursor: unknown = ask.cursor
+  const kind: unknown = ask.kind
+  // The query is carried exactly: a continuation cursor was minted for
+  // the query as asked, so it is never trimmed or respelled here.
+  if (typeof query !== "string" || INVISIBLE.test(query)) return undefined
+  const queryWord = query
+  if (limit !== undefined && (!Number.isSafeInteger(limit) || (limit as number) < 1)) return undefined
+  if (cursor !== undefined && descriptiveWord(cursor) === undefined) return undefined
+  return {
+    query: queryWord,
+    ...(limit === undefined ? {} : { limit: limit as number }),
+    ...(cursor === undefined ? {} : { cursor: cursor as string }),
+    ...(kind === undefined ? {} : { kind }),
+  }
+}
+
+// The page that came back: a row list and a continuation that is null
+// or a visible cursor word, each read exactly once.
+export function readAddressBookPage<Row>(page: unknown): AddressBookPageWords<Row> | undefined {
+  if (!isObject(page)) return undefined
+  const contacts: unknown = page.contacts
+  const next: unknown = page.next
+  if (!Array.isArray(contacts)) return undefined
+  if (next !== null && descriptiveWord(next) === undefined) return undefined
+  return { contacts: contacts as Row[], next: next as string | null }
+}
+
+function readPhones(word: unknown): ContactPhoneWords[] | undefined {
+  if (!Array.isArray(word)) return undefined
+  const phones: ContactPhoneWords[] = []
+  for (const entry of word) {
+    if (!isObject(entry)) return undefined
+    const number = descriptiveWord(entry.number)
+    const type = typeWord(entry.type, PHONE_KINDS)
+    if (number === undefined || type === undefined) return undefined
+    phones.push({ number, type })
+  }
+  return phones
+}
+
+function readEmails(word: unknown): ContactEmailWords[] | undefined {
+  if (!Array.isArray(word)) return undefined
+  const emails: ContactEmailWords[] = []
+  for (const entry of word) {
+    if (!isObject(entry)) return undefined
+    const address = descriptiveWord(entry.address)
+    const type = typeWord(entry.type, EMAIL_KINDS)
+    if (address === undefined || type === undefined) return undefined
+    emails.push({ address, type })
+  }
+  return emails
+}
+
+// The draft as delivered, read before it is handed over: name words that
+// may be empty only as the shipped structured shape allows, notes with
+// their line breaks kept, and phone and email words that each say
+// something visible under a type word that names a kind. A draft naming
+// nobody and carrying nothing is refused rather than created empty.
+export function readContactDraft(draft: unknown): ContactDraftWords | undefined {
+  if (!isObject(draft)) return undefined
+  const displayName: unknown = draft.displayName
+  const givenName: unknown = draft.givenName
+  const familyName: unknown = draft.familyName
+  const notes: unknown = draft.notes
+  const phoneNumbers: unknown = draft.phoneNumbers
+  const emailAddresses: unknown = draft.emailAddresses
+
+  const display = descriptiveWord(displayName, true)
+  if (display === undefined) return undefined
+  const given = givenName === undefined ? undefined : descriptiveWord(givenName, true)
+  if (givenName !== undefined && given === undefined) return undefined
+  const family = familyName === undefined ? undefined : descriptiveWord(familyName, true)
+  if (familyName !== undefined && family === undefined) return undefined
+  if (notes !== undefined && (typeof notes !== "string" || NOTES_INVISIBLE.test(notes))) return undefined
+  const phones = readPhones(phoneNumbers)
+  if (phones === undefined) return undefined
+  const emails = readEmails(emailAddresses)
+  if (emails === undefined) return undefined
+
+  const named = display !== "" || (given ?? "") !== "" || (family ?? "") !== ""
+  const noted = typeof notes === "string" && notes.trim() !== ""
+  if (!named && !noted && phones.length === 0 && emails.length === 0) return undefined
+
+  return {
+    displayName: display,
+    ...(given === undefined ? {} : { givenName: given }),
+    ...(family === undefined ? {} : { familyName: family }),
+    ...(notes === undefined ? {} : { notes: notes as string }),
+    phoneNumbers: phones,
+    emailAddresses: emails,
+  }
+}

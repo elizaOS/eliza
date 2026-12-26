@@ -4,24 +4,29 @@ export type { ContactId, ContactVersion, ContactCursor, ContactPhoneKind, Contac
 export type { ContactCapability, ContactGrant, ContactPage } from "../gen/nativeContacts.effect.vibe"
 
 import { ADDRESS_BOOK_DEFAULT_PAGE } from "@elizaos/os-bridges"
-import type { AddressBookClient, ContactDraft, ContactPageAsk } from "@elizaos/os-bridges"
+import type { AddressBookClient, AddressBookPage, ContactDraft, ContactPageAsk } from "@elizaos/os-bridges"
 import { mayUseContacts, validContactsPage } from "../gen/nativeContacts.effect.vibe"
+import { readAddressBookPage, readContactDraft, readContactPageAsk, readContactsStatus } from "./contacts-words.vibe"
 
 export error NativeContactsUnavailable
 
 export effect function readNativeContacts(device: AddressBookClient, ask: ContactPageAsk) {
-  const status = try tryPromise(() => device.status())
-  if (!status.available || !mayUseContacts(status, "BrowseContacts")) throw new NativeContactsUnavailable()
-  const page = try tryPromise(() => device.list(ask))
-  const maxRows = ask.limit ?? ADDRESS_BOOK_DEFAULT_PAGE
-  if (!Number.isSafeInteger(maxRows) || !validContactsPage({ maxRows, returnedRows: page.contacts.length, hasContinuation: page.next !== null })) {
+  const readAsk = readContactPageAsk(ask)
+  if (readAsk === undefined) throw new NativeContactsUnavailable()
+  const status = readContactsStatus(try tryPromise(() => device.status()))
+  if (status === undefined || !status.available || !mayUseContacts(status, "BrowseContacts")) throw new NativeContactsUnavailable()
+  const page = readAddressBookPage(try tryPromise(() => device.list(readAsk as ContactPageAsk)))
+  const maxRows = readAsk.limit ?? ADDRESS_BOOK_DEFAULT_PAGE
+  if (page === undefined || !validContactsPage({ maxRows, returnedRows: page.contacts.length, hasContinuation: page.next !== null })) {
     throw new NativeContactsUnavailable()
   }
-  return page
+  return page as AddressBookPage
 }
 
 export effect function createNativeContact(device: AddressBookClient, draft: ContactDraft) {
-  const status = try tryPromise(() => device.status())
-  if (!status.available || !mayUseContacts(status, "CreateNativeContact")) throw new NativeContactsUnavailable()
-  return try tryPromise(() => device.createContact(draft))
+  const readDraft = readContactDraft(draft)
+  if (readDraft === undefined) throw new NativeContactsUnavailable()
+  const status = readContactsStatus(try tryPromise(() => device.status()))
+  if (status === undefined || !status.available || !mayUseContacts(status, "CreateNativeContact")) throw new NativeContactsUnavailable()
+  return try tryPromise(() => device.createContact(readDraft as ContactDraft))
 }
