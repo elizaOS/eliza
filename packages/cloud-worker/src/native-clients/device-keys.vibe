@@ -3,7 +3,7 @@ import { ackOutcome, ackPerIp, apply, recordedExpiryReached, renewable, grantBin
 import { clientCheck, codeChallengeMethod, faultRefusal, type ClientCheck, type ClientRequest, type Registration } from "../../gen/cloud__nativeClients__registry.effect.vibe"
 import type { NativeVerdict, SignInYield } from "../../gen/cloud__identity__federatedSignIn.effect.vibe"
 import type { CodeBinding } from "../../gen/cloud__identity__federatedSignIn.effect.vibe"
-import { admitRequest, type CredentialView } from "../../gen/cloud__identity__sessions.effect.vibe"
+import { admitRequest, decodeState as decodeSessionState, elapse as elapseSession, refreshRefusal, type CredentialView } from "../../gen/cloud__identity__sessions.effect.vibe"
 import type { NativeGoogleCheck } from "../../gen/cloud__nativeClients__registry.effect.vibe"
 import type { RateLimit } from "../../gen/cloud__shared__rateLimit.effect.vibe"
 import { refused, Refused } from "../http/refusal.vibe"
@@ -68,6 +68,7 @@ export interface Opening {
   readonly grantKey: string
   readonly userId: string
   readonly sessionKey: string
+  readonly accessDigest?: string
   readonly request: typeof ConnectBody.Type
 }
 
@@ -139,10 +140,11 @@ effect function account(tx: Tx, userId: string) {
 }
 
 effect function sessionView(tx: Tx, opening: Opening) {
-  const row = (try tx.query("SELECT s.live, s.state->>'epoch' AS epoch, s.access_expires_at, s.refresh_expires_at, s.auth_at, s.step_up_at, s.mfa_at, a.status, a.sessions_revoked_before FROM sessions s JOIN accounts a ON a.key = s.user_id WHERE s.key = $1 AND s.user_id = $2 FOR UPDATE OF s, a", [opening.sessionKey, opening.userId]))[0]
+  const row = (try tx.query("SELECT s.live, s.access_digest, s.state->>'epoch' AS epoch, s.access_expires_at, s.refresh_expires_at, s.auth_at, s.step_up_at, s.mfa_at, a.status, a.sessions_revoked_before FROM sessions s JOIN accounts a ON a.key = s.user_id WHERE s.key = $1 AND s.user_id = $2 FOR UPDATE OF s, a", [opening.sessionKey, opening.userId]))[0]
   const now = try Clock.currentTimeMillis
+  const digestMatches = opening.accessDigest === undefined || sameText(toText(row?.access_digest) ?? "", opening.accessDigest)
   return {
-    kind: "RequestSession", found: row !== undefined && now < toInt(row.refresh_expires_at),
+    kind: "RequestSession", found: row !== undefined && digestMatches && now < toInt(row.refresh_expires_at),
     live: row?.live === true && toInt(row.epoch) === toInt(row.sessions_revoked_before),
     expiresAt: toInt(row?.access_expires_at ?? 0), issuedAt: toInt(row?.auth_at ?? 0), revokedBefore: 0,
     accountStatus: row?.status === "active" ? "RequestAccountActive" : "RequestAccountInactive",
@@ -180,7 +182,7 @@ export effect function openGrant(tx: Tx, opening: Opening) {
   return { key: opening.grantKey, code, codeExpiresAt: stepped.state.codeExpiresAt, out: stepped.out.out }
 }
 
-const grantColumns = "g.key, g.state, g.phase, g.device_epoch AS grant_epoch, a.device_epoch AS account_epoch, g.client_id, g.user_id, g.code_digest, g.code_challenge, g.state_digest, g.credential_id, g.secret_digest, g.sealed_copy, g.sealed_lease, g.issued_at, g.key_expires_at, g.renewed_from, a.organization_id, a.status, a.device_epoch"
+const grantColumns = "g.key, g.state, g.phase, g.device_epoch AS grant_epoch, a.device_epoch AS account_epoch, g.client_id, g.user_id, g.code_digest, g.code_challenge, g.state_digest, g.credential_id, g.secret_digest, g.sealed_copy, g.sealed_lease, g.issued_at, g.key_expires_at, g.renewed_from, a.organization_id, a.status, a.device_epoch, a.sessions_revoked_before"
 
 effect function grantBy(tx: Tx, column: "code_digest" | "credential_id" | "key", value: string) {
   return (try tx.query(`SELECT ${grantColumns} FROM device_grants g JOIN accounts a ON a.key = g.user_id WHERE g.${column} = $1 FOR UPDATE OF a, g`, [value]))[0]
@@ -286,9 +288,11 @@ export effect function perIp(context: RouteContext, limit: RateLimit) {
 effect function connect(context: RouteContext) {
   const caller = context.caller
   if (caller.kind !== "session") throw refused("AuthenticationRequired", "CredentialUnknown")
+  const access = bearerToken(context.request.headers.authorization)
+  if (access === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
   const body = try jsonBody(context, ConnectBody)
   const store = try Store
-  const issued = try store.transaction((tx: Tx) => openGrant(tx, { grantKey: newId(), userId: caller.userId, sessionKey: caller.sessionKey, request: body }))
+  const issued = try store.transaction((tx: Tx) => openGrant(tx, { grantKey: newId(), userId: caller.userId, sessionKey: caller.sessionKey, accessDigest: tokenDigest(access), request: body }))
   return json({ code: issued.code, codeType: "mobile_app_auth_code", expiresAt: iso(issued.codeExpiresAt), expiresIn: Math.floor((issued.codeExpiresAt - (try Clock.currentTimeMillis)) / 1000) })
 }
 
@@ -305,6 +309,18 @@ effect function token(context: RouteContext) {
   const store = try Store
   const minted = try store.transaction((tx: Tx) => exchangeGrant(tx, body))
   return json(minted.credential)
+}
+
+effect function assertPredecessorLeaseLive(tx: Tx, fromKey: string, personEpoch: number, now: number) {
+  const leaseRow = (try tx.query(
+    "SELECT state FROM sessions WHERE kind = 'device_lease' AND grant_key = $1 ORDER BY updated_at DESC LIMIT 1 FOR UPDATE",
+    [fromKey]
+  ))[0]
+  if (leaseRow === undefined) throw refused("AuthenticationRequired", "CredentialRevoked")
+  const stored = decodeSessionState(leaseRow.state) catch effect () => { throw refused("ServiceUnavailable", "NoReason", now + 5000) }
+  const family = now > stored.now ? elapseSession(stored, now - stored.now) : stored
+  const reason = refreshRefusal(family.generation, family, personEpoch)
+  if (reason !== "NoReason") throw refused("AuthenticationRequired", reason)
 }
 
 export effect function acknowledgeGrant(tx: Tx, body: typeof AckBody.Type) {
@@ -341,6 +357,7 @@ export effect function acknowledgeGrant(tx: Tx, body: typeof AckBody.Type) {
   if (stepped.out.out.includes("ActivateLease")) try activateLease(tx, grantKey, now)
   const origin = stepped.state.origin
   if (stepped.out.out.includes("SupersedePredecessor") && origin.tag === "Renewed") {
+    try assertPredecessorLeaseLive(tx, origin.fromKey, toInt(row.sessions_revoked_before), now)
     try moveLease(tx, origin.fromKey, grantKey, now)
     if (!(try supersedeGrant(tx, origin.fromKey))) throw refused("AuthenticationRequired", "CredentialRevoked")
   }
@@ -400,6 +417,7 @@ effect function selfRevoke(context: RouteContext) {
   try store.transaction(effect (tx: Tx) => {
     const row = try grantBy(tx, "key", caller.grantKey)
     if (row === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
+    if (row.status !== "active") throw refused("AuthenticationRequired", "CredentialRevoked")
     const now = try Clock.currentTimeMillis
     const revoked = try endKey(tx, row, now)
     if (revoked.reason !== "NoReason") throw refused("AuthenticationRequired", revoked.reason)

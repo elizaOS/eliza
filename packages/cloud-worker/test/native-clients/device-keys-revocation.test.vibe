@@ -1,0 +1,236 @@
+// Regression tests for device-keys revocation and standing guards in native-clients/device-keys.vibe:
+// 1. POST /api/v1/app-auth/connect verifies s.access_digest against the presented bearer token under FOR UPDATE.
+// 2. POST /api/v1/app-auth/mobile/ack refuses a renewed grant if its predecessor device lease was revoked by sessions_revoked_before or expired.
+// 3. DELETE /api/v1/api-keys/current refuses when the account is no longer active.
+import { assert, describe, it } from "@effect/vitest"
+import { revokeAllSessions } from "../../src/identity/sessions.vibe"
+import { routes as deviceKeyRoutes } from "../../src/native-clients/device-keys.vibe"
+import { decodeRegistration, registerClient } from "../../src/native-clients/registry.vibe"
+import { secretText } from "../../src/shared/sealing.vibe"
+import { Store } from "../../src/store/connection.vibe"
+import { check, formatRefusal, serveOnStore, sql, testCloud, type TestCloud } from "../support/cloud.vibe"
+import { callCloud } from "../support/http.ts"
+import { s256, signedIn } from "../support/identity-fixture.ts"
+
+const clientId = "app.mobile.revocation"
+const redirectUri = "https://www.staging.example.com/apps/revocation/sign-in"
+
+effect function registerMobileClient(cloud: TestCloud) {
+  const now = try Clock.currentTimeMillis
+  const registration = try decodeRegistration({
+    clientId,
+    environment: "staging",
+    displayName: "Mobile Revocation Test",
+    androidPackage: "com.example.revocation",
+    certFingerprints: ["AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99"],
+    signInReturn: redirectUri,
+    billingReturn: "https://www.staging.example.com/apps/revocation/billing",
+    credentialTtlMs: 86_400_000,
+    nativeGoogle: false,
+    enabled: true
+  })
+  try cloud.inside(cloud.store.transaction((tx) => registerClient(tx, registration, now)))
+}
+
+effect function serveDeviceKeysWithPostAuthHook(cloud: TestCloud) {
+  let remaining = 0
+  let afterTx: (() => void!!) | undefined = undefined
+  const wrapped: Store.Shape = {
+    ...cloud.store,
+    transaction: (body) => effect {
+      const value = try cloud.store.transaction(body)
+      if (afterTx !== undefined) {
+        remaining -= 1
+        if (remaining <= 0) {
+          const hook = afterTx
+          afterTx = undefined
+          try hook()
+        }
+      }
+      return value
+    }
+  }
+  const url = try serveOnStore({ ...cloud, store: wrapped }, deviceKeyRoutes)
+  return {
+    url,
+    arm: (hook: () => void!!, afterTxCount = 1) => sync(() => { afterTx = hook; remaining = afterTxCount })
+  }
+}
+
+effect function mintActiveDeviceGrant(cloud: TestCloud, accessToken: string) {
+  const verifier = secretText("", 36, "base64url")
+  const state = secretText("", 36, "base64url")
+  const connected = try cloud.call("/api/v1/app-auth/connect", {
+    headers: { authorization: `Bearer ${accessToken}` },
+    json: { clientId, environment: "staging", redirectUri, state, codeChallenge: s256(verifier), codeChallengeMethod: "S256" }
+  })
+  const code = (connected.body as { readonly code: string }).code
+  const exchanged = try cloud.call("/api/v1/app-auth/mobile/token", {
+    json: { clientId, environment: "staging", redirectUri, grantType: "authorization_code", code, state, codeVerifier: verifier }
+  })
+  const minted = exchanged.body as { readonly credentialId: string; readonly secret: string; readonly lease: { readonly refresh: string } }
+  const acked = try cloud.call("/api/v1/app-auth/mobile/ack", {
+    json: { credentialId: minted.credentialId, secret: minted.secret }
+  })
+  try check(() => assert.strictEqual(acked.status, 200))
+  return { credentialId: minted.credentialId, secret: minted.secret, leaseRefresh: minted.lease.refresh }
+}
+
+describe("Device keys session digest, renewal lease epoch, and active-account guards", () => {
+  it.live("refuses POST /api/v1/app-auth/connect when the presented session access token rotated after transport auth", () => scoped(effect {
+    const cloud = try testCloud()
+    try registerMobileClient(cloud)
+    const { url, arm } = try serveDeviceKeysWithPostAuthHook(cloud)
+    const alice = try signedIn(cloud, "alice-connect-rotate@example.test")
+    let rotatedToken = ""
+
+    try arm(() => effect {
+      const refreshed = try cloud.call("/api/v1/auth/refresh", { json: { refreshToken: alice.refreshToken } })
+      rotatedToken = (refreshed.body as { readonly accessToken: string }).accessToken
+    })
+
+    const verifier1 = secretText("", 36, "base64url")
+    const state1 = secretText("", 36, "base64url")
+    const staleReply = try promise(() => callCloud(url, "/api/v1/app-auth/connect", {
+      headers: { authorization: `Bearer ${alice.accessToken}` },
+      json: { clientId, environment: "staging", redirectUri, state: state1, codeChallenge: s256(verifier1), codeChallengeMethod: "S256" }
+    }))
+    const grantsAfterStale = try sql(cloud, "SELECT key FROM device_grants WHERE user_id = $1", [alice.user.id])
+
+    const verifier2 = secretText("", 36, "base64url")
+    const state2 = secretText("", 36, "base64url")
+    const freshReply = try promise(() => callCloud(url, "/api/v1/app-auth/connect", {
+      headers: { authorization: `Bearer ${rotatedToken}` },
+      json: { clientId, environment: "staging", redirectUri, state: state2, codeChallenge: s256(verifier2), codeChallengeMethod: "S256" }
+    }))
+
+    try check(() => assert.deepStrictEqual(
+      {
+        staleStatus: staleReply.status,
+        staleRefusal: formatRefusal(staleReply),
+        grantsAfterStale: grantsAfterStale.length,
+        freshStatus: freshReply.status
+      },
+      {
+        staleStatus: 401,
+        staleRefusal: "401 authentication_required credential_unknown",
+        grantsAfterStale: 0,
+        freshStatus: 200
+      }
+    ))
+  }), 120_000)
+
+  it.live("refuses POST /api/v1/app-auth/mobile/ack for a renewed grant if its predecessor lease was revoked by sessions_revoked_before or expired", () => scoped(effect {
+    const cloud = try testCloud()
+    try registerMobileClient(cloud)
+
+    // 1. Predecessor lease revoked via revokeAllSessions (sessions_revoked_before bump)
+    const bob = try signedIn(cloud, "bob-renew-epoch@example.test")
+    const bobGrantA = try mintActiveDeviceGrant(cloud, bob.accessToken)
+    const bobRenewed = try cloud.call("/api/v1/app-auth/mobile/renew", {
+      method: "POST",
+      headers: { authorization: `Bearer ${bobGrantA.leaseRefresh}` }
+    })
+    try check(() => assert.strictEqual(bobRenewed.status, 200))
+    const bobGrantB = bobRenewed.body as { readonly credentialId: string; readonly secret: string }
+
+    const now = try Clock.currentTimeMillis
+    try cloud.store.transaction((tx) => revokeAllSessions(tx, bob.user.id, now))
+
+    const bobAck = try cloud.call("/api/v1/app-auth/mobile/ack", {
+      json: { credentialId: bobGrantB.credentialId, secret: bobGrantB.secret }
+    })
+    const bobRows = try sql(cloud, "SELECT credential_id, phase FROM device_grants WHERE user_id = $1 ORDER BY issued_at, key", [bob.user.id])
+    const bobLeaseGrant = (try sql(cloud, "SELECT g.credential_id FROM sessions s JOIN device_grants g ON g.key = s.grant_key WHERE s.user_id = $1 AND s.kind = 'device_lease'", [bob.user.id]))[0]?.credential_id
+
+    // 2. Predecessor lease expired before renewal ack
+    const carol = try signedIn(cloud, "carol-renew-expired@example.test")
+    const carolGrantA = try mintActiveDeviceGrant(cloud, carol.accessToken)
+    const carolRenewed = try cloud.call("/api/v1/app-auth/mobile/renew", {
+      method: "POST",
+      headers: { authorization: `Bearer ${carolGrantA.leaseRefresh}` }
+    })
+    try check(() => assert.strictEqual(carolRenewed.status, 200))
+    const carolGrantB = carolRenewed.body as { readonly credentialId: string; readonly secret: string }
+
+    const carolLeaseRow = (try sql(cloud, "SELECT key, state FROM sessions WHERE user_id = $1 AND kind = 'device_lease'", [carol.user.id]))[0]
+    const leaseShift = 90 * 86_400_000 + 5_000
+    const leaseState = carolLeaseRow?.state as Record<string, number>
+    const expiredLeaseState = {
+      ...leaseState,
+      now: leaseState.now - leaseShift,
+      authAt: leaseState.authAt - leaseShift,
+      issuedAt: leaseState.issuedAt - leaseShift,
+      accessExpiresAt: leaseState.accessExpiresAt - leaseShift,
+      refreshExpiresAt: leaseState.refreshExpiresAt - leaseShift
+    }
+    try sql(
+      cloud,
+      "UPDATE sessions SET state = $2::jsonb, refresh_expires_at = $3 WHERE key = $1",
+      [carolLeaseRow?.key, JSON.stringify(expiredLeaseState), expiredLeaseState.refreshExpiresAt]
+    )
+    const carolAck = try cloud.call("/api/v1/app-auth/mobile/ack", {
+      json: { credentialId: carolGrantB.credentialId, secret: carolGrantB.secret }
+    })
+    const carolRows = try sql(cloud, "SELECT credential_id, phase FROM device_grants WHERE user_id = $1 ORDER BY issued_at, key", [carol.user.id])
+
+    // 3. Control: live lease still completes renewal ack normally
+    const dave = try signedIn(cloud, "dave-renew-ok@example.test")
+    const daveGrantA = try mintActiveDeviceGrant(cloud, dave.accessToken)
+    const daveRenewed = try cloud.call("/api/v1/app-auth/mobile/renew", {
+      method: "POST",
+      headers: { authorization: `Bearer ${daveGrantA.leaseRefresh}` }
+    })
+    const daveGrantB = daveRenewed.body as { readonly credentialId: string; readonly secret: string }
+    const daveAck = try cloud.call("/api/v1/app-auth/mobile/ack", {
+      json: { credentialId: daveGrantB.credentialId, secret: daveGrantB.secret }
+    })
+    const daveRows = try sql(cloud, "SELECT credential_id, phase FROM device_grants WHERE user_id = $1 ORDER BY issued_at, key", [dave.user.id])
+
+    try check(() => assert.deepStrictEqual(
+      {
+        bobStatus: bobAck.status,
+        bobRefusal: formatRefusal(bobAck),
+        bobPhases: bobRows.map((row) => [row.credential_id, row.phase]),
+        bobLeaseGrant,
+        carolStatus: carolAck.status,
+        carolRefusal: formatRefusal(carolAck),
+        carolPhases: carolRows.map((row) => [row.credential_id, row.phase]),
+        daveStatus: daveAck.status,
+        davePhases: daveRows.map((row) => [row.credential_id, row.phase])
+      },
+      {
+        bobStatus: 401,
+        bobRefusal: "401 authentication_required credential_revoked",
+        bobPhases: [[bobGrantA.credentialId, "active"], [bobGrantB.credentialId, "exchanged"]],
+        bobLeaseGrant: bobGrantA.credentialId,
+        carolStatus: 401,
+        carolRefusal: "401 authentication_required credential_unknown",
+        carolPhases: [[carolGrantA.credentialId, "active"], [carolGrantB.credentialId, "exchanged"]],
+        daveStatus: 200,
+        davePhases: [[daveGrantA.credentialId, "ended"], [daveGrantB.credentialId, "active"]]
+      }
+    ))
+  }), 120_000)
+
+  it.live("refuses DELETE /api/v1/api-keys/current when the account becomes inactive after transport auth", () => scoped(effect {
+    const cloud = try testCloud()
+    try registerMobileClient(cloud)
+    const { url, arm } = try serveDeviceKeysWithPostAuthHook(cloud)
+    const eve = try signedIn(cloud, "eve-selfrevoke-inactive@example.test")
+    const eveGrant = try mintActiveDeviceGrant(cloud, eve.accessToken)
+
+    try arm(() => Effect.ignore(sql(cloud, "UPDATE accounts SET status = 'deleting' WHERE key = $1", [eve.user.id])))
+
+    const reply = try promise(() => callCloud(url, "/api/v1/api-keys/current", {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${eveGrant.secret}` }
+    }))
+    const phase = (try sql(cloud, "SELECT phase FROM device_grants WHERE credential_id = $1", [eveGrant.credentialId]))[0]?.phase
+
+    try check(() => assert.deepStrictEqual(
+      { status: reply.status, refusal: formatRefusal(reply), phase },
+      { status: 401, refusal: "401 authentication_required credential_revoked", phase: "active" }
+    ))
+  }), 120_000)
+})
