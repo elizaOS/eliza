@@ -144,6 +144,53 @@ export type DrivePermissionRole =
   | "commenter"
   | "reader"
 
+const permissionRoleAliases: Readonly<Record<string, DrivePermissionRole>> = {
+  owner: "owner",
+  organizer: "organizer", manager: "organizer",
+  fileorganizer: "fileOrganizer", contentmanager: "fileOrganizer",
+  writer: "writer", editor: "writer", contributor: "writer",
+  edit: "writer", canedit: "writer",
+  commenter: "commenter", comment: "commenter", cancomment: "commenter",
+  reader: "reader", viewer: "reader", view: "reader", read: "reader",
+  canview: "reader",
+}
+
+const permissionTypeAliases: Readonly<Record<string, DrivePermissionType>> = {
+  user: "user", person: "user",
+  group: "group",
+  domain: "domain", organization: "domain", organisation: "domain", org: "domain",
+  anyone: "anyone", anyonewiththelink: "anyone", anyonewithlink: "anyone",
+  public: "anyone", link: "anyone",
+}
+
+function foldPermissionWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  return value.normalize("NFKC").replace(/[\u200b-\u200d\ufeff]/g, "")
+    .trim().toLowerCase().replace(/[-_\s']+/g, "")
+}
+
+export function readDrivePermissionRole(value: unknown): DrivePermissionRole | undefined {
+  const folded = foldPermissionWord(value)
+  return folded !== undefined && Object.hasOwn(permissionRoleAliases, folded)
+    ? permissionRoleAliases[folded] : undefined
+}
+
+export function readDrivePermissionType(value: unknown): DrivePermissionType | undefined {
+  const folded = foldPermissionWord(value)
+  return folded !== undefined && Object.hasOwn(permissionTypeAliases, folded)
+    ? permissionTypeAliases[folded] : undefined
+}
+
+export function grantableDrivePermissionRole(value: unknown): DrivePermissionRole | undefined {
+  const role = readDrivePermissionRole(value)
+  return role === "owner" ? undefined : role
+}
+
+export function proposalDrivePermissionRole(value: unknown): DrivePermissionRole | undefined {
+  const role = readDrivePermissionRole(value)
+  return role === "reader" || role === "commenter" || role === "writer" ? role : undefined
+}
+
 export interface DrivePermission {
   readonly id: string
   readonly type: DrivePermissionType

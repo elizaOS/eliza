@@ -1,0 +1,49 @@
+// spec/drive/index.md, "Story: Connect and read Google Drive incrementally without leaking across accounts"; spec/cloud/services/google/drive.md, "Story: List, search, read, stream and export Drive files safely within bounds"
+import { describe, expect, it } from "@effect/vitest"
+import { grantableDrivePermissionRole, proposalDrivePermissionRole, readDrivePermissionRole, readDrivePermissionType } from "../src/index.vibe"
+
+describe("One reader for a Drive sharing role and target, however they are spelled", () => {
+  it("reads the canonical roles and the words Google's own UI uses", () => {
+    expect(["owner", "organizer", "fileOrganizer", "writer", "commenter", "reader"].map(readDrivePermissionRole))
+      .toEqual(["owner", "organizer", "fileOrganizer", "writer", "commenter", "reader"])
+    expect(["Viewer", "Editor", "Can comment", "file organizer", "content manager", "manager", "contributor"].map(readDrivePermissionRole))
+      .toEqual(["reader", "writer", "commenter", "fileOrganizer", "fileOrganizer", "organizer", "writer"])
+    expect([" WRITER ", "file_organizer", "can-edit", "can view"].map(readDrivePermissionRole))
+      .toEqual(["writer", "fileOrganizer", "writer", "reader"])
+    expect(readDrivePermissionRole("reader\u200b")).toBe("reader")
+    expect(readDrivePermissionRole("ｒｅａｄｅｒ")).toBe("reader")
+  })
+
+  it("reads the canonical targets and the sharing words for them", () => {
+    expect(["user", "group", "domain", "anyone"].map(readDrivePermissionType))
+      .toEqual(["user", "group", "domain", "anyone"])
+    expect(["Anyone with the link", "public", "person", "organization", "ANYONE"].map(readDrivePermissionType))
+      .toEqual(["anyone", "anyone", "user", "domain", "anyone"])
+    expect(readDrivePermissionType("anyone\u200b")).toBe("anyone")
+  })
+
+  it("never grants owner through a share or role change, however spelled", () => {
+    expect(["reader", "viewer", "editor", "file organizer", "organizer"].map(grantableDrivePermissionRole))
+      .toEqual(["reader", "reader", "writer", "fileOrganizer", "organizer"])
+    expect(["owner", "Owner", " owner "].map(grantableDrivePermissionRole))
+      .toEqual([undefined, undefined, undefined])
+  })
+
+  it("grants an accepted access proposal reader, commenter or writer only", () => {
+    expect(["reader", "viewer", "commenter", "editor"].map(proposalDrivePermissionRole))
+      .toEqual(["reader", "reader", "commenter", "writer"])
+    expect(["organizer", "manager", "fileOrganizer", "owner"].map(proposalDrivePermissionRole))
+      .toEqual([undefined, undefined, undefined, undefined])
+  })
+
+  it("leaves an unread role or target unread", () => {
+    expect(["", "  ", "admin", "reader writer", "guest"].map(readDrivePermissionRole))
+      .toEqual([undefined, undefined, undefined, undefined, undefined])
+    expect(["", "everyone", "team", "user group"].map(readDrivePermissionType))
+      .toEqual([undefined, undefined, undefined, undefined])
+    expect(readDrivePermissionRole(undefined)).toBeUndefined()
+    expect(readDrivePermissionType(null)).toBeUndefined()
+    expect(grantableDrivePermissionRole(undefined)).toBeUndefined()
+    expect(proposalDrivePermissionRole(null)).toBeUndefined()
+  })
+})
