@@ -1736,7 +1736,20 @@ async function writeFetchResponse(fetchRes: Response, outgoing: ServerResponse):
 }
 
 function toWebRequest(parsed: ParsedRequest, origin: string): Request {
-  const effectiveOrigin = parsed.headers.host ? `http://${parsed.headers.host}` : origin;
+  let effectiveOrigin = origin;
+  if (parsed.headers.host) {
+    try {
+      const hostUrl = new URL(`http://${parsed.headers.host}`);
+      // A Host header is an authority only: reject userinfo/path smuggling
+      // (e.g. `victim@evil.test`) instead of letting it pick the origin.
+      if (!hostUrl.username && !hostUrl.password && hostUrl.pathname === "/" && !hostUrl.search && !hostUrl.hash) {
+        effectiveOrigin = hostUrl.origin;
+      }
+    } catch {
+      // Invalid authority (bad port, unterminated IPv6, ...): fall back to
+      // the bound origin rather than failing the wrapped handler request.
+    }
+  }
   const url = new URL(parsed.url.pathname + parsed.url.search, effectiveOrigin);
   const headers = new Headers();
   for (const [k, v] of Object.entries(parsed.headers)) {
