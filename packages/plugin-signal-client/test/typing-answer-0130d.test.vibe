@@ -1,0 +1,32 @@
+// spec/signal/conversation.md, "Story: Read and write a Signal conversation safely"
+import { assert, it } from "@effect/vitest"
+import {
+  signalAccountClient,
+  type SignalAccountFailure,
+  type SignalAccountReply,
+  type SignalAccountTransport,
+} from "../src/index.vibe"
+
+it.effect("Signal client takes a typing answer only when it confirms (spec/signal/conversation.md, \"Story: Read and write a Signal conversation safely\")", effect () => {
+  const capture = (work: unknown!SignalAccountFailure) =>
+    Effect.match(work, { onFailure: (failure) => failure._tag, onSuccess: () => "OK" })
+  const calls: Array<{ readonly method: string; readonly path: string; readonly body?: unknown }> = []
+  const clientFor = (body: unknown) => {
+    const transport: SignalAccountTransport = {
+      request: (method, path, sent) => {
+        calls.push({ method, path, body: sent })
+        return Effect.succeed<SignalAccountReply>({ status: 200, body })
+      },
+    }
+    return signalAccountClient(transport)
+  }
+
+  assert.strictEqual(try capture(clientFor({ ok: false }).sendTyping("aci:alice", true)), "SignalAccountInvalid")
+  assert.strictEqual(try capture(clientFor({ ok: true }).sendTyping("aci:alice", false)), "OK")
+  try Effect.try(() => {
+    assert.deepStrictEqual(calls, [
+      { method: "POST", path: "/api/signal/account/typing", body: { chat: "aci:alice", typing: true } },
+      { method: "POST", path: "/api/signal/account/typing", body: { chat: "aci:alice", typing: false } },
+    ])
+  })
+})
