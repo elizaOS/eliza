@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { uuidFromStringOrThrow } from "../src/utils/uuid.vibe"
+
+it("A name-derived uuid carries version five", () => {
+  const uuid = uuidFromStringOrThrow("room-1", () => new Uint8Array(20).fill(0xff))
+  assert.strictEqual(uuid[14], "5")
+  assert.include(["8", "9", "a", "b"], uuid[19])
+})
