@@ -166,12 +166,16 @@ function invalid(message: string, context: Record<string, unknown>): ElizaError 
   })
 }
 
+export function receiptFieldWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 effect function nonEmptyString(
   value: unknown,
   field: string,
   context: Record<string, unknown>,
 ): string!ElizaError {
-  if (typeof value !== "string" || value.trim().length === 0) {
+  if (typeof value !== "string" || !receiptFieldWritten(value)) {
     throw invalid(`Effect receipt field '${field}' must be a non-empty string.`, { ...context, field })
   }
   return value.trim()
