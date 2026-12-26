@@ -5,19 +5,59 @@ import { writeWhole } from "../run.ts"
 import { buildTokenProject, checkTokenProject, loadTokens } from "./project.ts"
 import { applyChanges } from "./tokens.ts"
 
+// eslint-disable-next-line no-control-regex
+export function designCmdText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+
+const designCmdValueIdFields = new Set(["command", "flag", "kind", "type", "source", "path", "value"])
+export function designCmdValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (designCmdValueIdFields.has(field)) return designCmdText(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(designCmdValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = designCmdText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) throw new Error(`Two fields clean to the same name: ${clean}`)
+      const childField = typeof item === "string" && designCmdValueIdFields.has(field) ? field : clean
+      const cleaned = designCmdValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+
 const read = (file: string) => readFileSync(file, "utf8")
 const directory = process.cwd()
-const [command, ...rest] = process.argv.slice(2)
-const file = rest.find((word) => !word.startsWith("--"))
-try {
+const [rawCommand, ...rest] = process.argv.slice(2)
+const command = rawCommand === undefined ? undefined : designCmdText(rawCommand)
+const file = rest.find((word) => !designCmdText(word).startsWith("--"))
+if (import.meta.main) try {
   if (command === "build") buildTokenProject(directory)
   else if (command === "check") {
     const issues = checkTokenProject(directory)
     if (issues.length) throw new Error(issues.join("\n"))
   } else if (command === "apply" && file) {
-    const { tokens, diff } = applyChanges(loadTokens(directory), JSON.parse(read(file)))
+    const { tokens, diff } = applyChanges(loadTokens(directory), designCmdValue(JSON.parse(read(file))))
     console.log(diff)
-    if (rest.includes("--write")) {
+    if (rest.some((word) => designCmdText(word) === "--write")) {
       writeWhole("tokens.json", `${JSON.stringify(tokens, null, 2)}\n`)
       buildTokenProject(directory, tokens)
     } else console.log("Not written. Pass --write to apply.")
