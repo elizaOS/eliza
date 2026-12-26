@@ -38,9 +38,9 @@ export function warningCopy(
   return { ...defaults, ...copy };
 }
 
-/** Fill `{{key}}` slots; a page without slots is returned unchanged. */
+/** Fill `{{key}}` slots (whitespace around the key is allowed); a page without slots is returned unchanged. */
 export function renderWarningPage(template, values) {
-  return template.replace(/\{\{(\w+)\}\}/g, (_, key) => {
+  return template.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, key) => {
     if (!Object.hasOwn(values, key))
       throw Error(`Unknown warning page slot: ${key}`);
     return escapeHtml(values[key]);
