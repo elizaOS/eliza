@@ -50,6 +50,36 @@ export interface NotesQuery {
   readonly dateRange?: { readonly field: "createdAt" | "updatedAt"; readonly start?: string; readonly end?: string }
 }
 
+const exactTextOrder = (left: string, right: string): number => left < right ? -1 : left > right ? 1 : 0
+const noteTextOrder = (left: string, right: string): number => left.localeCompare(right) || exactTextOrder(left, right)
+
+/** Total order over a note's own facts, so equal-primary-key lists never follow store order. */
+export function compareNoteIdentity(left: StickyNote, right: StickyNote): number {
+  return noteTextOrder(left.id, right.id)
+    || noteTextOrder(left.title, right.title)
+    || noteTextOrder(left.body, right.body)
+    || noteTextOrder(left.color, right.color)
+    || exactTextOrder(left.createdAt, right.createdAt)
+    || exactTextOrder(left.updatedAt, right.updatedAt)
+}
+
+function compareInstantNewestFirst(left: string, right: string): number {
+  const leftMs = Date.parse(left)
+  const rightMs = Date.parse(right)
+  if (Number.isFinite(leftMs) && Number.isFinite(rightMs)) return rightMs - leftMs
+  if (Number.isFinite(leftMs)) return -1
+  if (Number.isFinite(rightMs)) return 1
+  return exactTextOrder(right, left)
+}
+
+/** Newest first by `field`, then by the other instant, then by exact note identity. */
+export function compareNotesNewestFirst(left: StickyNote, right: StickyNote, field: "createdAt" | "updatedAt"): number {
+  const other = field === "createdAt" ? "updatedAt" : "createdAt"
+  return compareInstantNewestFirst(left[field], right[field])
+    || compareInstantNewestFirst(left[other], right[other])
+    || compareNoteIdentity(left, right)
+}
+
 const refused = (code: NotesRefusalCode, message: string, candidateIds?: readonly string[]) =>
   new NotesRefused({ code, message, ...(candidateIds === undefined ? {} : { candidateIds }) })
 
@@ -151,6 +181,7 @@ export effect function resolveIndex(notes: readonly StickyNote[], target: NoteTa
     return index
   }
   const matches = lookupMatches(notes, target.selector, target.value)
+    .toSorted((left, right) => compareNoteIdentity(left.note, right.note))
   const first = matches[0]
   if (first === undefined) throw refused("NOTES_NOT_FOUND", `No note matches "${target.value.trim()}".`)
   if (new Set(matches.map(({ note }) => noteContentKey(note))).size > 1) {
@@ -260,7 +291,8 @@ export interface ModelPick {
 export function sharedTitleIds(notes: readonly StickyNote[], among: readonly StickyNote[]): string[] {
   const shared = among.flatMap((picked) => {
     const titled = notes.filter((note) => sameTitle(note.title, picked.title))
-    return titled.some((note) => noteContentKey(note) !== noteContentKey(picked)) ? titled.map((note) => note.id) : []
+    return titled.some((note) => noteContentKey(note) !== noteContentKey(picked))
+      ? titled.toSorted(compareNoteIdentity).map((note) => note.id) : []
   })
   return [...new Set(shared)]
 }
@@ -506,4 +538,5 @@ export effect function listIn(notes: readonly StickyNote[], query: NotesQuery): 
   if (latestBy === undefined || matched.length === 0) return matched
   const newest = Math.max(...matched.map((note) => Date.parse(note[latestBy])))
   return matched.filter((note) => Date.parse(note[latestBy]) === newest)
+    .toSorted((left, right) => compareNotesNewestFirst(left, right, latestBy))
 }

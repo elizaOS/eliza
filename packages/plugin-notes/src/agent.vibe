@@ -3,7 +3,7 @@ import { readTurnContext, type LocalRoute, type RouteInput } from "@elizaos/agen
 import { type AgentModule, type AgentPlugin, type ModuleFactory, registerDeviceProposalFamily, turnReadsFirst } from "@elizaos/agent-host"
 import { defineProvider, unwrapUserMessageText, type Action, type ActionResult, type EffectReceipt, type IAgentRuntime, type Memory, type Provider, type ProviderResult, type ViewCapability, type ViewDeclaration } from "@elizaos/core"
 import { displayZoneSource, emptyCollectionObserved, localTimesShown, unmatchedOffered, notesCapability, receiptOperation, receiptOutcome, refusalKind, savedNotesProvider, titledRead, titledReadAnswered, type NotesCapability, type NotesRefusal, type NotesWrite } from "../gen/notes__records.effect.vibe"
-import { listIn, resolveIndex, sharedTitleIds, type ModelPick, type NoteTarget, type NotesQuery } from "./collection.vibe"
+import { compareNoteIdentity, compareNotesNewestFirst, listIn, resolveIndex, sharedTitleIds, type ModelPick, type NoteTarget, type NotesQuery } from "./collection.vibe"
 import { notesDeviceFamily } from "./device-proposals.vibe"
 import {
   json, findNoteFolder, noteFolderId, readNoteFolders, noteIdPattern, noteLimits, notesContext, projectNoteForModel, reconstructNoteContent, type NotesSnapshot, type StickyNote,
@@ -86,7 +86,7 @@ export effect function notesRefusalResult(notes: NotesCollection, error: NotesFa
     data: {
       code: error.code,
       ...(candidateIds === undefined ? {} : { candidateIds: [...candidateIds] }),
-      ...(waits ? { awaitingUserInput: true, requiresInput: true, candidates: pool.filter((note) => candidateIds?.includes(note.id) === true).map(projectNoteForModel) } : {}),
+      ...(waits ? { awaitingUserInput: true, requiresInput: true, candidates: (candidateIds ?? []).flatMap((id) => pool.filter((note) => note.id === id)).map(projectNoteForModel) } : {}),
       ...(kind === "RefusalCoachesPlanner" ? { coachingFailure: true } : {}),
     },
   }
@@ -250,7 +250,7 @@ effect function unmatchedNotes(notes: NotesCollection, query: NotesQuery, matche
   if (query.content === undefined || query.noteId !== undefined || matched > 0) return []
   const { content: _content, latestBy: _latestBy, ...unfiltered } = query
   const { notes: saved } = try notes.list(unfiltered)
-  return saved.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, unmatchedOffered(matched, saved.length))
+  return saved.toSorted((a, b) => compareNotesNewestFirst(a, b, "updatedAt")).slice(0, unmatchedOffered(matched, saved.length))
 }
 
 function readAction(notes: NotesCollection): Action[] {
@@ -338,6 +338,7 @@ function readAction(notes: NotesCollection): Action[] {
         }
         if (asked !== undefined && titled === "AsksWhichNote") {
           const mentioning = [...new Set([...nearTitled, ...lookupMatches(saved, "read-text", asked).map(({ note }) => note)])]
+            .toSorted(compareNoteIdentity)
           return {
             success: titledReadAnswered(titled),
             text: `No saved note is titled ${json(asked.trim())}${mentioning.length === 0 ? "" : `; notes that mention it: ${mentioning.map((note) => json(note.title)).join(", ")}`}. Ask the owner which note to use before citing another one.`,
@@ -346,7 +347,8 @@ function readAction(notes: NotesCollection): Action[] {
         }
         if (first === undefined) return { success: false, text: "No current note matches.", data: { code: "NOTES_NOT_FOUND" } }
         if (found.length > 1) {
-          return { success: titledReadAnswered("AsksAmongTitledNotes"), text: `Several notes match: ${found.map((candidate) => noteRow(candidate)).join(", ")}. Ask which one.`, data: ownerChoice("NOTES_AMBIGUOUS_NOTE", found, found.map(projectNoteForModel)) }
+          const offered = found.toSorted(compareNoteIdentity)
+          return { success: titledReadAnswered("AsksAmongTitledNotes"), text: `Several notes match: ${offered.map((candidate) => noteRow(candidate)).join(", ")}. Ask which one.`, data: ownerChoice("NOTES_AMBIGUOUS_NOTE", offered, offered.map(projectNoteForModel)) }
         }
         const read = noteRead(first, revision, ownerZone(message))
         return { ...read, data: { ...read.data, actionName: "NOTES_GET" } }
@@ -436,7 +438,11 @@ function writeActions(notes: NotesCollection): Action[] {
           })
         const entry = found[0]
         if (entry === undefined) return { success: false, text: "No deleted note matches.", data: { code: "NOTES_NOT_FOUND" } }
-        if (found.length > 1) return { success: false, text: `Several deleted notes match: ${found.map((row) => json([row.note.id, row.note.title, row.deletedAt])).join(", ")}.`, data: { code: "NOTES_AMBIGUOUS_NOTE", candidateIds: found.map((row) => row.note.id) } }
+        if (found.length > 1) {
+          const offered = found.toSorted((left, right) => compareNoteIdentity(left.note, right.note)
+            || (left.deletedAt < right.deletedAt ? -1 : left.deletedAt > right.deletedAt ? 1 : 0))
+          return { success: false, text: `Several deleted notes match: ${offered.map((row) => json([row.note.id, row.note.title, row.deletedAt])).join(", ")}.`, data: { code: "NOTES_AMBIGUOUS_NOTE", candidateIds: offered.map((row) => row.note.id) } }
+        }
         const restored = try notes.restore({ id: entry.note.id, expectedRevision: current.revision, deletedAt: entry.deletedAt })
         return try noteChangeResult("WriteRestore", "Restored", restored.value, restored.snapshot.revision)
       },
