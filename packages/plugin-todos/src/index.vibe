@@ -194,7 +194,7 @@ export effect function previewClearTodos(ownerId: string, key: string) {
 
 export effect function confirmClearTodos(ownerId: string, key: string, affirmed: boolean) {
   const store = try TodoStore
-  return try store.mutate(ownerId, { type: "confirmClear", key, affirmed })
+  return try store.mutate(ownerId, { type: "confirmClear", key, affirmed: affirmed === true })
 }
 
 function parseTarget(target: string, state: Todos): { readonly content: string; readonly todoId: number } {
