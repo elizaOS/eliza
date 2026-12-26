@@ -242,7 +242,9 @@ async function trim(share: Share, now: number, until: number, startedWall: numbe
   return { freed, finished: true };
 }
 
-const younger = (file: string, now: number, ms: number) => { try { return now - fs.statSync(file).mtimeMs < ms; } catch { return false; } };
+// A stamp dated in the future is not younger than anything: its age is
+// negative, which read as "just done" and blocked the trim until that date.
+const younger = (file: string, now: number, ms: number) => { try { const age = now - fs.statSync(file).mtimeMs; return age >= 0 && age < ms; } catch { return false; } };
 
 function acquireGcClaim(claim: string, now: number): boolean {
   for (let tries = 0; tries < 2; tries++) {
