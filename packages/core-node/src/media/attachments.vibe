@@ -1,5 +1,5 @@
 // spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary"
-import { promised } from "@elizaos/core"
+import { getFileExtension, promised } from "@elizaos/core"
 import type { ContentType, Media } from "@elizaos/core"
 import { DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES, fetchRemoteMedia } from "./fetch.vibe"
 
@@ -44,11 +44,44 @@ function normalizeAttachmentId(
   return trimmedFallback ? trimmedFallback : url
 }
 
+const MIME_BY_MEDIA_EXTENSION: ReadonlyMap<string, string> = new Map([
+  [".png", "image/png"],
+  [".jpg", "image/jpeg"],
+  [".jpeg", "image/jpeg"],
+  [".gif", "image/gif"],
+  [".webp", "image/webp"],
+  [".heic", "image/heic"],
+  [".heif", "image/heif"],
+  [".bmp", "image/bmp"],
+  [".svg", "image/svg+xml"],
+  [".avif", "image/avif"],
+  [".mp4", "video/mp4"],
+  [".mov", "video/quicktime"],
+  [".webm", "video/webm"],
+  [".mkv", "video/x-matroska"],
+  [".mp3", "audio/mpeg"],
+  [".wav", "audio/wav"],
+  [".ogg", "audio/ogg"],
+  [".m4a", "audio/x-m4a"],
+  [".aac", "audio/aac"],
+  [".flac", "audio/flac"],
+  [".opus", "audio/opus"],
+])
+
+function inferredMediaMime(raw: RawConnectorAttachment): string | undefined {
+  const extension = getFileExtension(raw.fileName) ?? getFileExtension(raw.url)
+  return extension === undefined ? undefined : MIME_BY_MEDIA_EXTENSION.get(extension)
+}
+
 export function toMedia(
   raw: RawConnectorAttachment,
   opts?: { idFallback?: string },
 ): Media {
-  const contentType = contentTypeForMime(raw.mimeType)
+  const declaredMime = raw.mimeType?.split(";")[0]?.trim().toLowerCase() || undefined
+  const effectiveMime = declaredMime === undefined || declaredMime === "application/octet-stream"
+    ? inferredMediaMime(raw) ?? declaredMime
+    : declaredMime
+  const contentType = contentTypeForMime(effectiveMime)
   const media: Media = {
     id: normalizeAttachmentId(raw.id, opts?.idFallback, raw.url),
     url: raw.url,
@@ -61,8 +94,7 @@ export function toMedia(
   if (typeof raw.size === "number" && Number.isFinite(raw.size) && raw.size >= 0) {
     media.size = raw.size
   }
-  const normalizedMime = raw.mimeType?.split(";")[0]?.trim().toLowerCase()
-  if (normalizedMime) media.mimeType = normalizedMime
+  if (effectiveMime) media.mimeType = effectiveMime
   return media
 }
 

@@ -52,4 +52,22 @@ describe("toMedia attachment normalization", () => {
     assert.strictEqual(valid.mimeType, "image/png")
     assert.strictEqual(valid.contentType, "image")
   })
+
+  it("infers image, audio and video kinds from the file extension when the mime type is missing or generic", () => {
+    const photo = toMedia({ url: "https://example.com/download", fileName: "photo.PNG", mimeType: "application/octet-stream" })
+    assert.strictEqual(photo.contentType, "image")
+    assert.strictEqual(photo.mimeType, "image/png")
+
+    const voice = toMedia({ url: "https://example.com/voice.mp3?token=abc" })
+    assert.strictEqual(voice.contentType, "audio")
+    assert.strictEqual(voice.mimeType, "audio/mpeg")
+
+    const clip = toMedia({ url: "https://example.com/clip", fileName: "clip.mp4", mimeType: null })
+    assert.strictEqual(clip.contentType, "video")
+    assert.strictEqual(clip.mimeType, "video/mp4")
+
+    const declared = toMedia({ url: "https://example.com/photo.png", fileName: "photo.png", mimeType: "application/pdf" })
+    assert.strictEqual(declared.contentType, "document")
+    assert.strictEqual(declared.mimeType, "application/pdf")
+  })
 })
