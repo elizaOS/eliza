@@ -1,0 +1,51 @@
+import { assert, describe, it } from "@effect/vitest"
+import {
+  hashScrubContent,
+  isScrubDonePromise,
+  markScrubDonePromise,
+  type ScrubMarkerCache,
+} from "../src/security/pii-scrub-markers.vibe"
+
+function fakeCache(): ScrubMarkerCache & { store: Map<string, unknown> } {
+  const store = new Map<string, unknown>()
+  return {
+    store,
+    getCache: async (key: string) => store.get(key) as never,
+    setCache: async (key: string, value: unknown) => {
+      store.set(key, value)
+      return true
+    },
+    deleteCache: async (key: string) => store.delete(key),
+  }
+}
+
+describe("pii scrub marker validation", () => {
+  it("accepts the marker markScrubDone wrote for the same content and ruleset", async () => {
+    const cache = fakeCache()
+    await markScrubDonePromise(cache, "hello", {
+      rulesetVersion: "3",
+      modelId: "model-a",
+      tier0Only: false,
+    })
+    assert.strictEqual(await isScrubDonePromise(cache, "hello", "3"), true)
+    assert.strictEqual(await isScrubDonePromise(cache, "hello", "4"), false)
+    assert.strictEqual(await isScrubDonePromise(cache, "other", "3"), false)
+  })
+
+  it("does not call scrub done on a cached value that names other work", async () => {
+    const cache = fakeCache()
+    const key = `pii:${hashScrubContent("hello")}:v3`
+    cache.store.set(key, {
+      contentHash: hashScrubContent("other"),
+      rulesetVersion: "3",
+      modelId: "model-a",
+      completedAt: 1,
+      tier0Only: false,
+    })
+    assert.strictEqual(await isScrubDonePromise(cache, "hello", "3"), false)
+    cache.store.set(key, {})
+    assert.strictEqual(await isScrubDonePromise(cache, "hello", "3"), false)
+    cache.store.set(key, "done")
+    assert.strictEqual(await isScrubDonePromise(cache, "hello", "3"), false)
+  })
+})
