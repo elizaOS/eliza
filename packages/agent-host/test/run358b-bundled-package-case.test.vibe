@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { Effect, Exit } from "effect"
+import { bundledPluginMap } from "../src/plugins/profile.vibe"
+
+it("No package bundles twice under a different case", async () => {
+  const entry = (packageName: string) => ({ packageName, plugin: { name: packageName, description: "x" } })
+  const exit = await Effect.runPromiseExit(bundledPluginMap([entry("@Scope/Pkg"), entry("@scope/pkg")]))
+  assert.isTrue(Exit.isFailure(exit))
+  const single = await Effect.runPromise(bundledPluginMap([entry("@scope/pkg")]))
+  assert.strictEqual(single.size, 1)
+})
