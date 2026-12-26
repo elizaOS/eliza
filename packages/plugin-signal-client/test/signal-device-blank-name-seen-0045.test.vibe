@@ -1,0 +1,13 @@
+// spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely"
+import { assert, it } from "@effect/vitest"
+import { SignalDeviceWire } from "../src/wire.schema.vibe"
+
+it("no linked device is listed named by blanks or seen before it was created", () => {
+  const device = { deviceId: 2, name: "Alpha Phone", isPrimary: false, createdAt: 1700000000000, lastSeenAt: 1700003600000 }
+  const decode = Schema.decodeUnknownOption(SignalDeviceWire)
+  assert.isTrue(Option.isNone(decode({ ...device, name: "" })))
+  assert.isTrue(Option.isNone(decode({ ...device, name: "   " })))
+  assert.isTrue(Option.isNone(decode({ ...device, lastSeenAt: device.createdAt - 1 })))
+  assert.isTrue(Option.isSome(decode(device)))
+  assert.isTrue(Option.isSome(decode({ ...device, lastSeenAt: device.createdAt })))
+})
