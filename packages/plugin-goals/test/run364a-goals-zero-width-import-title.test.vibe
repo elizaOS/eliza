@@ -1,0 +1,18 @@
+import { assert, describe, it } from "@effect/vitest"
+import { goalRoutes, inMemoryGoalDirectory } from "../src/index.vibe"
+
+describe("goal import zero-width title", () => {
+  it.effect("imports a goal under the title its zero-width characters hide", effect () => {
+    const directory = try inMemoryGoalDirectory()
+    const route = goalRoutes(async () => ({ ownerId: "owner-1", directory }))[2]!
+    const reply = try tryPromise(() => route.handler({
+      parameters: new Map(),
+      query: new Map(),
+      body: { goalId: "goal-piano", title: "Pia\u200bno practice" },
+    }))
+    try Effect.try(() => {
+      assert.strictEqual(reply.status, 201)
+      assert.strictEqual((reply.body as { goal: { title: string } }).goal.title, "Piano practice")
+    })
+  })
+})
