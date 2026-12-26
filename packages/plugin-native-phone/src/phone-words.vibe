@@ -1,0 +1,151 @@
+// spec/nativePhone/index.md, "Story: Check calls and use the dialer without mistaking a handoff for a call"; spec/nativePhone/index.md, "Opening the dialer and placing a call require different authority"
+
+// One shared reader for the native phone word family: the authority words a
+// telephony status delivers (voice capability, the dialer role's available
+// and held flags, the default dialer name, and the phone-state and call-log
+// permission words), the caller option words that can stand in for them
+// (owner, call grant, telecom availability), the number word handed to the
+// dialer or placed as a call, and the recent-calls ask (its limit, its
+// number filter, and its page cursor). Every authority word here grants
+// something, so each is read exactly as delivered and never folded: a
+// capability or option names its grant only as the boolean true (the string
+// "false" grants nothing), and a permission names its grant only as the
+// exact literal "granted" — a respelled, padded, or differently cased
+// permission is not a grant. The shipped producers deliver a status whose
+// containers and boolean flags are present as typed, a default dialer that
+// is a package name or null, and permission words from the shipped set
+// ("granted", "denied", "prompt", "prompt-with-rationale", with callLog
+// allowed to be absent); a status that does not read that way names no
+// authority at all rather than a partial one. A present option word that is
+// not a boolean names no grant either, instead of falling back to the
+// status word it was meant to replace. The number word is descriptive, so
+// it keeps the trim a typed or modelled number arrives with, but a blank
+// number, or one carrying invisible or direction-spoofing characters, is
+// refused rather than cleaned or handed to the dialer. Platform and bridge
+// objects may carry these fields as accessors, so each field is read
+// exactly once into a local and judged there; a flipping getter cannot
+// split the verdict by read order.
+
+const INVISIBLE = /[\p{Cc}\p{Cf}]/u
+
+export interface PhoneAuthorityWords {
+  readonly supported: boolean
+  readonly dialerAvailable: boolean
+  readonly telecomAvailable: boolean
+  readonly callGrant: boolean
+  readonly historyGrant: boolean
+  readonly owner: boolean
+}
+
+export const NO_PHONE_AUTHORITY: PhoneAuthorityWords = {
+  supported: false,
+  dialerAvailable: false,
+  telecomAvailable: false,
+  callGrant: false,
+  historyGrant: false,
+  owner: false,
+}
+
+export interface PhoneOptionWords {
+  readonly owner?: unknown
+  readonly callGrant?: unknown
+  readonly telecomAvailable?: unknown
+}
+
+export interface RecentCallsAskWords {
+  readonly limit?: number
+  readonly number?: string
+  readonly after?: unknown
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null
+}
+
+// A capability or role flag names its word only as the boolean it is.
+export function booleanWord(word: unknown): boolean | undefined {
+  return word === true ? true : word === false ? false : undefined
+}
+
+// A permission grants only as the exact literal the platform delivers.
+export function grantWord(word: unknown): boolean {
+  return word === "granted"
+}
+
+// A caller option stands in for a status word only as a boolean; a present
+// non-boolean option grants nothing and does not fall back.
+export function optionWord(word: unknown, fallback: boolean): boolean {
+  return word === undefined ? fallback : word === true
+}
+
+// The default dialer names a dialer only as a visible package name; null,
+// blank, invisible-carrying, and non-string words name none.
+export function defaultDialerWord(word: unknown): string | undefined {
+  if (typeof word !== "string" || INVISIBLE.test(word)) return undefined
+  const trimmed = word.trim()
+  return trimmed === "" ? undefined : trimmed
+}
+
+// The number handed to the dialer or placed as a call: trimmed as typed,
+// saying something once trimmed, with no invisible characters riding along.
+export function numberWord(word: unknown): string | undefined {
+  if (typeof word !== "string" || INVISIBLE.test(word)) return undefined
+  const trimmed = word.trim()
+  return trimmed === "" ? undefined : trimmed
+}
+
+// The whole authority a status and its options name, or nothing when the
+// status does not read as delivered. Defaults keep their shipped meaning:
+// telecom follows voice capability with the dialer role held, the call
+// grant follows the phone-state permission, and the owner word defaults
+// to true only when no option word is present at all.
+export function readPhoneAuthority(status: unknown, options?: unknown): PhoneAuthorityWords | undefined {
+  if (!isObject(status)) return undefined
+  if (options !== undefined && !isObject(options)) return undefined
+  const opts: Record<string, unknown> = isObject(options) ? options : {}
+  const ownerOption: unknown = opts.owner
+  const callGrantOption: unknown = opts.callGrant
+  const telecomOption: unknown = opts.telecomAvailable
+
+  const voiceCapable = booleanWord(status.voiceCapable)
+  const roles: unknown = status.roles
+  const permissions: unknown = status.permissions
+  const defaultDialer: unknown = status.defaultDialer
+  if (voiceCapable === undefined || !isObject(roles) || !isObject(permissions)) return undefined
+  const dialer: unknown = roles.dialer
+  if (!isObject(dialer)) return undefined
+  const available = booleanWord(dialer.available)
+  const held = booleanWord(dialer.held)
+  if (available === undefined || held === undefined) return undefined
+  const phoneState: unknown = permissions.phoneState
+  const callLog: unknown = permissions.callLog
+
+  return {
+    supported: voiceCapable,
+    dialerAvailable: available || defaultDialerWord(defaultDialer) !== undefined,
+    telecomAvailable: optionWord(telecomOption, voiceCapable && held),
+    callGrant: optionWord(callGrantOption, grantWord(phoneState)),
+    historyGrant: grantWord(callLog),
+    owner: optionWord(ownerOption, true),
+  }
+}
+
+// The recent-calls ask as delivered: a limit that counts within the shipped
+// bound, a number filter that reads as a number word, and the page cursor
+// carried through as the opaque word it is, each read exactly once.
+export function readRecentCallsAsk(ask: unknown, maxLimit: number): RecentCallsAskWords | undefined {
+  if (!isObject(ask)) return undefined
+  const limit: unknown = ask.limit
+  const number: unknown = ask.number
+  const after: unknown = ask.after
+  if (limit !== undefined && (!Number.isSafeInteger(limit) || (limit as number) < 1 || (limit as number) > maxLimit)) {
+    return undefined
+  }
+  const numberFilter = number === undefined ? undefined : numberWord(number)
+  if (number !== undefined && numberFilter === undefined) return undefined
+  return {
+    ...(limit === undefined ? {} : { limit: limit as number }),
+    ...(numberFilter === undefined ? {} : { number: numberFilter }),
+    ...(after === undefined ? {} : { after }),
+  }
+}
