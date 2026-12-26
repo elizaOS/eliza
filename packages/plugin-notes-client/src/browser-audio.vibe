@@ -130,17 +130,24 @@ module indexed {
     let database: Promise<IDBDatabase> | undefined;
 
     const db = () => {
-      database ??= new Promise((resolve, reject) => {
-        const factory = options.indexedDB ?? globalThis.indexedDB;
-        const request = factory.open(options.databaseName, 1);
-        request.onupgradeneeded = () =>
-          request.result.createObjectStore(STORE, { keyPath: "audioId" });
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => {
-          database = undefined;
-          reject(refused("unavailable", request.error));
-        };
-      });
+      if (!database) {
+        const opening = new Promise<IDBDatabase>((resolve, reject) => {
+          try {
+            const factory = options.indexedDB ?? globalThis.indexedDB;
+            const request = factory.open(options.databaseName, 1);
+            request.onupgradeneeded = () =>
+              request.result.createObjectStore(STORE, { keyPath: "audioId" });
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(refused("unavailable", request.error));
+          } catch (cause) {
+            reject(refused("unavailable", cause));
+          }
+        });
+        database = opening;
+        void opening.catch(() => {
+          if (database === opening) database = undefined;
+        });
+      }
       return database;
     };
 

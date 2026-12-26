@@ -24,11 +24,22 @@ module browser {
     })
   }
   /** @throws {never} */
+  export function flakyIndexedDb(): IDBFactory {
+    let attempts = 0
+    return {
+      open(name: string, version?: number) {
+        attempts += 1
+        if (attempts === 1) throw new Error("IndexedDB blocked")
+        return indexedDB.open(name, version)
+      },
+    } as unknown as IDBFactory
+  }
+  /** @throws {never} */
   export async function bytes(clip: Blob): Promise<number[]> {
     return Array.from(new Uint8Array(await clip.arrayBuffer()))
   }
 }
-import { bytes, fragment, seedInstalledAudio, unique } from browser
+import { bytes, flakyIndexedDb, fragment, seedInstalledAudio, unique } from browser
 
 describe("Browser Notes custody", () => {
   it("Recovers durable parts and gives their exact note the same bytes once", async () => {
@@ -76,6 +87,13 @@ describe("Browser Notes custody", () => {
     expect({ parts: await renewed.latest(owner), pending: await recovered.pendingAudio(owner), note: saved.noteId,
       transcript: saved.transcript, audio: await bytes(saved.blob) })
       .toEqual({ parts: undefined, pending: [], note: "note-1", transcript: "A short recording", audio: [4, 8] })
+  })
+
+  it("Retries opening the audio store after IndexedDB refuses the first open synchronously", async () => {
+    const owner = "a".repeat(64)
+    const store = createNotesAudioStore({ databaseName: "flaky-" + unique(), indexedDB: flakyIndexedDb() })
+    await expect(store.pendingAudio(owner)).rejects.toMatchObject({ reason: "unavailable" })
+    expect(await store.pendingAudio(owner)).toEqual([])
   })
 
   it("Permanently erases only the exact owner's committed recording and keeps a byte-free receipt", async () => {

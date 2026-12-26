@@ -24,20 +24,31 @@ module browser {
     let opening: Promise<IDBDatabase> | undefined
 
     function database(): Promise<IDBDatabase> {
-      return opening ??= new Promise((resolve, reject) => {
-        const request = indexedDB.open(databaseName, 1)
-        request.onupgradeneeded = () => {
-          const recording = request.result.createObjectStore("recording", { keyPath: "recordingId" })
-          recording.createIndex("ownerDigest", "ownerDigest")
-          request.result.createObjectStore("part", { keyPath: ["recordingId", "index"] })
-        }
-        request.onsuccess = () => {
-          const result = request.result
-          result.onversionchange = () => { result.close(); opening = undefined }
-          resolve(result)
-        }
-        request.onerror = () => { opening = undefined; reject(refused("interrupted", request.error)) }
-      })
+      if (!opening) {
+        const attempt = new Promise<IDBDatabase>((resolve, reject) => {
+          try {
+            const request = indexedDB.open(databaseName, 1)
+            request.onupgradeneeded = () => {
+              const recording = request.result.createObjectStore("recording", { keyPath: "recordingId" })
+              recording.createIndex("ownerDigest", "ownerDigest")
+              request.result.createObjectStore("part", { keyPath: ["recordingId", "index"] })
+            }
+            request.onsuccess = () => {
+              const result = request.result
+              result.onversionchange = () => { result.close(); opening = undefined }
+              resolve(result)
+            }
+            request.onerror = () => reject(refused("interrupted", request.error))
+          } catch (cause) {
+            reject(refused("interrupted", cause))
+          }
+        })
+        opening = attempt
+        void attempt.catch(() => {
+          if (opening === attempt) opening = undefined
+        })
+      }
+      return opening
     }
 
     async function transaction<T>(tables: string[], mode: IDBTransactionMode,
