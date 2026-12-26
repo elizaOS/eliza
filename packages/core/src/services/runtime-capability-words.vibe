@@ -1,0 +1,245 @@
+// spec/core/capabilityStrategies.md, "Strategy order selects each capability while fallback owns availability"
+//
+// One shared reader for the runtime capability words: the strategy
+// table, the fallback router, the environment word, and the
+// availability record the fallback reports. Capability routing is
+// an authorisation boundary (fs, terminal, git, model and plugin
+// access), so these words read exact-literal only and fail closed;
+// nothing here folds case, trims padding, or strips respelling
+// characters into a match, and a malformed table or fallback never
+// retains the capabilities it replaced.
+//
+// Each site used to read these words bare. A null strategy entry
+// threw on the first capability getter even when a later strategy
+// or the fallback could serve it. A truthy non-object capability
+// (the string "false", an array) shadowed every later strategy and
+// the unavailable fallback, so callers received a value with no
+// capability methods. A capability inherited through the prototype
+// chain was selected as if the strategy exposed it. The strategy
+// array and its entries were held by reference, so mutating the
+// caller's array or a strategy object after handing it over
+// silently granted or swapped capabilities without a setter call.
+// A null fallback threw on the environment getter and an empty
+// fallback returned undefined capabilities. A non-string or padded
+// environment word was returned verbatim. An availability record
+// with string "false" booleans read as available with every
+// capability on, because a non-empty string is truthy.
+//
+// A strategy table now reads as a snapshot: only an array reads,
+// only object entries read, and each entry keeps only its own
+// environment word and own capability references, where a
+// capability reference is a non-null, non-array object. Anything
+// else exposes nothing and the next strategy or the fallback
+// serves the capability, in the shipped order. A fallback reads
+// only with an availability function and an own capability
+// reference for every capability; anything else is refused whole
+// and the caller fails closed to the unavailable router instead of
+// retaining the previous fallback. An environment reads only as
+// one clean exact token; the shipped words (desktop, node,
+// server, browser, mobile, unknown) and the spec words (local,
+// remote) read unchanged, and an unreadable word is no environment
+// rather than a respelled one. An availability record reads only
+// with an exact environment token, exact booleans for availability
+// and every capability, and a string reason when present; a
+// readable record is returned as reported, and an unreadable one
+// fails closed to unavailable with every capability off.
+
+import type {
+  CapabilityAvailability,
+  CapabilityEnvironment,
+  FileCapability,
+  GitCapability,
+  LocalModelCapability,
+  RemotePluginCapability,
+  TerminalCapability,
+} from "../capabilities/protocol.vibe"
+
+export interface CapabilityStrategyWords {
+  readonly environment: CapabilityEnvironment | undefined
+  readonly fs?: FileCapability
+  readonly pty?: TerminalCapability
+  readonly git?: GitCapability
+  readonly model?: LocalModelCapability
+  readonly plugin?: RemotePluginCapability
+}
+
+export interface CapabilityFallbackWords {
+  readonly environment: CapabilityEnvironment | undefined
+  readonly availability: () => Promise<CapabilityAvailability>
+  readonly fs: FileCapability
+  readonly pty: TerminalCapability
+  readonly git: GitCapability
+  readonly model: LocalModelCapability
+  readonly plugin: RemotePluginCapability
+}
+
+const CAPABILITY_NAMES = ["fs", "pty", "git", "model", "plugin"] as const
+
+// eslint-disable-next-line no-control-regex -- Capability environment words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedCapabilityCharacter = /[\u0000-\u001f\u007f-\u009f\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readCapabilityEnvironment(
+  value: unknown,
+): CapabilityEnvironment | undefined {
+  if (typeof value !== "string" || value === "") return undefined
+  if (value.trim() !== value || /\s/.test(value)) return undefined
+  return refusedCapabilityCharacter.test(value)
+    ? undefined
+    : (value as CapabilityEnvironment)
+}
+
+function isCapabilityRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function ownCapabilityValue(
+  record: Record<string, unknown>,
+  key: string,
+): unknown {
+  try {
+    return Object.hasOwn(record, key) ? record[key] : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function readCapabilityReference<T>(value: unknown): T | undefined {
+  return isCapabilityRecord(value) ? (value as T) : undefined
+}
+
+export function readCapabilityStrategies(
+  value: unknown,
+): CapabilityStrategyWords[] {
+  let entries: unknown[]
+  try {
+    if (!Array.isArray(value)) return []
+    entries = value
+  } catch {
+    return []
+  }
+  const strategies: CapabilityStrategyWords[] = []
+  for (let index = 0; index < entries.length; index += 1) {
+    let entry: unknown
+    try {
+      entry = entries[index]
+    } catch {
+      continue
+    }
+    if (!isCapabilityRecord(entry)) continue
+    const fs = readCapabilityReference<FileCapability>(
+      ownCapabilityValue(entry, "fs"),
+    )
+    const pty = readCapabilityReference<TerminalCapability>(
+      ownCapabilityValue(entry, "pty"),
+    )
+    const git = readCapabilityReference<GitCapability>(
+      ownCapabilityValue(entry, "git"),
+    )
+    const model = readCapabilityReference<LocalModelCapability>(
+      ownCapabilityValue(entry, "model"),
+    )
+    const plugin = readCapabilityReference<RemotePluginCapability>(
+      ownCapabilityValue(entry, "plugin"),
+    )
+    strategies.push({
+      environment: readCapabilityEnvironment(
+        ownCapabilityValue(entry, "environment"),
+      ),
+      ...(fs === undefined ? {} : { fs }),
+      ...(pty === undefined ? {} : { pty }),
+      ...(git === undefined ? {} : { git }),
+      ...(model === undefined ? {} : { model }),
+      ...(plugin === undefined ? {} : { plugin }),
+    })
+  }
+  return strategies
+}
+
+export function readCapabilityFallback(
+  value: unknown,
+): CapabilityFallbackWords | undefined {
+  if (!isCapabilityRecord(value)) return undefined
+  let availability: unknown
+  try {
+    availability = value.availability
+  } catch {
+    return undefined
+  }
+  if (typeof availability !== "function") return undefined
+  const fs = readCapabilityReference<FileCapability>(
+    ownCapabilityValue(value, "fs"),
+  )
+  const pty = readCapabilityReference<TerminalCapability>(
+    ownCapabilityValue(value, "pty"),
+  )
+  const git = readCapabilityReference<GitCapability>(
+    ownCapabilityValue(value, "git"),
+  )
+  const model = readCapabilityReference<LocalModelCapability>(
+    ownCapabilityValue(value, "model"),
+  )
+  const plugin = readCapabilityReference<RemotePluginCapability>(
+    ownCapabilityValue(value, "plugin"),
+  )
+  if (
+    fs === undefined
+    || pty === undefined
+    || git === undefined
+    || model === undefined
+    || plugin === undefined
+  ) {
+    return undefined
+  }
+  let boundAvailability: () => Promise<CapabilityAvailability>
+  try {
+    boundAvailability = (
+      availability as () => Promise<CapabilityAvailability>
+    ).bind(value)
+  } catch {
+    return undefined
+  }
+  return {
+    environment: readCapabilityEnvironment(
+      ownCapabilityValue(value, "environment"),
+    ),
+    availability: boundAvailability,
+    fs,
+    pty,
+    git,
+    model,
+    plugin,
+  }
+}
+
+export function readCapabilityAvailability(
+  value: unknown,
+  fallbackEnvironment: unknown,
+): CapabilityAvailability {
+  const closed: CapabilityAvailability = {
+    environment: readCapabilityEnvironment(fallbackEnvironment) ?? "unknown",
+    available: false,
+    capabilities: { fs: false, pty: false, git: false, model: false, plugin: false },
+    reason: "capability-availability-unreadable",
+  }
+  if (!isCapabilityRecord(value)) return closed
+  const environment = readCapabilityEnvironment(
+    ownCapabilityValue(value, "environment"),
+  )
+  const available = ownCapabilityValue(value, "available")
+  const capabilities = ownCapabilityValue(value, "capabilities")
+  const reason = ownCapabilityValue(value, "reason")
+  if (
+    environment === undefined
+    || typeof available !== "boolean"
+    || !isCapabilityRecord(capabilities)
+    || (reason !== undefined && typeof reason !== "string")
+  ) {
+    return closed
+  }
+  for (const name of CAPABILITY_NAMES) {
+    if (typeof ownCapabilityValue(capabilities, name) !== "boolean") {
+      return closed
+    }
+  }
+  return value as CapabilityAvailability
+}
