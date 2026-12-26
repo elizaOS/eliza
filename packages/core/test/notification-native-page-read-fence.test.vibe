@@ -1,0 +1,130 @@
+// spec/core/notifications/index.md, "Read fences use quiescent durable state and restart reloads that state"
+import { assert, it } from "@effect/vitest"
+
+module node {
+  import { NotificationService } from "../src/services/notification.vibe"
+  import type { IAgentRuntime } from "../src/types/runtime.vibe"
+  import type { UUID } from "../src/types/primitives.vibe"
+
+  const AGENT_ID = "11111111-1111-4111-8111-111111111111" as UUID
+
+  export async function runChainedWriteFenceScenario() {
+    let persisted: unknown = null
+    let persistCall = 0
+    let write2Persisted = false
+    const gate1 = Promise.withResolvers<boolean>()
+    const gate2Started = Promise.withResolvers<void>()
+    const gate2 = Promise.withResolvers<boolean>()
+
+    const runtime = {
+      agentId: AGENT_ID,
+      getCache: async () => structuredClone(persisted),
+      setCache: async (_key: string, value: unknown) => {
+        persistCall += 1
+        if (persistCall === 1) {
+          persisted = structuredClone(value)
+          return true
+        }
+        if (persistCall === 2) {
+          const ok = await gate1.promise
+          if (ok) persisted = structuredClone(value)
+          return ok
+        }
+        if (persistCall === 3) {
+          gate2Started.resolve()
+          const ok = await gate2.promise
+          if (ok) {
+            persisted = structuredClone(value)
+            write2Persisted = true
+          }
+          return ok
+        }
+        persisted = structuredClone(value)
+        return true
+      },
+      getService: () => null,
+      reportError: () => {},
+    } as unknown as IAgentRuntime
+
+    const service = (await NotificationService.start(runtime)) as NotificationService
+
+    const write1 = service.notify({ title: "First durable" })
+    let pageSettledBeforeWrite2Persisted = false
+    const pagePromise = service.listNativePage().then((page) => {
+      if (!write2Persisted) pageSettledBeforeWrite2Persisted = true
+      return page
+    })
+    const write2 = service.notify({ title: "Second durable" })
+
+    gate1.resolve(true)
+    await gate2Started.promise
+    await Promise.resolve()
+    await Promise.resolve()
+    gate2.resolve(true)
+
+    await write1
+    await write2
+    const page = await pagePromise
+    return {
+      pageSettledBeforeWrite2: pageSettledBeforeWrite2Persisted,
+      titles: page.notifications.map((n) => n.title),
+      throughSequence: page.throughSequence,
+    }
+  }
+
+  export async function runRestoreIsolationScenario() {
+    const epoch = "22222222-2222-4222-8222-222222222222"
+    const notifId = "33333333-3333-4333-8333-333333333333" as UUID
+    const cachedSnapshot = {
+      version: 2,
+      notifications: [
+        {
+          id: notifId,
+          title: "Restored item",
+          category: "system",
+          priority: "normal",
+          source: "system",
+          createdAt: 1_700_000_000_000,
+          readAt: null,
+          agentId: AGENT_ID,
+        },
+      ],
+      nativeEpoch: epoch,
+      nativeSequence: 1,
+      nativeSequences: { [notifId]: 1 } as Record<string, number>,
+    }
+
+    const runtime = {
+      agentId: AGENT_ID,
+      getCache: async () => cachedSnapshot,
+      setCache: async () => true,
+      getService: () => null,
+      reportError: () => {},
+    } as unknown as IAgentRuntime
+
+    const service = (await NotificationService.start(runtime)) as NotificationService
+
+    cachedSnapshot.notifications.length = 0
+    cachedSnapshot.nativeSequences[notifId] = 999
+
+    const listed = service.list()
+    return {
+      count: listed.length,
+      nativeSequence: listed[0]?.nativeSequence,
+    }
+  }
+}
+import { runChainedWriteFenceScenario, runRestoreIsolationScenario } from node
+
+it.effect("listNativePage waits for quiescent durable state across chained writes", effect () => {
+  const result = try Effect.promise(() => runChainedWriteFenceScenario())
+  assert.strictEqual(result.pageSettledBeforeWrite2, false)
+  assert.deepStrictEqual(result.titles, ["First durable", "Second durable"])
+  assert.strictEqual(result.throughSequence, 2)
+})
+
+it.effect("restore copies persisted notifications and nativeSequences into a null-prototype map isolated from external cache mutations", effect () => {
+  const result = try Effect.promise(() => runRestoreIsolationScenario())
+  assert.strictEqual(result.count, 1)
+  assert.strictEqual(result.nativeSequence, 1)
+})
