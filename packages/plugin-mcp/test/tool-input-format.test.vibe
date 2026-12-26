@@ -1,0 +1,39 @@
+// spec/mcp/index.md, "An invocation can be sent once only after its original schema accepts the arguments"
+import { assert, it } from "@effect/vitest"
+import { createMcpInvocationSession } from "../src/client.vibe"
+
+it.effect('a tool whose input schema names standard formats can be called with arguments that satisfy them (spec/mcp/index.md, "An invocation can be sent once only after its original schema accepts the arguments")', effect () => {
+  const invoked: Array<Readonly<Record<string, unknown>>> = []
+  const session = try createMcpInvocationSession("calendar", {
+    type: "object",
+    properties: {
+      startsAt: { type: "string", format: "date-time" },
+      attendee: { type: "string", format: "email" },
+      eventId: { type: "string", format: "uuid" },
+      link: { type: "string", format: "uri" },
+    },
+    required: ["startsAt", "attendee", "eventId", "link"],
+    additionalProperties: false,
+  }, effect (args) => {
+    invoked.push(args)
+    return "sent"
+  })
+  const invalid = try session.submitArguments({
+    startsAt: "2026-02-30T10:00:00Z",
+    attendee: "owner@example.com",
+    eventId: "123e4567-e89b-12d3-a456-426614174000",
+    link: "https://example.com/event",
+  })
+  const validArgs = {
+    startsAt: "2026-12-18T10:00:00Z",
+    attendee: "owner@example.com",
+    eventId: "123e4567-e89b-12d3-a456-426614174000",
+    link: "https://example.com/event",
+  }
+  const accepted = try session.submitArguments(validArgs)
+  const sent = try session.authorizeAndInvoke()
+  assert.strictEqual(invalid.phase, "NeedsArguments")
+  assert.strictEqual(accepted.phase, "ReadyToInvoke")
+  assert.strictEqual(sent, "sent")
+  assert.deepStrictEqual(invoked, [validArgs])
+})
