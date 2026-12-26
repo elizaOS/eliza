@@ -327,6 +327,14 @@ it.effect('Billing snapshots, plan ordering, entitlements and grant codes decode
 
   const snapshot = try Effect.promise(() => client.snapshot())
   const plans = try Effect.promise(() => client.plans())
+  const plusOffer = { key: "plus_monthly", name: "Plus", amountCents: 2000, currency: "usd", interval: "month", allowance: { amountUsd: "15.000000" } }
+  const planReply = (offers: ReadonlyArray<unknown>) => createCloudClient({
+    baseUrl: "https://api.example.com",
+    credential: () => "eliza_mobile_billing",
+    fetch: scriptedFetch([], () => jsonResponse({ plans: offers })),
+  })
+  const duplicatePlans = try Effect.promise(() => planReply([plusOffer, { ...plusOffer, amountCents: 2500 }]).plans().then(() => "accepted", () => "refused"))
+  const negativeAllowance = try Effect.promise(() => planReply([{ ...plusOffer, allowance: { amountUsd: "-15.000000" } }]).plans().then(() => "accepted", () => "refused"))
   const commands = try Effect.promise(() => client.subscriptionCommands({ limit: 10 }))
   const token = try Effect.promise(() => client.entitlement())
   const keys = try Effect.promise(() => client.entitlementKeys())
@@ -378,6 +386,7 @@ it.effect('Billing snapshots, plan ordering, entitlements and grant codes decode
   const fromDraws = grantCodeFromDraws([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 31])
   assert.deepStrictEqual({
     plansOrdered: [plans[0]?.key, plans[1]?.key, (plans[0]?.amountCents ?? 0) < (plans[1]?.amountCents ?? 0)],
+    plansRefused: [duplicatePlans, negativeAllowance],
     planKeys: [planKeyOf("free"), planKeyOf("plus_monthly"), planKeyOf("pro_monthly")],
     view: [view.usable, accountUsable(snapshot), planFromSnapshot(snapshot).tag, planAdmission(planChecking), planAdmission(planUnavailable), view.credit.kind, staleCredit.kind, view.grant.kind, endedGrant.kind],
     entitlement: [entitlement.plan.id, entitlement.services, entitlement.allowance?.remaining, nextRefreshDelay(now, entitlement.expiresAt) > 0, parseEntitlementKeys(keyDoc)?.length],
@@ -395,6 +404,7 @@ it.effect('Billing snapshots, plan ordering, entitlements and grant codes decode
     ],
   }, {
     plansOrdered: ["plus_monthly", "pro_monthly", true],
+    plansRefused: ["refused", "refused"],
     planKeys: ["Free", "PlusMonthly", "ProMonthly"],
     view: [true, true, "PlanPaid", "AdmissionUnknown", "AdmissionUnknown", "funded", "unavailable", "active", "ended"],
     entitlement: ["plus_monthly", ["inference", "speech", "maps"], 20_000_000, true, 1],
