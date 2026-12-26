@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest";
+import { Alert, alertNameText } from "../src/components/Alert.tsx";
+
+it("An alert reads past its spelling", () => {
+  assert.strictEqual(alertNameText(" wa\u2066rn "), "warn");
+  assert.strictEqual(alertNameText("destruc\u2069tive"), "destructive");
+  assert.strictEqual(alertNameText("i\u206anfo"), "info");
+  const child = { $$typeof: Symbol.for("react.element"), type: "span", props: { children: "Careful" } };
+  const warn = Alert({ variant: "wa\u2066rn", children: child } as never) as { props: Record<string, unknown> };
+  assert.strictEqual(warn.props.role, "alert");
+  assert.strictEqual(warn.props.children, child);
+  const info = Alert({ variant: "i\u206anfo", children: child } as never) as { props: Record<string, unknown> };
+  assert.strictEqual(info.props.role, "status");
+});
