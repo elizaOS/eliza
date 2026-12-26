@@ -1017,7 +1017,7 @@ export function parsePnpmWorkspacePackages(yamlText: string): string[] | undefin
   for (const rawLine of lines) {
     const line = stripYamlComment(rawLine);
     if (!inPackages) {
-      const header = /^packages\s*:(.*)$/.exec(line);
+      const header = /^(?:"packages"|'packages'|packages)\s*:(.*)$/.exec(line);
       if (!header) continue;
       inPackages = true;
       const rest = header[1]!.trim();
