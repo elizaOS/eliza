@@ -125,7 +125,7 @@ function resolveBrowserSelection(saved: unknown, runtime: IAgentRuntime): Browse
     ) {
       return { tag: "Invalid" }
     }
-    return { tag: "Ready", targetId: saved.targetId, profileId: saved.profileId }
+    return { tag: "Ready", targetId: saved.targetId.trim(), profileId: saved.profileId.trim() }
   }
   const profileId = settingsString(runtime, "WEB_SEARCH_BROWSER_PROFILE_ID")
   if (!profileId) return { tag: "Missing" }
