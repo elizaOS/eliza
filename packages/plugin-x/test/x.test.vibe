@@ -34,7 +34,9 @@ import {
   createCodeVerifier,
   fetchMediaDataSafe,
   getEpochMs,
+  getRecentPostedTweets,
   handleXRoute,
+  isDuplicateRecentTweet,
   isDuplicateTweetText,
   isEndpointOwnedByCloudBase,
   maxResultsFor,
@@ -1109,6 +1111,14 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
       [xDmRefusal(new Error("socket hang up")), xDmRefusal(apiRefusal(500)), xDmRefusal(undefined)],
       ["XDmOutcomeUnknown", "XDmOutcomeUnknown", "XDmOutcomeUnknown"],
     )
+  })
+
+  it.effect('Reads only the text entries a recent-posts cache holds (spec/x/threads.md, "Story: Skip duplicate autonomous posts and clamp X v2 page limits")', effect () => {
+    const { runtime, cache } = makeRuntime()
+    cache.set("twitter/acct-1/profile-1/recent_posts", [123, "gm frens", null, { text: "nested" }, "second post"])
+    const recent = try promise(() => getRecentPostedTweets(runtime, "acct-1", "profile-1"))
+    const duplicate = try promise(() => isDuplicateRecentTweet(runtime, "acct-1", "profile-1", "gm frens"))
+    assert.deepStrictEqual([recent, duplicate], [["gm frens", "second post"], true])
   })
 
   it.effect('Respects stored dry-run and write policy values (spec/x/index.md, "Direct requests, discovered items and autonomous actions use their own policy gates")', effect () => {
