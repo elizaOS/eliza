@@ -24,6 +24,7 @@ export function parseJsonObject<T extends object>(raw: string): T | null {
   return (
     parseFirstObjectRegion<T>(candidate)
       ?? parseFirstObjectRegion<T>(repairJsonStringEscapes(candidate))
+      ?? parseFirstObjectRegion<T>(repairJsonBacktickStrings(candidate))
   )
 }
 
@@ -40,6 +41,11 @@ function parseObjectCandidateWithRepairs<T extends object>(
         extent,
       )
       ?? parseObjectCandidate<T>(repairJsonStringEscapes(text), extent)
+      ?? parseObjectCandidate<T>(repairJsonBacktickStrings(text), extent)
+      ?? parseObjectCandidate<T>(
+        repairJsonStringEscapes(repairJsonBacktickStrings(text)),
+        extent,
+      )
   )
 }
 
@@ -185,6 +191,254 @@ export function extractJsonObjectSpans(
     start = raw.indexOf("{", end >= 0 ? end : start + 1)
   }
   return spans
+}
+
+// Models trained on code sometimes write JSON string values as
+// JavaScript template literals ({"a": `x`}), reaching for backticks
+// especially when the value spans lines, which a JSON string cannot
+// hold raw. JSON.parse accepts none of it: JSON strings are delimited
+// only by the straight quote. This repair rewrites a backtick string
+// only where a value belongs (after a colon, a comma, or an opening
+// bracket), decoding it the way a template literal reads: an escaped
+// backtick, quote, or dollar sign is that character, the usual
+// backslash escapes and \xHH / \uXXXX / \u{...} forms decode to
+// their characters, a backslash before a line break is a line
+// continuation, raw line breaks become line feeds, and any other
+// backslash escape is read as a literal backslash, as the escape
+// repair reads it. The decoded value is re-encoded as a JSON string,
+// so straight quotes, braces, and control characters inside it stay
+// content. A backtick anywhere else (a key, or prose around the
+// object) is copied through untouched, and inside a straight string
+// nothing is touched. An unescaped ${ interpolation, a backtick
+// string left open at the end, or anything but a comma or a closing
+// bracket after the closing backtick aborts the repair and returns
+// the input untouched rather than guessing the value. Canonical JSON
+// is never altered: it holds no backtick string in value position,
+// and when nothing is substituted the input is returned
+// byte-identical.
+function repairJsonBacktickStrings(raw: string): string {
+  let output = ""
+  let changed = false
+  const stack: Array<{
+    kind: "object" | "array"
+    state: "key" | "colon" | "value" | "after"
+  }> = []
+
+  let index = 0
+  while (index < raw.length) {
+    const char = raw[index] ?? ""
+    const frame = stack[stack.length - 1]
+
+    if (char === "\"") {
+      let cursor = index + 1
+      let escaped = false
+      while (cursor < raw.length) {
+        const inner = raw[cursor] ?? ""
+        if (escaped) {
+          escaped = false
+        } else if (inner === "\\") {
+          escaped = true
+        } else if (inner === "\"") {
+          cursor++
+          break
+        }
+        cursor++
+      }
+      output += raw.slice(index, cursor)
+      index = cursor
+      if (frame?.kind === "object" && frame.state === "key") {
+        frame.state = "colon"
+      } else if (frame?.state === "value") {
+        frame.state = "after"
+      }
+      continue
+    }
+
+    if (char === "`") {
+      if (frame?.state === "value") {
+        const parsed = readBacktickValueString(raw, index)
+        if (!parsed) return raw
+        const next = raw[skipBacktickValueWhitespace(raw, parsed.end)]
+        if (
+          next !== undefined && next !== "," && next !== "}" && next !== "]"
+        ) {
+          return raw
+        }
+        output += JSON.stringify(parsed.value)
+        index = parsed.end
+        frame.state = "after"
+        changed = true
+        continue
+      }
+      output += char
+      index++
+      continue
+    }
+
+    if (char === "{") {
+      stack.push({ kind: "object", state: "key" })
+      output += char
+      index++
+      continue
+    }
+    if (char === "[") {
+      stack.push({ kind: "array", state: "value" })
+      output += char
+      index++
+      continue
+    }
+    if (char === "}") {
+      if (frame?.kind === "object") stack.pop()
+      const parent = stack[stack.length - 1]
+      if (parent?.state === "value") parent.state = "after"
+      output += char
+      index++
+      continue
+    }
+    if (char === "]") {
+      if (frame?.kind === "array") stack.pop()
+      const parent = stack[stack.length - 1]
+      if (parent?.state === "value") parent.state = "after"
+      output += char
+      index++
+      continue
+    }
+    if (char === ":") {
+      if (frame?.kind === "object" && frame.state === "colon") {
+        frame.state = "value"
+      }
+      output += char
+      index++
+      continue
+    }
+    if (char === ",") {
+      if (frame?.kind === "object") frame.state = "key"
+      else if (frame?.kind === "array") frame.state = "value"
+      output += char
+      index++
+      continue
+    }
+
+    if (frame?.state === "value" && !isBacktickValueWhitespace(char)) {
+      frame.state = "after"
+    }
+    output += char
+    index++
+  }
+
+  return changed ? output : raw
+}
+
+function isBacktickValueWhitespace(char: string): boolean {
+  return char === " " || char === "\t" || char === "\n" || char === "\r"
+}
+
+function skipBacktickValueWhitespace(raw: string, from: number): number {
+  let cursor = from
+  while (cursor < raw.length && isBacktickValueWhitespace(raw[cursor] ?? "")) {
+    cursor++
+  }
+  return cursor
+}
+
+function readBacktickValueString(
+  raw: string,
+  start: number,
+): { value: string; end: number } | null {
+  let value = ""
+  let index = start + 1
+  while (index < raw.length) {
+    const char = raw[index] ?? ""
+    if (char === "`") {
+      return { value, end: index + 1 }
+    }
+    if (char === "$" && raw[index + 1] === "{") {
+      return null
+    }
+    if (char === "\r") {
+      value += "\n"
+      index += raw[index + 1] === "\n" ? 2 : 1
+      continue
+    }
+    if (char !== "\\") {
+      value += char
+      index++
+      continue
+    }
+    const next = raw[index + 1]
+    if (next === undefined) {
+      return null
+    }
+    if (next === "\n" || next === "\r") {
+      index += next === "\r" && raw[index + 2] === "\n" ? 3 : 2
+      continue
+    }
+    if (next === "`" || next === "'" || next === "$") {
+      value += next
+      index += 2
+      continue
+    }
+    if (next === "u") {
+      if (raw[index + 2] === "{") {
+        const close = raw.indexOf("}", index + 3)
+        if (close < 0) return null
+        const hex = raw.slice(index + 3, close)
+        if (!/^[0-9a-fA-F]{1,6}$/.test(hex)) return null
+        const code = parseInt(hex, 16)
+        if (code > 0x10ffff) return null
+        value += String.fromCodePoint(code)
+        index = close + 1
+        continue
+      }
+      const hex = raw.slice(index + 2, index + 6)
+      if (!HEX4_RE.test(hex)) {
+        value += "\\u"
+        index += 2
+        continue
+      }
+      value += String.fromCharCode(parseInt(hex, 16))
+      index += 6
+      continue
+    }
+    if (next === "x") {
+      const hex = raw.slice(index + 2, index + 4)
+      if (!/^[0-9a-fA-F]{2}$/.test(hex)) {
+        value += "\\x"
+        index += 2
+        continue
+      }
+      value += String.fromCharCode(parseInt(hex, 16))
+      index += 4
+      continue
+    }
+    switch (next) {
+      case "n":
+        value += "\n"
+        break
+      case "r":
+        value += "\r"
+        break
+      case "t":
+        value += "\t"
+        break
+      case "b":
+        value += "\b"
+        break
+      case "f":
+        value += "\f"
+        break
+      case "\"":
+      case "\\":
+      case "/":
+        value += next
+        break
+      default:
+        value += `\\${next}`
+        break
+    }
+    index += 2
+  }
+  return null
 }
 
 function repairJsonStringEscapes(
