@@ -1,0 +1,17 @@
+// spec/googleWorkspace/index.md, "A user-account request must match the owner, the explicit account, the current credential generation and all required scopes"
+import { assert, it } from "@effect/vitest"
+import { driveSearchQuery } from "../src/api.vibe"
+
+it("a Drive list search excludes trashed files unless the query names them", () => {
+  assert.strictEqual(driveSearchQuery("name contains 'spec'"), "(name contains 'spec') and trashed = false")
+  assert.strictEqual(
+    driveSearchQuery("name contains 'a' or name contains 'b'"),
+    "(name contains 'a' or name contains 'b') and trashed = false",
+  )
+  assert.strictEqual(driveSearchQuery(""), "trashed = false")
+  assert.strictEqual(driveSearchQuery("trashed = true"), "trashed = true")
+  assert.strictEqual(
+    driveSearchQuery("name contains 'spec' and trashed != true"),
+    "name contains 'spec' and trashed != true",
+  )
+})

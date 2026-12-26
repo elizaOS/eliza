@@ -324,6 +324,13 @@ export effect function verifyGoogleChatWebhook(
   }
 }
 
+export function driveSearchQuery(query: string): string {
+  const trimmed = query.trim()
+  if (trimmed === "") return "trashed = false"
+  if (/\btrashed\s*(?:=|!=)/iu.test(trimmed)) return query
+  return `(${trimmed}) and trashed = false`
+}
+
 function workspaceQueryTarget(
   query: WorkspaceQuery,
   endpoints: GoogleApiEndpoints,
@@ -331,7 +338,7 @@ function workspaceQueryTarget(
   switch (query.kind) {
     case "gmail": return { scope: "GmailRead", url: `${endpoints.gmailBaseUrl}/gmail/v1/users/me/messages`, parameters: { q: query.query } }
     case "calendar": return { scope: "CalendarRead", url: `${endpoints.calendarBaseUrl}/calendar/v3/calendars/${encodeURIComponent(query.calendarId)}/events`, parameters: query.updatedMin ? { updatedMin: query.updatedMin } : {} }
-    case "drive": return { scope: "DriveRead", url: `${endpoints.driveBaseUrl}/drive/v3/files`, parameters: { q: query.query } }
+    case "drive": return { scope: "DriveRead", url: `${endpoints.driveBaseUrl}/drive/v3/files`, parameters: { q: driveSearchQuery(query.query) } }
     case "meet": return { scope: "MeetRead", url: `${endpoints.meetBaseUrl}/v2/spaces/${encodeURIComponent(query.meetingCode)}`, parameters: {} }
     case "contacts": return { scope: "ContactsRead", url: `${endpoints.peopleBaseUrl}/v1/people:searchContacts`, parameters: { query: query.query, readMask: "names,emailAddresses,phoneNumbers" } }
   }
