@@ -19,6 +19,7 @@ import {
 import {
   NO_REQUEST_RETRY,
   SearchMode,
+  X_MAX_RESULTS_PER_PAGE,
   X_RECENT_SEARCH_MIN_RESULTS,
   X_USER_TWEETS_MIN_RESULTS,
   type DirectMessageEvent,
@@ -272,6 +273,12 @@ export async function nextTimelinePageCursor(
   }
   seenCursors.add(next)
   return next
+}
+
+function profileListLimit(value: number): number {
+  if (Number.isNaN(value)) return 0
+  if (value === Number.POSITIVE_INFINITY) return X_MAX_RESULTS_PER_PAGE
+  return Math.floor(value)
 }
 
 export class RequestQueue {
@@ -718,7 +725,9 @@ export class XApiClient {
   }
 
   async searchProfiles(query: string, maxProfiles: number): Promise<QueryProfilesResponse> {
-    const page = await this.searchTweetsPage(query, Math.max(maxProfiles, X_RECENT_SEARCH_MIN_RESULTS), SearchMode.Top)
+    const limit = profileListLimit(maxProfiles)
+    if (limit <= 0) return { profiles: [] }
+    const page = await this.searchTweetsPage(query, Math.max(limit, X_RECENT_SEARCH_MIN_RESULTS), SearchMode.Top)
     const seen = new Set<string>()
     const profiles: TwitterProfile[] = []
     for (const tweet of page.tweets) {
@@ -731,7 +740,7 @@ export class XApiClient {
         bio: "",
         nicknames: [],
       })
-      if (profiles.length >= maxProfiles) break
+      if (profiles.length >= limit) break
     }
     return { profiles, ...(page.next ? { next: page.next } : {}) }
   }
@@ -741,14 +750,16 @@ export class XApiClient {
     userId: string,
     maxResults: number,
   ): Promise<TwitterProfile[]> {
-    const clamped = maxResultsFor(maxResults, 1)
+    const limit = profileListLimit(maxResults)
+    if (limit <= 0) return []
+    const clamped = maxResultsFor(limit, 1)
     if (this.apiBaseUrl) {
       const json = await this.httpCall(
         "GET",
         `/2/users/${encodeURIComponent(userId)}/${kind}?max_results=${clamped}&user.fields=id,name,username,description`,
       )
       const raw = Array.isArray(json.data) ? (json.data as Record<string, unknown>[]) : []
-      return raw.map((u) => parseUserProfile(u))
+      return raw.slice(0, limit).map((u) => parseUserProfile(u))
     }
     const res = await this.runSdk((sdk) =>
       kind === "following"
@@ -761,7 +772,7 @@ export class XApiClient {
             "user.fields": ["id", "name", "username", "description"],
           }),
     )
-    return (res.data ?? []).map((u) => parseUserProfile(u))
+    return (res.data ?? []).slice(0, limit).map((u) => parseUserProfile(u))
   }
 
   async getFollowing(userId: string, maxResults = 50): Promise<TwitterProfile[]> {

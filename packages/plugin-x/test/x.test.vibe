@@ -675,6 +675,12 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               { id: "9", text: "plain" },
               { media: [{ media_key: "orphan", type: "photo", url: "https://pbs.twimg.com/m.jpg" }] },
             )
+            const zeroProfiles = try promise(() => api.searchProfiles("eliza", 0))
+            const nanProfiles = try promise(() => api.searchProfiles("eliza", Number.NaN))
+            const fractionalProfiles = try promise(() => api.searchProfiles("eliza", 0.5))
+            const oneProfile = try promise(() => api.searchProfiles("eliza", 1))
+            const zeroFollowing = try promise(() => api.getFollowing("500", 0))
+            const nanFollowers = try promise(() => api.getFollowers("500", Number.NaN))
 
             try Effect.try(() => {
               assert.strictEqual((cycleErr as { code?: string }).code, "X_TIMELINE_PAGINATION_CURSOR_REPEATED")
@@ -688,6 +694,12 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.strictEqual(searchRes.tweets[0]?.photos[0]?.id, "m1")
               assert.strictEqual(searchRes.tweets[0]?.poll?.id, "p1")
               assert.strictEqual(parsedNoMedia.photos.length, 0)
+              assert.deepStrictEqual(zeroProfiles.profiles, [])
+              assert.deepStrictEqual(nanProfiles.profiles, [])
+              assert.deepStrictEqual(fractionalProfiles.profiles, [])
+              assert.strictEqual(oneProfile.profiles.length, 1)
+              assert.deepStrictEqual(zeroFollowing, [])
+              assert.deepStrictEqual(nanFollowers, [])
               assert.strictEqual(mentions.length, 1)
               assert.strictEqual(getEpochMs(-5), undefined)
               assert.strictEqual(getEpochMs(Number.NaN), undefined)
