@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { fileExtension, payloadFile } from "../src/bundle/payload.vibe"
+
+it("A trailing dot does not hide a file extension", () => {
+  assert.strictEqual(fileExtension("weights.gguf."), "gguf")
+  assert.strictEqual(payloadFile("lib/libnative.so.").extension, "so")
+  assert.strictEqual(fileExtension("README"), "")
+})
