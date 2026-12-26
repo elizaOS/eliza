@@ -105,13 +105,14 @@ function normalizeConnectorAdminWhitelist(
 function normalizeRoleGrantSource(
   raw: string | undefined | null,
 ): RoleGrantSource | null {
+  const normalized = raw?.trim().toLowerCase()
   if (
-    raw === "owner"
-    || raw === "manual"
-    || raw === "connector_admin"
-    || raw === "session"
+    normalized === "owner"
+    || normalized === "manual"
+    || normalized === "connector_admin"
+    || normalized === "session"
   ) {
-    return raw
+    return normalized
   }
   return null
 }
@@ -639,7 +640,7 @@ export function matchEntityToConnectorAdminWhitelist(
 }
 
 export function normalizeRole(raw: string | undefined | null): RoleName {
-  const upper = (raw ?? "").toUpperCase()
+  const upper = (raw ?? "").trim().toUpperCase()
   if (upper === "OWNER" || upper === "ADMIN" || upper === "USER") return upper
 
   if (upper === "MEMBER") return "USER"
