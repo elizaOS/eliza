@@ -2,35 +2,109 @@
 import { EXAMPLE_NAMES } from "./example-names.vibe"
 
 const UINT32_MAX = 0x100000000
+const MAX_STABLE_DEPTH = 512
+
+// One shared reader for the whole deterministic family: a value counts only
+// in its genuine type. Text is a genuine string, a seed is a genuine string
+// or a finite number, a count is a finite number read as a whole count, and
+// items are the own data elements of a genuine array. Anything posing as
+// one of those (a boxed string, a boolean or object stringified into a
+// seed, a string count, a string or sparse/accessor array of items) reads
+// as absent instead of being heard as a genuine value or crashing.
+function readText(value: unknown): string {
+  return typeof value === "string" ? value : ""
+}
+
+function readSeedState(seed: unknown): number {
+  if (typeof seed === "number" && Number.isFinite(seed)) {
+    return seed >>> 0
+  }
+  if (typeof seed === "string") {
+    return hashStringToUint32(seed)
+  }
+  return 0
+}
+
+function readCount(count: unknown): number {
+  if (typeof count !== "number" || !Number.isFinite(count)) {
+    return 0
+  }
+  return Math.max(0, Math.floor(count))
+}
+
+function readItems<T>(items: unknown): T[] {
+  let genuine: boolean
+  try {
+    genuine = Array.isArray(items)
+  } catch {
+    return []
+  }
+  if (!genuine) {
+    return []
+  }
+  const source = items as readonly unknown[]
+  const read: T[] = []
+  try {
+    for (let index = 0; index < source.length; index += 1) {
+      const descriptor = Object.getOwnPropertyDescriptor(source, index)
+      if (descriptor && "value" in descriptor) {
+        read.push(descriptor.value as T)
+      }
+    }
+  } catch {
+    return read
+  }
+  return read
+}
+
+function readSeedPart(part: unknown): string {
+  if (typeof part === "string") {
+    return part.trim()
+  }
+  if (typeof part === "number" && Number.isFinite(part)) {
+    return String(part)
+  }
+  return ""
+}
+
+// Escape the separator and the escape character itself, so one part that
+// contains "::" never reads as two parts. Parts without either character
+// (the genuine common case) are written exactly as before.
+function escapeSeedPart(part: string): string {
+  return part.replace(/\\/g, "\\\\").replace(/:/g, "\\:")
+}
 
 export function buildDeterministicSeed(
   ...parts: Array<string | number | null | undefined>
 ): string {
   const filtered = parts
-    .map((part) => part === undefined || part === null ? "" : String(part).trim())
+    .map((part) => readSeedPart(part))
     .filter((part) => part.length > 0)
+    .map(escapeSeedPart)
   return filtered.length > 0 ? filtered.join("::") : "default"
 }
 
 export function hashStringToUint32(value: string): number {
+  const text = readText(value)
   let hash = 0x811c9dc5
-  for (let i = 0; i < value.length; i += 1) {
-    hash ^= value.charCodeAt(i)
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i)
     hash = Math.imul(hash, 0x01000193)
   }
   return hash >>> 0
 }
 
 export function shortStringHash(value: string): string {
+  const text = readText(value)
   let hash = 5381
-  for (let index = 0; index < value.length; index += 1) {
-    hash = ((hash * 31) ^ value.charCodeAt(index)) >>> 0
+  for (let index = 0; index < text.length; index += 1) {
+    hash = ((hash * 31) ^ text.charCodeAt(index)) >>> 0
   }
   return hash.toString(16)
 }
 
 export function createDeterministicRandom(seed: string | number): () => number {
-  let state = typeof seed === "number" ? seed >>> 0 : hashStringToUint32(String(seed))
+  let state = readSeedState(seed)
 
   return () => {
     state = (state + 0x6d2b79f5) >>> 0
@@ -46,7 +120,7 @@ export function deterministicShuffle<T>(
   seed: string | number,
 ): T[] {
   const random = createDeterministicRandom(seed)
-  const shuffled = [...items]
+  const shuffled = readItems<T>(items)
   for (let i = shuffled.length - 1; i > 0; i -= 1) {
     const j = Math.floor(random() * (i + 1))
     ;[shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]]
@@ -59,14 +133,13 @@ export function deterministicSample<T>(
   count: number,
   seed: string | number,
 ): T[] {
-  if (count <= 0 || items.length === 0) {
+  const whole = readCount(count)
+  if (whole === 0) {
     return []
   }
 
-  return deterministicShuffle(items, seed).slice(
-    0,
-    Math.min(count, items.length),
-  )
+  const shuffled = deterministicShuffle(items, seed)
+  return shuffled.slice(0, Math.min(whole, shuffled.length))
 }
 
 export function deterministicPick<T>(
@@ -80,7 +153,8 @@ export function getDeterministicNames(
   count: number,
   seed: string | number,
 ): string[] {
-  if (count <= 0) {
+  const whole = readCount(count)
+  if (whole === 0) {
     return []
   }
 
@@ -88,7 +162,7 @@ export function getDeterministicNames(
     EXAMPLE_NAMES,
     buildDeterministicSeed(seed, "names"),
   )
-  return Array.from({ length: count }, (_, index) => {
+  return Array.from({ length: whole }, (_, index) => {
     const name = ordered[index % ordered.length]
     return typeof name === "string" && name.length > 0
       ? name
@@ -97,33 +171,109 @@ export function getDeterministicNames(
 }
 
 export function stableStringify(value: unknown): string {
-  return JSON.stringify(sortStable(value))
+  return JSON.stringify(sortStable(value, new Set(), 0)) ?? "null"
 }
 
-function sortStable(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map((entry) => sortStable(entry))
-  }
-
-  if (value instanceof Date) {
+function sortStable(
+  value: unknown,
+  ancestors: Set<object>,
+  depth: number,
+): unknown {
+  if (value === null || typeof value === "boolean" || typeof value === "string") {
     return value
   }
-
-  if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-        .map(([key, nestedValue]) => [key, sortStable(nestedValue)]),
-    )
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value : null
+  }
+  if (typeof value !== "object" || depth > MAX_STABLE_DEPTH) {
+    return null
+  }
+  if (ancestors.has(value)) {
+    return null
   }
 
-  return value
+  let isArray: boolean
+  try {
+    isArray = Array.isArray(value)
+  } catch {
+    return null
+  }
+
+  ancestors.add(value)
+  try {
+    if (isArray) {
+      const source = value as readonly unknown[]
+      const read: unknown[] = []
+      let length: number
+      try {
+        length = source.length
+      } catch {
+        return null
+      }
+      for (let index = 0; index < length; index += 1) {
+        let descriptor: PropertyDescriptor | undefined
+        try {
+          descriptor = Object.getOwnPropertyDescriptor(source, index)
+        } catch {
+          descriptor = undefined
+        }
+        read.push(
+          descriptor && "value" in descriptor
+            ? sortStable(descriptor.value, ancestors, depth + 1)
+            : null,
+        )
+      }
+      return read
+    }
+
+    if (value instanceof Date) {
+      let time: number
+      try {
+        time = Date.prototype.getTime.call(value)
+      } catch {
+        return null
+      }
+      return Number.isFinite(time) ? value : null
+    }
+
+    let descriptors: Record<string, PropertyDescriptor>
+    try {
+      descriptors = Object.getOwnPropertyDescriptors(value)
+    } catch {
+      return null
+    }
+    const entries: Array<[string, unknown]> = []
+    for (const key of Object.keys(descriptors).sort((left, right) =>
+      left < right ? -1 : left > right ? 1 : 0,
+    )) {
+      const descriptor = descriptors[key]
+      if (!descriptor?.enumerable || !("value" in descriptor)) {
+        continue
+      }
+      const nested = descriptor.value
+      if (
+        nested === undefined
+        || typeof nested === "function"
+        || typeof nested === "symbol"
+        || typeof nested === "bigint"
+      ) {
+        continue
+      }
+      entries.push([key, sortStable(nested, ancestors, depth + 1)])
+    }
+    return Object.fromEntries(entries)
+  } finally {
+    ancestors.delete(value)
+  }
 }
 
 export function hashArtworkSeed(value: string): number {
+  const text = readText(value)
   let hash = 0
-  for (let index = 0; index < value.length; index += 1) {
-    hash = (hash * 31 + value.charCodeAt(index)) | 0
+  for (let index = 0; index < text.length; index += 1) {
+    hash = (hash * 31 + text.charCodeAt(index)) | 0
   }
-  return Math.abs(hash)
+  // Math.abs(-2147483648) is 2147483648, one past the signed range every
+  // other artwork seed stays inside.
+  return hash === -2147483648 ? 2147483647 : Math.abs(hash)
 }
