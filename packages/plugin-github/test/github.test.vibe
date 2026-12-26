@@ -552,3 +552,24 @@ describe(`GitHub device sign-in and account status provider (spec/github/deviceF
     }
   }))
 })
+
+describe(`Review the exact GitHub operation before it changes a repository (spec/github/index.md, "Story: Review the exact GitHub operation before it changes a repository")`, () => {
+  it.effect(`A comment, review, or label past GitHub's character limit is refused before confirmation (spec/github/index.md, "Each GitHub mutation requires the fields appropriate to its operation")`, () => effect {
+    const api = try Effect.try(() => githubApi({}))
+    const runtime = try ownerRuntime()
+    const comment = try run(runtime, turn("00000000-0000-4000-8000-000000000040", "comment"), { parameters: { action: "issue_comment", repo: "octo/projects", number: 42, body: "x".repeat(65_537) } }, api.layer)
+    const review = try run(runtime, turn("00000000-0000-4000-8000-000000000041", "review"), { parameters: { action: "pr_review", repo: "octo/projects", number: 42, reviewAction: "review_comment", body: "x".repeat(65_537) } }, api.layer)
+    const label = try run(runtime, turn("00000000-0000-4000-8000-000000000042", "label"), { parameters: { action: "issue_label", repo: "octo/projects", number: 42, labels: ["y".repeat(51)] } }, api.layer)
+    try Effect.try(() => assert.deepStrictEqual({
+      results: [outcome(comment), outcome(review), outcome(label)],
+      sent: api.sent,
+    }, {
+      results: [
+        { success: false, text: "The GitHub operation exceeds a GitHub character limit." },
+        { success: false, text: "The GitHub operation exceeds a GitHub character limit." },
+        { success: false, text: "The GitHub operation exceeds a GitHub character limit." },
+      ],
+      sent: [],
+    }))
+  })
+})
