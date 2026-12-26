@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { reminderWriteRequest } from "../src/requests.vibe"
+
+describe("reminder zero-width list removal mode", () => {
+  it.effect("deletes a list in the removal mode its zero-width characters hide", effect () => {
+    const request = reminderWriteRequest({
+      kind: "deleteList", id: "list-work",
+      removal: "reas\u200bsign\u2066\u2069\u206a\ufe0f",
+    } as never, "idem-1")
+    try Effect.try(() => {
+      assert.strictEqual(request.method, "DELETE")
+      assert.deepStrictEqual(request.urlParams.params, [["mode", "reassign"]])
+    })
+  })
+})
