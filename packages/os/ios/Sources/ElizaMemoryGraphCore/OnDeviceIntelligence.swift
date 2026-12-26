@@ -3037,7 +3037,9 @@ public enum OnDeviceIntelligence {
         }
 
         let normalized = normalizeChromeCandidate(trimmed)
-        if normalized.isEmpty || normalized.count <= 2 {
+        // A short price line ("$5") is content, matching the $ exemptions above;
+        // without this the length check below strips it as chrome.
+        if normalized.isEmpty || (normalized.count <= 2 && !trimmed.contains("$")) {
             return true
         }
         if noisyChromeLines.contains(normalized) {
