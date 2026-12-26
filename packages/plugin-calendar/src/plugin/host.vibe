@@ -233,7 +233,7 @@ export effect function calendarHost(options: CalendarHostOptions) {
       if (narrowed !== undefined && row.calendarId !== narrowed) continue
       if (accountFilter !== undefined && !rowMatchesAccount(row, accountFilter)) continue
       const event = port.get(account, row, eventId) catch () => undefined
-      if (event !== undefined && eventVisible(event.connectorAccountId ?? row.connectorAccountId, account.accountId, true)) {
+      if (event !== undefined && event.id === eventId && event.calendarId === row.calendarId && event.provider === row.provider && eventVisible(event.connectorAccountId ?? row.connectorAccountId, account.accountId, true)) {
         return { event, source: { provider: row.provider, side: row.side, grantId: row.grantId, connectorAccountId: row.connectorAccountId, calendarId: row.calendarId } }
       }
     }
