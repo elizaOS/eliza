@@ -50,7 +50,7 @@ export function speechFailureOf(error: unknown): SpeechFailure | undefined {
     const status = Number(http[1])
     if (status === 429) {
       const wait = typeof row.data === "object" && row.data !== null ? (row.data as { readonly retryAfterSeconds?: unknown }).retryAfterSeconds : undefined
-      return { tag: "RateLimited", retryAfterMs: typeof wait === "number" && Number.isFinite(wait) && wait > 0 ? Math.ceil(wait) * 1000 : 0 }
+      return { tag: "RateLimited", retryAfterMs: typeof wait === "number" && Number.isFinite(wait) && wait > 0 ? Math.ceil(wait * 1000) : 0 }
     }
     if (status >= 401 && status <= 404) return { tag: "AccountRefused" }
     if (status === 408 || status >= 500) return { tag: "ServerFailed" }

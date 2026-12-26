@@ -465,6 +465,8 @@ it.effect(`Hear each reply on its admitted route, on this phone when the network
     assert.strictEqual(speechFailureOf({ name: "AbortError" }), undefined)
     const accountRefusal: SpeechFailure | undefined = speechFailureOf({ code: "cloud-http-401" })
     assert.deepStrictEqual(accountRefusal, { tag: "AccountRefused" })
+    assert.deepStrictEqual(speechFailureOf({ code: "voice-http-429", data: { retryAfterSeconds: 2.5 } }), { tag: "RateLimited", retryAfterMs: 2500 })
+    assert.deepStrictEqual(speechFailureOf({ code: "voice-http-429", data: { retryAfterSeconds: 0.2 } }), { tag: "RateLimited", retryAfterMs: 200 })
     assert.strictEqual(try speakOnRoute(speaks), "DirectRoute")
   }
 })
