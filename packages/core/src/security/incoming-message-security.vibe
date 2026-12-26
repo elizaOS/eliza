@@ -43,18 +43,67 @@ export type IncomingMessageSecurityMetadata = {
 
 const AUTONOMY_INTERNAL_SOURCE = "autonomy-service"
 
-function stripUntrustedAutonomyMarker(message: Memory): void {
-  const metadata = message.content.metadata
-  if (typeof metadata !== "object" || metadata === null) {
+const FORGED_SECURITY_STAMP_KEYS = new Set([
+  "userPayloadText",
+  "externalContentWrapped",
+  "injectionRiskAdjudication",
+  "promptInjectionSuspected",
+  "promptInjectionPatterns",
+  "__proto__",
+  "constructor",
+  "prototype",
+])
+
+function readOwnMetadataValue(
+  metadata: object,
+  key: string,
+): unknown {
+  let desc: PropertyDescriptor | undefined
+  try {
+    desc = Object.getOwnPropertyDescriptor(metadata, key)
+  } catch {
+    return undefined
+  }
+  if (!desc || !("value" in desc)) {
+    return undefined
+  }
+  return desc.value
+}
+
+function sanitizeMessageMetadata(message: Memory): void {
+  const existing = message.content?.metadata
+  if (typeof existing !== "object" || existing === null) {
     return
   }
   const source = typeof message.content.source === "string" ? message.content.source : ""
-  if (source === AUTONOMY_INTERNAL_SOURCE) {
-    return
+  const allowAutonomy = source === AUTONOMY_INTERNAL_SOURCE
+  const sanitized: Record<string, unknown> = {}
+  if (!Array.isArray(existing)) {
+    let keys: string[] = []
+    try {
+      keys = Object.keys(existing)
+    } catch {
+      keys = []
+    }
+    for (const key of keys) {
+      if (FORGED_SECURITY_STAMP_KEYS.has(key)) continue
+      if (key === "isAutonomous" && !allowAutonomy) continue
+      let desc: PropertyDescriptor | undefined
+      try {
+        desc = Object.getOwnPropertyDescriptor(existing, key)
+      } catch {
+        continue
+      }
+      if (!desc || !desc.enumerable || !("value" in desc)) continue
+      Object.defineProperty(sanitized, key, {
+        value: desc.value,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      })
+    }
   }
-  if ("isAutonomous" in metadata) {
-    delete (metadata as Record<string, unknown>).isAutonomous
-  }
+  message.content.metadata = sanitized as { [key: string]: ContentValue }
 }
 
 function resolveExternalSource(
@@ -89,7 +138,7 @@ function hasFinancialCommandLanguage(text: string): boolean {
 
 function readMessageMetadata(message: Memory): IncomingMessageSecurityMetadata {
   const existing = message.content?.metadata
-  if (typeof existing === "object" && existing !== null) {
+  if (typeof existing === "object" && existing !== null && !Array.isArray(existing)) {
     return existing as IncomingMessageSecurityMetadata
   }
   return {}
@@ -122,26 +171,8 @@ function isBoundConnectorPayload(
   )
 }
 
-function stripForgedSecurityStamps(message: Memory): void {
-  const metadata = message.content.metadata
-  if (typeof metadata !== "object" || metadata === null) {
-    return
-  }
-  const record = metadata as Record<string, unknown>
-  if ("userPayloadText" in record) {
-    delete record.userPayloadText
-  }
-  if ("externalContentWrapped" in record) {
-    delete record.externalContentWrapped
-  }
-  if ("injectionRiskAdjudication" in record) {
-    delete record.injectionRiskAdjudication
-  }
-}
-
 export function hardenIncomingUserMessage(message: Memory): void {
-  stripUntrustedAutonomyMarker(message)
-  stripForgedSecurityStamps(message)
+  sanitizeMessageMetadata(message)
 
   const text = typeof message.content.text === "string" ? message.content.text : ""
   if (!text.trim()) {
@@ -190,7 +221,7 @@ export const scrubIncomingMessageTextForStorageOrThrow = thrown(scrubIncomingMes
 function resolveRetainedCandidate(message: Memory): string {
   const text = typeof message.content?.text === "string" ? message.content.text : ""
   const metadata = readMessageMetadata(message)
-  const retained = metadata.userPayloadText
+  const retained = readOwnMetadataValue(metadata, "userPayloadText")
   if (typeof retained === "string" && retained.trim().length > 0) {
     return retained.trim()
   }
@@ -206,7 +237,7 @@ function resolveRetainedCandidate(message: Memory): string {
   ) {
     return connectorText.trim()
   }
-  if (metadata.externalContentWrapped === true) {
+  if (readOwnMetadataValue(metadata, "externalContentWrapped") === true) {
     return (extractWrappedExternalContent(text) ?? text).trim()
   }
   return text.trim()
@@ -223,7 +254,7 @@ export function unwrapUserMessageTextForDetection(message: Memory): string {
 
 export function messageHasPromptInjectionFlag(message: Memory): boolean {
   const metadata = readMessageMetadata(message)
-  return metadata.promptInjectionSuspected === true
+  return readOwnMetadataValue(metadata, "promptInjectionSuspected") === true
 }
 
 effect function secureIncomingMessage(message: Memory) {
