@@ -1,0 +1,30 @@
+// spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"
+import { assert, it } from "@effect/vitest"
+import { rpcOutcome } from node
+
+module node {
+  import { jsonRpc } from "../src/rpc.vibe"
+
+  export async function rpcOutcome(answer: Record<string, unknown>): Promise<string> {
+    const original = globalThis.fetch
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify(answer), { headers: { "content-type": "application/json" } })
+    try {
+      const result = await jsonRpc("https://rpc.example")("eth_blockNumber", [])
+      return `result:${String(result)}`
+    } catch {
+      return "refused"
+    } finally {
+      globalThis.fetch = original
+    }
+  }
+}
+
+it.effect("a wallet RPC answer is read only when it names the request it answers (spec/wallet/index.md, \"Inventory and venue observations retain their chain and account scope\")", effect () => {
+  const matching = try Effect.tryPromise(() => rpcOutcome({ jsonrpc: "2.0", id: 1, result: "0x2a" }))
+  assert.strictEqual(matching, "result:0x2a")
+  const other = try Effect.tryPromise(() => rpcOutcome({ jsonrpc: "2.0", id: 999, result: "0x2a" }))
+  assert.strictEqual(other, "refused")
+  const unnamed = try Effect.tryPromise(() => rpcOutcome({ jsonrpc: "2.0", result: "0x2a" }))
+  assert.strictEqual(unnamed, "refused")
+})
