@@ -1696,3 +1696,24 @@ describe('Slack security hardening for webhooks and inbound file downloads (spec
     assert.strictEqual(try failureCode("https://files.slack.com/files-pri/T1-F1/report.png", "oversized", 16), "SLACK_FILE_TOO_LARGE")
   })
 })
+
+describe("A labeled bot mention counts as a mention (spec/slack/index.md, \"A public or private mention takes the app-mention lane and replies to the captured thread\")", () => {
+  it.effect("admits a channel message that mentions the bot in labeled form under requireMention", () => effect {
+    const installation = { accountId: "acct-1", teamId: "T1", enterpriseId: "", botUserId: "U0", epoch: 1 }
+    const active = try Ref.make(true)
+    const handled: Memory[] = []
+    const ports = {
+      installation,
+      active,
+      lookupChannel: async (_ch: string) => ({ channel: { is_channel: true } }),
+      effect send(_target: TargetInfo, _content: Content) {
+        const providerMessageIds: [string, ...string[]] = ["1.9"]
+        return { kind: "delivered" as const, receipt: { providerMessageIds, acceptedAt: 1, persistence: { status: "not_attempted" as const, reason: "test" } }, memories: [] }
+      },
+      checkPairing: async (_senderId: string) => ({ allowed: false }),
+    }
+    const inbound = try createSlackInbound(slackRuntime(handled), baseConfig({ dmMode: "SlackDmOpen", requireMention: true }), ports)
+    try inbound({ type: "message", channel: "C_PUB", ts: "10.100", user: "U1", text: "<@U0|mybot> hi", channel_type: "channel" }, { team_id: "T1" })
+    try Effect.try(() => assert.deepStrictEqual(handled.map((m) => m.content.text), ["<@U0|mybot> hi"]))
+  })
+})
