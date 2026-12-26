@@ -24,6 +24,10 @@ import type {
 export const MAX_DECODE_PNG_PIXELS = 16_777_216
 export const SCREEN_STATE_HAMMING_THRESHOLD = 5
 export const SCREEN_STATE_DEFAULT_FRESHNESS_MS = 1500
+
+export function boundedSceneBound(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
 export const BRAIN_PIXELS_PER_IMAGE_TOKEN = 750
 const REDACTED_SECURE_FIELD = "[REDACTED_SECURE_FIELD]"
 
@@ -287,10 +291,10 @@ export class ScreenStateStore {
   private windowState: ObservationWindow
 
   constructor(options: ScreenStateStoreOptions = {}) {
-    this.threshold = options.hammingThreshold ?? SCREEN_STATE_HAMMING_THRESHOLD
-    this.freshnessMs = options.freshnessMs ?? SCREEN_STATE_DEFAULT_FRESHNESS_MS
-    const maxEntries = Math.max(1, options.maxEntries ?? initialObservationWindow.maxEntries)
-    const maxImages = Math.max(0, Math.min(maxEntries, options.maxImages ?? initialObservationWindow.maxImages))
+    this.threshold = boundedSceneBound(options.hammingThreshold, SCREEN_STATE_HAMMING_THRESHOLD)
+    this.freshnessMs = boundedSceneBound(options.freshnessMs, SCREEN_STATE_DEFAULT_FRESHNESS_MS)
+    const maxEntries = Math.max(1, boundedSceneBound(options.maxEntries, initialObservationWindow.maxEntries))
+    const maxImages = Math.max(0, Math.min(maxEntries, boundedSceneBound(options.maxImages, initialObservationWindow.maxImages)))
     this.windowState = { ...initialObservationWindow, maxEntries, maxImages }
   }
 
