@@ -145,6 +145,7 @@ export const SlackUploadFileWire = Schema.Struct({
   initialComment: Schema.optionalKey(Text),
   threadTs: Schema.optionalKey(Text),
 })
+const UploadedLinkText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
 export const SlackUploadedFileWire = Schema.Struct({
   ok: Schema.Literal(true),
   fileId: Text,
@@ -152,9 +153,9 @@ export const SlackUploadedFileWire = Schema.Struct({
   mimeType: Text,
   size: Count,
   channelId: Text,
-  threadTs: Schema.optionalKey(Text),
-  permalink: Schema.optionalKey(Text),
-  ts: Schema.optionalKey(Text),
+  threadTs: Schema.optionalKey(UploadedLinkText),
+  permalink: Schema.optionalKey(UploadedLinkText),
+  ts: Schema.optionalKey(UploadedLinkText),
 })
 export const SlackEditWire = Schema.Struct({ channel: Text, ts: Text, text: Text })
 export const SlackDeleteWire = Schema.Struct({ channel: Text, ts: Text })
