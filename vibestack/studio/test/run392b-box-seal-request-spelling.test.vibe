@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { boxText, boxValue, isBoxFacts, sealRequest } from "../../remote/adopt.ts"
+
+it("A box seal request reads past its spelling", () => {
+  assert.strictEqual(boxText(" box\u2066 "), "box")
+  assert.deepStrictEqual(sealRequest(["box\u2069", "repo\u206a", "work\ufe0f", "22.1.0\u2066", "/home/x"]), { box: "box", repoKey: "repo", key: "work", node: "22.1.0", home: "/home/x" })
+  assert.strictEqual(isBoxFacts({ ["setup\u2069"]: "a", provision: "b", node: "22.1.0", specResults: 0, depot: "/d" }), true)
+  assert.strictEqual(sealRequest(["bad name", "repo", "work", "22.1.0", "/home/x"]), null)
+  assert.deepStrictEqual(boxValue({ ["setup\u2069"]: "first", setup: "second" }), { setup: "first" })
+  assert.deepStrictEqual(boxValue({ ["note\u2069"]: " keep\nme " }), { note: " keep\nme " })
+})
