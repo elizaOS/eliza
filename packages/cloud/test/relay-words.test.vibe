@@ -1,0 +1,85 @@
+// spec/cloud/services/speechRelay.md, "The wire is version 1 with 16 kHz mono PCM16 and bounded frames"
+import { assert, describe, it } from "@effect/vitest"
+import { encodeClientFrame, encodeWireFrame, relayCloseCodes, type ClientFrame, type WireServerFrame } from "../src/client/relay-codec.vibe"
+import {
+  CLIENT_FRAME_KIND_WORDS,
+  RELAY_ERROR_CODE_WORDS,
+  RELAY_FUNDING_WORDS,
+  SERVER_FRAME_KIND_WORDS,
+  STT_EVENT_WORDS,
+  clientFrameKindWord,
+  relayErrorCodeWord,
+  relayFundingWord,
+  serverFrameKindWord,
+  sttEventWord,
+} from "../src/client/relay-words.vibe"
+
+describe("Cloud relay frame words", () => {
+  it("reads the exact shipped frame, event, code and funding literals through frozen tables", () => {
+    for (const table of [CLIENT_FRAME_KIND_WORDS, SERVER_FRAME_KIND_WORDS, STT_EVENT_WORDS, RELAY_ERROR_CODE_WORDS, RELAY_FUNDING_WORDS]) {
+      assert.equal(Object.isFrozen(table), true)
+    }
+    assert.equal(Object.isFrozen(relayCloseCodes), true)
+    assert.deepEqual([...CLIENT_FRAME_KIND_WORDS], ["hello", "prepare", "tts", "finish", "cancel", "stop", "audio"])
+    assert.deepEqual([...SERVER_FRAME_KIND_WORDS], ["ready", "extended", "stt", "prepared", "flushed", "complete", "error", "audio"])
+    assert.deepEqual([...STT_EVENT_WORDS], ["SttConnected", "StartOfTurn", "TurnResumed", "EndOfTurn", "TranscriptUpdate", "EagerEndOfTurn"])
+    assert.deepEqual([...RELAY_ERROR_CODE_WORDS], ["RelayUnauthorized", "RelayProtocol", "RelayUnavailable", "RelayClosed"])
+    assert.deepEqual([...RELAY_FUNDING_WORDS], ["CreditsShort", "AllowanceShort"])
+    for (const word of CLIENT_FRAME_KIND_WORDS) assert.equal(clientFrameKindWord(word), word)
+    for (const word of SERVER_FRAME_KIND_WORDS) assert.equal(serverFrameKindWord(word), word)
+    for (const word of STT_EVENT_WORDS) assert.equal(sttEventWord(word), word)
+    for (const word of RELAY_ERROR_CODE_WORDS) assert.equal(relayErrorCodeWord(word), word)
+    for (const word of RELAY_FUNDING_WORDS) assert.equal(relayFundingWord(word), word)
+  })
+
+  it("reads no respelled, padded or unknown word as a shipped literal", () => {
+    for (const word of ["Hello", "HELLO", " hello", "hello ", "hello\u200b", "ｈｅｌｌｏ", "greeting", "constructor", "toString", "__proto__", "", undefined, null, 0, true, ["hello"]]) {
+      assert.equal(clientFrameKindWord(word), undefined, String(word))
+    }
+    for (const word of ["Ready", "READY", " ready", "ready ", "ready\u200b", "completed", "constructor", "__proto__", "", undefined, null, 0, ["ready"]]) {
+      assert.equal(serverFrameKindWord(word), undefined, String(word))
+    }
+    for (const word of ["sttConnected", "connected", "End-Of-Turn", " EndOfTurn", "EndOfTurn ", "EndOfTurn\u200b", "constructor", "", undefined, null, 0]) {
+      assert.equal(sttEventWord(word), undefined, String(word))
+    }
+    for (const word of ["unauthorized", "Relayunauthorized", " RelayClosed", "RelayClosed ", "RelayClosed\u200b", "constructor", "", undefined, null, 0]) {
+      assert.equal(relayErrorCodeWord(word), undefined, String(word))
+    }
+    for (const word of ["creditsShort", "insufficient_credits", " CreditsShort", "CreditsShort ", "CreditsShort\u200b", "constructor", "", undefined, null, 0]) {
+      assert.equal(relayFundingWord(word), undefined, String(word))
+    }
+  })
+
+  it("encodes exact frames as before and no unknown client kind as a tts frame", () => {
+    assert.equal(encodeClientFrame({ kind: "stop" }), '{"t":"stop"}')
+    assert.equal(
+      encodeClientFrame({ kind: "tts", id: "u1", text: "hi", flush: true }),
+      JSON.stringify({ t: "tts", id: "u1", text: "hi", flush: true }),
+    )
+    for (const kind of ["bogus", "TTS", " tts", "tts ", "tts\u200b", "hello\u200b"]) {
+      const frame = { kind, id: "u1", text: "hi", flush: true, token: "tok", errorReasons: false, extend: false } as unknown as ClientFrame
+      assert.equal(encodeClientFrame(frame), undefined, kind)
+    }
+  })
+
+  it("encodes exact server frames as before and no unknown kind, event, code or funding word", () => {
+    assert.equal(
+      encodeWireFrame({ kind: "error", code: "RelayUnavailable", reason: { tag: "FundingReason", funding: "CreditsShort" } }),
+      JSON.stringify({ t: "error", code: "unavailable", reason: "insufficient_credits" }),
+    )
+    assert.equal(
+      encodeWireFrame({ kind: "stt", event: "EndOfTurn", transcript: "héllo" }),
+      JSON.stringify({ t: "stt", event: { type: "end-of-turn", transcript: "héllo" } }),
+    )
+    const unknownKind = { kind: "bogus", id: "u1", expiresAt: "e" } as unknown as WireServerFrame
+    assert.equal(encodeWireFrame(unknownKind), undefined)
+    const unknownEvent = { kind: "stt", event: "end-of-turn", transcript: "hi" } as unknown as WireServerFrame
+    assert.equal(encodeWireFrame(unknownEvent), undefined)
+    const unknownCode = { kind: "error", code: "unavailable", reason: { tag: "NoRelayReason" } } as unknown as WireServerFrame
+    assert.equal(encodeWireFrame(unknownCode), undefined)
+    const unknownFunding = { kind: "error", code: "RelayUnavailable", reason: { tag: "FundingReason", funding: "insufficient_credits" } } as unknown as WireServerFrame
+    assert.equal(encodeWireFrame(unknownFunding), undefined)
+    const unknownReason = { kind: "error", code: "RelayUnavailable", reason: { tag: "OtherReason" } } as unknown as WireServerFrame
+    assert.equal(encodeWireFrame(unknownReason), undefined)
+  })
+})

@@ -1,0 +1,105 @@
+// spec/cloud/services/speechRelay.md, "The wire is version 1 with 16 kHz mono PCM16 and bounded frames"
+
+export const CLIENT_FRAME_KIND_WORDS: readonly string[] = Object.freeze([
+  "hello",
+  "prepare",
+  "tts",
+  "finish",
+  "cancel",
+  "stop",
+  "audio",
+])
+export const SERVER_FRAME_KIND_WORDS: readonly string[] = Object.freeze([
+  "ready",
+  "extended",
+  "stt",
+  "prepared",
+  "flushed",
+  "complete",
+  "error",
+  "audio",
+])
+export const STT_EVENT_WORDS: readonly string[] = Object.freeze([
+  "SttConnected",
+  "StartOfTurn",
+  "TurnResumed",
+  "EndOfTurn",
+  "TranscriptUpdate",
+  "EagerEndOfTurn",
+])
+export const RELAY_ERROR_CODE_WORDS: readonly string[] = Object.freeze([
+  "RelayUnauthorized",
+  "RelayProtocol",
+  "RelayUnavailable",
+  "RelayClosed",
+])
+export const RELAY_FUNDING_WORDS: readonly string[] = Object.freeze(["CreditsShort", "AllowanceShort"])
+
+export type ClientFrameKindWord = "hello" | "prepare" | "tts" | "finish" | "cancel" | "stop" | "audio"
+export type ServerFrameKindWord = "ready" | "extended" | "stt" | "prepared" | "flushed" | "complete" | "error" | "audio"
+export type SttEventWord =
+  | "SttConnected"
+  | "StartOfTurn"
+  | "TurnResumed"
+  | "EndOfTurn"
+  | "TranscriptUpdate"
+  | "EagerEndOfTurn"
+export type RelayErrorCodeWord = "RelayUnauthorized" | "RelayProtocol" | "RelayUnavailable" | "RelayClosed"
+export type RelayFundingWord = "CreditsShort" | "AllowanceShort"
+
+export function clientFrameKindWord(word: unknown): ClientFrameKindWord | undefined {
+  switch (word) {
+    case "hello": return "hello"
+    case "prepare": return "prepare"
+    case "tts": return "tts"
+    case "finish": return "finish"
+    case "cancel": return "cancel"
+    case "stop": return "stop"
+    case "audio": return "audio"
+    default: return undefined
+  }
+}
+
+export function serverFrameKindWord(word: unknown): ServerFrameKindWord | undefined {
+  switch (word) {
+    case "ready": return "ready"
+    case "extended": return "extended"
+    case "stt": return "stt"
+    case "prepared": return "prepared"
+    case "flushed": return "flushed"
+    case "complete": return "complete"
+    case "error": return "error"
+    case "audio": return "audio"
+    default: return undefined
+  }
+}
+
+export function sttEventWord(word: unknown): SttEventWord | undefined {
+  switch (word) {
+    case "SttConnected": return "SttConnected"
+    case "StartOfTurn": return "StartOfTurn"
+    case "TurnResumed": return "TurnResumed"
+    case "EndOfTurn": return "EndOfTurn"
+    case "TranscriptUpdate": return "TranscriptUpdate"
+    case "EagerEndOfTurn": return "EagerEndOfTurn"
+    default: return undefined
+  }
+}
+
+export function relayErrorCodeWord(word: unknown): RelayErrorCodeWord | undefined {
+  switch (word) {
+    case "RelayUnauthorized": return "RelayUnauthorized"
+    case "RelayProtocol": return "RelayProtocol"
+    case "RelayUnavailable": return "RelayUnavailable"
+    case "RelayClosed": return "RelayClosed"
+    default: return undefined
+  }
+}
+
+export function relayFundingWord(word: unknown): RelayFundingWord | undefined {
+  switch (word) {
+    case "CreditsShort": return "CreditsShort"
+    case "AllowanceShort": return "AllowanceShort"
+    default: return undefined
+  }
+}

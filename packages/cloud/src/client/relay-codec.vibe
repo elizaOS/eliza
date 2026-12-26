@@ -1,6 +1,7 @@
 // spec/cloud/services/speechRelay.md, "The wire is version 1 with 16 kHz mono PCM16 and bounded frames"
 import { fundingClose, normalClose, sessionClosedClose, unauthorizedClose, violationClose, type RelayErrorCode, type RelayReason, type SttEventKind } from "../../gen/cloud__services__speechRelay.ts"
 import { readAudio, readDevice, readRelay, writeDevice, writeRelay, type DeviceWire, type RelayWire, type Written } from "./relay-frames.ts"
+import { clientFrameKindWord, relayErrorCodeWord, relayFundingWord, serverFrameKindWord, sttEventWord } from "./relay-words.vibe"
 
 export type ClientFrame =
   | { readonly kind: "hello"; readonly token: string; readonly errorReasons: boolean; readonly extend: boolean }
@@ -58,7 +59,8 @@ export function decodeDeviceFrame(data: WireData): ClientFrame | undefined {
   }
 }
 
-function deviceWireOf(frame: ClientFrame): DeviceWire {
+function deviceWireOf(frame: ClientFrame): DeviceWire | undefined {
+  if (clientFrameKindWord(frame.kind) === undefined) return undefined
   switch (frame.kind) {
     case "hello": return { kind: "Hello", token: bytesOf(frame.token), errorReasons: frame.errorReasons, extend: frame.extend }
     case "prepare": return { kind: "Prepare", id: bytesOf(frame.id) }
@@ -67,15 +69,13 @@ function deviceWireOf(frame: ClientFrame): DeviceWire {
     case "cancel": return { kind: "Cancel", id: bytesOf(frame.id) }
     case "stop": return { kind: "Stop" }
     case "audio": return { kind: "Uplink", pcm: Array.from(frame.pcm) }
-    default: {
-      const _exhaustive: never = frame
-      return _exhaustive
-    }
+    default: return undefined
   }
 }
 
 export function encodeClientFrame(frame: ClientFrame): WireData | undefined {
-  return sent(writeDevice(deviceWireOf(frame)), frame.kind === "audio")
+  const wire = deviceWireOf(frame)
+  return wire === undefined ? undefined : sent(writeDevice(wire), frame.kind === "audio")
 }
 
 export function decodeServerFrame(data: WireData): WireServerFrame | undefined {
@@ -97,28 +97,31 @@ export function decodeServerFrame(data: WireData): WireServerFrame | undefined {
   }
 }
 
-function relayWireOf(frame: WireServerFrame): RelayWire {
+function relayWireOf(frame: WireServerFrame): RelayWire | undefined {
+  if (serverFrameKindWord(frame.kind) === undefined) return undefined
   switch (frame.kind) {
     case "ready": return { kind: "Ready", expiresAt: bytesOf(frame.expiresAt) }
     case "extended": return { kind: "Extended", expiresAt: bytesOf(frame.expiresAt) }
-    case "stt": return { kind: "Stt", event: frame.event, transcript: bytesOf(frame.transcript) }
+    case "stt": return sttEventWord(frame.event) === undefined ? undefined : { kind: "Stt", event: frame.event, transcript: bytesOf(frame.transcript) }
     case "prepared": return { kind: "Prepared", id: bytesOf(frame.id) }
     case "flushed": return { kind: "Flushed", id: bytesOf(frame.id) }
     case "complete": return { kind: "Completed", id: bytesOf(frame.id) }
-    case "error": return { kind: "Failed", code: frame.code, reason: frame.reason }
+    case "error": return relayErrorCodeWord(frame.code) === undefined ||
+      (frame.reason.tag === "FundingReason" && relayFundingWord(frame.reason.funding) === undefined) ||
+      (frame.reason.tag !== "FundingReason" && frame.reason.tag !== "NoRelayReason")
+      ? undefined
+      : { kind: "Failed", code: frame.code, reason: frame.reason }
     case "audio": return { kind: "Audio", id: bytesOf(frame.id), pcm: Array.from(frame.pcm) }
-    default: {
-      const _exhaustive: never = frame
-      return _exhaustive
-    }
+    default: return undefined
   }
 }
 
 export function encodeWireFrame(frame: WireServerFrame): WireData | undefined {
-  return sent(writeRelay(relayWireOf(frame)), frame.kind === "audio")
+  const wire = relayWireOf(frame)
+  return wire === undefined ? undefined : sent(writeRelay(wire), frame.kind === "audio")
 }
 
-export const relayCloseCodes = { normal: normalClose, violation: violationClose, unauthorized: unauthorizedClose, funding: fundingClose, sessionClosed: sessionClosedClose } as const
+export const relayCloseCodes = Object.freeze({ normal: normalClose, violation: violationClose, unauthorized: unauthorizedClose, funding: fundingClose, sessionClosed: sessionClosedClose } as const)
 
 export type RelayAudio = { readonly id: string; readonly pcm: Uint8Array }
 
