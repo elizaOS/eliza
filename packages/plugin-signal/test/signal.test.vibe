@@ -474,6 +474,17 @@ it.live("All 17 Signal actions execute, anti-injection holds, undo window holds/
   const pGroup = (try agent.pending()).pending
   const dGroup = pGroup !== undefined ? try agent.approve(pGroup.id, pGroup.revision) : undefined
   const groupsPage = try account.chats({ filter: "groups", query: "", cursor: "", limit: 10 })
+  const wGroupRenameBlank = try tryPromise(() => invokeAction(actions, "SIGNAL_MANAGE_GROUP", {
+    chat: groupsPage.chats[0]?.chat ?? "",
+    groupAction: "rename",
+  }))
+  const pGroupRenameBlank = (try agent.pending()).pending
+  const wGroupAddBlank = try tryPromise(() => invokeAction(actions, "SIGNAL_MANAGE_GROUP", {
+    chat: groupsPage.chats[0]?.chat ?? "",
+    groupAction: "add",
+    members: [],
+  }))
+  const pGroupAddBlank = (try agent.pending()).pending
 
   const wVerify = try tryPromise(() => invokeAction(actions, "SIGNAL_VERIFY_SAFETY_NUMBER", { chat: "aci:alice" }))
   const pVerify = (try agent.pending()).pending
@@ -549,6 +560,10 @@ it.live("All 17 Signal actions execute, anti-injection holds, undo window holds/
     assert.strictEqual(dVerify?.told, "Delivered")
     assert.strictEqual(dLinkDev?.told, "Delivered")
     assert.strictEqual((wFwdEmpty as ActionResult | undefined)?.success, false)
+    assert.strictEqual((wGroupRenameBlank as ActionResult | undefined)?.success, false)
+    assert.strictEqual(pGroupRenameBlank, undefined)
+    assert.strictEqual((wGroupAddBlank as ActionResult | undefined)?.success, false)
+    assert.strictEqual(pGroupAddBlank, undefined)
     assert.strictEqual(blockedSendAfterRotate._tag, "Failure")
     assert.strictEqual(blockedProposeAfterRotate._tag, "Failure")
     assert.strictEqual(verifiedAfterRotate.state, "Verified")
