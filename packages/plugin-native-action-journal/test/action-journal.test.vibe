@@ -175,3 +175,36 @@ it.effect('A reserved entry can finish directly as cancelled or unknown but neve
     try equal({ prematureSuccess, cancelledTag: cancelled.tag }, { prematureSuccess: "refused", cancelledTag: "Terminal" })
   }
 })
+
+it.effect('A durable entry naming another operation or already terminal never reserves this proposal after a restart (spec/nativeActionJournal/index.md, "A reservation binds the owner scope, proposal, operation and record digest")', effect () => {
+  const storedEntry = (patch: Partial<ActionJournalEntry>): ActionJournalEntry => ({
+    phase: "reserved",
+    scope: sampleReservation.ownerScope,
+    proposalId: sampleReservation.proposalId,
+    operationId: sampleReservation.operationId,
+    operationHash: sampleReservation.operationHash,
+    record: {},
+    createdAt: 1,
+    ...patch,
+  } as ActionJournalEntry)
+  const clientHolding = (entry: ActionJournalEntry): ActionJournalClient => ({
+    reserve: async () => ({ created: false, entry }),
+    markApplying: async () => entry,
+    finish: async () => entry,
+    get: async () => entry,
+    list: async () => [entry],
+  })
+  const outcome = (entry: ActionJournalEntry) => provide nativeActionJournalMachine() {
+    const reserved = reserveJournalEntry(sampleReservation, clientHolding(entry)) catch (error) =>
+      error instanceof ActionJournalRefused ? "refused" : "other"
+    return typeof reserved === "string" ? reserved : reserved.tag
+  }
+  const otherOperation = try outcome(storedEntry({ operationHash: "sha256:other" }))
+  const alreadyTerminal = try outcome(storedEntry({ phase: "terminal", status: "succeeded", summary: "done", attemptId: "attempt-1" }))
+  const sameReservation = try outcome(storedEntry({}))
+  try equal({ otherOperation, alreadyTerminal, sameReservation }, {
+    otherOperation: "refused",
+    alreadyTerminal: "refused",
+    sameReservation: "Reserved",
+  })
+})
