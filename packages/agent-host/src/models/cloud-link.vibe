@@ -58,7 +58,11 @@ effect function send(link: Link, request: CloudLinkRequest, target: URL) {
   }
   const bare = HttpClientRequest.make(request.method)(target, { headers })
   const encoded = request.body === undefined ? undefined : try Effect.try({
-    try: () => JSON.stringify(request.body),
+    try: () => {
+      const text = JSON.stringify(request.body)
+      if (text === undefined) throw new Error("The cloud link body is not a JSON value")
+      return text
+    },
     catch: () => new CloudLinkRequestRefused({ path: target.pathname, reason: "body" }),
   })
   const prepared = encoded === undefined ? bare : HttpClientRequest.bodyText(bare, encoded, "application/json")
