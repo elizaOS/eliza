@@ -178,6 +178,9 @@ export function createMcpConnectionPolicy(options: McpConnectionPolicyOptions): 
       if (config.transport !== server.transport) {
         throw new McpRefused({ serverId: server.serverId, reason: "server transport does not match configured transport" })
       }
+      if (config.serverEpoch !== undefined && config.serverEpoch !== server.serverEpoch) {
+        throw new McpRefused({ serverId: server.serverId, reason: "server generation does not match configured generation" })
+      }
       if (config.transport === "StdioTransport") {
         if (!isAllowedStdioCommand(config.command, allowedCommands)) {
           throw new McpRefused({ serverId: server.serverId, reason: `stdio command "${config.command}" is not allowed` })

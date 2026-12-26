@@ -86,6 +86,7 @@ export class McpService extends Service {
   override capabilityDescription = "Connects to configured MCP servers, discovers advertised tools, and runs schema-validated tool calls."
 
   private readonly entries = new Map<string, ManagedServerEntry>()
+  private readonly epochHighWater = new Map<string, number>()
   private serversConfig: Record<string, McpServerConfig> = {}
   private policyOptions: Omit<McpConnectionPolicyOptions, "servers"> = {}
   private customPolicy: McpConnectionPolicy.Shape | undefined
@@ -120,7 +121,12 @@ export class McpService extends Service {
     }
     for (const [serverId, config] of Object.entries(this.serversConfig)) {
       const prior = this.entries.get(serverId)
-      const nextEpoch = prior === undefined ? (config.serverEpoch ?? 1) : prior.server.serverEpoch + 1
+      const seenEpoch = Math.max(prior?.server.serverEpoch ?? 0, this.epochHighWater.get(serverId) ?? 0)
+      const nextEpoch = prior === undefined ? Math.max(config.serverEpoch ?? 1, seenEpoch + 1) : prior.server.serverEpoch + 1
+      this.epochHighWater.set(serverId, nextEpoch)
+      // Record the generation this configuration answers for, so admission
+      // can refuse a stale snapshot captured before this reconfigure.
+      this.serversConfig[serverId] = { ...config, serverEpoch: nextEpoch }
       this.entries.set(serverId, {
         server: { serverId, serverEpoch: nextEpoch, transport: config.transport, enabled: config.enabled !== false },
         status: "disconnected",
@@ -197,6 +203,9 @@ export class McpService extends Service {
     const entry = this.entries.get(serverId)
     if (entry === undefined) return undefined
     entry.server = { ...entry.server, serverEpoch: entry.server.serverEpoch + 1 }
+    this.epochHighWater.set(serverId, entry.server.serverEpoch)
+    const configured = this.serversConfig[serverId]
+    if (configured !== undefined) this.serversConfig[serverId] = { ...configured, serverEpoch: entry.server.serverEpoch }
     entry.reconnectAttempts += 1
     entry.status = "disconnected"
     return this.connect(serverId)

@@ -1,0 +1,72 @@
+// spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport"
+import { assert, it } from "@effect/vitest"
+import { createMcpConnectionPolicy, McpRefused, McpService } from "../src/index.vibe"
+
+it.effect('Admission refuses a server snapshot from another generation than the configured one (spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport")', effect () => {
+  const policy = createMcpConnectionPolicy({
+    servers: {
+      peer: { transport: "HttpTransport", url: "https://mcp.example.com/v1", serverEpoch: 2 },
+      plain: { transport: "HttpTransport", url: "https://mcp.example.com/v1" },
+    },
+  })
+  effect function attempt(serverId: string, serverEpoch: number) {
+    return (effect {
+      const admitted = try policy.admit({ serverId, serverEpoch, transport: "HttpTransport", enabled: true })
+      return { admitted: admitted !== undefined, reason: "" }
+    }) catch (error) => ({ admitted: false, reason: error instanceof McpRefused ? error.reason : "unexpected" })
+  }
+
+  const stale = try attempt("peer", 1)
+  const future = try attempt("peer", 3)
+  const matching = try attempt("peer", 2)
+  const epochless = try attempt("plain", 7)
+  assert.strictEqual(stale.admitted, false)
+  assert.strictEqual(future.admitted, false)
+  assert.strictEqual(matching.admitted, true)
+  assert.strictEqual(epochless.admitted, true)
+})
+
+it.effect('Reconfiguring a server refuses snapshots captured before the reconfigure (spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport")', effect () => {
+  const service = McpService.create({
+    servers: { peer: { transport: "HttpTransport", url: "https://old.example.com/v1" } },
+  })
+  const before = service.getServers()[0]?.server
+  assert.strictEqual(before?.serverEpoch, 1)
+  service.configure({ peer: { transport: "HttpTransport", url: "https://new.example.com/v1" } })
+  const after = service.getServers()[0]?.server
+  assert.strictEqual(after?.serverEpoch, 2)
+  const policy = service.policy()
+  const staleOutcome = (effect {
+    try policy.admit(before ?? { serverId: "peer", serverEpoch: 1, transport: "HttpTransport" as const, enabled: true })
+    return "admitted"
+  }) catch (error) => error instanceof McpRefused ? "refused" : "unexpected"
+  const freshOutcome = (effect {
+    const admitted = try policy.admit(after ?? { serverId: "peer", serverEpoch: 2, transport: "HttpTransport" as const, enabled: true })
+    return admitted !== undefined && admitted.kind === "http" ? admitted.url.toString() : "missing"
+  }) catch () => "refused"
+  assert.strictEqual(try staleOutcome, "refused")
+  assert.strictEqual(try freshOutcome, "https://new.example.com/v1")
+})
+
+it.effect('Removing and re-adding a server never reuses its earlier generation (spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport")', effect () => {
+  const service = McpService.create({
+    servers: { peer: { transport: "HttpTransport", url: "https://old.example.com/v1" } },
+  })
+  const before = service.getServers()[0]?.server
+  assert.strictEqual(before?.serverEpoch, 1)
+  service.configure({})
+  service.configure({ peer: { transport: "HttpTransport", url: "https://new.example.com/v1" } })
+  const after = service.getServers()[0]?.server
+  assert.strictEqual(after?.serverEpoch, 2)
+  const policy = service.policy()
+  const staleOutcome = (effect {
+    try policy.admit(before ?? { serverId: "peer", serverEpoch: 1, transport: "HttpTransport" as const, enabled: true })
+    return "admitted"
+  }) catch (error) => error instanceof McpRefused ? "refused" : "unexpected"
+  const freshOutcome = (effect {
+    const admitted = try policy.admit(after ?? { serverId: "peer", serverEpoch: 2, transport: "HttpTransport" as const, enabled: true })
+    return admitted !== undefined && admitted.kind === "http" ? admitted.url.toString() : "missing"
+  }) catch () => "refused"
+  assert.strictEqual(try staleOutcome, "refused")
+  assert.strictEqual(try freshOutcome, "https://new.example.com/v1")
+})
