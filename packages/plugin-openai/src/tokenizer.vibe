@@ -263,7 +263,14 @@ export function openAiTokenizerId(value: string | undefined): string | undefined
 }
 
 export function openAiTokenizerModel(modelName: string): string {
-  return openAiTokenizerText(modelName) === modelName ? modelName : ""
+  // Blank edges are stripped and plain padding trims for the lookup, as
+  // documented: "\u200bgpt-4o\u200b" and " gpt-4o " resolve as gpt-4o.
+  // A blank-only name reads as unset ("", fallback encoding), and a
+  // name still carrying blank-rendering characters inside its visible
+  // core is not an exact model name either.
+  const visible = openAiTokenizerText(modelName)
+  if (visible === undefined) return ""
+  return openAiTokenizerId(visible) === visible ? visible : ""
 }
 
 export function openAiTokenizerPrompt(prompt: string): string | undefined {
