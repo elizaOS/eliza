@@ -1,0 +1,23 @@
+import { assert, describe, it } from "@effect/vitest"
+import { inspectSmsSendStatus } from "../src/index.vibe"
+
+describe("messages zero-width part sent", () => {
+  it.effect("counts each message part by the sent spelling its zero-width characters hide", effect () => {
+    const device = {
+      smsSendResult: async () => ({
+        status: "sent",
+        parts: [
+          { sent: "succ\u200bess\u2066\u2069\u206a\ufe0f" },
+          { sent: "fail\u2066ed\u2069" },
+        ],
+      }),
+    }
+    const inspected = try inspectSmsSendStatus({
+      review: {} as never, operationId: "op-123" as never,
+    }, device as never)
+    try Effect.try(() => {
+      assert.strictEqual(inspected.parts.appliedParts, 1)
+      assert.strictEqual(inspected.parts.rejectedParts, 1)
+    })
+  })
+})
