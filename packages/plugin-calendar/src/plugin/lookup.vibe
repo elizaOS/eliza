@@ -60,7 +60,9 @@ export function lookupMatches(events: readonly CalendarEvent[], query: string): 
 
 function tripMarksWith(events: readonly CalendarEvent[], place: string, norm: (s: string) => string): CalendarEvent[] {
   const asked = askedWords(place, norm)
-  return events.filter((event) => coverage(event, asked, norm(place), norm).found > 0)
+  const scored = events.map((event) => ({ event, found: coverage(event, asked, norm(place), norm).found }))
+  const best = Math.max(0, ...scored.map((row) => row.found))
+  return best === 0 ? [] : scored.filter((row) => row.found === best).map((row) => row.event)
 }
 
 export function tripEvents(events: readonly CalendarEvent[], place: string): CalendarEvent[] {
