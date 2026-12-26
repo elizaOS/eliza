@@ -7,7 +7,7 @@ const notAName: ReadonlySet<string> = new Set((
 
 function normalizedWords(text: string): string {
   return text.normalize("NFKC").toLowerCase()
-    .replace(/[’‘]/g, "'").replace(/'s(?![\p{L}\p{N}])/giu, "").replace(/[^\p{L}\p{N}']+/gu, " ").trim()
+    .replace(/[’‘]/g, "'").replace(/'s(?![\p{L}\p{N}])/giu, "").replace(/'(?![\p{L}\p{N}])/giu, "").replace(/[^\p{L}\p{N}']+/gu, " ").trim()
 }
 
 function namesSomeone(name: string): boolean {
