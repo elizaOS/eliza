@@ -1,0 +1,60 @@
+// spec/core/actionPlanning.md, "Story: Plan and execute tool calls"
+import { assert, describe, it } from "@effect/vitest"
+import { actionToJsonSchemaOrThrow } from "../src/actions/action-schema.vibe"
+import type { Action } from "../src/types/components.vibe"
+
+describe("actionToJsonSchema edge cases", () => {
+  it("falls back to defaultValue when default is explicitly undefined", () => {
+    const action = {
+      parameters: [
+        {
+          name: "mode",
+          description: "Execution mode",
+          schema: {
+            type: "string",
+            default: undefined,
+            defaultValue: "fast",
+          } as unknown as NonNullable<Action["parameters"]>[number]["schema"],
+        },
+      ],
+    }
+
+    const schema = actionToJsonSchemaOrThrow(action)
+    assert.strictEqual(schema.properties.mode?.default, "fast")
+  })
+
+  it("deduplicates required names and respects the latest definition when parameters repeat a name", () => {
+    const action = {
+      parameters: [
+        { name: "query", description: "Search query", required: true, schema: { type: "string" } },
+        { name: "query", description: "Search query override", required: true, schema: { type: "string" } },
+        { name: "limit", description: "Max results", required: true, schema: { type: "integer" } },
+        { name: "limit", description: "Optional max results", required: false, schema: { type: "integer" } },
+        {
+          name: "scope",
+          description: "Schema-required param",
+          schema: { type: "string", required: true } as unknown as NonNullable<Action["parameters"]>[number]["schema"],
+        },
+      ],
+    }
+
+    const schema = actionToJsonSchemaOrThrow(action)
+    assert.deepStrictEqual(schema.required, ["query", "scope"])
+  })
+
+  it("skips non-serializable or undefined entries in parameter examples without throwing", () => {
+    const action = {
+      parameters: [
+        {
+          name: "filter",
+          description: "Filter expression",
+          examples: [undefined, "active", () => "skip", 42] as unknown as NonNullable<Action["parameters"]>[number]["examples"],
+          schema: { type: "string" },
+        },
+      ],
+    }
+
+    const schema = actionToJsonSchemaOrThrow(action)
+    assert.strictEqual(schema.properties.filter?.description, "Filter expression (e.g. active, 42)")
+  })
+})

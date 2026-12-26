@@ -144,11 +144,11 @@ function isSchemaRequired(schema: ActionParameterSchema): boolean {
 }
 
 function getSchemaDefault(schema: ActionParameterSchema): unknown {
-  if ("default" in schema) {
+  if ("default" in schema && schema.default !== undefined) {
     return schema.default
   }
   const raw = schema as RawActionParameterSchema
-  if ("defaultValue" in raw) {
+  if ("defaultValue" in raw && raw.defaultValue !== undefined) {
     return raw.defaultValue
   }
   return undefined
@@ -292,14 +292,21 @@ function appendParameterExamples(
     return description
   }
   const parts = examples
-    .map((example) =>
-      typeof example === "string"
+    .map((example) => {
+      if (
+        typeof example === "string"
         || typeof example === "number"
         || typeof example === "boolean"
-        ? String(example)
-        : JSON.stringify(example)
-    )
-    .filter((entry) => entry.length > 0)
+      ) {
+        return String(example)
+      }
+      try {
+        return JSON.stringify(example)
+      } catch {
+        return undefined
+      }
+    })
+    .filter((entry): entry is string => typeof entry === "string" && entry.length > 0)
   if (parts.length === 0) {
     return description
   }
@@ -312,7 +319,7 @@ effect function actionParametersToJsonSchema(
   options: { allowAdditionalProperties?: boolean } = {},
 ): ActionParametersJsonSchema!SchemaFailure {
   const properties: Record<string, JsonSchema> = {}
-  const required: string[] = []
+  const requiredSet = new Set<string>()
 
   for (const parameter of parameters) {
     properties[parameter.name] = try actionParameterSchemaToJsonSchema(
@@ -326,15 +333,20 @@ effect function actionParametersToJsonSchema(
         enumValues: readEnumValues(parameter),
       },
     )
-    if (parameter.required) {
-      required.push(parameter.name)
+    const isRequired = parameter.required !== undefined
+      ? Boolean(parameter.required)
+      : isSchemaRequired(parameter.schema)
+    if (isRequired) {
+      requiredSet.add(parameter.name)
+    } else {
+      requiredSet.delete(parameter.name)
     }
   }
 
   return {
     type: "object",
     properties,
-    required,
+    required: [...requiredSet],
     additionalProperties: options.allowAdditionalProperties === true,
   }
 }
