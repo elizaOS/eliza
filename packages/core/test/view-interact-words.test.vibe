@@ -1,0 +1,149 @@
+// spec/core/views.md, "Completion requires matching request renderer installation and view identities"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  AGENT_SURFACE_CAPABILITY_IDS,
+  parseViewInteractionClientId,
+  READ_ONLY_VIEW_CAPABILITY_IDS,
+  readViewInteractionClientId,
+  STANDARD_CAPABILITIES,
+} from "../src/views/view-interact-protocol.vibe"
+
+const asMessage = (value: unknown) => value as never
+
+describe("view interact words", () => {
+  it("reads clean client ids exactly as before", () => {
+    assert.strictEqual(parseViewInteractionClientId("client-1"), "client-1")
+    assert.strictEqual(parseViewInteractionClientId("a.b_c-2"), "a.b_c-2")
+    assert.strictEqual(parseViewInteractionClientId("A"), "A")
+    assert.strictEqual(
+      readViewInteractionClientId({
+        content: { metadata: { viewClientId: "client-1" } },
+      }),
+      "client-1",
+    )
+    assert.strictEqual(
+      readViewInteractionClientId({ content: "hello" }),
+      undefined,
+    )
+    assert.strictEqual(readViewInteractionClientId({ content: null }), undefined)
+  })
+
+  it("keeps the shipped grammar without trimming", () => {
+    assert.strictEqual(parseViewInteractionClientId(" client-1 "), undefined)
+    assert.strictEqual(parseViewInteractionClientId("client:1"), undefined)
+    assert.strictEqual(parseViewInteractionClientId(""), undefined)
+    assert.strictEqual(parseViewInteractionClientId("a".repeat(129)), undefined)
+    assert.strictEqual(parseViewInteractionClientId(42), undefined)
+    assert.strictEqual(
+      parseViewInteractionClientId({ toString: () => "client-1" }),
+      undefined,
+    )
+  })
+
+  it("names no client by separators alone", () => {
+    assert.strictEqual(parseViewInteractionClientId("..."), undefined)
+    assert.strictEqual(parseViewInteractionClientId("---"), undefined)
+    assert.strictEqual(parseViewInteractionClientId("._-"), undefined)
+    assert.strictEqual(parseViewInteractionClientId(".a."), ".a.")
+  })
+
+  it("reads the id from own data fields on plain records only", () => {
+    assert.strictEqual(
+      readViewInteractionClientId(
+        asMessage(
+          Object.create({
+            content: { metadata: { viewClientId: "client-1" } },
+          }),
+        ),
+      ),
+      undefined,
+    )
+    assert.strictEqual(
+      readViewInteractionClientId({
+        content: Object.create({ metadata: { viewClientId: "client-1" } }),
+      }),
+      undefined,
+    )
+    assert.strictEqual(
+      readViewInteractionClientId({
+        content: {
+          metadata: Object.create({ viewClientId: "client-1" }),
+        },
+      }),
+      undefined,
+    )
+    assert.strictEqual(
+      readViewInteractionClientId({
+        content: {
+          metadata: {
+            get viewClientId() {
+              return "client-1"
+            },
+          },
+        },
+      }),
+      undefined,
+    )
+    const dated = new Date() as Date & { metadata?: unknown }
+    dated.metadata = { viewClientId: "client-1" }
+    assert.strictEqual(
+      readViewInteractionClientId({ content: dated }),
+      undefined,
+    )
+    const nullProto = Object.create(null) as Record<string, unknown>
+    nullProto.metadata = { viewClientId: "client-1" }
+    assert.strictEqual(
+      readViewInteractionClientId({ content: nullProto }),
+      "client-1",
+    )
+  })
+
+  it("names no client instead of crashing on unreadable messages", () => {
+    assert.strictEqual(readViewInteractionClientId(asMessage(null)), undefined)
+    assert.strictEqual(
+      readViewInteractionClientId(
+        asMessage({
+          get content() {
+            throw new Error("boom")
+          },
+        }),
+      ),
+      undefined,
+    )
+    assert.strictEqual(
+      readViewInteractionClientId({
+        content: {
+          get metadata() {
+            throw new Error("boom")
+          },
+        },
+      }),
+      undefined,
+    )
+  })
+
+  it("keeps capability id words exact and unwidenable", () => {
+    assert.strictEqual(STANDARD_CAPABILITIES.GET_STATE, "get-state")
+    assert.strictEqual(READ_ONLY_VIEW_CAPABILITY_IDS.has("get-state"), true)
+    assert.strictEqual(READ_ONLY_VIEW_CAPABILITY_IDS.has("get-text"), true)
+    assert.strictEqual(
+      READ_ONLY_VIEW_CAPABILITY_IDS.has("click-element"),
+      false,
+    )
+    assert.strictEqual(AGENT_SURFACE_CAPABILITY_IDS.has("agent-click"), true)
+    assert.strictEqual(AGENT_SURFACE_CAPABILITY_IDS.size, 9)
+    const widen = READ_ONLY_VIEW_CAPABILITY_IDS as Set<string>
+    widen.add("click-element")
+    assert.strictEqual(
+      READ_ONLY_VIEW_CAPABILITY_IDS.has("click-element"),
+      false,
+    )
+    const shrink = AGENT_SURFACE_CAPABILITY_IDS as Set<string>
+    shrink.delete("agent-click")
+    shrink.clear()
+    assert.strictEqual(AGENT_SURFACE_CAPABILITY_IDS.has("agent-click"), true)
+    assert.strictEqual(AGENT_SURFACE_CAPABILITY_IDS.size, 9)
+    assert.strictEqual(Object.isFrozen(STANDARD_CAPABILITIES), true)
+    assert.strictEqual(Object.isFrozen(READ_ONLY_VIEW_CAPABILITY_IDS), true)
+  })
+})
