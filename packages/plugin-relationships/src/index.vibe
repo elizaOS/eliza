@@ -24,6 +24,7 @@ import {
   type GraphIdentity,
   type RelationshipGraph,
 } from "../gen/relationships.effect.vibe"
+import { readIdentifierWord, readPaddedIdentifierWord } from "./identifier-words.vibe"
 
 export error RelationshipStoreFailure { reason: string }
 export error InvalidEntityMerge { tenant: string; targetId: string }
@@ -143,29 +144,38 @@ export function makeDatabaseGraphStoreLayer(adapter: GraphCacheAdapter, cacheKey
 }
 
 export effect function resolveIdentity(tenant: string, source: string, identity: string) {
-  if (tenant === "" || source === "" || identity === "") return undefined
+  if (readIdentifierWord(tenant) === undefined || readIdentifierWord(source) === undefined || readIdentifierWord(identity) === undefined) return undefined
   const graph = try (try GraphStore).snapshot(tenant)
   const matching = findIdentity(graph.identities, tenant, source, identity)
   return matching.length === 1 ? matching[0] : undefined
 }
 
 export effect function readRelationships(tenant: string) {
-  if (tenant === "") return []
+  if (readIdentifierWord(tenant) === undefined) return []
   const graph = try (try GraphStore).snapshot(tenant)
   return graphFor(graph.edges, graph.entities, tenant)
 }
 
 export effect function addGraphEntity(space: string, entityId: string, entityName: string) {
+  if (readIdentifierWord(space) === undefined || readIdentifierWord(entityId) === undefined) {
+    throw new RelationshipStoreFailure({ reason: "Graph entity identifiers must be exact identifier words." })
+  }
   const store = try GraphStore
   return try store.mutate({ type: "addEntity", space, entityId, entityName })
 }
 
 export effect function addGraphRelationship(edge: GraphEdge) {
+  if (readIdentifierWord(edge.edgeSpace) === undefined || readIdentifierWord(edge.fromId) === undefined || readIdentifierWord(edge.toId) === undefined) {
+    throw new RelationshipStoreFailure({ reason: "Graph relationship identifiers must be exact identifier words." })
+  }
   const store = try GraphStore
   return try store.mutate({ type: "addRelationship", edge })
 }
 
 export effect function recordGraphIdentity(claim: GraphIdentity) {
+  if (readIdentifierWord(claim.tenant) === undefined || readIdentifierWord(claim.entity) === undefined || readIdentifierWord(claim.identitySource) === undefined || readIdentifierWord(claim.identityValue) === undefined) {
+    throw new RelationshipStoreFailure({ reason: "Graph identity identifiers must be exact identifier words." })
+  }
   const store = try GraphStore
   return try store.mutate({ type: "recordIdentity", claim })
 }
@@ -174,6 +184,7 @@ export effect function mergeEntities(tenant: string, targetId: string, sourceIds
   const store = try GraphStore
   const graph = try store.snapshot(tenant)
   const sources = [...new Set(sourceIds)]
+  if (readIdentifierWord(tenant) === undefined || readIdentifierWord(targetId) === undefined || sources.some((sourceId) => readIdentifierWord(sourceId) === undefined)) throw new InvalidEntityMerge({ tenant, targetId })
   if (!mayMergeEntities(graph.entities, tenant, targetId, sources)) throw new InvalidEntityMerge({ tenant, targetId })
   const cleaned = cleanMergedEdges(graph.edges, tenant, targetId, sources)
   return try store.merge(tenant, graph.revision, targetId, sources, cleaned)
@@ -254,7 +265,7 @@ function getService(runtime: IAgentRuntime): RelationshipsService | undefined {
 
 function tenantOf(runtime: IAgentRuntime): string {
   const configured = runtime.getSetting?.("ELIZA_TENANT_ID")
-  return typeof configured === "string" && configured.trim() !== "" ? configured.trim() : runtime.agentId
+  return readPaddedIdentifierWord(configured) ?? runtime.agentId
 }
 
 async function withTenantGraph<R>(
@@ -314,8 +325,9 @@ export const relationshipsAction = defineAction(relationshipsActionInstance, {
     ListRelationships: (input, tools) =>
       withTenantGraph(tools.runtime, async (service, tenant) => {
         const edges = await service.listRelationships(tenant)
-        const filterId = input.entityId.tag === "SomeText" ? input.entityId.given.trim() : ""
-        const filtered = filterId === "" ? edges : edges.filter((e) => e.fromId === filterId || e.toId === filterId)
+        const filterId = input.entityId.tag === "SomeText" ? readPaddedIdentifierWord(input.entityId.given) : undefined
+        const blankFilter = input.entityId.tag !== "SomeText" || /^[ \t]*$/.test(input.entityId.given)
+        const filtered = blankFilter ? edges : filterId === undefined ? [] : edges.filter((e) => e.fromId === filterId || e.toId === filterId)
         const lines = filtered.map((e) => `- ${e.fromId} -[${e.relation}]-> ${e.toId}`)
         return {
           filed: [] as const,

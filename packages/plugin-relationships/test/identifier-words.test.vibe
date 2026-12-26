@@ -1,0 +1,33 @@
+// spec/relationships/index.md, "Identity evidence is scoped by tenant and namespace before it can resolve a person"; spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges"
+import { assert, describe, it } from "@effect/vitest"
+import { readIdentifierWord, readPaddedIdentifierWord } from "../src/identifier-words.vibe"
+
+describe("relationships identifier words", () => {
+  it("reads shipped tenant, entity and identity identifiers exactly, case preserved", () => {
+    assert.strictEqual(readIdentifierWord("workspace-1"), "workspace-1")
+    assert.strictEqual(readIdentifierWord("owner"), "owner")
+    assert.strictEqual(readIdentifierWord("Ada"), "Ada")
+    assert.strictEqual(readIdentifierWord("ada@example.com"), "ada@example.com")
+    assert.strictEqual(readIdentifierWord("email"), "email")
+    assert.strictEqual(readIdentifierWord("00000000-0000-0000-0000-000000000301"), "00000000-0000-0000-0000-000000000301")
+  })
+
+  it("keeps the ASCII space/tab padding config and filter readings already accepted", () => {
+    assert.strictEqual(readPaddedIdentifierWord(" workspace-1 "), "workspace-1")
+    assert.strictEqual(readPaddedIdentifierWord("\te1\t"), "e1")
+    assert.strictEqual(readPaddedIdentifierWord("owner"), "owner")
+  })
+
+  it("refuses respelled identifiers instead of cleaning them into another tenant or entity", () => {
+    for (const value of ["\u00a0owner", "owner\ufeff", "\u2003workspace-1", "workspace-1\u3000", "ada\u200b", "ada\u202e", "a\u0085da", "a\u0001da", " owner", "owner ", "\towner", "", " ", "\u00a0"]) {
+      assert.strictEqual(readIdentifierWord(value), undefined, JSON.stringify(value))
+    }
+    for (const value of ["\u00a0owner", "owner\ufeff", "\u2003workspace-1", "ada\u200b", "a\u0085da", "", " ", "\u00a0"]) {
+      assert.strictEqual(readPaddedIdentifierWord(value), undefined, JSON.stringify(value))
+    }
+    assert.strictEqual(readIdentifierWord(42), undefined)
+    assert.strictEqual(readIdentifierWord(null), undefined)
+    assert.strictEqual(readPaddedIdentifierWord(undefined), undefined)
+    assert.strictEqual(readPaddedIdentifierWord(42), undefined)
+  })
+})
