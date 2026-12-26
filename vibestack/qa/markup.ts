@@ -105,7 +105,7 @@ function jsxBindings(file: string, text: string, result: StoryMarkup) {
     const attrs = new Map<string, TS.Node>();
     props(tag.attributes, attrs);
     const flag = attrs.get("hidden");
-    if (flag && (ts.isJsxAttribute(flag) || literal(flag))) return true;
+    if (flag && (ts.isJsxAttribute(flag) || literal(flag) || literal(flag) === "")) return true;
     const type = literal(attrs.get("type"));
     if (name === "input" && typeof type === "string" && type.toLowerCase() === "hidden") return true;
     const style = new Map<string, TS.Node>();

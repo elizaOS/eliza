@@ -893,6 +893,7 @@ describe("qa CLI commands", () => {
     for (const inert of [
       "<input type={'hidden'} data-story='" + id + "' data-quint='canCreate' />",
       "<div hidden={true}>" + html + "</div>",
+      '<div hidden="">' + html + "</div>",
       "false && " + html,
       "(false as const) && " + html,
       "!true && " + html,
