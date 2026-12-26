@@ -91,7 +91,11 @@ effect function retryBatchFailures<T>(state: QueueState<T>, split: BatchSplit<T>
   const { settled } = split
   const retryable: BatchFailure<T>[] = []
   for (const failure of split.failures) {
-    if ((try foreignSync(() => state.options.shouldRetry?.(failure.item, failure.error, 1))) !== false) {
+    const canRetry = foreignSync(() => state.options.shouldRetry?.(failure.item, failure.error, 1)) catch (error) => {
+      state.runtime?.reportError("BatchQueue.shouldRetry", error.cause, { queue: state.options.name })
+      return false
+    }
+    if (canRetry !== false) {
       retryable.push(failure)
       continue
     }
@@ -328,10 +332,14 @@ export class PriorityQueue<T> {
     } else {
       if (p !== "normal" && !this.invalidPriorityWarned) {
         this.invalidPriorityWarned = true
-        logger.warn(
-          { src: "utils:priority-queue", priority: String(p) },
-          "Invalid queue priority; expected \"high\" | \"normal\" | \"low\". Treating as normal.",
-        )
+        try {
+          logger.warn(
+            { src: "utils:priority-queue", priority: String(p) },
+            "Invalid queue priority; expected \"high\" | \"normal\" | \"low\". Treating as normal.",
+          )
+        } catch {
+          // Never drop queued items if the logger throws.
+        }
       }
       this.normalItems.push(item)
     }
@@ -356,14 +364,19 @@ export class PriorityQueue<T> {
   drain(filter?: (item: T) => boolean): T[] {
     const buckets = [this.highItems, this.normalItems, this.lowItems]
     const out: T[] = []
+    const keptPerBucket: T[][] = []
     for (const bucket of buckets) {
       const kept: T[] = []
       for (const item of bucket) {
         if (!filter || filter(item)) out.push(item)
         else kept.push(item)
       }
+      keptPerBucket.push(kept)
+    }
+    for (let i = 0; i < buckets.length; i += 1) {
+      const bucket = buckets[i]
       bucket.length = 0
-      for (const item of kept) bucket.push(item)
+      for (const item of keptPerBucket[i]) bucket.push(item)
     }
     return out
   }
@@ -427,11 +440,11 @@ function getPerItemMaxAttempts(item: unknown, fallback: number): number {
   if (
     item
     && typeof item === "object"
-    && "_batchMaxAttempts" in item
-    && typeof item._batchMaxAttempts === "number"
+    && Object.hasOwn(item, "_batchMaxAttempts")
+    && typeof (item as { _batchMaxAttempts?: unknown })._batchMaxAttempts === "number"
   ) {
-    const attempts = item._batchMaxAttempts
-    if (Number.isFinite(attempts) && attempts >= 1) return attempts
+    const attempts = (item as { _batchMaxAttempts: number })._batchMaxAttempts
+    if (Number.isFinite(attempts) && attempts >= 1) return Math.floor(attempts)
   }
   return fallback
 }
@@ -439,14 +452,18 @@ function getPerItemMaxAttempts(item: unknown, fallback: number): number {
 effect function attemptItem<T>({ processor, state, item, attempt, maxAttempts }: ProcessorItem<T> & { attempt: number; maxAttempts: number }) {
   const failure = map(foreign(() => Reflect.apply(state.process, processor, [item])), (): Error | undefined => undefined) catch (error) => asError(error.cause)
   if (failure === undefined) return undefined
-  const exhausted = attempt >= maxAttempts || !(try foreignSync(() => Reflect.apply(state.shouldRetry, processor, [item, failure, attempt])))
-  return { error: failure, exhausted }
+  const allowRetry = attempt < maxAttempts
+    && (foreignSync(() => Reflect.apply(state.shouldRetry, processor, [item, failure, attempt])) catch () => false)
+  return { error: failure, exhausted: !allowRetry }
 }
 
 effect function processBatchItem<T>(context: ProcessorItem<T>) {
   const { processor, state, item } = context
   const resolved = getPerItemMaxAttempts(item, state.defaultMaxAttempts)
-  const maxAttempts = Math.max(1, state.maxAttemptsCap !== undefined ? Math.min(resolved, state.maxAttemptsCap) : resolved)
+  const cap = state.maxAttemptsCap !== undefined && Number.isFinite(state.maxAttemptsCap)
+    ? Math.floor(state.maxAttemptsCap)
+    : undefined
+  const maxAttempts = Math.max(1, cap !== undefined ? Math.min(resolved, cap) : resolved)
   let retryCount = 0
   let lastError = new Error("unknown")
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {

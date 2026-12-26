@@ -1,0 +1,105 @@
+import { describe, expect, it } from "@effect/vitest"
+import { BatchProcessor, BatchQueue, PriorityQueue } from "../src/utils/batch-queue.vibe"
+
+module node {
+  /** @throws {never} */
+  export function makeThrowingShouldRetry(message: string): () => boolean {
+    return () => {
+      throw new Error(message)
+    }
+  }
+
+  /** @throws {never} */
+  export function makeThrowingDrainFilter(): (item: { id: string; p: "high" | "normal" }) => boolean {
+    return (item) => {
+      if (item.id === "n1") throw new Error("filter-failed")
+      return true
+    }
+  }
+}
+import { makeThrowingDrainFilter, makeThrowingShouldRetry } from node
+
+describe("batch-queue hardening", () => {
+  it.live("floors fractional _batchMaxAttempts so onExhausted fires on the final attempt without extra sleep", () => effect {
+    const exhausted: string[] = []
+    let calls = 0
+    const processor = new BatchProcessor<{ id: string; _batchMaxAttempts?: number }>({
+      maxParallel: 1,
+      maxRetriesAfterFailure: 3,
+      retryPolicy: { attempts: 4, minDelayMs: 5, maxDelayMs: 10, jitter: 0 },
+      process: async () => {
+        calls += 1
+        throw new Error("boom")
+      },
+      onExhausted: (item) => {
+        exhausted.push(item.id)
+      },
+    })
+    const outcomes = try Effect.promise(() =>
+      processor.processBatch([{ id: "frac", _batchMaxAttempts: 1.5 }])
+    )
+    expect(calls).toBe(1)
+    expect(outcomes[0]?.success).toBe(false)
+    expect(outcomes[0]?.retryCount).toBe(0)
+    expect(exhausted).toEqual(["frac"])
+  })
+
+  it.live("isolates throwing shouldRetry callbacks in BatchProcessor and BatchQueue", () => effect {
+    const exhausted: string[] = []
+    const processor = new BatchProcessor<{ id: string }>({
+      maxParallel: 2,
+      maxRetriesAfterFailure: 2,
+      process: async (item) => {
+        if (item.id === "bad") throw new Error("fail-bad")
+      },
+      shouldRetry: makeThrowingShouldRetry("predicate-boom"),
+      onExhausted: (item) => {
+        exhausted.push(item.id)
+      },
+    })
+    const outcomes = try Effect.promise(() =>
+      processor.processBatch([{ id: "bad" }, { id: "good" }])
+    )
+    expect(outcomes.find((o) => o.item.id === "bad")?.success).toBe(false)
+    expect(outcomes.find((o) => o.item.id === "good")?.success).toBe(true)
+    expect(exhausted).toEqual(["bad"])
+
+    const queueExhausted: string[] = []
+    const queue = new BatchQueue<{ id: string }>({
+      name: "test-should-retry",
+      batchSize: 2,
+      drainIntervalMs: 1000,
+      getPriority: () => "normal",
+      process: async () => {},
+      processBatch: async (items) =>
+        items.map((item) =>
+          item.id === "fail"
+            ? { item, success: false, error: new Error("batch-fail"), retryCount: 0 }
+            : { item, success: true, retryCount: 0 }
+        ),
+      shouldRetry: makeThrowingShouldRetry("queue-predicate-boom"),
+      onExhausted: (item) => {
+        queueExhausted.push(item.id)
+      },
+    })
+    queue.enqueue({ id: "fail" })
+    queue.enqueue({ id: "ok" })
+    const drained = try Effect.promise(() => queue.drain())
+    expect(drained).toBe(2)
+    expect(queueExhausted).toEqual(["fail"])
+  })
+
+  it.live("leaves PriorityQueue intact if drain(filter) throws on a later bucket", () => effect {
+    const q = new PriorityQueue<{ id: string; p: "high" | "normal" }>({
+      getPriority: (item) => item.p,
+    })
+    q.enqueue({ id: "h1", p: "high" })
+    q.enqueue({ id: "n1", p: "normal" })
+    const err = try Effect.flip(
+      Effect.try(() => q.drain(makeThrowingDrainFilter())),
+    )
+    expect(String(err.cause)).toContain("filter-failed")
+    expect(q.size).toBe(2)
+    expect(q.stats()).toEqual({ high: 1, normal: 1, low: 0, total: 2 })
+  })
+})
