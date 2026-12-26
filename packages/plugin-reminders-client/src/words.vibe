@@ -1,0 +1,82 @@
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/recurrence.md, "Story: Repeat reminders cleanly across months and leap years"; spec/reminders/app.md, "Story: Organize reminders across smart views and custom lists"
+const reminderWords: ReadonlyMap<string, string> = new Map([
+  ["create_item", "createItem"],
+  ["createitem", "createItem"],
+  ["updateitem", "updateItem"],
+  ["update_item", "updateItem"],
+  ["complete_item", "completeItem"],
+  ["completeitem", "completeItem"],
+  ["reopen_item", "reopenItem"],
+  ["reopenitem", "reopenItem"],
+  ["snoozeitem", "snoozeItem"],
+  ["snooze_item", "snoozeItem"],
+  ["restore_item", "restoreItem"],
+  ["restoreitem", "restoreItem"],
+  ["delete_item", "deleteItem"],
+  ["deleteitem", "deleteItem"],
+  ["createlist", "createList"],
+  ["create_list", "createList"],
+  ["updatelist", "updateList"],
+  ["update_list", "updateList"],
+  ["delete_list", "deleteList"],
+  ["deletelist", "deleteList"],
+  ["reassign", "reassign"],
+  ["cascade", "cascade"],
+  ["accent", "accent"],
+  ["blue", "blue"],
+  ["green", "green"],
+  ["amber", "amber"],
+  ["rose", "rose"],
+  ["violet", "violet"],
+  ["list", "list"],
+  ["home", "home"],
+  ["work", "work"],
+  ["shopping", "shopping"],
+  ["heart", "heart"],
+  ["star", "star"],
+  ["bookmark", "bookmark"],
+  ["bolt", "bolt"],
+  ["none", "none"],
+  ["daily", "daily"],
+  ["weekdays", "weekdays"],
+  ["weekly", "weekly"],
+  ["monthly", "monthly"],
+  ["yearly", "yearly"],
+  ["low", "low"],
+  ["medium", "medium"],
+  ["high", "high"],
+])
+
+const reminderWordKeys: ReadonlySet<string> = new Set([
+  "kind",
+  "removal",
+  "color",
+  "icon",
+  "recurrence",
+  "priority",
+])
+
+export function readReminderWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return reminderWords.get(folded) ?? trimmed
+}
+
+export function readReminderWords(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => readReminderWords(item))
+  if (typeof value !== "object" || value === null) return value
+  const read: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(value)) {
+    read[key] = reminderWordKeys.has(key) && typeof item === "string"
+      ? readReminderWord(item)
+      : readReminderWords(item)
+  }
+  return read
+}

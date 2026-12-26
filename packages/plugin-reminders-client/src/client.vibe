@@ -2,6 +2,7 @@
 import { HttpClient, type HttpClientRequest } from "effect/http"
 import { decodeReminderItemAnswer, decodeReminderListAnswer, decodeRemindersRefusal, decodeRemindersSnapshot, readRemindersRequest, reminderWriteRequest, type ReminderWrite } from "./requests.vibe"
 import type { ReminderItem, ReminderList, RemindersSnapshot } from "./wire.schema.vibe"
+import { readReminderWords } from "./words.vibe"
 
 export error RemindersUnanswered { cause: unknown }
 
@@ -38,7 +39,8 @@ export effect function readReminders(): RemindersSnapshot!RemindersUnanswered!Ht
   return try Effect.mapError(decodeRemindersSnapshot(answer.body), unanswered)
 }
 
-export effect function writeReminder(write: ReminderWrite, key: string): ReminderWriteOutcome!RemindersUnanswered!HttpClient.HttpClient {
+export effect function writeReminder(rawWrite: ReminderWrite, key: string): ReminderWriteOutcome!RemindersUnanswered!HttpClient.HttpClient {
+  const write = readReminderWords(rawWrite) as ReminderWrite
   const answer = try sent(reminderWriteRequest(write, key))
   if (answer.status < 200 || answer.status >= 300) {
     const refusal = decodeRemindersRefusal(answer.body)
