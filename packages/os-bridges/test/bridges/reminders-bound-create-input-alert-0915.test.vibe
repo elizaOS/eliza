@@ -1,0 +1,28 @@
+// spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"
+import { assert, it } from "@effect/vitest"
+import { remindersClient } from "../../src/bridges/reminders.vibe"
+import type { AndroidReminderBoundOperation, AndroidRemindersPlugin } from "../../src/bridges/definitions/reminders.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+const target = { sourceId: "s-1", sourceRevision: "sr-1", reminderId: "r-1", occurrenceId: "o-1", revision: "rev-1" }
+const receipt = { status: "succeeded", result: { version: 1, sourceId: "s-1", reminderId: "r-1", occurrenceId: "o-1", revision: "rev-1", status: "scheduled", at: 1_700_000_000_000, kind: "reminder_create", fields: { title: "Tea", body: "", schedule: { at: 1_700_000_000_000, dueAt: 1_700_000_000_000, alertMinutes: 10, recurrence: null } } } }
+const bound = (operation: unknown): AndroidReminderBoundOperation => ({ operationId: "op-1", bindingHash: "hash-1", operation }) as unknown as AndroidReminderBoundOperation
+
+it.live("no bound reminder creation runs naming an alert offset but no due moment", () => effect {
+  const asked: string[] = []
+  const plugin = {
+    operateReminder: async () => { asked.push("operate"); return receipt },
+    reminderOperationReceipt: async () => { asked.push("receipt"); return receipt },
+  } as unknown as AndroidRemindersPlugin
+  const reminders = remindersClient({ plugin })
+
+  for (const operation of [{ type: "reminder_create", fields: { title: "Tea", body: "", schedule: { at: 1_700_000_000_000, alertMinutes: 10, recurrence: null } } }, { type: "reminder_create", fields: { title: "Tea", body: "", schedule: { at: 1_700_000_000_000, alertMinutes: null, recurrence: null } } }]) {
+    assert.strictEqual(try promise(() => failureOf(reminders.operate(bound(operation)))), "MalformedReply")
+    assert.strictEqual(try promise(() => failureOf(reminders.operationReceipt(bound(operation)))), "MalformedReply")
+  }
+  assert.deepStrictEqual(asked, [])
+
+  for (const operation of [{ type: "reminder_create", fields: { title: "Tea", body: "", schedule: { at: 1_700_000_000_000, dueAt: 1_700_000_000_000, alertMinutes: 10, recurrence: null } } }, { type: "reminder_create", fields: { title: "Tea", body: "", schedule: { at: 1_700_000_000_000, dueAt: 1_700_000_000_000, alertMinutes: null, recurrence: null } } }, { type: "reminder_read_selected", target }]) {
+    assert.strictEqual((try promise(() => reminders.operate(bound(operation)))).status, "succeeded")
+  }
+})
