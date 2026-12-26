@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { extensionForMime, getFileExtension } from "../src/media/mime.vibe"
+
+it("A file extension reads past its padding", () => {
+  assert.strictEqual(getFileExtension("photo.JPG "), ".jpg")
+  assert.strictEqual(getFileExtension("photo.png"), ".png")
+  assert.strictEqual(extensionForMime("image/png"), ".png")
+})
