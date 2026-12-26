@@ -172,20 +172,21 @@ export effect function openManagedGatewaySession(options: GatewayConnectOptions,
   const pending = try connectGatewayEndpoint(endpointId)
   const gateway = try Machine
   const connected = try acquireRelease(
-    nativeReply("Gateway", "connect", ConnectedSchema, () => port.connect(options)),
+    nativeReply("Gateway", "connect", ConnectedSchema, () => port.connect({ ...options, url: endpointId })),
     (opened) => effect {
-      const sessionId = opened.sessionId
-      if (opened.connected && sessionId !== undefined && sessionId !== "") {
+      const sessionId = opened.sessionId?.trim() ?? ""
+      if (opened.connected) {
         const current = nativeReply("Gateway", "getConnectionInfo", ConnectionInfoSchema, () => port.getConnectionInfo()) catch () => undefined
-        if (current?.sessionId === sessionId && current.url === options.url) {
+        if (current?.url?.trim() === endpointId &&
+            (sessionId === "" || current.sessionId?.trim() === sessionId)) {
           nativeCall("Gateway", "disconnect", () => port.disconnect()) catch () => undefined
         }
       }
       gateway.send({ type: "disconnectGateway" }) catch () => undefined
     },
   )
-  const connection = connected.sessionId
-  if (!connected.connected || connection === undefined || connection === "") throw new GatewaySessionRefused()
+  const connection = connected.sessionId?.trim() ?? ""
+  if (!connected.connected || connection === "") throw new GatewaySessionRefused()
   const active: GatewayConnection = try confirmGatewayHandshake(endpointId, pending.connectionGeneration, true)
   return {
     sessionId: connection,
@@ -193,12 +194,12 @@ export effect function openManagedGatewaySession(options: GatewayConnectOptions,
     effect send(request: GatewaySendOptions) {
       const state = try gateway.get()
       const current = try nativeReply("Gateway", "getConnectionInfo", ConnectionInfoSchema, () => port.getConnectionInfo())
-      if (current.sessionId !== connection || current.url === null ||
+      if (current.sessionId?.trim() !== connection || current.url === null ||
           !mayRouteGatewayRpc(state, current.url.trim(), active.connectionGeneration)) throw new GatewaySessionRefused()
       const reply = try nativeReply("Gateway", "send", ReplySchema, () => port.send(request))
       const after = try nativeReply("Gateway", "getConnectionInfo", ConnectionInfoSchema, () => port.getConnectionInfo())
       const afterState = try gateway.get()
-      if (after.sessionId !== connection || after.url !== current.url ||
+      if (after.sessionId?.trim() !== connection || after.url?.trim() !== current.url.trim() ||
           !mayRouteGatewayRpc(afterState, current.url.trim(), active.connectionGeneration)) throw new GatewaySessionRefused()
       return reply
     },
