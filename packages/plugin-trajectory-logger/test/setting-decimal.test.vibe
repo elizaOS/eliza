@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import type { IAgentRuntime } from "@elizaos/core"
+import { TrajectoryLoggerService } from "../src/index.vibe"
+
+const runtimeWith = (settings: Record<string, unknown>) =>
+  ({ getSetting: (key: string) => settings[key] ?? null }) as unknown as IAgentRuntime
+
+it.effect("trajectory buffers are sized only as the decimal setting states, never by a hex or boolean spelling", effect () => {
+  const hex = try Effect.tryPromise(() => TrajectoryLoggerService.start(runtimeWith({ TRAJECTORY_MAX_ACTIVE: "0x20", TRAJECTORY_MAX_COMPLETED: "1e2" })))
+  assert.strictEqual(hex.getBufferState().maxActive, 16)
+  assert.strictEqual(hex.getBufferState().maxCompleted, 64)
+  const bool = try Effect.tryPromise(() => TrajectoryLoggerService.start(runtimeWith({ TRAJECTORY_MAX_ACTIVE: true })))
+  assert.strictEqual(bool.getBufferState().maxActive, 16)
+  const plain = try Effect.tryPromise(() => TrajectoryLoggerService.start(runtimeWith({ TRAJECTORY_MAX_ACTIVE: "32", TRAJECTORY_MAX_COMPLETED: 48 })))
+  assert.strictEqual(plain.getBufferState().maxActive, 32)
+  assert.strictEqual(plain.getBufferState().maxCompleted, 48)
+})
