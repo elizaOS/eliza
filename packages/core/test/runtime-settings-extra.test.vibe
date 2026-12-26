@@ -1,0 +1,23 @@
+// spec/core/runtime.md, "Story: Initialize an explicit host composition"
+import { assert, it } from "@effect/vitest"
+import { flattenRuntimeSettings } from "../src/runtime-settings.vibe"
+
+it("flattens scalar settings.extra entries for the database adapter, below top-level settings and secrets", () => {
+  const flat = flattenRuntimeSettings(
+    {
+      settings: {
+        extra: { POSTGRES_URL: "postgres://extra", POOL: 3, MODEL: "extra-model", NESTED: { x: 1 } },
+        MODEL: "settings-model",
+        secrets: { API_KEY: "settings-secret" },
+      },
+      secrets: { API_KEY: "character-secret" },
+    } as never,
+    {},
+  )
+  assert.strictEqual(flat.POSTGRES_URL, "postgres://extra")
+  assert.strictEqual(flat.POOL, "3")
+  assert.strictEqual(flat.MODEL, "settings-model")
+  assert.strictEqual(flat.API_KEY, "character-secret")
+  assert.strictEqual(flat.NESTED, undefined)
+  assert.strictEqual(flat.extra, undefined)
+})
