@@ -1,0 +1,29 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import { validateTaskChoiceWidgetOrThrow } from "../src/messaging/task-widgets.vibe"
+
+const widget = (prompt: string | undefined) => ({
+  schemaVersion: 1,
+  taskId: "task-1",
+  epoch: 0,
+  contextKey: "a".repeat(64),
+  callbackData: `is1:${"b".repeat(32)}`,
+  expiresAt: "2027-01-01T00:00:00.000Z",
+  state: "pending",
+  block: {
+    kind: "choice",
+    id: "choice-1",
+    scope: "task",
+    ...(prompt === undefined ? {} : { prompt }),
+    options: [{ value: "yes", label: "Yes" }],
+  },
+})
+
+it.effect('A task choice prompt must say something when present (spec/core/messaging.md, "Story: Dispatch through a selected connector account")', effect () => {
+  try Effect.try(() => {
+    validateTaskChoiceWidgetOrThrow(widget(undefined))
+    validateTaskChoiceWidgetOrThrow(widget("Pick one"))
+    assert.throws(() => validateTaskChoiceWidgetOrThrow(widget("   ")))
+    assert.throws(() => validateTaskChoiceWidgetOrThrow(widget("")))
+  })
+})
