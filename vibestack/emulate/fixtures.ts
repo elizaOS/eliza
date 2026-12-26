@@ -275,6 +275,9 @@ export function createCannedMatcher<TReq, TRes>(options: CannedMatcherOptions<TR
         }
         if (rule.textContains !== undefined) {
           const needles = Array.isArray(rule.textContains) ? rule.textContains : [rule.textContains];
+          // An empty needle list (or an empty needle) is contained in every
+          // request, so it must not act as a match-all rule.
+          if (needles.length === 0 || needles.some((needle) => needle === "")) continue;
           const haystack = rule.caseSensitive ? reqText : reqText.toLowerCase();
           const allFound = needles.every((needle) =>
             haystack.includes(rule.caseSensitive ? needle : needle.toLowerCase()),
