@@ -131,6 +131,7 @@ export function deploymentLayer(profile: CloudProfile, environment: CloudEnviron
 export effect function requireSecrets(): void!SecretMissing!Deployment {
   const deployment = try Deployment
   const settings = deployment.settings
+  const enabled = (capability: Capability) => settings.capabilities.includes(capability)
   const names = [
     settings.digestKeyEnv,
     settings.entitlement.signingKeyEnv,
@@ -138,13 +139,13 @@ export effect function requireSecrets(): void!SecretMissing!Deployment {
     ...(settings.mail.kind === "https" ? [settings.mail.apiKeyEnv] : []),
     ...(settings.sms.kind === "https" ? [settings.sms.accountEnv, settings.sms.tokenEnv] : []),
     ...(settings.google === undefined ? [] : [settings.google.clientSecretEnv]),
-    ...(settings.billing === undefined ? [] : [settings.billing.secretKeyEnv, settings.billing.webhookSecretEnv]),
-    ...(settings.speech === undefined ? [] : [settings.speech.apiKeyEnv]),
-    ...(settings.maps?.provider === "google" ? [settings.maps.apiKeyEnv] : [])
+    ...(settings.billing === undefined || !enabled("billing") ? [] : [settings.billing.secretKeyEnv, settings.billing.webhookSecretEnv]),
+    ...(settings.speech === undefined || !enabled("speech") ? [] : [settings.speech.apiKeyEnv]),
+    ...(settings.maps?.provider === "google" && enabled("maps") ? [settings.maps.apiKeyEnv] : [])
   ]
   for (const name of names) try deployment.secret(name)
   if (settings.mail.kind === "binding") try deployment.mailBinding(settings.mail.binding)
-  for (const provider of settings.inference?.providers ?? []) {
+  for (const provider of enabled("inference") ? settings.inference?.providers ?? [] : []) {
     if (provider.kind === "workers-ai") try deployment.workersAiBinding(provider.binding)
     else try deployment.secret(provider.apiKeyEnv)
   }
