@@ -3,6 +3,7 @@ import { assert, it } from "@effect/vitest"
 import type { PluginListenerHandle } from "@capacitor/core"
 import type { SpeechRecognitionResultEvent } from "@elizaos/native-plugin-shared-types"
 import {
+  TalkBridgeError,
   TalkSessionRefused,
   forwardBrowserTalkSpeech,
   isCapturingTalkAudioFrames,
@@ -254,5 +255,36 @@ it.effect('Call occupancy suspends capture and playback and shared-types browser
     deliveredOnCall: 0,
     forwardedTranscripts: ["check calendar"],
     missingRecognizer: undefined,
+  })
+})
+
+it.effect('A native audio-frame start reply carrying an error is reported as a bridge failure, not a started capture (spec/nativeTalkmode/index.md, "Capture and playback callbacks belong to the current conversation")', effect () => {
+  const { port } = createFakeTalkMode()
+  const activeSession: TalkSession = {
+    conversationId: "talk-1",
+    ownerSession: true,
+    active: true,
+    captureLease: true,
+    outputFocus: true,
+    onCall: false,
+  }
+  const errorPort: TalkModePlugin = {
+    ...port,
+    startAudioFrames: async () => ({ started: true, sampleRate: 16000, frameSamples: 320, error: "microphone busy" }),
+  }
+  const blankErrorPort: TalkModePlugin = {
+    ...port,
+    startAudioFrames: async () => ({ started: true, sampleRate: 16000, frameSamples: 320, error: "   " }),
+  }
+
+  const errorReply = startTalkAudioFrames(activeSession, { sampleRate: 16000, frameMs: 20 }, errorPort) catch (error) => error instanceof TalkBridgeError ? error.method : "unexpected"
+  const blankErrorReply = try startTalkAudioFrames(activeSession, { sampleRate: 16000, frameMs: 20 }, blankErrorPort)
+
+  try equal({
+    errorReply,
+    blankErrorStarted: blankErrorReply.started,
+  }, {
+    errorReply: "startAudioFrames",
+    blankErrorStarted: true,
   })
 })
