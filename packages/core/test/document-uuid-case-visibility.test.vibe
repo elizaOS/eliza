@@ -1,0 +1,49 @@
+import { assert, describe, it } from "@effect/vitest"
+import { isDocumentVisibleToRequester } from "../src/database/document-list-query.vibe"
+import { MemoryType } from "../src/types/memory.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+
+const agentId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" as UUID
+const roomId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" as UUID
+const entityId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc" as UUID
+const ownerId = "dddddddd-dddd-4ddd-8ddd-dddddddddddd" as UUID
+
+function document(metadata: Record<string, unknown>) {
+  return {
+    id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee" as UUID,
+    agentId,
+    roomId,
+    entityId: ownerId,
+    content: { text: "doc" },
+    metadata: { type: MemoryType.DOCUMENT, ...metadata },
+    createdAt: 1,
+  } as never
+}
+
+describe("document visibility UUID casing", () => {
+  it("matches a user-private document when requester and room UUIDs are uppercase", () => {
+    const visible = isDocumentVisibleToRequester(
+      document({ scope: "user-private", scopedToEntityId: entityId }),
+      {
+        agentId,
+        requesterEntityId: entityId.toUpperCase() as UUID,
+        requesterRoomIds: [roomId.toUpperCase() as UUID],
+        requesterRole: "USER",
+      },
+    )
+    assert.isTrue(visible)
+  })
+
+  it("matches a direct grant when the requester UUID is uppercase", () => {
+    const visible = isDocumentVisibleToRequester(
+      document({ scope: "global", directGrantEntityIds: [entityId] }),
+      {
+        agentId,
+        requesterEntityId: entityId.toUpperCase() as UUID,
+        requesterRoomIds: [],
+        requesterRole: "USER",
+      },
+    )
+    assert.isTrue(visible)
+  })
+})
