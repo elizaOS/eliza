@@ -2,6 +2,10 @@
 import { thrown } from "../edge.vibe"
 import type { ActionFailureProvenance } from "../types/action-failure.vibe"
 import { toWellFormedUnicode } from "../utils/unicode.vibe"
+import {
+  failureKeyTextShowsSomething,
+  readFailureKeyWord,
+} from "./failure-key-words.vibe"
 
 export interface ChainingLoopConfig {
   maxToolCalls: number
@@ -114,7 +118,7 @@ function getFailureSignature(failure: FailureLike): string | null {
     return null
   }
 
-  const toolName = failure.toolName?.trim() || "unknown_tool"
+  const toolName = readFailureKeyWord(failure.toolName) ?? "unknown_tool"
   const rawError = failure.error instanceof Error
     ? failure.error.message
     : typeof failure.error === "string"
@@ -122,16 +126,19 @@ function getFailureSignature(failure: FailureLike): string | null {
     : failure.error == null
     ? "failed"
     : JSON.stringify(failure.error)
-  const normalizedError = toWellFormedUnicode(
+  const collapsedError = toWellFormedUnicode(
     rawError.trim().replace(/\s+/g, " "),
   )
+  const normalizedError = failureKeyTextShowsSomething(collapsedError)
+    ? collapsedError
+    : "failed"
   return `${toolName}:${normalizedError}`
 }
 
 function getFailureComparisonKey(failure: FailureLike): string | null {
   const signature = getFailureSignature(failure)
   if (!signature) return null
-  const repeatKey = failure.repeatKey?.trim()
+  const repeatKey = readFailureKeyWord(failure.repeatKey)
   return repeatKey ? `${signature}:${repeatKey}` : signature
 }
 

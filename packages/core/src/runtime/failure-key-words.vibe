@@ -1,0 +1,17 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+// eslint-disable-next-line no-control-regex -- Failure comparison-key words must show something and refuse control, format, unassigned, private-use and invisible filler characters instead of respelling a tool or repeat key past the repeated-failure limit.
+export const failureKeyWordPattern =
+  /^(?![\p{M}\p{C}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\uffa0\ufffc ]*$)[^\s\p{Cc}\p{Cf}\p{Cn}\p{Co}\p{Cs}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\uffa0\ufffc]+(?: [^\s\p{Cc}\p{Cf}\p{Cn}\p{Co}\p{Cs}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\uffa0\ufffc]+)*$/u
+
+const failureKeyVisibleCharacterPattern =
+  /[^\s\p{M}\p{C}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\uffa0\ufffc]/u
+
+export function readFailureKeyWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  return failureKeyWordPattern.test(trimmed) ? trimmed : undefined
+}
+
+export function failureKeyTextShowsSomething(value: string): boolean {
+  return failureKeyVisibleCharacterPattern.test(value)
+}
