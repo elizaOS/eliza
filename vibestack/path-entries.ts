@@ -10,6 +10,18 @@ import path from "node:path";
 export function absoluteEntries(value: string | undefined, delimiter = path.delimiter, isAbsolute = path.isAbsolute): string | undefined {
   if (value === undefined) return undefined;
   const entries = value.split(delimiter);
-  const absolute = entries.filter((entry) => isAbsolute(entry));
-  return absolute.length === entries.length || absolute.length === 0 ? value : absolute.join(delimiter);
+  const keyOf = (entry: string): string => {
+    let key = entry;
+    while (key.length > 1 && (key.endsWith("/") || key.endsWith("/."))) key = key.endsWith("/.") ? key.slice(0, -2) : key.slice(0, -1);
+    return key || "/";
+  };
+  const seen = new Set<string>();
+  const absolute = entries.filter((entry) => {
+    if (!isAbsolute(entry)) return false;
+    const key = keyOf(entry);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return absolute.length === 0 ? value : absolute.join(delimiter);
 }
