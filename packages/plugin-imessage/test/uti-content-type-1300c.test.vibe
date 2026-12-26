@@ -1,0 +1,14 @@
+// spec/imessage/delivery.md, "Story: Stage outbound attachments before sending and preserve partial-delivery receipts"
+import { assert, it } from "@effect/vitest"
+import { ContentType } from "@elizaos/core"
+import { mimeToContentType } from "../src/delivery.vibe"
+
+it.effect("an attachment known only by its UTI keeps its media kind (spec/imessage/delivery.md, \"Story: Stage outbound attachments before sending and preserve partial-delivery receipts\")", effect () => {
+  assert.strictEqual(mimeToContentType(null, "public.png"), ContentType.IMAGE)
+  assert.strictEqual(mimeToContentType(null, "public.jpeg"), ContentType.IMAGE)
+  assert.strictEqual(mimeToContentType(null, "public.heic"), ContentType.IMAGE)
+  assert.strictEqual(mimeToContentType(null, "public.mpeg-4"), ContentType.VIDEO)
+  assert.strictEqual(mimeToContentType(null, "public.mpeg-4-audio"), ContentType.AUDIO)
+  assert.strictEqual(mimeToContentType(null, "com.adobe.pdf"), ContentType.DOCUMENT)
+  assert.strictEqual(mimeToContentType("image/png", null), ContentType.IMAGE)
+})
