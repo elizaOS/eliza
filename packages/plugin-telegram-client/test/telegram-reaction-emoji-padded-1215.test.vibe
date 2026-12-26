@@ -1,0 +1,12 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { ReactionWire } from "../src/wire.schema.vibe"
+
+it("no Telegram reaction is shown carrying an emoji with surrounding whitespace", () => {
+  const decode = Schema.decodeUnknownOption(ReactionWire)
+  assert.isTrue(Option.isNone(decode({ emoji: " \u{1F44D}", count: 2, chosen: false })))
+  assert.isTrue(Option.isNone(decode({ emoji: "\u{1F44D} ", count: 2, chosen: false })))
+  assert.isTrue(Option.isNone(decode({ emoji: "", count: 2, chosen: false })))
+  assert.isTrue(Option.isSome(decode({ emoji: "\u{1F44D}", count: 2, chosen: true })))
+  assert.isTrue(Option.isSome(decode({ emoji: "\u{2764}\u{FE0F}", count: 1, chosen: false })))
+})
