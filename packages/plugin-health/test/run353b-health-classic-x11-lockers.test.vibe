@@ -1,0 +1,69 @@
+import { assert, describe, it } from "@effect/vitest"
+import { classifyScreenSignal, decodeHealthConnectorPayload, screenBreakdown } from "../src/index.vibe"
+
+describe("screen event classic X11 screen lockers (spec/health/index.md, \"An inactivity signal does not count as active use\")", () => {
+  it.effect("classifies the xlock, alock, and xtrlock screen locker processes as device locked, not active use", () => effect {
+    const ownerId = "owner-1"
+    const batch = try decodeHealthConnectorPayload(ownerId, "raw", {
+      screenEvents: [
+        { subjectId: ownerId, sourceId: "linux", fromMs: 1000, untilMs: 4000, platform: "linux", processName: "xlock", foreground: true },
+        { subjectId: ownerId, sourceId: "linux", fromMs: 4000, untilMs: 6000, platform: "linux", processName: "alock", foreground: true },
+        { subjectId: ownerId, sourceId: "linux", fromMs: 6000, untilMs: 9000, platform: "linux", appId: "com.example.notes", foreground: true },
+        { subjectId: ownerId, sourceId: "linux", fromMs: 9000, untilMs: 10000, platform: "linux", processName: "xtrlock", foreground: true },
+      ],
+    })
+    assert.strictEqual(batch.screenEvents.length, 4)
+    assert.strictEqual(classifyScreenSignal({ processName: "xlock", foreground: true }), "DeviceLocked")
+    assert.strictEqual(classifyScreenSignal({ processName: "XLOCK", foreground: true }), "DeviceLocked")
+    assert.strictEqual(classifyScreenSignal({ processName: "XLock", foreground: true }), "DeviceLocked")
+    assert.strictEqual(classifyScreenSignal({ appId: "xlock", foreground: true }), "DeviceLocked")
+    assert.strictEqual(classifyScreenSignal({ processName: "xlock", screenOn: false, foreground: true }), "DeviceLocked")
+    assert.strictEqual(classifyScreenSignal({ processName: "alock", foreground: true }), "DeviceLocked")
+    assert.strictEqual(classifyScreenSignal({ processName: "ALOCK", foreground: true }), "DeviceLocked")
+    assert.strictEqual(classifyScreenSignal({ appId: "alock", foreground: true }), "DeviceLocked")
+    assert.strictEqual(classifyScreenSignal({ processName: "alock", screenOn: false, foreground: true }), "DeviceLocked")
+    assert.strictEqual(classifyScreenSignal({ processName: "xtrlock", foreground: true }), "DeviceLocked")
+    assert.strictEqual(classifyScreenSignal({ processName: "XTRLOCK", foreground: true }), "DeviceLocked")
+    assert.strictEqual(classifyScreenSignal({ processName: "XtrLock", foreground: true }), "DeviceLocked")
+    assert.strictEqual(classifyScreenSignal({ appId: "xtrlock", foreground: true }), "DeviceLocked")
+    assert.strictEqual(classifyScreenSignal({ processName: "xtrlock", screenOn: false, foreground: true }), "DeviceLocked")
+    assert.strictEqual(classifyScreenSignal(batch.screenEvents[0]), "DeviceLocked")
+    assert.strictEqual(classifyScreenSignal(batch.screenEvents[1]), "DeviceLocked")
+    assert.strictEqual(classifyScreenSignal(batch.screenEvents[3]), "DeviceLocked")
+    assert.strictEqual(batch.observations.length, 1)
+    const breakdown = screenBreakdown(ownerId, { fromMs: 0, untilMs: 20_000 }, batch.screenEvents)
+    assert.strictEqual(breakdown.signalCounts.DeviceLocked, 3)
+    assert.strictEqual(breakdown.signalCounts.ForegroundUse, 1)
+    assert.strictEqual(breakdown.excludedCount, 3)
+    assert.strictEqual(breakdown.activeMs, 3000)
+  })
+
+  it.effect("keeps the idle triggers, the screensaver daemon, the VT locker, and ordinary processes classifying as before", () => effect {
+    const ownerId = "owner-1"
+    const batch = try decodeHealthConnectorPayload(ownerId, "raw", {
+      screenEvents: [
+        { subjectId: ownerId, sourceId: "linux", fromMs: 1000, untilMs: 4000, platform: "linux", processName: "clock", foreground: true },
+        { subjectId: ownerId, sourceId: "linux", fromMs: 4000, untilMs: 6000, platform: "linux", processName: "notes", foreground: true },
+        { subjectId: ownerId, sourceId: "linux", fromMs: 6000, untilMs: 7000, platform: "linux", appId: "com.example.notes", foreground: true },
+      ],
+    })
+    assert.strictEqual(batch.screenEvents.length, 3)
+    assert.strictEqual(classifyScreenSignal({ processName: "clock", foreground: true }), "ForegroundUse")
+    assert.strictEqual(classifyScreenSignal({ processName: "xautolock", foreground: true }), "ForegroundUse")
+    assert.strictEqual(classifyScreenSignal({ processName: "xss-lock", foreground: true }), "ForegroundUse")
+    assert.strictEqual(classifyScreenSignal({ processName: "xscreensaver", foreground: true }), "ForegroundUse")
+    assert.strictEqual(classifyScreenSignal({ processName: "i3lock-color", foreground: true }), "ForegroundUse")
+    assert.strictEqual(classifyScreenSignal({ processName: "xlockmore", foreground: true }), "ForegroundUse")
+    assert.strictEqual(classifyScreenSignal({ processName: "vlock", foreground: true }), "ForegroundUse")
+    assert.strictEqual(classifyScreenSignal({ processName: "ScreenSaverEngine", foreground: true }), "ScreenBlank")
+    assert.strictEqual(classifyScreenSignal({ processName: "LockApp.exe", foreground: true }), "DeviceLocked")
+    assert.strictEqual(classifyScreenSignal({ processName: "dwm.exe", foreground: true }), "InactivityPlaceholder")
+    assert.strictEqual(classifyScreenSignal({ appId: "com.example.notes" }), "UnconfirmedUse")
+    assert.strictEqual(batch.observations.length, 3)
+    const breakdown = screenBreakdown(ownerId, { fromMs: 0, untilMs: 20_000 }, batch.screenEvents)
+    assert.strictEqual(breakdown.signalCounts.ForegroundUse, 3)
+    assert.strictEqual(breakdown.signalCounts.DeviceLocked, 0)
+    assert.strictEqual(breakdown.excludedCount, 0)
+    assert.strictEqual(breakdown.activeMs, 6000)
+  })
+})
