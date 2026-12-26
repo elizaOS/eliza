@@ -66,6 +66,7 @@ import {
   readDiscordAccountPolicy,
   readDiscordConnection,
   reconcileStrandedStatusReactions,
+  recordDiscordChannelMessageSeen,
   removeCommand,
   renderDiscordInteractions,
   resetPairRateLimitStateForTesting,
@@ -1094,7 +1095,8 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
     const publicActions = actions.filter((a) => a.private !== true)
     const tools = actions.map((a) => actionToTool(a))
     const capRes = try promise(() => discordCapabilitiesProvider.get(runtime, makeMemory("hi"), {} as State))
-    const chRes = try promise(() => discordChannelStateProvider.get(runtime, makeMemory("hi", { channelId: "800000000000000001" }), {} as State))
+    recordDiscordChannelMessageSeen(runtime as object, "800000000000000001")
+    const chRes = try promise(() => discordChannelStateProvider.get(runtime, makeMemory("hi", { channelId: "800000000000000001", accountId: "default" }), {} as State))
     const accRes = try promise(() => discordAccountsProvider.get(runtime, makeMemory("hi"), {} as State))
     const evalShouldRun = try promise(() => discordDeliveryGuardEvaluator.shouldRun({ runtime, message: makeMemory("hi"), options: {} }))
     const evalOut = discordDeliveryGuardEvaluator.resolveOutput?.({ runtime, message: makeMemory("hi"), state: {} as State, prepared: undefined, options: {} })
@@ -1176,6 +1178,8 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       assert.isTrue(discordCapabilitiesProvider.cacheStable === true)
       assert.include(capRes.discoveryText ?? "", "2000 chars")
       assert.isDefined(chRes.discoveryText)
+      assert.strictEqual((chRes.data as { channelId?: string }).channelId, "800000000000000001")
+      assert.isTrue(((chRes.data as { sequence?: number }).sequence ?? 0) >= 1)
       assert.isDefined(accRes.discoveryText)
       assert.isTrue(evalShouldRun)
       assert.isDefined(evalOut)

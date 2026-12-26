@@ -448,8 +448,15 @@ export effect function connectDiscordAccount(runtime: IAgentRuntime, config: Dis
         source: "discord",
         channelType,
         attachments: safeAttachments,
+        metadata: {
+          channelId: message.channelId,
+          accountId: config.accountId,
+          senderName: message.author.displayName,
+          ...(message.guildId ? { guildId: message.guildId } : {}),
+        },
       },
     }
+    recordDiscordChannelMessageSeen(runtime as object, message.channelId)
     try tryPromise(() => messageService.handleMessage(runtime, incoming, async (reply) => {
       const decision = discordStalenessDecision(
         config.replyMode,
