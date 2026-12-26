@@ -20,7 +20,15 @@ export interface ContextRoutingDecision {
 function normalizeContext(value: unknown): AgentContext | undefined {
   if (typeof value !== "string") return undefined
   const trimmed = value.trim().toLowerCase()
-  return trimmed ? (trimmed as AgentContext) : undefined
+  if (!trimmed) return undefined
+  const pageMatch = trimmed.match(/^page(?:[\s_-]+(.*))?$/)
+  if (pageMatch) {
+    const slug = (pageMatch[1] ?? "")
+      .replace(/[\s_-]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+    return (slug ? `page-${slug}` : "page") as AgentContext
+  }
+  return trimmed.replace(/[\s-]+/g, "_") as AgentContext
 }
 
 function dedupeStringValues(values: string[]): string[] {
@@ -59,9 +67,11 @@ function parseDelimitedList(value: unknown): string[] {
 }
 
 export function parseContextList(value: unknown): AgentContext[] {
-  return parseDelimitedList(value)
-    .map((context) => normalizeContext(context))
-    .filter((context): context is AgentContext => Boolean(context))
+  return [...new Set(
+    parseDelimitedList(value)
+      .map((context) => normalizeContext(context))
+      .filter((context): context is AgentContext => Boolean(context)),
+  )]
 }
 
 export function isPageScopedRoutingContext(context: unknown): boolean {
@@ -73,11 +83,13 @@ export function isPageScopedRoutingContext(context: unknown): boolean {
 function normalizeRoutingContexts(
   contexts: readonly unknown[] | undefined,
 ): AgentContext[] {
-  return dedupeStringValues(
-    (contexts ?? []).flatMap((context) => typeof context === "string" ? context.split(LIST_SPLIT_RE) : []),
-  )
-    .map((context) => normalizeContext(context))
-    .filter((context): context is AgentContext => Boolean(context))
+  return [...new Set(
+    dedupeStringValues(
+      (contexts ?? []).flatMap((context) => typeof context === "string" ? context.split(LIST_SPLIT_RE) : []),
+    )
+      .map((context) => normalizeContext(context))
+      .filter((context): context is AgentContext => Boolean(context)),
+  )]
 }
 
 export function getExplicitRoutingContexts(
