@@ -1,0 +1,13 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { MessageEntityWire } from "../src/wire.schema.vibe"
+
+it("no Telegram pre entity is shown carrying a present language with surrounding whitespace", () => {
+  const decode = Schema.decodeUnknownOption(MessageEntityWire)
+  assert.isTrue(Option.isNone(decode({ type: "pre", offset: 0, length: 4, language: " typescript" })))
+  assert.isTrue(Option.isNone(decode({ type: "pre", offset: 0, length: 4, language: "typescript " })))
+  assert.isTrue(Option.isNone(decode({ type: "pre", offset: 0, length: 4, language: "typescript\n" })))
+  assert.isTrue(Option.isSome(decode({ type: "pre", offset: 0, length: 4, language: "typescript" })))
+  assert.isTrue(Option.isSome(decode({ type: "pre", offset: 0, length: 4 })))
+  assert.isTrue(Option.isSome(decode({ type: "bold", offset: 0, length: 4 })))
+})
