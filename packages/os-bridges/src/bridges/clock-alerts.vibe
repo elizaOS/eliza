@@ -1,5 +1,5 @@
 // spec/clock/index.md, "Story: Hear and prioritize ringing alerts"; spec/os/android/bridge.md, "Story: Report a device change only as Android confirmed it"
-import { decoded, nativeCall, nativeReply, settled } from "./bridge.vibe"
+import { MalformedReply, decoded, nativeCall, nativeReply, settled } from "./bridge.vibe"
 import type { ClockAlertsAccess, ClockAlertsClient, ClockAlertsPlugin, ClockAlertTap } from "./definitions/clock-alerts.ts"
 
 export type * from "./definitions/clock-alerts.ts"
@@ -23,7 +23,10 @@ schema Tap { token: Schema.NonEmptyString; kind: "alarm" | "timer"; remoteId: Sc
 effect function pendingTap(name: string, plugin: ClockAlertsPlugin) {
   const raw = try nativeCall(name, "pendingTap", () => plugin.pendingTap())
   if (typeof raw === "object" && raw !== null && !("token" in raw)) return null
-  return (try decoded(name, "pendingTap", Tap, raw)) satisfies ClockAlertTap
+  const tap = (try decoded(name, "pendingTap", Tap, raw)) satisfies ClockAlertTap
+  if (tap.token.includes(" ") || tap.remoteId.includes(" "))
+    throw new MalformedReply({ plugin: name, method: "pendingTap", issue: "A pending clock tap token and remote id must name the tapped notice exactly." })
+  return tap
 }
 
 effect function openAccess(name: string, plugin: ClockAlertsPlugin, access: ClockAlertsAccess) {
