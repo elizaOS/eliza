@@ -1,0 +1,142 @@
+// spec/nativePasswords/index.md, "Story: Manage saved passwords without revealing them to the application renderer"
+import { assert, it } from "@effect/vitest"
+import {
+  VaultOperationRefused,
+  copyVaultPassword,
+  createPasswordsClient,
+  listVaultMetadata,
+  openVaultEditor,
+  readVaultEntryIdentifierWord,
+  removeVaultEntry,
+  revealVaultPassword,
+  vaultEntryIdentifierWordsValid,
+  type ElizaPasswordsPlugin,
+  type PasswordEntrySummary,
+  type PasswordsStatus,
+} from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+function createFakeVaultBridge(options: { readonly listedId?: string; readonly savedId?: string } = {}) {
+  const calls = { list: 0, openEditor: 0, remove: 0, reveal: 0, copy: 0 }
+  const status: PasswordsStatus = {
+    available: true,
+    locked: false,
+    unlockRemainingMs: 120000,
+    unlockSeconds: 120,
+    biometric: true,
+    autofill: { supported: true, selected: "this-app" },
+  }
+  const entries: PasswordEntrySummary[] = [
+    {
+      id: options.listedId ?? "entry-1",
+      label: "Example",
+      username: "ada@example.com",
+      bindings: [{ kind: "web", facet: "https://example.com", display: "example.com" }],
+      updatedAt: 1700000000000,
+      revision: 4,
+    },
+  ]
+  const plugin: ElizaPasswordsPlugin = {
+    status: async () => status,
+    unlock: async () => ({ unlocked: true, unlockRemainingMs: 120000 }),
+    lock: async () => ({ locked: true }),
+    list: async () => {
+      calls.list += 1
+      return { entries }
+    },
+    anySaved: async () => ({ saved: true }),
+    save: async () => ({ id: "entry-1" }),
+    openEditor: async () => {
+      calls.openEditor += 1
+      return { status: "saved", id: options.savedId ?? "entry-1", revision: 5 }
+    },
+    remove: async () => {
+      calls.remove += 1
+      return { removed: true }
+    },
+    reset: async () => ({ reset: true }),
+    reveal: async () => {
+      calls.reveal += 1
+      return { shown: true, hidesAfterMs: 15000 }
+    },
+    copy: async () => {
+      calls.copy += 1
+      return { copied: true, clearsAfterMs: 30000 }
+    },
+    openAutofillSettings: async () => ({ status: "opened", destination: "autofill-picker" }),
+  }
+  return { client: createPasswordsClient(plugin), calls }
+}
+
+it.effect('Vault entry identifier words read exact-literal only at every list, editor, remove, reveal and copy site (spec/nativePasswords/index.md, "Story: Manage saved passwords without revealing them to the application renderer")', effect () => {
+  const shipped = createFakeVaultBridge()
+  const metadata = try listVaultMetadata({ appOwner: true }, shipped.client)
+  const edited = try openVaultEditor({ appOwner: true, input: { entryId: "entry-1", expectedRevision: 4 } }, shipped.client)
+  const revealed = try revealVaultPassword({ appOwner: true, id: "entry-1", expectedRevision: 4, nativeAffordance: true }, shipped.client)
+  const copied = try copyVaultPassword({ appOwner: true, id: "entry-1", expectedRevision: 4, nativeAffordance: true }, shipped.client)
+  const removed = try removeVaultEntry({ appOwner: true, id: "entry-1", expectedRevision: 4, currentRevision: 4 }, shipped.client)
+
+  const refused: string[] = []
+  for (const listedId of [" entry-1", "entry-1\u200b", ""]) {
+    const fake = createFakeVaultBridge({ listedId })
+    refused.push(
+      listVaultMetadata({ appOwner: true }, fake.client) catch (error) =>
+        error instanceof VaultOperationRefused ? error.reason : "unexpected",
+    )
+  }
+  for (const savedId of ["entry-1 ", "entry\u00a01", "entry-2"]) {
+    const fake = createFakeVaultBridge({ savedId })
+    refused.push(
+      openVaultEditor({ appOwner: true, input: { entryId: "entry-1", expectedRevision: 4 } }, fake.client) catch (error) =>
+        error instanceof VaultOperationRefused ? error.reason : "unexpected",
+    )
+  }
+  const acted = createFakeVaultBridge()
+  for (const id of [" entry-1", "entry-1\u200b", ""]) {
+    refused.push(
+      openVaultEditor({ appOwner: true, input: { entryId: id, expectedRevision: 4 } }, acted.client) catch (error) =>
+        error instanceof VaultOperationRefused ? error.reason : "unexpected",
+    )
+    refused.push(
+      removeVaultEntry({ appOwner: true, id, expectedRevision: 4, currentRevision: 4 }, acted.client) catch (error) =>
+        error instanceof VaultOperationRefused ? error.reason : "unexpected",
+    )
+    refused.push(
+      revealVaultPassword({ appOwner: true, id, expectedRevision: 4, nativeAffordance: true }, acted.client) catch (error) =>
+        error instanceof VaultOperationRefused ? error.reason : "unexpected",
+    )
+    refused.push(
+      copyVaultPassword({ appOwner: true, id, expectedRevision: 4, nativeAffordance: true }, acted.client) catch (error) =>
+        error instanceof VaultOperationRefused ? error.reason : "unexpected",
+    )
+  }
+
+  try equal({
+    positives: ["entry-1", "Entry-1", "__proto__"].map((word) => readVaultEntryIdentifierWord(word)),
+    negatives: [" entry-1", "entry-1 ", "\tentry-1", "", " ", "entry-1\u200b", "\u00a0entry-1", "entry\u00a01", "entry-1\u202e", "entry-1\u0085", "entry 1", "\ufeffentry-1"].map((word) => readVaultEntryIdentifierWord(word)),
+    validPair: vaultEntryIdentifierWordsValid(["entry-1", undefined]),
+    invalidPair: vaultEntryIdentifierWordsValid(["entry-1", "entry-1\u200b"]),
+    listedId: metadata[0]?.id ?? null,
+    editedId: edited.status === "saved" ? edited.id : null,
+    revealedMs: revealed.hidesAfterMs,
+    copiedMs: copied.clearsAfterMs,
+    removedId: removed.id,
+    shippedCalls: shipped.calls,
+    refused,
+    actedCalls: acted.calls,
+  }, {
+    positives: ["entry-1", "Entry-1", "__proto__"],
+    negatives: [undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined],
+    validPair: true,
+    invalidPair: false,
+    listedId: "entry-1",
+    editedId: "entry-1",
+    revealedMs: 15000,
+    copiedMs: 30000,
+    removedId: "entry-1",
+    shippedCalls: { list: 1, openEditor: 1, remove: 1, reveal: 1, copy: 1 },
+    refused: Array.from({ length: 18 }, () => "entry-identity"),
+    actedCalls: { list: 0, openEditor: 0, remove: 0, reveal: 0, copy: 0 },
+  })
+})
