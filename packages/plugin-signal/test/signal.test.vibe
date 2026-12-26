@@ -108,7 +108,24 @@ module nodeHelpers {
           res.end(out)
         }
         if (req.method === "POST" && url.pathname === "/v1/verification/session") {
-          json(200, { id: "sess-http-1" })
+          json(200, body.number === "+15550199" ? {} : { id: "sess-http-1" })
+          return
+        }
+        if (req.method === "POST" && url.pathname === "/v1/transfer/session") {
+          json(200, {})
+          return
+        }
+        if (req.method === "POST" && url.pathname === "/v2/groups") {
+          json(200, {})
+          return
+        }
+        if (req.method === "POST" && url.pathname === "/v2/groups/join") {
+          const link = typeof body.inviteLink === "string" ? body.inviteLink : ""
+          json(200, link.includes("noid") ? {} : { id: "g-joined", title: "Joined" })
+          return
+        }
+        if (req.method === "POST" && url.pathname.endsWith("/invite-link")) {
+          json(200, {})
           return
         }
         if (req.method === "PATCH" && url.pathname.startsWith("/v1/verification/session/")) {
@@ -150,7 +167,7 @@ module nodeHelpers {
           const mime = typeof body.mime === "string" ? body.mime : "application/octet-stream"
           const b64 = typeof body.base64 === "string" ? body.base64 : ""
           binaryAttachments.set(id, { mime, bytes: Buffer.from(b64, "base64") })
-          json(200, { id })
+          json(200, mime === "image/gif" ? {} : { id })
           return
         }
         if (req.method === "GET" && url.pathname.startsWith("/v1/attachments/")) {
@@ -770,5 +787,26 @@ it.effect("Wire protobuf round-trips, AttachmentPointer decode, real X25519 DH, 
     assert.strictEqual(signalBridgeAdmits(true, verifyBearerConstantTime("Bearer secret-token-123456", "secret-token-123456")), true)
     assert.strictEqual(signalBridgeAdmits(false, true), false)
     assert.strictEqual(verifyBearerConstantTime("Bearer wrong-token-123456", "secret-token-123456"), false)
+  })
+})
+
+it.live("HTTP backend invents no session, transfer, group, invite-link or attachment identity the service omitted", effect () => {
+  const server = try tryPromise(() => startMockSignalServer())
+  const api = try Effect.try(() => createSignalServiceHttpApi(server.baseUrl, 5000))
+  const signal = new AbortController().signal
+  const outcome = (work: Promise<unknown>) => work.then(() => "accepted", () => "refused")
+  const session = try tryPromise(() => outcome(api.registerStart("+15550199", "Sms", signal)))
+  const transfer = try tryPromise(() => outcome(api.startTransferSession(signal)))
+  const created = try tryPromise(() => outcome(api.createGroup("Team", [], 0, false, signal)))
+  const joinedNoId = try tryPromise(() => outcome(api.joinGroupByLink!("https://signal.group/#noid1234", signal)))
+  const joined = try tryPromise(() => api.joinGroupByLink!("https://signal.group/#abc12345", signal))
+  const invite = try tryPromise(() => outcome(api.setGroupInviteLink!(joined.chat, { enabled: true }, signal)))
+  const attachment = try tryPromise(() => outcome(api.uploadAttachment("image/gif", toBase64("gif-data"), "photo.gif", undefined, signal)))
+  try tryPromise(() => server.close())
+  try Effect.try(() => {
+    assert.deepStrictEqual(
+      { session, transfer, created, joinedNoId, invite, attachment },
+      { session: "refused", transfer: "refused", created: "refused", joinedNoId: "refused", invite: "refused", attachment: "refused" },
+    )
   })
 })
