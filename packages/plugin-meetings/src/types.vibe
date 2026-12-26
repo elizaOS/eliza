@@ -183,7 +183,7 @@ export interface ZoomMeetingImportRequest {
 
 const sensitiveMeetingUrlKeys: ReadonlySet<string> = new Set(["pwd", "passcode", "password", "token", "access_token", "zak"])
 
-function redactMeetingUrlParams(params: string): string {
+function redactMeetingUrlParams(params: string, extraSensitiveKeys?: ReadonlySet<string>): string {
   return params
     .split(/([&;])/)
     .map((part) => {
@@ -198,7 +198,7 @@ function redactMeetingUrlParams(params: string): string {
           return folded
         }
       })()
-      return sensitiveMeetingUrlKeys.has(key) ? `${rawKey}=[redacted]` : part
+      return sensitiveMeetingUrlKeys.has(key) || extraSensitiveKeys?.has(key) ? `${rawKey}=[redacted]` : part
     })
     .join("")
 }
@@ -213,7 +213,10 @@ export function redactMeetingUrl(rawUrl: string): string {
   const base = queryIndex < 0 ? beforeHash : beforeHash.slice(0, queryIndex)
   const query = queryIndex < 0 ? undefined : beforeHash.slice(queryIndex + 1)
   const redactedBase = base.replace(/^([a-z][a-z0-9+.-]*:\/\/[^/@:?#]+):[^/@]*@/i, "$1:[redacted]@")
+  const extraSensitiveKeys = /^[a-z][a-z0-9+.-]*:\/\/(?:[^/@:?#]+@)?teams\.(?:microsoft\.com|live\.com|microsoft\.us)(?::\d+)?(?:\/|$)/i.test(base)
+    ? new Set(["p"])
+    : undefined
   return redactedBase
-    + (query === undefined ? "" : `?${redactMeetingUrlParams(query)}`)
-    + (fragment === undefined ? "" : `#${redactMeetingUrlParams(fragment)}`)
+    + (query === undefined ? "" : `?${redactMeetingUrlParams(query, extraSensitiveKeys)}`)
+    + (fragment === undefined ? "" : `#${redactMeetingUrlParams(fragment, extraSensitiveKeys)}`)
 }
