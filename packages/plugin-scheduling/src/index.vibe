@@ -237,6 +237,8 @@ export class SchedulingService extends Service {
   capabilityDescription = "Storage-agnostic scheduling spine with trigger evaluation, CAS anchors, registries, and exclusive tick-hook runner"
 
   private spine: SchedulerSpine = initial
+  private stopping = false
+  private activeTick: Promise<TickSummary> | null = null
   private readonly anchors: ScheduleAnchors.Shape
   private readonly gates = new Map<string, ScheduleGate>()
   private readonly completionChecks = new Map<string, CompletionCheck>()
@@ -255,8 +257,9 @@ export class SchedulingService extends Service {
     return Promise.resolve(new SchedulingService(runtime))
   }
 
-  override stop(): Promise<void> {
-    return Promise.resolve()
+  override async stop(): Promise<void> {
+    this.stopping = true
+    if (this.activeTick) await Promise.allSettled([this.activeTick])
   }
 
   getSpineState(): SchedulerSpine {
@@ -268,6 +271,7 @@ export class SchedulingService extends Service {
   }
 
   effect step(event: Event): SchedulerSpine!SchedulerSpineRefused {
+    if (this.stopping) throw new SchedulerSpineRefused({ reason: "Scheduling service is stopped" })
     const next = apply(this.spine, event) catch effect () => {
       throw new SchedulerSpineRefused({ reason: `Scheduler spine refused ${event.type}` })
     }
@@ -280,37 +284,53 @@ export class SchedulingService extends Service {
     return Exit.isSuccess(outcome)
   }
 
+  private stepSyncRaw(event: Event): boolean {
+    const wasStopping = this.stopping
+    this.stopping = false
+    try {
+      return this.stepSync(event)
+    } finally {
+      this.stopping = wasStopping
+    }
+  }
+
   registerGate(gate: ScheduleGate): boolean {
+    if (this.stopping) return false
     if (!this.stepSync({ type: "registerPort", registry: "GateRegistry" })) return false
     this.gates.set(gate.id, gate)
     return true
   }
 
   registerCompletionCheck(check: CompletionCheck): boolean {
+    if (this.stopping) return false
     if (!this.stepSync({ type: "registerPort", registry: "CompletionCheckRegistry" })) return false
     this.completionChecks.set(check.id, check)
     return true
   }
 
   registerEscalationLadder(ladder: EscalationLadder): boolean {
+    if (this.stopping) return false
     if (!this.stepSync({ type: "registerPort", registry: "EscalationLadderRegistry" })) return false
     this.escalationLadders.set(ladder.id, ladder)
     return true
   }
 
   registerAnchorProvider(provider: AnchorProvider): boolean {
+    if (this.stopping) return false
     if (!this.stepSync({ type: "registerPort", registry: "AnchorRegistry" })) return false
     this.anchorProviders.set(provider.id, provider)
     return true
   }
 
   registerConsolidationPolicy(policy: ConsolidationPolicy): boolean {
+    if (this.stopping) return false
     if (!this.stepSync({ type: "registerPort", registry: "ConsolidationRegistry" })) return false
     this.consolidationPolicies.set(policy.id, policy)
     return true
   }
 
   registerTickHook(hook: TickHook): boolean {
+    if (this.stopping) return false
     if (!this.stepSync({ type: "registerTickHook" })) return false
     this.tickHooks.set(hook.id, hook)
     return true
@@ -349,21 +369,31 @@ export class SchedulingService extends Service {
   }
 
   async claim(request: AnchorClaim): Promise<ClaimDecision> {
+    if (this.stopping) throw new SchedulerSpineRefused({ reason: "Scheduling service is stopped" })
     return runPromise(Effect.provideService(claimScheduledTask(request), ScheduleAnchors, this.anchors))
   }
 
   async runTick(nowMs = Date.now()): Promise<TickSummary | null> {
+    if (this.stopping) return null
     if (!this.stepSync({ type: "beginTick" })) return null
     const epoch = this.spine.tickEpoch
-    let hooksExecuted = 0
-    try {
-      for (const hook of this.tickHooks.values()) {
-        await hook.onTick({ epoch, nowMs })
-        hooksExecuted += 1
+    const tick = (async (): Promise<TickSummary> => {
+      let hooksExecuted = 0
+      try {
+        for (const hook of this.tickHooks.values()) {
+          await hook.onTick({ epoch, nowMs })
+          hooksExecuted += 1
+        }
+        return { epoch, hooksExecuted }
+      } finally {
+        this.stepSyncRaw({ type: "endTick" })
       }
-      return { epoch, hooksExecuted }
+    })()
+    this.activeTick = tick
+    try {
+      return await tick
     } finally {
-      this.stepSync({ type: "endTick" })
+      if (this.activeTick === tick) this.activeTick = null
     }
   }
 }

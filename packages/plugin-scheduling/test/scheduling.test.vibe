@@ -171,3 +171,48 @@ it.effect(`Persist, compare-and-swap, and validate anchors via makeDatabaseSched
     assert.include(malformedErr.reason, "malformed")
   })
 })
+
+it.effect(`Stop waits for the active tick and refuses new work after stop (spec/scheduling/index.md, "The scheduling spine enforces exclusive ticks, CAS anchor claims, and typed port registries")`, effect () => {
+  const service = new SchedulingService()
+  let releaseHook: (() => void) | null = null
+  let hookRuns = 0
+  service.registerTickHook({
+    id: "blocking",
+    onTick: () =>
+      new Promise<void>((resolve) => {
+        hookRuns += 1
+        releaseHook = resolve
+      }),
+  })
+  try tryPromise(async () => {
+    const tick = service.runTick(30_000)
+    let stopResolved = false
+    const stopping = service.stop().then(() => {
+      stopResolved = true
+    })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.isFalse(stopResolved)
+    assert.isNull(await service.runTick(31_000))
+    assert.isFalse(service.registerGate({ id: "late", evaluate: () => true }))
+    assert.isFalse(service.registerTickHook({ id: "late", onTick: () => undefined }))
+    let claimError: unknown = null
+    try {
+      await service.claim({
+        task: initialTask,
+        taskId: "dossier",
+        taskRevision: initialTask.revision,
+        anchorRevision: 1,
+        manual: true,
+      })
+    } catch (err) {
+      claimError = err
+    }
+    assert.isNotNull(claimError)
+    if (releaseHook) (releaseHook as () => void)()
+    assert.deepStrictEqual(await tick, { epoch: 1, hooksExecuted: 1 })
+    await stopping
+    assert.isTrue(stopResolved)
+    assert.isNull(await service.runTick(32_000))
+    assert.strictEqual(hookRuns, 1)
+  })
+})
