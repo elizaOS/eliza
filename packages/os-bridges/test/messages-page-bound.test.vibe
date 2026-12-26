@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedMessagePageLimit } from "../src/bridges/messages.vibe"
+
+it("NaN page limit falls back to the client defaults", () => {
+  assert.strictEqual(boundedMessagePageLimit(Number.NaN, 20), 20)
+  assert.strictEqual(boundedMessagePageLimit(Number.NaN, 25), 25)
+  assert.strictEqual(boundedMessagePageLimit(undefined, 20), 20)
+  assert.strictEqual(boundedMessagePageLimit(7, 20), 7)
+})
