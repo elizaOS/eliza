@@ -1,0 +1,115 @@
+// spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"; spec/telegram/account.md, "Story: Sign in to my Telegram user account"
+const telegramWords: ReadonlyMap<string, string> = new Map([
+  ["all", "all"],
+  ["unread", "unread"],
+  ["personal", "personal"],
+  ["groups", "groups"],
+  ["channels", "channels"],
+  ["archived", "archived"],
+  ["folder", "folder"],
+  ["bold", "bold"],
+  ["italic", "italic"],
+  ["underline", "underline"],
+  ["strike", "strike"],
+  ["code", "code"],
+  ["pre", "pre"],
+  ["spoiler", "spoiler"],
+  ["text_url", "textUrl"],
+  ["texturl", "textUrl"],
+  ["url", "url"],
+  ["email", "email"],
+  ["phone", "phone"],
+  ["mention", "mention"],
+  ["mention_name", "mentionName"],
+  ["mentionname", "mentionName"],
+  ["hashtag", "hashtag"],
+  ["cashtag", "cashtag"],
+  ["botcommand", "botCommand"],
+  ["bot_command", "botCommand"],
+  ["blockquote", "blockquote"],
+  ["custom_emoji", "customEmoji"],
+  ["customemoji", "customEmoji"],
+  ["photo", "photo"],
+  ["document", "document"],
+  ["file", "file"],
+  ["voice", "voice"],
+  ["callback", "callback"],
+  ["web_app", "webApp"],
+  ["webapp", "webApp"],
+  ["switchinline", "switchInline"],
+  ["switch_inline", "switchInline"],
+  ["inline", "inline"],
+  ["keyboard", "keyboard"],
+  ["hide", "hide"],
+  ["forcereply", "forceReply"],
+  ["force_reply", "forceReply"],
+  ["status", "status"],
+  ["messages", "messages"],
+  ["chats", "chats"],
+  ["proposal", "proposal"],
+  ["imagejpeg", "image/jpeg"],
+  ["image_jpeg", "image/jpeg"],
+  ["imagepng", "image/png"],
+  ["image_png", "image/png"],
+  ["image_webp", "image/webp"],
+  ["imagewebp", "image/webp"],
+  ["image_gif", "image/gif"],
+  ["imagegif", "image/gif"],
+  ["applicationpdf", "application/pdf"],
+  ["application_pdf", "application/pdf"],
+  ["textplain", "text/plain"],
+  ["text_plain", "text/plain"],
+  ["text_csv", "text/csv"],
+  ["textcsv", "text/csv"],
+  ["application_json", "application/json"],
+  ["applicationjson", "application/json"],
+  ["audioogg", "audio/ogg"],
+  ["audio_ogg", "audio/ogg"],
+  ["audioopus", "audio/opus"],
+  ["audio_opus", "audio/opus"],
+  ["audiompeg", "audio/mpeg"],
+  ["audio_mpeg", "audio/mpeg"],
+  ["audio_mp4", "audio/mp4"],
+  ["audiomp4", "audio/mp4"],
+  ["audiowebm", "audio/webm"],
+  ["audio_webm", "audio/webm"],
+  ["creator", "creator"],
+  ["admin", "admin"],
+  ["member", "member"],
+  ["restricted", "restricted"],
+  ["banned", "banned"],
+  ["left", "left"],
+])
+
+const telegramWordKeys: ReadonlySet<string> = new Set([
+  "filter",
+  "type",
+  "kind",
+  "mime",
+  "role",
+])
+
+export function readTelegramWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return telegramWords.get(folded) ?? trimmed
+}
+
+export function readTelegramWords(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => readTelegramWords(item))
+  if (typeof value !== "object" || value === null) return value
+  const read: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(value)) {
+    read[key] = telegramWordKeys.has(key) && typeof item === "string"
+      ? readTelegramWord(item)
+      : readTelegramWords(item)
+  }
+  return read
+}
