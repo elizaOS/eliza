@@ -524,7 +524,8 @@ export class FormService extends Service {
   effect dispatchRawEvent(sessionId: string, input: unknown, knownOwner?: string) {
     return try this.serial(effect {
       const event = try decodeEvent(input)
-      const ownerId = knownOwner ?? (event.type === "startForm" && event.ownerId !== "" ? event.ownerId : "unstarted")
+      const eventOwnerId = "ownerId" in event && typeof event.ownerId === "string" && event.ownerId !== "" ? event.ownerId : undefined
+      const ownerId = knownOwner !== undefined && knownOwner !== "" ? knownOwner : eventOwnerId ?? "unstarted"
       const ref: FormReference = { ownerId, sessionId }
       const machine = try this.machineFor(ref)
       const accepted = try machine.send(event)
