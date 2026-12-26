@@ -3,6 +3,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { actionToTool, AgentRuntime, ServiceType, setConnectorAdminWhitelist, stringToUuid, type Memory, type State } from "@elizaos/core"
 import { Schemas } from "../gen/discord.effect.vibe"
 import * as From from "../src/senders.auth.vibe"
+import { boundedJsonProbe } from "../src/native.vibe"
 import {
   addCommand,
   applyDiscordStalenessGuard,
@@ -471,6 +472,19 @@ describe("Route Discord messages and commands through the account that received 
       assert.isTrue(shouldEnable({ DISCORD_API_TOKEN: "tok" }, {}))
       assert.deepStrictEqual(listDiscordAccountIds(runtime), ["default"])
       assert.strictEqual(getDiscordSettings(runtime).textChunkLimit, 2000)
+    })
+  })
+
+  it.effect("Refuses a bounded JSON probe whose bounds cannot hold (spec/discord/index.md, \"Story: Route Discord messages and commands through the account that received them\")", () => effect {
+    const nanTimeout = try promise(() => boundedJsonProbe({ url: "https://127.0.0.1:9/", timeoutMs: Number.NaN, maxBytes: 1024 }))
+    const nanBytes = try promise(() => boundedJsonProbe({ url: "https://127.0.0.1:9/", timeoutMs: 1000, maxBytes: Number.NaN }))
+    const infiniteBytes = try promise(() => boundedJsonProbe({ url: "https://127.0.0.1:9/", timeoutMs: 1000, maxBytes: Number.POSITIVE_INFINITY }))
+    const negativeBytes = try promise(() => boundedJsonProbe({ url: "https://127.0.0.1:9/", timeoutMs: 1000, maxBytes: -1 }))
+    try Effect.try(() => {
+      assert.deepStrictEqual(nanTimeout, { ok: false, kind: "response" })
+      assert.deepStrictEqual(nanBytes, { ok: false, kind: "response" })
+      assert.deepStrictEqual(infiniteBytes, { ok: false, kind: "response" })
+      assert.deepStrictEqual(negativeBytes, { ok: false, kind: "response" })
     })
   })
 
