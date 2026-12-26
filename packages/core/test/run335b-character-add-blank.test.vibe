@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { addCharacterPlugin } from "../src/character-utils.vibe"
+
+it("A blank or padded duplicate plugin is not added", () => {
+  const character = { name: "Eliza", plugins: ["@elizaos/plugin-x"] } as never
+  assert.deepStrictEqual(addCharacterPlugin(character, "   ").plugins, ["@elizaos/plugin-x"])
+  assert.deepStrictEqual(addCharacterPlugin(character, " @elizaos/plugin-x ").plugins, ["@elizaos/plugin-x"])
+  assert.deepStrictEqual(addCharacterPlugin(character, " @elizaos/plugin-y ").plugins, ["@elizaos/plugin-x", "@elizaos/plugin-y"])
+})
