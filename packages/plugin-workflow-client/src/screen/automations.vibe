@@ -318,7 +318,10 @@ effect function change(id: number, wanted: Change, when: When, minutes: number):
           instructions: form.instructions, timezone: form.timezone, timing, existingIds,
         })
         const { trigger } = try agentAsk(post("/api/triggers", { ...form, enabled: false, wakeMode: "inject_now" }), TriggerReply)
-        return { ...failed, applied: !trigger.enabled }
+        const applied = !trigger.enabled && !existingIds.includes(trigger.id) &&
+          trigger.displayName === form.displayName && trigger.instructions === form.instructions &&
+          trigger.timezone === form.timezone && sameTiming(trigger, timing)
+        return applied ? { ...failed, applied } : ({ type: "changeUnanswered" } as const)
       }
       if (wanted !== "Edit" || selected?.kind !== "Prompt" || source.kind !== "Existing" || source.prompt.id !== selected.id) return failed
       const original = source.prompt
