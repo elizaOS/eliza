@@ -1,0 +1,14 @@
+// spec/notes/records.md, "A creation the client names is made once, and every record is one bounded note"
+import { assert, it } from "@effect/vitest"
+import { projectNoteForModel } from "../src/types.vibe"
+
+it.effect('A projected note carries only a known sticky color (spec/notes/records.md, "every record is one bounded note")', effect () => {
+  const known = projectNoteForModel({ title: "Home", body: "body", color: "rose" } as never)
+  const unknown = projectNoteForModel({ title: "Home", body: "body", color: "purple" } as never)
+  const missing = projectNoteForModel({ title: "Home", body: "body" })
+  try Effect.try(() => {
+    assert.strictEqual(known.color, "rose")
+    assert.strictEqual(unknown.color, undefined)
+    assert.strictEqual(missing.color, undefined)
+  })
+})

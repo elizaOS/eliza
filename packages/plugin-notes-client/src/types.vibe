@@ -95,7 +95,7 @@ export function projectNoteForModel<T extends Pick<StickyNote, "title" | "body">
     body: bodySeparator ? note.body.slice(1) : note.body,
     bodySeparator,
     ...(typeof record.id === "string" ? { id: record.id } : {}),
-    ...(record.color === undefined ? {} : { color: record.color }),
+    ...(record.color !== undefined && (STICKY_COLORS as readonly string[]).includes(record.color) ? { color: record.color } : {}),
     ...(typeof record.createdAt === "string" ? { createdAt: record.createdAt } : {}),
     ...(typeof record.updatedAt === "string" ? { updatedAt: record.updatedAt } : {}),
     ...(record.format ? { kind: record.format.kind } : {}),
