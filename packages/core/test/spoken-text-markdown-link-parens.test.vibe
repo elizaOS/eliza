@@ -1,0 +1,45 @@
+// spec/core/packageExports.md, "Story: Speak only the prose of a reply"; spec/core/packageExports.md, "Spoken text keeps the prose of a reply and drops reasoning, tool calls, code, addresses, markup and stage directions"
+import { assert, it } from "@effect/vitest"
+import { sanitizeSpeechText } from "../src/spoken-text.vibe"
+
+it.effect("sanitizeSpeechText drops markdown link destinations with balanced parentheses without speaking trailing URL segments (spec/core/packageExports.md, \"Spoken text keeps the prose of a reply and drops reasoning, tool calls, code, addresses, markup and stage directions\")", effect () => {
+  assert.deepStrictEqual({
+    wikipediaSection: sanitizeSpeechText(
+      "Read [Python](https://en.wikipedia.org/wiki/Python_(programming_language)#History) for details.",
+    ),
+    parenthesizedPath: sanitizeSpeechText(
+      "Check [API docs](https://docs.example.com/v1/(beta)/guide) now.",
+    ),
+    parenthesizedQuery: sanitizeSpeechText(
+      "See [Mercury](https://en.wikipedia.org/wiki/Mercury_(planet)?action=edit) today.",
+    ),
+    multipleParenSegments: sanitizeSpeechText(
+      "Open [spec](https://example.com/a(1)/b(2)/end) next.",
+    ),
+    parenthesizedTitle: sanitizeSpeechText(
+      "Check [Release notes](https://example.com/notes \"See (v2) changelog\") today.",
+    ),
+    linkedBadgeWithParenTarget: sanitizeSpeechText(
+      "Status: [![CI passing](https://x.io/b.svg)](https://example.com/jobs/(main)/latest) today.",
+    ),
+    twoParenLinksInSentence: sanitizeSpeechText(
+      "Compare [Mercury](https://en.wikipedia.org/wiki/Mercury_(planet)#Orbit) and [Venus](https://en.wikipedia.org/wiki/Venus_(planet)#Atmosphere).",
+    ),
+    plainLinkControl: sanitizeSpeechText(
+      "Read [the guide](https://x.io/g) now.",
+    ),
+    proseWithBracketsAndParensControl: sanitizeSpeechText(
+      "[stage note] Hello (aside) world.",
+    ),
+  }, {
+    wikipediaSection: "Read Python for details.",
+    parenthesizedPath: "Check API docs now.",
+    parenthesizedQuery: "See Mercury today.",
+    multipleParenSegments: "Open spec next.",
+    parenthesizedTitle: "Check Release notes today.",
+    linkedBadgeWithParenTarget: "Status: CI passing today.",
+    twoParenLinksInSentence: "Compare Mercury and Venus.",
+    plainLinkControl: "Read the guide now.",
+    proseWithBracketsAndParensControl: "Hello world.",
+  })
+})
