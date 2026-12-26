@@ -819,7 +819,7 @@ export class DiscordTurnStateTracker {
 
   markReplied(platformMessageId: string): DiscordTurnRecord | undefined {
     const existing = this.turns.get(platformMessageId)
-    if (!existing) return undefined
+    if (!existing || turnIsTerminal(existing.status)) return existing
     const next: DiscordTurnRecord = { ...existing, status: "TurnReplied", updatedAt: Date.now() }
     this.turns.set(platformMessageId, next)
     return next
@@ -827,7 +827,7 @@ export class DiscordTurnStateTracker {
 
   markFailed(platformMessageId: string): DiscordTurnRecord | undefined {
     const existing = this.turns.get(platformMessageId)
-    if (!existing) return undefined
+    if (!existing || turnIsTerminal(existing.status)) return existing
     const next: DiscordTurnRecord = { ...existing, status: "TurnFailed", updatedAt: Date.now() }
     this.turns.set(platformMessageId, next)
     return next

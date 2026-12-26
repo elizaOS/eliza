@@ -1,0 +1,18 @@
+// spec/discord/debouncer.md, "Story: Batch inbound Discord bursts and drain active turns cleanly on shutdown"
+import { assert, it } from "@effect/vitest"
+import { DiscordTurnStateTracker } from "../src/messaging.vibe"
+
+it("a replied or failed turn keeps its terminal state against late marks", () => {
+  const runtime = { agentId: "00000000-0000-4000-8000-000000000001" } as never
+  const tracker = new DiscordTurnStateTracker()
+  tracker.claim(runtime, "m1")
+  tracker.markDispatched("m1")
+  assert.strictEqual(tracker.markReplied("m1")?.status, "TurnReplied")
+  assert.strictEqual(tracker.markFailed("m1")?.status, "TurnReplied")
+  assert.strictEqual(tracker.load("m1")?.status, "TurnReplied")
+  tracker.claim(runtime, "m2")
+  assert.strictEqual(tracker.markFailed("m2")?.status, "TurnFailed")
+  assert.strictEqual(tracker.markReplied("m2")?.status, "TurnFailed")
+  assert.strictEqual(tracker.load("m2")?.status, "TurnFailed")
+  assert.strictEqual(tracker.markFailed("missing"), undefined)
+})
