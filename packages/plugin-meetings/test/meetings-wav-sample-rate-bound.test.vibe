@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedMeetingsWavSampleRate } from "../src/platform-native.vibe"
+
+it("NaN meetings WAV sample rate falls back to the default", () => {
+  assert.strictEqual(boundedMeetingsWavSampleRate(Number.NaN, 16000), 16000)
+  assert.strictEqual(boundedMeetingsWavSampleRate(Number.POSITIVE_INFINITY, 16000), 16000)
+  assert.strictEqual(boundedMeetingsWavSampleRate(undefined, 16000), 16000)
+  assert.strictEqual(boundedMeetingsWavSampleRate(8000, 16000), 8000)
+})
