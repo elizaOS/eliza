@@ -616,3 +616,24 @@ describe("Authorized browser-first web search", () => {
     }
   })
 })
+
+describe("webSearchEdgePlugin and edge evidence", () => {
+  it('keeps a browser result in the evidence when its raw page text names a private address (spec/webSearch/edge.md, "Provider outages stay distinct from zero-hit searches and prompt projections stay bounded")', () => {
+    const evidence = webSearchSourceEvidence(JSON.stringify({
+      results: [
+        {
+          title: "Local development guide",
+          url: "https://example.com/local-guide",
+          description: "Local development guide",
+          content: "Local development guide",
+          rawContent: "Run the dev server at http://127.0.0.1:5173/ before opening the guide.",
+          score: 1,
+        },
+      ],
+    }))
+    expect(evidence.sourceUrls).toEqual(["https://example.com/local-guide"])
+    expect(evidence.sources).toHaveLength(1)
+    expect(evidence.sources[0]?.url).toBe("https://example.com/local-guide")
+    expect(evidence.sources[0]?.text).not.toContain("127.0.0.1")
+  })
+})

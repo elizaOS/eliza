@@ -136,6 +136,7 @@ module node {
         const scalarRecord: Record<string, unknown> = {}
         let recordContainsUnsafeUrl = false
         for (const [key, item] of Object.entries(record)) {
+          if (key === "rawContent") continue
           if (SOURCE_URL_KEYS.has(key)) {
             const parsed = publicHttpUrl(item)
             if (parsed) {
