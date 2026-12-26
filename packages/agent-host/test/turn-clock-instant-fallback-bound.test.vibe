@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedTurnClockInstant } from "../src/conversation/clock.vibe"
+
+it("NaN turn clock instant falls back to zero", () => {
+  assert.strictEqual(boundedTurnClockInstant(Number.NaN), 0)
+  assert.strictEqual(boundedTurnClockInstant(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedTurnClockInstant(undefined), 0)
+  assert.strictEqual(boundedTurnClockInstant(1700000000000), 1700000000000)
+  assert.strictEqual(boundedTurnClockInstant(0), 0)
+})

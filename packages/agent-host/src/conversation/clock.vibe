@@ -37,7 +37,8 @@ function comingDays(localDate: string, zone: string): string {
   return `Today in ${zone} is ${named(0)}. Next 7 days: ${[1, 2, 3, 4, 5, 6, 7].map(named).join(", ")}.`
 }
 
-export function turnClock(message: Memory, launchZone: string | undefined, owner: boolean, instant: number): TurnClock {
+export function turnClock(message: Memory, launchZone: string | undefined, owner: boolean, givenInstant: number): TurnClock {
+  const instant = boundedTurnClockInstant(givenInstant)
   const context = readTurnContext(message)
   const said = context.voiceUi?.uiTimeZone
   const phone = knownZone(said) ? said : context.observation?.timeZone ?? ""
@@ -279,4 +280,8 @@ export function repeatedPhoneAnswer(reply: string, results: readonly ActionResul
     note: "The phone has not run this message's request yet, and the reply repeats an earlier answer the phone gave, which may no longer hold. Say only that you are doing it now; the phone's own answer follows your reply.",
     fixed: waiting?.userFacingText?.trim() || checkingWords,
   }
+}
+
+export function boundedTurnClockInstant(instant: number | undefined): number {
+  return typeof instant === "number" && Number.isFinite(instant) ? instant : 0
 }
