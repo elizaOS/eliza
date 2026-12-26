@@ -78,7 +78,9 @@ class CanvasPlugin : Plugin() {
         var visible: Boolean,
         var opacity: Float,
         var zIndex: Int,
-        var view: CanvasView
+        var view: CanvasView,
+        var transform: JSObject? = null,
+        var transformMatrix: Matrix = Matrix()
     )
 
     private fun resolveTarget(
@@ -108,6 +110,7 @@ class CanvasPlugin : Plugin() {
         private val drawPaint = Paint()
         var touchHandler: ((String, List<TouchInfo>) -> Unit)? = null
         var acceptsTouch: Boolean = false
+        var layerMatrix: Matrix = Matrix()
         private var activeTouches: List<TouchInfo> = emptyList()
 
         fun cancelActiveTouch() {
@@ -123,7 +126,14 @@ class CanvasPlugin : Plugin() {
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
-            canvas.drawBitmap(bitmap, 0f, 0f, null)
+            if (layerMatrix.isIdentity) {
+                canvas.drawBitmap(bitmap, 0f, 0f, null)
+            } else {
+                canvas.save()
+                canvas.concat(layerMatrix)
+                canvas.drawBitmap(bitmap, 0f, 0f, null)
+                canvas.restore()
+            }
         }
 
         fun getDrawCanvas(): Canvas = drawCanvas
@@ -393,6 +403,7 @@ class CanvasPlugin : Plugin() {
         val opacity = layerObj.float("opacity", 1f)
         val zIndex = layerObj.int("zIndex")
         val name = layerObj.getString("name")
+        val transformObj = layerObj.getJSObject("transform")
 
         activity.runOnUiThread {
             val view = CanvasView(context, canvas.size)
@@ -403,7 +414,9 @@ class CanvasPlugin : Plugin() {
             view.alpha = opacity
             view.visibility = if (visible) View.VISIBLE else View.GONE
 
-            val layer = ManagedLayer(layerId, name, visible, opacity, zIndex, view)
+            val transformMatrix = transformObj?.let { matrixFromTransformObject(it) } ?: Matrix()
+            view.layerMatrix = transformMatrix
+            val layer = ManagedLayer(layerId, name, visible, opacity, zIndex, view, transformObj, transformMatrix)
             canvas.layers[layerId] = layer
 
             configureTouch(canvas)
@@ -455,6 +468,12 @@ class CanvasPlugin : Plugin() {
             layerObj.getString("name")?.let {
                 layer.name = it
             }
+            layerObj.getJSObject("transform")?.let {
+                layer.transform = it
+                layer.transformMatrix = matrixFromTransformObject(it)
+                layer.view.layerMatrix = layer.transformMatrix
+                layer.view.invalidate()
+            }
             call.resolve()
         }
     }
@@ -505,6 +524,7 @@ class CanvasPlugin : Plugin() {
                 put("opacity", layer.opacity.toDouble())
                 put("zIndex", layer.zIndex)
                 layer.name?.let { put("name", it) }
+                layer.transform?.let { put("transform", it) }
             })
         }
 
@@ -1244,7 +1264,7 @@ class CanvasPlugin : Plugin() {
                 for (i in 0 until layerIds.length()) {
                     val lid = layerIds.getString(i)
                     canvas.layers[lid]?.let { layer ->
-                        compositeCanvas.drawBitmap(layer.view.getBitmap(), 0f, 0f, null)
+                        compositeCanvas.drawBitmap(layer.view.getBitmap(), layer.transformMatrix, null)
                     }
                 }
             } else {
@@ -1258,7 +1278,7 @@ class CanvasPlugin : Plugin() {
                     if (layer.visible) {
                         val layerPaint = Paint().apply { alpha = (layer.opacity * 255).toInt() }
                         compositeCanvas.drawBitmap(
-                            layer.view.getBitmap(), 0f, 0f, layerPaint
+                            layer.view.getBitmap(), layer.transformMatrix, layerPaint
                         )
                     }
                 }

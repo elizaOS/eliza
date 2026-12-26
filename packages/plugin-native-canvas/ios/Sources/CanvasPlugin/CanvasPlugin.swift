@@ -240,6 +240,7 @@ public class ElizaCanvasPlugin: CAPPlugin, CAPBridgedPlugin {
         let opacity = layerObj["opacity"] as? Double ?? 1.0
         let zIndex = layerObj["zIndex"] as? Int ?? 0
         let name = layerObj["name"] as? String
+        let transform = layerObj["transform"] as? [String: Any]
 
         DispatchQueue.main.async { [weak self] in
             let layer = ManagedLayer(
@@ -248,8 +249,10 @@ public class ElizaCanvasPlugin: CAPPlugin, CAPBridgedPlugin {
                 visible: visible,
                 opacity: CGFloat(opacity),
                 zIndex: zIndex,
-                name: name
+                name: name,
+                transform: transform
             )
+            self?.applyLayerTransform(layer)
 
             canvas.layers[layerId] = layer
             canvas.view.addSubview(layer.view)
@@ -284,6 +287,10 @@ public class ElizaCanvasPlugin: CAPPlugin, CAPBridgedPlugin {
             }
             if let name = layerObj["name"] as? String {
                 layer.name = name
+            }
+            if let transform = layerObj["transform"] as? [String: Any] {
+                layer.transform = transform
+                self?.applyLayerTransform(layer)
             }
             call.resolve()
         }
@@ -321,6 +328,9 @@ public class ElizaCanvasPlugin: CAPPlugin, CAPBridgedPlugin {
             ]
             if let name = layer.name {
                 dict["name"] = name
+            }
+            if let transform = layer.transform {
+                dict["transform"] = transform
             }
             return dict
         }
@@ -773,12 +783,17 @@ public class ElizaCanvasPlugin: CAPPlugin, CAPBridgedPlugin {
 
         DispatchQueue.main.async {
             let renderer = UIGraphicsImageRenderer(size: canvas.size)
-            let image = renderer.image { _ in
+            let image = renderer.image { context in
                 if let layerIds = layerIds {
                     // Only render specified layers.
                     for lid in layerIds {
                         if let layer = canvas.layers[lid] {
+                            context.cgContext.saveGState()
+                            if let transform = layer.transform {
+                                context.cgContext.concatenate(self.affineTransformFromObject(transform))
+                            }
                             layer.view.drawHierarchy(in: CGRect(origin: .zero, size: canvas.size), afterScreenUpdates: true)
+                            context.cgContext.restoreGState()
                         }
                     }
                 } else {
@@ -1581,6 +1596,10 @@ public class ElizaCanvasPlugin: CAPPlugin, CAPBridgedPlugin {
         return CGRect(x: x, y: y, width: width, height: height)
     }
 
+    private func applyLayerTransform(_ layer: ManagedLayer) {
+        layer.view.transform = layer.transform.map { affineTransformFromObject($0) } ?? .identity
+    }
+
     private func affineTransformFromObject(_ obj: [String: Any]) -> CGAffineTransform {
         var t = CGAffineTransform.identity
         if let tx = obj["translateX"] as? CGFloat {
@@ -1671,16 +1690,20 @@ extension ElizaCanvasPlugin {
         var opacity: CGFloat
         var zIndex: Int
         var view: CanvasView
+        var transform: [String: Any]?
 
-        init(id: String, size: CGSize, visible: Bool, opacity: CGFloat, zIndex: Int, name: String?) {
+        init(id: String, size: CGSize, visible: Bool, opacity: CGFloat, zIndex: Int, name: String?, transform: [String: Any]? = nil) {
             self.id = id
             self.name = name
             self.visible = visible
             self.opacity = opacity
             self.zIndex = zIndex
+            self.transform = transform
             self.view = CanvasView(frame: CGRect(origin: .zero, size: size))
             self.view.alpha = opacity
             self.view.isHidden = !visible
+            self.view.layer.anchorPoint = .zero
+            self.view.layer.position = .zero
         }
     }
 }
