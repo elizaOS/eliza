@@ -42,7 +42,7 @@ export interface StorePropertyOptions {
   readonly maxTraceLength?: number;
 }
 
-class SeededRng {
+export class SeededRng {
   private state: number;
 
   constructor(seed: number) {
@@ -57,11 +57,15 @@ class SeededRng {
   }
 
   int(min: number, max: number): number {
-    if (max <= min) return min;
+    if (!Number.isSafeInteger(min) || !Number.isSafeInteger(max) || max < min) {
+      throw new RangeError(`SeededRng.int needs safe integer bounds with min <= max, got [${min}, ${max}]`);
+    }
+    if (max === min) return min;
     return min + (this.nextUint32() % (max - min + 1));
   }
 
   pick<T>(items: readonly T[]): T {
+    if (items.length === 0) throw new RangeError("SeededRng.pick needs a non-empty list");
     return items[this.int(0, items.length - 1)]!;
   }
 }
