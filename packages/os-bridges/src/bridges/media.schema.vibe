@@ -59,7 +59,7 @@ const scopeFields = {
   canSelectMore: Schema.Boolean,
   canEditOthers: Schema.Boolean,
   locked: Schema.Boolean,
-  version: Schema.String,
+  version: Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== "")),
 }
 export const LibraryScope = Schema.Struct(scopeFields)
 

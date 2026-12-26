@@ -1,0 +1,17 @@
+// spec/os/android/media/catalog.md, "A next cursor is issued only for a full page with a lookahead row and reaches the caller only with the published page"
+import { assert, it } from "@effect/vitest"
+import { deviceLibraryClient } from "../../src/bridges/media.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no library scope answers at a blank version", () => effect {
+  let reply: unknown
+  const library = deviceLibraryClient({ scope: async () => reply } as never)
+  const base = { scope: "full", imageAccess: "full", videoAccess: "full", images: true, videos: true, canSelectMore: false, canEditOthers: true, locked: false }
+  for (const version of ["", "   "]) {
+    reply = { ...base, version }
+    assert.strictEqual(try promise(() => failureOf(library.scope())), "MalformedReply")
+  }
+  reply = { ...base, version: "v1" }
+  assert.strictEqual((try promise(() => library.scope())).version, "v1")
+})
