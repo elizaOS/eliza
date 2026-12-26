@@ -1244,6 +1244,8 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
   const multiThinkOk = try parseTriageResults("<think>one</think>\n<think>two</think>\n[{\"classification\":\"info\",\"urgency\":\"low\",\"confidence\":0.8}]", 1)
   assert.equal(multiThinkOk.length, 1)
   assert.equal(multiThinkOk[0]?.classification, "info")
+  const hyphenCls = try parseTriageResults("[{\"classification\":\"needs-reply\",\"urgency\":\"high\",\"confidence\":0.9}]", 1)
+  assert.equal(hyphenCls[0]?.classification, "needs_reply")
   const badProse = Effect.as(parseTriageResults("Sure! Here is JSON: [{\"classification\":\"info\",\"urgency\":\"low\",\"confidence\":0.5}]", 1), "ok") catch () => "rejected"
   assert.equal(badProse, "rejected")
 
