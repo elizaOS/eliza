@@ -17,6 +17,7 @@ export effect function readNativeContacts(device: AddressBookClient, ask: Contac
   if (!Number.isSafeInteger(maxRows) || !validContactsPage({ maxRows, returnedRows: page.contacts.length, hasContinuation: page.next !== null })) {
     throw new NativeContactsUnavailable()
   }
+  // Opaque cursor: hand it back verbatim, never mutate it.
   return page
 }
 
