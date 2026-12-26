@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { readTrace, traceActionText } from "../../simulate.ts"
+
+it("A trace action reads past its spelling", () => {
+  assert.strictEqual(traceActionText(" sub\u2066mit "), "submit")
+  const model = { opaques: [], transitions: [{ name: "submit", params: [] }], evals: [], laws: [], decode: (_t: unknown, v: unknown) => v, holdsSet: () => false, canon: (_t: unknown, v: unknown) => v, sender: undefined, stateType: undefined, output: undefined, refines: undefined } as never
+  const steps = readTrace(JSON.stringify({ states: [{ "mbt::actionTaken": "sub\u2069mit", lawsHold: true }] }), model, false, false)
+  assert.strictEqual(steps[0]?.event?.type, "submit")
+  const stateless = readTrace(JSON.stringify({ states: [{ lawsHold: true }] }), model, false, false)
+  assert.strictEqual(stateless[0]?.event, undefined)
+  assert.strictEqual(traceActionText("pa\ufe0fy"), "pay")
+})
