@@ -1,0 +1,91 @@
+// spec/browser/paymentControl.md, "Story: Distinguish a control that may pay from entry, navigation and other sends"; spec/browser/paymentControl.md, "Story: Ask before guiding the person to a payment control"; spec/browser/paymentControl.md, "Opt-in boxes that are ticked or unclear are named, never called clear"
+import { assert, it } from "@effect/vitest"
+import {
+  classifyPaymentCommit,
+  extractPaymentEvidence,
+  findReportedOptInBoxes,
+  type RenderedControlElement,
+} from "../src/index.vibe"
+
+const continueSubmit: RenderedControlElement = { ref: "go", tag: "button", type: "submit", label: "Continue", formIndex: 0 }
+const commits = (control: RenderedControlElement, pageElements: readonly RenderedControlElement[] = [], pageText = "") =>
+  classifyPaymentCommit(extractPaymentEvidence(control, pageElements, pageText))
+
+it("names a ticked or unclear opt-in box whose words sit beside it", () => {
+  const ticked: RenderedControlElement = {
+    ref: "opt1", tag: "input", type: "checkbox", formIndex: 0, checked: true,
+    nearbyText: "Subscribe to the newsletter",
+  }
+  assert.deepEqual(findReportedOptInBoxes(0, [ticked]), [
+    { ref: "opt1", name: "Subscribe to the newsletter", state: "BoxChecked" },
+  ])
+  const unclear: RenderedControlElement = {
+    ref: "opt2", tag: "input", type: "checkbox", formIndex: 0,
+    nearbyText: "Auto-renew membership",
+  }
+  assert.deepEqual(findReportedOptInBoxes(0, [unclear]), [
+    { ref: "opt2", name: "Auto-renew membership", state: "BoxUnknown" },
+  ])
+  assert.deepEqual(findReportedOptInBoxes(0, [{ ...ticked, checked: false }]), [])
+  assert.deepEqual(findReportedOptInBoxes(0, [{ ...ticked, formIndex: 1 }]), [])
+  assert.deepEqual(
+    findReportedOptInBoxes(0, [{ ref: "nb", tag: "input", type: "checkbox", formIndex: 0, checked: true, label: "Subscribe" }]),
+    [{ ref: "nb", name: "Subscribe", state: "BoxChecked" }],
+  )
+})
+
+it("reads an editable amount field from the words beside it, and only an editable one", () => {
+  const amountBeside: RenderedControlElement = {
+    ref: "amt", tag: "input", type: "text", formIndex: 0, nearbyText: "Donation amount",
+  }
+  assert.isTrue(commits(continueSubmit, [amountBeside]))
+  assert.isTrue(commits(continueSubmit, [{ ref: "a", tag: "input", type: "text", formIndex: 0, label: "Amount" }]))
+  assert.isFalse(extractPaymentEvidence(continueSubmit, [
+    { ref: "tip", tag: "input", type: "checkbox", formIndex: 0, label: "Add a tip" },
+  ], "").editableAmount)
+  assert.isFalse(extractPaymentEvidence(continueSubmit, [
+    { ref: "h", tag: "input", type: "hidden", formIndex: 0, label: "amount" },
+  ], "").editableAmount)
+  assert.isFalse(extractPaymentEvidence(continueSubmit, [
+    { ref: "d", tag: "input", type: "text", formIndex: 0, label: "Amount", disabled: true },
+  ], "").editableAmount)
+  assert.isFalse(commits(continueSubmit, [{ ref: "n", tag: "input", type: "text", formIndex: 0, label: "Name" }]))
+})
+
+it("treats a plain buy or order-now link carrying its amount as money", () => {
+  assert.isTrue(commits({ ref: "buy", tag: "a", label: "Buy $20" }))
+  assert.isTrue(commits({ ref: "ord", tag: "a", label: "Order now $20" }))
+  assert.isFalse(commits({ ref: "guide", tag: "a", label: "Buyers guide $20" }))
+  assert.isFalse(commits({ ref: "hist", tag: "a", label: "Order history $20" }))
+  assert.isFalse(extractPaymentEvidence(
+    { ref: "r", tag: "button", type: "button", label: "Repayment schedule", formIndex: 0 }, [], "",
+  ).payWords)
+})
+
+it("lets only a sensitive funding field fund the form", () => {
+  assert.isFalse(commits(continueSubmit, [
+    { ref: "icon", tag: "div", formIndex: 0, sensitiveClassification: "card" },
+  ]))
+  assert.isTrue(commits(continueSubmit, [
+    { ref: "cc", tag: "input", type: "text", formIndex: 0, sensitiveClassification: "card" },
+  ]))
+  assert.isTrue(extractPaymentEvidence(continueSubmit, [
+    { ref: "cc", tag: "input", type: "text", formIndex: 0, sensitiveClassification: "card" },
+  ], "").formFunding)
+  assert.isFalse(extractPaymentEvidence(continueSubmit, [
+    { ref: "hcc", tag: "input", type: "hidden", formIndex: 0, sensitiveClassification: "card" },
+  ], "").formFunding)
+  assert.isFalse(commits(continueSubmit, [
+    { ref: "hcc", tag: "input", type: "hidden", formIndex: 0, sensitiveClassification: "card" },
+  ]))
+  assert.isFalse(extractPaymentEvidence(continueSubmit, [
+    { ref: "dcc", tag: "input", type: "text", formIndex: 0, sensitiveClassification: "card", disabled: true },
+  ], "").formFunding)
+  assert.isFalse(commits(continueSubmit, [
+    { ref: "dcc", tag: "input", type: "text", formIndex: 0, sensitiveClassification: "card", disabled: true },
+  ]))
+  assert.isFalse(commits(
+    { ref: "p", tag: "button", type: "submit", label: "Continue to Payment Information", formIndex: 0 },
+    [{ ref: "cc", tag: "input", type: "text", formIndex: 0, sensitiveClassification: "card" }],
+  ))
+})

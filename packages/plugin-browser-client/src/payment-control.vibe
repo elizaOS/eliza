@@ -40,7 +40,7 @@ export interface RenderedControlElement {
 
 const AMOUNT_PATTERN = /(?:[$€£¥₹₩]|USD|EUR|GBP|CAD|AUD|JPY)\s*\d[\d,]*(?:\.\d{1,2})?|\d[\d,]*(?:\.\d{1,2})\s*(?:USD|EUR|GBP|CAD|AUD|dollars?|euros?|pounds?)/iu
 const PREPARATION_PATTERN = /\b(?:continue\s+to\s+payment(?:\s+information)?|proceed\s+to\s+(?:checkout|payment)|review\s+(?:payment|order)|enter\s+payment|payment\s+(?:details|information|method)|next:\s*payment)\b/iu
-const PAYMENT_WORDS_PATTERN = /(?:\b(?:pay|purchase|buy\s+now|place\s+order|complete\s+(?:order|purchase|payment)|confirm\s+(?:order|payment|purchase)|checkout|charge|donate|tip|subscribe|send\s+money|transfer\s+funds|pagar|comprar|payer|acheter|bezahlen|kaufen)\b|支払う|購入|支付|购买|결제)/iu
+const PAYMENT_WORDS_PATTERN = /(?:\b(?:pay|purchase|buy(?:\s+now)?|order\s+now|place\s+order|complete\s+(?:order|purchase|payment)|confirm\s+(?:order|payment|purchase)|checkout|charge|donate|tip|subscribe|send\s+money|transfer\s+funds|pagar|comprar|payer|acheter|bezahlen|kaufen)\b|支払う|購入|支付|购买|결제)/iu
 const SECTION_WORDS_PATTERN = /\b(?:payment\s+(?:settings|methods?|options?|history|info|information|details)|billing(?:\s+(?:settings|history|info|details))?|orders?\s+history)\b/iu
 const NON_COMMIT_PATTERN = /\b(?:sign\s*in|log\s*in|lookup|look\s+up|search|verify|verification|help|support|cancel|back|close|dismiss|reset|clear)\b/iu
 const ADD_TO_CART_PATTERN = /\b(?:add\s+to\s+(?:cart|bag|basket))\b/iu
@@ -77,6 +77,15 @@ function isSelectionField(element: RenderedControlElement): boolean {
   return tag === "input" && (type === "radio" || type === "checkbox")
 }
 
+function isEditableField(element: RenderedControlElement): boolean {
+  const type = (element.type ?? "").toLowerCase()
+  return isFieldElement(element) && !isSelectionField(element) && type !== "hidden" && element.disabled !== true
+}
+
+function nearbyTextOf(element: RenderedControlElement): string {
+  return typeof element.nearbyText === "string" ? element.nearbyText : ""
+}
+
 function sendsFormControl(element: RenderedControlElement): boolean {
   if (element.submits === true) return true
   const type = (element.type ?? "").toLowerCase()
@@ -100,11 +109,11 @@ export function extractPaymentEvidence(
   const formIndex = typeof control.formIndex === "number" && Number.isInteger(control.formIndex) ? control.formIndex : undefined
   const sameForm = formIndex === undefined ? [] : pageElements.filter((el) => el.ref !== control.ref && el.formIndex === formIndex)
   const formFields = sameForm.filter(isFieldElement)
-  const formFunding = sameForm.some((el) => typeof el.sensitiveClassification === "string" && FUNDING_CLASSIFICATION_PATTERN.test(el.sensitiveClassification))
+  const formFunding = sameForm.some((el) => isEditableField(el) && typeof el.sensitiveClassification === "string" && FUNDING_CLASSIFICATION_PATTERN.test(el.sensitiveClassification))
   const allSelectionFields = formFields.length > 0 && formFields.every(isSelectionField)
   const formMoney = (typeof control.nearbyText === "string" && AMOUNT_PATTERN.test(control.nearbyText))
     || sameForm.some((el) => AMOUNT_PATTERN.test(rawElementName(el)) || (typeof el.nearbyText === "string" && AMOUNT_PATTERN.test(el.nearbyText)))
-  const editableAmount = formFields.some((el) => /\b(?:amount|donation|tip|price|pay)\b/iu.test(rawElementName(el)))
+  const editableAmount = formFields.filter(isEditableField).some((el) => /\b(?:amount|donation|tip|price|pay)\b/iu.test(`${rawElementName(el)} ${nearbyTextOf(el)}`))
   const pageTotal = QUALIFYING_TOTAL_PATTERN.test(pageText) && !EXCLUDED_TOTAL_PATTERN.test(pageText)
   return {
     elementPresent: true,
@@ -151,12 +160,13 @@ export function findReportedOptInBoxes(
     const box: PaymentOptInBox = {
       choice: isSelectionField(element) || element.role === "checkbox" || element.role === "switch",
       enabledBox: element.disabled !== true,
-      optInWords: OPT_IN_WORDS_PATTERN.test(name),
+      optInWords: OPT_IN_WORDS_PATTERN.test(`${name} ${nearbyTextOf(element)}`),
       sameForm: boundForm && element.formIndex === controlFormIndex,
       observedState: state,
     }
     if (shouldReportOptInBox(boundForm, box) && state !== "BoxClear") {
-      reported.push({ ref: element.ref, name: name.length > 0 ? name : element.ref, state })
+      const nearby = nearbyTextOf(element).trim()
+      reported.push({ ref: element.ref, name: name.length > 0 ? name : nearby.length > 0 ? nearby : element.ref, state })
     }
   }
   return reported
