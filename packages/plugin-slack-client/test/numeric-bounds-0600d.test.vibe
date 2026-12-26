@@ -1,0 +1,54 @@
+// spec/slack/screen.md, "Story: Browse my Slack workspaces from the device"; spec/slack/reviewedSend.md, "Only the revision the owner approved is posted, and only once"
+import { assert, it } from "@effect/vitest"
+import { slackAgent, type SlackAgentFailed } from "../src/index.vibe"
+
+module node {
+  import { Effect, Layer } from "effect"
+  import { HttpClient, HttpClientResponse } from "effect/http"
+
+  export function recordingHttp() {
+    const sent: string[] = []
+    const client = HttpClient.make((request, url) => {
+      const path = `${url.pathname}${url.search}`
+      sent.push(`${request.method} ${path}`)
+      const body = path.includes("/search?")
+        ? { matches: [], total: 0 }
+        : path.startsWith("/api/slack/activity?")
+          ? { events: [], sequence: 0 }
+          : { id: "d-1", accountId: "T1", teamName: "Acme", channel: "C1", destination: "#general", text: "ship it", revision: 2, phase: "sent" }
+      return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } })))
+    })
+    return { sent, layer: Layer.succeed(HttpClient.HttpClient, client) }
+  }
+}
+import { recordingHttp } from node
+
+it.effect("refuses search pages, activity cursors, and draft revisions outside the routes they name (spec/slack/screen.md, \"Story: Browse my Slack workspaces from the device\")", effect () => {
+  const api = recordingHttp()
+  const client = slackAgent({ base: "http://agent.local" }, api.layer)
+  const capture = (work: unknown!SlackAgentFailed) =>
+    Effect.match(work, {
+      onFailure: (failure) => ({ status: failure.status, code: failure.code }),
+      onSuccess: () => ({ status: 200, code: "OK" }),
+    })
+
+  for (const page of [0, 1000, 1.5, Number.NaN]) {
+    assert.deepStrictEqual(try capture(client.search("T1", "hello", page)), { status: 0, code: "SLACK_INVALID_REQUEST" })
+  }
+  for (const after of [-1, 1.5, Number.NaN, 1_000_000_000_000_000]) {
+    assert.deepStrictEqual(try capture(client.activity(after)), { status: 0, code: "SLACK_INVALID_REQUEST" })
+  }
+  for (const revision of [0, -1, 1.5, Number.NaN]) {
+    assert.deepStrictEqual(try capture(client.approve("d-1", revision)), { status: 0, code: "SLACK_INVALID_REQUEST" })
+  }
+  assert.deepStrictEqual(api.sent, [])
+
+  assert.strictEqual((try client.search("T1", "hello", 999)).total, 0)
+  assert.strictEqual((try client.activity(999_999_999_999_999)).sequence, 0)
+  assert.strictEqual((try client.approve("d-1", 2)).phase, "sent")
+  assert.deepStrictEqual(api.sent, [
+    "GET /api/slack/accounts/T1/search?query=hello&page=999",
+    "GET /api/slack/activity?after=999999999999999",
+    "POST /api/slack/drafts/d-1/approve",
+  ])
+})
