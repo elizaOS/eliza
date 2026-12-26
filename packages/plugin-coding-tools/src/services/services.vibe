@@ -297,6 +297,15 @@ module node {
     }
   }
 
+  // Directory entries are walked in locale order, but names the collator
+  // calls equal (composed vs decomposed accents, Kelvin vs K, Angstrom vs
+  // A-ring) must not fall back to readdir order: that order varies by
+  // filesystem, and with a head limit it decides whose matches are shown.
+  // Break collator ties by the exact name, code unit by code unit.
+  export function compareGrepWalkEntryNames(left: string, right: string): number {
+    return left.localeCompare(right) || (left < right ? -1 : left > right ? 1 : 0)
+  }
+
   async function readGrepFile(filePath: string): Promise<Buffer | undefined> {
     const maxFileBytes = 2 * 1024 * 1024
     const file = await fs.open(filePath, constants.O_RDONLY | constants.O_NONBLOCK).catch(() => undefined)
@@ -394,7 +403,7 @@ module node {
       }
       if (!info.isDirectory()) return
       const entries = await fs.readdir(current, { withFileTypes: true }).catch(() => [])
-      entries.sort((a, b) => a.name.localeCompare(b.name))
+      entries.sort((a, b) => compareGrepWalkEntryNames(a.name, b.name))
       for (const entry of entries) {
         if (stopped()) return
         if (excluded.has(entry.name) || entry.name.startsWith(".")) continue
@@ -429,6 +438,7 @@ module node {
 import {
   execFileNode,
   existsDirNode,
+  compareGrepWalkEntryNames,
   fallbackGrepWalkNode,
   readJsonFileSafeNode,
   runShellProcessNode,
@@ -441,7 +451,7 @@ import {
   type SpawnedBgChild,
 } from node
 
-export { fallbackGrepWalkNode, runShellProcessNode, statPathNode, type ExecOutcome, type ExecProcessOutput, type FileStatInfo }
+export { compareGrepWalkEntryNames, fallbackGrepWalkNode, runShellProcessNode, statPathNode, type ExecOutcome, type ExecProcessOutput, type FileStatInfo }
 
 function parseCsvList(raw: string | undefined): string[] {
   if (!raw) return []
