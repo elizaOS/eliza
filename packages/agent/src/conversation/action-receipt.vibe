@@ -3,7 +3,7 @@ import { acknowledgeAppRequest } from "../../gen/agent__conversation__planning.e
 
 const quietActions = /\b(?:quietly|silently|in silence|without (?:speaking|saying anything|(?:an? |any )?(?:acknowledg(?:e)?ment|cue|narration|commentary))|no (?:acknowledg(?:e)?ment|cue|narration|commentary)|(?:do not|don['’]t) (?:acknowledge|narrate|say anything))\b/iu
 const appOpen = /^(?:(?:can|could|would|will) you\s+)?(?:please[, ]+)?(open(?: up)?|launch|bring up|switch to|go to|show)\s+(?:(the|my)\s+)?(.+?)(\s+app)?(?:\s+for me)?(?:,?\s+please)?[.?!]*$/iu
-const appName = /^[\p{L}\p{N}][\p{L}\p{N}'’&+-]*(?: [\p{L}\p{N}][\p{L}\p{N}'’&+-]*){0,5}$/u
+const appName = /^[\p{L}\p{N}][\p{L}\p{N}\p{M}'’&+-]*(?: [\p{L}\p{N}][\p{L}\p{N}\p{M}'’&+-]*){0,5}$/u
 const anotherInstruction = /\b(?:and|or|then|in|with|from|through|using|before|after|without|but)\b/iu
 
 export function asksForQuietActions(text: string): boolean {
