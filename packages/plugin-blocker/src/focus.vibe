@@ -65,7 +65,8 @@ function requestedTargets(blockKind: BlockKind, targets: readonly string[]): rea
 }
 
 function asInstalled(requested: readonly string[], installedIds: readonly string[]): readonly string[] {
-  const installed = installedIds.map((appId) => ({ appId, foldedId: foldCase(appId) }))
+  const installed = [...new Set(installedIds.map((appId) => appId.trim()).filter((appId) => appId !== ""))]
+    .map((appId) => ({ appId, foldedId: foldCase(appId) }))
   return [...new Set(requested.map((id) => installedAppId(id, foldCase(id), installed)))]
 }
 
