@@ -407,6 +407,29 @@ describe(`Review the exact GitHub operation before it changes a repository (spec
       },
     ))
   })
+
+  it.effect(`An assignment naming more than ten distinct assignees is refused before confirmation (spec/github/index.md, "Each GitHub mutation requires the fields appropriate to its operation")`, () => effect {
+    const api = try Effect.try(() => githubApi({}))
+    const runtime = try ownerRuntime()
+    const eleven = Array.from({ length: 11 }, (_, index) => `user${index + 1}`)
+    const assign = { parameters: { action: "issue_assign", repo: "octo/projects", number: 42, assignees: eleven } }
+    const refusedAssign = try run(runtime, turn("00000000-0000-4000-8000-000000000080", "assign eleven users to issue 42"), assign, api.layer)
+    const create = { parameters: { action: "issue_create", repo: "octo/projects", title: "Track release", assignees: eleven } }
+    const refusedCreate = try run(runtime, turn("00000000-0000-4000-8000-000000000081", "open an issue assigned to eleven users"), create, api.layer)
+    const tenDistinct = { parameters: { action: "issue_assign", repo: "octo/projects", number: 42, assignees: [...eleven.slice(0, 10), "USER1"] } }
+    const preview = try run(runtime, turn("00000000-0000-4000-8000-000000000082", "assign ten users to issue 42"), tenDistinct, api.layer)
+    try Effect.try(() => assert.deepStrictEqual({
+      refusedAssign: outcome(refusedAssign),
+      refusedCreate: outcome(refusedCreate),
+      preview: preview.data,
+      sentCount: api.sent.length,
+    }, {
+      refusedAssign: { success: false, text: "GitHub assigns at most ten users to an issue; name ten or fewer assignees." },
+      refusedCreate: { success: false, text: "GitHub assigns at most ten users to an issue; name ten or fewer assignees." },
+      preview: { status: "pending" },
+      sentCount: 0,
+    }))
+  })
 })
 
 describe(`GitHub device sign-in and account status provider (spec/github/deviceFlow.md, "Story: Sign in to GitHub from the account setup screen"; spec/github/index.md, "GITHUB_ACCOUNT_STATUS reports connection and device sign-in state to the owner alone")`, () => {
