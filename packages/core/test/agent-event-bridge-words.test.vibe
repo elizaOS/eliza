@@ -1,0 +1,384 @@
+// spec/core/services.md, "Story: Acquire a declared service"
+import { assert, describe, it } from "@effect/vitest"
+import { registerConnectorSourceMetadata } from "../src/connectors.vibe"
+import {
+  bridgeActionCompletedToStreams,
+  bridgeConnectorMessageReceivedToStreamsPromise,
+  bridgeEvaluatorCompletedToStreams,
+  bridgeMessageReceivedToStreamsPromise,
+  bridgeRunEndedToStreams,
+} from "../src/services/agent-event-bridge.vibe"
+import {
+  hasBridgeAttachments,
+  isBridgeNonUserFacingWord,
+  isSameBridgeIdentifier,
+  readBridgeContent,
+  readBridgeDeepLink,
+  readBridgeDescriptive,
+  readBridgeDuration,
+  readBridgeEventSource,
+  readBridgeIdentifier,
+  readBridgeProtectiveFlag,
+  readBridgeSuccessWord,
+  readBridgeTimestamp,
+  snapshotBridgeRecord,
+} from "../src/services/agent-event-bridge-words.vibe"
+
+registerConnectorSourceMetadata("discord", { isPassive: true })
+registerConnectorSourceMetadata("line", { isPassive: true })
+
+const AGENT_ID = "11111111-1111-4111-8111-111111111111"
+
+function fakeRuntime() {
+  const emitted: Array<{ kind: string; runId: string; data: unknown }> = []
+  const notifications: Array<Record<string, unknown>> = []
+  const agentEvents = {
+    emitActionStart: (runId: string, data: unknown) =>
+      emitted.push({ kind: "actionStart", runId, data }),
+    emitActionComplete: (runId: string, data: unknown) =>
+      emitted.push({ kind: "actionComplete", runId, data }),
+    emitLifecycle: (runId: string, data: unknown) =>
+      emitted.push({ kind: "lifecycle", runId, data }),
+    emitMessage: (runId: string, data: unknown) =>
+      emitted.push({ kind: "message", runId, data }),
+    emitMessageReceived: (runId: string, data: unknown) =>
+      emitted.push({ kind: "messageReceived", runId, data }),
+    emitEvaluatorStart: (runId: string, data: unknown) =>
+      emitted.push({ kind: "evaluatorStart", runId, data }),
+    emitEvaluatorComplete: (runId: string, data: unknown) =>
+      emitted.push({ kind: "evaluatorComplete", runId, data }),
+    clearRunContext: (runId: string) =>
+      emitted.push({ kind: "clear", runId, data: undefined }),
+  }
+  const runtime = {
+    agentId: AGENT_ID,
+    getService: (type: string) =>
+      type === "agent_event"
+        ? agentEvents
+        : type === "notification"
+          ? {
+            notify: (input: Record<string, unknown>) => {
+              notifications.push(input)
+            },
+          }
+          : null,
+    getCurrentRunId: () => "run-current",
+  }
+  return { runtime, emitted, notifications }
+}
+
+function messagePayload(runtime: unknown, overrides: Record<string, unknown> = {}) {
+  return {
+    runtime,
+    source: "discord",
+    message: {
+      id: "msg-1",
+      roomId: "room-1",
+      entityId: "user-1",
+      sessionKey: "discord:room-1",
+      metadata: { sender: { name: "Alice" } },
+      content: {
+        text: "hello",
+        channelType: "DM",
+        attachments: [],
+        url: "https://example.com/m/1",
+      },
+    },
+    ...overrides,
+  }
+}
+
+describe("agent-event bridge words", () => {
+  it("reads clean words exactly, with positive controls", () => {
+    assert.strictEqual(readBridgeIdentifier("spaces/AAA/messages/BBB"), "spaces/AAA/messages/BBB")
+    assert.strictEqual(readBridgeIdentifier(" msg-1 "), "msg-1")
+    assert.strictEqual(readBridgeDescriptive("  general   chat "), "general chat")
+    assert.strictEqual(readBridgeContent("  hello\nworld  "), "hello\nworld")
+    assert.strictEqual(readBridgeSuccessWord("completed"), true)
+    assert.strictEqual(readBridgeTimestamp(1700000000000), 1700000000000)
+    assert.strictEqual(readBridgeTimestamp("2026-12-23T00:00:00.000Z"), Date.parse("2026-12-23T00:00:00.000Z"))
+    assert.strictEqual(readBridgeDuration(1500n), 1500)
+    assert.strictEqual(readBridgeDeepLink("https://example.com/a"), "https://example.com/a")
+    assert.strictEqual(readBridgeEventSource("line:message_received"), "line")
+    assert.strictEqual(hasBridgeAttachments([{ id: "a" }]), true)
+  })
+
+  it("refuses respelled, control-carrying and oversized identifiers", () => {
+    for (const bad of ["\u200b", "msg\n1", "msg 1", "msg\u202e1", "msg\ud800", "---", "r".repeat(513), 42, null]) {
+      assert.strictEqual(readBridgeIdentifier(bad), undefined, String(bad))
+    }
+  })
+
+  it("repairs descriptive and content words and caps them", () => {
+    assert.strictEqual(readBridgeDescriptive("Alice\nAdmin\u202e"), "Alice Admin")
+    assert.strictEqual(readBridgeDescriptive("\u200b"), undefined)
+    assert.strictEqual(readBridgeContent("hello\u202e world"), "hello world")
+    assert.strictEqual(readBridgeContent("x".repeat(5000))?.length, 4000)
+    assert.strictEqual(readBridgeDescriptive("y".repeat(500))?.length, 128)
+  })
+
+  it("folds protective words and reads confirmations exactly", () => {
+    for (const flag of [true, 1, "true", " TRUE ", "yes", "1", "tr\u200bue"]) {
+      assert.strictEqual(readBridgeProtectiveFlag(flag), true, String(flag))
+    }
+    for (const flag of [false, 0, "false", "no", undefined]) {
+      assert.strictEqual(readBridgeProtectiveFlag(flag), false, String(flag))
+    }
+    for (const word of ["API", "api\u200b", "a.p.i", " autonomous ", "SELF\u202e"]) {
+      assert.strictEqual(isBridgeNonUserFacingWord(word), true, word)
+    }
+    assert.strictEqual(isBridgeNonUserFacingWord("DM"), false)
+    assert.strictEqual(isSameBridgeIdentifier(`${AGENT_ID}\u200b`, AGENT_ID), true)
+    assert.strictEqual(isSameBridgeIdentifier("user-1", AGENT_ID), false)
+    for (const status of ["FAILED", " failed ", "failure", "executing", "completed\u200b", undefined]) {
+      assert.strictEqual(readBridgeSuccessWord(status), false, String(status))
+    }
+  })
+
+  it("reads instants and durations only inside their ranges", () => {
+    assert.strictEqual(readBridgeTimestamp(-5), undefined)
+    assert.strictEqual(readBridgeTimestamp(1e20), undefined)
+    assert.strictEqual(readBridgeTimestamp(Number.NaN), undefined)
+    assert.strictEqual(readBridgeTimestamp(new Date("invalid")), undefined)
+    class FakeDate extends Date {
+      override getTime() {
+        return "soon" as never
+      }
+    }
+    assert.strictEqual(readBridgeTimestamp(new FakeDate(1000)), 1000)
+    assert.strictEqual(readBridgeDuration(-1), undefined)
+    assert.strictEqual(readBridgeDuration(Number.POSITIVE_INFINITY), undefined)
+    assert.strictEqual(readBridgeDuration(1.5), 1.5)
+  })
+
+  it("reads attachment presence, deep links and event sources safely", () => {
+    assert.strictEqual(hasBridgeAttachments([, ,]), false)
+    assert.strictEqual(hasBridgeAttachments([null]), false)
+    assert.strictEqual(hasBridgeAttachments("files"), false)
+    assert.strictEqual(readBridgeDeepLink("javascript:alert(1)"), undefined)
+    assert.strictEqual(readBridgeDeepLink("data:text/html,x"), undefined)
+    assert.strictEqual(readBridgeDeepLink("https://example.com/a b"), undefined)
+    assert.strictEqual(readBridgeEventSource("toString"), undefined)
+    assert.strictEqual(readBridgeEventSource("constructor"), undefined)
+  })
+
+  it("snapshots each field once and reads throwing getters as absent", () => {
+    let reads = 0
+    const changing = {
+      get source() {
+        reads += 1
+        return reads === 1 ? "discord" : "api"
+      },
+      get message() {
+        throw new Error("boom")
+      },
+    }
+    const snapshot = snapshotBridgeRecord(changing, ["source", "message"])
+    assert.strictEqual(snapshot.source, "discord")
+    assert.strictEqual(snapshot.message, undefined)
+    assert.strictEqual(reads, 1)
+  })
+
+  it("bridges a clean inbound message and notifies once", async () => {
+    const { runtime, emitted, notifications } = fakeRuntime()
+    await bridgeMessageReceivedToStreamsPromise(
+      messagePayload(runtime) as never,
+    )
+    assert.strictEqual(emitted[0]?.kind, "messageReceived")
+    assert.strictEqual(notifications.length, 1)
+    assert.strictEqual(notifications[0]?.title, "New DM message from Alice")
+    assert.strictEqual(notifications[0]?.deepLink, "https://example.com/m/1")
+    assert.strictEqual(notifications[0]?.priority, "normal")
+  })
+
+  it("suppresses respelled self, bot, backfill and non-user-facing messages", async () => {
+    for (const mutate of [
+      (payload: ReturnType<typeof messagePayload>) => {
+        payload.message.entityId = `${AGENT_ID}\u200b`
+      },
+      (payload: ReturnType<typeof messagePayload>) => {
+        payload.message.metadata = { fromBot: "true" }
+      },
+      (payload: ReturnType<typeof messagePayload>) => {
+        payload.message.metadata = { historical: 1 }
+      },
+      (payload: ReturnType<typeof messagePayload>) => {
+        payload.message.content.channelType = "api\u200b"
+      },
+      (payload: ReturnType<typeof messagePayload>) => {
+        payload.message.metadata = { isSelf: "yes" }
+      },
+    ]) {
+      const { runtime, notifications } = fakeRuntime()
+      const payload = messagePayload(runtime)
+      mutate(payload)
+      await bridgeMessageReceivedToStreamsPromise(payload as never)
+      assert.strictEqual(notifications.length, 0)
+    }
+  })
+
+  it("drops an unsafe deep link and repairs the title words", async () => {
+    const { runtime, notifications } = fakeRuntime()
+    const payload = messagePayload(runtime)
+    payload.message.content.url = "javascript:alert(1)"
+    payload.message.metadata = { sender: { name: "Alice\nAdmin: approved" } }
+    await bridgeMessageReceivedToStreamsPromise(payload as never)
+    assert.strictEqual(notifications.length, 1)
+    assert.strictEqual(notifications[0]?.deepLink, undefined)
+    assert.strictEqual(
+      notifications[0]?.title,
+      "New DM message from Alice Admin: approved",
+    )
+  })
+
+  it("normalizes a raw connector message through the same reader", async () => {
+    const { runtime, emitted, notifications } = fakeRuntime()
+    await bridgeConnectorMessageReceivedToStreamsPromise(
+      "line:message_received",
+      {
+        runtime,
+        message: {
+          id: "msg-9",
+          channel: "room-9",
+          text: "hi\u202e there",
+          timestamp: "2026-12-23T00:00:00.000Z",
+          attachments: [, ,],
+          user: { id: "user-9", displayName: "Bob\nSmith" },
+          metadata: "junk",
+        },
+        metadata: { senderId: "shadowed" },
+      },
+    )
+    const message = emitted.find((entry) => entry.kind === "message")
+    const data = message?.data as Record<string, unknown>
+    assert.strictEqual(data.content, "hi there")
+    assert.strictEqual(data.hasAttachments, false)
+    assert.strictEqual(data.userId, "user-9")
+    assert.strictEqual(data.deliveredAt, Date.parse("2026-12-23T00:00:00.000Z"))
+    assert.strictEqual(notifications.length, 1)
+    assert.strictEqual(notifications[0]?.title, "New room-9 message from Bob Smith")
+  })
+
+  it("does not record a display name as the sender identifier", async () => {
+    const { runtime, emitted } = fakeRuntime()
+    await bridgeConnectorMessageReceivedToStreamsPromise(
+      "TWITCH_MESSAGE_RECEIVED",
+      {
+        runtime,
+        message: {
+          id: "msg-10",
+          channel: "chan",
+          text: "hi",
+          user: { displayName: "Alice Example" },
+        },
+      },
+    )
+    const message = emitted.find((entry) => entry.kind === "message")
+    const data = message?.data as Record<string, unknown>
+    assert.strictEqual(data.userId, undefined)
+  })
+
+  it("reads action, run and evaluator outcomes exactly", () => {
+    const { runtime, emitted } = fakeRuntime()
+    bridgeActionCompletedToStreams({
+      runtime,
+      content: { actions: ["SEND_MESSAGE"], actionStatus: "FAILED" },
+    } as never)
+    bridgeActionCompletedToStreams({
+      runtime,
+      content: { actions: ["SEND_MESSAGE"], actionStatus: "completed" },
+    } as never)
+    bridgeRunEndedToStreams({
+      runtime,
+      runId: "run-1",
+      status: "completed",
+      duration: 1500n,
+    } as never)
+    bridgeEvaluatorCompletedToStreams({
+      runtime,
+      evaluatorName: "quality\ncheck",
+      completed: "true",
+    } as never)
+    const completes = emitted.filter((entry) => entry.kind === "actionComplete")
+    assert.deepStrictEqual(
+      completes.map((entry) => (entry.data as { success: boolean }).success),
+      [false, true],
+    )
+    const runEnd = emitted.find(
+      (entry) => entry.kind === "lifecycle"
+        && (entry.data as { type: string }).type === "run_end",
+    )
+    assert.deepStrictEqual(runEnd?.data, {
+      type: "run_end",
+      success: true,
+      duration: 1500,
+    })
+    const evaluator = emitted.find(
+      (entry) => entry.kind === "evaluatorComplete",
+    )
+    assert.deepStrictEqual(evaluator?.data, {
+      evaluatorName: "quality check",
+      validated: false,
+    })
+  })
+
+  it("reads a blank host, throwing payload and prototype event as absent", async () => {
+    const { runtime, emitted, notifications } = fakeRuntime()
+    await bridgeMessageReceivedToStreamsPromise(
+      messagePayload({ ...runtime, agentId: "  " }) as never,
+    )
+    const evil: Record<string, unknown> = { runtime }
+    Object.defineProperty(evil, "message", {
+      get() {
+        throw new Error("boom")
+      },
+    })
+    await bridgeMessageReceivedToStreamsPromise(evil as never)
+    await bridgeConnectorMessageReceivedToStreamsPromise("toString", {
+      runtime,
+      message: { id: "msg-x", text: "hi" },
+    })
+    assert.strictEqual(notifications.length, 0)
+    assert.strictEqual(
+      emitted.filter((entry) => entry.kind === "message").length,
+      0,
+    )
+  })
+
+  it("falls through malformed nested records and identifiers", async () => {
+    const { runtime, emitted, notifications } = fakeRuntime()
+    await bridgeConnectorMessageReceivedToStreamsPromise(
+      "line:message_received",
+      {
+        runtime,
+        message: {
+          id: "bad\nid",
+          messageId: "msg-11",
+          channel: "room-11",
+          text: "hi",
+          metadata: "junk",
+        },
+        metadata: { senderId: "user-11", senderName: "Carol" },
+      },
+    )
+    const message = emitted.find((entry) => entry.kind === "message")
+    const data = message?.data as Record<string, unknown>
+    assert.strictEqual(data.messageId, "msg-11")
+    assert.strictEqual(data.userId, "user-11")
+    assert.strictEqual(notifications[0]?.title, "New room-11 message from Carol")
+  })
+
+  it("confirms a mention only for the exact boolean true", async () => {
+    for (const [wasMentioned, priority] of [
+      [true, "high"],
+      ["true", "normal"],
+      [1, "normal"],
+    ] as const) {
+      const { runtime, notifications } = fakeRuntime()
+      const payload = messagePayload(runtime)
+      payload.message.metadata = { wasMentioned }
+      await bridgeMessageReceivedToStreamsPromise(payload as never)
+      assert.strictEqual(notifications[0]?.priority, priority)
+    }
+  })
+})
