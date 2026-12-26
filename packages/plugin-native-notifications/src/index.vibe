@@ -47,7 +47,8 @@ function defaultRowAccess(row: NoticeRow): NoticeRowAccess {
 function appAllowsPreview(status: MirrorStatus, row: NoticeRow, previewsEnabled: boolean): boolean {
   if (!previewsEnabled) return false
   if (row.source === "own") return true
-  const matched = status.apps.filter((app) => app.label === row.appLabel)
+  const rowLabel = typeof row.appLabel === "string" ? row.appLabel.normalize("NFC") : row.appLabel
+  const matched = status.apps.filter((app) => typeof app.label === "string" && app.label.normalize("NFC") === rowLabel)
   return matched.length > 0 && matched.every((app) => app.available && app.preview)
 }
 
