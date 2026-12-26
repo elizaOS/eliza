@@ -13,6 +13,7 @@ import { validateToolArgsOrThrow } from "../src/actions/validate-tool-args.vibe"
 import { SqliteAdapter, SqliteStore } from "./support/sqlite-adapter.ts"
 import { sha1Digest, sha256HexDigest } from "../src/utils/crypto-primitives.vibe"
 import { redactSensitiveText } from "../src/security/redact.vibe"
+import { getKeywordPattern, keywordPatternCacheLimit, keywordPatternCacheSize } from "../src/security/injection-primitives.vibe"
 import { assertNoUnresolvedSecretPlaceholders, restoreSecretText } from "../src/security/secret-swap.vibe"
 import { Schemas as SettingsSchemas } from "../gen/core__settings.effect.vibe"
 import { parseToonKeyValue } from "../src/utils.vibe"
@@ -6711,4 +6712,17 @@ it.effect('A later send handler keeps the message connector it shares a source w
     [found?.capabilities, typeof found?.editHandler, typeof found?.typingHandler, "sendHandler" in (found ?? {}), sent, edited, typed],
     [["send_message", "edit_message"], "function", "function", false, ["late:hello"], ["edited"], ["typing"]],
   ))
+})
+
+it.effect('Keyword patterns stay bounded however many keywords are compiled (spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work")', effect () => {
+  let recent: RegExp | undefined
+  for (let index = 0; index < keywordPatternCacheLimit + 50; index += 1) {
+    recent = getKeywordPattern(`run476keyword${index}`)
+  }
+  assert.isTrue(keywordPatternCacheSize() <= keywordPatternCacheLimit)
+  assert.strictEqual(getKeywordPattern(`run476keyword${keywordPatternCacheLimit + 49}`), recent)
+  const before = keywordPatternCacheSize()
+  const long = getKeywordPattern("x".repeat(200))
+  assert.isTrue(long.test("x".repeat(200)))
+  assert.equal(keywordPatternCacheSize(), before)
 })

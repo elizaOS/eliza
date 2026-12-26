@@ -99,17 +99,34 @@ export function reverseString(input: string): string {
 
 const keywordPatternCache = new Map<string, RegExp>()
 
+export const keywordPatternCacheLimit = 256
+
+const keywordPatternCacheMaxKeywordLength = 128
+
+export function keywordPatternCacheSize(): number {
+  return keywordPatternCache.size
+}
+
 export function getKeywordPattern(keyword: string): RegExp {
   const normalizedKeyword = normalizeForScan(keyword)
   const cached = keywordPatternCache.get(normalizedKeyword)
   if (cached) {
+    keywordPatternCache.delete(normalizedKeyword)
+    keywordPatternCache.set(normalizedKeyword, cached)
     return cached
   }
   const pattern = new RegExp(
     normalizedKeyword.split("").join("[\\s_\\-.:/\\\\]*"),
     "i",
   )
-  keywordPatternCache.set(normalizedKeyword, pattern)
+  if (normalizedKeyword.length <= keywordPatternCacheMaxKeywordLength) {
+    keywordPatternCache.set(normalizedKeyword, pattern)
+    while (keywordPatternCache.size > keywordPatternCacheLimit) {
+      const oldest = keywordPatternCache.keys().next().value
+      if (oldest === undefined) break
+      keywordPatternCache.delete(oldest)
+    }
+  }
   return pattern
 }
 
