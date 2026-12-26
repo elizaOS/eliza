@@ -1,0 +1,38 @@
+import { assert, describe, it } from "@effect/vitest"
+import { listMirroredNotifications } from "../src/index.vibe"
+
+describe("listMirroredNotifications padded app label", () => {
+  it.effect("shows the preview of the app its label padding names", effect () => {
+    const device = {
+      mirrorStatus: async () => ({
+        revision: "mirror-rev-1", enabled: true, accessGranted: true, connected: true,
+        paused: false, history: true, historyUnavailable: false,
+        apps: [{ packageName: "com.chat", label: "ChatApp", preview: true, available: true }],
+      }),
+      list: async () => ({
+        items: [{
+          id: "notice-1", revision: "rev-1", source: "external", appLabel: " ChatApp ",
+          title: "Message", text: "See you at 5", at: 1700000000000, clearable: true, canOpen: true,
+        }],
+        scope: "owner",
+      }),
+    }
+    const listed = try listMirroredNotifications({ unlocked: true, foreground: true }, device as never)
+    const hiddenDevice = {
+      mirrorStatus: async () => ({
+        revision: "mirror-rev-1", enabled: true, accessGranted: true, connected: true,
+        paused: false, history: true, historyUnavailable: false,
+        apps: [
+          { packageName: "com.chat", label: "ChatApp", preview: false, available: true },
+          { packageName: "com.chat.two", label: " ChatApp ", preview: true, available: true },
+        ],
+      }),
+      list: device.list,
+    }
+    const hidden = try listMirroredNotifications({ unlocked: true, foreground: true }, hiddenDevice as never)
+    try Effect.try(() => {
+      assert.deepStrictEqual(listed.items.map((item) => item.title), ["Message"])
+      assert.deepStrictEqual(hidden.items.map((item) => item.title), [""])
+    })
+  })
+})
