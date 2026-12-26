@@ -1,0 +1,27 @@
+// spec/nativeNotifications/index.md, "Story: View and act on permitted notifications while the screen is current"; spec/nativeNotifications/index.md, "The mirror withholds rows when collection or the current owner's display is unavailable"
+
+export const MIRROR_ACTION_WORDS = ["open", "dismiss"] as const
+export const NOTICE_SOURCE_WORDS = ["own", "external"] as const
+export const MIRROR_OUTCOME_WORDS = ["MirrorRows", "MirrorWithheld", "MirrorOverLimit"] as const
+
+export function readNoticeWord(value: unknown, allowed: readonly string[]): string | undefined {
+  return typeof value === "string" && allowed.includes(value) ? value : undefined
+}
+
+export function mirrorActionWord(value: unknown): "open" | "dismiss" | undefined {
+  const word = readNoticeWord(value, MIRROR_ACTION_WORDS)
+  if (word === "open") return "open"
+  if (word === "dismiss") return "dismiss"
+  return undefined
+}
+
+export function sourcePreviewPermitted(source: unknown, matchedAppPreview: boolean): boolean {
+  const word = readNoticeWord(source, NOTICE_SOURCE_WORDS)
+  if (word === undefined) return false
+  if (word === "own") return true
+  return matchedAppPreview
+}
+
+export function mirrorRowsOutcome(value: unknown): boolean {
+  return readNoticeWord(value, MIRROR_OUTCOME_WORDS) === "MirrorRows"
+}
