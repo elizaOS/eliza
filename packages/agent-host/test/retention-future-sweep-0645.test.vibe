@@ -1,0 +1,27 @@
+// spec/agent/storage/database.md, "Story: Forget old logs on schedule"
+import { assert, it } from "@effect/vitest"
+import { scheduleSweeps } from "../src/storage/retention.vibe"
+
+it.effect("reschedules no log sweep from a last-sweep time in the future", () => effect {
+  const sweeps = { kind: "every", intervalMs: 60_000, retention: { tag: "Prune", ageMs: 1_000, maxRowsPerRoom: 10 } } as const
+  const future = Date.now() + 365 * 86_400_000
+  const past = Date.now() - 30_000
+  const written: number[] = []
+  const adapterFor = (updatedAt: unknown) => ({
+    getTasksByName: async () => [{ id: "sweep-1", metadata: { updatedAt } }],
+    deleteTasks: async () => undefined,
+    createTasks: async () => undefined,
+    updateTasks: async (rows: readonly { task: { metadata: { updatedAt: number } } }[]) => {
+      written.push(rows[0]!.task.metadata.updatedAt)
+    },
+  })
+  try scheduleSweeps(adapterFor(future) as never, sweeps as never)
+  try scheduleSweeps(adapterFor("not-a-time") as never, sweeps as never)
+  try scheduleSweeps(adapterFor(past) as never, sweeps as never)
+  try Effect.try(() => {
+    assert.strictEqual(written.length, 3)
+    assert.isTrue(written[0]! <= Date.now())
+    assert.isTrue(written[1]! <= Date.now())
+    assert.strictEqual(written[2], past)
+  })
+})

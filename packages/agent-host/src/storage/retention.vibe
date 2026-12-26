@@ -64,7 +64,8 @@ export effect function scheduleSweeps(adapter: IDatabaseAdapter, sweeps: LogSwee
   if (sweeps.kind === "never") return undefined
   const { intervalMs, retention } = sweeps
   const now = try Clock.currentTimeMillis
-  const metadata = { updateInterval: intervalMs, baseInterval: intervalMs, updatedAt: kept?.lastSweep ?? now }
+  const lastSweep = typeof kept?.lastSweep === "number" && Number.isFinite(kept.lastSweep) && kept.lastSweep <= now ? kept.lastSweep : now
+  const metadata = { updateInterval: intervalMs, baseInterval: intervalMs, updatedAt: lastSweep }
   if (kept === undefined) {
     try stored("create the sweep task", () => adapter.createTasks([{
       name: retentionTask, description: "Delete log rows past the launch's retention bounds", tags: ["queue", "repeat"], metadata,
