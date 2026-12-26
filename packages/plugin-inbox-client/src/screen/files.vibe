@@ -9,10 +9,10 @@ const exactFileBytes = 5 * 1024 * 1024
 
 export function canPreviewAttachment(file: MailFilePart): boolean {
   const type = file.mimeType.toLowerCase()
-  return file.partId !== "" && file.size >= 0 && (type === "text/plain" ? file.size <= previewTextBytes
+  return file.partId !== "" && Number.isSafeInteger(file.size) && file.size >= 0 && (type === "text/plain" ? file.size <= previewTextBytes
     : (type === "application/pdf" || scanImageTypes.includes(type)) && file.size <= exactFileBytes)
 }
 
 export function canSaveAttachment(file: MailFilePart): boolean {
-  return file.partId !== "" && file.size >= 0 && file.size <= exactFileBytes
+  return file.partId !== "" && Number.isSafeInteger(file.size) && file.size >= 0 && file.size <= exactFileBytes
 }
