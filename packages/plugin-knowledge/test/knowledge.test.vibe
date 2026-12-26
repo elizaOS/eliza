@@ -72,6 +72,12 @@ describe("Deterministic chunking and BM25 + cosine retrieval (spec/knowledge/ind
         assert.strictEqual(astralChunks.every((chunk) => !loneSurrogate.test(chunk.text)), true)
         assert.strictEqual(astralChunks.some((chunk) => chunk.text.includes("\u{1f600}")), true)
       }
+      const combiningChunks = chunkText("doc-combining", `${"a".repeat(63)}e\u0301${"b".repeat(100)}`, { maxChars: 64, overlapChars: 0 })
+      assert.strictEqual(combiningChunks.some((chunk) => chunk.text.startsWith("\u0301")), false)
+      assert.strictEqual(combiningChunks.some((chunk) => chunk.text.includes("e\u0301")), true)
+      const familyChunks = chunkText("doc-family", `${"a".repeat(62)}\u{1f468}\u200d\u{1f469}\u200d\u{1f467}${"b".repeat(100)}`, { maxChars: 64, overlapChars: 0 })
+      assert.strictEqual(familyChunks.some((chunk) => chunk.text.startsWith("\u200d")), false)
+      assert.strictEqual(familyChunks.some((chunk) => chunk.text.includes("\u{1f468}\u200d\u{1f469}\u200d\u{1f467}")), true)
     })
 
     const hybridChunks = [

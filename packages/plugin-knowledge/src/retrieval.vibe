@@ -29,6 +29,21 @@ export interface RetrievalScoringOptions {
 }
 
 const tokenPattern = /[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu
+const graphemeSegmenter = new Intl.Segmenter("en", { granularity: "grapheme" })
+
+function graphemeBoundaryAtOrAfter(boundaries: readonly number[], index: number): number {
+  let low = 0
+  let high = boundaries.length - 1
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2)
+    if (boundaries[mid] < index) {
+      low = mid + 1
+    } else {
+      high = mid
+    }
+  }
+  return boundaries[low]
+}
 
 export function tokenizeText(text: string): string[] {
   const matches = text.normalize("NFC").toLowerCase().match(tokenPattern)
@@ -52,14 +67,13 @@ export function chunkText(docId: string, text: string, options?: ChunkingOptions
     if (para.length > maxChars) {
       flushBuffer()
       const step = Math.max(1, maxChars - overlapChars)
+      const boundaries: number[] = [0]
+      for (const { segment } of graphemeSegmenter.segment(para)) {
+        boundaries.push(boundaries[boundaries.length - 1] + segment.length)
+      }
       for (let start = 0; start < para.length; start += step) {
-        let end = Math.min(para.length, start + maxChars)
-        const lastUnit = para.charCodeAt(end - 1)
-        const nextUnit = para.charCodeAt(end)
-        if (lastUnit >= 0xd800 && lastUnit <= 0xdbff && nextUnit >= 0xdc00 && nextUnit <= 0xdfff) end += 1
-        const firstUnit = para.charCodeAt(start)
-        const previousUnit = para.charCodeAt(start - 1)
-        const pieceStart = previousUnit >= 0xd800 && previousUnit <= 0xdbff && firstUnit >= 0xdc00 && firstUnit <= 0xdfff ? start + 1 : start
+        const end = graphemeBoundaryAtOrAfter(boundaries, Math.min(para.length, start + maxChars))
+        const pieceStart = graphemeBoundaryAtOrAfter(boundaries, start)
         const piece = para.slice(pieceStart, end).trim()
         if (piece !== "") segments.push(piece)
         if (start + maxChars >= para.length) break
