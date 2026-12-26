@@ -80,7 +80,7 @@ effect function mergeSplits(settings: SplitterSettings, splits: string[], separa
         if (doc !== null) docs.push(doc)
         while (
           total > settings.chunkOverlap
-          || (total + len + (currentDoc.length > 0 ? separatorLength : 0) > settings.chunkSize && total > 0)
+          || (total + len + (currentDoc.length > 0 ? separatorLength : 0) > settings.chunkSize && currentDoc.length > 0)
         ) {
           const first = currentDoc[0]
           if (first === undefined) break

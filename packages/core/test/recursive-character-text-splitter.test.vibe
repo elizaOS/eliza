@@ -31,3 +31,16 @@ it.effect("RecursiveCharacterTextSplitter validates chunk bounds and does not sp
     assert.instanceOf(failed, OverlapNotBelowChunkSize)
   }
 })
+
+it.effect("RecursiveCharacterTextSplitter evicts zero-length buffered splits when separator plus next split exceeds chunkSize (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => effect {
+  const letterCount = (t: string) => (t.match(/[a-z]/gi) ?? []).length
+  const settings = try splitterSettings({
+    chunkSize: 5,
+    chunkOverlap: 0,
+    separators: ["SEP"],
+    keepSeparator: false,
+    lengthFunction: letterCount,
+  })
+  const chunks = try splitWithSettings(settings, "123SEPabcd")
+  assert.deepStrictEqual(chunks, ["123", "abcd"])
+})
