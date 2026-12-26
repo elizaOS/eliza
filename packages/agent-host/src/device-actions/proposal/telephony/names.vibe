@@ -6,7 +6,8 @@ const notAName: ReadonlySet<string> = new Set((
 ).split(" "))
 
 function normalizedWords(text: string): string {
-  return text.normalize("NFKC").toLowerCase()
+  return text.normalize("NFKC").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
+    .replace(/[øłßæœđðþ]/g, (letter) => ({ ø: "o", ł: "l", ß: "ss", æ: "ae", œ: "oe", đ: "d", ð: "d", þ: "th" })[letter] ?? letter)
     .replace(/[’‘]/g, "'").replace(/'s(?![\p{L}\p{N}])/giu, "").replace(/[^\p{L}\p{N}']+/gu, " ").trim()
 }
 
