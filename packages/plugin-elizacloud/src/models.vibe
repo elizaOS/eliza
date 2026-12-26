@@ -52,6 +52,98 @@ schema TranscriptionResponse {
   readonly transcript: string
 }
 
+function foldFormatWord(value: string): string {
+  return value.normalize("NFKC").trim().toLowerCase().replace(/[-_\s'/.+!?]+/gu, "")
+}
+
+function readFormatWord<T extends string>(
+  table: Readonly<Record<string, T>>,
+  raw?: string | null,
+): T | undefined {
+  if (!raw) return undefined
+  const folded = foldFormatWord(raw.split(";", 1)[0] ?? "")
+  return folded.length > 0 && Object.hasOwn(table, folded) ? table[folded] : undefined
+}
+
+// One table for every word a caller names a chat response format with:
+// the two canonical formats (json_object, text) and the plain names for
+// each (json, json object, plain text). A word that names no format
+// reads as nothing and no response_format is sent, as before.
+const CLOUD_RESPONSE_FORMAT_WORDS: Readonly<Record<string, "json_object" | "text">> = {
+  jsonobject: "json_object", json: "json_object",
+  text: "text", plaintext: "text", plain: "text",
+}
+
+export function readCloudResponseFormat(
+  raw?: string | null,
+): "json_object" | "text" | undefined {
+  return readFormatWord(CLOUD_RESPONSE_FORMAT_WORDS, raw)
+}
+
+// One table for every word a caller names a transcription audio type
+// with: the canonical mime types (audio/wav, audio/mpeg, audio/webm,
+// audio/ogg, audio/mp4) and the plain names for each (wav, wave, mp3,
+// mpeg, webm, ogg, m4a), plus the flac, aac and opus types that used to
+// upload as an unnamed .bin. A word that names no audio type reads as
+// nothing and the declared type still passes through with a .bin name,
+// as before.
+const CLOUD_AUDIO_MIME_WORDS: Readonly<Record<string, string>> = {
+  wav: "audio/wav", wave: "audio/wav",
+  audiowav: "audio/wav", audiowave: "audio/wav",
+  audioxwav: "audio/wav", audiovndwave: "audio/wav",
+  mp3: "audio/mpeg", mpeg: "audio/mpeg",
+  audiompeg: "audio/mpeg", audiomp3: "audio/mpeg",
+  audioxmpeg: "audio/mpeg", audioxmp3: "audio/mpeg",
+  webm: "audio/webm", audiowebm: "audio/webm",
+  ogg: "audio/ogg", audioogg: "audio/ogg",
+  opus: "audio/opus", audioopus: "audio/opus",
+  m4a: "audio/mp4", mp4: "audio/mp4",
+  audiomp4: "audio/mp4", audiom4a: "audio/mp4",
+  audioxm4a: "audio/mp4", audioxmp4: "audio/mp4",
+  flac: "audio/flac", audioflac: "audio/flac", audioxflac: "audio/flac",
+  aac: "audio/aac", audioaac: "audio/aac", audioxaac: "audio/aac",
+}
+
+const CLOUD_AUDIO_EXTENSIONS: Readonly<Record<string, string>> = {
+  "audio/wav": "wav", "audio/mpeg": "mp3", "audio/webm": "webm",
+  "audio/ogg": "ogg", "audio/opus": "opus", "audio/mp4": "m4a",
+  "audio/flac": "flac", "audio/aac": "aac",
+}
+
+export function readCloudAudioMime(raw?: string | null): string | undefined {
+  return readFormatWord(CLOUD_AUDIO_MIME_WORDS, raw)
+}
+
+export function readCloudAudioExtension(raw?: string | null): string | undefined {
+  const mimeType = readCloudAudioMime(raw)
+  return mimeType === undefined ? undefined : CLOUD_AUDIO_EXTENSIONS[mimeType]
+}
+
+// One table for every word a caller names an image media type with: the
+// canonical mime types (image/png, image/jpeg, image/gif, image/webp)
+// and the plain names for each (png, jpg, jpeg, gif, webp, svg). A word
+// that names no image type reads as nothing and a well-formed image/*
+// type still passes through, as before.
+const CLOUD_IMAGE_MEDIA_WORDS: Readonly<Record<string, string>> = {
+  png: "image/png", imagepng: "image/png",
+  jpg: "image/jpeg", jpeg: "image/jpeg",
+  imagejpg: "image/jpeg", imagejpeg: "image/jpeg",
+  gif: "image/gif", imagegif: "image/gif",
+  webp: "image/webp", imagewebp: "image/webp",
+  bmp: "image/bmp", imagebmp: "image/bmp",
+  imagexbmp: "image/bmp", imagexmsbmp: "image/bmp",
+  svg: "image/svg+xml", svgxml: "image/svg+xml",
+  imagesvg: "image/svg+xml", imagesvgxml: "image/svg+xml",
+  avif: "image/avif", imageavif: "image/avif",
+  tif: "image/tiff", tiff: "image/tiff",
+  imagetif: "image/tiff", imagetiff: "image/tiff",
+  ico: "image/x-icon", imageico: "image/x-icon", imagexicon: "image/x-icon",
+}
+
+export function readCloudImageMediaType(raw?: string | null): string | undefined {
+  return readFormatWord(CLOUD_IMAGE_MEDIA_WORDS, raw)
+}
+
 export function resolveCloudBaseUrl(runtime: IAgentRuntime): string {
   const configured = readCloudTextSetting(runtime, "ELIZAOS_CLOUD_BASE_URL")
   return configured === "" ? DEFAULT_CLOUD_BASE_URL : configured
@@ -91,8 +183,12 @@ function imageUrlOf(part: { readonly type: string }): string | undefined {
   }
   if (image instanceof Uint8Array) {
     if (image.byteLength === 0) return undefined
-    const mediaType = "mediaType" in part && typeof part.mediaType === "string" ? part.mediaType.toLowerCase() : ""
-    return /^image\/[a-z0-9.+-]+$/.test(mediaType) ? `data:${mediaType};base64,${Base64.encode(image)}` : undefined
+    const declared = "mediaType" in part && typeof part.mediaType === "string" ? part.mediaType : ""
+    const mediaType = readCloudImageMediaType(declared)
+      ?? (/^image\/[a-z0-9.+-]+$/.test(declared.split(";", 1)[0]?.trim().toLowerCase() ?? "")
+        ? declared.split(";", 1)[0]?.trim().toLowerCase()
+        : undefined)
+    return mediaType === undefined ? undefined : `data:${mediaType};base64,${Base64.encode(image)}`
   }
   if (typeof image === "object" && image !== null && "href" in image && typeof image.href === "string") {
     return /^https?:\/\/\S+$/.test(image.href) ? image.href : undefined
@@ -155,7 +251,10 @@ effect function runChatCompletion(runtime: IAgentRuntime, modelId: string, param
     ...(params.temperature === undefined ? {} : { temperature: params.temperature }),
     ...(params.topP === undefined ? {} : { top_p: params.topP }),
     ...(firstStop === undefined ? {} : { stop: [firstStop, ...restStop] }),
-    ...(format === "json_object" || format === "text" ? { response_format: { type: format } } : {}),
+    ...(() => {
+      const named = readCloudResponseFormat(format)
+      return named === undefined ? {} : { response_format: { type: named } }
+    })(),
   }
   const stream = try tryPromise({
     try: () => client.chatCompletionStream(request, { signal: params.signal }),
@@ -351,13 +450,9 @@ export function handleCloudTranscription(runtime: IAgentRuntime, params: Transcr
     const declared = typeof params === "string" || params instanceof Uint8Array || params instanceof ArrayBuffer
       ? ""
       : (params.mimeType ?? "").split(";", 1)[0]?.trim().toLowerCase() ?? ""
-    const mimeType = declared === "" ? "audio/wav" : declared
-    const extension = mimeType === "audio/wav" || mimeType === "audio/x-wav" ? "wav"
-      : mimeType === "audio/mpeg" || mimeType === "audio/mp3" ? "mp3"
-        : mimeType === "audio/webm" ? "webm"
-          : mimeType === "audio/ogg" ? "ogg"
-            : mimeType === "audio/mp4" || mimeType === "audio/m4a" || mimeType === "audio/x-m4a" ? "m4a"
-              : "bin"
+    const named = readCloudAudioMime(declared)
+    const mimeType = declared === "" ? "audio/wav" : named ?? declared
+    const extension = declared === "" ? "wav" : readCloudAudioExtension(declared) ?? "bin"
     const form = audioUploadForm(audioBytes, mimeType, `audio.${extension}`)
     const raw = try executeAuthorizedJson(`${access.origin}/api/v1/voice/stt`, access.key, form, true, "transcription", access.fetchFn)
     const decoded = Schema.decodeUnknownEffect(TranscriptionResponse)(raw) catch effect () => {
