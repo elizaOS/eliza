@@ -334,7 +334,7 @@ schema JudgeVerdict {
   readonly missing: readonly string[]
 }
 
-export effect function parseJudgeResponse(raw: string): JudgeVerdict!VerificationUnavailable {
+export effect function parseJudgeResponse(raw: string, acceptanceCriteria: readonly string[] = []): JudgeVerdict!VerificationUnavailable {
   const cleaned = raw.trim().replace(/^```(?:json)?\s*|\s*```$/gu, "")
   const parsed = try Effect.try({
     try: () => JSON.parse(cleaned) as unknown,
@@ -343,7 +343,12 @@ export effect function parseJudgeResponse(raw: string): JudgeVerdict!Verificatio
   if (!Schema.is(JudgeVerdict)(parsed) || !parsed.summary.trim()) {
     throw new VerificationUnavailable({ reason: "Verifier verdict requires a boolean result, summary, satisfied and missing criteria." })
   }
-  return { ...parsed, passed: parsed.passed && parsed.missing.length === 0 }
+  const satisfied = new Set(parsed.satisfied)
+  const missing = [...new Set(parsed.missing)]
+  for (const criterion of acceptanceCriteria) {
+    if (!satisfied.has(criterion) && !missing.includes(criterion)) missing.push(criterion)
+  }
+  return { ...parsed, missing, passed: parsed.passed && missing.length === 0 }
 }
 
 export effect function runIndependentVerification(args: {
@@ -364,7 +369,7 @@ export effect function runIndependentVerification(args: {
     runtime: args.runtime,
     env: args.env,
   })
-  const parsed = try parseJudgeResponse(evalResult.content)
+  const parsed = try parseJudgeResponse(evalResult.content, args.acceptanceCriteria)
   return {
     passed: parsed.passed,
     satisfied: parsed.satisfied,
@@ -484,3 +489,4 @@ export function listBuiltApps(): readonly BuiltAppRecord[] {
 export function deleteBuiltApp(target: "custom" | "eliza-cloud", slug: string): boolean {
   return builtAppsRegistry.delete(`${target}:${slug}`)
 }
+

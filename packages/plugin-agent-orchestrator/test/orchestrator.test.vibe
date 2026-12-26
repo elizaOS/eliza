@@ -266,6 +266,7 @@ import {
   mineCandidatePaths,
   orderAdmissionQueue,
   parseCompletionEnvelope,
+  parseJudgeResponse,
   preparePiProviderRoute,
   readOutputArtifactSlice,
   registerBuiltApp,
@@ -1288,6 +1289,8 @@ it.effect('Verification pipeline enforces sentence-end path mining, the commit d
   const criteria = generateDefaultAcceptanceCriteria("Fix login", ["Unnamed file check", "Keep auth green", "Keep auth green"])
   const envelope = parseCompletionEnvelope('```completion-envelope\n{"status":"completed","summary":"Fixed","changedFiles":["src/a.ts"],"tests":[{"command":"vitest","passed":true,"exitCode":0}],"criteria":[{"criterion":"tests","satisfied":true}]}\n```')
   const malformed = parseCompletionEnvelope(JSON.stringify({ status: "completed", summary: "ok", changedFiles: [], tests: [{ command: "test", passed: "false", exitCode: 1 }], criteria: [] }))
+  const judgePassNoProof = try parseJudgeResponse('{"passed":true,"summary":"ok","satisfied":[],"missing":[]}', ["tests pass", "docs updated"])
+  const judgePassProven = try parseJudgeResponse('{"passed":true,"summary":"ok","satisfied":["tests pass"],"missing":[]}', ["tests pass"])
   const cerebrasRoute = resolveFastEvalTarget("EvalDiffCheck", true, {})
   const archRoute = resolveFastEvalTarget("EvalArchitecturePlan", true)
   const evalUnavailable = try Effect.flip(runFastCodeEval({ kind: "EvalDigestSummary", systemPrefix: "sys", userPayload: "diff", env: {} }))
@@ -1311,6 +1314,10 @@ it.effect('Verification pipeline enforces sentence-end path mining, the commit d
     assert.ok(criteria.length >= 3)
     assert.ok(!criteria.some((c) => c.toLowerCase().includes("unnamed file")))
     assert.strictEqual(malformed, undefined)
+    assert.strictEqual(judgePassNoProof.passed, false)
+    assert.deepStrictEqual(judgePassNoProof.missing, ["tests pass", "docs updated"])
+    assert.strictEqual(judgePassProven.passed, true)
+    assert.deepStrictEqual(judgePassProven.missing, [])
     assert.strictEqual(envelope?.status, "completed")
     assert.strictEqual(cerebrasRoute.lane, "LaneCerebrasFast")
     assert.strictEqual(archRoute.lane, "LaneTextLarge")
@@ -2162,3 +2169,4 @@ it.effect('Detail lookup by task id shows an archived task while plain history s
     assert.ok(!(plain.promptData as { tasks: { id: string }[] }).tasks.some((t) => t.id === taskId), "plain history still hides archived tasks")
   })
 })
+
