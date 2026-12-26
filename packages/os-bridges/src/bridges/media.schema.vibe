@@ -157,7 +157,7 @@ export const EditReceipt = Schema.Struct({
   id: Schema.optionalKey(MediaId),
   replaced: Schema.optionalKey(Schema.Boolean),
   revision: Schema.optionalKey(MediaRevision),
-  message: Schema.optionalKey(Schema.String),
+  message: Schema.optionalKey(Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))),
 })
 export const VideoEditSession = Schema.Struct({ sessionId: EditSessionId, operationId: EditOperationId, duration: Size, width: Count, height: Count })
 

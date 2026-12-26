@@ -1,0 +1,18 @@
+// spec/os/android/media/editCopy.md, "Recovery observes the unique owned row before it settles anything"
+import { assert, it } from "@effect/vitest"
+import { photosClient } from "../../src/bridges/media.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no media edit settles explaining itself with a blank message", () => effect {
+  let reply: unknown
+  const photos = photosClient({ editResult: async () => reply } as never)
+  for (const message of ["", "   "]) {
+    reply = { status: "failed", operationId: "op-1", message }
+    assert.strictEqual(try promise(() => failureOf(photos.editResult("op-1" as never))), "MalformedReply")
+  }
+  reply = { status: "failed", operationId: "op-1", message: "The edit could not be saved" }
+  assert.strictEqual((try promise(() => photos.editResult("op-1" as never))).message, "The edit could not be saved")
+  reply = { status: "saved", operationId: "op-1" }
+  assert.strictEqual((try promise(() => photos.editResult("op-1" as never))).status, "saved")
+})
