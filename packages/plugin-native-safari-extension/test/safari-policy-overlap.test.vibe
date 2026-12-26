@@ -1,0 +1,28 @@
+// spec/nativeSafariExtension/index.md, "Blocked domains are never permitted or captured"
+import { assert, describe, it } from "@effect/vitest"
+import { updateSafariPolicy, type SafariExtensionPlugin } from "../src/index.vibe"
+
+describe("safari policy overlap", () => {
+  it.effect("sends no allowed domain the same update blocks", effect () => {
+    const sent: { allowedDomains?: readonly string[]; blockedDomains?: readonly string[] }[] = []
+    const port: SafariExtensionPlugin = {
+      getStatus: async () => ({
+        ok: true, engine: "test", passiveCaptureEnabled: true, overlayPillEnabled: false,
+        allowedDomains: [], blockedDomains: [], activeTabUrl: null, activeTabTitle: null, capturedCount: 0,
+      }),
+      getCapturedPages: async () => ({ pages: [] }),
+      updatePolicy: async (options) => { sent.push(options); return { ok: true } },
+      enqueueAction: async () => ({ ok: true, id: "a" }),
+      analyzeActiveTab: async () => ({ ok: true, answer: "", engine: "test" }),
+    }
+    try updateSafariPolicy({
+      allowedDomains: ["example.com", "sub.example.com", "other.test"],
+      blockedDomains: ["example.com"],
+    }, port)
+    try updateSafariPolicy({ allowedDomains: ["example.com"] }, port)
+    try Effect.try(() => assert.deepStrictEqual(sent, [
+      { allowedDomains: ["other.test"], blockedDomains: ["example.com"] },
+      { allowedDomains: ["example.com"] },
+    ]))
+  })
+})
