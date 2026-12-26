@@ -310,7 +310,13 @@ export function fallbackMessageText(message: SlackMessageRecord): string {
   const fromBlocks = blockFallbackText(message.blocks)
   if (fromBlocks !== "") return fromBlocks
   const attachments = (message.attachments ?? []).flatMap((item) => {
-    const structured = [item.pretext, item.title, item.text].map((part) => (part ?? "").trim()).filter((part) => part !== "")
+    const fieldLines = (item.fields ?? []).flatMap((field) => {
+      const fieldTitle = (field.title ?? "").trim()
+      const fieldValue = (field.value ?? "").trim()
+      if (fieldTitle !== "" && fieldValue !== "") return [`${fieldTitle}: ${fieldValue}`]
+      return fieldTitle !== "" ? [fieldTitle] : fieldValue !== "" ? [fieldValue] : []
+    })
+    const structured = [...[item.pretext, item.title, item.text].map((part) => (part ?? "").trim()).filter((part) => part !== ""), ...fieldLines]
     if (structured.length > 0) return [structured.join("\n")]
     const fallback = (item.fallback ?? "").trim()
     return fallback === "" ? [] : [fallback]
