@@ -408,6 +408,7 @@ module node {
         if (sha256(await readFile(join(root, path))) !== hash) { filesMatch = false; break }
       }
       const listed = new Set(lines.map(([, path]) => path))
+      if (listed.size !== lines.length) filesMatch = false
       const present = await listFiles(root)
       if (present === undefined || present.some((path) => path !== "files.sha256" && !listed.has(path))) filesMatch = false
       const manifestDigest = sha256(await readFile(join(root, "manifest.json")))
