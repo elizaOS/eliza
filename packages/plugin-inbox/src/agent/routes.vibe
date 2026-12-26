@@ -26,7 +26,7 @@ function parseInboundMessages(raw: unknown): readonly InboundMessage[] | null {
       : typeof rec.channelId === "string" && rec.channelId.trim() !== ""
         ? rec.channelId.trim()
         : source
-    const channelType = rec.channelType === "group" ? "group" : "dm"
+    const channelType = typeof rec.channelType === "string" && rec.channelType.trim().toLowerCase() === "group" ? "group" : "dm"
     out.push({
       id: typeof rec.id === "string" && rec.id.trim() !== "" ? rec.id.trim() : `route-${out.length + 1}`,
       source,
