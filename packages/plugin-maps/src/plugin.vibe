@@ -298,6 +298,11 @@ function firstMeant(query: string, first: Place, others: readonly Place[]): bool
   })
 }
 
+export function exactNamedPlaces(places: readonly Place[], query: string): readonly Place[] {
+  const asked = placeKey(query)
+  return asked === "" ? [] : places.filter((item) => placeKey(item.name) === asked)
+}
+
 effect function resolvePlace(service: MapsService, query: string | undefined, placeId: string | undefined, role: "starting place" | "destination" | "place" | "place to search near", ask: Ask, field: PlaceChoice["field"], near?: Coordinate, start?: Coordinate): Resolved!Refusal {
   if (placeId !== undefined) {
     const known = service.detail(placeId) catch effect (failure) => {
@@ -312,7 +317,7 @@ effect function resolvePlace(service: MapsService, query: string | undefined, pl
   const local = inNamedLocality(query, ordered)
   const aroundStart = start === undefined ? [] : ordered.filter((item) => aroundTheStart(Math.round(metersBetween(start, item.coordinate))))
   const inLocality = local ?? (aroundStart.length > 0 ? aroundStart : ordered)
-  const exact = inLocality.filter((item) => item.name.toLowerCase() === query.toLowerCase())
+  const exact = exactNamedPlaces(inLocality, query)
   const [top, ...namesakes] = exact
   const landmark = top !== undefined && exact.length === inLocality.length && namesakes.every((other) => sameLandmark(isArea(top), isArea(other), Math.round(metersBetween(top.coordinate, other.coordinate))))
   const [leading, ...rest] = inLocality

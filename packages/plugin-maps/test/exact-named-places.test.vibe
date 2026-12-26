@@ -1,0 +1,27 @@
+import { assert, describe, it } from "@effect/vitest"
+import type { Place } from "@elizaos/plugin-maps-client"
+import { exactNamedPlaces } from "../src/plugin.vibe"
+
+const place = (name: string): Place => ({
+  providerId: "openstreetmap",
+  id: name,
+  name,
+  coordinate: { latitude: 37.7955, longitude: -122.3937 },
+  attribution: "OpenStreetMap contributors",
+  fetchedAt: 1_800_000_000_000,
+})
+
+describe("exactNamedPlaces", () => {
+  it("matches a place named with its article, accents or punctuation spelled plainly", () => {
+    const places = [place("Ferry Building"), place("Café Central"), place("St. Paul's Cathedral")]
+    assert.deepStrictEqual(exactNamedPlaces(places, "the Ferry Building").map((item) => item.name), ["Ferry Building"])
+    assert.deepStrictEqual(exactNamedPlaces(places, "Cafe Central").map((item) => item.name), ["Café Central"])
+    assert.deepStrictEqual(exactNamedPlaces(places, "St Pauls Cathedral").map((item) => item.name), ["St. Paul's Cathedral"])
+  })
+
+  it("does not match a different place or an empty query", () => {
+    const places = [place("Ferry Building")]
+    assert.deepStrictEqual(exactNamedPlaces(places, "Ferry Plaza"), [])
+    assert.deepStrictEqual(exactNamedPlaces(places, "  "), [])
+  })
+})
