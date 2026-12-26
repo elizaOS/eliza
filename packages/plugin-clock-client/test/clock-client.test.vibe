@@ -205,3 +205,13 @@ it.effect('City catalog, time zone helpers, and stopwatch laps behave accurately
     })
   }
 })
+
+it.effect('A zone paired with a city from another zone resolves to no city instead of the zone first city (spec/clock/world.md, "Story: Track times around the world")', () => effect {
+  try Effect.try(() => {
+    assert.strictEqual(cityForZone("Europe/London", "Tokyo"), undefined)
+    assert.strictEqual(cityForZone("Europe/Paris", "nyc"), undefined)
+    assert.strictEqual(cityForZone("Europe/London", "London")?.city, "London")
+    assert.strictEqual(cityForZone("Europe/London")?.city, "London")
+    assert.strictEqual(cityForZone("Nope/Zone", "Tokyo")?.city, "Tokyo")
+  })
+})
