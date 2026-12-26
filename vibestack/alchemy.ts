@@ -1224,12 +1224,16 @@ export type BoundedJsonResult<T = unknown> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly status: 400 | 413; readonly error: string };
 
+export function boundedJsonBodyLimit(maxBytes: number): number {
+  return Number.isFinite(maxBytes) ? Math.max(1, Math.floor(maxBytes)) : DEFAULT_MAX_JSON_BODY_BYTES;
+}
+
 /** Read and parse a JSON Request body with a strict byte cap, cancelling the stream immediately on overflow. */
 export async function boundedJsonBody<T = unknown>(
   request: Request,
   maxBytes = DEFAULT_MAX_JSON_BODY_BYTES,
 ): Promise<BoundedJsonResult<T>> {
-  const limit = Math.max(1, maxBytes);
+  const limit = boundedJsonBodyLimit(maxBytes);
   const declared = request.headers.get("content-length");
   if (declared !== null) {
     const parsedLength = Number(declared);
