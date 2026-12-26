@@ -57,7 +57,12 @@ function trimmed(raw: string): string {
   return raw.slice(0, end)
 }
 
-export function extractMailLinks(text: string, maxLinks = 50): { readonly links: GmailLink[]; readonly omitted: number } {
+export function boundedMailMaxLinks(value: number | undefined): number {
+  return value !== undefined && Number.isFinite(value) ? value : 50
+}
+
+export function extractMailLinks(text: string, maxLinks?: number): { readonly links: GmailLink[]; readonly omitted: number } {
+  const boundedMaxLinks = boundedMailMaxLinks(maxLinks)
   const links: GmailLink[] = []
   const seen = new Set<string>()
   let omitted = 0
@@ -66,7 +71,7 @@ export function extractMailLinks(text: string, maxLinks = 50): { readonly links:
     const link = safeMailLink({ href: raw, text: raw })
     if (link !== null && !seen.has(link.href)) {
       seen.add(link.href)
-      if (links.length < maxLinks) links.push(link)
+      if (links.length < boundedMaxLinks) links.push(link)
       else omitted += 1
     }
   }

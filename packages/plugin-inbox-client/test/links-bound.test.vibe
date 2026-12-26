@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedMailMaxLinks } from "../src/mailbox/links.vibe"
+
+it("NaN mail link maximum falls back to the default", () => {
+  assert.strictEqual(boundedMailMaxLinks(Number.NaN), 50)
+  assert.strictEqual(boundedMailMaxLinks(Number.POSITIVE_INFINITY), 50)
+  assert.strictEqual(boundedMailMaxLinks(undefined), 50)
+  assert.strictEqual(boundedMailMaxLinks(5), 5)
+})
