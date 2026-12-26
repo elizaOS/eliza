@@ -249,13 +249,21 @@ export class DiscordVoiceTargetAudioSink implements IDiscordAudioSink {
   }
 }
 
+export function boundedVoiceMaxBytes(value: number | undefined): number {
+  return value !== undefined && Number.isFinite(value) ? value : 2 * 1024 * 1024
+}
+
 export class AudioMonitor {
   private readonly chunks: Uint8Array[] = []
   private totalBytes = 0
   private ended = false
   private flaggedIndex = -1
 
-  constructor(private readonly maxBytes = 2 * 1024 * 1024) {}
+  private readonly maxBytes: number
+
+  constructor(maxBytes?: number) {
+    this.maxBytes = boundedVoiceMaxBytes(maxBytes)
+  }
 
   push(chunk: Uint8Array): void {
     if (this.ended || chunk.byteLength === 0) return
