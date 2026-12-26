@@ -60,6 +60,8 @@ export function cargoInputs(file: string) {
     const workspace = pkg.workspace;
     if (typeof workspace === "string") paths.push(workspace);
     if (Array.isArray(manifest.paths)) for (const item of manifest.paths) if (typeof item === "string") paths.push(item);
+    const members = table(manifest.workspace).members;
+    if (Array.isArray(members)) for (const item of members) if (typeof item === "string" && !/[*?\[]/.test(item)) paths.push(item);
     const customBuild = typeof pkg.build === "string" && !/^(?:\.\/)*build\.rs$/.test(pkg.build);
     const lib = table(manifest.lib);
     const library = typeof lib.path === "string" ? lib.path : "src/lib.rs";
