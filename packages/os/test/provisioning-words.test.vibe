@@ -1,0 +1,56 @@
+// spec/os/image/provisioning.md, "Story: Make my launcher Home on first boot"; spec/os/image/provisioning.md, "Story: Start voice from the power button only on a listener image"
+import { assert, describe, it } from "@effect/vitest"
+import { readProvisioningWord } from "../src/image/provisioning-words.vibe"
+
+const systemuiPatches: Readonly<Record<string, string>> = { chip: "ChipPatch", ops: "OpsPatch", assist: "AssistPatch", power: "PowerPatch" }
+const componentKinds: Readonly<Record<string, string>> = {
+  activity: "ActivityKind",
+  "activity-alias": "ActivityKind",
+  service: "ServiceKind",
+  receiver: "ReceiverKind",
+  provider: "ProviderKind",
+}
+const inherited = ["constructor", "toString", "valueOf", "hasOwnProperty", "__proto__", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString", "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__"]
+const tables: readonly Readonly<Record<string, unknown>>[] = [systemuiPatches, componentKinds]
+
+describe("provisioning words", () => {
+  it("reads every patch and component element its table names, exactly as pinned", () => {
+    assert.strictEqual(readProvisioningWord(systemuiPatches, "chip"), "ChipPatch")
+    assert.strictEqual(readProvisioningWord(systemuiPatches, "ops"), "OpsPatch")
+    assert.strictEqual(readProvisioningWord(systemuiPatches, "assist"), "AssistPatch")
+    assert.strictEqual(readProvisioningWord(systemuiPatches, "power"), "PowerPatch")
+    assert.strictEqual(readProvisioningWord(componentKinds, "activity"), "ActivityKind")
+    assert.strictEqual(readProvisioningWord(componentKinds, "activity-alias"), "ActivityKind")
+    assert.strictEqual(readProvisioningWord(componentKinds, "service"), "ServiceKind")
+    assert.strictEqual(readProvisioningWord(componentKinds, "receiver"), "ReceiverKind")
+    assert.strictEqual(readProvisioningWord(componentKinds, "provider"), "ProviderKind")
+  })
+
+  it("reads a word listed in one table as unlisted in the other, as before", () => {
+    assert.strictEqual(readProvisioningWord(componentKinds, "chip"), undefined)
+    assert.strictEqual(readProvisioningWord(systemuiPatches, "activity"), undefined)
+    assert.strictEqual(readProvisioningWord(componentKinds, "uses-permission"), undefined)
+    assert.strictEqual(readProvisioningWord(systemuiPatches, "bogus"), undefined)
+  })
+
+  it("reads an inherited Object member name as the unlisted word it is, in every table", () => {
+    for (const table of tables) {
+      for (const word of inherited) {
+        assert.strictEqual(readProvisioningWord(table, word), undefined, word)
+      }
+    }
+  })
+
+  it("keeps the callers' skip and refusal fallbacks reachable for inherited and unlisted words alike", () => {
+    for (const word of [...inherited, "unknown", ""]) {
+      assert.strictEqual(readProvisioningWord(componentKinds, word) === undefined, true, word)
+      assert.strictEqual(readProvisioningWord(systemuiPatches, word) === undefined, true, word)
+    }
+  })
+
+  it("never trims, case-folds or cleans a word into the one it resembles", () => {
+    for (const word of [" chip", "chip ", "Chip", "CHIP", "activity_alias", "Activity", "\u00a0ops", "power\ufeff"]) {
+      for (const table of tables) assert.strictEqual(readProvisioningWord(table, word), undefined, JSON.stringify(word))
+    }
+  })
+})
