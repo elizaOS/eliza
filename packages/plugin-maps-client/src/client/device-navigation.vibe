@@ -512,12 +512,20 @@ export effect function withMapsNavigationRelay<A, E, R, Owner extends object>(ho
   }
   try sync(() => host.connected(true, offer))
   const delivered = new Set<string>()
+  const results = new Map<string, Readonly<Record<string, unknown>>>()
 
   effect function answer(id: string, raw: unknown, expiresAt: number): void!RelayUnavailable {
     const now = try Clock.currentTimeMillis
     const live = host.current() === navigation
     const admitted = admitRelay({ protocol: 1, currentOffer: true, currentOwner: live, requestIdValid: true, alreadyDelivered: delivered.has(id), expiresIn: Math.floor(expiresAt - now) })
-    if (delivered.has(id)) return
+    if (delivered.has(id)) {
+      const kept = results.get(id)
+      if (kept !== undefined) {
+        try request({ phase: "result", conversationId, offerId: offer, id, ...kept })
+        results.delete(id)
+      }
+      return
+    }
     if (!admitted) throw new RelayUnavailable({ reason: "The relayed request was not admitted." })
     delivered.add(id)
     const result: Readonly<Record<string, unknown>> = effect {
@@ -527,13 +535,15 @@ export effect function withMapsNavigationRelay<A, E, R, Owner extends object>(ho
       if (host.current() !== navigation) throw new DeviceNavigationFailure({ code: "MAPS_PROVIDER_CHANGED", message: "The Maps account on the phone changed." })
       return { status: status.value }
     } catch (failure) => ({ failed: { code: failure.code, message: failure.message.trim().slice(0, 300) } })
+    results.set(id, result)
     try request({ phase: "result", conversationId, offerId: offer, id, ...result })
+    results.delete(id)
   }
 
   const receive = effect {
     while (host.current() === navigation) {
       const reply = try flatMap(phase("poll"), (value) => mapError(decodeReply(value), () => new RelayUnavailable({ reason: "Maps navigation protocol changed." })))
-      if (reply.request !== null) try answer(reply.request.id, reply.request.operation, reply.request.expiresAt)
+      if (reply.request !== null) try answer(reply.request.id, reply.request.operation, reply.request.expiresAt) catch () => undefined
     }
   }
   const receiving = fork receive
