@@ -2,6 +2,7 @@
 import { defineAction, serviceOf as lookupService, type IAgentRuntime, type Refused } from "@elizaos/core"
 import type { MaybeInt, MaybeText } from "../gen/core__actionInput.effect.vibe"
 import { clampOutputChars, ptySession, validTerminalGeometry } from "../gen/pty__policy.effect.vibe"
+import { readPtySessionIdentifierWord } from "./identifier-words.vibe"
 import { chatOwner } from "./senders.auth.vibe"
 import { ptyServiceKey, type PtyService } from "./service.vibe"
 
@@ -49,7 +50,8 @@ export const ptySessionAction = defineAction(ptySession, {
   },
   summarize: (result, params) => {
     const op = typeof params.action === "string" ? params.action : "unknown"
-    const sid = typeof params.sessionId === "string" ? ` ${params.sessionId.slice(0, 8)}` : ""
+    const named = typeof params.sessionId === "string" ? readPtySessionIdentifierWord(params.sessionId) : undefined
+    const sid = named === undefined ? "" : ` ${named.slice(0, 8)}`
     return `PTY_SESSION ${op}${sid} [${result?.success ? "ok" : "err"}]`
   },
   validate: (runtime) => Promise.resolve(serviceOf(runtime) !== undefined),
@@ -71,7 +73,9 @@ export const ptySessionAction = defineAction(ptySession, {
     Read: async (read, { runtime }) => {
       const svc = serviceOf(runtime)
       if (!svc) return unavailable
-      const result = svc.readOutput(read.sessionId, { cursor: given(read.cursor), maxChars: capped(read.maxChars) })
+      const sessionId = readPtySessionIdentifierWord(read.sessionId)
+      if (sessionId === undefined) return notFound
+      const result = svc.readOutput(sessionId, { cursor: given(read.cursor), maxChars: capped(read.maxChars) })
       if (!result) return notFound
       return {
         text: result.output,
@@ -85,7 +89,9 @@ export const ptySessionAction = defineAction(ptySession, {
       const svc = serviceOf(runtime)
       if (!svc) return unavailable
       try {
-        const result = await svc.sendAndWait(send.sessionId, send.input, by, { waitMs: given(send.waitMs), pattern: text(send.pattern), maxChars: capped(send.maxChars) })
+        const sessionId = readPtySessionIdentifierWord(send.sessionId)
+        if (sessionId === undefined) return notFound
+        const result = await svc.sendAndWait(sessionId, send.input, by, { waitMs: given(send.waitMs), pattern: text(send.pattern), maxChars: capped(send.maxChars) })
         if (!result) return notFound
         const { written, ...output } = result
         return {
@@ -94,7 +100,7 @@ export const ptySessionAction = defineAction(ptySession, {
           promptData: { sessionId: output.sessionId, cursor: output.cursor, matched: output.matched, timedOut: output.timedOut, truncated: output.truncated, exited: output.exited, output: output.output },
           promptDataMode: "replace-data",
           filed: [ptySession.receipt("pty.input", written)],
-          resourceId: send.sessionId,
+          resourceId: sessionId,
         }
       } catch (err) {
         return failed(err)
@@ -105,12 +111,14 @@ export const ptySessionAction = defineAction(ptySession, {
       if (!svc) return unavailable
       if (!validTerminalGeometry(resize.cols, resize.rows)) return { refused: "Invalid terminal geometry; cols and rows must be integers from 1 to 500." }
       try {
-        const resized = svc.resizeSession(resize.sessionId, resize.cols, resize.rows, by)
+        const sessionId = readPtySessionIdentifierWord(resize.sessionId)
+        if (sessionId === undefined) return notFound
+        const resized = svc.resizeSession(sessionId, resize.cols, resize.rows, by)
         return {
-          text: `Resized ${resize.sessionId} to ${resize.cols}x${resize.rows}.`,
-          data: { sessionId: resize.sessionId, cols: resize.cols, rows: resize.rows },
+          text: `Resized ${sessionId} to ${resize.cols}x${resize.rows}.`,
+          data: { sessionId, cols: resize.cols, rows: resize.rows },
           filed: [ptySession.receipt("pty.resize", resized)],
-          resourceId: resize.sessionId,
+          resourceId: sessionId,
         }
       } catch (err) {
         return failed(err)
@@ -120,12 +128,14 @@ export const ptySessionAction = defineAction(ptySession, {
       const svc = serviceOf(runtime)
       if (!svc) return unavailable
       try {
-        const stopped = await svc.stopSession(stop.sessionId, by)
+        const sessionId = readPtySessionIdentifierWord(stop.sessionId)
+        if (sessionId === undefined) return notFound
+        const stopped = await svc.stopSession(sessionId, by)
         return {
-          text: `Stopped PTY session ${stop.sessionId}.`,
-          data: { sessionId: stop.sessionId, stopped: true },
+          text: `Stopped PTY session ${sessionId}.`,
+          data: { sessionId, stopped: true },
           filed: [ptySession.receipt("pty.stop", stopped)],
-          resourceId: stop.sessionId,
+          resourceId: sessionId,
         }
       } catch (err) {
         return failed(err)
