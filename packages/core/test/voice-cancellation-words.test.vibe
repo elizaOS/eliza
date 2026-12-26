@@ -1,0 +1,235 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  createVoiceCancellationToken,
+  VoiceCancellationRegistry,
+} from "../src/voice-cancellation-token.vibe"
+import {
+  readVoiceCancellationReason,
+  readVoiceIdWord,
+  readVoiceSlot,
+} from "../src/voice-cancellation-words.vibe"
+
+const asOpts = (value: unknown) =>
+  value as Parameters<typeof createVoiceCancellationToken>[0]
+const asReason = (value: unknown) =>
+  value as Parameters<ReturnType<typeof createVoiceCancellationToken>["abort"]>[0]
+
+describe("voice cancellation words", () => {
+  it("reads id, reason and slot words, refusing respellings", () => {
+    assert.strictEqual(readVoiceIdWord(" room-1 "), "room-1")
+    assert.strictEqual(readVoiceIdWord("Room-1"), "Room-1")
+    for (
+      const value of [
+        "",
+        "   ",
+        "room 1",
+        "room\u200b-1",
+        "room\u202e-1",
+        "room\u0007-1",
+        "\u200b",
+        "x".repeat(257),
+        42,
+        null,
+        Symbol("room-1"),
+      ]
+    ) {
+      assert.strictEqual(readVoiceIdWord(value), undefined)
+    }
+    assert.strictEqual(readVoiceCancellationReason("user-cancel"), "user-cancel")
+    assert.strictEqual(readVoiceCancellationReason(" USER-CANCEL "), "user-cancel")
+    assert.strictEqual(readVoiceCancellationReason("Timeout"), "timeout")
+    for (
+      const value of [
+        "user_cancel",
+        "bargein",
+        "user\u200b-cancel",
+        "",
+        "   ",
+        "\u200b",
+        "cancelled",
+        42,
+        null,
+        undefined,
+      ]
+    ) {
+      assert.strictEqual(readVoiceCancellationReason(value), undefined)
+    }
+    assert.strictEqual(readVoiceSlot(0), 0)
+    assert.strictEqual(readVoiceSlot(3), 3)
+    for (const value of [-1, 1.5, NaN, Infinity, "3", null, undefined]) {
+      assert.strictEqual(readVoiceSlot(value), undefined)
+    }
+  })
+
+  it("aborts a clean token exactly as before", () => {
+    const token = createVoiceCancellationToken({ runId: "run-1", slot: 2 })
+    const seen: string[] = []
+    token.onAbort((reason) => seen.push(reason))
+    assert.strictEqual(token.aborted, false)
+    assert.strictEqual(token.reason, null)
+    token.abort("user-cancel")
+    assert.strictEqual(token.aborted, true)
+    assert.strictEqual(token.reason, "user-cancel")
+    assert.strictEqual(token.signal.aborted, true)
+    assert.strictEqual(token.runId, "run-1")
+    assert.strictEqual(token.slot, 2)
+    assert.deepStrictEqual(seen, ["user-cancel"])
+    token.abort("timeout")
+    assert.strictEqual(token.reason, "user-cancel")
+    assert.deepStrictEqual(seen, ["user-cancel"])
+  })
+
+  it("records a padded or upper-case reason as the word it names", () => {
+    const token = createVoiceCancellationToken({ runId: "run-1" })
+    const seen: string[] = []
+    token.onAbort((reason) => seen.push(reason))
+    token.abort(asReason(" USER-CANCEL "))
+    assert.strictEqual(token.reason, "user-cancel")
+    assert.deepStrictEqual(seen, ["user-cancel"])
+  })
+
+  it("still trips on an unreadable reason, as external, exactly once", () => {
+    for (const junk of ["user_cancel", "", "\u200b", 42, null, undefined]) {
+      const token = createVoiceCancellationToken({ runId: "run-1" })
+      const seen: string[] = []
+      token.onAbort((reason) => seen.push(reason))
+      token.abort(asReason(junk))
+      assert.strictEqual(token.aborted, true)
+      assert.strictEqual(token.reason, "external")
+      assert.strictEqual(token.signal.aborted, true)
+      assert.deepStrictEqual(seen, ["external"])
+      const late: string[] = []
+      token.onAbort((reason) => late.push(reason))
+      assert.deepStrictEqual(late, ["external"])
+      token.abort("timeout")
+      assert.strictEqual(token.reason, "external")
+      assert.deepStrictEqual(seen, ["external"])
+    }
+  })
+
+  it("reads run, slot and linked signal words from own fields only", () => {
+    const padded = createVoiceCancellationToken(
+      asOpts({ runId: " run-1 ", slot: "2" }),
+    )
+    assert.strictEqual(padded.runId, "run-1")
+    assert.strictEqual(padded.slot, undefined)
+
+    const invisible = createVoiceCancellationToken(
+      asOpts({ runId: "\u200b", slot: NaN }),
+    )
+    assert.strictEqual(invisible.runId, "")
+    assert.strictEqual(invisible.slot, undefined)
+
+    const inherited = createVoiceCancellationToken(
+      asOpts(Object.create({ runId: "inherited", slot: 1 })),
+    )
+    assert.strictEqual(inherited.runId, "")
+    assert.strictEqual(inherited.slot, undefined)
+
+    const noOpts = createVoiceCancellationToken(asOpts(null))
+    assert.strictEqual(noOpts.runId, "")
+    assert.strictEqual(noOpts.aborted, false)
+
+    const junkLink = createVoiceCancellationToken(
+      asOpts({ runId: "run-1", linkSignal: { aborted: false } }),
+    )
+    assert.strictEqual(junkLink.aborted, false)
+
+    const truthyLink = createVoiceCancellationToken(
+      asOpts({
+        runId: "run-1",
+        linkSignal: { aborted: "yes", addEventListener: () => undefined },
+      }),
+    )
+    assert.strictEqual(truthyLink.aborted, false)
+
+    const controller = new AbortController()
+    const linked = createVoiceCancellationToken({
+      runId: "run-1",
+      linkSignal: controller.signal,
+    })
+    controller.abort()
+    assert.strictEqual(linked.aborted, true)
+    assert.strictEqual(linked.reason, "external")
+
+    const already = new AbortController()
+    already.abort()
+    const preAborted = createVoiceCancellationToken({
+      runId: "run-1",
+      linkSignal: already.signal,
+    })
+    assert.strictEqual(preAborted.aborted, true)
+    assert.strictEqual(preAborted.reason, "external")
+  })
+
+  it("notifies no junk or unsubscribed-during-dispatch listener", () => {
+    const token = createVoiceCancellationToken({ runId: "run-1" })
+    token.onAbort(asOpts("not a listener") as never)
+    let second = 0
+    let offSecond: () => void = () => undefined
+    token.onAbort(() => offSecond())
+    offSecond = token.onAbort(() => {
+      second += 1
+    })
+    token.abort("timeout")
+    assert.strictEqual(second, 0)
+    assert.strictEqual(token.reason, "timeout")
+  })
+
+  it("arms, finds and aborts a room by the id word it names", () => {
+    const registry = new VoiceCancellationRegistry()
+    const token = registry.arm(" room-1 ", { runId: "run-1" })
+    assert.strictEqual(registry.current("room-1"), token)
+    assert.strictEqual(registry.current(" room-1 "), token)
+    assert.deepStrictEqual(registry.activeRoomIds(), ["room-1"])
+    assert.strictEqual(registry.abort(" room-1 ", asReason(" TIMEOUT ")), true)
+    assert.strictEqual(token.reason, "timeout")
+    assert.strictEqual(registry.current("room-1"), null)
+    assert.strictEqual(registry.abort("room-1", "timeout"), false)
+  })
+
+  it("registers no blank or respelled room and aborts nothing for one", () => {
+    const registry = new VoiceCancellationRegistry()
+    const clean = registry.arm("room-1", { runId: "run-1" })
+    for (const junk of ["", "   ", "\u200b", "room\u200b-1", "room 1"]) {
+      const stray = registry.arm(junk, { runId: "run-2" })
+      assert.strictEqual(stray.aborted, false)
+      assert.strictEqual(registry.current(junk), null)
+      assert.strictEqual(registry.abort(junk, "timeout"), false)
+    }
+    assert.strictEqual(clean.aborted, false)
+    assert.strictEqual(registry.current("room-1"), clean)
+    assert.deepStrictEqual(registry.activeRoomIds(), ["room-1"])
+  })
+
+  it("aborts the previous token on re-arm and every token on clear", () => {
+    const registry = new VoiceCancellationRegistry()
+    const first = registry.arm("room-1", { runId: "run-1" })
+    const second = registry.arm("room-1", { runId: "run-2" })
+    assert.strictEqual(first.aborted, true)
+    assert.strictEqual(first.reason, "external")
+    assert.strictEqual(registry.current("room-1"), second)
+
+    const other = registry.arm("room-2", { runId: "run-3" })
+    registry.clear()
+    assert.strictEqual(second.aborted, true)
+    assert.strictEqual(second.reason, "external")
+    assert.strictEqual(other.aborted, true)
+    assert.deepStrictEqual(registry.activeRoomIds(), [])
+    assert.strictEqual(registry.current("room-1"), null)
+  })
+
+  it("aborts all rooms under their read ids", () => {
+    const registry = new VoiceCancellationRegistry()
+    const one = registry.arm(" room-1 ", { runId: "run-1" })
+    const two = registry.arm("room-2", { runId: "run-2" })
+    assert.deepStrictEqual(
+      registry.abortAll(asReason(" TIMEOUT ")).sort(),
+      ["room-1", "room-2"],
+    )
+    assert.strictEqual(one.reason, "timeout")
+    assert.strictEqual(two.reason, "timeout")
+    assert.deepStrictEqual(registry.activeRoomIds(), [])
+  })
+})
