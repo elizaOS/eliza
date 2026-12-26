@@ -8,6 +8,15 @@ import {
 } from "@elizaos/core"
 import { discordApiToken, instances as discordSettings, Schemas } from "../gen/discord.effect.vibe"
 import {
+  discordIdentifierWordsValid,
+  readDiscordAllowListEntryWord,
+  readDiscordMentionWord,
+  readDiscordNameWord,
+  readDiscordScopeWord,
+  readDiscordSnowflakeWord,
+  type DiscordAllowListEntryWord,
+} from "./identifier-words.vibe"
+import {
   DISCORD_CAPABILITY_MATRIX,
   discordActions,
   discordMessageAction,
@@ -446,6 +455,13 @@ export function readDiscordConnection(runtime: IAgentRuntime): DiscordConnection
 export default discordPlugin
 
 export {
+  discordIdentifierWordsValid,
+  readDiscordAllowListEntryWord,
+  readDiscordMentionWord,
+  readDiscordNameWord,
+  readDiscordScopeWord,
+  readDiscordSnowflakeWord,
+  type DiscordAllowListEntryWord,
   addCommand,
   allowListMatches,
   applyDiscordStalenessGuard,

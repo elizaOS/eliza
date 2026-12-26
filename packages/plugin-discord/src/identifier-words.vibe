@@ -1,0 +1,164 @@
+// spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn"
+//
+// One shared reader for the identifier words Discord admission and
+// invite generation bind: snowflake ids (user, guild, channel,
+// role, application and owner ids), allowlist entry words (the
+// wildcard, a bare or mentioned id, a prefixed id), descriptive
+// name words matched by slug, and OAuth scope words. Each site
+// used to trim, unwrap or slug-fold these words on its own, so a
+// padded " * " allowlist entry granted everyone, a padded or
+// prefix-padded id granted its clean twin, a respelled name
+// (zero-width, soft hyphen, NBSP, bidi or control characters)
+// slug-folded into the clean name it resembled, a padded owner
+// id aliased the owner, and one scope entry carrying an embedded
+// space split into two granted scopes in the invite URL. These
+// are granting words, so identifiers, the wildcard, mentions,
+// prefixes and scopes read exact-literal only against the shipped
+// spellings below: never trimmed, folded or cleaned into the word
+// they resemble, and a refused word grants nothing rather than
+// aliasing a clean one. Descriptive name words grant only by the
+// shipped slug match, so those alone read trim-and-lowercase into
+// a slug, still refusing invisible characters instead of folding
+// them away.
+// eslint-disable-next-line no-control-regex -- Discord identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u001f\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+const snowflakeWord = /^\d{15,22}$/
+const userMentionWord = /^<@!?(\d{15,22})>$/
+
+const scopeWords: ReadonlySet<string> = new Set([
+  "activities.read",
+  "activities.write",
+  "applications.builds.read",
+  "applications.builds.upload",
+  "applications.commands",
+  "applications.commands.permissions.update",
+  "applications.commands.update",
+  "applications.entitlements",
+  "applications.store.update",
+  "bot",
+  "connections",
+  "dm_channels.read",
+  "email",
+  "gdm.join",
+  "guilds",
+  "guilds.join",
+  "guilds.members.read",
+  "identify",
+  "messages.read",
+  "relationships.read",
+  "role_connections.write",
+  "rpc",
+  "rpc.activities.write",
+  "rpc.notifications.read",
+  "rpc.voice.read",
+  "rpc.voice.write",
+  "webhook.incoming",
+])
+
+export function readDiscordSnowflakeWord(value: unknown): string | undefined {
+  if (typeof value === "number") {
+    return Number.isSafeInteger(value) && snowflakeWord.test(String(value)) ? String(value) : undefined
+  }
+  if (typeof value !== "string") return undefined
+  return snowflakeWord.test(value) ? value : undefined
+}
+
+export function readDiscordMentionWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const match = userMentionWord.exec(value)
+  return match === null ? undefined : match[1]
+}
+
+// Descriptive only: a name, tag, guild or channel word matched by
+// slug, so it may trim and lowercase; invisible characters still
+// refuse instead of folding into the clean slug.
+export function readDiscordNameWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (refusedIdentifierCharacter.test(value)) return undefined
+  const slug = value
+    .trim()
+    .toLowerCase()
+    .replace(/^#/, "")
+    .replace(/[^a-z0-9]+/g, "-")
+  let start = 0
+  let end = slug.length
+  while (start < end && slug.charCodeAt(start) === 45) start += 1
+  while (end > start && slug.charCodeAt(end - 1) === 45) end -= 1
+  const word = slug.slice(start, end)
+  return word === "" || word.length > 100 ? undefined : word
+}
+
+export type DiscordAllowListEntryWord =
+  | { readonly kind: "wildcard" }
+  | { readonly kind: "id"; readonly word: string }
+  | { readonly kind: "name"; readonly word: string }
+
+export function readDiscordAllowListEntryWord(
+  value: unknown,
+  prefixes: readonly string[] = ["discord:", "user:", "pk:"],
+): DiscordAllowListEntryWord | undefined {
+  const snowflake = readDiscordSnowflakeWord(value)
+  if (snowflake !== undefined) return { kind: "id", word: snowflake }
+  if (typeof value !== "string") return undefined
+  if (value === "*") return { kind: "wildcard" }
+  const mention = readDiscordMentionWord(value)
+  if (mention !== undefined) return { kind: "id", word: mention }
+  const prefix = prefixes.find((one) => value.startsWith(one))
+  if (prefix !== undefined) {
+    const candidate = value.slice(prefix.length)
+    const prefixedMention = readDiscordMentionWord(candidate)
+    if (prefixedMention !== undefined) return { kind: "id", word: prefixedMention }
+    const prefixedSnowflake = readDiscordSnowflakeWord(candidate)
+    if (prefixedSnowflake !== undefined) return { kind: "id", word: prefixedSnowflake }
+    // A prefixed non-id word is stored as an id word exactly as
+    // shipped; padded, blank, digit-only or respelled candidates
+    // refuse rather than aliasing a clean word.
+    if (
+      candidate === "" ||
+      candidate.trim() !== candidate ||
+      /^\d+$/.test(candidate) ||
+      refusedIdentifierCharacter.test(candidate)
+    ) {
+      return undefined
+    }
+    return { kind: "id", word: candidate }
+  }
+  // A padded, refolded or respelled granting word (wildcard, id,
+  // mention or prefixed entry) refuses; it never falls through to
+  // the descriptive name slug it resembles.
+  const trimmed = value.trim()
+  if (
+    trimmed === "*" ||
+    /^\d+$/.test(trimmed) ||
+    /^<@!?\d+>$/.test(trimmed) ||
+    prefixes.some((one) => trimmed.toLowerCase().startsWith(one))
+  ) {
+    return undefined
+  }
+  const name = readDiscordNameWord(value)
+  return name === undefined ? undefined : { kind: "name", word: name }
+}
+
+export function readDiscordScopeWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  return scopeWords.has(value) ? value : undefined
+}
+
+export function discordIdentifierWordsValid(words: {
+  readonly userId?: string
+  readonly guildId?: string
+  readonly channelId?: string
+  readonly applicationId?: string
+  readonly scopes?: readonly string[]
+}): boolean {
+  for (const id of [words.userId, words.guildId, words.channelId, words.applicationId]) {
+    if (id !== undefined && readDiscordSnowflakeWord(id) !== id) return false
+  }
+  if (words.scopes !== undefined) {
+    for (const scope of words.scopes) {
+      if (readDiscordScopeWord(scope) !== scope) return false
+    }
+  }
+  return true
+}

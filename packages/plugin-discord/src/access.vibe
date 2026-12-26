@@ -19,6 +19,12 @@ import {
 } from "../gen/discord.effect.vibe"
 import { resolveDiscordDmPolicy } from "./accounts.vibe"
 import {
+  readDiscordAllowListEntryWord,
+  readDiscordNameWord,
+  readDiscordScopeWord,
+  readDiscordSnowflakeWord,
+} from "./identifier-words.vibe"
+import {
   defaultDiscordStateDir,
   readJsonFileSyncSafe,
   writeJsonFileAtomicSyncSafe,
@@ -85,16 +91,7 @@ export function isDiscordUserAddressed(
 }
 
 export function normalizeDiscordSlug(value: string): string {
-  const slug = value
-    .trim()
-    .toLowerCase()
-    .replace(/^#/, "")
-    .replace(/[^a-z0-9]+/g, "-")
-  let start = 0
-  let end = slug.length
-  while (start < end && slug.charCodeAt(start) === 45) start += 1
-  while (end > start && slug.charCodeAt(end - 1) === 45) end -= 1
-  return slug.slice(start, end)
+  return readDiscordNameWord(value) ?? ""
 }
 
 export function formatDiscordUserTag(user: User | GuildMember | DiscordDmIdentity): string {
@@ -113,28 +110,15 @@ export function normalizeDiscordAllowList(
   let allowAll = false
 
   for (const entry of raw) {
-    const text = String(entry).trim()
-    if (!text) continue
-    if (text === "*") {
+    const word = readDiscordAllowListEntryWord(entry, prefixes)
+    if (word === undefined) continue
+    if (word.kind === "wildcard") {
       allowAll = true
-      continue
+    } else if (word.kind === "id") {
+      ids.add(word.word)
+    } else {
+      names.add(word.word)
     }
-    const maybeId = text.replace(/^<@!?/, "").replace(/>$/, "")
-    if (/^\d+$/.test(maybeId)) {
-      ids.add(maybeId)
-      continue
-    }
-    const prefix = prefixes.find((p) => text.startsWith(p))
-    if (prefix) {
-      const candidate = text.slice(prefix.length).trim()
-      if (candidate) {
-        const mentionId = candidate.replace(/^<@!?/, "").replace(/>$/, "")
-        ids.add(/^\d+$/.test(mentionId) ? mentionId : candidate)
-      }
-      continue
-    }
-    const slug = normalizeDiscordSlug(text)
-    if (slug) names.add(slug)
   }
 
   return { allowAll, ids, names }
@@ -435,22 +419,33 @@ export class DmChannelRegistry {
 }
 
 export function parseDiscordOwnerUserIds(raw: unknown): string[] {
-  if (Array.isArray(raw)) {
-    return Array.from(new Set(raw.map(String).map((s) => s.trim()).filter(isValidSnowflake)))
-  }
+  const readAll = (entries: readonly unknown[]): string[] =>
+    Array.from(
+      new Set(
+        entries.flatMap((entry) => {
+          const word = readDiscordSnowflakeWord(entry)
+          return word === undefined ? [] : [word]
+        }),
+      ),
+    )
+  if (Array.isArray(raw)) return readAll(raw)
   if (typeof raw !== "string" || raw.trim() === "") return []
   const trimmed = raw.trim()
   if (trimmed.startsWith("[")) {
     try {
       const parsed: unknown = JSON.parse(trimmed)
-      if (Array.isArray(parsed)) {
-        return Array.from(new Set(parsed.map(String).map((s) => s.trim()).filter(isValidSnowflake)))
-      }
+      if (Array.isArray(parsed)) return readAll(parsed)
     } catch {
       return []
     }
   }
-  return Array.from(new Set(trimmed.split(",").map((s) => s.trim()).filter(isValidSnowflake)))
+  // A single space after a comma is list syntax; the owner id
+  // itself still reads exact-literal, so any other padding refuses.
+  return readAll(
+    trimmed.split(",").map((token, index) =>
+      index > 0 && token.startsWith(" ") && !token.startsWith("  ") ? token.slice(1) : token,
+    ),
+  )
 }
 
 export function extractDiscordOwnerUserIds(runtime: IAgentRuntime): string[] {
@@ -535,8 +530,13 @@ export function generateInviteUrl(
   permissions: bigint = PERMISSIONS_BASIC,
   scopes: readonly string[] = ["bot", "applications.commands"],
 ): string {
-  const safeAppId = encodeURIComponent(applicationId.trim())
-  const scopeStr = encodeURIComponent(scopes.join(" "))
+  const safeAppId = readDiscordSnowflakeWord(applicationId) ?? encodeURIComponent(applicationId)
+  const scopeStr = encodeURIComponent(
+    scopes.flatMap((scope) => {
+      const word = readDiscordScopeWord(scope)
+      return word === undefined ? [] : [word]
+    }).join(" "),
+  )
   return `https://discord.com/oauth2/authorize?client_id=${safeAppId}&permissions=${permissions.toString()}&scope=${scopeStr}`
 }
 

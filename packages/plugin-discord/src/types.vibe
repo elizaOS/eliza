@@ -1,6 +1,7 @@
 // spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"
 import type { IAgentRuntime, Memory, Service } from "@elizaos/core"
 import type { SecretDiscordToken } from "../gen/discord.effect.vibe"
+import { readDiscordSnowflakeWord } from "./identifier-words.vibe"
 
 export type DiscordJsonValue =
   | string
@@ -299,16 +300,12 @@ export interface DiscordConnectorSummary {
   readonly metadata?: Readonly<Record<string, DiscordJsonValue>>
 }
 
-const SNOWFLAKE_RE = /^\d{15,22}$/
-
 export function isValidSnowflake(value: unknown): value is string {
-  return typeof value === "string" && SNOWFLAKE_RE.test(value.trim())
+  return typeof value === "string" && readDiscordSnowflakeWord(value) === value
 }
 
 export function normalizeSnowflake(value: unknown): string | undefined {
-  if (typeof value !== "string" && typeof value !== "number") return undefined
-  const trimmed = String(value).trim()
-  return SNOWFLAKE_RE.test(trimmed) ? trimmed : undefined
+  return readDiscordSnowflakeWord(value)
 }
 
 export function asRecord(value: unknown): Record<string, unknown> | undefined {
