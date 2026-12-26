@@ -1,0 +1,181 @@
+// spec/cloud/nativeClients/deviceKeys.md, "An imported active key keeps its recorded expiry, while a pending grant without its original binding must restart"; spec/cloud/nativeClients/deviceKeys.md, "Signing out ends the presenting key and every key renewed from it, unless it names its acknowledged successor"; spec/cloud/nativeClients/deviceKeys.md, "A lease theft ends the key it is bound to"; spec/cloud/nativeClients/deviceKeys.md, "A renewed key's acknowledgement ends the key it replaces and moves its lease to it"
+import { assert, describe, it } from "@effect/vitest"
+import { decodeGrant, endGrantForLeaseTheft, endKey, inspectKey, supersedeGrant } from "../../src/native-clients/grants.vibe"
+import { newId, secretText, tokenDigest } from "../../src/shared/sealing.vibe"
+import { manualClock } from "../support/clock.ts"
+import { check, testCloud } from "../support/cloud.vibe"
+import { signedIn } from "../support/identity-fixture.ts"
+import { seeded } from "../support/seeding.vibe"
+
+const day = 86_400_000
+const start = 1_000_000
+const clientId = "com.example.fixture"
+const signInReturn = { origin: "https://www.staging.example.com", path: "/apps/fixture/sign-in" }
+
+function bearer(token: string) {
+  return { authorization: `Bearer ${token}` }
+}
+
+function failure(body: unknown): unknown {
+  const refusal = body as { readonly error?: string; readonly reason?: string }
+  return [refusal.error, refusal.reason]
+}
+
+function importedActiveState(credentialId: string, keyExpiresAt: number, epoch: number, withBinding: boolean) {
+  return {
+    legacyDeviceGrant: {
+      state: withBinding ? { clientId, environment: "Staging", signInReturn, credentialTtl: 30 * day } : {},
+      phase: "active",
+      clientId,
+      credentialId,
+      codeExpiresAt: start + 300_000,
+      keyExpiresAt,
+      epoch,
+      observedAt: start
+    }
+  }
+}
+
+describe("Imported active device grant revocation integrity (spec/cloud/nativeClients/deviceKeys.md)", () => {
+  it.live("a self-revoked imported active key cannot be resurrected via /mobile/ack or overwritten by lease endings", () => scoped(effect {
+    const clock = try sync(() => manualClock())
+    try sync(() => clock.set(start))
+    provide Clock.Clock = clock.clock {
+      const cloud = try testCloud()
+      try seeded(cloud)
+      const signed = try signedIn(cloud, "imported-ack-resurrect@example.com")
+      const grantKey = newId()
+      const credentialId = newId()
+      const secret = secretText("eliza_mobile_", 32, "hex")
+      const keyExpiresAt = start + 30 * day
+      const state = importedActiveState(credentialId, keyExpiresAt, 0, true)
+
+      try cloud.store.transaction((tx) => tx.query(
+        `INSERT INTO device_grants (key, state, revision, user_id, client_id, phase, credential_id, secret_digest, sealed_copy, sealed_lease, code_expires_at, key_expires_at, device_epoch, issued_at, updated_at)
+         VALUES ($1, $2::jsonb, 1, $3, $4, 'active', $5, $6, 'stale-copy', 'stale-lease', $7, $8, 0, $9, $9)`,
+        [grantKey, JSON.stringify(state), signed.user.id, clientId, credentialId, tokenDigest(secret), start + 300_000, keyExpiresAt, start]
+      ))
+
+      const beforeRevoke = try cloud.call("/api/v1/user", { headers: bearer(secret) })
+      const revoked = try cloud.call("/api/v1/api-keys/current", { method: "DELETE", headers: bearer(secret) })
+      const afterRevoke = try cloud.call("/api/v1/user", { headers: bearer(secret) })
+      const afterRevokeRow = (try cloud.store.transaction((tx) => tx.query(
+        "SELECT phase, state, sealed_copy, sealed_lease FROM device_grants WHERE key = $1", [grantKey]
+      )))[0]
+      const decodedAfterRevoke = try decodeGrant(afterRevokeRow?.state)
+
+      const ackReplay = try cloud.call("/api/v1/app-auth/mobile/ack", { json: { credentialId, secret } })
+      const afterAckReplay = try cloud.call("/api/v1/user", { headers: bearer(secret) })
+      const afterAckRow = (try cloud.store.transaction((tx) => tx.query(
+        "SELECT phase, state FROM device_grants WHERE key = $1", [grantKey]
+      )))[0]
+      const supersededAgain = try cloud.store.transaction((tx) => supersedeGrant(tx, grantKey))
+      const theftAgain = try cloud.store.transaction((tx) => endGrantForLeaseTheft(tx, grantKey))
+
+      try check(() => {
+        assert.strictEqual(beforeRevoke.status, 200)
+        assert.strictEqual(revoked.status, 204)
+        assert.deepStrictEqual([afterRevoke.status, failure(afterRevoke.body)], [401, ["authentication_required", "credential_revoked"]])
+        assert.strictEqual(afterRevokeRow?.phase, "ended")
+        assert.strictEqual(afterRevokeRow?.sealed_copy, null)
+        assert.strictEqual(afterRevokeRow?.sealed_lease, null)
+        assert.deepStrictEqual(decodedAfterRevoke.phase, { tag: "Ended", endedBy: "SelfRevoked" })
+        assert.deepStrictEqual([ackReplay.status, failure(ackReplay.body)], [401, ["authentication_required", "credential_revoked"]])
+        assert.deepStrictEqual([afterAckReplay.status, failure(afterAckReplay.body)], [401, ["authentication_required", "credential_revoked"]])
+        assert.strictEqual(afterAckRow?.phase, "ended")
+        assert.strictEqual(supersededAgain, false)
+        assert.strictEqual(theftAgain, false)
+      })
+    }
+  }))
+
+  it.live("lease theft and supersession end RecordedAuthority imported active keys even without credentialId and clear sealed_lease", () => scoped(effect {
+    const clock = try sync(() => manualClock())
+    try sync(() => clock.set(start))
+    provide Clock.Clock = clock.clock {
+      const cloud = try testCloud()
+      try seeded(cloud)
+      const signed = try signedIn(cloud, "imported-lease-end@example.com")
+      const keyExpiresAt = start + 30 * day
+
+      const theftKey = newId()
+      const theftSecret = secretText("eliza_mobile_", 32, "hex")
+      const supersedeKey = newId()
+      const supersedeSecret = secretText("eliza_mobile_", 32, "hex")
+      const boundTheftKey = newId()
+      const boundTheftCred = newId()
+      const boundTheftSecret = secretText("eliza_mobile_", 32, "hex")
+      const flatKey = newId()
+      const flatSecret = secretText("eliza_mobile_", 32, "hex")
+
+      try cloud.store.transaction(effect (tx) => {
+        try tx.query(
+          `INSERT INTO device_grants (key, state, revision, user_id, client_id, phase, credential_id, secret_digest, sealed_copy, sealed_lease, code_expires_at, key_expires_at, device_epoch, issued_at, updated_at)
+           VALUES ($1, $2::jsonb, 1, $3, $4, 'active', NULL, $5, 'copy-a', 'lease-a', $6, $7, 0, $8, $8)`,
+          [theftKey, JSON.stringify(importedActiveState("", keyExpiresAt, 0, false)), signed.user.id, clientId, tokenDigest(theftSecret), start + 300_000, keyExpiresAt, start]
+        )
+        try tx.query(
+          `INSERT INTO device_grants (key, state, revision, user_id, client_id, phase, credential_id, secret_digest, sealed_copy, sealed_lease, code_expires_at, key_expires_at, device_epoch, issued_at, updated_at)
+           VALUES ($1, $2::jsonb, 1, $3, $4, 'active', NULL, $5, 'copy-b', 'lease-b', $6, $7, 0, $8, $8)`,
+          [supersedeKey, JSON.stringify(importedActiveState("", keyExpiresAt, 0, false)), signed.user.id, clientId, tokenDigest(supersedeSecret), start + 300_000, keyExpiresAt, start]
+        )
+        try tx.query(
+          `INSERT INTO device_grants (key, state, revision, user_id, client_id, phase, credential_id, secret_digest, sealed_copy, sealed_lease, code_expires_at, key_expires_at, device_epoch, issued_at, updated_at)
+           VALUES ($1, $2::jsonb, 1, $3, $4, 'active', $5, $6, 'copy-c', 'lease-c', $7, $8, 0, $9, $9)`,
+          [boundTheftKey, JSON.stringify(importedActiveState(boundTheftCred, keyExpiresAt, 0, true)), signed.user.id, clientId, boundTheftCred, tokenDigest(boundTheftSecret), start + 300_000, keyExpiresAt, start]
+        )
+        try tx.query(
+          `INSERT INTO device_grants (key, state, revision, user_id, client_id, phase, credential_id, secret_digest, sealed_copy, sealed_lease, code_expires_at, key_expires_at, device_epoch, issued_at, updated_at)
+           VALUES ($1, $2::jsonb, 1, $3, $4, 'active', $5, $6, 'copy-d', 'lease-d', $7, $8, 0, $9, $9)`,
+          [flatKey, JSON.stringify({ flatDeviceGrant: "FlatTokenStarted", phase: "Active", ackedAt: start }), signed.user.id, clientId, newId(), tokenDigest(flatSecret), start + 300_000, keyExpiresAt, start]
+        )
+      })
+
+      const beforeAll = try Effect.all([
+        cloud.call("/api/v1/user", { headers: bearer(theftSecret) }),
+        cloud.call("/api/v1/user", { headers: bearer(supersedeSecret) }),
+        cloud.call("/api/v1/user", { headers: bearer(boundTheftSecret) }),
+        cloud.call("/api/v1/user", { headers: bearer(flatSecret) })
+      ])
+
+      const endedTheft = try cloud.store.transaction((tx) => endGrantForLeaseTheft(tx, theftKey))
+      const endedSupersede = try cloud.store.transaction((tx) => supersedeGrant(tx, supersedeKey))
+      const endedBound = try cloud.store.transaction((tx) => endGrantForLeaseTheft(tx, boundTheftKey))
+      const endedFlat = try cloud.store.transaction((tx) => endGrantForLeaseTheft(tx, flatKey))
+
+      const afterTheft = try cloud.call("/api/v1/user", { headers: bearer(theftSecret) })
+      const afterSupersede = try cloud.call("/api/v1/user", { headers: bearer(supersedeSecret) })
+      const afterBoundAck = try cloud.call("/api/v1/app-auth/mobile/ack", { json: { credentialId: boundTheftCred, secret: boundTheftSecret } })
+      const afterBoundUser = try cloud.call("/api/v1/user", { headers: bearer(boundTheftSecret) })
+
+      const rows = try cloud.store.transaction((tx) => tx.query(
+        `SELECT g.key, g.phase, g.state, g.sealed_copy, g.sealed_lease, g.key_expires_at, g.device_epoch AS grant_epoch, a.device_epoch AS account_epoch
+         FROM device_grants g JOIN accounts a ON a.key = g.user_id WHERE g.key = ANY($1::text[])`,
+        [[theftKey, supersedeKey, boundTheftKey, flatKey]]
+      ))
+      const byKey = new Map(rows.map((row) => [String(row.key), row]))
+      const inspectedTheft = try inspectKey(byKey.get(theftKey)!, start)
+      const inspectedSupersede = try inspectKey(byKey.get(supersedeKey)!, start)
+      const decodedBound = try decodeGrant(byKey.get(boundTheftKey)?.state)
+      const repeatEndKey = try cloud.store.transaction((tx) => endKey(tx, byKey.get(theftKey)!, start))
+
+      try check(() => {
+        assert.deepStrictEqual(beforeAll.map((r) => r.status), [200, 200, 200, 200])
+        assert.deepStrictEqual([endedTheft, endedSupersede, endedBound, endedFlat], [true, true, true, true])
+        assert.deepStrictEqual([afterTheft.status, failure(afterTheft.body)], [401, ["authentication_required", "credential_revoked"]])
+        assert.deepStrictEqual([afterSupersede.status, failure(afterSupersede.body)], [401, ["authentication_required", "credential_revoked"]])
+        assert.deepStrictEqual([afterBoundAck.status, failure(afterBoundAck.body)], [401, ["authentication_required", "credential_revoked"]])
+        assert.deepStrictEqual([afterBoundUser.status, failure(afterBoundUser.body)], [401, ["authentication_required", "credential_revoked"]])
+        assert.strictEqual(inspectedTheft.reason, "CredentialRevoked")
+        assert.strictEqual(inspectedSupersede.reason, "CredentialRevoked")
+        assert.deepStrictEqual(decodedBound.phase, { tag: "Ended", endedBy: "LeaseReused" })
+        assert.strictEqual(repeatEndKey.reason, "CredentialRevoked")
+        for (const key of [theftKey, supersedeKey, boundTheftKey, flatKey]) {
+          assert.strictEqual(byKey.get(key)?.phase, "ended")
+          assert.strictEqual(byKey.get(key)?.sealed_copy, null)
+          assert.strictEqual(byKey.get(key)?.sealed_lease, null)
+        }
+      })
+    }
+  }))
+})

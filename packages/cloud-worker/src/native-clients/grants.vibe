@@ -19,22 +19,27 @@ const StoredState = Schema.Struct({
   signInReturn: Schema.optionalKey(Schema.Unknown),
   client: Schema.optionalKey(Schema.Unknown)
 })
-const ImportedRow = Schema.Struct({ legacyDeviceGrant: Schema.Struct({
-  state: Schema.Unknown,
-  phase: Schema.Literals(["code_issued", "exchanged", "active", "expired", "ended"]),
-  clientId: Schema.String,
-  credentialId: Schema.String,
-  codeExpiresAt: Schema.Int,
-  keyExpiresAt: Schema.Int,
-  epoch: Schema.Int,
-  observedAt: Schema.Int
-}) })
+const EndedBy = Schema.Literals(["SelfRevoked", "Superseded", "LeaseReused"])
+const ImportedRow = Schema.Struct({
+  legacyDeviceGrant: Schema.Struct({
+    state: Schema.Unknown,
+    phase: Schema.Literals(["code_issued", "exchanged", "active", "expired", "ended"]),
+    clientId: Schema.String,
+    credentialId: Schema.String,
+    codeExpiresAt: Schema.Int,
+    keyExpiresAt: Schema.Int,
+    epoch: Schema.Int,
+    observedAt: Schema.Int
+  }),
+  endedBy: Schema.optionalKey(EndedBy)
+})
 const phases: Readonly<Record<(typeof ImportedRow.Type)["legacyDeviceGrant"]["phase"], ImportedGrantPhase>> = {
   code_issued: "ImportedCodeIssued", exchanged: "ImportedExchanged", active: "ImportedActiveRow", expired: "ImportedExpired", ended: "ImportedEnded"
 }
 
 export effect function decodeGrant(input: unknown): Grant!NotAState {
-  const imported = Option.getOrUndefined(Schema.decodeUnknownOption(ImportedRow)(input))?.legacyDeviceGrant
+  const parsed = Option.getOrUndefined(Schema.decodeUnknownOption(ImportedRow)(input))
+  const imported = parsed?.legacyDeviceGrant
   if (imported === undefined) return try decodeState(input)
   const stored = Option.getOrUndefined(Schema.decodeUnknownOption(StoredState)(imported.state))
   const nested = Option.getOrUndefined(Schema.decodeUnknownOption(BoundClient)(stored?.client))
@@ -43,10 +48,16 @@ export effect function decodeGrant(input: unknown): Grant!NotAState {
   const nestedClient: GrantClient = nested === undefined ? { tag: "UnrecordedClient" } : nested
   const client = importedBinding({ rowClientId: imported.clientId, flat: flatClient, nested: nestedClient })
   const credentialTtl = Option.getOrUndefined(Schema.decodeUnknownOption(Schema.Int)(stored?.credentialTtl)) ?? 0
-  return try decodeState(importedGrant({
-    phase: phases[imported.phase], client, codeExpiresAt: imported.codeExpiresAt, credentialTtl,
+  const endedBy = parsed?.endedBy
+  const grant = importedGrant({
+    phase: endedBy === undefined ? phases[imported.phase] : "ImportedEnded",
+    client, codeExpiresAt: imported.codeExpiresAt, credentialTtl,
     credentialId: imported.credentialId, keyExpiresAt: imported.keyExpiresAt, epoch: imported.epoch, now: imported.observedAt
-  }))
+  })
+  if (endedBy !== undefined && grant.phase.tag === "Ended" && grant.credentialId !== "") {
+    return try decodeState({ ...grant, phase: { tag: "Ended", endedBy } })
+  }
+  return try decodeState(grant)
 }
 
 const Integer = Schema.Union([Schema.Int, Schema.NumberFromString.check(Schema.isInt())])
@@ -68,9 +79,14 @@ export function isDirectTokenGrant(input: unknown): boolean {
   return Option.isSome(Schema.decodeUnknownOption(Flat)(input))
 }
 
+function isRecordedAuthorityState(state: unknown, keyExpiresAt: number | undefined, grantEpoch: number | undefined): boolean {
+  if (isDirectTokenGrant(state)) return true
+  const imported = Option.getOrUndefined(Schema.decodeUnknownOption(ImportedRow)(state))?.legacyDeviceGrant
+  return imported?.phase === "active" && imported.keyExpiresAt === keyExpiresAt && imported.epoch === grantEpoch
+}
+
 effect function authorityOf(parsed: typeof KeyRow.Type): KeyAuthority!NotAState {
-  const imported = Option.getOrUndefined(Schema.decodeUnknownOption(ImportedRow)(parsed.state))?.legacyDeviceGrant
-  if (isDirectTokenGrant(parsed.state) || (imported?.phase === "active" && imported.keyExpiresAt === parsed.key_expires_at && imported.epoch === parsed.grant_epoch)) {
+  if (isRecordedAuthorityState(parsed.state, parsed.key_expires_at, parsed.grant_epoch)) {
     return { tag: "RecordedAuthority", key: { phase: recordedPhases[parsed.phase], lifetime: { epoch: parsed.grant_epoch, keyExpiresAt: parsed.key_expires_at } } }
   }
   return { tag: "GrantAuthority", grant: try decodeGrant(parsed.state) }
@@ -117,7 +133,7 @@ export effect function endKey(tx: Tx, row: Row, now: number) {
     if (parsed === undefined) throw new NotAState({ input: row })
     const identity = Option.getOrUndefined(Schema.decodeUnknownOption(NonEmpty)(row.key))
     if (identity === undefined) throw new NotAState({ input: row })
-    const ended = stepGrant(tx, identity, { type: "selfRevoke", deviceEpoch: parsed.account_epoch }, (grant) => ({ phase: phaseColumn(grant), sealed_copy: null, updated_at: grant.now })) catch effect (failure) => {
+    const ended = stepGrant(tx, identity, { type: "selfRevoke", deviceEpoch: parsed.account_epoch }, (grant) => ({ phase: phaseColumn(grant), sealed_copy: null, sealed_lease: null, updated_at: grant.now })) catch effect (failure) => {
       if (failure._tag !== "Rejected") throw failure
       const reason = keyRefusal(failure.state, failure.state.now, parsed.account_epoch)
       if (reason === "NoReason") throw failure
@@ -126,16 +142,19 @@ export effect function endKey(tx: Tx, row: Row, now: number) {
     if (typeof ended === "string") return { reason: ended, ended: undefined }
     return { reason: "NoReason" as const, ended: ended.out }
   }
-  try tx.query("UPDATE device_grants SET phase = 'ended', state = state || jsonb_build_object('endedBy', 'SelfRevoked'), sealed_copy = NULL, revision = revision + 1, updated_at = $2 WHERE key = $1", [row.key, now])
+  const ended = try tx.query("UPDATE device_grants SET phase = 'ended', state = state || jsonb_build_object('endedBy', 'SelfRevoked'), sealed_copy = NULL, sealed_lease = NULL, revision = revision + 1, updated_at = $2 WHERE key = $1 AND phase = 'active' RETURNING key", [row.key, now])
+  if (ended.length === 0) return { reason: "CredentialRevoked" as const, ended: undefined }
   return { reason: "NoReason" as const, ended: undefined }
 }
 
 effect function endByLease(tx: Tx, key: string, event: { readonly type: "endForLeaseTheft" | "supersede" }) {
-  const row = (try tx.query("SELECT key, state FROM device_grants WHERE key = $1 FOR UPDATE", [key]))[0]
+  const row = (try tx.query("SELECT key, state, key_expires_at, device_epoch AS grant_epoch FROM device_grants WHERE key = $1 FOR UPDATE", [key]))[0]
   if (row === undefined) return false
-  if (isDirectTokenGrant(row.state)) {
+  const keyExpiresAt = Option.getOrUndefined(Schema.decodeUnknownOption(Integer)(row.key_expires_at))
+  const grantEpoch = Option.getOrUndefined(Schema.decodeUnknownOption(Integer)(row.grant_epoch))
+  if (isRecordedAuthorityState(row.state, keyExpiresAt, grantEpoch)) {
     const endedBy = event.type === "supersede" ? "Superseded" : "LeaseReused"
-    const ended = try tx.query("UPDATE device_grants SET phase = 'ended', state = state || jsonb_build_object('endedBy', $2::text), sealed_copy = NULL, revision = revision + 1, updated_at = $3 WHERE key = $1 AND phase IN ('active', 'expired') RETURNING key", [key, endedBy, try Clock.currentTimeMillis])
+    const ended = try tx.query("UPDATE device_grants SET phase = 'ended', state = state || jsonb_build_object('endedBy', $2::text), sealed_copy = NULL, sealed_lease = NULL, revision = revision + 1, updated_at = $3 WHERE key = $1 AND phase IN ('active', 'expired') RETURNING key", [key, endedBy, try Clock.currentTimeMillis])
     return ended.length === 1
   }
   const stepped = stepGrant(tx, key, event, (grant) => ({ phase: phaseColumn(grant), sealed_copy: null, sealed_lease: null, updated_at: grant.now })) catch effect (failure) => {
