@@ -74,10 +74,14 @@ function keyKind(key: KeyManifestRow): KeyKind {
   }
 }
 
-export effect function readSigningJson(file: string, maxBytes: number = 2 * 1024 * 1024) {
+export function boundedSigningMaxBytes(value: number | undefined): number {
+  return value !== undefined && Number.isFinite(value) ? value : 2 * 1024 * 1024
+}
+
+export effect function readSigningJson(file: string, maxBytes?: number) {
   return try tryPromise({
     try: async () => {
-      const artifact = await readArtifact(file, maxBytes)
+      const artifact = await readArtifact(file, boundedSigningMaxBytes(maxBytes))
       return { sha256: artifact.sha256, value: artifactJson(artifact.bytes) }
     },
     catch: (cause) => new SigningRefused({ reason: String(cause) }),
