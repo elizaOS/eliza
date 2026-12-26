@@ -2503,6 +2503,13 @@ public enum OnDeviceIntelligence {
             } else {
                 return nil
             }
+        } else if ["arguments", "parameters", "args", "argumentsJSON"].contains(where: {
+            fnObj[$0] != nil && !(fnObj[$0] is NSNull)
+        }) {
+            // Arguments were supplied but are neither an object nor a JSON
+            // object string (e.g. a number or array). Reject the call instead
+            // of silently executing it with empty arguments.
+            return nil
         } else {
             argsObj = [:]
         }
