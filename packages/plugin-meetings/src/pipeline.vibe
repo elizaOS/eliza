@@ -286,6 +286,7 @@ interface SpeakerBuffer {
   idleSubmitted: boolean
   capSubmittedSamples: number
   flushAfterCap: boolean
+  flushPending: boolean
   generation: number
   lastConfirmedText: string
   lastConfirmedStartMs: number
@@ -350,6 +351,7 @@ export class SpeakerStreamManager {
       idleSubmitted: false,
       capSubmittedSamples: 0,
       flushAfterCap: false,
+      flushPending: false,
       generation: 0,
       lastConfirmedText: "",
       lastConfirmedStartMs: -1,
@@ -402,24 +404,29 @@ export class SpeakerStreamManager {
         buffer.flushAfterCap = false
         void this.flushSpeaker(speakerKey)
       }
+      this.drainPendingFlush(speakerKey, buffer)
       return
     }
     if (!transcript || transcript.trim().length === 0) {
       if (buffer.idleSubmitted) this.fullReset(buffer)
+      this.drainPendingFlush(speakerKey, buffer)
       return
     }
     const trimmed = transcript.trim()
     if (isHallucination(trimmed)) {
       logger.debug(`[MeetingPipeline] Filtered hallucination for "${buffer.speakerName}": "${trimmed.substring(0, 60)}"`)
       if (buffer.idleSubmitted) this.fullReset(buffer)
+      this.drainPendingFlush(speakerKey, buffer)
       return
     }
     if (buffer.idleSubmitted) {
       this.emitSegment(buffer, trimmed, this.absoluteWords(buffer, segments))
       this.fullReset(buffer)
+      this.drainPendingFlush(speakerKey, buffer)
       return
     }
     if (segments && segments.length > 0 && this.tryConfirmPrefixSegments(buffer, segments)) {
+      this.drainPendingFlush(speakerKey, buffer)
       return
     }
     if (trimmed === buffer.lastTranscript) {
@@ -436,6 +443,7 @@ export class SpeakerStreamManager {
         buffer.windowStartMs = baseWindowMs + Math.floor(Math.max(0, segmentEndSec) * 1000)
       }
     }
+    this.drainPendingFlush(speakerKey, buffer)
   }
 
   private tryConfirmPrefixSegments(buffer: SpeakerBuffer, segments: readonly AsrSegment[]): boolean {
@@ -546,8 +554,9 @@ export class SpeakerStreamManager {
   async flushSpeaker(speakerKey: string): Promise<void> {
     const buffer = this.buffers.get(speakerKey)
     if (!buffer) return
-    if (buffer.inFlight && buffer.capSubmittedSamples > 0) {
-      buffer.flushAfterCap = true
+    if (buffer.inFlight) {
+      if (buffer.capSubmittedSamples > 0) buffer.flushAfterCap = true
+      else buffer.flushPending = true
       return
     }
     if (buffer.lastTranscript) {
@@ -555,12 +564,18 @@ export class SpeakerStreamManager {
       this.fullReset(buffer)
       return
     }
-    if (this.unconfirmedSamples(buffer) > 0 && !buffer.inFlight) {
+    if (this.unconfirmedSamples(buffer) > 0) {
       buffer.idleSubmitted = true
       this.submitBuffer(buffer, "final")
       return
     }
     this.fullReset(buffer)
+  }
+
+  private drainPendingFlush(speakerKey: string, buffer: SpeakerBuffer): void {
+    if (!buffer.flushPending) return
+    buffer.flushPending = false
+    void this.flushSpeaker(speakerKey)
   }
 
   private segmentWords(baseWindowMs: number, seg: AsrSegment): TranscriptWord[] {
@@ -716,6 +731,7 @@ export class SpeakerStreamManager {
     buffer.idleSubmitted = false
     buffer.capSubmittedSamples = 0
     buffer.flushAfterCap = false
+    buffer.flushPending = false
     buffer.generation += 1
   }
 }
