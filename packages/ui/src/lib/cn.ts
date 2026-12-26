@@ -15,7 +15,7 @@ export const cnFor = (groups: Record<string, unknown>) => {
     extend: {
       theme: {
         text: names("text"), radius: names("rounded"), shadow: names("shadow"), blur: names("blur"), animate: names("animate"),
-        "font-weight": names("weight"), leading: names("leading"), tracking: names("tracking"), ease: nested("motion", "ease"),
+        font: names("font"), "font-weight": names("weight"), leading: names("leading"), tracking: names("tracking"), ease: nested("motion", "ease"),
       },
       classGroups: { z: [{ z: names("z") }], duration: [{ duration: nested("motion", "duration") }] },
     },
