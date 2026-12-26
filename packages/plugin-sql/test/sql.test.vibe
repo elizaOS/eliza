@@ -57,6 +57,17 @@ it.effect(`Attach an embedded PGlite adapter and keep it open across CRUD, vecto
     const ranked = await adapter.searchMemories({ tableName: "messages", embedding: [0.9, 0.1, 0], match_threshold: 0.5, count: 1 })
     assert.strictEqual(ranked.length, 1)
     assert.strictEqual(ranked[0]?.id, MEM_1)
+    for (const page of [{ limit: -1 }, { offset: -1 }, { limit: Number.NaN }, { count: 1.9 }, { cursor: { createdAt: Number.NaN, id: MEM_1 } }]) {
+      let pageErr: unknown
+      try {
+        await adapter.getMemories({ tableName: "messages", ...page })
+      } catch (err) {
+        pageErr = err
+      }
+      assert.strictEqual((pageErr as { readonly code?: string } | undefined)?.code, "SQL_INVALID_PAGINATION")
+    }
+    assert.strictEqual((await adapter.getMemories({ tableName: "messages", limit: 1 })).length, 1)
+    assert.deepStrictEqual(await adapter.getMemories({ tableName: "messages", limit: 0 }), [])
 
     await adapter.createTasks([{ id: TASK_1, agentId: AGENT_A, roomId: ROOM_1, worldId: WORLD_1, entityId: ENTITY_1, name: "sync", tags: ["sql"], createdAt: 100 }])
     assert.strictEqual((await adapter.getTasksByName("sync")).length, 1)
