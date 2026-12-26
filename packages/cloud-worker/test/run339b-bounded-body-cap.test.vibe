@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { Effect, Stream } from "effect"
+import { boundedBytes } from "../src/providers/bounded-body.vibe"
+
+it("A body is refused under a cap that is not a number", async () => {
+  const response = { headers: {}, stream: Stream.make(new Uint8Array([1, 2, 3])) }
+  await assert.rejects(Effect.runPromise(boundedBytes(response as never, Number.NaN)))
+})
