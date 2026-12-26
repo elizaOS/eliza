@@ -38,9 +38,9 @@ type PlaceArgument = {
   readonly givenBy?: readonly string[]; readonly placedOtherwise?: (params: Params) => boolean
 }
 const placeArguments: Readonly<Record<PlaceOperation, readonly PlaceArgument[]>> = {
-  place: [{ name: "query", id: "placeId", required: false, placedOtherwise: (params) => coordinatesOf(params) !== undefined || params.useCurrentLocation === true }],
+  place: [{ name: "query", id: "placeId", required: false, placedOtherwise: (params) => coordinatesOf(params) !== undefined || mapsFlag(params.useCurrentLocation) }],
   route: [
-    { name: "origin", id: "originPlaceId", required: false, placedOtherwise: (params) => params.useCurrentLocation === true },
+    { name: "origin", id: "originPlaceId", required: false, placedOtherwise: (params) => mapsFlag(params.useCurrentLocation) },
     { name: "destination", id: "destinationPlaceId", required: true, givenBy: ["destinationSavedPlaceId", "destinationLatitude"] },
   ],
   "navigation-start": [{ name: "destination", id: "placeId", required: true, givenBy: ["savedPlaceId", "latitude"] }],
@@ -54,6 +54,12 @@ type PreparedPlaces = { readonly kind: "ready"; readonly params: Params } | { re
 function parameters(options: unknown): Params {
   const raw = typeof options === "object" && options !== null && "parameters" in options ? options.parameters : undefined
   return typeof raw === "object" && raw !== null ? raw as Params : {}
+}
+
+/** A maps flag however its boolean is spelled: true, 1, or 1/true/yes/on in any case. */
+export function mapsFlag(value: unknown): boolean {
+  return value === true || value === 1
+    || (typeof value === "string" && ["1", "true", "yes", "on"].includes(value.trim().toLowerCase()))
 }
 
 function text(value: unknown): string | undefined {
@@ -229,9 +235,9 @@ effect function findPlaces(service: MapsService, saves: AgentSavedPlaceStore | u
     return reply(false, "Those coordinates are outside the valid latitude and longitude range.", { code: "unsupported" })
   }
   if (point !== undefined && pointRequest(query !== undefined) === "PlaceAtPoint") return try placeAt(service, point)
-  if (query === undefined && params.useCurrentLocation === true) return try whereAmI(service, message)
+  if (query === undefined && mapsFlag(params.useCurrentLocation)) return try whereAmI(service, message)
   if (query === undefined) return reply(false, "What place or address should I look up?", { missing: "query" })
-  const nearMe = params.useCurrentLocation === true
+  const nearMe = mapsFlag(params.useCurrentLocation)
   const nearName = point === undefined ? text(params.near) : undefined
   const nearSaved = point === undefined ? text(params.nearSavedPlaceId) : undefined
   const anchored = nearSearch(nearName !== undefined || nearSaved !== undefined) === "AroundTheNamedPlace"
@@ -387,7 +393,7 @@ function settledRoute(choice: PlaceChoice): Params | undefined {
 }
 
 function continuedRoute(kept: Params, asked: Params): Params {
-  const fromHere = asked.useCurrentLocation === true
+  const fromHere = mapsFlag(asked.useCurrentLocation)
   const carried = routeEnds.flatMap(({ name, keys }) => {
     const named = text(asked[name])
     const keptName = text(kept[name])
@@ -401,7 +407,7 @@ function continuedRoute(kept: Params, asked: Params): Params {
 }
 
 effect function routeFromHere(service: MapsService, query: string | undefined, placeId: string | undefined, travelMode: TravelMode | undefined, given: GivenPlace | undefined, params: Params, ask: Ask): ActionResult!Refusal {
-  if (given === undefined && query !== undefined && placeId === undefined && params.destinationNearby === true) return routeOnPhone(query, travelMode)
+  if (given === undefined && query !== undefined && placeId === undefined && mapsFlag(params.destinationNearby)) return routeOnPhone(query, travelMode)
   const destination = given === undefined ? try resolvePlace(service, query, placeId, "destination", () => undefined, "destinationPlaceId") : given
   if (destination.kind === "reply") return destination.asked && query !== undefined ? routeOnPhone(query, travelMode) : destination.result
   const mode = travelMode === undefined ? {} : { travelMode }
@@ -417,8 +423,8 @@ effect function planRoute(service: MapsService, saves: AgentSavedPlaceStore | un
   const travelMode = named ?? "drive"
   const given = try givenDestination(saves, message, params, routeKeys, destinationQuery)
   if (given?.kind === "reply") return given.result
-  const fromHere = originQuery === undefined || params.useCurrentLocation === true
-  const nearestKind = given === undefined && text(params.destinationPlaceId) === undefined && params.destinationNearby === true
+  const fromHere = originQuery === undefined || mapsFlag(params.useCurrentLocation)
+  const nearestKind = given === undefined && text(params.destinationPlaceId) === undefined && mapsFlag(params.destinationNearby)
   const here = fromHere && !nearestKind ? try estimateHere(message) : undefined
   if (fromHere && here === undefined) {
     return try routeFromHere(service, destinationQuery, text(params.destinationPlaceId), named, given, params, ask)
@@ -516,7 +522,7 @@ effect function planStart(service: MapsService, navigation: MapsDeviceNavigation
   if (named === "invalid") return refuseTravelMode()
   const travelMode = named ?? "drive"
   const given = try givenDestination(saves, message, params, startKeys, query)
-  const nearMe = given === undefined && params.useCurrentLocation === true
+  const nearMe = given === undefined && mapsFlag(params.useCurrentLocation)
   const near = nearMe ? try nearHere(message) : undefined
   if (nearMe && near === undefined) {
     const wanted = query ?? "place"
@@ -987,7 +993,7 @@ export function createMapsPlugin(ports: MapsPluginPorts): AgentPlugin {
     if (action.name === "MAPS_PLACE") turnReadsFirst.set(action, (_runtime, message) => nearbyLookup(message) ? [{
       requiresSuccess: true,
       unverifiedClaim: listsPlaces,
-      reads: (params) => text(params.query) !== undefined && params.useCurrentLocation === true &&
+      reads: (params) => text(params.query) !== undefined && mapsFlag(params.useCurrentLocation) &&
         text(params.near) === undefined && text(params.nearSavedPlaceId) === undefined && params.latitude === undefined && params.longitude === undefined,
       note: "No nearby search succeeded this turn. Use MAPS_PLACE with the requested query and useCurrentLocation=true before listing places or distances. Use only its results or explain why the search is unavailable. Do not start directions.",
       notRead: "I couldn't verify nearby results with Maps.",
