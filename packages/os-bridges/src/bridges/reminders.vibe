@@ -1,7 +1,7 @@
 // spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"; spec/os/android/bridge.md, "Story: Report a device change only as Android confirmed it"
 import type { StoredStatus } from "../../gen/os__android__reminderAlarms.ts"
 import { canChangeReminder, initial } from "../../gen/os__android__reminderAlarms.effect.vibe"
-import { nativeReply, settled } from "./bridge.vibe"
+import { MalformedReply, nativeReply, settled } from "./bridge.vibe"
 import type {
   AndroidReminderBoundOperation,
   AndroidReminderCancelInput,
@@ -166,10 +166,17 @@ effect function guarded<A, E>(plugin: AndroidRemindersPlugin, name: string, acti
   return try write
 }
 
+effect function boundChecked(plugin: AndroidRemindersPlugin, name: string, method: "operateReminder" | "reminderOperationReceipt", operation: AndroidReminderBoundOperation) {
+  const reply = try nativeReply(name, method, Receipt, () => plugin[method](operation))
+  if ("result" in reply && reply.result !== undefined && reply.result.status === "scheduled" && reply.result.alertMinutes === null)
+    throw new MalformedReply({ plugin: name, method, issue: "A bound reminder receipt result cannot stand scheduled under an explicitly empty alert offset." })
+  return reply
+}
+
 export function remindersClient(options: RemindersClientOptions = {}): RemindersClient {
   const { name = "ElizaReminders", plugin = remindersPlugin(name) } = options
   const bound = (method: "operateReminder" | "reminderOperationReceipt", operation: AndroidReminderBoundOperation) =>
-    settled(nativeReply(name, method, Receipt, () => plugin[method](operation)))
+    settled(boundChecked(plugin, name, method, operation))
   const tap = (method: "consumeReminderTap" | "releaseReminderQuestion" | "dismissReminderTap", token: string) =>
     settled(nativeReply(name, method, Done, () => plugin[method]({ token })))
   return {
