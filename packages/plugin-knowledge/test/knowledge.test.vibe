@@ -59,6 +59,8 @@ describe("Deterministic chunking and BM25 + cosine retrieval (spec/knowledge/ind
       assert.strictEqual(chunkText("empty", "   \n\t  ").length, 0)
       assert.deepStrictEqual(tokenizeText("Café résumé"), ["café", "résumé"])
       assert.deepStrictEqual(tokenizeText("Cafe\u0301 re\u0301sume\u0301"), ["caf\u00e9", "r\u00e9sum\u00e9"])
+      assert.deepStrictEqual(tokenizeText("Release 3.14 fixes parse_bounded_range; don't retry"), ["release", "3.14", "3", "14", "fixes", "parse_bounded_range", "parse", "bounded", "range", "don't", "retry"])
+      assert.deepStrictEqual(tokenizeText("well-known 1,000"), ["well-known", "well", "known", "1,000", "1", "000"])
       assert.strictEqual(chunkText("doc-russian", "Распределённый консенсус координирует состояние.").length, 1)
       assert.strictEqual(chunkText("doc-chinese", "分布式共识协议协调状态转换。").length, 1)
       const loneSurrogate = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/
@@ -96,6 +98,10 @@ describe("Deterministic chunking and BM25 + cosine retrieval (spec/knowledge/ind
     const russianChunks = chunkText("doc-russian", "Распределённый консенсус координирует состояние.")
     try Effect.try(() => {
       assert.strictEqual(scoreChunksBm25AndCosine("консенсус", russianChunks).length, 1)
+    })
+    const decimalChunks = [...chunkText("doc-decimal", "Release 3.14 is ready"), ...chunkText("doc-split", "Chapter 3 lists 14 items")]
+    try Effect.try(() => {
+      assert.strictEqual(scoreChunksBm25AndCosine("3.14", decimalChunks)[0].chunk.docId, "doc-decimal")
     })
 
     const hybrid = scoreChunksBm25AndCosine("programming", hybridChunks, { queryEmbedding: [1, 0, 0] })

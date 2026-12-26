@@ -28,11 +28,22 @@ export interface RetrievalScoringOptions {
   readonly semanticWeight?: number
 }
 
-const tokenPattern = /[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu
+const tokenPattern = /[\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?:[.'’_,-][\p{L}\p{N}][\p{L}\p{N}\p{M}]*)*/gu
 
 export function tokenizeText(text: string): string[] {
   const matches = text.normalize("NFC").toLowerCase().match(tokenPattern)
-  return matches === null ? [] : [...matches]
+  if (matches === null) return []
+  const tokens: string[] = []
+  for (const match of matches) {
+    const whole = match.replaceAll("’", "'")
+    tokens.push(whole)
+    if (/[._,-]/u.test(whole)) {
+      for (const part of new Set(whole.split(/[._,-]+/u))) {
+        if (part !== "" && part !== whole) tokens.push(part)
+      }
+    }
+  }
+  return tokens
 }
 
 export function chunkText(docId: string, text: string, options?: ChunkingOptions): KnowledgeChunk[] {
