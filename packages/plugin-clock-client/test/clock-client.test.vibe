@@ -25,6 +25,7 @@ import {
   findCity,
   isTimeZone,
   nextAlarmAt,
+  nextAlarmOccurrenceAfter,
   ringingAlarm,
   ringingTimer,
   searchCities,
@@ -198,6 +199,18 @@ it.effect('City catalog, time zone helpers, and stopwatch laps behave accurately
       assert.strictEqual(newYorkFirst, Date.UTC(2026, 10, 1, 5, 30))
       assert.strictEqual(lordHoweFirst, Date.UTC(2026, 3, 4, 14, 45))
       assert.strictEqual(berlinGap, Date.UTC(2026, 2, 29, 1, 30))
+      assert.strictEqual(nextAlarmOccurrenceAfter(2, 30, 0, Date.UTC(2026, 9, 25, 0, 35), "Europe/Berlin", berlinFirst), Date.UTC(2026, 9, 26, 1, 30))
+      const foldCreate = alarmEvent(
+        { type: "create", hour: 2, minute: 30, daysMask: 0, snoozeMinutes: 10, vibrate: true, label: "Fold", sound: "Chime" },
+        AlarmsMachine.initial,
+        { now: Date.UTC(2026, 9, 24, 22, 0), zone: "Europe/Berlin" },
+      )
+      const foldAlarms = AlarmsMachine.step(AlarmsMachine.initial, foldCreate)
+      const foldId = foldAlarms.items[0]!.id
+      assert.strictEqual(foldAlarms.items[0]!.fireAt, berlinFirst)
+      const foldRinging = AlarmsMachine.step(foldAlarms, { type: "trigger", id: foldId, now: berlinFirst })
+      const foldDismiss = alarmEvent({ type: "dismiss", id: foldId }, foldRinging, { now: Date.UTC(2026, 9, 25, 0, 35), zone: "Europe/Berlin" })
+      assert.strictEqual(foldDismiss.type === "dismiss" ? foldDismiss.nextFireAt : -1, Date.UTC(2026, 9, 26, 1, 30))
       assert.strictEqual(paused.accumulatedMs, 3_000)
       assert.strictEqual(paused.laps.length, 1)
       assert.strictEqual(reset.status, "Reset")

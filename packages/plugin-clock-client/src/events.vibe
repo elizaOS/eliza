@@ -2,7 +2,7 @@
 import { alarmOf, type Alarms, type Event as AlarmEvent } from "../gen/clock__alarms.effect.vibe"
 import type { Event as TimerEvent } from "../gen/clock__timers.effect.vibe"
 import type { Event as WorldEvent } from "../gen/clock__world.effect.vibe"
-import { nextAlarmAt } from "./time.vibe"
+import { nextAlarmAt, nextAlarmOccurrenceAfter } from "./time.vibe"
 import type { AlarmIntent, TimerIntent, WorldIntent } from "./wire.vibe"
 
 export interface Moment {
@@ -21,7 +21,7 @@ export function alarmEvent(intent: AlarmIntent, alarms: Alarms, at: Moment): Ala
     }
     case "dismiss": {
       const alarm = alarmOf(alarms.items, intent.id)
-      return { type: "dismiss", id: intent.id, nextFireAt: fireAt(alarm.hour, alarm.minute, alarm.daysMask), now: at.now }
+      return { type: "dismiss", id: intent.id, nextFireAt: nextAlarmOccurrenceAfter(alarm.hour, alarm.minute, alarm.daysMask, at.now, at.zone, alarm.fireAt), now: at.now }
     }
     case "requestDelete": return { type: "requestDelete", id: intent.id, now: at.now }
     case "snooze": return { type: "snooze", id: intent.id, now: at.now }
