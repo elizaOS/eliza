@@ -16,6 +16,7 @@ import {
   type DriveUploadChunkResult, type DriveUser, type GoogleDriveConnection,
 } from "../drive/types.vibe"
 import {
+  DRIVE_RESUMABLE_CHUNK_MAX, DRIVE_RESUMABLE_CHUNK_QUANTUM,
   assertValidDriveId, chooseDriveUploadMode, isDrivePageResponseValid, isExportPairSupported,
   isPermissionTargetValid, isResumableChunkValid, parseBoundedSheetRange, validateDriveListPagination, workspaceBatchIssue,
 } from "../drive/validation.vibe"
@@ -63,6 +64,10 @@ const invalidResponse = (reason = "") =>
 
 effect function decoded<A, I>(schema: Schema.Codec<A, I>, value: unknown): A!DriveProtocolFailed {
   return Schema.decodeUnknownEffect(schema)(value) catch effect () => { throw invalidResponse() }
+}
+
+function answerNames(actual: string, expected: string): boolean {
+  return actual === expected
 }
 
 effect function present(field: string, value: string): string!DriveValidationFailed {
@@ -641,7 +646,7 @@ function driveFileWriteMethods(call: DriveCall) {
       }
       for (const parent of input.parents ?? []) try assertValidDriveId("parentId", parent)
       if (input.fileId !== undefined) try assertValidDriveId("fileId", input.fileId)
-      return try decoded(DriveResumableSessionWire, try call(`${driveBase}/uploads/sessions`, {
+      const session = try decoded(DriveResumableSessionWire, try call(`${driveBase}/uploads/sessions`, {
         method: "POST",
         ...(input.idempotencyKey === undefined ? {} : { idempotencyKey: input.idempotencyKey }),
         body: {
@@ -654,6 +659,11 @@ function driveFileWriteMethods(call: DriveCall) {
           ...(input.fileId === undefined ? {} : { fileId: input.fileId }),
         },
       }))
+      if (
+        session.sessionToken.trim() === "" || session.totalBytes !== input.totalBytes ||
+        session.chunkQuantum !== DRIVE_RESUMABLE_CHUNK_QUANTUM || session.maxChunkBytes !== DRIVE_RESUMABLE_CHUNK_MAX
+      ) throw invalidResponse("invalid_upload_session")
+      return session
     },
 
     effect uploadResumableChunk(
@@ -681,6 +691,11 @@ function driveFileWriteMethods(call: DriveCall) {
           ...(input.probe === undefined ? {} : { probe: input.probe }),
         },
       }))
+      if (
+        !Number.isInteger(raw.uploadedBytes) || raw.uploadedBytes < 0 || raw.uploadedBytes > input.totalBytes ||
+        (raw.complete && (raw.uploadedBytes !== input.totalBytes || raw.file === undefined || raw.file === null)) ||
+        (!raw.complete && raw.file !== undefined && raw.file !== null)
+      ) throw invalidResponse("invalid_upload_chunk")
       return { complete: raw.complete, uploadedBytes: raw.uploadedBytes, file: raw.file ? fileOf(raw.file) : null }
     },
 
@@ -704,6 +719,7 @@ function driveFileWriteMethods(call: DriveCall) {
         method: "PATCH",
         body: { ...scopeBody(scope), ...patch },
       }))
+      if (!answerNames(raw.file.id, id)) throw invalidResponse("invalid_file_update")
       return fileOf(raw.file)
     },
 
@@ -724,6 +740,7 @@ function driveFileWriteMethods(call: DriveCall) {
           ...(input.expectedHeadRevisionId === undefined ? {} : { expectedHeadRevisionId: input.expectedHeadRevisionId }),
         },
       }))
+      if (!answerNames(raw.file.id, id)) throw invalidResponse("invalid_file_content_update")
       return fileOf(raw.file)
     },
 
@@ -844,6 +861,7 @@ function driveCollabMethods(call: DriveCall) {
         method: "PATCH",
         body: { ...scopeBody(scope), ...input },
       }))
+      if (!answerNames(raw.permission.id, pid)) throw invalidResponse("invalid_permission_update")
       return permissionOf(raw.permission)
     },
 
@@ -867,6 +885,7 @@ function driveCollabMethods(call: DriveCall) {
       })}`, { method: "GET" }))
       const next = raw.nextPageToken ?? null
       if (!isDrivePageResponseValid(page.pageToken, next, raw.accessProposals.length, page.pageSize)) throw invalidResponse("invalid_proposals_page")
+      if (raw.accessProposals.some((proposal) => !answerNames(proposal.fileId, id))) throw invalidResponse("invalid_proposals_file")
       const proposals: DriveAccessProposal[] = raw.accessProposals.map((p) => ({
         proposalId: p.proposalId,
         fileId: p.fileId,
@@ -947,6 +966,7 @@ function driveCollabMethods(call: DriveCall) {
         method: "PATCH",
         body: { ...scopeBody(scope), ...input },
       }))
+      if (!answerNames(raw.comment.id, cid)) throw invalidResponse("invalid_comment_update")
       return commentOf(raw.comment)
     },
 
@@ -980,6 +1000,7 @@ function driveCollabMethods(call: DriveCall) {
         method: "PATCH",
         body: { ...scopeBody(scope), content: try present("content", content) },
       }))
+      if (!answerNames(raw.reply.id, rid)) throw invalidResponse("invalid_reply_update")
       return replyOf(raw.reply)
     },
 
@@ -1011,6 +1032,7 @@ function driveCollabMethods(call: DriveCall) {
       const id = try assertValidDriveId("fileId", fileId)
       const rid = try assertValidDriveId("revisionId", revisionId)
       const raw = try decoded(DriveRevisionEnvelopeWire, try call(`${driveBase}/files/${id}/revisions/${rid}${query(scopeQuery(scope))}`, { method: "GET" }))
+      if (!answerNames(raw.revision.id, rid)) throw invalidResponse("invalid_revision")
       return revisionOf(raw.revision)
     },
   }
@@ -1038,6 +1060,7 @@ function driveWorkspaceMethods(call: DriveCall) {
         method: "POST",
         body: { ...scopeBody(scope), requiredRevisionId: rev, requests },
       }))
+      if (!answerNames(raw.documentId, id)) throw invalidResponse("invalid_doc_batch_update")
       return {
         documentId: raw.documentId,
         revisionId: raw.writeControl?.requiredRevisionId ?? raw.writeControl?.targetRevisionId ?? null,
@@ -1080,6 +1103,7 @@ function driveWorkspaceMethods(call: DriveCall) {
         valueRenderOption: options.valueRenderOption,
         majorDimension: options.majorDimension,
       })}`, { method: "GET" }))
+      if (raw.spreadsheetId !== undefined && !answerNames(raw.spreadsheetId, id)) throw invalidResponse("invalid_sheet_values")
       const first = raw.valueRanges?.[0]
       return {
         range: first?.range ?? raw.range ?? range,
@@ -1112,6 +1136,7 @@ function driveWorkspaceMethods(call: DriveCall) {
           ...(input.majorDimension === undefined ? {} : { majorDimension: input.majorDimension }),
         },
       }))
+      if (!answerNames(raw.spreadsheetId, id)) throw invalidResponse("invalid_sheet_values_update")
       return {
         spreadsheetId: raw.spreadsheetId,
         updatedRange: raw.updatedRange ?? null,
@@ -1145,6 +1170,10 @@ function driveWorkspaceMethods(call: DriveCall) {
           ...(input.insertDataOption === undefined ? {} : { insertDataOption: input.insertDataOption }),
         },
       }))
+      if (
+        !answerNames(raw.spreadsheetId, id) ||
+        (raw.updates !== undefined && raw.updates !== null && !answerNames(raw.updates.spreadsheetId, id))
+      ) throw invalidResponse("invalid_sheet_values_append")
       return {
         spreadsheetId: raw.spreadsheetId,
         updatedRange: raw.updates?.updatedRange ?? raw.tableRange ?? null,
@@ -1163,6 +1192,7 @@ function driveWorkspaceMethods(call: DriveCall) {
         method: "POST",
         body: { ...scopeBody(scope), range },
       }))
+      if (!answerNames(raw.spreadsheetId, id)) throw invalidResponse("invalid_sheet_values_clear")
       return { spreadsheetId: raw.spreadsheetId, clearedRange: raw.clearedRange ?? null }
     },
 
@@ -1177,6 +1207,7 @@ function driveWorkspaceMethods(call: DriveCall) {
         method: "POST",
         body: { ...scopeBody(scope), requests },
       }))
+      if (!answerNames(raw.spreadsheetId, id)) throw invalidResponse("invalid_sheet_batch_update")
       return { spreadsheetId: raw.spreadsheetId, replies: raw.replies ?? [] }
     },
 
@@ -1194,10 +1225,12 @@ function driveWorkspaceMethods(call: DriveCall) {
     ): DriveSlideThumbnail!DriveFailure {
       const id = try assertValidDriveId("fileId", fileId)
       const pageId = try assertValidDriveId("pageObjectId", pageObjectId)
-      return try decoded(DriveSlideThumbnailWire, try call(`${driveBase}/slides/${id}/pages/${pageId}/thumbnail${query({
+      const raw = try decoded(DriveSlideThumbnailWire, try call(`${driveBase}/slides/${id}/pages/${pageId}/thumbnail${query({
         ...scopeQuery(scope),
         size,
       })}`, { method: "GET" }))
+      if (!answerNames(raw.fileId, id) || !answerNames(raw.pageObjectId, pageId)) throw invalidResponse("invalid_slide_thumbnail")
+      return raw
     },
 
     effect batchUpdateSlide(
@@ -1214,6 +1247,7 @@ function driveWorkspaceMethods(call: DriveCall) {
         method: "POST",
         body: { ...scopeBody(scope), requiredRevisionId: rev, requests },
       }))
+      if (!answerNames(raw.presentationId, id)) throw invalidResponse("invalid_slide_batch_update")
       return {
         presentationId: raw.presentationId,
         revisionId: raw.writeControl?.requiredRevisionId ?? raw.writeControl?.targetRevisionId ?? null,
