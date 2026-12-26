@@ -52,7 +52,7 @@ const maxGroupMembers = 250
 const BareUuidWire = Schema.String.check(Schema.isPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i))
 const MemberAciWire = Schema.Union([SignalChatIdWire, BareUuidWire])
 const AttachmentIdWire = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._:@=-]{1,128}$/))
-const GroupInviteLinkUrlWire = Schema.String.check(Schema.isPattern(/^https:\/\/signal\.group\/#[A-Za-z0-9._~%+=/-]{4,480}$/))
+const GroupInviteLinkUrlWire = Schema.String.check(Schema.isPattern(/^https:\/\/signal\.group\/#[A-Za-z0-9._~%+=/-]{4,480}$/i))
 
 const UpdateProfileBody = Schema.Struct({
   displayName: Schema.optionalKey(NameText),
