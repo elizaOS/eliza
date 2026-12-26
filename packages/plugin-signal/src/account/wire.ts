@@ -451,7 +451,7 @@ function decodeDataMessage(bytes: Uint8Array): DecodedSignalContent["dataMessage
         }
         if (targetSentTimestamp > 0) reaction = { emoji, remove, ...(targetAuthorAci === undefined ? {} : { targetAuthorAci }), targetSentTimestamp }
       }
-    } else if (field.fieldNumber === 18) {
+    } else if (field.fieldNumber === 17) {
       const dRaw = bytesOf(field)
       if (dRaw !== undefined) {
         for (const df of decodeFields(dRaw)) {
