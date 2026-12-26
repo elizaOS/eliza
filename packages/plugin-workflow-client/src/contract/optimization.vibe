@@ -31,7 +31,7 @@ export function estimateWorkflowCostMicros(tokens: number, tier: ModelTier): num
 }
 
 export function compactStepOutput(text: string, maxChars: number = defaultContextWindowChars): CompactedText {
-  const target = compactedLength(text.length, maxChars)
+  const target = compactedLength(text.length, boundedCompactMaxChars(maxChars))
   if (target <= 0) return { text: "", compacted: text.length > 0, originalChars: text.length, retainedChars: 0 }
   if (text.length <= target) return { text, compacted: false, originalChars: text.length, retainedChars: text.length }
   const marker = `\n...[compacted ${text.length - target} chars of ${text.length}]...\n`
@@ -78,4 +78,8 @@ export function nextParallelWaveIndices(steps: readonly PhoneStep[], startIndex:
     waveIds.add(candidate.id)
   }
   return wave.length > 0 ? wave : [startIndex]
+}
+
+export function boundedCompactMaxChars(maxChars: number): number {
+  return Number.isFinite(maxChars) ? maxChars : defaultContextWindowChars
 }

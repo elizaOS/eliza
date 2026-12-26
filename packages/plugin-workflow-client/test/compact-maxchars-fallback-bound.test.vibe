@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedCompactMaxChars, compactStepOutput, WORKFLOW_DEFAULT_BUDGET } from "../src/contract/optimization.vibe"
+
+it("NaN compaction maximum falls back to the default window", () => {
+  assert.strictEqual(boundedCompactMaxChars(Number.NaN), WORKFLOW_DEFAULT_BUDGET.maxContextChars)
+  assert.strictEqual(boundedCompactMaxChars(Number.POSITIVE_INFINITY), WORKFLOW_DEFAULT_BUDGET.maxContextChars)
+  assert.strictEqual(boundedCompactMaxChars(100), 100)
+  assert.strictEqual(compactStepOutput("hello", Number.NaN).text, "hello")
+  assert.strictEqual(compactStepOutput("hello", Number.NaN).compacted, false)
+})
