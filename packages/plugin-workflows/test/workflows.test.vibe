@@ -2303,3 +2303,35 @@ it.live(`Workflow search strips edge punctuation and NoMatches instructs listing
     unfiltered: [true, ["Taco Night Prep"]],
   }))
 })
+
+it.live('Read the pending approval of a run that asked more than a hundred times (spec/workflow/approvals.md, "Story: Decide one reviewed approval once and run its device step only as reviewed")', effect () => {
+  const rig = try harness()
+  const source = [
+    'import type { WorkflowContext } from "eliza-workflow"',
+    'export default async function (ctx: WorkflowContext) {',
+    '  let approved = 0',
+    '  for (let i = 0; i < 101; i++) {',
+    '    const ok = await ctx.approval("review-" + String(i), { title: "Review", summary: "Review one item", operation: "Review", target: "Run history", account: "This agent" })',
+    '    if (ok) approved += 1',
+    '  }',
+    '  return approved',
+    '}',
+  ].join("\n")
+  const created = try rig.request("/api/workflow/workflows", { name: "Many reviews", description: "", source, mutationId: "66666666-6666-4666-8666-666666666666" })
+  const receipt = (created as { readonly receipt: { readonly workflowId: string; readonly versionId: string; readonly sourceDigest: string } }).receipt
+  try rig.request(`/api/workflow/workflows/${receipt.workflowId}/review`, { expectedVersionId: receipt.versionId, sourceDigest: receipt.sourceDigest })
+  const on = try rig.client.activate(receipt.workflowId, receipt.versionId)
+  const run = try rig.client.run(receipt.workflowId, on.versionId, () => succeed(undefined))
+  let lastLength = 0
+  for (let i = 0; i < 101; i++) {
+    const asking = try settled(rig.client, run, (found) => found.status === "waiting-approval")
+    const approvals = try rig.client.approvals(asking)
+    const pending = approvals?.approvals.find((approval) => approval.status === "pending")
+    if (approvals === null || pending === undefined) return try die(new Error("No approval was requested"))
+    lastLength = approvals.approvals.length
+    try check(() => assert.deepStrictEqual([approvals.approvals.length <= 100, pending.nodeId], [true, `review-${i}`]))
+    try rig.client.decideApproval(asking, pending, true)
+  }
+  const done = try settled(rig.client, run)
+  try check(() => assert.deepStrictEqual([done.status, done.output, lastLength], ["finished", "101", 100], done.error))
+})
