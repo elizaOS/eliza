@@ -99,7 +99,7 @@ export const activeMeetingsProvider: Provider = defineProvider(activeMeetingsPro
       discoveryText: `ActiveMeetings(${active.length}): ${compact.map((c) => `${c.platform}:${c.meetingId}[${c.status}]`).join(", ")}`,
       referenceBodyDeferred: true,
       values: { activeMeetingCount: active.length },
-      data: { activeMeetings: active, compactMeetings: compact },
+      data: { activeMeetings: visible, compactMeetings: compact },
     }
   },
 })
