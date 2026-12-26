@@ -642,13 +642,31 @@ function unavailableText(code: string): string {
 
 const unavailable = (code: string) => refused(unavailableText(code), code)
 
+function neutralizeUntrustedFrame(text: string): string {
+  return text.replace(/<\s*\/\s*untrusted_signal_messages\s*>/gi, "<\\/untrusted_signal_messages>")
+}
+
+function escapeFrameAttribute(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+}
+
 function chatLine(chat: SignalChat): string {
   const kindText = chat.kind === "GroupV2" ? "group" : chat.kind === "NoteToSelf" ? "note to self" : "direct"
-  return `${chat.title} [${chat.chat}] (${kindText}${chat.unread > 0 ? `, ${chat.unread} unread` : ""}${chat.requestState === "PendingRequest" ? ", message request" : ""}${chat.safetyState === "Changed" ? ", safety number changed" : ""})`
+  return `${neutralizeUntrustedFrame(chat.title)} [${chat.chat}] (${kindText}${chat.unread > 0 ? `, ${chat.unread} unread` : ""}${chat.requestState === "PendingRequest" ? ", message request" : ""}${chat.safetyState === "Changed" ? ", safety number changed" : ""})`
 }
 
 function messageLine(msg: SignalMessage): string {
-  return `${msg.out ? "You" : msg.senderName ?? msg.senderId} (${new Date(msg.timestamp).toISOString()}) [msg ${msg.id}]: ${msg.text}`
+  const when = Number.isFinite(msg.timestamp) && Math.abs(msg.timestamp) <= 8_640_000_000_000_000
+    ? new Date(msg.timestamp).toISOString()
+    : "unknown time"
+  const sender = msg.out ? "You" : neutralizeUntrustedFrame(msg.senderName ?? msg.senderId)
+  return `${sender} (${when}) [msg ${msg.id}]: ${neutralizeUntrustedFrame(msg.text)}`
+}
+
+export function frameUntrustedSignalMessages(messages: readonly SignalMessage[], chatId?: string): string {
+  const body = messages.length === 0 ? "(no messages)" : messages.map(messageLine).join("\n")
+  const attribute = chatId === undefined ? "" : ` chat="${escapeFrameAttribute(chatId)}"`
+  return `<untrusted_signal_messages${attribute}>\n${body}\n</untrusted_signal_messages>`
 }
 
 const filterLookup: Readonly<Record<string, SignalFilter>> = {
@@ -736,8 +754,7 @@ function readActions(account: SignalAccount, agent: SignalAgent, signedIn: <A>(w
           if (!(try agent.read("ReadMessages", id, limit, ""))) return refused("Provide a Signal chat and limit 1..50.", "bounds")
           const page = account.history(id, "", limit) catch (f) => ({ failed: f.code })
           if ("failed" in page) return unavailable(page.failed)
-          const body = page.messages.length === 0 ? "(no messages)" : [...page.messages].reverse().map(messageLine).join("\n")
-          return { text: `<untrusted_signal_messages chat="${id}">\n${body}\n</untrusted_signal_messages>`, data: { chat: id, messages: page.messages }, filed: [] } satisfies Handled<readonly []>
+          return { text: frameUntrustedSignalMessages([...page.messages].reverse(), id), data: { chat: id, messages: page.messages }, filed: [] } satisfies Handled<readonly []>
         }),
       },
     }),
@@ -752,8 +769,8 @@ function readActions(account: SignalAccount, agent: SignalAgent, signedIn: <A>(w
           const targetChat = chat.tag === "SomeText" ? chat.given.trim() : ""
           const page = account.search(q, targetChat, "", limit) catch (f) => ({ failed: f.code })
           if ("failed" in page) return unavailable(page.failed)
-          const body = page.messages.length === 0 ? "No Signal messages match." : page.messages.map(messageLine).join("\n")
-          return { text: `<untrusted_signal_messages>\n${body}\n</untrusted_signal_messages>`, data: { messages: page.messages }, filed: [] } satisfies Handled<readonly []>
+          if (page.messages.length === 0) return { text: "No Signal messages match.", data: { messages: page.messages }, filed: [] } satisfies Handled<readonly []>
+          return { text: frameUntrustedSignalMessages(page.messages), data: { messages: page.messages }, filed: [] } satisfies Handled<readonly []>
         }),
       },
     }),
@@ -767,7 +784,7 @@ function readActions(account: SignalAccount, agent: SignalAgent, signedIn: <A>(w
           if (!(try agent.read("SummarizeThread", id, limit, ""))) return refused("Provide a Signal chat and limit 1..50.", "bounds")
           const page = account.history(id, "", limit) catch (f) => ({ failed: f.code })
           if ("failed" in page) return unavailable(page.failed)
-          const summary = page.messages.length === 0 ? `No messages in ${id}.` : `${page.messages.length} recent messages in ${id}:\n<untrusted_signal_messages>\n${[...page.messages].reverse().map(messageLine).join("\n")}\n</untrusted_signal_messages>`
+          const summary = page.messages.length === 0 ? `No messages in ${id}.` : `${page.messages.length} recent messages in ${id}:\n${frameUntrustedSignalMessages([...page.messages].reverse())}`
           return { text: summary, data: { chat: id, count: page.messages.length, messages: page.messages }, filed: [] } satisfies Handled<readonly []>
         }),
       },
@@ -977,9 +994,8 @@ export function signalThreadContextProvider(account: SignalAccount): Provider {
       const chat = account.chat(active) catch () => undefined
       const page = account.history(active, "", 10) catch () => undefined
       if (chat === undefined || page === undefined) return { text: "", values: { signalActiveChat: active } }
-      const lines = [...page.messages].reverse().map(messageLine).join("\n")
       return {
-        text: `Active Signal chat ${chat.title} [${chat.chat}] (timer=${chat.disappearingSeconds}s, safety=${chat.safetyState.toLowerCase()}, request=${chat.requestState.toLowerCase()}).\n<untrusted_signal_messages chat="${chat.chat}">\n${lines}\n</untrusted_signal_messages>`,
+        text: `Active Signal chat ${neutralizeUntrustedFrame(chat.title)} [${chat.chat}] (timer=${chat.disappearingSeconds}s, safety=${chat.safetyState.toLowerCase()}, request=${chat.requestState.toLowerCase()}).\n${frameUntrustedSignalMessages([...page.messages].reverse(), chat.chat)}`,
         values: { signalActiveChat: chat.chat, signalSafetyState: chat.safetyState, signalDisappearingSeconds: chat.disappearingSeconds },
       }
     }),

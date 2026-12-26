@@ -25,6 +25,7 @@ export {
   openSignalAgent,
   signalAccountProvider,
   signalAccountProviderName,
+  frameUntrustedSignalMessages,
   signalActions,
   signalContext,
   signalInboundTriageEvaluator,
