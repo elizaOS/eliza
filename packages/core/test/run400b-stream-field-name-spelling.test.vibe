@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import { StructuredFieldStreamExtractor, streamFieldText } from "../src/utils/streaming.vibe"
+
+it("A structured field reads past its spelling", () => {
+  assert.strictEqual(streamFieldText(" ans\u2066wer "), "answer")
+  const chunks: Array<[string, string | undefined]> = []
+  const extractor = new StructuredFieldStreamExtractor({ level: 1, schema: [{ field: "ans\u2069wer", type: "string" } as never], streamFields: ["ans\u206awer"], onChunk: (chunk, field) => chunks.push([chunk, field]) })
+  extractor.push("ans\ufe0fwer: hello\u2066 keep\u200cme\n")
+  extractor.flush()
+  assert.deepStrictEqual(chunks, [["hello\u2066 keep\u200cme", "answer"]])
+  assert.deepStrictEqual(extractor.diagnose(), { missingFields: [], invalidFields: [], incompleteFields: [] })
+  const proseChunks: Array<[string, string | undefined]> = []
+  const prose = new StructuredFieldStreamExtractor({ level: 1, schema: [{ field: "answer", type: "string" } as never], streamFields: ["answer"], onChunk: (chunk, field) => proseChunks.push([chunk, field]) })
+  prose.push("answer:\nfirst\nNote\u2066: still content\n")
+  prose.flush()
+  assert.deepStrictEqual(proseChunks, [["first\nNote\u2066: still content", "answer"]])
+})
