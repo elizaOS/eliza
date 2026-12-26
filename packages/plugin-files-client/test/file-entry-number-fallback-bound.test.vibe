@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedFileEntryNumber } from "../src/screen/agent.vibe"
+
+it("NaN file entry number falls back to zero", () => {
+  assert.strictEqual(boundedFileEntryNumber(Number.NaN), 0)
+  assert.strictEqual(boundedFileEntryNumber(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedFileEntryNumber(undefined), 0)
+  assert.strictEqual(boundedFileEntryNumber(123), 123)
+})
