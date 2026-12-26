@@ -58,7 +58,7 @@ export function isPidAlive(pid: number): boolean {
  * holder's process id when a running process holds it.
  */
 export function tryLock(file: string): (() => void) | number {
-  const holderOf = (lock: string) => { try { return parseInt(fs.readFileSync(lock, "utf8"), 10); } catch { return NaN; } };
+  const holderOf = (lock: string) => { try { const text = fs.readFileSync(lock, "utf8").trim(); return /^\d+$/.test(text) ? Number(text) : NaN; } catch { return NaN; } };
   const releaseOwned = (ino?: bigint) => () => {
     try {
       if (ino !== undefined) {
