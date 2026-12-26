@@ -314,11 +314,12 @@ export function resolveDiscordRoomProfile(channel: unknown): {
   readonly topic?: string
 } | null {
   const rec = asRecord(channel)
-  if (!rec || typeof rec.id !== "string") return null
-  const name = typeof rec.name === "string" && rec.name.trim() ? rec.name.trim() : rec.id
+  if (!rec || typeof rec.id !== "string" || rec.id.trim() === "") return null
+  const channelId = rec.id.trim()
+  const name = typeof rec.name === "string" && rec.name.trim() ? rec.name.trim() : channelId
   const topic = typeof rec.topic === "string" && rec.topic.trim() ? rec.topic.trim() : undefined
   return {
-    channelId: rec.id,
+    channelId,
     name,
     ...(topic ? { topic } : {}),
   }

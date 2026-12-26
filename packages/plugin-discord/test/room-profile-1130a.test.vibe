@@ -1,0 +1,10 @@
+// spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"
+import { assert, it } from "@effect/vitest"
+import { resolveDiscordRoomProfile } from "../src/attachments.vibe"
+
+it.effect("a room profile names the trimmed channel it was resolved for, and no room for a blank id (spec/discord/index.md, \"Story: Route Discord messages and commands through the account that received them\")", () => effect {
+  assert.isNull(resolveDiscordRoomProfile({ id: "   ", name: "general" }))
+  assert.isNull(resolveDiscordRoomProfile({ id: 42, name: "general" }))
+  assert.deepStrictEqual(resolveDiscordRoomProfile({ id: " 800000000000000001 ", name: "" }), { channelId: "800000000000000001", name: "800000000000000001" })
+  assert.deepStrictEqual(resolveDiscordRoomProfile({ id: "800000000000000001", name: " general ", topic: " welcome " }), { channelId: "800000000000000001", name: "general", topic: "welcome" })
+})
