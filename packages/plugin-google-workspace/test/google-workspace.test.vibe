@@ -4,6 +4,8 @@ import { AgentRuntime, stringToUuid, type Memory, type ServiceTypeName, type UUI
 import { FetchHttpClient } from "effect/http"
 import {
   confirmedMailRecipient,
+  formatGoogleScopes,
+  parseGoogleScopes,
   getGoogleWorkspaceService,
   gmailReadMessage,
   gmailSendMessage,
@@ -355,6 +357,18 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
         assert.strictEqual(badSpaceErr, "ChatDeliveryRefused")
         assert.strictEqual(okRes.status, 200)
         assert.strictEqual(badRes.status, 403)
+      })
+  }))
+
+  it.live('reads scope names and provider scope URIs through one exact-literal reader (spec/googleWorkspace/index.md, "A user-account request must match the owner, the explicit account, the current credential generation and all required scopes")', () => effect {
+      try Effect.try(() => {
+        assert.strictEqual(formatGoogleScopes(["GmailRead", "CalendarWrite", "GmailRead"]), "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/calendar.events")
+        assert.strictEqual(formatGoogleScopes(["constructor", "toString", "__proto__", "hasOwnProperty", "gmailread", "GmailRead "] as never), "")
+        assert.strictEqual(formatGoogleScopes(["GmailRead", "constructor"] as never), "https://www.googleapis.com/auth/gmail.readonly")
+        assert.deepStrictEqual(parseGoogleScopes("https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/calendar.readonly"), ["GmailRead", "GmailWrite", "CalendarRead"])
+        assert.deepStrictEqual(parseGoogleScopes("constructor toString __proto__ hasOwnProperty unknown-scope"), [])
+        assert.deepStrictEqual(parseGoogleScopes("constructor https://www.googleapis.com/auth/drive.file __proto__"), ["DriveRead", "DriveWrite"])
+        assert.deepStrictEqual(parseGoogleScopes(""), [])
       })
   }))
 })
