@@ -402,6 +402,7 @@ export class XApiClient {
   private readonly onRequestSuccess?: () => void
   private readonly fetchImpl?: typeof globalThis.fetch
   readonly queue: RequestQueue
+  private readonly pageOverflow = new Map<string, { readonly tweets: readonly Tweet[]; readonly next: string }>()
 
   constructor(options: XApiClientOptions) {
     this.queue = options.queue ?? new RequestQueue({ pacingDelayMs: 0 })
@@ -601,12 +602,41 @@ export class XApiClient {
     }
   }
 
+  private bufferedPage(scope: string, cursor: string | undefined, limit: number | undefined): QueryTweetsResponse | undefined {
+    if (cursor === undefined || limit === undefined || limit <= 0) return undefined
+    const key = JSON.stringify([scope, cursor])
+    const held = this.pageOverflow.get(key)
+    if (held === undefined) return undefined
+    const tweets = held.tweets.slice(0, limit)
+    const rest = held.tweets.slice(limit)
+    if (rest.length > 0) this.pageOverflow.set(key, { tweets: rest, next: held.next })
+    else this.pageOverflow.delete(key)
+    return { tweets, next: rest.length > 0 ? cursor : held.next }
+  }
+
+  private servePage(scope: string, limit: number | undefined, page: QueryTweetsResponse): QueryTweetsResponse {
+    if (limit === undefined) return page
+    const tweets = page.tweets.slice(0, limit)
+    if (limit > 0 && page.next !== undefined && page.tweets.length > limit) {
+      const key = JSON.stringify([scope, page.next])
+      if (!this.pageOverflow.has(key) && this.pageOverflow.size >= 64) {
+        const oldest = this.pageOverflow.keys().next().value
+        if (oldest !== undefined) this.pageOverflow.delete(oldest)
+      }
+      this.pageOverflow.set(key, { tweets: page.tweets.slice(limit), next: page.next })
+    }
+    return { tweets, ...(page.next !== undefined ? { next: page.next } : {}) }
+  }
+
   async fetchUserTweetsPage(
     userId: string,
     limit: number | undefined,
     cursor?: string,
     includeReplies = false,
   ): Promise<QueryTweetsResponse> {
+    const scope = `user:${userId}:${includeReplies ? "replies" : "posts"}`
+    const buffered = this.bufferedPage(scope, cursor, limit)
+    if (buffered !== undefined) return buffered
     const requested = maxResultsFor(limit, X_USER_TWEETS_MIN_RESULTS)
     try {
       if (this.apiBaseUrl) {
@@ -616,7 +646,7 @@ export class XApiClient {
           pagination_token: cursor,
         })
         const json = await this.httpCall("GET", `/2/users/${encodeURIComponent(userId)}/tweets?${qs}`)
-        return mapTweetPage(json.data, json.includes, limit, (json.meta as Record<string, unknown> | undefined)?.next_token)
+        return this.servePage(scope, limit, mapTweetPage(json.data, json.includes, undefined, (json.meta as Record<string, unknown> | undefined)?.next_token))
       }
       const res = await this.runSdk((sdk) =>
         sdk.v2.userTimeline(userId, {
@@ -626,7 +656,7 @@ export class XApiClient {
           ...(!includeReplies ? { exclude: ["replies"] } : {}),
         }),
       )
-      return mapTweetPage(res.data?.data, res.includes, limit, res.data?.meta?.next_token)
+      return this.servePage(scope, limit, mapTweetPage(res.data?.data, res.includes, undefined, res.data?.meta?.next_token))
     } catch (error) {
       throw new ElizaError(`Failed to fetch user timeline for ${userId}`, {
         code: "X_TIMELINE_FETCH_FAILED",
@@ -659,6 +689,8 @@ export class XApiClient {
   }
 
   async fetchHomeTimeline(count: number, cursor?: string): Promise<QueryTweetsResponse> {
+    const buffered = this.bufferedPage("home", cursor, count)
+    if (buffered !== undefined) return buffered
     const requested = maxResultsFor(count, X_USER_TWEETS_MIN_RESULTS)
     if (this.apiBaseUrl) {
       const me = await this.me()
@@ -670,7 +702,7 @@ export class XApiClient {
         "GET",
         `/2/users/${encodeURIComponent(me.id)}/timelines/reverse_chronological?${qs}`,
       )
-      return mapTweetPage(json.data, json.includes, count, (json.meta as Record<string, unknown> | undefined)?.next_token)
+      return this.servePage("home", count, mapTweetPage(json.data, json.includes, undefined, (json.meta as Record<string, unknown> | undefined)?.next_token))
     }
     const res = await this.runSdk((sdk) =>
       sdk.v2.homeTimeline({
@@ -679,7 +711,7 @@ export class XApiClient {
         ...(cursor ? { pagination_token: cursor } : {}),
       }),
     )
-    return mapTweetPage(res.data?.data, res.includes, count, res.data?.meta?.next_token)
+    return this.servePage("home", count, mapTweetPage(res.data?.data, res.includes, undefined, res.data?.meta?.next_token))
   }
 
   async searchTweetsPage(
@@ -688,6 +720,9 @@ export class XApiClient {
     mode: SearchMode = SearchMode.Latest,
     cursor?: string,
   ): Promise<QueryTweetsResponse> {
+    const scope = `search:${mode}:${query}`
+    const buffered = this.bufferedPage(scope, cursor, maxTweets)
+    if (buffered !== undefined) return buffered
     const requested = maxResultsFor(maxTweets, X_RECENT_SEARCH_MIN_RESULTS)
     const sortOrder = mode === SearchMode.Top ? "relevancy" : "recency"
     try {
@@ -700,7 +735,7 @@ export class XApiClient {
           next_token: cursor,
         })
         const json = await this.httpCall("GET", `/2/tweets/search/recent?${qs}`)
-        return mapTweetPage(json.data, json.includes, maxTweets, (json.meta as Record<string, unknown> | undefined)?.next_token)
+        return this.servePage(scope, maxTweets, mapTweetPage(json.data, json.includes, undefined, (json.meta as Record<string, unknown> | undefined)?.next_token))
       }
       const res = await this.runSdk((sdk) =>
         sdk.v2.search(query, {
@@ -711,7 +746,7 @@ export class XApiClient {
           ...(cursor ? { next_token: cursor } : {}),
         }),
       )
-      return mapTweetPage(res.data?.data, res.includes, maxTweets, res.data?.meta?.next_token)
+      return this.servePage(scope, maxTweets, mapTweetPage(res.data?.data, res.includes, undefined, res.data?.meta?.next_token))
     } catch (error) {
       throw new ElizaError(`X search failed for query "${query}"`, { code: "X_SEARCH_FAILED", cause: error })
     }

@@ -20,6 +20,7 @@ import {
   RETRY_TRANSIENT_X_READ,
   RequestQueue,
   RuntimeCacheTokenStore,
+  SearchMode,
   XApiClient,
   XDmAdapter,
   XPlugin,
@@ -572,6 +573,17 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
                 },
               }
             }
+            if (req.path === "/2/tweets/search/recent" && req.query.query === "page") {
+              if (req.query.next_token === "cur-search-2") {
+                return { body: { data: [{ id: "411", text: "page 11", author_id: "700" }, { id: "412", text: "page 12", author_id: "700" }] } }
+              }
+              return {
+                body: {
+                  data: Array.from({ length: 10 }, (_, index) => ({ id: String(401 + index), text: `page ${index + 1}`, author_id: "700" })),
+                  meta: { next_token: "cur-search-2" },
+                },
+              }
+            }
             if (req.path === "/2/tweets/search/recent") {
               return {
                 body: {
@@ -649,6 +661,14 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
             const searchRes = try promise(() => service.searchPostsForAccount(undefined, "eliza", { limit: 3 }))
             const postService = try promise(() => service.getPostService())
             const mentions = try promise(() => postService.getMentions(AGENT_ID, { limit: 5 }))
+            const pagedIds: string[] = []
+            let pagedCursor: string | undefined = undefined
+            for (let pageIndex = 0; pageIndex < 8; pageIndex++) {
+              const paged = try promise(() => api.searchTweetsPage("page", 2, SearchMode.Latest, pagedCursor))
+              pagedIds.push(...paged.tweets.map((tweet) => tweet.id))
+              pagedCursor = paged.next
+              if (pagedCursor === undefined) break
+            }
 
             const like1 = try promise(() => service.engageTweetForAccount(undefined, { verb: "like", targetId: "999" }))
             const like2 = try promise(() => service.engageTweetForAccount(undefined, { verb: "like", targetId: "999" }))
@@ -689,6 +709,8 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.strictEqual(searchRes.tweets[0]?.poll?.id, "p1")
               assert.strictEqual(parsedNoMedia.photos.length, 0)
               assert.strictEqual(mentions.length, 1)
+              assert.deepStrictEqual(pagedIds, ["401", "402", "403", "404", "405", "406", "407", "408", "409", "410", "411", "412"])
+              assert.strictEqual(receivedQueries.filter((r) => r.path === "/2/tweets/search/recent" && r.query.query === "page").length, 2)
               assert.strictEqual(getEpochMs(-5), undefined)
               assert.strictEqual(getEpochMs(Number.NaN), undefined)
               assert.strictEqual(like1.ok, true)
