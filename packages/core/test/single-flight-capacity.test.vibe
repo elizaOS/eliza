@@ -1,0 +1,21 @@
+// spec/core/memo.md, "Entries retain insertion order and each put installs its own rejection observer"
+import { assert, describe, it } from "@effect/vitest"
+import { SingleFlightMemo } from "../src/runtime/single-flight-memo.vibe"
+
+describe("Single-flight memo capacity", () => {
+  it("keeps nothing under a capacity that is not a positive number", () => {
+    for (const capacity of [Number.NaN, 0, -1]) {
+      const memo = new SingleFlightMemo<string>(60_000, capacity)
+      memo.put("a", undefined, Promise.resolve("a"))
+      assert.strictEqual(memo.peek("a"), null)
+    }
+  })
+
+  it("holds no more entries than a fractional capacity names", async () => {
+    const memo = new SingleFlightMemo<string>(60_000, 1.5)
+    memo.put("a", undefined, Promise.resolve("a"))
+    memo.put("b", undefined, Promise.resolve("b"))
+    assert.strictEqual(memo.peek("a"), null)
+    assert.strictEqual(await memo.peek("b")?.promise, "b")
+  })
+})
