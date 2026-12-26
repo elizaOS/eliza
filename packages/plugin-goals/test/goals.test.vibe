@@ -9,6 +9,7 @@ import {
   goalsOverviewProvider,
   goalsPlugin,
   importGoal,
+  inMemoryGoalDirectory,
   inMemoryGoalDirectoryLayer,
   listGoalHistory,
   listGoals,
@@ -243,6 +244,28 @@ describe("Goals directory views and check-in history (spec/goals/index.md, \"Sto
       assert.strictEqual(routeArchived.status, 200)
       assert.strictEqual(routeBadFilter.status, 400)
       assert.strictEqual(routeHistory.status, 200)
+    })
+  })
+
+  it.effect("Records no check-in at a negative recorded time (spec/goals/index.md, \"A goal's history is scoped to the exact owner and goal identifier\")", () => effect {
+    const directory = try inMemoryGoalDirectory()
+    const beforeEpoch = try directory.recordCheckin({
+      reviewOwner: ownerId,
+      reviewGoal: "goal-piano",
+      recordedAt: -1,
+      reviewText: "Before epoch",
+    })
+    const atEpoch = try directory.recordCheckin({
+      reviewOwner: ownerId,
+      reviewGoal: "goal-piano",
+      recordedAt: 0,
+      reviewText: "At epoch",
+    })
+    const history = try directory.checkinsForOwner(ownerId, "goal-piano")
+    try Effect.try(() => {
+      assert.strictEqual(beforeEpoch, false)
+      assert.strictEqual(atEpoch, true)
+      assert.deepStrictEqual(history.map((entry) => entry.recordedAt), [0])
     })
   })
 
