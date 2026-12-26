@@ -71,6 +71,7 @@ effect function authorizeManageServerDestination(
   const agentRooms = new Set(agentRoomIds)
   const destinationRoomIds = new Set(serverRooms.map((room) => room.id))
 
+  let adminAuthorization: MessageConnectorManageServerAuthorization | undefined
   for (let index = 0; index < requesterEntityIds.length; index += 1) {
     const entityId = requesterEntityIds[index]
     if (!entityId) continue
@@ -87,14 +88,25 @@ effect function authorizeManageServerDestination(
       entityId,
     )
     if (!hasAtLeastRole(role, "ADMIN")) continue
+    if (role !== "OWNER") {
+      adminAuthorization ??= {
+        ...destination,
+        requesterEntityId,
+        authorizedEntityId: entityId,
+        role: "ADMIN",
+        bindingRoomIds: sharedDestinationRoomIds,
+      }
+      continue
+    }
     return {
       ...destination,
       requesterEntityId,
       authorizedEntityId: entityId,
-      role: role === "OWNER" ? "OWNER" : "ADMIN",
+      role: "OWNER",
       bindingRoomIds: sharedDestinationRoomIds,
     }
   }
+  if (adminAuthorization !== undefined) return adminAuthorization
 
   throw denial(
     "MANAGE_SERVER_DESTINATION_NOT_AUTHORIZED",
