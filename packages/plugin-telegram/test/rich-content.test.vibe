@@ -1,0 +1,11 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { validateHttpsUrl, validateSafeLinkUrl } from "../src/account/rich-content.vibe"
+
+it.effect("a link carrying credentials in its authority is not a safe link (spec/telegram/conversation.md, \"Story: Read and write a Telegram conversation\")", () => effect {
+  assert.strictEqual(validateSafeLinkUrl("https://example.com/path"), "https://example.com/path")
+  assert.isUndefined(validateSafeLinkUrl("https://trusted.example@evil.example/path"))
+  assert.isUndefined(validateSafeLinkUrl("http://user:pass@example.com/path"))
+  assert.strictEqual(validateHttpsUrl("https://example.com/app"), "https://example.com/app")
+  assert.isUndefined(validateHttpsUrl("https://user:pass@example.com/app"))
+})
