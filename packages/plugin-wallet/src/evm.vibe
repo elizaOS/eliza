@@ -83,7 +83,8 @@ module node {
     const included = await rpc("eth_getBlockByNumber", [toQuantity(mined), false])
     if (typeof field(included, "hash") !== "string" || field(included, "hash") !== field(found, "blockHash")) return "unresolved"
     const status = field(found, "status")
-    return status === "0x1" ? "confirmed" : status === "0x0" ? "failed" : "unresolved"
+    const statusValue = typeof status === "string" && /^0x[0-9a-fA-F]+$/.test(status) ? BigInt(status) : undefined
+    return statusValue === 1n ? "confirmed" : statusValue === 0n ? "failed" : "unresolved"
   }
 
   function account(network: WalletNetwork, rpc: Rpc, address: string, supportsSigning: boolean): ChainAccount {
