@@ -107,7 +107,26 @@ export function withoutMapsCards(text: string): string {
   if (cards.length === 0) return text
   const lines = text.split(/\r?\n/)
   const hidden = new Set(cards.flatMap(({ start, end }) => [start, start + 1, end]))
-  return lines.filter((_, index) => !hidden.has(index)).join("\n").replace(/\n{3,}/g, "\n\n").trim()
+  const kept: string[] = []
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index] ?? ""
+    if (!hidden.has(index) && line !== "") {
+      kept.push(line)
+      continue
+    }
+    let removed = false
+    let blanks = 0
+    while (index < lines.length && (hidden.has(index) || (lines[index] ?? "") === "")) {
+      if (hidden.has(index)) removed = true
+      else blanks++
+      index++
+    }
+    index--
+    // Only the blank lines a removed card sat between collapse to one
+    // paragraph break; blank runs elsewhere in the reply are the author's.
+    kept.push(...Array.from({ length: removed ? Math.min(blanks, 1) : blanks }, () => ""))
+  }
+  return kept.join("\n").trim()
 }
 
 export function serializeMapsCard(card: MapsCard): string {
