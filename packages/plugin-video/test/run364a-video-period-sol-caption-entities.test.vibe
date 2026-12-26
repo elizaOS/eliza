@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { normalizeCaptionText } from "../src/index.vibe"
+
+describe("normalizeCaptionText period and slash entities", () => {
+  it.effect("reads a period or slash caption entity as the punctuation it shows", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(normalizeCaptionText("Wait&period; go &sol; stop"), "Wait. go / stop")
+      assert.strictEqual(normalizeCaptionText("fish &amp; chips"), "fish & chips")
+    })
+  })
+})
