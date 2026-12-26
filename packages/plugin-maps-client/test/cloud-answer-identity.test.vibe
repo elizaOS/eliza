@@ -1,0 +1,95 @@
+// spec/maps/cloudConnection.md, "Maps requests and tiles retain the captured account through completion"; spec/maps/attribution.md, "Only the reply to the latest request, for the current view, is shown"
+import { assert, it } from "@effect/vitest"
+import { cloudMaps, type MapsCloud } from "../src/client/cloud-provider.vibe"
+import type { MapsProvider, ProviderConfig } from "../src/client/contracts.vibe"
+
+const ferry = { latitude: 37.7955, longitude: -122.3937 }
+const tower = { latitude: 37.8024, longitude: -122.4058 }
+
+const offer = {
+  available: true as const, providerId: "google", connectionId: "conn_0123456789abcdef", revision: "2026-11", attribution: "Google Maps Platform via Eliza Cloud",
+  sources: { data: "Google", search: "Google", routing: "Google" },
+  disclosure: { recipients: [{ role: "gateway" as const, name: "Eliza Cloud", operator: "Eliza Labs" }, { role: "search" as const, name: "Google Maps Platform", operator: "Google" }] as const, cloudRecords: "operation-and-result-code" as const },
+  regions: [{ id: "world", name: "World", bounds: [-180, -90, 180, 90] as const }] as const,
+  capabilities: { map: true, search: true as const, placeDetails: true as const, geocode: true as const, reverseGeocode: true as const, placeLookup: true, modes: ["drive", "walk"] as const, alternatives: true, traffic: "live" as const, transit: "none" as const, offline: { map: false as const, search: false as const, routing: false as const } },
+  tiles: { urlTemplate: "/api/v1/maps/tiles/{z}/{x}/{y}" as const, mapType: "roadmap" as const, minZoom: 0, maxZoom: 20, tileSize: 256 as const, attribution: "Google" },
+} satisfies Awaited<ReturnType<MapsCloud["mapsCapabilities"]>>
+
+const placeOf = (id: string) => ({
+  providerId: "google", id, name: "Ferry Building", coordinate: ferry, attribution: "Google", fetchedAt: Date.now(),
+})
+
+const routeOf = (id: string, mode: "drive" | "walk", from = ferry, to = tower) => ({
+  providerId: "google", id, from, to, mode, geometry: [from, to],
+  distanceMeters: 1400, durationSeconds: 600, attribution: "Google", fetchedAt: Date.now(), traffic: "live" as const,
+  steps: [{ instruction: "Head north", coordinate: ferry, distanceMeters: 1400, maneuver: "depart" as const }],
+})
+
+it.live("a Cloud answer is used only for the request and provider it answers: another place, another mode, another provider's envelope or copyright, foreign or swapped route endpoints, and a repeated alternative are never shown as the answer", effect () => {
+  let searchAnswer: Awaited<ReturnType<MapsCloud["mapsPlacesSearch"]>> = { providerId: "google", attribution: "Google", places: [placeOf("ferry")] }
+  let detailAnswer: Awaited<ReturnType<MapsCloud["mapsPlaceDetails"]>> = { providerId: "google", attribution: "Google", place: placeOf("ferry") }
+  let routesAnswer: Awaited<ReturnType<MapsCloud["mapsRoutes"]>> = { providerId: "google", attribution: "Google", routes: [routeOf("route-1", "walk"), routeOf("route-2", "walk")] }
+  let viewportAnswer: Awaited<ReturnType<MapsCloud["mapsViewport"]>> = { providerId: "google", copyright: "Map data ©2026 Google" }
+  const client: MapsCloud = {
+    async mapsCapabilities() { return offer },
+    async mapsPlacesSearch() { return searchAnswer },
+    async mapsPlaceDetails() { return detailAnswer },
+    async mapsRoutes() { return routesAnswer },
+    async mapsViewport() { return viewportAnswer },
+    async mapsTile() { return { contentType: "image/png", bytes: new Uint8Array([1, 2, 3]), maxAgeSeconds: 0 } },
+  }
+  const holder: { provider?: MapsProvider } = {}
+  const maps = try cloudMaps((_config: ProviderConfig, installed?: MapsProvider) => { holder.provider = installed })
+  try maps.bind({ session: "s1", credential: "k1", client })
+  try maps.initialize(true)
+  const installed = holder.provider
+  const basemap = try maps.basemap()
+  if (installed === undefined || basemap === undefined) return try Effect.die(new Error("Cloud Maps installed no provider or basemap"))
+  const view = { zoom: 12, north: 38, south: 37, east: -122, west: -123 }
+
+  const found = (try installed.search("ferry building")).map((item) => item.id)
+  const detailed = (try installed.detail("ferry"))?.id
+  const planned = (try installed.routes(ferry, tower, "walk")).map((item) => item.id)
+  const copyright = try basemap.copyright(view)
+
+  detailAnswer = { providerId: "google", attribution: "Google", place: placeOf("tower") }
+  const wrongPlace = (try Effect.flip(installed.detail("ferry"))).code
+  detailAnswer = { providerId: "bing", attribution: "Bing", place: null }
+  const foreignDetail = (try Effect.flip(installed.detail("ferry"))).code
+  detailAnswer = { providerId: "google", attribution: "Google", place: null }
+  const unknownPlace = try installed.detail("ferry")
+
+  routesAnswer = { providerId: "google", attribution: "Google", routes: [routeOf("route-1", "drive")] }
+  const wrongMode = (try Effect.flip(installed.route(ferry, tower, "walk"))).code
+  routesAnswer = { providerId: "google", attribution: "Google", routes: [routeOf("route-1", "walk"), routeOf("route-1", "walk"), routeOf("route-2", "walk")] }
+  const alternatives = (try installed.routes(ferry, tower, "walk")).map((item) => item.id)
+  routesAnswer = { providerId: "bing", attribution: "Bing", routes: [routeOf("route-1", "walk")] }
+  const foreignRoutes = (try Effect.flip(installed.routes(ferry, tower, "walk"))).code
+  const newYork = { latitude: 40.7128, longitude: -74.006 }
+  const losAngeles = { latitude: 34.0522, longitude: -118.2437 }
+  routesAnswer = { providerId: "google", attribution: "Google", routes: [routeOf("route-nyc-la", "walk", newYork, losAngeles)] }
+  const foreignEndpoints = (try Effect.flip(installed.routes(ferry, tower, "walk"))).code
+  routesAnswer = { providerId: "google", attribution: "Google", routes: [routeOf("route-swapped", "walk", tower, ferry)] }
+  const swappedEndpoints = (try Effect.flip(installed.routes(ferry, tower, "walk"))).code
+  const snappedFrom = { latitude: ferry.latitude + 0.00045, longitude: ferry.longitude }
+  const snappedTo = { latitude: tower.latitude - 0.00045, longitude: tower.longitude }
+  routesAnswer = { providerId: "google", attribution: "Google", routes: [routeOf("route-snapped", "walk", snappedFrom, snappedTo)] }
+  const snappedEndpoints = (try installed.routes(ferry, tower, "walk")).map((item) => item.id)
+
+  searchAnswer = { providerId: "bing", attribution: "Bing", places: [placeOf("ferry")] }
+  const foreignSearch = (try Effect.flip(installed.search("ferry building"))).code
+
+  viewportAnswer = { providerId: "bing", copyright: "Map data ©2026 Microsoft" }
+  const foreignCopyright = try basemap.copyright(view)
+
+  try (Effect.try(() => assert.deepStrictEqual(
+    { found, detailed, planned, copyright, wrongPlace, foreignDetail, unknownPlace, wrongMode, alternatives, foreignRoutes, foreignEndpoints, swappedEndpoints, snappedEndpoints, foreignSearch, foreignCopyright },
+    {
+      found: ["ferry"], detailed: "ferry", planned: ["route-1", "route-2"], copyright: "Map data ©2026 Google",
+      wrongPlace: "invalid-response", foreignDetail: "invalid-response", unknownPlace: null,
+      wrongMode: "invalid-response", alternatives: ["route-1", "route-2"],
+      foreignRoutes: "invalid-response", foreignEndpoints: "invalid-response", swappedEndpoints: "invalid-response",
+      snappedEndpoints: ["route-snapped"], foreignSearch: "invalid-response", foreignCopyright: "Google",
+    },
+  )) |> Effect.orDie(%))
+})
