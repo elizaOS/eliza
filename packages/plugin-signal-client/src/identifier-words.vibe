@@ -1,0 +1,34 @@
+// spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely"; spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests"; spec/signal/conversation.md, "Story: Read and write a Signal conversation safely"; spec/signal/agent.md, "Story: Control Signal agentically with strict anti-injection boundaries"
+//
+// One reader for Signal identifier words: the chat ids
+// (aci:/group:/note:self/phone), cursors, recipients, send
+// keys, attachment ids, group and member ids, usernames and
+// policy auto-chat ids the client puts in paths, query values,
+// request bodies and deep links. Every one matched exactly, so
+// an identifier named with edge padding asked the agent for a
+// padded chat that does not exist, a blank one was sent as an
+// empty path segment, query value or body field, and a
+// respelled one (zero-width, NBSP, bidi or control characters)
+// was sent as-is for the far side to strip or miss. Edge
+// space/tab padding folds; case and interior spelling are
+// preserved (chat ids, cursors and keys are issued clean);
+// blank reads as absent; a respelled word is refused rather
+// than cleaned into the clean identifier, so it never aliases
+// another chat, cursor, attachment, group or member. Message
+// text, search queries, titles, descriptions, emoji, captions,
+// file names, invite links, phone, PIN, code, token and
+// passphrase keep their own handling and stay exact.
+const asciiPadding = /^[ \t]+|[ \t]+$/g
+// eslint-disable-next-line no-control-regex -- Signal identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean identifier.
+const refusedIdentifierCharacter = /[\u0000-\u001f\u007f-\u009f\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readSignalIdentifierWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const word = value.replace(asciiPadding, "")
+  if (word === "" || refusedIdentifierCharacter.test(word)) return undefined
+  return word
+}
+
+export function signalIdentifierRefused(value: unknown): boolean {
+  return typeof value === "string" && value.replace(asciiPadding, "") !== "" && readSignalIdentifierWord(value) === undefined
+}

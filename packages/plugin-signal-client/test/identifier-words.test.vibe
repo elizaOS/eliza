@@ -1,0 +1,152 @@
+// spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely"; spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests"; spec/signal/conversation.md, "Story: Read and write a Signal conversation safely"; spec/signal/agent.md, "Story: Control Signal agentically with strict anti-injection boundaries"
+import { assert, describe, it } from "@effect/vitest"
+import { readSignalIdentifierWord, signalIdentifierRefused } from "../src/identifier-words.vibe"
+import { signalAccountClient, signalAccountRoot, signalChatDeepLink, SignalAccountRefused } from "../src/index.vibe"
+
+describe("signal identifier words", () => {
+  it("reads shipped Signal identifiers exactly, case preserved, edge padding folded, blank absent", () => {
+    for (const value of ["aci:alice", "group:ab_C-2", "note:self", "+15551234567", "att-1", "c1", "h0", "__proto__", "constructor"]) {
+      assert.strictEqual(readSignalIdentifierWord(value), value)
+      assert.strictEqual(signalIdentifierRefused(value), false)
+    }
+    assert.strictEqual(readSignalIdentifierWord("  aci:alice  "), "aci:alice")
+    assert.strictEqual(readSignalIdentifierWord("\tgroup:ab_C-2\t"), "group:ab_C-2")
+    assert.strictEqual(readSignalIdentifierWord("   "), undefined)
+    assert.strictEqual(signalIdentifierRefused("   "), false)
+    assert.strictEqual(signalIdentifierRefused(""), false)
+    assert.strictEqual(signalIdentifierRefused(undefined), false)
+  })
+
+  it("refuses respelled Signal identifiers instead of aliasing a clean one", () => {
+    for (const value of ["aci:alice\u200b", "\u200b", "\u00a0aci:alice", "group:\u00a0ab_C-2", "note:self\u202e", "att\u0085-1", "aci:alice\n", "\ufeffatt-1", "c1\u2060"]) {
+      assert.strictEqual(readSignalIdentifierWord(value), undefined, JSON.stringify(value))
+      assert.strictEqual(signalIdentifierRefused(value), true, JSON.stringify(value))
+    }
+    assert.strictEqual(readSignalIdentifierWord(42), undefined)
+    assert.strictEqual(readSignalIdentifierWord(null), undefined)
+  })
+
+  it("links the chat named with padding, never a respelled alias, keeping the shipped colon encoding", () => {
+    assert.strictEqual(signalChatDeepLink("aci:alice"), "/signal/chats/aci%3Aalice")
+    assert.strictEqual(signalChatDeepLink("  aci:alice  "), "/signal/chats/aci%3Aalice")
+    assert.strictEqual(signalChatDeepLink("\tgroup:ab_C-2\t"), "/signal/chats/group%3Aab_C-2")
+    assert.notStrictEqual(signalChatDeepLink("aci:alice\u200b"), "/signal/chats/aci%3Aalice")
+    assert.strictEqual(signalChatDeepLink("aci:alice/extra"), "/signal/chats/aci%3Aalice%2Fextra")
+  })
+
+  it.effect("asks for the chat, cursor, key, attachment, group and member named with padding, and sends nothing for a respelled or blank one", effect () => {
+    const calls: Array<{ readonly method: string; readonly path: string; readonly body?: unknown }> = []
+    const chat = {
+      chat: "aci:alice",
+      title: "Alice",
+      kind: "DirectChat",
+      unread: 0,
+      pinned: false,
+      muted: false,
+      archived: false,
+      blocked: false,
+      requestState: "Accepted",
+      safetyState: "Verified",
+      disappearingSeconds: 0,
+      isMember: true,
+      isAdmin: false,
+      adminOnly: false,
+    }
+    const client = signalAccountClient({
+      request: (method, path, body) => {
+        calls.push({ method, path, ...(body === undefined ? {} : { body }) })
+        const reply = (replyBody: unknown) => Effect.succeed({ status: 200, body: replyBody })
+        if (path.includes("/chats?")) return reply({ chats: [], cursor: "", found: 0, unread: 0, requests: 0, now: 1000 })
+        if (path.includes("/history")) return reply({ messages: [], cursor: "", unread: 0, readUpTo: 42 })
+        if (path.includes("/search")) return reply({ messages: [], chats: [], cursor: "" })
+        if (path.endsWith("/read")) return reply({ chat: "aci:alice", unread: 0, readUpTo: 42 })
+        if (path.includes("/attachments/")) return reply({ id: "att-1", mime: "image/png", base64: "AAAA" })
+        if (path.includes("/invite-link")) return reply({ chat: "group:ab_C-2", inviteLink: "invite-link-value", enabled: true, requiresApproval: false })
+        if (path.includes("/safety-number")) return reply({ chat: "aci:alice", digits60: "0".repeat(60), fingerprint: "fp", state: "Verified" })
+        if (path.endsWith("/front")) return reply({ chat: "aci:alice" })
+        if (path.endsWith("/typing")) return reply({ ok: true })
+        if (path.endsWith("/chats/new") || path.includes("/groups")) return reply(chat)
+        return reply({ outcome: "delivered" })
+      },
+    })
+
+    try client.chats({ cursor: "  c0  " })
+    try client.chats({ cursor: "" })
+    try client.createChat("  aci:alice  ", "  Alice  ")
+    try client.pinChat("  aci:alice  ", true)
+    try client.muteChat("\taci:alice\t", true)
+    try client.archiveChat("  aci:alice  ", true)
+    try client.blockChat("  aci:alice  ", false)
+    try client.clearChat("  aci:alice  ")
+    try client.deleteChat("  aci:alice  ")
+    try client.pinMessage("  aci:alice  ", 42)
+    try client.respondRequest("  aci:alice  ", "accept")
+    try client.setDisappearing("  aci:alice  ", 0)
+    try client.history("  aci:alice  ", "  h0  ", 20)
+    try client.search("  noon  ", "  aci:alice  ", "  s0  ")
+    try client.send("  aci:alice  ", "  hello  ", "  k1  ", ["  att-1  "])
+    try client.reply("  aci:alice  ", 42, "hi", "  k2  ", ["\tatt-1\t"])
+    try client.forward("  group:ab_C-2  ", "\taci:alice\t", 42)
+    try client.react("  aci:alice  ", 42, "👍")
+    try client.edit("  aci:alice  ", 42, "edited")
+    try client.remove("  aci:alice  ", 42, false)
+    try client.markRead("  aci:alice  ", 42)
+    try client.sendTyping("  aci:alice  ", true)
+    try client.getAttachment("  att-1  ")
+    try client.createGroup({ title: "  Crew  ", members: ["  aci:alice  ", "\taci:bob\t"] })
+    try client.updateGroup("  group:ab_C-2  ", { promoteAdmin: "  aci:alice  ", demoteAdmin: "  aci:bob  " })
+    try client.addGroupMembers("  group:ab_C-2  ", ["  aci:carol  "])
+    try client.removeGroupMember("  group:ab_C-2  ", "  aci:carol  ")
+    try client.leaveGroup("  group:ab_C-2  ")
+    try client.setGroupInviteLink("  group:ab_C-2  ", { enabled: true })
+    try client.safetyNumber("  aci:alice  ")
+    try client.verifySafetyNumber("  aci:alice  ")
+    try client.front("  aci:alice  ")
+
+    const sentBefore = calls.length
+    const refused = [
+      try Effect.flip(client.history("aci:alice\u200b")),
+      try Effect.flip(client.history("   ")),
+      try Effect.flip(client.chats({ cursor: "c0\u200b" })),
+      try Effect.flip(client.search("noon", "aci:alice\u00a0")),
+      try Effect.flip(client.send("aci:alice", "hello", "k1\u202e")),
+      try Effect.flip(client.send("aci:alice", "hello", undefined, ["att-1\u2060"])),
+      try Effect.flip(client.createChat("  ")),
+      try Effect.flip(client.createGroup({ title: "Crew", members: ["aci:alice\u200b"] })),
+      try Effect.flip(client.updateGroup("group:ab_C-2", { promoteAdmin: "aci:alice\u00a0" })),
+      try Effect.flip(client.removeGroupMember("group:ab_C-2", "   ")),
+      try Effect.flip(client.updateProfile({ username: "alice\u200b" })),
+      try Effect.flip(client.front("aci:alice\u2060")),
+      try Effect.flip(client.sendTyping("aci:alice\u200b", true)),
+    ]
+
+    try Effect.try(() => {
+      const paths = calls.map((c) => `${c.method} ${c.path}`)
+      assert.include(paths, `GET ${signalAccountRoot}/chats?cursor=c0`)
+      assert.include(paths, `GET ${signalAccountRoot}/chats`)
+      assert.include(paths, `POST ${signalAccountRoot}/chats/aci%3Aalice/pin`)
+      assert.include(paths, `DELETE ${signalAccountRoot}/chats/aci%3Aalice`)
+      assert.include(paths, `GET ${signalAccountRoot}/history?chat=aci%3Aalice&cursor=h0&limit=20`)
+      assert.include(paths, `GET ${signalAccountRoot}/search?query=%20%20noon%20%20&chat=aci%3Aalice&cursor=s0`)
+      assert.include(paths, `GET ${signalAccountRoot}/attachments/att-1`)
+      assert.include(paths, `PATCH ${signalAccountRoot}/groups/group%3Aab_C-2`)
+      assert.include(paths, `DELETE ${signalAccountRoot}/groups/group%3Aab_C-2/members/aci%3Acarol`)
+      assert.include(paths, `GET ${signalAccountRoot}/safety-number/aci%3Aalice`)
+      const bodies = calls.map((c) => c.body)
+      assert.deepInclude(bodies, { recipient: "aci:alice", title: "  Alice  " })
+      assert.deepInclude(bodies, { chat: "aci:alice", text: "  hello  ", key: "k1", attachmentIds: ["att-1"] })
+      assert.deepInclude(bodies, { chat: "aci:alice", replyTo: 42, text: "hi", key: "k2", attachmentIds: ["att-1"] })
+      assert.deepInclude(bodies, { fromChat: "group:ab_C-2", toChat: "aci:alice", message: 42 })
+      assert.deepInclude(bodies, { title: "  Crew  ", members: ["aci:alice", "aci:bob"] })
+      assert.deepInclude(bodies, { promoteAdmin: "aci:alice", demoteAdmin: "aci:bob" })
+      assert.deepInclude(bodies, { members: ["aci:carol"] })
+      assert.deepInclude(bodies, { chat: "aci:alice", typing: true })
+      assert.deepInclude(bodies, { chat: "aci:alice" })
+      assert.strictEqual(calls.length, sentBefore)
+      for (const failure of refused) {
+        assert.instanceOf(failure, SignalAccountRefused)
+        assert.strictEqual(failure.code, "SIGNAL_INVALID_IDENTIFIER")
+      }
+    })
+  })
+})
