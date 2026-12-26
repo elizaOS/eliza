@@ -152,6 +152,8 @@ interface LeaseOwnership {
   readonly roomId: string
   released: boolean
   accepting: boolean
+  pendingWrites: number
+  writesDrained: Deferred.Deferred<void> | null
   readonly writers: EffectSemaphore.Semaphore
 }
 
@@ -234,16 +236,23 @@ effect function runActive(queue: RoomQueue, item: QueuedItem): void!! {
 
 function drainRoom(queue: RoomQueue): void {
   if (queue.active) return
-  const next = queue.queue.shift()
-  if (!next) {
-    for (const idle of queue.idleWaiters.splice(0)) Deferred.doneUnsafe(idle, Effect.void)
+  while (queue.queue.length > 0) {
+    const next = queue.queue.shift()!
+    if (next.signal && next.onAbort) {
+      next.signal.removeEventListener("abort", next.onAbort)
+    }
+    if (next.signal?.aborted) {
+      Deferred.doneUnsafe(
+        next.done,
+        fail(new RoomHandlerQueueAbortedError(queue.roomId, { cause: next.signal.reason })),
+      )
+      continue
+    }
+    queue.active = next
+    runFork(runActive(queue, next))
     return
   }
-  if (next.signal && next.onAbort) {
-    next.signal.removeEventListener("abort", next.onAbort)
-  }
-  queue.active = next
-  runFork(runActive(queue, next))
+  for (const idle of queue.idleWaiters.splice(0)) Deferred.doneUnsafe(idle, Effect.void)
 }
 
 type SignalAdmission =
@@ -404,6 +413,10 @@ effect function releaseLease(
   hold: Deferred.Deferred<void>,
   heldTurn: Fiber.Fiber<void>,
 ): void!! {
+  if (ownership.pendingWrites > 0) {
+    ownership.writesDrained ??= Deferred.makeUnsafe<void>()
+    try Deferred.await(ownership.writesDrained)
+  }
   try ownership.writers.withPermit(Effect.void)
   ownership.released = true
   Deferred.doneUnsafe(hold, Effect.void)
@@ -421,6 +434,8 @@ function leaseFor(
     roomId,
     released: false,
     accepting: true,
+    pendingWrites: 0,
+    writesDrained: null,
     writers: EffectSemaphore.makeUnsafe(1),
   }
   const lease: RoomHandlerLease = {
@@ -454,14 +469,25 @@ export effect function acquireRoomLease(
 ): RoomHandlerLease!(RoomAdmissionFailure | Foreign) {
   const acquired = Deferred.makeUnsafe<void, RoomWorkFailure>()
   const hold = Deferred.makeUnsafe<void>()
+  let cancelled = false
+  let handedOff = false
   const holding = effect {
+    if (cancelled) return
     Deferred.doneUnsafe(acquired, Effect.void)
     try Deferred.await(hold)
   }
-  const done = try admitRoomWork(table, roomId, holding, { signal })
-  const heldTurn = fork.detached holdTurn(table, roomId, done, acquired)
-  try Deferred.await(acquired)
-  return leaseFor(table, roomId, hold, heldTurn)
+  const releaseOrphan = sync(() => {
+    if (handedOff) return
+    cancelled = true
+    Deferred.doneUnsafe(hold, Effect.void)
+  })
+  return try Effect.uninterruptibleMask((restore) => effect {
+    const done = try admitRoomWork(table, roomId, holding, { signal })
+    const heldTurn = fork.detached holdTurn(table, roomId, done, acquired)
+    try Effect.onInterrupt(restore(Deferred.await(acquired)), () => releaseOrphan)
+    handedOff = true
+    return leaseFor(table, roomId, hold, heldTurn)
+  })
 }
 
 export function ownsLease(
@@ -578,7 +604,10 @@ export effect function withRoomLeases<T>(
     ) {
       throw crossRoomReentry(ownership ? [ownership.roomId] : [], rooms)
     }
-    return try foreign(() => fn(new Map([[ownership.roomId, explicit]])))
+    const pending = try runInLeaseScope(table, ownership.roomId, explicit, () =>
+      fn(new Map([[ownership.roomId, explicit]]))
+    )
+    return try foreign(() => pending)
   }
   const leases = new Map<string, RoomHandlerLease>()
   const outcome = try exit(effect {
@@ -596,12 +625,11 @@ export effect function withRoomLeases<T>(
   return try outcome
 }
 
-export effect function writeUnderLease<T, E>(
+function reserveWriteOwnership(
   table: RoomTable,
   roomId: string,
   lease: RoomHandlerLease,
-  write: T!E,
-): T!(E | ElizaError) {
+): LeaseOwnership | null {
   const ownership = table.leases.get(lease)
   if (
     !ownership
@@ -609,9 +637,43 @@ export effect function writeUnderLease<T, E>(
     || ownership.released
     || !ownership.accepting
   ) {
+    return null
+  }
+  return ownership
+}
+
+function finishReservedWrite(ownership: LeaseOwnership): void {
+  ownership.pendingWrites -= 1
+  if (!ownership.accepting && ownership.pendingWrites === 0 && ownership.writesDrained) {
+    Deferred.doneUnsafe(ownership.writesDrained, Effect.void)
+  }
+}
+
+effect function acquireReservedPermits<T, E>(
+  ownerships: readonly LeaseOwnership[],
+  index: number,
+  write: T!E,
+): T!E {
+  const ownership = ownerships[index]
+  if (!ownership) return try write
+  return try ownership.writers.withPermit(acquireReservedPermits(ownerships, index + 1, write))
+}
+
+export effect function writeUnderLease<T, E>(
+  table: RoomTable,
+  roomId: string,
+  lease: RoomHandlerLease,
+  write: T!E,
+): T!(E | ElizaError) {
+  const ownership = reserveWriteOwnership(table, roomId, lease)
+  if (!ownership) {
     throw leaseMismatch(roomId)
   }
-  return try ownership.writers.withPermit(write)
+  ownership.pendingWrites += 1
+  return try ensuring(
+    ownership.writers.withPermit(write),
+    sync(() => finishReservedWrite(ownership)),
+  )
 }
 
 export effect function writeUnderLeases<T>(
@@ -620,9 +682,31 @@ export effect function writeUnderLeases<T>(
   index: number,
   write: T!Foreign,
 ): T!(ElizaError | Foreign) {
-  const entry = entries[index]
-  if (!entry) return try write
-  return try writeUnderLease(table, entry[0], entry[1], writeUnderLeases(table, entries, index + 1, write))
+  const slice = index === 0 ? entries : entries.slice(index)
+  if (slice.length === 0) return try write
+  const reserved: LeaseOwnership[] = []
+  const seen = new Set<LeaseOwnership>()
+  for (const [roomId, lease] of slice) {
+    const ownership = reserveWriteOwnership(table, roomId, lease)
+    if (!ownership) {
+      throw leaseMismatch(roomId)
+    }
+    if (!seen.has(ownership)) {
+      seen.add(ownership)
+      reserved.push(ownership)
+    }
+  }
+  for (const ownership of reserved) {
+    ownership.pendingWrites += 1
+  }
+  return try ensuring(
+    acquireReservedPermits(reserved, 0, write),
+    sync(() => {
+      for (const ownership of reserved) {
+        finishReservedWrite(ownership)
+      }
+    }),
+  )
 }
 
 export function idleSignals(queue: RoomQueue | undefined): Deferred.Deferred<void>[] {
