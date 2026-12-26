@@ -5,7 +5,7 @@ import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import {
   type CloudSignIn, ListenerPlace, type ListenerPlugin, type MicrophoneGrant, ReadAloud, TranscriptPrivacyView, VoiceDevice, VoiceListener,
   VoiceRecorder, VoiceRoute, VoiceScreen, currentTranscriptPrivacy, keyNumber, listenerRunning, recordTranscriptConsent, redactStoredTranscript,
-  senseListener, shareRedactedWithMeeting, shareStoredTranscript, speakableText, spokenForm, storedVoice, takeCompleteSentences,
+  senseListener, shareRedactedWithMeeting, shareStoredTranscript, speakableText, speechFailureOf, spokenForm, storedVoice, takeCompleteSentences,
   transcriptPrivacy, voiceFollowers,
 } from "../src/index.vibe"
 
@@ -295,4 +295,23 @@ it.effect(`Manage transcript consent, redaction and grants on the client machine
       ["AudioVariant", "ConsentGranted", true, 3],
     ))
   }
+})
+
+it.effect(`Classify a speech timeout as a server failure the device can take over (spec/localInference/speechRoute.md, "A network route that fails before audio hands its turn to this device once and holds its key off the network")`, effect () => {
+  try Effect.try(() => assert.deepStrictEqual(
+    [
+      speechFailureOf(new DOMException("The operation timed out.", "TimeoutError")),
+      speechFailureOf({ code: " voice-http-503 " }),
+      speechFailureOf({ code: "NO-SPEECH" }),
+      speechFailureOf({ code: "voice-http-429", data: { retryAfterSeconds: "30" } }),
+      speechFailureOf(new DOMException("The operation was aborted.", "AbortError")),
+    ],
+    [
+      { tag: "ServerFailed" },
+      { tag: "ServerFailed" },
+      { tag: "NoSpeech" },
+      { tag: "RateLimited", retryAfterMs: 30000 },
+      undefined,
+    ],
+  ))
 })
