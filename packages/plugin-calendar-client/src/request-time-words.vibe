@@ -1,0 +1,15 @@
+// spec/calendar/readClock.md, "A stated clock time is refused only where the owner's words give another"; spec/calendar/readClock.md, "The owner's words are read for a free-time window only to note one they seem to give otherwise"
+
+// The word tables request-time reads are keyed by words the owner said: a
+// month or weekday name, a count word, a city before "time", a zone
+// abbreviation. Indexing one of those tables directly also answers for
+// words the table never held -- every inherited Object member name resolves
+// through the prototype chain instead of reading as unknown, so
+// "Constructor time" named a zone whose value was a function, not a zone
+// string. This reader answers only for a table's own entries, under the
+// exact word it arrived with: never trimmed, case-folded or cleaned into a
+// word it merely resembles, so an unknown word stays unknown and the
+// caller's existing fallback applies exactly as before.
+export function readTableWord<T>(table: Readonly<Record<string, T>>, key: string): T | undefined {
+  return Object.hasOwn(table, key) ? table[key] : undefined
+}
