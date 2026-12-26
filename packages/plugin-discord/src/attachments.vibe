@@ -266,14 +266,15 @@ export async function prepareDiscordOutboundAttachments(
   hasText: boolean,
   maxBytes = MAX_ATTACHMENT_BYTES,
 ): Promise<AttachmentPayload[]> {
-  if (!discordOutboundPayloadValid(hasText, attachments.length, attachments.length > 0 ? maxBytes : 0)) {
+  const snapshot = attachments.map((attachment) => ({ url: attachment.url, title: attachment.title }))
+  if (!discordOutboundPayloadValid(hasText, snapshot.length, snapshot.length > 0 ? maxBytes : 0)) {
     throw new ElizaError("Discord outbound payload violates text or attachment limits", {
       code: "DISCORD_INVALID_OUTBOUND_PAYLOAD",
-      context: { hasText, count: attachments.length, maxBytes },
+      context: { hasText, count: snapshot.length, maxBytes },
     })
   }
   const payloads: AttachmentPayload[] = []
-  for (const attachment of attachments) {
+  for (const attachment of snapshot) {
     const resolved = await resolveOutboundAttachmentBytes(attachment.url, { maxBytes })
     payloads.push({
       attachment: resolved.buffer,
