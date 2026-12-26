@@ -127,17 +127,20 @@ export function subtasksOf(value: unknown): ReminderSubtask[] | undefined {
   })
 }
 
+const folded = (value: string): string => value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
+
 function listNamed(snapshot: RemindersSnapshot, name: string | undefined): ReminderList | undefined {
-  const wanted = name?.toLowerCase()
-  return wanted === undefined ? undefined : snapshot.lists.find((list) => list.id.toLowerCase() === wanted || list.name.toLowerCase() === wanted)
+  const wanted = name === undefined ? undefined : folded(name)
+  return wanted === undefined ? undefined : snapshot.lists.find((list) => folded(list.id) === wanted || folded(list.name) === wanted)
 }
 
 function reminderNamed(snapshot: RemindersSnapshot, target: ReminderTarget): ReminderItem | undefined {
   const id = givenText(target.id)
   if (id !== undefined) return snapshot.items.find((item) => item.id === id)
-  const title = givenText(target.title)?.toLowerCase()
-  if (title === undefined) return undefined
-  return snapshot.items.find((item) => item.title.toLowerCase() === title) ?? snapshot.items.find((item) => item.title.toLowerCase().includes(title))
+  const given = givenText(target.title)
+  if (given === undefined) return undefined
+  const title = folded(given)
+  return snapshot.items.find((item) => folded(item.title) === title) ?? snapshot.items.find((item) => folded(item.title).includes(title))
 }
 
 export function overdue(item: ReminderItem, now: number, timeZone: string): boolean {
@@ -226,11 +229,12 @@ export effect function findReminders(book: Book, op: "list_reminders" | "query",
   const now = try book.store.now()
   const snapshot = try book.store.read()
   const view = asked.view.tag === "SomeView" ? views[asked.view.given] : "AllView"
-  const search = givenText(asked.query)?.toLowerCase()
+  const askedSearch = givenText(asked.query)
+  const search = askedSearch === undefined ? undefined : folded(askedSearch)
   const listName = givenText(asked.listName)
   const list = listNamed(snapshot, listName)
   const items = listName !== undefined && list === undefined ? [] : snapshot.items.filter((item) => (list === undefined || item.listId === list.id)
-    && (search === undefined || item.title.toLowerCase().includes(search) || item.notes.toLowerCase().includes(search))
+    && (search === undefined || folded(item.title).includes(search) || folded(item.notes).includes(search))
     && shownIn(view, item, now, book.timeZone))
   const lines = items.map((item) => `- ${item.title}${dueSummary(item, now, book.timeZone)}${item.flagged ? " [flagged]" : ""}${item.priority === "none" ? "" : ` [${item.priority}]`} (${item.id})`)
   return { text: lines.length === 0 ? "No matching reminders." : `Reminders:\n${lines.join("\n")}`, data: { op, items, lists: snapshot.lists, readOnlyOperation: true }, filed: [] }
@@ -331,9 +335,10 @@ export effect function changeReminder<R>(book: Book, target: ReminderTarget, cha
       return done(`Added subtask "${title}" to "${item.title}".`, try patchItem(book, item.id, { subtasks: [...item.subtasks, { id: newId("sub"), title, done: false }] }))
     }
     case "toggle_subtask": {
-      const title = givenText(change.subtaskTitle)?.toLowerCase()
-      if (title === undefined) return refused("Please specify a subtask to toggle.")
-      const chosen = item.subtasks.find((sub) => sub.title.toLowerCase() === title) ?? item.subtasks.find((sub) => sub.title.toLowerCase().includes(title))
+      const given = givenText(change.subtaskTitle)
+      if (given === undefined) return refused("Please specify a subtask to toggle.")
+      const title = folded(given)
+      const chosen = item.subtasks.find((sub) => folded(sub.title) === title) ?? item.subtasks.find((sub) => folded(sub.title).includes(title))
       if (chosen === undefined) return refused("No matching subtask found.")
       return done(`Updated subtask on "${item.title}".`, try patchItem(book, item.id, { subtasks: item.subtasks.map((sub) => sub === chosen ? { ...sub, done: !sub.done } : sub) }))
     }
