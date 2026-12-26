@@ -1,0 +1,153 @@
+// spec/agent/conversation/turns.md, "A Stop is confirmed only when its turn ends within five seconds, and is otherwise uncertain"; spec/agent/voice/session.md, "A turn taken back before its reply started is carried into the utterance in progress, and the next turn names the one it replaces"
+import { assert, it } from "@effect/vitest"
+
+module node {
+  import { randomUUID } from "node:crypto"
+  import { AgentRuntime, ModelType, conversationClientUserMemoryId, stringToUuid, type IDatabaseAdapter, type Memory, type UUID } from "@elizaos/core"
+  import { conversationRoutes } from "../src/conversation/turns.vibe"
+  import type { ConversationRecord, ConversationStore } from "../src/conversation/conversations.vibe"
+
+  export async function runTurnsAbortAndSupersedeTest() {
+    const agentId = randomUUID() as UUID
+    const userId = randomUUID() as UUID
+    const worldId = randomUUID() as UUID
+    const roomId = randomUUID() as UUID
+    const conv: ConversationRecord = { id: "conv-1", roomId, title: "Test", createdAt: 1, updatedAt: 1, seq: 1, publication: "Published" }
+
+    const memories = new Map<UUID, Memory>()
+    const deleted: UUID[] = []
+    let activeTurn = true
+    let registeredListeners = 0
+
+    const runtime = new AgentRuntime({ agentId, character: { name: "Eliza", bio: [] } })
+    runtime.registerDatabaseAdapter({
+      getRoomsByIds: async () => [],
+      getParticipantsForRooms: async () => [],
+      updateRoom: async () => undefined,
+      createLogs: async () => undefined,
+    } as unknown as IDatabaseAdapter)
+    runtime.registerModel(ModelType.TEXT_LARGE, async () => "ok", "fake", 10)
+    runtime.messageService = {
+      handleMessage: async (_rt: unknown, _msg: unknown, callback: (content: { text: string }) => Promise<Memory[]>) => {
+        const stored = await callback({ text: "hello" })
+        return { didRespond: true, responseContent: { text: "hello" }, responseMessages: stored, outcome: { status: "completed", effects: [] } }
+      },
+    } as unknown as AgentRuntime["messageService"]
+
+    runtime.getMemoryById = async (id: UUID) => memories.get(id) ?? null
+    runtime.getMemoriesByIds = async (ids: UUID[]) => ids.flatMap((id) => {
+      const m = memories.get(id)
+      return m === undefined ? [] : [m]
+    })
+    runtime.createMessageMemory = async (mem: Memory) => {
+      const id = (mem.id ?? randomUUID()) as UUID
+      memories.set(id, { ...mem, id })
+      return id
+    }
+    runtime.deleteMemory = async (id: UUID) => {
+      deleted.push(id)
+      memories.delete(id)
+    }
+
+    // Intercept turnControllers to reproduce lost-wakeup between hasActiveTurn() and onEvent()
+    const origOnEvent = runtime.turnControllers.onEvent.bind(runtime.turnControllers)
+    runtime.turnControllers.hasActiveTurn = (r: UUID) => r === roomId && activeTurn
+    runtime.turnControllers.abortTurn = () => true
+    runtime.turnControllers.onEvent = (listener) => {
+      registeredListeners += 1
+      // Simulate the turn finishing right as onEvent is registered (lost-wakeup race!)
+      activeTurn = false
+      const off = origOnEvent(listener)
+      return () => {
+        registeredListeners -= 1
+        off()
+      }
+    }
+
+    const store: ConversationStore = {
+      list: async () => [conv],
+      find: async (id) => id === conv.id ? conv : undefined,
+      findPending: async () => undefined,
+      findByRoom: async (r) => r === roomId ? conv : undefined,
+      create: async () => conv,
+      createPending: async () => conv,
+      publish: async () => conv,
+      touch: async () => undefined,
+    }
+
+    const routes = conversationRoutes(runtime, store, { user: userId, world: worldId }, "Eliza", () => undefined)
+    const abortRoute = routes.find((r) => r.path === "/api/turns/{room}/abort")!
+    const sendRoute = routes.find((r) => r.method === "POST" && r.path === "/api/conversations/{id}/messages")!
+
+    // 1. Abort must settle quickly (well under 5000ms) and unsubscribe its listener cleanly
+    const startMs = Date.now()
+    const abortRes = await abortRoute.handler({
+      parameters: new Map([["room", roomId]]),
+      query: new Map(),
+      headers: new Map(),
+      body: { reason: "test_stop" },
+      rawBodyBytes: 24,
+      signal: new AbortController().signal,
+    })
+    const abortElapsedMs = Date.now() - startMs
+    const abortBody = (abortRes instanceof Response ? await abortRes.json() : abortRes.body) as { outcome?: string }
+    const leakedListeners = registeredListeners
+
+    // 2. supersedeAbortedMessage must NOT delete a foreign-room reply sharing the reply UUID
+    const scope = JSON.stringify([agentId, userId, roomId])
+    const oldInputId = conversationClientUserMemoryId(scope, "old-key")
+    const oldReplyId = stringToUuid(`conversation-reply:${oldInputId}`)
+    memories.set(oldInputId, {
+      id: oldInputId,
+      entityId: userId,
+      agentId,
+      roomId,
+      worldId,
+      createdAt: 100,
+      content: {
+        text: "old",
+        source: "device",
+        chatIdempotency: { version: 1, scope, clientMessageId: "old-key", fingerprint: "fp-old" },
+      },
+    })
+    const otherRoomId = randomUUID() as UUID
+    memories.set(oldReplyId, {
+      id: oldReplyId,
+      entityId: agentId,
+      agentId,
+      roomId: otherRoomId,
+      worldId,
+      createdAt: 101,
+      content: { text: "other room", inReplyTo: oldInputId, failureKind: "aborted" },
+    })
+
+    await sendRoute.handler({
+      parameters: new Map([["id", conv.id]]),
+      query: new Map(),
+      headers: new Map(),
+      body: { text: "replacement", clientMessageId: "new-key", supersedes: "old-key" },
+      rawBodyBytes: 80,
+      signal: new AbortController().signal,
+    })
+
+    return {
+      abortOutcome: abortBody.outcome,
+      abortElapsedMs,
+      leakedListeners,
+      foreignReplyDeleted: deleted.includes(oldReplyId),
+      foreignReplyPreserved: memories.has(oldReplyId),
+    }
+  }
+}
+import { runTurnsAbortAndSupersedeTest } from node
+
+it.effect('POST /api/turns/{room}/abort avoids waitForIdle lost-wakeup/listener leak and supersedeAbortedMessage refuses cross-room reply deletion (spec/agent/conversation/turns.md, "A Stop is confirmed only when its turn ends within five seconds, and is otherwise uncertain")', effect () => {
+  const res = try Effect.promise(() => runTurnsAbortAndSupersedeTest())
+  try Effect.try(() => {
+    assert.strictEqual(res.abortOutcome, "stopped")
+    assert.isBelow(res.abortElapsedMs, 1000)
+    assert.strictEqual(res.leakedListeners, 0)
+    assert.isFalse(res.foreignReplyDeleted)
+    assert.isTrue(res.foreignReplyPreserved)
+  })
+})

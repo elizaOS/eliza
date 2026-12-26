@@ -450,14 +450,17 @@ module node {
       async function supersedeAbortedMessage(): Promise<void> {
         if (supersedes === undefined || busy) return
         const supersededId = normalizeChatIdempotencyKey(supersedes)
-        if (supersededId === null) return
+        if (supersededId === null || supersededId === id) return
         const supersededInputId = conversationClientUserMemoryId(scope, supersededId)
         const saved = await runtime.getMemoryById(supersededInputId)
         if (saved === null) return
         const expected = readDurableConversationChatMarker(saved.content.chatIdempotency)
         if (saved.roomId !== roomId || saved.entityId !== owner.user || expected?.scope !== scope || expected.clientMessageId !== supersededId) return
         const reply = await runtime.getMemoryById(stringToUuid(`conversation-reply:${supersededInputId}`))
-        if (reply !== null && storedFailure(reply.content)?.kind !== "aborted") return
+        if (reply !== null) {
+          if (reply.roomId !== roomId || reply.entityId !== runtime.agentId || reply.content.inReplyTo !== supersededInputId) return
+          if (storedFailure(reply.content)?.kind !== "aborted") return
+        }
         await runtime.deleteMemory(supersededInputId)
         if (reply !== null && reply.id !== undefined) await runtime.deleteMemory(reply.id)
       }
@@ -564,15 +567,25 @@ module node {
     const activeWork = (roomId: UUID) =>
       runtime.roomHandlerQueue.pendingFor(roomId) > 0 || runtime.turnControllers.hasActiveTurn(roomId)
 
-    async function waitForIdle(roomId: UUID) {
-      while (activeWork(roomId)) {
+    async function waitForIdle(roomId: UUID, stopSignal: AbortSignal) {
+      while (!stopSignal.aborted && activeWork(roomId)) {
         if (runtime.roomHandlerQueue.pendingFor(roomId) > 0) await runtime.roomHandlerQueue.quiesce(roomId)
         else await new Promise<void>((resolve) => {
-          const off = runtime.turnControllers.onEvent((event) => {
-            if (event.roomId !== roomId || event.type === "started" || event.type === "aborted") return
-            off()
+          let settled = false
+          let off: (() => void) | undefined
+          const finish = () => {
+            if (settled) return
+            settled = true
+            stopSignal.removeEventListener("abort", finish)
+            off?.()
             resolve()
+          }
+          stopSignal.addEventListener("abort", finish, { once: true })
+          off = runtime.turnControllers.onEvent((event) => {
+            if (event.roomId !== roomId || event.type === "started" || event.type === "aborted") return
+            finish()
           })
+          if (stopSignal.aborted || !runtime.turnControllers.hasActiveTurn(roomId)) finish()
         })
       }
     }
@@ -585,13 +598,17 @@ module node {
         okay({ aborted: outcome !== "nothingRunning", roomId, reason, outcome })
       if (running === undefined && !activeWork(roomId)) return result("nothingRunning")
       const requestedAt = Date.now()
+      const idleAbort = new AbortController()
       const released = running === undefined
-        ? waitForIdle(roomId)
+        ? waitForIdle(roomId, idleAbort.signal)
         : running.result.then(() => undefined, () => undefined)
       running?.interrupt.abort({ _tag: "StopRequested", reason })
       runtime.turnControllers.abortTurn(roomId, reason)
       const completion = Effect.runPromise(Effect.timeoutOption(Effect.promise(() => released), stopConfirmMs))
-        .then((ended) => result(ended._tag === "Some" && stopWindowOpen({ tag: "Stopping", requestedAt }, Date.now()) ? "stopped" : "uncertain"))
+        .then((ended) => {
+          idleAbort.abort()
+          return result(ended._tag === "Some" && stopWindowOpen({ tag: "Stopping", requestedAt }, Date.now()) ? "stopped" : "uncertain")
+        })
       stopping.set(roomId, completion)
       try {
         return await completion
