@@ -1,0 +1,27 @@
+// spec/goals/index.md, "Story: Review my goals and check-in history"; spec/goals/index.md, "Only the owner's goals are returned in the selected status group"; spec/goals/index.md, "A goal's history is scoped to the exact owner and goal identifier"
+import { assert, it } from "@effect/vitest"
+import { goalRouteOwnerId, goalRouteOwnerText } from "../src/routes.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(goalRouteOwnerText("\u200b"), undefined)
+  assert.strictEqual(goalRouteOwnerText("\u2800"), undefined)
+  assert.strictEqual(goalRouteOwnerText("\uFFFC"), undefined)
+  assert.strictEqual(goalRouteOwnerText("\u{16FE4}"), undefined)
+  assert.strictEqual(goalRouteOwnerText("\u11A7"), undefined)
+  assert.strictEqual(goalRouteOwnerText("\u11FF"), undefined)
+  assert.strictEqual(goalRouteOwnerText("\u0301"), undefined)
+  assert.strictEqual(goalRouteOwnerText("\uFFFF"), undefined)
+  assert.strictEqual(goalRouteOwnerText("\uD800"), undefined)
+  assert.strictEqual(goalRouteOwnerText("\uE000"), undefined)
+  assert.strictEqual(goalRouteOwnerText("\u0378"), undefined)
+  assert.strictEqual(goalRouteOwnerText("e\u0301"), "e\u0301")
+  assert.strictEqual(goalRouteOwnerText("report\u200b"), "report")
+  assert.strictEqual(goalRouteOwnerText("Ana \u0301"), "Ana")
+})
+
+it("serve no goal routes for a blank-rendering owner id", () => {
+  assert.strictEqual(goalRouteOwnerId("owner-1"), "owner-1")
+  assert.strictEqual(goalRouteOwnerId("\u200b"), undefined)
+  assert.strictEqual(goalRouteOwnerId("owner\u200b-1"), undefined)
+  assert.strictEqual(goalRouteOwnerId("owner-1 \u0301"), undefined)
+})
