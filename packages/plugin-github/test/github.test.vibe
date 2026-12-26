@@ -261,6 +261,20 @@ describe(`Review the exact GitHub operation before it changes a repository (spec
     }))
   })
 
+  it.effect(`An assignee no GitHub login can spell is refused before confirmation (spec/github/index.md, "Each GitHub mutation requires the fields appropriate to its operation")`, () => effect {
+    const api = try Effect.try(() => githubApi({}))
+    const runtime = try ownerRuntime()
+    const assignment = { parameters: { action: "issue_assign", repo: "octo/projects", number: 42, assignees: ["alice", "not a login"] } }
+    const assignResult = try run(runtime, turn("00000000-0000-4000-8000-000000000034", "assign Alice and a display name to issue 42"), assignment, api.layer)
+    const creation = { parameters: { action: "issue_create", repo: "octo/projects", title: "Track release", assignees: ["@alice"] } }
+    const createResult = try run(runtime, turn("00000000-0000-4000-8000-000000000035", "open release issue for @alice"), creation, api.layer)
+    try Effect.try(() => assert.deepStrictEqual({ assign: outcome(assignResult), create: outcome(createResult), sends: api.sent.length }, {
+      assign: { success: false, text: "Name each GitHub assignee by a login GitHub can hold." },
+      create: { success: false, text: "Name each GitHub assignee by a login GitHub can hold." },
+      sends: 0,
+    }))
+  })
+
   it.effect(`Labeling and issue creation report only labels and assignees omitted from GitHub's case-normalized receipt (spec/github/index.md, "A GitHub completion applies only to the dispatched request and uses the provider's receipt")`, () => effect {
     const requestedLabels = ["BUG", "security"]
     const api = try Effect.try(() => githubApi({
