@@ -1,0 +1,126 @@
+// spec/agent/deviceActions/index.md, "Only the exact binding decides an open offer before its deadline"; spec/agent/deviceActions/index.md, "An unclaimed offer retires at its deadline or at the end of its turn"
+module node {
+  import { randomUUID } from "node:crypto"
+  import { Effect } from "effect"
+  import { hashStableJson, type UUID } from "@elizaos/core"
+  import { capabilitiesHeader, negotiation, validate } from "@elizaos/agent"
+  import { deviceOwner, enrolledAs } from "../src/device-actions/device-owner.auth.vibe"
+  import { enrollmentId } from "../src/device-actions/enrollment.vibe"
+  import { devicePayload, proposalReviewRoutes } from "../src/device-actions/proposal-review.vibe"
+  import { changeEnrollment, enrollment, offerRequest } from "../src/device-actions/store.vibe"
+  import { openDeviceStorage } from "../src/storage/index.vibe"
+  import { scratchDirectory } from "./support/scratch.ts"
+
+  export async function runProposalReviewHardeningChecks() {
+    const dir = await scratchDirectory("proposal-review-hardening")
+    const { adapter, agentId } = await openDeviceStorage({ stateDirectory: dir.file("memory"), persistMemory: false, account: null, embeddingDimensions: 0 })
+    try {
+      const unauthRoutes = proposalReviewRoutes(adapter, () => Effect.succeed(undefined), "agenda-and-workflow")
+      const callRoute = async (routes: ReturnType<typeof proposalReviewRoutes>, method: string, path: string, id: string, body: unknown, headers: Record<string, string> = {}) => {
+        const found = routes.find((r) => r.method === method && r.path === path)
+        if (found === undefined) throw new Error(`Missing route ${method} ${path}`)
+        const res = await found.handler({
+          parameters: new Map(id === "" ? [] : [["id", id]]),
+          query: new Map(),
+          headers: new Map(Object.entries(headers)),
+          body,
+          signal: new AbortController().signal,
+        })
+        if (res instanceof Response) throw new Error("Unexpected streamed response")
+        return res
+      }
+
+      // 1. Unauthenticated callers with malformed bodies on all 4 POST routes must get 401 device_unauthorized (not 400 invalid_*)
+      const unauthStatuses = await Promise.all([
+        callRoute(unauthRoutes, "POST", "/api/client-devices/proposals/{id}/decision", "p1", { bad: true }),
+        callRoute(unauthRoutes, "POST", "/api/client-devices/proposals/{id}/claim", "p1", { bad: true }),
+        callRoute(unauthRoutes, "POST", "/api/client-devices/proposals/{id}/receipt", "p1", { bad: true }),
+        callRoute(unauthRoutes, "POST", "/api/client-devices/proposals/{id}/reconciliation", "p1", { bad: true }),
+      ])
+
+      // 2. Enroll device and offer a short-lived proposal; approve before deadline, let it lapse, then replay approve
+      const capabilities = ["screen.control.v1"]
+      const owner = deviceOwner(agentId, "owner-actor")
+      await Effect.runPromise(changeEnrollment(adapter, {
+        type: "registerDevice", keyHash: "key-hash-1", capabilities, workflowProtocol: 1,
+      }, owner))
+
+      const state = await Effect.runPromise(enrollment(adapter))
+      if (state.enrollment.tag !== "Enrolled") throw new Error("Expected enrolled state")
+      const by = enrolledAs(state.enrollment)
+      const authRoutes = proposalReviewRoutes(adapter, () => Effect.succeed(by), "agenda-and-workflow")
+
+      // Authenticated caller with malformed body still gets 400 invalid_decision
+      const authMalformed = await callRoute(authRoutes, "POST", "/api/client-devices/proposals/{id}/decision", "p1", { bad: true })
+
+      const operation = { type: "screen_press" as const, label: "Continue" }
+      const checked = validate(operation, negotiation(true, capabilities.join(",")), "NoBinding")
+      if (checked === undefined) throw new Error("Expected valid screen_press operation")
+      const proposalId = randomUUID() as UUID
+      const expiresAt = Date.now() + 120
+      const payload = devicePayload({ operation: checked.operation }, by, enrollmentId(state), "")
+      const digest = hashStableJson({ id: proposalId, subjectUserId: by.actorId, payload, expiresAt: new Date(expiresAt).toISOString() })
+
+      await Effect.runPromise(offerRequest(adapter, {
+        type: "offer", proposalId, digest, capability: "screen.control.v1", expiresAt, readBack: false,
+        origin: { requestId: "req-1", conversationId: "", inReplyTo: "" },
+      }, by, { operation: checked.operation, binding: "NoBinding", boundProfile: { tag: "NoRevisionRead" }, need: checked.need }))
+
+      const capHeader = { [capabilitiesHeader]: capabilities.join(",") }
+      const approved = await callRoute(authRoutes, "POST", "/api/client-devices/proposals/{id}/decision", proposalId, { digest, decision: "approve" }, capHeader)
+
+      // Wait past deadline so canExpire(state) === true while DB row is still Approved
+      await new Promise((resolve) => setTimeout(resolve, 180))
+
+      // Replaying approve on a lapsed Approved proposal must report observed state "expired" (not "approved")
+      const replayedApprove = await callRoute(authRoutes, "POST", "/api/client-devices/proposals/{id}/decision", proposalId, { digest, decision: "approve" }, capHeader)
+      const replayedProposal = (replayedApprove.body as { proposal?: { state?: string; resolvedBy?: string } }).proposal
+
+      // Rejecting a lapsed Approved proposal remains permitted (sometimesLapsedApprovalCanBeDeclined)
+      const lateReject = await callRoute(authRoutes, "POST", "/api/client-devices/proposals/{id}/decision", proposalId, { digest, decision: "reject" }, capHeader)
+      const lateRejectState = (lateReject.body as { proposal?: { state?: string } }).proposal?.state
+
+      const listed = await callRoute(authRoutes, "GET", "/api/client-devices/proposals", "", undefined, capHeader)
+      const listedState = ((listed.body as { proposals: readonly { id: string; state: string }[] }).proposals.find((p) => p.id === proposalId))?.state
+
+      return {
+        unauthStatuses: unauthStatuses.map((r) => ({ status: r.status, error: (r.body as { error?: string }).error })),
+        authMalformed: { status: authMalformed.status, error: (authMalformed.body as { error?: string }).error },
+        initialApproveState: (approved.body as { proposal?: { state?: string } }).proposal?.state,
+        listedState,
+        replayedApproveStatus: replayedApprove.status,
+        replayedApproveState: replayedProposal?.state,
+        replayedApproveHasResolvedBy: replayedProposal?.resolvedBy !== undefined,
+        lateRejectStatus: lateReject.status,
+        lateRejectState,
+      }
+    } finally {
+      await adapter.close()
+      await dir.remove()
+    }
+  }
+}
+
+import { runProposalReviewHardeningChecks } from node
+import { assert, it } from "@effect/vitest"
+import { host } from "./support/kernel.vibe"
+
+it.effect('Proposal review routes authenticate before validating body and report observed expired phase on replayed lapsed approval (spec/agent/deviceActions/index.md, "Only the exact binding decides an open offer before its deadline"; spec/agent/deviceActions/index.md, "An unclaimed offer retires at its deadline or at the end of its turn")', effect () => {
+  const result = try host("proposal review hardening", () => runProposalReviewHardeningChecks())
+  try Effect.try(() => {
+    assert.deepStrictEqual(result.unauthStatuses, [
+      { status: 401, error: "device_unauthorized" },
+      { status: 401, error: "device_unauthorized" },
+      { status: 401, error: "device_unauthorized" },
+      { status: 401, error: "device_unauthorized" },
+    ])
+    assert.deepStrictEqual(result.authMalformed, { status: 400, error: "invalid_decision" })
+    assert.strictEqual(result.initialApproveState, "approved")
+    assert.strictEqual(result.replayedApproveStatus, 200)
+    assert.strictEqual(result.replayedApproveState, "expired")
+    assert.strictEqual(result.replayedApproveHasResolvedBy, false)
+    assert.strictEqual(result.lateRejectStatus, 200)
+    assert.strictEqual(result.lateRejectState, "rejected")
+    assert.strictEqual(result.listedState, "rejected")
+  })
+}, 60_000)
