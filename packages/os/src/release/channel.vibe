@@ -67,7 +67,7 @@ module node {
       if (urlProblems.length > 0) throw new Error(urlProblems.join("; "))
       const res = await requestOnce(currentUrl, { range: options.range, timeoutMs })
       if (res.status >= 300 && res.status < 400 && typeof res.headers.location === "string") {
-        res.stream.resume()
+        res.stream.destroy()
         if (redirects === MAX_REDIRECTS) throw new Error("Too many redirects")
         currentUrl = new URL(res.headers.location, currentUrl).toString()
         continue
