@@ -1,0 +1,113 @@
+// spec/knowledge/index.md, "Story: Track each document through ingestion, indexing, pinning, sharing, and removal"
+import { assert, describe, it } from "@effect/vitest"
+import { KnowledgeService } from "../src/service.vibe"
+import { chunkText } from "../src/retrieval.vibe"
+
+function harness() {
+  const rows = new Map<string, unknown>()
+  const service = new KnowledgeService(undefined, {
+    getCache: async <T,>(key: string) => rows.get(key) as T | undefined,
+    setCache: async <T,>(key: string, value: T) => {
+      rows.set(key, value)
+      return true
+    },
+  })
+  return { rows, service }
+}
+
+describe("Document identity (spec/knowledge/index.md, \"Story: Track each document through ingestion, indexing, pinning, sharing, and removal\")", () => {
+  it.effect("Refuses a raw ingest event naming a different document than its key", () => effect {
+    const { service } = harness()
+    const refused = try exit(service.dispatchRawEvent("doc-key", {
+      type: "ingest",
+      docId: "doc-real",
+      ownerId: "owner-1",
+      scope: "OwnerDocument",
+      audience: [],
+      title: "Notes",
+    }))
+    const listed = try service.listDocumentsEffect("owner-1", false)
+    try Effect.try(() => {
+      assert.strictEqual(Exit.isFailure(refused), true)
+      assert.strictEqual(listed.length, 0)
+    })
+    try service.dispatchRawEvent("doc-real", {
+      type: "ingest",
+      docId: "doc-real",
+      ownerId: "owner-1",
+      scope: "OwnerDocument",
+      audience: [],
+      title: "Notes",
+    })
+    const after = try service.listDocumentsEffect("owner-1", false)
+    try Effect.try(() => assert.deepStrictEqual(after.map((doc) => doc.docId), ["doc-real"]))
+  })
+
+  it.effect("Completes an index only with the document's own distinct chunks", () => effect {
+    const { service } = harness()
+    try service.ingestDocumentEffect({
+      docId: "doc-a",
+      ownerId: "owner-1",
+      title: "Alpha",
+      content: "alpha consensus notes",
+      autoIndex: false,
+    })
+    const foreign = try exit(service.completeDocumentIndexEffect("doc-a", chunkText("doc-b", "alpha consensus notes")))
+    const own = chunkText("doc-a", "alpha consensus notes")
+    const duplicate = try exit(service.completeDocumentIndexEffect("doc-a", [...own, ...own]))
+    const misnumbered = try exit(service.completeDocumentIndexEffect("doc-a", own.map((chunk) => ({ ...chunk, index: -1 }))))
+    const gapped = try exit(service.completeDocumentIndexEffect("doc-a", [
+      own[0],
+      { ...own[0], chunkId: `${own[0].chunkId}-gap`, index: 2 },
+    ]))
+    const lone = try exit(service.completeDocumentIndexEffect("doc-a", own.map((chunk) => ({ ...chunk, index: 5 }))))
+    const empty = try exit(service.completeDocumentIndexEffect("doc-a", []))
+    const stillIndexing = try service.readDocumentEffect("owner-1", "doc-a")
+    try Effect.try(() => {
+      assert.strictEqual(Exit.isFailure(foreign), true)
+      assert.strictEqual(Exit.isFailure(duplicate), true)
+      assert.strictEqual(Exit.isFailure(misnumbered), true)
+      assert.strictEqual(Exit.isFailure(gapped), true)
+      assert.strictEqual(Exit.isFailure(lone), true)
+      assert.strictEqual(Exit.isFailure(empty), true)
+      assert.strictEqual(stillIndexing?.doc.documentState, "IndexingDocument")
+    })
+    const completed = try service.completeDocumentIndexEffect("doc-a", [
+      { ...own[0], chunkId: `${own[0].chunkId}-second`, index: 1 },
+      own[0],
+    ])
+    try Effect.try(() => assert.strictEqual(completed.doc.documentState, "ReadyDocument"))
+  })
+
+  it.effect("Lists a document once however often the stored index names it", () => effect {
+    const { rows, service } = harness()
+    try service.ingestDocumentEffect({
+      docId: "doc-a",
+      ownerId: "owner-1",
+      title: "Alpha",
+      content: "alpha consensus notes",
+    })
+    rows.set("knowledge:documents:index", { ids: ["doc-a", "doc-a", "doc-a"] })
+    const listed = try service.listDocumentsEffect("owner-1", false)
+    const hits = try service.searchDocumentsEffect("owner-1", "consensus")
+    try Effect.try(() => {
+      assert.strictEqual(listed.length, 1)
+      assert.strictEqual(hits.length, 1)
+    })
+  })
+
+  it.effect("Refuses a stored lifecycle naming a different document than its key", () => effect {
+    const { rows, service } = harness()
+    try service.ingestDocumentEffect({
+      docId: "doc-a",
+      ownerId: "owner-1",
+      title: "Alpha",
+      content: "alpha consensus notes",
+      autoIndex: false,
+    })
+    const stored = rows.get("knowledge:lifecycle:doc-a") as { doc: object }
+    rows.set("knowledge:lifecycle:doc-a", { ...stored, doc: { ...stored.doc, docId: "doc-other" } })
+    const refused = try exit(service.readDocumentEffect("owner-1", "doc-a"))
+    try Effect.try(() => assert.strictEqual(Exit.isFailure(refused), true))
+  })
+})
