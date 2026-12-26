@@ -73,10 +73,16 @@ export function defineEvaluator<B extends EvaluatorBound, P = unknown>(
       name: instance.name,
       process: async (context): Promise<ActionResult | undefined> => {
         const value: unknown = context.output
-        const tag = typeof value === "string" ? value : String(Reflect.get(value as object, "tag"))
+        const tag = typeof value === "string"
+          ? value
+          : value !== null && (typeof value === "object" || typeof value === "function")
+            ? String(Reflect.get(value as object, "tag"))
+            : ""
         const variant = variants.find((v) => v.tag === tag)
         if (variant === undefined) return undefined
-        const done = await arms[tag](value, context)
+        const arm = arms[tag]
+        if (arm === undefined) return undefined
+        const done = await arm(value, context)
         if (done === undefined) return undefined
         const { filed, committed, resourceId = instance.name, resourceVersion, ...result }: typeof done & { readonly resourceId?: string; readonly resourceVersion?: string } = done
         const effectReceipts = receiptsOf(instance, variant, filed, resourceId, resourceVersion, committed)
