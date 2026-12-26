@@ -1,0 +1,48 @@
+// spec/browser/paymentControl.md, "Story: Distinguish a control that may pay from entry, navigation and other sends"; spec/browser/paymentControl.md, "Opt-in boxes that are ticked or unclear are named, never called clear"
+import { assert, it } from "@effect/vitest"
+import { extractPaymentEvidence } from "../src/payment-control.vibe"
+import { paymentControlWords, readPaymentControlWord } from "../src/payment-words.vibe"
+
+it("reads every shipped element word however it is cased or padded", () => {
+  assert.deepStrictEqual(paymentControlWords, [
+    "a", "button", "input", "select", "textarea",
+    "submit", "image", "reset", "radio", "checkbox",
+    "link", "switch",
+  ])
+  for (const word of paymentControlWords) {
+    assert.strictEqual(readPaymentControlWord(word), word)
+    assert.strictEqual(readPaymentControlWord(` ${word.toUpperCase()} `), word)
+    assert.strictEqual(readPaymentControlWord(`\t${word}\n`), word)
+  }
+  assert.strictEqual(readPaymentControlWord(""), "")
+  assert.strictEqual(readPaymentControlWord("  "), "")
+})
+
+it("names nothing for unknown, prototype, non-string or invisible-char words", () => {
+  for (const value of ["div", "text", "menu", "submits", "check-box", "constructor", "toString", "__proto__", "submit\u200b", "\ufeffsubmit", "check\u00adbox", undefined, null, 42, true, ["submit"]]) {
+    assert.strictEqual(readPaymentControlWord(value), undefined)
+  }
+})
+
+it("gives padded shipped words the evidence their exact spelling already gave", () => {
+  const submit = extractPaymentEvidence({ ref: "pay", tag: " INPUT ", type: " Submit ", formIndex: 0 }, [], "")
+  assert.strictEqual(submit.fieldElement, false)
+  assert.strictEqual(submit.sendsForm, true)
+  assert.strictEqual(extractPaymentEvidence({ ref: "note", tag: " TextArea " }, [], "").fieldElement, true)
+  assert.strictEqual(extractPaymentEvidence({ ref: "go", tag: "div", role: " Link " }, [], "").linkElement, true)
+  assert.strictEqual(extractPaymentEvidence({ ref: "send", tag: " Button ", type: " ", formIndex: 0 }, [], "").sendsForm, true)
+  const selection = extractPaymentEvidence(
+    { ref: "pay", tag: "button", type: "submit", formIndex: 0 },
+    [{ ref: "opt", tag: " INPUT ", type: " Checkbox ", formIndex: 0 }],
+    "",
+  )
+  assert.strictEqual(selection.allSelectionFields, true)
+})
+
+it("keeps unknown and invisible-carrying words behaving as before", () => {
+  assert.strictEqual(extractPaymentEvidence({ ref: "name", tag: "input", type: "text" }, [], "").fieldElement, true)
+  const invisibleSubmit = extractPaymentEvidence({ ref: "pay", tag: "input", type: "submit\u200b", formIndex: 0 }, [], "")
+  assert.strictEqual(invisibleSubmit.fieldElement, true)
+  assert.strictEqual(invisibleSubmit.sendsForm, false)
+  assert.strictEqual(extractPaymentEvidence({ ref: "box", tag: "div", role: "menu" }, [], "").linkElement, false)
+})
