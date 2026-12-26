@@ -312,3 +312,11 @@ it.live("Ask about a page even when it cannot be read privately: the public page
   const refused = try promise(() => outcome(() => readPublicPageSource("https://example.test/sign-in", new AbortController().signal)))
   assert.deepStrictEqual(["failed" in stopped, refused], [true, { ok: { blocked: true } }])
 })
+
+it.live("Ask about a page even when it cannot be read privately: a public page is read in the charset it declares (spec/os/browser/tabHost/reading.md, \"Story: Ask about a page even when it cannot be read privately\")", () => effect {
+  const body = new Uint8Array([...new TextEncoder().encode("Caf"), 0xe9, ...new TextEncoder().encode(" garden notes")])
+  const fetched = try promise(() => outcome(() => readPublicPageSource("https://example.test/cafe", new AbortController().signal, {
+    fetch: async () => new Response(body, { headers: { "content-type": "text/plain; charset=iso-8859-1" } }),
+  })))
+  assert.deepStrictEqual(fetched, { ok: { text: "Café garden notes", truncated: false } })
+})
