@@ -1,0 +1,31 @@
+// spec/os/android/deferredDeletion.md, "Story: Keep one winner between Undo and the provider"; spec/os/android/deferredDeletion.md, "Story: Respect the owner when the session changes"
+import { assert, it } from "@effect/vitest"
+import { createActionJournalClient } from "../../src/bridges/action-journal.vibe"
+import { MalformedReply } from "../../src/bridges/bridge.vibe"
+import type { ActionJournalPlugin } from "../../src/bridges/definitions/action-journal.ts"
+
+effect function failure(call: () => Promise<unknown>) {
+  const { cause } = try flip(tryPromise(() => call()))
+  return cause
+}
+
+it.live('a journal reply naming another scope, proposal, or operation is refused, not handed over (spec/os/android/deferredDeletion.md, "Story: Respect the owner when the session changes")', () => effect {
+  const scope = "a".repeat(64)
+  const hash = "b".repeat(64)
+  const foreign = { scope, proposalId: "proposal-2", operationId: "op-1", operationHash: hash, record: {}, createdAt: 1, phase: "reserved" }
+  const plugin = {
+    reserve: async () => ({ created: true, entry: foreign }),
+    markApplying: async () => ({ entry: foreign }),
+    finish: async () => ({ entry: foreign }),
+    get: async () => ({ entry: { ...foreign, proposalId: "proposal-1", scope: "c".repeat(64) } }),
+    list: async () => ({ entries: [{ ...foreign, scope: "c".repeat(64) }] }),
+    pending: async () => ({ pending: [] }),
+    undo: async () => ({ phase: "deleted" }),
+    dismiss: async () => ({ status: "acknowledged" }),
+  } as unknown as ActionJournalPlugin
+  const journal = createActionJournalClient(plugin)
+  const target = { scope, proposalId: "proposal-1" }
+  assert.instanceOf(try failure(() => journal.reserve({ ...target, operationId: "op-1", operationHash: hash, record: {} })), MalformedReply)
+  assert.instanceOf(try failure(() => journal.get(target)), MalformedReply)
+  assert.instanceOf(try failure(() => journal.list(scope)), MalformedReply)
+})
