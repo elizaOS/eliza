@@ -387,12 +387,16 @@ it.live("Save or remove only the contact I reviewed, check a lost answer with an
   const gone = try promise(() => book.remove({ ...checked, id: "9" as ContactId }))
   phone.writable = false
   const unwritable = try refusal(() => book.createContact({ displayName: "Dorothy Vaughan", phoneNumbers: [], emailAddresses: [] }))
+  phone.writable = true
+  const rechecked = try promise(() => book.get("1" as ContactId, "ExplicitRead"))
+  phone.saveReply = { status: "saved", id: "2", version: versionOf("2", 9) }
+  const mismatched = try promise(() => book.updateContact(rechecked, draft))
 
   try Effect.try(() => assert.deepStrictEqual(
     {
       readOnly, advertised, unopened, empty, badNumber, created, updated, stale, afterStale: { gate: afterStale.gate, lastWrite: afterStale.lastWrite }, badVersion, handoffs,
       lost, afterLost: { gate: afterLost.gate, lastWrite: afterLost.lastWrite }, blocked, afterAutomatic, afterClose, stillBlocked,
-      checked: checked.notes ?? null, afterExplicit, removed, afterRemove, listedWhileQueued, journalUnreadable, kept, listedAfterUndo, changed, gone, unwritable, saves: phone.saves, handoffLog: phone.handoffs,
+      checked: checked.notes ?? null, afterExplicit, removed, afterRemove, listedWhileQueued, journalUnreadable, kept, listedAfterUndo, changed, gone, unwritable, mismatched, saves: phone.saves, handoffLog: phone.handoffs,
       left: phone.people.map((one) => one.displayName),
     },
     {
@@ -424,7 +428,8 @@ it.live("Save or remove only the contact I reviewed, check a lost answer with an
       changed: { status: "stale" },
       gone: { status: "not-found" },
       unwritable: "write refused WriteIdle PermissionRequired",
-      saves: 4,
+      mismatched: { status: "unknown" },
+      saves: 5,
       handoffLog: ["create", "edit 1"],
       left: ["Ada King", "Alan Turing", "Katherine Johnson", "Long Record", "Edsger Dijkstra", "Mary Jackson"],
     },
