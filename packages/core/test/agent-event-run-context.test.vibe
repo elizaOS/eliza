@@ -1,0 +1,29 @@
+// spec/core/events.md, "Each emission captures its payload and allocates the next run sequence"
+import { assert, it } from "@effect/vitest"
+import { AgentEventService } from "../src/services/agent-event.vibe"
+
+it("clears run-context fields named by a patch and hands out a copy", () => {
+  const service = new AgentEventService()
+  service.registerRunContext("run-1", {
+    sessionKey: "session-1",
+    agentId: "agent-1",
+    roomId: "room-1",
+    verboseLevel: "verbose",
+    isHeartbeat: true,
+  })
+  service.registerRunContext("run-1", {
+    sessionKey: undefined,
+    agentId: "",
+    isHeartbeat: false,
+  })
+  const context = service.getRunContext("run-1")
+  assert.deepStrictEqual(context, {
+    sessionKey: undefined,
+    agentId: undefined,
+    roomId: "room-1",
+    verboseLevel: "verbose",
+    isHeartbeat: false,
+  })
+  if (context) context.roomId = "room-2"
+  assert.strictEqual(service.getRunContext("run-1")?.roomId, "room-1")
+})
