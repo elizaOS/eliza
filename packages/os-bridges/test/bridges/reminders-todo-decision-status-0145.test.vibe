@@ -1,0 +1,26 @@
+// spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"
+import { assert, it } from "@effect/vitest"
+import { remindersClient } from "../../src/bridges/reminders.vibe"
+import type { AndroidReminderTarget, AndroidRemindersPlugin } from "../../src/bridges/definitions/reminders.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+const target: AndroidReminderTarget = { sourceId: "s-1", sourceRevision: "sr-1", reminderId: "r-1", occurrenceId: "o-1", revision: "rev-1" }
+
+it.live("no decided todo is handed over whose status is not the decision that was asked for", () => effect {
+  const replies: unknown[] = []
+  const plugin = {
+    todoDecision: async () => replies.shift(),
+  } as unknown as AndroidRemindersPlugin
+  const reminders = remindersClient({ plugin })
+
+  for (const [action, status] of [["done", "todo"], ["done", "cancelled"], ["reopen", "completed"], ["reopen", "cancelled"], ["cancel", "todo"], ["cancel", "completed"]] as const) {
+    replies.push({ id: "r-1", status, target })
+    assert.strictEqual(try promise(() => failureOf(reminders.todoDecision({ target, action }))), "MalformedReply")
+  }
+
+  for (const [action, status] of [["done", "completed"], ["reopen", "todo"], ["cancel", "cancelled"]] as const) {
+    replies.push({ id: "r-1", status, target })
+    assert.deepStrictEqual(try promise(() => reminders.todoDecision({ target, action })), { id: "r-1", status, target })
+  }
+})
