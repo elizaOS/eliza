@@ -328,7 +328,10 @@ export const PeerProfileWire = Schema.Struct({
   membersOffset: Schema.optionalKey(Count),
   nextMembersOffset: Schema.optionalKey(Count),
   canViewMembers: Schema.optionalKey(Schema.Boolean),
-})
+}).check(Schema.makeFilter((profile) =>
+  profile.nextMembersOffset === undefined
+  || (profile.membersOffset !== undefined && profile.nextMembersOffset > profile.membersOffset),
+))
 
 export const MeProfileWire = Schema.Struct({
   user: PersonWire,

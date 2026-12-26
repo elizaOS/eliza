@@ -1,0 +1,15 @@
+// spec/telegram/chats.md, "Story: Browse and search my Telegram chats"
+import { assert, it } from "@effect/vitest"
+import { PeerProfileWire } from "../src/wire.schema.vibe"
+
+it("no Telegram profile members are paged from a next offset that does not advance", () => {
+  const profile = { chat: "chat:42", kind: "GroupChat", title: "Crew" }
+  const decode = Schema.decodeUnknownOption(PeerProfileWire)
+  assert.isTrue(Option.isNone(decode({ ...profile, membersOffset: 0, nextMembersOffset: 0 })))
+  assert.isTrue(Option.isNone(decode({ ...profile, membersOffset: 50, nextMembersOffset: 50 })))
+  assert.isTrue(Option.isNone(decode({ ...profile, membersOffset: 50, nextMembersOffset: 40 })))
+  assert.isTrue(Option.isNone(decode({ ...profile, nextMembersOffset: 50 })))
+  assert.isTrue(Option.isSome(decode({ ...profile, membersOffset: 0, nextMembersOffset: 50 })))
+  assert.isTrue(Option.isSome(decode({ ...profile, membersOffset: 50 })))
+  assert.isTrue(Option.isSome(decode(profile)))
+})
