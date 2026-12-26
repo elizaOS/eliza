@@ -76,6 +76,8 @@ effect function withRoomDeliverySettlement<T>(
   deliver: () => Promise<T>,
 ) {
   if (!runtime.roomHandlerQueue?.ownsLease(roomId, lease)) throw leaseMismatch()
+  const quarantine = quarantineByRuntime.get(runtime)
+  if (quarantine) throw quarantinedDrainError(runtime, quarantine.reason)
   const rooms = indexed(deliveryByRuntimeRoom, runtime, () => new Map())
   if (rooms.has(roomId)) {
     throw new ElizaError("A delivery boundary already owns this room", {
@@ -240,6 +242,7 @@ export function quarantinePostDeliveryTasks(
 ): ElizaError {
   const quarantine = quarantineByRuntime.get(runtime) ?? { reason: POST_DELIVERY_QUARANTINE_REASON }
   quarantineByRuntime.set(runtime, quarantine)
+  runtime.roomHandlerQueue?.closeAdmissions(quarantine.reason)
   for (const entry of pendingByRuntime.get(runtime) ?? []) {
     if (!entry.controller.signal.aborted) entry.controller.abort(new Error(quarantine.reason))
   }
