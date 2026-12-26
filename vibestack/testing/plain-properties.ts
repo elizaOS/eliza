@@ -81,7 +81,7 @@ function wireValue(value: unknown): unknown {
   return out;
 }
 
-function deepEqual(a: unknown, b: unknown): boolean {
+export function deepEqual(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   if (typeof a !== typeof b || a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
   if (Array.isArray(a) || Array.isArray(b)) {
@@ -100,6 +100,15 @@ function deepEqual(a: unknown, b: unknown): boolean {
       if (!b.has(k) || !deepEqual(v, b.get(k))) return false;
     }
     return true;
+  }
+  if (ArrayBuffer.isView(a) || ArrayBuffer.isView(b)) {
+    // A typed array's own keys are just its indices, so the key comparison
+    // below would call a Uint8Array, an Int16Array and a plain {0: .., 1: ..}
+    // with the same numbers equal, and a DataView (no keys) equal to {}.
+    if (!ArrayBuffer.isView(a) || !ArrayBuffer.isView(b) || a.constructor !== b.constructor || a.byteLength !== b.byteLength) return false;
+    const bytesA = new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+    const bytesB = new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
+    return bytesA.every((byte, idx) => byte === bytesB[idx]);
   }
   const keysA = Object.keys(a).sort();
   const keysB = Object.keys(b).sort();
