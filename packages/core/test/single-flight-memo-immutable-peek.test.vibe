@@ -1,0 +1,52 @@
+import { describe, expect, it } from "@effect/vitest"
+import { SingleFlightMemo } from "../src/runtime/single-flight-memo.vibe"
+
+describe("SingleFlightMemo immutable peek snapshot", () => {
+  it("returns a frozen snapshot without internal timestamp so callers cannot replace cached promises or bypass TTL", async () => {
+    const memo = new SingleFlightMemo<number, string>(10_000, 4)
+    const original = Promise.resolve(1)
+    memo.put("k", "m1", original)
+
+    const peeked = memo.peek("k")
+    expect(peeked).not.toBeNull()
+    expect(Object.isFrozen(peeked)).toBe(true)
+    expect("at" in (peeked as Record<string, unknown>)).toBe(false)
+    expect(peeked?.meta).toBe("m1")
+    expect(peeked?.promise).toBe(original)
+
+    expect(() => {
+      ;(peeked as { promise: Promise<number> }).promise = Promise.resolve(2)
+    }).toThrow(TypeError)
+
+    const second = memo.peek("k")
+    expect(second?.promise).toBe(original)
+    expect(await second?.promise).toBe(1)
+  })
+
+  it("deeply clones and freezes object/array meta so neither callers nor peek readers can mutate cached metadata", () => {
+    const memo = new SingleFlightMemo<number, { count: number; nested: { tags: string[] } }>(10_000, 4)
+    const inputMeta = { count: 1, nested: { tags: ["a"] } }
+    memo.put("obj", inputMeta, Promise.resolve(42))
+
+    // Mutating caller's input after put must not affect cached entry.
+    inputMeta.count = 999
+    inputMeta.nested.tags.push("caller-mutated")
+
+    const peeked = memo.peek("obj")
+    expect(peeked).not.toBeNull()
+    expect(Object.isFrozen(peeked?.meta)).toBe(true)
+    expect(Object.isFrozen(peeked?.meta.nested)).toBe(true)
+    expect(Object.isFrozen(peeked?.meta.nested.tags)).toBe(true)
+    expect(peeked?.meta).toEqual({ count: 1, nested: { tags: ["a"] } })
+
+    expect(() => {
+      ;(peeked!.meta as { count: number }).count = 7
+    }).toThrow(TypeError)
+    expect(() => {
+      peeked!.meta.nested.tags.push("reader-mutated")
+    }).toThrow(TypeError)
+
+    const again = memo.peek("obj")
+    expect(again?.meta).toEqual({ count: 1, nested: { tags: ["a"] } })
+  })
+})
