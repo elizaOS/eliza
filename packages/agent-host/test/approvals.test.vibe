@@ -82,12 +82,14 @@ it.effect('An enqueued request is listed and resolved once with its listed revis
   const service = try queue(agent)
   try host("executor start", () => agent.agent.runtime.getServiceLoadPromise(calendarApprovalExecutorServiceType))
   try enqueue(service, [calendarRequest("lunch", later), calendarRequest("dentist", later)])
+  const impossible = try Effect.flip(host("request impossible", () => service.request(calendarRequest("impossible", "2027-02-30T00:00:00.000Z"))))
 
   const pending = try list(agent)
   const refused = try Effect.forEach(["?state=open", "?limit=0", "?limit=1.5", "?limit=-3"], (query) => list(agent, query))
   const capped = try list(agent, "?state=all&limit=900")
   try Effect.try(() => {
     assert.strictEqual(pending.status, 200)
+    assert.strictEqual(impossible.step, "request impossible")
     assert.deepStrictEqual(rowsOf(pending.body).map(({ id, state }) => [id, state]), [["dentist", "pending"], ["lunch", "pending"]])
     assert.match(String((pending.body as { ownerEntityId?: unknown }).ownerEntityId), /^[0-9a-f-]{36}$/)
     assert.deepStrictEqual(Object.keys(rowsOf(pending.body)[0] ?? {}).sort(),
