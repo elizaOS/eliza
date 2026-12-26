@@ -1,0 +1,21 @@
+ // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { extractAssistantReplyText } from "../src/utils/assistant-text.vibe"
+
+it("extractAssistantReplyText reads the response when the reply beside it shows nothing (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.deepStrictEqual({
+    blank: extractAssistantReplyText('{"reply":"","response":"Hello there."}'),
+    padded: extractAssistantReplyText('{"reply":"  ","response":"Hello there."}'),
+    stageOnly: extractAssistantReplyText('{"reply":"*waves*","response":"Hello there."}'),
+    replyWins: extractAssistantReplyText('{"reply":"First.","response":"Second."}'),
+    bothBlank: extractAssistantReplyText('{"reply":"","response":"  "}'),
+    zero: extractAssistantReplyText('{"reply":0,"response":"Hello there."}'),
+  }, {
+    blank: "Hello there.",
+    padded: "Hello there.",
+    stageOnly: "Hello there.",
+    replyWins: "First.",
+    bothBlank: null,
+    zero: "0",
+  })
+})
