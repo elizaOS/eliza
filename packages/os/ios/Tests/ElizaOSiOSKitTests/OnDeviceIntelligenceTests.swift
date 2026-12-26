@@ -314,4 +314,23 @@ final class OnDeviceIntelligenceTests: XCTestCase {
         XCTAssertEqual(sMid.delta, "")
         XCTAssertEqual(sMid.nextEmitted, "The slow brown fox jumps")
     }
+
+    func testExtractHeuristicallyDoesNotTruncateAmounts() {
+        let large = OnDeviceIntelligence.extractHeuristically(
+            text: "Order confirmed. Total: $123456",
+            titleHint: nil, urlHint: nil, capturedAt: Date()
+        )
+        XCTAssertEqual(large.amountText, "$123456")
+        let cents = OnDeviceIntelligence.extractHeuristically(
+            text: "Order confirmed. Total: $5.5",
+            titleHint: nil, urlHint: nil, capturedAt: Date()
+        )
+        XCTAssertEqual(cents.amountText, "$5.5")
+        // A three-decimal figure is not a price; never report a truncated prefix.
+        let notPrice = OnDeviceIntelligence.extractHeuristically(
+            text: "Order confirmed. Rate: $12.345 per unit",
+            titleHint: nil, urlHint: nil, capturedAt: Date()
+        )
+        XCTAssertNil(notPrice.amountText)
+    }
 }
