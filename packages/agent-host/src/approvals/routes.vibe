@@ -20,9 +20,10 @@ type Phases = PhaseFilter | { readonly tag: "InFlight" }
 
 function phasesOf(state: string | undefined): Phases | undefined {
   if (state === undefined) return { tag: "OnlyPhase", phase: "Pending" }
-  if (state === "all") return { tag: "AllPhases" }
-  if (state === "executing") return { tag: "InFlight" }
-  const phase = phaseOf.get(state)
+  const spelled = state.trim().toLowerCase()
+  if (spelled === "all") return { tag: "AllPhases" }
+  if (spelled === "executing") return { tag: "InFlight" }
+  const phase = phaseOf.get(spelled)
   return phase === undefined ? undefined : { tag: "OnlyPhase", phase }
 }
 
