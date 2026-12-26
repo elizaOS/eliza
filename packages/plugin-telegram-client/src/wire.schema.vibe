@@ -249,7 +249,8 @@ export const MuteWire = Schema.Struct({ outcome: OutcomeWire, chat: PeerKeyWire,
 
 export const ReadWire = Schema.Struct({ chat: PeerKeyWire, unread: Count, readUpTo: Count })
 
-export const ProposalWire = Schema.Struct({ id: Id, chat: PeerKeyWire, title: Text, text: Text, revision: Id })
+const ProposalText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
+export const ProposalWire = Schema.Struct({ id: Id, chat: PeerKeyWire, title: ProposalText, text: ProposalText, revision: Id })
 
 export const ProposalsWire = Schema.Struct({ pending: Schema.optionalKey(ProposalWire) })
 
