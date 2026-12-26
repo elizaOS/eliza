@@ -18,6 +18,22 @@ import { signNetworkRequest } from node
 
 export error NetworkUnavailable { stage: string; status: number }
 
+const NETWORK_REPLY_MAX_BYTES = 1_048_576
+
+export effect function boundedNetworkReply(response: { readonly stream: Stream.Stream<Uint8Array, unknown> }): unknown!unknown {
+  const chunks: Uint8Array[] = []
+  let size = 0
+  for try (const chunk of response.stream) {
+    size += chunk.length
+    if (size > NETWORK_REPLY_MAX_BYTES) break
+    chunks.push(chunk)
+  }
+  if (size > NETWORK_REPLY_MAX_BYTES) throw new Error("network reply too large")
+  const bytes = new Uint8Array(size)
+  chunks.reduce((offset, chunk) => { bytes.set(chunk, offset); return offset + chunk.length }, 0)
+  return JSON.parse(new TextDecoder().decode(bytes)) as unknown
+}
+
 export interface NetworkRouteAuthority {
   readonly version: 1
   readonly routeId: string
@@ -83,7 +99,7 @@ export effect function postNetwork(options: NetworkServiceOptions, path: "/inter
   const request = HttpClientRequest.post(`${origin}${path}`).pipe(HttpClientRequest.setHeaders({ "x-ntwrk-svc-ts": String(timestamp), "x-ntwrk-svc-id": key, "x-ntwrk-svc-sig": signature }), HttpClientRequest.bodyText(body, "application/json"))
   const response = timeout(Effect.provideService(HttpClient.execute(request), FetchHttpClient.RequestInit, { redirect: "error" }), "8 seconds") catch effect () => { throw new NetworkUnavailable({ stage: "request", status: 0 }) }
   if (response.status < 200 || response.status >= 300) throw new NetworkUnavailable({ stage: "http", status: response.status })
-  return response.json catch effect () => { throw new NetworkUnavailable({ stage: "response", status: response.status }) }
+  return boundedNetworkReply(response) catch effect () => { throw new NetworkUnavailable({ stage: "response", status: response.status }) }
 }
 
 function units(text: string): number[] { return Array.from({ length: text.length }, (_, index) => text.charCodeAt(index)) }
