@@ -1,0 +1,13 @@
+// spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
+import { assert, it } from "@effect/vitest"
+import { SlackCommandCatalogEntryWire } from "../src/wire.schema.vibe"
+
+it("no Slack command is listed with a blank usage or description", () => {
+  const entry = { name: "shrug", usage: "/shrug [text]", description: "Append a shrug" }
+  const decode = Schema.decodeUnknownOption(SlackCommandCatalogEntryWire)
+  assert.isTrue(Option.isNone(decode({ ...entry, usage: "" })))
+  assert.isTrue(Option.isNone(decode({ ...entry, usage: "   " })))
+  assert.isTrue(Option.isNone(decode({ ...entry, description: "" })))
+  assert.isTrue(Option.isNone(decode({ ...entry, description: "\t" })))
+  assert.isTrue(Option.isSome(decode(entry)))
+})
