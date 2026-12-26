@@ -19,6 +19,7 @@ type ToolCallArgsObject = Exclude<ToolCall["arguments"], string>
 import { openAiBatchToolsStrict } from "../gen/openai.effect.vibe"
 import { OpenAiFailure } from "./errors.vibe"
 import { getSetting, isCerebrasMode, isOpenCodeGoMode } from "./config.vibe"
+import { setOwnSchemaEntry } from "./schema-words.vibe"
 
 export const MAX_CEREBRAS_SCHEMA_WALK_DEPTH = 64
 export const MAX_CEREBRAS_SCHEMA_WALK_NODES = 100000
@@ -124,6 +125,7 @@ export function isWireStrictSchema(schema: unknown): boolean {
 
 module node {
   import { ElizaError } from "@elizaos/core"
+  import { setOwnSchemaEntry } from "./schema-words.vibe"
 
   const DEPTH_LIMIT = 64
   const NODE_LIMIT = 100000
@@ -192,7 +194,7 @@ module node {
   }
 
   function defineData(target: Record<string, unknown>, key: string, value: unknown): void {
-    Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true })
+    setOwnSchemaEntry(target, key, value)
   }
 
   function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -354,7 +356,7 @@ module node {
       if (proto !== Object.prototype && proto !== null) return value
       const out: Record<string, unknown> = {}
       for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-        out[k.toWellFormed()] = sanitizeUnicodeDeep(v, depth + 1)
+        setOwnSchemaEntry(out, k.toWellFormed(), sanitizeUnicodeDeep(v, depth + 1))
       }
       return out
     }
@@ -397,26 +399,26 @@ export function factorResponseSchema(schema: Record<string, unknown>): Record<st
     const out: Record<string, unknown> = {}
     for (const [key, value] of Object.entries(node)) {
       if (FACTOR_SCALAR_KEYS.has(key)) {
-        out[key] = value
+        setOwnSchemaEntry(out, key, value)
       } else if (FACTOR_SINGLE_KEYS.has(key) && isSchemaNode(value)) {
-        out[key] = visit(value)
+        setOwnSchemaEntry(out, key, visit(value))
       } else if ((FACTOR_ARRAY_KEYS.has(key) || key === "items") && Array.isArray(value) && value.every(isSchemaNode)) {
-        out[key] = value.map(visit)
+        setOwnSchemaEntry(out, key, value.map(visit))
       } else if (FACTOR_MAP_KEYS.has(key) && value !== null && typeof value === "object" && !Array.isArray(value)) {
         const entries = Object.entries(value as Record<string, unknown>)
         if (entries.every(([, child]) => isSchemaNode(child))) {
           const mapped: Record<string, unknown> = {}
           for (const [name, child] of entries) {
-            mapped[name] = visit(child as Record<string, unknown> | boolean)
+            setOwnSchemaEntry(mapped, name, visit(child as Record<string, unknown> | boolean))
           }
-          out[key] = mapped
+          setOwnSchemaEntry(out, key, mapped)
         } else {
           supported = false
-          out[key] = value
+          setOwnSchemaEntry(out, key, value)
         }
       } else {
         supported = false
-        out[key] = value
+        setOwnSchemaEntry(out, key, value)
       }
     }
     return out
@@ -442,7 +444,7 @@ export function factorResponseSchema(schema: Record<string, unknown>): Record<st
       if (name === undefined) {
         name = `d${names.size}`
         names.set(serialized, name)
-        definitions[name] = node
+        setOwnSchemaEntry(definitions, name, node)
       }
       return { $ref: `#/$defs/${name}` }
     }
