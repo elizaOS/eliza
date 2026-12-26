@@ -219,7 +219,12 @@ public final class FolderSession<U> {
    * provider flags. Size and modification time are -1 when the provider does not report them.
    */
   public static String revision(String name, String mime, long size, long modified, long flags) {
-    return name + "|" + mime + "|" + size + "|" + modified + "|" + flags;
+    return field(name) + "|" + field(mime) + "|" + size + "|" + modified + "|" + flags;
+  }
+
+  /** Length-prefixed, so a missing value and a separator inside a value cannot shift fields. */
+  private static String field(String value) {
+    return value == null ? "-1:" : value.length() + ":" + value;
   }
 
   /**

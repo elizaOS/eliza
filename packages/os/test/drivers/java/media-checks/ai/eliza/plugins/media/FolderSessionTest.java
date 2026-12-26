@@ -123,12 +123,25 @@ public final class FolderSessionTest {
     indexMatchesScan();
 
     check(
-        FolderSession.revision("a.txt", "text/plain", 12, 34, 5).equals("a.txt|text/plain|12|34|5"),
+        FolderSession.revision("a.txt", "text/plain", 12, 34, 5)
+            .equals("5:a.txt|10:text/plain|12|34|5"),
         "revision format");
     check(
         FolderSession.revision("Docs", "vnd.android.document/directory", -1, -1, 8)
-            .equals("Docs|vnd.android.document/directory|-1|-1|8"),
+            .equals("4:Docs|28:vnd.android.document/directory|-1|-1|8"),
         "unknown size and time");
+    check(
+        !FolderSession.revision(null, "text/plain", 12, 34, 5)
+            .equals(FolderSession.revision("null", "text/plain", 12, 34, 5)),
+        "a missing name is not a row named null");
+    check(
+        !FolderSession.revision("a.txt", null, 12, 34, 5)
+            .equals(FolderSession.revision("a.txt", "null", 12, 34, 5)),
+        "a missing type is not a row typed null");
+    check(
+        !FolderSession.revision("a|b", "text/plain", 12, 34, 5)
+            .equals(FolderSession.revision("a", "b|text/plain", 12, 34, 5)),
+        "a separator in a name cannot shift into the type");
 
     String more = FolderSession.cursor("e3", 250, "primary:Download/a:b é.pdf");
     check(FolderSession.cursorOffset(more, "e3") == 250, "cursor offset");
