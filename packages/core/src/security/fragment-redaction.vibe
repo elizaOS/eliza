@@ -58,6 +58,10 @@ function incomplete(
   return { status: "incomplete", reason, ranges: [], maxSecretLength }
 }
 
+export function fragmentScanWorkUnits(textLength: number): number {
+  return Math.max(1, Math.ceil(textLength / 16))
+}
+
 function consumeWork(budget: WorkBudget, units = 1): boolean {
   budget.remaining -= units
   return budget.remaining >= 0
@@ -118,7 +122,7 @@ function occurrences(
   needle: string,
   budget: WorkBudget,
 ): number[] | null {
-  if (!consumeWork(budget)) return null
+  if (!consumeWork(budget, fragmentScanWorkUnits(text.length))) return null
   const indexes: number[] = []
   let from = 0
   while (from <= text.length - needle.length) {
