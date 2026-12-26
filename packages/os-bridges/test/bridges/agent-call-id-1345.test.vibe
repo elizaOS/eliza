@@ -1,0 +1,19 @@
+// spec/os/agentService/channel.md, "Story: Stream a reply and stop it"
+import { assert, it } from "@effect/vitest"
+import { agentClient } from "../../src/bridges/agent.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no agent stream or subscription is started under a blank id", () => effect {
+  let reply: unknown
+  const agent = agentClient({ requestStream: async () => reply, subscribeEvents: async () => reply } as unknown as Parameters<typeof agentClient>[0])
+
+  for (const id of ["", "   "]) {
+    reply = { id }
+    assert.strictEqual(try promise(() => failureOf(agent.requestStream({} as never))), "MalformedReply")
+    assert.strictEqual(try promise(() => failureOf(agent.subscribeEvents({} as never))), "MalformedReply")
+  }
+  reply = { id: "call-1" }
+  assert.strictEqual((try promise(() => agent.requestStream({} as never))).id, "call-1")
+  assert.strictEqual((try promise(() => agent.subscribeEvents({} as never))).id, "call-1")
+})
