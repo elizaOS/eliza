@@ -80,6 +80,10 @@ export function compareDiscordSnowflake(a: string, b: string): number {
   return 0
 }
 
+export function boundedReceiptLimit(limit: number): number {
+  return Number.isFinite(limit) ? Math.max(1, limit) : 20
+}
+
 export class DiscordGroupCoordinator {
   private readonly slots = new Map<string, CoordinationSlot>()
   private readonly leases = new Map<string, SpeakerLease>()
@@ -198,6 +202,6 @@ export class DiscordGroupCoordinator {
   }
 
   recentReceipts(limit = 20): readonly CoordinationReceipt[] {
-    return this.receipts.slice(-Math.max(1, limit))
+    return this.receipts.slice(-boundedReceiptLimit(limit))
   }
 }
