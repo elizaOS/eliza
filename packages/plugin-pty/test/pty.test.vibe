@@ -463,6 +463,20 @@ describe("PtySessionStore and PtyConsoleBridge", () => {
     await store.stopAll()
   })
 
+  it('keeps scrollback well-formed when eviction lands inside a surrogate pair (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', async () => {
+    const { store, fake } = makeStore({ idleTimeoutMs: 0 })
+    const info = await store.start(makeSpec({ label: "astral" }))
+    fake.ptys[0].emitData("a" + "\u{1F600}" + "b".repeat(199_999))
+    const buffered = store.getBufferedOutput(info.sessionId)
+    expect(buffered?.output.isWellFormed()).toBe(true)
+    expect(buffered?.output).toBe("b".repeat(199_999))
+    expect(buffered?.bufferStartOffset).toBe(3)
+    const fromStart = store.readBoundedOutput(info.sessionId, { cursor: 0, maxChars: 1_000_000, maxLines: 0 })
+    expect(fromStart?.omittedChars).toBe(3)
+    expect(fromStart?.output.isWellFormed()).toBe(true)
+    await store.stopAll()
+  })
+
   it('holds capacity cap across concurrent start races (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', async () => {
     const { store, fake } = makeStore({ maxSessions: 1, idleTimeoutMs: 0 })
     const results = await Promise.allSettled([

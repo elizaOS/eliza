@@ -651,7 +651,8 @@ module node {
       session.totalOutputChars += data.length
       const next = session.outputBuffer + data
       if (next.length > DEFAULT_OUTPUT_BUFFER_CHARS) {
-        const drop = next.length - DEFAULT_OUTPUT_BUFFER_CHARS
+        let drop = next.length - DEFAULT_OUTPUT_BUFFER_CHARS
+        if (next.charCodeAt(drop) >= 0xdc00 && next.charCodeAt(drop) <= 0xdfff) drop += 1
         session.outputBuffer = next.slice(drop)
         session.bufferStartOffset += drop
       } else {
