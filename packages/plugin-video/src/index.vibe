@@ -212,8 +212,14 @@ export function pinVideoCaption(metadata: typeof videoMetadata.Type): PinnedCapt
   const automaticTracks = Object.entries(metadata.automatic_captions ?? {}).filter(([language]) => /^en(?:-|$)/i.test(language))
   const automatic = [...automaticTracks.filter(([language]) => language.toLowerCase() === "en"), ...automaticTracks.filter(([language]) => language.toLowerCase() !== "en")]
     .map(([, offered]) => offered)
-    .find((offered) => captionUrl(offered, "json3") !== "" || captionUrl(offered) !== "") ?? []
-  return selectVideoCaption(manual.srtUrl, manual.vttUrl, manual.untypedUrl, captionUrl(automatic, "json3"), captionUrl(automatic))
+    .find((offered) => captionUrl(offered, "json3") !== "" || captionUrl(offered, "srt") !== "" || captionUrl(offered, "vtt") !== "" || captionUrl(offered) !== "") ?? []
+  const pinned = selectVideoCaption(manual.srtUrl, manual.vttUrl, manual.untypedUrl, captionUrl(automatic, "json3"), captionUrl(automatic))
+  if (pinned.formatKind !== "ExtractAudio") return pinned
+  const automaticSrt = captionUrl(automatic, "srt")
+  if (automaticSrt !== "") return { sourceUrl: automaticSrt, formatKind: "Srt" }
+  const automaticVtt = captionUrl(automatic, "vtt")
+  if (automaticVtt !== "") return { sourceUrl: automaticVtt, formatKind: "WebVtt" }
+  return pinned
 }
 
 function supportedVideoPage(url: URL): boolean {
@@ -312,17 +318,27 @@ export function normalizeCaptionText(text: string): string {
   return spoken.join(" ")
 }
 
+export function captionPayloadText(formatKind: string, text: string): string | undefined {
+  if (formatKind !== "JsonCaptions" && !text.trimStart().startsWith("{")) return normalizeCaptionText(text)
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch {
+    return formatKind === "JsonCaptions" ? undefined : normalizeCaptionText(text)
+  }
+  const reply = Option.getOrUndefined(Schema.decodeUnknownOption(autoCaptions)(raw))
+  if (reply === undefined) return formatKind === "JsonCaptions" ? undefined : normalizeCaptionText(text)
+  return reply.events.flatMap((entry) => entry.segs?.map((segment) => segment.utf8 ?? "") ?? []).join("").replace(/\r\n?|\n/g, " ").trim()
+}
+
 effect function extractCaption(metadata: typeof videoMetadata.Type) {
   const selected = pinVideoCaption(metadata)
   if (selected.formatKind === "ExtractAudio") return ""
   const bytes = try readRemoteVideo(selected.sourceUrl, "SubtitleDownload")
   const text = new TextDecoder().decode(bytes)
-  if (selected.formatKind === "JsonCaptions" || text.trimStart().startsWith("{")) {
-    const raw = try Effect.try((): unknown => JSON.parse(text))
-    const reply = try Schema.decodeUnknownEffect(autoCaptions)(raw)
-    return reply.events.flatMap((entry) => entry.segs?.map((segment) => segment.utf8 ?? "") ?? []).join("").replace(/\r\n?|\n/g, " ").trim()
-  }
-  return normalizeCaptionText(text)
+  const spoken = captionPayloadText(selected.formatKind, text)
+  if (spoken === undefined) throw new VideoFailure({ reason: "The video captions could not be read." })
+  return spoken
 }
 
 effect function transcribeMedia(runtime: IAgentRuntime, bytes: Uint8Array) {
