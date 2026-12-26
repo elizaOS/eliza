@@ -103,12 +103,13 @@ export const SignalGroupMemberWire = Schema.Struct({
   role: Schema.Literals(["member", "admin"]),
 })
 
+const ChatOptionalText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
 export const SignalChatWire = Schema.Struct({
   chat: SignalChatIdWire,
   title: Text,
   kind: ConversationSchemas.ChatKind,
-  phone: Schema.optionalKey(Text),
-  aci: Schema.optionalKey(Text),
+  phone: Schema.optionalKey(ChatOptionalText),
+  aci: Schema.optionalKey(ChatOptionalText),
   unread: Count,
   pinned: Schema.Boolean,
   muted: Schema.Boolean,
@@ -121,7 +122,7 @@ export const SignalChatWire = Schema.Struct({
   isMember: Schema.Boolean,
   isAdmin: Schema.Boolean,
   adminOnly: Schema.Boolean,
-  description: Schema.optionalKey(Text),
+  description: Schema.optionalKey(ChatOptionalText),
   inviteLink: Schema.optionalKey(Text),
   inviteLinkEnabled: Schema.optionalKey(Schema.Boolean),
   inviteLinkRequiresApproval: Schema.optionalKey(Schema.Boolean),
