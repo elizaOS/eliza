@@ -142,6 +142,24 @@ describe('Control visual sources and grounded screen reads (spec/vision/index.md
       })
       assert.strictEqual(guestResult.success, false)
 
+      const letterOwnerRuntime = new AgentRuntime({
+        enableAutonomy: false,
+        logLevel: "fatal",
+        settings: {
+          ELIZA_ADMIN_ENTITY_ID: "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA",
+          VISION_MODE: "both",
+        },
+      })
+      try {
+        assert.strictEqual(
+          await visionAction.validate(letterOwnerRuntime, makeMessage("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" as UUID)),
+          true,
+        )
+        assert.strictEqual(await visionAction.validate(letterOwnerRuntime, makeMessage(GUEST_ID)), false)
+      } finally {
+        await letterOwnerRuntime.stop()
+      }
+
       const ownerDescribe = await visionAction.handler(runtime, makeMessage(OWNER_ID), undefined, {
         parameters: { action: "describe", source: "camera", prompt: "What is on the desk?" },
       })
