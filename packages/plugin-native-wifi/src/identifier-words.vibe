@@ -1,0 +1,59 @@
+// spec/nativeWifi/index.md, "Story: See whether I joined the network I chose"; spec/nativeWifi/index.md, "A confirmed join names the same network and Android's observed link"
+//
+// One shared reader for the identifier words every native Wi-Fi
+// request binds: the network name (SSID) a join names, the
+// requested network word a panel handoff names, the observed
+// network word a connectivity read reports back, and the joinable
+// security word a join may name. The words are matched exactly
+// wherever they are compared (requested against observed) and
+// issued clean by their producers (shipped spellings: "HomeWifi",
+// "CafeWifi", "SavedWifi", "NeighborWifi"; security literals
+// "open", "owe", "wpa2", "wpa3"), while each site only asked for
+// equality or passed the word to the bridge unchecked, so a
+// padded, blank or respelled word (zero-width, NBSP, bidi or
+// control characters) respelled the same way on both sides of a
+// comparison joined — with the caller's password — or confirmed a
+// join to a network that names a different network, or none, and
+// another layer might strip it into the clean word. Case and
+// interior spelling (ordinary interior spaces included) are
+// preserved and nothing folds or trims an identifier word: naming
+// the network a join acts on is granting, so its word reads
+// exact-literal only, and a refused word is refused rather than
+// cleaned into the clean word. The password is a secret, not an
+// identifier word, and keeps its own handling, as do join-status
+// and panel literals.
+// eslint-disable-next-line no-control-regex -- Wi-Fi identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u001f\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+// An SSID is at most 32 octets, so a longer word names no network.
+const WIFI_WORD_LIMIT = 32
+
+const joinableSecurityWords: ReadonlySet<string> = new Set(["open", "owe", "wpa2", "wpa3"])
+
+export function readWifiIdentifierWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value === "" || value.length > WIFI_WORD_LIMIT || refusedIdentifierCharacter.test(value)) return undefined
+  if (value.startsWith(" ") || value.endsWith(" ")) return undefined
+  return value
+}
+
+export function readWifiSecurityWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  return joinableSecurityWords.has(value) ? value : undefined
+}
+
+export function wifiIdentifierWordsValid(
+  identifiers: readonly (string | undefined)[],
+): boolean {
+  return identifiers.every(
+    (value) => value === undefined || readWifiIdentifierWord(value) === value,
+  )
+}
+
+export function wifiJoinWordsRead(request: {
+  readonly ssid: string
+  readonly security?: string
+}): boolean {
+  return readWifiIdentifierWord(request.ssid) === request.ssid
+    && (request.security === undefined || readWifiSecurityWord(request.security) === request.security)
+}
