@@ -64,7 +64,9 @@ const DEFAULT_TRAJECTORY_MAX_ITEMS = 6
 const DEFAULT_TRAJECTORY_FIELD_LENGTH = 180
 
 function readString(value: unknown): string | undefined {
-  return typeof value === "string" ? value.trim() : undefined
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  return trimmed.length > 0 ? trimmed : undefined
 }
 
 function formatFiniteCount(value: unknown): string {
@@ -84,6 +86,7 @@ function firstString(
 ): string | undefined {
   if (!record) return undefined
   for (const key of keys) {
+    if (!Object.hasOwn(record, key)) continue
     const value = readString(record[key])
     if (value) return value
   }
@@ -94,6 +97,7 @@ function nestedRecord(
   record: Record<string, unknown>,
   key: string,
 ): Record<string, unknown> | undefined {
+  if (!Object.hasOwn(record, key)) return undefined
   const value = record[key]
   return isRecord(value) ? value : undefined
 }
@@ -677,7 +681,10 @@ export function activityEventToPlaintext(
   options: ActivityPlaintextOptions = {},
 ): ActivityPlaintextSummary | null {
   if (!isRecord(event)) return null
-  const maxLength = options.maxLength ?? DEFAULT_ACTIVITY_MAX_LENGTH
+  const maxLength =
+    typeof options.maxLength === "number" && Number.isFinite(options.maxLength) && options.maxLength >= 0
+      ? Math.floor(options.maxLength)
+      : DEFAULT_ACTIVITY_MAX_LENGTH
   if (event.type === "agent_event" || typeof event.stream === "string") {
     const agentSummary = summarizeAgentEvent(event, maxLength, options)
     if (agentSummary) return agentSummary
@@ -687,7 +694,7 @@ export function activityEventToPlaintext(
 
 function formatDuration(ms: unknown): string | null {
   const value = readFiniteNumber(ms)
-  if (value === undefined) return null
+  if (value === undefined || value < 0) return null
   if (value < 1000) return `${Math.round(value)}ms`
   const seconds = value / 1000
   if (seconds < 60) {
@@ -715,10 +722,21 @@ function safeJsonPreview(value: unknown, maxLength: number): string | null {
   ) {
     return String(value)
   }
+  if (typeof value === "symbol") {
+    return normalizePlaintext(value.toString(), maxLength) || null
+  }
   try {
-    return normalizePlaintext(JSON.stringify(value), maxLength) || null
+    const serialized = JSON.stringify(value)
+    if (typeof serialized === "string") {
+      return normalizePlaintext(serialized, maxLength) || null
+    }
   } catch {
+    // Fall through to safe stringification below.
+  }
+  try {
     return normalizePlaintext(String(value), maxLength) || null
+  } catch {
+    return normalizePlaintext(Object.prototype.toString.call(value), maxLength) || null
   }
 }
 
@@ -768,10 +786,10 @@ function collectLlmCalls(
   steps: readonly TrajectoryStepRecord[],
 ): TrajectoryLlmCallRecord[] {
   const direct = Array.isArray(input.llmCalls) ? input.llmCalls : []
-  return [
-    ...(direct as TrajectoryLlmCallRecord[]),
-    ...steps.flatMap((step) => step.llmCalls ?? []),
-  ]
+  const nested = steps.flatMap((step) =>
+    isRecord(step) && Array.isArray(step.llmCalls) ? step.llmCalls : []
+  )
+  return [...direct, ...nested].filter((entry): entry is TrajectoryLlmCallRecord => isRecord(entry))
 }
 
 function collectProviderAccesses(
@@ -781,17 +799,17 @@ function collectProviderAccesses(
   const direct = Array.isArray(input.providerAccesses)
     ? input.providerAccesses
     : []
-  return [
-    ...(direct as TrajectoryProviderAccessRecord[]),
-    ...steps.flatMap((step) => step.providerAccesses ?? []),
-  ]
+  const nested = steps.flatMap((step) =>
+    isRecord(step) && Array.isArray(step.providerAccesses) ? step.providerAccesses : []
+  )
+  return [...direct, ...nested].filter((entry): entry is TrajectoryProviderAccessRecord => isRecord(entry))
 }
 
 function collectTrajectoryEvents(
   input: Record<string, unknown>,
 ): TrajectoryPlaintextEvent[] {
   return Array.isArray(input.events)
-    ? (input.events as TrajectoryPlaintextEvent[])
+    ? input.events.filter((entry): entry is TrajectoryPlaintextEvent => isRecord(entry))
     : []
 }
 

@@ -1,0 +1,87 @@
+import { describe, expect, it } from "@effect/vitest"
+import {
+  activityEventToPlaintext,
+  trajectoryEventToPlaintext,
+  trajectoryToPlaintext,
+} from "../src/activity-plaintext.vibe"
+
+module node {
+  /** @throws {never} */
+  export function makeHostilePreviewPayload(): Record<string, unknown> {
+    const nullProto = Object.create(null) as Record<string, unknown>
+    nullProto.self = nullProto
+    return {
+      stream: "tool",
+      sessionKey: "   ",
+      sessionId: "sess-42",
+      payload: {
+        type: "tool_result",
+        toolName: "probe",
+        durationMs: -250,
+        output: nullProto,
+      },
+    }
+  }
+
+  /** @throws {never} */
+  export function makeFunctionAndThrowingPreviewEvent(): Record<string, unknown> {
+    const throwing = {
+      toJSON() {
+        throw new Error("no json")
+      },
+      toString() {
+        throw new Error("no string")
+      },
+    }
+    return {
+      type: "tool_result",
+      toolName: "fn-check",
+      result: () => "ignored",
+      output: throwing,
+    }
+  }
+
+  /** @throws {never} */
+  export function makeMalformedTrajectoryCollections(): Record<string, unknown> {
+    return {
+      id: "   ",
+      trajectoryId: "traj-99",
+      status: "   ",
+      startTime: 2000,
+      endTime: 1000,
+      llmCalls: [null, "bad", { callId: "c1", purpose: "plan", response: Symbol("sym") }],
+      providerAccesses: [null, { providerName: "facts", data: () => {} }],
+      events: [null, { type: "tool_result", toolName: "t1", result: Symbol("s2") }],
+    }
+  }
+}
+import {
+  makeFunctionAndThrowingPreviewEvent,
+  makeHostilePreviewPayload,
+  makeMalformedTrajectoryCollections,
+} from node
+
+describe("activity-plaintext hardening", () => {
+  it.live("handles cyclic null-prototype outputs, negative durations, blank sessionKey, and NaN maxLength", () => effect {
+    const summary = activityEventToPlaintext(makeHostilePreviewPayload(), {
+      maxLength: Number.NaN,
+    })
+    expect(summary).not.toBeNull()
+    expect(summary?.sessionId).toBe("sess-42")
+    expect(summary?.plaintext).toContain("Tool completed: probe")
+    expect(summary?.plaintext).not.toContain("-250ms")
+  })
+
+  it.live("does not crash when safeJsonPreview encounters functions or throwing toJSON/toString objects", () => effect {
+    const text = trajectoryEventToPlaintext(makeFunctionAndThrowingPreviewEvent())
+    expect(text).toContain("fn-check completed")
+  })
+
+  it.live("filters non-record llmCalls/providerAccesses/events and handles Symbol previews and blank id/status", () => effect {
+    const rendered = trajectoryToPlaintext(makeMalformedTrajectoryCollections() as never)
+    expect(rendered).toContain("Trajectory traj-99 (unknown)")
+    expect(rendered).not.toContain("duration: -")
+    expect(rendered).toContain("Symbol(sym)")
+    expect(rendered).toContain("Symbol(s2)")
+  })
+})
