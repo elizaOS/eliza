@@ -236,7 +236,7 @@ export function slackActivity(ports: SlackActivityPorts): SlackActivity {
     read: (accountId, channel) => withdrawn(accountId, channel, { tag: "SlackConversationRead" }),
     record,
     page: effect (after) => {
-      const from = after > sequence ? 0 : after
+      const from = Number.isSafeInteger(after) && after >= 0 && after <= sequence ? after : 0
       return { events: events.filter((event) => event.sequence > from), sequence }
     },
   }
