@@ -327,6 +327,7 @@ it.effect("REMINDERS_MANAGE refuses an unknown list on create and toggles only t
   const said = try tryPromise(async () => {
     const run = async (parameters: Record<string, string>) => (await action.handler(runtime, message(), undefined, { parameters })) ?? { success: false }
     const missingList = await run({ op: "create", title: "Buy milk", listName: "Groceries" })
+    const missingListQuery = await run({ op: "list_reminders", listName: "Groceries" })
     const afterMissing = await run({ op: "list_reminders" })
     const created = await run({ op: "create", title: "Shop" })
     await run({ op: "add_subtask", title: "Shop", subtaskTitle: "Almond milk" })
@@ -335,6 +336,7 @@ it.effect("REMINDERS_MANAGE refuses an unknown list on create and toggles only t
     const subtasks = ((toggled.data as { readonly item?: ReminderItem })?.item?.subtasks ?? []).map((sub) => ({ title: sub.title, done: sub.done }))
     return {
       missingList: { success: missingList.success, text: missingList.text, receipts: missingList.effectReceipts },
+      missingListQuery: { success: missingListQuery.success, text: missingListQuery.text, receipts: missingListQuery.effectReceipts },
       afterMissingCount: ((afterMissing.data as { readonly items: readonly ReminderItem[] }).items).length,
       created: created.success,
       toggled: { success: toggled.success, subtasks },
@@ -342,6 +344,7 @@ it.effect("REMINDERS_MANAGE refuses an unknown list on create and toggles only t
   })
   try Effect.try(() => assert.deepStrictEqual(said, {
     missingList: { success: false, text: "Reminder list not found.", receipts: undefined },
+    missingListQuery: { success: false, text: "Reminder list not found.", receipts: undefined },
     afterMissingCount: 0,
     created: true,
     toggled: {
