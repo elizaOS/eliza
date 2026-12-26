@@ -406,24 +406,41 @@ export effect function getAllActions(): Action[]!!RuntimeKernel {
 export effect function registerEvent(event: string, handler: (params: EventPayload) => Promise<void>): void!!RuntimeKernel {
   const { runtime } = try Host
   const typedHandler = handler as EventHandlers[number]
-  const handlers = runtime.events[event]
-  if (handlers) handlers.push(typedHandler)
-  else runtime.events[event] = [typedHandler]
+  const handlers = Object.hasOwn(runtime.events, event) ? runtime.events[event] : undefined
+  if (Array.isArray(handlers)) {
+    handlers.push(typedHandler)
+  } else {
+    Object.defineProperty(runtime.events, event, {
+      value: [typedHandler],
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    })
+  }
 }
 
 // spec/core/registries.md, "Story: Remove only registrations owned by a plugin epoch"
 export effect function unregisterEvent(event: string, handler: (params: EventPayload) => Promise<void>): void!!RuntimeKernel {
   const { runtime } = try Host
-  const handlers = runtime.events[event]
-  if (!handlers) return
+  const handlers = Object.hasOwn(runtime.events, event) ? runtime.events[event] : undefined
+  if (!Array.isArray(handlers)) return
   const filtered = handlers.filter((h) => h !== handler)
-  if (filtered.length > 0) runtime.events[event] = filtered
-  else delete runtime.events[event]
+  if (filtered.length > 0) {
+    Object.defineProperty(runtime.events, event, {
+      value: filtered,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    })
+  } else {
+    delete runtime.events[event]
+  }
 }
 
 export effect function getEvent(event: string): (| (( params: EventPayloadMap[keyof EventPayloadMap] | EventPayload, ) => Promise<void>)[] | undefined)!!RuntimeKernel {
   const { runtime } = try Host
-  return runtime.events[event] as EventHandlers | undefined
+  const handlers = Object.hasOwn(runtime.events, event) ? runtime.events[event] : undefined
+  return Array.isArray(handlers) ? (handlers as EventHandlers) : undefined
 }
 
 export effect function registerTaskWorker(taskHandler: TaskWorker): void!Foreign!RuntimeKernel {
