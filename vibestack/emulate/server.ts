@@ -1042,7 +1042,8 @@ function sanitizeHeadersRecord(raw: unknown): Record<string, string> | undefined
   for (const [key, value] of Object.entries(rec)) {
     const lower = key.toLowerCase();
     if (FORBIDDEN_KEYS.has(lower)) continue;
-    if (typeof value === "string") {
+    if (!lower.trim() || lower.includes(":") || CRLF_RE.test(lower)) continue;
+    if (typeof value === "string" && !CRLF_RE.test(value)) {
       out[lower] = value;
       count += 1;
     }
