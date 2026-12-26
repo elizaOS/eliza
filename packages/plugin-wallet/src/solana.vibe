@@ -28,7 +28,7 @@ module node {
   }
 
   const SolanaAddress = Schema.String.pipe(Schema.refine(isAddress))
-  const Count = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))
+  const Count = Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }))
   const Decimals = Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: 255 }))
   const Balance = Schema.Struct({ value: Count })
   const Fee = Schema.Struct({ value: Schema.NullOr(Schema.Number) })
