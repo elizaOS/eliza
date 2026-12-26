@@ -96,7 +96,16 @@ module node {
           case "step": {
             const { digest, entry } = await enter(call, ["step", call, request.source])
             if (entry !== undefined) return value(json(entry.value))
-            const result = json(request.compute())
+            // A step callback that throws (or returns non-JSON) rejects the
+            // guest's step promise, like a failed generate, so reviewed
+            // code can catch it and recover; nothing is checkpointed, so a
+            // replay recomputes and rejects the same way.
+            let result: unknown
+            try {
+              result = json(request.compute())
+            } catch (error) {
+              return { kind: "failed", message: error instanceof Error ? error.message.slice(0, 2000) : "The workflow step failed" }
+            }
             await io.send({ type: "checkpoint", call, digest, value: result })
             const checkpoint = await io.checkpoint(call, digest)
             if (checkpoint === "cancelled") {
