@@ -1,0 +1,69 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import {
+  buildInteractionUrlResolver,
+  renderContentInteractionsAsPlainText,
+} from "../src/messaging/interaction-layout.vibe"
+import {
+  parseInteractionBlocks,
+  stripUnclaimedInteractionMarkup,
+} from "../src/messaging/interaction-parse.vibe"
+
+it('stripUnclaimedInteractionMarkup and renderContentInteractionsAsPlainText strip unclosed TASK, lowercase, and malformed trailing interaction openings while preserving prose labels and valid blocks (spec/core/messaging.md, "Story: Dispatch through a selected connector account")', () => {
+  const unclosedTask = "Starting the run now.\n\n[TASK:12345678]Running background build"
+  const malformedTaskId = "Starting now.\n\n[TASK:build-1]Running build"
+  const lowercaseChoice = "Pick one:\n\n[choice:mode]\nfast=Fast\nthorough=Thorough"
+  const mixedCaseFollowups = "Next steps:\n\n[Followups]\nreply:yes=Yes\nreply:no=No"
+  const emptyLowercaseChoice = "Pick one:\n\n[choice:mode]\n[/choice]"
+  const malformedChoiceHeader = "Pick one:\n\n[CHOICE mode]\nfast=Fast"
+  const claimedThenUnclosedTask = [
+    "Pick one:",
+    "[CHOICE:mode]",
+    "fast=Fast",
+    "[/CHOICE]",
+    "",
+    "[TASK:12345678]Syncing calendar",
+  ].join("\n")
+
+  const proseTaskLabelControl = "Checklist:\n[task] buy groceries"
+  const validTaskControl = "Working on it:\n\n[TASK:12345678]Running build[/TASK]"
+  const fencedTaskControl = "Example:\n```\n[TASK:12345678]Running build\n```"
+
+  assert.deepStrictEqual(
+    {
+      unclosedTask: renderContentInteractionsAsPlainText({ text: unclosedTask }),
+      malformedTaskId: stripUnclaimedInteractionMarkup(malformedTaskId),
+      lowercaseChoice: renderContentInteractionsAsPlainText({ text: lowercaseChoice }),
+      mixedCaseFollowups: parseInteractionBlocks(mixedCaseFollowups),
+      emptyLowercaseChoice: stripUnclaimedInteractionMarkup(emptyLowercaseChoice),
+      malformedChoiceHeader: stripUnclaimedInteractionMarkup(malformedChoiceHeader),
+      claimedThenUnclosedTask: renderContentInteractionsAsPlainText({
+        text: claimedThenUnclosedTask,
+      }),
+      proseTaskLabelControl: stripUnclaimedInteractionMarkup(proseTaskLabelControl),
+      validTaskControl: renderContentInteractionsAsPlainText(
+        { text: validTaskControl },
+        buildInteractionUrlResolver("https://app.example.com"),
+      ),
+      fencedTaskControl: stripUnclaimedInteractionMarkup(fencedTaskControl),
+    },
+    {
+      unclosedTask: { text: "Starting the run now.", hadBlocks: false },
+      malformedTaskId: "Starting now.",
+      lowercaseChoice: { text: "Pick one:", hadBlocks: false },
+      mixedCaseFollowups: { blocks: [], cleanedText: "Next steps:" },
+      emptyLowercaseChoice: "Pick one:",
+      malformedChoiceHeader: "Pick one:",
+      claimedThenUnclosedTask: {
+        text: "Pick one:\n\n1. Fast\nReply with a number.",
+        hadBlocks: true,
+      },
+      proseTaskLabelControl,
+      validTaskControl: {
+        text: "Working on it:\n\nRunning build\nhttps://app.example.com/orchestrator?taskId=12345678",
+        hadBlocks: true,
+      },
+      fencedTaskControl,
+    },
+  )
+})
