@@ -1,0 +1,19 @@
+import { assert, it } from "@effect/vitest"
+import type { IAgentRuntime } from "@elizaos/core"
+import { getNumericSetting } from "../src/config.vibe"
+
+const runtime = { getSetting: () => null } as unknown as IAgentRuntime
+const key = "ELIZA_0545_UNSET_POSITIVE_SETTING"
+
+it("an unset positive integer setting falls back only to a positive whole default", () => {
+  assert.strictEqual(getNumericSetting(runtime, key, 5), 5)
+  for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    let threw = false
+    try {
+      getNumericSetting(runtime, key, bad)
+    } catch {
+      threw = true
+    }
+    assert.strictEqual(threw, true)
+  }
+})
