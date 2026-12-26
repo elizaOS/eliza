@@ -1,4 +1,8 @@
 // spec/files/localOcr.md, "Image admission is bounded before recognition and every decoded bitmap closes"; spec/files/localOcr.md, "One exact worker reply advances the next local OCR action"; spec/files/localOcr.md, "Completed OCR uses validated text and positions and stays scoped to its review"
+
+export function boundedOcrProgress(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0
+}
 module browser {
   export type WorkerEvent = { readonly kind: "message"; readonly data: unknown } | { readonly kind: "error" } | { readonly kind: "messageerror" }
   export interface WorkerPort {
@@ -177,7 +181,7 @@ export effect function recognizeLocalText(config: OcrConfig, image: Blob, onProg
         const current = try job.get()
         if (exposesOcrProgress(current, reply)) {
           const report = field(event.data, "data")
-          onProgress({ status: field(report, "status") as string, progress: Math.max(0, Math.min(1, field(report, "progress") as number)) })
+          onProgress({ status: field(report, "status") as string, progress: boundedOcrProgress(field(report, "progress")) })
           continue
         }
         if (!canSettleOcrReply(current, reply)) continue
