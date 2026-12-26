@@ -357,3 +357,33 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
     })
   })
 })
+
+describe("Spaced question paths (spec/form/index.md, \"Each captured answer belongs to one field in the participant's current form\")", () => {
+  it.effect("Records and confirms an answer addressed with spaces around the path dots (spec/form/index.md, \"Each captured answer belongs to one field in the participant's current form\")", () => effect {
+    const { formService } = formRuntime(() => 2_000)
+    try formService.registerDefinitionEffect({
+      formId: "spaced-intake",
+      ttlMs: 10_000,
+      controls: [
+        { name: "billing . address . city", required: true, requiresConfirmation: true },
+        { name: "note", dependsOn: ["billing . address . city"] },
+      ],
+    })
+    const ownerId = "00000000-0000-4000-8000-0000000000ac"
+    try formService.startSessionEffect({ ownerId, sessionId: "s-spaced" }, { formId: "spaced-intake" })
+    const recorded = try formService.recordAnswerEffect(
+      { ownerId, sessionId: "s-spaced" },
+      { question: "billing . address . city", answerText: "Austin" },
+    )
+    try Effect.try(() => {
+      assert.strictEqual(recorded.session.answers[0]?.question, "billing.address.city")
+      assert.strictEqual(recorded.session.answers[0]?.certainty, "SuggestedAnswer")
+      assert.strictEqual(recorded.session.visibleFields.includes("note"), true)
+    })
+    const confirmed = try formService.confirmAnswerEffect(
+      { ownerId, sessionId: "s-spaced" },
+      { question: "billing . address . city" },
+    )
+    try Effect.try(() => assert.strictEqual(confirmed.session.answers[0]?.certainty, "ConfirmedAnswer"))
+  })
+})
