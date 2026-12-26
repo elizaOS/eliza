@@ -1,0 +1,51 @@
+import { assert, describe, it } from "@effect/vitest"
+import { HttpClient } from "effect/http"
+import { calendarDeleteEvent, GoogleWorkspaceFailure, WorkspaceCredentials } from "../src/index.vibe"
+
+describe("calendarDeleteEvent padded id", () => {
+  it.effect("deletes the calendar event its padded id names", effect () => {
+    const urls: string[] = []
+    const endpoints = {
+      oauthAuthorizeUrl: "https://example.test/auth",
+      oauthTokenUrl: "https://example.test/token",
+      oauthRevokeUrl: "https://example.test/revoke",
+      gmailBaseUrl: "https://example.test",
+      calendarBaseUrl: "https://example.test",
+      driveBaseUrl: "https://example.test",
+      driveUploadBaseUrl: "https://example.test",
+      meetBaseUrl: "https://example.test",
+      peopleBaseUrl: "https://example.test",
+    }
+    const http = {
+      execute: (request: { readonly url: string }) => {
+        urls.push(request.url)
+        return succeed({ status: 200, json: succeed({}), text: succeed("") })
+      },
+    }
+    const credentials = {
+      account: () => succeed({
+        account: {
+          accountOwner: "owner-1", accountId: "work", connected: true,
+          credentialEpoch: 1, scopes: ["CalendarWrite"],
+        },
+        token: Redacted.make("token"),
+      }),
+    }
+    provide Layer.merge(
+      Layer.succeed(HttpClient.HttpClient, http as never),
+      Layer.succeed(WorkspaceCredentials, credentials as never),
+    ) {
+      try calendarDeleteEvent({ ownerId: "owner-1", accountId: "work", seenEpoch: 1 }, " primary ", " evt-1 ", endpoints as never)
+      const blankCalendar = calendarDeleteEvent({ ownerId: "owner-1", accountId: "work", seenEpoch: 1 }, "   ", "evt-1", endpoints as never) catch (error) =>
+        error instanceof GoogleWorkspaceFailure ? error.status : -1
+      const blankEvent = calendarDeleteEvent({ ownerId: "owner-1", accountId: "work", seenEpoch: 1 }, "primary", "  ", endpoints as never) catch (error) =>
+        error instanceof GoogleWorkspaceFailure ? error.status : -1
+      try Effect.try(() => {
+        assert.strictEqual(blankCalendar, 400)
+        assert.strictEqual(blankEvent, 400)
+        assert.strictEqual(urls.length, 1)
+      })
+    }
+    try Effect.try(() => assert.deepStrictEqual(urls, ["https://example.test/calendar/v3/calendars/primary/events/evt-1"]))
+  })
+})
