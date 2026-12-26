@@ -2,25 +2,145 @@
 import { Foreign, foreign, runDetached } from "../edge.vibe"
 import type { ChatPreHandler, ChatPreHandlerContext, ChatPreHandlerResult } from "../types/chat-pre-handler.vibe"
 
+// One shared reader for the whole chat pre-handler family: a data field
+// counts only as an own data value (an accessor is never invoked and an
+// inherited or array-held field is never heard), an id only as a genuine
+// non-blank word kept exactly as spelled, a priority only as a genuine
+// finite number (a posing priority reads as absent instead of breaking
+// handler order), and a result only as a genuine record carrying genuine
+// non-blank response text. A handler whose id or tryHandle poses is
+// refused outright instead of registering an interceptor nobody named.
+// The registry stores a snapshot, so mutating a handler after registering
+// it cannot rename, reorder or rewire the registered interceptor.
+type FieldRead =
+  | { readonly state: "absent" }
+  | { readonly state: "posing" }
+  | { readonly state: "value"; readonly value: unknown }
+
+function readField(record: object, key: string): FieldRead {
+  const descriptor = Object.getOwnPropertyDescriptor(record, key)
+  if (!descriptor) {
+    return key in record ? { state: "posing" } : { state: "absent" }
+  }
+  return "value" in descriptor
+    ? { state: "value", value: descriptor.value }
+    : { state: "posing" }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return (
+    (typeof value === "object" || typeof value === "function")
+    && value !== null
+    && !Array.isArray(value)
+  )
+}
+
+function readHandlerId(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() !== "" ? value : undefined
+}
+
+function readPriority(handler: Record<string, unknown>): number | undefined {
+  const field = readField(handler, "priority")
+  if (field.state !== "value") return undefined
+  return typeof field.value === "number" && Number.isFinite(field.value)
+    ? field.value
+    : undefined
+}
+
+type TryHandle = ChatPreHandler["tryHandle"]
+
+// tryHandle may live on a class prototype as a genuine method, so the
+// descriptor chain is walked; an accessor anywhere in the chain poses and
+// is never invoked.
+function readTryHandle(handler: object): TryHandle | undefined {
+  let current: object | null = handler
+  while (current !== null) {
+    const descriptor = Object.getOwnPropertyDescriptor(current, "tryHandle")
+    if (descriptor) {
+      return "value" in descriptor && typeof descriptor.value === "function"
+        ? (descriptor.value as TryHandle)
+        : undefined
+    }
+    current = Object.getPrototypeOf(current) as object | null
+  }
+  return undefined
+}
+
+function readHandler(handler: unknown): ChatPreHandler {
+  if (!isRecord(handler)) {
+    throw new TypeError("Chat pre-handler must be a genuine handler record")
+  }
+  const idField = readField(handler, "id")
+  const id = idField.state === "value" ? readHandlerId(idField.value) : undefined
+  if (id === undefined) {
+    throw new TypeError("Chat pre-handler id must be an own data non-blank word")
+  }
+  const tryHandle = readTryHandle(handler)
+  if (tryHandle === undefined) {
+    throw new TypeError("Chat pre-handler tryHandle must be a genuine function")
+  }
+  const priority = readPriority(handler)
+  return {
+    id,
+    ...(priority !== undefined ? { priority } : {}),
+    tryHandle: (ctx) => tryHandle.call(handler, ctx),
+  }
+}
+
+function readResult(result: unknown): ChatPreHandlerResult | null {
+  if (!isRecord(result)) return null
+  const field = readField(result, "responseText")
+  if (field.state !== "value" || typeof field.value !== "string") return null
+  return field.value.trim() === "" ? null : { responseText: field.value }
+}
+
+function readAbortSignal(ctx: unknown): AbortSignal | undefined {
+  if (!isRecord(ctx)) {
+    throw new TypeError("Chat pre-handler context must be a genuine record")
+  }
+  const field = readField(ctx, "abortSignal")
+  if (field.state === "absent") return undefined
+  if (field.state === "posing") {
+    throw new TypeError("Chat pre-handler abortSignal must be an own data value")
+  }
+  if (field.value === undefined) return undefined
+  const signal = field.value as AbortSignal
+  if (
+    !isRecord(signal)
+    || typeof (signal as { throwIfAborted?: unknown }).throwIfAborted !== "function"
+  ) {
+    throw new TypeError("Chat pre-handler abortSignal must be a genuine AbortSignal")
+  }
+  return signal
+}
+
 export class ChatPreHandlerRegistry {
   private readonly byId = new Map<string, ChatPreHandler>()
 
   register(handler: ChatPreHandler): void {
-    this.byId.set(handler.id, handler)
+    const snapshot = readHandler(handler)
+    this.byId.set(snapshot.id, snapshot)
   }
 
   has(id: string): boolean {
-    return this.byId.has(id)
+    const word = readHandlerId(id)
+    return word !== undefined && this.byId.has(word)
   }
 
   unregister(id: string): void {
-    this.byId.delete(id)
+    const word = readHandlerId(id)
+    if (word !== undefined) this.byId.delete(word)
   }
 
   list(): ChatPreHandler[] {
-    return [...this.byId.values()].sort(
-      (a, b) => (b.priority ?? 0) - (a.priority ?? 0),
-    )
+    return [...this.byId.values()]
+      .map((handler, index) => ({ handler, index }))
+      .sort(
+        (a, b) =>
+          (b.handler.priority ?? 0) - (a.handler.priority ?? 0)
+          || a.index - b.index,
+      )
+      .map(({ handler }) => ({ ...handler }))
   }
 
   drain(ctx: ChatPreHandlerContext): Promise<ChatPreHandlerResult | null> {
@@ -36,10 +156,11 @@ effect function drainChatPreHandlers(
   registry: ChatPreHandlerRegistry,
   ctx: ChatPreHandlerContext,
 ): (ChatPreHandlerResult | null)!Foreign {
+  const signal = readAbortSignal(ctx)
   for (const handler of registry.list()) {
-    try throwIfAborted(ctx.abortSignal)
-    const result = try foreign(() => handler.tryHandle(ctx))
-    try throwIfAborted(ctx.abortSignal)
+    try throwIfAborted(signal)
+    const result = readResult(try foreign(() => handler.tryHandle(ctx)))
+    try throwIfAborted(signal)
     if (result) return result
   }
   return null
