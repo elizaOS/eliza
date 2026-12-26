@@ -157,10 +157,21 @@ const edgeCacheKey = (key: string) => `${EDGE_CACHE_ORIGIN}${key}`;
 
 function etagMatches(ifNoneMatch: string | null, etag: string | null): boolean {
   if (!ifNoneMatch || !etag) return false;
-  const trimmed = ifNoneMatch.trim();
-  if (trimmed === "*") return true;
   const normalizedTarget = etag.replace(/^W\//, "").trim();
-  return trimmed.split(",").some((candidate) => candidate.trim().replace(/^W\//, "") === normalizedTarget);
+  // Split the list on commas outside quoted entity tags: an opaque tag may
+  // itself hold a comma, and "*" may appear beside other candidates.
+  const candidates: string[] = [];
+  let current = "", quoted = false;
+  for (const character of ifNoneMatch) {
+    if (character === '"') quoted = !quoted;
+    if (character === "," && !quoted) { candidates.push(current); current = ""; }
+    else current += character;
+  }
+  candidates.push(current);
+  return candidates.some((candidate) => {
+    const trimmed = candidate.trim();
+    return trimmed === "*" || trimmed.replace(/^W\//, "") === normalizedTarget;
+  });
 }
 
 function clientHeadersFrom(source: Headers): Headers {
