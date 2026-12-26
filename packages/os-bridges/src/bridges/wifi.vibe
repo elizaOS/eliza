@@ -47,7 +47,8 @@ schema Offer {
   security: "open" | "owe" | "wpa2" | "wpa3" | "eap" | "wep"
 }
 schema Permission { location: "granted" | "denied" | "prompt" | "prompt-with-rationale" }
-schema Capabilities { sdk: number; approvedJoin: boolean; internetPanel: boolean }
+const SdkLevel = Schema.Int.check(Schema.isGreaterThan(0))
+schema Capabilities { sdk: SdkLevel; approvedJoin: boolean; internetPanel: boolean }
 schema Radio { enabled: boolean; connected: boolean; rssi: number | null }
 schema Connected { network: Network | null }
 schema Scan { networks: Offer[] }
