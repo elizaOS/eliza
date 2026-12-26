@@ -1,0 +1,68 @@
+// spec/agent/deviceActions/operations.md, "A turn targets the photo open on the owner's screen only from the Photos view, never on a sensitive screen, and names its library ID only under the library capability"; spec/agent/deviceActions/surfaces.md, "A Photos proposal names only the item open in the viewer or library IDs the phone returned"
+import { assert, it } from "@effect/vitest"
+import type { IAgentRuntime, Memory, UUID } from "@elizaos/core"
+import type { CheckedOperation, DeviceOperation } from "@elizaos/agent"
+import type { Negotiation } from "../gen/agent__deviceActions__capabilities.effect.vibe"
+import { photosDecision } from "../src/device-actions/photos-view.vibe"
+import type { DeviceTurn } from "../src/device-actions/proposal/family.vibe"
+
+function photoTurn(negotiation: Negotiation, selectedId: string | undefined): DeviceTurn {
+  const message = {
+    id: "00000000-0000-4000-8000-000000000001" as UUID,
+    entityId: "00000000-0000-4000-8000-000000000002" as UUID,
+    roomId: "00000000-0000-4000-8000-000000000003" as UUID,
+    content: { text: "Inspect this photo", channelType: "DM" },
+  } as unknown as Memory & { readonly id: UUID }
+
+  return {
+    negotiation,
+    capabilities: [],
+    admit: () => undefined,
+    runtime: {} as IAgentRuntime,
+    by: { actorId: "owner-1", agentId: "agent-1", connector: "phone-1" } as unknown as DeviceTurn["by"],
+    message,
+    ownerText: "Inspect this photo",
+    observation: {
+      view: "photos",
+      revision: 1,
+      sensitive: false,
+      ...(selectedId === undefined ? {} : { selectedObject: { kind: "photo", id: selectedId } }),
+    },
+    completedActionNavigation: false,
+    completesReads: false,
+    conversationId: "conv-1",
+    requestId: "req-1",
+    assistantName: "Eliza",
+    swapped: [],
+    startedAt: 1_700_000_000_000,
+    timeZone: "UTC",
+    signal: new AbortController().signal,
+    earlier: () => succeed([]),
+  }
+}
+
+const checked = (operation: DeviceOperation): CheckedOperation =>
+  ({ operation, need: { required: [], oneOf: [] } }) as unknown as CheckedOperation
+
+it.live('photosDecision requires PhotosLibraryV1+PhotosViewV1 for open library IDs and refuses empty item lists', effect () => {
+  const photoId = "lib:i:42:0"
+
+  // Without PhotosLibraryV1, observation.selectedObject.id must NOT be exposed as a known library id
+  const viewOnly: Negotiation = { tag: "Negotiated", capabilities: ["PhotosViewV1"] }
+  const noLibDecision = try photosDecision(checked({ type: "photos_open", id: photoId }), photoTurn(viewOnly, photoId))
+  assert.strictEqual(noLibDecision.verdict, "SurfaceRefused")
+
+  // Without PhotosViewV1, observation.selectedObject.id must NOT be exposed as a known library id
+  const libOnly: Negotiation = { tag: "Negotiated", capabilities: ["PhotosLibraryV1"] }
+  const noViewDecision = try photosDecision(checked({ type: "photos_open", id: photoId }), photoTurn(libOnly, photoId))
+  assert.strictEqual(noViewDecision.verdict, "SurfaceRefused")
+
+  // Empty library id list must NOT vacuously pass Array.every()
+  const both: Negotiation = { tag: "Negotiated", capabilities: ["PhotosLibraryV1", "PhotosViewV1"] }
+  const emptyList = try photosDecision(checked({ type: "photo_library_select", ids: [] } as unknown as DeviceOperation), photoTurn(both, photoId))
+  assert.strictEqual(emptyList.verdict, "SurfaceRefused")
+
+  // With both PhotosLibraryV1 and PhotosViewV1 negotiated, the open photo's library id is grounded
+  const grounded = try photosDecision(checked({ type: "photos_open", id: photoId }), photoTurn(both, photoId))
+  assert.strictEqual(grounded.verdict, "SurfaceGrounded")
+})
