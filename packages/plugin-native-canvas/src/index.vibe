@@ -65,30 +65,53 @@ function hasValidFrameDimensions(frame: CanvasFrame): boolean {
   return Number.isSafeInteger(frame.widthPx) && Number.isSafeInteger(frame.heightPx) && validCanvasSize(frame.widthPx, frame.heightPx)
 }
 
+// eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+const cleanLayerId = (value: string) => value.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+
 function targetsLayer(command: CanvasDrawBatchCommand, layerId: string): boolean {
-  return command.type === "clear" ? command.args.layerId === layerId : command.args.drawOptions?.layerId === layerId
+  const target = command.type === "clear" ? command.args.layerId : command.args.drawOptions?.layerId
+  return target !== undefined && cleanLayerId(target) === layerId
+}
+
+// The batch forwarded to the native side carries the same canonical layer
+// ids the guard compared, so a strict native match cannot miss the layer.
+function canonicalCommands(commands: readonly CanvasDrawBatchCommand[]): CanvasDrawBatchCommand[] {
+  return commands.map((command) => {
+    if (command.type === "clear") {
+      return { ...command, args: { ...command.args, layerId: cleanLayerId(command.args.layerId) } } as CanvasDrawBatchCommand
+    }
+    const drawOptions = command.args.drawOptions
+    if (drawOptions?.layerId === undefined) return command
+    return { ...command, args: { ...command.args, drawOptions: { ...drawOptions, layerId: cleanLayerId(drawOptions.layerId) } } } as CanvasDrawBatchCommand
+  })
 }
 
 export effect function drawCanvasLayer(input: { frame: CanvasFrame; canvasId: string; layerId: string; commands: readonly CanvasDrawBatchCommand[] }, port: CanvasPlugin = Canvas) {
-  const { canvasId, layerId, commands } = input
+  const { canvasId, commands } = input
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const layerId = cleanLayerId(input.layerId)
   if (!hasValidFrameDimensions(input.frame)) {
     throw new CanvasLayerUnavailable({ canvasId, layerId })
   }
   const layers = try nativeReply("ElizaCanvas", "getLayers", Layers, () => port.getLayers({ canvasId }))
-  const layerExists = layerId !== "" && layers.layers.some((layer) => layer.id === layerId)
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const layerExists = layerId !== "" && layers.layers.some((layer) => cleanLayerId(layer.id) === layerId)
   if (!mayUseCanvas(input.frame, canvasId, "DrawCanvas", layerExists) || !commands.every((command) => targetsLayer(command, layerId))) {
     throw new CanvasLayerUnavailable({ canvasId, layerId })
   }
-  try nativeCall("ElizaCanvas", "drawBatch", () => port.drawBatch({ canvasId, commands: [...commands] }))
+  try nativeCall("ElizaCanvas", "drawBatch", () => port.drawBatch({ canvasId, commands: canonicalCommands(commands) }))
 }
 
 export effect function clearCanvas(input: { frame: CanvasFrame; canvasId: string; rect?: CanvasRect; layerId?: string }, port: CanvasPlugin = Canvas) {
-  const { frame, canvasId, rect, layerId } = input
+  const { frame, canvasId, rect } = input
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const layerId = input.layerId === undefined ? undefined : cleanLayerId(input.layerId)
   if (!hasValidFrameDimensions(frame)) throw new CanvasOperationRefused({ canvasId, operation: "ClearCanvas" })
   let layerExists = true
   if (layerId !== undefined) {
     const layers = try nativeReply("ElizaCanvas", "getLayers", Layers, () => port.getLayers({ canvasId }))
-    layerExists = layerId !== "" && layers.layers.some((layer) => layer.id === layerId)
+    // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+    layerExists = layerId !== "" && layers.layers.some((layer) => cleanLayerId(layer.id) === layerId)
   }
   if (!layerExists || !mayUseCanvas(frame, canvasId, "ClearCanvas", layerExists)) {
     throw new CanvasOperationRefused({ canvasId, operation: "ClearCanvas" })
