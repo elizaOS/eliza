@@ -206,6 +206,29 @@ async function until(check: () => boolean): Promise<void> {
   assert.isTrue(check())
 }
 
+it.live('Restricting or restoring posting rights in a group refreshes the chat list (spec/telegram/chats.md, "Story: Browse and search my Telegram chats")', () => withAgent(async (agent, fake) => {
+  const { phone } = agent
+  assert.strictEqual((await signIn(phone)).auth.stage, "Authenticated")
+  const listed = async (chat: string) => (await run(phone.chats({ limit: 10 }))).chats.find((entry) => entry.chat === chat)
+  assert.deepStrictEqual([(await listed("channel:4001"))?.canPost, (await listed("chat:3001"))?.canPost], [true, true])
+  const chatsHeard = () => agent.events.filter((event) => event.kind === "chats").length
+  const messagesHeard = (chat: string) => agent.events.filter((event) => event.kind === "messages" && event.chat === chat).length
+  let chatsBefore = chatsHeard()
+  let messagesBefore = messagesHeard("channel:4001")
+  fake.restrictElsewhere("channel:4001", true)
+  await until(() => chatsHeard() > chatsBefore && messagesHeard("channel:4001") > messagesBefore)
+  assert.strictEqual((await listed("channel:4001"))?.canPost, false)
+  chatsBefore = chatsHeard()
+  fake.restrictElsewhere("channel:4001", false)
+  await until(() => chatsHeard() > chatsBefore)
+  assert.strictEqual((await listed("channel:4001"))?.canPost, true)
+  chatsBefore = chatsHeard()
+  messagesBefore = messagesHeard("chat:3001")
+  fake.restrictElsewhere("chat:3001", true)
+  await until(() => chatsHeard() > chatsBefore && messagesHeard("chat:3001") > messagesBefore)
+  assert.strictEqual((await listed("chat:3001"))?.canPost, false)
+}))
+
 it.live('Meet Telegram\'s flood wait while signing in, and be refused until it passes, with no Telegram action offered (spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/agent.md, "Story: Let the agent read and send my Telegram messages only as I allow")', () => effect {
   const dir = scratch()
   try ensuring(Effect.tryPromise(async () => {

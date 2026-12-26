@@ -12,6 +12,7 @@ module fake {
     archived: boolean
     pinned: boolean
     muteUntil?: number
+    sendRestricted?: boolean
     readInboxMaxId: number
   }
 
@@ -170,6 +171,7 @@ module fake {
     setCanViewParticipants(chat: string, allowed: boolean): void
     setRefuseParticipants(chat: string, code: string | undefined): void
     setForbidForwards(chat: string, forbidden: boolean): void
+    restrictElsewhere(chat: string, restricted: boolean): void
     setRefusePin(chat: string, code: string | undefined): void
     setRefuseProfileUpdate(code: string | undefined): void
     setUserPhotosPageCap(limit: number | undefined): void
@@ -347,10 +349,11 @@ module fake {
       const id = Number(chat.key.split(":")[1])
       const image = currentPhoto(chat.key)
       const photo: tl.TypeChatPhoto = image === undefined ? { _: "chatPhotoEmpty" } : { _: "chatPhoto", photoId: Long.fromNumber(image.revision), dcId: 2 }
-      if (chat.kind === "GroupChat") return { _: "chat", id, title: chat.title, photo, participantsCount: 3, date: base, version: 1 }
+      const rights = chat.sendRestricted ? { defaultBannedRights: { _: "chatBannedRights" as const, sendMessages: true, sendPlain: true, untilDate: 4102444800 } } : {}
+      if (chat.kind === "GroupChat") return { _: "chat", id, title: chat.title, photo, participantsCount: 3, date: base, version: 1, ...rights }
       return {
         _: "channel", id, accessHash: accessHash(id), title: chat.title, photo, date: base, ...(chat.username === undefined ? {} : { username: chat.username }),
-        ...(chat.kind === "BroadcastChannel" ? { broadcast: true } : { megagroup: true }),
+        ...(chat.kind === "BroadcastChannel" ? { broadcast: true } : { megagroup: true }), ...rights,
       }
     }
 
@@ -1182,6 +1185,12 @@ module fake {
       setForbidForwards(chat, forbidden) {
         if (forbidden) forbidForwardChats.add(chat)
         else forbidForwardChats.delete(chat)
+      },
+      restrictElsewhere(key, restricted) {
+        const chat = chatOf(key)
+        if (chat === undefined) throw new Error(`No fake chat ${key}`)
+        chat.sendRestricted = restricted
+        push(wrap([{ _: "updateChatDefaultBannedRights", peer: peerOfKey(key), defaultBannedRights: { _: "chatBannedRights", ...(restricted ? { sendMessages: true, sendPlain: true } : {}), untilDate: 4102444800 }, version: restricted ? 2 : 3 }]))
       },
       setRefusePin(chat, code) {
         if (code === undefined) refusePinChats.delete(chat)
