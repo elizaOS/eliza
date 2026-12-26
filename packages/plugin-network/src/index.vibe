@@ -3,6 +3,7 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { defineAction, type FiledOn, type Handled, type Memory, type Plugin, type Refused } from "@elizaos/core"
 import type { Sender } from "../gen/_machine.ts"
 import { isoEpochDay, statedNetworkWindow } from "./dates.vibe"
+import { readNetworkRelayDecision, type NetworkRelayDecision } from "./words.vibe"
 import type { MaybeText } from "../gen/core__actionInput.effect.vibe"
 import { initial, machineOver, effectiveNetworkAvailability, networkRelay, networkSetState, networkUpdates, networkUpdatesFor, networkWindow, Schemas, validNetworkAvailability, type Availability, type AvailabilityCue, type AvailabilityRequest, type MemberTurn, type NetworkAction, type NetworkOutcome, type NetworkRelayInput, type NetworkSetStateInput } from "../gen/network.effect.vibe"
 import * as From from "./senders.auth.vibe"
@@ -50,7 +51,7 @@ schema StateReceipt {
 }
 
 schema RelayReceipt {
-  readonly decision: "pass" | "hold" | "block" | "none"
+  readonly decision: string
   readonly senderNotice: string
   readonly delivered: boolean
   readonly replayed: boolean
@@ -154,7 +155,15 @@ export function createNetworkEdgePlugin(options: { readonly service: NetworkServ
     const relays = try journal()
     const dispatched = try relays.requestRelay(itemId, by)
     const receipt = try Schema.decodeUnknownEffect(RelayReceipt)(try postNetwork(options.service, "/internal/relay", turn.messageId, { ...bound, itemId: itemId === "" ? null : itemId, text: host.text }))
-    const result: NetworkOutcome = receipt.decision === "hold" ? { tag: "RelayHeld" } : receipt.decision === "block" ? { tag: "RelayBlocked" } : receipt.decision === "none" ? { tag: "RelayNotRequested" } : receipt.delivered ? { tag: "RelayDelivered", deliveryRequestId: turn.messageId } : { tag: "RelayUnconfirmed" }
+    const decision = readNetworkRelayDecision(receipt.decision)
+    if (decision === null) throw new NetworkUnavailable({ stage: "response", status: 0 })
+    const outcomeOf: Record<NetworkRelayDecision, NetworkOutcome> = {
+      hold: { tag: "RelayHeld" },
+      block: { tag: "RelayBlocked" },
+      none: { tag: "RelayNotRequested" },
+      pass: receipt.delivered ? { tag: "RelayDelivered", deliveryRequestId: turn.messageId } : { tag: "RelayUnconfirmed" },
+    }
+    const result: NetworkOutcome = outcomeOf[decision]
     try relays.observe(turn, dispatched.state.operation, result, From.service)
     const data = { decision: receipt.decision, delivered: receipt.delivered, replayed: receipt.replayed }
     if (result.tag !== "RelayDelivered") return { ...failed(receipt.senderNotice || (result.tag === "RelayUnconfirmed" ? "The service accepted the request. Delivery is unconfirmed." : "The message was not sent.")), data }
