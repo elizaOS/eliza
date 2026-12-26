@@ -1,0 +1,14 @@
+// spec/files/scan/event.md, "A date is suggested only when every date printed agrees, and a year, weekday or relative day is inferred only from the device's clock and disclosed"
+import { assert, it } from "@effect/vitest"
+import { suggestScanEventDetails } from "../src/documents/scan-event.vibe"
+
+it('a printed two-digit year is not read as a yearless date (spec/files/scan/event.md, "A date is suggested only when every date printed agrees")', () => {
+  const context = { now: new Date("2026-12-23T12:00:00Z"), timeZone: "UTC" }
+  const twoDigit = suggestScanEventDetails("Gala\nJanuary 5, 28\n7:00 PM", context)
+  assert.strictEqual(twoDigit.fields.date, "")
+  assert.isTrue(twoDigit.disclosures.some((note) => note.includes("two-digit year")))
+  assert.strictEqual(suggestScanEventDetails("Gala\n5 January 28\n7:00 PM", context).fields.date, "")
+  assert.strictEqual(suggestScanEventDetails("Gala\nJanuary 5, 2028\n7:00 PM", context).fields.date, "2028-01-05")
+  assert.strictEqual(suggestScanEventDetails("Gala\nJanuary 5\n7:00 PM", context).fields.date, "2027-01-05")
+  assert.strictEqual(suggestScanEventDetails("Gala\nJanuary 5, 19:00", context).fields.date, "2027-01-05")
+})
