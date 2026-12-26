@@ -207,7 +207,7 @@ module listing {
     const haystack = new Set(
       portableDocumentSearchTokens(documentSearchText(memory)),
     )
-    for (const segment of sourceSegmentsByDocument.get(String(memory.id)) ?? []) {
+    for (const segment of sourceSegmentsByDocument.get(String(memory.id).toLowerCase()) ?? []) {
       for (
         const token of portableDocumentSearchTokens(
           segment.content.text ?? "",
@@ -220,17 +220,17 @@ module listing {
   }
 
   function assertUniqueDocumentIds(memories: Memory[]): void {
-    const ids = new Set<UUID>()
+    const ids = new Set<string>()
     for (const memory of memories) {
       if (!isUuid(memory.id)) throw missingUuid(memory)
-      if (ids.has(memory.id)) {
+      if (ids.has(memory.id.toLowerCase())) {
         throw new ElizaError("Document list adapter returned a duplicate UUID", {
           code: "DOCUMENT_LIST_DUPLICATE_MEMORY",
           context: { agentId: memory.agentId, documentId: memory.id },
           severity: "fatal",
         })
       }
-      ids.add(memory.id)
+      ids.add(memory.id.toLowerCase())
     }
   }
 
@@ -285,7 +285,7 @@ module listing {
     const parents = new Map<string, Memory>()
     for (const document of documents) {
       if (document.agentId === params.agentId && isUuid(document.id)) {
-        parents.set(String(document.id), document)
+        parents.set(String(document.id).toLowerCase(), document)
       }
     }
     const sourceSegmentsByDocument = new Map<string, Memory[]>()
@@ -304,9 +304,10 @@ module listing {
       ) {
         continue
       }
-      const parent = parents.get(metadata.documentId)
+      const parentKey = metadata.documentId.toLowerCase()
+      const parent = parents.get(parentKey)
       if (!parent) continue
-      let fence = parentFences.get(metadata.documentId)
+      let fence = parentFences.get(parentKey)
       if (fence === undefined) {
         const parentSnapshot = readDocumentMutationSnapshot(parent)
         fence = parentSnapshot
@@ -316,7 +317,7 @@ module listing {
               ?.revisionAttemptId,
           }
           : null
-        parentFences.set(metadata.documentId, fence)
+        parentFences.set(parentKey, fence)
       }
       const segmentRevision = readDocumentRevision(metadata)
       if (
@@ -332,9 +333,9 @@ module listing {
       ) {
         continue
       }
-      const rows = sourceSegmentsByDocument.get(metadata.documentId) ?? []
+      const rows = sourceSegmentsByDocument.get(parentKey) ?? []
       rows.push(memory)
-      sourceSegmentsByDocument.set(metadata.documentId, rows)
+      sourceSegmentsByDocument.set(parentKey, rows)
     }
     const allVisibleDocuments = documents
       .filter(
@@ -418,7 +419,7 @@ module listing {
         && isDocumentMemory(memory)
         && isUuid(memory.id)
       ) {
-        parents.set(memory.id, memory)
+        parents.set(memory.id.toLowerCase() as UUID, memory)
       }
     }
     const fragments = memories
@@ -433,8 +434,8 @@ module listing {
         }
         const documentId = memory.metadata?.documentId
         if (!isUuid(documentId)) return false
-        if (params.documentId && documentId !== params.documentId) return false
-        const parent = parents.get(documentId)
+        if (params.documentId && documentId.toLowerCase() !== params.documentId.toLowerCase()) return false
+        const parent = parents.get(documentId.toLowerCase() as UUID)
         if (!parent || !isDocumentVisibleToRequester(parent, params)) {
           return false
         }

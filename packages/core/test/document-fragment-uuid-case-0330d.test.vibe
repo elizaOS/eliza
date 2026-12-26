@@ -1,0 +1,83 @@
+// spec/core/storage.md, "Story: Enforce storage contracts without hiding unsupported operations"
+import { assert, it } from "@effect/vitest"
+import {
+  queryDocumentFragmentsInMemoryOrThrow,
+  queryDocumentsInMemoryOrThrow,
+} from "../src/database/document-list-query.vibe"
+import type { Memory } from "../src/types/memory.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+
+const agentId = "11111111-1111-4111-8111-111111111111" as UUID
+const roomId = "22222222-2222-4222-8222-222222222222" as UUID
+const entityId = "33333333-3333-4333-8333-333333333333" as UUID
+const documentId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" as UUID
+const upperDocumentId = documentId.toUpperCase() as UUID
+const requester = {
+  agentId,
+  requesterEntityId: entityId,
+  requesterRoomIds: [roomId],
+  requesterRole: "OWNER" as const,
+}
+
+function parent(id: UUID = documentId): Memory {
+  return {
+    id,
+    agentId,
+    entityId,
+    roomId,
+    createdAt: 1_700_000_000_000,
+    content: { text: "alpha" },
+    metadata: { type: "document", scope: "global", documentRevision: 0 },
+  } as Memory
+}
+
+function fragment(id: string, extra: Record<string, unknown> = {}): Memory {
+  return {
+    id: id as UUID,
+    agentId,
+    entityId,
+    roomId,
+    createdAt: 1_700_000_000_001,
+    content: { text: "zebra" },
+    metadata: {
+      type: "fragment",
+      documentId: upperDocumentId,
+      documentRevision: 0,
+      ...extra,
+    },
+  } as Memory
+}
+
+it("Finds document fragments and source segments when the parent UUID is spelled in another case (spec/core/storage.md, \"Story: Enforce storage contracts without hiding unsupported operations\")", () => {
+  const row = fragment("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")
+  const found = queryDocumentFragmentsInMemoryOrThrow([parent(), row], {
+    ...requester,
+    limit: 10,
+    documentId: upperDocumentId,
+  })
+  assert.deepStrictEqual(found.map((memory) => memory.id), [row.id])
+
+  const segment = fragment("cccccccc-cccc-4ccc-8ccc-cccccccccccc", {
+    fragmentRole: "source-segment",
+  })
+  const listed = queryDocumentsInMemoryOrThrow([parent(), segment], {
+    ...requester,
+    limit: 10,
+    offset: 0,
+    query: "zebra",
+  })
+  assert.strictEqual(listed.totalMatched, 1)
+  assert.deepStrictEqual(listed.documents.map((memory) => memory.id), [documentId])
+})
+
+it("Refuses two stored documents whose UUIDs differ only by case (spec/core/storage.md, \"Story: Enforce storage contracts without hiding unsupported operations\")", () => {
+  assert.throws(
+    () =>
+      queryDocumentsInMemoryOrThrow([parent(), parent(upperDocumentId)], {
+        ...requester,
+        limit: 10,
+        offset: 0,
+      }),
+    /duplicate UUID/,
+  )
+})
