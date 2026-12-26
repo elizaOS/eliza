@@ -34,7 +34,7 @@ function readExpression(words: string): Reading | undefined {
   const [, iso, weekBefore, next, named, weekAfter, the, dayOfMonth, ordinal, namedMonth] = found
   if (iso !== undefined) return { kind: "fixed", day: isoEpochDay(iso) }
   if (named !== undefined) return { kind: "weekday", weekday: weekdays.indexOf(named.slice(0, 3)), nextWeek: weekBefore !== undefined || next !== undefined || weekAfter !== undefined }
-  if (dayOfMonth !== undefined && (the !== undefined || ordinal !== undefined)) return { kind: "dayOfMonth", dayOfMonth: Number(dayOfMonth), month: monthOf(namedMonth) }
+  if (dayOfMonth !== undefined && (the !== undefined || ordinal !== undefined || namedMonth !== undefined)) return { kind: "dayOfMonth", dayOfMonth: Number(dayOfMonth), month: monthOf(namedMonth) }
   return undefined
 }
 
