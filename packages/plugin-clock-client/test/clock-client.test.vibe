@@ -142,6 +142,10 @@ it.effect('Clock event mappers and alert projections drive alarms, timers, and r
     world: WorldMachine.step(WorldMachine.initial, worldEvent({ type: "addCity", cityId: 118 })),
   }
   const projection = deviceAlerts(snap)
+  const timeless = deviceAlerts({
+    ...snap,
+    timers: { ...ringingTimers, items: ringingTimers.items.map((timer) => ({ ...timer, status: "Running" as const, endAt: 0 })) },
+  })
 
   provide ScreenMachine.machine() {
     const screen = try ScreenMachine.Machine
@@ -157,6 +161,7 @@ it.effect('Clock event mappers and alert projections drive alarms, timers, and r
       assert.isTrue(projection.ready)
       assert.strictEqual(projection.alerts.length, 2)
       assert.isTrue(projection.alerts.every((alert) => alert.ringing))
+      assert.strictEqual(timeless.alerts.filter((alert) => alert.kind === "timer").length, 0)
       assert.isTrue(synced.soundOn)
       assert.isFalse(muted.soundOn)
       assert.isTrue(muted.muted)
