@@ -1,0 +1,27 @@
+// spec/mcp/index.md, "An invocation can be sent once only after its original schema accepts the arguments"
+import { assert, it } from "@effect/vitest"
+import { createMcpInvocationSession } from "../src/client.vibe"
+
+it.effect("a tool whose input schema carries format annotations can be invoked (spec/mcp/index.md, \"An invocation can be sent once only after its original schema accepts the arguments\")", effect () => {
+  const schema = {
+    type: "object",
+    properties: {
+      at: { type: "string", format: "date-time" },
+      id: { type: "string", format: "uuid" },
+    },
+    required: ["at"],
+  }
+  let invoked = 0
+  const session = try createMcpInvocationSession("server-1", schema, effect (args) => sync(() => {
+    invoked++
+    return args
+  }))
+  const submitted = try session.submitArguments({ at: "2026-12-23T00:00:00Z", id: "123e4567-e89b-12d3-a456-426614174000" })
+  assert.strictEqual(submitted.phase, "ReadyToInvoke")
+  const result = try session.authorizeAndInvoke()
+  assert.deepStrictEqual(result, { at: "2026-12-23T00:00:00Z", id: "123e4567-e89b-12d3-a456-426614174000" })
+  assert.strictEqual(invoked, 1)
+  const refused = try createMcpInvocationSession("server-1", schema, effect (args) => sync(() => args))
+  const wrongType = try refused.submitArguments({ at: 5 })
+  assert.notStrictEqual(wrongType.phase, "ReadyToInvoke")
+})
