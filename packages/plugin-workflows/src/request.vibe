@@ -20,9 +20,17 @@ function withoutFiller(value: string): string {
 }
 
 export function namedInWords(name: string, words: string): boolean {
-  const said = new Set(spokenName(words).split(" "))
+  const said = new Map<string, number>()
+  for (const word of spokenName(words).split(" ").filter((word) => word !== "")) {
+    said.set(word, (said.get(word) ?? 0) + 1)
+  }
   const named = withoutFiller(spokenName(name)).split(" ").filter((word) => word !== "")
-  return named.length > 0 && named.every((word) => said.has(word))
+  return named.length > 0 && named.every((word) => {
+    const left = said.get(word) ?? 0
+    if (left === 0) return false
+    said.set(word, left - 1)
+    return true
+  })
 }
 
 export function confirmationAnswer(words: string, name?: string): "none" | "yes" | "declined" {
