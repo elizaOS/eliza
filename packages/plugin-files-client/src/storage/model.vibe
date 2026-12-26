@@ -139,8 +139,7 @@ export function freeName(name: string, taken: Iterable<string>, directory = fals
 
 export function sortEntries<T extends Pick<StorageEntry, "name" | "directory" | "modified" | "size">>(entries: readonly T[], mode: SortMode, reverse = false): T[] {
   const byName = (a: T, b: T) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" })
-  const order = (a: T, b: T) => a.directory && b.directory ? byName(a, b)
-    : mode === "date" ? b.modified - a.modified || byName(a, b)
+  const order = (a: T, b: T) => mode === "date" ? b.modified - a.modified || byName(a, b)
     : mode === "size" ? b.size - a.size || byName(a, b)
     : byName(a, b)
   return [...entries].sort((a, b) => Number(b.directory) - Number(a.directory) || (reverse ? -1 : 1) * order(a, b))
