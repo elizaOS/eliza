@@ -216,6 +216,10 @@ export class MeetingTranscriptWriter {
   private lastWriteAt = 0
   private pendingFlush: CancelableHandle | null = null
   private finalized = false
+  private retainedAudioUrl: string | undefined
+  private retainedAudioContentType: string | undefined
+  private mirroredDocumentId: string | undefined
+  private flushRetries = 0
   private finalization: Promise<Transcript> | null = null
   private writeChain: Promise<void> = Promise.resolve()
   private readonly runtime: MeetingTranscriptRuntime
@@ -234,6 +238,9 @@ export class MeetingTranscriptWriter {
   }
 
   async start(input: StartMeetingTranscriptInput): Promise<Transcript> {
+    if (this.transcript || this.input) {
+      throw new Error("[MeetingService] transcript writer already started")
+    }
     const createdAt = this.now()
     const transcript: Transcript = {
       id: this.transcriptId,
@@ -286,7 +293,8 @@ export class MeetingTranscriptWriter {
 
   updateSegments(segments: TranscriptSegment[]): void {
     if (this.finalized || this.finalization || !this.transcript) return
-    this.segments = segments
+    this.segments = [...segments]
+    this.flushRetries = 0
     const elapsed = this.now() - this.lastWriteAt
     if (elapsed >= this.throttleMs) {
       void this.flush()
@@ -298,6 +306,15 @@ export class MeetingTranscriptWriter {
         void this.flush()
       })
     }
+  }
+
+  private scheduleFlushRetry(): void {
+    if (this.finalized || this.finalization || !this.transcript || this.pendingFlush !== null || this.flushRetries >= 5) return
+    this.flushRetries += 1
+    this.pendingFlush = scheduleOnce(this.throttleMs, () => {
+      this.pendingFlush = null
+      void this.flush()
+    })
   }
 
   private enqueueWrite(write: () => Promise<void>): Promise<void> {
@@ -323,14 +340,17 @@ export class MeetingTranscriptWriter {
       if (this.finalized || this.finalization) return
       try {
         const ok = await this.runtime.updateMemory({ id: this.transcriptId, content, metadata })
+        if (ok) this.flushRetries = 0
         if (!ok) {
           logger.warn({ transcriptId: this.transcriptId, sessionId: this.input?.sessionId }, "[MeetingService] incremental transcript update hit a missing row")
+          this.scheduleFlushRetry()
         }
       } catch (err) {
         logger.warn(
           { transcriptId: this.transcriptId, sessionId: this.input?.sessionId, error: err instanceof Error ? err.message : String(err) },
           "[MeetingService] incremental transcript update failed",
         )
+        this.scheduleFlushRetry()
       }
     })
   }
@@ -366,12 +386,14 @@ export class MeetingTranscriptWriter {
     if (input.audioWav && input.retainedAudio) {
       throw new Error("[MeetingService] finalize accepts captured or imported audio, not both")
     }
-    let audioUrl: string | undefined
-    let audioContentType: string | undefined
-    if (input.audioWav && input.audioWav.byteLength > 0) {
+    let audioUrl: string | undefined = this.retainedAudioUrl
+    let audioContentType: string | undefined = this.retainedAudioContentType
+    if (audioUrl === undefined && input.audioWav && input.audioWav.byteLength > 0) {
       audioUrl = await persistMeetingAudioWav(input.audioWav)
       audioContentType = "audio/wav"
-    } else if (input.retainedAudio) {
+      this.retainedAudioUrl = audioUrl
+      this.retainedAudioContentType = audioContentType
+    } else if (audioUrl === undefined && input.retainedAudio) {
       audioUrl = input.retainedAudio.url
       audioContentType = input.retainedAudio.contentType
     }
@@ -398,7 +420,8 @@ export class MeetingTranscriptWriter {
         },
       },
     }
-    const knowledgeDocumentId = await this.mirrorToKnowledge(final)
+    const knowledgeDocumentId = this.mirroredDocumentId ?? (await this.mirrorToKnowledge(final))
+    if (knowledgeDocumentId) this.mirroredDocumentId = knowledgeDocumentId
     if (knowledgeDocumentId) final.knowledgeDocumentId = knowledgeDocumentId
     const { content, metadata } = transcriptContentAndMetadata(final)
     const ok = await this.runtime.updateMemory({ id: this.transcriptId, content, metadata })

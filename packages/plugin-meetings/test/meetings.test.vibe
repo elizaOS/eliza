@@ -46,6 +46,7 @@ import {
   MeetingEventEmitter,
   MeetingJoinError,
   MeetingService,
+  MeetingTranscriptWriter,
   MeetingTransport,
   MocapEngine,
   parseWebVtt,
@@ -648,6 +649,22 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
         try Effect.try(() => assert.strictEqual(escapedVoice[0]?.text, "Hello"))
         try Effect.try(() => assert.strictEqual(escapedVoice[1]?.speakerLabel, "Alice"))
         try Effect.try(() => assert.strictEqual(escapedVoice[1]?.text, "Hello again."))
+        const entityCues = parseWebVtt(
+          [
+            "WEBVTT",
+            "",
+            "NOTE",
+            "00:00:01.000 --> 00:00:02.000",
+            "not a cue",
+            "",
+            "1",
+            "00:00:01.000 --> 00:00:03.000",
+            "<v.loud Alice>It&#39;s &quot;ready&quot; &#x2014; go</v>",
+          ].join("\n"),
+        )
+        try Effect.try(() => assert.strictEqual(entityCues.length, 1))
+        try Effect.try(() => assert.strictEqual(entityCues[0]?.speakerLabel, "Alice"))
+        try Effect.try(() => assert.strictEqual(entityCues[0]?.text, "It's \"ready\" \u2014 go"))
         const botArtifact = try Effect.try(() =>
           buildZoomBotMeetingArtifact({
             artifactId: "zoom-bot:1",
@@ -1148,6 +1165,51 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
         assert.strictEqual(lastStatus?.session.participants.find((p) => p.id === "p-1")?.leftAtMs, undefined)
       })
       try Effect.tryPromise(() => service.stop())
+    },
+  )
+
+  it.effect('Transcript writer starts once, copies segments, and retries a failed flush (spec/meetings/index.md, "Transcript segments are bound to that meeting and appended once in sequence")', () =>
+    effect {
+      try Effect.tryPromise(async () => {
+        const updates: Array<{ content?: { transcript?: string } }> = []
+        const runtime = {
+          agentId: "00000000-4000-8000-0000-000000000001",
+          createMemory: async () => "00000000-4000-8000-0000-000000000002",
+          getMemoryById: async () => null,
+          updateMemory: async (memory: { content?: { transcript?: string } }) => {
+            updates.push(memory)
+            return updates.length > 1
+          },
+        }
+        const writer = new MeetingTranscriptWriter(runtime as never, 10)
+        const input = {
+          sessionId: "00000000-4000-8000-0000-000000000003",
+          worldId: "00000000-4000-8000-0000-000000000004",
+          roomId: "00000000-4000-8000-0000-000000000005",
+          entityId: "00000000-4000-8000-0000-000000000006",
+          title: "Sync",
+          platform: "zoom",
+          meetingUrl: "https://zoom.us/j/1",
+          nativeMeetingId: "1",
+          consentState: "granted",
+        }
+        await writer.start(input as never)
+        let restarted = false
+        try {
+          await writer.start(input as never)
+        } catch {
+          restarted = true
+        }
+        assert.isTrue(restarted)
+        const segments = [{ id: "seg-1", speakerLabel: "Alice", startMs: 0, endMs: 1000, text: "Hello", words: [] }]
+        writer.updateSegments(segments as never)
+        segments.push({ id: "seg-2", speakerLabel: "Bob", startMs: 1000, endMs: 2000, text: "Sneaked in", words: [] })
+        await delayMs(80)
+        assert.isTrue(updates.length >= 2)
+        const last = updates.at(-1)?.content?.transcript ?? ""
+        assert.include(last, "Hello")
+        assert.notInclude(last, "Sneaked in")
+      })
     },
   )
 })

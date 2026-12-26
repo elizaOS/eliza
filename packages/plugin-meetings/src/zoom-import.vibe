@@ -577,17 +577,23 @@ export function parseWebVtt(value: string): VttCue[] {
     "&amp;": "&",
     "&lt;": "<",
     "&gt;": ">",
+    "&quot;": "\"",
+    "&apos;": "'",
     "&nbsp;": "\u00a0",
     "&lrm;": "\u200e",
     "&rlm;": "\u200f",
   }
   const decodeEntities = (value: string): string =>
-    value.replace(/&(?:amp|lt|gt|nbsp|lrm|rlm);/g, (entity) => entities[entity] ?? entity)
+    value.replace(/&(?:amp|lt|gt|quot|apos|nbsp|lrm|rlm);|&#(\d+);|&#[xX]([0-9a-fA-F]+);/g, (entity, decimal: string | undefined, hex: string | undefined) => {
+      if (decimal === undefined && hex === undefined) return entities[entity] ?? entity
+      const code = decimal !== undefined ? Number.parseInt(decimal, 10) : Number.parseInt(hex ?? "", 16)
+      return code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : entity
+    })
   const blocks = value
     .replace(/^\uFEFF/, "")
     .split(/\r?\n\r?\n+/)
     .map((block) => block.trim())
-    .filter((block) => block && !block.startsWith("WEBVTT"))
+    .filter((block) => block && !block.startsWith("WEBVTT") && !/^(?:NOTE|STYLE|REGION)(?:\s|$)/.test(block))
   const cues: VttCue[] = []
   for (const block of blocks) {
     const lines = block.split(/\r?\n/)
@@ -599,7 +605,7 @@ export function parseWebVtt(value: string): VttCue[] {
     const endMs = vttTimestampMs(timing[1].trim().split(/\s+/)[0] ?? "")
     if (startMs === null || endMs === null || endMs <= startMs) continue
     const cueText = lines.slice(timingIndex + 1).join(" ")
-    const voice = /<v\s+([^>]+)>/.exec(cueText)?.[1]?.trim()
+    const voice = /<v(?:\.[^\s>]+)*\s+([^>]+)>/.exec(cueText)?.[1]?.trim()
     const decodedVoice = voice ? decodeEntities(voice) : undefined
     const voiceLabel = decodedVoice && decodedVoice.length <= 120 ? decodedVoice : undefined
     const rawText = decodeEntities(cueText.replace(/<[^>]+>/g, "")).trim()
