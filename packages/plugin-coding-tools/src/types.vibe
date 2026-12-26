@@ -4,6 +4,10 @@ import type { ActionResult, UUID } from "@elizaos/core"
 
 export const CODING_TOOLS_LOG_PREFIX = "[CodingTools]"
 
+export function boundedCodingIterations(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 export const FILE_STATE_SERVICE = "CODING_TOOLS_FILE_STATE"
 export const SANDBOX_SERVICE = "CODING_TOOLS_SANDBOX"
 export const SESSION_CWD_SERVICE = "CODING_TOOLS_SESSION_CWD"
@@ -184,7 +188,7 @@ export function createCodingAgentContext(params: {
     workingDirectory: params.workingDirectory,
     connector: params.connector ?? { type: "local-fs", basePath: params.workingDirectory, available: true },
     interactionMode: params.interactionMode ?? "fully-automated",
-    maxIterations: params.maxIterations ?? 10,
+    maxIterations: boundedCodingIterations(params.maxIterations, 10),
     active: true,
     iterations: [],
     allFeedback: [],
