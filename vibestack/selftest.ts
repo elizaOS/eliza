@@ -590,6 +590,8 @@ pure def add(a: int, b: int): int = a + b`);
     assert.equal(domain.itemAt([3], 0), 3);
     assert.deepEqual(domain.remove([1, 2, 3], 1), [1, 3]);
     assert.deepEqual(domain.remove([1, 2, 3], 4), [1, 2, 3]);
+    assert.equal(domain.itemAt([3, 4], 0.5), 7);
+    assert.deepEqual(domain.remove([1, 2, 3], 1.5), [1, 2, 3]);
     assert.equal(domain.lookup({ 1: 3 }, 1), 3);
     assert.equal(domain.lookup({ 1: 3 }, 2), 9);
     assert.equal(domain.lazyLookup({ 1: 7 }, 1), 7);
