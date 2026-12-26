@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
@@ -68,13 +69,17 @@ export interface ListEmulatorProcessesResult {
   readonly pruned: readonly string[];
 }
 
-function sanitizeServiceSlug(service: string): string {
-  return (
+export function sanitizeServiceSlug(service: string): string {
+  const slug =
     service
       .toLowerCase()
       .replace(/[^a-z0-9_-]+/g, "-")
-      .replace(/^-+|-+$/g, "") || "emulator"
-  );
+      .replace(/^-+|-+$/g, "") || "emulator";
+  // Names that are not already their slug ("Foo Bar", "a/b", "!!!") would
+  // collide with the plain slug ("foo-bar", "a-b", "emulator") and share one
+  // PID/log file, so suffix a short hash of the exact name. A name that is
+  // already slug-shaped keeps its existing file name.
+  return slug === service ? slug : `${slug}-${createHash("sha256").update(service).digest("hex").slice(0, 8)}`;
 }
 
 function pidsDir(root: string): string {
