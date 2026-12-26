@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedStripeTimeout } from "../src/providers/stripe.vibe"
+
+it("NaN Stripe timeout falls back to the minimum", () => {
+  assert.strictEqual(boundedStripeTimeout(Number.NaN), 1)
+  assert.strictEqual(boundedStripeTimeout(Number.POSITIVE_INFINITY), 1)
+  assert.strictEqual(boundedStripeTimeout(undefined), 1)
+  assert.strictEqual(boundedStripeTimeout(0), 1)
+  assert.strictEqual(boundedStripeTimeout(123), 123)
+})

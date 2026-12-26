@@ -181,7 +181,7 @@ effect function send(call: Call) {
     const text = response.text catch effect () => { throw new StripeUnavailable({ path: call.path, status: response.status }) }
     return { status: response.status, body: parsed(text), requestId: response.headers["request-id"], idempotencyKey: response.headers["idempotency-key"] }
   }
-  const answer = try timeoutOrElse(answered, { duration: Duration.millis(Math.max(1, call.timeout)), orElse: () => fail(new StripeUnavailable({ path: call.path, status: null })) })
+  const answer = try timeoutOrElse(answered, { duration: Duration.millis(boundedStripeTimeout(call.timeout)), orElse: () => fail(new StripeUnavailable({ path: call.path, status: null })) })
   if (answer.status >= 200 && answer.status < 300 && answer.body !== undefined) return answer
   throw failureOf(call.path, answer.status, answer.body)
 }
@@ -465,7 +465,7 @@ effect function operationEvent(type: string, sentAt: number, operationKey: strin
   const now = try Clock.currentTimeMillis
   const live = try livemode()
   const reply = try timeoutOrElse(everyPage(Event, path, [["type", type], ["created[gte]", seconds(sentAt)]], call.timeout), {
-    duration: Duration.millis(call.timeout), orElse: () => fail(new StripeUnavailable({ path, status: null }))
+    duration: Duration.millis(boundedStripeTimeout(call.timeout)), orElse: () => fail(new StripeUnavailable({ path, status: null }))
   })
   const seen = reply.filter((event) => event.type === type && event.livemode === live &&
     event.account == null && event.context == null && /^evt_[A-Za-z0-9]+$/.test(event.id) &&
@@ -756,4 +756,8 @@ export effect function providerReply<A, R>(call: A!StripeFailure!R): ProviderRep
     onFailure: (failure): ProviderReply<A> => failureReply(failure),
     onSuccess: (value): ProviderReply<A> => ({ kind: "applied", value })
   })
+}
+
+export function boundedStripeTimeout(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(1, value) : 1
 }
