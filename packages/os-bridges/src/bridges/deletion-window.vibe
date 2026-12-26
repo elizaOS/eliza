@@ -142,7 +142,7 @@ const WireEntry = Schema.Struct({
   kind: Schema.Literals(WIRE_KINDS),
   phase: Schema.Literals(WIRE_PHASES),
   window: Schema.optionalKey(Schema.Literals(["open", "expired", "clock-changed"])),
-  blocked: Schema.optionalKey(Schema.String),
+  blocked: Schema.optionalKey(Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))),
   expiresAt: Schema.optionalKey(Schema.Number),
   deadline: Schema.optionalKey(Schema.Struct({ expiresAt: Schema.Number })),
   target: Schema.optionalKey(Schema.Struct({
