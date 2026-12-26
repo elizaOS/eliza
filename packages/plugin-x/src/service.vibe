@@ -954,13 +954,40 @@ export class XService extends Service {
       handle.profile ??
       (await handle.api.queue.add(() => handle.api.me(), RETRY_TRANSIENT_X_READ))
     handle.profile = profile
-    const page = await handle.api.queue.add(
-      () => handle.api.listDmEvents(options.limit ?? 50),
-      RETRY_TRANSIENT_X_READ,
-    )
-    return page.events
-      .filter((ev) => !options.conversationId || ev.dm_conversation_id === options.conversationId)
-      .flatMap((ev) => this.buildDmMemory(handle.accountId, profile.id, ev))
+    const target =
+      options.limit === undefined || !Number.isFinite(options.limit)
+        ? 50
+        : Math.max(0, Math.floor(options.limit))
+    const collected: Memory[] = []
+    const seenEventIds = new Set<string>()
+    const seenTokens = new Set<string>()
+    let token: string | undefined = undefined
+    for (let pageCount = 0; collected.length < target && pageCount < 10; pageCount += 1) {
+      const pageSize = options.conversationId
+        ? 100
+        : Math.min(100, target - collected.length)
+      const page = await handle.api.queue.add(
+        () => handle.api.listDmEvents(pageSize, token),
+        RETRY_TRANSIENT_X_READ,
+      )
+      for (const ev of page.events) {
+        if (collected.length >= target) break
+        if (options.conversationId && ev.dm_conversation_id !== options.conversationId) continue
+        if (ev.id && seenEventIds.has(ev.id)) continue
+        if (ev.id) seenEventIds.add(ev.id)
+        collected.push(...this.buildDmMemory(handle.accountId, profile.id, ev))
+      }
+      if (!page.nextToken || page.events.length === 0) break
+      if (seenTokens.has(page.nextToken)) {
+        throw new ElizaError("X DM pagination repeated a page cursor", {
+          code: "X_DM_PAGINATION_CURSOR_REPEATED",
+          context: { accountId: handle.accountId, pageCount: pageCount + 1 },
+        })
+      }
+      seenTokens.add(page.nextToken)
+      token = page.nextToken
+    }
+    return collected.slice(0, target)
   }
 
   private buildDmMemory(accountId: string, ownId: string, ev: DirectMessageEvent): Memory[] {
@@ -1257,7 +1284,9 @@ export class XDmAdapter {
       : [undefined]
     const refs: XMessageRef[] = []
     for (const accountId of accountIds) {
-      const memories = await service.fetchDirectMessagesForAccount(accountId)
+      const memories = await service.fetchDirectMessagesForAccount(accountId, {
+        limit: opts.limit,
+      })
       for (const mem of memories) {
         if (mem.entityId === runtime.agentId) continue
         const meta = (mem.content.metadata ?? {}) as Record<string, unknown>

@@ -280,6 +280,83 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
   )
 
   it.live(
+    'Reading one DM conversation pages past newer events from other conversations (spec/x/index.md, "Story: Read recent X direct messages without replaying old messages on first connection")',
+    () =>
+      effect {
+        let dmEventCalls = 0
+        const server = try promise(() =>
+          startLoopbackXServer((req: RecordedXRequest): { readonly status?: number; readonly body: unknown; readonly headers?: Record<string, string> } => {
+            if (req.path === "/2/users/me") {
+              return { body: { data: { id: "500", username: "agent_x", name: "Agent X" } } }
+            }
+            if (req.path === "/2/dm_events") {
+              dmEventCalls += 1
+              if (dmEventCalls === 1) {
+                return {
+                  body: {
+                    data: [
+                      { id: "901", sender_id: "777", text: "other one", dm_conversation_id: "777-500", event_type: "MessageCreate", created_at: "2026-01-03T00:02:00Z" },
+                      { id: "900", sender_id: "777", text: "other two", dm_conversation_id: "777-500", event_type: "MessageCreate", created_at: "2026-01-03T00:01:00Z" },
+                    ],
+                    meta: { next_token: "cur-2" },
+                  },
+                }
+              }
+              if (dmEventCalls === 2) {
+                return {
+                  body: {
+                    data: [
+                      { id: "802", sender_id: "888", text: "target newest", dm_conversation_id: "888-500", event_type: "MessageCreate", created_at: "2026-01-03T00:00:30Z" },
+                      { id: "801", sender_id: "888", text: "target older", dm_conversation_id: "888-500", event_type: "MessageCreate", created_at: "2026-01-03T00:00:00Z" },
+                    ],
+                  },
+                }
+              }
+              return {
+                body: {
+                  data: Array.from({ length: 60 }, (_, index) => ({
+                    id: String(2000 - index),
+                    sender_id: "777",
+                    text: `inbox ${index}`,
+                    dm_conversation_id: "777-500",
+                    event_type: "MessageCreate",
+                    created_at: "2026-01-03T00:00:00Z",
+                  })),
+                },
+              }
+            }
+            return { status: 404, body: {} }
+          }),
+        )
+
+        try ensuring(
+          effect {
+            const { runtime } = makeRuntime({
+              TWITTER_AUTH_MODE: "env", TWITTER_API_KEY: "k", TWITTER_API_SECRET_KEY: "s",
+              TWITTER_ACCESS_TOKEN: "t", TWITTER_ACCESS_TOKEN_SECRET: "ts",
+              TWITTER_ENABLE_POST: "true", TWITTER_ENABLE_ACTIONS: "true", TWITTER_ENABLE_DMS: "true",
+              TWITTER_API_BASE_URL: server.baseUrl,
+            })
+            const service = new XService(runtime, { allowLoopback: true })
+            runtime.registerServiceInstance(XService.serviceType, service)
+            const conversation = try promise(() =>
+              service.fetchDirectMessagesForAccount(undefined, { limit: 2, conversationId: "888-500" }),
+            )
+            const inbox = try promise(() => new XDmAdapter().listMessages(runtime, { limit: 60 }))
+            try Effect.try(() => {
+              assert.deepStrictEqual(
+                conversation.map((memory) => memory.content.text),
+                ["target newest", "target older"],
+              )
+              assert.strictEqual(inbox.length, 60)
+            })
+          },
+          promise(() => server.close()),
+        )
+      },
+  )
+
+  it.live(
     'Quote threads reserve 24-char status link, partial failures never replay, and duplicates/page limits are enforced (spec/x/threads.md, "Story: Publish long posts and quote tweets as ordered threads without exceeding X limits"; spec/x/threads.md, "Story: Skip duplicate autonomous posts and clamp X v2 page limits")',
     () =>
       effect {
