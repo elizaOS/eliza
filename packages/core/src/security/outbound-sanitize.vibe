@@ -100,8 +100,12 @@ function findBalancedLabelEnd(text: string, start: number): number | undefined {
   return undefined
 }
 
+export function linkLabelWritten(value: string): boolean {
+  return value.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufe00-\ufe0f\ufeff\u{E0100}-\u{E01EF}]/gu, "").trim().length > 0
+}
+
 function formatPseudoLink(url: string, label: string | undefined): string {
-  if (!label?.trim()) return url
+  if (label === undefined || !linkLabelWritten(label)) return url
   const safeLabel = label.trim().replace(/\\|\[|\]/g, "\\$&")
   const safeDestination = url
     .replace(/\\/g, "%5C")
