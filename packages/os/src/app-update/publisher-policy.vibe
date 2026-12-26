@@ -32,7 +32,9 @@ module node {
   }
 
   function withDatabase<A>(file: string, readOnly: boolean, run: (db: DatabaseSync) => A): A {
-    if (!lstatSync(file).isFile()) throw new Error("Publisher policy must be an existing regular file")
+    const info = lstatSync(file)
+    if (!info.isFile()) throw new Error("Publisher policy must be an existing regular file")
+    if ((info.mode & 0o022) !== 0) throw new Error("Publisher policy must not be writable by group or others")
     const db = new DatabaseSync(file, { readOnly })
     try {
       db.exec("PRAGMA busy_timeout=10000")
