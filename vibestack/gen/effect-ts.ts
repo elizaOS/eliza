@@ -63,6 +63,62 @@ interface CachedTemplate { readonly beforeKey: string; readonly afterKey?: strin
 const TEMPLATE_CACHE_LIMIT = 64;
 const templateCache = new Map<string, CachedTemplate>();
 
+// eslint-disable-next-line no-control-regex
+export function adapterText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// Generated-module literals are treated as identifiers: a spelling variant
+// inside a type union names the same literal, so source scanning strips
+// deceptive invisibles everywhere (ZWNJ/ZWJ and selectors preserved).
+export function adapterSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+}
+
+/** A source path is not an identifier: deceptive invisibles are
+ * stripped, but load-bearing ZWNJ/ZWJ and variation selectors (an
+ * emoji sequence in a directory name) and inner spacing survive, so
+ * the generated import still points at the real path. */
+export function adapterPath(value: string): string {
+  return adapterSource(value).trim();
+}
+
+const ADAPTER_FIELDS = new Set(["name", "type", "kind", "source", "namespace"]);
+
+export function adapterValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string): unknown {
+  // Keys read however they are spelled; only the identifier fields above
+  // are canonicalised as values, every other string round-trips verbatim
+  // (whitespace, line breaks, ZWNJ/ZWJ included). Non-plain values pass
+  // through, cycles/shared references stay shared via the memo, colliding
+  // keys keep the first value, and __proto__ lands as an own property.
+  if (typeof value === "string") return field !== undefined && ADAPTER_FIELDS.has(field) ? adapterText(value) : value;
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return seen.get(value);
+    const items: unknown[] = [];
+    seen.set(value, items);
+    for (const item of value) items.push(adapterValue(item, seen, field));
+    return items;
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return value;
+    if (seen.has(value)) return seen.get(value);
+    const plain: Record<string, unknown> = {};
+    seen.set(value, plain);
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const name = adapterText(key);
+      if (Object.hasOwn(plain, name)) continue;
+      Object.defineProperty(plain, name, { value: adapterValue(item, seen, name), enumerable: true, writable: true, configurable: true });
+    }
+    return plain;
+  }
+  return value;
+}
+
+export function adapterName(value: unknown): string {
+  return typeof value === "string" ? adapterText(value) : ""
+}
+
 export function scanUntil(text: string, start: number, stop: (ch: string, next: string) => boolean): number {
   let paren = 0, brace = 0, bracket = 0, angle = 0;
   let quote = "";
@@ -90,6 +146,8 @@ export function scanUntil(text: string, start: number, stop: (ch: string, next: 
 }
 
 export function splitTopLevel(text: string, sep: string): string[] {
+  text = adapterSource(text);
+  sep = adapterSource(sep);
   const parts: string[] = [];
   let start = 0;
   while (start < text.length) {
@@ -141,6 +199,7 @@ function declaredAt(lines: string[], at: number): Shape {
 }
 
 export function parseGeneratedTs(text: string): ParsedModule {
+  text = adapterSource(text);
   const types: Declared[] = [];
   const foreign: string[] = [];
   const foreignTypes = new Map<string, Foreign>();
@@ -234,6 +293,10 @@ export function schemaLines(
   foreignTypes: Map<string, Foreign>,
   options: EffectAdapterOptions = {},
 ): { lines: string[]; hasBigInt: boolean } {
+  name = adapterText(name);
+  declared = adapterValue(declared) as Declared[];
+  foreignTypes = new Map([...foreignTypes.entries()].map(([key, value]) => [adapterText(key), adapterValue(value) as Foreign]));
+  options = adapterValue(options) as EffectAdapterOptions;
   const foreignSuffix = options.foreignSuffix ?? ".effect.ts";
   const foreignPrefix = options.foreignPrefix ?? "";
   const types = declared.filter((d) => d.shape.kind !== "instance");
@@ -773,6 +836,11 @@ export function effectAdapterTs(
   namespace: string,
   options: EffectAdapterOptions = {},
 ): string {
+  name = adapterText(name);
+  source = adapterPath(source);
+  text = adapterSource(text);
+  namespace = adapterText(namespace);
+  options = adapterValue(options) as EffectAdapterOptions;
   const foreignSuffix = options.foreignSuffix ?? ".effect.ts";
   const foreignPrefix = options.foreignPrefix ?? "";
   const cacheKey = createHash("sha256")
@@ -824,6 +892,9 @@ function readMachineSpec(raw: unknown, fallback: string): string {
 }
 
 export function everyKindsTs(name: string, source: string, held?: Held): string | undefined {
+  name = adapterText(name);
+  source = adapterPath(source);
+  held = held === undefined ? undefined : { ...held, evaluated: adapterValue(held.evaluated) as Held["evaluated"] };
   if (!held?.evaluated.length) return undefined;
 
   const endpoints: {
