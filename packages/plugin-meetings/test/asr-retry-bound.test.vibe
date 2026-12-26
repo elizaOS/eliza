@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedAsrRetryOption } from "../src/pipeline.vibe"
+
+it("boundedAsrRetryOption reads NaN retry options as their defaults instead of never attempting transcription", () => {
+  assert.strictEqual(boundedAsrRetryOption(Number.NaN, 3), 3)
+  assert.strictEqual(boundedAsrRetryOption(Number.NaN, 1000), 1000)
+  assert.strictEqual(boundedAsrRetryOption(undefined, 3), 3)
+  assert.strictEqual(boundedAsrRetryOption(5, 3), 5)
+})
