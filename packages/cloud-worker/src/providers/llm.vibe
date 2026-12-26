@@ -29,17 +29,24 @@ const readFlatFault = Schema.decodeUnknownOption(Schema.fromJsonString(FaultFiel
 
 type LlmContext = Deployment | HttpClient.HttpClient
 
-const imfFixdate = /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$/
-const rfc850Date = /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), \d{2}-(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-\d{2} \d{2}:\d{2}:\d{2} GMT$/
+const imfFixdate = /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/
+const rfc850Date = /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT$/
 const asctimeDate = /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ( \d|\d{2}) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/
 const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+function namedUtc(day: string, monthName: string, year: number, hour: string, minute: string, second: string): number | undefined {
+  const month = monthNames.indexOf(monthName)
+  if (month === -1) return undefined
+  const at = Date.UTC(year, month, Number(day), Number(hour), Number(minute), Number(second))
+  const read = new Date(at)
+  return read.getUTCDate() === Number(day) && read.getUTCMonth() === month && read.getUTCFullYear() === year &&
+    read.getUTCHours() === Number(hour) && read.getUTCMinutes() === Number(minute) && read.getUTCSeconds() === Number(second) ? at : undefined
+}
 
 function asctimeUtc(value: string): number | undefined {
   const parts = asctimeDate.exec(value)
   if (parts === null) return undefined
-  const month = monthNames.indexOf(parts[2])
-  if (month === -1) return undefined
-  return Date.UTC(Number(parts[7]), month, Number(parts[3]), Number(parts[4]), Number(parts[5]), Number(parts[6]))
+  return namedUtc(parts[3], parts[2], Number(parts[7]), parts[4], parts[5], parts[6])
 }
 
 export function retryAfter(header: string | undefined, now = Date.now()): Millis | undefined {
@@ -49,9 +56,19 @@ export function retryAfter(header: string | undefined, now = Date.now()): Millis
   if (/^\d{1,9}$/.test(value)) return Number(value) * 1000
   const asctime = asctimeUtc(value)
   if (asctime !== undefined) return Math.max(0, asctime - now)
-  if (!imfFixdate.test(value) && !rfc850Date.test(value)) return undefined
+  if (asctimeDate.test(value)) return undefined
+  const imf = imfFixdate.exec(value)
+  if (imf !== null) {
+    const at = namedUtc(imf[2], imf[3], Number(imf[4]), imf[5], imf[6], imf[7])
+    return at === undefined ? undefined : Math.max(0, at - now)
+  }
+  const rfc850 = rfc850Date.exec(value)
+  if (rfc850 === null) return undefined
   const at = Date.parse(value)
-  return Number.isFinite(at) ? Math.max(0, at - now) : undefined
+  if (!Number.isFinite(at)) return undefined
+  const read = new Date(at)
+  const named = namedUtc(rfc850[2], rfc850[3], read.getUTCFullYear(), rfc850[5], rfc850[6], rfc850[7])
+  return named === undefined || read.getUTCFullYear() % 100 !== Number(rfc850[4]) ? undefined : Math.max(0, at - now)
 }
 
 export function readLlmObject(text: string): ChatBody | undefined {
