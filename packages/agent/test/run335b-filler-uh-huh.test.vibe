@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { isFillerOnly, isFillerWord, wordsOf } from "../src/voice/heuristics.vibe"
+
+it("Uh-huh alone is filler, not a turn", () => {
+  assert.strictEqual(isFillerOnly(wordsOf("Uh-huh.")), true)
+  assert.strictEqual(isFillerOnly(wordsOf("mm-hmm")), true)
+  assert.strictEqual(isFillerOnly(wordsOf("uh-huh yes")), false)
+  assert.strictEqual(isFillerOnly(wordsOf("mhm")), true)
+  assert.strictEqual(isFillerOnly(wordsOf("uhuh")), true)
+  assert.strictEqual(isFillerOnly(wordsOf("mmhmm")), true)
+  assert.strictEqual(isFillerWord("UH-HUH"), true)
+})
