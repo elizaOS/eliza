@@ -1,0 +1,19 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { getRecentMessagesData } from "../src/recent-messages-state.vibe"
+
+it("getRecentMessagesData returns a copy the caller cannot use to mutate state", () => {
+  const stored: unknown[] = [{ id: "one" }, { id: "two" }]
+  const state = {
+    data: { providers: { RECENT_MESSAGES: { data: { recentMessages: stored } } } },
+  }
+  const returned = getRecentMessagesData(state)
+  assert.strictEqual(returned.length, 2)
+  ;(returned as unknown[]).push({ id: "three" })
+  assert.strictEqual(stored.length, 2)
+  assert.deepStrictEqual(getRecentMessagesData(undefined), [])
+  assert.deepStrictEqual(
+    getRecentMessagesData({ data: { providers: { RECENT_MESSAGES: { data: { recentMessages: "nope" } } } } }),
+    [],
+  )
+})
