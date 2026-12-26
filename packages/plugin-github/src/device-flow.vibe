@@ -122,7 +122,7 @@ export effect function startGitHubDeviceConnection(runtime: IAgentRuntime, agent
       if (current.phase === "GitHubDeviceDenied") return { status: "denied" as const }
       if (current.phase === "GitHubDeviceComplete" || current.phase === "GitHubDeviceFailed") throw new GitHubDeviceConnectionFailed({ stage: "unknown-flow" })
       const poll = { type: "pollGitHubDevice" as const, binding, nowMs }
-      if (!enabled(current, poll, "GitHubDeviceHost")) return { status: "pending" as const, retryAfterSeconds: Math.max(1, Math.ceil((current.nextPollAt - nowMs) / 1000)) }
+      if (!enabled(current, poll, "GitHubDeviceHost")) return { status: "pending" as const, retryAfterSeconds: Math.max(1, Math.min(Math.ceil((current.nextPollAt - nowMs) / 1000), Math.ceil((current.expiresAt - nowMs) / 1000))) }
       const polled = try model.poll(binding, nowMs, From.deviceHost)
       recordPublicFlow(agentKey, challenge.user_code, challenge.verification_uri, polled.state)
       const response = (effect {
@@ -167,7 +167,8 @@ export effect function startGitHubDeviceConnection(runtime: IAgentRuntime, agent
       if (done.state.phase === "GitHubDeviceDenied") return { status: "denied" as const }
       if (done.state.phase === "GitHubDeviceExpired") return { status: "expired" as const }
       if (done.state.phase === "GitHubDeviceFailed") throw new GitHubDeviceConnectionFailed({ stage: storageFailed ? "storage" : "provider" })
-      return { status: "pending" as const, retryAfterSeconds: done.state.intervalSeconds }
+      const afterMs = try Clock.currentTimeMillis
+      return { status: "pending" as const, retryAfterSeconds: Math.max(1, Math.min(done.state.intervalSeconds, Math.ceil((done.state.expiresAt - afterMs) / 1000))) }
     },
   }
 }
