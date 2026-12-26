@@ -268,7 +268,7 @@ export function handleImageDescription(
       throw new OpenAiFailure({ reason: "IMAGE_DESCRIPTION requires a valid image URL.", retryable: false })
     }
     const model = getImageDescriptionModel(runtime)
-    const promptText = params.prompt ?? DEFAULT_IMAGE_DESCRIPTION_PROMPT
+    const promptText = params.prompt?.trim() ? params.prompt : DEFAULT_IMAGE_DESCRIPTION_PROMPT
     const baseURL = getImageDescriptionBaseURL(runtime)
     const raw = try openAiJsonPost({
       baseURL,
