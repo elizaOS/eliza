@@ -31,6 +31,7 @@ import {
   shouldEnable,
   validateEmbeddingDimension,
 } from "../src/index.vibe"
+import { extractErrorInfo, isConfidentialDenial } from "../src/embedding.vibe"
 
 module node {
   import { once } from "node:events"
@@ -751,5 +752,18 @@ describe('Confidential inference, bounded fallback, HTTP diagnostics, and cancel
     } finally {
       await server.close()
     }
+  })
+})
+
+describe('Error info extraction (spec/embeddings/index.md, "A failed primary can use a configured fallback once")', () => {
+  it('reads a confidential denial however its code is padded or cased, and only a real HTTP status (spec/embeddings/index.md, "A failed primary can use a configured fallback once")', () => {
+    const padded = extractErrorInfo(Object.assign(new Error("denied"), { code: " CONFIDENTIAL_INFERENCE_DENIED " }))
+    assert.strictEqual(padded.code, "CONFIDENTIAL_INFERENCE_DENIED")
+    assert.strictEqual(isConfidentialDenial(padded.code), true)
+    assert.strictEqual(isConfidentialDenial("confidential_inference_denied"), true)
+    const blank = extractErrorInfo(Object.assign(new Error("x"), { code: "   ", status: 429.5, cause: Object.assign(new Error("y"), { code: "ECONNRESET", status: 503 }) }))
+    assert.deepStrictEqual([blank.code, blank.status], ["ECONNRESET", 503])
+    assert.strictEqual(extractErrorInfo(Object.assign(new Error("x"), { status: 10000 })).status, undefined)
+    assert.strictEqual(extractErrorInfo(Object.assign(new Error("x"), { statusCode: 99, status: 502 })).status, 502)
   })
 })

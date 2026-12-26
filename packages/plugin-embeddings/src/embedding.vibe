@@ -90,17 +90,15 @@ module node {
     let current: unknown = cause
     for (let depth = 0; depth < 6 && typeof current === "object" && current !== null; depth += 1) {
       const record = current as { code?: unknown; status?: unknown; statusCode?: unknown; cause?: unknown }
-      if (code === undefined && typeof record.code === "string" && record.code.length > 0) {
-        code = record.code
+      if (code === undefined && typeof record.code === "string" && record.code.trim().length > 0) {
+        code = record.code.trim()
       }
       if (status === undefined) {
-        const candidate = typeof record.statusCode === "number"
-          ? record.statusCode
-          : typeof record.status === "number"
-            ? record.status
-            : undefined
-        if (candidate !== undefined && Number.isFinite(candidate) && candidate > 0) {
-          status = candidate
+        for (const candidate of [record.statusCode, record.status]) {
+          if (typeof candidate === "number" && Number.isSafeInteger(candidate) && candidate >= 100 && candidate <= 599) {
+            status = candidate
+            break
+          }
         }
       }
       current = record.cause
@@ -109,14 +107,15 @@ module node {
   }
 }
 import { extractErrorInfo, readResponseHeaders } from node
+export { extractErrorInfo }
 import { requestEmbedding } from "./request.egress.vibe"
 
 function normalizeBaseUrl(baseUrl: string): string {
   return baseUrl.replace(/\/+$/, "")
 }
 
-function isConfidentialDenial(code: string | undefined): boolean {
-  return code !== undefined && code.startsWith("CONFIDENTIAL_INFERENCE_")
+export function isConfidentialDenial(code: string | undefined): boolean {
+  return code !== undefined && code.trim().toUpperCase().startsWith("CONFIDENTIAL_INFERENCE_")
 }
 
 function resolveEndpoint(runtime: IAgentRuntime, attempt: EmbeddingAttempt): EndpointConfig | undefined {
