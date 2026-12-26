@@ -15,6 +15,10 @@ function shown(atomicUnits: string, decimals: number, symbol: string): string {
   return `${shownUnits(atomicUnits, decimals)} ${symbol}`
 }
 
+function assetLabel(asset: string, symbol: string): string {
+  return asset === "native" ? symbol : `${symbol} (${asset})`
+}
+
 function accountLines(status: WalletStatus): string[] {
   return status.accounts.map((account) =>
     `- ${account.family === "evm" ? "EVM" : "Solana"}${account.connected ? ` on ${account.network}` : " (no network configured)"}: ${account.address}`)
@@ -23,17 +27,17 @@ function accountLines(status: WalletStatus): string[] {
 function holdingLines(held: WalletHoldings, status: WalletStatus): string[] {
   const network = (family: string) => status.accounts.find((account) => account.family === family)?.network ?? family
   return [
-    ...held.holdings.map((holding) => `- ${shown(holding.atomicUnits, holding.decimals, holding.symbol)} on ${network(holding.family)}`),
+    ...held.holdings.map((holding) => `- ${shown(holding.atomicUnits, holding.decimals, assetLabel(holding.asset, holding.symbol))} on ${network(holding.family)}`),
     ...held.unread.map((family) => `- ${network(family)} could not be read`),
   ]
 }
 
 function requestLine(request: WalletRequestRow): string {
-  return `- #${request.id}: send ${request.amount} ${request.symbol} to ${request.recipient} (${request.family}), asked by ${request.asker === "agent" ? "the agent" : "the owner"}`
+  return `- #${request.id}: send ${request.amount} ${assetLabel(request.asset, request.symbol)} to ${request.recipient} (${request.family}), asked by ${request.asker === "agent" ? "the agent" : "the owner"}`
 }
 
 function operationLine(operation: WalletOperation): string {
-  const amount = shown(operation.atomicUnits, operation.decimals, operation.symbol)
+  const amount = shown(operation.atomicUnits, operation.decimals, assetLabel(operation.asset, operation.symbol))
   return `- ${amount} to ${operation.recipient}: ${outcomes[operation.status]}${operation.operationRef === "" ? "" : ` (${operation.operationRef})`}`
 }
 
@@ -110,12 +114,12 @@ export function walletAgentAction(wallet: Wallet, ownerId: string): Action {
       Holdings: (_, { message }) => answered(wallet, ownerId, message, effect (status) => { return { status, held: try wallet.holdings() } }, ({ status, held }) =>
         ({ text: ["Wallet holdings:", ...holdingLines(held, status)].join("\n"), data: { holdings: [...held.holdings], unread: [...held.unread] }, filed: [] })),
       Quote: (asked, { message }) => answered(wallet, ownerId, message, () => wallet.quote(transferOf(asked)), (quoted) => ({
-        text: `Sending ${shown(quoted.atomicUnits, quoted.decimals, quoted.symbol)} to ${quoted.recipient} on ${quoted.network} would cost at most ${shown(quoted.maximumFee, quoted.feeDecimals, quoted.feeSymbol)} in network fees. Nothing was sent.`,
+        text: `Sending ${shown(quoted.atomicUnits, quoted.decimals, assetLabel(quoted.asset, quoted.symbol))} to ${quoted.recipient} on ${quoted.network} would cost at most ${shown(quoted.maximumFee, quoted.feeDecimals, quoted.feeSymbol)} in network fees. Nothing was sent.`,
         data: { ...quoted },
         filed: [],
       })),
       Request: (asked, { message }) => requested(wallet, ownerId, message, () => wallet.ask(transferOf(asked), "AgentAsks"), ({ request, accepted }) => ({
-        text: `Request #${request.id} to send ${request.amount} ${request.symbol} to ${request.recipient} now waits for the owner's decision in the wallet. Nothing is sent unless the owner approves it there.`,
+        text: `Request #${request.id} to send ${request.amount} ${assetLabel(request.asset, request.symbol)} to ${request.recipient} now waits for the owner's decision in the wallet. Nothing is sent unless the owner approves it there.`,
         data: { ...request },
         filed: [walletAction.receipt("wallet.request", accepted)],
         resourceId: String(request.id),

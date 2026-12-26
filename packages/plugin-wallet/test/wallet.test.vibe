@@ -789,6 +789,7 @@ it.live(`The agent reads the wallet and asks for a token transfer, and only the 
     const stranger = [try offered(wallet, STRANGER), try told(wallet, STRANGER)]
     try Effect.try(() => assert.deepStrictEqual({
       holdings: holdings.data,
+      assetNamed: [holdings.text.includes(chain.token), quoted.text.includes(chain.token), asked.text.includes(chain.token)],
       quoted: [quoted.success, quoted.data?.atomicUnits, quoted.data?.symbol, quoted.data?.maximumFee, quoted.data?.feeSymbol],
       refusedAsks,
       asked: [asked.success, asked.effectReceipts?.map((receipt) => [receipt.operation, receipt.resource.id])],
@@ -815,6 +816,7 @@ it.live(`The agent reads the wallet and asks for a token transfer, and only the 
         ],
         unread: [],
       },
+      assetNamed: [true, true, true],
       quoted: [true, "2500000", "TKN", "75600000000000", "ETH"],
       refusedAsks: [
         [false, "TKN has at most 6 decimal places."],
