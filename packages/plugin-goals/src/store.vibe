@@ -64,12 +64,12 @@ export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirect
     if (raw === undefined) return []
     const decoded = decodeRows(raw)
     if (Option.isNone(decoded)) throw new GoalDirectoryFailed({ reason: `Stored goals for owner "${ownerId}" are not valid goal rows.` })
-    return [...decoded.value]
+    return decoded.value.map((row) => ({ ...row }))
   }
 
   effect function writeRows(ownerId: string, rows: readonly GoalViewRow[]): void!GoalDirectoryFailed {
     const saved = try tryPromise({
-      try: () => cache.setCache(rowsKey(ownerId), [...rows]),
+      try: () => cache.setCache(rowsKey(ownerId), rows.map((row) => ({ ...row }))),
       catch: (cause) => cacheFailure("write rows", cause),
     })
     if (!saved) throw new GoalDirectoryFailed({ reason: `Cache refused to persist goals for owner "${ownerId}".` })
@@ -83,12 +83,12 @@ export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirect
     if (raw === undefined) return []
     const decoded = decodeEntries(raw)
     if (Option.isNone(decoded)) throw new GoalDirectoryFailed({ reason: `Stored check-ins for goal "${goalId}" are not valid entries.` })
-    return [...decoded.value]
+    return decoded.value.map((entry) => ({ ...entry }))
   }
 
   effect function writeEntries(ownerId: string, goalId: string, entries: readonly GoalReviewEntry[]): void!GoalDirectoryFailed {
     const saved = try tryPromise({
-      try: () => cache.setCache(checkinsKey(ownerId, goalId), [...entries]),
+      try: () => cache.setCache(checkinsKey(ownerId, goalId), entries.map((entry) => ({ ...entry }))),
       catch: (cause) => cacheFailure("write check-ins", cause),
     })
     if (!saved) throw new GoalDirectoryFailed({ reason: `Cache refused to persist check-ins for goal "${goalId}".` })
@@ -103,28 +103,37 @@ export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirect
       if (ownerId === "" || goalId === "") return []
       return try readEntries(ownerId, goalId)
     },
-    insertMissing: (row) => serialize(effect {
-      if (row.ownerId === "" || row.goalId === "") return false
-      const existing = try readRows(row.ownerId)
-      const known = [...new Set(existing.map((goal) => goal.goalId))]
-      if (!mayImportGoal(row, row.ownerId, known)) return false
-      try writeRows(row.ownerId, [...existing, row])
-      return true
-    }),
-    upsertGoal: (row) => serialize(effect {
-      if (row.ownerId === "" || row.goalId === "") throw new GoalDirectoryFailed({ reason: "Goal row requires ownerId and goalId." })
-      const existing = try readRows(row.ownerId)
-      const next = [...existing.filter((goal) => goal.goalId !== row.goalId), row]
-      try writeRows(row.ownerId, next)
-      return row
-    }),
-    recordCheckin: (entry) => serialize(effect {
-      if (entry.reviewOwner === "" || entry.reviewGoal === "") return false
-      const existing = try readEntries(entry.reviewOwner, entry.reviewGoal)
-      const next = [...existing, entry].sort((left, right) => left.recordedAt - right.recordedAt)
-      try writeEntries(entry.reviewOwner, entry.reviewGoal, next)
-      return true
-    }),
+    insertMissing: (rowInput) => {
+      const row = { ...rowInput }
+      return serialize(effect {
+        if (row.ownerId === "" || row.goalId === "") return false
+        const existing = try readRows(row.ownerId)
+        const known = [...new Set(existing.map((goal) => goal.goalId))]
+        if (!mayImportGoal(row, row.ownerId, known)) return false
+        try writeRows(row.ownerId, [...existing, row])
+        return true
+      })
+    },
+    upsertGoal: (rowInput) => {
+      const row = { ...rowInput }
+      return serialize(effect {
+        if (row.ownerId === "" || row.goalId === "") throw new GoalDirectoryFailed({ reason: "Goal row requires ownerId and goalId." })
+        const existing = try readRows(row.ownerId)
+        const next = [...existing.filter((goal) => goal.goalId !== row.goalId), row]
+        try writeRows(row.ownerId, next)
+        return { ...row }
+      })
+    },
+    recordCheckin: (entryInput) => {
+      const entry = { ...entryInput }
+      return serialize(effect {
+        if (entry.reviewOwner === "" || entry.reviewGoal === "") return false
+        const existing = try readEntries(entry.reviewOwner, entry.reviewGoal)
+        const next = [...existing, entry].sort((left, right) => left.recordedAt - right.recordedAt)
+        try writeEntries(entry.reviewOwner, entry.reviewGoal, next)
+        return true
+      })
+    },
   }
 }
 
