@@ -909,7 +909,11 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       const groupDraft = decoded(SlackDraftWire, (await act(actions, "SLACK_SEND_MESSAGE", host.runtime, { channel: "Bob Stone, Emma Vale, Dave Former", text: "Group by title" }))?.values?.slackDraft)
       assert.deepEqual([groupDraft.channel, groupDraft.destination], ["GMPIM1", "Bob Stone, Emma Vale, Dave Former"])
 
-      await run(agent.react("T1", "CGENERAL", "1700000300.000000", ":+1:", true))
+      await run(agent.react("T1", "CGENERAL", "1700000300.000000", " :+1: ", true))
+      assert.deepEqual(
+        slack.messages("CGENERAL").find((message) => message.ts === "1700000300.000000")?.reactions?.map((reaction) => reaction.name),
+        ["+1"],
+      )
       await run(agent.react("T1", "CGENERAL", "1700000300.000000", "+1", true))
       await run(agent.react("T1", "CGENERAL", "1700000300.000000", "+1", false))
       await run(agent.react("T1", "CGENERAL", "1700000300.000000", "+1", false))
