@@ -1,0 +1,32 @@
+// spec/anthropic/index.md, "Story: Ask an Anthropic model for a complete response"
+import { assert, it } from "@effect/vitest"
+import type { GenerateTextParams, IAgentRuntime } from "@elizaos/core"
+import { resolveSystemAndMessages } from "../src/wire.vibe"
+
+it('a tool result JSON cannot hold reaches the wire whole, not as [object Object] (spec/anthropic/index.md, "Story: Ask an Anthropic model for a complete response")', () => {
+  const circular: Record<string, unknown> = { ok: true, count: 3 }
+  circular.self = circular
+  const runtime = { character: { name: "Ada", bio: [] } } as unknown as IAgentRuntime
+  const params = {
+    messages: [{
+      role: "user",
+      content: [
+        { type: "tool-result", toolCallId: "t1", content: circular },
+        { type: "tool-result", toolCallId: "t2", content: { total: 10n, ok: true } },
+        { type: "tool-result", toolCallId: "t3", content: { plain: [1, "two"] } },
+      ],
+    }],
+  } as unknown as GenerateTextParams
+  const { messages } = resolveSystemAndMessages({
+    runtime, params, anthropicOptions: undefined, cacheControl: undefined,
+    cacheSystem: false, cacheTools: false, cacheTrajectory: false,
+  })
+  assert.deepStrictEqual(messages, [{
+    role: "user",
+    content: [
+      { type: "tool_result", tool_use_id: "t1", content: '{"ok":true,"count":3,"self":"[Circular]"}' },
+      { type: "tool_result", tool_use_id: "t2", content: '{"total":"10","ok":true}' },
+      { type: "tool_result", tool_use_id: "t3", content: '{"plain":[1,"two"]}' },
+    ],
+  }])
+})
