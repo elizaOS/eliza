@@ -477,4 +477,25 @@ final class MemoryGraphDatabaseTests: XCTestCase {
         let afterUnpin = try await database.list()
         XCTAssertEqual(afterUnpin.map(\.id), ["rec-newer", "rec-older"])
     }
+
+    func testVectorMetadataRoundTripsSeparatorsInsideValues() async throws {
+        let record = MemoryRecord(
+            id: "rec-qr-1",
+            source: .screenshot,
+            kind: .ticket,
+            title: "Scanned QR",
+            summary: "Multiline payload",
+            rawText: "Scanned QR payload"
+        )
+        let labels = ["cafe, outdoor", "trail"]
+        let payloads = ["WIFI:S:Home;\nP:secret;;", "https://example.com/ticket"]
+        try await database.upsert(
+            record,
+            vector: MemoryVectorEntry(id: record.id, visualLabels: labels, qrPayloads: payloads)
+        )
+
+        let metadata = try await database.vectorMetadata(forId: record.id)
+        XCTAssertEqual(metadata.visualLabels, labels)
+        XCTAssertEqual(metadata.qrPayloads, payloads)
+    }
 }
