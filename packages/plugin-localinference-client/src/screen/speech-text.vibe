@@ -14,7 +14,7 @@ module pure {
 
   /** @throws {never} */
   export function speakableText(text: string, streaming = false): string {
-    const stripped = text.replace(controlTagPattern, "")
+    const stripped = text.replace(/[\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\ufe00-\ufe0f\uffa0\ufffc\u{e0100}-\u{e01ef}]/gu, "").replace(controlTagPattern, "")
     return (streaming ? holdControlTag(stripped) : stripped)
       .replace(/:[ \t]*(?=\r?\n)/g, ".")
       .replace(/\s*\n\s*/g, "\n")
