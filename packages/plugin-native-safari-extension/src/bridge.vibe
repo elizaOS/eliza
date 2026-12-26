@@ -226,7 +226,7 @@ export effect function proposeManagedSafariAction(action: SafariActionPayload, p
 
 export effect function approveManagedSafariAction(actionId: string) {
   const gate = try Machine
-  return gate.send({ type: "approveAction", actionId }) catch effect (error) => {
+  return gate.send({ type: "approveAction", actionId: actionId.trim() }) catch effect (error) => {
     throw new SafariActionRefused({
       reason: `Cannot approve Safari action "${actionId}" in phase ${error.state.phase}.`,
       domain: error.state.targetDomain,
@@ -236,7 +236,7 @@ export effect function approveManagedSafariAction(actionId: string) {
 
 export effect function executeManagedSafariAction(actionId: string) {
   const gate = try Machine
-  return gate.send({ type: "executeAction", actionId }) catch effect (error) => {
+  return gate.send({ type: "executeAction", actionId: actionId.trim() }) catch effect (error) => {
     throw new SafariActionRefused({
       reason: `Cannot execute Safari action "${actionId}" in phase ${error.state.phase}.`,
       domain: error.state.targetDomain,
@@ -246,7 +246,7 @@ export effect function executeManagedSafariAction(actionId: string) {
 
 export effect function dismissManagedSafariAction(actionId: string) {
   const gate = try Machine
-  return gate.send({ type: "dismissAction", actionId }) catch effect (error) => {
+  return gate.send({ type: "dismissAction", actionId: actionId.trim() }) catch effect (error) => {
     throw new SafariActionRefused({
       reason: `Cannot dismiss Safari action "${actionId}" in phase ${error.state.phase}.`,
       domain: error.state.targetDomain,
