@@ -1006,7 +1006,7 @@ module node {
     }
 
     async getTasks(params: Parameters<Core.IDatabaseAdapter["getTasks"]>[0]): Promise<Core.Task[]> {
-      if (params.agentIds.length > 0 && !params.agentIds.includes(this.agentId)) return []
+      if (!params.agentIds.includes(this.agentId)) return []
       const { where, args } = buildFilterSql(["agent_id = ?"], [this.agentId], [
         ["room_id = ?", params.roomId],
         ["world_id = ?", params.worldId],

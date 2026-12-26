@@ -245,3 +245,12 @@ it.effect(`createPostgresClient wraps pg Pool, pg Client, and connection strings
     await fromUrl.close()
   })
 })
+
+it.effect(`Return no tasks when the requested agent list is empty instead of every task (spec/sql/index.md, "A scoped read or mutation must name the active tenant and agent")`, effect () => {
+  const adapter = try openEmbeddedPostgresAdapter({ actor: { tenantId: "tenant-tasks-empty", agentId: AGENT_A } })
+  try ensuring(tryPromise(async () => {
+    await adapter.createTasks([{ id: TASK_1, agentId: AGENT_A, roomId: ROOM_1, name: "sync", tags: ["sql"], createdAt: 100 }])
+    assert.deepStrictEqual(await adapter.getTasks({ agentIds: [] }), [])
+    assert.strictEqual((await adapter.getTasks({ agentIds: [AGENT_A] })).length, 1)
+  }), orDie(tryPromise(() => adapter.close())))
+})

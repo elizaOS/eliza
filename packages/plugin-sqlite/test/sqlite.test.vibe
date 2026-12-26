@@ -164,3 +164,17 @@ it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart reco
     })
   }
 })
+
+it.effect(`Return no tasks when the requested agent list is empty instead of every task (spec/sqlite/index.md, "A SQLite session fences competing writers with monotonic leases and atomic transactions")`, effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const databasePath = try tempDbPath("tasks-empty.sqlite")
+      const adapter = try openSqliteAdapter({ path: databasePath, agentId: AGENT_A })
+      try ensuring(tryPromise(async () => {
+        await adapter.createTasks([{ id: TASK_1, agentId: AGENT_A, roomId: ROOM_1, name: "sync", tags: ["sql"], createdAt: 100 }])
+        assert.deepStrictEqual(await adapter.getTasks({ agentIds: [] }), [])
+        assert.strictEqual((await adapter.getTasks({ agentIds: [AGENT_A] })).length, 1)
+      }), orDie(tryPromise(() => adapter.close())))
+    })
+  }
+})
