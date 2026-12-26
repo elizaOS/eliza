@@ -290,7 +290,8 @@ module mtproto {
       if (media.ttlSeconds !== undefined && media.ttlSeconds > 0) return undefined
       const photo = media.photo
       if (photo === undefined || photo._ !== "photo") return undefined
-      return extractPhotoMedia(photo, chat, raw.id, kept)
+      const shown = extractPhotoMedia(photo, chat, raw.id, kept)
+      return shown === undefined || media.spoiler !== true ? shown : { ...shown, spoiler: true }
     }
     if (media._ === "messageMediaDocument") {
       if (media.ttlSeconds !== undefined && media.ttlSeconds > 0) return undefined
@@ -302,6 +303,15 @@ module mtproto {
       const name = fileAttr?.fileName.trim() || undefined
       const dims = doc.attributes.find((attr): attr is tl.RawDocumentAttributeImageSize | tl.RawDocumentAttributeVideo =>
         attr._ === "documentAttributeImageSize" || attr._ === "documentAttributeVideo")
+      const audio = doc.attributes.find((attr): attr is tl.RawDocumentAttributeAudio => attr._ === "documentAttributeAudio")
+      const sticker = doc.attributes.find((attr): attr is tl.RawDocumentAttributeSticker | tl.RawDocumentAttributeCustomEmoji =>
+        attr._ === "documentAttributeSticker" || attr._ === "documentAttributeCustomEmoji")
+      const video = dims?._ === "documentAttributeVideo" ? dims : undefined
+      const seconds = audio?.duration ?? (video === undefined ? undefined : Math.floor(video.duration))
+      const duration = seconds === undefined || !Number.isFinite(seconds) || seconds < 0 ? undefined : Math.min(seconds, 86400)
+      const title = audio?.title?.trim() || undefined
+      const performer = audio?.performer?.trim() || undefined
+      const alt = sticker?.alt.trim() || undefined
       if (isAllowedMediaMime(mime) && doc.size > 0 && doc.size <= telegramMediaMaxBytes) {
         rememberMedia(kept, chat, raw.id, {
           id, mime, size: doc.size, ...(name === undefined ? {} : { name }), dcId: doc.dcId,
@@ -313,6 +323,13 @@ module mtproto {
         ...(doc.size > 0 ? { size: doc.size } : {}),
         ...(dims === undefined ? {} : { width: dims.w, height: dims.h }),
         ...(name === undefined ? {} : { name }),
+        ...(duration === undefined ? {} : { duration }),
+        ...(title === undefined ? {} : { title }),
+        ...(performer === undefined ? {} : { performer }),
+        ...(alt === undefined ? {} : { alt }),
+        ...(media.voice === true || audio?.voice === true ? { voice: true } : {}),
+        ...(media.round === true || video?.roundMessage === true ? { round: true } : {}),
+        ...(media.spoiler === true ? { spoiler: true } : {}),
       }
     }
     return undefined
