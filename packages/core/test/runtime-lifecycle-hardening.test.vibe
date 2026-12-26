@@ -1,0 +1,120 @@
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime } from "../src/runtime.vibe"
+import { kernelLayer, type RuntimeKernel } from "../src/runtime/kernel.vibe"
+import { AdapterNotRegistered, stop as lifecycleStop } from "../src/runtime/lifecycle.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+import type { IDatabaseAdapter } from "../src/types/database.vibe"
+import { Kernel } from "../src/edge.vibe"
+
+module node {
+  /** @throws {never} */
+  export function makeGate(): { promise: Promise<void>; resolve: () => void } {
+    let resolve!: () => void
+    const promise = new Promise<void>((res) => {
+      resolve = res
+    })
+    return { promise, resolve }
+  }
+
+  /** @throws {never} */
+  export function makeSignalRace<T>(promise: Promise<T>, timeoutMs: number): Promise<T | "TIMEOUT"> {
+    return Promise.race([
+      promise,
+      new Promise<"TIMEOUT">((res) => setTimeout(() => res("TIMEOUT"), timeoutMs)),
+    ])
+  }
+}
+import { makeGate, makeSignalRace } from node
+
+const AGENT_ID = "00000000-0000-4000-8000-0000000000aa" as UUID
+const WORLD_ID = "00000000-0000-4000-8000-0000000000bb" as UUID
+
+it.live("init() and runMigrations() fail with AdapterNotRegistered when no database adapter is registered", () =>
+  Effect.promise(async () => {
+    const runtime = new AgentRuntime({ agentId: AGENT_ID })
+    let initErr: unknown
+    try {
+      await runtime.init()
+    } catch (err) {
+      initErr = err
+    }
+    assert.instanceOf(initErr, AdapterNotRegistered)
+
+    let migErr: unknown
+    try {
+      await runtime.runMigrations()
+    } catch (err) {
+      migErr = err
+    }
+    assert.instanceOf(migErr, AdapterNotRegistered)
+  }))
+
+it.live("assertResolvableWorldOwners flags numeric ownership snowflakes and case-variant OWNER role entries", () =>
+  Effect.promise(async () => {
+    const reported: Array<{ scope: string; context?: Record<string, unknown> }> = []
+    const adapter = {
+      async getAllWorlds() {
+        return [
+          {
+            id: WORLD_ID,
+            name: "Snowflake Guild",
+            agentId: AGENT_ID,
+            serverId: "guild-1",
+            metadata: {
+              ownership: { ownerId: 123456789012345 },
+              roles: { "bare-snowflake-user": " owner " },
+            },
+          },
+        ]
+      },
+    } as unknown as IDatabaseAdapter
+    const runtime = new AgentRuntime({ agentId: AGENT_ID, adapter })
+    runtime.reportError = (scope: string, _cause: unknown, context?: Record<string, unknown>) => {
+      reported.push({ scope, context })
+    }
+    await runtime.assertResolvableWorldOwners()
+    assert.strictEqual(reported.length, 1)
+    assert.strictEqual(reported[0]!.scope, "AgentRuntime.assertResolvableWorldOwners")
+    assert.strictEqual(reported[0]!.context?.offenderCount, 2)
+  }))
+
+it.live("getCurrentRunId works synchronously and returns the same runId across concurrent calls", () =>
+  Effect.promise(async () => {
+    const runtime = new AgentRuntime({ agentId: AGENT_ID })
+    const first = runtime.getCurrentRunId()
+    const second = runtime.getCurrentRunId()
+    assert.strictEqual(first, second)
+  }))
+
+it.live("interrupting an in-flight lifecycle.stop() releases stopAttempt so subsequent stop() does not deadlock", () =>
+  Effect.promise(async () => {
+    const runtime = new AgentRuntime({ agentId: AGENT_ID })
+    const gate = makeGate()
+    const entered = makeGate()
+    const origQuiesce = runtime.roomHandlerQueue.quiesceAll.bind(runtime.roomHandlerQueue)
+    let firstCall = true
+    runtime.roomHandlerQueue.quiesceAll = async () => {
+      if (firstCall) {
+        firstCall = false
+        entered.resolve()
+        await gate.promise
+      }
+      return origQuiesce()
+    }
+
+    let k!: Kernel<RuntimeKernel>
+    const layer = kernelLayer(runtime, { agentId: AGENT_ID }, () => k)
+    k = new Kernel(layer)
+    try {
+      const ac = new AbortController()
+      const firstStop = k.run(lifecycleStop(), ac.signal).catch(() => "ABORTED")
+      await entered.promise
+      ac.abort(new Error("caller interrupted stop"))
+      await firstStop
+      const second = await makeSignalRace(k.run(lifecycleStop()), 500)
+      assert.notStrictEqual(second, "TIMEOUT")
+    } finally {
+      gate.resolve()
+      await k.dispose()
+    }
+  }))
