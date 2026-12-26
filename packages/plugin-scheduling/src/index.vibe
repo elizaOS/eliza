@@ -176,6 +176,9 @@ export function evaluateTrigger(spec: ScheduleTriggerSpec, nowMs: number): Trigg
   const input = toTriggerInput(spec, nowMs)
   const due = triggerDue(input)
   if (spec.kind === "cron") {
+    if (spec.scheduledAt !== undefined && Number.isFinite(spec.scheduledAt) && spec.scheduledAt > 0 && spec.scheduledAt > nowMs) {
+      return { due, nextFireAtMs: spec.scheduledAt }
+    }
     const next = computeNextCronRunAtMs(spec.expression, nowMs, spec.timeZone ?? "UTC")
     return { due, nextFireAtMs: next ?? null }
   }
