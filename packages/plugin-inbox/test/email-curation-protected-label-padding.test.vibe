@@ -1,0 +1,36 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
+import { assert, describe, it } from "@effect/vitest"
+import { curateEmailCandidates } from "../src/inbox/email-curation.vibe"
+
+describe("Protected curation labels however they are padded", () => {
+  it("blocks delete for a padded protected label on a spam marketing message", () => {
+    const output = curateEmailCandidates({
+      candidates: [{
+        id: "m1",
+        subject: "Flash sale",
+        snippet: "Shop now",
+        fromEmail: "promo@example.com",
+        labels: ["SPAM", " IMPORTANT "],
+        bodyText: "Limited time offer. Unsubscribe or shop now.",
+      }],
+    })
+    assert.strictEqual(output.decisions[0]?.action, "archive")
+    assert.deepStrictEqual(output.decisions[0]?.blockedActions, ["delete"])
+  })
+
+  it("blocks delete when the policy names the protected label padded", () => {
+    const output = curateEmailCandidates({
+      candidates: [{
+        id: "m2",
+        subject: "Flash sale",
+        snippet: "Shop now",
+        fromEmail: "promo@example.com",
+        labels: ["SPAM", "RECEIPTS"],
+        bodyText: "Limited time offer. Unsubscribe or shop now.",
+      }],
+      policy: { protectedLabels: [" receipts "] },
+    })
+    assert.strictEqual(output.decisions[0]?.action, "archive")
+    assert.deepStrictEqual(output.decisions[0]?.blockedActions, ["delete"])
+  })
+})
