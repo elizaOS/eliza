@@ -1,0 +1,21 @@
+import { assert, describe, it } from "@effect/vitest"
+import { runHooks } from "../src/services/hook.vibe"
+
+describe("runHooks handler isolation", () => {
+  it.effect("runs later handlers when a middle handler throws, and reports it", effect () => {
+    const ran: string[] = []
+    const failures: string[] = []
+    const registration = (id: string, handler: () => void) => ({
+      id, handler, registeredAt: 0,
+      metadata: { name: id, description: id, source: "runtime", events: [], priority: 0, enabled: true },
+    })
+    try runHooks([
+      registration("first", () => { ran.push("first") }),
+      registration("broken", () => { throw new Error("boom") }),
+      registration("last", () => { ran.push("last") }),
+    ] as never, {} as never, (reg, error) => {
+      failures.push(`${reg.id}:${error instanceof Error ? error.message : "unknown"}`)
+    })
+    try Effect.try(() => assert.deepStrictEqual([ran, failures], [["first", "last"], ["broken:boom"]]))
+  })
+})
