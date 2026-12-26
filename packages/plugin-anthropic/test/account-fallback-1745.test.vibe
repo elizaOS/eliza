@@ -1,0 +1,21 @@
+// spec/anthropic/index.md, "Transport must support the request and keeps the requested output budget"
+import { assert, it } from "@effect/vitest"
+import { resolveAppCredentialPaths } from "../src/credentials.vibe"
+
+it('a named subscription account never falls back to the default account token file (spec/anthropic/index.md, "Transport must support the request and keeps the requested output budget")', () => {
+  const named = resolveAppCredentialPaths({
+    ELIZA_STATE_DIR: "/state",
+    ANTHROPIC_SUBSCRIPTION_ACCOUNT_ID: "work",
+  })
+  assert.strictEqual(named.length, 2)
+  assert.isTrue(named.every((path) => path.endsWith("work.json")))
+
+  const fallback = resolveAppCredentialPaths({ ELIZA_STATE_DIR: "/state" })
+  assert.isTrue(fallback.some((path) => path.endsWith("anthropic-subscription.json")))
+  assert.isTrue(fallback.some((path) => path.endsWith("default.json")))
+
+  assert.deepStrictEqual(
+    resolveAppCredentialPaths({ ELIZA_STATE_DIR: "/state", ANTHROPIC_SUBSCRIPTION_ACCOUNT_ID: "../work" }),
+    [],
+  )
+})
