@@ -4,6 +4,44 @@ import { serviceContractKey, serviceOf } from "../kinds/service.vibe"
 import { getTrajectoryContext } from "../trajectory-context.vibe"
 import type { RecordedStage, TrajectoryRecorder } from "./trajectory-recorder.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function stageText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+const STAGE_FIELDS = new Set(["trajectoryId", "stepId", "stageId", "parentStageId", "kind", "stageKind", "status", "modelType", "provider", "scope"])
+
+export function stageValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string): unknown {
+  // Keys read however they are spelled; only the identifier fields above
+  // are canonicalised as values, every other string round-trips verbatim
+  // (whitespace, line breaks, ZWNJ/ZWJ included). Non-plain values pass
+  // through, cycles/shared references stay shared via the memo, colliding keys keep the first value,
+  // and __proto__ lands as an own property. No depth cap: the memo, not a
+  // depth limit, is what bounds the walk.
+  if (typeof value === "string") return field !== undefined && STAGE_FIELDS.has(field) ? stageText(value) : value
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(stageValue(item, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const name = stageText(key)
+      if (Object.hasOwn(plain, name)) continue
+      Object.defineProperty(plain, name, { value: stageValue(item, seen, name), enumerable: true, writable: true, configurable: true })
+    }
+    return plain
+  }
+  return value
+}
+
 interface SemanticStageDatabaseLogger {
   logSemanticStage(params: { stepId: string; stage: RecordedStage }): void
 }
@@ -43,8 +81,8 @@ effect function reportStageFailure(
   trajectoryId: string,
   stage: RecordedStage,
 ): void!Foreign {
-  try foreignSync(() => runtime.logger.warn?.({ error, trajectoryId, stageKind: stage.kind }, text))
-  try foreignSync(() => runtime.reportError(scope, error, { trajectoryId, stageKind: stage.kind, diagnosticOnly: true }))
+  try foreignSync(() => runtime.logger.warn?.({ error, trajectoryId: stageText(trajectoryId), stageKind: stageText(stage.kind) }, text))
+  try foreignSync(() => runtime.reportError(stageText(scope), error, { trajectoryId: stageText(trajectoryId), stageKind: stageText(stage.kind), diagnosticOnly: true }))
 }
 
 effect function recordSemanticStage(
@@ -53,6 +91,8 @@ effect function recordSemanticStage(
   trajectoryId: string,
   stage: RecordedStage,
 ): void!Foreign {
+  trajectoryId = stageText(trajectoryId)
+  stage = stageValue(stage) as RecordedStage
   try foreignSync(() => {
     void inner.recordStage(trajectoryId, stage).catch((error: unknown) => runDetached(reportStageFailure(
       runtime,
@@ -64,7 +104,7 @@ effect function recordSemanticStage(
     )))
   })
   foreignSync(() => {
-    const stepId = getTrajectoryContext()?.trajectoryStepId
+    const stepId = stageText(getTrajectoryContext()?.trajectoryStepId ?? "")
     if (!stepId) return
     const dbLogger = serviceOf(runtime, trajectoriesStageLoggerKey)
     if (!dbLogger) return
@@ -86,10 +126,10 @@ export function withSemanticStageFanOut(
   runtime: SemanticStageFanOutRuntime,
 ): TrajectoryRecorder {
   return {
-    startTrajectory: (input) => inner.startTrajectory(input),
-    endTrajectory: (trajectoryId, status) => inner.endTrajectory(trajectoryId, status),
-    load: (trajectoryId) => inner.load(trajectoryId),
-    list: (opts) => inner.list(opts),
+    startTrajectory: (input) => stageText(inner.startTrajectory(stageValue(input) as typeof input)),
+    endTrajectory: (trajectoryId, status) => inner.endTrajectory(stageText(trajectoryId), stageText(status) as typeof status),
+    load: (trajectoryId) => inner.load(stageText(trajectoryId)),
+    list: (opts) => inner.list(opts === undefined ? opts : stageValue(opts) as typeof opts),
     recordStage: (trajectoryId, stage) => runDetached(recordSemanticStage(inner, runtime, trajectoryId, stage)),
   }
 }

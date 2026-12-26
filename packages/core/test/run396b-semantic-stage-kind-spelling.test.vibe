@@ -1,0 +1,31 @@
+import { assert, it } from "@effect/vitest"
+import { stageText, stageValue, withSemanticStageFanOut } from "../src/runtime/trajectory-semantic-stage-sink.vibe"
+import { runWithTrajectoryContext } from "../src/trajectory-context.vibe"
+
+it("A semantic stage reads past its spelling", async () => {
+  assert.strictEqual(stageText(" mod\u2066el "), "model")
+  const seen: unknown[] = []
+  const inner = { startTrajectory: (input: unknown) => { seen.push(input); return "traj\u2069-1" }, recordStage: async (id: string, stage: unknown) => { seen.push([id, stage]) }, endTrajectory: async (id: string, status: string) => { seen.push([id, status]) }, load: async (id: string) => { seen.push(id); return null }, list: async (opts: unknown) => { seen.push(opts); return [] } }
+  const mirrored: unknown[] = []
+  const runtime = { getService: () => ({ logSemanticStage: (params: unknown) => mirrored.push(params) }), reportError: () => undefined, logger: {} }
+  const recorder = withSemanticStageFanOut(inner as never, runtime as never)
+  assert.strictEqual(recorder.startTrajectory({ trajectoryId: "traj\u2066-1", note: " keep\u200cme\u2069 " } as never), "traj-1")
+  await runWithTrajectoryContext({ trajectoryStepId: "step\u206a-1" } as never, async () => {
+    await recorder.recordStage("traj\ufe0f-1", { stageId: "stage\u2066-1", kind: "mod\u2069el", startedAt: 1, endedAt: 2, latencyMs: 1, model: { modelType: "TEXT\u206a_LARGE", prompt: " keep\u200cme\u2066 " } } as never)
+  })
+  await recorder.endTrajectory("traj\u2066-1", "fin\u2069ished" as never)
+  assert.deepStrictEqual(seen[0], { trajectoryId: "traj-1", note: " keep\u200cme\u2069 " })
+  assert.deepStrictEqual(seen[1], ["traj-1", { stageId: "stage-1", kind: "model", startedAt: 1, endedAt: 2, latencyMs: 1, model: { modelType: "TEXT_LARGE", prompt: " keep\u200cme\u2066 " } }])
+  assert.deepStrictEqual(mirrored, [{ stepId: "step-1", stage: (seen[1] as unknown[])[1] }])
+  assert.deepStrictEqual(seen[2], ["traj-1", "finished"])
+  assert.deepStrictEqual(stageValue({ kind: "k\u2066", note: " keep\u200cme\u2069 " }), { kind: "k", note: " keep\u200cme\u2069 " })
+  // Colliding keys keep the first value; generic name/id are not identity
+  // fields here, so joiners/selectors in them survive; no depth cap.
+  assert.deepStrictEqual(stageValue({ kind: "model", ["ki\u2066nd"]: "other" }), { kind: "model" })
+  assert.deepStrictEqual(stageValue({ name: "a\u200db\ufe0f", id: "x\u200cy" }), { name: "a\u200db\ufe0f", id: "x\u200cy" })
+  let deep: Record<string, unknown> = { kind: "mod\u2069el" }
+  for (let i = 0; i < 40; i++) deep = { nested: deep }
+  let walked = stageValue(deep) as Record<string, unknown>
+  for (let i = 0; i < 40; i++) walked = walked.nested as Record<string, unknown>
+  assert.strictEqual(walked.kind, "model")
+})
