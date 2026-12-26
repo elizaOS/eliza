@@ -44,12 +44,20 @@ export const ACTION_CONSEQUENCE_ORDER = Object.freeze([
  * Page guidance keeps its state on `globalThis`, so with a scope a task
  * policy that names a guidance `actionId` is denied.
  */
+export function accessibleNameWritten(value) {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\u{e0100}-\u{e01ef}]/gu, "").trim().length > 0;
+}
+
 export function pageCommand(
   command,
   snapshotId,
   validateOnly = false,
   host = undefined,
 ) {
+  // pageCommand is serialized into the page, so the written-name gate
+  // is defined inside it; keep it in sync with the exported copy above.
+  const accessibleNameWritten = (value) =>
+    value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\u{e0100}-\u{e01ef}]/gu, "").trim().length > 0;
   const policy = command?.taskPolicy;
   const denied = () => ({
     error: {
@@ -504,13 +512,14 @@ export function pageCommand(
   const shadowHostLabel = (host) => {
     if (!host) return "";
     const labelled = idText(host.getAttribute("aria-labelledby"), host);
-    if (labelled) return labelled;
-    const attrLabel = (
-      host.getAttribute("aria-label") ||
-      host.getAttribute("accessible-text") ||
-      host.getAttribute("label") ||
-      ""
-    ).trim();
+    if (labelled && accessibleNameWritten(labelled)) return labelled;
+    const attrLabel = [
+      host.getAttribute("aria-label"),
+      host.getAttribute("accessible-text"),
+      host.getAttribute("label"),
+    ]
+      .map((value) => (value || "").trim())
+      .find((value) => accessibleNameWritten(value));
     if (attrLabel) return attrLabel;
     const slotted = [...(host.children ?? [])]
       .filter(
@@ -523,7 +532,7 @@ export function pageCommand(
       .join(" ")
       .replace(/\s+/g, " ")
       .trim();
-    if (slotted) return slotted;
+    if (slotted && accessibleNameWritten(slotted)) return slotted;
     const hostScope = host.getRootNode?.();
     if (host.id && typeof hostScope?.querySelectorAll === "function") {
       try {
@@ -535,7 +544,7 @@ export function pageCommand(
           .join(" ")
           .replace(/\s+/g, " ")
           .trim();
-        if (forLabels) return forLabels;
+        if (forLabels && accessibleNameWritten(forLabels)) return forLabels;
       } catch {}
     }
     const wrappingLabel = host.closest?.("label");
@@ -553,18 +562,18 @@ export function pageCommand(
         if (text) ownParts.push(text);
       }
       const wrapped = ownParts.join(" ").replace(/\s+/g, " ").trim();
-      if (wrapped) return wrapped;
+      if (wrapped && accessibleNameWritten(wrapped)) return wrapped;
     }
     return "";
   };
   const accessibleName = (node) => {
     const labelled = idText(node.getAttribute("aria-labelledby"), node);
-    if (labelled) return labelled;
+    if (labelled && accessibleNameWritten(labelled)) return labelled;
     const aria = node.getAttribute("aria-label")?.trim();
-    if (aria) return aria;
+    if (aria && accessibleNameWritten(aria)) return aria;
     const labels = [...(node.labels ?? [])]
       .map((label) => readVisibleText(label))
-      .filter(Boolean)
+      .filter((label) => accessibleNameWritten(label))
       .join(" ");
     if (labels) return labels;
     const host = soleShadowHost(node);
