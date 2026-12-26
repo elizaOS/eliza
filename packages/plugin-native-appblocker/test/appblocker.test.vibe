@@ -181,3 +181,34 @@ it.effect(`iOS Family Controls requires opaque picker tokens and refuses package
     deniedRefused: "refused",
   })
 })
+
+it.effect(`A saved block can be cleared after its grant is revoked, because native unblock needs no grant (spec/nativeAppblocker/index.md, "A block needs the selected app identities and its engine's current grants")`, effect () => {
+  const revoked = createFakeAppBlocker(buildAppBlockerStatus({
+    active: false,
+    status: "inactive",
+    blockedCount: 1,
+    blockedPackageNames: ["com.example.social"],
+    permissionStatus: "denied",
+    capabilities: {
+      canSelectApps: true,
+      canBlockApps: true,
+      canScheduleTimedBlocks: true,
+      canUnblockEarly: true,
+      requiresFamilyControls: false,
+      requiresUsageAccess: true,
+      requiresOverlay: true,
+    },
+  }))
+  const cleared = try unblockApps(revoked.port)
+  const after = try getStatus(revoked.port)
+
+  try checkEqual({
+    success: cleared.success,
+    nativeCalled: revoked.calls.includes("unblockApps"),
+    blockedCountAfter: after.blockedCount,
+  }, {
+    success: true,
+    nativeCalled: true,
+    blockedCountAfter: 0,
+  })
+})
