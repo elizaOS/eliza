@@ -835,15 +835,37 @@ function liveWaiters(): Array<{ runId: string; pid: number; bytes: number; start
   }).sort((a, b) => a.started - b.started || (a.runId < b.runId ? -1 : 1));
 }
 
+/** Pure. A reservation file as values admission and cleanup can trust, or null where it holds none. */
+export function parseReservation(text: string): Reservation | null {
+  let raw: { [key: string]: unknown };
+  try { raw = JSON.parse(text) as typeof raw; } catch { return null; }
+  if (!raw || typeof raw !== "object") return null;
+  const { pid, group, boot, bytes, asked, worktree, argv, started } = raw;
+  if (!Number.isSafeInteger(pid) || (pid as number) <= 0) return null;
+  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes < 0) return null;
+  if (typeof started !== "number" || !Number.isFinite(started) || started <= 0) return null;
+  return {
+    pid: pid as number,
+    // A group cleanup may kill must name one session past init: 1 signals every process, a negative names a lone pid.
+    ...(Number.isSafeInteger(group) && (group as number) > 1 ? { group: group as number } : {}),
+    ...(typeof boot === "string" && boot ? { boot } : {}),
+    bytes,
+    ...(typeof asked === "number" && Number.isFinite(asked) && asked >= 0 ? { asked } : {}),
+    worktree: typeof worktree === "string" ? worktree : "",
+    argv: Array.isArray(argv) && argv.every((arg) => typeof arg === "string") ? argv as string[] : [],
+    started,
+  };
+}
+
 function liveReservations(): Array<Reservation & { runId: string }> {
   fs.mkdirSync(reservations(), { recursive: true });
   return fs.readdirSync(reservations()).flatMap((name) => {
     const file = path.join(reservations(), name);
     try {
-      const reservation = JSON.parse(fs.readFileSync(file, "utf8")) as Reservation;
-      if (runs(reservation.pid, path.basename(name, ".json"))) return [{ ...reservation, runId: path.basename(name, ".json") }];
+      const reservation = parseReservation(fs.readFileSync(file, "utf8"));
+      if (reservation && runs(reservation.pid, path.basename(name, ".json"))) return [{ ...reservation, runId: path.basename(name, ".json") }];
       // Its owner died with the command still running: stop the command too, unless a reboot reused the ids.
-      if (reservation.group && reservation.boot && reservation.boot === bootId()) killGroup(reservation.group, "SIGKILL");
+      if (reservation?.group && reservation.boot && reservation.boot === bootId()) killGroup(reservation.group, "SIGKILL");
       fs.rmSync(file, { force: true });
     } catch { /* being written */ }
     return [];
