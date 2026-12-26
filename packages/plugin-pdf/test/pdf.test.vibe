@@ -267,4 +267,19 @@ describe('Extract a complete document while active (spec/pdf/index.md, "Story: E
       await runtime.stop()
     }
   })
+
+  it('accepts a password option for protected documents without breaking plain ones (spec/pdf/index.md, "Story: Read text and metadata from a PDF")', async () => {
+    const pdf = buildMinimalPdf({ pages: [["Protected Page Alpha"]] })
+    const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+    const service = await PdfService.start(runtime)
+    try {
+      const extracted = await service.extractText(pdf, { password: "secret" })
+      assert.ok(extracted.text.includes("Protected Page Alpha"))
+      const plainText = await service.convertPdfToText(pdf, { password: "secret" })
+      assert.strictEqual(plainText, extracted.text)
+    } finally {
+      await service.stop()
+      await runtime.stop()
+    }
+  })
 })

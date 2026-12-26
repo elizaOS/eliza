@@ -40,6 +40,7 @@ export interface PdfReadOptions {
   readonly ocrPage?: (input: { pageNumber: number; pngBytes: Uint8Array }) => Promise<string>
   readonly onPageComplete?: (page: PdfReadPage) => void | Promise<void>
   readonly visionPrompt?: string
+  readonly password?: string
   readonly session?: PdfReadSession
 }
 
@@ -119,12 +120,23 @@ effect function ensureCurrent(options: PdfReadOptions) {
   if (options.signal?.aborted) throw new PdfExtractionFailed({ reason: "PDF extraction was cancelled.", cancelled: true })
 }
 
+function openFailure(cause: unknown, password: string | undefined): PdfExtractionFailed {
+  const passwordFailure = typeof cause === "object" && cause !== null && "name" in cause && cause.name === "PasswordException"
+  if (!passwordFailure) return new PdfExtractionFailed({ reason: "The PDF could not be opened.", cause })
+  return new PdfExtractionFailed({
+    reason: password === undefined
+      ? "The PDF is password-protected; supply its password to read it."
+      : "The supplied PDF password was incorrect.",
+    cause,
+  })
+}
+
 effect function extractPdfOnMachine(runtime: IAgentRuntime, bytes: Uint8Array, options: PdfReadOptions, mode: PdfReadMode) {
   if (!hasHeader(bytes)) throw new PdfExtractionFailed({ reason: "The input is not a PDF." })
   try ensureCurrent(options)
   const document = try tryPromise({
-    try: () => openPdf(Uint8Array.from(bytes)),
-    catch: (cause) => new PdfExtractionFailed({ reason: "The PDF could not be opened.", cause }),
+    try: () => openPdf(Uint8Array.from(bytes), options.password === undefined ? undefined : { password: options.password }),
+    catch: (cause) => openFailure(cause, options.password),
   })
   return try ensuring(effect {
     const pageCount = document.numPages
@@ -343,8 +355,8 @@ export class PdfService extends Service {
     }
   }
 
-  async convertPdfToText(input: Uint8Array): Promise<string> {
-    return (await this.extractText(input)).text
+  async convertPdfToText(input: Uint8Array, options: PdfReadOptions = {}): Promise<string> {
+    return (await this.extractText(input, options)).text
   }
 }
 
