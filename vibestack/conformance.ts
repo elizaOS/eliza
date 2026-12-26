@@ -962,6 +962,7 @@ export type ComparisonShape = "scalar" | { set: ComparisonShape } | { list: Comp
 
 function serializeCanonical(raw: unknown, shape: ComparisonShape, seen: Set<object> = new Set()): string | undefined {
   let value: any = raw;
+  if (value instanceof Number || value instanceof String || value instanceof Boolean) value = value.valueOf();
   if (value !== null && typeof value === "object" && typeof value.toJSON === "function") {
     value = value.toJSON();
   }
