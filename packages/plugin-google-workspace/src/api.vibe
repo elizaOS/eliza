@@ -314,6 +314,9 @@ export effect function verifyGoogleChatWebhook(
     spaceId: body.spaceId,
     eventId: body.eventId,
   }
+  if ([delivery.appId, delivery.spaceId, delivery.eventId].some((value) => value.trim() === "")) {
+    throw new ChatDeliveryRefused({ reason: "Google Chat webhook delivery identity must not be blank." })
+  }
   if (!chatDeliveryAllowed(binding, delivery, verified)) {
     throw new ChatDeliveryRefused({ reason: "Google Chat webhook delivery was not verified for an enabled installation and space." })
   }
