@@ -25,9 +25,9 @@ const brokerRefusalStatus: ReadonlyMap<string, number> = new Map<string, number>
 
 error CalendarBrokerUnreachable { detail: string }
 
-function calendarBrokerPrivate(endpoint: string, bearer: Redacted.Redacted<SecretCalendarBrokerBearer> | undefined): boolean {
-  const url = URL.parse(endpoint)
-  return url !== null && url.href === endpoint && url.protocol === "http:" && url.hostname === "127.0.0.1" && url.port !== "" && url.pathname === brokerPath
+export function calendarBrokerPrivate(endpoint: string, bearer: Redacted.Redacted<SecretCalendarBrokerBearer> | undefined): boolean {
+  const url = URL.parse(endpoint.trim())
+  return url !== null && url.protocol === "http:" && url.hostname === "127.0.0.1" && url.port !== "" && url.pathname === brokerPath
     && url.search === "" && url.hash === "" && url.username === "" && url.password === "" && bearer !== undefined && calendarBrokerBearerWellFormed(bearer)
 }
 
@@ -108,8 +108,9 @@ export function calendarLinkOf(
   http: Layer.Layer<HttpClient.HttpClient>,
   cloudLink: CloudCalendarLink | undefined,
 ): CloudCalendarLink | undefined {
-  switch (calendarReaderOf(endpoint !== "", calendarBrokerPrivate(endpoint, bearer), cloudLink !== undefined)) {
-    case "DeviceCalendarBroker": return bearer === undefined ? undefined : calendarBrokerLink(endpoint, bearer, http, cloudLink)
+  const named = endpoint.trim()
+  switch (calendarReaderOf(named !== "", calendarBrokerPrivate(named, bearer), cloudLink !== undefined)) {
+    case "DeviceCalendarBroker": return bearer === undefined ? undefined : calendarBrokerLink(named, bearer, http, cloudLink)
     case "CloudCalendarLinkMode": return cloudLink
     case "CalendarNotOffered": return undefined
   }
