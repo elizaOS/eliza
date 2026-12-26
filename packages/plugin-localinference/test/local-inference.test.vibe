@@ -14,7 +14,7 @@ import { curatedModels, type Catalog, type CatalogId } from "../src/catalog.vibe
 import { embedText } from "../src/embeddings.vibe"
 import { EngineFailed, InferenceEngine, type InstalledModel, type PiiBatchScanRequest, type PiiDetectedSpan, type PiiScanRequest } from "../src/engine.vibe"
 import { openLocalModels, type LocalModelsApi } from "../src/models.vibe"
-import { createLocalPiiRecognizer, isLocalPiiEnabled, isLocalPiiLoaded, LOCAL_PII_REDACTION_ENABLED_SETTING, PII_ROUTER_ENABLED_SETTING, setLocalPiiEnabled } from "../src/pii.vibe"
+import { createLocalPiiController, createLocalPiiRecognizer, isLocalPiiEnabled, isLocalPiiLoaded, LOCAL_PII_REDACTION_ENABLED_SETTING, PII_ROUTER_ENABLED_SETTING, setLocalPiiEnabled } from "../src/pii.vibe"
 import { localInferencePlugin, localInferenceProvider } from "../src/plugin.vibe"
 import { endOfTurnPath, localInferenceRoutes } from "../src/routes.vibe"
 import { defaultTranscriptRedactor, openTranscriptPrivacy } from "../src/transcript-privacy.vibe"
@@ -889,5 +889,37 @@ it.live('Toggle local PII redaction at runtime: start disabled without loading, 
     assert.isFalse(isLocalPiiEnabled(bare))
 
     try promise(() => Promise.resolve(plugin.dispose?.()))
+  }
+})
+
+// spec/os/agentService/inference.md, "One pass runs at a time on its own context, nothing is freed under it, and a failed pass drops the context it used"
+it.effect('Clear the PII cache and loaded flag on a model change after a stopped controller is re-enabled (spec/os/agentService/inference.md, "One pass runs at a time on its own context, nothing is freed under it, and a failed pass drops the context it used"; spec/localInference/models.md, "A slot is assigned only to an installed model whose role serves it, one slot per change")', effect () => {
+  const published = hub()
+  const { engine, controls } = fakeEngine()
+  controls.piiScanner = (request) => {
+    const start = request.text.indexOf("Nadia")
+    return start >= 0 ? [{ kind: "GIVEN_NAME", value: "Nadia", start, end: start + 5, score: 0.96 }] : []
+  }
+  provide NodeServices.layer, Layer.succeed(HttpClient.HttpClient, published.client), InferenceEngine = engine {
+    const { fs, path, state, modelsDirectory } = try modelState("local-inference-pii-restart-")
+    try fs.makeDirectory(modelsDirectory, { recursive: true })
+    try fs.writeFileString(path.join(modelsDirectory, "nym-pii-multilingual-small-q4_0-emb-q8_0-body.gguf"), piiDetectorWeights)
+    const models = try openLocalModels(state, testCatalog)
+    const controller = createLocalPiiController(models, engine, { enabled: true })
+    try promise(() => controller.warmIfEnabled())
+    assert.isTrue(controller.isLoaded())
+    try promise(() => controller.stop())
+    assert.isFalse(controller.isEnabled())
+    try promise(() => controller.setEnabled(true))
+    assert.isTrue(controller.isLoaded())
+    const spans = try promise(() => controller.recognizer.recognize("Patient Nadia"))
+    assert.strictEqual(spans.some((span) => span.value === "Nadia"), true)
+    assert.isAbove(controller.recognizer.cacheSize, 0)
+    try models.assign("PiiDetectorSlot", undefined)
+    try models.assign("PiiDetectorSlot", "model4")
+    assert.strictEqual(controller.recognizer.cacheSize, 0)
+    assert.isFalse(controller.isLoaded())
+    try promise(() => controller.stop())
+    try models.close()
   }
 })
