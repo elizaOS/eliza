@@ -1,0 +1,23 @@
+// spec/calendar/availability.md, "Return sorted rows and preserve their multiplicity"
+import { assert, it } from "@effect/vitest"
+import { canonicalAvailability, sameAvailabilityResult } from "../src/availability/projection.vibe"
+
+const result = (busy: readonly { start: string; end: string; allDay: boolean; tentative: boolean }[]) => ({
+  version: 1,
+  kind: "calendar_availability",
+  window: { start: "2027-01-01T00:00:00.000Z", end: "2027-01-02T00:00:00.000Z", timeZone: "UTC" },
+  calendarCount: 1,
+  status: "busy",
+  busy,
+  transparentIgnored: 0,
+}) as never
+
+it.effect('Canonical availability rows are sorted and order does not change identity (spec/calendar/availability.md, "Return sorted rows and preserve their multiplicity")', effect () => {
+  const morning = { start: "2027-01-01T09:00:00.000Z", end: "2027-01-01T10:00:00.000Z", allDay: false, tentative: false }
+  const afternoon = { start: "2027-01-01T13:00:00.000Z", end: "2027-01-01T14:00:00.000Z", allDay: false, tentative: true }
+  try Effect.try(() => {
+    assert.deepStrictEqual(canonicalAvailability(result([afternoon, morning])).busy, [morning, afternoon])
+    assert.isTrue(sameAvailabilityResult(result([afternoon, morning]), result([morning, afternoon])))
+    assert.isFalse(sameAvailabilityResult(result([morning, morning]), result([morning])))
+  })
+})
