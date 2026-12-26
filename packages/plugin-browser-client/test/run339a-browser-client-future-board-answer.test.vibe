@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { validateBoardAnswerList } from "../src/website-goal.vibe"
+
+describe("validateBoardAnswerList future answer", () => {
+  it.effect("keeps no board answer observed in the future", effect () => {
+    const now = Date.now()
+    const kept = validateBoardAnswerList([
+      { taskId: "task-1", cleanUrl: "https://example.com/page", observedAt: now + 86400000, message: "done" },
+      { taskId: "task-2", cleanUrl: "https://example.com/page", observedAt: now - 1000, message: "done" },
+    ], 1, 1, [])
+    try Effect.try(() => assert.deepStrictEqual(kept.map((item) => item.taskId), ["task-2"]))
+  })
+})
