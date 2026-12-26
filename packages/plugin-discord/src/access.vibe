@@ -387,12 +387,15 @@ export class DmChannelRegistry {
     for (const item of raw.entries) {
       const rec = asRecord(item)
       if (!rec) continue
-      if (isValidSnowflake(rec.channelId) && isValidSnowflake(rec.userId) && typeof rec.lastSeenAt === "number") {
-        this.entries.set(rec.channelId, {
-          channelId: rec.channelId,
-          userId: rec.userId,
-          lastSeenAt: rec.lastSeenAt,
-        })
+      if (isValidSnowflake(rec.channelId) && isValidSnowflake(rec.userId) && typeof rec.lastSeenAt === "number" && Number.isFinite(rec.lastSeenAt) && rec.lastSeenAt >= 0) {
+        const existing = this.entries.get(rec.channelId)
+        if (existing === undefined || rec.lastSeenAt >= existing.lastSeenAt) {
+          this.entries.set(rec.channelId, {
+            channelId: rec.channelId,
+            userId: rec.userId,
+            lastSeenAt: rec.lastSeenAt,
+          })
+        }
       }
     }
     this.enforceBound()
@@ -415,7 +418,8 @@ export class DmChannelRegistry {
 
   record(channelId: string, userId: string, now = Date.now()): void {
     if (!isValidSnowflake(channelId) || !isValidSnowflake(userId)) return
-    this.entries.set(channelId, { channelId, userId, lastSeenAt: now })
+    const seenAt = Number.isFinite(now) && now >= 0 ? now : Date.now()
+    this.entries.set(channelId, { channelId, userId, lastSeenAt: seenAt })
     this.enforceBound()
     const payload: DmRegistryFile = { version: 1, entries: Array.from(this.entries.values()) }
     writeJsonFileAtomicSyncSafe(this.filePath, payload)
