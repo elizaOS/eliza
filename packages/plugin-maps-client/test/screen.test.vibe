@@ -4,6 +4,7 @@ import { NOT_DISPATCHED } from "@elizaos/agent"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { TestClock } from "effect/testing"
 import { savedPlaces } from "../src/client/saved-places.vibe"
+import { recognizedMapsCards, withoutMapsCards } from "../src/cards.vibe"
 import { withMapsNavigationRelay } from "../src/client/device-navigation.vibe"
 import {
   Atlas, type GuidanceEnded, type Heard, type LocationGrant, MapsConnection, MapsCredits, MapsReads, cameraSettled, mapTile, MapsGuidance, MapsScreenLocation, MapsScreen, MapsScreenHost,
@@ -751,4 +752,18 @@ it.live(`See the map, show the right copyright for the view, keep only saved pla
       accountReset: ["Stopped", 0, 0],
     })
   }
+})
+
+it.effect("A maps card quoted as indented code stays quoted text, not a card (spec/maps/navigation.md, \"A valid agent request prepares a route and never turns on guidance itself\")", () => effect {
+  const card = "[MAPSCARD]\n" + JSON.stringify({
+    kind: "place",
+    place: { name: "Ferry Building", latitude: 37.7955, longitude: -122.3937, provider: "openstreetmap", providerPlaceId: "node/1", categories: [] },
+    attribution: null,
+  }) + "\n[/MAPSCARD]"
+  const quoted = card.split("\n").map((line) => "    " + line).join("\n")
+  try Effect.try(() => {
+    assert.strictEqual(recognizedMapsCards(card).length, 1)
+    assert.strictEqual(recognizedMapsCards(quoted).length, 0)
+    assert.strictEqual(withoutMapsCards(quoted), quoted)
+  })
 })
