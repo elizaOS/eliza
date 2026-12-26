@@ -1,0 +1,9 @@
+// spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
+import { assert, it } from "@effect/vitest"
+import { linkTextMismatch } from "../src/mailbox/links.vibe"
+
+it("reads a mail link label in its own script as the host it names", () => {
+  assert.strictEqual(linkTextMismatch({ href: "https://xn--bcher-kva.de/login", text: "bücher.de" }), false)
+  assert.strictEqual(linkTextMismatch({ href: "https://xn--bcher-kva.de/login", text: "münchen.de" }), true)
+  assert.strictEqual(linkTextMismatch({ href: "https://sub.bank.example/login", text: "bank.example" }), false)
+})
