@@ -48,6 +48,7 @@ import {
   generateAllInviteUrls,
   getDiscordActions,
   getDiscordSettings,
+  getPairingGateState,
   getPreset,
   handleElizaPairCommand,
   handleSlashCommand,
@@ -77,6 +78,7 @@ import {
   resolveDiscordShouldRequireMention,
   resolveGuildManagementGates,
   shouldEnable,
+  stepPairingGateMachine,
   transformCommandToDiscordApi,
   validateGuildTemplate,
   BUILT_IN_GUILD_TEMPLATES,
@@ -1246,5 +1248,21 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       assert.strictEqual(asciiSummary?.length, 160)
       assert.strictEqual(asciiSummary, `DISCORD_MESSAGE(send ch=1): ${"a".repeat(132)}`)
     })
+  })
+
+  it.effect("Bounds tracked pairing gate machines like pairing attempts (spec/discord/guildManagement.md, \"Owner pairing is rate limited and fails closed without a backend verifier\")", () => effect {
+    resetPairRateLimitStateForTesting()
+    const stepped = stepPairingGateMachine("pair-user-first", { type: "setVerifierReady", ready: true })
+    for (let i = 0; i < 10000; i += 1) {
+      getPairingGateState(`pair-user-${i}`)
+    }
+    const recent = stepPairingGateMachine("pair-user-9999", { type: "setVerifierReady", ready: true })
+    try Effect.try(() => {
+      assert.isTrue(stepped.accepted)
+      assert.notDeepStrictEqual(stepped.state, getPairingGateState("pair-user-fresh"))
+      assert.deepStrictEqual(getPairingGateState("pair-user-first"), getPairingGateState("pair-user-fresh-2"))
+      assert.deepStrictEqual(getPairingGateState("pair-user-9999"), recent.state)
+    })
+    resetPairRateLimitStateForTesting()
   })
 })
