@@ -104,3 +104,18 @@ describe("fetchWithSsrfGuard abort handling (spec/core/media.md, \"Story: Fetch 
     })
   })
 })
+
+describe("fetchWithSsrfGuard pinned transport configuration (spec/core/media.md, \"Fetching requires a screened endpoint and finishing requires complete bounded bytes\")", () => {
+  it.effect("refuses a pinnedFetchImpl without a lookupFn instead of silently fetching unpinned", () => effect {
+    const calls: string[] = []
+    const error = try Effect.flip(fetchWithSsrfGuard({
+      url: "https://example.com/file.png",
+      fetchImpl: async () => { calls.push("fetch"); return new Response("ok") },
+      pinnedFetchImpl: async () => { calls.push("pinned"); return new Response("ok") },
+    }))
+    try Effect.try(() => {
+      assert.strictEqual(error._tag, "PinnedWithoutLookup")
+      assert.deepStrictEqual(calls, [])
+    })
+  })
+})
