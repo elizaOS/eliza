@@ -27,6 +27,7 @@ import {
   waveSupervisorServiceKey,
 } from "./actions.vibe"
 import { isSessionTerminal, readChangeSet, type AcpService } from "./acp.vibe"
+import { compareOrchestratorName } from "./name-order.vibe"
 import type { OrchestratorTaskService } from "./tasks-service.vibe"
 import type { CodingWorkspaceService } from "./workspace.vibe"
 import {
@@ -141,7 +142,7 @@ export const activeSubAgentsProvider = defineProvider(activeSubAgentsProviderIns
     if (!acp || !taskOpAllowed({ isOwner: await hasOwnerAccess(runtime, message), roomId: message.roomId })) return { text: "", values: {}, data: {} }
     const sessions = acp.listSessions()
       .filter((s) => implicitTargetReachable(s.roomId ?? "", message.roomId) && !isSessionTerminal(s.status))
-      .sort((a, b) => a.id.localeCompare(b.id))
+      .sort((a, b) => compareOrchestratorName(a.id, b.id))
     const watchdog = getWatchdog(runtime)
     const stalledSet = new Set(watchdog?.inspect(sessions).stalled ?? [])
     const cap = acp.getCapacity()
