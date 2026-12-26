@@ -513,6 +513,18 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
                 return "recovered"
               }, RETRY_TRANSIENT_X_READ),
             )
+            let longWaitAttempts = 0
+            const longWaitErr = try promise(() =>
+              queue
+                .add(async () => {
+                  longWaitAttempts += 1
+                  const err = new Error("rate limited for a while") as Error & { status?: number; retryAfterSec?: number }
+                  err.status = 429
+                  err.retryAfterSec = 900
+                  throw err
+                }, RETRY_TRANSIENT_X_READ)
+                .catch((e: unknown) => e),
+            )
             let writeAttempts = 0
             const writeErr = try promise(() =>
               queue
@@ -527,6 +539,8 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
             try Effect.try(() => {
               assert.strictEqual(readVal, "recovered")
               assert.strictEqual(readAttempts, 3)
+              assert.strictEqual(longWaitAttempts, 1)
+              assert.ok(longWaitErr instanceof Error)
               assert.strictEqual(writeAttempts, 1)
               assert.ok(writeErr instanceof Error)
             })
