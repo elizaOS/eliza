@@ -36,16 +36,22 @@ export function isDone(event: number[]): boolean {
 }
 
 //@ pure
+function bomLength(line: number[]): number {
+  return line.length >= 3 && line[0] === 239 && line[1] === 187 && line[2] === 191 ? 3 : 0
+}
+
 function isDataField(line: number[]): boolean {
-  return line.length >= 4 && line[0] === 100 && line[1] === 97 && line[2] === 116 && line[3] === 97 && (line.length === 4 || line[4] === 58)
+  const at = bomLength(line)
+  return line.length - at >= 4 && line[at] === 100 && line[at + 1] === 97 && line[at + 2] === 116 && line[at + 3] === 97 && (line.length - at === 4 || line[at + 4] === 58)
 }
 
 //@ pure
 function valueOf(line: number[]): number[] {
   //@ requires isDataField(line)
-  if (line.length === 4) return []
-  if (line.length > 5 && line[5] === 32) return line.slice(6)
-  return line.slice(5)
+  const at = bomLength(line)
+  if (line.length - at === 4) return []
+  if (line.length - at > 5 && line[at + 5] === 32) return line.slice(at + 6)
+  return line.slice(at + 5)
 }
 
 //@ pure
