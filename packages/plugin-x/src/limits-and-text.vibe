@@ -91,24 +91,28 @@ export function maxResultsFor(limit: number | undefined, min: number): number {
   return xClampMaxResults(normalized, min)
 }
 
-function splitTokenToBudget(token: string, limit: number): string[] {
+function splitTokenToBudget(token: string, limit: number, subsequentLimit: number = limit): string[] {
   const parts: string[] = []
   let current = ""
   let weight = 0
+  let budget = limit
   const flush = () => {
-    if (current.length > 0) parts.push(current)
+    if (current.length > 0) {
+      parts.push(current)
+      budget = subsequentLimit
+    }
     current = ""
     weight = 0
   }
   const append = (piece: string, pieceWeight: number) => {
-    if (weight + pieceWeight > limit) flush()
+    if (weight + pieceWeight > budget) flush()
     current += piece
     weight += pieceWeight
   }
   for (const ch of segmentGraphemes(token)) {
     const scalars = Array.from(ch).map((cp) => ({ cp, w: codePointWeight(cp.codePointAt(0) ?? 0) }))
     const chWeight = scalars.reduce((sum, s) => sum + s.w, 0)
-    if (chWeight > limit) {
+    if (chWeight > budget) {
       flush()
       for (const s of scalars) append(s.cp, s.w)
     } else {
@@ -159,7 +163,7 @@ export function splitTweetContent(
     } else if (/^https?:\/\//iu.test(token) && URL_WEIGHT <= limit) {
       current = token
     } else {
-      const pieces = splitTokenToBudget(token, limit)
+      const pieces = splitTokenToBudget(token, limit, chunks.length === 0 ? maxLength : limit)
       for (let i = 0; i < pieces.length - 1; i++) {
         chunks.push(pieces[i]!)
       }
