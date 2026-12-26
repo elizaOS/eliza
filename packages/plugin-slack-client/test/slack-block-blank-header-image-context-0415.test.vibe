@@ -1,0 +1,16 @@
+// spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
+import { assert, it } from "@effect/vitest"
+import { SlackBlockWire } from "../src/wire.schema.vibe"
+
+it("no Slack block is shown headed, pictured, or captioned by blanks", () => {
+  const decode = Schema.decodeUnknownOption(SlackBlockWire)
+  assert.isTrue(Option.isNone(decode({ type: "header", text: "" })))
+  assert.isTrue(Option.isNone(decode({ type: "header", text: "   " })))
+  assert.isTrue(Option.isNone(decode({ type: "image", imageUrl: "  ", altText: "A cat" })))
+  assert.isTrue(Option.isNone(decode({ type: "image", imageUrl: "https://example.com/cat.png", altText: "\t" })))
+  assert.isTrue(Option.isNone(decode({ type: "context", elements: [{ type: "text", text: "   " }] })))
+  assert.isTrue(Option.isSome(decode({ type: "header", text: "News" })))
+  assert.isTrue(Option.isSome(decode({ type: "image", imageUrl: "https://example.com/cat.png", altText: "A cat" })))
+  assert.isTrue(Option.isSome(decode({ type: "context", elements: [{ type: "text", text: "posted by Ada" }] })))
+  assert.isTrue(Option.isSome(decode({ type: "divider" })))
+})
