@@ -1,0 +1,409 @@
+// spec/core/embeddingService.md, "A request waits for the activation it captured and queues each exact source once"
+// spec/core/embeddingService.md, "Queue outcomes release exact pending keys and shutdown waits for activation"
+//
+// One shared reader for the core embedding words: the queue priority,
+// the model-registration type, the memory, agent, room, entity and
+// run identifiers, the text to embed, an existing or model-returned
+// vector, the batch vector list, and the request, delivered-message
+// and model-registered payloads that carry them. The priority is a
+// descriptive queue word, so it reads with trim and lowercase
+// against the shipped high, normal and low table; a respelled or
+// unknown priority stays unknown and the request is refused rather
+// than queued at an invented priority, while an absent priority
+// keeps the shipped normal default. The model type and every
+// identifier are exact tokens and are never trimmed or folded into
+// a model or memory they did not name, so a respelled model type
+// activates nothing. The text is descriptive content and stays
+// exactly as written; only a blank or non-string text reads as no
+// text.
+//
+// Each site used to read these words bare. A priority spelled HIGH,
+// padded, respelled or non-string passed straight to the queue, and
+// HIGH and high built different pending keys for the same exact
+// source, so one source queued twice. A blank-space memory id was
+// coalesced as if it named a memory. An existing embedding of
+// [null], [NaN] or ["x"] counted as embedded and was never
+// regenerated, a model vector holding NaN, a string or Infinity
+// was persisted as returned, and a throwing vector entry broke the
+// already-embedded check. A non-string text, a null content, a null
+// memory or a null model-registered payload threw in the handler.
+// The delivered-reply snapshot spread metadata bare, so one
+// throwing getter broke it, and nested content stayed aliased to
+// the caller's object. The pending key read the text once and the
+// queued snapshot read it again, so a changing getter keyed one
+// source and queued another. The persisted vector aliased the
+// model-returned array, and a batch result was checked by length
+// alone, so an unreadable or non-finite entry passed. An inherited
+// priority or embedding read as if the payload or memory carried
+// it, and a non-string run identifier passed into the log record.
+//
+// A request now reads once, from its own fields: the priority
+// through the descriptive table, the memory as an own-field
+// snapshot whose content and metadata are copied and whose
+// identifiers, text and existing vector are read a single time, so
+// the pending key, the queued snapshot, the embedded text and the
+// persistence receipt all name the same exact source. A vector
+// reads only as a non-empty list of finite numbers, copied, so an
+// invalid existing vector regenerates and an invalid model vector
+// is refused instead of persisted. A batch result reads only as
+// exactly the expected count of such vectors. A delivered message
+// reads only with an exact memory identifier and non-blank text,
+// and a model registration only under its exact shipped type.
+
+export type EmbeddingPriority = "high" | "normal" | "low"
+
+export type EmbeddingModelTypeWord = "TEXT_EMBEDDING" | "TEXT_EMBEDDING_BATCH"
+
+const embeddingPriorities: Record<string, EmbeddingPriority> = {
+  high: "high",
+  normal: "normal",
+  low: "low",
+}
+
+const embeddingModelTypes: Record<string, EmbeddingModelTypeWord> = {
+  TEXT_EMBEDDING: "TEXT_EMBEDDING",
+  TEXT_EMBEDDING_BATCH: "TEXT_EMBEDDING_BATCH",
+}
+
+export function readEmbeddingPriority(
+  value: unknown,
+): EmbeddingPriority | undefined {
+  if (value === undefined) return "normal"
+  if (typeof value !== "string") return undefined
+  return embeddingPriorities[value.trim().toLowerCase()]
+}
+
+export function readEmbeddingModelType(
+  value: unknown,
+): EmbeddingModelTypeWord | undefined {
+  if (typeof value !== "string") return undefined
+  return embeddingModelTypes[value]
+}
+
+// eslint-disable-next-line no-control-regex -- Identifiers refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean identifier.
+const refusedTokenCharacter = /[\u0000-\u001f\u007f-\u009f\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readEmbeddingToken(value: unknown): string | undefined {
+  if (typeof value !== "string" || value === "") return undefined
+  if (value.trim() !== value || /\s/.test(value)) return undefined
+  return refusedTokenCharacter.test(value) ? undefined : value
+}
+
+export function readEmbeddingText(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.trim() === "") return undefined
+  return value
+}
+
+export function readEmbeddingVector(value: unknown): number[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  let length: number
+  try {
+    length = value.length
+  } catch {
+    return undefined
+  }
+  if (!Number.isInteger(length) || length === 0) return undefined
+  const vector: number[] = []
+  for (let index = 0; index < length; index++) {
+    let entry: unknown
+    try {
+      entry = value[index]
+    } catch {
+      return undefined
+    }
+    if (typeof entry !== "number" || !Number.isFinite(entry)) return undefined
+    vector.push(entry)
+  }
+  return vector
+}
+
+export function readEmbeddingBatchVectorCount(
+  value: unknown,
+): number | undefined {
+  if (!Array.isArray(value)) return undefined
+  try {
+    const length = value.length
+    return Number.isInteger(length) && length >= 0 ? length : undefined
+  } catch {
+    return undefined
+  }
+}
+
+export function readEmbeddingBatchVectors(
+  value: unknown,
+  expectedCount: number,
+): number[][] | undefined {
+  if (readEmbeddingBatchVectorCount(value) !== expectedCount) return undefined
+  const vectors: number[][] = []
+  for (let index = 0; index < expectedCount; index++) {
+    let entry: unknown
+    try {
+      entry = (value as unknown[])[index]
+    } catch {
+      return undefined
+    }
+    const vector = readEmbeddingVector(entry)
+    if (!vector) return undefined
+    vectors.push(vector)
+  }
+  return vectors
+}
+
+function isEmbeddingRecord(
+  value: unknown,
+): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function ownEmbeddingValue(
+  record: Record<string, unknown>,
+  key: string,
+): unknown {
+  try {
+    return Object.hasOwn(record, key) ? record[key] : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function setOwnEmbeddingValue(
+  record: Record<string, unknown>,
+  key: string,
+  value: unknown,
+): void {
+  Object.defineProperty(record, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  })
+}
+
+function snapshotEmbeddingField(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    const copy: unknown[] = []
+    let length: number
+    try {
+      length = value.length
+    } catch {
+      return undefined
+    }
+    for (let index = 0; index < length; index++) {
+      try {
+        copy.push(snapshotEmbeddingFieldShallow(value[index]))
+      } catch {
+        copy.push(undefined)
+      }
+    }
+    return copy
+  }
+  if (isEmbeddingRecord(value)) return snapshotEmbeddingRecord(value)
+  return value
+}
+
+function snapshotEmbeddingFieldShallow(value: unknown): unknown {
+  if (isEmbeddingRecord(value)) return snapshotEmbeddingRecord(value)
+  if (Array.isArray(value)) {
+    const copy: unknown[] = []
+    try {
+      for (let index = 0; index < value.length; index++) {
+        try {
+          copy.push(value[index])
+        } catch {
+          copy.push(undefined)
+        }
+      }
+    } catch {
+      return undefined
+    }
+    return copy
+  }
+  return value
+}
+
+function snapshotEmbeddingRecord(
+  record: Record<string, unknown>,
+): Record<string, unknown> {
+  const snapshot: Record<string, unknown> = {}
+  let keys: string[]
+  try {
+    keys = Object.keys(record)
+  } catch {
+    return snapshot
+  }
+  for (const key of keys) {
+    let value: unknown
+    try {
+      value = record[key]
+    } catch {
+      continue
+    }
+    setOwnEmbeddingValue(snapshot, key, snapshotEmbeddingFieldShallow(value))
+  }
+  return snapshot
+}
+
+export interface EmbeddingMemoryWords {
+  memory: Record<string, unknown>
+  id: string | undefined
+  agentId: string | undefined
+  roomId: string | undefined
+  entityId: string | undefined
+  text: string | undefined
+  hasEmbedding: boolean
+}
+
+export function snapshotEmbeddingMemory(
+  value: unknown,
+): EmbeddingMemoryWords | undefined {
+  if (!isEmbeddingRecord(value)) return undefined
+  const content = ownEmbeddingValue(value, "content")
+  if (!isEmbeddingRecord(content)) return undefined
+  const memory: Record<string, unknown> = {}
+  let keys: string[]
+  try {
+    keys = Object.keys(value)
+  } catch {
+    return undefined
+  }
+  for (const key of keys) {
+    if (
+      key === "content" ||
+      key === "metadata" ||
+      key === "embedding" ||
+      key === "id" ||
+      key === "agentId" ||
+      key === "roomId" ||
+      key === "entityId" ||
+      key === "worldId" ||
+      key === "sessionId" ||
+      key === "sessionKey" ||
+      key === "createdAt" ||
+      key === "similarity" ||
+      key === "unique"
+    ) {
+      continue
+    }
+    let field: unknown
+    try {
+      field = value[key]
+    } catch {
+      continue
+    }
+    setOwnEmbeddingValue(memory, key, snapshotEmbeddingField(field))
+  }
+  const contentSnapshot = snapshotEmbeddingRecord(content)
+  const text = readEmbeddingText(ownEmbeddingValue(content, "text"))
+  if (text === undefined) {
+    delete contentSnapshot.text
+  } else {
+    setOwnEmbeddingValue(contentSnapshot, "text", text)
+  }
+  setOwnEmbeddingValue(memory, "content", contentSnapshot)
+  const metadata = ownEmbeddingValue(value, "metadata")
+  if (isEmbeddingRecord(metadata)) {
+    setOwnEmbeddingValue(memory, "metadata", snapshotEmbeddingRecord(metadata))
+  }
+  const embedding = readEmbeddingVector(ownEmbeddingValue(value, "embedding"))
+  if (embedding) setOwnEmbeddingValue(memory, "embedding", embedding)
+  const id = readEmbeddingToken(ownEmbeddingValue(value, "id"))
+  const agentId = readEmbeddingToken(ownEmbeddingValue(value, "agentId"))
+  const roomId = readEmbeddingToken(ownEmbeddingValue(value, "roomId"))
+  const entityId = readEmbeddingToken(ownEmbeddingValue(value, "entityId"))
+  if (id !== undefined) setOwnEmbeddingValue(memory, "id", id)
+  if (agentId !== undefined) setOwnEmbeddingValue(memory, "agentId", agentId)
+  if (roomId !== undefined) setOwnEmbeddingValue(memory, "roomId", roomId)
+  if (entityId !== undefined) setOwnEmbeddingValue(memory, "entityId", entityId)
+  for (const key of ["worldId", "sessionId", "sessionKey"]) {
+    const token = readEmbeddingToken(ownEmbeddingValue(value, key))
+    if (token !== undefined) setOwnEmbeddingValue(memory, key, token)
+  }
+  for (const key of ["createdAt", "similarity"]) {
+    const field = ownEmbeddingValue(value, key)
+    if (typeof field === "number" && Number.isFinite(field)) {
+      setOwnEmbeddingValue(memory, key, field)
+    }
+  }
+  const unique = ownEmbeddingValue(value, "unique")
+  if (typeof unique === "boolean") setOwnEmbeddingValue(memory, "unique", unique)
+  return {
+    memory,
+    id,
+    agentId,
+    roomId,
+    entityId,
+    text,
+    hasEmbedding: embedding !== undefined,
+  }
+}
+
+export interface EmbeddingRequestWords extends EmbeddingMemoryWords {
+  priority: EmbeddingPriority
+  runId: string | undefined
+  pendingKey: string | undefined
+}
+
+export function readEmbeddingRequest(
+  payload: unknown,
+): EmbeddingRequestWords | undefined {
+  if (!isEmbeddingRecord(payload)) return undefined
+  const priority = readEmbeddingPriority(ownEmbeddingValue(payload, "priority"))
+  if (priority === undefined) return undefined
+  const snapshot = snapshotEmbeddingMemory(ownEmbeddingValue(payload, "memory"))
+  if (!snapshot) return undefined
+  const pendingKey =
+    snapshot.id === undefined
+      ? undefined
+      : JSON.stringify([
+          snapshot.id,
+          snapshot.agentId,
+          snapshot.roomId,
+          snapshot.entityId,
+          snapshot.text,
+          priority,
+        ])
+  return {
+    ...snapshot,
+    priority,
+    runId: readEmbeddingToken(ownEmbeddingValue(payload, "runId")),
+    pendingKey,
+  }
+}
+
+export interface DeliveredEmbeddingMessageWords
+  extends EmbeddingMemoryWords {
+  runtime: unknown
+}
+
+export function readDeliveredEmbeddingMessage(
+  payload: unknown,
+): DeliveredEmbeddingMessageWords | undefined {
+  if (!isEmbeddingRecord(payload)) return undefined
+  const snapshot = snapshotEmbeddingMemory(ownEmbeddingValue(payload, "message"))
+  if (!snapshot || snapshot.id === undefined || snapshot.text === undefined) {
+    return undefined
+  }
+  return { ...snapshot, runtime: ownEmbeddingValue(payload, "runtime") }
+}
+
+export function readModelRegisteredEmbeddingType(
+  payload: unknown,
+): EmbeddingModelTypeWord | undefined {
+  if (!isEmbeddingRecord(payload)) return undefined
+  return readEmbeddingModelType(ownEmbeddingValue(payload, "modelType"))
+}
+
+export function readEmbeddingErrorMessage(
+  value: unknown,
+): string | undefined {
+  if (typeof value !== "object" || value === null) return undefined
+  let message: unknown
+  try {
+    message = (value as { message?: unknown }).message
+  } catch {
+    return undefined
+  }
+  return typeof message === "string" && message.trim() !== ""
+    ? message
+    : undefined
+}

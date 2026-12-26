@@ -1,0 +1,334 @@
+// spec/core/embeddingService.md, "A request waits for the activation it captured and queues each exact source once"
+// spec/core/embeddingService.md, "Queue outcomes release exact pending keys and shutdown waits for activation"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  readDeliveredEmbeddingMessage,
+  readEmbeddingBatchVectorCount,
+  readEmbeddingBatchVectors,
+  readEmbeddingErrorMessage,
+  readEmbeddingModelType,
+  readEmbeddingPriority,
+  readEmbeddingRequest,
+  readEmbeddingText,
+  readEmbeddingToken,
+  readEmbeddingVector,
+  readModelRegisteredEmbeddingType,
+  snapshotEmbeddingMemory,
+} from "../src/services/embedding-words.vibe"
+
+describe("embedding words", () => {
+  it("reads the descriptive priority with trim and lowercase, unknown refused", () => {
+    assert.strictEqual(readEmbeddingPriority("high"), "high")
+    assert.strictEqual(readEmbeddingPriority(" HIGH "), "high")
+    assert.strictEqual(readEmbeddingPriority("Normal"), "normal")
+    assert.strictEqual(readEmbeddingPriority("low\t"), "low")
+    assert.strictEqual(readEmbeddingPriority(undefined), "normal")
+    for (const value of ["urgent", "hgh", "highest", "", null, 42, true, ["high"], {}]) {
+      assert.strictEqual(readEmbeddingPriority(value), undefined, JSON.stringify(value))
+    }
+  })
+
+  it("reads the model type as an exact shipped token only", () => {
+    assert.strictEqual(readEmbeddingModelType("TEXT_EMBEDDING"), "TEXT_EMBEDDING")
+    assert.strictEqual(
+      readEmbeddingModelType("TEXT_EMBEDDING_BATCH"),
+      "TEXT_EMBEDDING_BATCH",
+    )
+    for (const value of [
+      "text_embedding",
+      " TEXT_EMBEDDING",
+      "TEXT_EMBEDDING ",
+      "TEXT_EMBEDDINGS",
+      "",
+      null,
+      42,
+    ]) {
+      assert.strictEqual(readEmbeddingModelType(value), undefined, JSON.stringify(value))
+    }
+  })
+
+  it("reads identifiers as clean exact tokens without folding", () => {
+    assert.strictEqual(readEmbeddingToken("m-1"), "m-1")
+    assert.strictEqual(readEmbeddingToken("Room_ABC"), "Room_ABC")
+    for (const value of ["", " ", " m-1", "m-1 ", "m 1", "m\u200b1", "\ufeffm-1", 42, null, undefined, {}]) {
+      assert.strictEqual(readEmbeddingToken(value), undefined, JSON.stringify(value))
+    }
+  })
+
+  it("keeps descriptive text exactly as written, blank reads as no text", () => {
+    assert.strictEqual(readEmbeddingText("  Hello World  "), "  Hello World  ")
+    assert.strictEqual(readEmbeddingText("hi"), "hi")
+    for (const value of ["", "   ", 42, null, undefined, ["hi"]]) {
+      assert.strictEqual(readEmbeddingText(value), undefined, JSON.stringify(value))
+    }
+  })
+
+  it("reads a vector only as a copied non-empty list of finite numbers", () => {
+    const vector = [0.1, -2, 0]
+    const read = readEmbeddingVector(vector)
+    assert.deepStrictEqual(read, [0.1, -2, 0])
+    vector.push(9)
+    assert.deepStrictEqual(read, [0.1, -2, 0])
+    for (const value of [
+      [],
+      [null],
+      [Number.NaN],
+      [Number.POSITIVE_INFINITY],
+      [Number.NEGATIVE_INFINITY],
+      ["0.1"],
+      [0.1, undefined],
+      "0.1",
+      null,
+      42,
+      { 0: 0.1, length: 1 },
+    ]) {
+      assert.strictEqual(readEmbeddingVector(value), undefined, JSON.stringify(value))
+    }
+    const evil: unknown[] = [0.1, 0.2]
+    Object.defineProperty(evil, "1", {
+      enumerable: true,
+      get() {
+        throw new Error("boom")
+      },
+    })
+    assert.strictEqual(readEmbeddingVector(evil), undefined)
+    assert.strictEqual(readEmbeddingVector([0.1, , 0.2]), undefined)
+  })
+
+  it("reads a batch result only as exactly the expected count of vectors", () => {
+    assert.deepStrictEqual(readEmbeddingBatchVectors([[0.1], [0.2, 0.3]], 2), [
+      [0.1],
+      [0.2, 0.3],
+    ])
+    assert.deepStrictEqual(readEmbeddingBatchVectors([], 0), [])
+    assert.strictEqual(readEmbeddingBatchVectors([[0.1]], 2), undefined)
+    assert.strictEqual(readEmbeddingBatchVectors([[0.1], [Number.NaN]], 2), undefined)
+    assert.strictEqual(readEmbeddingBatchVectors([[0.1], []], 2), undefined)
+    assert.strictEqual(readEmbeddingBatchVectors("x", 1), undefined)
+    assert.strictEqual(readEmbeddingBatchVectors(null, 0), undefined)
+    assert.strictEqual(readEmbeddingBatchVectorCount([1, 2]), 2)
+    assert.strictEqual(readEmbeddingBatchVectorCount("x"), undefined)
+    assert.strictEqual(readEmbeddingBatchVectorCount(null), undefined)
+  })
+
+  it("snapshots a memory once, isolated from caller mutation", () => {
+    const memory = {
+      id: "m1",
+      agentId: "a1",
+      roomId: "r1",
+      entityId: "e1",
+      createdAt: 123,
+      content: { text: "  Hello  ", nested: { n: 1 }, tags: ["x"] },
+      metadata: { keep: 1, deep: { d: 1 } },
+      embedding: [0.5],
+    }
+    const snapshot = snapshotEmbeddingMemory(memory)
+    assert.strictEqual(snapshot?.id, "m1")
+    assert.strictEqual(snapshot?.text, "  Hello  ")
+    assert.strictEqual(snapshot?.hasEmbedding, true)
+    assert.strictEqual(snapshot?.memory.createdAt, 123)
+    memory.content.nested.n = 2
+    memory.content.tags.push("y")
+    memory.metadata.deep.d = 2
+    memory.embedding.push(9)
+    assert.deepStrictEqual(
+      (snapshot?.memory.content as { nested: unknown }).nested,
+      { n: 1 },
+    )
+    assert.deepStrictEqual(
+      (snapshot?.memory.content as { tags: unknown }).tags,
+      ["x"],
+    )
+    assert.deepStrictEqual(
+      (snapshot?.memory.metadata as { deep: unknown }).deep,
+      { d: 1 },
+    )
+    assert.deepStrictEqual(snapshot?.memory.embedding, [0.5])
+  })
+
+  it("an invalid existing vector does not count as embedded", () => {
+    for (const embedding of [[null], [Number.NaN], ["x"], [], [Number.POSITIVE_INFINITY]]) {
+      const snapshot = snapshotEmbeddingMemory({
+        id: "m1",
+        content: { text: "hi" },
+        embedding,
+      })
+      assert.strictEqual(snapshot?.hasEmbedding, false)
+      assert.strictEqual(
+        snapshot !== undefined && "embedding" in snapshot.memory,
+        false,
+      )
+    }
+  })
+
+  it("reads only a memory's own fields and skips unreadable metadata", () => {
+    assert.strictEqual(
+      snapshotEmbeddingMemory({ id: " ", content: { text: "hi" } })?.id,
+      undefined,
+    )
+    assert.strictEqual(
+      snapshotEmbeddingMemory(
+        Object.create({ id: "m1", content: { text: "hi" } }),
+      ),
+      undefined,
+    )
+    assert.strictEqual(
+      snapshotEmbeddingMemory({
+        id: "m1",
+        content: Object.create({ text: "hi" }),
+      })?.text,
+      undefined,
+    )
+    const metadata: Record<string, unknown> = { keep: 1 }
+    Object.defineProperty(metadata, "bad", {
+      enumerable: true,
+      get() {
+        throw new Error("boom")
+      },
+    })
+    assert.deepStrictEqual(
+      snapshotEmbeddingMemory({ id: "m1", content: { text: "hi" }, metadata })
+        ?.memory.metadata,
+      { keep: 1 },
+    )
+    for (const value of [null, undefined, "m", 42, [], {}, { content: null }, { content: "hi" }]) {
+      assert.strictEqual(snapshotEmbeddingMemory(value), undefined)
+    }
+    assert.strictEqual(
+      snapshotEmbeddingMemory({ id: "m1", content: { text: 42 } })?.text,
+      undefined,
+    )
+    assert.strictEqual(
+      snapshotEmbeddingMemory({ id: "m1", content: { text: "  " } })?.text,
+      undefined,
+    )
+  })
+
+  it("keys a request by the one exact source it queued", () => {
+    let reads = 0
+    const changing = {
+      id: "m1",
+      agentId: "a1",
+      roomId: "r1",
+      entityId: "e1",
+      get content() {
+        return { text: ++reads === 1 ? "first" : "second" }
+      },
+    }
+    const request = readEmbeddingRequest({
+      memory: changing,
+      priority: " HIGH ",
+      runId: "run-1",
+    })
+    assert.strictEqual(request?.priority, "high")
+    assert.strictEqual(request?.text, "first")
+    assert.strictEqual(
+      (request?.memory.content as { text: unknown }).text,
+      "first",
+    )
+    assert.strictEqual(request?.runId, "run-1")
+    assert.deepStrictEqual(JSON.parse(request?.pendingKey ?? "null"), [
+      "m1",
+      "a1",
+      "r1",
+      "e1",
+      "first",
+      "high",
+    ])
+    assert.strictEqual(
+      readEmbeddingRequest({
+        memory: { id: "m1", content: { text: "hi" } },
+        priority: "high",
+      })?.pendingKey,
+      readEmbeddingRequest({
+        memory: { id: "m1", content: { text: "hi" } },
+        priority: "HIGH",
+      })?.pendingKey,
+    )
+    const anonymous = readEmbeddingRequest({
+      memory: { content: { text: "hi" } },
+    })
+    assert.strictEqual(anonymous?.priority, "normal")
+    assert.strictEqual(anonymous?.pendingKey, undefined)
+    assert.strictEqual(
+      readEmbeddingRequest(
+        Object.create({
+          priority: "high",
+          memory: { id: "m1", content: { text: "hi" } },
+        }),
+      ),
+      undefined,
+    )
+    assert.strictEqual(
+      readEmbeddingRequest({
+        memory: { id: "m1", content: { text: "hi" } },
+        runId: {},
+      })?.runId,
+      undefined,
+    )
+    for (const payload of [
+      null,
+      undefined,
+      "x",
+      {},
+      { memory: null },
+      { memory: { content: { text: "hi" } }, priority: "urgent" },
+      { memory: { content: { text: "hi" } }, priority: 42 },
+    ]) {
+      assert.strictEqual(readEmbeddingRequest(payload), undefined)
+    }
+  })
+
+  it("reads a delivered message only with an exact id and non-blank text", () => {
+    const runtime = {}
+    const delivered = readDeliveredEmbeddingMessage({
+      runtime,
+      message: { id: "m1", entityId: "e1", content: { text: "hi" } },
+    })
+    assert.strictEqual(delivered?.runtime, runtime)
+    assert.strictEqual(delivered?.id, "m1")
+    assert.strictEqual(delivered?.text, "hi")
+    for (const payload of [
+      null,
+      {},
+      { message: { content: { text: "hi" } } },
+      { message: { id: "m1", content: { text: " " } } },
+      { message: { id: " ", content: { text: "hi" } } },
+    ]) {
+      assert.strictEqual(readDeliveredEmbeddingMessage(payload), undefined)
+    }
+  })
+
+  it("reads a model registration only under its exact shipped type", () => {
+    assert.strictEqual(
+      readModelRegisteredEmbeddingType({ modelType: "TEXT_EMBEDDING" }),
+      "TEXT_EMBEDDING",
+    )
+    assert.strictEqual(
+      readModelRegisteredEmbeddingType({ modelType: "text_embedding" }),
+      undefined,
+    )
+    assert.strictEqual(
+      readModelRegisteredEmbeddingType(
+        Object.create({ modelType: "TEXT_EMBEDDING" }),
+      ),
+      undefined,
+    )
+    for (const payload of [null, undefined, "x", {}]) {
+      assert.strictEqual(readModelRegisteredEmbeddingType(payload), undefined)
+    }
+  })
+
+  it("reads an error message only when it is readable text", () => {
+    assert.strictEqual(readEmbeddingErrorMessage(new Error("boom")), "boom")
+    assert.strictEqual(readEmbeddingErrorMessage({ message: "  " }), undefined)
+    assert.strictEqual(readEmbeddingErrorMessage(null), undefined)
+    const evil: Record<string, unknown> = {}
+    Object.defineProperty(evil, "message", {
+      get() {
+        throw new Error("boom")
+      },
+    })
+    assert.strictEqual(readEmbeddingErrorMessage(evil), undefined)
+  })
+})
