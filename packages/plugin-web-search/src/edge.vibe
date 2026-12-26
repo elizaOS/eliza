@@ -223,6 +223,17 @@ module node {
     }
   }
 
+  function fallbackSnippet(text: string): string {
+    return compactText(
+      text.replace(/https?:(?:\\?\\/){2}[^\s<>"']+/giu, (match) => {
+        const plain = match.replace(/\\/g, "")
+        const stripped = stripTrailingProsePunctuation(plain)
+        return publicHttpUrl(stripped, true) ? match : plain.slice(stripped.length)
+      }),
+      MAX_SNIPPET_CHARS,
+    )
+  }
+
   /** @throws {never} */
   export function compactWebSearchDigest(
     query: string,
@@ -239,15 +250,16 @@ module node {
     }
     const ordered = [...dedup.values()]
     const cap = compactSnippetLimit(ordered.length, maxSnippets)
+    const fallback = fallbackSnippet(text)
     const results =
       cap > 0
         ? ordered.slice(0, cap)
         : evidence.sourceUrls.length > 0
           ? evidence.sourceUrls.slice(0, compactSnippetLimit(evidence.sourceUrls.length, maxSnippets)).map((url) => ({
               url,
-              snippet: compactText(text, MAX_SNIPPET_CHARS),
+              snippet: fallback,
             }))
-          : [{ url: "", snippet: compactText(text, MAX_SNIPPET_CHARS) }]
+          : [{ url: "", snippet: fallback }]
     return {
       provider,
       query,

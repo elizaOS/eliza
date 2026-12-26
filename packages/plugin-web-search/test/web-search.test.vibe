@@ -242,6 +242,28 @@ describe("webSearchEdgePlugin and edge evidence", () => {
     const digest = compactWebSearchDigest("q", "parallel", "plain", { sources: [], sourceUrls: [] }, 4)
     expect(digest.results).toHaveLength(1)
 
+    const unsafeText = JSON.stringify({
+      results: [{
+        url: "https://public.example/result",
+        text: "Summary see http://127.0.0.1/admin and https://user:pass@example.com/private plus https://docs.example/guide.",
+      }],
+    })
+    const unsafeEvidence = webSearchSourceEvidence(unsafeText)
+    expect(unsafeEvidence.sources).toEqual([])
+    const unsafeDigest = compactWebSearchDigest("q", "parallel", unsafeText, unsafeEvidence, 4)
+    expect(unsafeDigest.results[0]?.snippet).toContain("Summary")
+    expect(unsafeDigest.results[0]?.snippet).toContain("https://docs.example/guide.")
+    expect(unsafeDigest.results[0]?.snippet).not.toContain("127.0.0.1")
+    expect(unsafeDigest.results[0]?.snippet).not.toContain("user:pass")
+    const escapedDigest = compactWebSearchDigest(
+      "q",
+      "parallel",
+      "Summary https:\\/\\/127.0.0.1/admin",
+      { sources: [], sourceUrls: [] },
+      4,
+    )
+    expect(escapedDigest.results[0]?.snippet).not.toContain("127.0.0.1")
+
     const astral = compactWebSearchDigest("q", "parallel", "plain", {
       sources: [{
         url: "https://example.com/astral",
