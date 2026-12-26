@@ -111,10 +111,33 @@ const invalidNameCharacter = /[/\\\u0000-\u001f\u007f]/
 // eslint-disable-next-line no-control-regex -- File filter text excludes exactly the C0 control range.
 const filterControlCharacter = /[\u0000-\u001f]/
 
+function utf8Bytes(text: string): number {
+  let bytes = 0
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0
+    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4
+  }
+  return bytes
+}
+
+function fitNameBytes(stem: string, suffix: string): string {
+  const room = 255 - utf8Bytes(suffix)
+  if (room <= 0) return ""
+  let kept = ""
+  let bytes = 0
+  for (const char of stem) {
+    const size = utf8Bytes(char)
+    if (bytes + size > room) break
+    kept += char
+    bytes += size
+  }
+  return kept
+}
+
 export function validName(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined
   const name = value.trim()
-  return name !== "" && name.length <= 255 && name !== "." && name !== ".." && !invalidNameCharacter.test(name) ? name : undefined
+  return name !== "" && name.length <= 255 && utf8Bytes(name) <= 255 && name !== "." && name !== ".." && !invalidNameCharacter.test(name) ? name : undefined
 }
 
 export function validPath(value: unknown, allowRoot = false): string | undefined {
@@ -131,7 +154,10 @@ export function freeName(name: string, taken: Iterable<string>, directory = fals
   const stem = (dot > 0 ? name.slice(0, dot) : name).replace(/ \(\d+\)$/, "")
   const extension = dot > 0 ? name.slice(dot) : ""
   for (let n = 1; n < 10_000; n++) {
-    const candidate = `${stem} (${n})${extension}`
+    const suffix = ` (${n})${extension}`
+    const fitted = fitNameBytes(stem, suffix)
+    if (fitted === "") return undefined
+    const candidate = `${fitted}${suffix}`
     if (!used.has(candidate.toLowerCase())) return candidate
   }
   return undefined
@@ -163,15 +189,17 @@ export function trashExpired(deletedAt: number, now: number): boolean {
 
 export function formatSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return ""
-  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1023.5) return `${Math.round(bytes)} B`
   const units = ["KB", "MB", "GB", "TB"]
   let value = bytes / 1024
   let unit = 0
-  while (value >= 1024 && unit < units.length - 1) {
+  let rounded = value >= 100 ? Math.round(value) : Math.round(value * 10) / 10
+  while (rounded >= 1024 && unit < units.length - 1) {
     value /= 1024
     unit++
+    rounded = value >= 100 ? Math.round(value) : Math.round(value * 10) / 10
   }
-  return `${value >= 100 ? Math.round(value) : Math.round(value * 10) / 10} ${units[unit]}`
+  return `${rounded} ${units[unit]}`
 }
 
 export function formatFree(volume: Pick<StorageVolume, "free" | "total" | "usage">): string {
