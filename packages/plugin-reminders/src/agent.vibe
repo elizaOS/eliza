@@ -115,7 +115,10 @@ const conflict = (error: string): Answer => ({ status: 409, body: { error } })
 const invalid = (error: string): Answer => ({ status: 400, body: { error } })
 
 function answer(book: Book, work: Answer!RemindersUnavailable): Promise<Answer> {
-  return runPromise(Effect.catch(book.serially(work), (error) => Effect.succeed({ status: 503, body: { error: "reminders_unavailable", reason: error.reason } })))
+  return runPromise(Effect.catch(book.serially(effect {
+    try reconcile(book)
+    return try work
+  }), (error) => Effect.succeed({ status: 503, body: { error: "reminders_unavailable", reason: error.reason } })))
 }
 
 effect function withSnapshot(book: Book, status: number, fields: Record<string, unknown>): Answer!RemindersUnavailable {
@@ -239,7 +242,6 @@ export function remindersRoutes(book: Book, runtime?: IAgentRuntime): LocalRoute
   const lists = `${remindersRoutePrefix}/lists`
   return [
     { method: "GET", path: remindersRoutePrefix, handler: () => answer(book, effect {
-      try reconcile(book)
       return { status: 200, body: try book.store.read() }
     }) },
     { method: "POST", path: lists, handler: (input) => answer(book, effect {
