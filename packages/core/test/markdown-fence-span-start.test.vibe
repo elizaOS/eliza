@@ -1,0 +1,19 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import {
+  findFenceSpanAt,
+  isSafeFenceBreak,
+  parseFenceSpans,
+} from "../src/markdown/code.vibe"
+
+it("findFenceSpanAt includes the span start while a break there stays safe (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  const spans = parseFenceSpans("ab\n```ts\ncode\n```\ncd")
+  assert.strictEqual(spans.length, 1)
+  const span = spans[0]
+  assert.strictEqual(span?.start, 3)
+  assert.strictEqual(findFenceSpanAt(spans, 3), span)
+  assert.strictEqual(findFenceSpanAt(spans, 2), undefined)
+  assert.strictEqual(findFenceSpanAt(spans, span?.end ?? -1), undefined)
+  assert.strictEqual(isSafeFenceBreak(spans, 3), true)
+  assert.strictEqual(isSafeFenceBreak(spans, 4), false)
+})
