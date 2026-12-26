@@ -2093,4 +2093,25 @@ describe("emulate/hardening", () => {
     expect(verJson.manifestEntry).toBeUndefined();
     expect(loadManifest(root).entries.find((e) => e.service === "nofiles")).toBeUndefined();
   });
+
+  it("attributes a lookalike host to itself, not to the known service its name ends with", () => {
+    const root = makeTempDir("vs-emu-lookalike-");
+    fs.mkdirSync(path.join(root, "src"), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, "src", "client.ts"),
+      [
+        'export const real = "https://api.openai.com/v1/models";',
+        'export const lookalike = "https://api.notopenai.com/v1/models";',
+        'export const billing = "https://notstripe.com/v1/charges";',
+        'export const maps = "https://evilgoogleapis.com/maps/api";',
+      ].join("\n"),
+    );
+    const audit = auditExternalServices(root);
+    expect(audit.uncovered.map((s) => s.service).sort()).toEqual([
+      "evilgoogleapis",
+      "notopenai",
+      "notstripe",
+      "openai",
+    ]);
+  });
 });
