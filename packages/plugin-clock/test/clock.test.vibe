@@ -5,6 +5,7 @@ import { NotificationService, type ActionResult, type AgentNotification, type IA
 import type { ModuleContext } from "@elizaos/agent-host"
 import { cities, cityById, cityForZone, clockClient, deviceAlerts, findCity, searchCities, type ClockClient, type ClockFailure } from "@elizaos/plugin-clock-client"
 import { clockAlarmActionName, clockContextProviderName, clockModuleWith, clockTimerActionName, clockWorldActionName } from "../src/index.vibe"
+import { nextAlarmOrder } from "../src/agent.vibe"
 
 module host {
   import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
@@ -464,4 +465,53 @@ journey(`A kept Clock file that cannot be read is set aside, and the agent start
   const again = await startAgent(dir)
   assert.deepStrictEqual((await run(again.phone.snapshot())).alarms.items.map((alarm) => alarm.hour), [9])
   await again.stop()
+})
+
+it.effect(`Next alarm breaks simultaneous due-time ties by alarm id, not snapshot order (${stories.manage})`, () => effect {
+  const alarm = (id: number, extra: { readonly hour?: number; readonly minute?: number; readonly label?: string; readonly fireAt?: number; readonly phase?: "Idle" | "Snoozed"; readonly snoozeUntil?: number } = {}) => ({
+    id,
+    hour: extra.hour ?? 7,
+    minute: extra.minute ?? 0,
+    daysMask: 0,
+    enabled: true,
+    snoozeMinutes: 10,
+    vibrate: true,
+    phase: extra.phase ?? "Idle" as const,
+    fireAt: extra.fireAt ?? 1000,
+    snoozeUntil: extra.snoozeUntil ?? 0,
+    missed: false,
+    revision: 1,
+    label: extra.label ?? "",
+    sound: "Radar" as const,
+  })
+  // Three alarms due at one instant -- two set for it, one snoozed onto
+  // it -- name the same next alarm in every snapshot listing order; the
+  // provider reads exactly that first row as the next alarm.
+  const tied = [alarm(3), alarm(1), alarm(2, { phase: "Snoozed", fireAt: 500, snoozeUntil: 1000 })]
+  const permutations = [
+    [0, 1, 2],
+    [0, 2, 1],
+    [1, 0, 2],
+    [1, 2, 0],
+    [2, 0, 1],
+    [2, 1, 0],
+  ] as const
+  for (const order of permutations) {
+    const listed = order.map((index) => tied[index])
+    assert.deepStrictEqual([...listed].sort(nextAlarmOrder).map((row) => row.id), [1, 2, 3])
+    assert.strictEqual([...listed].sort(nextAlarmOrder)[0]?.id, 1)
+  }
+  // Wall time and label order alarms that share an id as well as a due
+  // instant, so the order stays total even for a duplicated snapshot row.
+  assert.ok(nextAlarmOrder(alarm(1, { hour: 6, label: "Zulu" }), alarm(1)) < 0)
+  assert.ok(nextAlarmOrder(alarm(1, { minute: 0, label: "Zulu" }), alarm(1, { minute: 30 })) < 0)
+  assert.ok(nextAlarmOrder(alarm(1, { label: "Alpha" }), alarm(1, { label: "Zulu" })) < 0)
+  // Positive controls: an earlier due instant still wins however its id
+  // sorts -- a snoozed alarm due sooner beats a smaller id due later --
+  // and an alarm compared with itself is equal.
+  assert.ok(nextAlarmOrder(alarm(9, { fireAt: 500 }), alarm(1)) < 0)
+  assert.isAbove(nextAlarmOrder(alarm(1), alarm(9, { fireAt: 500 })), 0)
+  assert.ok(nextAlarmOrder(alarm(9, { phase: "Snoozed", fireAt: 9000, snoozeUntil: 500 }), alarm(1)) < 0)
+  assert.strictEqual(nextAlarmOrder(alarm(1), alarm(1)), 0)
+  assert.isAbove(nextAlarmOrder(alarm(2), alarm(1)), 0)
 })
