@@ -9,6 +9,12 @@ import { openWallet, type Wallet, type WalletHost } from "./wallet.vibe"
 
 export const walletModuleName = "@elizaos/plugin-wallet"
 
+export function walletSettingText(value: unknown): string {
+  if (typeof value === "string") return value.trim()
+  if (typeof value === "number") return Number.isSafeInteger(value) && value >= 0 ? String(value) : "!"
+  return ""
+}
+
 export { walletRoutes, type WalletRoute } from "./routes.vibe"
 export {
   WalletRefused, WalletUnreachable, openWallet,
@@ -71,10 +77,7 @@ export const walletModule: ModuleFactory<FileSystem.FileSystem | Path.Path> = ef
     ownerId: context.ownerEntityId,
     stateDirectory: context.stateDirectory,
     storageKey: storageKey === undefined ? undefined : (Effect.try(() => storageKeyBytes(Redacted.value(storageKey))) catch () => undefined),
-    setting: (key) => {
-      const value = runtime.getSetting(key)
-      return typeof value === "string" ? value.trim() : ""
-    },
+    setting: (key) => walletSettingText(runtime.getSetting(key)),
     ownerPresent: () => ownerPresentFor(context),
     ...(native === undefined ? {} : {
       authorizeExport: native.exportKey,

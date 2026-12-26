@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { walletSettingText } from "../src/index.vibe"
+import { spendCaps } from "../src/networks.vibe"
+
+it("a wallet spend cap configured as a number caps spending at that number, and a malformed numeric cap is refused instead of lifted", () => {
+  assert.strictEqual(walletSettingText(1000), "1000")
+  assert.strictEqual(walletSettingText(" 1000 "), "1000")
+  assert.strictEqual(walletSettingText(undefined), "")
+  const caps = spendCaps((key) => walletSettingText(key === "WALLET_EVM_MAX_DAILY_ATOMIC" ? 1000 : undefined), "EvmWallet")
+  assert.strictEqual(caps?.globalDay, "1000")
+  for (const bad of [1.5, -1, 1e21, Number.NaN]) {
+    assert.strictEqual(spendCaps((key) => walletSettingText(key === "WALLET_EVM_MAX_DAILY_ATOMIC" ? bad : undefined), "EvmWallet"), undefined)
+  }
+})
