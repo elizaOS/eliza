@@ -1,5 +1,5 @@
 // spec/core/retirementTracker.md, "Story: Drain every owned retirement operation and report retained failures"
-import { foreign, runDetached } from "../edge.vibe"
+import { foreign, runDetached, thrownValue } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
 
 interface RetirementLedger {
@@ -45,7 +45,10 @@ export class RuntimeRetirement {
     const settled = Deferred.makeUnsafe<void>()
     this.ledger.pending.set(settled, { beforeClose })
     this.revision += 1
-    const result = runDetached(onExit(foreign(() => operation()), () => sync(() => {
+    const result = runDetached(onExit(foreign(() => operation()), (outcome) => sync(() => {
+      if (Exit.isFailure(outcome)) {
+        this.recordFailure("operation", thrownValue(Cause.squash(outcome.cause)), { beforeClose })
+      }
       this.ledger.pending.delete(settled)
       Deferred.doneUnsafe(settled, Effect.void)
     })))
