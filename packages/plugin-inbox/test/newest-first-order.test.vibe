@@ -1,0 +1,48 @@
+// spec/inbox/managedRead.md, "A day recap reads a bounded Gmail page per selected account and reports omissions"; spec/inbox/managedRead.md, "INBOX_READ reads my connected Gmail for me, bounded by a limit, and changes nothing"
+import { assert, it } from "@effect/vitest"
+import { newestFirst } from "../src/agent/read.vibe"
+
+const permutations = [
+  [0, 1, 2],
+  [0, 2, 1],
+  [1, 0, 2],
+  [1, 2, 0],
+  [2, 0, 1],
+  [2, 1, 0],
+] as const
+
+it.effect("multi-account mail sharing a received millisecond orders by account then id, not search order", () => effect {
+  const key = (accountKey: string, id: string, receivedAt: string) => ({ accountKey, id, receivedAt })
+  // receivedAt is millisecond-granular (Gmail internalDate through
+  // isoMailDate), so mail landing in two connected accounts in the same
+  // millisecond ties on time alone. A Gmail message id is unique only
+  // within its own mailbox -- m1 below exists in both accounts -- and the
+  // account label is omitted when empty, so neither can break the tie.
+  // The connection id can: tied mail lists by account, then id, in every
+  // account search order.
+  const tied = [
+    key("grant-b", "m1", "2026-12-23T10:00:00.000Z"),
+    key("grant-a", "m2", "2026-12-23T10:00:00.000Z"),
+    key("grant-a", "m1", "2026-12-23T10:00:00.000Z"),
+  ]
+  const expected = ["grant-a/m1", "grant-a/m2", "grant-b/m1"]
+  for (const order of permutations) {
+    const listed = order.map((index) => tied[index])
+    assert.deepStrictEqual([...listed].sort(newestFirst).map((row) => `${row.accountKey}/${row.id}`), expected)
+    // Which tied messages a bounded slice keeps (the recap evidence limit
+    // and the mail limit both slice this order) is the same in every
+    // account search order.
+    assert.deepStrictEqual([...listed].sort(newestFirst).slice(0, 2).map((row) => `${row.accountKey}/${row.id}`), expected.slice(0, 2))
+  }
+  // Positive controls: a newer millisecond still lists first and beats
+  // the tie-break, an unparseable receivedAt still counts as the epoch
+  // (and ties among unparseable stamps break by account), a key compared
+  // with itself is equal, and the order is antisymmetric across the tie.
+  assert.isBelow(newestFirst(key("grant-b", "m9", "2026-12-23T10:00:00.001Z"), tied[2]), 0)
+  assert.isAbove(newestFirst(tied[2], key("grant-b", "m9", "2026-12-23T10:00:00.001Z")), 0)
+  assert.isAbove(newestFirst(key("grant-a", "m1", "junk"), tied[2]), 0)
+  assert.isBelow(newestFirst(key("grant-a", "m1", "junk"), key("grant-b", "m1", "also-junk")), 0)
+  assert.strictEqual(newestFirst(tied[0], { ...tied[0] }), 0)
+  assert.isAbove(newestFirst(tied[0], tied[2]), 0)
+  assert.isBelow(newestFirst(tied[2], tied[0]), 0)
+})
