@@ -40,12 +40,20 @@ type Entry = {
 }
 
 function parseCanonicalJson(text: string): { value: unknown } | undefined {
+  if (typeof text !== "string") return undefined
   try {
     const value: unknown = JSON.parse(text)
     return JSON.stringify(value) === text ? { value } : undefined
   } catch {
     return undefined
   }
+}
+
+const VALID_SOURCE_LABEL_RE = /^[^\s\u0000-\u001f\u007f]+$/
+
+function validSourceLabel(sourceIds: ReadonlyMap<string, string> | undefined, requestId: string): string | undefined {
+  const label = sourceIds?.get(requestId)
+  return typeof label === "string" && VALID_SOURCE_LABEL_RE.test(label) ? label : undefined
 }
 
 effect function effectReceipt(value: unknown) {
@@ -70,7 +78,9 @@ function navigationReceipt(value: unknown): Record<string, unknown> | undefined 
 }
 
 effect function recordEntry(segment: ContextObjectPromptSegment) {
-  const field = segment.label ? RECORD_FIELDS[segment.label] : undefined
+  const field = typeof segment.label === "string" && Object.hasOwn(RECORD_FIELDS, segment.label)
+    ? RECORD_FIELDS[segment.label]
+    : undefined
   if (!field || segment.stable) return undefined
   const parsed = parseCanonicalJson(segment.content)
   if (!parsed) return undefined
@@ -90,7 +100,7 @@ effect function recordEntry(segment: ContextObjectPromptSegment) {
       !isObjectRecord(outcome)
       || JSON.stringify(Object.keys(outcome)) !== JSON.stringify(columns)
       || typeof outcome.success !== "boolean"
-      || ("actionName" in outcome && typeof outcome.actionName !== "string")
+      || (Object.hasOwn(outcome, "actionName") && typeof outcome.actionName !== "string")
     ) {
       return undefined
     }
@@ -179,7 +189,7 @@ function legend(entry: Entry, positioned: boolean) {
 }
 
 function encodeRow(entry: Entry, sourceIds: ReadonlyMap<string, string> | undefined): [string, unknown[][]] {
-  const label = sourceIds?.get(entry.request)
+  const label = validSourceLabel(sourceIds, entry.request)
   const receiptIds = entry.receipts.some((receipt) => receipt.outcome === "rolled_back")
   return [
     label ? `history:${label}` : entry.request,
@@ -207,11 +217,13 @@ function foldProposalTerminals(segments: ContextObjectPromptSegment[], entries: 
     const terminal = entries[index]
     const proposalId = terminalProposalId(segment)
     if (!terminal || !proposalId || terminal.field !== "outcomes" || terminal.outcomes.length !== 1) return
+    const terminalReceipt = terminal.receipts[0] as EffectReceipt | undefined
+    if (!terminalReceipt || terminalReceipt.outcome === "preview") return
     const matches: { entry: Entry; at: number }[] = []
     entries.forEach((entry, other) => {
       if (
         !entry
-        || other === index
+        || other >= index
         || folded.has(other)
         || entry.field !== "outcomes"
         || entry.request !== terminal.request
@@ -248,7 +260,7 @@ function relabelRequestNote(
   if (!sourceIds?.size || segment.stable || !segment.label || !REQUEST_NOTE_LABELS.has(segment.label)) return undefined
   const note = parseCanonicalJson(segment.content)?.value
   if (!isObjectRecord(note) || typeof note.requestSourceEventId !== "string") return undefined
-  const label = sourceIds.get(note.requestSourceEventId)
+  const label = validSourceLabel(sourceIds, note.requestSourceEventId)
   return label ? { ...segment, content: JSON.stringify({ ...note, requestSourceEventId: `history:${label}` }) } : undefined
 }
 
@@ -291,7 +303,13 @@ effect function compactHistoricalReceiptSegments(
       continue
     }
     let reference = `receipt_wire_${++referenceCounter}`
-    while (segments.some((segment) => segment.content.includes(reference))) {
+    while (
+      segments.some(
+        (segment) =>
+          segment.id === reference
+          || (typeof segment.content === "string" && segment.content.includes(reference)),
+      )
+    ) {
       reference = `receipt_wire_${++referenceCounter}`
     }
     const header: ContextObjectPromptSegment = {

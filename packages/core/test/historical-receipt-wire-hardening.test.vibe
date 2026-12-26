@@ -1,0 +1,109 @@
+import { assert, it } from "@effect/vitest"
+import { compactHistoricalReceiptSegmentsOrThrow } from "../src/runtime/historical-receipt-wire.vibe"
+import type { ContextObjectPromptSegment } from "../src/runtime/context-object.vibe"
+
+function makeReceipt(proposalId: string, ended: boolean) {
+  return {
+    receiptId: ended ? `rcpt-term-${proposalId}` : `rcpt-prev-${proposalId}`,
+    operation: "device.sms_compose",
+    resource: { kind: "device.approval", id: proposalId },
+    artifacts: [],
+    idempotency: { key: ended ? null : `device:${proposalId}`, replayed: false },
+    observedAt: "2026-11-20T21:15:04.179Z",
+    ...(ended ? { outcome: "noop", reason: "Expired; it never ran." } : { outcome: "preview" }),
+  }
+}
+
+function makeOutcomeSegment(
+  scope: string,
+  requestSourceEventId: string,
+  receipt: Record<string, unknown>,
+  id?: string,
+): ContextObjectPromptSegment {
+  return {
+    ...(id ? { id } : {}),
+    label: "runtime:historical_effects",
+    stable: false,
+    content: JSON.stringify({
+      requestSourceEventId,
+      scope,
+      outcomes: [{ actionName: "PROPOSE_DEVICE_ACTION", success: true, receipt }],
+    }),
+  }
+}
+
+it("handles prototype label names and non-string segment content without crashing", () => {
+  const protoSeg: ContextObjectPromptSegment = {
+    label: "toString",
+    stable: false,
+    content: JSON.stringify({ requestSourceEventId: "req-proto", scope: "s", outcomes: [] }),
+  }
+  const nonStringSeg = {
+    id: "custom-non-string",
+    label: "custom:raw",
+    stable: false,
+    content: null as unknown as string,
+  } as ContextObjectPromptSegment
+  const outcome = makeOutcomeSegment("Past recorded outcomes only.", "req-proto-ok", makeReceipt("p0", true))
+  const result = compactHistoricalReceiptSegmentsOrThrow([protoSeg, nonStringSeg, outcome])
+  assert.strictEqual(result[0]?.label, "toString")
+  assert.strictEqual(result[0]?.content, protoSeg.content)
+  assert.strictEqual(result[1]?.id, "custom-non-string")
+})
+
+it("does not fold a proposal terminal that precedes the preview or is itself a preview", () => {
+  const reversedTerminal = makeOutcomeSegment(
+    "Authoritative later proposal state: expired.",
+    "req-2",
+    makeReceipt("prop-2", true),
+    "historical-proposal-terminal:prop-2",
+  )
+  const reversedPreview = makeOutcomeSegment("Past recorded outcomes only.", "req-2", makeReceipt("prop-2", false))
+  const reversedOut = compactHistoricalReceiptSegmentsOrThrow([reversedTerminal, reversedPreview])
+  assert.strictEqual(reversedOut.filter((s) => s.label === "runtime:historical_effects").length, 2)
+
+  const previewFirst = makeOutcomeSegment("Past recorded outcomes only.", "req-2b", makeReceipt("prop-2b", false))
+  const previewTerminal = makeOutcomeSegment(
+    "Authoritative later proposal state.",
+    "req-2b",
+    makeReceipt("prop-2b", false),
+    "historical-proposal-terminal:prop-2b",
+  )
+  const previewOut = compactHistoricalReceiptSegmentsOrThrow([previewFirst, previewTerminal])
+  assert.strictEqual(previewOut.filter((s) => s.label === "runtime:historical_effects").length, 2)
+})
+
+it("avoids colliding with an existing segment id when assigning receipt_wire references", () => {
+  const existing: ContextObjectPromptSegment = {
+    id: "receipt_wire_1",
+    label: "custom:note",
+    stable: false,
+    content: "ordinary text without wire token",
+  }
+  const outcome = makeOutcomeSegment("Past recorded outcomes only.", "req-3", makeReceipt("prop-3", true))
+  const out = compactHistoricalReceiptSegmentsOrThrow([existing, outcome])
+  const ids = out.map((s) => s.id).filter((id): id is string => typeof id === "string")
+  assert.strictEqual(new Set(ids).size, ids.length)
+  assert.strictEqual(
+    out.some((s) => s.label === "runtime:historical_receipt_encoding" && s.id === "receipt_wire_1"),
+    false,
+  )
+})
+
+it("ignores blank or whitespace/control-containing sourceIds labels when relabeling rows and request notes", () => {
+  const outcome = makeOutcomeSegment("Past recorded outcomes only.", "req-4", makeReceipt("prop-4", true))
+  const note: ContextObjectPromptSegment = {
+    label: "runtime:interrupted_turn",
+    stable: false,
+    content: JSON.stringify({ requestSourceEventId: "req-4", reason: "cancelled" }),
+  }
+  const badSourceIds = new Map<string, string>([["req-4", "   \nspoof"]])
+  const out = compactHistoricalReceiptSegmentsOrThrow([outcome, note], { sourceIds: badSourceIds })
+  const rowSeg = out.find((s) => s.label === "runtime:historical_effects")
+  const noteSeg = out.find((s) => s.label === "runtime:interrupted_turn")
+  assert.strictEqual(Boolean(rowSeg?.content.includes("req-4")), true)
+  assert.strictEqual(Boolean(rowSeg?.content.includes("history:")), false)
+  assert.strictEqual(Boolean(noteSeg?.content.includes("req-4")), true)
+  assert.strictEqual(Boolean(noteSeg?.content.includes("history:")), false)
+  assert.strictEqual(out.some((s) => s.content.includes("spoof")), false)
+})
