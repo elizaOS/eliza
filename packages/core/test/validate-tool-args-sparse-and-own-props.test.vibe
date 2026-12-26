@@ -1,0 +1,106 @@
+// spec/core/actionPlanning.md, "Only a registered action with valid arguments and a permitted role is invoked"
+import { assert, it } from "@effect/vitest"
+import { foreign } from "../src/edge.vibe"
+import { validateSchema, validateToolArgsOrThrow } from "../src/actions/validate-tool-args.vibe"
+import type { JsonSchema } from "../src/actions/action-schema.vibe"
+import type { Action } from "../src/types/components.vibe"
+
+module node {
+  import type { JsonSchema } from "../src/actions/action-schema.vibe"
+
+  /** @throws {never} */
+  export function makeSparseStringArray(): unknown[] {
+    const arr = new Array<unknown>(2)
+    arr[0] = "ok"
+    return arr
+  }
+
+  /** @throws {never} */
+  export function makeSymbolValue(): unknown {
+    return Symbol("bad")
+  }
+
+  /** @throws {never} */
+  export function makeArrayAdditionalPropertiesSchema(): JsonSchema {
+    return {
+      type: "object",
+      properties: {},
+      additionalProperties: [] as unknown as JsonSchema,
+    }
+  }
+
+  /** @throws {never} */
+  export function readOwnProp(record: Record<string, unknown> | undefined, key: string): unknown {
+    return record ? Object.getOwnPropertyDescriptor(record, key)?.value : undefined
+  }
+}
+
+import {
+  makeArrayAdditionalPropertiesSchema,
+  makeSparseStringArray,
+  makeSymbolValue,
+  readOwnProp,
+} from node
+
+it('validateSchema rejects sparse arrays, treats array additionalProperties as invalid, and formats symbol enum mismatches without throwing (spec/core/actionPlanning.md, "Only a registered action with valid arguments and a permitted role is invoked")', () => {
+  const sparseErrors: string[] = []
+  validateSchema(
+    { type: "array", items: { type: "string" } },
+    makeSparseStringArray(),
+    "tags",
+    sparseErrors,
+  )
+  assert.ok(sparseErrors.length > 0, "sparse array hole must fail validation")
+
+  const additionalErrors: string[] = []
+  validateSchema(
+    makeArrayAdditionalPropertiesSchema(),
+    { extra: "value" },
+    "",
+    additionalErrors,
+  )
+  assert.ok(additionalErrors.length > 0, "array additionalProperties must not accept extra keys")
+  assert.ok(
+    additionalErrors.some((msg) => msg.includes("Unexpected argument")),
+    `expected Unexpected argument error, got: ${additionalErrors.join("; ")}`,
+  )
+
+  const symbolErrors: string[] = []
+  validateSchema(
+    { type: "string", enum: ["a", "b"] },
+    makeSymbolValue(),
+    "mode",
+    symbolErrors,
+  )
+  assert.ok(symbolErrors.length > 0)
+
+  const directEnumErrors: string[] = []
+  validateSchema(
+    { anyOf: [{ type: "string", enum: ["a"] }], enum: ["a"] } as JsonSchema,
+    makeSymbolValue(),
+    "mode",
+    directEnumErrors,
+  )
+  assert.ok(directEnumErrors.length > 0)
+})
+
+it.live('validateToolArgs handles prototype-named parameters with caseInsensitiveEnum safely (spec/core/actionPlanning.md, "Only a registered action with valid arguments and a permitted role is invoked")', () => effect {
+  const action: Action = {
+    name: "PROTO_TOOL",
+    description: "test",
+    validate: async () => true,
+    handler: async () => ({ success: true }),
+    parameters: [
+      {
+        name: "toString",
+        description: "proto named param",
+        required: false,
+        caseInsensitiveEnum: true,
+        schema: { type: "string", enum: ["alpha", "beta"] },
+      },
+    ],
+  }
+  const result = try foreign(() => validateToolArgsOrThrow(action, { toString: "ALPHA" }))
+  assert.strictEqual(result.valid, true)
+  assert.strictEqual(readOwnProp(result.args, "toString"), "alpha")
+})
