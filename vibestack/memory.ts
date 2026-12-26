@@ -238,7 +238,9 @@ const measureTree = (pid: number, leased: ReadonlySet<number>) =>
 /** Pure. A process's start time, in clock ticks since boot, from its `/proc/<pid>/stat`; with the boot, it names one process for good. */
 export function startTimeOf(stat: string | undefined): string | undefined {
   if (!stat) return undefined;
-  return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+  const close = stat.lastIndexOf(")");
+  if (close < 0) return undefined;
+  return stat.slice(close + 2).split(" ")[19];
 }
 
 /** The process and every process above it. */
