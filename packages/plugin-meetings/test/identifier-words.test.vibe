@@ -1,0 +1,75 @@
+// spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"; spec/meetings/disclosure.md, "Story: Enforce fail-closed transcript disclosure on session reads"; spec/meetings/import.md, "Story: Enforce byte limits, atomic validation before media persistence, and bounded transcript windows"
+import { assert, describe, it } from "@effect/vitest"
+import { optionString, resolveTargetSession } from "../src/actions.vibe"
+import {
+  hasMeetingRefusedCharacter,
+  readMeetingExactWord,
+  readMeetingFoldedWord,
+  readMeetingIdentifierWord,
+  readMeetingLabelWord,
+} from "../src/identifier-words.vibe"
+import { formatBoundedTranscriptWindow } from "../src/transcript-writer.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+describe(`meeting identifier words (spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle")`, () => {
+  it.effect(`reads owner, session, meeting, calendar, participant, page-token and access-token identifiers exact-literal only, with clean positive controls`, effect {
+    for (const word of ["owner-1", "run-1", "123456789", "uuid-123", "cal-event-1", "u1", "alice@example.com", "page-token", "tok-secret-123", "en", "google_meet"]) {
+      try equal(readMeetingIdentifierWord(word), word)
+    }
+    for (const word of [" owner-1", "run-1 ", "\u00a0123456789\u00a0", "\ttok-secret-123", "page-token\n", "own\u200ber-1", "", " "]) {
+      try equal(readMeetingIdentifierWord(word), undefined)
+    }
+    try equal(readMeetingIdentifierWord("x".repeat(201), 200), undefined)
+    try equal(readMeetingIdentifierWord(42), undefined)
+    try equal(readMeetingExactWord("zoom", ["google_meet", "teams", "zoom"]), "zoom")
+    for (const word of ["Zoom", " zoom", "\u00a0zoom", "zo\u200bom", "discord"]) {
+      try equal(readMeetingExactWord(word, ["google_meet", "teams", "zoom"]), undefined)
+    }
+    try equal(hasMeetingRefusedCharacter("Eliza Bot"), false)
+    try equal(hasMeetingRefusedCharacter("Eliza\u200b Bot"), true)
+  })
+
+  it.effect(`keeps shipped ASCII-space padding on descriptive bot-name and speaker-label words and refuses respelling`, effect {
+    for (const word of ["Eliza Bot", "Ann Lee", "Alice", "A & B"]) {
+      try equal(readMeetingLabelWord(word), word)
+    }
+    try equal(readMeetingLabelWord(" Eliza Bot "), "Eliza Bot")
+    try equal(readMeetingLabelWord(" Ann Lee "), "Ann Lee")
+    for (const word of ["\u00a0Eliza Bot\u00a0", "\tAlice", "Ann\u200b Lee", "Alice\u202e", "\ufeffAlice", "", "   "]) {
+      try equal(readMeetingLabelWord(word), undefined)
+    }
+  })
+
+  it.effect(`keeps the shipped padding and case fold on operation, capture-policy, file-format and query words and refuses respelling`, effect {
+    try equal(readMeetingFoldedWord("leave"), "leave")
+    try equal(readMeetingFoldedWord(" LEAVE "), "leave")
+    try equal(readMeetingFoldedWord("Allow"), "allow")
+    try equal(readMeetingFoldedWord("VTT"), "vtt")
+    try equal(readMeetingFoldedWord(" Sprint Review "), "sprint review")
+    for (const word of ["\u00a0leave\u00a0", "\tallow", "al\u200blow", "VTT\u202e", "\ufeffsprint review", "", "   "]) {
+      try equal(readMeetingFoldedWord(word), undefined)
+    }
+  })
+
+  it.effect(`resolves a clean session id and refuses a respelled one instead of falling back to the single active session`, effect {
+    const sessions = [{ id: "session-1" }] as never[]
+    try equal(resolveTargetSession(sessions, {} as never, { sessionId: "session-1" }, "single-or-ambiguous"), sessions[0])
+    try equal(resolveTargetSession(sessions, {} as never, { sessionId: " session-1 " }, "single-or-ambiguous"), sessions[0])
+    try equal(resolveTargetSession(sessions, {} as never, { sessionId: "\u00a0session-1" }, "single-or-ambiguous"), null)
+    try equal(resolveTargetSession(sessions, {} as never, { sessionId: "session\u200b-1" }, "single-or-ambiguous"), null)
+    try equal(optionString({ botName: " Eliza Bot " }, "botName"), "Eliza Bot")
+    try equal(optionString({ meetingId: "\u00a0123456789" }, "meetingId"), null)
+  })
+
+  it.effect(`filters transcript segments by a clean query and matches none for a respelled query`, effect {
+    const segments = [
+      { id: "seg-1", speakerLabel: "Alice", startMs: 0, endMs: 1000, text: "Welcome to the sprint review", words: [] },
+      { id: "seg-2", speakerLabel: "Bob", startMs: 1000, endMs: 2000, text: "Budget notes", words: [] },
+    ] as never[]
+    try equal(formatBoundedTranscriptWindow(segments, { query: " Sprint Review " }).matchedSegments, 1)
+    try equal(formatBoundedTranscriptWindow(segments, { query: "alice" }).matchedSegments, 1)
+    try equal(formatBoundedTranscriptWindow(segments, { query: "\u00a0sprint review" }).matchedSegments, 0)
+    try equal(formatBoundedTranscriptWindow(segments, {}).matchedSegments, 2)
+  })
+})

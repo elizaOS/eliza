@@ -43,6 +43,7 @@ import {
   type SessionSlot,
 } from "../gen/meetings__sessions.effect.vibe"
 import { MeetingEventEmitter } from "./events.vibe"
+import { readMeetingFoldedWord, readMeetingIdentifierWord, readMeetingLabelWord } from "./identifier-words.vibe"
 import {
   buildZoomBotMeetingArtifact,
   MeetingJoinError,
@@ -277,9 +278,10 @@ export class MeetingService extends Service {
     const sessionId = randomUuid() as UUID
     const roomId = createUniqueUuid(this.runtime, `meeting:${sessionId}`)
     const botName =
-      request.botName?.trim() ||
+      readMeetingLabelWord(request.botName) ||
       this.settingString("ELIZA_MEETINGS_BOT_NAME") ||
       `${this.runtime.character.name} Notetaker`
+    const calendarEventId = readMeetingIdentifierWord(request.calendarEventId)
     const autoLeave: MeetingAutoLeaveConfig = { ...DEFAULT_MEETING_AUTO_LEAVE, ...request.autoLeave }
     const retainAudio = request.retainAudio ?? true
     const billing = deps.createBillingSession?.({
@@ -300,7 +302,7 @@ export class MeetingService extends Service {
               name: attendee.name,
               confidence: 0.82,
               evidenceId:
-                request.calendarEventId ??
+                calendarEventId ??
                 request.ghostAttendance?.calendarId ??
                 `meeting-calendar-attendee:${sessionId}:${index}`,
             })),
@@ -329,7 +331,7 @@ export class MeetingService extends Service {
       roomId,
       transcriptId: writer.transcriptId,
       participants: [],
-      calendarEventId: request.calendarEventId,
+      calendarEventId,
       maxDurationMs,
       abort: new AbortController(),
       pipeline,
@@ -413,7 +415,7 @@ export class MeetingService extends Service {
   }
 
   stopSession(sessionId: UUID): boolean {
-    const session = this.sessions.get(sessionId)
+    const session = readMeetingIdentifierWord(sessionId) === undefined ? undefined : this.sessions.get(sessionId)
     if (!session || TERMINAL_STATUSES.has(session.status)) return false
     this.applyStatus(session, "leaving")
     session.abort.abort()
@@ -421,6 +423,7 @@ export class MeetingService extends Service {
   }
 
   getSession(sessionId: UUID): MeetingSession | null {
+    if (readMeetingIdentifierWord(sessionId) === undefined) return null
     const session = this.sessions.get(sessionId)
     if (session) return this.toDto(session)
     return this.terminated.get(sessionId) ?? null
@@ -437,7 +440,7 @@ export class MeetingService extends Service {
   }
 
   async waitForSessionCompletion(sessionId: UUID): Promise<MeetingSession> {
-    const completed = this.terminated.get(sessionId)
+    const completed = readMeetingIdentifierWord(sessionId) === undefined ? undefined : this.terminated.get(sessionId)
     if (completed) return completed
     const live = this.sessions.get(sessionId)
     if (!live) {
@@ -460,8 +463,12 @@ export class MeetingService extends Service {
     if (!importer) {
       throw new Error("[MeetingService] Zoom cloud import is not configured")
     }
+    const meetingId = readMeetingIdentifierWord(request.meetingId)
+    if (!meetingId || (request.accessToken !== undefined && readMeetingIdentifierWord(request.accessToken, 8192) === undefined)) {
+      throw new ZoomCloudImportError("invalid_request", "Zoom meetingId and accessToken must be clean identifier words.", 400)
+    }
     const accessToken =
-      request.accessToken?.trim() ||
+      readMeetingIdentifierWord(request.accessToken, 8192) ||
       this.runtime.getSecret(zoomAccessToken.instance, Schemas.SecretZoomToken)
     if (!accessToken) {
       throw new ZoomCloudImportError(
@@ -471,7 +478,7 @@ export class MeetingService extends Service {
       )
     }
     const imported = await importer({
-      meetingId: request.meetingId,
+      meetingId,
       accessToken,
       retainRecordings: request.retainRecordings,
       maxFileBytes: request.maxFileBytes,
@@ -788,15 +795,16 @@ export class MeetingService extends Service {
   }
 
   private settingString(key: string): string | null {
-    const value = this.runtime.getSetting(key)
-    return typeof value === "string" && value.trim() ? value.trim() : null
+    return readMeetingLabelWord(this.runtime.getSetting(key)) ?? null
   }
 
   private evaluateCapturePolicy(): { readonly policy: CapturePolicySetting; readonly orgManaged: boolean } {
-    const configured = this.settingString("ELIZA_MEETINGS_CAPTURE_POLICY")?.toLowerCase()
+    const rawPolicy = this.runtime.getSetting("ELIZA_MEETINGS_CAPTURE_POLICY")
+    const configured = typeof rawPolicy === "string" && rawPolicy.trim() ? readMeetingFoldedWord(rawPolicy) ?? "invalid" : undefined
     const cloudEnabled = this.runtime.getSetting("ELIZAOS_CLOUD_ENABLED")
+    const orgId = this.runtime.getSetting("ELIZAOS_CLOUD_ORG_ID") ?? this.runtime.getSetting("ELIZA_CLOUD_ORGANIZATION_ID")
     const orgManaged =
-      Boolean(this.settingString("ELIZAOS_CLOUD_ORG_ID") ?? this.settingString("ELIZA_CLOUD_ORGANIZATION_ID")) ||
+      Boolean(typeof orgId === "string" && orgId.trim()) ||
       cloudEnabled === true ||
       (typeof cloudEnabled === "string" &&
         (cloudEnabled.trim().toLowerCase() === "true" || cloudEnabled.trim() === "1"))

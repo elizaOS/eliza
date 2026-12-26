@@ -1,0 +1,75 @@
+// spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"; spec/meetings/disclosure.md, "Story: Enforce fail-closed transcript disclosure on session reads"; spec/meetings/import.md, "Story: Enforce byte limits, atomic validation before media persistence, and bounded transcript windows"
+//
+// One shared reader for the meetings identifier words every
+// plugin-meetings site binds: the owner and session keys a
+// capture is stored under, the session, Zoom meeting, calendar
+// event, participant, page-token and scoped-entity identifiers,
+// the Zoom access token, and the language tag, beside the
+// descriptive bot-name, speaker-label, operation, capture-policy,
+// file-format and transcript-query words. Their producers issue
+// them clean (shipped spellings: "owner-1", "run-1",
+// "123456789", "tok-secret-123", "en", "Eliza Bot", "Alice",
+// "leave", "allow", "VTT", "sprint review"), and clean words
+// pass through unchanged. What was not shipped is respelling:
+// an NBSP-padded session id trimmed into the live session, an
+// NBSP-padded Zoom meeting id or access token trimmed into the
+// imported meeting and its credential, an NBSP-padded capture
+// policy trimmed and lowered into PolicyAllow, an NBSP-padded
+// speaker label aliasing the clean speaker id, and a padded,
+// blank or invisible owner/session key stored as a separate
+// meeting namespace. Granting identifier words therefore read
+// exact-literal through this reader and a respelled word is
+// refused rather than cleaned into the clean word. Descriptive
+// bot-name and speaker-label words keep only their shipped
+// ASCII-space padding, with interior ASCII spaces kept
+// ("Eliza Bot", "Ann Lee"), and operation, capture-policy,
+// file-format and transcript-query words keep their shipped
+// ASCII-space padding and case fold (" LEAVE ", "Allow",
+// "VTT", "Sprint Review"); no other respelling is cleaned into
+// the acted-on word. Meeting, transcript and message text
+// beyond these words is untouched.
+// eslint-disable-next-line no-control-regex -- Meeting identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+// eslint-disable-next-line no-control-regex -- Bot-name, speaker-label and query words keep only the shipped interior ASCII space; every other control or invisible character is refused.
+const refusedLabelCharacter = /[\u0000-\u001f\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readMeetingIdentifierWord(value: unknown, limit = 512): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value === "" || value.length > limit || refusedIdentifierCharacter.test(value)) return undefined
+  return value
+}
+
+export function hasMeetingRefusedCharacter(value: string): boolean {
+  return refusedLabelCharacter.test(value)
+}
+
+// A granting word from a fixed set reads exact-literal only: no
+// padding and no case fold was shipped for it.
+export function readMeetingExactWord(
+  value: unknown,
+  allowed: readonly string[],
+): string | undefined {
+  const word = readMeetingIdentifierWord(value, 128)
+  return word !== undefined && allowed.includes(word) ? word : undefined
+}
+
+// A descriptive bot name or speaker label keeps only its shipped
+// ASCII-space padding, with interior ASCII spaces kept; any
+// other respelling is refused rather than cleaned into the
+// displayed or matched name.
+export function readMeetingLabelWord(value: unknown, limit = 8192): string | undefined {
+  if (typeof value !== "string") return undefined
+  const folded = value.replace(/^ +| +$/gu, "")
+  if (folded === "" || folded.length > limit || refusedLabelCharacter.test(folded)) return undefined
+  return folded
+}
+
+// An operation, capture-policy, file-format or transcript-query
+// word keeps its shipped ASCII-space padding and case fold
+// (" LEAVE " read as leave, "Allow" as allow); any other
+// respelling is refused rather than trimmed into the word the
+// action, policy, importer or search then acts on.
+export function readMeetingFoldedWord(value: unknown, limit = 8192): string | undefined {
+  const word = readMeetingLabelWord(value, limit)
+  return word === undefined ? undefined : word.toLowerCase()
+}

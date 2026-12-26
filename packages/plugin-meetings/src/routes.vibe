@@ -9,6 +9,7 @@ import {
   type UUID,
 } from "@elizaos/core"
 import { DisclosureAuditTracker, selectSessionForViewer } from "./disclosure.vibe"
+import { readMeetingIdentifierWord, readMeetingLabelWord } from "./identifier-words.vibe"
 import { MeetingJoinError, ZoomCloudImportError } from "./platform-native.vibe"
 import type { MeetingService } from "./service.vibe"
 import type { CreateMeetingRequest, ImportZoomMeetingRequest } from "./types.vibe"
@@ -79,10 +80,11 @@ export function meetingsRoutes(target: MeetingsRouteTarget): LocalRoute[] {
     route("POST", "/api/meetings", async (input, service) => {
       if (!isOwnerAccess(accessContextOf(input))) return ownerForbidden()
       const body = (input.body && typeof input.body === "object" ? input.body : undefined) as CreateMeetingRequest | undefined
-      if (!body || typeof body.meetingUrl !== "string" || !body.meetingUrl.trim()) {
+      const meetingUrl = body ? readMeetingLabelWord(body.meetingUrl) : undefined
+      if (!body || !meetingUrl) {
         return { status: 400, body: { error: "meetingUrl is required" } }
       }
-      const parsed = parseMeetingUrl(body.meetingUrl)
+      const parsed = parseMeetingUrl(meetingUrl)
       if (!parsed) {
         return { status: 400, body: { error: "meetingUrl is not a recognizable meeting link" } }
       }
@@ -103,14 +105,20 @@ export function meetingsRoutes(target: MeetingsRouteTarget): LocalRoute[] {
       if (body.maxDurationMs !== undefined && (!Number.isSafeInteger(body.maxDurationMs) || body.maxDurationMs <= 0)) {
         return { status: 400, body: { error: "maxDurationMs must be a positive safe integer" } }
       }
+      const botName = body.botName === undefined ? undefined : readMeetingLabelWord(body.botName)
+      const language = body.language === undefined ? undefined : readMeetingIdentifierWord(body.language)
+      const calendarEventId = body.calendarEventId === undefined ? undefined : readMeetingIdentifierWord(body.calendarEventId)
+      if ((body.botName !== undefined && !botName) || (body.language !== undefined && !language) || (body.calendarEventId !== undefined && !calendarEventId)) {
+        return { status: 400, body: { error: "botName, language and calendarEventId must be clean words" } }
+      }
       const request: MeetingJoinRequest = {
         platform: parsed.platform,
-        meetingUrl: body.meetingUrl,
-        botName: body.botName,
-        language: body.language,
+        meetingUrl,
+        botName,
+        language,
         retainAudio: body.retainAudio,
         maxDurationMs: body.maxDurationMs,
-        calendarEventId: body.calendarEventId,
+        calendarEventId,
       }
       try {
         const session = await service.requestJoin(request)
@@ -133,10 +141,12 @@ export function meetingsRoutes(target: MeetingsRouteTarget): LocalRoute[] {
     route("POST", "/api/meetings/import/zoom", async (input, service) => {
       if (!isOwnerAccess(accessContextOf(input))) return ownerForbidden()
       const body = (input.body && typeof input.body === "object" ? input.body : undefined) as ImportZoomMeetingRequest | undefined
-      if (!body || typeof body.meetingId !== "string" || !body.meetingId.trim()) {
+      const meetingId = body ? readMeetingIdentifierWord(body.meetingId) : undefined
+      if (!body || !meetingId) {
         return { status: 400, body: { error: "meetingId is required" } }
       }
-      if (body.accessToken !== undefined && (typeof body.accessToken !== "string" || !body.accessToken.trim())) {
+      const accessToken = body.accessToken === undefined ? undefined : readMeetingIdentifierWord(body.accessToken, 8192)
+      if (body.accessToken !== undefined && !accessToken) {
         return { status: 400, body: { error: "accessToken must be a non-empty string" } }
       }
       if (body.retainRecordings !== undefined && typeof body.retainRecordings !== "boolean") {
@@ -149,7 +159,7 @@ export function meetingsRoutes(target: MeetingsRouteTarget): LocalRoute[] {
         return { status: 400, body: { error: "maxTotalBytes must be a positive safe integer" } }
       }
       try {
-        const result = await service.importZoomMeeting(body)
+        const result = await service.importZoomMeeting({ ...body, meetingId, accessToken })
         return { status: 201, body: result }
       } catch (error) {
         if (error instanceof ZoomCloudImportError) {
@@ -162,13 +172,16 @@ export function meetingsRoutes(target: MeetingsRouteTarget): LocalRoute[] {
       }
     }),
     route("GET", "/api/meetings/{id}", async (input, service) => {
-      const session = service.getSession(param(input, "id") as UUID)
+      const id = readMeetingIdentifierWord(param(input, "id"))
+      const session = id ? service.getSession(id as UUID) : null
       if (!session) return { status: 404, body: { error: "not found" } }
       return { status: 200, body: { session: await sessionForViewer(service, input, session, audit) } }
     }),
     route("DELETE", "/api/meetings/{id}", async (input, service) => {
       if (!isOwnerAccess(accessContextOf(input))) return ownerForbidden()
-      const id = param(input, "id") as UUID
+      const idWord = readMeetingIdentifierWord(param(input, "id"))
+      if (!idWord) return { status: 404, body: { error: "not found" } }
+      const id = idWord as UUID
       const session = service.getSession(id)
       if (!session) return { status: 404, body: { error: "not found" } }
       const stopped = service.stopSession(id)

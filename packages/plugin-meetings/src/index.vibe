@@ -8,6 +8,7 @@ import {
   type Event as MeetingCaptureEvent,
 } from "../gen/meetings.effect.vibe"
 import { buildPromotedMeetingActions } from "./actions.vibe"
+import { readMeetingIdentifierWord } from "./identifier-words.vibe"
 import { createMeetingTranscriptionPipeline } from "./pipeline.vibe"
 import { isMobileHostEnv } from "./platform-native.vibe"
 import { GoogleMeetAdapter, MsTeamsAdapter, ZoomAdapter } from "./platforms.vibe"
@@ -88,7 +89,9 @@ export effect function readMeetingCapture(storeKey: string) {
 }
 
 effect function meetingKey(ownerId: string, sessionKey: string) {
-  if (ownerId === "" || sessionKey === "") throw new MeetingIdentityMissing()
+  if (readMeetingIdentifierWord(ownerId) === undefined || readMeetingIdentifierWord(sessionKey) === undefined) {
+    throw new MeetingIdentityMissing()
+  }
   return "meeting:" + ownerId.length + ":" + ownerId + ":" + sessionKey
 }
 
@@ -151,6 +154,7 @@ export default meetingsPlugin
 export * from "./actions.vibe"
 export * from "./disclosure.vibe"
 export * from "./events.vibe"
+export * from "./identifier-words.vibe"
 export * from "./pipeline.vibe"
 export * from "./platform-native.vibe"
 export * from "./platforms.vibe"

@@ -23,6 +23,7 @@ import {
   type TranscriptScopeKind,
 } from "../gen/meetings__disclosure.effect.vibe"
 
+import { readMeetingIdentifierWord } from "./identifier-words.vibe"
 import { SpecMachineTracker } from "./types.vibe"
 
 function toSpecScope(scope: TranscriptScope): TranscriptScopeKind {
@@ -76,7 +77,7 @@ function resolveRowVerdict(
   const coreDisclosure = resolveArtifactDisclosure(
     {
       scope: parsedScope.valid ? parsedScope.scope : "owner-private",
-      scopedEntityId: typeof scopedTo === "string" ? (scopedTo as UUID) : row.entityId,
+      scopedEntityId: (readMeetingIdentifierWord(scopedTo) as UUID | undefined) ?? row.entityId,
       grants: parseArtifactShareGrants(metadata),
     },
     accessContext,

@@ -20,6 +20,7 @@ import {
 } from "@elizaos/core"
 import { resolveStateDir } from "@elizaos/core-node"
 import { computeTranscriptWindow, type TranscriptWindow } from "../gen/meetings__import.effect.vibe"
+import { readMeetingFoldedWord } from "./identifier-words.vibe"
 import { randomUuid, writeMediaFileAtomic } from "./platform-native.vibe"
 import { scheduleOnce, type CancelableHandle } from "./timing.vibe"
 
@@ -141,14 +142,17 @@ export function formatBoundedTranscriptWindow(
     readonly query?: string
   } = {},
 ): BoundedTranscriptWindowResult {
-  const query = options.query?.trim().toLowerCase() ?? ""
-  const filtered = query
-    ? segments.filter(
-        (seg) =>
-          seg.text.toLowerCase().includes(query) ||
-          (seg.speakerLabel ?? "").toLowerCase().includes(query),
-      )
-    : [...segments]
+  const query = readMeetingFoldedWord(options.query) ?? ""
+  const queryRefused = options.query !== undefined && options.query.trim() !== "" && query === ""
+  const filtered = queryRefused
+    ? []
+    : query
+      ? segments.filter(
+          (seg) =>
+            seg.text.toLowerCase().includes(query) ||
+            (seg.speakerLabel ?? "").toLowerCase().includes(query),
+        )
+      : [...segments]
   const reqOffset = typeof options.offset === "number" && Number.isSafeInteger(options.offset) ? options.offset : 0
   const reqLimit = typeof options.limit === "number" && Number.isSafeInteger(options.limit)
     ? options.limit
