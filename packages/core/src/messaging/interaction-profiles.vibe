@@ -126,7 +126,21 @@ effect function supportedLimit(supported: boolean, value: number, path: string):
   }
 }
 
+function isDenseArray(value: unknown): value is readonly unknown[] {
+  if (!Array.isArray(value)) return false
+  for (let i = 0; i < value.length; i += 1) {
+    if (!Object.hasOwn(value, i)) return false
+  }
+  return true
+}
+
 effect function nonEmpty(value: string, path: string): string!ElizaError {
+  if (typeof value !== "string") {
+    throw new ElizaError(`${path} must be a non-empty string.`, {
+      code: "INVALID_INTERACTION_CAPABILITY_PROFILE",
+      context: { path },
+    })
+  }
   const normalized = value.trim()
   if (!normalized) {
     throw new ElizaError(`${path} must not be blank.`, {
@@ -237,6 +251,11 @@ effect function validateProfileLimits(profile: ConnectorInteractionCapabilityPro
     limits.attachments.maxBytesEach,
     "limits.attachments.maxBytesEach",
   )
+  if (!isDenseArray(limits.attachments.mimeTypes) || limits.attachments.mimeTypes.some((mime) => typeof mime !== "string" || !mime.trim())) {
+    throw new ElizaError("Attachment MIME types must be a dense array of non-empty strings.", {
+      code: "INVALID_INTERACTION_CAPABILITY_PROFILE",
+    })
+  }
   if (
     !limits.attachments.supported
     && limits.attachments.mimeTypes.length > 0
@@ -292,7 +311,7 @@ export effect function normalizeConnectorInteractionCapabilityProfile(
   }
   for (const kind of INTERACTION_BLOCK_KINDS) {
     const capability = profile.blocks[kind]
-    if (!capability || capability.modes.length === 0) {
+    if (!capability || !isDenseArray(capability.modes) || capability.modes.length === 0) {
       throw new ElizaError(`Interaction profile omits ${kind}.`, {
         code: "INVALID_INTERACTION_CAPABILITY_PROFILE",
         context: { kind },
@@ -334,7 +353,7 @@ export effect function normalizeConnectorInteractionCapabilityProfile(
     }
   }
   try validateProfileLimits(profile)
-  if (profile.nonSecretFallbacks.length === 0) {
+  if (!isDenseArray(profile.nonSecretFallbacks) || profile.nonSecretFallbacks.length === 0) {
     throw new ElizaError("A non-secret fallback is required.", {
       code: "INVALID_INTERACTION_CAPABILITY_PROFILE",
     })
@@ -568,7 +587,12 @@ function nativeBlockLimitations(
           if (!limits.attachments.supported) {
             issues.push("attachments unsupported")
           }
-          if ((field.maxBytes ?? 0) > limits.attachments.maxBytesEach) {
+          if (
+            field.maxBytes !== undefined
+            && (!Number.isFinite(field.maxBytes)
+              || field.maxBytes < 0
+              || field.maxBytes > limits.attachments.maxBytesEach)
+          ) {
             issues.push("attachment bytes")
           }
           if (
@@ -622,7 +646,10 @@ function nativeBlockLimitations(
     else if (
       limits.edits.windowMs !== null
       && (context.sourceMessageCreatedAt === undefined
-        || context.now === undefined)
+        || context.now === undefined
+        || !Number.isFinite(context.sourceMessageCreatedAt)
+        || !Number.isFinite(context.now)
+        || context.now < context.sourceMessageCreatedAt)
     ) {
       issues.push("edit window unknown")
     } else if (
