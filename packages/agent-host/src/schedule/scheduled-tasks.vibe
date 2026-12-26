@@ -219,7 +219,7 @@ export function scheduledTaskService(host: ScheduledTaskHost) {
     const result = tryPromise({ try: () => port(task), catch: (cause) => new DeliveryFailed({ cause }) }) catch (failure) => undeliverable(failure.cause)
     switch (result.kind) {
       case "delivered": return { delivery: delivered, note: {} }
-      case "retry": return { delivery: { tag: "RetryAt", retryAt: now + Math.max(1, Math.ceil(result.afterMs)) } as Delivery, note: { reason: result.reason } }
+      case "retry": return { delivery: { tag: "RetryAt", retryAt: now + Math.max(1, Math.ceil(boundedRetryAfterMs(result.afterMs))) } as Delivery, note: { reason: result.reason } }
       case "undeliverable": return { delivery: { tag: "Undeliverable" } as Delivery, note: { error: result.error } }
     }
   }
@@ -399,4 +399,8 @@ export effect function startScheduledTaskTicks(runtime: IAgentRuntime, tasks: Sc
 
 export interface Ticking {
   stop(): void!!
+}
+
+export function boundedRetryAfterMs(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 1
 }
