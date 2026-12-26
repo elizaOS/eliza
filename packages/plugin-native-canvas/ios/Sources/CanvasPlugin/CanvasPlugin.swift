@@ -136,25 +136,7 @@ public class ElizaCanvasPlugin: CAPPlugin, CAPBridgedPlugin {
                 canvas.view.insertSubview(wv, at: 0)
             }
 
-            canvas.view.touchHandler = { [weak self] type, touches in
-                guard let self = self, canvas.touchEnabled else { return }
-                let touchArray = touches.map { touch -> [String: Any] in
-                    var dict: [String: Any] = [
-                        "id": touch.id,
-                        "x": touch.x,
-                        "y": touch.y,
-                    ]
-                    if let force = touch.force {
-                        dict["force"] = force
-                    }
-                    return dict
-                }
-                self.notifyListeners("touch", data: [
-                    "type": type,
-                    "touches": touchArray,
-                    "timestamp": Date().timeIntervalSince1970 * 1000,
-                ])
-            }
+            self?.configureTouch(canvas: canvas)
 
             call.resolve()
         }
@@ -254,6 +236,7 @@ public class ElizaCanvasPlugin: CAPPlugin, CAPBridgedPlugin {
             canvas.layers[layerId] = layer
             canvas.view.addSubview(layer.view)
             self?.sortLayers(canvas: canvas)
+            self?.configureTouch(canvas: canvas)
 
             call.resolve(["layerId": layerId])
         }
@@ -271,6 +254,9 @@ public class ElizaCanvasPlugin: CAPPlugin, CAPBridgedPlugin {
 
         DispatchQueue.main.async { [weak self] in
             if let visible = layerObj["visible"] as? Bool {
+                if !visible {
+                    layer.view.cancelActiveTouch()
+                }
                 layer.visible = visible
                 layer.view.isHidden = !visible
             }
@@ -299,6 +285,7 @@ public class ElizaCanvasPlugin: CAPPlugin, CAPBridgedPlugin {
         }
 
         DispatchQueue.main.async {
+            layer.view.cancelActiveTouch()
             layer.view.removeFromSuperview()
             canvas.layers.removeValue(forKey: layerId)
             call.resolve()
@@ -850,9 +837,13 @@ public class ElizaCanvasPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
 
-        DispatchQueue.main.async {
+        DispatchQueue.main.async { [weak self] in
+            if !enabled && canvas.touchEnabled {
+                canvas.view.cancelActiveTouch()
+                canvas.layers.values.forEach { $0.view.cancelActiveTouch() }
+            }
             canvas.touchEnabled = enabled
-            canvas.view.isUserInteractionEnabled = enabled
+            self?.configureTouch(canvas: canvas)
             call.resolve()
         }
     }
@@ -1532,6 +1523,32 @@ public class ElizaCanvasPlugin: CAPPlugin, CAPBridgedPlugin {
 
     // MARK: - Utility Helpers
 
+    private func configureTouch(canvas: ManagedCanvas) {
+        let surfaces = [canvas.view] + canvas.layers.values.map { $0.view }
+        for surface in surfaces {
+            surface.isUserInteractionEnabled = canvas.touchEnabled
+            surface.touchHandler = { [weak self] type, touches in
+                guard let self = self, canvas.touchEnabled else { return }
+                let touchArray = touches.map { touch -> [String: Any] in
+                    var dict: [String: Any] = [
+                        "id": touch.id,
+                        "x": touch.x,
+                        "y": touch.y,
+                    ]
+                    if let force = touch.force {
+                        dict["force"] = force
+                    }
+                    return dict
+                }
+                self.notifyListeners("touch", data: [
+                    "type": type,
+                    "touches": touchArray,
+                    "timestamp": Date().timeIntervalSince1970 * 1000,
+                ])
+            }
+        }
+    }
+
     private func sortLayers(canvas: ManagedCanvas) {
         let sorted = canvas.layers.values.sorted { $0.zIndex < $1.zIndex }
         for (index, layer) in sorted.enumerated() {
@@ -1691,6 +1708,16 @@ extension ElizaCanvasPlugin {
     class CanvasView: UIView {
         private var drawingImage: UIImage?
         var touchHandler: ((String, [TouchInfo]) -> Void)?
+        private var activeTouches: [Int: TouchInfo] = [:]
+
+        func cancelActiveTouch() {
+            if activeTouches.isEmpty {
+                return
+            }
+            let touches = Array(activeTouches.values)
+            activeTouches = [:]
+            touchHandler?("cancel", touches)
+        }
 
         struct TouchInfo {
             let id: Int
@@ -1753,6 +1780,11 @@ extension ElizaCanvasPlugin {
                     y: location.y,
                     force: touch.force > 0 ? touch.force : nil
                 )
+            }
+            if type == "end" || type == "cancel" {
+                touchInfos.forEach { activeTouches.removeValue(forKey: $0.id) }
+            } else {
+                touchInfos.forEach { activeTouches[$0.id] = $0 }
             }
             touchHandler?(type, touchInfos)
         }

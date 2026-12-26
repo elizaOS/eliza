@@ -205,3 +205,29 @@ it.effect('Attached touch listener forwards only while attached and enabled, and
     wrongIdPush: "PushCanvasUi",
   })
 })
+
+module node {
+  import { readFileSync } from "node:fs"
+
+  export function iosCanvasTouchGuards(): Record<string, boolean> {
+    const ios = readFileSync(new URL("../ios/Sources/CanvasPlugin/CanvasPlugin.swift", import.meta.url), "utf8")
+    return {
+      layersConfigured: ios.includes("let surfaces = [canvas.view] + canvas.layers.values.map { $0.view }"),
+      interactionFollowsEnabled: ios.includes("surface.isUserInteractionEnabled = canvas.touchEnabled"),
+      createLayerConfiguresTouch: ios.includes("self?.configureTouch(canvas: canvas)"),
+      cancelOnDisable: ios.includes("canvas.layers.values.forEach { $0.view.cancelActiveTouch() }"),
+      cancelActiveTouchDefined: ios.includes("func cancelActiveTouch()"),
+    }
+  }
+}
+import { iosCanvasTouchGuards } from node
+
+it.effect('iOS canvas touch reaches layer surfaces and cancels active touches', effect () => {
+  try equal(iosCanvasTouchGuards(), {
+    layersConfigured: true,
+    interactionFollowsEnabled: true,
+    createLayerConfiguresTouch: true,
+    cancelOnDisable: true,
+    cancelActiveTouchDefined: true,
+  })
+})
