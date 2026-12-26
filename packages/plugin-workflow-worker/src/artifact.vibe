@@ -132,8 +132,8 @@ module node {
     if (typeof exportsField === "string" || Array.isArray(exportsField)) return subpath === "." ? pick(exportsField) : undefined
     if (typeof exportsField !== "object" || exportsField === null) return undefined
     const keys = Object.keys(exportsField)
-    if (keys.every((key) => !key.startsWith("."))) return subpath === "." ? pick(exportsField) : undefined
     if (subpath in exportsField) return pick(Reflect.get(exportsField, subpath))
+    if (keys.every((key) => !key.startsWith(".") && !key.startsWith("#"))) return subpath === "." ? pick(exportsField) : undefined
     const patternKeys = keys
       .filter((key) => key.includes("*"))
       .sort((left, right) => right.indexOf("*") - left.indexOf("*") || right.length - left.length)
@@ -152,6 +152,15 @@ module node {
     for (let directory = dirname(from); ; directory = dirname(directory)) {
       const candidate = join(directory, "node_modules", name)
       if (await exists(join(candidate, "package.json"))) return { root: await realpath(candidate), manifest: JSON.parse(await readFile(join(candidate, "package.json"), "utf8")) }
+      if (dirname(directory) === directory) return undefined
+    }
+  }
+
+  async function nearestPackage(path: string): Promise<{ root: string; manifest: { name?: string; exports?: unknown; imports?: unknown } } | undefined> {
+    for (let directory = dirname(path); ; directory = dirname(directory)) {
+      if (await exists(join(directory, "package.json"))) {
+        return { root: directory, manifest: JSON.parse(await readFile(join(directory, "package.json"), "utf8")) }
+      }
       if (dirname(directory) === directory) return undefined
     }
   }
@@ -255,9 +264,40 @@ module node {
           pending.push(next)
           continue
         }
-        const parts = specifier.split("/")
-        const name = specifier.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0]
-        const subpath = "." + specifier.slice(name.length)
+        let bare = specifier
+        const scope = await nearestPackage(current)
+        if (bare.startsWith("#")) {
+          const mapped = scope === undefined || scope.manifest.imports === undefined ? undefined : target(scope.manifest.imports, bare, mode)
+          if (mapped === undefined || scope === undefined) {
+            if (optional) continue
+            return refuse(`A worker package import cannot be resolved: ${specifier}`)
+          }
+          if (!mapped.startsWith("./")) bare = mapped
+          else {
+            const next = await file(join(scope.root, mapped))
+            const inside = next === undefined ? ".." : relative(scope.root, next)
+            if (next === undefined || inside === ".." || inside.startsWith("../") || inside.startsWith("..\\")) {
+              if (optional) continue
+              return refuse(`A worker package import entry cannot be resolved: ${specifier}`)
+            }
+            pending.push(next)
+            continue
+          }
+        }
+        const parts = bare.split("/")
+        const name = bare.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0]
+        const subpath = "." + bare.slice(name.length)
+        if (scope !== undefined && scope.manifest.name === name && scope.manifest.exports !== undefined) {
+          const mapped = target(scope.manifest.exports, subpath, mode)
+          const next = mapped !== undefined && mapped.startsWith("./") ? await file(join(scope.root, mapped)) : undefined
+          const inside = next === undefined ? ".." : relative(scope.root, next)
+          if (next === undefined || inside === ".." || inside.startsWith("../") || inside.startsWith("..\\")) {
+            if (optional) continue
+            return refuse(`A worker self-reference cannot be resolved: ${specifier}`)
+          }
+          pending.push(next)
+          continue
+        }
         const found_ = await packageOf(name, current)
         if (found_ === undefined) {
           if (optional) continue
