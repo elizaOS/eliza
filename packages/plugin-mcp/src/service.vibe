@@ -39,11 +39,19 @@ interface ManagedServerEntry {
 
 function parseServerConfig(raw: unknown): McpServerConfig | undefined {
   if (!isSchemaNode(raw)) return undefined
-  const enabled = typeof raw.enabled === "boolean" ? raw.enabled : true
+  const enabled = typeof raw.enabled === "boolean"
+    ? raw.enabled
+    : typeof raw.enabled === "string" && ["true", "false"].includes(raw.enabled.trim().toLowerCase())
+      ? raw.enabled.trim().toLowerCase() === "true"
+      : raw.enabled === undefined
+        ? true
+        : undefined
+  if (enabled === undefined) return undefined
   const serverEpoch = typeof raw.serverEpoch === "number" && Number.isSafeInteger(raw.serverEpoch) && raw.serverEpoch > 0 ? raw.serverEpoch : 1
   if (raw.transport === "StdioTransport" || raw.type === "stdio") {
     if (typeof raw.command !== "string" || raw.command.trim() === "") return undefined
-    const args = Array.isArray(raw.args) && raw.args.every((item): item is string => typeof item === "string") ? raw.args : []
+    if (raw.args !== undefined && !(Array.isArray(raw.args) && raw.args.every((item): item is string => typeof item === "string"))) return undefined
+    const args = Array.isArray(raw.args) ? raw.args : []
     const env: Record<string, string> = {}
     if (isSchemaNode(raw.env)) {
       for (const [k, v] of Object.entries(raw.env)) {
