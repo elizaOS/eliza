@@ -1,0 +1,34 @@
+// spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"
+import { assert, it } from "@effect/vitest"
+import { remindersClient } from "../../src/bridges/reminders.vibe"
+import type { AndroidReminderScheduleInput, AndroidRemindersPlugin } from "../../src/bridges/definitions/reminders.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no schedule reminder reply is handed over under an alert offset that is not a whole non-negative number of minutes", () => effect {
+  const replies: unknown[] = []
+  const plugin = {
+    listReminders: async () => ({ reminders: [], notificationsEnabled: true }),
+    scheduleReminder: async () => replies.shift(),
+  } as unknown as AndroidRemindersPlugin
+  const reminders = remindersClient({ plugin })
+  const input = { id: "r-1", title: "Tea", at: 1_700_000_000_000, dueAt: 1_700_000_000_000, alertMinutes: 10 } as AndroidReminderScheduleInput
+
+  for (const alertMinutes of [1.5, -1, -0.5]) {
+    replies.push({ id: "r-1", status: "scheduled", at: 1_700_000_000_000, mode: "inexact", alertMinutes, message: "ok" })
+    assert.strictEqual(try promise(() => failureOf(reminders.schedule(input))), "MalformedReply")
+    replies.push({ id: "r-1", status: "pending", at: 1_700_000_000_000, mode: "none", alertMinutes, message: "ok" })
+    assert.strictEqual(try promise(() => failureOf(reminders.schedule(input))), "MalformedReply")
+  }
+
+  for (const reply of [
+    { id: "r-1", status: "scheduled", at: 1_700_000_000_000, mode: "inexact", alertMinutes: 10, message: "ok" },
+    { id: "r-1", status: "scheduled", at: 1_700_000_000_000, mode: "inexact", alertMinutes: 0, message: "ok" },
+    { id: "r-1", status: "scheduled", at: 1_700_000_000_000, mode: "inexact", alertMinutes: null, message: "ok" },
+    { id: "r-1", status: "scheduled", at: 1_700_000_000_000, mode: "inexact", message: "ok" },
+    { id: "r-1", status: "past", mode: "inexact", message: "too late" },
+  ]) {
+    replies.push(reply)
+    assert.deepStrictEqual(try promise(() => reminders.schedule(input)), reply)
+  }
+})
