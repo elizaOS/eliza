@@ -36,6 +36,7 @@ import {
   plugin,
   shouldEnable,
 } from "../src/index.vibe"
+import { resolveSystemAndMessages } from "../src/wire.vibe"
 
 module node {
   import { mkdtemp, rm, writeFile } from "node:fs/promises"
@@ -1256,5 +1257,50 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
       ANTHROPIC_TEMPERATURE_LOCKED_MODELS: "claude-opus-4-8, claude-sonnet-5",
     })
     assert.strictEqual(isTemperatureLockedModel(runtime, " claude-opus-4-8 "), true)
+  })
+
+  it("unwraps tool-result output values and marks error outputs on the wire", () => {
+    const runtime = { character: { name: "Ada", bio: [] } } as unknown as IAgentRuntime
+    const { messages } = resolveSystemAndMessages({
+      runtime,
+      params: {
+        messages: [
+          { role: "user", content: "Check the weather" },
+          {
+            role: "assistant",
+            content: [
+              { type: "tool-call", toolCallId: "ok", toolName: "weather", args: "{}" },
+              { type: "tool-call", toolCallId: "bad", toolName: "weather", args: "{}" },
+              { type: "tool-call", toolCallId: "data", toolName: "weather", args: "{}" },
+            ],
+          },
+          {
+            role: "tool",
+            content: [
+              { type: "tool-result", toolCallId: "ok", toolName: "weather", output: { type: "text", value: "sunny" } },
+              { type: "tool-result", toolCallId: "bad", toolName: "weather", output: { type: "error-text", value: "station offline" } },
+              { type: "tool-result", toolCallId: "data", toolName: "weather", output: { type: "json", value: { tempC: 21 } } },
+              { type: "tool_result", tool_use_id: "native", content: [{ type: "text", text: "sunny" }] },
+              { type: "tool-result", toolCallId: "shot", toolName: "weather", output: { type: "content", value: [{ type: "text", text: "see" }, { type: "image", data: "aGVsbG8=", mediaType: "image/png" }] } },
+            ],
+          },
+        ],
+      },
+      anthropicOptions: undefined,
+      cacheControl: undefined,
+      cacheSystem: false,
+      cacheTools: false,
+      cacheTrajectory: false,
+    })
+    assert.deepStrictEqual(messages.at(-1), {
+      role: "user",
+      content: [
+        { type: "tool_result", tool_use_id: "ok", content: "sunny" },
+        { type: "tool_result", tool_use_id: "bad", content: "station offline", is_error: true },
+        { type: "tool_result", tool_use_id: "data", content: "{\"tempC\":21}" },
+        { type: "tool_result", tool_use_id: "native", content: "sunny" },
+        { type: "tool_result", tool_use_id: "shot", content: [{ type: "text", text: "see" }, { type: "image", source: { type: "base64", media_type: "image/png", data: "aGVsbG8=" } }] },
+      ],
+    })
   })
 })
