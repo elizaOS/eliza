@@ -48,10 +48,10 @@ export function retryAfter(header: string | undefined, now = Date.now()): Millis
   if (value.length === 0) return undefined
   if (/^\d{1,9}$/.test(value)) return Number(value) * 1000
   const asctime = asctimeUtc(value)
-  if (asctime !== undefined) return Math.max(0, asctime - now)
+  if (asctime !== undefined) return Math.max(0, asctime - boundedRetryAfterNow(now))
   if (!imfFixdate.test(value) && !rfc850Date.test(value)) return undefined
   const at = Date.parse(value)
-  return Number.isFinite(at) ? Math.max(0, at - now) : undefined
+  return Number.isFinite(at) ? Math.max(0, at - boundedRetryAfterNow(now)) : undefined
 }
 
 export function readLlmObject(text: string): ChatBody | undefined {
@@ -152,4 +152,8 @@ export effect function stream<E = never>(provider: LlmProvider, body: ProviderBo
     throw new ProviderTimedOut()
   }
   return Stream.mapError(response.stream, (): LlmFailure => new ProviderUnreachable()).pipe(Stream.interruptWhen(expired))
+}
+
+export function boundedRetryAfterNow(value: number | undefined, fallback: number = Date.now()): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback
 }
