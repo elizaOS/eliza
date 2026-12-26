@@ -4,6 +4,7 @@ import { captureCommand } from "./device.vibe"
 import { archiveEntry } from "./signing-archive.vibe"
 import { keyName, SigningRefused } from "./signing-keys.vibe"
 import { releaseArtifact } from "./signing-record.vibe"
+import { readSigningTableWord } from "./signing-table-words.vibe"
 
 export const safeSource = /^(?:[a-zA-Z0-9_.-]+\/)*[a-zA-Z0-9_.-]+$/
 export const presigned = new Set(["PRESIGNED", "EXTERNAL"])
@@ -68,7 +69,7 @@ export effect function embeddedApks(zip: string, entry: string, rows: ReadonlyMa
             throw new SigningRefused({ reason: `Embedded APK ${entry}/${relative} has mismatched source key declarations` })
           }
           const signer = try readApkSignerDigest(file, options)
-          if (keysDir === undefined && options.apkSourceCertificateSha256 !== undefined && options.apkSourceCertificateSha256[source] !== signer) {
+          if (keysDir === undefined && options.apkSourceCertificateSha256 !== undefined && readSigningTableWord(options.apkSourceCertificateSha256, source) !== signer) {
             throw new SigningRefused({ reason: `Embedded APK ${entry}/${relative} differs from its reviewed source certificate` })
           }
           apks.set(relative, { kind: "Apk", source, signer, contentSha256: try apkSigningContentSha256(file) })
@@ -85,7 +86,7 @@ export effect function matchingEmbeddedApks(entry: string, before: ReadonlyMap<s
   for (const [member, input] of before) {
     const output = after.get(member)
     const matches = input.kind === "Presigned" ? output?.kind === "Presigned" && output.sha256 === input.sha256
-      : output?.kind === "Apk" && output.contentSha256 === input.contentSha256 && output.signer === certificates.get(keyMap[input.source] ?? "")
+      : output?.kind === "Apk" && output.contentSha256 === input.contentSha256 && output.signer === certificates.get(readSigningTableWord(keyMap, input.source) ?? "")
     if (!matches) throw new SigningRefused({ reason: `Signed APEX ${entry} contains a changed or incorrectly signed APK at ${member}` })
   }
 }

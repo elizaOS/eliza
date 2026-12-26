@@ -1,0 +1,21 @@
+// spec/os/image/signing.md, "Story: Sign a release only with keys I enrolled"; spec/os/image/signing.md, "An unmapped APK, APEX or verified-boot key refuses signing"; spec/os/image/signing.md, "Every certificate signing uses is pinned: the release and platform keys by the channel and descriptor, every other one by the enrollment"
+//
+// One shared reader for the signing key tables bound from words
+// signing does not mint: the APK source-certificate key map, the
+// APEX container and payload key map, and the reviewed APK
+// source-certificate digest pins. Each site used to index its
+// table directly, so a source or package word naming an
+// inherited Object member -- "constructor", "toString",
+// "__proto__" and their kin, all plain safe source words -- read
+// back as a function or the prototype object instead of as the
+// unmapped or unpinned word it is: an unmapped APEX passed the
+// undefined check, an absent source pin looked present, and a
+// key-map miss carried a function where an enrolled key name
+// belongs. A table word reads only when the table itself names
+// it, exact-literal: never trimmed, case-folded or cleaned into
+// the word it resembles, and an inherited name is unmapped like
+// any other unlisted word, so signing refuses it as unmapped.
+
+export function readSigningTableWord<Value>(table: Readonly<Record<string, Value>>, word: string): Value | undefined {
+  return Object.hasOwn(table, word) ? table[word] : undefined
+}
