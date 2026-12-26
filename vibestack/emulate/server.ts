@@ -882,7 +882,13 @@ export class SseHub {
 
   closeWhere(predicate: (meta: Readonly<Record<string, string>> | undefined) => boolean): void {
     for (const client of [...this.#clients]) {
-      if (!predicate(client.meta)) continue;
+      let matched: boolean;
+      try {
+        matched = predicate(client.meta);
+      } catch {
+        continue;
+      }
+      if (!matched) continue;
       this.#clients.delete(client);
       if (!client.res.writableEnded && !client.res.destroyed) {
         try {
