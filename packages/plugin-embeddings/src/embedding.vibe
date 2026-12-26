@@ -99,7 +99,7 @@ module node {
           : typeof record.status === "number"
             ? record.status
             : undefined
-        if (candidate !== undefined && Number.isFinite(candidate) && candidate > 0) {
+        if (candidate !== undefined && Number.isSafeInteger(candidate) && candidate >= 100 && candidate <= 599) {
           status = candidate
         }
       }
@@ -109,6 +109,7 @@ module node {
   }
 }
 import { extractErrorInfo, readResponseHeaders } from node
+export { extractErrorInfo }
 import { requestEmbedding } from "./request.egress.vibe"
 
 function normalizeBaseUrl(baseUrl: string): string {
