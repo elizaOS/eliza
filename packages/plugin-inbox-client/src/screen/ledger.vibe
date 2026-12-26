@@ -62,7 +62,7 @@ const folderSearches: Readonly<Record<Folder, string>> = {
 }
 
 export function searchOf(folder: Folder, query: string): string {
-  return query.trim() === "" ? folderSearches[folder] : `${folderSearches[folder]} ${query.trim()}`
+  return query.trim() === "" ? folderSearches[folder] : `${folderSearches[folder]} (${query.trim()})`
 }
 
 export function revisionOf(card: MailCard | undefined): number {
