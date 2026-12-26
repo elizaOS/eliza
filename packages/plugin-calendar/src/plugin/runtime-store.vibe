@@ -26,7 +26,7 @@ export effect function cacheKeyValueStore(cache: CalendarCache) {
 
   effect function index() {
     const raw = try call("keys", indexKey, () => cache.getCache<unknown>(indexKey))
-    return Array.isArray(raw) ? raw.filter((key): key is string => typeof key === "string") : []
+    return Array.isArray(raw) ? [...new Set(raw.filter((key): key is string => typeof key === "string"))] : []
   }
 
   effect function setIndex(keys: readonly string[]) {
