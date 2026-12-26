@@ -57,6 +57,7 @@ export function registerSignalAccountConnector(runtime: IAgentRuntime, account: 
       return page.chats.map(targetOf)
     },
     resolveTargets: async (query) => {
+      if (query.trim() === "") return []
       const page = await runPromise(account.chats({ filter: "all", query: query.trim(), cursor: "", limit: 10 }))
       return page.chats.map(targetOf)
     },
