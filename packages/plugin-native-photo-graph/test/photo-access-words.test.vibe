@@ -1,0 +1,53 @@
+// spec/nativePhotoGraph/index.md, "Story: Index device screenshots once with incremental deduplication"; spec/nativePhotoGraph/index.md, "Scanning requires granted photo access and skips assets already indexed"
+import { assert, it } from "@effect/vitest"
+import {
+  PHOTO_ACCESS_WORDS,
+  PhotoGraphRefused,
+  photoAccessPermitsScan,
+  photoAccessWord,
+  readPhotoAccessWord,
+  scanDeviceScreenshots,
+  type PhotoGraphPlugin,
+} from "../src/index.vibe"
+
+it("Exact photo access literals only, respellings grant no scan (spec/nativePhotoGraph/index.md, \"Scanning requires granted photo access and skips assets already indexed\")", () => {
+  for (const word of PHOTO_ACCESS_WORDS) {
+    assert.strictEqual(readPhotoAccessWord(word), word, word)
+    assert.strictEqual(photoAccessWord(word), word, word)
+  }
+  for (const word of ["photosdenied", "Photosdenied", " PhotosDenied", "PhotosDenied ", "photoslimited", "Photoslimited", "Photos Limited", "photosauthorized", "Photosauthorized", "Photos Authorized", "granted", "denied", "limited", "authorized", "full", "", "__proto__", "constructor"]) {
+    assert.isUndefined(readPhotoAccessWord(word), word)
+    assert.isUndefined(photoAccessWord(word), word)
+    assert.isFalse(photoAccessPermitsScan(word), word)
+  }
+  for (const value of [undefined, null, 1, true, {}, []]) {
+    assert.isUndefined(photoAccessWord(value), String(value))
+    assert.isFalse(photoAccessPermitsScan(value), String(value))
+  }
+  assert.isFalse(photoAccessPermitsScan("PhotosDenied"))
+  assert.isTrue(photoAccessPermitsScan("PhotosLimited"))
+  assert.isTrue(photoAccessPermitsScan("PhotosAuthorized"))
+})
+
+it.effect('An unknown access word is refused as unknown, not blamed on the scan limit (spec/nativePhotoGraph/index.md, "Scanning requires granted photo access and skips assets already indexed")', effect () => {
+  let scanCalls = 0
+  const port: PhotoGraphPlugin = {
+    scanScreenshots: async () => { scanCalls += 1; return { totalAssets: 0, scannedAssets: 0, newlyIndexed: 0, statusText: "" } },
+    runDemoOCR: async () => ({ indexed: 0 }),
+    searchMemory: async () => ({ records: [] }),
+    getSavedPlaces: async () => ({ places: [] }),
+    getUpcomingDeadlines: async () => ({ deadlines: [] }),
+    armGeofences: async () => ({ ok: true }),
+    askMemory: async () => ({ answer: "", engine: "" }),
+  }
+  const unknown = scanDeviceScreenshots(50, port, "photosdenied" as unknown as "PhotosDenied") catch (error) =>
+    error instanceof PhotoGraphRefused ? error.reason : "unexpected"
+  const denied = scanDeviceScreenshots(50, port, "PhotosDenied") catch (error) =>
+    error instanceof PhotoGraphRefused ? error.reason : "unexpected"
+  const badLimit = scanDeviceScreenshots(0, port, "PhotosAuthorized") catch (error) =>
+    error instanceof PhotoGraphRefused ? error.reason : "unexpected"
+  assert.strictEqual(unknown, "Photo access is not a known access word; grant Limited or Full Photos access before scanning.")
+  assert.strictEqual(denied, "Photos access is denied; grant Limited or Full Photos access before scanning.")
+  assert.strictEqual(badLimit, "Screenshot scan limit must be a positive integer.")
+  assert.strictEqual(scanCalls, 0)
+})

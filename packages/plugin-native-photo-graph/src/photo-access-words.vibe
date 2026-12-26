@@ -1,0 +1,22 @@
+// spec/nativePhotoGraph/index.md, "Story: Index device screenshots once with incremental deduplication"; spec/nativePhotoGraph/index.md, "Scanning requires granted photo access and skips assets already indexed"
+
+export const PHOTO_ACCESS_WORDS = ["PhotosDenied", "PhotosLimited", "PhotosAuthorized"] as const
+
+export type PhotoAccessWord = (typeof PHOTO_ACCESS_WORDS)[number]
+
+export function readPhotoAccessWord(value: unknown, allowed: readonly string[] = PHOTO_ACCESS_WORDS): string | undefined {
+  return typeof value === "string" && allowed.includes(value) ? value : undefined
+}
+
+export function photoAccessWord(value: unknown): PhotoAccessWord | undefined {
+  const word = readPhotoAccessWord(value)
+  if (word === "PhotosDenied") return "PhotosDenied"
+  if (word === "PhotosLimited") return "PhotosLimited"
+  if (word === "PhotosAuthorized") return "PhotosAuthorized"
+  return undefined
+}
+
+export function photoAccessPermitsScan(value: unknown): boolean {
+  const word = photoAccessWord(value)
+  return word === "PhotosLimited" || word === "PhotosAuthorized"
+}
