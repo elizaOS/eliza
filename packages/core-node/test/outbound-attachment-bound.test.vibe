@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedOutboundAttachmentBound } from "../src/media/outbound.vibe"
+
+it("NaN outbound attachment bounds fall back to the defaults", () => {
+  assert.strictEqual(boundedOutboundAttachmentBound(Number.NaN, 52428800), 52428800)
+  assert.strictEqual(boundedOutboundAttachmentBound(Number.POSITIVE_INFINITY, 30000), 30000)
+  assert.strictEqual(boundedOutboundAttachmentBound(undefined, 30000), 30000)
+  assert.strictEqual(boundedOutboundAttachmentBound(1024, 30000), 1024)
+})
