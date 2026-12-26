@@ -1,0 +1,29 @@
+// spec/computerUse/index.md, "Story: Control an authorized computer session"
+import { assert, it } from "@effect/vitest"
+import { computerUseRoutes } from "../src/routes.vibe"
+
+it.live("a padded or cased disableDiff flag still disables the diff", () => effect {
+  const seen = try tryPromise(async () => {
+    const flags: boolean[] = []
+    const service = {
+      getAppState: async (_app: string, options: { readonly disableDiff: boolean }) => {
+        flags.push(options.disableDiff)
+        return { ok: true }
+      },
+    }
+    const route = computerUseRoutes(() => service as never)
+      .find((entry) => entry.method === "GET" && entry.path === "/api/computer-use/apps/state")
+    const ask = (disableDiff: string) => route?.handler({
+      parameters: new Map(),
+      query: new Map([["app", "Safari"], ["disableDiff", disableDiff]]),
+      headers: new Map(),
+      body: undefined,
+      signal: new AbortController().signal,
+    })
+    await ask(" True ")
+    await ask("true")
+    await ask("false")
+    return flags
+  })
+  try Effect.try(() => assert.deepStrictEqual(seen, [true, true, false]))
+})
