@@ -188,8 +188,9 @@ const decodeStoredObservations = Schema.decodeUnknownOption(Schema.Array(Schemas
 const decodeStoredScreenEvents = Schema.decodeUnknownOption(Schema.Array(RecordedScreenEvent))
 
 const appleSleepValues = new Set(["asleep", "asleepcore", "asleepdeep", "asleeprem", "asleepunspecified", "hkcategoryvaluesleepanalysisasleep", "hkcategoryvaluesleepanalysisasleepcore", "hkcategoryvaluesleepanalysisasleepdeep", "hkcategoryvaluesleepanalysisasleeprem", "hkcategoryvaluesleepanalysisasleepunspecified", "1", "3", "4", "5"])
-const appleExcludedSleepValues = new Set(["awake", "inbed", "hkcategoryvaluesleepanalysisawake", "hkcategoryvaluesleepanalysisinbed", "0", "2"])
 const googleFitSleepActivities = new Set([72, 109, 110, 111])
+const googleFitSleepSegmentCodes = new Set([2, 4, 5, 6])
+const googleFitActivityMarkers = ["step", "active", "activity.", "workout", "exercise", "distance"]
 
 function normalizeSourceSegment(raw: string | undefined, fallback: string): string {
   const cleaned = (raw ?? "").trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "")
@@ -288,8 +289,8 @@ export effect function decodeAppleHealthPayload(ownerId: string, payload: unknow
     const sourceId = appleSourceId(sample)
     const lowerType = sample.type.toLowerCase()
     if (lowerType.includes("sleep")) {
-      const valueText = sample.value === undefined ? "asleep" : String(sample.value).trim().toLowerCase()
-      if (appleExcludedSleepValues.has(valueText) && !appleSleepValues.has(valueText)) continue
+      const valueText = sample.value === undefined ? "" : String(sample.value).trim().toLowerCase().replace(/[\s_-]+/g, "")
+      if (!appleSleepValues.has(valueText)) continue
       observations.push({ subjectId, sourceId, kind: "SleepInterval", span })
     } else if (lowerType.includes("screen")) {
       const event: RecordedScreenEvent = {
@@ -393,7 +394,7 @@ export effect function decodeGoogleFitPayload(ownerId: string, payload: unknown)
       const dataType = (point.dataTypeName ?? datasetSource ?? "").toLowerCase()
       if (dataType.includes("sleep")) {
         const segmentCode = point.value?.[0]?.intVal
-        if (segmentCode === 1 || segmentCode === 3) continue
+        if (segmentCode === undefined || !googleFitSleepSegmentCodes.has(segmentCode)) continue
         observations.push({ subjectId, sourceId, kind: "SleepInterval", span })
       } else if (dataType.includes("screen")) {
         const label = point.value?.[0]?.stringVal
@@ -408,7 +409,7 @@ export effect function decodeGoogleFitPayload(ownerId: string, payload: unknown)
         screenEvents.push(event)
         const active = screenEventToObservation(event)
         if (active !== undefined) observations.push(active)
-      } else {
+      } else if (googleFitActivityMarkers.some((marker) => dataType.includes(marker))) {
         observations.push({ subjectId, sourceId, kind: "ActivityInterval", span })
       }
     }

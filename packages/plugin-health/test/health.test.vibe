@@ -237,6 +237,50 @@ describe("Health connectors, interval summaries, and screen-time classification 
     })
   })
 
+  it.effect("Unknown Apple and Google Fit types and sleep stages do not fabricate observations (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
+    const t0 = Date.UTC(2026, 2, 10, 0, 0, 0)
+    const hour = 3_600_000
+    const appleSleep = (startHour: number, value?: string | number) => ({
+      type: "HKCategoryTypeIdentifierSleepAnalysis",
+      ...(value === undefined ? {} : { value }),
+      startDate: t0 + startHour * hour,
+      endDate: t0 + (startHour + 1) * hour,
+      sourceName: "Apple Watch",
+    })
+    const apple = try decodeAppleHealthPayload(ownerId, {
+      samples: [appleSleep(0, 6), appleSleep(1), appleSleep(2, "unknownStage"), appleSleep(3, "asleepDeep")],
+    })
+    const googlePoint = (startHour: number, dataTypeName: string, value?: readonly { readonly intVal?: number; readonly fpVal?: number }[]) => ({
+      startTimeMillis: t0 + startHour * hour,
+      endTimeMillis: t0 + (startHour + 1) * hour,
+      dataTypeName,
+      ...(value === undefined ? {} : { value }),
+    })
+    const googleFit = try decodeGoogleFitPayload(ownerId, {
+      dataset: [{
+        dataSourceId: "derived:com.google.heart_rate.bpm:com.google.android.gms:merge_heart_rate_bpm",
+        point: [
+          googlePoint(0, "com.google.heart_rate.bpm", [{ fpVal: 72 }]),
+          googlePoint(1, "com.google.sleep.segment", [{ intVal: 7 }]),
+          googlePoint(2, "com.google.sleep.segment"),
+          googlePoint(3, "com.google.step_count.delta", [{ intVal: 500 }]),
+          googlePoint(4, "com.google.activity.segment", [{ intVal: 7 }]),
+          googlePoint(5, "com.google.calories.expended", [{ fpVal: 42 }]),
+        ],
+      }],
+    })
+    try Effect.try(() => {
+      assert.deepStrictEqual(
+        apple.observations.map((item) => [item.kind, item.span.fromMs]),
+        [["SleepInterval", t0 + 3 * hour]],
+      )
+      assert.deepStrictEqual(
+        googleFit.observations.map((item) => [item.kind, item.span.fromMs]),
+        [["ActivityInterval", t0 + 3 * hour], ["ActivityInterval", t0 + 4 * hour]],
+      )
+    })
+  })
+
   it.effect("Classifies platform lock, screen-blank, inactivity placeholders, and unconfirmed signals as non-active use (spec/health/index.md, \"An inactivity signal does not count as active use\")", () => effect {
     const window = { fromMs: 1000, untilMs: 10_000 }
     const classified = {
