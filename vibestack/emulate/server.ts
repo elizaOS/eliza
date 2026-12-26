@@ -1491,6 +1491,12 @@ function buildPreflightHeaders<S>(
   return headers;
 }
 
+/** Format an emulator origin, bracketing an IPv6 host so the result stays a parseable URL. */
+export function formatEmulatorOrigin(host: string, port: number): string {
+  const bare = host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
+  return `http://${bare.includes(":") ? `[${bare}]` : bare}:${port}`;
+}
+
 /** Create and start a zero-dep stateful loopback HTTP+SSE emulator server with namespace isolation, fault injection, request log, and `/__control/*` plane. */
 export async function createEmulatorServer<S>(config: EmulatorServerConfig<S>): Promise<RunningEmulator<S>> {
   const defaultNamespace = safeNamespaceOrDefault(config.options?.defaultNamespace, DEFAULT_NAMESPACE);
@@ -1705,7 +1711,10 @@ export async function createEmulatorServer<S>(config: EmulatorServerConfig<S>): 
   }
 
   const requestedPort = config.options?.port ?? 0;
-  const host = config.options?.host ?? "127.0.0.1";
+  const configuredHost = config.options?.host ?? "127.0.0.1";
+  const host = configuredHost.startsWith("[") && configuredHost.endsWith("]")
+    ? configuredHost.slice(1, -1)
+    : configuredHost;
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(requestedPort, host, () => {
@@ -1714,7 +1723,7 @@ export async function createEmulatorServer<S>(config: EmulatorServerConfig<S>): 
     });
   });
   const port = (server.address() as AddressInfo).port;
-  const origin = `http://${host}:${port}`;
+  const origin = formatEmulatorOrigin(host, port);
   return {
     origin,
     port,
