@@ -273,7 +273,10 @@ effect function resolvePlugins(
   const seenDependencies = new Set<string>()
 
   for (const p of plugins) {
-    if (typeof p !== "string") {
+    if (typeof p === "string") {
+      seenDependencies.add(p)
+      seenDependencies.add(normalizePluginName(p))
+    } else {
       const validation = validatePlugin(p)
       if (validation.isValid) {
         pluginMap.set(p.name, p)
@@ -284,16 +287,23 @@ effect function resolvePlugins(
   }
 
   const queue: (string | Plugin)[] = [...plugins]
+  const attemptedNames = new Set<string>()
   let queueIndex = 0
 
   while (queueIndex < queue.length) {
     const next = queue[queueIndex]
     queueIndex += 1
     if (!next) continue
+    if (typeof next === "string") {
+      if (attemptedNames.has(next)) continue
+      attemptedNames.add(next)
+    }
     const loaded = try loadPlugin(next, resolver)
     if (!loaded) continue
 
     const canonicalName = loaded.name
+    seenDependencies.add(canonicalName)
+    seenDependencies.add(normalizePluginName(canonicalName))
 
     if (!pluginMap.has(canonicalName)) {
       pluginMap.set(canonicalName, loaded)
