@@ -598,7 +598,7 @@ export function findStories(stories: readonly QaStory[], query: string): QaStory
   const exactId = stories.filter((story) => story.id === needle);
   if (exactId.length) return exactId;
 
-  const exactSlug = stories.filter((story) => story.slug === needle);
+  const exactSlug = stories.filter((story) => story.slug.toLowerCase() === needle.toLowerCase());
   if (exactSlug.length) return exactSlug;
 
   const exactTitle = stories.filter((story) => story.title.toLowerCase() === needle.toLowerCase());
