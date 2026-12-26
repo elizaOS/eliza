@@ -898,7 +898,7 @@ export function quoteCmdArg(a: string): string {
   if (a === "") return '""';
   if (!/[\s"&|<>^%()!,;=]/.test(a)) return a;
   const escaped = a.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1");
-  return `"${escaped.replace(/%/g, '"^%"')}"`;
+  return `"${escaped.replace(/[%!]/g, '"^$&"')}"`;
 }
 
 /**
