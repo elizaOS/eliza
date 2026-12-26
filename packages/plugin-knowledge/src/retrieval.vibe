@@ -30,6 +30,10 @@ export interface RetrievalScoringOptions {
 
 const tokenPattern = /[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu
 
+export function boundedChunkBound(value: number | undefined, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback
+}
+
 export function tokenizeText(text: string): string[] {
   const matches = text.normalize("NFC").toLowerCase().match(tokenPattern)
   return matches === null ? [] : [...matches]
@@ -38,8 +42,8 @@ export function tokenizeText(text: string): string[] {
 export function chunkText(docId: string, text: string, options?: ChunkingOptions): KnowledgeChunk[] {
   const normalized = text.replace(/\r\n/gu, "\n").trim()
   if (normalized === "") return []
-  const maxChars = Math.max(64, Math.floor(options?.maxChars ?? 600))
-  const overlapChars = Math.max(0, Math.min(Math.floor(options?.overlapChars ?? 80), Math.floor(maxChars / 2)))
+  const maxChars = Math.max(64, Math.floor(boundedChunkBound(options?.maxChars, 600)))
+  const overlapChars = Math.max(0, Math.min(Math.floor(boundedChunkBound(options?.overlapChars, 80)), Math.floor(maxChars / 2)))
   const paragraphs = normalized.split(/\n{2,}/u).map((part) => part.trim()).filter((part) => part.length > 0)
   const segments: string[] = []
   let buffer = ""
