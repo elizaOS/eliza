@@ -1,0 +1,18 @@
+// spec/core/actionPlanning.md, "A subaction stays within its parent's authority"
+import { assert, it } from "@effect/vitest"
+import { readSubaction } from "../src/actions/subaction-dispatch.vibe"
+
+it("a subaction matches the allowed entry however either side is spelled (spec/core/actionPlanning.md, \"A subaction stays within its parent's authority\")", () => {
+  assert.strictEqual(
+    readSubaction({ action: "Send Message" }, { allowed: ["send-message", "list"] }),
+    "send-message",
+  )
+  assert.strictEqual(
+    readSubaction({ action: "send_message" }, { allowed: ["send-message", "list"] }),
+    "send-message",
+  )
+  assert.strictEqual(
+    readSubaction({ action: "delete" }, { allowed: ["send-message", "list"] }),
+    undefined,
+  )
+})
