@@ -317,14 +317,14 @@ export class SchedulingService extends Service {
   }
 
   async evaluateGates(taskId: string, nowMs: number): Promise<boolean> {
-    for (const gate of this.gates.values()) {
+    for (const gate of [...this.gates.values()]) {
       if (!(await gate.evaluate({ taskId, nowMs }))) return false
     }
     return true
   }
 
   async isTaskAlreadyCompleted(taskId: string, nowMs: number): Promise<boolean> {
-    for (const check of this.completionChecks.values()) {
+    for (const check of [...this.completionChecks.values()]) {
       if (await check.isCompleted({ taskId, nowMs })) return true
     }
     return false
@@ -357,7 +357,7 @@ export class SchedulingService extends Service {
     const epoch = this.spine.tickEpoch
     let hooksExecuted = 0
     try {
-      for (const hook of this.tickHooks.values()) {
+      for (const hook of [...this.tickHooks.values()]) {
         await hook.onTick({ epoch, nowMs })
         hooksExecuted += 1
       }

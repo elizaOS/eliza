@@ -1,0 +1,41 @@
+// spec/scheduling/index.md, "The scheduling spine enforces exclusive ticks, CAS anchor claims, and typed port registries"
+import { assert, it } from "@effect/vitest"
+import { SchedulingService } from "../src/index.vibe"
+
+it("evaluates the gates and hooks registered when the pass began", async () => {
+  const service = new SchedulingService()
+  let lateGateEvaluated = false
+  service.registerGate({
+    id: "registering",
+    evaluate: () => {
+      service.registerGate({
+        id: "late",
+        evaluate: () => {
+          lateGateEvaluated = true
+          return false
+        },
+      })
+      return true
+    },
+  })
+  assert.strictEqual(await service.evaluateGates("dossier", 15_000), true)
+  assert.strictEqual(lateGateEvaluated, false)
+  assert.strictEqual(await service.evaluateGates("dossier", 15_000), false)
+  assert.strictEqual(lateGateEvaluated, true)
+
+  let lateHookRan = false
+  service.registerTickHook({
+    id: "registering",
+    onTick: () => {
+      service.registerTickHook({
+        id: "late",
+        onTick: () => {
+          lateHookRan = true
+        },
+      })
+    },
+  })
+  const summary = await service.runTick(15_000)
+  assert.deepStrictEqual(summary, { epoch: 1, hooksExecuted: 1 })
+  assert.strictEqual(lateHookRan, false)
+})
