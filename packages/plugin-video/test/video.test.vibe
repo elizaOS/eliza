@@ -253,6 +253,16 @@ describe('Transcribe a video and reuse only completed work (spec/video/index.md,
         const cachedConvert = await service.convertMedia(env.localClip, "wav")
         assert.deepStrictEqual(cachedConvert, convertedA)
         assert.strictEqual(await env.ffmpegCalls(), callsAfterSingleFlight)
+
+        const previousHome = process.env.HOME
+        process.env.HOME = env.dir
+        try {
+          const tildeConverted = await service.convertMedia("~/sample.mp4", "mp3")
+          assert.strictEqual(new TextDecoder().decode(tildeConverted), "RIFFfake-mp4-payload-bytes")
+        } finally {
+          if (previousHome === undefined) delete process.env.HOME
+          else process.env.HOME = previousHome
+        }
         const convertState = await service.getRunState(env.localClip, "ConvertMedia", "wav")
         assert.strictEqual(convertState?.phase, "VideoArtifactReady")
         assert.ok((convertState?.artifactRef ?? "") !== "")
