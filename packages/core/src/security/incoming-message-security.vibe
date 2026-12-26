@@ -152,8 +152,18 @@ export function hardenIncomingUserMessage(message: Memory): void {
     ? message.content.source
     : undefined
   const metadata = readMessageMetadata(message)
-  const matches = detectSuspiciousPatterns(text)
-  const financialLanguage = hasFinancialCommandLanguage(text)
+  // Hardening must be idempotent: a retry that re-runs this hook on an
+  // already-wrapped message unwraps the genuine envelope first, so the
+  // payload is wrapped exactly once and userPayloadText keeps naming the
+  // sender's words instead of the envelope itself.
+  const extracted = extractWrappedExternalContent(text)
+  const effectiveText = extracted !== null
+    && text.includes("SECURITY NOTICE: The following content is from an EXTERNAL")
+    && text.trimEnd().endsWith("<<<END_EXTERNAL_UNTRUSTED_CONTENT>>>")
+    ? extracted
+    : text
+  const matches = detectSuspiciousPatterns(effectiveText)
+  const financialLanguage = hasFinancialCommandLanguage(effectiveText)
 
   if (matches.length > 0 || financialLanguage) {
     metadata.promptInjectionSuspected = true
@@ -165,10 +175,10 @@ export function hardenIncomingUserMessage(message: Memory): void {
     const trimmedConnectorText = typeof connectorText === "string" ? connectorText.trim() : ""
 
     metadata.userPayloadText = trimmedConnectorText
-        && isBoundConnectorPayload(text, trimmedConnectorText, source)
+        && isBoundConnectorPayload(effectiveText, trimmedConnectorText, source)
       ? trimmedConnectorText
-      : text
-    message.content.text = wrapExternalContent(text, {
+      : effectiveText
+    message.content.text = wrapExternalContent(effectiveText, {
       source: resolveExternalSource(source),
       includeWarning: true,
       purpose: "incoming_message",
