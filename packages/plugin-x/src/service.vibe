@@ -1294,6 +1294,11 @@ export class XDmAdapter {
   }
 
   async createDraft(draft: XDraftRequest): Promise<{ readonly draftId: string; readonly preview: string }> {
+    if (draft.to.length > 1) {
+      throw new ElizaError("XDmAdapter.createDraft supports exactly one recipient", {
+        code: "X_DM_DRAFT_INVALID",
+      })
+    }
     const recipient = draft.to[0]?.identifier?.trim()
     if (!recipient) {
       throw new ElizaError("XDmAdapter.createDraft requires a recipient identifier", {

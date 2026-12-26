@@ -1134,4 +1134,18 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
       },
     )
   })
+
+  it.live('DM draft refuses multiple recipients instead of dropping all but the first (spec/x/index.md, "Story: Respect the X account direct-message and autonomous publishing policy")', () =>
+    effect {
+      const adapter = new XDmAdapter()
+      const err = try promise(() =>
+        adapter.createDraft({ to: [{ identifier: "111" }, { identifier: "222" }], body: "hello" }).catch((e: unknown) => e),
+      )
+      const single = try promise(() => adapter.createDraft({ to: [{ identifier: "111" }], body: "hello" }))
+      try Effect.try(() => {
+        assert.strictEqual((err as { code?: string }).code, "X_DM_DRAFT_INVALID")
+        assert.ok(single.draftId.startsWith("twitter:111:"))
+      })
+    },
+  )
 })
