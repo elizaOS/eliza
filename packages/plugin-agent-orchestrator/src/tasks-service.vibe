@@ -61,7 +61,7 @@ module node {
 
     /** @throws {never} */
     listDocuments(): D[] {
-      return [...this.docs.values()].sort((a, b) => b.task.lastActivityAt - a.task.lastActivityAt)
+      return [...this.docs.values()].sort((a, b) => b.task.lastActivityAt - a.task.lastActivityAt || (a.task.id < b.task.id ? -1 : a.task.id > b.task.id ? 1 : 0))
     }
 
     /** @throws {never} */
@@ -168,7 +168,7 @@ export class InMemoryTaskStore implements TaskStore {
   }
 
   listDocuments(): OrchestratorTaskDocument[] {
-    return [...this.docs.values()].sort((a, b) => b.task.lastActivityAt - a.task.lastActivityAt)
+    return [...this.docs.values()].sort((a, b) => b.task.lastActivityAt - a.task.lastActivityAt || (a.task.id < b.task.id ? -1 : a.task.id > b.task.id ? 1 : 0))
   }
 
   deleteDocument(taskId: string): boolean {
