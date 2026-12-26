@@ -1,0 +1,161 @@
+// spec/cloud/services/google/drive.md, "Binary downloads enforce streaming Range bounds, preview size caps, and default-false owner-only abuse acknowledgement"; spec/cloud/services/google/drive.md, "Workspace exports admit only matching MIME pairs and enforce Google's strict 10 MiB export cap"
+import { assert, it } from "@effect/vitest"
+import {
+  DRIVE_MIME_TYPES,
+  base64DecodedByteLength,
+  classifyDriveError,
+  managedDriveClient,
+  previewKindForWire,
+  type ManagedDriveTransport,
+} from "../src/index.vibe"
+
+const story = {
+  downloads: 'spec/cloud/services/google/drive.md, "Binary downloads enforce streaming Range bounds, preview size caps, and default-false owner-only abuse acknowledgement"',
+  exportCap: 'spec/cloud/services/google/drive.md, "Workspace exports admit only matching MIME pairs and enforce Google\'s strict 10 MiB export cap"',
+}
+
+function fixture(answers: Readonly<Record<string, unknown>>) {
+  const calls: Array<{ readonly method: string; readonly path: string }> = []
+  const transport: ManagedDriveTransport = {
+    effect request(path, options) {
+      calls.push({ method: options.method ?? "GET", path })
+      const key = Object.keys(answers).find((prefix) => path.startsWith(prefix))
+      return key === undefined ? { ok: true } : answers[key]
+    },
+  }
+  return { calls, client: managedDriveClient(transport) }
+}
+
+const exportPayload = (overrides: Readonly<Record<string, unknown>> = {}) => ({
+  fileId: "file_1",
+  sourceMimeType: DRIVE_MIME_TYPES.doc,
+  mimeType: DRIVE_MIME_TYPES.pdf,
+  size: 5,
+  dataBase64: "JVBERi0=",
+  sha256: "a".repeat(64),
+  ...overrides,
+})
+
+const downloadPayload = (overrides: Readonly<Record<string, unknown>> = {}) => ({
+  fileId: "file_1",
+  mimeType: DRIVE_MIME_TYPES.pdf,
+  size: 5,
+  dataBase64: "JVBERi0=",
+  sha256: "a".repeat(64),
+  ...overrides,
+})
+
+const contentPayload = (overrides: Readonly<Record<string, unknown>> = {}) => ({
+  fileId: "file_1",
+  mimeType: DRIVE_MIME_TYPES.plainText,
+  size: 3,
+  totalBytes: 3,
+  rangeStart: 0,
+  rangeEnd: 2,
+  partial: false,
+  dataBase64: "AAAA",
+  sha256: "a".repeat(64),
+  ...overrides,
+})
+
+it.effect(`Drive payload byte counts are read from the base64 itself (${story.downloads})`, effect () => {
+  assert.equal(base64DecodedByteLength(""), 0)
+  assert.equal(base64DecodedByteLength("AAAA"), 3)
+  assert.equal(base64DecodedByteLength("JVBERi0="), 5)
+  assert.equal(base64DecodedByteLength("aGk="), 2)
+  assert.isNull(base64DecodedByteLength("!!!not-base64!!!"))
+  assert.isNull(base64DecodedByteLength("AAA"))
+  assert.equal(previewKindForWire("agent_text"), "PreviewAgentText")
+  assert.isUndefined(previewKindForWire("constructor"))
+  assert.isUndefined(previewKindForWire("bogus"))
+})
+
+it.effect(`Workspace export answers stay inside the 10 MiB cap and name their own bytes (${story.exportCap})`, effect () => {
+  const valid = fixture({ "/api/v1/eliza/google/drive/files/file_1/export": exportPayload() })
+  const exported = try valid.client.exportFile("file_1", DRIVE_MIME_TYPES.pdf, { sourceMimeType: DRIVE_MIME_TYPES.doc })
+  assert.equal(exported.size, 5)
+
+  const oversized = fixture({
+    "/api/v1/eliza/google/drive/files/file_1/export": exportPayload({ size: 10_485_762, dataBase64: "AAAA".repeat(3_495_254) }),
+    "/api/v1/eliza/google/drive/files/file_1/download": downloadPayload({ size: 10_485_762, dataBase64: "AAAA".repeat(3_495_254) }),
+  })
+  const tooLarge = try Effect.flip(oversized.client.exportFile("file_1", DRIVE_MIME_TYPES.pdf, { sourceMimeType: DRIVE_MIME_TYPES.doc }))
+  assert.equal(classifyDriveError(tooLarge), "export-too-large")
+  const fellBack = try oversized.client.exportWorkspaceWithFallback("file_1", DRIVE_MIME_TYPES.pdf, { sourceMimeType: DRIVE_MIME_TYPES.doc })
+  assert.equal(fellBack.size, 10_485_762)
+  assert.equal(oversized.calls.some((c) => c.path === "/api/v1/eliza/google/drive/files/file_1/download" && c.method === "POST"), true)
+
+  const lying = fixture({ "/api/v1/eliza/google/drive/files/file_1/export": exportPayload({ size: 5, dataBase64: "AAAA".repeat(3_495_254) }) })
+  const lyingError = try Effect.flip(lying.client.exportFile("file_1", DRIVE_MIME_TYPES.pdf))
+  assert.equal(classifyDriveError(lyingError), "export-too-large")
+
+  for (const bad of [
+    exportPayload({ size: -1 }),
+    exportPayload({ size: 5.5 }),
+    exportPayload({ size: 100 }),
+    exportPayload({ mimeType: DRIVE_MIME_TYPES.plainText }),
+    exportPayload({ sourceMimeType: DRIVE_MIME_TYPES.pdf }),
+    exportPayload({ dataBase64: "!!!not-base64!!!" }),
+  ]) {
+    const refused = fixture({ "/api/v1/eliza/google/drive/files/file_1/export": bad })
+    const error = try Effect.flip(refused.client.exportFile("file_1", DRIVE_MIME_TYPES.pdf))
+    assert.equal(error._tag, "DriveProtocolFailed")
+    assert.equal((error as { readonly reason: string }).reason, "invalid_export_payload")
+  }
+})
+
+it.effect(`Workspace download answers name their own bytes past the export cap (${story.exportCap})`, effect () => {
+  const valid = fixture({ "/api/v1/eliza/google/drive/files/file_1/download": downloadPayload({ size: 12_000_000, dataBase64: "AAAA".repeat(4_000_000) }) })
+  const downloaded = try valid.client.downloadWorkspaceFile("file_1", { mimeType: DRIVE_MIME_TYPES.pdf })
+  assert.equal(downloaded.size, 12_000_000)
+
+  const mismatch = fixture({ "/api/v1/eliza/google/drive/files/file_1/download": downloadPayload({ size: 12_000_000 }) })
+  const mismatchError = try Effect.flip(mismatch.client.downloadWorkspaceFile("file_1", { mimeType: DRIVE_MIME_TYPES.pdf }))
+  assert.equal(mismatchError._tag, "DriveProtocolFailed")
+  assert.equal((mismatchError as { readonly reason: string }).reason, "invalid_download_payload")
+
+  const wrongMime = fixture({ "/api/v1/eliza/google/drive/files/file_1/download": downloadPayload({ mimeType: DRIVE_MIME_TYPES.plainText }) })
+  const wrongMimeError = try Effect.flip(wrongMime.client.downloadWorkspaceFile("file_1", { mimeType: DRIVE_MIME_TYPES.pdf }))
+  assert.equal(wrongMimeError._tag, "DriveProtocolFailed")
+
+  const blank = fixture({})
+  const blankError = try Effect.flip(blank.client.downloadWorkspaceFile("file_1", { mimeType: "  " }))
+  assert.equal(blankError._tag, "DriveValidationFailed")
+  assert.equal(blank.calls.length, 0)
+})
+
+it.effect(`Binary content answers echo the asked window inside preview caps (${story.downloads})`, effect () => {
+  const full = fixture({ "/api/v1/eliza/google/drive/files/file_1/content": contentPayload() })
+  const whole = try full.client.getFileContent("file_1")
+  assert.equal(whole.size, 3)
+
+  const empty = fixture({ "/api/v1/eliza/google/drive/files/file_1/content": contentPayload({ size: 0, totalBytes: 0, rangeStart: 0, rangeEnd: 0, dataBase64: "" }) })
+  const none = try empty.client.getFileContent("file_1")
+  assert.equal(none.size, 0)
+
+  const ranged = fixture({ "/api/v1/eliza/google/drive/files/file_1/content": contentPayload({ size: 1024, totalBytes: 2048, rangeStart: 0, rangeEnd: 1023, partial: true, dataBase64: "AAAA".repeat(341) + "AA==" }) })
+  const window = try ranged.client.getFileContent("file_1", { rangeStart: 0, rangeEnd: 1023 })
+  assert.equal(window.size, 1024)
+
+  const agentOver = fixture({ "/api/v1/eliza/google/drive/files/file_1/content": contentPayload({ size: 65538, totalBytes: 200000, rangeStart: 0, rangeEnd: 65537, partial: true, dataBase64: "AAAA".repeat(21846) }) })
+  const agentError = try Effect.flip(agentOver.client.getFileContent("file_1", { rangeStart: 0, rangeEnd: 65537, previewKind: "agent_text" }))
+  assert.equal(agentError._tag, "DriveProtocolFailed")
+  assert.equal((agentError as { readonly reason: string }).reason, "invalid_content_payload")
+
+  const echoWrong = fixture({ "/api/v1/eliza/google/drive/files/file_1/content": contentPayload({ size: 1024, totalBytes: 2048, rangeStart: 100, rangeEnd: 1123, partial: true, dataBase64: "AAAA".repeat(341) + "AA==" }) })
+  const echoError = try Effect.flip(echoWrong.client.getFileContent("file_1", { rangeStart: 0, rangeEnd: 1023 }))
+  assert.equal(echoError._tag, "DriveProtocolFailed")
+
+  const partialLie = fixture({ "/api/v1/eliza/google/drive/files/file_1/content": contentPayload({ size: 1024, totalBytes: 2048, rangeStart: 0, rangeEnd: 1023, partial: false, dataBase64: "AAAA".repeat(341) + "AA==" }) })
+  const partialError = try Effect.flip(partialLie.client.getFileContent("file_1", { rangeStart: 0, rangeEnd: 1023 }))
+  assert.equal(partialError._tag, "DriveProtocolFailed")
+
+  const backwards = fixture({ "/api/v1/eliza/google/drive/files/file_1/content": contentPayload({ rangeStart: 5, rangeEnd: 2, totalBytes: 10, partial: true }) })
+  const backwardsError = try Effect.flip(backwards.client.getFileContent("file_1", { rangeStart: 5, rangeEnd: 9 }))
+  assert.equal(backwardsError._tag, "DriveProtocolFailed")
+
+  const unknownKind = fixture({})
+  const kindError = try Effect.flip(unknownKind.client.getFileContent("file_1", { previewKind: "bogus" }))
+  assert.equal(kindError._tag, "DriveValidationFailed")
+  assert.equal(unknownKind.calls.length, 0)
+})
