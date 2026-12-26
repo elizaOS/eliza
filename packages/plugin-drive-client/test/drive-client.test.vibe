@@ -131,6 +131,15 @@ it.effect(`Failure classifier maps every Drive transport error to an actionable 
   assert.equal(fromRetryAt.errorCode, "rate_limited")
   assert.equal(fromRetryAt.reason, "provider_rate_limited")
   assert.equal(fromRetryAt.retryAfterSeconds, 8)
+  assert.deepEqual(
+    extractCloudRefusalDetails({ error: " rate_limited\n", reason: " slow down ", retryAfterSeconds: 0.2 }, 100_000),
+    { errorCode: "rate_limited", reason: "slow down", retryAfterSeconds: 1 },
+  )
+  assert.deepEqual(
+    extractCloudRefusalDetails({ error: { code: 403, status: "PERMISSION_DENIED", message: " no access " } }, 100_000),
+    { errorCode: "PERMISSION_DENIED", reason: "no access" },
+  )
+  assert.equal(extractCloudRefusalDetails({ error: "rate_limited", retryAt: "1970-01-01T00:01:47.500Z" }, 100_000).retryAfterSeconds, 8)
 })
 
 it.effect(`Drive ID validation, single query escaper, export pairs, SSRF checks, and upload alignment enforce spec bounds (${story.validation})`, effect () => {

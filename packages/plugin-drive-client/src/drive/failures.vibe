@@ -113,13 +113,20 @@ export function driveBackoffDelayMs(httpStatus: number, attempt: number, idempot
 export function extractCloudRefusalDetails(body: unknown, nowMs = Date.now()): { readonly errorCode: string; readonly reason: string; readonly retryAfterSeconds?: number } {
   if (typeof body !== "object" || body === null) return { errorCode: "", reason: "" }
   const record = body as Readonly<Record<string, unknown>>
-  const rawError = typeof record.error === "string" ? record.error : typeof record.code === "string" ? record.code : ""
-  const rawReason = typeof record.reason === "string" ? record.reason : ""
+  const nested = typeof record.error === "object" && record.error !== null && !Array.isArray(record.error)
+    ? record.error as Readonly<Record<string, unknown>>
+    : undefined
+  const textOf = (value: unknown): string => typeof value === "string" ? value.trim() : typeof value === "number" && Number.isFinite(value) ? String(value) : ""
+  const rawError = textOf(record.error) || textOf(nested?.status) || textOf(nested?.code) || textOf(record.code)
+  const rawReason = textOf(record.reason) || textOf(nested?.reason) || textOf(nested?.message)
   let retryAfter: number | undefined
   if (typeof record.retryAfterSeconds === "number" && Number.isFinite(record.retryAfterSeconds) && record.retryAfterSeconds >= 0) {
-    retryAfter = record.retryAfterSeconds
-  } else if (typeof record.retryAt === "number" && Number.isFinite(record.retryAt)) {
+    retryAfter = Math.ceil(record.retryAfterSeconds)
+  } else if (typeof record.retryAt === "number" && Number.isFinite(record.retryAt) && Number.isFinite(nowMs)) {
     retryAfter = Math.max(0, Math.ceil((record.retryAt - nowMs) / 1000))
+  } else if (typeof record.retryAt === "string" && Number.isFinite(nowMs)) {
+    const retryAtMs = Date.parse(record.retryAt.trim())
+    if (Number.isFinite(retryAtMs)) retryAfter = Math.max(0, Math.ceil((retryAtMs - nowMs) / 1000))
   }
   return {
     errorCode: rawError,
