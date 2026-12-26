@@ -43,6 +43,16 @@ export error CollectorRefused { reason: string }
 
 export const activityCollectorMachine = machine
 
+// Display text: C0/C1 controls and invisible format characters strip,
+// but ZWNJ/ZWJ and variation selectors are meaningful in a title and stay.
+function cleanedWindowTitle(observation: ActivityObservation): ActivityObservation {
+  if (observation.event === "hid_idle" || observation.windowTitle === undefined) return observation
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const windowTitle = observation.windowTitle.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+  const { windowTitle: _held, ...fields } = observation
+  return windowTitle === "" ? fields : { ...fields, windowTitle }
+}
+
 function collectorLine(observation: ActivityObservation): CollectorLine {
   if (!Number.isFinite(observation.ts)) return { tag: "MalformedLine" }
   const rounded = Math.floor(observation.ts)
@@ -122,7 +132,7 @@ export effect function parseCollectorLine(line: string, generation: number) {
     mayPublishCollectorLine(current, generation, { tag: "MalformedLine" })
     return Option.none<ActivityObservation>()
   }
-  const value = decoded.value
+  const value = cleanedWindowTitle(decoded.value)
   return mayPublishCollectorLine(current, generation, collectorLine(value))
     ? Option.some(value)
     : Option.none<ActivityObservation>()
@@ -154,7 +164,7 @@ export effect function* observeActivity(
     for try (const line of Stream.splitLines(Stream.decodeText(child.stdout))) {
       const decoded = Schema.decodeUnknownOption(CollectorEvent)(line)
       if (Option.isNone(decoded)) continue
-      const value = decoded.value
+      const value = cleanedWindowTitle(decoded.value)
       if (mayPublishCollectorLine(state, generation, collectorLine(value))) yield value
     }
     const exitCode: number = try child.exitCode
