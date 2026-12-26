@@ -119,17 +119,59 @@ export function isCodingWebSearchEnabled(runtime?: IAgentRuntime): boolean {
   return webSearchDisabledBy(runtime) === undefined
 }
 
+function decodeUrlForSecretScan(href: string): string {
+  try {
+    return decodeURIComponent(href.replace(/%(?![0-9a-fA-F]{2})/g, "%25"))
+  } catch {
+    return href.replace(/%([0-9a-fA-F]{2})/g, (match, hex: string) => {
+      const code = Number.parseInt(hex, 16)
+      return code < 0x80 ? String.fromCharCode(code) : match
+    })
+  }
+}
+
+function hasSensitiveParam(raw: string, separators: RegExp, requireValue: boolean): boolean {
+  for (const part of raw.split(separators)) {
+    const eq = part.indexOf("=")
+    if (requireValue && eq === -1) continue
+    const rawKey = eq === -1 ? part : part.slice(0, eq)
+    let key = rawKey
+    try {
+      key = decodeURIComponent(rawKey.replace(/\+/g, " "))
+    } catch {
+      // Keep the raw key; separator stripping below still reads its spelling.
+    }
+    const normalized = key.normalize("NFKC").toLowerCase().replace(/[^a-z0-9]/g, "")
+    if (SENSITIVE_QUERY_KEYS.has(normalized)) return true
+  }
+  return false
+}
+
+function hasSensitivePathSegment(pathname: string): boolean {
+  return pathname.split("/").some((segment) => {
+    let decoded = segment
+    try {
+      decoded = decodeURIComponent(segment)
+    } catch {
+      decoded = segment
+    }
+    return decoded.split("/").some((part) => hasSensitiveParam(part, /[&;]/, true))
+  })
+}
+
 function validatePublicUrl(rawUrl: string, killSwitchOff: boolean, isRedirectDowngrade = false): { readonly ok: true; readonly url: URL } | { readonly ok: false; readonly message: string } {
   let parsed: URL
-  let containsCredentials: boolean
   try {
     parsed = new URL(rawUrl)
-    containsCredentials = detectSecrets(decodeURIComponent(parsed.href)).length > 0
   } catch {
     return { ok: false, message: "invalid URL" }
   }
-  const hasSensitiveQuery = [...parsed.searchParams.keys()].some((key) =>
-    SENSITIVE_QUERY_KEYS.has(key.toLowerCase().replace(/[-_]/g, "")))
+  const containsCredentials = detectSecrets(decodeUrlForSecretScan(parsed.href)).length > 0
+  const hasSensitiveQuery =
+    hasSensitiveParam(parsed.search.slice(1), /[&;]/, false) ||
+    hasSensitiveParam(parsed.hash.slice(1), /[&;?]/, true) ||
+    hasSensitivePathSegment(parsed.pathname) ||
+    parsed.pathname.split(";").slice(1).some((matrix) => hasSensitiveParam(matrix, /[&]/, true))
   const privateOrBlocked = isBlockedHostname(parsed.hostname) || isPrivateIpAddress(parsed.hostname)
   const admitted = mayFetchPublicWeb({
     killSwitchOff,
@@ -267,7 +309,7 @@ async function fetchPage(reader: WebFetchReader | undefined, page: Omit<WebFetch
   if (!page.url) return failureToActionResult({ reason: "missing_param", message: "url is required" })
   const checked = validatePublicUrl(page.url, false)
   if (!checked.ok) return failureToActionResult({ reason: "path_blocked", message: checked.message })
-  const decoded = decodeURIComponent(checked.url.href)
+  const decoded = decodeUrlForSecretScan(checked.url.href)
   if (runtime.redactSecrets(decoded) !== decoded) return failureToActionResult({ reason: "path_blocked", message: "URL contains a detected secret" })
 
   let fetched: HttpFetchOutcome
