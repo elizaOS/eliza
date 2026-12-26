@@ -236,7 +236,24 @@ function installsPackages(command: string): boolean {
   return (tool === "npm" && ["ci", "install", "i"].includes(args[0] ?? "")) || (tool === "yarn" && (args.length === 0 || args[0] === "install"));
 }
 
-const isInstall = (argv: readonly string[]) => /^(?:pnpm|npm|yarn)$/.test(argv[0] ?? "") && ["install", "i", "add", "remove", "rm", "update", "up"].includes(argv[1] ?? "");
+/** The first positional argument past a tool's own options; `--prefix tools` and `--prefix=tools` alike name no subcommand. */
+const positionalOf = (args: readonly string[]): string | null => {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === "--prefix" || arg === "--cwd" || arg === "-C" || arg === "--dir") i++;
+    else if (!arg.startsWith("-")) return arg;
+  }
+  return null;
+};
+
+/** Whether `argv` only installs packages, however its tool's options are spelled before the subcommand; a bare `yarn` installs. */
+export function isInstall(argv: readonly string[]): boolean {
+  const tool = argv[0] ?? "";
+  if (tool === "pnpm") return ["install", "i", "add", "remove", "rm", "update", "up"].includes(pnpmSubcommand(argv.slice(1)).name ?? "");
+  if (tool !== "npm" && tool !== "yarn") return false;
+  const name = positionalOf(argv.slice(1));
+  return name === null ? tool === "yarn" : ["install", "i", "ci", "add", "remove", "rm", "update", "up"].includes(name);
+}
 
 export type PreparePhase = "setup" | "provision" | "start";
 /** The command list that stopped a run before its command, and its exit code. */
