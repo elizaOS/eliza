@@ -265,4 +265,40 @@ describe("Goals directory views and check-in history (spec/goals/index.md, \"Sto
       assert.strictEqual(overview.data?.total, 0)
     })
   })
+
+  it.effect("Refuses goal routes once one plugin instance serves two runtimes (spec/goals/index.md, \"Only the owner's goals are returned in the selected status group\")", () => effect {
+    const runtimeA = try Effect.try(() => makeRuntime(ownerId))
+    const runtimeB = try Effect.try(() => makeRuntime(otherId))
+    const plugin = createGoalsPlugin()
+    const listRoute = plugin.routes.find((route) => route.path === "/api/goals")
+    const importRoute = plugin.routes.find((route) => route.path === "/api/goals/import")
+    if (plugin.init !== undefined) try tryPromise(() => Promise.resolve(plugin.init!({}, runtimeA)))
+    const imported = try tryPromise(() => importRoute!.handler({
+      parameters: new Map(),
+      query: new Map(),
+      body: { goalId: "goal-a", title: "Owner A goal" },
+    }))
+    const listedA = try tryPromise(() => listRoute!.handler({ parameters: new Map(), query: new Map(), body: undefined }))
+    // Re-initializing the same runtime stays usable.
+    if (plugin.init !== undefined) try tryPromise(() => Promise.resolve(plugin.init!({}, runtimeA)))
+    const listedAgain = try tryPromise(() => listRoute!.handler({ parameters: new Map(), query: new Map(), body: undefined }))
+    // A second runtime on the same instance: routes must refuse rather
+    // than answer with (or write into) the second owner's directory.
+    if (plugin.init !== undefined) try tryPromise(() => Promise.resolve(plugin.init!({}, runtimeB)))
+    const listedAfterB = try tryPromise(() => listRoute!.handler({ parameters: new Map(), query: new Map(), body: undefined }))
+    const importedAfterB = try tryPromise(() => importRoute!.handler({
+      parameters: new Map(),
+      query: new Map(),
+      body: { goalId: "goal-b", title: "Must not land in B" },
+    }))
+    const rowsB = try tryPromise(() => runtimeB.getCache("goals:directory:" + otherId + ":rows"))
+    try Effect.try(() => {
+      assert.strictEqual(imported.status, 201)
+      assert.strictEqual(listedA.status, 200)
+      assert.strictEqual(listedAgain.status, 200)
+      assert.strictEqual(listedAfterB.status, 503)
+      assert.strictEqual(importedAfterB.status, 503)
+      assert.strictEqual(rowsB, undefined)
+    })
+  })
 })
