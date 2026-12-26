@@ -113,6 +113,8 @@ export effect function applyGroundedActionReply(
     if (settled.userFacingText !== undefined) {
       settled.userFacingText = reply.text
     }
+    delete settled.verifiedUserFacing
+    delete settled.userFacingEffectReceiptIds
     delete settled.replyFailure
     return settled
   }
