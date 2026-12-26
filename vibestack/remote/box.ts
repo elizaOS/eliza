@@ -1056,7 +1056,13 @@ function readAccounting(prefix: string): ScopeMemory {
 }
 
 /** Where systemd records the users whose manager outlives their sessions. */
-const LINGER_DIR = process.env.VS_LINGER_DIR ?? "/var/lib/systemd/linger";
+/** A directory an env setting names, or the fallback: blank, relative, or padded values name no such place. */
+export function envDir(value: string | undefined, fallback: string): string {
+  const trimmed = value?.trim();
+  return trimmed && path.isAbsolute(trimmed) ? trimmed : fallback;
+}
+export const lingerDir = (): string => envDir(process.env.VS_LINGER_DIR, "/var/lib/systemd/linger");
+export const runtimeDir = (uid: number): string => envDir(process.env.XDG_RUNTIME_DIR, `/run/user/${uid}`);
 
 /**
  * Why this box can run nothing now, or null. A boat sandbox that was stopped keeps answering ssh for
@@ -1083,8 +1089,8 @@ function shuttingDown(): string | null {
   try { state = String((JSON.parse(stdout) as { sandbox?: { state?: unknown } }).sandbox?.state ?? ""); } catch { /* boat could not say: believe the box */ }
   if (state && !BOAT_ON.test(state)) return `the box is shutting down: boat reports it ${state}`;
   const user = os.userInfo();
-  if (!fs.existsSync(path.join(LINGER_DIR, user.username))) return null;
-  const runtime = process.env.XDG_RUNTIME_DIR || `/run/user/${user.uid}`;
+  if (!fs.existsSync(path.join(lingerDir(), user.username))) return null;
+  const runtime = runtimeDir(user.uid);
   return fs.existsSync(path.join(runtime, "systemd", "private")) || fs.existsSync(path.join(runtime, "bus")) ? null : "the box is shutting down: its user services are gone";
 }
 
@@ -1130,7 +1136,7 @@ function canScope(): boolean {
       if (Date.now() - Number(/^0:(\d+)$/.exec(cached)?.[1] ?? 0) < SCOPE_RETRY_MS) return (scopes = false);
     } catch { /* probe below */ }
   }
-  const lingers = fs.existsSync(path.join(LINGER_DIR, os.userInfo().username));
+  const lingers = fs.existsSync(path.join(lingerDir(), os.userInfo().username));
   scopes = lingers && spawnSync("systemd-run", ["--user", "--scope", "--quiet", "--collect", "-p", "MemoryMax=64M", "--", "true"], { stdio: "ignore", timeout: 10_000 }).status === 0;
   // A lingering user whose scope failed may be on a box that is shutting down, or whose manager is not up yet: probe again in a while.
   if (cacheFile) {
