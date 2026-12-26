@@ -1,0 +1,27 @@
+// spec/form/index.md, "Composite controls normalize nested field paths and require an acyclic dependency graph"
+import { assert, it } from "@effect/vitest"
+import { evaluateFormVisibility, resolveFormDefinition } from "../src/index.vibe"
+
+it.effect("keeps a field in its declared place once its dependencies are met (spec/form/index.md, \"Composite controls normalize nested field paths and require an acyclic dependency graph\")", () => effect {
+  const resolved = try resolveFormDefinition({
+    formId: "declared-order",
+    controls: [
+      { name: "summary", dependsOn: ["name"] },
+      { name: "name", required: true },
+      { name: "notes" },
+      { name: "appendix", dependsOn: ["summary"] },
+    ],
+  })
+  try Effect.try(() => {
+    assert.deepStrictEqual(resolved.order, ["name", "summary", "notes", "appendix"])
+    assert.deepStrictEqual(resolved.ranks, { name: 0, summary: 1, notes: 2, appendix: 3 })
+  })
+
+  const visibility = evaluateFormVisibility(resolved, [
+    { question: "name", answerText: "Ada", certainty: "ConfirmedAnswer" },
+  ])
+  try Effect.try(() => assert.deepStrictEqual(visibility, {
+    visible: ["name", "summary", "notes"],
+    required: ["name"],
+  }))
+})

@@ -182,6 +182,7 @@ export effect function resolveFormDefinition(input: FormDefinitionInput): Resolv
       inDegree.set(field.path, (inDegree.get(field.path) ?? 0) + 1)
     }
   }
+  const declarationRank = new Map<string, number>(fields.map((field, index) => [field.path, index] as const))
   const queue: string[] = []
   for (const field of fields) {
     if ((inDegree.get(field.path) ?? 0) === 0) queue.push(field.path)
@@ -194,7 +195,11 @@ export effect function resolveFormDefinition(input: FormDefinitionInput): Resolv
     for (const next of dependents.get(current) ?? []) {
       const remaining = (inDegree.get(next) ?? 0) - 1
       inDegree.set(next, remaining)
-      if (remaining === 0) queue.push(next)
+      if (remaining === 0) {
+        const at = queue.findIndex((path) => (declarationRank.get(path) ?? 0) > (declarationRank.get(next) ?? 0))
+        if (at === -1) queue.push(next)
+        else queue.splice(at, 0, next)
+      }
     }
   }
   if (order.length !== fields.length) {
