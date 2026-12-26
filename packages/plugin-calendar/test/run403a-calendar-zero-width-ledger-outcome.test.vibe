@@ -1,0 +1,19 @@
+import { assert, describe, it } from "@effect/vitest"
+import { ledgerOutcome } from "../src/plugin/host.vibe"
+
+describe("calendar zero-width ledger outcome", () => {
+  it.effect("reports the ledger outcome its zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(ledgerOutcome({
+        kind: "suc\u200b\u2066\u2069\u206a\ufe0fceeded",
+        receipt: { operation: "cancel_\u200bevent" },
+      } as never).text, "The event was deleted.")
+      assert.strictEqual(ledgerOutcome({
+        kind: "blo\u200bcked", reason: "in_\u2066flight\u2069",
+      } as never).failure?.code, "CALENDAR_MUTATION_IN_FLIGHT")
+      const unknown = ledgerOutcome({ kind: "\u2066\u200b" } as never)
+      assert.strictEqual(unknown.result, "ChangeUnconfirmed")
+      assert.strictEqual(unknown.failure?.code, "CALENDAR_MUTATION_OUTCOME_UNKNOWN")
+    })
+  })
+})
