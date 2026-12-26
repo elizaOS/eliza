@@ -128,7 +128,7 @@ export function dirsUnder(root: string, depth: number, enters: (name: string) =>
   const out: string[] = [];
   const walk = (rel: string, left: number) => {
     out.push(rel);
-    if (left === 0) return;
+    if (left <= 0) return;
     let entries: fs.Dirent[];
     try { entries = fs.readdirSync(path.join(root, rel), { withFileTypes: true }); } catch { return; }
     for (const entry of entries) {
