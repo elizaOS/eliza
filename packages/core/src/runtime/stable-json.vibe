@@ -26,7 +26,23 @@ module stable {
     }
     seen.add(value as object)
 
+    for (const symbolKey of Object.getOwnPropertySymbols(value as object)) {
+      if (Object.getOwnPropertyDescriptor(value as object, symbolKey)?.enumerable) {
+        throw new UnstableJsonFault("Cannot stable stringify symbol-keyed properties as JSON")
+      }
+    }
+
     if (Array.isArray(value)) {
+      for (const key of Object.keys(value)) {
+        const index = /^(0|[1-9]\d*)$/.test(key) ? Number(key) : -1
+        if (index < 0 || index >= value.length) {
+          throw new UnstableJsonFault("Cannot stable stringify named array properties as JSON")
+        }
+        const descriptor = Object.getOwnPropertyDescriptor(value, key)
+        if (descriptor && !("value" in descriptor)) {
+          throw new UnstableJsonFault("Cannot stable stringify accessor properties as JSON")
+        }
+      }
       const serialized = `[${
         Array.from(value, (item) => {
           const serialized = stableStringifyValue(item, seen)
@@ -41,7 +57,11 @@ module stable {
     const keys = Object.keys(record).sort((left, right) => left < right ? -1 : left > right ? 1 : 0)
     let serialized = ""
     for (const key of keys) {
-      const entry = stableStringifyValue(record[key], seen)
+      const descriptor = Object.getOwnPropertyDescriptor(record, key)
+      if (descriptor && !("value" in descriptor)) {
+        throw new UnstableJsonFault("Cannot stable stringify accessor properties as JSON")
+      }
+      const entry = stableStringifyValue(descriptor?.value, seen)
       if (entry === "") continue
       serialized += `${serialized ? "," : ""}${JSON.stringify(key)}:${entry}`
     }
