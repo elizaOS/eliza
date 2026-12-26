@@ -15,6 +15,12 @@ function isValidPort(raw: string): boolean {
 
 function urlHostname(raw: string): string | null {
   if (raw.includes("\\")) return null
+  const authority = raw.slice(raw.indexOf("://") + 3).split(/[/?#]/, 1)[0] ?? ""
+  const hostPort = authority.slice(authority.lastIndexOf("@") + 1)
+  const port = hostPort.startsWith("[")
+    ? /^\[[^\]]*\](?::(.*))?$/.exec(hostPort)?.[1]
+    : /^[^:]*(?::(.*))?$/.exec(hostPort)?.[1]
+  if (port !== undefined && !isValidPort(port)) return null
   try {
     const parsed = new URL(raw)
     if (
