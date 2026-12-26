@@ -50,6 +50,10 @@ function toSpecGrant(access: ReturnType<typeof accessOf>): LocationGrant {
 }
 
 function toSpecFix(coords: LocationResult["coords"], fromCache: boolean) {
+  if (typeof coords.latitude !== "number" || typeof coords.longitude !== "number" ||
+      typeof coords.accuracy !== "number" || typeof coords.timestamp !== "number") {
+    return { latitudeMillionths: NaN, longitudeMillionths: NaN, accuracyMm: NaN, measuredAtMs: NaN, fromCache }
+  }
   return {
     latitudeMillionths: Math.round(coords.latitude * 1000000),
     longitudeMillionths: Math.round(coords.longitude * 1000000),
