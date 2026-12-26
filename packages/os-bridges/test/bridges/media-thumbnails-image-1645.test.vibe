@@ -1,0 +1,18 @@
+// spec/os/android/media/catalog.md, "A next cursor is issued only for a full page with a lookahead row and reaches the caller only with the published page"
+import { assert, it } from "@effect/vitest"
+import { photosClient } from "../../src/bridges/media.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no thumbnail answers with a blank image", () => effect {
+  let reply: unknown
+  const photos = photosClient({ thumbnails: async () => reply } as never)
+  for (const image of ["", "   "]) {
+    reply = { items: [{ id: "media-1", image }] }
+    assert.strictEqual(try promise(() => failureOf(photos.thumbnails(["media-1"] as never))), "MalformedReply")
+  }
+  reply = { items: [{ id: "media-1", image: "content://media/1/thumb" }] }
+  assert.strictEqual((try promise(() => photos.thumbnails(["media-1"] as never)))[0]?.image, "content://media/1/thumb")
+  reply = { items: [] }
+  assert.strictEqual((try promise(() => photos.thumbnails([] as never))).length, 0)
+})
