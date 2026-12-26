@@ -31,7 +31,7 @@ module browser {
 }
 import { assert, it } from "@effect/vitest"
 import { FilesVolume } from "../src/storage/volume.vibe"
-import { deletePlan, indexedLibrary, LibraryFailed, LibraryStore, type LibraryRow } from "../src/storage/library.vibe"
+import { deletePlan, indexedLibrary, insertPlan, LibraryFailed, LibraryStore, type LibraryRow } from "../src/storage/library.vibe"
 import { importLibraryFile, libraryVolume, librarySelections } from "../src/storage/library-volume.vibe"
 import { importLibraryFolder, saveWorkflowAttachment, workflowFiles } from "../src/storage/library-workflow.vibe"
 import { recognizeLocalText, type OcrProgress } from "../src/documents/local-ocr.vibe"
@@ -281,4 +281,14 @@ it.effect('Refuse an image before it can exhaust the device (spec/files/images.m
   assert.isFalse(pageSetAdmitted(Array.from({ length: 21 }, () => ({ type: "image/png", size: 10 }))))
   assert.deepEqual(fittedSize(4096, 2048), { width: 2048, height: 1024 })
   assert.deepEqual(fittedSize(40, 20), { width: 40, height: 20 })
+})
+
+it.effect('Insert a library file only under an identity no row holds (spec/files/library.md, "A change commits only at the revision it expected, never takes a name in use, and never puts a folder inside itself")', effect () => {
+  const existing: LibraryRow = { id: "file-1", parentId: "root", name: "memo.txt", mimeType: "text/plain", directory: false, size: 4, revision: "r1", createdAt: 1, modifiedAt: 1 }
+  const retry = insertPlan({ id: "file-1", parentId: "root", name: "renamed.txt", mimeType: "text/plain", directory: false, size: 4 }, 2)([existing])
+  assert.equal(retry, "LibraryStale")
+  const root = insertPlan({ id: "root", parentId: "root", name: "root.txt", mimeType: "text/plain", directory: false, size: 4 }, 2)([existing])
+  assert.equal(root, "LibraryStale")
+  const fresh = insertPlan({ id: "file-2", parentId: "root", name: "new.txt", mimeType: "text/plain", directory: false, size: 4 }, 2)([existing])
+  assert.equal(typeof fresh === "string" ? fresh : fresh.put[0]?.name, "new.txt")
 })

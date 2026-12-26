@@ -140,6 +140,7 @@ const nameUsed = (rows: readonly LibraryRow[], folderId: string, name: string, e
 
 export function insertPlan(entry: Omit<LibraryRow, "revision" | "createdAt" | "modifiedAt">, now: number) {
   return (rows: readonly LibraryRow[]): LibraryPlan | LibraryAnswer => {
+    if (entry.id === LIBRARY_ROOT || rows.some((row) => row.id === entry.id)) return "LibraryStale"
     const answer = libraryAnswer({ present: true, revisionMatches: true, nameTaken: nameUsed(rows, entry.parentId, entry.name),
       intoItself: false, destinationIsFolder: isFolder(rows, entry.parentId) })
     return answer !== "LibraryApplied" ? answer : { put: [{ ...entry, revision: newRevision(), createdAt: now, modifiedAt: now }], remove: [] }
