@@ -7,6 +7,11 @@ import type { UUID } from "./types/primitives.vibe"
 import type { IAgentRuntime } from "./types/runtime.vibe"
 import { stringToUuid } from "./utils/string-to-uuid.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function entitySourceText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
 effect function resolveTrustedComponentSourceIds(
   runtime: IAgentRuntime,
   world: World | null,
@@ -18,7 +23,7 @@ effect function resolveTrustedComponentSourceIds(
   const sourceIds = new Set<string>()
   for (const component of components) {
     if (component.sourceEntityId) {
-      sourceIds.add(component.sourceEntityId)
+      sourceIds.add(entitySourceText(component.sourceEntityId))
     }
   }
   if (sourceIds.size === 0) return trusted
@@ -39,6 +44,7 @@ effect function trustIfAdmin(
   sourceEntityId: string,
   trusted: Set<string>,
 ) {
+  sourceEntityId = entitySourceText(sourceEntityId)
   const role = try resolveEntityRole(runtime, world, metadata, sourceEntityId)
   if (isAdminRank(role)) {
     trusted.add(sourceEntityId)
@@ -53,16 +59,19 @@ function visibleComponents(
   agentId: UUID,
   trustedSourceIds: Set<string>,
 ): NonNullable<Entity["components"]> {
+  const plainTrusted = new Set([...trustedSourceIds].map((id) => entitySourceText(id)))
+  const message = entitySourceText(messageEntityId)
+  const agent = entitySourceText(agentId)
+  const own = entity.id ? entitySourceText(entity.id) : ""
+  // Only the compared source ids are canonicalised; component payloads are
+  // returned exactly as stored. An id that cleans to empty matches nothing.
   return (entity.components ?? []).filter((component) => {
-    if (component.sourceEntityId === messageEntityId) return true
-    if (entity.id && component.sourceEntityId === entity.id) return true
-    if (
-      component.sourceEntityId
-      && trustedSourceIds.has(component.sourceEntityId)
-    ) {
-      return true
-    }
-    if (component.sourceEntityId === agentId) return true
+    const source = component.sourceEntityId === undefined ? "" : entitySourceText(component.sourceEntityId)
+    if (!source) return false
+    if (message && source === message) return true
+    if (own && source === own) return true
+    if (plainTrusted.has(source)) return true
+    if (agent && source === agent) return true
     return false
   })
 }
@@ -73,6 +82,7 @@ effect function withVisibleComponents(
   entity: Entity,
   messageEntityId: UUID,
 ) {
+  messageEntityId = entitySourceText(messageEntityId) as UUID
   if (!entity.components) {
     return { ...entity }
   }
@@ -98,10 +108,12 @@ export effect function createUniqueUuid(
   runtime: IAgentRuntime,
   baseUserId: UUID | string,
 ) {
-  if (baseUserId === runtime.agentId) {
+  // Identity derivation keeps exact-string semantics: ids differing only
+  // by invisible characters are distinct principals, never merged here.
+  if (String(baseUserId) === runtime.agentId) {
     return runtime.agentId
   }
-  return try stringToUuid(`${baseUserId}:${runtime.agentId}`)
+  return try stringToUuid(`${String(baseUserId)}:${runtime.agentId}`)
 }
 
 export const createUniqueUuidOrThrow = thrown(failingAs(TypeError, createUniqueUuid))
