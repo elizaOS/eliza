@@ -337,18 +337,28 @@ module node {
 
   function cosineSimilarity(left: readonly number[], right: readonly number[]): number {
     if (left.length === 0 || left.length !== right.length) return -1
+    let scaleLeft = 0
+    let scaleRight = 0
+    for (let i = 0; i < left.length; i += 1) {
+      if (!Number.isFinite(left[i]) || !Number.isFinite(right[i])) return -1
+      scaleLeft = Math.max(scaleLeft, Math.abs(left[i]))
+      scaleRight = Math.max(scaleRight, Math.abs(right[i]))
+    }
+    if (scaleLeft === 0 || scaleRight === 0) return -1
     let dot = 0
     let normLeft = 0
     let normRight = 0
     for (let i = 0; i < left.length; i += 1) {
-      const a = left[i]
-      const b = right[i]
+      const a = left[i] / scaleLeft
+      const b = right[i] / scaleRight
       dot += a * b
       normLeft += a * a
       normRight += b * b
     }
     const denom = Math.sqrt(normLeft) * Math.sqrt(normRight)
-    return denom === 0 ? -1 : dot / denom
+    if (denom === 0) return -1
+    const cosine = dot / denom
+    return Number.isFinite(cosine) ? Math.max(-1, Math.min(1, cosine)) : -1
   }
 
   function levenshtein(left: string, right: string): number {
@@ -1384,11 +1394,17 @@ module node {
     }
 
     async getCachedEmbeddings(params: Parameters<IDatabaseAdapter["getCachedEmbeddings"]>[0]) {
-      const res = await this.requireOpen().query<ScopedDataRow<Memory> & { embedding: number[] }>(
-        "SELECT tenant_id, agent_id, data, embedding FROM eliza_memories WHERE tenant_id = $1 AND agent_id = $2 AND table_name = $3 AND embedding IS NOT NULL",
+      if (!Number.isFinite(params.query_threshold) || params.query_threshold < 0) {
+        throw new ElizaError("Cached embedding threshold must be a finite non-negative number", { code: "SQL_INVALID_THRESHOLD" })
+      }
+      if (!Number.isSafeInteger(params.query_match_count) || params.query_match_count < 0) {
+        throw new ElizaError("Cached embedding match count must be a non-negative integer", { code: "SQL_INVALID_MATCH_COUNT" })
+      }
+      const res = await this.requireOpen().query<ScopedDataRow<Memory> & { id: UUID; embedding: number[] }>(
+        "SELECT tenant_id, agent_id, id, data, embedding FROM eliza_memories WHERE tenant_id = $1 AND agent_id = $2 AND table_name = $3 AND embedding IS NOT NULL",
         [this.actor.tenantId, this.actor.agentId, params.query_table_name],
       )
-      const results: Array<{ embedding: number[]; levenshtein_score: number }> = []
+      const results: Array<{ id: UUID; embedding: number[]; levenshtein_score: number }> = []
       for (const row of res.rows) {
         if (!sqlScopeAllows(this.actor, { rowTenant: row.tenant_id, rowAgent: row.agent_id })) continue
         const fieldObj = Reflect.get(row.data, params.query_field_name)
@@ -1396,10 +1412,13 @@ module node {
         if (typeof value !== "string") continue
         const distance = levenshtein(params.query_input, value)
         if (distance <= params.query_threshold) {
-          results.push({ embedding: row.embedding, levenshtein_score: distance })
+          results.push({ id: row.id, embedding: row.embedding, levenshtein_score: distance })
         }
       }
-      return results.sort((a, b) => a.levenshtein_score - b.levenshtein_score).slice(0, params.query_match_count)
+      return results
+        .sort((a, b) => (a.levenshtein_score - b.levenshtein_score) || a.id.localeCompare(b.id))
+        .slice(0, params.query_match_count)
+        .map(({ embedding, levenshtein_score }) => ({ embedding, levenshtein_score }))
     }
 
     async deleteMemories(memoryIds: UUID[]): Promise<void> {
