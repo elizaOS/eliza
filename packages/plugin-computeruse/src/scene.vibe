@@ -280,6 +280,11 @@ export interface ScreenStateStoreOptions {
   readonly maxImages?: number
 }
 
+export function boundedSceneWindowBound(value: number | undefined, fallback: number, min: number, cap: number = Number.POSITIVE_INFINITY): number {
+  const requested = value === undefined || Number.isNaN(value) ? fallback : value
+  return Math.max(min, Math.min(cap, requested))
+}
+
 export class ScreenStateStore {
   private readonly threshold: number
   private readonly freshnessMs: number
@@ -289,8 +294,8 @@ export class ScreenStateStore {
   constructor(options: ScreenStateStoreOptions = {}) {
     this.threshold = options.hammingThreshold ?? SCREEN_STATE_HAMMING_THRESHOLD
     this.freshnessMs = options.freshnessMs ?? SCREEN_STATE_DEFAULT_FRESHNESS_MS
-    const maxEntries = Math.max(1, options.maxEntries ?? initialObservationWindow.maxEntries)
-    const maxImages = Math.max(0, Math.min(maxEntries, options.maxImages ?? initialObservationWindow.maxImages))
+    const maxEntries = boundedSceneWindowBound(options.maxEntries, initialObservationWindow.maxEntries, 1)
+    const maxImages = boundedSceneWindowBound(options.maxImages, initialObservationWindow.maxImages, 0, maxEntries)
     this.windowState = { ...initialObservationWindow, maxEntries, maxImages }
   }
 
