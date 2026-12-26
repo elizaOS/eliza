@@ -968,7 +968,7 @@ function processes(): Map<number, ProcessInfo> {
       const stat = fs.readFileSync(`/proc/${name}/stat`, "utf8");
       const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
       const cpu = Number(fields[11]) + Number(fields[12]) + Number(fields[13]) + Number(fields[14]);
-      out.set(Number(name), { ppid: Number(fields[1]), pgrp: Number(fields[2]), sid: Number(fields[3]), rss: Number(fields[21]) * PAGE, cpu });
+      out.set(Number(name), { ppid: Number(fields[1]), pgrp: Number(fields[2]), sid: Number(fields[3]), rss: procRssBytes(stat), cpu });
     } catch { /* exited */ }
   }
   return out;
@@ -1000,11 +1000,16 @@ function listeningPorts(pids: readonly number[]): Set<number> {
   return ports;
 }
 
+/** Pure. The resident bytes a `/proc/<pid>/stat` line names; 0 where it names none a process can hold. */
+export function procRssBytes(stat: string, page = PAGE): number {
+  const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+  const bytes = Number(fields[21]) * page;
+  return Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
+}
+
 function readProcRss(pid: number): number {
   try {
-    const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
-    const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-    return Number(fields[21]) * PAGE || 0;
+    return procRssBytes(fs.readFileSync(`/proc/${pid}/stat`, "utf8"));
   } catch { return 0; }
 }
 
