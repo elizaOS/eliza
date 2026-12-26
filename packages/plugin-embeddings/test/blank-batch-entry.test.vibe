@@ -1,0 +1,41 @@
+// spec/embeddings/index.md, "Story: Embed every input in the configured vector space"; spec/embeddings/index.md, "An endpoint's API key leaves only as the bearer of that endpoint's request"
+import { assert, it } from "@effect/vitest"
+import { embeddingBatchId, embeddingBatchText } from "../src/embedding.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(embeddingBatchText("\u200b"), undefined)
+  assert.strictEqual(embeddingBatchText("\u2800"), undefined)
+  assert.strictEqual(embeddingBatchText("\uFFFC"), undefined)
+  assert.strictEqual(embeddingBatchText("\u{16FE4}"), undefined)
+  assert.strictEqual(embeddingBatchText("\u11A7"), undefined)
+  assert.strictEqual(embeddingBatchText("\u11FF"), undefined)
+  assert.strictEqual(embeddingBatchText("\u0301"), undefined)
+  assert.strictEqual(embeddingBatchText("\uFFFF"), undefined)
+  assert.strictEqual(embeddingBatchText("\uD800"), undefined)
+  assert.strictEqual(embeddingBatchText("\uE000"), undefined)
+  assert.strictEqual(embeddingBatchText("\u0378"), undefined)
+  assert.strictEqual(embeddingBatchText("e\u0301"), "e\u0301")
+  assert.strictEqual(embeddingBatchText("report\u200b"), "report")
+  assert.strictEqual(embeddingBatchText("Ana \u0301"), "Ana")
+})
+
+it("embed no blank-rendering batch entry", () => {
+  assert.strictEqual(embeddingBatchText("hello"), "hello")
+  assert.strictEqual(embeddingBatchText("\u200bhello"), "hello")
+  assert.strictEqual(embeddingBatchText("\u200b"), undefined)
+  assert.strictEqual(embeddingBatchId("hello"), "hello")
+  assert.strictEqual(embeddingBatchId("hel\u200blo"), undefined)
+  assert.strictEqual(embeddingBatchText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(embeddingBatchText("hello\u200b \u0301"), "hello")
+  assert.strictEqual(embeddingBatchText("e\u0301"), "e\u0301")
+})
+
+it("visible graphemes and s-ending text survive blank cleaning", () => {
+  assert.strictEqual(embeddingBatchText("status"), "status")
+  assert.strictEqual(embeddingBatchText("class"), "class")
+  assert.strictEqual(embeddingBatchId("status"), "status")
+  assert.strictEqual(embeddingBatchText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(embeddingBatchText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(embeddingBatchText("#\uFE0F\u20E3"), "#\uFE0F\u20E3")
+  assert.strictEqual(embeddingBatchText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
