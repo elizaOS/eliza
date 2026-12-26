@@ -213,8 +213,8 @@ function isLifetime(value: unknown): value is Lifetime {
   return value.kind === "service" && isMs(value.orphanMs);
 }
 
-const isStayOn = (value: unknown): value is StayOn => isRecord(value) && Array.isArray(value.argv) && value.argv.length > 0 &&
-  value.argv.every((arg) => typeof arg === "string") && isMs(value.everyMs) && isMs(value.idleMs);
+const isStayOn = (value: unknown): value is StayOn => isRecord(value) && Array.isArray(value.argv) && value.argv.length > 0 && value.argv[0] !== "" &&
+  value.argv.every((arg) => typeof arg === "string") && isMs(value.everyMs) && isMs(value.idleMs) && value.everyMs < value.idleMs;
 
 const isPackRemote = (value: unknown): value is PackRemote =>
   isRecord(value) && typeof value.apiUrl === "string" && typeof value.token === "string" && (value.mode === "rw" || value.mode === "r");
