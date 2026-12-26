@@ -90,14 +90,20 @@ effect function held() {
 
 export effect function openModelBinding() {
   const models = try held()
+  const lock = Semaphore.makeUnsafe(1)
   let key: HeldCredential = noKey
 
   effect function bind(doc: LaunchModel, view: FrameView, cerebrasRoute: boolean, initialKey?: HeldCredential) {
-    const bound = models.send({ type: "bind", doc, view, cerebrasRoute })
-      catch effect () => { throw new BindRefused() }
-    const slot = keySlot(doc.backend)
-    key = slot === "NoKeySlot" ? noKey : initialKey ?? noKey
-    return bound
+    return try lock.withPermits(1)(effect {
+      const slot = keySlot(doc.backend)
+      if (slot !== "NoKeySlot" && initialKey !== undefined && !keyAdmitted(slot, shapeOf(initialKey.value))) {
+        throw new BindRefused()
+      }
+      const bound = models.send({ type: "bind", doc, view, cerebrasRoute })
+        catch effect () => { throw new BindRefused() }
+      key = slot === "NoKeySlot" ? noKey : initialKey ?? noKey
+      return bound
+    })
   }
 
   effect function read() {
@@ -117,18 +123,18 @@ export effect function openModelBinding() {
     if (parsed._tag !== "Some") return { status: 400, body: { error: "malformed" } }
     const { version, credential, expiresAt, account } = parsed.value
     const owner = { tag: "SignedIn", userId: account.userId, organizationId: account.organizationId } as const
-    const verdict = pushVerdict(try models.get(), version, owner)
-    if (verdict !== "PushAccepted") return { status: 409, body: { error: "credential_refused", reason: refusals[verdict] } }
-    if (!keyAdmitted("CloudDeviceKey", shapeOf(credential))) return { status: 400, body: { error: "malformed" } }
-    const previous = key
-    key = { version, value: credential, expiresAt }
-    const refused = models.send({ type: "pushCredential", version, account: owner }) catch effect (rejected) => {
-      key = previous
-      const late = pushVerdict(rejected.state, version, owner)
-      return late === "PushAccepted" ? "PushStaleVersion" : late
-    }
-    if (typeof refused === "string") return { status: 409, body: { error: "credential_refused", reason: refusals[refused] } }
-    return { status: 200, body: { version, accountState: accountStateName(refused.accountState) } }
+    return try lock.withPermits(1)(effect {
+      const verdict = pushVerdict(try models.get(), version, owner)
+      if (verdict !== "PushAccepted") return { status: 409, body: { error: "credential_refused", reason: refusals[verdict] } }
+      if (!keyAdmitted("CloudDeviceKey", shapeOf(credential))) return { status: 400, body: { error: "malformed" } }
+      const refused = models.send({ type: "pushCredential", version, account: owner }) catch effect (rejected) => {
+        const late = pushVerdict(rejected.state, version, owner)
+        return late === "PushAccepted" ? "PushStaleVersion" : late
+      }
+      if (typeof refused === "string") return { status: 409, body: { error: "credential_refused", reason: refusals[refused] } }
+      key = { version, value: credential, expiresAt }
+      return { status: 200, body: { version, accountState: accountStateName(refused.accountState) } }
+    })
   }
 
   effect function warm() {
