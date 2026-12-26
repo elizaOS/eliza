@@ -190,6 +190,7 @@ const decodeStoredScreenEvents = Schema.decodeUnknownOption(Schema.Array(Recorde
 const appleSleepValues = new Set(["asleep", "asleepcore", "asleepdeep", "asleeprem", "asleepunspecified", "hkcategoryvaluesleepanalysisasleep", "hkcategoryvaluesleepanalysisasleepcore", "hkcategoryvaluesleepanalysisasleepdeep", "hkcategoryvaluesleepanalysisasleeprem", "hkcategoryvaluesleepanalysisasleepunspecified", "1", "3", "4", "5"])
 const appleExcludedSleepValues = new Set(["awake", "inbed", "hkcategoryvaluesleepanalysisawake", "hkcategoryvaluesleepanalysisinbed", "0", "2"])
 const googleFitSleepActivities = new Set([72, 109, 110, 111])
+const googleFitStillActivity = 3
 
 function normalizeSourceSegment(raw: string | undefined, fallback: string): string {
   const cleaned = (raw ?? "").trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "")
@@ -408,7 +409,7 @@ export effect function decodeGoogleFitPayload(ownerId: string, payload: unknown)
         screenEvents.push(event)
         const active = screenEventToObservation(event)
         if (active !== undefined) observations.push(active)
-      } else {
+      } else if (!(dataType.includes("activity") && point.value?.[0]?.intVal === googleFitStillActivity)) {
         observations.push({ subjectId, sourceId, kind: "ActivityInterval", span })
       }
     }
@@ -416,6 +417,7 @@ export effect function decodeGoogleFitPayload(ownerId: string, payload: unknown)
   for (const session of decoded.value.session ?? []) {
     const span = makeSpan(parseTimestampMs(session.startTimeMillis), parseTimestampMs(session.endTimeMillis))
     if (span === undefined) continue
+    if (session.activityType === googleFitStillActivity) continue
     const sourceId = googleFitSourceId(session.application?.packageName ?? session.application?.name ?? session.name)
     const isSleep = (session.activityType !== undefined && googleFitSleepActivities.has(session.activityType))
       || (session.name?.toLowerCase().includes("sleep") ?? false)
