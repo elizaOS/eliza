@@ -1,6 +1,19 @@
 // The React face of a generated state machine: gen/<name>.react.ts beside gen/<name>.effect.{ts,vibe} or gen/<name>.store.ts.
 import { SENDER } from "./classify.ts";
 
+// eslint-disable-next-line no-control-regex
+export function reactNameText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+// Matching only: this rewrites the whole text so the step signature can
+// be found however it is spelled. It is never emitted, so literals in the
+// source are not altered in the generated hook.
+export function reactNameSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
 function shallowEqualLines(): string[] {
   return [
     `export function shallowEqual<T>(a: T, b: T): boolean {`,
@@ -103,6 +116,11 @@ export function reactHook(
   runtime: "effect" | "plain" = "effect",
   lang: "ts" | "vibelang" = "ts",
 ): string | undefined {
+  name = reactNameText(name); source = reactNameText(source); text = reactNameSource(text);
+  // Enum inputs fold case and internal unicode whitespace too; name and
+  // source above keep their case exactly.
+  const reactEnum = (value: string) => reactNameText(value).toLowerCase().replace(/\s+/gu, "");
+  runtime = reactEnum(runtime) as typeof runtime; lang = reactEnum(lang) as typeof lang;
   const step = text.match(new RegExp(`^export function step\\(current: .+?, event: Event(, ${SENDER}: .+?)?\\): `, "m"));
   if (!step) return undefined;
   if (runtime === "plain") return plainReactHook(name, source);
@@ -114,7 +132,7 @@ export function reactHook(
   const send = `<Sending extends Event>(event: Sending${signed})`;
   return [
     `// GENERATED from ${source} by vibestack/spec.ts. Do not edit: change the spec and run \`pnpm gen\`.`,
-    `// gen/${name}.${lang === "vibelang" ? "effect.vibe" : "effect.ts"} for React: the state of its Machine for a component, and the events the rules allow.`,
+    `// gen/${name}.${reactNameText(lang) === "vibelang" ? "effect.vibe" : "effect.ts"} for React: the state of its Machine for a component, and the events the rules allow.`,
     `import { Cause, Effect, Exit, type ManagedRuntime, Option, Stream } from "effect";`,
     `import React from "react";`,
     `import type { Proven${step[1] ? ", Sender" : ""} } from "./_machine.ts";`,
