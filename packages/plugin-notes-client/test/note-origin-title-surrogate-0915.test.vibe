@@ -1,0 +1,10 @@
+// spec/notes/client.md, "Story: Read and save a note under the current connection"
+import { assert, it } from "@effect/vitest"
+import { noteOriginTitle } from "../src/client.vibe"
+
+it("does not split a surrogate pair at the title limit", () => {
+  const title = `${"a".repeat(119)}\u{1F600}tail`
+  const shown = noteOriginTitle({ title })
+  assert.strictEqual(shown, "a".repeat(119))
+  assert.strictEqual(shown.isWellFormed(), true)
+})
