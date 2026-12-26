@@ -118,8 +118,12 @@ module node {
     })
   }
 
+    export function boundedClefTimeout(value: number | undefined, fallback: number): number {
+    return value !== undefined && Number.isFinite(value) ? value : fallback
+  }
+
   export function createClefDecisionsClient(options: ClefDecisionsClientOptions) {
-    const duration = options.timeoutMs ?? CLEF_DECISION_TIMEOUT_MS
+    const duration = boundedClefTimeout(options.timeoutMs, CLEF_DECISION_TIMEOUT_MS)
     if (!Number.isSafeInteger(duration) || duration < 1 || duration > 2147483647) throw new RangeError("Invalid Clef deadline")
     const url = new URL(CLEF_DECISIONS_PATH, options.baseUrl)
     const send = options.fetch ?? globalThis.fetch.bind(globalThis)
@@ -165,4 +169,4 @@ export function clefUnavailability(raw: unknown): "disabled" | "provider_error" 
   return Option.isSome(decoded) ? decoded.value.reason : "provider_error"
 }
 
-export { createClefDecisionsClient, ClefDecisionRefused, type ClefDecisionsClientOptions } from node
+export { boundedClefTimeout, createClefDecisionsClient, ClefDecisionRefused, type ClefDecisionsClientOptions } from node
