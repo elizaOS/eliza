@@ -134,6 +134,8 @@ const languagePreset = new Map<string, TargetPresetId>([
   ["solidity", "foundry"], ["solana", "solana"], ["swift", "swift"], ["kotlin", "kotlin"],
 ]);
 
+const presetForLang = (lang: unknown) => typeof lang === "string" ? languagePreset.get(lang.trim().toLowerCase()) : undefined;
+
 function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 }
@@ -187,10 +189,8 @@ export function detectTargetPresets(root: string): RemoteProject {
   inspectDir(resolvedRoot, "");
   const config = readVibestackJson(resolvedRoot);
   const defaultLang = record(config?.defaults)?.lang;
-  if (typeof defaultLang === "string") {
-    const preset = languagePreset.get(defaultLang);
-    if (preset) detected.add(preset);
-  }
+  const defaultPreset = presetForLang(defaultLang);
+  if (defaultPreset) detected.add(defaultPreset);
   const owners = record(record(config?.spec)?.owners) ?? {};
   for (const entry of Object.values(owners)) {
     const owner = record(entry);
@@ -202,7 +202,7 @@ export function detectTargetPresets(root: string): RemoteProject {
     inspectDir(ownerDir, relDir);
     const langs: unknown[] = [owner?.lang, ...(Array.isArray(owner?.targets) ? owner.targets : [])];
     for (const lang of langs) {
-      const preset = typeof lang === "string" ? languagePreset.get(lang) : undefined;
+      const preset = presetForLang(lang);
       if (preset) detected.add(preset);
     }
   }
