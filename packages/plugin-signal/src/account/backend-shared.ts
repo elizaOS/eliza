@@ -1,7 +1,7 @@
 // spec/signal/index.md, "The loopback Signal bridge admits only authenticated local requests"; spec/signal/chats.md, "Choosing a filter, searching, refreshing or paging loads pages under ticketed reads and single-use cursors"
 import { randomBytes } from "node:crypto"
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
-import { dirname } from "node:path"
+import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { basename, dirname, join } from "node:path"
 import type {
   SignalAttachmentMime,
   SignalChat,
@@ -262,7 +262,16 @@ export function wipePersistedState(storage: SignalBackendStorage | undefined): P
   const prior = fileWriteQueues.get(targetFile) ?? Promise.resolve()
   const run = prior.catch(() => undefined).then(async () => {
     await rm(targetFile, { force: true }).catch(() => undefined)
-    await rm(`${targetFile}.tmp`, { force: true }).catch(() => undefined)
+    // savePersistedState stages through `${targetFile}.<12 hex>.tmp`; a crash
+    // before the rename orphans that copy, so wipe must remove it too.
+    const base = basename(targetFile)
+    const siblings = await readdir(dirname(targetFile)).catch(() => [] as string[])
+    for (const name of siblings) {
+      const middle = name.slice(base.length + 1, -".tmp".length)
+      if (name.startsWith(`${base}.`) && name.endsWith(".tmp") && (middle === "" || /^[0-9a-f]{12}$/.test(middle))) {
+        await rm(join(dirname(targetFile), name), { force: true }).catch(() => undefined)
+      }
+    }
   })
   const tracked = run.catch(() => undefined).finally(() => {
     if (fileWriteQueues.get(targetFile) === tracked) fileWriteQueues.delete(targetFile)
