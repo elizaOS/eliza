@@ -1,0 +1,27 @@
+// spec/agent/conversation/planning.md, "A reply that repeats an earlier answer of the phone while this message's request still waits for the phone is asked for again, and the request's own words are the last resort"
+import { assert, it } from "@effect/vitest"
+import type { ActionResult } from "@elizaos/core"
+import { repeatedPhoneAnswer } from "../src/conversation/clock.vibe"
+
+const waiting: ActionResult = {
+  success: true,
+  text: "pending",
+  userFacingText: "Checking your phone.",
+  data: { proposalId: "p1", state: "pending", executed: false, awaitingDeviceExecution: true, directRequest: true },
+}
+
+it("repeatedPhoneAnswer does not treat a short earlier answer inside a longer word as a repeat (spec/agent/conversation/planning.md, \"A reply that repeats an earlier answer of the phone while this message's request still waits for the phone is asked for again, and the request's own words are the last resort\")", () => {
+  assert.deepStrictEqual({
+    noted: repeatedPhoneAnswer("Noted, checking now.", [waiting], ["No"]),
+    yesterday: repeatedPhoneAnswer("Yesterday was busy; checking now.", [waiting], ["Yes"]),
+    exact: repeatedPhoneAnswer("No", [waiting], ["No"])?.fixed,
+    afterSentence: repeatedPhoneAnswer("Here's your day.\nNo", [waiting], ["No"])?.fixed,
+    rewrapped: repeatedPhoneAnswer("Your calendar has 2 events today.", [waiting], ["Your calendar has\n2 events today."])?.fixed,
+  }, {
+    noted: undefined,
+    yesterday: undefined,
+    exact: "Checking your phone.",
+    afterSentence: "Checking your phone.",
+    rewrapped: "Checking your phone.",
+  })
+})
