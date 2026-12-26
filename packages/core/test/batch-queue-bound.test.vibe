@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedBatchQueueBound } from "../src/utils/batch-queue.vibe"
+
+it("NaN batch queue bounds fall back to the defaults", () => {
+  assert.strictEqual(boundedBatchQueueBound(Number.NaN, 10), 10)
+  assert.strictEqual(boundedBatchQueueBound(Number.POSITIVE_INFINITY, 3), 3)
+  assert.strictEqual(boundedBatchQueueBound(undefined, 10), 10)
+  assert.strictEqual(boundedBatchQueueBound(4, 10), 4)
+})
