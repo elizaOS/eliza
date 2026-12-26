@@ -1,0 +1,53 @@
+import { assert, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { HttpClient } from "effect/http"
+import { curatedModels, type Catalog } from "../src/catalog.vibe"
+import { InferenceEngine, type InstalledModel } from "../src/engine.vibe"
+import { openLocalModels } from "../src/models.vibe"
+import { digestOf, hub } from "./support/hub.ts"
+
+const embeddingWeights = "local embedding weights"
+const testCatalog: Catalog = {
+  ...curatedModels,
+  model2: {
+    ...curatedModels.model2,
+    source: { kind: "pinned", files: [{ path: "bge-small-en-v1.5-f16.gguf", url: "https://hub.test/bge-small-en-v1.5-f16.gguf", sha256: digestOf(embeddingWeights) }] },
+  },
+}
+
+const engine: InferenceEngine.Shape = {
+  effect load(_model: InstalledModel) {},
+  effect unload() {},
+  effect warmEmbedding(_model: InstalledModel) {},
+  effect embed(_model: InstalledModel, _text: string) {
+    return { values: Array.from({ length: 384 }, () => 0), space: { spaceModel: "BAAI/bge-small-en-v1.5", dimensions: 384, pooling: "ClsPooling" as const } }
+  },
+  effect warmPii(_models) {},
+  effect unloadPii() {},
+  effect scanPii(_request) { return { routed: true, spans: [] } },
+  effect speechReady() { return { synthesis: true, transcription: true } },
+  effect synthesize(_text: string) { return { sampleRate: 24000, samples: new Float32Array([0]) } },
+  effect transcribe(_audio) { return "" },
+  effect scoreEndOfTurn(_transcript: string) { return { available: true as const, complete: true, probability: 0.9 } },
+}
+
+it.effect('Recover an installed model only when its files still match the recorded digest (spec/localInference/models.md, "A download is installed only when every file matches its published digest")', effect () => {
+  const published = hub()
+  provide NodeServices.layer, Layer.succeed(HttpClient.HttpClient, published.client), InferenceEngine = engine {
+    const fs = try FileSystem.FileSystem
+    const path = try Path.Path
+    for (const [contents, expected] of [[embeddingWeights, "installed"], ["local embedding weightx", "absent"]] as const) {
+      const state = try fs.makeTempDirectoryScoped({ prefix: "local-inference-digest-" })
+      const modelsDirectory = path.join(state, "local-inference", "models")
+      try fs.makeDirectory(modelsDirectory, { recursive: true })
+      try fs.writeFileString(path.join(modelsDirectory, "bge-small-en-v1.5-f16.gguf"), contents)
+      try fs.writeFileString(path.join(state, "local-inference", "installed.json"), JSON.stringify({
+        version: 1,
+        models: [{ id: "model2", evalsPassed: true, files: [{ path: "bge-small-en-v1.5-f16.gguf", sha256: digestOf(embeddingWeights), bytes: embeddingWeights.length }] }],
+      }))
+      const models = try openLocalModels(state, testCatalog)
+      assert.strictEqual((try models.view()).models[1]?.install, expected)
+      try models.close()
+    }
+  }
+})
