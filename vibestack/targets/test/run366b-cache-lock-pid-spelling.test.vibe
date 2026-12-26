@@ -1,0 +1,23 @@
+import { assert, it } from "@effect/vitest"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { lockPidOf, prunePrograms } from "../../cache.ts"
+
+it("Cache lock holders read only as their pid file names", () => {
+  assert.isNaN(lockPidOf("123abc"))
+  assert.strictEqual(lockPidOf("123\n"), 123)
+  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "lock-pid-"))
+  const locks = path.join(cacheDir, "programs", ".locks")
+  fs.mkdirSync(locks, { recursive: true })
+  const stale = path.join(locks, "stale.lock")
+  const live = path.join(locks, "live.lock")
+  fs.writeFileSync(stale, `${process.pid}abc`)
+  fs.writeFileSync(live, `${process.pid}\n`)
+  const old = new Date(Date.now() - 10 * 60 * 1000)
+  fs.utimesSync(stale, old, old)
+  fs.utimesSync(live, old, old)
+  prunePrograms(path.join(cacheDir, "programs", "1"), new Set(), cacheDir)
+  assert.isFalse(fs.existsSync(stale))
+  assert.isTrue(fs.existsSync(live))
+})
