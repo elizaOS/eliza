@@ -1,0 +1,12 @@
+// spec/kinds/service.md, "A service is a key, whether several classes may hold it, the calls another package may make, and the machine it runs"
+import { assert, it } from "@effect/vitest"
+import { serviceContractKey, serviceOf, servicesOf } from "../src/kinds/service.vibe"
+
+it("a service lookup that throws reads as no service", () => {
+  const key = serviceContractKey("demo", (found): found is { ok: true } => typeof found === "object" && found !== null && (found as { ok?: unknown }).ok === true)
+  assert.strictEqual(serviceOf({ getService: () => { throw new Error("down") } }, key), null)
+  assert.deepStrictEqual(servicesOf({ getServicesByType: () => { throw new Error("down") } }, key), [])
+  assert.deepStrictEqual(servicesOf({ getServicesByType: () => ({}) as never }, key), [])
+  assert.deepStrictEqual(serviceOf({ getService: () => ({ ok: true }) }, key), { ok: true })
+  assert.deepStrictEqual(servicesOf({ getServicesByType: () => [{ ok: true }, { ok: false }] as never }, key), [{ ok: true }])
+})
