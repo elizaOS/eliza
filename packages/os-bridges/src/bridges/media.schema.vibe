@@ -143,7 +143,7 @@ export const AlbumWritten = Schema.Struct({ status: Schema.Literals(["saved", "d
 export const EditPreview = Schema.Struct({
   sessionId: EditSessionId,
   operationId: EditOperationId,
-  image: Schema.String,
+  image: Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== "")),
   width: Count,
   height: Count,
   reduced: Schema.Boolean,

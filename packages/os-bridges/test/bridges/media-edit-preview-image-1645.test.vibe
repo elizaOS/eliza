@@ -1,0 +1,17 @@
+// spec/os/android/media/editCopy.md, "Recovery observes the unique owned row before it settles anything"
+import { assert, it } from "@effect/vitest"
+import { photosClient } from "../../src/bridges/media.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no media edit previews with a blank image", () => effect {
+  let reply: unknown
+  const photos = photosClient({ beginEdit: async () => reply } as never)
+  const base = { sessionId: "session-1", operationId: "op-1", width: 100, height: 80, reduced: false, maxEdge: 100, filter: "none" }
+  for (const image of ["", "   "]) {
+    reply = { ...base, image }
+    assert.strictEqual(try promise(() => failureOf(photos.beginEdit({} as never))), "MalformedReply")
+  }
+  reply = { ...base, image: "content://media/1/preview" }
+  assert.strictEqual((try promise(() => photos.beginEdit({} as never))).image, "content://media/1/preview")
+})
