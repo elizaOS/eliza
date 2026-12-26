@@ -5,10 +5,12 @@ export {
   enableFocus,
   FocusBackend,
   FocusBackendFailed,
+  FocusBlockKindUnknown,
   FocusIdentityMissing,
   reconcileFocus,
   type FocusRequest,
 } from "./focus.vibe"
+export { readBlockerWord } from "./blocker-words.vibe"
 export {
   blockerPlugin,
   createBlockerActions,
