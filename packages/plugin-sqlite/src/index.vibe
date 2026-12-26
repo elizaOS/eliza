@@ -216,7 +216,10 @@ export effect function openSqliteAdapter(options: SqliteAdapterOptions) {
   const database = try openSqlite(options.path, options.agentId, lease, migrations)
   return try Effect.try({
     try: () => new SqliteDatabaseAdapter(database, options.agentId),
-    catch: () => new SqliteFailure({ reason: "SQLite adapter initialization failed" }),
+    catch: () => {
+      try { database.close() } catch {}
+      return new SqliteFailure({ reason: "SQLite adapter initialization failed" })
+    },
   })
 }
 
