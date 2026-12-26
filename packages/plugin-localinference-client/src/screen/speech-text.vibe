@@ -136,6 +136,7 @@ module pure {
       .replace(clockWithMeridiem, clockSaid)
       .replace(bareClockTime, clockSaid)
       .replace(/(?<![\p{L}\d:./-])(\d{1,2})[ \t]*[-–][ \t]*(\d{1,2})(?![\p{L}\d:/-]|\.\d)/gu, "$1 to $2")
+      .replace(/(?<![\p{L}\d])(\d+(?:\.\d+)?)[ \t]*(km|kg|cm|mm)(?![\p{L}\d])/gu, (_, amount: string, unit: string) => `${amount} ${unit === "km" ? (amount === "1" ? "kilometer" : "kilometers") : unit === "kg" ? (amount === "1" ? "kilogram" : "kilograms") : unit === "cm" ? (amount === "1" ? "centimeter" : "centimeters") : (amount === "1" ? "millimeter" : "millimeters")}`)
       .replace(/(?<=\d)[ \t]?%(?![\p{L}\d])/gu, " percent")
       .replace(/(?<=\p{L}):(?=[ \t]+\S)/gu, ",")
       .replace(/\s+/g, " ")
