@@ -1,0 +1,18 @@
+// spec/os/android/files/documentGrants.md, "Story: Keep only the documents I selected"
+import { assert, it } from "@effect/vitest"
+import { selectedDocumentsClient } from "../../src/bridges/media.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no PDF page explains itself with a blank message", () => effect {
+  let reply: unknown
+  const documents = selectedDocumentsClient({ pdfSelected: async () => reply } as never)
+  for (const message of ["", "   "]) {
+    reply = { status: "failed", message }
+    assert.strictEqual(try promise(() => failureOf(documents.pdf("sel-1" as never, 0 as never))), "MalformedReply")
+  }
+  reply = { status: "failed", message: "The PDF could not be rendered" }
+  assert.strictEqual((try promise(() => documents.pdf("sel-1" as never, 0 as never))).message, "The PDF could not be rendered")
+  reply = { status: "rendered", message: "Page rendered", page: 0, pageCount: 1 }
+  assert.strictEqual((try promise(() => documents.pdf("sel-1" as never, 0 as never))).status, "rendered")
+})
