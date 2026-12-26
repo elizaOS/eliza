@@ -33,6 +33,7 @@ import {
   type TriageEntry,
 } from "../inbox/types.vibe"
 import { appendInboxDraftChoiceMarker, appendInboxTriageChoiceMarkers } from "./choice-markers.vibe"
+import { readInboxConfigWord, readInboxIdentifierWord } from "../identifier-words.vibe"
 
 export const INBOX_ACTION_NAME = "INBOX"
 
@@ -92,10 +93,10 @@ const givenInt = (value: MaybeInt) => (value.tag === "SomeInt" ? value.given : u
 const givenFlag = (value: MaybeFlag) => (value.tag === "SomeFlag" ? value.given : undefined)
 
 function normalizeSubaction(value: unknown): InboxSubaction | null {
-  if (typeof value !== "string") return null
-  const lower = value.trim().toLowerCase()
+  const lower = readInboxConfigWord(value, [...INBOX_SUBACTIONS, "list"])
+  if (lower === undefined) return null
   if (lower === "list") return "list_messages"
-  return (INBOX_SUBACTIONS as readonly string[]).includes(lower) ? (lower as InboxSubaction) : null
+  return lower as InboxSubaction
 }
 
 function resolveSubaction(params: InboxActionParameters): InboxSubaction | null {
@@ -104,7 +105,7 @@ function resolveSubaction(params: InboxActionParameters): InboxSubaction | null 
 
 function parseEntryId(params: InboxActionParameters): string | null {
   const raw = params.entryId ?? params.id ?? params.messageId
-  return typeof raw === "string" && raw.trim() !== "" ? raw.trim() : null
+  return readInboxIdentifierWord(raw, 512) ?? null
 }
 
 function parseReplyBody(params: InboxActionParameters): string | null {
@@ -113,15 +114,16 @@ function parseReplyBody(params: InboxActionParameters): string | null {
 }
 
 function parseClassification(value: unknown): TriageClassification | null {
-  if (typeof value !== "string") return null
-  const norm = value.trim().toLowerCase()
-  return TRIAGE_CLASSIFICATIONS.has(norm as TriageClassification) ? (norm as TriageClassification) : null
+  const norm = readInboxConfigWord(value, [...TRIAGE_CLASSIFICATIONS])
+  return norm === undefined ? null : (norm as TriageClassification)
 }
 
 function canonicalSince(value: unknown): { readonly ok: true; readonly value: string | undefined } | { readonly ok: false; readonly error: string } {
   if (value === undefined || value === null || value === "") return { ok: true, value: undefined }
   if (typeof value !== "string") return { ok: false, error: "valid since timestamp is required" }
-  const parsed = Date.parse(value.trim())
+  const word = readInboxIdentifierWord(value, 64)
+  if (word === undefined) return { ok: false, error: "valid since timestamp is required" }
+  const parsed = Date.parse(word)
   if (!Number.isFinite(parsed)) return { ok: false, error: "valid since timestamp is required" }
   return { ok: true, value: new Date(parsed).toISOString() }
 }
@@ -129,8 +131,9 @@ function canonicalSince(value: unknown): { readonly ok: true; readonly value: st
 function resolveSnoozeUntil(params: InboxActionParameters): string | null {
   const raw = params.snoozedUntil ?? params.until
   if (raw === undefined) return new Date(Date.now() + DEFAULT_SNOOZE_MS).toISOString()
-  if (typeof raw !== "string" || raw.trim() === "") return null
-  const parsed = Date.parse(raw.trim())
+  const word = readInboxIdentifierWord(raw, 64)
+  if (word === undefined) return null
+  const parsed = Date.parse(word)
   return Number.isFinite(parsed) ? new Date(parsed).toISOString() : null
 }
 
@@ -395,7 +398,7 @@ export effect function executeInboxQueueOperation(args: {
       const turnText = typeof args.authorization.message.content.text === "string"
         ? args.authorization.message.content.text.trim()
         : ""
-      const exactChip = turnText.toLowerCase() === `inbox approve ${entry.id}`.toLowerCase()
+      const exactChip = readInboxConfigWord(turnText, [`inbox approve ${entry.id}`.toLowerCase()]) !== undefined
       let confirmed = exactChip
       if (!confirmed && turnText !== "") {
         const reflected = try reflectOnSendConfirmation(args.runtime, {

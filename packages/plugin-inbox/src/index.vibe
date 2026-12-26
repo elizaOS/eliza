@@ -14,6 +14,16 @@ import { clearInboxRepository } from "./inbox/repository.vibe"
 import { InboxService } from "./inbox/service.vibe"
 
 export { inboxAccess, inboxAccessProvider } from "./agent/access.vibe"
+export {
+  hasInboxRefusedCharacter,
+  inboxIdentifierWordsValid,
+  readInboxConfigWord,
+  readInboxEmailWord,
+  readInboxFoldedLabelWord,
+  readInboxIdentifierWord,
+  readInboxLabelWord,
+  readInboxProtectiveWord,
+} from "./identifier-words.vibe"
 export { brokerTransport } from "./agent/broker.vibe"
 export { appendInboxDraftChoiceMarker, appendInboxTriageChoiceMarkers } from "./agent/choice-markers.vibe"
 export { agentGmailClient, cloudLinkTransport, gmailTransportOf } from "./agent/cloud.vibe"

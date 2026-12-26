@@ -1,0 +1,117 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"; spec/inbox/managedRead.md, "Story: Read my managed inbox fresh, and only for me"; spec/inbox/unsubscribe.md, "Story: Unsubscribe safely without SSRF or unauthorized actions"
+//
+// One shared reader for the inbox identifier words every plugin-inbox
+// site binds: the subaction, platform and classification a request
+// acts under, the queue entry a reply, snooze, archive or approve
+// targets, the account connection and label a managed read selects,
+// the sender an opening request matches, the source, channel, room,
+// entity, thread and message words a triage route ingests, the
+// deep-link source, username and phone a link is built from, the
+// header and mailto recipient an unsubscribe is sent to, and the
+// confirmation words ("true", "yes", the exact approve chip) a send
+// is confirmed by. Their producers issue them clean (shipped
+// spellings: "approve", "list", "gmail", "urgent", "entry-1",
+// "conn-1", "Work Mail", "alice@example.com", "inbox approve
+// entry-1"), and clean words pass through unchanged, email case
+// keeping its shipped ASCII canonicalisation. What was not shipped
+// is respelling: an NBSP-padded "approve", "gmail", "urgent" or
+// "true" trimmed and lowercased into the granting word, a padded
+// entry, source, channel or message identifier trimmed into the
+// clean word, an NBSP-padded account label or approve chip trimmed
+// into the exact word, a zero-width phone folded by digit-stripping
+// into the clean number, and a padded header or mailto recipient
+// trimmed into the clean address. Granting and confirmation words
+// therefore read exact-literal only through this reader and a
+// refused word is refused rather than cleaned into the clean word.
+// The protective sites fold respelling instead and never grant
+// anything: a respelled VIP or protected sender, protected label
+// or external dedupe identifier still protects or dedupes. Config,
+// operation and account-label words keep their shipped ASCII-space
+// padding and ASCII case fold (" APPROVE ", "Work Mail") but no
+// other respelling. Descriptive text (message bodies, subjects,
+// search queries, display names, snippets) and credential secrets
+// are not identifier words and are untouched.
+// eslint-disable-next-line no-control-regex -- Inbox identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+// eslint-disable-next-line no-control-regex -- Label and formatted-phone words keep only the shipped interior ASCII space; every other control or invisible character is refused.
+const refusedLabelCharacter = /[\u0000-\u001f\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readInboxIdentifierWord(value: unknown, limit: number): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value === "" || value.length > limit || refusedIdentifierCharacter.test(value)) return undefined
+  return value
+}
+
+export function inboxIdentifierWordsValid(
+  identifiers: readonly (readonly [string | undefined, number])[],
+): boolean {
+  return identifiers.every(
+    ([value, limit]) => value === undefined || readInboxIdentifierWord(value, limit) === value,
+  )
+}
+
+// An account label or formatted phone number may carry interior
+// ASCII spaces ("Work Mail", "+1 (555) 123-4567") but no edge
+// padding and no other respelling.
+export function readInboxLabelWord(value: unknown, limit = 512): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (
+    value === "" ||
+    value.length > limit ||
+    value.startsWith(" ") ||
+    value.endsWith(" ") ||
+    refusedLabelCharacter.test(value)
+  ) {
+    return undefined
+  }
+  return value
+}
+
+export function hasInboxRefusedCharacter(value: string): boolean {
+  return refusedLabelCharacter.test(value)
+}
+
+function asciiLower(value: string): string {
+  return value.replace(/[A-Z]/gu, (ch) => ch.toLowerCase())
+}
+
+// An email identifier keeps its shipped ASCII case canonicalisation
+// and no other fold: a respelled address is refused, never cleaned
+// into the clean address.
+export function readInboxEmailWord(value: unknown, limit = 254): string | undefined {
+  const word = readInboxIdentifierWord(value, limit)
+  return word === undefined ? undefined : asciiLower(word)
+}
+
+// Configured and operation words keep only their shipped fold:
+// ASCII-space padding and ASCII case. Any other respelling is
+// refused, never cleaned into the granting word.
+export function readInboxConfigWord(
+  value: unknown,
+  allowed: readonly string[],
+): string | undefined {
+  if (typeof value !== "string") return undefined
+  const folded = asciiLower(value.replace(/^ +| +$/gu, ""))
+  return allowed.includes(folded) ? folded : undefined
+}
+
+// An account label keeps its shipped ASCII-space padding and ASCII
+// case fold, with interior ASCII spaces kept; any other respelling
+// is refused rather than matched to the clean label.
+export function readInboxFoldedLabelWord(value: unknown, limit = 512): string | undefined {
+  if (typeof value !== "string") return undefined
+  const folded = asciiLower(value.replace(/^ +| +$/gu, ""))
+  if (folded === "" || folded.length > limit || refusedLabelCharacter.test(folded)) return undefined
+  return folded
+}
+
+// Protective only: folds padding and invisible respelling so a
+// respelled VIP or protected sender, protected label or external
+// dedupe identifier still protects or dedupes, and never grants
+// anything. A blank-ish word folds to nothing and the caller falls
+// back to the exact word.
+export function readInboxProtectiveWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const folded = value.replace(/[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/gu, "")
+  return folded === "" ? undefined : folded
+}

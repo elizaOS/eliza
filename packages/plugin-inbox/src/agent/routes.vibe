@@ -4,6 +4,7 @@ import type { IAgentRuntime } from "@elizaos/core"
 import { InboxService } from "../inbox/service.vibe"
 import type { InboundMessage, TriageClassification } from "../inbox/types.vibe"
 import { executeInboxQueueOperation, type InboxActionParameters } from "./inbox-action.vibe"
+import { readInboxConfigWord, readInboxEmailWord, readInboxIdentifierWord } from "../identifier-words.vibe"
 
 export type InboxRouteRuntimeTarget = () => IAgentRuntime | undefined
 
@@ -18,17 +19,16 @@ function parseInboundMessages(raw: unknown): readonly InboundMessage[] | null {
   for (const item of raw) {
     if (!item || typeof item !== "object" || Array.isArray(item)) return null
     const rec = item as Readonly<Record<string, unknown>>
-    const source = typeof rec.source === "string" ? rec.source.trim() : ""
+    const source = readInboxIdentifierWord(rec.source, 128) ?? ""
     const text = typeof rec.text === "string" ? rec.text : ""
     if (source === "" || text.trim() === "") return null
+    const channelId = readInboxIdentifierWord(rec.channelId, 512)
     const channelName = typeof rec.channelName === "string" && rec.channelName.trim() !== ""
       ? rec.channelName.trim()
-      : typeof rec.channelId === "string" && rec.channelId.trim() !== ""
-        ? rec.channelId.trim()
-        : source
+      : channelId ?? source
     const channelType = rec.channelType === "group" ? "group" : "dm"
     out.push({
-      id: typeof rec.id === "string" && rec.id.trim() !== "" ? rec.id.trim() : `route-${out.length + 1}`,
+      id: readInboxIdentifierWord(rec.id, 512) ?? `route-${out.length + 1}`,
       source,
       senderName: typeof rec.senderName === "string" && rec.senderName.trim() !== "" ? rec.senderName.trim() : "Unknown",
       channelName,
@@ -36,11 +36,11 @@ function parseInboundMessages(raw: unknown): readonly InboundMessage[] | null {
       text,
       snippet: typeof rec.snippet === "string" && rec.snippet.trim() !== "" ? rec.snippet.trim() : text.slice(0, 180),
       timestamp: typeof rec.timestamp === "number" && Number.isFinite(rec.timestamp) ? rec.timestamp : Date.now(),
-      ...(typeof rec.roomId === "string" ? { roomId: rec.roomId } : {}),
-      ...(typeof rec.entityId === "string" ? { entityId: rec.entityId } : {}),
-      ...(typeof rec.senderEmail === "string" ? { senderEmail: rec.senderEmail } : {}),
+      ...(readInboxIdentifierWord(rec.roomId, 512) !== undefined ? { roomId: readInboxIdentifierWord(rec.roomId, 512) } : {}),
+      ...(readInboxIdentifierWord(rec.entityId, 512) !== undefined ? { entityId: readInboxIdentifierWord(rec.entityId, 512) } : {}),
+      ...(readInboxEmailWord(rec.senderEmail) !== undefined ? { senderEmail: readInboxEmailWord(rec.senderEmail) } : {}),
       ...(typeof rec.deepLink === "string" ? { deepLink: rec.deepLink } : {}),
-      ...(typeof rec.threadId === "string" ? { threadId: rec.threadId } : {}),
+      ...(readInboxIdentifierWord(rec.threadId, 512) !== undefined ? { threadId: readInboxIdentifierWord(rec.threadId, 512) } : {}),
     })
   }
   return out
@@ -53,7 +53,7 @@ function bodyRecord(body: unknown): Record<string, unknown> {
 function queryBool(value: unknown): boolean {
   if (typeof value === "boolean") return value
   if (typeof value !== "string") return false
-  return ["1", "true", "yes", "on"].includes(value.trim().toLowerCase())
+  return readInboxConfigWord(value, ["1", "true", "yes", "on"]) !== undefined
 }
 
 function queryInt(value: string | null, fallback: number): number {
@@ -115,8 +115,8 @@ export function inboxRoutes(target: InboxRouteRuntimeTarget): LocalRoute[] {
       const classification = input.query.get("classification")
       const limit = queryInt(input.query.get("limit") ?? null, 50)
       const includeSnoozed = queryBool(input.query.get("includeSnoozed"))
-      const trimmed = classification?.trim()
-      if (trimmed && !TRIAGE_CLASSIFICATIONS.has(trimmed as TriageClassification)) {
+      const trimmed = classification === null ? undefined : readInboxConfigWord(classification, [...TRIAGE_CLASSIFICATIONS])
+      if (classification && classification.replace(/^ +| +$/gu, "") !== "" && trimmed === undefined) {
         return { status: 400, body: { ok: false, error: "invalid classification filter" } }
       }
       const entries = trimmed
