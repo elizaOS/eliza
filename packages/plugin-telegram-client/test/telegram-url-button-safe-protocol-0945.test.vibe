@@ -1,0 +1,16 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { InlineButtonWire } from "../src/wire.schema.vibe"
+
+it("no Telegram url button is shown carrying a url outside the safe link protocols", () => {
+  const decode = Schema.decodeUnknownOption(InlineButtonWire)
+  assert.isTrue(Option.isNone(decode({ kind: "url", text: "Open", url: "javascript:alert(1)" })))
+  assert.isTrue(Option.isNone(decode({ kind: "url", text: "Open", url: "data:text/html,hi" })))
+  assert.isTrue(Option.isNone(decode({ kind: "url", text: "Open", url: "file:///etc/passwd" })))
+  assert.isTrue(Option.isNone(decode({ kind: "url", text: "Open", url: " https://example.com" })))
+  assert.isTrue(Option.isNone(decode({ kind: "url", text: "Open", url: "https://" })))
+  assert.isTrue(Option.isSome(decode({ kind: "url", text: "Open", url: "https://example.com" })))
+  assert.isTrue(Option.isSome(decode({ kind: "url", text: "Open", url: "http://example.com/page" })))
+  assert.isTrue(Option.isSome(decode({ kind: "url", text: "Open", url: "tg://resolve?domain=durov" })))
+  assert.isTrue(Option.isSome(decode({ kind: "url", text: "Mail", url: "mailto:someone@example.com" })))
+})
