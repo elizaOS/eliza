@@ -119,7 +119,7 @@ export function knowledgeRoutes(resolveService: () => Promise<KnowledgeRouteServ
         const parsed = decodeIngest(input.body)
         if (Option.isNone(parsed)) return refused(400, "KNOWLEDGE_INVALID_BODY", "Invalid document ingestion payload.")
         const body = parsed.value
-        const scope: DocumentScope = body.scope ?? "OwnerDocument"
+        const scope: DocumentScope | undefined = body.scope
         const result = await service.ingestDocument({
           docId: body.docId,
           ownerId: viewer,

@@ -269,7 +269,8 @@ export class KnowledgeService extends Service {
           if (!known.has(assignedId) && !(try this.readLifecycleRaw(assignedId)).created) break
         }
       }
-      const scope: DocumentScope = params.scope ?? "OwnerDocument"
+      const namedAudience = normalizeAudience("SharedDocument", params.audience)
+      const scope: DocumentScope = params.scope ?? (namedAudience.length > 0 ? "SharedDocument" : "OwnerDocument")
       const audience = normalizeAudience(scope, params.audience)
       const machine = try this.machineFor(assignedId)
       const ingested = try machine.send({
