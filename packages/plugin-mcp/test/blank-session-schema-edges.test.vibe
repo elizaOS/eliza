@@ -1,0 +1,60 @@
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "An invocation can be sent once only after its original schema accepts the arguments"
+import { assert, it } from "@effect/vitest"
+import { mcpSessionSchemaId, mcpSessionSchemaText, mcpSessionSchemaName, mcpSessionSchemaValue } from "../src/client.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(mcpSessionSchemaText("\u200b"), undefined)
+  assert.strictEqual(mcpSessionSchemaText("\u2800"), undefined)
+  assert.strictEqual(mcpSessionSchemaText("\uFFFC"), undefined)
+  assert.strictEqual(mcpSessionSchemaText("\u{16FE4}"), undefined)
+  assert.strictEqual(mcpSessionSchemaText("\u11A7"), undefined)
+  assert.strictEqual(mcpSessionSchemaText("\u11FF"), undefined)
+  assert.strictEqual(mcpSessionSchemaText("\u0301"), undefined)
+  assert.strictEqual(mcpSessionSchemaText("\uFFFF"), undefined)
+  assert.strictEqual(mcpSessionSchemaText("\uD800"), undefined)
+  assert.strictEqual(mcpSessionSchemaText("\uE000"), undefined)
+  assert.strictEqual(mcpSessionSchemaText("\u0378"), undefined)
+  assert.strictEqual(mcpSessionSchemaText("e\u0301"), "e\u0301")
+  assert.strictEqual(mcpSessionSchemaText("report\u200b"), "report")
+  assert.strictEqual(mcpSessionSchemaText("Ana \u0301"), "Ana")
+  assert.strictEqual(mcpSessionSchemaText("status"), "status")
+  assert.strictEqual(mcpSessionSchemaText("class"), "class")
+  assert.strictEqual(mcpSessionSchemaText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(mcpSessionSchemaText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(mcpSessionSchemaText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("validate no MCP invocation arguments against a schema key with blank-rendering edges", () => {
+  assert.strictEqual(mcpSessionSchemaText("query"), "query")
+  assert.strictEqual(mcpSessionSchemaText("\u200b"), undefined)
+  assert.strictEqual(mcpSessionSchemaId("query"), "query")
+  assert.strictEqual(mcpSessionSchemaName("\u200bquery\u200b"), "query")
+  assert.strictEqual(mcpSessionSchemaName("query\uFE0F"), "query")
+  assert.deepStrictEqual(
+    mcpSessionSchemaValue({ type: "object", properties: { "\u200bquery": { type: "string" } }, required: ["\u200bquery"] }),
+    { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
+  )
+  assert.deepStrictEqual(mcpSessionSchemaValue({ properties: { query: { type: "string" }, "\u200bquery": { type: "number" } } }), { properties: { query: { type: "string" } } })
+  assert.deepStrictEqual(mcpSessionSchemaValue({ properties: { "qu\u200bery": { type: "string" } } }), { properties: { "qu\u200bery": { type: "string" } } })
+  assert.strictEqual(Object.hasOwn(mcpSessionSchemaValue({ "__proto__\u200b": 1 }) as object, "__proto__"), true)
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(mcpSessionSchemaText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(mcpSessionSchemaText("hello \u{E0100}"), "hello")
+  assert.strictEqual(mcpSessionSchemaText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(mcpSessionSchemaText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(mcpSessionSchemaText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(mcpSessionSchemaText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(mcpSessionSchemaText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(mcpSessionSchemaText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(mcpSessionSchemaText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(mcpSessionSchemaText("\u2764\uFE0F\uFE0F"), "\u2764\uFE0F\uFE0F")
+  assert.strictEqual(mcpSessionSchemaText("x\u034F\u034F"), "x\u034F\u034F")
+  assert.strictEqual(mcpSessionSchemaText("1\uFE0F\u20E3\uFE0F"), "1\uFE0F\u20E3\uFE0F")
+  assert.strictEqual(mcpSessionSchemaText("x1\uFE0F\u20E3"), "x1\uFE0F\u20E3")
+  assert.strictEqual(mcpSessionSchemaText("hello 1\uFE0F\u20E3"), "hello 1\uFE0F\u20E3")
+  assert.strictEqual(mcpSessionSchemaText("Ship" + "\u200b\u0301".repeat(4000)), "Ship")
+  assert.strictEqual(mcpSessionSchemaText("\u180B"), undefined)
+  assert.strictEqual(mcpSessionSchemaText("\u034F"), undefined)
+})
