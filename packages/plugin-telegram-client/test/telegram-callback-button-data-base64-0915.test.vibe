@@ -1,0 +1,13 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { InlineButtonWire } from "../src/wire.schema.vibe"
+
+it("no Telegram callback button is shown carrying data that cannot be sent back", () => {
+  const decode = Schema.decodeUnknownOption(InlineButtonWire)
+  assert.isTrue(Option.isNone(decode({ kind: "callback", text: "Vote", data: "vote:1" })))
+  assert.isTrue(Option.isNone(decode({ kind: "callback", text: "Vote", data: " dm90ZTox" })))
+  assert.isTrue(Option.isNone(decode({ kind: "callback", text: "Vote", data: "A".repeat(92) })))
+  assert.isTrue(Option.isSome(decode({ kind: "callback", text: "Vote", data: "dm90ZTox" })))
+  assert.isTrue(Option.isSome(decode({ kind: "callback", text: "Vote", data: "QQ==" })))
+  assert.isTrue(Option.isSome(decode({ kind: "url", text: "Open", url: "https://example.com" })))
+})
