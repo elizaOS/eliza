@@ -54,6 +54,13 @@ export effect function fetchSlackFileBytes(
       message: "Slack file URL is malformed.",
     })
   }
+  if (!Number.isSafeInteger(options.maxBytes) || options.maxBytes < 0) {
+    throw new SlackFileDownloadFailed({
+      code: "SLACK_FILE_DOWNLOAD_REJECTED",
+      message: "Slack file download byte limit is invalid.",
+      host: parsed.hostname.toLowerCase(),
+    })
+  }
   const initialHost = parsed.hostname.toLowerCase()
   if (parsed.protocol !== "https:" || parsed.username !== "" || parsed.password !== "" || !slackFileHostTrusted(initialHost)) {
     throw new SlackFileDownloadFailed({
@@ -62,7 +69,14 @@ export effect function fetchSlackFileBytes(
       host: initialHost,
     })
   }
-  const bearer = typeof token === "string" ? token : Redacted.value(token)
+  const bearer = (typeof token === "string" ? token : Redacted.value(token)).trim()
+  if (bearer === "") {
+    throw new SlackFileDownloadFailed({
+      code: "SLACK_FILE_DOWNLOAD_UNAUTHORIZED",
+      message: "Slack file download needs a token.",
+      host: initialHost,
+    })
+  }
   const guarded = try tryPromise({
     try: () =>
       fetchWithSsrfGuard({
@@ -106,7 +120,7 @@ export effect function fetchSlackFileBytes(
       }
       const contentType = guarded.response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() || undefined
       const responseIsHtml = contentType === "text/html"
-      const expectsHtml = options.expectedMimeType?.trim().toLowerCase() === "text/html"
+      const expectsHtml = options.expectedMimeType?.split(";")[0]?.trim().toLowerCase() === "text/html"
       if (responseIsHtml && !expectsHtml) {
         throw new SlackFileDownloadFailed({
           code: "SLACK_FILE_DOWNLOAD_UNAUTHORIZED",
