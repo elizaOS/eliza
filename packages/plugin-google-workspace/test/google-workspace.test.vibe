@@ -1,9 +1,10 @@
 // spec/googleWorkspace/index.md, "Story: Use only the Google account and permissions I connected"; spec/googleWorkspace/index.md, "A user-account request must match the owner, the explicit account, the current credential generation and all required scopes"; spec/googleWorkspace/index.md, "Google Chat service-account messages use their configured installation and space"; spec/googleWorkspace/index.md, "Story: Send Gmail to the confirmed recipient"; spec/googleWorkspace/index.md, "A contact match supplies only its stored confirmed address"; spec/googleWorkspace/index.md, "An OAuth connection advances monotonically through connect, callback, refresh and revocation"; spec/googleWorkspace/index.md, "Google Workspace secrets leave only through authorized OAuth, API, sealing and webhook verification sinks"; spec/googleWorkspace/index.md, "The Google Workspace service, action and provider serve only the authenticated owner's connected accounts"
 import { assert, describe, it } from "@effect/vitest"
 import { AgentRuntime, stringToUuid, type Memory, type ServiceTypeName, type UUID } from "@elizaos/core"
-import { FetchHttpClient } from "effect/http"
+import { FetchHttpClient, HttpClient } from "effect/http"
 import {
   confirmedMailRecipient,
+  driveUploadFile,
   getGoogleWorkspaceService,
   gmailReadMessage,
   gmailSendMessage,
@@ -357,4 +358,61 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
         assert.strictEqual(badRes.status, 403)
       })
   }))
+
+  it.effect('uploads a Drive file under the name its zero-width characters hide, dotfiles included (spec/googleWorkspace/index.md, "Story: Use only the Google account and permissions I connected")', effect () => {
+    const sent: string[] = []
+    const endpoints = {
+      oauthAuthorizeUrl: "https://example.test/auth",
+      oauthTokenUrl: "https://example.test/token",
+      oauthRevokeUrl: "https://example.test/revoke",
+      gmailBaseUrl: "https://example.test",
+      calendarBaseUrl: "https://example.test",
+      driveBaseUrl: "https://example.test",
+      driveUploadBaseUrl: "https://example.test",
+      meetBaseUrl: "https://example.test",
+      peopleBaseUrl: "https://example.test",
+    }
+    const http = {
+      execute: (request: unknown) => {
+        sent.push(JSON.stringify(request))
+        return succeed({ status: 200, json: succeed({}), text: succeed("") })
+      },
+    }
+    const credentials = {
+      account: () => succeed({
+        account: {
+          accountOwner: "owner-1", accountId: "work", connected: true,
+          credentialEpoch: 1, scopes: ["DriveWrite"],
+        },
+        token: "fake-test-value",
+      }),
+    }
+    provide Layer.merge(
+      Layer.succeed(HttpClient.HttpClient, http as never),
+      Layer.succeed(WorkspaceCredentials, credentials as never),
+    ) {
+      try driveUploadFile(
+        { ownerId: "owner-1", accountId: "work", seenEpoch: 1 },
+        { name: "rep\u200bort.pdf", mimeType: "application/pdf", content: "bytes" },
+        endpoints as never,
+      )
+      try driveUploadFile(
+        { ownerId: "owner-1", accountId: "work", seenEpoch: 1 },
+        { name: ".gitignore", mimeType: "text/plain", content: "bytes" },
+        endpoints as never,
+      )
+      const blank = driveUploadFile(
+        { ownerId: "owner-1", accountId: "work", seenEpoch: 1 },
+        { name: "\u200b\ufeff", mimeType: "text/plain", content: "bytes" },
+        endpoints as never,
+      ) catch (error) => error
+      try Effect.try(() => {
+        assert.isTrue(sent[0]?.includes("report.pdf") && !sent[0]?.includes("\u200b"))
+        assert.isTrue(sent[1]?.includes(".gitignore"))
+        assert.strictEqual(sent.length, 2)
+        assert.isTrue(blank !== undefined)
+      })
+    }
+  })
 })
+
