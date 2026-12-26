@@ -1,0 +1,46 @@
+// spec/sqlite/index.md, "A SQLite session fences competing writers with monotonic leases and atomic transactions"
+import { assert, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import type { UUID } from "@elizaos/core"
+import { openSqliteAdapter } from "../src/index.vibe"
+
+const AGENT_A = "00000000-0000-0000-0000-000000000901" as UUID
+const PAIR_1 = "00000000-0000-0000-0000-000000000910" as UUID
+const PAIR_2 = "00000000-0000-0000-0000-000000000911" as UUID
+const ALLOW_1 = "00000000-0000-0000-0000-000000000920" as UUID
+const ALLOW_2 = "00000000-0000-0000-0000-000000000921" as UUID
+
+effect function tempDbPath(fileName: string) {
+  const fs = try FileSystem.FileSystem
+  const path = try Path.Path
+  const folder = try fs.makeTempDirectoryScoped()
+  return path.join(folder, fileName)
+}
+
+it.effect(`Pairing pages break same-millisecond ties by id (spec/sqlite/index.md, "A SQLite session fences competing writers with monotonic leases and atomic transactions")`, effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const databasePath = try tempDbPath("pairing-ties.sqlite")
+      const adapter = try openSqliteAdapter({ path: databasePath, agentId: AGENT_A })
+      try ensuring(tryPromise(async () => {
+        const at = new Date(1000)
+        await adapter.createPairingRequests([
+          { id: PAIR_2, channel: "telegram", senderId: "sender-2", code: "22222222", createdAt: at, lastSeenAt: at, agentId: AGENT_A },
+          { id: PAIR_1, channel: "telegram", senderId: "sender-1", code: "11111111", createdAt: at, lastSeenAt: at, agentId: AGENT_A },
+        ])
+        await adapter.createPairingAllowlistEntries([
+          { id: ALLOW_2, channel: "telegram", senderId: "sender-2", createdAt: at, agentId: AGENT_A },
+          { id: ALLOW_1, channel: "telegram", senderId: "sender-1", createdAt: at, agentId: AGENT_A },
+        ])
+        const [oldest] = await adapter.getPairingRequests([{ channel: "telegram", agentId: AGENT_A }])
+        assert.deepStrictEqual(oldest?.requests.map((request) => request.id), [PAIR_1, PAIR_2])
+        const [newestPage] = await adapter.getPairingRequests([{ channel: "telegram", agentId: AGENT_A, order: "newest", limit: 1 }])
+        assert.deepStrictEqual(newestPage?.requests.map((request) => request.id), [PAIR_2])
+        const [allowOldest] = await adapter.getPairingAllowlists([{ channel: "telegram", agentId: AGENT_A }])
+        assert.deepStrictEqual(allowOldest?.entries.map((entry) => entry.id), [ALLOW_1, ALLOW_2])
+        const [allowNewestPage] = await adapter.getPairingAllowlists([{ channel: "telegram", agentId: AGENT_A, order: "newest", limit: 1 }])
+        assert.deepStrictEqual(allowNewestPage?.entries.map((entry) => entry.id), [ALLOW_2])
+      }), orDie(tryPromise(() => adapter.close())))
+    })
+  }
+})

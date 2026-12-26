@@ -1127,7 +1127,7 @@ module node {
     }
 
     async getPairingRequests(queries: Core.PairingRequestQuery[]): Promise<Core.PairingRequestsResult> {
-      const stmt = this.openDb().prepare("SELECT data FROM eliza_pairing_requests WHERE channel = ? AND agent_id = ? ORDER BY created_at ASC")
+      const stmt = this.openDb().prepare("SELECT data FROM eliza_pairing_requests WHERE channel = ? AND agent_id = ? ORDER BY created_at ASC, id ASC")
       return queries.map((q) => {
         let records = stmt.all(q.channel, q.agentId).map((row) => {
           const raw = decodeJson<Omit<Core.PairingRequest, "createdAt" | "lastSeenAt"> & { createdAt: string; lastSeenAt: string }>(row.data)
@@ -1143,7 +1143,7 @@ module node {
     }
 
     async getPairingAllowlists(queries: Core.PairingAllowlistQuery[]): Promise<Core.PairingAllowlistsResult> {
-      const stmt = this.openDb().prepare("SELECT data FROM eliza_pairing_allowlist WHERE channel = ? AND agent_id = ? ORDER BY created_at ASC")
+      const stmt = this.openDb().prepare("SELECT data FROM eliza_pairing_allowlist WHERE channel = ? AND agent_id = ? ORDER BY created_at ASC, id ASC")
       return queries.map((q) => {
         const records = stmt.all(q.channel, q.agentId).map((row) => {
           const raw = decodeJson<Omit<Core.PairingAllowlistEntry, "createdAt"> & { createdAt: string }>(row.data)
