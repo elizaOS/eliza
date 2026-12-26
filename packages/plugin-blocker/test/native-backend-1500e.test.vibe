@@ -1,0 +1,57 @@
+// spec/blocker/index.md, "Story: Block distractions for a chosen interval"
+import { assert, it } from "@effect/vitest"
+import type { AppBlockerPlugin } from "@elizaos/capacitor-appblocker"
+import type { WebsiteBlockerPlugin, WebsiteBlockerStatus } from "@elizaos/capacitor-websiteblocker"
+import { createNativeFocusBackend } from "../src/index.vibe"
+
+it.effect('The native focus backend reads and clears through the device policy helpers, so a block that cannot end early is not cleared and an expired block no longer reads as blocking (spec/blocker/index.md, "Story: Block distractions for a chosen interval")', effect () => {
+  let stopCalls = 0
+  const status: WebsiteBlockerStatus = {
+    status: "active",
+    available: true,
+    active: true,
+    hostsFilePath: null,
+    endsAt: null,
+    websites: ["social.example"],
+    requestedWebsites: ["social.example"],
+    blockedWebsites: ["social.example"],
+    allowedWebsites: [],
+    matchMode: "exact",
+    canUnblockEarly: false,
+    requiresElevation: false,
+    engine: "hosts-file",
+    platform: "test",
+    supportsElevationPrompt: false,
+    elevationPromptMethod: null,
+  }
+  const website = {
+    getStatus: async () => status,
+    stopBlock: async () => {
+      stopCalls += 1
+      return { success: true as const, removed: true, status: { active: false, endsAt: null, websites: [], canUnblockEarly: true, requiresElevation: false } }
+    },
+  } as WebsiteBlockerPlugin
+  const backend = createNativeFocusBackend({} as AppBlockerPlugin, website)
+  const block = {
+    phase: "Blocking" as const,
+    ownerId: "owner-1",
+    blockKind: "WebsiteBlock" as const,
+    targets: ["social.example"],
+    generation: 1,
+    expiry: 60_000,
+  }
+
+  const readLocked = try backend.read(block)
+  const clearedLocked = try backend.clear(block)
+  status.endsAt = "1969-12-31T23:59:00.000Z"
+  status.canUnblockEarly = true
+  const readExpired = try backend.read(block)
+  const clearedExpired = try backend.clear(block)
+
+  try Effect.try(() => {
+    assert.deepStrictEqual(
+      { readLocked, clearedLocked, readExpired, clearedExpired, stopCalls },
+      { readLocked: true, clearedLocked: false, readExpired: false, clearedExpired: true, stopCalls: 0 },
+    )
+  })
+})
