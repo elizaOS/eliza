@@ -84,18 +84,23 @@ module node {
     return host.startsWith("[") ? host.slice(0, host.indexOf("]") + 1) : host.split(":")[0]
   }
 
-  function cookieOf(request: IncomingMessage): string {
+  function cookiesOf(request: IncomingMessage): string[] {
+    const values: string[] = []
     for (const part of (request.headers.cookie ?? "").split(";")) {
       const [name, ...value] = part.trim().split("=")
-      if (name === sessionCookie) return value.join("=")
+      if (name === sessionCookie) values.push(value.join("="))
     }
-    return ""
+    return values
   }
 
   function sameSecret(a: string, b: string): boolean {
     const left = Buffer.from(a)
     const right = Buffer.from(b)
     return left.length === right.length && timingSafeEqual(left, right)
+  }
+
+  export function sessionCookieMatches(request: IncomingMessage, session: string): boolean {
+    return cookiesOf(request).some((value) => sameSecret(value, session))
   }
 
   const launchToken = Schema.decodeUnknownSync(LaunchSchemas.SecretLaunchToken)
@@ -231,7 +236,7 @@ module node {
         originMatches: origin !== undefined && request.headers.origin === origin,
         loopbackHost: loopbackNames.has(hostName(request.headers.host)),
         loopbackPeer: loopbackPeers.has(request.socket.remoteAddress ?? ""),
-        session: sameSecret(cookieOf(request), session),
+        session: sessionCookieMatches(request, session),
       })
       if (!allowed) {
         response.statusCode = 403
@@ -341,4 +346,4 @@ module node {
   }
 }
 
-export { serveConsole, type ConsoleOptions, type ConsoleServer } from node
+export { serveConsole, sessionCookieMatches, type ConsoleOptions, type ConsoleServer } from node
