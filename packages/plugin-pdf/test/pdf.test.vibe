@@ -6,6 +6,7 @@ import { PdfExtractionFailed, PdfReadSession, PdfService, plugin, type PdfReadPa
 module node {
   interface PdfFixtureSpec {
     readonly pages: readonly (readonly string[])[]
+    readonly image?: boolean
     readonly metadata?: {
       readonly title?: string
       readonly author?: string
@@ -45,21 +46,31 @@ module node {
       const pageObjNum = firstPageObj + i * 2
       const contentObjNum = pageObjNum + 1
       const lines = spec.pages[i] ?? []
-      const commands = lines.length === 0
-        ? ""
-        : [
-            "BT",
-            "/F1 12 Tf",
-            "72 720 Td",
-            ...lines.flatMap((line, index) => (index === 0 ? [`(${escapePdfString(line)}) Tj`] : ["0 -16 Td", `(${escapePdfString(line)}) Tj`])),
-            "ET",
-          ].join("\n")
+      const imageObjNum = firstPageObj + pageCount * 2
+      const commands = [
+        ...(spec.image === true && i === 0 ? ["q 100 0 0 100 72 600 cm /Im1 Do Q"] : []),
+        ...(lines.length === 0
+          ? []
+          : [
+              "BT",
+              "/F1 12 Tf",
+              "72 720 Td",
+              ...lines.flatMap((line, index) => (index === 0 ? [`(${escapePdfString(line)}) Tj`] : ["0 -16 Td", `(${escapePdfString(line)}) Tj`])),
+              "ET",
+            ]),
+      ].join("\n")
       const streamLength = Buffer.byteLength(commands, "utf8")
       objects.push(
-        `${pageObjNum} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${contentObjNum} 0 R >>\nendobj\n`,
+        `${pageObjNum} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >>${spec.image === true && i === 0 ? ` /XObject << /Im1 ${imageObjNum} 0 R >>` : ""} >> /Contents ${contentObjNum} 0 R >>\nendobj\n`,
       )
       objects.push(
         `${contentObjNum} 0 obj\n<< /Length ${streamLength} >>\nstream\n${commands}\nendstream\nendobj\n`,
+      )
+    }
+
+    if (spec.image === true) {
+      objects.push(
+        `${firstPageObj + pageCount * 2} 0 obj\n<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Length 3 >>\nstream\n\u0000\u0000\u0000\nendstream\nendobj\n`,
       )
     }
 
@@ -146,6 +157,23 @@ describe('Read text and metadata from a PDF (spec/pdf/index.md, "Story: Read tex
         assert.ok(invalidRange instanceof PdfExtractionFailed)
         assert.strictEqual(invalidRange.reason, "PDF extraction settings are invalid.")
       }
+    } finally {
+      await service.stop()
+      await runtime.stop()
+    }
+  })
+
+  it('reports visual content on a native-text read of a page that paints an image (spec/pdf/index.md, "Story: Read text and metadata from a PDF")', async () => {
+    const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+    const service = await PdfService.start(runtime)
+    try {
+      const scanned = await service.extractText(buildMinimalPdf({ pages: [[]], image: true }))
+      assert.strictEqual(scanned.pages[0]?.method, "native")
+      assert.strictEqual(scanned.pages[0]?.nativeText.trim(), "")
+      assert.strictEqual(scanned.pages[0]?.hasVisualContent, true)
+
+      const textOnly = await service.extractText(buildMinimalPdf({ pages: [["Text Only"]] }))
+      assert.strictEqual(textOnly.pages[0]?.hasVisualContent, false)
     } finally {
       await service.stop()
       await runtime.stop()
