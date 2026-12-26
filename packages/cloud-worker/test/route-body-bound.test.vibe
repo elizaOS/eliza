@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedRouteMaxBodyBytes } from "../src/http/transport.vibe"
+
+it("NaN route body maximum falls back to the default", () => {
+  assert.strictEqual(boundedRouteMaxBodyBytes(Number.NaN), 1024 * 1024)
+  assert.strictEqual(boundedRouteMaxBodyBytes(Number.POSITIVE_INFINITY), 1024 * 1024)
+  assert.strictEqual(boundedRouteMaxBodyBytes(undefined), 1024 * 1024)
+  assert.strictEqual(boundedRouteMaxBodyBytes(2048), 2048)
+})
