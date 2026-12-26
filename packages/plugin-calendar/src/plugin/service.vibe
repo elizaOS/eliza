@@ -51,6 +51,10 @@ export interface CalendarEventFacts {
 
 const dayText = ({ year, month, day }: LocalDate) => `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`
 
+export function boundedWindowBound(value: number, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback
+}
+
 function eventFacts(event: CalendarEvent, allDay?: CivilDays): CalendarEventFacts {
   const metadata = event.metadata
   const timestamps = typeof metadata === "object" && metadata !== null && !Array.isArray(metadata) ? providerTimestamps(metadata) : undefined
@@ -113,8 +117,8 @@ export class CalendarService extends Service {
   async eventsBetween(window: CalendarFactsWindow): Promise<readonly CalendarEventFacts[]> {
     const host = await this.#readyHost()
     const asked = window.civilDays
-    const timeMin = asked === undefined ? window.startAt : Math.min(window.startAt, Date.parse(asked.first) - dayMs)
-    const timeMax = asked === undefined ? window.endAt : Math.max(window.endAt, Date.parse(asked.until) + dayMs)
+    const timeMin = asked === undefined ? window.startAt : Math.min(window.startAt, boundedWindowBound(Date.parse(asked.first) - dayMs, window.startAt))
+    const timeMax = asked === undefined ? window.endAt : Math.max(window.endAt, boundedWindowBound(Date.parse(asked.until) + dayMs, window.endAt))
     const found = await runPromise(host.search({ timeMin, timeMax }))
     if (found === undefined) return []
     if (!found.complete) throw new Error(`The calendar could not read every listed source: ${found.unavailable.join(", ")}`)

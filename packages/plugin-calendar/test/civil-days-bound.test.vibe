@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedWindowBound } from "../src/plugin/service.vibe"
+
+it("an unparseable civil day falls back to the window bound instead of poisoning it with NaN", () => {
+  const startAt = Date.parse("2026-12-20T00:00:00Z")
+  assert.strictEqual(boundedWindowBound(Date.parse("not-a-date") - 86_400_000, startAt), startAt)
+  assert.strictEqual(Math.min(startAt, boundedWindowBound(Number.NaN, startAt)), startAt)
+  assert.strictEqual(boundedWindowBound(startAt - 86_400_000, startAt), startAt - 86_400_000)
+})
