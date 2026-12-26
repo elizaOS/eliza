@@ -1,5 +1,5 @@
 // spec/maps/attribution.md, "Only the reply to the latest request, for the current view, is shown"; spec/maps/navigation.md, "A valid agent request prepares a route and never turns on guidance itself"
-import { boundedText, TravelMode } from "./client/contracts.vibe"
+import { boundedText, readMapsWords, TravelMode } from "./client/contracts.vibe"
 
 module browser {
   /** @throws {never} */
@@ -56,7 +56,15 @@ export const MapsCard = Schema.Union([
 ])
 export type MapsCard = typeof MapsCard.Type
 
-const decodeCard = Schema.decodeUnknownOption(Schema.fromJsonString(MapsCard))
+const decodeCardValue = Schema.decodeUnknownOption(MapsCard)
+
+function decodeCard(text: string) {
+  try {
+    return decodeCardValue(readMapsWords(JSON.parse(text) as unknown))
+  } catch {
+    return decodeCardValue(undefined)
+  }
+}
 
 const opening = /^\s*\[[ \t]*MAPSCARD[ \t]*\][ \t]*$/
 const closing = /^\s*\[[ \t]*\/[ \t]*MAPSCARD[ \t]*\][ \t]*$/
@@ -111,7 +119,7 @@ export function withoutMapsCards(text: string): string {
 }
 
 export function serializeMapsCard(card: MapsCard): string {
-  return `[${mapsCardMarker}]\n${JSON.stringify(card)}\n[/${mapsCardMarker}]`
+  return `[${mapsCardMarker}]\n${JSON.stringify(readMapsWords(card))}\n[/${mapsCardMarker}]`
 }
 
 export function appendMapsCard(text: string, card: MapsCard): string {
