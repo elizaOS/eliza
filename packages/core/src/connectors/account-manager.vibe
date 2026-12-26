@@ -1058,13 +1058,17 @@ function oauthCodeVerifierRef(provider: string, flowId: string): string {
   return `connector-oauth-pkce:${normalizeProvider(provider)}:${flowId}`
 }
 
+export function codeVerifierWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 function storeOAuthCodeVerifier(
   provider: string,
   flowId: string,
   codeVerifier: string | undefined,
   expiresAt: number | undefined,
 ): string | undefined {
-  if (typeof codeVerifier !== "string" || !codeVerifier.trim()) {
+  if (typeof codeVerifier !== "string" || !codeVerifierWritten(codeVerifier)) {
     return undefined
   }
 
