@@ -1,0 +1,27 @@
+import { assert, describe, it } from "@effect/vitest"
+import { selectApps } from "../src/index.vibe"
+
+describe("selectApps cancelled selection", () => {
+  it.effect("returns no selected apps from a cancelled selection", effect () => {
+    const port = {
+      getStatus: async () => ({
+        available: true, active: false, status: "inactive", platform: "android",
+        engine: "usage-stats-overlay",
+        capabilities: {
+          canSelectApps: true, canBlockApps: true, canScheduleTimedBlocks: true,
+          canUnblockEarly: true, requiresFamilyControls: false,
+          requiresUsageAccess: true, requiresOverlay: true,
+        },
+        blockedCount: 0, blockedPackageNames: [], endsAt: null,
+        permissionStatus: "granted", canRequest: false, canOpenSettings: false,
+        settingsTarget: null,
+      }),
+      selectApps: async () => ({
+        apps: [{ packageName: "com.example.social", displayName: "Social" }],
+        cancelled: true,
+      }),
+    }
+    const selected = try selectApps(port as never)
+    try Effect.try(() => assert.deepStrictEqual(selected, { apps: [], cancelled: true }))
+  })
+})
