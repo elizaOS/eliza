@@ -1451,11 +1451,13 @@ export const zoomAuthRequiredTexts: readonly string[] = [
 ]
 
 export function isZoomWaitingRoomText(bodyText: string): boolean {
-  return zoomWaitingRoomTexts.some((t) => bodyText.includes(t))
+  const lower = bodyText.toLowerCase()
+  return zoomWaitingRoomTexts.some((t) => lower.includes(t.toLowerCase()))
 }
 
 export function isZoomRemovalText(bodyText: string): boolean {
-  return zoomRemovalTexts.some((t) => bodyText.includes(t))
+  const lower = bodyText.toLowerCase()
+  return zoomRemovalTexts.some((t) => lower.includes(t.toLowerCase()))
 }
 
 export function isZoomAuthRequiredText(bodyText: string): boolean {
