@@ -1,0 +1,283 @@
+// Regression tests for revocation and active-account guards in identity/accounts.vibe
+// (GET /api/v1/user, GET /api/v1/referrals, POST /api/v1/referrals/apply) and http/request-auth.vibe (introspect).
+import { assert, describe, it } from "@effect/vitest"
+import { routes as accountRoutes } from "../../src/identity/accounts.vibe"
+import { introspect } from "../../src/http/request-auth.vibe"
+import { Store, type Tx } from "../../src/store/connection.vibe"
+import { leasedCaller, signedCaller } from "../support/caller.vibe"
+import { check, formatRefusal as refusal, serveOnStore, sql, testCloud, type TestCloud } from "../support/cloud.vibe"
+import { callCloud } from "../support/http.ts"
+import { signedIn } from "../support/identity-fixture.ts"
+
+effect function serveAccountsWithPostAuthHook(cloud: TestCloud) {
+  let remaining = 0
+  let afterTx: (() => void!!) | undefined = undefined
+  const wrapped: Store.Shape = {
+    ...cloud.store,
+    transaction: (body) => effect {
+      const value = try cloud.store.transaction(body)
+      if (afterTx !== undefined) {
+        remaining -= 1
+        if (remaining <= 0) {
+          const hook = afterTx
+          afterTx = undefined
+          try hook()
+        }
+      }
+      return value
+    }
+  }
+  const url = try serveOnStore({ ...cloud, store: wrapped }, accountRoutes)
+  return {
+    url,
+    arm: (hook: () => void!!, afterTxCount = 1) => sync(() => { afterTx = hook; remaining = afterTxCount })
+  }
+}
+
+effect function introspectWithMidQueryHook(
+  cloud: TestCloud,
+  authorization: string,
+  matchSql: (text: string) => boolean,
+  onAfterQuery: (tx: Tx) => void!!
+) {
+  let armed = true
+  let txCount = 0
+  const wrapped: Store.Shape = {
+    ...cloud.store,
+    transaction: (body) => effect {
+      txCount += 1
+      return try cloud.store.transaction((tx) => {
+        const hookedTx: Tx = {
+          script: (text) => tx.script(text),
+          query: (text, params) => effect {
+            const rows = try tx.query(text, params)
+            if (armed && matchSql(text)) {
+              armed = false
+              try onAfterQuery(tx)
+            }
+            return rows
+          }
+        }
+        return body(hookedTx)
+      })
+    }
+  }
+  const answer = cloud.inside(Effect.provideService(introspect(authorization, Effect.void), Store, wrapped)) catch (failure) =>
+    failure._tag === "Refused" ? `${failure.refusal.code} ${failure.refusal.reason}` : failure._tag
+  return { answer, txCount }
+}
+
+describe("Accounts, referrals, and introspect live revocation guards", () => {
+  it.live("rejects revoked sessions, rotated sessions, revoked device keys, and deleting accounts on GET /api/v1/user and GET /api/v1/referrals", () => scoped(effect {
+    const cloud = try testCloud()
+    const { url, arm } = try serveAccountsWithPostAuthHook(cloud)
+
+    // 1. Logged-out session on GET /api/v1/user
+    const alice = try signedIn(cloud, "alice-user-logout@example.com")
+    try arm(() => effect {
+      try cloud.call("/api/v1/auth/logout", { method: "POST", headers: { authorization: `Bearer ${alice.accessToken}` } })
+    })
+    const aliceUser = try promise(() => callCloud(url, "/api/v1/user", {
+      headers: { authorization: `Bearer ${alice.accessToken}` }
+    }))
+
+    // 2. Rotated gen-1 session on GET /api/v1/user
+    const bob = try signedIn(cloud, "bob-user-rotate@example.com")
+    try arm(() => effect {
+      try cloud.call("/api/v1/auth/refresh", { json: { refreshToken: bob.refreshToken } })
+    })
+    const bobUser = try promise(() => callCloud(url, "/api/v1/user", {
+      headers: { authorization: `Bearer ${bob.accessToken}` }
+    }))
+
+    // 3. Deleting account on GET /api/v1/user
+    const carol = try signedIn(cloud, "carol-user-delete@example.com")
+    try arm(() => Effect.ignore(sql(cloud, "UPDATE accounts SET status = 'deleting' WHERE key = $1", [carol.user.id])))
+    const carolUser = try promise(() => callCloud(url, "/api/v1/user", {
+      headers: { authorization: `Bearer ${carol.accessToken}` }
+    }))
+
+    // 4. Revoked device key on GET /api/v1/user (tx1 = device-key rate limit, tx2 = deviceKeyCallerIn)
+    const device = try signedCaller(cloud, "dev-user-revoke")
+    try arm(() => Effect.ignore(sql(cloud, "UPDATE accounts SET device_epoch = device_epoch + 1 WHERE key = $1", [device.userId])), 2)
+    const deviceUser = try promise(() => callCloud(url, "/api/v1/user", {
+      headers: device.headers
+    }))
+
+    // 5. Logged-out session on GET /api/v1/referrals
+    const dave = try signedIn(cloud, "dave-ref-logout@example.com")
+    try arm(() => effect {
+      try cloud.call("/api/v1/auth/logout", { method: "POST", headers: { authorization: `Bearer ${dave.accessToken}` } })
+    })
+    const daveRef = try promise(() => callCloud(url, "/api/v1/referrals", {
+      headers: { authorization: `Bearer ${dave.accessToken}` }
+    }))
+
+    // 6. Deleting account on GET /api/v1/referrals
+    const erin = try signedIn(cloud, "erin-ref-delete@example.com")
+    try arm(() => Effect.ignore(sql(cloud, "UPDATE accounts SET status = 'deleting' WHERE key = $1", [erin.user.id])))
+    const erinRef = try promise(() => callCloud(url, "/api/v1/referrals", {
+      headers: { authorization: `Bearer ${erin.accessToken}` }
+    }))
+
+    try check(() => assert.deepStrictEqual(
+      {
+        aliceUser: refusal(aliceUser),
+        bobUser: refusal(bobUser),
+        carolUser: refusal(carolUser),
+        deviceUser: refusal(deviceUser),
+        daveRef: refusal(daveRef),
+        erinRef: refusal(erinRef),
+      },
+      {
+        aliceUser: "401 authentication_required credential_revoked",
+        bobUser: "401 authentication_required credential_unknown",
+        carolUser: "401 authentication_required credential_revoked",
+        deviceUser: "401 authentication_required credential_revoked",
+        daveRef: "401 authentication_required credential_revoked",
+        erinRef: "401 authentication_required credential_revoked",
+      }
+    ))
+  }))
+
+  it.live("rejects revoked sessions, revoked device keys, and inactive accounts atomically inside POST /api/v1/referrals/apply without mutating referral state", () => scoped(effect {
+    const cloud = try testCloud()
+    const { url, arm } = try serveAccountsWithPostAuthHook(cloud)
+
+    const referrer = try signedIn(cloud, "referrer-apply@example.com")
+    const refViewBefore = (try cloud.call("/api/v1/referrals", {
+      headers: { authorization: `Bearer ${referrer.accessToken}` }
+    })).body as { readonly code: string; readonly total_referrals: number }
+    const refCode = refViewBefore.code
+
+    // 1. Session logged out before POST /api/v1/referrals/apply commits
+    const frank = try signedIn(cloud, "frank-apply-logout@example.com")
+    try arm(() => effect {
+      try cloud.call("/api/v1/auth/logout", { method: "POST", headers: { authorization: `Bearer ${frank.accessToken}` } })
+    })
+    const frankApply = try promise(() => callCloud(url, "/api/v1/referrals/apply", {
+      method: "POST",
+      headers: { authorization: `Bearer ${frank.accessToken}` },
+      json: { code: refCode }
+    }))
+
+    // 2. Device epoch rotated before POST /api/v1/referrals/apply commits
+    const grace = try signedIn(cloud, "grace-apply-dev@example.com")
+    const devToken = `eliza_mobile_${"e".repeat(64)}`
+    const now = try Clock.currentTimeMillis
+    const grantState = { flatDeviceGrant: "FlatTokenStarted", phase: "Active", ackedAt: now }
+    const { tokenDigest } = try promise(() => import("../../src/shared/sealing.vibe"))
+    try sql(
+      cloud,
+      `INSERT INTO device_grants (key, state, revision, user_id, client_id, phase, credential_id, secret_digest, code_expires_at, key_expires_at, device_epoch, issued_at, updated_at)
+       VALUES ($1, $2::jsonb, 1, $3, 'test-client', 'active', $4, $5, $6, $7, 0, $8, $8)`,
+      ["grant-grace-ref", JSON.stringify(grantState), grace.user.id, "cred-grace-ref", tokenDigest(devToken), now + 60_000, now + 86_400_000, now]
+    )
+    try arm(() => Effect.ignore(sql(cloud, "UPDATE accounts SET device_epoch = device_epoch + 1 WHERE key = $1", [grace.user.id])), 2)
+    const graceApply = try promise(() => callCloud(url, "/api/v1/referrals/apply", {
+      method: "POST",
+      headers: { authorization: `Bearer ${devToken}` },
+      json: { code: refCode }
+    }))
+
+    // 3. Account already applied same code, then logged out -> must still return 401 (not 200 SameCodeAgain)
+    const heidi = try signedIn(cloud, "heidi-apply-repeat@example.com")
+    const heidiFirst = try promise(() => callCloud(url, "/api/v1/referrals/apply", {
+      method: "POST",
+      headers: { authorization: `Bearer ${heidi.accessToken}` },
+      json: { code: refCode }
+    }))
+    try arm(() => effect {
+      try cloud.call("/api/v1/auth/logout", { method: "POST", headers: { authorization: `Bearer ${heidi.accessToken}` } })
+    })
+    const heidiAfterLogout = try promise(() => callCloud(url, "/api/v1/referrals/apply", {
+      method: "POST",
+      headers: { authorization: `Bearer ${heidi.accessToken}` },
+      json: { code: refCode }
+    }))
+
+    const uses = try sql(cloud, "SELECT user_id FROM referral_uses WHERE code = $1 ORDER BY user_id", [refCode])
+    const refViewAfter = (try cloud.call("/api/v1/referrals", {
+      headers: { authorization: `Bearer ${referrer.accessToken}` }
+    })).body as { readonly code: string; readonly total_referrals: number }
+
+    try check(() => assert.deepStrictEqual(
+      {
+        frankApply: refusal(frankApply),
+        graceApply: refusal(graceApply),
+        heidiFirst: heidiFirst.status,
+        heidiAfterLogout: refusal(heidiAfterLogout),
+        appliedUsers: uses.map((row) => row.user_id),
+        referrerTotal: refViewAfter.total_referrals,
+      },
+      {
+        frankApply: "401 authentication_required credential_revoked",
+        graceApply: "401 authentication_required credential_revoked",
+        heidiFirst: 200,
+        heidiAfterLogout: "401 authentication_required credential_revoked",
+        appliedUsers: [heidi.user.id],
+        referrerTotal: 1,
+      }
+    ))
+  }))
+
+  it.live("rejects introspect when a device key, lease grant, or account is revoked between authentication and reading device_grants.client_id", () => scoped(effect {
+    const cloud = try testCloud()
+
+    // 1. Device key revoked (via device_epoch bump) after auth query, before client_id lookup
+    const devA = try signedCaller(cloud, "introspect-dev-rev")
+    const devRevoked = try introspectWithMidQueryHook(
+      cloud,
+      devA.headers.authorization,
+      (text) => text.includes("WHERE g.secret_digest = $1"),
+      (tx) => Effect.ignore(tx.query("UPDATE accounts SET device_epoch = device_epoch + 1 WHERE key = $1", [devA.userId]))
+    )
+
+    // 2. Account moved to deleting after deviceKey auth query, before client_id lookup
+    const devB = try signedCaller(cloud, "introspect-acct-del")
+    const acctDeleting = try introspectWithMidQueryHook(
+      cloud,
+      devB.headers.authorization,
+      (text) => text.includes("WHERE g.secret_digest = $1"),
+      (tx) => Effect.ignore(tx.query("UPDATE accounts SET status = 'deleting' WHERE key = $1", [devB.userId]))
+    )
+
+    // 3. Lease's underlying device grant revoked after lease auth query, before client_id lookup
+    const lease = try leasedCaller(cloud, "introspect-lease-rev")
+    const leaseRevoked = try introspectWithMidQueryHook(
+      cloud,
+      lease.headers.authorization,
+      (text) => text.includes("FOR UPDATE OF s"),
+      (tx) => Effect.ignore(tx.query("UPDATE device_grants SET phase = 'ended' WHERE user_id = $1", [lease.userId]))
+    )
+
+    // 4. Positive control: live device key & live lease still introspect cleanly in a single transaction
+    const liveDev = try signedCaller(cloud, "introspect-live-dev")
+    const liveDevResult = try introspectWithMidQueryHook(cloud, liveDev.headers.authorization, () => false, () => Effect.void)
+    const liveLease = try leasedCaller(cloud, "introspect-live-lease")
+    const liveLeaseResult = try introspectWithMidQueryHook(cloud, liveLease.headers.authorization, () => false, () => Effect.void)
+
+    try check(() => assert.deepStrictEqual(
+      {
+        devRevoked,
+        acctDeleting,
+        leaseRevoked,
+        liveDevResult,
+        liveLeaseResult,
+      },
+      {
+        devRevoked: { answer: "AuthenticationRequired CredentialRevoked", txCount: 1 },
+        acctDeleting: { answer: "AuthenticationRequired CredentialRevoked", txCount: 1 },
+        leaseRevoked: { answer: "AuthenticationRequired CredentialRevoked", txCount: 1 },
+        liveDevResult: {
+          answer: { account: liveDev.userId, organization: liveDev.organizationId, kind: "deviceKey", clientId: "test-client", grant: "grant-introspect-live-dev" },
+          txCount: 1
+        },
+        liveLeaseResult: {
+          answer: { account: liveLease.userId, organization: liveLease.organizationId, kind: "lease", clientId: "test-client", grant: "grant-introspect-live-lease" },
+          txCount: 1
+        },
+      }
+    ))
+  }), 60_000)
+})

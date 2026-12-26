@@ -240,15 +240,20 @@ export effect function introspect<E, R>(authorization: string | undefined, admit
   const credential = inferenceCredential(authorization)
   if (credential === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
   try admitLookup
-  const caller = try authenticateCredential(credential, introspectionClass(requestKind[credential.kind]), false)
-  const reported = { account: caller.userId, organization: caller.organizationId }
-  if (caller.kind === "session") return { ...reported, kind: caller.kind, clientId: null, grant: null }
+  const routeClass = introspectionClass(requestKind[credential.kind])
   const store = try Store
-  const clientId = toText((try store.transaction((tx) => tx.query(
-    "SELECT client_id FROM device_grants WHERE key = $1 AND user_id = $2", [caller.grantKey, caller.userId]
-  )))[0]?.client_id)
-  if (clientId === undefined) throw refused("AuthenticationRequired", "CredentialRevoked")
-  return { ...reported, kind: caller.kind, clientId, grant: caller.grantKey }
+  return try store.transaction(effect (tx) => {
+    const caller = try authenticateCredentialIn(tx, credential, routeClass)
+    const reported = { account: caller.userId, organization: caller.organizationId }
+    if (caller.kind === "session") return { ...reported, kind: caller.kind, clientId: null, grant: null }
+    const clientId = toText((try tx.query(
+      "SELECT g.client_id FROM device_grants g JOIN accounts a ON a.key = g.user_id WHERE g.key = $1 AND g.user_id = $2 FOR SHARE OF a, g",
+      [caller.grantKey, caller.userId]
+    ))[0]?.client_id)
+    if (clientId === undefined) throw refused("AuthenticationRequired", "CredentialRevoked")
+    try recheckAccessIn(tx, authorization, caller, routeClass)
+    return { ...reported, kind: caller.kind, clientId, grant: caller.grantKey }
+  })
 }
 
 export function signed(caller: Caller): Signed | undefined {
