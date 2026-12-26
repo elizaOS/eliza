@@ -1,0 +1,46 @@
+// spec/agent/deviceActions/operations.md, "A proposal is valid only when its shape, its need and its binding all hold"; spec/agent/deviceActions/operations.md, "A receipt is admitted only when its evidence agrees with what it reports"
+import { assert, it } from "@effect/vitest"
+import {
+  ReviewResultRefused,
+  foregroundReviewOperationAvailable,
+  foregroundReviewResult,
+  type ForegroundReviewOperation,
+} from "../src/index.vibe"
+
+const revision = "a".repeat(64)
+const searchOp = { type: "notes_search", query: { kind: "content", text: "groceries" } } as const
+const searchResult = { version: 1, kind: "notes_search", query: { kind: "content", text: "groceries" }, basis: "no-match" } as const
+const namedOp = { type: "notes_named", action: "delete", name: "Shopping" } as const
+const chosenResult = {
+  version: 1, kind: "notes_named", action: "delete", name: "Shopping", basis: "owner-chosen",
+  operation: { type: "notes_delete", target: { sourceId: "src-1", sourceRevision: revision, noteId: "note-1", revision } },
+  record: { version: 1, kind: "notes_delete", sourceId: "src-1", noteId: "note-1", revision },
+} as const
+
+it.effect('Admit the foreground review result its claim names, and no other operation (spec/agent/deviceActions/operations.md, "A proposal is valid only when its shape, its need and its binding all hold"; spec/agent/deviceActions/operations.md, "A receipt is admitted only when its evidence agrees with what it reports")', effect () => {
+  const admitted = try foregroundReviewResult(searchOp, searchResult, "claim-1")
+  assert.deepEqual(admitted, searchResult)
+
+  const blankClaim = try Effect.flip(foregroundReviewResult(searchOp, searchResult, ""))
+  assert.instanceOf(blankClaim, ReviewResultRefused)
+  const badEvidence = try Effect.flip(foregroundReviewResult(searchOp, { bad: true }, "claim-1"))
+  assert.instanceOf(badEvidence, ReviewResultRefused)
+
+  const recordOp = { type: "notes_record", action: "start" } as unknown as ForegroundReviewOperation
+  assert.isFalse(foregroundReviewOperationAvailable(recordOp, ["notes.record.v1"]))
+  assert.isTrue(foregroundReviewOperationAvailable(searchOp, ["notes.search.v1", "notes.local-record.v1"]))
+
+  const deleteOp = chosenResult.operation as unknown as ForegroundReviewOperation
+  const exact = try Effect.flip(foregroundReviewResult(deleteOp, chosenResult.record, "claim-1"))
+  assert.instanceOf(exact, ReviewResultRefused)
+
+  const chosen = try foregroundReviewResult(namedOp, chosenResult, "claim-1", ["notes.local-record.v1"])
+  assert.deepEqual(chosen, chosenResult)
+  const unchecked = try Effect.flip(foregroundReviewResult(namedOp, chosenResult, "claim-1"))
+  assert.instanceOf(unchecked, ReviewResultRefused)
+  const incapable = try Effect.flip(foregroundReviewResult(namedOp, chosenResult, "claim-1", []))
+  assert.instanceOf(incapable, ReviewResultRefused)
+
+  const malformed = try Effect.flip(foregroundReviewResult(null as unknown as ForegroundReviewOperation, searchResult, "claim-1"))
+  assert.instanceOf(malformed, ReviewResultRefused)
+})

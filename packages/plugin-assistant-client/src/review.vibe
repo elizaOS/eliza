@@ -22,20 +22,21 @@ export function isForegroundReviewOperation(value: unknown): value is Foreground
 const offered = (capabilities: readonly string[] | undefined) => negotiation(true, (capabilities ?? []).join(","))
 
 export function foregroundReviewOperationAvailable(operation: ForegroundReviewOperation, capabilities: readonly string[] | undefined): boolean {
-  return validate(operation, offered(capabilities), "NoBinding") !== undefined
+  return isForegroundReviewType(operation?.type) && validate(operation, offered(capabilities), "NoBinding") !== undefined
 }
 
 export error ReviewResultRefused { type: string; reason: string }
 
 export effect function foregroundReviewResult(operation: ForegroundReviewOperation, value: unknown, claimKey: string, capabilities?: readonly string[]) {
+  const type = typeof operation?.type === "string" ? operation.type : "unknown"
   const checked = readOperation(operation)
-  if (checked === undefined) throw new ReviewResultRefused({ type: operation.type, reason: "The operation is not well formed" })
-  const verdict = receiptOutcome(checked, { outcome: "applied", result: value }, claimKey)
-  if (verdict.kind === "refused") throw new ReviewResultRefused({ type: operation.type, reason: "The result does not bind to the reviewed operation" })
+  if (checked === undefined || !isForegroundReviewType(checked.operation.type)) throw new ReviewResultRefused({ type, reason: "The operation is not well formed" })
+  const verdict = receiptOutcome(checked, { outcome: "applied", operationId: claimKey, result: value }, claimKey)
+  if (verdict.kind === "refused") throw new ReviewResultRefused({ type, reason: "The result does not bind to the reviewed operation" })
   const result = verdict.result
   const chosen = typeof result === "object" && result !== null && "basis" in result && result.basis === "owner-chosen" && "operation" in result ? result.operation : undefined
-  if (capabilities !== undefined && chosen !== undefined && validate(chosen, offered(capabilities), "NoBinding") === undefined) {
-    throw new ReviewResultRefused({ type: operation.type, reason: "The device cannot act on the chosen record" })
+  if (chosen !== undefined && (capabilities === undefined || validate(chosen, offered(capabilities), "NoBinding") === undefined)) {
+    throw new ReviewResultRefused({ type, reason: "The device cannot act on the chosen record" })
   }
   return result
 }
