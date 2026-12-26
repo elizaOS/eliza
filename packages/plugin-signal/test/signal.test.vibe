@@ -30,6 +30,7 @@ import {
 import { Schemas as SignalSchemas } from "../gen/signal.effect.vibe"
 import { Schemas as AccountSchemas } from "../gen/signal__account.effect.vibe"
 import { createSignalFake } from "./signal-fake.vibe"
+import { paginateSlice } from "../src/account/backend-shared.ts"
 
 module nodeHelpers {
   import { createHash } from "node:crypto"
@@ -771,4 +772,13 @@ it.effect("Wire protobuf round-trips, AttachmentPointer decode, real X25519 DH, 
     assert.strictEqual(signalBridgeAdmits(false, true), false)
     assert.strictEqual(verifyBearerConstantTime("Bearer wrong-token-123456", "secret-token-123456"), false)
   })
+})
+
+it.effect("a page limit that is not a finite number still moves the cursor (spec/signal/chats.md, \"Choosing a filter, searching, refreshing or paging loads pages under ticketed reads and single-use cursors\")", () => effect {
+  const first = paginateSlice(["a", "b", "c"], "", Number.NaN)
+  assert.deepStrictEqual(first.items, ["a"])
+  assert.strictEqual(first.cursor, "p:1")
+  const rest = paginateSlice(["a", "b", "c"], first.cursor, Number.POSITIVE_INFINITY)
+  assert.deepStrictEqual(rest.items, ["b", "c"])
+  assert.strictEqual(rest.cursor, "")
 })
