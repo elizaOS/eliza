@@ -291,6 +291,7 @@ module node {
     }
 
     async createAgents(agents: Partial<Core.Agent>[]): Promise<Core.UUID[]> {
+      if (this.txDepth === 0) return this.transaction(async () => this.createAgents(agents))
       const stmt = this.openDb().prepare("INSERT OR IGNORE INTO eliza_agents (id, created_at, data) VALUES (?, ?, ?)")
       const ids: Core.UUID[] = []
       for (const agent of agents) {
@@ -303,6 +304,7 @@ module node {
     }
 
     async updateAgents(updates: Array<{ agentId: Core.UUID; agent: Partial<Core.Agent> }>): Promise<boolean> {
+      if (this.txDepth === 0) return this.transaction(async () => this.updateAgents(updates))
       const db = this.openDb()
       const read = db.prepare("SELECT data FROM eliza_agents WHERE id = ?")
       const write = db.prepare("UPDATE eliza_agents SET data = ? WHERE id = ?")
@@ -318,6 +320,7 @@ module node {
     }
 
     async upsertAgents(agents: Partial<Core.Agent>[]): Promise<void> {
+      if (this.txDepth === 0) return this.transaction(async () => this.upsertAgents(agents))
       const stmt = this.openDb().prepare(
         "INSERT INTO eliza_agents (id, created_at, data) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data",
       )
@@ -342,6 +345,7 @@ module node {
     }
 
     async createEntities(entities: Core.Entity[]): Promise<Core.UUID[]> {
+      if (this.txDepth === 0) return this.transaction(async () => this.createEntities(entities))
       const stmt = this.openDb().prepare("INSERT OR IGNORE INTO eliza_entities (id, agent_id, created_at, data) VALUES (?, ?, ?, ?)")
       const ids: Core.UUID[] = []
       for (const entity of entities) {
@@ -354,6 +358,7 @@ module node {
     }
 
     async upsertEntities(entities: Core.Entity[]): Promise<void> {
+      if (this.txDepth === 0) return this.transaction(async () => this.upsertEntities(entities))
       const stmt = this.openDb().prepare(
         "INSERT INTO eliza_entities (id, agent_id, created_at, data) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data",
       )
@@ -369,6 +374,7 @@ module node {
     }
 
     async updateEntities(entities: Core.Entity[]): Promise<void> {
+      if (this.txDepth === 0) return this.transaction(async () => this.updateEntities(entities))
       const stmt = this.openDb().prepare("UPDATE eliza_entities SET data = ? WHERE id = ? AND agent_id = ?")
       for (const entity of entities) {
         if (!entity.id) continue
@@ -434,6 +440,7 @@ module node {
     }
 
     async createComponents(components: Core.Component[]): Promise<Core.UUID[]> {
+      if (this.txDepth === 0) return this.transaction(async () => this.createComponents(components))
       const stmt = this.openDb().prepare(
         "INSERT OR IGNORE INTO eliza_components (id, entity_id, agent_id, room_id, world_id, source_entity_id, type, created_at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
       )
@@ -475,6 +482,7 @@ module node {
     }
 
     async updateComponents(components: Core.Component[]): Promise<void> {
+      if (this.txDepth === 0) return this.transaction(async () => this.updateComponents(components))
       const stmt = this.openDb().prepare("UPDATE eliza_components SET data = ? WHERE id = ? AND agent_id = ?")
       for (const comp of components) {
         const agentId = this.assertAgent(comp.agentId)
@@ -483,6 +491,7 @@ module node {
     }
 
     async upsertComponents(components: Core.Component[]): Promise<void> {
+      if (this.txDepth === 0) return this.transaction(async () => this.upsertComponents(components))
       const stmt = this.openDb().prepare(
         "INSERT INTO eliza_components (id, entity_id, agent_id, room_id, world_id, source_entity_id, type, created_at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data, type = excluded.type",
       )
@@ -520,6 +529,7 @@ module node {
     }
 
     async createWorlds(worlds: Core.World[]): Promise<Core.UUID[]> {
+      if (this.txDepth === 0) return this.transaction(async () => this.createWorlds(worlds))
       const stmt = this.openDb().prepare("INSERT OR IGNORE INTO eliza_worlds (id, agent_id, created_at, data) VALUES (?, ?, ?, ?)")
       const ids: Core.UUID[] = []
       for (const world of worlds) {
@@ -531,6 +541,7 @@ module node {
     }
 
     async upsertWorlds(worlds: Core.World[]): Promise<void> {
+      if (this.txDepth === 0) return this.transaction(async () => this.upsertWorlds(worlds))
       const stmt = this.openDb().prepare(
         "INSERT INTO eliza_worlds (id, agent_id, created_at, data) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data",
       )
@@ -541,6 +552,7 @@ module node {
     }
 
     async updateWorlds(worlds: Core.World[]): Promise<void> {
+      if (this.txDepth === 0) return this.transaction(async () => this.updateWorlds(worlds))
       const stmt = this.openDb().prepare("UPDATE eliza_worlds SET data = ? WHERE id = ? AND agent_id = ?")
       for (const world of worlds) {
         const agentId = this.assertAgent(world.agentId)
@@ -566,6 +578,7 @@ module node {
     }
 
     async createRooms(rooms: Core.Room[]): Promise<Core.UUID[]> {
+      if (this.txDepth === 0) return this.transaction(async () => this.createRooms(rooms))
       const stmt = this.openDb().prepare("INSERT OR IGNORE INTO eliza_rooms (id, agent_id, world_id, created_at, data) VALUES (?, ?, ?, ?, ?)")
       const ids: Core.UUID[] = []
       for (const room of rooms) {
@@ -577,6 +590,7 @@ module node {
     }
 
     async upsertRooms(rooms: Core.Room[]): Promise<void> {
+      if (this.txDepth === 0) return this.transaction(async () => this.upsertRooms(rooms))
       const stmt = this.openDb().prepare(
         "INSERT INTO eliza_rooms (id, agent_id, world_id, created_at, data) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET world_id = excluded.world_id, data = excluded.data",
       )
@@ -587,6 +601,7 @@ module node {
     }
 
     async updateRooms(rooms: Core.Room[]): Promise<void> {
+      if (this.txDepth === 0) return this.transaction(async () => this.updateRooms(rooms))
       const stmt = this.openDb().prepare("UPDATE eliza_rooms SET world_id = ?, data = ? WHERE id = ? AND agent_id = ?")
       for (const room of rooms) {
         const agentId = this.assertAgent(room.agentId)
@@ -619,6 +634,7 @@ module node {
     }
 
     async deleteParticipants(participants: Array<{ entityId: Core.UUID; roomId: Core.UUID }>): Promise<boolean> {
+      if (this.txDepth === 0) return this.transaction(async () => this.deleteParticipants(participants))
       const stmt = this.openDb().prepare("DELETE FROM eliza_participants WHERE room_id = ? AND entity_id = ?")
       return participants.reduce((removed, item) => Number(stmt.run(item.roomId, item.entityId).changes) > 0 || removed, false)
     }
@@ -626,6 +642,7 @@ module node {
     async updateParticipants(
       participants: Array<{ entityId: Core.UUID; roomId: Core.UUID; updates: Parameters<Core.IDatabaseAdapter["updateParticipants"]>[0][number]["updates"] }>,
     ): Promise<void> {
+      if (this.txDepth === 0) return this.transaction(async () => this.updateParticipants(participants))
       const stmt = this.openDb().prepare(
         "UPDATE eliza_participants SET user_state = COALESCE(?, user_state), metadata = COALESCE(?, metadata) WHERE room_id = ? AND entity_id = ?",
       )
@@ -681,11 +698,13 @@ module node {
     }
 
     async updateParticipantUserStates(updates: Array<{ roomId: Core.UUID; entityId: Core.UUID; state: Core.ParticipantUserState }>): Promise<void> {
+      if (this.txDepth === 0) return this.transaction(async () => this.updateParticipantUserStates(updates))
       const stmt = this.openDb().prepare("UPDATE eliza_participants SET user_state = ? WHERE room_id = ? AND entity_id = ?")
       for (const u of updates) stmt.run(u.state, u.roomId, u.entityId)
     }
 
     async createMemories(memories: Array<{ memory: Core.Memory; tableName: string; unique?: boolean }>): Promise<Core.UUID[]> {
+      if (this.txDepth === 0) return this.transaction(async () => this.createMemories(memories))
       const stmt = this.openDb().prepare(
         "INSERT OR IGNORE INTO eliza_memories (id, agent_id, entity_id, room_id, world_id, table_name, is_unique, created_at, embedding, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       )
@@ -698,6 +717,7 @@ module node {
     }
 
     async upsertMemories(memories: Array<{ memory: Core.Memory; tableName: string }>): Promise<void> {
+      if (this.txDepth === 0) return this.transaction(async () => this.upsertMemories(memories))
       const stmt = this.openDb().prepare(
         "INSERT INTO eliza_memories (id, agent_id, entity_id, room_id, world_id, table_name, is_unique, created_at, embedding, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET table_name = excluded.table_name, is_unique = excluded.is_unique, embedding = excluded.embedding, data = excluded.data",
       )
@@ -922,6 +942,7 @@ module node {
     async createRelationships(
       relationships: Array<{ sourceEntityId: Core.UUID; targetEntityId: Core.UUID; tags?: string[]; metadata?: Core.Relationship["metadata"] }>,
     ): Promise<Core.UUID[]> {
+      if (this.txDepth === 0) return this.transaction(async () => this.createRelationships(relationships))
       const stmt = this.openDb().prepare(
         "INSERT INTO eliza_relationships (id, agent_id, source_entity_id, target_entity_id, created_at, data) VALUES (?, ?, ?, ?, ?, ?)",
       )
@@ -971,6 +992,7 @@ module node {
     }
 
     async updateRelationships(relationships: Core.Relationship[]): Promise<void> {
+      if (this.txDepth === 0) return this.transaction(async () => this.updateRelationships(relationships))
       const stmt = this.openDb().prepare("UPDATE eliza_relationships SET source_entity_id = ?, target_entity_id = ?, data = ? WHERE id = ? AND agent_id = ?")
       for (const rel of relationships) {
         const agentId = this.assertAgent(rel.agentId)
@@ -983,6 +1005,7 @@ module node {
     }
 
     async createTasks(tasks: Core.Task[]): Promise<Core.UUID[]> {
+      if (this.txDepth === 0) return this.transaction(async () => this.createTasks(tasks))
       const stmt = this.openDb().prepare(
         "INSERT OR IGNORE INTO eliza_tasks (id, agent_id, name, room_id, world_id, entity_id, created_at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       )
@@ -1037,6 +1060,7 @@ module node {
     }
 
     async createLogs(params: Parameters<Core.IDatabaseAdapter["createLogs"]>[0]): Promise<void> {
+      if (this.txDepth === 0) return this.transaction(async () => this.createLogs(params))
       const stmt = this.openDb().prepare("INSERT INTO eliza_logs (id, entity_id, room_id, type, created_at, data) VALUES (?, ?, ?, ?, ?, ?)")
       for (const item of params) {
         const id = randomUUID() as Core.UUID
@@ -1072,6 +1096,7 @@ module node {
     }
 
     async updateLogs(logs: Array<{ id: Core.UUID; updates: Partial<Core.Log> }>): Promise<void> {
+      if (this.txDepth === 0) return this.transaction(async () => this.updateLogs(logs))
       const db = this.openDb()
       const read = db.prepare("SELECT data FROM eliza_logs WHERE id = ?")
       const write = db.prepare("UPDATE eliza_logs SET data = ? WHERE id = ?")
@@ -1095,6 +1120,7 @@ module node {
     }
 
     async setCaches<T>(entries: Array<{ key: string; value: T }>): Promise<boolean> {
+      if (this.txDepth === 0) return this.transaction(async () => this.setCaches(entries))
       const stmt = this.openDb().prepare(
         "INSERT INTO eliza_caches (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
       )
@@ -1155,6 +1181,7 @@ module node {
     }
 
     async createPairingRequests(requests: Core.PairingRequest[]): Promise<Core.UUID[]> {
+      if (this.txDepth === 0) return this.transaction(async () => this.createPairingRequests(requests))
       const stmt = this.openDb().prepare("INSERT OR IGNORE INTO eliza_pairing_requests (id, channel, agent_id, sender_id, created_at, data) VALUES (?, ?, ?, ?, ?, ?)")
       const ids: Core.UUID[] = []
       for (const req of requests) {
@@ -1165,6 +1192,7 @@ module node {
     }
 
     async updatePairingRequests(requests: Core.PairingRequest[]): Promise<void> {
+      if (this.txDepth === 0) return this.transaction(async () => this.updatePairingRequests(requests))
       const stmt = this.openDb().prepare("UPDATE eliza_pairing_requests SET data = ? WHERE id = ?")
       for (const req of requests) stmt.run(JSON.stringify({ ...req, createdAt: req.createdAt.toISOString(), lastSeenAt: req.lastSeenAt.toISOString() }), req.id)
     }
@@ -1174,6 +1202,7 @@ module node {
     }
 
     async createPairingAllowlistEntries(entries: Core.PairingAllowlistEntry[]): Promise<Core.UUID[]> {
+      if (this.txDepth === 0) return this.transaction(async () => this.createPairingAllowlistEntries(entries))
       const stmt = this.openDb().prepare("INSERT OR IGNORE INTO eliza_pairing_allowlist (id, channel, agent_id, sender_id, created_at, data) VALUES (?, ?, ?, ?, ?, ?)")
       const ids: Core.UUID[] = []
       for (const entry of entries) {
@@ -1184,6 +1213,7 @@ module node {
     }
 
     async updatePairingAllowlistEntries(entries: Core.PairingAllowlistEntry[]): Promise<void> {
+      if (this.txDepth === 0) return this.transaction(async () => this.updatePairingAllowlistEntries(entries))
       const stmt = this.openDb().prepare("UPDATE eliza_pairing_allowlist SET data = ? WHERE id = ?")
       for (const entry of entries) stmt.run(JSON.stringify({ ...entry, createdAt: entry.createdAt.toISOString() }), entry.id)
     }
