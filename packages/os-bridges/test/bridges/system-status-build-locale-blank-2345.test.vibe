@@ -1,0 +1,30 @@
+// spec/os/android/system.md, "A fact is reported only as Android answered it, and unknown is never off"
+import { assert, it } from "@effect/vitest"
+import { systemClient } from "../../src/bridges/system.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no system status, build or locale is read under a blank name, version or locale", () => effect {
+  let status: unknown
+  let build: unknown
+  let locale: unknown
+  const system = systemClient({ getStatus: async () => status, getBuildInfo: async () => build, getLocaleInfo: async () => locale } as unknown as Parameters<typeof systemClient>[0])
+  for (const packageName of ["", "  "]) {
+    status = { packageName, roles: [] }
+    assert.strictEqual(try promise(() => failureOf(system.getStatus())), "MalformedReply")
+  }
+  for (const version of ["", "\t"]) {
+    build = { launcher: true, version }
+    assert.strictEqual(try promise(() => failureOf(system.getBuildInfo())), "MalformedReply")
+  }
+  for (const tag of ["", "   "]) {
+    locale = { locale: tag, hour24: true }
+    assert.strictEqual(try promise(() => failureOf(system.getLocaleInfo())), "MalformedReply")
+  }
+  status = { packageName: "ai.eliza", roles: [] }
+  assert.strictEqual((try promise(() => system.getStatus())).packageName, "ai.eliza")
+  build = { launcher: true, version: "1.2.3" }
+  assert.strictEqual((try promise(() => system.getBuildInfo())).version, "1.2.3")
+  locale = { locale: "en-US", hour24: true }
+  assert.strictEqual((try promise(() => system.getLocaleInfo())).locale, "en-US")
+})

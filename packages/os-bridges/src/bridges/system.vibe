@@ -156,11 +156,12 @@ schema Shade { status: "opened" | "standalone" | "permission-missing" | "unsuppo
 schema Volume { stream: "music" | "ring" | "alarm" | "notification" | "system" | "voiceCall"; current: number; max: number }
 schema DeviceSettings { brightness: number; brightnessMode: "manual" | "automatic" | "unknown"; canWriteSettings: boolean; volumes: Volume[] }
 schema Flashlight { available: boolean; enabled: boolean }
-schema Status { packageName: string; roles: Schema.Unknown[] }
+const SystemText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
+schema Status { packageName: SystemText; roles: Schema.Unknown[] }
 const RoleRow = Schema.Struct({ role: Schema.Literals(["home", "dialer", "sms", "assistant"]), androidRole: Schema.optionalKey(Schema.Unknown), held: Schema.Boolean, available: Schema.Boolean, holders: Schema.optionalKey(Schema.Unknown) })
-schema BuildInfo { launcher: boolean; version: string }
+schema BuildInfo { launcher: boolean; version: SystemText }
 schema LaunchInfo { assistant: boolean }
-schema LocaleInfo { locale: string; hour24: boolean }
+schema LocaleInfo { locale: SystemText; hour24: boolean }
 schema DefaultApp { role: "dial"; available: boolean; packageName?: string; label?: string; icon?: string }
 schema ClockAnswerReply { action: "set" | "show" | "dismiss" | "snooze"; status: "opened" | "unavailable" | "denied" | "failed" | "unknown"; message: string; receiver?: string }
 schema SetupOpened { outcome: "OPENED" | "UNSUPPORTED_BROWSER" | "UNSUPPORTED_PASSWORD_MANAGER" | "UNSUPPORTED_PACKAGE" | "UNAVAILABLE" }
