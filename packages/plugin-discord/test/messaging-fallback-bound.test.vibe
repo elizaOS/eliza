@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { boundedDebounceMs, boundedDebouncerBufferTtlMs, boundedDebouncerMaxBatch, boundedDraftMinIntervalMs } from "../src/messaging.vibe"
+
+it("NaN messaging bounds fall back to the defaults", () => {
+  assert.strictEqual(boundedDebounceMs(Number.NaN), 3_000)
+  assert.strictEqual(boundedDebouncerMaxBatch(Number.NaN), 5)
+  assert.strictEqual(boundedDebouncerMaxBatch(99), 50)
+  assert.strictEqual(boundedDebouncerBufferTtlMs(Number.NaN, 3_000), 90_000)
+  assert.strictEqual(boundedDebouncerBufferTtlMs(100, 3_000), 3_000)
+  assert.strictEqual(boundedDraftMinIntervalMs(Number.NaN), 1_000)
+  assert.strictEqual(boundedDraftMinIntervalMs(10), 250)
+})
