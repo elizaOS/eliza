@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { buildNameText, buildNameValue } from "../src/page/Build.tsx"
+
+it("reads past its spelling", () => {
+  assert.strictEqual(buildNameText(" run\u2066ning "), "running")
+  assert.strictEqual(buildNameText("pass\u2069ed"), "passed")
+  assert.strictEqual(buildNameText("add\u206aed"), "added")
+  assert.deepStrictEqual(buildNameValue({ status: "a\ufe0f", note: " keep\u200cme\u2069 " }), { status: "a", note: " keep\u200cme\u2069 " })
+})
