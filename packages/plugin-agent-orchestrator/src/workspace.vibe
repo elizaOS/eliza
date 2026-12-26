@@ -115,6 +115,7 @@ import {
   workspaceRoots,
 } from "./security.vibe"
 import { reviewDiff } from "./verification.vibe"
+import { readOrchestratorIdentifierWord } from "./identifier-words.ts"
 
 export const CODING_WORKSPACE_SERVICE_TYPE = "CODING_WORKSPACE_SERVICE"
 const DEFAULT_WORKSPACE_DISK_CAP_BYTES = 10 * 1024 * 1024 * 1024
@@ -150,6 +151,7 @@ export class WorkspaceRegistry {
   }
 
   markTerminal(id: string): boolean {
+    if (readOrchestratorIdentifierWord(id) === undefined) return false
     const existing = this.records.get(id)
     if (!existing) return false
     this.records.set(id, { ...existing, terminal: true })
@@ -157,7 +159,7 @@ export class WorkspaceRegistry {
   }
 
   unregister(id: string): boolean {
-    return this.records.delete(id)
+    return readOrchestratorIdentifierWord(id) !== undefined && this.records.delete(id)
   }
 
   list(): readonly WorkspaceRecord[] {
@@ -334,7 +336,7 @@ export class CodingWorkspaceService extends Service {
   }
 
   getWorkspace(workspaceId: string): WorkspaceResult | undefined {
-    return this.workspaces.get(workspaceId)
+    return readOrchestratorIdentifierWord(workspaceId) === undefined ? undefined : this.workspaces.get(workspaceId)
   }
 
   private effect branchTip(ws: WorkspaceResult) {
@@ -389,7 +391,7 @@ export class CodingWorkspaceService extends Service {
     })
     if (opts.useWorktree && !opts.parentWorkspaceId) throw new WorkspaceOperationError({ workspaceId: id, code: "PARENT_NOT_FOUND", reason: "A worktree needs a parent workspace." })
     if (opts.useWorktree && opts.parentWorkspaceId) {
-      const parent = this.workspaces.get(opts.parentWorkspaceId)
+      const parent = readOrchestratorIdentifierWord(opts.parentWorkspaceId) === undefined ? undefined : this.workspaces.get(opts.parentWorkspaceId)
       if (!parent) {
         throw new WorkspaceOperationError({ workspaceId: opts.parentWorkspaceId, code: "PARENT_NOT_FOUND", reason: "Parent workspace not found." })
       }
@@ -439,7 +441,7 @@ export class CodingWorkspaceService extends Service {
   }
 
   pendingSubmission(workspaceId: string): boolean {
-    return this.reviewed.get(workspaceId)?.pending !== undefined
+    return readOrchestratorIdentifierWord(workspaceId) !== undefined && this.reviewed.get(workspaceId)?.pending !== undefined
   }
 
   completeSubmission(workspaceId: string, sha: string): void {

@@ -122,6 +122,7 @@ import {
   WorkspaceOperationError,
   type SubscriptionExecutionAuthorization,
 } from "./types.vibe"
+import { readOrchestratorDigestWord, readOrchestratorGitRefWord, readOrchestratorIdentifierWord, readOrchestratorRepositoryWord } from "./identifier-words.ts"
 
 export { randomHex }
 
@@ -262,6 +263,7 @@ export function hashCredentialBridgeToken(token: string): string {
 }
 
 export function matchesCredentialBridgeToken(token: string, expectedHash: string): boolean {
+  if (readOrchestratorDigestWord(token) === undefined || readOrchestratorDigestWord(expectedHash) === undefined) return false
   return safeHashEqual(expectedHash, sha256Hex(token))
 }
 
@@ -269,10 +271,8 @@ export function verifySessionBridgeToken(
   providedToken: string | undefined,
   sessionMetadata: Readonly<Record<string, unknown>> | undefined,
 ): boolean {
-  const token = providedToken?.trim()
-  const expected = typeof sessionMetadata?.[CREDENTIAL_BRIDGE_TOKEN_HASH_METADATA] === "string"
-    ? sessionMetadata[CREDENTIAL_BRIDGE_TOKEN_HASH_METADATA]
-    : undefined
+  const token = readOrchestratorDigestWord(providedToken)
+  const expected = readOrchestratorDigestWord(sessionMetadata?.[CREDENTIAL_BRIDGE_TOKEN_HASH_METADATA])
   if (!token || !expected) return false
   return matchesCredentialBridgeToken(token, expected)
 }
@@ -441,7 +441,7 @@ function hasControlChar(value: string): boolean {
 }
 
 export effect function assertSafeGitRemote(remote: string): string!UnsafeGitRemoteError {
-  const trimmed = remote.trim()
+  const trimmed = readOrchestratorRepositoryWord(remote) ?? ""
   if (!trimmed || trimmed.startsWith("-") || /^ext::/iu.test(trimmed) || trimmed.includes("--upload-pack")) {
     throw new UnsafeGitRemoteError({ remote, reason: "unsafe_git_remote_option" })
   }
@@ -478,7 +478,7 @@ export effect function assertSafeGitRemote(remote: string): string!UnsafeGitRemo
 }
 
 export effect function assertSafeGitRef(ref: string): string!UnsafeGitRefError {
-  const trimmed = ref.trim()
+  const trimmed = readOrchestratorGitRefWord(ref) ?? ""
   if (
     !trimmed
     || trimmed === "@"
@@ -508,7 +508,9 @@ export function extractRepositoryUrlFromText(text: string): string | undefined {
 }
 
 export function normalizeRepositoryInput(raw: string): { readonly owner: string; readonly repo: string; readonly url: string } | undefined {
-  const cleaned = raw.trim().replace(/\.git$/u, "").replace(/\/+$/u, "")
+  const word = readOrchestratorRepositoryWord(raw)
+  if (word === undefined) return undefined
+  const cleaned = word.replace(/\.git\/?$/u, "").replace(/\/+$/u, "")
   const direct = cleaned.match(/^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/u)
   if (direct) {
     return { owner: direct[1], repo: direct[2], url: `https://github.com/${direct[1]}/${direct[2]}` }
@@ -606,8 +608,8 @@ export function createSubscriptionExecutionAuthorization(
   subjectId: string,
   nowMs = Date.now(),
 ): SubscriptionExecutionAuthorization | undefined {
-  const normalizedRequestId = requestId.trim()
-  const normalizedSubjectId = subjectId.trim()
+  const normalizedRequestId = readOrchestratorIdentifierWord(requestId)
+  const normalizedSubjectId = readOrchestratorIdentifierWord(subjectId)
   if (!normalizedRequestId || !normalizedSubjectId || !Number.isFinite(nowMs)) return undefined
   return {
     version: 1,
@@ -631,10 +633,8 @@ export function subscriptionExecutionAuthorizationFromMetadata(
     record.version !== 1
     || record.mode !== "user-attended"
     || record.source !== "interactive-message"
-    || typeof record.requestId !== "string"
-    || !record.requestId.trim()
-    || typeof record.subjectId !== "string"
-    || !record.subjectId.trim()
+    || readOrchestratorIdentifierWord(record.requestId) === undefined
+    || readOrchestratorIdentifierWord(record.subjectId) === undefined
     || typeof record.issuedAtMs !== "number"
     || typeof record.expiresAtMs !== "number"
   ) {
@@ -651,8 +651,8 @@ export function subscriptionExecutionAuthorizationFromMetadata(
     version: 1,
     mode: "user-attended",
     source: "interactive-message",
-    requestId: record.requestId.trim(),
-    subjectId: record.subjectId.trim(),
+    requestId: record.requestId as string,
+    subjectId: record.subjectId as string,
     issuedAtMs: record.issuedAtMs,
     expiresAtMs: record.expiresAtMs,
   }

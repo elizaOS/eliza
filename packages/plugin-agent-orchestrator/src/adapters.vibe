@@ -56,6 +56,7 @@ import {
   type SubscriptionExecutionMode,
 } from "./types.vibe"
 import { launchSetting, subscriptionExecutionAuthorizationFromMetadata } from "./security.vibe"
+import { readOrchestratorRouteWord } from "./identifier-words.ts"
 
 export const KNOWN_ADAPTER_TYPES: ReadonlySet<KnownAdapterId> = new Set([
   "elizaos",
@@ -274,7 +275,7 @@ export const PI_PROVIDER_CREDENTIAL_ENVS: readonly string[] = [
 ].sort()
 
 export function isPiProviderRouteId(value: string | undefined): value is PiProviderRouteId {
-  return typeof value === "string" && Object.hasOwn(PI_PROVIDER_ROUTES, value)
+  return readOrchestratorRouteWord(value) !== undefined && Object.hasOwn(PI_PROVIDER_ROUTES, value as string)
 }
 
 export function enforcePiProviderCredentialIsolation(

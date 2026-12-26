@@ -290,6 +290,7 @@ import { cleanForChat, truncateTail } from "./optimization.vibe"
 import { captureGitBaseline, captureWorkspaceChangeSet, type GitBaselineSnapshot } from "./workspace.vibe"
 import { buildGoalPrompt, CompletionEnvelope, parseCompletionEnvelope, redactCodingMemoryText, reviewDiff } from "./verification.vibe"
 import { taskAcceptsTurn, taskServiceForRuntime, type OrchestratorTaskService } from "./tasks-service.vibe"
+import { readOrchestratorIdentifierWord } from "./identifier-words.ts"
 
 export const ACP_SUBPROCESS_SERVICE_TYPE = "ACP_SUBPROCESS_SERVICE"
 
@@ -443,7 +444,7 @@ export class InMemorySessionStore implements SessionStore {
   }
 
   get(sessionId: string): SessionInfo | undefined {
-    return this.sessions.get(sessionId)
+    return readOrchestratorIdentifierWord(sessionId) === undefined ? undefined : this.sessions.get(sessionId)
   }
 
   list(): SessionInfo[] {
@@ -451,6 +452,7 @@ export class InMemorySessionStore implements SessionStore {
   }
 
   update(sessionId: string, patch: Partial<SessionInfo>): SessionInfo | undefined {
+    if (readOrchestratorIdentifierWord(sessionId) === undefined) return undefined
     const existing = this.sessions.get(sessionId)
     if (!existing) return undefined
     const next: SessionInfo = { ...existing, ...patch }
@@ -459,7 +461,7 @@ export class InMemorySessionStore implements SessionStore {
   }
 
   delete(sessionId: string): boolean {
-    return this.sessions.delete(sessionId)
+    return readOrchestratorIdentifierWord(sessionId) !== undefined && this.sessions.delete(sessionId)
   }
 }
 
@@ -947,6 +949,7 @@ export class AcpService extends Service {
   }
 
   effect cancelQueued(queueId: string): boolean!(SessionCapError | AdmissionQueueFullError) {
+    if (readOrchestratorIdentifierWord(queueId) === undefined) return false
     const idx = this.admissionQueue.findIndex((item) => item.id === queueId)
     if (idx < 0) return false
     try this.admissionStep({ type: "cancelQueued" })
