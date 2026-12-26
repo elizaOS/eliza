@@ -42,6 +42,7 @@ import {
   dispatchDiscordInteraction,
   DmChannelRegistry,
   encodeCommandArgValue,
+  escapeDiscordMarkdown,
   executeGuildManagement,
   formatCoalescedDiscordMessages,
   formatInboundEnvelope,
@@ -291,6 +292,15 @@ describe("Keep Discord replies useful as the conversation moves on (spec/discord
       assert.strictEqual(staleTag.content.text, "(catching up:) hello")
       assert.strictEqual(staleSkip.decision, "DiscordSuppressReply")
       assert.strictEqual(staleIgnore.decision, "DiscordSendFresh")
+    })
+  })
+
+  it.effect("Escapes heading, list and masked-link markdown at line starts (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
+    try Effect.try(() => {
+      assert.strictEqual(escapeDiscordMarkdown("# Release notes"), "\\# Release notes")
+      assert.strictEqual(escapeDiscordMarkdown("- first\n1. numbered\n-# small"), "\\- first\n1\\. numbered\n\\-# small")
+      assert.strictEqual(escapeDiscordMarkdown("[click here](https://example.com)"), "\\[click here\\](https://example.com)")
+      assert.strictEqual(escapeDiscordMarkdown("ticket #42 at -5 degrees, version 1.2"), "ticket #42 at -5 degrees, version 1.2")
     })
   })
 
