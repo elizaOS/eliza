@@ -11,8 +11,24 @@ import {
 import { mapsModule, mapsPlugin } from "../src/index.vibe"
 import { addressArea, createMapsPlugin, phonePositionProvider } from "../src/plugin.vibe"
 import { mapsNavigationRelay, type MapsDeviceNavigation } from "../src/relay.vibe"
-import { AgentSavedPlace, type AgentSavedPlaceStore } from "../src/saves.vibe"
+import { AgentSavedPlace, savedPlaceFiles, type AgentSavedPlaceStore } from "../src/saves.vibe"
 import { mapsService, type MapsCloudLink } from "../src/service.vibe"
+
+module node {
+  import { mkdtemp, rm } from "node:fs/promises"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+
+  export async function withSavesRoot(run: (root: string) => Promise<void>): Promise<void> {
+    const root = await mkdtemp(join(tmpdir(), "eliza-maps-saves-"))
+    try {
+      await run(join(root, "maps", "saved-places"))
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  }
+}
+import { withSavesRoot } from node
 
 const ferry = { latitude: 37.7955, longitude: -122.3937 }
 const tower = { latitude: 37.8024, longitude: -122.4058 }
@@ -765,6 +781,20 @@ it.effect('Keep my saved places safe on this phone: saving the same place again 
     try Effect.try(() => assert.deepStrictEqual({ sameId: first.id === again.id, labels: listed.map((item) => item.label), refused: refused.code, kept },
       { sameId: true, labels: ["Ferry Building", "Pin"], refused: "storage", kept: "{\"version\":2}" }))
   }
+})
+
+it.effect('Refuse a saved-places write whose stored file would pass the 256 KiB limit once its text is escaped (spec/maps/savedPlaces.md, "Story: Keep my saved places safe on this phone")', effect () => {
+  try tryPromise(() => withSavesRoot(async (root) => {
+    const runtime = {
+      getStopSignal: () => new AbortController().signal,
+      retainSharedAdapterRetirement: async (run: () => Promise<void>) => { await run() },
+    }
+    const store = savedPlaceFiles(root, runtime as never)
+    const text = "\"".repeat(256 * 1024 - 100)
+    const refused = await runPromise(Effect.flip(store.write("owner-1", undefined, text)))
+    const kept = await runPromise(store.read("owner-1"))
+    assert.deepStrictEqual({ code: refused.code, full: /storage is full/i.test(refused.message), kept }, { code: "storage", full: true, kept: undefined })
+  }))
 })
 
 function linkFake(offered: unknown = offer) {
