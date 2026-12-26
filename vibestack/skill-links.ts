@@ -98,8 +98,11 @@ export const withoutMarkers = (text: string) => text.replace(/\r\n/g, "\n").spli
 /** Vibestack's marked block in a Markdown text, with the blank lines after it. */
 const MARKED_BLOCK = /<!-- vibestack:start -->[\s\S]*?<!-- vibestack:end -->(?:\r?\n)*/;
 
-/** Whether a CLAUDE.md holds Vibestack's marked block, as one that copied AGENTS.md before AGENTS.md changed does. */
-export const holdsMarkedBlock = (text: string | undefined) => text !== undefined && MARKED_BLOCK.test(text);
+/** A fenced code block in a Markdown text, backtick or tilde, closed or running to the text's end. */
+const FENCED_BLOCK = /^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[^\n]*$|(?![\s\S]))/gm;
+
+/** Whether a CLAUDE.md holds Vibestack's marked block, as one that copied AGENTS.md before AGENTS.md changed does; a block only quoted in a fenced example is not held. */
+export const holdsMarkedBlock = (text: string | undefined) => text !== undefined && MARKED_BLOCK.test(text.replace(FENCED_BLOCK, ""));
 
 /**
  * How the project's CLAUDE.md brings Claude Code the AGENTS.md beside it: it is absent, it reads it (a link to it, the file
@@ -144,7 +147,7 @@ export function agentsImportFor(project: string): string {
  * of `bases`, is the project's, after a space or at a line's start, in a sentence or on its own line, outside code.
  */
 function importsAgentsMd(text: string, bases: readonly string[], agents: string): boolean {
-  const prose = text.replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[^\n]*$|(?![\s\S]))/gm, "").replace(/(`+)[\s\S]*?\1/g, "");
+  const prose = text.replace(FENCED_BLOCK, "").replace(/(`+)[\s\S]*?\1/g, "");
   const real = realPath(agents);
   return [...prose.matchAll(/(?:^|\s)@((?:[^\s@()[\]]*\/)?AGENTS\.md)(?=$|\s|[.,;:!?)\]])/gm)]
     .some(([, file]) => bases.some((base) => realPath(path.resolve(base, file!)) === real));
