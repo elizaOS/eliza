@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedCloudPort } from "../src/server.vibe"
+
+it("NaN cloud listen port falls back to the default", () => {
+  assert.strictEqual(boundedCloudPort(Number.NaN, 0), 0)
+  assert.strictEqual(boundedCloudPort(Number.POSITIVE_INFINITY, 0), 0)
+  assert.strictEqual(boundedCloudPort(undefined, 0), 0)
+  assert.strictEqual(boundedCloudPort(8080, 0), 8080)
+})
