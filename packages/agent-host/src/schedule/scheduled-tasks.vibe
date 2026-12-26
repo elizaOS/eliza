@@ -336,10 +336,15 @@ export function scheduledTaskService(host: ScheduledTaskHost) {
       const due = (try listScheduledTasks(adapter, { ownerVisibleOnly: false }))
         .filter(({ state }) => fireable(state, false, now))
       const fired: FireOutcome[] = []
+      let firstFailure: unknown
       for (const row of due) {
-        const result = try locked(row.taskId, fireRow(row.taskId))
-        if (result.kind === "answered" && result.outcome !== "FireRaced") fired.push(result.outcome)
+        const result = locked(row.taskId, fireRow(row.taskId)) catch effect (failure) => {
+          firstFailure ??= failure
+          return undefined
+        }
+        if (result?.kind === "answered" && result.outcome !== "FireRaced") fired.push(result.outcome)
       }
+      if (firstFailure !== undefined) throw firstFailure
       return fired
     },
   }
