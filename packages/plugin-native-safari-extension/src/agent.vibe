@@ -77,6 +77,13 @@ function given(value: MaybeText): string | undefined {
   return value.tag === "SomeText" && value.given.trim() !== "" ? value.given.trim() : undefined
 }
 
+export function proposedSafariValue(kind: SafariActionPayload["kind"], value: MaybeText): string | undefined {
+  // Typing is exact text: leading/trailing spaces are part of what the owner
+  // asked to type, and an all-spaces value is a real value, not an omission.
+  if (kind === "type") return value.tag === "SomeText" ? value.given : undefined
+  return given(value)
+}
+
 export function createSafariExtensionActions(
   port: SafariExtensionPlugin = SafariExtension,
   actionRuntime: SafariActionRuntime = ManagedRuntime.make(safariExtensionMachine()),
@@ -158,7 +165,7 @@ export function createSafariExtensionActions(
           })
         }
         const selector = given(proposed.selector)
-        const value = given(proposed.value)
+        const value = proposedSafariValue(kind, proposed.value)
         const url = given(proposed.url)
         return (effect {
           const queued = try proposeManagedSafariAction({

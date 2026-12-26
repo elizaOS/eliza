@@ -1,0 +1,11 @@
+// spec/nativeSafariExtension/index.md, "Story: Propose Safari actions that execute only after owner approval"
+import { assert, it } from "@effect/vitest"
+import { proposedSafariValue } from "../src/agent.vibe"
+
+it('proposes typing the exact text given, spaces included (spec/nativeSafariExtension/index.md, "Story: Propose Safari actions that execute only after owner approval")', () => {
+  assert.strictEqual(proposedSafariValue("type", { tag: "SomeText", given: "  hello  " }), "  hello  ")
+  assert.strictEqual(proposedSafariValue("type", { tag: "SomeText", given: "   " }), "   ")
+  assert.strictEqual(proposedSafariValue("scroll", { tag: "SomeText", given: " 420 " }), "420")
+  assert.strictEqual(proposedSafariValue("scroll", { tag: "SomeText", given: "   " }), undefined)
+  assert.strictEqual(proposedSafariValue("type", { tag: "NoText" } as never), undefined)
+})
