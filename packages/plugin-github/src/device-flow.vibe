@@ -57,7 +57,7 @@ effect function githubDeviceForm(path: "/login/device/code" | "/login/oauth/acce
   const request = HttpClientRequest.post(`https://github.com${path}`).pipe(HttpClientRequest.acceptJson, HttpClientRequest.bodyText(form.toString(), "application/x-www-form-urlencoded"))
   const result = timeout(Effect.provideService(HttpClient.execute(request), FetchHttpClient.RequestInit, { redirect: "error" }), "15 seconds") catch effect () => { throw new GitHubDeviceConnectionFailed({ stage: "network" }) }
   if (result.status < 200 || result.status >= 300) throw new GitHubDeviceConnectionFailed({ stage: "provider" })
-  return result.json catch effect () => { throw new GitHubDeviceConnectionFailed({ stage: "response" }) }
+  return timeout(result.json, "15 seconds") catch effect () => { throw new GitHubDeviceConnectionFailed({ stage: "response" }) }
 }
 
 export effect function openGitHubDeviceFlow() {
@@ -139,7 +139,7 @@ export effect function startGitHubDeviceConnection(runtime: IAgentRuntime, agent
           const request = HttpClientRequest.get("https://api.github.com/user").pipe(HttpClientRequest.setHeaders({ Authorization: `Bearer ${Redacted.value(token)}`, Accept: "application/vnd.github+json", "User-Agent": "elizaos-github" }))
           const result = try timeout(Effect.provideService(HttpClient.execute(request), FetchHttpClient.RequestInit, { redirect: "error" }), "10 seconds")
           if (result.status !== 200) throw new GitHubDeviceConnectionFailed({ stage: "identity" })
-          return try Schema.decodeUnknownEffect(GitHubIdentity)(try result.json)
+          return try Schema.decodeUnknownEffect(GitHubIdentity)(try timeout(result.json, "10 seconds"))
         }) catch () => undefined
         const awaiting = try model.state()
         if (awaiting.phase !== "GitHubDevicePolling" || awaiting.pollStartedAt !== nowMs) throw new GitHubDeviceConnectionFailed({ stage: "expired" })

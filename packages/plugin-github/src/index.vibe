@@ -149,7 +149,7 @@ export effect function githubRequest(token: Redacted.Redacted<SecretGitHubToken>
   const request = githubAuthorized(HttpClientRequest.make(method)(`https://api.github.com${path}`), token).pipe(HttpClientRequest.setHeaders({ Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "elizaos-github" }))
   const response = timeout(Effect.provideService(HttpClient.execute(body === undefined ? request : request.pipe(HttpClientRequest.bodyText(JSON.stringify(body), "application/json"))), FetchHttpClient.RequestInit, { redirect: "error" }), "30 seconds") catch effect () => { throw new GitHubUnavailable({ stage: "request", status: 0, providerReceipt: "" }) }
   if (response.status < 200 || response.status >= 300) throw new GitHubUnavailable({ stage: "http", status: response.status, providerReceipt: response.headers["x-github-request-id"] ?? "" })
-  return response.json catch effect () => { throw new GitHubUnavailable({ stage: "response", status: response.status, providerReceipt: "" }) }
+  return timeout(response.json, "30 seconds") catch effect () => { throw new GitHubUnavailable({ stage: "response", status: response.status, providerReceipt: "" }) }
 }
 
 function requestFor(proposal: GitHubRequest): { path: string; method: "POST" | "PATCH"; body: Record<string, unknown> } {

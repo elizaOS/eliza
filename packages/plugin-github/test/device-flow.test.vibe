@@ -42,6 +42,15 @@ module node {
       return { status: 200, json: { error: "authorization_pending" } }
     })
   }
+  export function hangingBodyApi() {
+    const client = HttpClient.make((request) =>
+      Effect.succeed(HttpClientResponse.fromWeb(request, new Response(new ReadableStream({ start() {} }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }))),
+    )
+    return Layer.succeed(HttpClient.HttpClient, client)
+  }
   /** @throws {never} */
   export function recordingRuntime(stored: string[]): IAgentRuntime {
     const runtime = new AgentRuntime({ character: { name: "GitHubRecorder", bio: [] }, logLevel: "fatal", settings: { GITHUB_OAUTH_CLIENT_ID: "client-id-123" } })
@@ -49,7 +58,7 @@ module node {
     return runtime
   }
 }
-import { deviceFlowApi, failingSetSettingRuntime, gatedPending, recordingRuntime } from node
+import { deviceFlowApi, failingSetSettingRuntime, gatedPending, hangingBodyApi, recordingRuntime } from node
 
 function challengeJson(deviceCode: string, userCode: string, verificationUri = "https://github.com/login/device") {
   return { device_code: deviceCode, user_code: userCode, verification_uri: verificationUri, expires_in: 900, interval: 5 }
@@ -166,6 +175,19 @@ describe("GitHub device flow hardening (spec/github/deviceFlow.md, \"Story: Sign
       try Effect.try(() => {
         assert.instanceOf(staleFailure, GitHubDeviceConnectionFailed)
         assert.strictEqual(staleFailure.stage, "expired")
+      })
+    }
+  })
+  it.effect("bounds reading a device challenge body that stalls after its headers (spec/github/deviceFlow.md, \"The owning agent can poll its pending flow only after the provider interval, before expiry\")", () => effect {
+    const runtime = recordingRuntime([])
+    const layer = try Effect.try(() => hangingBodyApi())
+    provide layer {
+      const started = try Effect.forkChild(startGitHubDeviceConnection(runtime, "agent-hanging"))
+      try TestClock.adjust("16 seconds")
+      const error = try Effect.flip(Fiber.join(started))
+      try Effect.try(() => {
+        assert.instanceOf(error, GitHubDeviceConnectionFailed)
+        assert.strictEqual(error.stage, "response")
       })
     }
   })
