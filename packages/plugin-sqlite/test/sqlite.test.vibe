@@ -164,3 +164,57 @@ it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart reco
     })
   }
 })
+
+it.effect(`Keep indexed columns in step with stored data when components, memories, logs and pairing rows are updated or upserted (spec/sqlite/index.md, "A SQLite session fences competing writers with monotonic leases and atomic transactions")`, effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const databasePath = try tempDbPath("indexed.sqlite")
+      const adapter = try openSqliteAdapter({ path: databasePath, agentId: AGENT_A })
+      try ensuring(tryPromise(async () => {
+        const WORLD_2 = "00000000-0000-0000-0000-000000000011" as UUID
+        const ROOM_2 = "00000000-0000-0000-0000-000000000021" as UUID
+        const PAIR_1 = "00000000-0000-0000-0000-000000000070" as UUID
+        const ALLOW_1 = "00000000-0000-0000-0000-000000000071" as UUID
+        const base = { id: COMP_1, entityId: ENTITY_1, agentId: AGENT_A, roomId: ROOM_1, worldId: WORLD_1, sourceEntityId: ENTITY_1, type: "profile", createdAt: 1000, data: { visits: 1 } }
+        await adapter.createComponents([base])
+        await adapter.updateComponents([{ ...base, entityId: ENTITY_2, roomId: ROOM_2, worldId: WORLD_2, sourceEntityId: ENTITY_2, type: "moved" }])
+        assert.strictEqual((await adapter.getComponentsForEntities([ENTITY_2], WORLD_2, ENTITY_2)).length, 1)
+        assert.strictEqual((await adapter.getComponentsForEntities([ENTITY_1], WORLD_1, ENTITY_1)).length, 0)
+        await adapter.upsertComponents([{ ...base, entityId: ENTITY_1, roomId: ROOM_1, worldId: WORLD_1, sourceEntityId: ENTITY_1, type: "back" }])
+        assert.strictEqual((await adapter.getComponentsForEntities([ENTITY_1], WORLD_1, ENTITY_1)).length, 1)
+        assert.strictEqual((await adapter.getComponentsForEntities([ENTITY_2], WORLD_2, ENTITY_2)).length, 0)
+
+        const memory = { id: MEM_1, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, worldId: WORLD_1, content: { text: "move me" }, createdAt: 10 }
+        await adapter.createMemories([{ memory, tableName: "messages" }])
+        await adapter.upsertMemories([{ memory: { ...memory, entityId: ENTITY_2, roomId: ROOM_2, worldId: WORLD_2 }, tableName: "messages" }])
+        assert.strictEqual((await adapter.getMemories({ tableName: "messages", roomId: ROOM_2 })).length, 1)
+        assert.strictEqual((await adapter.getMemories({ tableName: "messages", roomId: ROOM_1 })).length, 0)
+        await adapter.updateMemories([{ id: MEM_1, entityId: ENTITY_1, roomId: ROOM_1, worldId: WORLD_1 }])
+        assert.strictEqual((await adapter.getMemories({ tableName: "messages", roomId: ROOM_1 })).length, 1)
+        assert.strictEqual((await adapter.getMemories({ tableName: "messages", roomId: ROOM_2 })).length, 0)
+
+        await adapter.createLogs([{ entityId: ENTITY_1, roomId: ROOM_1, type: "audit", body: { status: "ok" } }])
+        const [log] = await adapter.getLogs({ roomId: ROOM_1, type: "audit" })
+        assert.isDefined(log?.id)
+        await adapter.updateLogs([{ id: log!.id!, updates: { entityId: ENTITY_2, roomId: ROOM_2, type: "moved" } }])
+        assert.strictEqual((await adapter.getLogs({ roomId: ROOM_2, type: "moved" })).length, 1)
+        assert.strictEqual((await adapter.getLogs({ roomId: ROOM_1, type: "audit" })).length, 0)
+
+        const stamp = new Date(1000)
+        await adapter.createPairingRequests([{ id: PAIR_1, channel: "telegram", agentId: AGENT_A, senderId: "sender-1", code: "123456", createdAt: stamp, lastSeenAt: stamp }])
+        await adapter.updatePairingRequests([{ id: PAIR_1, channel: "discord", agentId: AGENT_A, senderId: "sender-2", code: "123456", createdAt: stamp, lastSeenAt: stamp }])
+        const [movedPair] = await adapter.getPairingRequests([{ channel: "discord", agentId: AGENT_A }])
+        assert.strictEqual(movedPair?.requests.length, 1)
+        const [oldPair] = await adapter.getPairingRequests([{ channel: "telegram", agentId: AGENT_A }])
+        assert.strictEqual(oldPair?.requests.length, 0)
+
+        await adapter.createPairingAllowlistEntries([{ id: ALLOW_1, channel: "telegram", agentId: AGENT_A, senderId: "sender-1", createdAt: stamp }])
+        await adapter.updatePairingAllowlistEntries([{ id: ALLOW_1, channel: "discord", agentId: AGENT_A, senderId: "sender-2", createdAt: stamp }])
+        const [movedAllow] = await adapter.getPairingAllowlists([{ channel: "discord", agentId: AGENT_A }])
+        assert.strictEqual(movedAllow?.entries.length, 1)
+        const [oldAllow] = await adapter.getPairingAllowlists([{ channel: "telegram", agentId: AGENT_A }])
+        assert.strictEqual(oldAllow?.entries.length, 0)
+      }), orDie(tryPromise(() => adapter.close())))
+    })
+  }
+})

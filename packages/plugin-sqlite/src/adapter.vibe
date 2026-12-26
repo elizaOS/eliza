@@ -475,16 +475,16 @@ module node {
     }
 
     async updateComponents(components: Core.Component[]): Promise<void> {
-      const stmt = this.openDb().prepare("UPDATE eliza_components SET data = ? WHERE id = ? AND agent_id = ?")
+      const stmt = this.openDb().prepare("UPDATE eliza_components SET entity_id = ?, room_id = ?, world_id = ?, source_entity_id = ?, type = ?, created_at = ?, data = ? WHERE id = ? AND agent_id = ?")
       for (const comp of components) {
         const agentId = this.assertAgent(comp.agentId)
-        stmt.run(JSON.stringify({ ...comp, agentId }), comp.id, agentId)
+        stmt.run(comp.entityId, comp.roomId, comp.worldId, comp.sourceEntityId, comp.type, comp.createdAt, JSON.stringify({ ...comp, agentId }), comp.id, agentId)
       }
     }
 
     async upsertComponents(components: Core.Component[]): Promise<void> {
       const stmt = this.openDb().prepare(
-        "INSERT INTO eliza_components (id, entity_id, agent_id, room_id, world_id, source_entity_id, type, created_at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data, type = excluded.type",
+        "INSERT INTO eliza_components (id, entity_id, agent_id, room_id, world_id, source_entity_id, type, created_at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET entity_id = excluded.entity_id, room_id = excluded.room_id, world_id = excluded.world_id, source_entity_id = excluded.source_entity_id, type = excluded.type, created_at = excluded.created_at, data = excluded.data",
       )
       for (const comp of components) {
         const agentId = this.assertAgent(comp.agentId)
@@ -699,7 +699,7 @@ module node {
 
     async upsertMemories(memories: Array<{ memory: Core.Memory; tableName: string }>): Promise<void> {
       const stmt = this.openDb().prepare(
-        "INSERT INTO eliza_memories (id, agent_id, entity_id, room_id, world_id, table_name, is_unique, created_at, embedding, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET table_name = excluded.table_name, is_unique = excluded.is_unique, embedding = excluded.embedding, data = excluded.data",
+        "INSERT INTO eliza_memories (id, agent_id, entity_id, room_id, world_id, table_name, is_unique, created_at, embedding, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET entity_id = excluded.entity_id, room_id = excluded.room_id, world_id = excluded.world_id, table_name = excluded.table_name, is_unique = excluded.is_unique, created_at = excluded.created_at, embedding = excluded.embedding, data = excluded.data",
       )
       for (const entry of memories) this.writeMemoryStmt(stmt, entry.memory, entry.tableName)
     }
@@ -708,7 +708,7 @@ module node {
       await this.transaction(async () => {
         const db = this.openDb()
         const read = db.prepare("SELECT table_name, data FROM eliza_memories WHERE id = ?")
-        const write = db.prepare("UPDATE eliza_memories SET is_unique = ?, embedding = ?, data = ? WHERE id = ?")
+        const write = db.prepare("UPDATE eliza_memories SET entity_id = ?, room_id = ?, world_id = ?, is_unique = ?, created_at = ?, embedding = ?, data = ? WHERE id = ?")
         for (const patch of memories) {
           const row = read.get(patch.id)
           if (!row) continue
@@ -718,7 +718,7 @@ module node {
             throw new Core.ElizaError("Memory embedding dimension mismatch", { code: "SQLITE_EMBEDDING_DIMENSION" })
           }
           const finalRecord: Core.Memory = { ...merged, agentId }
-          write.run(finalRecord.unique ? 1 : 0, finalRecord.embedding ? JSON.stringify(finalRecord.embedding) : null, JSON.stringify(finalRecord), patch.id)
+          write.run(finalRecord.entityId, finalRecord.roomId, finalRecord.worldId ?? null, finalRecord.unique ? 1 : 0, finalRecord.createdAt ?? Date.now(), finalRecord.embedding ? JSON.stringify(finalRecord.embedding) : null, JSON.stringify(finalRecord), patch.id)
         }
       })
     }
@@ -1074,13 +1074,14 @@ module node {
     async updateLogs(logs: Array<{ id: Core.UUID; updates: Partial<Core.Log> }>): Promise<void> {
       const db = this.openDb()
       const read = db.prepare("SELECT data FROM eliza_logs WHERE id = ?")
-      const write = db.prepare("UPDATE eliza_logs SET data = ? WHERE id = ?")
+      const write = db.prepare("UPDATE eliza_logs SET entity_id = ?, room_id = ?, type = ?, created_at = ?, data = ? WHERE id = ?")
       for (const entry of logs) {
         const row = read.get(entry.id)
         if (!row) continue
         const cur = decodeJson<Omit<Core.Log, "createdAt"> & { createdAt: string }>(row.data)
         const iso = entry.updates.createdAt ? entry.updates.createdAt.toISOString() : cur.createdAt
-        write.run(JSON.stringify({ ...cur, ...entry.updates, id: entry.id, createdAt: iso }), entry.id)
+        const next = { ...cur, ...entry.updates, id: entry.id, createdAt: iso }
+        write.run(next.entityId, next.roomId ?? null, next.type, Date.parse(iso), JSON.stringify(next), entry.id)
       }
     }
 
@@ -1165,8 +1166,8 @@ module node {
     }
 
     async updatePairingRequests(requests: Core.PairingRequest[]): Promise<void> {
-      const stmt = this.openDb().prepare("UPDATE eliza_pairing_requests SET data = ? WHERE id = ?")
-      for (const req of requests) stmt.run(JSON.stringify({ ...req, createdAt: req.createdAt.toISOString(), lastSeenAt: req.lastSeenAt.toISOString() }), req.id)
+      const stmt = this.openDb().prepare("UPDATE eliza_pairing_requests SET channel = ?, agent_id = ?, sender_id = ?, created_at = ?, data = ? WHERE id = ?")
+      for (const req of requests) stmt.run(req.channel, req.agentId, req.senderId, req.createdAt.getTime(), JSON.stringify({ ...req, createdAt: req.createdAt.toISOString(), lastSeenAt: req.lastSeenAt.toISOString() }), req.id)
     }
 
     async deletePairingRequests(ids: Core.UUID[]): Promise<void> {
@@ -1184,8 +1185,8 @@ module node {
     }
 
     async updatePairingAllowlistEntries(entries: Core.PairingAllowlistEntry[]): Promise<void> {
-      const stmt = this.openDb().prepare("UPDATE eliza_pairing_allowlist SET data = ? WHERE id = ?")
-      for (const entry of entries) stmt.run(JSON.stringify({ ...entry, createdAt: entry.createdAt.toISOString() }), entry.id)
+      const stmt = this.openDb().prepare("UPDATE eliza_pairing_allowlist SET channel = ?, agent_id = ?, sender_id = ?, created_at = ?, data = ? WHERE id = ?")
+      for (const entry of entries) stmt.run(entry.channel, entry.agentId, entry.senderId, entry.createdAt.getTime(), JSON.stringify({ ...entry, createdAt: entry.createdAt.toISOString() }), entry.id)
     }
 
     async deletePairingAllowlistEntries(ids: Core.UUID[]): Promise<void> {
