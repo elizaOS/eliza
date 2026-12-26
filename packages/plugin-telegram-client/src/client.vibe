@@ -27,6 +27,10 @@ schema RefusalReason { readonly code: string; readonly message: string }
 schema Refusal { readonly error: RefusalReason }
 const decodeRefusal = Schema.decodeUnknownOption(Refusal)
 
+function pageCount(value: number | undefined): number | undefined {
+  return value === undefined || !Number.isFinite(value) ? undefined : Math.max(0, Math.floor(value))
+}
+
 function query(entries: Readonly<Record<string, string | number | undefined>>): string {
   const pairs = Object.entries(entries).flatMap(([name, value]) => value === undefined || value === "" ? [] : [`${encodeURIComponent(name)}=${encodeURIComponent(String(value))}`])
   return pairs.length === 0 ? "" : `?${pairs.join("&")}`
@@ -161,7 +165,7 @@ export function telegramAccountClient(transport: TelegramAccountTransport): Tele
     requestWebApp: (input) => call(WebAppWire, "POST", "/web-app", input),
     markRead: (chat, upTo) => call(ReadWire, "POST", "/read", { chat, upTo }),
     mute: (chat, muted) => call(MuteWire, "POST", "/mute", { chat, muted }),
-    profile: (chat, offset, limit) => call(PeerProfileWire, "GET", `/profile${query({ chat, offset, limit })}`),
+    profile: (chat, offset, limit) => call(PeerProfileWire, "GET", `/profile${query({ chat, offset: pageCount(offset), limit: pageCount(limit) })}`),
     updateMeProfile: (input) => call(MeProfileWire, "POST", "/me/profile", input),
     resolve: (name) => call(PersonWire, "GET", `/resolve${query({ name })}`),
     contacts: () => call(Schema.Array(PersonWire), "GET", "/contacts"),
