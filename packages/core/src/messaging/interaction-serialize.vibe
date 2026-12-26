@@ -76,12 +76,16 @@ export interface EncodeReplyCallbackOptions {
   maxBytes?: number
 }
 
+export function boundedInteractionCallbackMaxBytes(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 export function encodeReplyCallback(
   value: string,
   options: EncodeReplyCallbackOptions = {},
 ): string | null {
   const data = `${PREFIX}${value}`
-  const maxBytes = options.maxBytes ?? MAX_CALLBACK_BYTES
+  const maxBytes = boundedInteractionCallbackMaxBytes(options.maxBytes, MAX_CALLBACK_BYTES)
   return utf8ByteLength(data) <= maxBytes ? data : null
 }
 

@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedInteractionCallbackMaxBytes } from "../src/messaging/interaction-serialize.vibe"
+
+it("NaN interaction callback max bytes falls back to the default", () => {
+  assert.strictEqual(boundedInteractionCallbackMaxBytes(Number.NaN, 64), 64)
+  assert.strictEqual(boundedInteractionCallbackMaxBytes(Number.POSITIVE_INFINITY, 64), 64)
+  assert.strictEqual(boundedInteractionCallbackMaxBytes(undefined, 64), 64)
+  assert.strictEqual(boundedInteractionCallbackMaxBytes(32, 64), 32)
+})
