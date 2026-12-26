@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { boundedMinValueLength } from "../src/security/pii-pseudonymizer.vibe"
+
+it("boundedMinValueLength reads a NaN minimum as the default instead of pseudonymizing one-character values", () => {
+  assert.strictEqual(boundedMinValueLength(Number.NaN), 2)
+  assert.strictEqual(boundedMinValueLength(undefined), 2)
+  assert.strictEqual(boundedMinValueLength(4), 4)
+})

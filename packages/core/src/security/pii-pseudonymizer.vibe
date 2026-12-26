@@ -6,6 +6,10 @@ import { isSecretEntityKind, type PiiEntityRecognizer } from "./entity-recognize
 import type { SecretSwapSession } from "./secret-swap.vibe"
 import { escapeRegExp } from "../utils/string-boundaries.vibe"
 
+export function boundedMinValueLength(value: number | undefined): number {
+  return value === undefined || Number.isNaN(value) ? 2 : value
+}
+
 export const MAX_PII_PSEUDONYM_WALK_DEPTH = 64
 export const MAX_PII_PSEUDONYM_WALK_NODES = 100_000
 
@@ -833,6 +837,7 @@ module edge {
   import { hashStringToUint32 } from "../utils/deterministic.vibe"
   import type { EntitySpan, PiiEntityRecognizer } from "./entity-recognizer.vibe"
   import {
+    boundedMinValueLength,
     compileReplacer,
     learnPseudonyms,
     mintSurrogate,
@@ -884,7 +889,7 @@ module edge {
         [...(options.disabledKinds ?? [])].map((v) => v.trim()).filter(Boolean),
       )
       this.recognizer = options.recognizer
-      this.minValueLength = options.minValueLength ?? 2
+      this.minValueLength = boundedMinValueLength(options.minValueLength)
     }
 
     /** @throws {never} */
