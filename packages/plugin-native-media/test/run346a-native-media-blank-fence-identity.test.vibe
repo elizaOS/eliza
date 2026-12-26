@@ -1,0 +1,31 @@
+import { assert, describe, it } from "@effect/vitest"
+import { MediaSelectionRefused, readReviewedMedia } from "../src/index.vibe"
+
+describe("readReviewedMedia blank fence identity", () => {
+  it.effect("uses no selection fence naming an item that renders as nothing", effect () => {
+    let reads = 0
+    const device = {
+      libraryAccess: async () => ({ scope: "full", images: "full", videos: "full" }),
+      readPermitted: async () => { reads += 1; return { id: "  ", kind: "image" } },
+    }
+    const fence = { itemId: "  ", userScope: "owner", volumeId: "primary", providerRevision: 3, accessEpoch: 7 }
+    const refused = readReviewedMedia({ id: "  " as never, reviewed: fence, observed: { ...fence } }, device as never) catch (error) =>
+      error instanceof MediaSelectionRefused ? "refused" : "unexpected"
+    const refusedJoiner = readReviewedMedia({ id: "\u200c" as never, reviewed: { ...fence, itemId: "\u200c" }, observed: { ...fence, itemId: "\u200c" } }, device as never) catch (error) =>
+      error instanceof MediaSelectionRefused ? "refused" : "unexpected"
+    const refusedBraille = readReviewedMedia({ id: "\u2800" as never, reviewed: { ...fence, itemId: "\u2800" }, observed: { ...fence, itemId: "\u2800" } }, device as never) catch (error) =>
+      error instanceof MediaSelectionRefused ? "refused" : "unexpected"
+    const refusedMark = readReviewedMedia({ id: "\u0301" as never, reviewed: { ...fence, itemId: "\u0301" }, observed: { ...fence, itemId: "\u0301" } }, device as never) catch (error) =>
+      error instanceof MediaSelectionRefused ? "refused" : "unexpected"
+    const refusedFiller = readReviewedMedia({ id: "\u11a7" as never, reviewed: { ...fence, itemId: "\u11a7" }, observed: { ...fence, itemId: "\u11a7" } }, device as never) catch (error) =>
+      error instanceof MediaSelectionRefused ? "refused" : "unexpected"
+    try Effect.try(() => {
+      assert.strictEqual(refused, "refused")
+      assert.strictEqual(refusedJoiner, "refused")
+      assert.strictEqual(refusedBraille, "refused")
+      assert.strictEqual(refusedMark, "refused")
+      assert.strictEqual(refusedFiller, "refused")
+      assert.strictEqual(reads, 0)
+    })
+  })
+})
