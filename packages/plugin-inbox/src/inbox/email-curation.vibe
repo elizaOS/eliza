@@ -269,15 +269,18 @@ export function curateEmailCandidates(input: EmailCurationInput): EmailCurationO
   const protectedLabels = new Set(policy.protectedLabels.map((l) => l.toUpperCase()))
   const generatedAt = input.now ?? new Date().toISOString()
 
-  const dedupeMap = new Map<string, { readonly primary: EmailCurationCandidate; readonly duplicateIds: string[] }>()
+  const dedupeMap = new Map<string, { primary: EmailCurationCandidate; readonly duplicateIds: string[] }>()
   for (const candidate of input.candidates) {
     const sender = extractAsciiEmailAddress(candidate.fromEmail ?? candidate.from ?? "") ?? ""
     const key = candidate.externalId
       ? `ext:${candidate.externalId}`
       : `${sender}::${(candidate.subject ?? "").trim().toLowerCase()}::${(candidate.snippet ?? "").trim().slice(0, 80).toLowerCase()}`
     const existing = dedupeMap.get(key)
-    if (existing) existing.duplicateIds.push(candidate.id)
-    else dedupeMap.set(key, { primary: candidate, duplicateIds: [] })
+    if (existing) {
+      existing.duplicateIds.push(candidate.id)
+      const labels = [...new Set([...(existing.primary.labels ?? []), ...(candidate.labels ?? [])])]
+      if (labels.length > 0) existing.primary = { ...existing.primary, labels }
+    } else dedupeMap.set(key, { primary: candidate, duplicateIds: [] })
   }
 
   let degradedCount = 0
