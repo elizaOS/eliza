@@ -187,7 +187,7 @@ function numbered<F>(line: string, decode: (frame: Record<string, unknown>) => F
       }
       throw new Error("bad attached");
     case "left":
-      if (isSeq(frame.followers)) return { t: "left", followers: frame.followers };
+      if (isSeq(frame.followers) && frame.followers >= 1) return { t: "left", followers: frame.followers };
       throw new Error("bad left");
     case "down":
       if (typeof frame.detail === "string") return { t: "down", detail: frame.detail };
