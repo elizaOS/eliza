@@ -112,6 +112,12 @@ effect function runNativeAffordance<R>(
   const authority = vaultAuthorityFromStatus(status, { appOwner: options.appOwner, nativeAffordance: options.nativeAffordance })
   try requireVaultAuthority(authority, operation)
   const receipt = try tryPromise(invoke)
+  const timing = operation === "OpenNativeReveal"
+    ? (receipt as { readonly hidesAfterMs?: unknown }).hidesAfterMs
+    : (receipt as { readonly clearsAfterMs?: unknown }).clearsAfterMs
+  if (typeof timing !== "number" || !Number.isFinite(timing) || timing < 0) {
+    throw new VaultOperationRefused({ operation, reason: "authority" })
+  }
   return try guardPublicVaultPayload(operation, "VaultReceipt", receipt)
 }
 
