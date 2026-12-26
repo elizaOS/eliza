@@ -820,15 +820,27 @@ const reservations = () => path.join(ROOT, "reservations");
 /** Runs waiting to be admitted, each `<run>.json` with what it would reserve and when it asked. */
 const waitingRuns = () => path.join(ROOT, "waiting");
 
+/** Pure. A waiting run's file as numbers admission can trust, or null where it holds none. */
+export function parseWaiter(text: string): { pid: number; bytes: number; started: number } | null {
+  let waiter: { pid?: unknown; bytes?: unknown; started?: unknown };
+  try { waiter = JSON.parse(text) as typeof waiter; } catch { return null; }
+  if (!waiter || typeof waiter !== "object") return null;
+  const { pid, bytes, started } = waiter;
+  if (!Number.isSafeInteger(pid) || (pid as number) <= 0) return null;
+  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes < 0) return null;
+  if (typeof started !== "number" || !Number.isFinite(started) || started <= 0) return null;
+  return { pid: pid as number, bytes, started };
+}
+
 /** The runs still waiting whose agents still run, oldest first; the others' files are removed. */
 function liveWaiters(): Array<{ runId: string; pid: number; bytes: number; started: number }> {
   fs.mkdirSync(waitingRuns(), { recursive: true });
   return fs.readdirSync(waitingRuns()).flatMap((name) => {
     const file = path.join(waitingRuns(), name);
     try {
-      const waiter = JSON.parse(fs.readFileSync(file, "utf8")) as { pid: number; bytes: number; started: number };
+      const waiter = parseWaiter(fs.readFileSync(file, "utf8"));
       const runId = path.basename(name, ".json");
-      if (runs(waiter.pid, runId)) return [{ ...waiter, runId }];
+      if (waiter && runs(waiter.pid, runId)) return [{ ...waiter, runId }];
       fs.rmSync(file, { force: true });
     } catch { /* being written */ }
     return [];
