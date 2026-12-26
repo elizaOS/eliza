@@ -238,6 +238,12 @@ effect function chromium(argv: readonly string[]) {
   }
 }
 
+effect function decimalInteger(raw: string, flag: string) {
+  const value = /^[0-9]+$/.test(raw) ? Number(raw) : Number.NaN
+  if (!Number.isSafeInteger(value) || value <= 0) throw new UsageError({ message: `--${flag} must be a positive integer` })
+  return value
+}
+
 effect function releaseCommand(argv: readonly string[]) {
   const files = try FileSystem.FileSystem
   const [command, ...rest] = argv
@@ -249,8 +255,7 @@ effect function releaseCommand(argv: readonly string[]) {
       })
       const [schema = "", variant = "", versionCodeRaw = "", versionName = "", apkUrl = "", apkFile = "", signer = "", hostsRaw = ""] =
         try required(found, "schema", "variant", "version-code", "version-name", "apk-url", "apk", "signer", "hosts")
-      const versionCode = Number(versionCodeRaw)
-      if (!Number.isInteger(versionCode) || versionCode <= 0) throw new UsageError({ message: "--version-code must be a positive integer" })
+      const versionCode = try decimalInteger(versionCodeRaw, "version-code")
       const hosts = hostsRaw.split(",").map((h) => h.trim()).filter(Boolean)
       const artifact = try hashArtifactFile(apkFile)
       const manifest = try buildApkReleaseManifest(
@@ -269,8 +274,7 @@ effect function releaseCommand(argv: readonly string[]) {
       })
       const [product = "", device = "", url = "", otaFile = "", fingerprint = "", timestampRaw = "", hostsRaw = ""] =
         try required(found, "product", "device", "url", "ota", "fingerprint", "timestamp", "hosts")
-      const buildTimestamp = Number(timestampRaw)
-      if (!Number.isInteger(buildTimestamp) || buildTimestamp <= 0) throw new UsageError({ message: "--timestamp must be a positive integer" })
+      const buildTimestamp = try decimalInteger(timestampRaw, "timestamp")
       const hosts = hostsRaw.split(",").map((h) => h.trim()).filter(Boolean)
       const artifact = try hashArtifactFile(otaFile)
       const manifest = try buildOsOtaManifest(
@@ -375,3 +379,4 @@ effect function main(argv: readonly string[]) {
 }
 
 if (import.meta.main) NodeRuntime.runMain(Effect.provide(main(commandLine()), NodeServices.layer))
+

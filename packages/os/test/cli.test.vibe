@@ -378,6 +378,8 @@ it.live("Refuse a malformed command line with exit 2 and write nothing (spec/os/
     ["chromium prepare without a certificate", ["chromium", "prepare", "--source", `${root}/src`, "--extension", `${root}/ext`, "--out", out], "--certificate required"],
     ["sign-release without a request", ["sign-release"], "--request required"],
     ["release-record with a switch it does not take", ["release-record", "--request", `${root}/request.json`, "--dry-run"], "unknown argument --dry-run"],
+    ["version-code in exponent notation", ["release", "build-apk-manifest", "--schema", "s", "--variant", "v", "--version-code", "1e3", "--version-name", "1", "--apk-url", "https://example.com/a.apk", "--apk", `${root}/a.apk`, "--signer", CERTIFICATE, "--hosts", "example.com"], "--version-code must be a positive integer"],
+    ["timestamp past the safe integer range", ["release", "build-os-manifest", "--product", "p", "--device", "d", "--url", "https://example.com/o.zip", "--ota", `${root}/o.zip`, "--fingerprint", "fp", "--timestamp", "9007199254740993", "--hosts", "example.com"], "--timestamp must be a positive integer"],
   ]
   const results = try Effect.forEach(refusals, ([, argv]) => run(...argv), { concurrency: 8 })
   refusals.forEach(([name, , message], index) => {
@@ -889,3 +891,4 @@ it.live("Prepare the owned browser's component against the pinned sources (spec/
   assert.strictEqual(stale.stdout, "")
   assert.isFalse(try files.exists(`${root}/again`))
 }))
+
