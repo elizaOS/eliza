@@ -60,8 +60,9 @@ export effect function listMirroredNotifications(
   context: MirrorDisplayContext,
   device: NoticesClient = noticesClient(),
 ): MirroredNotificationsResult!Cause.UnknownError {
+  const display: MirrorDisplayContext = { ...context }
   const status = try tryPromise(() => device.mirrorStatus())
-  const fence = noticeFenceFromStatus(status, context)
+  const fence = noticeFenceFromStatus(status, display)
   if (mirrorListOutcome(fence, 0) !== "MirrorRows") {
     return { outcome: "MirrorWithheld", items: [], scope: "", totalRows: 0 }
   }
@@ -70,9 +71,9 @@ export effect function listMirroredNotifications(
   if (outcome !== "MirrorRows") {
     return { outcome, items: [], scope: listed.scope, totalRows: listed.items.length }
   }
-  const previewsEnabled = context.previewsEnabled !== false
+  const previewsEnabled = display.previewsEnabled !== false
   const items = listed.items.map((row) => {
-    const access = context.rowAccess === undefined ? defaultRowAccess(row) : context.rowAccess(row)
+    const access = display.rowAccess === undefined ? defaultRowAccess(row) : display.rowAccess(row)
     return projectNoticePreview(row, access, appAllowsPreview(status, row, previewsEnabled))
   })
   return { outcome, items, scope: listed.scope, totalRows: listed.items.length }
@@ -82,13 +83,16 @@ export effect function actOnMirroredNotification(
   input: { readonly row: NoticeRow; readonly action: "open" | "dismiss"; readonly context: MirrorDisplayContext },
   device: NoticesClient = noticesClient(),
 ) {
+  const row = { ...input.row }
+  const action = input.action
+  const context: MirrorDisplayContext = { ...input.context }
   const status = try tryPromise(() => device.mirrorStatus())
-  const fence = noticeFenceFromStatus(status, input.context)
+  const fence = noticeFenceFromStatus(status, context)
   if (mirrorListOutcome(fence, 1) !== "MirrorRows") {
-    throw new MirrorActionRefused({ action: input.action, rowId: input.row.id })
+    throw new MirrorActionRefused({ action, rowId: row.id })
   }
-  const ref = { id: input.row.id, revision: input.row.revision, source: input.row.source }
-  if (input.action === "open") {
+  const ref = { id: row.id, revision: row.revision, source: row.source }
+  if (action === "open") {
     try tryPromise(() => device.open(ref))
     return { action: "open" as const, row: ref }
   }

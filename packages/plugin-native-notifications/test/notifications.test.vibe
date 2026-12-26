@@ -30,8 +30,11 @@ function makeRow(index: number, overrides: Partial<NoticeRow> = {}): NoticeRow {
 function createFakeNotificationsBridge(options: {
   readonly mirror?: Partial<MirrorStatus>
   readonly rows?: readonly NoticeRow[]
+  readonly onMirrorStatus?: () => void
 } = {}) {
   const calls = { list: 0, open: 0, dismiss: 0 }
+  const openedIds: string[] = []
+  const dismissedIds: string[] = []
   const mirrorStatus: MirrorStatus = {
     revision: "mirror-rev-1",
     enabled: true,
@@ -59,7 +62,10 @@ function createFakeNotificationsBridge(options: {
     withdrawWorkflowApproval: async () => ({}),
     status: async () => ({ appEnabled: true, permissionGranted: true, interruption: "all", channels: [], scope: "owner" }),
     openChannelSettings: async () => ({}),
-    crossAppStatus: async () => mirrorStatus,
+    crossAppStatus: async () => {
+      options.onMirrorStatus?.()
+      return mirrorStatus
+    },
     notificationApps: async () => ({ apps: [{ packageName: "com.chat", label: "ChatApp" }] }),
     setNotificationPolicy: async () => mirrorStatus,
     resumeCrossApp: async () => mirrorStatus,
@@ -70,19 +76,21 @@ function createFakeNotificationsBridge(options: {
       calls.list += 1
       return { items: [...(options.rows ?? [])], scope: "owner" }
     },
-    open: async () => {
+    open: async (input) => {
       calls.open += 1
+      openedIds.push(input.id)
       return {}
     },
-    dismiss: async () => {
+    dismiss: async (input) => {
       calls.dismiss += 1
+      dismissedIds.push(input.id)
       return {}
     },
     clear: async ({ items }) => ({ outcomes: items.map((item) => ({ id: item.id, status: "requested" })) }),
     addListener: async () => ({ remove: async () => undefined }),
   }
 
-  return { client: noticesClient({ plugin }), calls }
+  return { client: noticesClient({ plugin }), calls, openedIds, dismissedIds }
 }
 
 it.effect('Permitted mirror rows keep opted-in previews, redact secret or non-preview notices, and allow open/dismiss while current (spec/nativeNotifications/index.md, "Story: View and act on permitted notifications while the screen is current")', effect () => {
@@ -164,5 +172,44 @@ it.effect(`Mirror withholds rows when paused or locked and refuses partial outpu
     overLimitReturnedRows: 0,
     atLimitOutcome: "MirrorRows",
     atLimitReturnedRows: 100,
+  })
+})
+
+it.effect('Mirrored notifications are listed and acted on as called, however the display context and row are edited while the device answers (spec/nativeNotifications/index.md, "Story: View and act on permitted notifications while the screen is current")', effect () => {
+  const context = { unlocked: true, foreground: true, previewsEnabled: true }
+  const listedBridge = createFakeNotificationsBridge({
+    rows: [makeRow(1, { text: "See you at 5" })],
+    onMirrorStatus: () => {
+      Object.assign(context, { unlocked: false, previewsEnabled: false })
+    },
+  })
+  const listed = try listMirroredNotifications(context, listedBridge.client)
+
+  const row = makeRow(7)
+  const actionContext = { unlocked: true, foreground: true }
+  const input = { row, action: "open" as const, context: actionContext }
+  const actionBridge = createFakeNotificationsBridge({
+    onMirrorStatus: () => {
+      Object.assign(input, { action: "dismiss" })
+      Object.assign(row, { id: "notice-99" })
+      Object.assign(actionContext, { unlocked: false })
+    },
+  })
+  const acted = try actOnMirroredNotification(input, actionBridge.client)
+
+  try equal({
+    outcome: listed.outcome,
+    texts: listed.items.map((item) => item.text),
+    actedAction: acted.action,
+    openedIds: actionBridge.openedIds,
+    dismissedIds: actionBridge.dismissedIds,
+    actionCalls: actionBridge.calls,
+  }, {
+    outcome: "MirrorRows",
+    texts: ["See you at 5"],
+    actedAction: "open",
+    openedIds: ["notice-7"],
+    dismissedIds: [],
+    actionCalls: { list: 0, open: 1, dismiss: 0 },
   })
 })
