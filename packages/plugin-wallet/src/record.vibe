@@ -28,6 +28,7 @@ module node {
     try {
       return await readFile(entry.isDirectory() ? join(file, "payload") : file, "utf8")
     } catch (error) {
+      if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return undefined
       if (typeof error === "object" && error !== null && "code" in error && (error.code === "EACCES" || error.code === "EPERM")) {
         throw new WalletPayloadReadDenied(error)
       }
@@ -49,8 +50,21 @@ module node {
       try {
         await rename(staged, file)
       } catch (error) {
-        if (await readWalletRecord(file) === undefined) throw error
-        published = false
+        if (await readWalletRecord(file) !== undefined) {
+          published = false
+        } else {
+          const entry = await lstat(file).catch(() => undefined)
+          // A payload-less directory reads absent above, so it must not block
+          // publishing either: clear it like a dangling symlink and retry.
+          if (entry === undefined || (!entry.isSymbolicLink() && !entry.isDirectory())) throw error
+          await rm(file, { recursive: true, force: true })
+          try {
+            await rename(staged, file)
+          } catch (retryError) {
+            if (await readWalletRecord(file) === undefined) throw retryError
+            published = false
+          }
+        }
       }
       await syncDirectory(directory, kind)
       return published
