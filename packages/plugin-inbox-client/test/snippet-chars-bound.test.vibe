@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { boundedMailSnippetChars, compactMailSnippet } from "../src/mailbox/preview.vibe"
+
+it("NaN snippet maximum falls back to the default", () => {
+  assert.strictEqual(boundedMailSnippetChars(Number.NaN), 180)
+  assert.strictEqual(boundedMailSnippetChars(Number.POSITIVE_INFINITY), Number.POSITIVE_INFINITY)
+  assert.strictEqual(boundedMailSnippetChars(Number.NEGATIVE_INFINITY), Number.NEGATIVE_INFINITY)
+  assert.strictEqual(boundedMailSnippetChars(-5), -5)
+  assert.strictEqual(boundedMailSnippetChars(16.5), 16)
+  assert.strictEqual(boundedMailSnippetChars(24), 24)
+  assert.strictEqual(compactMailSnippet("hello world", Number.NaN), "hello world")
+  assert.strictEqual(compactMailSnippet("hello world", Number.POSITIVE_INFINITY), "hello world")
+  assert.isTrue(compactMailSnippet("hello world, this is a longer snippet", -5).length <= 16)
+  assert.isTrue(compactMailSnippet("hello world, this is a longer snippet", Number.NEGATIVE_INFINITY).length <= 16)
+})
