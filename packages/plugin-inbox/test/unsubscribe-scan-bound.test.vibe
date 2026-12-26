@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedUnsubscribeScanSize } from "../src/inbox/unsubscribe.vibe"
+
+it("a NaN scan size falls back to the default", () => {
+  assert.strictEqual(boundedUnsubscribeScanSize(Number.NaN), 100)
+  assert.strictEqual(boundedUnsubscribeScanSize(Number.POSITIVE_INFINITY), 100)
+  assert.strictEqual(boundedUnsubscribeScanSize(999), 250)
+  assert.strictEqual(boundedUnsubscribeScanSize(0), 1)
+  assert.strictEqual(boundedUnsubscribeScanSize(7.9), 7)
+})
