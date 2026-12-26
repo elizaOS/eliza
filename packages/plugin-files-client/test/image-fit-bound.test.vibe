@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedImageFitOption, fittedSize } from "../src/documents/images.vibe"
+
+it("NaN image fit options read as their defaults instead of a NaN size", () => {
+  assert.strictEqual(boundedImageFitOption(Number.NaN, 2048), 2048)
+  assert.strictEqual(boundedImageFitOption(undefined, 1), 1)
+  assert.strictEqual(boundedImageFitOption(100, 2048), 100)
+  assert.deepStrictEqual(fittedSize(4000, 2000, Number.NaN, Number.NaN), { width: 2048, height: 1024 })
+})
