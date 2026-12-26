@@ -45,7 +45,7 @@ const tierNames = { NoTier: "none", ReadOnlyTier: "readonly", ModifyTier: "modif
 const actionGrantNames = { ChangeGranted: "granted", ChangeNeedsUpgrade: "upgrade", AccountUnreadable: "unreadable" } as const
 
 function held(granted: readonly string[]): GmailCapability[] {
-  return [...new Set(granted.flatMap((name) => heldNames.get(name) ?? []))]
+  return [...new Set(granted.flatMap((name) => heldNames.get(name.trim().toLowerCase()) ?? []))]
 }
 
 function named(capabilities: readonly GmailCapability[]): string[] {
