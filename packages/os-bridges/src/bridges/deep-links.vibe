@@ -41,7 +41,9 @@ effect function held() {
 effect function acknowledge(session: Session, id: LinkReceipt) {
   const url = session.urls.get(id)
   if (url === undefined) return
-  try nativeReply(PLUGIN, "acknowledge", Cleared, () => session.plugin.acknowledge({ receipt: id, url }))
+  const answer = try nativeReply(PLUGIN, "acknowledge", Cleared, () => session.plugin.acknowledge({ receipt: id, url }))
+  if (!answer.cleared)
+    throw new MalformedReply({ plugin: PLUGIN, method: "acknowledge", issue: "The acknowledgement cleared no followed link." })
   session.urls.delete(id)
   session.links.send({ type: "acknowledge", id }) catch (gone) => gone.state
 }
