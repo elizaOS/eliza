@@ -1,0 +1,61 @@
+// spec/os/voice/listener.md, "A stop is confirmed only by a timely OFF reply with the microphone closed"; spec/os/voice/listener.md, "The status chip and host can pause listening, and the host can turn it off, but neither can start it"
+import { assert, it } from "@effect/vitest"
+import { parseAssistantInvocation, parseListenerStatus, parseListenerStopReceipt, readSenseWord } from "../../src/bridges/sense.vibe"
+
+it.effect('One reader for the words sense listener replies carry (spec/os/voice/listener.md, "A stop is confirmed only by a timely OFF reply with the microphone closed")', () => effect {
+  for (const [written, word] of [
+    ["off", "OFF"],
+    ["PermissionRequired", "PERMISSION_REQUIRED"],
+    ["notifications-required", "NOTIFICATIONS_REQUIRED"],
+    ["Stopped After Errors", "STOPPED_AFTER_ERRORS"],
+    ["stoppedIndicatorLost", "STOPPED_INDICATOR_LOST"],
+    ["paused-other-user", "PAUSED_OTHER_USER"],
+    ["WaitingForUnlock", "WAITING_FOR_UNLOCK"],
+    ["speech.unavailable", "SPEECH_UNAVAILABLE"],
+    ["Indicator Unavailable", "INDICATOR_UNAVAILABLE"],
+    ["pausedUser", "PAUSED_USER"],
+    ["PAUSED-CALL", "PAUSED_CALL"],
+    ["PausedMicInUse", "PAUSED_MIC_IN_USE"],
+    ["pausedMicinUse", "PAUSED_MIC_IN_USE"],
+    ["paused_mic_unavailable", "PAUSED_MIC_UNAVAILABLE"],
+    ["PausedDisplayOff", "PAUSED_DISPLAY_OFF"],
+    ["pausedFullscreen", "PAUSED_FULLSCREEN"],
+    [" Paused Shade ", "PAUSED_SHADE"],
+    ["paused/transition", "PAUSED_TRANSITION"],
+    ["Listening", "LISTENING"],
+    ["NotInstalled", "not-installed"],
+  ] as const) {
+    assert.strictEqual(readSenseWord(written), word, written)
+  }
+  for (const word of ["OFF", "PERMISSION_REQUIRED", "NOTIFICATIONS_REQUIRED", "STOPPED_AFTER_ERRORS", "STOPPED_INDICATOR_LOST", "PAUSED_OTHER_USER", "WAITING_FOR_UNLOCK", "SPEECH_UNAVAILABLE", "INDICATOR_UNAVAILABLE", "PAUSED_USER", "PAUSED_CALL", "PAUSED_MIC_IN_USE", "PAUSED_MIC_UNAVAILABLE", "PAUSED_DISPLAY_OFF", "PAUSED_FULLSCREEN", "PAUSED_SHADE", "PAUSED_TRANSITION", "LISTENING", "not-installed", "listener", "system", "power", "assist", "dreaming", "__proto__", "constructor", ""]) {
+    assert.strictEqual(readSenseWord(word), word, word)
+  }
+  assert.strictEqual(readSenseWord(undefined), "")
+  assert.strictEqual(readSenseWord(503), "")
+  assert.strictEqual(readSenseWord(null), "")
+
+  assert.deepStrictEqual(
+    parseListenerStatus({ available: false, reason: "Not Installed" }),
+    { available: false, reason: "not-installed" },
+  )
+  assert.deepStrictEqual(
+    parseListenerStatus({ available: true, state: "PausedUser", label: "Paused", consented: false, listening: true, microphoneOpen: true }),
+    { available: true, state: "PAUSED_USER", label: "Paused", consented: false, listening: false, microphoneOpen: true },
+  )
+  assert.deepStrictEqual(
+    parseListenerStatus({ available: true, state: "listening", label: "Listening", consented: true, listening: false, microphoneOpen: false }),
+    { available: true, state: "LISTENING", label: "Listening", consented: true, listening: false, microphoneOpen: false },
+  )
+  assert.deepStrictEqual(parseListenerStatus({ available: true, state: "DREAMING" }), { available: false })
+  assert.deepStrictEqual(parseListenerStatus({ available: false, reason: "gone" }), { available: false })
+
+  const stopped = (state: string) => ({ available: true, state, label: "Listening off", consented: true, saved: true, listening: false, microphoneOpen: false })
+  assert.strictEqual(parseListenerStopReceipt(stopped("off"), "turnOff").available, true)
+  assert.strictEqual(parseListenerStopReceipt(stopped("PausedUser"), "pause").available, true)
+  assert.strictEqual(parseListenerStopReceipt(stopped("PausedCall"), "pause").available, false)
+  assert.strictEqual(parseListenerStopReceipt({ ...stopped("off"), microphoneOpen: true }, "turnOff").available, false)
+  assert.strictEqual(parseListenerStopReceipt(stopped("dreaming"), "turnOff").available, false)
+
+  assert.strictEqual(parseAssistantInvocation({ assistant: true, invocation: "listener" }), "listener")
+  assert.strictEqual(parseAssistantInvocation({ assistant: true, invocation: "Listener" }), "assist")
+})

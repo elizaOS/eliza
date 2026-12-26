@@ -2,6 +2,9 @@
 import { confirmsStop, type ListenerState as ModelState, type StopSettlement } from "../../gen/os__voice__listener.effect.vibe"
 import { listenerStartsVoice as startsFromAnswer, type Answer, type Origin } from "../../gen/os__voice__invocation.effect.vibe"
 import type { AssistantInvocation, ListenerState, ListenerStatus, ListenerStopReceipt, SensePlugin, SenseVoiceEntryPolicy } from "./definitions/sense.ts"
+import { readSenseWord } from "./sense-words.vibe"
+
+export * from "./sense-words.vibe"
 
 export type * from "./definitions/sense.ts"
 
@@ -61,11 +64,11 @@ function fields(value: unknown): Readonly<Record<string, unknown>> {
 }
 
 function listenerState(value: unknown): ListenerState | undefined {
-  return LISTENER_STATES.find((candidate) => candidate === value)
+  return LISTENER_STATES.find((candidate) => candidate === readSenseWord(value))
 }
 
 function absentListener(value: Readonly<Record<string, unknown>>): boolean {
-  return value.available === false && value.reason === "not-installed" && value.state === undefined
+  return value.available === false && readSenseWord(value.reason) === "not-installed" && value.state === undefined
     && (value.listening === undefined || value.listening === false) && (value.microphoneOpen === undefined || value.microphoneOpen === false)
 }
 
