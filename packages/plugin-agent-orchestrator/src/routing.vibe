@@ -119,10 +119,21 @@ export function extractScopePaths(text: string): readonly string[] {
   return [...new Set(matches)].sort()
 }
 
+function normalizeScopePath(path: string): string {
+  let normalized = path.trim().replace(/\/{2,}/gu, "/")
+  while (normalized.startsWith("./")) normalized = normalized.slice(2)
+  if (normalized === "." || normalized === "/") return "."
+  return normalized.replace(/\/+$/gu, "")
+}
+
 export function scopeSetsOverlap(left: readonly string[], right: readonly string[]): boolean {
-  for (const a of left) {
-    for (const b of right) {
-      if (a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`)) return true
+  for (const rawA of left) {
+    const a = normalizeScopePath(rawA)
+    if (a === "") continue
+    for (const rawB of right) {
+      const b = normalizeScopePath(rawB)
+      if (b === "") continue
+      if (a === "." || b === "." || a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`)) return true
     }
   }
   return false

@@ -1,0 +1,12 @@
+// spec/agentOrchestrator/lanesAndRouting.md, "Multi-lane wave execution prevents scope collisions and enforces concurrency and budget caps"
+import { assert, it } from "@effect/vitest"
+import { scopeSetsOverlap } from "../src/routing.vibe"
+
+it("sees lane scopes that name the same directory differently", () => {
+  assert.strictEqual(scopeSetsOverlap(["src/foo/"], ["src/foo/bar"]), true)
+  assert.strictEqual(scopeSetsOverlap(["./src/foo"], ["src/foo/bar"]), true)
+  assert.strictEqual(scopeSetsOverlap(["src//foo"], ["src/foo/bar"]), true)
+  assert.strictEqual(scopeSetsOverlap(["."], ["src/foo"]), true)
+  assert.strictEqual(scopeSetsOverlap(["src/foo"], ["src/foobar"]), false)
+  assert.strictEqual(scopeSetsOverlap([""], ["src/foo"]), false)
+})
