@@ -337,6 +337,7 @@ effect function ensureConnections(
       type: roomExplicitTypes.get(r.id) ?? stored?.type ?? r.type,
       serverId: r.serverId ?? stored?.serverId,
       messageServerId: r.messageServerId ?? stored?.messageServerId,
+      metadata: stored?.metadata,
       agentId,
     }
   })

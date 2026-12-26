@@ -1,0 +1,38 @@
+// spec/core/connectionLocks.md, "Story: Reconcile overlapping records without lost in-process updates"
+import { assert, it } from "@effect/vitest"
+import { Foreign } from "../src/index.vibe"
+import { ChannelType, type UUID } from "../src/types/primitives.vibe"
+import { kernel } from "./support/kernel.vibe"
+
+const host = <A>(call: () => Promise<A>) =>
+  Effect.tryPromise({ try: call, catch: (cause) => new Foreign({ cause }) })
+
+it.live(
+  'ensuring a connection keeps the metadata already stored on the room (spec/core/connectionLocks.md, "Story: Reconcile overlapping records without lost in-process updates")',
+  () =>
+    effect {
+      const runtime = try kernel()
+      const worldId = "11111111-1111-4111-8111-111111111111" as UUID
+      const roomId = "22222222-2222-4222-8222-222222222222" as UUID
+      const entityId = "33333333-3333-4333-8333-333333333333" as UUID
+      try host(() =>
+        runtime.ensureRoomExists({
+          id: roomId,
+          name: "room",
+          source: "test",
+          type: ChannelType.GROUP,
+          worldId,
+          metadata: { topic: "keep-me" },
+        }))
+      try host(() =>
+        runtime.ensureConnection({
+          entityId,
+          roomId,
+          worldId,
+          source: "test",
+          name: "User",
+        }))
+      const room = try host(() => runtime.getRoom(roomId))
+      assert.deepStrictEqual(room?.metadata, { topic: "keep-me" })
+    },
+)
