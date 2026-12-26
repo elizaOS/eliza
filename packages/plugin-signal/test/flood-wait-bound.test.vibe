@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedWaitMs } from "../src/account/service.vibe"
+
+it("a NaN flood wait falls back to a minute instead of a wait that never blocks", () => {
+  assert.strictEqual(boundedWaitMs(Number.NaN), 60_000)
+  assert.strictEqual(boundedWaitMs(Number.POSITIVE_INFINITY), 60_000)
+  assert.strictEqual(boundedWaitMs(0), 1000)
+  assert.strictEqual(boundedWaitMs(30), 30_000)
+  assert.strictEqual(boundedWaitMs(7200), 3600_000)
+})

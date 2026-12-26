@@ -195,15 +195,21 @@ function humanFailureMessage(code: string, provided?: string): string {
   }
 }
 
+export function boundedWaitMs(seconds: number): number {
+  return typeof seconds === "number" && Number.isFinite(seconds)
+    ? Math.min(Math.max(1, seconds), 3600) * 1000
+    : 60_000
+}
+
 function codeFailure(failure: SignalCallFailed): CodeOutcome {
-  if (failure.code === "FLOOD_WAIT") return { tag: "CodeFailed", trouble: "FloodWait", wait: Math.max(1, failure.seconds) * 1000 }
+  if (failure.code === "FLOOD_WAIT") return { tag: "CodeFailed", trouble: "FloodWait", wait: boundedWaitMs(failure.seconds) }
   if (failure.code === "CAPTCHA_REQUIRED") return { tag: "CodeNeedsCaptcha" }
   if (failure.code === "INVALID_PHONE") return { tag: "CodeFailed", trouble: "InvalidPhone", wait: 0 }
   return { tag: "CodeFailed", trouble: "Unreachable", wait: 0 }
 }
 
 function verifyFailure(failure: SignalCallFailed): VerifyOutcome {
-  if (failure.code === "FLOOD_WAIT") return { tag: "VerifyFailed", trouble: "FloodWait", wait: Math.max(1, failure.seconds) * 1000 }
+  if (failure.code === "FLOOD_WAIT") return { tag: "VerifyFailed", trouble: "FloodWait", wait: boundedWaitMs(failure.seconds) }
   if (failure.code === "EXPIRED_CODE") return { tag: "VerifyFailed", trouble: "ExpiredCode", wait: 0 }
   if (failure.code === "WRONG_CODE") return { tag: "VerifyFailed", trouble: "WrongCode", wait: 0 }
   return { tag: "VerifyFailed", trouble: "Unreachable", wait: 0 }
@@ -215,7 +221,7 @@ function authFailure(failure: SignalCallFailed): AuthOutcome {
   if (failure.code === "PIN_LOCKED") return { tag: "AuthFailed", trouble: "PinLocked", wait: 0 }
   if (failure.code === "BACKUP_CORRUPT") return { tag: "AuthFailed", trouble: "BackupCorrupt", wait: 0 }
   if (failure.code === "TRANSFER_SAS_MISMATCH") return { tag: "AuthFailed", trouble: "TransferSasMismatch", wait: 0 }
-  if (failure.code === "FLOOD_WAIT") return { tag: "AuthFailed", trouble: "FloodWait", wait: Math.max(1, failure.seconds) * 1000 }
+  if (failure.code === "FLOOD_WAIT") return { tag: "AuthFailed", trouble: "FloodWait", wait: boundedWaitMs(failure.seconds) }
   if (revokedCodes.has(failure.code)) return { tag: "AuthFailed", trouble: "SessionRevoked", wait: 0 }
   return { tag: "AuthFailed", trouble: "Unreachable", wait: 0 }
 }
@@ -382,7 +388,7 @@ function onboardingStageMethods(core: AccountCore): Pick<
   const { host, machine, callApi, installAuth, settleEffects, publishStatus, ensureStage } = core
   effect function finishCodeDelivery(ticket: number, run: (api: SignalUserApi, signal: AbortSignal) => Promise<SignalCodeDelivery>): SignalStatus!! {
     const delivered = callApi(run) catch (failure) => ({ failed: failure })
-    const outcome: CodeOutcome = "failed" in delivered ? codeFailure(delivered.failed) : delivered.needsCaptcha ? { tag: "CodeNeedsCaptcha" } : { tag: "CodeSent", resendAfter: delivered.resendAfterSeconds * 1000 }
+    const outcome: CodeOutcome = "failed" in delivered ? codeFailure(delivered.failed) : delivered.needsCaptcha ? { tag: "CodeNeedsCaptcha" } : { tag: "CodeSent", resendAfter: boundedWaitMs(delivered.resendAfterSeconds) }
     machine.send({ type: "phoneSubmitted", ticket, codeOutcome: outcome, now: try Clock.currentTimeMillis }, From.service) catch () => undefined
     return try publishStatus()
   }
@@ -433,7 +439,7 @@ function onboardingStageMethods(core: AccountCore): Pick<
       if (host.api === undefined) throw notConfigured
       const moved = machine.send({ type: "submitCaptcha", token, now: try Clock.currentTimeMillis }, From.owner) catch effect () => { throw stepRefused() }
       const delivered = callApi((api, signal) => submitCaptchaToServer(api, token, signal)) catch (failure) => ({ failed: failure })
-      const outcome: CodeOutcome = "failed" in delivered ? codeFailure(delivered.failed) : delivered.needsCaptcha ? { tag: "CodeNeedsCaptcha" } : { tag: "CodeSent", resendAfter: delivered.resendAfterSeconds * 1000 }
+      const outcome: CodeOutcome = "failed" in delivered ? codeFailure(delivered.failed) : delivered.needsCaptcha ? { tag: "CodeNeedsCaptcha" } : { tag: "CodeSent", resendAfter: boundedWaitMs(delivered.resendAfterSeconds) }
       machine.send({ type: "captchaSubmitted", ticket: moved.state.ticket, codeOutcome: outcome, now: try Clock.currentTimeMillis }, From.service) catch () => undefined
       return try publishStatus()
     },
