@@ -77,6 +77,10 @@ function asRecord(value: unknown): Readonly<Record<string, unknown>> | undefined
   return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined
 }
 
+export function modelTypeWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 export async function runTurnEvaluators(runtime: AgentRuntime, message: Memory, state: State, responses: Memory[], signal: AbortSignal): Promise<void> {
   const evaluators = byPriority(runtime.evaluators.filter((evaluator) => inline(runtime, evaluator)))
   const ready: PreparedEvaluator[] = []
@@ -91,7 +95,8 @@ export async function runTurnEvaluators(runtime: AgentRuntime, message: Memory, 
       if (resolved) {
         ready.push({ evaluator, prompted, resolved: true })
       } else {
-        const modelType = evaluator.modelType?.trim().toUpperCase() ?? ModelType.TEXT_SMALL
+        const named = evaluator.modelType?.trim().toUpperCase()
+        const modelType = named !== undefined && modelTypeWritten(named) ? named : ModelType.TEXT_SMALL
         if (!isTextGenerationModelType(modelType)) throw new Error(`Unsupported evaluator model type: ${evaluator.modelType}`)
         ready.push({ evaluator, prompted, resolved: false, modelType, promptText: evaluator.prompt(prompted) })
       }
