@@ -452,7 +452,9 @@ effect function searchAuthorizedBrowserOnMachine(
       throw makeUnavailable("The browser search completion transition was refused.", { targetId, tabId })
     }
     const text = pageFrames.map((frame) => frame.text).join("\n\n")
-    const selected = options?.limit === undefined ? links : links.slice(0, options.limit)
+    const selected = options?.limit !== undefined && Number.isFinite(options.limit)
+      ? links.slice(0, Math.max(0, Math.trunc(options.limit)))
+      : links
     return {
       query: normalizedQuery,
       answer: options?.includeAnswer === false ? undefined : text,
