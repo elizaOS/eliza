@@ -20,9 +20,10 @@ module platform {
 
   /** @throws {never} */
   export function fillRandomBytes(size: number): Uint8Array {
-    const out = new Uint8Array(size)
-    for (let offset = 0; offset < size; offset += 65536) {
-      globalThis.crypto.getRandomValues(out.subarray(offset, Math.min(size, offset + 65536)))
+    const safeSize = Number.isFinite(size) && size > 0 ? Math.floor(size) : 0
+    const out = new Uint8Array(safeSize)
+    for (let offset = 0; offset < safeSize; offset += 65536) {
+      globalThis.crypto.getRandomValues(out.subarray(offset, Math.min(safeSize, offset + 65536)))
     }
     return out
   }
@@ -72,7 +73,8 @@ function decodeBase64(str: string): Uint8Array {
 }
 
 export function fromHex(hex: string): BufferLike {
-  const cleaned = hex.replace(/[^0-9a-fA-F]/g, "")
+  const withoutPrefix = hex.trim().replace(/^0x/i, "")
+  const cleaned = withoutPrefix.replace(/[^0-9a-fA-F]/g, "")
   const pairCount = Math.floor(cleaned.length / 2)
   const out = new Uint8Array(pairCount)
   for (let i = 0; i < pairCount; i += 1) {
@@ -101,11 +103,12 @@ export function bufferToString(buffer: BufferLike, encoding: "utf8" | "utf-8" | 
 }
 
 export function isBuffer(obj: unknown): obj is BufferLike {
-  return isRuntimeNodeBuffer(obj) || obj instanceof Uint8Array
+  return isRuntimeNodeBuffer(obj) || (obj instanceof Uint8Array && ArrayBuffer.isView(obj))
 }
 
 export function alloc(size: number): BufferLike {
-  return new Uint8Array(size)
+  const safeSize = Number.isFinite(size) && size > 0 ? Math.floor(size) : 0
+  return new Uint8Array(safeSize)
 }
 
 export function fromBytes(bytes: number[] | Uint8Array): BufferLike {
