@@ -19,7 +19,7 @@ interface Declarations {
 }
 
 export function foldName(name: string): string {
-  return name.trim().toLocaleLowerCase("en-US")
+  return name.trim().replace(/\s+/gu, " ").toLocaleLowerCase("en-US")
 }
 
 function folded(view: DeclaredView): DeclaredView {
