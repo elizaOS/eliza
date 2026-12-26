@@ -237,7 +237,13 @@ export function managedGmailClient(transport: ManagedGmailTransport) {
       const value = try decoded(DraftsWire, try call(`${inbox}/drafts?${query({ grantId, pageToken: token })}`))
       if (value.drafts.length > 50) throw invalid()
       const drafts: GmailDraftSummary[] = []
-      for (const draft of value.drafts) drafts.push({ ...draft, draftId: try present(draft.draftId), messageId: try present(draft.messageId) })
+      const seenDraftIds = new Set<string>()
+      for (const draft of value.drafts) {
+        const draftId = try present(draft.draftId)
+        if (seenDraftIds.has(draftId.trim())) throw invalid()
+        seenDraftIds.add(draftId.trim())
+        drafts.push({ ...draft, draftId, messageId: try present(draft.messageId) })
+      }
       return { drafts, nextPageToken: try nextToken(value.nextPageToken, token) }
     },
 

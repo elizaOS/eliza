@@ -1,0 +1,20 @@
+// spec/inbox/drafts.md, "Story: Keep drafts recoverable across account switches and provider failures"
+import { assert, it } from "@effect/vitest"
+import { AttachmentRefused, MailProtocolFailed, managedGmailClient } from "../src/index.vibe"
+
+it.effect("a drafts page listing one draft twice is refused whole", effect () => {
+  const draft = {
+    draftId: "draft-1", messageId: "message-1", subject: "Hello", to: ["ana@example.com"],
+    snippet: "", updatedAt: null,
+  }
+  const client = managedGmailClient({
+    effect request() {
+      return { version: 1, drafts: [draft, { ...draft, messageId: "message-2", subject: "Again" }], nextPageToken: null }
+    },
+    reviewAttachment: effect () => { throw new AttachmentRefused({ detail: "not used" }) },
+  })
+  const failure = try Effect.flip(client.gmailDrafts("grant-a"))
+  try Effect.try(() => {
+    assert.instanceOf(failure, MailProtocolFailed)
+  })
+})
