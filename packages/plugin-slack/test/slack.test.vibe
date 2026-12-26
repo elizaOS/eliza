@@ -14,6 +14,7 @@ import {
   isTrustedSlackFileUrl,
   slackConversationOf,
   slackModuleWith,
+  slackTextParts,
   slackUserScopes,
   slackWriteRetries,
   verifySlackWebhookRequest,
@@ -159,6 +160,18 @@ function baseConfig(overrides: Partial<SlackConnection> = {}): SlackConnection {
 describe("Answer one Slack message through its proper installation and thread (spec/slack/index.md, \"Story: Answer one Slack message through its proper installation and thread\")", () => {
   it("The agent reads the text the member typed, decoded once (spec/slack/index.md, \"The agent reads the &, < and > a Slack member typed\")", () => {
     assert.deepStrictEqual([decodeSlackText(wire), decodeSlackText("<@U0> &quot;hi&quot;"), decodeSlackText("&amp;amp;")], [typed, "<@U0> &quot;hi&quot;", "&amp;"])
+  })
+
+  it("A long Slack post keeps a displayed character whole when chunking (spec/slack/index.md, \"Complete, partial and unconfirmed Slack sends follow distinct part receipts\")", () => {
+    const family = "👨‍👩‍👧‍👦"
+    const text = "a".repeat(3995) + family + "b".repeat(10)
+    const parts = slackTextParts(text)
+    assert.deepStrictEqual(
+      [parts.join(""), parts.every(part => part.length <= 4000), parts.some(part => part.includes(family))],
+      [text, true, true],
+    )
+    const accented = "a".repeat(3999) + "e\u0301" + "b".repeat(5)
+    assert.strictEqual(slackTextParts(accented).some(part => part.includes("e\u0301")), true)
   })
 
   it.effect("App Home events enforce DM policy without channel fallback, unknown channel records fail closed, and disallowed bots never trigger pairing (spec/slack/index.md, \"Slack events need the installed team and compatible enterprise identity\")", () => effect {
