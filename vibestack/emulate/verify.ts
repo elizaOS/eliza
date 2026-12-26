@@ -156,7 +156,7 @@ function shapeSignature(node: ShapeNode): string {
     case "object": {
       const entries = Object.keys(node.fields)
         .sort()
-        .map((k) => `${k}:${shapeSignature(node.fields[k]!)}`);
+        .map((k) => `${JSON.stringify(k)}:${shapeSignature(node.fields[k]!)}`);
       return `{${entries.join(",")}}`;
     }
     case "union":
