@@ -6,16 +6,41 @@ import { getVerifiedRelatedEntityIds } from "./identity-clusters.vibe"
 import { getLiveEntityMetadataFromMessage, resolveEntityRole, resolveWorldForMessage } from "./roles.vibe"
 import type { AccessContext } from "./types/access-context.vibe"
 import type { Memory } from "./types/memory.vibe"
+import type { UUID } from "./types/primitives.vibe"
 import type { IAgentRuntime } from "./types/runtime.vibe"
 import type { InvalidUuidSource } from "./utils/uuid.vibe"
+
+function readOwnDataString(target: unknown, key: string): string | undefined {
+  if (!target || typeof target !== "object" || Array.isArray(target)) {
+    return undefined
+  }
+  const desc = Object.getOwnPropertyDescriptor(target, key)
+  if (!desc || !("value" in desc) || typeof desc.value !== "string") {
+    return undefined
+  }
+  return desc.value
+}
+
+function collectDenseRoomIds(raw: unknown): UUID[] {
+  const unique = new Set<UUID>()
+  if (Array.isArray(raw)) {
+    for (let i = 0; i < raw.length; i += 1) {
+      if (!(i in raw)) continue
+      const id = raw[i]
+      if (typeof id === "string" && id.trim().length > 0) {
+        unique.add(id as UUID)
+      }
+    }
+  }
+  return Array.from(unique)
+}
 
 export effect function buildAccessContext(
   runtime: IAgentRuntime,
   message: Memory,
 ): AccessContext!(Foreign | InvalidUuidSource | ElizaError) {
   const requesterEntityId = message.entityId
-  const source = message.content?.source
-  const sourceField = typeof source === "string" ? source : undefined
+  const sourceField = readOwnDataString(message.content, "source")
 
   const resolved = try resolveWorldForMessage(runtime, message)
   if (!resolved) {
@@ -49,8 +74,9 @@ export effect function buildCrossWorldConversationAccessContext(
     foreign(() => runtime.getRoomsForParticipants(relatedEntityIds)),
     foreign(() => runtime.getRoomsForParticipant(runtime.agentId)),
   ]
-  const agentRooms = Array.from(new Set(agentRoomIds))
-  const authorizedRoomIds = authorizedRooms(Array.from(new Set(requesterRoomIds)), agentRooms)
+  const requesterRooms = collectDenseRoomIds(requesterRoomIds)
+  const agentRooms = collectDenseRoomIds(agentRoomIds)
+  const authorizedRoomIds = Object.freeze([...authorizedRooms(requesterRooms, agentRooms)])
 
   return { ...base, worldId: undefined, authorizedRoomIds }
 }
