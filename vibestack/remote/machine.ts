@@ -170,13 +170,32 @@ const DEFAULT_MACHINE: MachineConfig = {
   onUnavailable: "fail",
 };
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** Only the providers the config names as one: a boat, or ssh with the boxes it lists. Anything else is no provider, not a pool with no boxes to read. */
+function providersOf(value: unknown): Record<string, ProviderConfig> {
+  if (!isRecord(value)) return {};
+  const providers: Record<string, ProviderConfig> = {};
+  for (const [name, config] of Object.entries(value)) {
+    if (!isRecord(config)) continue;
+    if (config.kind === "boat") providers[name] = config as ProviderConfig;
+    else if (config.kind === "ssh" && Array.isArray(config.boxes)) {
+      const boxes = config.boxes.filter((box): box is PoolBox => isRecord(box) && typeof box.name === "string" && typeof box.host === "string");
+      providers[name] = { kind: "ssh", boxes };
+    }
+  }
+  return providers;
+}
+
 export function loadMachine(): MachineConfig {
   const file = machineConfigFile();
   if (!fs.existsSync(file)) return structuredClone(DEFAULT_MACHINE);
-  const raw = JSON.parse(fs.readFileSync(file, "utf8")) as Partial<MachineConfig>;
+  const parsed: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
+  const raw = (isRecord(parsed) ? parsed : {}) as Partial<MachineConfig>;
   return {
     defaultProvider: typeof raw.defaultProvider === "string" ? raw.defaultProvider : "",
-    providers: raw.providers && typeof raw.providers === "object" ? raw.providers : {},
+    providers: providersOf(raw.providers),
     homeFiles: Array.isArray(raw.homeFiles) ? raw.homeFiles : DEFAULT_MACHINE.homeFiles,
     onUnavailable: raw.onUnavailable === "local" ? "local" : "fail",
     ...sharedCacheOf(raw.sharedCache, file),
