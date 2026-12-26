@@ -5,13 +5,13 @@ import { enableCompileCache } from "node:module";
 
 // Before the TypeScript compiler loads: most of a run that finds nothing changed is compiling it.
 enableCompileCache();
-const { generator, listener } = await import("./emit.ts");
-
 const argv = process.argv.slice(2);
-if (argv[0] !== "gen") {
+if (argv[0] !== "gen" || argv.slice(1).some((arg) => arg !== "--watch" && arg !== "--check")) {
   console.error("usage: stories gen [--watch] [--check]");
   process.exit(2);
 }
+
+const { generator, listener } = await import("./emit.ts");
 
 const root = process.cwd();
 const run = generator({ root });
