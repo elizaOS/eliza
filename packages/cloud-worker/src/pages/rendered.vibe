@@ -6,6 +6,7 @@ module edge {
   export function renderedTemplate(file: string): Promise<string | undefined> {
     const known = rendered.get(file) ?? import("./render.tsx").then(({ renderPages }) => renderPages("").find((page) => page.fileName === file)?.source)
     rendered.set(file, known)
+    known.catch(() => { if (rendered.get(file) === known) rendered.delete(file) })
     return known
   }
 }

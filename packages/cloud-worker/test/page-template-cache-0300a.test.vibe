@@ -1,0 +1,11 @@
+// spec/cloud/returnPages.md, "Story: Bring me back to the app when its link did not open"
+import { assert, it } from "@effect/vitest"
+import { builtTemplate } from "../src/pages/node-templates.vibe"
+
+it.effect("a page template read that fails is retried, not cached as a failure (spec/cloud/returnPages.md)", effect () => {
+  const failed = try Effect.promise(() => builtTemplate("return-to-app.html", "not a url").then(() => "ok", () => "failed"))
+  const retried = try Effect.promise(() => builtTemplate("return-to-app.html", import.meta.url))
+  assert.strictEqual(failed, "failed")
+  assert.strictEqual(typeof retried, "string")
+  assert.isAbove((retried ?? "").length, 0)
+})

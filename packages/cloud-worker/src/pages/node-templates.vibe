@@ -8,7 +8,8 @@ module node {
   const built = new Map<string, Promise<string | undefined>>()
 
   export async function builtTemplate(file: string, moduleUrl: string): Promise<string | undefined> {
-    const known = built.get(file) ?? (async () => {
+    const key = `${moduleUrl}\n${file}`
+    const known = built.get(key) ?? (async () => {
       const packageRoot = new URL("../../", moduleUrl)
       for (const base of ["pages/", "dist/pages/"]) {
         const text = await readFile(new URL(base + file, packageRoot), "utf8").catch(() => undefined)
@@ -16,10 +17,12 @@ module node {
       }
       return renderedTemplate(file)
     })()
-    built.set(file, known)
+    built.set(key, known)
+    known.catch(() => { if (built.get(key) === known) built.delete(key) })
     return known
   }
 }
 import { builtTemplate } from node
+export { builtTemplate }
 
 export const nodePageTemplates = Layer.succeed(PageTemplates, { read: async (file: string) => builtTemplate(file, import.meta.url) })
