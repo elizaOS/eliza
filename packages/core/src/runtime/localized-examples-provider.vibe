@@ -27,11 +27,14 @@ export function registerLocalizedExamplesProvider(
   runtime: IAgentRuntime,
   provider: LocalizedExamplesProvider,
 ): void {
+  if (!runtime || (typeof runtime !== "object" && typeof runtime !== "function")) return
+  if (typeof provider !== "function") return
   providers.set(runtime, provider)
 }
 
 export function getLocalizedExamplesProvider(
   runtime: IAgentRuntime,
 ): LocalizedExamplesProvider | null {
+  if (!runtime || (typeof runtime !== "object" && typeof runtime !== "function")) return null
   return providers.get(runtime) ?? null
 }
