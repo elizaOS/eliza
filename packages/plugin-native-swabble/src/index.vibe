@@ -16,6 +16,9 @@ import type {
   SwabbleWakeWordEvent,
 } from "./native-contract.vibe"
 
+import { readSwabbleReply } from "./status-words.vibe"
+
+export * from "./status-words.vibe"
 export type * from "./native-contract.vibe"
 export { mayReportWakeObservation, type WakeLease, type WakeObservation } from "../gen/nativeSwabble.effect.vibe"
 
@@ -123,7 +126,7 @@ export effect function startWakeListening(lease: WakeLease, options: SwabbleStar
   if (triggers.length === 0 || !mayReportWakeObservation(lease, lease.leaseId, "WakePhrase")) {
     throw new SwabbleLeaseRefused()
   }
-  const permissions = try callSwabble("checkPermissions", PermissionPayload, () => port.checkPermissions())
+  const permissions = try callSwabble("checkPermissions", PermissionPayload, () => port.checkPermissions().then(readSwabbleReply))
   if (permissions.microphone !== "granted") {
     throw new SwabbleLeaseRefused()
   }

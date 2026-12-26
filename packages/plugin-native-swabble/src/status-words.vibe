@@ -1,0 +1,28 @@
+// spec/nativeSwabble/index.md, "Story: Listen for a wake phrase only during the current authorized session"
+
+// One shared reader for the words a native swabble permission reply carries:
+// the microphone and speech-recognition permission states. The shipped Swift
+// producer emits the exact literals "granted" / "denied" / "prompt" /
+// "not_supported", and no shipped producer emits a respelling, so this reader
+// folds nothing: every permission word is exact-literal only. "granted" in
+// particular is never folded -- it is the gate for wake listening -- and the
+// refusal words are not folded either. A respelling ("Granted", "DENIED",
+// "not-supported", "notSupported", padded or otherwise respelled) is returned
+// byte-exact, so it still fails the PermissionPayload schema exactly as
+// before instead of being reclassified. Only the exact literals pass.
+export function readSwabbleWord(value: unknown): string {
+  return typeof value === "string" ? value : ""
+}
+
+const swabbleWordFields = ["microphone", "speechRecognition"] as const
+
+export function readSwabbleReply(value: unknown): unknown {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return value
+  const reply: Record<string, unknown> = { ...(value as Record<string, unknown>) }
+  for (const field of swabbleWordFields) {
+    if (typeof reply[field] === "string") {
+      Object.defineProperty(reply, field, { value: readSwabbleWord(reply[field]), enumerable: true, writable: true, configurable: true })
+    }
+  }
+  return reply
+}
