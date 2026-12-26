@@ -25,6 +25,8 @@ interface OperatorOptions {
   readonly leaseDirectory?: string
   readonly timings?: Timings
 }
+export error OtaUsage { reason: string }
+
 const commands = new Map<string, Command>([
   ["check", "check"], ["apply", "apply"], ["status", "status"], ["fallback", "fallback"],
   ["stock-archive", "stock-archive"], ["verify-stock", "verify-stock"], ["retain-known-good", "retain-known-good"],
@@ -50,33 +52,33 @@ const deviceStates: Readonly<Record<DeviceObservation["tag"], string>> = {
 
 effect function parse(argv: readonly string[]) {
   const command = commands.get(argv[0] ?? "")
-  if (command === undefined) throw new OtaRefused({ reason: "Choose check, apply, status, fallback, stock-archive, verify-stock, or retain-known-good" })
+  if (command === undefined) throw new OtaUsage({ reason: "Choose check, apply, status, fallback, stock-archive, verify-stock, or retain-known-good" })
   const values = new Map<string, string>()
   const flags = new Set<string>()
   for (let i = 1; i < argv.length; i++) {
     const arg = argv[i] ?? ""
     const name = arg.startsWith("--") ? arg.slice(2) : ""
     if (switches.has(name)) {
-      if (flags.has(name)) throw new OtaRefused({ reason: `${arg} was given twice` })
+      if (flags.has(name)) throw new OtaUsage({ reason: `${arg} was given twice` })
       flags.add(name)
       continue
     }
     const value = argv[i + 1]
     if ((!needs[command].includes(name) && !extra[command].includes(name)) || values.has(name) || value === undefined || value === "" || value.startsWith("--")) {
-      throw new OtaRefused({ reason: `Invalid, incomplete, or repeated option ${arg}` })
+      throw new OtaUsage({ reason: `Invalid, incomplete, or repeated option ${arg}` })
     }
     i++
     values.set(name, value)
   }
   const absent = needs[command].find((name) => !values.has(name))
-  if (absent !== undefined) throw new OtaRefused({ reason: `${command} requires --${absent}` })
+  if (absent !== undefined) throw new OtaUsage({ reason: `${command} requires --${absent}` })
   const execute = flags.has("execute")
   if ((execute && command !== "apply" && command !== "fallback") ||
       (flags.has("confirm-update") && (command !== "apply" || !execute)) ||
       (flags.has("confirm-fallback") && (command !== "fallback" || !execute)) ||
       (execute && command === "apply" && !flags.has("confirm-update")) ||
       (execute && command === "fallback" && !flags.has("confirm-fallback"))) {
-    throw new OtaRefused({ reason: "Device writes require apply --execute --confirm-update or fallback --execute --confirm-fallback" })
+    throw new OtaUsage({ reason: "Device writes require apply --execute --confirm-update or fallback --execute --confirm-fallback" })
   }
   return { command, values, execute } satisfies Arguments
 }
