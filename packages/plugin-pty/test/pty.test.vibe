@@ -3,6 +3,8 @@ import { assert, afterEach, beforeEach, describe, expect, it, vi } from "@effect
 import { readSecretSetting, type ElizaError, type IAgentRuntime, type Memory, type UUID } from "@elizaos/core"
 import {
   ELIZA_CLOUD_SMART_MODEL,
+  buildClaudeCliSpec,
+  buildCodexCliSpec,
   buildElizaCodeCerebrasSpec,
   PtyConsoleBridge,
   PtyService,
@@ -15,6 +17,8 @@ import {
   ptyRoutes,
   ptySessionAction,
   resetDevCloudEnvAuthorityForTests,
+  resolveClaudeCliBin,
+  resolveCodexCliBin,
   resolveIdleTimeoutMs,
   type PtyRouteContext,
   type PtyRouteInput,
@@ -347,6 +351,56 @@ function makeCtx(
     isTrustedLocal: opts?.isTrustedLocal ?? false,
   }
 }
+
+describe("Vendor CLI binary resolution", () => {
+  it('resolves the Windows executable a vendor CLI install puts on PATH, not its extensionless shim (spec/pty/policy.md, "Story: Gate interactive and vendor PTY access")', () => {
+    const npmBin = "C:\\Users\\a\\AppData\\Roaming\\npm"
+    const installed = new Set([`${npmBin}\\claude`, `${npmBin}\\claude.cmd`, `${npmBin}\\codex.cmd`].map((entry) => entry.toLowerCase()))
+    const env = { PATH: `C:\\Windows\\System32;${npmBin}`, PATHEXT: ".COM;.EXE;.BAT;.CMD" }
+    const exists = (candidate: string) => installed.has(candidate.toLowerCase())
+    expect(resolveClaudeCliBin({ env, exists, platform: "win32" })).toBe(`${npmBin}\\claude.CMD`)
+    expect(resolveCodexCliBin({ env, exists, platform: "win32" })).toBe(`${npmBin}\\codex.CMD`)
+
+    const nativeBin = "C:\\Users\\a\\.local\\bin"
+    expect(
+      resolveClaudeCliBin({
+        env: { PATH: nativeBin, PATHEXT: ".COM;.EXE;.BAT;.CMD" },
+        exists: (candidate) => candidate.toLowerCase() === `${nativeBin}\\claude.exe`.toLowerCase(),
+        platform: "win32",
+      }),
+    ).toBe(`${nativeBin}\\claude.EXE`)
+
+    expect(
+      resolveClaudeCliBin({
+        env: { PATH: "/usr/local/bin" },
+        exists: (candidate) => candidate === "/usr/local/bin/claude",
+        platform: "linux",
+      }),
+    ).toBe("/usr/local/bin/claude")
+  })
+
+  it('launches a Windows .CMD/.BAT vendor shim through cmd.exe and a native .EXE/.COM directly (spec/pty/policy.md, "Story: Gate interactive and vendor PTY access")', () => {
+    const claudeCmd = buildClaudeCliSpec({ cwd: ".", binPath: "C:\\Users\\a\\AppData\\Roaming\\npm\\claude.CMD" })
+    expect(claudeCmd.command.toLowerCase()).toContain("cmd.exe")
+    expect(claudeCmd.args).toEqual(["/c", "C:\\Users\\a\\AppData\\Roaming\\npm\\claude.CMD"])
+
+    const codexBat = buildCodexCliSpec({ cwd: ".", binPath: "C:\\tools\\codex.bat" })
+    expect(codexBat.command.toLowerCase()).toContain("cmd.exe")
+    expect(codexBat.args).toEqual(["/c", "C:\\tools\\codex.bat"])
+
+    const claudeExe = buildClaudeCliSpec({ cwd: ".", binPath: "C:\\Users\\a\\.local\\bin\\claude.EXE" })
+    expect(claudeExe.command).toBe("C:\\Users\\a\\.local\\bin\\claude.EXE")
+    expect(claudeExe.args).toEqual([])
+
+    const codexCom = buildCodexCliSpec({ cwd: ".", binPath: "C:\\tools\\codex.COM" })
+    expect(codexCom.command).toBe("C:\\tools\\codex.COM")
+    expect(codexCom.args).toEqual([])
+
+    const linux = buildClaudeCliSpec({ cwd: ".", binPath: "/usr/local/bin/claude" })
+    expect(linux.command).toBe("/usr/local/bin/claude")
+    expect(linux.args).toEqual([])
+  })
+})
 
 describe("PtySessionStore and PtyConsoleBridge", () => {
   const savedEnv = new Map<string, string | undefined>()
