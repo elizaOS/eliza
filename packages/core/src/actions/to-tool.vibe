@@ -324,8 +324,15 @@ class ActionLookup {
     if (!looseKey) {
       return
     }
-    if (!this.loose.has(looseKey)) {
+    const existing = this.loose.get(looseKey)
+    if (existing === undefined) {
       this.loose.set(looseKey, value)
+      return
+    }
+    if (
+      existing !== null
+      && (existing === value || toolIdentityKey(existing.name) === toolIdentityKey(value.name))
+    ) {
       return
     }
 
