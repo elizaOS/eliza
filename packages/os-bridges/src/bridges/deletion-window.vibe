@@ -136,6 +136,7 @@ function holdOf(blocked: string | undefined): DeletionHold {
 }
 
 const OPERATION_ID = /^[A-Za-z0-9_-]{1,128}$/
+const Moment = Schema.Number.check(Schema.makeFilter((value: number) => Number.isSafeInteger(value) && value >= 0))
 const Titled = Schema.Struct({ title: Schema.optionalKey(Schema.String) })
 const WireEntry = Schema.Struct({
   id: Schema.String.check(Schema.isPattern(OPERATION_ID)),
@@ -143,8 +144,8 @@ const WireEntry = Schema.Struct({
   phase: Schema.Literals(WIRE_PHASES),
   window: Schema.optionalKey(Schema.Literals(["open", "expired", "clock-changed"])),
   blocked: Schema.optionalKey(Schema.String),
-  expiresAt: Schema.optionalKey(Schema.Number),
-  deadline: Schema.optionalKey(Schema.Struct({ expiresAt: Schema.Number })),
+  expiresAt: Schema.optionalKey(Moment),
+  deadline: Schema.optionalKey(Schema.Struct({ expiresAt: Moment })),
   target: Schema.optionalKey(Schema.Struct({
     row: Schema.optionalKey(Titled),
     fields: Schema.optionalKey(Titled),
