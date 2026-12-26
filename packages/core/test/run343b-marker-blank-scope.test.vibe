@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { readDurableConversationChatMarker } from "../src/conversation-chat-marker.vibe"
+
+it("No chat marker reads with a blank scope", () => {
+  const marker = { version: 1, scope: "   ", clientMessageId: "msg-1", fingerprint: "a".repeat(64) }
+  assert.strictEqual(readDurableConversationChatMarker(marker), null)
+  assert.strictEqual(readDurableConversationChatMarker({ ...marker, scope: "\u200b" }), null)
+  assert.isNotNull(readDurableConversationChatMarker({ ...marker, scope: "room-1" }))
+})
