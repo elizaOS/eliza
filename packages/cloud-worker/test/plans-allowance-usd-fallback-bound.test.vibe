@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedPlanAllowanceMicros } from "../src/billing/plans.vibe"
+
+it("NaN plan allowance falls back to zero micros", () => {
+  assert.strictEqual(boundedPlanAllowanceMicros(Number.NaN), 0)
+  assert.strictEqual(boundedPlanAllowanceMicros(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedPlanAllowanceMicros(undefined), 0)
+  assert.strictEqual(boundedPlanAllowanceMicros(1500000), 1500000)
+  assert.strictEqual(boundedPlanAllowanceMicros(0), 0)
+})
