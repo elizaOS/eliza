@@ -39,7 +39,7 @@ export type KeylessWebSearchFailureReason =
   | "malformed_response"
 
 module node {
-  import { isBlockedHostname, isPrivateIpAddress } from "@elizaos/core"
+  import { boundProviderRetryAfterMs, isBlockedHostname, isPrivateIpAddress } from "@elizaos/core"
   import { canDispatchPublicFetch } from "../gen/webSearch__edge.ts"
   import type {
     KeylessWebFetchOptions,
@@ -201,9 +201,9 @@ module node {
   function parseRetryAfterMs(value: string | null, now = Date.now()): number | undefined {
     if (!value) return undefined
     const trimmed = value.trim()
-    if (/^\d+$/.test(trimmed)) return Number(trimmed) * 1000
+    if (/^\d+$/.test(trimmed)) return boundProviderRetryAfterMs(Math.min(Number(trimmed), 3600) * 1000)
     const at = Date.parse(trimmed)
-    return Number.isNaN(at) ? undefined : Math.max(0, at - now)
+    return Number.isNaN(at) ? undefined : boundProviderRetryAfterMs(Math.max(0, at - now))
   }
 
   async function readTextCapped(
