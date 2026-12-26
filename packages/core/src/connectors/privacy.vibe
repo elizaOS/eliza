@@ -7,23 +7,30 @@ export type PrivacyLevel =
   | "semi_public"
   | "public"
 
-export const PRIVACY_LEVELS: PrivacyLevel[] = [
+export const PRIVACY_LEVELS: readonly PrivacyLevel[] = Object.freeze([
   "owner_only",
   "team_visible",
   "semi_public",
   "public",
-]
+] as const)
+
+const VALID_PRIVACY_LEVELS: ReadonlySet<string> = new Set(PRIVACY_LEVELS)
 
 export const DEFAULT_PRIVACY_LEVEL: PrivacyLevel = "owner_only"
 
+function readOwnDataProperty(target: unknown, key: string): unknown {
+  if (target === null || typeof target !== "object") return undefined
+  const desc = Object.getOwnPropertyDescriptor(target, key)
+  if (!desc || !("value" in desc)) return undefined
+  return desc.value
+}
+
 export function isPrivacyLevel(value: unknown): value is PrivacyLevel {
-  return (
-    typeof value === "string"
-    && (PRIVACY_LEVELS as readonly string[]).includes(value)
-  )
+  return typeof value === "string" && VALID_PRIVACY_LEVELS.has(value)
 }
 
 export function getAccountPrivacy(account: ConnectorAccount): PrivacyLevel {
-  const raw = account.metadata?.privacy
+  const metadata = readOwnDataProperty(account, "metadata")
+  const raw = readOwnDataProperty(metadata, "privacy")
   return isPrivacyLevel(raw) ? raw : DEFAULT_PRIVACY_LEVEL
 }
