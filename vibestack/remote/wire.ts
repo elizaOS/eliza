@@ -225,6 +225,7 @@ function isRunRequest(run: unknown): run is RunRequest {
     && typeof run.cwd === "string" && (run.cwd === "" || safePath(run.cwd))
     && Array.isArray(run.argv) && run.argv.length > 0 && run.argv.every((arg) => typeof arg === "string")
     && isJobKey(run.job) && (run.stayOn === null || isStayOn(run.stayOn)) && (run.packs === null || isPackRemote(run.packs))
+    && isRecord(run.env) && Object.values(run.env).every((value) => typeof value === "string")
     && isRecord(run.needs) && isLifetime(run.needs.lifetime);
 }
 
