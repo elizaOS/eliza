@@ -355,19 +355,25 @@ function compareCodePoints(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-function collectAssetFiles(rootDir: string, relDir = "", out: string[] = []): string[] {
+function collectAssetFiles(rootDir: string, relDir = "", out: string[] = [], seenDirs = new Set<string>()): string[] {
   const current = relDir ? path.join(rootDir, relDir) : rootDir;
+  const real = fs.realpathSync(current);
+  if (seenDirs.has(real)) return out; // a symlink cycle back to an ancestor
+  seenDirs.add(real);
   const entries = fs.readdirSync(current, { withFileTypes: true }).sort((a, b) => compareCodePoints(a.name, b.name));
   for (const entry of entries) {
     if (entry.name === ".DS_Store") continue;
     const rel = relDir ? `${relDir}/${entry.name}` : entry.name;
-    if (entry.isDirectory()) {
+    // A symlinked asset is still an asset: follow it, or its bytes never reach the hash.
+    const stat = entry.isSymbolicLink() ? fs.statSync(path.join(rootDir, rel), { throwIfNoEntry: false }) : undefined;
+    if (entry.isDirectory() || stat?.isDirectory()) {
       if (ASSET_SKIP_DIRS.has(entry.name)) continue;
-      collectAssetFiles(rootDir, rel, out);
-    } else if (entry.isFile()) {
+      collectAssetFiles(rootDir, rel, out, seenDirs);
+    } else if (entry.isFile() || stat?.isFile()) {
       out.push(rel);
     }
   }
+  seenDirs.delete(real);
   return out;
 }
 
