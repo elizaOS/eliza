@@ -772,3 +772,26 @@ it.effect("Wire protobuf round-trips, AttachmentPointer decode, real X25519 DH, 
     assert.strictEqual(verifyBearerConstantTime("Bearer wrong-token-123456", "secret-token-123456"), false)
   })
 })
+
+it.live("the edit route refuses a blank-only replacement instead of blanking the message", effect () => {
+  const tmp = tempDir()
+  const fake = createSignalFake()
+  const account = try openSignalAccount({ api: fake.api, sessionFile: tmp.file, publish: () => undefined, notices: undefined })
+  const agent = try openSignalAgent(account, () => undefined, { show: () => Promise.resolve(), withdraw: () => Promise.resolve() })
+  const call = routeCaller(signalAccountRoutes(account, agent))
+  try account.registerStart("+15550100", "Sms")
+  const code = try Schema.decodeUnknownEffect(AccountSchemas.SecretVerifyCode)("123456")
+  try account.registerVerify(code)
+  const pin = try Schema.decodeUnknownEffect(AccountSchemas.SecretPin)("2468")
+  try account.registerProfilePin("Alice", pin, false)
+  try account.createChat("aci:alice", "Alice")
+  const sent = try account.send("aci:alice", "Keep me", "k-edit-blank", [])
+  const msgId = sent.message?.id ?? 100
+  const blank = try tryPromise(() => call("POST", "/api/signal/account/edit", { body: { chat: "aci:alice", message: msgId, text: "   " } }))
+  const real = try tryPromise(() => call("POST", "/api/signal/account/edit", { body: { chat: "aci:alice", message: msgId, text: "Edited" } }))
+  try Effect.try(() => {
+    assert.strictEqual(blank.status, 400)
+    assert.strictEqual(real.status, 200)
+  })
+  try Effect.try(() => tmp.cleanup())
+})
