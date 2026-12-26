@@ -1084,3 +1084,29 @@ it('rejects a refused device link instead of fabricating a linked session (spec/
   assert.strictEqual(linkErr.status, 401)
   assert.strictEqual(linkErr.code, "LINK_REJECTED")
 })
+
+it('HTTP Signal backend refuses a stored session with no usable identity (spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely")', async () => {
+  const signal = new AbortController().signal
+  const base = {
+    profile: { aci: "aci:11111111-2222-3333-4444-555555555555", mode: "PrimaryDevice", deviceId: 1, displayName: "Alice", deviceName: "Phone", regLock: false },
+    password: "session-password",
+    identityPublicKey: "identity-key",
+  }
+  const restored = await createSignalServiceHttpApi("https://signal.test").restore(JSON.stringify(base), signal)
+  assert.strictEqual(restored.profile.deviceId, 1)
+  const invalid: Array<Record<string, unknown>> = [
+    { ...base, profile: { ...base.profile, aci: "  " } },
+    { ...base, profile: { ...base.profile, deviceId: 0 } },
+    { ...base, profile: { ...base.profile, deviceId: 1.5 } },
+    { ...base, password: "" },
+    { profile: base.profile, identityPublicKey: base.identityPublicKey },
+  ]
+  for (const session of invalid) {
+    const error = await createSignalServiceHttpApi("https://signal.test")
+      .restore(JSON.stringify(session), signal)
+      .then(() => undefined, (cause: unknown) => cause)
+    assert.ok(error instanceof SignalWireError)
+    assert.strictEqual(error.status, 401)
+    assert.strictEqual(error.code, "SESSION_REVOKED")
+  }
+})

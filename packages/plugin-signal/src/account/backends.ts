@@ -758,10 +758,16 @@ function migrationAndAccountSettingsMethods(ctx: HttpServiceCtx): Pick<
       const aci = readStr(rawProfile, "aci")
       const mode = readStr(rawProfile, "mode")
       const deviceId = readNum(rawProfile, "deviceId")
-      if (aci === undefined || (mode !== "PrimaryDevice" && mode !== "LinkedDevice") || deviceId === undefined) {
+      const password = readStr(parsed, "password")
+      if (
+        aci === undefined || aci.trim() === "" ||
+        (mode !== "PrimaryDevice" && mode !== "LinkedDevice") ||
+        deviceId === undefined || !Number.isSafeInteger(deviceId) || deviceId <= 0 ||
+        password === undefined || password === ""
+      ) {
         throw new SignalWireError(401, "SESSION_REVOKED", "Stored Signal session is incomplete.")
       }
-      state.password = readStr(parsed, "password") ?? ""
+      state.password = password
       const storedIdKey = readStr(parsed, "identityPublicKey")
       if (storedIdKey !== undefined && storedIdKey !== "") state.identityPublicKey = storedIdKey
       await hydrate()
@@ -774,7 +780,7 @@ function migrationAndAccountSettingsMethods(ctx: HttpServiceCtx): Pick<
         ...(readStr(rawProfile, "aboutEmoji") === undefined ? {} : { aboutEmoji: readStr(rawProfile, "aboutEmoji") }),
         ...(readStr(rawProfile, "avatar") === undefined ? {} : { avatar: readStr(rawProfile, "avatar") }),
         ...(readStr(rawProfile, "username") === undefined ? {} : { username: readStr(rawProfile, "username") }),
-        deviceId: Math.trunc(deviceId),
+        deviceId,
         deviceName: readStr(rawProfile, "deviceName") ?? "Alpha Phone",
         mode,
         regLock: readBool(rawProfile, "regLock") === true,
