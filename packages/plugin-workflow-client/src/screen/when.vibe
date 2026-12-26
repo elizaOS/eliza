@@ -79,10 +79,11 @@ module words {
   export const phoneZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
 
   export function cronWords(expression: string, zone: string, now: number): string {
-    if (zone === "" || zone === phoneZone()) return cadence(expression) ?? expression
+    const zoneName = zone.trim()
+    if (zoneName === "" || zoneName === phoneZone()) return cadence(expression) ?? expression
     const steps = cadence(expression)
     if (steps !== undefined && /^Every (minute|hour|\d+ minutes)$/.test(steps)) return steps
-    const next = nextClock(expression, zone, now)
+    const next = nextClock(expression, zoneName, now)
     return next === undefined ? "Scheduled time unavailable" : `Next ${instant.format(next)}`
   }
 
