@@ -1502,7 +1502,12 @@ export function shellVerificationReceipt(args: ShellReport): ShellVerificationRe
   }
 }
 
+export function boundedDiagnosticLines(maxLines: number): number {
+  return Number.isFinite(maxLines) ? maxLines : 12
+}
+
 export function extractCompactFailureDiagnostics(output: string, maxLines = 12): string[] {
+  const boundedMaxLines = boundedDiagnosticLines(maxLines)
   const picked: string[] = []
   const errorLine = /(?:error\s+TS\d+|EK\d+|FAIL\s+|AssertionError|Error:|TypeError:|SyntaxError:|ReferenceError:|✕|✗)/i
   for (const [line] of output.matchAll(/[^\n]+/g)) {
@@ -1510,7 +1515,7 @@ export function extractCompactFailureDiagnostics(output: string, maxLines = 12):
     if (!trimmed) continue
     if (errorLine.test(trimmed)) {
       picked.push(trimmed.length > 180 ? `${trimmed.slice(0, 177)}...` : trimmed)
-      if (picked.length >= maxLines) break
+      if (picked.length >= boundedMaxLines) break
     }
   }
   return picked
