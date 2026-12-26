@@ -31,7 +31,7 @@ export function schedulePeriodic(ms: number, callback: () => void): CancelableHa
     Effect.repeat(
       Effect.andThen(
         Effect.sleep(Duration.millis(interval)),
-        Effect.sync(callback),
+        Effect.ignore(Effect.sync(callback)),
       ),
       Schedule.forever,
     ),
