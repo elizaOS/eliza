@@ -167,7 +167,7 @@ export effect function observeCanvasRender(frame: () => CanvasFrame, canvasId: s
       const parsed = Schema.decodeUnknownOption(RenderEventPayload)(raw)
       if (Option.isNone(parsed)) return
       const event = parsed.value
-      if (!Number.isFinite(event.timestamp) || event.timestamp < 0 || event.frameNumber < 1 || !Number.isFinite(event.fps) || event.fps < 0) return
+      if (!Number.isFinite(event.timestamp) || event.timestamp < 0 || event.frameNumber < 1 || !Number.isFinite(event.fps) || event.fps < 0 || event.fps > 1000) return
       forward({ timestamp: event.timestamp, frameNumber: event.frameNumber, fps: event.fps })
     })), (listener) => effect {
       retired = true
