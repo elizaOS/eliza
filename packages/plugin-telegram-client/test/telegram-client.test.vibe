@@ -351,3 +351,20 @@ it.effect(`conversationScreen marks read only when visible, gates deletes behind
     assert.strictEqual(fronts.at(-1), "")
   })
 })
+
+it.effect(`telegramAccountClient refuses a chat photo that is not a complete canonical JPEG (spec/telegram/chats.md, "Story: Browse and search my Telegram chats")`, () => effect {
+  let reply: unknown = {}
+  const client = telegramAccountClient({
+    effect request() {
+      return { status: 200, body: reply }
+    },
+  })
+  for (const base64 of ["/9j/4AAQSkZJRgD/2Q==", "/9j//9k=", "/9j/4P/Z"]) {
+    reply = { photo: { mime: "image/jpeg", base64 } }
+    assert.strictEqual((try client.chatPhoto("user:2001", "123"))?.base64, base64)
+  }
+  for (const base64 of ["/9j/", "/9j/AAA=", "/9j/AR==", "/9j/2Q=="]) {
+    reply = { photo: { mime: "image/jpeg", base64 } }
+    assert.instanceOf(try Effect.flip(client.chatPhoto("user:2001", "123")), TelegramAccountInvalid)
+  }
+})
