@@ -135,10 +135,23 @@ const internalActorRegistrations = new WeakMap<
 >()
 let nextAttestationSequence = 0
 
+function isNonBlankString(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0
+}
+
+function hasOwnSymbol(target: unknown, key: symbol): boolean {
+  return typeof target === "object"
+    && target !== null
+    && Object.prototype.hasOwnProperty.call(target, key)
+}
+
 export function registerRuntimeManagedInternalActor(
   runtime: IAgentRuntime,
   actorEntityId: UUID,
 ): () => void {
+  if (!runtime || !isNonBlankString(actorEntityId)) {
+    return () => {}
+  }
   const registrations = internalActorRegistrations.get(runtime) ?? new Map<UUID, number>()
   internalActorRegistrations.set(runtime, registrations)
   registrations.set(actorEntityId, (registrations.get(actorEntityId) ?? 0) + 1)
@@ -162,15 +175,31 @@ function isRuntimeManagedInternalActor(
 ): boolean {
   return (
     runtime !== undefined
+    && isNonBlankString(actorEntityId)
     && internalActorRegistrations.get(runtime)?.has(actorEntityId) === true
   )
 }
 
-function normalizeTtlMs(ttlMs: number | undefined): number {
+function normalizeNowMs(nowMs: number | undefined): number {
+  if (typeof nowMs === "number" && Number.isFinite(nowMs)) {
+    return nowMs
+  }
+  return Date.now()
+}
+
+function normalizeTtlMs(ttlMs: number | undefined, nowMs: number): number {
   if (typeof ttlMs !== "number" || !Number.isFinite(ttlMs) || ttlMs <= 0) {
     return DEFAULT_ATTESTATION_TTL_MS
   }
-  return Math.floor(ttlMs)
+  const floored = Math.floor(ttlMs)
+  if (
+    floored <= 0
+    || !Number.isSafeInteger(floored)
+    || !Number.isSafeInteger(nowMs + floored)
+  ) {
+    return DEFAULT_ATTESTATION_TTL_MS
+  }
+  return floored
 }
 
 function audienceFailure(failure: unknown): unknown {
@@ -232,7 +261,7 @@ effect function filterRuntimeInternalParticipants(
 
 function canonicalParticipants(participants: readonly UUID[]): UUID[] {
   return [
-    ...new Set(participants.filter((id) => typeof id === "string" && id)),
+    ...new Set(participants.filter((id) => isNonBlankString(id))),
   ].sort((a, b) => a.localeCompare(b))
 }
 
@@ -287,13 +316,14 @@ function createAudience(args: {
   nowMs: number
   ttlMs?: number
 }): TrustedDeliveryAudience {
+  const nowMs = normalizeNowMs(args.nowMs)
   const participants = Object.freeze(
     canonicalParticipants(args.participantEntityIds),
   )
   nextAttestationSequence += 1
   return Object.freeze({
     [trustedDeliveryAudienceBrand]: true as const,
-    attestationId: `${args.nowMs}:${nextAttestationSequence}`,
+    attestationId: `${nowMs}:${nextAttestationSequence}`,
     kind: args.kind,
     provenance: args.provenance,
     actorEntityId: args.actorEntityId,
@@ -302,12 +332,15 @@ function createAudience(args: {
     roomId: args.roomId,
     participantEntityIds: participants,
     membershipVersion: membershipVersion(participants),
-    issuedAtMs: args.nowMs,
-    expiresAtMs: args.nowMs + normalizeTtlMs(args.ttlMs),
+    issuedAtMs: nowMs,
+    expiresAtMs: nowMs + normalizeTtlMs(args.ttlMs, nowMs),
   })
 }
 
 function getAudienceRecord(message: Memory): AudienceRecord | undefined {
+  if (!hasOwnSymbol(message, trustedDeliveryAudienceBinding)) {
+    return undefined
+  }
   const binding = (
     message as Memory & {
       [trustedDeliveryAudienceBinding]?: AudienceBinding
@@ -322,11 +355,13 @@ function bindAudience(
   runtime?: IAgentRuntime,
   revalidateApiPrincipal?: TrustedApiPrincipalRevalidator,
 ): void {
-  const existingBinding = (
-    message as Memory & {
-      [trustedDeliveryAudienceBinding]?: AudienceBinding
-    }
-  )[trustedDeliveryAudienceBinding]
+  const existingBinding = hasOwnSymbol(message, trustedDeliveryAudienceBinding)
+    ? (
+      message as Memory & {
+        [trustedDeliveryAudienceBinding]?: AudienceBinding
+      }
+    )[trustedDeliveryAudienceBinding]
+    : undefined
   if (existingBinding) {
     const existingRecord = audienceByBinding.get(existingBinding)
 
@@ -376,7 +411,7 @@ effect function deriveCanonicalRoomAudience(
   message: Memory,
   options: { nowMs?: number; ttlMs?: number },
 ) {
-  const nowMs = options.nowMs ?? Date.now()
+  const nowMs = normalizeNowMs(options.nowMs)
   const [room, rawParticipants, canonicalOwnerEntityId] = try.all [
     foreign(() => runtime.getRoom(message.roomId)),
     foreign(() => runtime.getParticipantsForRoom(message.roomId)),
@@ -434,7 +469,7 @@ effect function deriveApiAudience(
   principal: TrustedApiPrincipal,
   options: { nowMs?: number; ttlMs?: number },
 ) {
-  const nowMs = options.nowMs ?? Date.now()
+  const nowMs = normalizeNowMs(options.nowMs)
   const [canonicalOwnerEntityId, rawParticipants] = try.all [
     resolveCanonicalOwnerIdForMessage(runtime, message),
     foreign(() => runtime.getParticipantsForRoom(message.roomId)),
@@ -467,12 +502,16 @@ export function beginTrustedDeliveryAudienceTurn(
   options: { signal?: AbortSignal; nowMs?: number } = {},
 ): () => void {
   const record = getAudienceRecord(message)
-  const nowMs = options.nowMs ?? Date.now()
+  const nowMs = options.nowMs === undefined ? Date.now() : options.nowMs
   if (
     !record
     || record.runtime !== runtime
-    || record.audience.expiresAtMs <= nowMs
-    || record.audience.issuedAtMs > nowMs + MAX_CLOCK_SKEW_MS
+    || !Number.isFinite(nowMs)
+    || !Number.isFinite(record.audience.issuedAtMs)
+    || !Number.isFinite(record.audience.expiresAtMs)
+    || record.audience.expiresAtMs <= record.audience.issuedAtMs
+    || !(record.audience.expiresAtMs > nowMs)
+    || !(record.audience.issuedAtMs <= nowMs + MAX_CLOCK_SKEW_MS)
   ) {
     return () => {}
   }
@@ -532,11 +571,14 @@ effect function renewTrustedDeliveryAudience(
     return { renewed: false, reason: "turn_cancelled" }
   }
   const current = record.audience
-  if (current.expiresAtMs > nowMs) {
+  if (!Number.isFinite(nowMs) || current.expiresAtMs > nowMs) {
     return { renewed: false, reason: "not_expired" }
   }
   if (
-    current.actorEntityId !== message.entityId
+    !isNonBlankString(message.entityId)
+    || !isNonBlankString(message.roomId)
+    || !isNonBlankString(message.agentId)
+    || current.actorEntityId !== message.entityId
     || current.roomId !== message.roomId
     || current.agentEntityId !== message.agentId
   ) {
@@ -581,6 +623,16 @@ effect function renewTrustedDeliveryAudience(
   if (lease.signal?.aborted) {
     return { renewed: false, reason: "turn_cancelled" }
   }
+  if (
+    !isNonBlankString(message.entityId)
+    || !isNonBlankString(message.roomId)
+    || !isNonBlankString(message.agentId)
+    || current.actorEntityId !== message.entityId
+    || current.roomId !== message.roomId
+    || current.agentEntityId !== message.agentId
+  ) {
+    return { renewed: false, reason: "actor_mismatch" }
+  }
   if (!sameAudienceAuthority(current, renewed)) {
     return { renewed: false, reason: "audience_changed" }
   }
@@ -594,7 +646,7 @@ export effect function renewExpiredTrustedDeliveryAudience(
   message: Memory | undefined,
   nowMs = Date.now(),
 ) {
-  if (!message) return
+  if (!message || !Number.isFinite(nowMs)) return
   const record = getAudienceRecord(message)
   if (!record?.turnLease || record.audience.expiresAtMs > nowMs) return
   try renewTrustedDeliveryAudience(runtime, message, nowMs)
@@ -623,19 +675,27 @@ function decisionFromAudience(
   if (!audience) {
     return { allowed: false, reason: "missing_attestation" }
   }
-  if (audience.issuedAtMs > nowMs + MAX_CLOCK_SKEW_MS) {
-    return { allowed: false, reason: "future_attestation", audience }
-  }
-  if (audience.expiresAtMs <= nowMs) {
+  if (
+    !Number.isFinite(nowMs)
+    || !Number.isFinite(audience.issuedAtMs)
+    || !Number.isFinite(audience.expiresAtMs)
+    || audience.expiresAtMs <= audience.issuedAtMs
+  ) {
     return { allowed: false, reason: "expired_attestation", audience }
   }
-  if (audience.actorEntityId !== message.entityId) {
+  if (!(audience.issuedAtMs <= nowMs + MAX_CLOCK_SKEW_MS)) {
+    return { allowed: false, reason: "future_attestation", audience }
+  }
+  if (!(audience.expiresAtMs > nowMs)) {
+    return { allowed: false, reason: "expired_attestation", audience }
+  }
+  if (!isNonBlankString(message.entityId) || audience.actorEntityId !== message.entityId) {
     return { allowed: false, reason: "actor_mismatch", audience }
   }
-  if (!message.agentId || audience.agentEntityId !== message.agentId) {
+  if (!isNonBlankString(message.agentId) || audience.agentEntityId !== message.agentId) {
     return { allowed: false, reason: "agent_mismatch", audience }
   }
-  if (audience.roomId !== message.roomId) {
+  if (!isNonBlankString(message.roomId) || audience.roomId !== message.roomId) {
     return { allowed: false, reason: "room_mismatch", audience }
   }
 
@@ -701,10 +761,15 @@ function ownerExclusiveSuppressions(
   message: Memory,
   create: boolean,
 ): Set<OwnerExclusiveDisclosureDenial> | undefined {
+  if (typeof message !== "object" || message === null) {
+    return undefined
+  }
   const holder = message as Memory & {
     [ownerExclusiveSuppressionCarrier]?: Set<OwnerExclusiveDisclosureDenial>
   }
-  let reasons = holder[ownerExclusiveSuppressionCarrier]
+  let reasons = hasOwnSymbol(holder, ownerExclusiveSuppressionCarrier)
+    ? holder[ownerExclusiveSuppressionCarrier]
+    : undefined
   if (!reasons && create) {
     reasons = new Set()
     Object.defineProperty(message, ownerExclusiveSuppressionCarrier, {

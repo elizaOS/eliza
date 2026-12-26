@@ -1,0 +1,321 @@
+// spec/core/trustedAudience.md, "Story: Renew audience evidence only for the same active turn"; spec/core/trustedAudience.md, "Attestation binds an exact runtime and audience"; spec/core/trustedAudience.md, "Renewal rechecks lease identity and audience after the authority await"; spec/core/audienceRegistry.md, "Story: Keep audience authority isolated while allowing exact in-process aliases"; spec/core/internalActors.md, "Story: Keep an internal actor registered while any owner still uses it"
+import { assert, it } from "@effect/vitest"
+import {
+  attestAuthenticatedApiDeliveryAudiencePromise,
+  attestDeliveryAudienceFromCanonicalRoomPromise,
+  beginTrustedDeliveryAudienceTurn,
+  evaluateOwnerExclusiveDisclosure,
+  getTrustedDeliveryAudience,
+  ownerExclusiveSuppressionNote,
+  recordOwnerExclusiveSuppression,
+  registerRuntimeManagedInternalActor,
+  renewExpiredTrustedDeliveryAudiencePromise,
+  renewTrustedDeliveryAudiencePromise,
+  revalidateOwnerExclusiveDisclosurePromise,
+  trustedDeliveryAudienceIsBoundToRuntime,
+} from "../src/security/trusted-delivery-audience.vibe"
+import type { Memory } from "../src/types/memory.vibe"
+import { ChannelType, type UUID } from "../src/types/primitives.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+const OWNER_ID = "00000000-0000-4000-8000-000000000101" as UUID
+const AGENT_ID = "00000000-0000-4000-8000-000000000102" as UUID
+const OTHER_AGENT_ID = "00000000-0000-4000-8000-000000000103" as UUID
+const ROOM_ID = "00000000-0000-4000-8000-000000000201" as UUID
+const WORLD_ID = "00000000-0000-4000-8000-000000000301" as UUID
+const MSG_ID = "00000000-0000-4000-8000-000000000401" as UUID
+
+function makeRuntime(overrides: Partial<IAgentRuntime> = {}): IAgentRuntime {
+  const host: Partial<IAgentRuntime> = {
+    agentId: AGENT_ID,
+    getRoom: () =>
+      Promise.resolve({
+        id: ROOM_ID,
+        type: ChannelType.DM,
+        source: "discord",
+        worldId: WORLD_ID,
+      }),
+    getParticipantsForRoom: () => Promise.resolve([OWNER_ID, AGENT_ID]),
+    getWorld: () =>
+      Promise.resolve({
+        id: WORLD_ID,
+        agentId: AGENT_ID,
+        messageServerId: "srv-1",
+        metadata: { ownership: { ownerId: OWNER_ID } },
+      }),
+    getAllWorlds: () => Promise.resolve([]),
+    getSetting: () => null,
+    reportError: () => {},
+    ...overrides,
+  }
+  return host as IAgentRuntime
+}
+
+function makeMessage(overrides: Partial<Memory> = {}): Memory {
+  return {
+    id: MSG_ID,
+    agentId: AGENT_ID,
+    entityId: OWNER_ID,
+    roomId: ROOM_ID,
+    content: { text: "hello" },
+    ...overrides,
+  }
+}
+
+it('fails closed on non-finite nowMs across evaluation, revalidation, lease acquisition, and renewal (spec/core/trustedAudience.md, "Attestation binds an exact runtime and audience")', async () => {
+  const runtime = makeRuntime()
+  const message = makeMessage()
+  const initial = await attestDeliveryAudienceFromCanonicalRoomPromise(
+    runtime,
+    message,
+    { nowMs: 1_000, ttlMs: 1_000 },
+  )
+
+  assert.strictEqual(evaluateOwnerExclusiveDisclosure(message, 1_500).allowed, true)
+  const expired = evaluateOwnerExclusiveDisclosure(message, 2_500)
+  assert.strictEqual(expired.allowed, false)
+  if (!expired.allowed) assert.strictEqual(expired.reason, "expired_attestation")
+
+  for (const badNow of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    const evalDecision = evaluateOwnerExclusiveDisclosure(message, badNow)
+    assert.strictEqual(evalDecision.allowed, false)
+
+    const revalDecision = await revalidateOwnerExclusiveDisclosurePromise(
+      runtime,
+      message,
+      badNow,
+    )
+    assert.strictEqual(revalDecision.allowed, false)
+
+    const releaseBadLease = beginTrustedDeliveryAudienceTurn(runtime, message, {
+      nowMs: badNow,
+    })
+    const badLeaseRenewal = await renewTrustedDeliveryAudiencePromise(
+      runtime,
+      message,
+      3_000,
+    )
+    assert.deepStrictEqual(badLeaseRenewal, {
+      renewed: false,
+      reason: "no_active_turn",
+    })
+    releaseBadLease()
+  }
+
+  const release = beginTrustedDeliveryAudienceTurn(runtime, message, {
+    nowMs: 1_500,
+  })
+  const nanRenewal = await renewTrustedDeliveryAudiencePromise(
+    runtime,
+    message,
+    Number.NaN,
+  )
+  assert.deepStrictEqual(nanRenewal, { renewed: false, reason: "not_expired" })
+  await renewExpiredTrustedDeliveryAudiencePromise(runtime, message, Number.NaN)
+  assert.strictEqual(
+    getTrustedDeliveryAudience(message)?.attestationId,
+    initial.attestationId,
+  )
+  assert.strictEqual(
+    Number.isFinite(getTrustedDeliveryAudience(message)?.expiresAtMs),
+    true,
+  )
+  release()
+})
+
+it('normalizes non-finite nowMs and sub-millisecond or overflowing ttlMs so attestations remain bounded (spec/core/trustedAudience.md, "Attestation binds an exact runtime and audience")', async () => {
+  const runtime = makeRuntime()
+  const dmMessage = makeMessage()
+  const dmAudience = await attestDeliveryAudienceFromCanonicalRoomPromise(
+    runtime,
+    dmMessage,
+    { nowMs: Number.NaN, ttlMs: Number.MAX_VALUE },
+  )
+  assert.strictEqual(Number.isFinite(dmAudience.issuedAtMs), true)
+  assert.strictEqual(Number.isFinite(dmAudience.expiresAtMs), true)
+  assert.strictEqual(dmAudience.expiresAtMs - dmAudience.issuedAtMs, 5 * 60_000)
+
+  const apiMessage = makeMessage()
+  const apiAudience = await attestAuthenticatedApiDeliveryAudiencePromise(
+    runtime,
+    apiMessage,
+    { kind: "owner_session", principalId: "owner-1" },
+    { nowMs: Number.POSITIVE_INFINITY, ttlMs: 0.5 },
+  )
+  assert.strictEqual(Number.isFinite(apiAudience.issuedAtMs), true)
+  assert.strictEqual(Number.isFinite(apiAudience.expiresAtMs), true)
+  assert.strictEqual(apiAudience.expiresAtMs - apiAudience.issuedAtMs, 5 * 60_000)
+})
+
+it('prevents prototype-inherited messages from borrowing bindings or overwriting parent bindings while preserving spread aliases (spec/core/audienceRegistry.md, "Story: Keep audience authority isolated while allowing exact in-process aliases")', async () => {
+  const runtime = makeRuntime()
+  const parentMessage = makeMessage()
+  const parentAudience = await attestDeliveryAudienceFromCanonicalRoomPromise(
+    runtime,
+    parentMessage,
+    { nowMs: 1_000, ttlMs: 10_000 },
+  )
+
+  const spreadCopy = { ...parentMessage }
+  assert.strictEqual(trustedDeliveryAudienceIsBoundToRuntime(spreadCopy, runtime), true)
+  assert.strictEqual(evaluateOwnerExclusiveDisclosure(spreadCopy, 1_500).allowed, true)
+
+  const inherited = Object.create(parentMessage) as Memory
+  inherited.entityId = OWNER_ID
+  inherited.agentId = AGENT_ID
+  inherited.roomId = ROOM_ID
+
+  assert.strictEqual(getTrustedDeliveryAudience(inherited), undefined)
+  assert.strictEqual(trustedDeliveryAudienceIsBoundToRuntime(inherited, runtime), false)
+  assert.deepStrictEqual(evaluateOwnerExclusiveDisclosure(inherited, 1_500), {
+    allowed: false,
+    reason: "missing_attestation",
+  })
+
+  await attestAuthenticatedApiDeliveryAudiencePromise(
+    runtime,
+    inherited,
+    { kind: "service_gateway", principalId: "gw-1" },
+    { nowMs: 2_000, ttlMs: 10_000 },
+  )
+
+  assert.strictEqual(
+    getTrustedDeliveryAudience(parentMessage)?.attestationId,
+    parentAudience.attestationId,
+  )
+  assert.strictEqual(getTrustedDeliveryAudience(parentMessage)?.kind, "direct")
+  assert.strictEqual(evaluateOwnerExclusiveDisclosure(parentMessage, 2_500).allowed, true)
+
+  recordOwnerExclusiveSuppression(inherited, "audience_changed")
+  assert.strictEqual(ownerExclusiveSuppressionNote(parentMessage), undefined)
+  assert.include(ownerExclusiveSuppressionNote(inherited) ?? "", "audience_changed")
+})
+
+it('rejects empty or blank internal actor registrations and blank room or actor identities (spec/core/internalActors.md, "Story: Keep an internal actor registered while any owner still uses it")', async () => {
+  const runtime = makeRuntime({
+    getRoom: () =>
+      Promise.resolve({
+        id: ROOM_ID,
+        type: ChannelType.SELF,
+        source: "internal",
+        worldId: WORLD_ID,
+      }),
+    getParticipantsForRoom: () =>
+      Promise.resolve([AGENT_ID, "" as UUID, "   " as UUID]),
+  })
+
+  const disposeEmpty = registerRuntimeManagedInternalActor(runtime, "" as UUID)
+  const disposeBlank = registerRuntimeManagedInternalActor(
+    runtime,
+    "   " as UUID,
+  )
+  const blankActorMessage = makeMessage({ entityId: "   " as UUID })
+  await attestDeliveryAudienceFromCanonicalRoomPromise(
+    runtime,
+    blankActorMessage,
+    { nowMs: 1_000, ttlMs: 10_000 },
+  )
+  assert.deepStrictEqual(
+    getTrustedDeliveryAudience(blankActorMessage)?.participantEntityIds,
+    [AGENT_ID],
+  )
+  const blankActorDecision = evaluateOwnerExclusiveDisclosure(
+    blankActorMessage,
+    1_500,
+  )
+  assert.strictEqual(blankActorDecision.allowed, false)
+  if (!blankActorDecision.allowed) {
+    assert.strictEqual(blankActorDecision.reason, "actor_mismatch")
+  }
+
+  const blankRoomMessage = makeMessage({ roomId: "   " as UUID })
+  await attestDeliveryAudienceFromCanonicalRoomPromise(
+    runtime,
+    blankRoomMessage,
+    { nowMs: 1_000, ttlMs: 10_000 },
+  )
+  const blankRoomDecision = evaluateOwnerExclusiveDisclosure(
+    blankRoomMessage,
+    1_500,
+  )
+  assert.strictEqual(blankRoomDecision.allowed, false)
+  if (!blankRoomDecision.allowed) {
+    assert.strictEqual(blankRoomDecision.reason, "room_mismatch")
+  }
+  disposeEmpty()
+  disposeBlank()
+})
+
+it('rechecks message agentId after async renewal lookup before mutating the bound record (spec/core/trustedAudience.md, "Renewal rechecks lease identity and audience after the authority await")', async () => {
+  const message = makeMessage()
+  let mutateOnLookup = false
+  const runtime = makeRuntime({
+    getRoom: async () => {
+      if (mutateOnLookup) {
+        message.agentId = OTHER_AGENT_ID
+      }
+      return {
+        id: ROOM_ID,
+        type: ChannelType.DM,
+        source: "discord",
+        worldId: WORLD_ID,
+      }
+    },
+  })
+
+  const initial = await attestDeliveryAudienceFromCanonicalRoomPromise(
+    runtime,
+    message,
+    { nowMs: 1_000, ttlMs: 1_000 },
+  )
+  const release = beginTrustedDeliveryAudienceTurn(runtime, message, {
+    nowMs: 1_500,
+  })
+
+  mutateOnLookup = true
+  const renewal = await renewTrustedDeliveryAudiencePromise(
+    runtime,
+    message,
+    2_500,
+  )
+  assert.deepStrictEqual(renewal, { renewed: false, reason: "actor_mismatch" })
+  assert.strictEqual(
+    getTrustedDeliveryAudience(message)?.attestationId,
+    initial.attestationId,
+  )
+  release()
+})
+
+it('continues to allow valid owner-private renewal during an active turn and denies after release (spec/core/trustedAudience.md, "Story: Renew audience evidence only for the same active turn")', async () => {
+  const runtime = makeRuntime()
+  const message = makeMessage()
+  const initial = await attestDeliveryAudienceFromCanonicalRoomPromise(
+    runtime,
+    message,
+    { nowMs: 1_000, ttlMs: 1_000 },
+  )
+  const release = beginTrustedDeliveryAudienceTurn(runtime, message, {
+    nowMs: 1_500,
+  })
+
+  const renewed = await renewTrustedDeliveryAudiencePromise(
+    runtime,
+    message,
+    2_500,
+  )
+  assert.strictEqual(renewed.renewed, true)
+  if (renewed.renewed) {
+    assert.notStrictEqual(renewed.audience.attestationId, initial.attestationId)
+    assert.strictEqual(renewed.audience.issuedAtMs, 2_500)
+    assert.strictEqual(renewed.audience.expiresAtMs, 2_500 + 5 * 60_000)
+  }
+  assert.strictEqual(evaluateOwnerExclusiveDisclosure(message, 3_000).allowed, true)
+
+  release()
+  const afterRelease = await renewTrustedDeliveryAudiencePromise(
+    runtime,
+    message,
+    500_000,
+  )
+  assert.deepStrictEqual(afterRelease, { renewed: false, reason: "no_active_turn" })
+})
