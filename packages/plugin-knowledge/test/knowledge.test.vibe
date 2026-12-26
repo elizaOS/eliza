@@ -284,6 +284,43 @@ describe("Document lifecycle, audience enforcement, and runtime KnowledgeStore L
     try Effect.try(() => assert.strictEqual(searchableAfterRetry.length, 1))
   })
 
+  it.effect("Serializes concurrent ingests from two services sharing one store so neither index entry is lost (spec/knowledge/index.md, \"Story: Track each document through ingestion, indexing, pinning, sharing, and removal\")", effect () => {
+    const cache = new Map<string, unknown>()
+    const host = {
+      getCache: async <T,>(key: string) => {
+        await Promise.resolve()
+        return cache.get(key) as T | undefined
+      },
+      setCache: async <T,>(key: string, value: T) => {
+        await Promise.resolve()
+        cache.set(key, value)
+        return true
+      },
+    }
+    const first = new KnowledgeService(undefined, host)
+    const second = new KnowledgeService(undefined, host)
+    try Effect.all([
+      first.ingestDocumentEffect({
+        docId: "doc-shared-a",
+        ownerId: "owner-1",
+        title: "Shared A",
+        content: "First document in the shared store.",
+        autoIndex: false,
+      }),
+      second.ingestDocumentEffect({
+        docId: "doc-shared-b",
+        ownerId: "owner-1",
+        title: "Shared B",
+        content: "Second document in the shared store.",
+        autoIndex: false,
+      }),
+    ], { concurrency: "unbounded" })
+    const listed = try first.listDocumentsEffect("owner-1", false)
+    try Effect.try(() => {
+      assert.deepStrictEqual(listed.map((doc) => doc.docId).sort(), ["doc-shared-a", "doc-shared-b"])
+    })
+  })
+
   it.effect("A second completion of a ready document fails without replacing its stored chunks (spec/knowledge/index.md, \"A document begins indexing on ingest, transitions to ready with indexed chunks or failed, and can be pinned, shared, or removed only by its owner\")", () => effect {
     const { knowledgeService } = knowledgeRuntime()
     try knowledgeService.ingestDocumentEffect({
