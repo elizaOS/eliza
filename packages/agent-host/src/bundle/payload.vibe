@@ -16,6 +16,10 @@ module node {
     return suffixes.at(-1) ?? ""
   }
 
+  export function bundleSegmentWritten(value: string): boolean {
+    return value.replace(/(?:\p{Cc}|\p{Cf}|\p{Cs}|\p{Co}|\p{Cn}|\p{M}|\p{Default_Ignorable_Code_Point}|[\u11a7\u11ff\u{16fe4}]|[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}])/gu, "").trim().length > 0
+  }
+
   export function payloadFile(path: string): PayloadFile {
     const segments = path.split(/[\\/]/).filter((segment) => segment !== "")
     const name = segments.at(-1) ?? ""
@@ -28,11 +32,11 @@ module node {
       .filter((entry) => !entry.isDirectory())
       .map((entry) => payloadFile(relative(dir, `${entry.parentPath}${sep}${entry.name}`)))
       .sort((a, b) => [...a.directories, a.name].join("/").localeCompare([...b.directories, b.name].join("/")))
-    return { files, refused: files.filter((file) => !fileAdmitted(localInference, file)) }
+    return { files, refused: files.filter((file) => !fileAdmitted(localInference, file) || ![...file.directories, file.name].every(bundleSegmentWritten)) }
   }
 }
 import type { BuildVerdict } from "../../gen/agent__plugins__bundle.ts"
-export { admitPayload, fileExtension, payloadFile, type PayloadAdmission } from node
+export { admitPayload, bundleSegmentWritten, fileExtension, payloadFile, type PayloadAdmission } from node
 export { excludedPackages, fileAdmitted, modelWeightExtensions, type BuildVerdict, type PayloadFile } from "../../gen/agent__plugins__bundle.ts"
 
 export error BundleRefused { verdict: Exclude<BuildVerdict, "Built">; detail: string }
