@@ -96,6 +96,13 @@ export function createWorkflowDispatchService(resolveService: () => WorkflowServ
       }
       const submitted = try service.submit(workflowId, submissionId, version, input)
       if (!submitted.fresh) {
+        if (
+          submitted.run.execution.phase === "PostedRun"
+          && submitted.run.occurrence === undefined
+          && !submitted.run.execution.cancelAsked
+        ) {
+          try service.launch(submitted.run.id)
+        }
         return {
           ok: true,
           executionId: submitted.run.id,
