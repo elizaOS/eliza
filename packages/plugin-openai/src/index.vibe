@@ -263,6 +263,7 @@ function invokeImageGeneration(
     ...(typeof params.size === "string" ? { size: params.size } : {}),
     ...(params.quality === "standard" || params.quality === "hd" ? { quality: params.quality } : {}),
     ...(params.style === "vivid" || params.style === "natural" ? { style: params.style } : {}),
+    ...(params.signal instanceof AbortSignal ? { signal: params.signal } : {}),
   }
   return handleImageGeneration(runtime, parsed)
 }

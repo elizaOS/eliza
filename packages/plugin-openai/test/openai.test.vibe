@@ -1198,3 +1198,23 @@ it('Wire strict gating inspects objects nested in combinator and definition subs
     await srv.stop()
   }
 })
+
+it('honors a caller abort signal for image generation instead of dispatching the request (spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability")', async () => {
+  const srv = await startOpenAiTestServer((_req, res) => {
+    res.writeHead(200, { "content-type": "application/json" })
+    res.end(JSON.stringify({ data: [{ url: "https://example.com/image.png" }] }))
+  })
+  try {
+    const rt = makeRuntime({ OPENAI_API_KEY: "test-key", OPENAI_BASE_URL: srv.endpoint })
+    const controller = new AbortController()
+    controller.abort()
+    const err = await handleImageGeneration(rt, { prompt: "a cat", signal: controller.signal }).then(
+      () => undefined,
+      (cause: unknown) => cause,
+    )
+    assert.ok(err instanceof Error)
+    assert.strictEqual(srv.requests.length, 0)
+  } finally {
+    await srv.stop()
+  }
+})
