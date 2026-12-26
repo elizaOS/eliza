@@ -1,0 +1,10 @@
+// spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
+import { assert, it } from "@effect/vitest"
+import { McpService } from "../src/service.vibe"
+
+it("a runtime that cannot answer configures no MCP servers", () => {
+  const unreadable = new McpService({ getSetting: () => { throw new Error("down") } } as never)
+  assert.strictEqual(unreadable.getServers().length, 0)
+  const unconfigured = new McpService({ getSetting: () => undefined } as never)
+  assert.strictEqual(unconfigured.getServers().length, 0)
+})

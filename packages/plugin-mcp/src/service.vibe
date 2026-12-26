@@ -98,7 +98,14 @@ export class McpService extends Service {
       ...(options?.approvedFetch === undefined ? {} : { approvedFetch: options.approvedFetch }),
       ...(options?.allowLocalHttp === undefined ? {} : { allowLocalHttp: options.allowLocalHttp }),
     }
-    const configured = options?.servers ?? parseMcpServersSetting(runtime?.getSetting("MCP_SERVERS"))
+    let configured = options?.servers
+    if (configured === undefined) {
+      try {
+        configured = parseMcpServersSetting(runtime?.getSetting("MCP_SERVERS"))
+      } catch {
+        configured = {}
+      }
+    }
     this.configure(configured)
   }
 
