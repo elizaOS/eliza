@@ -150,8 +150,8 @@ module node {
           sendJson(res, 200, { id: "file-2", name: "report.txt" })
           return
         }
-        if (req.method === "GET" && path === "/v2/spaces/abc-defg-hij") {
-          sendJson(res, 200, { name: "spaces/abc-defg-hij", meetingCode: "abc-defg-hij" })
+        if (req.method === "GET" && path === "/v2/spaces:lookup" && parsedUrl.searchParams.get("meetingCode") === "abc-defg-hij") {
+          sendJson(res, 200, { name: "spaces/jQCFfuBOdN5z", meetingCode: "abc-defg-hij" })
           return
         }
         if (req.method === "GET" && path === "/v1/people:searchContacts") {
