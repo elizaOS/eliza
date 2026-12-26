@@ -1,0 +1,20 @@
+import { assert, it } from "@effect/vitest"
+import { InstalledRecord } from "../src/records.schema.vibe"
+
+const decodeInstalled = Schema.decodeUnknownOption(Schema.fromJsonString(InstalledRecord))
+const digest = "a".repeat(64)
+const entry = (id: string, path: string) => ({ id, evalsPassed: true, files: [{ path, sha256: digest, bytes: 23 }] })
+const record = (models: readonly unknown[]) => JSON.stringify({ version: 1, models })
+
+it("an installed record names each model and each of its files once", () => {
+  assert.isTrue(Option.isSome(decodeInstalled(record([entry("model2", "bge.gguf"), entry("model3", "router.gguf")]))))
+  assert.isTrue(Option.isNone(decodeInstalled(record([entry("model2", "bge.gguf"), entry("model2", "other.gguf")]))))
+  assert.isTrue(Option.isNone(decodeInstalled(record([{
+    id: "model2",
+    evalsPassed: true,
+    files: [
+      { path: "bge.gguf", sha256: digest, bytes: 23 },
+      { path: "bge.gguf", sha256: digest, bytes: 23 },
+    ],
+  }]))))
+})
