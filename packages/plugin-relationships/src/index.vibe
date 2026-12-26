@@ -290,6 +290,21 @@ export const relationshipsAction = defineAction(relationshipsActionInstance, {
             data: { revision: graph.revision, entityId: input.entityId },
           }
         } catch {
+          try {
+            const graph = await service.getGraph(tenant)
+            const existing = graph.entities.find(
+              (e) => e.space === tenant && e.entityId === input.entityId && e.entityName === input.entityName,
+            )
+            if (existing) {
+              return {
+                filed: [] as const,
+                text: `Entity "${input.entityName}" (${input.entityId}) is already recorded.`,
+                data: { revision: graph.revision, entityId: input.entityId },
+              }
+            }
+          } catch {
+            return { refused: `Entity "${input.entityId}" could not be added.` }
+          }
           return { refused: `Entity "${input.entityId}" could not be added.` }
         }
       }),
@@ -308,6 +323,25 @@ export const relationshipsAction = defineAction(relationshipsActionInstance, {
             data: { revision: graph.revision },
           }
         } catch {
+          try {
+            const graph = await service.getGraph(tenant)
+            const existing = graph.edges.find(
+              (e) =>
+                e.edgeSpace === tenant &&
+                e.fromId === input.fromId &&
+                e.toId === input.toId &&
+                e.relation === input.relation,
+            )
+            if (existing) {
+              return {
+                filed: [] as const,
+                text: `Relationship ${input.fromId} -[${input.relation}]-> ${input.toId} is already recorded.`,
+                data: { revision: graph.revision },
+              }
+            }
+          } catch {
+            return { refused: "Relationship could not be added (endpoints must exist in tenant and be distinct)." }
+          }
           return { refused: "Relationship could not be added (endpoints must exist in tenant and be distinct)." }
         }
       }),
