@@ -264,32 +264,31 @@ public final class SileroVadProviderAdapter: LocalNeuralVADProvider, @unchecked 
         guard engine.isLoadedSync, !pcm16k.isEmpty else {
             return 0
         }
-        let window = SileroVadEngine.windowSamples
-        if pcm16k.count == window {
-            guard let raw = try? engine.speechProbabilitySync(pcm16kFrame: pcm16k), raw.isFinite else {
-                return 0
-            }
-            return max(0, min(1, raw))
-        }
-        if pcm16k.count < window {
-            var padded = pcm16k
-            padded.append(contentsOf: repeatElement(Float(0), count: window - padded.count))
-            guard let raw = try? engine.speechProbabilitySync(pcm16kFrame: padded), raw.isFinite else {
-                return 0
-            }
-            return max(0, min(1, raw))
-        }
-
-        let frameCount = pcm16k.count / window
         var maxProb: Float = 0
-        for idx in 0..<frameCount {
-            let start = idx * window
-            let frame = Array(pcm16k[start..<(start + window)])
+        for frame in Self.framesForScoring(pcm16k, window: SileroVadEngine.windowSamples) {
             if let raw = try? engine.speechProbabilitySync(pcm16kFrame: frame), raw.isFinite {
                 maxProb = max(maxProb, max(0, min(1, raw)))
             }
         }
         return maxProb
+    }
+
+    /// Splits samples into window-sized frames, zero-padding a final partial
+    /// frame. The tail must be scored too: speech that starts in the last
+    /// partial window of a longer buffer was previously dropped entirely.
+    static func framesForScoring(_ samples: [Float], window: Int) -> [[Float]] {
+        guard window > 0, !samples.isEmpty else { return [] }
+        var frames: [[Float]] = []
+        var start = 0
+        while start < samples.count {
+            var frame = Array(samples[start..<min(start + window, samples.count)])
+            if frame.count < window {
+                frame.append(contentsOf: repeatElement(Float(0), count: window - frame.count))
+            }
+            frames.append(frame)
+            start += window
+        }
+        return frames
     }
 
     public func resetState() {

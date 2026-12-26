@@ -1,4 +1,4 @@
-import ElizaLocalVoice
+@testable import ElizaLocalVoice
 @testable import ElizaOSBridges
 import Foundation
 import XCTest
@@ -412,5 +412,16 @@ final class ElizaLocalVoiceBridgeTests: XCTestCase {
         } catch let error as LocalNeuralTtsError {
             XCTAssertTrue(error == .emptyInput || error == .nativeLibraryNotLinked)
         }
+    }
+
+
+    func testVadFramesForScoringPadsAndKeepsTailFrame() {
+        let samples = (0..<10).map { Float($0) }
+        let frames = SileroVadProviderAdapter.framesForScoring(samples, window: 4)
+        XCTAssertEqual(frames.count, 3)
+        XCTAssertEqual(frames[0], [0, 1, 2, 3])
+        XCTAssertEqual(frames[1], [4, 5, 6, 7])
+        XCTAssertEqual(frames[2], [8, 9, 0, 0])
+        XCTAssertEqual(SileroVadProviderAdapter.framesForScoring([], window: 4).count, 0)
     }
 }
