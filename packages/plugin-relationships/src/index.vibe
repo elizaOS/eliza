@@ -41,6 +41,33 @@ export service GraphStore {
   merge(tenant: string, seenRevision: number, targetId: string, sourceIds: readonly string[], edges: readonly GraphEdge[]): boolean!RelationshipStoreFailure
 }
 
+const GRAPH_DATABASE_CACHE_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu
+const GRAPH_DATABASE_CACHE_BLANK_EDGE =
+  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\p{M}\s]+|[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\s]+$/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls, lone surrogates, private-use or
+// unassigned code points, noncharacters) name nothing here: a value made only
+// of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; blank edges are stripped and a
+// visible value is otherwise returned unmutated. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible. A lone mark
+// dangling after whitespace at the trailing edge is stripped with it.
+export function graphDatabaseCacheText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const cleaned = value.trim().replace(GRAPH_DATABASE_CACHE_BLANK_EDGE, "").replace(/\s[\p{M}\s]*$/u, "")
+  return cleaned.replace(GRAPH_DATABASE_CACHE_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+export function graphDatabaseCacheId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
+  if (graphDatabaseCacheText(trimmed) !== trimmed) return undefined
+  return trimmed.replace(GRAPH_DATABASE_CACHE_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
 const GRAPH_CACHE_KEY = "eliza:relationships:graph"
 const decodeGraph = Schema.decodeUnknownOption(Schemas.RelationshipGraph)
 
@@ -88,13 +115,20 @@ export function makeMemoryGraphStoreLayer(start: RelationshipGraph = initial) {
 export type GraphCacheAdapter = Pick<IDatabaseAdapter, "getCaches" | "setCaches">
 
 export function makeDatabaseGraphStore(adapter: GraphCacheAdapter, cacheKey = GRAPH_CACHE_KEY): GraphStore.Shape {
+  // A blank-only key reads as unset and uses the default; a visible but
+  // blank-contaminated key names a distinct store, so it refuses instead of
+  // silently collapsing onto the shared default graph.
+  if (graphDatabaseCacheId(cacheKey) === undefined && graphDatabaseCacheText(cacheKey) !== undefined) {
+    throw new RelationshipStoreFailure({ reason: "Relationship graph cache key is blank-contaminated" })
+  }
+  const key = graphDatabaseCacheId(cacheKey) ?? GRAPH_CACHE_KEY
   const lock = Semaphore.makeUnsafe(1)
   const load = effect {
     const map = try tryPromise({
-      try: () => adapter.getCaches<unknown>([cacheKey]),
+      try: () => adapter.getCaches<unknown>([key]),
       catch: () => new RelationshipStoreFailure({ reason: "Failed to read relationship graph from database cache" }),
     })
-    const raw = map.get(cacheKey)
+    const raw = map.get(key)
     if (raw === undefined) return initial
     const decoded = decodeGraph(raw)
     if (Option.isNone(decoded)) {
@@ -105,7 +139,7 @@ export function makeDatabaseGraphStore(adapter: GraphCacheAdapter, cacheKey = GR
 
   const persist = effect (next: RelationshipGraph) => {
     try tryPromise({
-      try: () => adapter.setCaches([{ key: cacheKey, value: next }]),
+      try: () => adapter.setCaches([{ key, value: next }]),
       catch: () => new RelationshipStoreFailure({ reason: "Failed to persist relationship graph to database cache" }),
     })
   }
