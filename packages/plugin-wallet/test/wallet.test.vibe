@@ -1185,6 +1185,21 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
       decision: "approve", intentId: remoteReviewAllowed.run.intent.intentId, commitment: remoteReviewAllowed.run.intent.commitment,
     })
 
+    const distinctReviewA = try wallet.openOperationReview({
+      family: "EvmWallet", chainId: "31337", backend: "RemoteSigner", operation: "GovernanceWrite", intentMode: "WalletExecution",
+      account: evmAddress, recipient: chain.recipient, asset: "native", atomicUnits: "100000000000000", governanceCalldata: "0x01",
+    })
+    const distinctReviewB = try wallet.openOperationReview({
+      family: "EvmWallet", chainId: "31337", backend: "RemoteSigner", operation: "GovernanceWrite", intentMode: "WalletExecution",
+      account: evmAddress, recipient: chain.recipient, asset: "native", atomicUnits: "100000000000000", governanceCalldata: "0x02",
+    })
+    const distinctDeclineA = try wallet.decideOperation(distinctReviewA.run.intent.intentId, {
+      decision: "decline", intentId: distinctReviewA.run.intent.intentId, commitment: distinctReviewA.run.intent.commitment,
+    })
+    const distinctDeclineB = try wallet.decideOperation(distinctReviewB.run.intent.intentId, {
+      decision: "decline", intentId: distinctReviewB.run.intent.intentId, commitment: distinctReviewB.run.intent.commitment,
+    })
+
     try Effect.try(() => assert.deepStrictEqual({
       userCreate: userCreate.status,
       ownerCreate: [ownerCreate.status, ownerCreate.body.custody],
@@ -1198,6 +1213,7 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
       swapSim: [swapSim.run.phase, swapSim.requiresReview],
       previewRoute: [previewRoute.status, previewRoute.body.operation, previewRoute.body.requiresReview, previewRoute.body.simulationOk, badPreviewRoute.status],
       remoteDenied: deniedDecision._tag,
+      distinctOperationReviews: [distinctReviewA.run.intent.intentId !== distinctReviewB.run.intent.intentId, distinctDeclineA.status, distinctDeclineB.status],
       remoteDisallowedReview: remoteDisallowedReview._tag,
       remoteRevokedDecision: [revokedDecision._tag, signCallsBeforeAllowed],
       remoteAllowed: [allowedDecision, remoteSignCalls],
@@ -1214,6 +1230,7 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
       swapSim: ["WalletPreview", false],
       previewRoute: [200, "TokenSwap", false, true, 400],
       remoteDenied: "WalletRefused",
+      distinctOperationReviews: [true, "declined", "declined"],
       remoteDisallowedReview: "WalletRefused",
       remoteRevokedDecision: ["WalletRefused", 0],
       remoteAllowed: [{ status: "submitted", operationRef: remoteHash }, 1],
