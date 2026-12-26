@@ -159,6 +159,56 @@ function stampEntrySafe(file: string, clock?: { maxCtimeMs: number }): string | 
   return `${info.isFile ? "f" : info.isDir ? "d" : "o"}:${info.stamp}`;
 }
 
+// eslint-disable-next-line no-control-regex
+export function fastManifestText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function fastManifestSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const fastManifestValueIdFields = new Set(["lang", "stage", "type", "kind", "source"])
+const fastManifestValueSourceFields = new Set([])
+export function fastManifestValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (fastManifestValueIdFields.has(field)) return fastManifestText(value)
+    if (fastManifestValueSourceFields.has(field)) return fastManifestSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(fastManifestValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = fastManifestText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (fastManifestValueIdFields.has(field) || fastManifestValueSourceFields.has(field)) ? field : clean
+      const cleaned = fastManifestValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function fastManifestName(value: unknown): string {
+  return typeof value === "string" ? fastManifestText(value) : ""
+}
+
 export function snapshotGenDir(dir: string, skipRootExtras: boolean, clock?: { maxCtimeMs: number }): [string, string][] | null {
   const info = statInfo(dir, false);
   if (!info?.isDir) return null;
@@ -184,10 +234,10 @@ function manifestFilesFor(ownerCfg?: ResolvedOwnerConfig, activeLangs?: Readonly
   if (!langs) return OWNER_MANIFEST_FILES;
   const files = new Set<string>();
   for (const lang of langs) {
-    const manifests = POLYGLOT_TARGET_MANIFESTS[lang];
+    const manifests = POLYGLOT_TARGET_MANIFESTS[fastManifestText(lang) as TargetLang];
     if (manifests) {
       for (const name of manifests) files.add(name);
-    } else if (lang === "vibelang" || lang === "ts") {
+    } else if (fastManifestText(lang) === "vibelang" || fastManifestText(lang) === "ts") {
       files.add("package.json");
     }
   }
@@ -708,12 +758,12 @@ function hasSrcIndexHtml(dir: string): boolean {
 }
 
 function ownerHasExploreSetup(ownerDir: string, owner: ResolvedOwnerConfig): boolean {
-  if (owner.stages.explore === "skip") return false;
+  if (fastManifestText(owner.stages.explore) === "skip") return false;
   if (owner.explore?.command || owner.explore?.url || owner.explore?.page) return true;
   if (fs.existsSync(path.join(ownerDir, "index.html"))) return true;
   if (fs.existsSync(path.join(ownerDir, "test", "bombadil.ts")) || fs.existsSync(path.join(ownerDir, "tests", "bombadil.ts"))) return true;
   if (hasSrcIndexHtml(ownerDir)) return true;
-  if (owner.lang !== "vibelang" && owner.lang !== "ts") {
+  if (fastManifestText(owner.lang) !== "vibelang" && fastManifestText(owner.lang) !== "ts") {
     return NON_TS_PAGE_CANDIDATES.some((rel) => fs.existsSync(path.join(ownerDir, rel)));
   }
   return false;
@@ -1009,5 +1059,5 @@ export function tryFastCheck(root: string, frozen = false): { ok: true; results:
 }
 
 export function showFast(r: Pick<Result, "ok" | "summary" | "detail"> & { stage: string }): string {
-  return `${r.stage === "skipped" ? "-" : r.ok ? "✓" : "✗"} ${r.stage.padEnd(9)} ${r.summary}${r.detail ? "\n" + r.detail.trimEnd() : ""}`;
+  return `${fastManifestText(r.stage) === "skipped" ? "-" : r.ok ? "✓" : "✗"} ${fastManifestText(r.stage).padEnd(9)} ${r.summary}${r.detail ? "\n" + r.detail.trimEnd() : ""}`;
 }
