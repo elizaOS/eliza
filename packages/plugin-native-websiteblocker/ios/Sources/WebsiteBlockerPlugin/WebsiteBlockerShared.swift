@@ -222,7 +222,7 @@ enum WebsiteBlockerShared {
         let blockedRules = policy.blockedWebsites?.map { website -> [String: Any] in
             [
                 "trigger": [
-                    "url-filter": "^https?://([A-Za-z0-9-]+\\\\.)*\(NSRegularExpression.escapedPattern(for: website))([/:?#]|$)",
+                    "url-filter": "^https?://([^/?#]*@)?\(NSRegularExpression.escapedPattern(for: website))\\.?([/:?#]|$)",
                 ],
                 "action": [
                     "type": "block",
@@ -232,7 +232,7 @@ enum WebsiteBlockerShared {
         let allowRules = policy.allowedWebsites?.map { website -> [String: Any] in
             [
                 "trigger": [
-                    "url-filter": "^https?://([A-Za-z0-9-]+\\\\.)*\(NSRegularExpression.escapedPattern(for: website))([/:?#]|$)",
+                    "url-filter": "^https?://([^/?#]*@)?\(NSRegularExpression.escapedPattern(for: website))\\.?([/:?#]|$)",
                 ],
                 "action": [
                     "type": "ignore-previous-rules",
