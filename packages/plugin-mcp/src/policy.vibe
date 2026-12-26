@@ -81,7 +81,15 @@ export function normalizeMcpCommand(command: string): string {
 export function isAllowedStdioCommand(command: string, allowedCommands: readonly string[] = DEFAULT_ALLOWED_STDIO_COMMANDS): boolean {
   const normalized = normalizeMcpCommand(command)
   if (normalized === "") return false
-  return allowedCommands.some((allowed) => normalizeMcpCommand(allowed) === normalized)
+  const trimmed = command.trim()
+  const hasPath = trimmed.includes("/") || trimmed.includes("\\")
+  return allowedCommands.some((allowed) => {
+    if (normalizeMcpCommand(allowed) !== normalized) return false
+    const allowedTrimmed = allowed.trim()
+    const allowedHasPath = allowedTrimmed.includes("/") || allowedTrimmed.includes("\\")
+    if (!hasPath) return !allowedHasPath
+    return allowedHasPath && allowedTrimmed === trimmed
+  })
 }
 
 function findBlockedFlag(args: readonly string[], blockedFlags: ReadonlySet<string>): string | undefined {

@@ -1,0 +1,13 @@
+// spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport"
+import { assert, it } from "@effect/vitest"
+import { isAllowedStdioCommand } from "../src/index.vibe"
+
+it("allows a stdio command path only when that path is allowed", () => {
+  assert.strictEqual(isAllowedStdioCommand("node"), true)
+  assert.strictEqual(isAllowedStdioCommand("./node"), false)
+  assert.strictEqual(isAllowedStdioCommand("/tmp/node"), false)
+  assert.strictEqual(isAllowedStdioCommand("C:\\tmp\\node.exe"), false)
+  assert.strictEqual(isAllowedStdioCommand("/opt/bin/node", ["/opt/bin/node"]), true)
+  assert.strictEqual(isAllowedStdioCommand("/tmp/node", ["/opt/bin/node"]), false)
+  assert.strictEqual(isAllowedStdioCommand("node", ["/opt/bin/node"]), false)
+})
