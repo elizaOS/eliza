@@ -125,7 +125,7 @@ export const inboxComposeAction = defineAction(inboxCompose, {
   },
 })
 
-const asksForEmail = /^(?:\W*(?:hey|ok(?:ay)?|alpha|please|can you|could you)\b[\s,]*)*(?:e-?mail\s+(?!(?:me|it|this|that|the|draft|text|body|subject|title)\b)\w|(?:write|send|draft|compose|start|create)\s+(?:an?|a\s+new)\s+e-?mail\b)/i
+const asksForEmail = /^(?:\W*(?:hey|ok(?:ay)?|alpha|please|can you|could you)\b[\s,]*)*(?:e-?mail\s+(?!(?:me|it|this|that|the|draft|text|body|subject|title)\b)\w|(?:write|send|draft|compose|start|create)\s+(?:an?|a\s+new)\s+e-?mail\b|(?:write|send|draft|compose|start|create)\s+e-?mail(?:\s+(?:to|for)\b|\s*$))/i
 
 export function namedRecipientNote(request: string): string | undefined {
   return asksForEmail.test(request.trim())

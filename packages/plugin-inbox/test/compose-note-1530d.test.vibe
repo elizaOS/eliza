@@ -1,0 +1,15 @@
+// spec/inbox/handoff.md, "INBOX_COMPOSE_EMAIL opens a new email draft on the phone without sending it"
+import { assert, it } from "@effect/vitest"
+import { namedRecipientNote } from "../src/agent/compose.vibe"
+
+it("notes a bare write/send/draft email request for a named recipient", () => {
+  for (const request of ["write email to Sam", "send email to Sam", "draft email for Sam", "compose email to Sam", "please write email to Sam Lee", "write an email to Sam", "email Sam"]) {
+    assert.isDefined(namedRecipientNote(request), request)
+  }
+})
+
+it("does not note email mentions that are not a compose request", () => {
+  for (const request of ["write email addresses on the board", "send email templates to the team", "email me the draft", "what is Sam's email address"]) {
+    assert.isUndefined(namedRecipientNote(request), request)
+  }
+})
