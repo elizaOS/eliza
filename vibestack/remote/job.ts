@@ -538,7 +538,7 @@ export function moveWorktree(key: string, to: Omit<WorktreeAt, "runs">, runId: s
 // ------------------------------------------------------------- staying on
 
 /** The states in which boat reports a sandbox on: asked by the laptop, and by the sandbox about itself. */
-export const BOAT_ON = /running|ready|idle|provisioned/i;
+export const BOAT_ON = /^\s*(?:running|ready|idle|provisioned)\s*$/i;
 
 /** Who keeps the box on: the box itself, or only the heartbeat of a connected client. */
 export type StayedOnBy = "self" | "laptop";
