@@ -1,0 +1,26 @@
+// spec/cloud/deployment.md, "Story: Configure a deployment from one reviewed profile"
+import { assert, it } from "@effect/vitest"
+import { Schema } from "effect"
+import { SpeechSettings } from "../src/profile/profile.schema.ts"
+
+const decode = Schema.decodeUnknownOption(SpeechSettings)
+const settings = (defaultVoiceId: string, defaultModelId: string) => ({
+  provider: "speech-provider",
+  baseUrl: "https://speech.example.com",
+  realtimeUrl: "wss://speech.example.com/realtime",
+  apiKeyEnv: "SPEECH_API_KEY",
+  tts: {
+    defaultVoiceId,
+    defaultModelId,
+    voiceIds: ["voice-a", "voice-b"],
+    modelIds: ["model-a"],
+    microsPerCharacter: 10,
+  },
+  stt: { languageCodes: ["en"], microsPerSecond: 10 },
+})
+
+it("refuses a speech profile whose default voice or model is not listed", () => {
+  assert.strictEqual(decode(settings("voice-a", "model-a"))._tag, "Some")
+  assert.strictEqual(decode(settings("voice-missing", "model-a"))._tag, "None")
+  assert.strictEqual(decode(settings("voice-a", "model-missing"))._tag, "None")
+})
