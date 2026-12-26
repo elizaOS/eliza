@@ -81,6 +81,22 @@ module node {
       .then(async (opened) => { await opened.adapter.close(); return "opened" }, () => "refused")
   }
 
+  export async function batchJourney(directory: string) {
+    const { adapter } = await openDeviceStorage({ stateDirectory: directory, persistMemory: false, account: null, embeddingDimensions: 3 })
+    try {
+      const cached = await adapter.setCaches([{ key: "dup", value: 1 }, { key: "dup", value: 2 }])
+      const cache = (await adapter.getCaches<number>(["dup"])).get("dup")
+      const id = randomUUID() as UUID
+      const entry = (text: string) => ({
+        memory: { id, entityId, roomId, content: { text }, embedding: [1, 0, 0] },
+        tableName: "messages",
+      })
+      await adapter.upsertMemories([entry("first"), entry("last")])
+      const [stored] = await adapter.getMemoriesByIds([id])
+      return { cached, cache, text: stored?.content.text }
+    } finally { await adapter.close() }
+  }
+
   export async function offJourney(directory: string) {
     const { adapter } = await openDeviceStorage({ stateDirectory: directory, persistMemory: false, account: null, embeddingDimensions: 0 })
     try {
@@ -88,7 +104,7 @@ module node {
     } finally { await adapter.close() }
   }
 }
-import { historyJourney, offJourney, otherSize, reopenJourney, searchJourney } from node
+import { batchJourney, historyJourney, offJourney, otherSize, reopenJourney, searchJourney } from node
 
 it.effect('Local embeddings are searched by cosine within the room, above the threshold, in one embedding size; no embeddings means no search (spec/agent/storage/database.md, "A data directory serves only the agent, account and embedding size it was created for")', effect () => {
   const state = try scratch("storage-vectors")
@@ -118,4 +134,10 @@ it.effect('A bounded room message page and its count agree with the full query (
     unbounded: ["last-tie", "first-tie", "older"], filtered: ["older"],
     noEmbedding: true, empty: 0, counted: 3,
   })
+})
+
+it.effect('A write batch that repeats a key keeps the last value instead of failing the batch (spec/agent/storage/database.md, "Story: Keep the agent\'s records in one store that never loses a committed write")', effect () => {
+  const state = try scratch("storage-batch")
+  const found = try host("duplicate batch", () => batchJourney(state.path))
+  assert.deepStrictEqual(found, { cached: true, cache: 2, text: "last" })
 })
