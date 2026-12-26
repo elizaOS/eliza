@@ -205,3 +205,41 @@ it.effect(`Keep symbols significant in to-do text matching (spec/assistant/todos
     assert.strictEqual(normalizeTodoText("Upgrade to C#11"), normalizeTodoText("Upgrade to C 11"))
   })
 })
+
+it.effect(`Read a to-do reference as the list renders it (spec/todos/index.md, "A lookup uses the owner and the item identifier together")`, effect () => {
+  const runtime = makeRuntime("owner-ref")
+  const service = new TodosService(runtime)
+  void service
+  const msg = (n: number, text: string): Memory => ({
+    id: `00000000-0000-0000-0000-0000000007${String(n).padStart(2, "0")}` as UUID,
+    entityId: ENTITY_ID,
+    roomId: ROOM_ID,
+    content: { text },
+  })
+
+  try tryPromise(async () => {
+    const created = await todosAction.handler(runtime, msg(1, "add milk"), undefined, {
+      parameters: { action: "create", content: "Buy oat milk" },
+    })
+    assert.isTrue(created?.success)
+    const created2 = await todosAction.handler(runtime, msg(2, "add bread"), undefined, {
+      parameters: { action: "create", content: "Buy sourdough bread" },
+    })
+    assert.isTrue(created2?.success)
+
+    const listed = await todosAction.handler(runtime, msg(3, "list"), undefined, {
+      parameters: { action: "list_todos" },
+    })
+    assert.include(listed?.text ?? "", "Buy oat milk (t-1)")
+
+    const completed = await todosAction.handler(runtime, msg(4, "done milk"), undefined, {
+      parameters: { action: "complete", target: "(t-1)" },
+    })
+    assert.isTrue(completed?.success)
+
+    const started = await todosAction.handler(runtime, msg(5, "start bread"), undefined, {
+      parameters: { action: "start", target: "T-2" },
+    })
+    assert.isTrue(started?.success)
+  })
+})
