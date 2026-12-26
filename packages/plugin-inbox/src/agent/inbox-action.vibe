@@ -493,7 +493,8 @@ async function handleReadFanout(
   }))
   const compacted = fetched.merged.slice(0, MAX_RETURNED_ITEMS).map(compactItem)
   const items = subaction === "summarize" ? [] : compacted
-  const summary = subaction === "summarize" ? buildInboxSummary(compacted, platforms) : undefined
+  const summary = subaction === "summarize" ? buildInboxSummary(fetched.merged, platforms) : undefined
+  const reportedCount = subaction === "summarize" ? fetched.merged.length : compacted.length
   let text: string
   if (subaction === "list") {
     text = compacted.length === 0
@@ -504,7 +505,7 @@ async function handleReadFanout(
   } else if (subaction === "search") {
     text = compacted.length === 0 ? `No matches for "${compactMailSnippet(query ?? "", 60)}".` : `Found ${compacted.length} matches.`
   } else {
-    text = `Summarized ${platforms.length} platforms (${compacted.length} unique messages).`
+    text = `Summarized ${platforms.length} platforms (${reportedCount} unique messages).`
   }
   text = `${text}${degradedSuffix(fetched.degraded)}`
   await callback?.({ text, source: "action", action: INBOX_ACTION_NAME })
@@ -513,7 +514,7 @@ async function handleReadFanout(
     promptDataMode: "replace-data",
     promptData: {
       subaction,
-      count: compacted.length,
+      count: reportedCount,
       degraded: fetched.degraded.map((d) => d.platform),
       ...(summary ? { summary } : { items: items.slice(0, 15) }),
     },
