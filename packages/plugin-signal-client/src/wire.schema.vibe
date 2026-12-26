@@ -61,9 +61,11 @@ export const SignalAttachmentDataWire = Schema.Struct({
   caption: Schema.optionalKey(Text),
 })
 
+const ReactionText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
+
 export const SignalReactionWire = Schema.Struct({
-  emoji: Text,
-  count: Count,
+  emoji: ReactionText,
+  count: Positive,
   chosen: Schema.Boolean,
 })
 
