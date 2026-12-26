@@ -275,7 +275,15 @@ export class TrajectoryLoggerService extends Service {
     return trajectoryId
   }
 
-  startStep(trajectoryId: string, envState?: { readonly timestamp?: number; readonly parentStepId?: string }): string {
+  startStep(
+    trajectoryId: string,
+    envState?: {
+      readonly timestamp?: number
+      readonly parentStepId?: string
+      readonly kind?: "llm" | "action" | "evaluator"
+      readonly evaluatorName?: string
+    },
+  ): string {
     const target = this.activeMap.get(trajectoryId)
     if (!target) return ""
     this.seq += 1
@@ -284,6 +292,10 @@ export class TrajectoryLoggerService extends Service {
       stepId,
       parentStepId: envState?.parentStepId,
       timestamp: envState?.timestamp ?? Date.now(),
+      // Core starts child steps with their kind (and the evaluator's name
+      // for evaluation steps); dropping them leaves every step unlabelled.
+      kind: envState?.kind,
+      evaluatorName: envState?.evaluatorName,
       llmCalls: [],
       providerAccesses: [],
     })
