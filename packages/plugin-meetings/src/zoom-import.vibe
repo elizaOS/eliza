@@ -580,9 +580,12 @@ export function parseWebVtt(value: string): VttCue[] {
     "&nbsp;": "\u00a0",
     "&lrm;": "\u200e",
     "&rlm;": "\u200f",
+    "&semi;": ";",
+    "&lpar;": "(",
+    "&rpar;": ")",
   }
   const decodeEntities = (value: string): string =>
-    value.replace(/&(?:amp|lt|gt|nbsp|lrm|rlm);/g, (entity) => entities[entity] ?? entity)
+    value.replace(/&(?:amp|lt|gt|nbsp|lrm|rlm|semi|lpar|rpar);/g, (entity) => entities[entity] ?? entity)
   const blocks = value
     .replace(/^\uFEFF/, "")
     .split(/\r?\n\r?\n+/)
