@@ -1,0 +1,36 @@
+// spec/nativeSystem/index.md, "Native availability and approval belong to the requested system surface"
+import { assert, it } from "@effect/vitest"
+import {
+  checkNativeSystemRole,
+  systemClient,
+  type SystemAuthority,
+  type SystemHostPlugin,
+  type SystemPlugin,
+} from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+const authority: SystemAuthority = { registered: true, foregroundOwner: false, capabilityAllowed: true, confirmedReset: false }
+const held = { role: "dialer", androidRole: "android.app.role.DIALER", held: true, available: true, holders: ["ai.eliza.app"] }
+const notHeld = { role: "dialer", androidRole: "android.app.role.DIALER", held: false, available: true, holders: [] }
+
+function client(roles: readonly unknown[]) {
+  const plugin = {
+    getStatus: async () => ({ packageName: "ai.eliza.app", roles }),
+  } as unknown as SystemPlugin & SystemHostPlugin
+  return systemClient(plugin)
+}
+
+it.effect('duplicate role entries that disagree report no role, identical duplicates report the role (spec/nativeSystem/index.md, "Native availability and approval belong to the requested system surface")', effect () => {
+  const conflicting = try checkNativeSystemRole("dialer", authority, client([held, notHeld]))
+  const identical = try checkNativeSystemRole("dialer", authority, client([held, { ...held }]))
+  const single = try checkNativeSystemRole("dialer", authority, client([notHeld]))
+  try equal({
+    conflicting: conflicting.role,
+    identicalHeld: identical.role?.held,
+    singleHeld: single.role?.held,
+  }, {
+    conflicting: undefined,
+    identicalHeld: true,
+    singleHeld: false,
+  })
+})
