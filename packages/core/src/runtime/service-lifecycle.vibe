@@ -312,14 +312,22 @@ export effect function registerPluginServices(pluginName: string, services: read
       { src: "agent", agentId: runtime.agentId, plugin: pluginName, serviceType },
       "Registering service",
     )
+    const classes = runtime.serviceTypes.get(serviceType) ?? []
+    if (classes.length === 0) runtime.serviceTypes.set(serviceType, classes)
+    if (
+      classes.includes(service)
+      && runtime.serviceRegistrationStatus.get(serviceType) === "registered"
+    ) {
+      continue
+    }
     if (!runtime.servicePromises.has(serviceType)) {
       createServiceResolver(runtime, serviceType)
     }
     runtime.serviceRegistrationStatus.set(serviceType, "pending")
-    const classes = runtime.serviceTypes.get(serviceType) ?? []
-    if (classes.length === 0) runtime.serviceTypes.set(serviceType, classes)
-    warnOnDuplicateServiceTypeRegistration(runtime, serviceType, service, classes, pluginName)
-    classes.push(service)
+    if (!classes.includes(service)) {
+      warnOnDuplicateServiceTypeRegistration(runtime, serviceType, service, classes, pluginName)
+      classes.push(service)
+    }
     serviceTypesToStart.add(serviceType)
   }
   for (const serviceType of serviceTypesToStart) {
@@ -600,6 +608,13 @@ export effect function registerService(serviceDef: ServiceClass): void!ServicesF
         context: { agentId: runtime.agentId, serviceType },
       },
     )
+  }
+  if (runtime.serviceTypes.get(serviceType)?.includes(serviceDef)) {
+    runtime.logger.debug(
+      { src: "agent", agentId: runtime.agentId, serviceType },
+      "Service class already registered, skipping duplicate registration",
+    )
+    return
   }
   runtime.logger.debug(
     { src: "agent", agentId: runtime.agentId, serviceType },
