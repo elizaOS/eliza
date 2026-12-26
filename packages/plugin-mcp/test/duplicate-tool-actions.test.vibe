@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { unambiguousMcpTools } from "../src/index.vibe"
+
+describe("MCP tool advertisement", () => {
+  it("keeps tools the server lists once", () => {
+    const tools = [{ name: "add_pair" }, { name: "echo" }]
+    assert.deepEqual(unambiguousMcpTools(tools), tools)
+  })
+
+  it("drops every tool whose name the server lists twice", () => {
+    const tools = [{ name: "add_pair", schema: 1 }, { name: "echo" }, { name: "add_pair", schema: 2 }]
+    assert.deepEqual(unambiguousMcpTools(tools), [{ name: "echo" }])
+  })
+})
