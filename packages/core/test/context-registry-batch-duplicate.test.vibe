@@ -1,0 +1,23 @@
+// spec/core/contextRegistry.md, "Graph validation precedes replacement of the live map"
+import { assert, it } from "@effect/vitest"
+import { ContextRegistry } from "../src/runtime/context-registry.vibe"
+
+it("tryRegisterMany skips a duplicate inside the same batch instead of throwing", () => {
+  const registry = new ContextRegistry()
+  const result = registry.tryRegisterMany([
+    { id: "finance", label: "Finance" },
+    { id: " Finance ", label: "Duplicate" },
+    { id: "wallet", label: "Wallet" },
+  ])
+  assert.deepStrictEqual(result.added, ["finance", "wallet"])
+  assert.deepStrictEqual(result.skipped, ["finance"])
+  assert.deepStrictEqual(
+    registry.list().map((definition) => definition.id),
+    ["finance", "wallet"],
+  )
+  assert.strictEqual(registry.get("finance")?.label, "Finance")
+
+  const again = registry.tryRegisterMany([{ id: "FINANCE" }])
+  assert.deepStrictEqual(again.added, [])
+  assert.deepStrictEqual(again.skipped, ["finance"])
+})
