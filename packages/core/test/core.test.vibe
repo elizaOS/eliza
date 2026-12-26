@@ -6383,8 +6383,8 @@ it.effect(`Promoted subactions preserve summarize and modelClass with override p
   })
 })
 
-// spec/core/actionPlanning.md, "An object parameter with no declared properties accepts any keys, and one with declared properties accepts no others unless it says so"
-it.effect('Open-ended object schemas allow arbitrary keys while closed objects with declared properties reject unknown keys (spec/core/actionPlanning.md, "An object parameter with no declared properties accepts any keys, and one with declared properties accepts no others unless it says so")', () => effect {
+// spec/core/actionPlanning.md, "An object parameter with no declared properties accepts any keys, and one with declared properties accepts no others unless it says so"; spec/core/actionPlanning.md, "Only a registered action with valid arguments and a permitted role is invoked"
+it.effect('Open-ended object schemas allow arbitrary keys while closed objects with declared properties reject unknown keys, and a declared maxItems bound is enforced (spec/core/actionPlanning.md, "An object parameter with no declared properties accepts any keys, and one with declared properties accepts no others unless it says so"; spec/core/actionPlanning.md, "Only a registered action with valid arguments and a permitted role is invoked")', () => effect {
   const action: Action = {
     name: "WORKFLOW_TEST",
     description: "Test schema.",
@@ -6392,11 +6392,14 @@ it.effect('Open-ended object schemas allow arbitrary keys while closed objects w
       { name: "input", description: "Open payload.", required: false, schema: { type: "object" } },
       { name: "closed", description: "Explicitly closed empty object.", required: false, schema: { type: "object", additionalProperties: false } },
       { name: "config", description: "Typed object.", required: false, schema: { type: "object", properties: { mode: { type: "string" } } } },
+      { name: "tags", description: "Bounded tags.", required: false, schema: { type: "array", items: { type: "string" }, maxItems: 2 } },
     ],
     validate: async () => true,
     handler: async () => ({ success: true }),
   }
   const schema = actionToJsonSchemaOrThrow(action)
+  const tooManyTags = validateToolArgsOrThrow(action, { tags: ["a", "b", "c"] })
+  const boundedTags = validateToolArgsOrThrow(action, { tags: ["a", "b"] })
   const openValid = validateToolArgsOrThrow(action, { input: { env: "prod", retries: 2 }, config: { mode: "fast" } })
   const protoPayload = try Effect.try(() => JSON.parse('{"input":{"__proto__":{"isAdmin":true},"env":"prod"}}') as Record<string, unknown>)
   const protoValid = validateToolArgsOrThrow(action, protoPayload)
@@ -6414,6 +6417,10 @@ it.effect('Open-ended object schemas allow arbitrary keys while closed objects w
     protoInheritedAdmin: "isAdmin" in validatedInput,
     closedValid: closedInvalid.valid,
     typedExtraValid: typedExtraInvalid.valid,
+    tagsMaxItems: schema.properties.tags?.maxItems,
+    tooManyTagsValid: tooManyTags.valid,
+    tooManyTagsNamesBound: tooManyTags.errors.some((error) => error.includes("maximum 2")),
+    boundedTagsValid: boundedTags.valid,
   }, {
     inputAdditional: true,
     closedAdditional: false,
@@ -6425,6 +6432,10 @@ it.effect('Open-ended object schemas allow arbitrary keys while closed objects w
     protoInheritedAdmin: false,
     closedValid: false,
     typedExtraValid: false,
+    tagsMaxItems: 2,
+    tooManyTagsValid: false,
+    tooManyTagsNamesBound: true,
+    boundedTagsValid: true,
   })
 })
 
