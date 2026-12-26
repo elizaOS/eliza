@@ -1,0 +1,101 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import {
+  normalizeKeyModifierValue,
+  normalizeKeySpecValue,
+  parseKeySpecValue,
+} from "../src/utils/key-spec.vibe"
+
+it('key specifications read as the keys they name (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  assert.strictEqual(normalizeKeySpecValue("enter"), "enter")
+  assert.strictEqual(normalizeKeySpecValue("Enter"), "enter")
+  assert.strictEqual(normalizeKeySpecValue("return"), "enter")
+  assert.strictEqual(normalizeKeySpecValue("cmd+shift+p"), "command+shift+p")
+  assert.strictEqual(normalizeKeySpecValue("command+shift+p"), "command+shift+p")
+  assert.strictEqual(normalizeKeySpecValue("ctrl+c"), "control+c")
+  assert.strictEqual(normalizeKeySpecValue("control+c"), "control+c")
+  assert.strictEqual(normalizeKeySpecValue("alt+f4"), "alt+f4")
+  assert.strictEqual(normalizeKeySpecValue("option+tab"), "alt+tab")
+  assert.strictEqual(normalizeKeySpecValue("win+e"), "command+e")
+  assert.strictEqual(normalizeKeySpecValue("super+l"), "command+l")
+  assert.strictEqual(normalizeKeySpecValue("esc"), "escape")
+  assert.strictEqual(normalizeKeySpecValue("del"), "delete")
+  assert.strictEqual(normalizeKeySpecValue("forwarddelete"), "delete")
+  assert.strictEqual(normalizeKeySpecValue("backspace"), "backspace")
+  assert.strictEqual(normalizeKeySpecValue("pgup"), "pageup")
+  assert.strictEqual(normalizeKeySpecValue("page_down"), "pagedown")
+  assert.strictEqual(normalizeKeySpecValue("arrowleft"), "left")
+  assert.strictEqual(normalizeKeySpecValue("left_arrow"), "left")
+  assert.strictEqual(normalizeKeySpecValue("spacebar"), "space")
+  assert.strictEqual(normalizeKeySpecValue("F5"), "f5")
+  assert.strictEqual(normalizeKeySpecValue("shift+tab"), "shift+tab")
+})
+
+it("modifier spellings, order and separators canonicalise", () => {
+  assert.strictEqual(normalizeKeySpecValue("shift+cmd+p"), "command+shift+p")
+  assert.strictEqual(normalizeKeySpecValue("p+cmd"), "command+p")
+  assert.strictEqual(normalizeKeySpecValue("ctrl-c"), "control+c")
+  assert.strictEqual(normalizeKeySpecValue("ctrl c"), "control+c")
+  assert.strictEqual(normalizeKeySpecValue("command shift p"), "command+shift+p")
+  assert.strictEqual(normalizeKeySpecValue("ctrl+ctrl+c"), "control+c")
+  assert.strictEqual(normalizeKeySpecValue("lctrl+ralt+x"), "control+alt+x")
+  assert.strictEqual(normalizeKeySpecValue("control_l+x"), "control+x")
+  assert.strictEqual(normalizeKeyModifierValue("cmd"), "command")
+  assert.strictEqual(normalizeKeyModifierValue("Option"), "alt")
+  assert.strictEqual(normalizeKeyModifierValue("win"), "command")
+  assert.strictEqual(normalizeKeyModifierValue("hyper"), undefined)
+})
+
+it("symbol, fullwidth and zero-width spellings canonicalise", () => {
+  assert.strictEqual(normalizeKeySpecValue("\u2318\u21e7p"), "command+shift+p")
+  assert.strictEqual(normalizeKeySpecValue("\u2303c"), "control+c")
+  assert.strictEqual(normalizeKeySpecValue("\u2325\u21e5"), "alt+tab")
+  assert.strictEqual(normalizeKeySpecValue("\u23ce"), "enter")
+  assert.strictEqual(normalizeKeySpecValue("\u232b"), "backspace")
+  assert.strictEqual(normalizeKeySpecValue("\u2326"), "delete")
+  assert.strictEqual(normalizeKeySpecValue("\uff43\uff54\uff52\uff4c\uff0b\uff43"), "control+c")
+  assert.strictEqual(normalizeKeySpecValue("ctrl\u200b+c"), "control+c")
+  assert.strictEqual(normalizeKeySpecValue("  ctrl + c  "), "control+c")
+})
+
+it("punctuation keys and upper-case letters read whole", () => {
+  assert.strictEqual(normalizeKeySpecValue("ctrl+;"), "control+;")
+  assert.strictEqual(normalizeKeySpecValue("ctrl+/"), "control+/")
+  assert.strictEqual(normalizeKeySpecValue("ctrl+["), "control+[")
+  assert.strictEqual(normalizeKeySpecValue("ctrl+plus"), "control++")
+  assert.strictEqual(normalizeKeySpecValue("control++"), "control++")
+  assert.strictEqual(normalizeKeySpecValue("+"), "+")
+  assert.strictEqual(normalizeKeySpecValue("ctrl+minus"), "control+-")
+  assert.strictEqual(normalizeKeySpecValue("A"), "shift+a")
+  assert.strictEqual(normalizeKeySpecValue("ctrl+A"), "control+shift+a")
+  assert.strictEqual(normalizeKeySpecValue("numpad5"), "numpad5")
+  assert.deepStrictEqual(parseKeySpecValue("cmd+shift+p"), {
+    modifiers: ["command", "shift"],
+    key: "p",
+  })
+})
+
+it("a modifier on its own is the key, the rest stay modifiers", () => {
+  assert.strictEqual(normalizeKeySpecValue("shift"), "shift")
+  assert.strictEqual(normalizeKeySpecValue("ctrl"), "control")
+  assert.strictEqual(normalizeKeySpecValue("ctrl+shift"), "control+shift")
+  assert.deepStrictEqual(parseKeySpecValue("ctrl+shift"), {
+    modifiers: ["control"],
+    key: "shift",
+  })
+})
+
+it("unreadable specifications are refused, never typed as text", () => {
+  assert.strictEqual(normalizeKeySpecValue("notakey"), undefined)
+  assert.strictEqual(normalizeKeySpecValue("ctrl+notakey"), undefined)
+  assert.strictEqual(normalizeKeySpecValue("a+b"), undefined)
+  assert.strictEqual(normalizeKeySpecValue("enter+tab"), undefined)
+  assert.strictEqual(normalizeKeySpecValue("hyper+x"), undefined)
+  assert.strictEqual(normalizeKeySpecValue("fn+f5"), undefined)
+  assert.strictEqual(normalizeKeySpecValue("f25"), undefined)
+  assert.strictEqual(normalizeKeySpecValue("volumeup"), undefined)
+  assert.strictEqual(normalizeKeySpecValue(""), undefined)
+  assert.strictEqual(normalizeKeySpecValue("   "), undefined)
+  assert.strictEqual(normalizeKeySpecValue(undefined), undefined)
+  assert.strictEqual(normalizeKeySpecValue(42), undefined)
+})

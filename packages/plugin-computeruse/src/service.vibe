@@ -1,5 +1,5 @@
 // spec/computerUse/index.md, "Story: Control an authorized computer session"; spec/computerUse/batching.md, "Story: Execute a bounded sequence of desktop actions in a single LLM turn"; spec/computerUse/approvals.md, "Story: Gate computer-use commands by approval mode and operator decisions"; spec/computerUse/index.md, "A session grants only the operations its bound target can carry out, and each command is its own operation"
-import { ElizaError, Service, serviceContractKey, serviceOf, type IAgentRuntime } from "@elizaos/core"
+import { ElizaError, parseKeyModifierValue, parseKeySpecValue, Service, serviceContractKey, serviceOf, type IAgentRuntime } from "@elizaos/core"
 import {
   apply as applyBatch,
   initial as initialBatchMachine,
@@ -727,7 +727,14 @@ export class ComputerUseService extends Service {
           } else if (params.action === "mouse_move") {
             await this.hostDriver.mouseMove(global.x, global.y)
           } else if (params.action === "click_with_modifiers") {
-            const modifiers = params.modifiers ?? []
+            const modifiers: string[] = []
+            for (const modifier of params.modifiers ?? []) {
+              const name = parseKeyModifierValue(modifier)
+              if (name === undefined) {
+                return { success: false, error: `click_with_modifiers got an unknown modifier key: ${modifier}` }
+              }
+              if (!modifiers.includes(name)) modifiers.push(name)
+            }
             if (this.hostDriver.clickWithModifiers) {
               await this.hostDriver.clickWithModifiers(global.x, global.y, modifiers)
             } else {
@@ -823,7 +830,8 @@ export class ComputerUseService extends Service {
           const key = validateKeypress(rawKey)
           if (!key) return { success: false, error: `${params.action} requires a valid key` }
           if (params.action === "key_combo" && this.hostDriver.keyCombo) {
-            await this.hostDriver.keyCombo(key.split("+").map((k) => k.trim()).filter((k) => k.length > 0))
+            const spec = parseKeySpecValue(key)
+            await this.hostDriver.keyCombo(spec === undefined ? [key] : [...spec.modifiers, spec.key])
           } else if (params.action === "key_down") {
             if (!this.hostDriver.keyDown) {
               return { success: false, error: "key_down is unsupported by the active host driver" }
