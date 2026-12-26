@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedShortlistLimit } from "../src/conversation/decision-router.vibe"
+
+it("a NaN shortlist limit reads as the default instead of emptying the shortlist", () => {
+  assert.strictEqual(boundedShortlistLimit(Number.NaN), 5)
+  assert.strictEqual(boundedShortlistLimit(undefined), 5)
+  assert.strictEqual(boundedShortlistLimit(3), 3)
+  assert.strictEqual(Array.from({ length: 9 }).slice(0, Math.max(1, Math.min(8, boundedShortlistLimit(Number.NaN)))).length, 5)
+})
