@@ -111,6 +111,11 @@ export function parseEntitlementKeys(body: unknown): ReadonlyArray<EntitlementKe
   return read._tag === "Some" ? read.value.keys : undefined
 }
 
+export function validEntitlementPlan(claims: Pick<EntitlementClaims, "iat" | "plan_ends_at" | "services">): boolean {
+  return new Set(claims.services).size === claims.services.length &&
+    (claims.plan_ends_at === null || claims.plan_ends_at >= claims.iat)
+}
+
 function invalid(check: EntitlementCheck): EntitlementInvalid {
   return new EntitlementInvalid({ check })
 }
@@ -131,6 +136,7 @@ export async function verifyEntitlement(token: string, expected: EntitlementExpe
   const read = readClaims(jsonOf(body))
   if (read._tag === "None") throw invalid("BadClaims")
   const claims = read.value
+  if (!validEntitlementPlan(claims)) throw invalid("BadClaims")
   if (claims.ver < entitlementVersion) throw invalid("WrongVersion")
   if (claims.iss !== expected.issuer) throw invalid("WrongIssuer")
   if (claims.aud !== expected.audience) throw invalid("WrongAudience")

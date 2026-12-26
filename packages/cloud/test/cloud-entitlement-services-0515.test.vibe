@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { validEntitlementPlan } from "../src/client/entitlement.vibe"
+
+it("an entitlement lists each service once and ends its plan no earlier than it was issued", () => {
+  const base = { iat: 1000, plan_ends_at: 2000, services: ["inference", "speech"] } as never
+  assert.strictEqual(validEntitlementPlan(base), true)
+  assert.strictEqual(validEntitlementPlan({ ...(base as object), plan_ends_at: null } as never), true)
+  assert.strictEqual(validEntitlementPlan({ ...(base as object), services: ["inference", "inference"] } as never), false)
+  assert.strictEqual(validEntitlementPlan({ ...(base as object), plan_ends_at: 999 } as never), false)
+})
