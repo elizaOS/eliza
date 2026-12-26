@@ -1847,6 +1847,7 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
         assert.deepEqual([longLastLine.shownLines, longLastLine.startLine, longLastLine.endLine], [1, 2, 2])
         assert.equal(htmlToReadableText("<p>Hi &amp; bye</p>"), "Hi & bye")
         assert.equal(htmlToReadableText("<p>&constructor; &toString;</p>"), "&constructor; &toString;")
+        assert.equal(htmlToReadableText("<p>&#128;5 &#150; &#147;hi&#148; &#x99;</p>"), "\u20ac5 \u2013 \u201chi\u201d \u2122")
         assert.equal(webFetchAction.toolSchemaStrict, true)
       })
     },
