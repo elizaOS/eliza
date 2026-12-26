@@ -818,7 +818,7 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
   const newerRoom = chatRoom(newerConversation, 2)
   const started: { id: string; conversation: string }[] = []
   const prompts: SavedTrigger[] = []
-  const activationCases = ["committed", "untouched", "refused", "erased", "retargeted", "unread"] as const
+  const activationCases = ["committed", "untouched", "refused", "savedOff", "erased", "retargeted", "unread"] as const
   let nextActivation: typeof activationCases[number] | undefined
   let loseReadBack = false
   let nextPrompt = 0
@@ -870,6 +870,7 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
         switch (outcome) {
           case undefined: return Promise.resolve({ kind: "saved", trigger: switchTo(id, true) })
           case "refused": return Promise.resolve({ kind: "refused", reason: "ActiveLimit" })
+          case "savedOff": return Promise.resolve({ kind: "saved", trigger: switchTo(id, false) })
           case "committed": switchTo(id, true); break
           case "unread": switchTo(id, true); loseReadBack = true; break
           case "untouched": break
@@ -1143,6 +1144,7 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
       [true, true, undefined, undefined, ["2"]],
       [true, false, undefined, undefined, ["1"]],
       [true, false, undefined, undefined, ["1"]],
+      [true, false, undefined, undefined, ["2"]],
       [false, undefined, "AUTOMATION_NOT_FOUND", false, undefined],
       [false, undefined, "AUTOMATION_ACTIVATION_UNKNOWN", false, undefined],
       [false, undefined, "AUTOMATION_ACTIVATION_UNKNOWN", false, undefined],
@@ -1150,9 +1152,10 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
     assert.include(answers[0].text, "It is on.")
     assert.include(answers[1].text, "It was saved and is off.")
     assert.include(answers[2].text, "the limit of 100 active prompts is reached")
-    assert.include(answers[3].userFacingText, "is no longer in Workflows")
-    assert.include(answers[4].userFacingText, "changed while it was being switched on")
-    assert.include(answers[5].userFacingText, "couldn’t verify whether")
+    assert.include(answers[3].text, "the activation reply left it off")
+    assert.include(answers[4].userFacingText, "is no longer in Workflows")
+    assert.include(answers[5].userFacingText, "changed while it was being switched on")
+    assert.include(answers[6].userFacingText, "couldn’t verify whether")
     assert.deepStrictEqual(activationWrites.slice(previousWrites), activationCases.map((_, index) => ({ id: `prompt-${index + 2}`, revision: 1 })))
   })
   const directRecap = try act(recap, requestingRoom.id, "Create a new scheduled communications recap every day at 10pm to summarize Slack, Telegram, email and phone messages from the day.")

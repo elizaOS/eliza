@@ -166,9 +166,14 @@ export effect function changeAutomation(runtime: IAgentRuntime, row: AutomationR
   if (written === undefined) return { applied: false, code: "AUTOMATION_CHANGE_UNKNOWN", text: `It could not be confirmed whether “${row.name}” was ${done}. Check Workflows before trying again.`, version: "" }
   switch (written.kind) {
     case "removed": return { applied: true, code: "", text: `Removed the scheduled prompt “${row.name}”. It will not run again.`, version: String(row.revision) }
-    case "saved": return written.trigger.enabled
-      ? { applied: true, code: "", text: `“${row.name}” is on again.`, version: String(written.trigger.revision) }
-      : { applied: true, code: "", text: `“${row.name}” is now off. It runs again only once it is switched on.`, version: String(written.trigger.revision) }
+    case "saved": {
+      if (written.trigger.id !== row.id || written.trigger.enabled !== (change === "switchOn")) {
+        return { applied: false, code: "AUTOMATION_CHANGE_UNKNOWN", text: `It could not be confirmed whether “${row.name}” was ${done}. Check Workflows before trying again.`, version: "" }
+      }
+      return written.trigger.enabled
+        ? { applied: true, code: "", text: `“${row.name}” is on again.`, version: String(written.trigger.revision) }
+        : { applied: true, code: "", text: `“${row.name}” is now off. It runs again only once it is switched on.`, version: String(written.trigger.revision) }
+    }
     case "notFound": return refused("AUTOMATION_NOT_FOUND", `“${row.name}” no longer exists.`)
     case "refused": return refused("AUTOMATION_NOT_APPLIED", written.reason === "StaleRevision" ? `“${row.name}” changed after the list was read; read it again first.`
       : change === "switchOn" ? `“${row.name}” could not be switched on: ${enableRefusals[written.reason] ?? "it was refused"}.` : `The change to “${row.name}” was refused.`)
@@ -264,7 +269,7 @@ export effect function schedulePrompt(runtime: IAgentRuntime, draft: PromptDraft
   }
   const saved = written.trigger
   const switched = (tryPromise(() => prompts.setEnabled(saved.id, true, { tag: "AtRevision", revision: saved.revision })) catch () => undefined)
-  if (switched?.kind === "saved") return { kind: "saved", row: promptRow(switched.trigger), offBecause: undefined }
+  if (switched?.kind === "saved" && switched.trigger.id === saved.id && switched.trigger.enabled) return { kind: "saved", row: promptRow(switched.trigger), offBecause: undefined }
   const visible = (tryPromise(() => prompts.list()) catch () => undefined)
   const current = visible?.find((trigger) => trigger.id === saved.id)
   if (visible === undefined || (current !== undefined && current.revision < saved.revision)) {
@@ -280,6 +285,7 @@ export effect function schedulePrompt(runtime: IAgentRuntime, draft: PromptDraft
     kind: "refused", code: "AUTOMATION_ACTIVATION_UNKNOWN",
     text: `The scheduled prompt “${saved.displayName}” changed while it was being switched on. Check Workflows to verify the schedule.`,
   }
-  const offBecause = !current.enabled && switched?.kind === "refused" ? enableRefusals[switched.reason] ?? "it was refused" : undefined
+  const offBecause = !current.enabled && switched?.kind === "refused" ? enableRefusals[switched.reason] ?? "it was refused"
+    : !current.enabled && switched?.kind === "saved" ? "the activation reply left it off" : undefined
   return { kind: "saved", row: promptRow(current), offBecause }
 }
