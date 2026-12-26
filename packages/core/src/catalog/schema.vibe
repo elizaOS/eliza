@@ -94,10 +94,22 @@ export const renderSchema = z.object({
 export type RenderHints = z.infer<typeof renderSchema>
 export type SecondarySurface = z.infer<typeof secondarySurfaceSchema>
 
+const webUrl = z
+  .string()
+  .url()
+  .refine((value) => {
+    try {
+      const protocol = new URL(value).protocol
+      return protocol === "http:" || protocol === "https:"
+    } catch {
+      return false
+    }
+  }, "resource URL must use http or https")
+
 export const resourcesSchema = z.object({
-  homepage: z.string().url().optional(),
-  repository: z.string().url().optional(),
-  setupGuideUrl: z.string().url().optional(),
+  homepage: webUrl.optional(),
+  repository: webUrl.optional(),
+  setupGuideUrl: webUrl.optional(),
 })
 
 export type Resources = z.infer<typeof resourcesSchema>
