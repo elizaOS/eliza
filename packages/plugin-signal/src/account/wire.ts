@@ -1,5 +1,6 @@
 // spec/signal/index.md, "The loopback Signal bridge admits only authenticated local requests"; spec/signal/account.md, "Only an authenticated Primary device can link or unlink companion devices, always behind Owner review, and device 1 can never be unlinked"
 import { createCipheriv, createDecipheriv, createHash, createHmac, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, timingSafeEqual } from "node:crypto"
+import { readSignalIdentifierWord, readSignalLinkUriWord, readSignalPhoneWord } from "../identifier-words.ts"
 
 export class SignalWireError extends Error {
   readonly status: number
@@ -584,25 +585,21 @@ export function decodeSignalContent(paddedBytes: Uint8Array): DecodedSignalConte
 }
 
 export function parseSignalLinkUri(raw: string): ParsedLinkDeviceUri | undefined {
-  const trimmed = raw.trim()
-  if (!trimmed.startsWith("sgnl://linkdevice?")) return undefined
-  let parsed: URL
-  try {
-    parsed = new URL(trimmed)
-  } catch {
-    return undefined
-  }
-  if (parsed.protocol !== "sgnl:" || parsed.hostname !== "linkdevice") return undefined
-  const uuid = parsed.searchParams.get("uuid")?.trim() ?? ""
-  const pubKey = parsed.searchParams.get("pub_key")?.trim() ?? ""
-  if (uuid === "" || pubKey === "" || uuid.length > 128 || pubKey.length > 256) return undefined
+  // The companion link URI is a granting word: exact-literal
+  // only, never trimmed into its clean twin.
+  if (readSignalLinkUriWord(raw) === undefined) return undefined
+  const parsed = new URL(raw)
+  const uuid = parsed.searchParams.get("uuid") ?? ""
+  const pubKey = parsed.searchParams.get("pub_key") ?? ""
+  if (readSignalIdentifierWord(uuid) === undefined || readSignalIdentifierWord(pubKey, 256) === undefined) return undefined
   return { uuid, pubKey }
 }
 
 export function normalizeE164Phone(raw: string): string | undefined {
-  const digits = raw.trim().replace(/[^0-9+]/g, "")
-  if (!/^\+[1-9][0-9]{6,14}$/.test(digits)) return undefined
-  return digits
+  // The phone word binds registration/recovery: exact E.164
+  // spelling only, never stripped of padding or punctuation
+  // into the clean number it resembles.
+  return readSignalPhoneWord(raw)
 }
 
 function fingerprintHalf(identityKey: string, stableId: string): Buffer {

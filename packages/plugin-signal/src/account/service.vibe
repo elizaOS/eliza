@@ -58,6 +58,7 @@ import {
   type SignalUserApi,
 } from "./api.vibe"
 import type { SignalStoreCipher } from "./backends.ts"
+import { readSignalPhoneWord } from "../identifier-words.ts"
 import {
   importBackupWithPassphrase,
   saveProfilePinToServer,
@@ -550,7 +551,8 @@ function onboardingMethods(core: AccountCore): Pick<
     effect migrateStart(method, phone) {
       if (host.api === undefined) throw notConfigured
       try ensureStage("MigrateChoose")
-      if (phone !== undefined && phone.trim() !== "") try Ref.set(recoveryPhoneRef, phone.trim())
+      const exactPhone = readSignalPhoneWord(phone)
+      if (exactPhone !== undefined) try Ref.set(recoveryPhoneRef, exactPhone)
       machine.send({ type: "chooseMigrate", method }, From.owner) catch effect () => { throw stepRefused() }
       if (method === "DirectDeviceTransfer") return try runStartTransfer()
       return try publishStatus()

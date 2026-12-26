@@ -1,0 +1,58 @@
+// spec/signal/index.md, "The loopback Signal bridge admits only authenticated local requests"; spec/signal/chats.md, "Choosing a filter, searching, refreshing or paging loads pages under ticketed reads and single-use cursors"
+import { assert, it } from "@effect/vitest"
+import { normalizeWireChatId, parseOffsetCursor, parseSignalServiceUrl } from "../src/account/backend-shared.ts"
+import { signalAccountId } from "../src/account/connector.vibe"
+import { normalizeE164Phone, parseSignalLinkUri } from "../src/account/wire.ts"
+import { readSignalAttachmentWord, readSignalChatWord, readSignalCountWord, readSignalCursorWord, readSignalFilterWord, readSignalIdentifierWord, readSignalInviteLinkWord, readSignalKeyWord, readSignalLinkUriWord, readSignalMemberWord, readSignalPhoneWord, readSignalRecipientWord, readSignalServiceUrlWord, readSignalUsernameWord } from "../src/identifier-words.ts"
+
+it.effect("signal identifier words read exact-literal through one shared reader", () => effect {
+  // Positive controls: the shipped spellings.
+  assert.strictEqual(readSignalIdentifierWord("owner-1"), "owner-1")
+  assert.strictEqual(readSignalChatWord("aci:alice"), "aci:alice")
+  assert.strictEqual(readSignalChatWord("group:family-1"), "group:family-1")
+  assert.strictEqual(readSignalChatWord("note:self"), "note:self")
+  assert.strictEqual(readSignalChatWord("+14155550199"), "+14155550199")
+  assert.strictEqual(readSignalMemberWord("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"), "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+  assert.strictEqual(readSignalRecipientWord("alice"), "alice")
+  assert.strictEqual(readSignalPhoneWord("+14155550199"), "+14155550199")
+  assert.strictEqual(readSignalFilterWord("note-to-self"), "note-to-self")
+  assert.strictEqual(readSignalCursorWord("p:25"), "p:25")
+  assert.strictEqual(readSignalCountWord("25"), "25")
+  assert.strictEqual(readSignalKeyWord("k-seed"), "k-seed")
+  assert.strictEqual(readSignalAttachmentWord("att-1"), "att-1")
+  assert.strictEqual(readSignalUsernameWord("alice.42"), "alice.42")
+  assert.strictEqual(readSignalInviteLinkWord("https://signal.group/#abc12345"), "https://signal.group/#abc12345")
+  assert.strictEqual(readSignalLinkUriWord("sgnl://linkdevice?uuid=u1&pub_key=k1"), "sgnl://linkdevice?uuid=u1&pub_key=k1")
+  assert.strictEqual(readSignalServiceUrlWord("https://chat.signal.org"), "https://chat.signal.org")
+  assert.strictEqual(readSignalServiceUrlWord("http://127.0.0.1:8080"), "http://127.0.0.1:8080")
+  // Padded, blank, invisible or respelled words refuse.
+  for (const word of [" owner-1", "owner-1 ", "\towner-1\n", "", " ", "owner\u200b-1", "\u00a0owner-1", "owner-1\u202e", "\ufeffowner-1"]) assert.isUndefined(readSignalIdentifierWord(word))
+  for (const word of [" aci:alice", "aci:alice ", "ACI:alice", "aci:alice!", "aci:", "group:family 1"]) assert.isUndefined(readSignalChatWord(word))
+  for (const word of [" aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"]) assert.isUndefined(readSignalMemberWord(word))
+  for (const word of [" alice", "alice!", "alice bob"]) assert.isUndefined(readSignalRecipientWord(word))
+  for (const word of [" +14155550199", "+1 (415) 555-0199", "14155550199"]) assert.isUndefined(readSignalPhoneWord(word))
+  for (const word of [" unread", "UNREAD", "unread "]) assert.isUndefined(readSignalFilterWord(word))
+  for (const word of [" p:25", "p:25 ", "P:25"]) assert.isUndefined(readSignalCursorWord(word))
+  for (const word of [" 25", "+25", "2.5"]) assert.isUndefined(readSignalCountWord(word))
+  for (const word of [" k-seed", "k-seed ", "k seed"]) assert.isUndefined(readSignalKeyWord(word))
+  for (const word of [" att-1", "../att-1", "att..1"]) assert.isUndefined(readSignalAttachmentWord(word))
+  for (const word of [" alice.42", "alice.42 ", ".alice"]) assert.isUndefined(readSignalUsernameWord(word))
+  for (const word of [" https://signal.group/#abc12345", "https://SIGNAL.GROUP/#abc12345"]) assert.isUndefined(readSignalInviteLinkWord(word))
+  for (const word of [" sgnl://linkdevice?uuid=u1&pub_key=k1", "sgnl://linkdevice?uuid=%20u1%20&pub_key=k1"]) assert.isUndefined(readSignalLinkUriWord(word))
+  for (const word of [" https://chat.signal.org", "https://CHAT.SIGNAL.ORG", "https://chat.signal.org\t/x", "https://user:pass@chat.signal.org"]) assert.isUndefined(readSignalServiceUrlWord(word))
+  // Public operations: respelled words bind nothing, clean spellings work.
+  assert.strictEqual(normalizeWireChatId("aci:alice"), "aci:alice")
+  assert.strictEqual(normalizeWireChatId("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"), "aci:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+  assert.strictEqual(normalizeWireChatId(" aci:alice "), "aci:unknown")
+  assert.strictEqual(normalizeWireChatId("alice!"), "aci:unknown")
+  assert.strictEqual(parseOffsetCursor("p:25"), 25)
+  assert.strictEqual(parseOffsetCursor(" p:25 "), 0)
+  assert.strictEqual(parseSignalServiceUrl("https://chat.signal.org"), "https://chat.signal.org")
+  assert.throws(() => parseSignalServiceUrl(" https://CHAT.SIGNAL.ORG "))
+  assert.deepStrictEqual(parseSignalLinkUri("sgnl://linkdevice?uuid=u1&pub_key=k1"), { uuid: "u1", pubKey: "k1" })
+  assert.isUndefined(parseSignalLinkUri(" sgnl://linkdevice?uuid=u1&pub_key=k1 "))
+  assert.strictEqual(normalizeE164Phone("+14155550199"), "+14155550199")
+  assert.isUndefined(normalizeE164Phone(" +1 (415) 555-0199 "))
+  assert.strictEqual(signalAccountId("aci:alice"), "aci:alice:signal")
+  assert.strictEqual(signalAccountId(" aci:alice "), "")
+})

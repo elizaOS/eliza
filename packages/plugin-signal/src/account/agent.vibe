@@ -67,6 +67,7 @@ import { fileReceipt, type Proven } from "../../gen/_machine.ts"
 import * as From from "../senders.auth.vibe"
 import type { SignalStoreCipher } from "./backends.ts"
 import type { SignalAccount, SignalAccountRefused } from "./service.vibe"
+import { readSignalChatWord, readSignalLinkUriWord, readSignalMemberWord } from "../identifier-words.ts"
 
 module policyFiles {
   import { randomBytes } from "node:crypto"
@@ -233,7 +234,7 @@ function parseGroupCommand(raw: string): ParsedGroupCommand {
       const op = typeof obj.op === "string" ? obj.op : ""
       const target = typeof obj.target === "string" ? obj.target : ""
       const members = Array.isArray(obj.members)
-        ? obj.members.filter((m): m is string => typeof m === "string" && m.trim() !== "").map((m) => m.trim())
+        ? obj.members.filter((m): m is string => typeof m === "string" && readSignalMemberWord(m) !== undefined)
         : []
       return { op, target, members }
     } catch {
@@ -244,7 +245,7 @@ function parseGroupCommand(raw: string): ParsedGroupCommand {
   if (sep < 0) return { op: trimmed, target: "", members: [] }
   const op = trimmed.slice(0, sep)
   const rest = trimmed.slice(sep + 1)
-  return { op, target: rest, members: rest.split(",").map((s) => s.trim()).filter(Boolean) }
+  return { op, target: rest, members: rest.split(",").filter((m) => readSignalMemberWord(m) !== undefined) }
 }
 
 function outcomeForAccountError(err: SignalAccountRefused): "not-delivered" | "unknown" {
@@ -732,7 +733,7 @@ function readActions(account: SignalAccount, agent: SignalAgent, signedIn: <A>(w
       describe: { chat: "Signal chat ID.", limit: `Max messages (1-${maxReadLimit}).` },
       handle: {
         ReadSignalMessages: ({ chat, limit }) => signedIn(effect () => {
-          const id = chat.trim()
+          const id = readSignalChatWord(chat) ?? ""
           if (!(try agent.read("ReadMessages", id, limit, ""))) return refused("Provide a Signal chat and limit 1..50.", "bounds")
           const page = account.history(id, "", limit) catch (f) => ({ failed: f.code })
           if ("failed" in page) return unavailable(page.failed)
@@ -749,7 +750,8 @@ function readActions(account: SignalAccount, agent: SignalAgent, signedIn: <A>(w
         SearchSignalMessages: ({ query, limit, chat }) => signedIn(effect () => {
           const q = query.trim()
           if (!(try agent.read("SearchMessages", "", limit, q))) return refused("Provide a non-empty search query and limit 1..50.", "bounds")
-          const targetChat = chat.tag === "SomeText" ? chat.given.trim() : ""
+          if (chat.tag === "SomeText" && readSignalChatWord(chat.given) === undefined) return refused("Provide a Signal chat ID.", "bounds")
+          const targetChat = chat.tag === "SomeText" ? chat.given : ""
           const page = account.search(q, targetChat, "", limit) catch (f) => ({ failed: f.code })
           if ("failed" in page) return unavailable(page.failed)
           const body = page.messages.length === 0 ? "No Signal messages match." : page.messages.map(messageLine).join("\n")
@@ -763,7 +765,7 @@ function readActions(account: SignalAccount, agent: SignalAgent, signedIn: <A>(w
       describe: { chat: "Signal chat ID.", limit: `Max messages (1-${maxReadLimit}).` },
       handle: {
         SummarizeSignalThread: ({ chat, limit }) => signedIn(effect () => {
-          const id = chat.trim()
+          const id = readSignalChatWord(chat) ?? ""
           if (!(try agent.read("SummarizeThread", id, limit, ""))) return refused("Provide a Signal chat and limit 1..50.", "bounds")
           const page = account.history(id, "", limit) catch (f) => ({ failed: f.code })
           if ("failed" in page) return unavailable(page.failed)
@@ -794,7 +796,7 @@ function readActions(account: SignalAccount, agent: SignalAgent, signedIn: <A>(w
       describe: { chat: "Signal chat ID." },
       handle: {
         GetSignalSafetyNumber: ({ chat }) => signedIn(effect () => {
-          const id = chat.trim()
+          const id = readSignalChatWord(chat) ?? ""
           if (!(try agent.read("GetSafetyNumber", id, 1, ""))) return refused("Provide a Signal chat ID.", "bounds")
           const safety = account.safetyNumber(id) catch (f) => ({ failed: f.code })
           if ("failed" in safety) return unavailable(safety.failed)
@@ -828,7 +830,7 @@ function writeActions(account: SignalAccount, agent: SignalAgent, signedIn: <A>(
       description: "Propose sending a Signal message; waits for the owner's explicit approval.",
       describe: { chat: "Signal chat ID.", text: "Exact message text." },
       handle: {
-        ProposeSignalSend: ({ chat, text }) => signedIn(() => stage((p) => signalSendMessage.receipt("signal.propose_send", p), { opKind: "SendText", chat: chat.trim(), targetMsg: 0, text: text.trim() }, `Message to ${chat.trim()}`)) as Promise<Handled<FiledOn<typeof signalSendMessage, "ProposeSignalSend">> | Refused>,
+        ProposeSignalSend: ({ chat, text }) => signedIn(() => stage((p) => signalSendMessage.receipt("signal.propose_send", p), { opKind: "SendText", chat: readSignalChatWord(chat) ?? "", targetMsg: 0, text: text.trim() }, `Message to ${readSignalChatWord(chat) ?? ""}`)) as Promise<Handled<FiledOn<typeof signalSendMessage, "ProposeSignalSend">> | Refused>,
       },
     }),
     defineAction(signalReplyMessage, {
@@ -836,7 +838,7 @@ function writeActions(account: SignalAccount, agent: SignalAgent, signedIn: <A>(
       description: "Propose replying to a Signal message with a quote; waits for the owner's approval.",
       describe: { chat: "Signal chat ID.", replyTo: "Message ID to quote.", text: "Reply text." },
       handle: {
-        ProposeSignalReply: ({ chat, replyTo, text }) => signedIn(() => stage((p) => signalReplyMessage.receipt("signal.propose_reply", p), { opKind: "ReplyText", chat: chat.trim(), targetMsg: replyTo, text: text.trim() }, `Reply in ${chat.trim()}`)) as Promise<Handled<FiledOn<typeof signalReplyMessage, "ProposeSignalReply">> | Refused>,
+        ProposeSignalReply: ({ chat, replyTo, text }) => signedIn(() => stage((p) => signalReplyMessage.receipt("signal.propose_reply", p), { opKind: "ReplyText", chat: readSignalChatWord(chat) ?? "", targetMsg: replyTo, text: text.trim() }, `Reply in ${readSignalChatWord(chat) ?? ""}`)) as Promise<Handled<FiledOn<typeof signalReplyMessage, "ProposeSignalReply">> | Refused>,
       },
     }),
     defineAction(signalForwardMessage, {
@@ -845,8 +847,8 @@ function writeActions(account: SignalAccount, agent: SignalAgent, signedIn: <A>(
       describe: { fromChat: "Source chat ID.", toChat: "Destination chat ID.", message: "Message ID to forward." },
       handle: {
         ProposeSignalForward: ({ fromChat, toChat, message }) => signedIn(effect () => {
-          const src = fromChat.trim()
-          const dst = toChat.trim()
+          const src = readSignalChatWord(fromChat) ?? ""
+          const dst = readSignalChatWord(toChat) ?? ""
           if (src === "" || dst === "") return refused("Provide both source and destination Signal chat IDs.", "bounds")
           return try stage((p) => signalForwardMessage.receipt("signal.propose_forward", p), { opKind: "ForwardMsg", chat: dst, targetMsg: message, text: src }, `Forward to ${dst}`)
         }) as Promise<Handled<FiledOn<typeof signalForwardMessage, "ProposeSignalForward">> | Refused>,
@@ -857,7 +859,7 @@ function writeActions(account: SignalAccount, agent: SignalAgent, signedIn: <A>(
       description: "Propose reacting to a Signal message with an emoji; waits for the owner's approval.",
       describe: { chat: "Signal chat ID.", message: "Target message ID.", emoji: "Emoji reaction (or empty to remove)." },
       handle: {
-        ProposeSignalReact: ({ chat, message, emoji }) => signedIn(() => stage((p) => signalReactMessage.receipt("signal.propose_react", p), { opKind: "React", chat: chat.trim(), targetMsg: message, text: emoji.trim() }, `Reaction in ${chat.trim()}`)) as Promise<Handled<FiledOn<typeof signalReactMessage, "ProposeSignalReact">> | Refused>,
+        ProposeSignalReact: ({ chat, message, emoji }) => signedIn(() => stage((p) => signalReactMessage.receipt("signal.propose_react", p), { opKind: "React", chat: readSignalChatWord(chat) ?? "", targetMsg: message, text: emoji.trim() }, `Reaction in ${readSignalChatWord(chat) ?? ""}`)) as Promise<Handled<FiledOn<typeof signalReactMessage, "ProposeSignalReact">> | Refused>,
       },
     }),
     defineAction(signalEditMessage, {
@@ -865,7 +867,7 @@ function writeActions(account: SignalAccount, agent: SignalAgent, signedIn: <A>(
       description: "Propose editing one of the owner's Signal messages (fewer than 10 edits); waits for approval.",
       describe: { chat: "Signal chat ID.", message: "Message ID to edit.", text: "Replacement text." },
       handle: {
-        ProposeSignalEdit: ({ chat, message, text }) => signedIn(() => stage((p) => signalEditMessage.receipt("signal.propose_edit", p), { opKind: "EditMsg", chat: chat.trim(), targetMsg: message, text: text.trim() }, `Edit in ${chat.trim()}`)) as Promise<Handled<FiledOn<typeof signalEditMessage, "ProposeSignalEdit">> | Refused>,
+        ProposeSignalEdit: ({ chat, message, text }) => signedIn(() => stage((p) => signalEditMessage.receipt("signal.propose_edit", p), { opKind: "EditMsg", chat: readSignalChatWord(chat) ?? "", targetMsg: message, text: text.trim() }, `Edit in ${readSignalChatWord(chat) ?? ""}`)) as Promise<Handled<FiledOn<typeof signalEditMessage, "ProposeSignalEdit">> | Refused>,
       },
     }),
     defineAction(signalDeleteMessage, {
@@ -873,7 +875,7 @@ function writeActions(account: SignalAccount, agent: SignalAgent, signedIn: <A>(
       description: "Propose deleting a Signal message (for me or for everyone); always requires owner review.",
       describe: { chat: "Signal chat ID.", message: "Message ID to delete.", forEveryone: "Delete for all participants." },
       handle: {
-        ProposeSignalDelete: ({ chat, message, forEveryone }) => signedIn(() => stage((p) => signalDeleteMessage.receipt("signal.propose_delete", p), { opKind: "DeleteMsg", chat: chat.trim(), targetMsg: message, text: forEveryone ? "everyone" : "me" }, `Delete in ${chat.trim()}`)) as Promise<Handled<FiledOn<typeof signalDeleteMessage, "ProposeSignalDelete">> | Refused>,
+        ProposeSignalDelete: ({ chat, message, forEveryone }) => signedIn(() => stage((p) => signalDeleteMessage.receipt("signal.propose_delete", p), { opKind: "DeleteMsg", chat: readSignalChatWord(chat) ?? "", targetMsg: message, text: forEveryone ? "everyone" : "me" }, `Delete in ${readSignalChatWord(chat) ?? ""}`)) as Promise<Handled<FiledOn<typeof signalDeleteMessage, "ProposeSignalDelete">> | Refused>,
       },
     }),
     defineAction(signalManageChat, {
@@ -884,7 +886,7 @@ function writeActions(account: SignalAccount, agent: SignalAgent, signedIn: <A>(
         ProposeSignalManageChat: ({ chat, chatAction, seconds }) => signedIn(() => {
           const isTimer = chatAction === "SetDisappearing"
           const text = isTimer ? String(seconds.tag === "SomeInt" ? seconds.given : 0) : (chatActionWire[chatAction] ?? "mute")
-          return stage((p) => signalManageChat.receipt("signal.propose_manage_chat", p), { opKind: isTimer ? "SetTimer" : "ManageChat", chat: chat.trim(), targetMsg: 0, text }, `Chat update for ${chat.trim()}`)
+          return stage((p) => signalManageChat.receipt("signal.propose_manage_chat", p), { opKind: isTimer ? "SetTimer" : "ManageChat", chat: readSignalChatWord(chat) ?? "", targetMsg: 0, text }, `Chat update for ${readSignalChatWord(chat) ?? ""}`)
         }) as Promise<Handled<FiledOn<typeof signalManageChat, "ProposeSignalManageChat">> | Refused>,
       },
     }),
@@ -896,10 +898,10 @@ function writeActions(account: SignalAccount, agent: SignalAgent, signedIn: <A>(
         ProposeSignalManageGroup: ({ chat, groupAction, target, members }) => signedIn(() => {
           const payload = JSON.stringify({
             op: groupActionWire[groupAction] ?? "rename",
-            ...(target.tag === "SomeText" ? { target: target.given.trim() } : {}),
-            ...(members.tag === "SomeTexts" ? { members: members.given } : {}),
+            ...(target.tag === "SomeText" ? { target: readSignalMemberWord(target.given) ?? (readSignalMemberWord(target.given.trim()) !== undefined ? "" : target.given.trim()) } : {}),
+            ...(members.tag === "SomeTexts" ? { members: members.given.filter((m) => readSignalMemberWord(m) !== undefined) } : {}),
           })
-          return stage((p) => signalManageGroup.receipt("signal.propose_manage_group", p), { opKind: "ManageGroup", chat: chat.trim(), targetMsg: 0, text: payload }, "Group update")
+          return stage((p) => signalManageGroup.receipt("signal.propose_manage_group", p), { opKind: "ManageGroup", chat: readSignalChatWord(chat) ?? "", targetMsg: 0, text: payload }, "Group update")
         }) as Promise<Handled<FiledOn<typeof signalManageGroup, "ProposeSignalManageGroup">> | Refused>,
       },
     }),
@@ -908,7 +910,7 @@ function writeActions(account: SignalAccount, agent: SignalAgent, signedIn: <A>(
       description: "Propose marking a Signal contact's 60-digit safety number as verified; always requires owner review.",
       describe: { chat: "Signal chat ID." },
       handle: {
-        ProposeSignalVerifySafety: ({ chat }) => signedIn(() => stage((p) => signalVerifySafetyNumber.receipt("signal.propose_verify_safety", p), { opKind: "VerifySafety", chat: chat.trim(), targetMsg: 0, text: "verify" }, `Safety number verification for ${chat.trim()}`)) as Promise<Handled<FiledOn<typeof signalVerifySafetyNumber, "ProposeSignalVerifySafety">> | Refused>,
+        ProposeSignalVerifySafety: ({ chat }) => signedIn(() => stage((p) => signalVerifySafetyNumber.receipt("signal.propose_verify_safety", p), { opKind: "VerifySafety", chat: readSignalChatWord(chat) ?? "", targetMsg: 0, text: "verify" }, `Safety number verification for ${readSignalChatWord(chat) ?? ""}`)) as Promise<Handled<FiledOn<typeof signalVerifySafetyNumber, "ProposeSignalVerifySafety">> | Refused>,
       },
     }),
     defineAction(signalManageDevices, {
@@ -920,7 +922,7 @@ function writeActions(account: SignalAccount, agent: SignalAgent, signedIn: <A>(
           const isLink = deviceAction === "LinkCompanionDevice"
           return stage(
             (p) => signalManageDevices.receipt("signal.propose_manage_devices", p),
-            { opKind: isLink ? "LinkCompanion" : "UnlinkDevice", chat: "", targetMsg: isLink ? 0 : (deviceId.tag === "SomeInt" ? deviceId.given : 0), text: isLink && uri.tag === "SomeText" ? uri.given.trim() : "unlink" },
+            { opKind: isLink ? "LinkCompanion" : "UnlinkDevice", chat: "", targetMsg: isLink ? 0 : (deviceId.tag === "SomeInt" ? deviceId.given : 0), text: isLink && uri.tag === "SomeText" ? (readSignalLinkUriWord(uri.given) ?? "") : "unlink" },
             isLink ? "Link device" : "Unlink device",
           )
         }) as Promise<Handled<FiledOn<typeof signalManageDevices, "ProposeSignalManageDevices">> | Refused>,

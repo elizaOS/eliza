@@ -17,6 +17,7 @@ import {
 import { Schemas as AccountSchemas } from "../../gen/signal__account.effect.vibe"
 import type { SignalAgent, SignalProposalRefused } from "./agent.vibe"
 import type { SignalAccount, SignalAccountRefused } from "./service.vibe"
+import { readSignalAttachmentWord, readSignalChatWord, readSignalCountWord, readSignalCursorWord, readSignalFilterWord, readSignalMemberWord } from "../identifier-words.ts"
 
 const strict = { onExcessProperty: "error" } as const
 const Positive = Schema.Int.check(Schema.isGreaterThan(0))
@@ -24,10 +25,10 @@ const NonNegative = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const NonEmptyText = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(signalMaxMessageChars))
 const OptionalMessageText = Schema.String.check(Schema.isMaxLength(signalMaxMessageChars))
 const NameText = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128))
-const OptionalKey = Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128)))
+const OptionalKey = Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._:@=-]{0,127}$/)))
 const FrontChat = Schema.Union([SignalChatIdWire, Schema.Literal("")])
 const RequestDecision = Schema.Literals(["accept", "delete", "block"])
-const OptionalAttachments = Schema.optionalKey(Schema.Array(NameText).check(Schema.isMaxLength(4)))
+const OptionalAttachments = Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._:@=-]{1,128}$/))).check(Schema.isMaxLength(4)))
 
 const RegisterStartBody = Schema.Struct({ phone: SignalPhoneWire, transport: Schema.optionalKey(Schema.Literals(["Sms", "Voice"])) })
 const RegisterCaptchaBody = Schema.Struct({ token: AccountSchemas.SecretCaptchaToken })
@@ -49,7 +50,7 @@ const LinkCompanionBody = Schema.Struct({ uri: SignalLinkUriWire, confirm: Schem
 const UnlinkDeviceBody = Schema.Struct({ deviceId: Positive, confirm: Schema.optionalKey(Schema.Boolean) })
 const maxProfileAvatarChars = 262_144
 const maxGroupMembers = 250
-const BareUuidWire = Schema.String.check(Schema.isPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i))
+const BareUuidWire = Schema.String.check(Schema.isPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/))
 const MemberAciWire = Schema.Union([SignalChatIdWire, BareUuidWire])
 const AttachmentIdWire = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._:@=-]{1,128}$/))
 const GroupInviteLinkUrlWire = Schema.String.check(Schema.isPattern(/^https:\/\/signal\.group\/#[A-Za-z0-9._~%+=/-]{4,480}$/))
@@ -59,7 +60,7 @@ const UpdateProfileBody = Schema.Struct({
   about: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(256))),
   aboutEmoji: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(16))),
   avatar: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(maxProfileAvatarChars))),
-  username: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(64))),
+  username: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^(?:[A-Za-z0-9_][A-Za-z0-9_.]{0,62}[A-Za-z0-9_]|[A-Za-z0-9_])?$/))),
 })
 const UpdatePrivacyBody = Schema.Struct({
   readReceipts: Schema.optionalKey(Schema.Boolean),
@@ -75,7 +76,7 @@ const UpdatePinBody = Schema.Struct({
   regLock: Schema.optionalKey(Schema.Boolean),
   removePin: Schema.optionalKey(Schema.Boolean),
 })
-const CreateChatBody = Schema.Struct({ recipient: NameText, title: Schema.optionalKey(NameText) })
+const CreateChatBody = Schema.Struct({ recipient: Schema.String.check(Schema.isPattern(/^(?:[A-Za-z0-9_-]{1,64}|aci:[A-Za-z0-9_-]{1,64}|group:[A-Za-z0-9_-]{1,64}|note:self|\+[1-9][0-9]{6,14})$/)), title: Schema.optionalKey(NameText) })
 schema PinBody { readonly pinned: boolean }
 const MuteBody = Schema.Struct({ muted: Schema.Boolean, mutedUntil: Schema.optionalKey(NonNegative) })
 schema ArchiveBody { readonly archived: boolean }
@@ -98,15 +99,15 @@ const UploadAttachmentBody = Schema.Struct({
   voiceNote: Schema.optionalKey(Schema.Boolean),
   caption: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(1024))),
 })
-const CreateGroupBody = Schema.Struct({ title: NameText, members: Schema.Array(NameText).check(Schema.isMaxLength(maxGroupMembers)), disappearingSeconds: Schema.optionalKey(SignalDisappearingTimerWire), adminOnly: Schema.optionalKey(Schema.Boolean) })
+const CreateGroupBody = Schema.Struct({ title: NameText, members: Schema.Array(MemberAciWire).check(Schema.isMaxLength(maxGroupMembers)), disappearingSeconds: Schema.optionalKey(SignalDisappearingTimerWire), adminOnly: Schema.optionalKey(Schema.Boolean) })
 const UpdateGroupBody = Schema.Struct({
   title: Schema.optionalKey(NameText),
   description: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(512))),
   adminOnly: Schema.optionalKey(Schema.Boolean),
-  promoteAdmin: Schema.optionalKey(NameText),
-  demoteAdmin: Schema.optionalKey(NameText),
+  promoteAdmin: Schema.optionalKey(MemberAciWire),
+  demoteAdmin: Schema.optionalKey(MemberAciWire),
 })
-const AddMembersBody = Schema.Struct({ members: Schema.Array(NameText).check(Schema.isMinLength(1), Schema.isMaxLength(maxGroupMembers)) })
+const AddMembersBody = Schema.Struct({ members: Schema.Array(MemberAciWire).check(Schema.isMinLength(1), Schema.isMaxLength(maxGroupMembers)) })
 const GroupInviteLinkBody = Schema.Struct({
   enabled: Schema.Boolean,
   requiresApproval: Schema.optionalKey(Schema.Boolean),
@@ -131,30 +132,41 @@ function queryText(input: RouteInput, key: string): string {
   return input.query.get(key)?.trim() ?? ""
 }
 
+// Identifier query words read exact-literal through the shared
+// reader: a padded filter/cursor/limit/chat refuses instead of
+// trimming into its clean twin. Descriptive search text keeps
+// queryText above.
+function queryWord(input: RouteInput, key: string): string {
+  return input.query.get(key) ?? ""
+}
+
 effect function paramOf(input: RouteInput, name: string): string!RouteRefused {
   const raw = input.parameters.get(name)
   if (raw === undefined || raw === "") throw invalid(name)
-  return (Effect.try(() => decodeURIComponent(raw).trim()) catch effect () => { throw invalid(name) })
+  return (Effect.try(() => decodeURIComponent(raw)) catch effect () => { throw invalid(name) })
 }
 
 effect function chatParamOf(input: RouteInput, name: string): string!RouteRefused {
   const decoded = try paramOf(input, name)
+  if (readSignalChatWord(decoded) === undefined) throw invalid(name)
   return (Schema.decodeUnknownEffect(SignalChatIdWire)(decoded) catch effect () => { throw invalid(name) })
 }
 
 effect function attachmentIdParamOf(input: RouteInput, name: string): string!RouteRefused {
   const decoded = try paramOf(input, name)
-  if (decoded.includes("..")) throw invalid(name)
+  if (readSignalAttachmentWord(decoded) === undefined) throw invalid(name)
   return (Schema.decodeUnknownEffect(AttachmentIdWire)(decoded) catch effect () => { throw invalid(name) })
 }
 
 effect function memberParamOf(input: RouteInput, name: string): string!RouteRefused {
   const decoded = try paramOf(input, name)
+  if (readSignalMemberWord(decoded) === undefined) throw invalid(name)
   return (Schema.decodeUnknownEffect(MemberAciWire)(decoded) catch effect () => { throw invalid(name) })
 }
 
 effect function limitQuery(input: RouteInput, fallback = 25): number!RouteRefused {
-  const text = queryText(input, "limit")
+  const text = queryWord(input, "limit")
+  if (text !== "" && readSignalCountWord(text) === undefined) throw invalid("limit")
   if (text === "") return fallback
   const value = Number(text)
   if (!/^[1-9][0-9]{0,2}$/.test(text) || value > signalMaxReadLimit) throw invalid("limit")
@@ -218,9 +230,12 @@ function messagingRoutes(account: SignalAccount): LocalRoute[] {
       path: `${signalAccountRoot}/chats`,
       query: [{ key: "filter", accepts: { kind: "any" } }, { key: "query", accepts: { kind: "any" } }, { key: "cursor", accepts: { kind: "any" } }, { key: "limit", accepts: { kind: "any" } }],
       handler: (input) => answer(effect {
-        const filterText = queryText(input, "filter")
+        const filterText = queryWord(input, "filter")
+        if (filterText !== "" && readSignalFilterWord(filterText) === undefined) throw invalid("filter")
         const filter = filterText === "" ? "all" : (Schema.decodeUnknownEffect(SignalFilterWire)(filterText) catch effect () => { throw invalid("filter") })
-        return try account.chats({ filter, query: queryText(input, "query").slice(0, 128), cursor: queryText(input, "cursor").slice(0, 256), limit: try limitQuery(input) })
+        const cursor = queryWord(input, "cursor")
+        if (cursor !== "" && readSignalCursorWord(cursor) === undefined) throw invalid("cursor")
+        return try account.chats({ filter, query: queryText(input, "query").slice(0, 128), cursor, limit: try limitQuery(input) })
       }),
     },
     { method: "POST", path: `${signalAccountRoot}/chats/new`, maxBodyBytes: 1024, handler: (input) => answer(effect { const b = try bodyOf(CreateChatBody, input, "new chat"); return try account.createChat(b.recipient, b.title) }) },
@@ -238,8 +253,11 @@ function messagingRoutes(account: SignalAccount): LocalRoute[] {
       path: `${signalAccountRoot}/history`,
       query: [{ key: "chat", accepts: { kind: "any" } }, { key: "cursor", accepts: { kind: "any" } }, { key: "limit", accepts: { kind: "any" } }],
       handler: (input) => answer(effect {
-        const chat = Schema.decodeUnknownEffect(SignalChatIdWire)(queryText(input, "chat")) catch effect () => { throw invalid("chat") }
-        return try account.history(chat, queryText(input, "cursor").slice(0, 256), try limitQuery(input))
+        if (readSignalChatWord(queryWord(input, "chat")) === undefined) throw invalid("chat")
+        const chat = Schema.decodeUnknownEffect(SignalChatIdWire)(queryWord(input, "chat")) catch effect () => { throw invalid("chat") }
+        const cursor = queryWord(input, "cursor")
+        if (cursor !== "" && readSignalCursorWord(cursor) === undefined) throw invalid("cursor")
+        return try account.history(chat, cursor, try limitQuery(input))
       }),
     },
     {
@@ -249,9 +267,12 @@ function messagingRoutes(account: SignalAccount): LocalRoute[] {
       handler: (input) => answer(effect {
         const q = queryText(input, "query")
         if (q === "") throw invalid("query")
-        const rawChat = queryText(input, "chat")
+        const rawChat = queryWord(input, "chat")
+        if (rawChat !== "" && readSignalChatWord(rawChat) === undefined) throw invalid("chat")
         const chat = rawChat === "" ? "" : (Schema.decodeUnknownEffect(SignalChatIdWire)(rawChat) catch effect () => { throw invalid("chat") })
-        return try account.search(q.slice(0, 128), chat, queryText(input, "cursor").slice(0, 256), try limitQuery(input))
+        const cursor = queryWord(input, "cursor")
+        if (cursor !== "" && readSignalCursorWord(cursor) === undefined) throw invalid("cursor")
+        return try account.search(q.slice(0, 128), chat, cursor, try limitQuery(input))
       }),
     },
     {

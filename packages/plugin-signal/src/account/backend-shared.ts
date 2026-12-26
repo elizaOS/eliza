@@ -10,6 +10,7 @@ import type {
 } from "@elizaos/plugin-signal-client"
 import type { SignalTrouble } from "./api.vibe"
 import { SignalWireError } from "./wire.ts"
+import { readSignalChatWord, readSignalCursorWord, readSignalServiceUrlWord } from "../identifier-words.ts"
 
 export const DEFAULT_TIMEOUT_MS = 15_000
 export const MEDIA_TIMEOUT_MS = 30_000
@@ -25,9 +26,14 @@ const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["127.0.0.1", "localhost", "
 const fileWriteQueues = new Map<string, Promise<void>>()
 
 export function parseSignalServiceUrl(raw: string): string {
+  // Exact-literal URL word: no trim, no uppercase/invisible
+  // authority folding onto the clean host.
+  if (readSignalServiceUrlWord(raw) === undefined) {
+    throw new SignalWireError(500, "SIGNAL_INVALID_SERVICE_URL", "Signal service URL is not valid.")
+  }
   let parsed: URL
   try {
-    parsed = new URL(raw.trim())
+    parsed = new URL(raw)
   } catch {
     throw new SignalWireError(500, "SIGNAL_INVALID_SERVICE_URL", "Signal service URL is not valid.")
   }
@@ -109,15 +115,13 @@ export function normalizeAttachmentMime(raw: string | undefined): SignalAttachme
 }
 
 export function normalizeWireChatId(raw: string): string {
-  const trimmed = raw.trim()
-  if (trimmed.startsWith("aci:")) {
-    const bare = trimmed.slice(4)
-    if (BARE_UUID_RE.test(bare)) return `aci:${bare.toLowerCase()}`
-  }
-  if (WIRE_CHAT_ID_RE.test(trimmed)) return trimmed
-  if (BARE_UUID_RE.test(trimmed)) return `aci:${trimmed.toLowerCase()}`
-  const cleaned = trimmed.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64)
-  return `aci:${cleaned !== "" ? cleaned : "unknown"}`
+  // Chat words read exact-literal: a padded, uppercase-uuid or
+  // punctuation-respelled id binds nothing (the unknown bucket)
+  // instead of cleaning into the clean chat it resembles. The
+  // bare lowercase uuid spelling still names its aci chat.
+  if (readSignalChatWord(raw) !== undefined) return raw
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(raw)) return `aci:${raw}`
+  return "aci:unknown"
 }
 
 export function troubleFromCause(cause: unknown): SignalTrouble {
@@ -146,8 +150,8 @@ export function troubleFromCause(cause: unknown): SignalTrouble {
 }
 
 export function parseOffsetCursor(cursor: string): number {
-  const trimmed = cursor.trim()
-  const match = /^p:([0-9]{1,7})$/.exec(trimmed)
+  if (readSignalCursorWord(cursor) === undefined) return 0
+  const match = /^p:([0-9]{1,7})$/.exec(cursor)
   if (match === null) return 0
   const parsed = Number(match[1])
   return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : 0
