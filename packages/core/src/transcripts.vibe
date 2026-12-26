@@ -196,9 +196,14 @@ export const TRANSCRIPT_PREVIEW_CHARS = 160
 export function transcriptSpeakerCount(
   segments: ReadonlyArray<TranscriptSegment>,
 ): number {
-  const labels = new Set<string>()
-  for (const s of segments) if (s.speakerLabel) labels.add(s.speakerLabel)
-  return labels.size
+  const speakers = new Set<string>()
+  for (const s of segments) {
+    const entityId = s.speakerEntityId?.trim()
+    const label = s.speakerLabel?.trim()
+    if (entityId) speakers.add(`entity:${entityId}`)
+    else if (label) speakers.add(`label:${label}`)
+  }
+  return speakers.size
 }
 
 export function transcriptDurationMs(
