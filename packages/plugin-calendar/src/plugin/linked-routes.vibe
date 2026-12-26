@@ -134,10 +134,11 @@ export function linkedCalendarRoutes(context: () => Promise<LinkedRouteContext |
     return withControl(async (_held, control) => {
       const body = decodeEdit(input.body)
       const linkId = input.parameters.get("linkId") ?? ""
-      if (Option.isNone(body) || body.value.reviewed.linkId !== linkId || (operation === "rebind" && (body.value.destination ?? null) === null)) {
+      const legacyLinkId = linkId.replace(/^linked-calendar-/, "linked-calendar:")
+      if (Option.isNone(body) || (body.value.reviewed.linkId !== linkId && body.value.reviewed.linkId !== legacyLinkId) || (operation === "rebind" && (body.value.destination ?? null) === null)) {
         return invalid(operation === "rebind" ? "rebind" : "disconnect")
       }
-      return settle(control.editMapping({ operation, linkId, expectedRevision: body.value.expectedRevision, reviewed: body.value.reviewed,
+      return settle(control.editMapping({ operation, linkId: body.value.reviewed.linkId, expectedRevision: body.value.expectedRevision, reviewed: body.value.reviewed,
         destination: operation === "rebind" ? body.value.destination ?? null : null }), (now) => ({ status: 200, body: wire(now) }))
     })
   }
@@ -191,7 +192,7 @@ export function linkedCalendarRoutes(context: () => Promise<LinkedRouteContext |
         providerCalendarId: request.providerCalendarId,
         ...(request.grantId === undefined ? {} : { grantId: request.grantId }),
       }
-      const linkId = `linked-calendar:${await runPromise(digestText(JSON.stringify([held.agentId, request.idempotencyKey])))}`
+      const linkId = `linked-calendar-${await runPromise(digestText(JSON.stringify([held.agentId, request.idempotencyKey])))}`
       const current = await runPromise(Effect.result(control.read()))
       if (Result.isFailure(current)) return failed(current.failure)
       const selected = current.success.destination
