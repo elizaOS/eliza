@@ -141,11 +141,16 @@ module node {
       const output = join(directory, `converted.${format}`)
       await writeFile(source, bytes)
       const cap = format === "mp4" ? maxBytes : Math.min(maxBytes, convertedAudioMaxBytes)
-      const args = format === "wav"
-        ? ["-nostdin", "-protocol_whitelist", "file,pipe", "-i", source, "-vn", "-ac", "1", "-ar", "16000", "-fs", String(cap + 1), output]
-        : format === "mp4"
-          ? ["-nostdin", "-protocol_whitelist", "file,pipe", "-i", source, "-movflags", "+faststart", "-fs", String(cap + 1), output]
-          : ["-nostdin", "-protocol_whitelist", "file,pipe", "-i", source, "-vn", "-fs", String(cap + 1), output]
+      const args = [
+        "-nostdin", "-hide_banner", "-nostats", "-loglevel", "error",
+        "-protocol_whitelist", "file,pipe", "-i", source,
+        ...(format === "wav"
+          ? ["-vn", "-sn", "-dn", "-ac", "1", "-ar", "16000"]
+          : format === "mp4"
+            ? ["-sn", "-dn", "-movflags", "+faststart"]
+            : ["-vn", "-sn", "-dn"]),
+        "-fs", String(cap + 1), output,
+      ]
       await run("ffmpeg", args, { maxBuffer: 1048576, signal, timeout: 120000 })
       const outputStat = await stat(output)
       if (outputStat.size === 0 || outputStat.size > cap) return undefined
