@@ -1,0 +1,19 @@
+// spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"
+import { assert, describe, it } from "@effect/vitest"
+import { delayMs, schedulePeriodic } from "../src/timing.vibe"
+
+describe("Meeting periodic schedule", () => {
+  it("keeps ticking after a callback throws", async () => {
+    let calls = 0
+    const handle = schedulePeriodic(5, () => {
+      calls += 1
+      if (calls === 1) throw new Error("tick failed")
+    })
+    try {
+      await delayMs(80)
+      assert.isAtLeast(calls, 3)
+    } finally {
+      handle.cancel()
+    }
+  })
+})

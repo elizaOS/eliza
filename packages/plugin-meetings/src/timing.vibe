@@ -31,7 +31,13 @@ export function schedulePeriodic(ms: number, callback: () => void): CancelableHa
     Effect.repeat(
       Effect.andThen(
         Effect.sleep(Duration.millis(interval)),
-        Effect.sync(callback),
+        Effect.sync(() => {
+          try {
+            callback()
+          } catch {
+            // A failed tick must not end the periodic schedule.
+          }
+        }),
       ),
       Schedule.forever,
     ),
