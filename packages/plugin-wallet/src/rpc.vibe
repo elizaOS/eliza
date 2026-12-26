@@ -2,24 +2,56 @@
 module node {
   export type Rpc = (method: string, params: readonly unknown[]) => Promise<unknown>
 
+  const RPC_ANSWER_MAX_BYTES = 8 * 1024 * 1024
+
   export function field(value: unknown, name: string): unknown {
     return typeof value === "object" && value !== null ? Object.getOwnPropertyDescriptor(value, name)?.value : undefined
+  }
+
+  async function readBoundedAnswer(response: Response, method: string): Promise<unknown> {
+    const reader = response.body?.getReader()
+    if (reader === undefined) throw new Error(`The wallet RPC gave no JSON-RPC answer to ${method}`)
+    const decoder = new TextDecoder()
+    let bytes = 0
+    let text = ""
+    try {
+      for (;;) {
+        const chunk = await reader.read()
+        if (chunk.done) break
+        bytes += chunk.value.byteLength
+        if (bytes > RPC_ANSWER_MAX_BYTES) {
+          await reader.cancel().catch(() => undefined)
+          throw new Error(`The wallet RPC answer to ${method} exceeded the allowed size`)
+        }
+        text += decoder.decode(chunk.value, { stream: true })
+      }
+    } finally {
+      reader.releaseLock()
+    }
+    try {
+      return JSON.parse(text + decoder.decode()) as unknown
+    } catch {
+      throw new Error(`The wallet RPC gave no JSON-RPC answer to ${method}`)
+    }
   }
 
   export function jsonRpc(url: string): Rpc {
     let asked = 0
     return async (method, params) => {
       asked += 1
+      const id = asked
       const response = await fetch(url, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: asked, method, params }),
+        body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
         signal: AbortSignal.timeout(20_000),
       })
-      const answer: unknown = await response.json()
+      const answer = await readBoundedAnswer(response, method)
       if (typeof answer !== "object" || answer === null || Array.isArray(answer)) throw new Error(`The wallet RPC gave no JSON-RPC answer to ${method}`)
+      if (field(answer, "id") !== id) throw new Error(`The wallet RPC answer to ${method} named a different request`)
       const refusal = field(answer, "error")
       if (refusal !== undefined && refusal !== null) throw new Error(`The wallet RPC refused ${method}`, { cause: field(refusal, "code") })
+      if (!response.ok) throw new Error(`The wallet RPC refused ${method} with HTTP ${response.status}`)
       return field(answer, "result")
     }
   }
