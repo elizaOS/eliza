@@ -1,0 +1,40 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
+import { assert, describe, it } from "@effect/vitest"
+import { clearInboxRepository, InboxRepository } from "../src/inbox/repository.vibe"
+
+describe("inbox triage entries are copies (spec/inbox/triage.md, \"Each source message has at most one triage entry and a reply send claims once\")", () => {
+  it.effect("mutating a returned entry cannot resolve it or move it to another source message", () => effect {
+    try Effect.try(() => {
+      clearInboxRepository("agent-copy")
+      const repo = new InboxRepository("agent-copy")
+      const stored = repo.storeTriage({
+        source: "telegram",
+        sourceMessageId: "msg-1",
+        channelName: "general",
+        channelType: "group",
+        classification: "needs_reply",
+        urgency: "high",
+        confidence: 0.9,
+        snippet: "please reply",
+        threadContext: ["earlier"],
+      })
+      ;(stored as { resolved: boolean }).resolved = true
+      ;(stored as { sourceMessageId: string | null }).sourceMessageId = "msg-other"
+      ;(stored as { draftResponse: string | null }).draftResponse = "forged draft"
+      if (stored.threadContext !== null) {
+        ;(stored.threadContext as string[]).push("forged context")
+      }
+      const listed = repo.getUnresolved()
+      assert.strictEqual(listed.length, 1)
+      assert.strictEqual(listed[0]?.id, stored.id)
+      assert.strictEqual(listed[0]?.resolved, false)
+      assert.strictEqual(listed[0]?.sourceMessageId, "msg-1")
+      assert.strictEqual(listed[0]?.draftResponse, null)
+      assert.deepStrictEqual(listed[0]?.threadContext, ["earlier"])
+      assert.strictEqual(repo.getBySourceMessageId("telegram", "msg-other"), null)
+      assert.strictEqual(repo.claimReplySend(stored.id, "real reply"), true)
+      assert.strictEqual(repo.claimReplySend(stored.id, "second reply"), false)
+      clearInboxRepository("agent-copy")
+    })
+  })
+})

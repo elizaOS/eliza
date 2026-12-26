@@ -62,6 +62,14 @@ interface StoredAgentState {
 
 const MAX_STORED_ENTRIES = 2000
 
+function copyEntry(entry: TriageEntry): TriageEntry {
+  return { ...entry, threadContext: entry.threadContext ? [...entry.threadContext] : null }
+}
+
+function copyExample(example: TriageExample): TriageExample {
+  return { ...example, contextJson: { ...example.contextJson } }
+}
+
 const agentStores = new Map<string, StoredAgentState>()
 
 function storeFor(agentId: string): StoredAgentState {
@@ -132,7 +140,7 @@ export class InboxRepository {
     if (sourceKey !== null) {
       const existingId = this.store.sourceIndex.get(sourceKey)
       const existing = existingId ? this.store.entries.get(existingId) : undefined
-      if (existing) return existing
+      if (existing) return copyEntry(existing)
     }
     this.store.counter += 1
     const id = `triage-${this.store.counter}`
@@ -188,16 +196,18 @@ export class InboxRepository {
         this.rebuildSession()
       }
     }
-    return entry
+    return copyEntry(entry)
   }
 
   getById(id: string): TriageEntry | null {
-    return this.store.entries.get(id) ?? null
+    const entry = this.store.entries.get(id)
+    return entry ? copyEntry(entry) : null
   }
 
   getBySourceMessageId(source: string, sourceMessageId: string): TriageEntry | null {
     const id = this.store.sourceIndex.get(`${source}:${sourceMessageId}`)
-    return id ? this.store.entries.get(id) ?? null : null
+    const entry = id ? this.store.entries.get(id) : undefined
+    return entry ? copyEntry(entry) : null
   }
 
   getBySourceMessageIds(source: string, ids: readonly string[]): Set<string> {
@@ -211,7 +221,7 @@ export class InboxRepository {
   private queryEntries(predicate: (entry: TriageEntry, nowIso: string) => boolean, limit?: number): TriageEntry[] {
     const nowIso = new Date().toISOString()
     const sorted = sortEntries([...this.store.entries.values()].filter((entry) => predicate(entry, nowIso)))
-    return limit !== undefined ? sorted.slice(0, limit) : sorted
+    return (limit !== undefined ? sorted.slice(0, limit) : sorted).map(copyEntry)
   }
 
   getUnresolved(opts?: { readonly limit?: number; readonly includeSnoozed?: boolean }): TriageEntry[] {
@@ -345,12 +355,12 @@ export class InboxRepository {
     const filtered = [...this.store.entries.values()].filter((entry) =>
       entry.classification !== "ignore" && entry.createdAt >= sinceIso,
     )
-    return sortEntries(filtered).slice(0, limit)
+    return sortEntries(filtered).slice(0, limit).map(copyEntry)
   }
 
   getRecentAutoReplies(limit = 10): TriageEntry[] {
     const filtered = [...this.store.entries.values()].filter((entry) => entry.autoReplied)
-    return sortEntries(filtered).slice(0, limit)
+    return sortEntries(filtered).slice(0, limit).map(copyEntry)
   }
 
   countAutoRepliesSince(sinceIso: string): number {
@@ -386,15 +396,15 @@ export class InboxRepository {
       classification: opts.classification,
       ownerAction: opts.ownerAction,
       ownerClassification: opts.ownerClassification ?? null,
-      contextJson: opts.contextJson ?? {},
+      contextJson: opts.contextJson ? { ...opts.contextJson } : {},
       createdAt: new Date().toISOString(),
     }
     this.store.examples.unshift(example)
     if (this.store.examples.length > 100) this.store.examples.length = 100
-    return example
+    return copyExample(example)
   }
 
   getExamples(limit = 10): TriageExample[] {
-    return this.store.examples.slice(0, Math.max(0, limit))
+    return this.store.examples.slice(0, Math.max(0, limit)).map(copyExample)
   }
 }
