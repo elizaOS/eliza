@@ -1,0 +1,107 @@
+// spec/os/image/product.md, "Story: Enroll my product's update channel"; spec/os/image/signing.md, "Story: Sign a release only with keys I enrolled"
+
+// One exact-literal reader for the OTA manifest word family: schema,
+// variant, product, device, default variant, artifact URL, sha256 digests,
+// allowed and loopback hosts, build fingerprint and published-at.
+//
+// These words gate an update channel, so they are read as the exact
+// literals a manifest producer ships. The previous readers trimmed most
+// fields (JavaScript trim also removes NBSP, BOM and other Unicode
+// spaces), so a padded schema, variant, product, device, URL, digest or
+// fingerprint was silently cleaned and then matched policy exactly, while
+// defaultVariant was not trimmed and the same padding failed there, and a
+// whitespace-only publishedAt passed its non-empty check. A respelled word
+// now stays respelled and fails validation instead of being cleaned into
+// the shipped word. The only folding kept is the case folding the shipped
+// readers already performed on values whose alphabet is case-insensitive:
+// hex digests and host names. Padding and invisible format characters are
+// refused everywhere in this family, and non-strings are never coerced.
+export const LOOPBACK_HOST_WORDS: readonly string[] = Object.freeze([
+  "127.0.0.1",
+  "localhost",
+  "10.0.2.2",
+])
+
+const APK_SCHEMA = /^[a-z][a-z0-9-]*-update\/v1$/
+const APK_INDEX_SCHEMA = /^[a-z][a-z0-9-]*-update\/index-v1$/
+const VARIANT = /^[a-z0-9][a-z0-9._-]{0,63}$/
+const TOKEN = /^[a-z][a-z0-9_]*$/
+const HEX64 = /^[0-9a-fA-F]{64}$/
+const HOST = /^[a-z0-9._:-]+$/
+const INVISIBLE = /[\u200b-\u200d\u2060\ufeff]/
+
+function exact(word: unknown): string | undefined {
+  if (typeof word !== "string") return undefined
+  if (word.length === 0 || word.trim() !== word || INVISIBLE.test(word)) return undefined
+  return word
+}
+
+export function apkSchemaWord(word: unknown, expected?: string): string | undefined {
+  const literal = exact(word)
+  if (literal === undefined) return undefined
+  if (expected !== undefined) return literal === expected ? literal : undefined
+  return APK_SCHEMA.test(literal) ? literal : undefined
+}
+
+export function apkIndexSchemaWord(word: unknown, expected?: string): string | undefined {
+  const literal = exact(word)
+  if (literal === undefined) return undefined
+  if (expected !== undefined) return literal === expected ? literal : undefined
+  return APK_INDEX_SCHEMA.test(literal) ? literal : undefined
+}
+
+export function variantWord(word: unknown): string | undefined {
+  const literal = exact(word)
+  return literal !== undefined && VARIANT.test(literal) ? literal : undefined
+}
+
+export function tokenWord(word: unknown): string | undefined {
+  const literal = exact(word)
+  return literal !== undefined && TOKEN.test(literal) ? literal : undefined
+}
+
+export function sha256Word(word: unknown): string | undefined {
+  const literal = exact(word)
+  return literal !== undefined && HEX64.test(literal) ? literal.toLowerCase() : undefined
+}
+
+export function hostWord(word: unknown): string | undefined {
+  const literal = exact(word)
+  if (literal === undefined) return undefined
+  const folded = literal.toLowerCase()
+  return HOST.test(folded) ? folded : undefined
+}
+
+export function loopbackHostWord(word: unknown): string | undefined {
+  const host = hostWord(word)
+  if (host === undefined) return undefined
+  switch (host) {
+    case "127.0.0.1":
+      return host
+    case "localhost":
+      return host
+    case "10.0.2.2":
+      return host
+    default:
+      return undefined
+  }
+}
+
+export function otaUrlWord(word: unknown): string | undefined {
+  const literal = exact(word)
+  if (literal === undefined) return undefined
+  // The URL parser strips tabs and newlines anywhere in its input, so a
+  // URL carrying whitespace or a control character is refused here rather
+  // than read as the clean URL it would be parsed into.
+  if (/[\s\u0000-\u001f\u007f]/.test(literal)) return undefined
+  return literal
+}
+
+export function buildFingerprintWord(word: unknown): string | undefined {
+  const literal = exact(word)
+  return literal !== undefined && literal.length <= 4096 ? literal : undefined
+}
+
+export function publishedAtWord(word: unknown): string | undefined {
+  return exact(word)
+}
