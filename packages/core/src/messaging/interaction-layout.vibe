@@ -121,22 +121,27 @@ effect function toNeutralLayout(
     }
     case "followups": {
       const buttons: NeutralButton[] = []
+      let anyDropped = false
       for (const o of block.options) {
         if (o.kind === "navigate") {
           const url = try foreignSync(() => opts.resolveNavigateUrl?.(o.payload))
           if (url) {
             buttons.push({ label: o.label, url, style: "secondary" })
-            continue
+          } else {
+            anyDropped = true
           }
+          continue
         }
         const callbackData = encodeReplyCallback(o.payload, {
           maxBytes: maxCallbackBytes,
         })
         if (callbackData) {
           buttons.push({ label: o.label, callbackData, style: "secondary" })
+        } else {
+          anyDropped = true
         }
       }
-      return { rows: buttonRows(buttons, perRow) }
+      return { rows: buttonRows(buttons, perRow), needsFallback: anyDropped }
     }
     case "task": {
       const url = try foreignSync(() => resolveUrl?.(block))
