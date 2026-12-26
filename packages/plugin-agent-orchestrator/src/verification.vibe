@@ -472,13 +472,14 @@ export effect function appendAuditLine(filePath: string, payload: TaskAuditPaylo
 const builtAppsRegistry = new Map<string, BuiltAppRecord>()
 
 export function registerBuiltApp(record: BuiltAppRecord): BuiltAppRecord {
-  const key = `${record.target}:${record.slug}`
-  builtAppsRegistry.set(key, record)
-  return record
+  const kept = { ...record }
+  const key = `${kept.target}:${kept.slug}`
+  builtAppsRegistry.set(key, kept)
+  return { ...kept }
 }
 
 export function listBuiltApps(): readonly BuiltAppRecord[] {
-  return [...builtAppsRegistry.values()].sort((a, b) => a.slug.localeCompare(b.slug))
+  return [...builtAppsRegistry.values()].map((record) => ({ ...record })).sort((a, b) => a.slug.localeCompare(b.slug))
 }
 
 export function deleteBuiltApp(target: "custom" | "eliza-cloud", slug: string): boolean {
