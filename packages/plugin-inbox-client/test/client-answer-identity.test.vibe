@@ -1,0 +1,69 @@
+// spec/inbox/reads.md, "Pages keep their first read's identity and expose mailbox shifts"; spec/inbox/grants.md, "Story: Grant Gmail access one step at a time"; spec/inbox/drafts.md, "Recovery reads the recorded request and cannot resend it"
+import { assert, describe, it } from "@effect/vitest"
+import { managedGmailClient, reviewOpaqueAttachment, type MailFailure } from "../src/index.vibe"
+
+const digest = "a".repeat(64)
+const connection = (over: Readonly<Record<string, unknown>> = {}) => ({
+  configured: true, connected: true, reason: "connected",
+  identity: { email: "ana@example.com", name: null },
+  grantedCapabilities: ["google.gmail.triage"], connectionId: "grant-a", ...over,
+})
+const card = (over: Readonly<Record<string, unknown>> = {}) => ({
+  id: "m1", threadId: "t1", subject: "Plan", from: "bo@example.com", to: ["ana@example.com"], cc: [],
+  snippet: "hi", receivedAt: "2026-12-19T00:00:00.000Z", labels: ["INBOX", "UNREAD"], isUnread: true,
+  metadata: { historyId: "41" }, ...over,
+})
+const searchPage = (messages: readonly unknown[]) => ({
+  messages, nextPageToken: null, syncedAt: "2026-12-19T00:00:00.000Z", mailboxHistoryId: "41", supportsSpamTrash: true,
+})
+const receipt = (over: Readonly<Record<string, unknown>> = {}) => ({
+  requestId: "r1", kind: "send", reviewDigest: digest, state: "prepared", providerResult: null, rejectionCode: null, ...over,
+})
+const operation = (over: Readonly<Record<string, unknown>> = {}, review: unknown = { from: "ana@example.com", to: ["bo@example.com"] }) => ({
+  version: 1, receipt: receipt(over), review, providerExactlyOnce: false,
+})
+
+describe('Inbox client answer identity (spec/inbox/reads.md, "Pages keep their first read\'s identity and expose mailbox shifts")', () => {
+  it.effect("refuses answers naming another grant, page, operation, or review than the one asked for", effect () => {
+    const capture = (work: unknown!MailFailure) =>
+      Effect.match(work, { onFailure: () => "REFUSED", onSuccess: () => "OK" })
+    const clientFor = (body: unknown) => managedGmailClient({
+      effect request() { return body },
+      reviewAttachment: reviewOpaqueAttachment,
+    })
+
+    assert.strictEqual(try capture(clientFor(connection({ connectionId: "grant-b" })).gmailStatus("grant-a")), "REFUSED")
+    assert.strictEqual(try capture(clientFor(connection({ connectionId: null })).gmailStatus("grant-a")), "REFUSED")
+    assert.strictEqual(try capture(clientFor(connection({ reason: "needs_reauth" })).gmailStatus("grant-a")), "REFUSED")
+    assert.strictEqual((try clientFor(connection()).gmailStatus(" grant-a ")).connectionId, "grant-a")
+    assert.strictEqual(try capture(clientFor([connection(), connection()]).gmailAccounts()), "REFUSED")
+    assert.strictEqual((try clientFor([connection(), connection({ connectionId: "grant-b" })]).gmailAccounts()).length, 2)
+
+    const auth = "https://accounts.google.com/o/oauth2/v2/auth?client_id=c1&response_type=code&state=s1"
+    assert.strictEqual(try capture(clientFor({ authUrl: "javascript:alert(1)" }).gmailConnect([])), "REFUSED")
+    assert.strictEqual(try capture(clientFor({ authUrl: auth.replace("https:", "http:") }).gmailConnect([])), "REFUSED")
+    assert.strictEqual((try clientFor({ authUrl: auth }).gmailConnect([])).authUrl, auth)
+
+    assert.strictEqual(try capture(clientFor(searchPage([card(), card()])).gmailSearch("grant-a", "plan")), "REFUSED")
+    assert.strictEqual(try capture(clientFor(searchPage([card({ labels: ["INBOX"] })])).gmailSearch("grant-a", "plan")), "REFUSED")
+    assert.strictEqual(try capture(clientFor(searchPage([card({ metadata: { historyId: "soon" } })])).gmailSearch("grant-a", "plan")), "REFUSED")
+    assert.strictEqual((try clientFor(searchPage([card(), card({ id: "m2" })])).gmailSearch("grant-a", "plan")).messages.length, 2)
+
+    const capabilities = (over: Readonly<Record<string, unknown>>) => ({
+      version: 1, from: "ana@example.com", kinds: ["send"], attachmentPolicy: { mimeTypes: ["application/pdf"], maxBytes: 8388608 }, ...over,
+    })
+    assert.strictEqual(try capture(clientFor(capabilities({ kinds: ["send", "send"] })).gmailInboxCapabilities("grant-a")), "REFUSED")
+    assert.strictEqual(try capture(clientFor(capabilities({ attachmentPolicy: { mimeTypes: ["application/pdf"], maxBytes: Number.NaN } })).gmailInboxCapabilities("grant-a")), "REFUSED")
+    assert.strictEqual((try clientFor(capabilities({})).gmailInboxCapabilities("grant-a")).attachmentPolicy.maximumBytes, 8388608)
+
+    const proposal = { kind: "send", to: ["bo@example.com"], subject: "Plan", bodyText: "hi" }
+    assert.strictEqual(try capture(clientFor(operation({ kind: "archive" })).gmailPrepareOperation("grant-a", "r1", proposal)), "REFUSED")
+    assert.strictEqual(try capture(clientFor(operation({}, { kind: "archive", from: "ana@example.com" })).gmailPrepareOperation("grant-a", "r1", proposal)), "REFUSED")
+    assert.strictEqual((try clientFor(operation()).gmailPrepareOperation("grant-a", "r1", proposal)).receipt.kind, "send")
+    assert.strictEqual(try capture(clientFor(operation()).gmailDispatchOperation("grant-a", "r1", "b".repeat(64), proposal)), "REFUSED")
+    assert.strictEqual(try capture(clientFor(operation({ state: "succeeded", providerResult: {}, rejectionCode: "refused" }))
+      .gmailDispatchOperation("grant-a", "r1", digest, proposal)), "REFUSED")
+    assert.strictEqual(try capture(clientFor(operation({ state: "rejected" })).gmailOperation("grant-a", "r1")), "REFUSED")
+    assert.strictEqual((try clientFor(operation({ state: "rejected", rejectionCode: "not_found" })).gmailOperation("grant-a", "r1")).state, "rejected")
+  }))
+})
