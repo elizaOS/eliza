@@ -208,6 +208,15 @@ const rateLimitCooldowns = new WeakMap<IAgentRuntime, Map<string, Map<string | u
 const providerWindowResets = new WeakMap<Map<string, number>, Map<string, number>>()
 const exhaustedEndpointRetries = new WeakMap<object, WeakMap<object, Map<string, unknown>>>()
 
+function canonicalCooldownEndpoint(endpoint: string): string {
+  const trimmed = endpoint.trim()
+  const parsed = URL.parse(trimmed)
+  if (parsed === null || (parsed.protocol !== "https:" && parsed.protocol !== "http:")) {
+    return trimmed.replace(/\/+$/, "")
+  }
+  return `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}`
+}
+
 export function runtimeRateLimitCooldowns(
   runtime: IAgentRuntime,
   endpoint = getBaseURL(runtime),
@@ -218,10 +227,11 @@ export function runtimeRateLimitCooldowns(
     endpoints = new Map()
     rateLimitCooldowns.set(runtime, endpoints)
   }
-  let credentials = endpoints.get(endpoint)
+  const endpointKey = canonicalCooldownEndpoint(endpoint)
+  let credentials = endpoints.get(endpointKey)
   if (!credentials) {
     credentials = new Map()
-    endpoints.set(endpoint, credentials)
+    endpoints.set(endpointKey, credentials)
   }
   let models = credentials.get(credential)
   if (!models) {

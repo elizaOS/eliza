@@ -42,6 +42,7 @@ import {
   registerMediaModels,
   repairToolMessagePairing,
   resolveOpenAIBaseURL,
+  runtimeRateLimitCooldowns,
   resolveTokenizerEncodingName,
   resolveWireProviderExtraFields,
   shouldEnable,
@@ -1197,4 +1198,13 @@ it('Wire strict gating inspects objects nested in combinator and definition subs
   } finally {
     await srv.stop()
   }
+})
+
+it("holds a rate-limit cooldown under every spelling of the same endpoint", () => {
+  const runtime = makeBaseRuntime()
+  const cooling = runtimeRateLimitCooldowns(runtime, "https://api.openai.com/v1", "slot")
+  cooling.set("gpt-x", Date.now() + 60_000)
+  assert.strictEqual(runtimeRateLimitCooldowns(runtime, "https://api.openai.com/v1/", "slot"), cooling)
+  assert.strictEqual(runtimeRateLimitCooldowns(runtime, "https://API.OPENAI.COM:443/v1", "slot"), cooling)
+  assert.notStrictEqual(runtimeRateLimitCooldowns(runtime, "https://api.openai.com/v2", "slot"), cooling)
 })
