@@ -181,6 +181,33 @@ function filterAvailableContexts(
 
 const PROTECTED_SCOPE_FIELDS: ReadonlySet<string> = new Set(scopeProtectedKeys)
 
+function isDenseArrayOf<T>(
+  value: unknown,
+  predicate: (item: unknown) => item is T,
+): value is readonly T[] {
+  if (!Array.isArray(value)) return false
+  for (let i = 0; i < value.length; i += 1) {
+    if (!Object.hasOwn(value, i) || !predicate(value[i])) return false
+  }
+  return true
+}
+
+function isValidIntentString(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0
+}
+
+function isValidInvalidationField(value: unknown): value is string {
+  return (
+    typeof value === "string"
+    && /^[A-Za-z][A-Za-z0-9_]*$/u.test(value)
+    && !PROTECTED_SCOPE_FIELDS.has(value.toLowerCase())
+  )
+}
+
+function normalizedPriority(priority: number | undefined): number {
+  return typeof priority === "number" && Number.isFinite(priority) ? priority : 100
+}
+
 effect function applyResponseHandlerPatch(
   evaluatorName: string,
   messageHandler: MessageHandlerResult,
@@ -192,18 +219,9 @@ effect function applyResponseHandlerPatch(
 
   if (
     scope
-    && (!Array.isArray(scope.intents)
+    && (!isDenseArrayOf(scope.intents, isValidIntentString)
       || scope.intents.length === 0
-      || scope.intents.some(
-        (intent) => typeof intent !== "string" || !intent.trim(),
-      )
-      || !Array.isArray(scope.invalidateFields)
-      || scope.invalidateFields.some(
-        (field) =>
-          typeof field !== "string"
-          || !/^[A-Za-z][A-Za-z0-9_]*$/u.test(field)
-          || PROTECTED_SCOPE_FIELDS.has(field.toLowerCase()),
-      ))
+      || !isDenseArrayOf(scope.invalidateFields, isValidInvalidationField))
   ) {
     throw new ElizaError("Invalid response-handler intent scope replacement", {
       code: "RESPONSE_HANDLER_INTENT_SCOPE_INVALID",
@@ -386,19 +404,19 @@ effect function recordEvaluatorFailure(
   if (failure instanceof Foreign && failure.cause instanceof TurnAbortedError) throw failure
   const error = thrownValue(failure)
   const { runtime } = run.args
-  try foreignSync(() => runtime.reportError("ResponseHandlerEvaluator.evaluate", error, {
+  foreignSync(() => runtime.reportError("ResponseHandlerEvaluator.evaluate", error, {
     evaluator: evaluator.name,
-  }))
+  })) catch () => undefined
   const message = formatError(error)
   run.result.errors.push({ evaluatorName: evaluator.name, error: message })
-  try foreignSync(() => runtime.logger.warn(
+  foreignSync(() => runtime.logger.warn(
     {
       src: "response-handler-evaluator",
       evaluator: evaluator.name,
       err: message,
     },
     "Response-handler evaluator failed",
-  ))
+  )) catch () => undefined
 }
 
 effect function runResponseHandlerEvaluators(args: ResponseHandlerEvaluatorsArgs): ResponseHandlerEvaluationRunResult!Foreign {
@@ -406,7 +424,7 @@ effect function runResponseHandlerEvaluators(args: ResponseHandlerEvaluatorsArgs
     ...(args.evaluators ?? []),
     ...(args.runtime.responseHandlerEvaluators ?? []),
   ].sort(
-    (a, b) => (a.priority ?? 100) - (b.priority ?? 100) || a.name.localeCompare(b.name),
+    (a, b) => normalizedPriority(a.priority) - normalizedPriority(b.priority) || a.name.localeCompare(b.name),
   )
   const result: ResponseHandlerEvaluationRunResult = {
     activeEvaluators: [],
