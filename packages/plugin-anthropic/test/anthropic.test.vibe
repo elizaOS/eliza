@@ -29,6 +29,8 @@ import {
   AnthropicVisionProvider,
   clearTokenCache,
   createAnthropicSession,
+  formatModelError,
+  isRetryableModelError,
   handleActionPlanner,
   handleImageDescription,
   handleTextLarge,
@@ -809,6 +811,23 @@ describe('Anthropic credit balance, stream errors, failover, retries, and incomp
     } finally {
       await server.close()
     }
+  })
+
+  it('keeps the retryability verdict on a formatted model error (spec/anthropic/index.md, "Provider errors classify retryability and failover without retrying credit or auth failures")', () => {
+    const unreachable = new AnthropicFailed({
+      reason: "The Anthropic endpoint could not be reached.",
+      isRetryable: true,
+    })
+    const formatted = formatModelError("TEXT_LARGE request", unreachable)
+    assert.instanceOf(formatted, AnthropicFailed)
+    assert.strictEqual(formatted instanceof AnthropicFailed ? formatted.isRetryable : undefined, true)
+    assert.strictEqual(isRetryableModelError(formatted), true)
+
+    const refused = formatModelError("TEXT_LARGE request", new AnthropicFailed({
+      reason: "The provider refused the request shape.",
+      isRetryable: false,
+    }))
+    assert.strictEqual(refused instanceof AnthropicFailed ? refused.isRetryable : undefined, false)
   })
 })
 
