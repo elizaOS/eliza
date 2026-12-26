@@ -1,0 +1,67 @@
+// spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn"
+import { assert, it } from "@effect/vitest"
+import { DM_REGISTRY_MAX_ENTRIES, DmChannelRegistry, dmChannelRecordOrder } from "../src/access.vibe"
+
+module node {
+  import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+  export function writeRegistryFile(entries: readonly unknown[]): { readonly file: string; cleanup(): void } {
+    const dir = mkdtempSync(join(tmpdir(), "discord-dm-order-"))
+    const file = join(dir, "dm-channels.json")
+    writeFileSync(file, JSON.stringify({ version: 1, entries }))
+    return { file, cleanup: () => rmSync(dir, { recursive: true, force: true }) }
+  }
+}
+import { writeRegistryFile } from node
+
+const permutations = [
+  [0, 1, 2],
+  [0, 2, 1],
+  [1, 0, 2],
+  [1, 2, 0],
+  [2, 0, 1],
+  [2, 1, 0],
+] as const
+
+it.effect("DM records sharing a lastSeenAt millisecond order by channel id, not arrival", () => effect {
+  const rec = (channelId: string, lastSeenAt: number) => ({ channelId, userId: "123456789012345678", lastSeenAt })
+  // Same millisecond, mixed snowflake lengths: numeric channel order, so the
+  // 15-digit id lists before the 18-digit ones in every arrival order.
+  const tied = [rec("999999999999999999", 1000), rec("111111111111111", 1000), rec("222222222222222222", 1000)]
+  const expected = ["111111111111111", "222222222222222222", "999999999999999999"]
+  for (const order of permutations) {
+    const arrival = order.map((index) => tied[index])
+    assert.deepStrictEqual([...arrival].sort(dmChannelRecordOrder).map((row) => row.channelId), expected)
+  }
+  // Positive controls: a newer record still lists first and beats the
+  // tie-break, a record compared with itself is equal, and a padded id is
+  // still distinct from its trimmed twin (distinct registry keys).
+  assert.isBelow(dmChannelRecordOrder(rec("999999999999999999", 2000), rec("111111111111111", 1000)), 0)
+  assert.isAbove(dmChannelRecordOrder(rec("111111111111111", 1000), rec("999999999999999999", 2000)), 0)
+  assert.strictEqual(dmChannelRecordOrder(rec("222222222222222222", 1000), rec("222222222222222222", 1000)), 0)
+  assert.isTrue(dmChannelRecordOrder(rec(" 222222222222222222", 1000), rec("222222222222222222", 1000)) !== 0)
+})
+
+it.effect("DM registry bound eviction drops the same tied record whatever the file order", () => effect {
+  const rec = (channelId: string, lastSeenAt: number) => ({ channelId, userId: "123456789012345678", lastSeenAt })
+  const tied = [rec("999999999999999999", 1000), rec("111111111111111", 1000), rec("222222222222222222", 1000)]
+  const filler = Array.from({ length: DM_REGISTRY_MAX_ENTRIES - 2 }, (_, index) =>
+    rec(String(100000000000000000 + index), 5000 + index))
+  for (const order of permutations) {
+    const arrival = order.map((index) => tied[index])
+    const tmp = try Effect.try(() => writeRegistryFile([...filler, ...arrival]))
+    const registry = new DmChannelRegistry(tmp.file)
+    // One over the bound: the tied record that lists last is evicted, the
+    // other two survive, in every file order.
+    assert.strictEqual(registry.size(), DM_REGISTRY_MAX_ENTRIES)
+    assert.isTrue(registry.get("999999999999999999") === undefined)
+    assert.isDefined(registry.get("111111111111111"))
+    assert.isDefined(registry.get("222222222222222222"))
+    assert.deepStrictEqual(
+      registry.list().filter((row) => row.lastSeenAt === 1000).map((row) => row.channelId),
+      ["111111111111111", "222222222222222222"],
+    )
+    try Effect.try(() => tmp.cleanup())
+  }
+})
