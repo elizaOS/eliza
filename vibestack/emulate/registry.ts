@@ -771,7 +771,24 @@ function parseGradleIncludedModules(root: string): string[] {
     if (!fs.existsSync(filePath)) continue;
     try {
       const text = fs.readFileSync(filePath, "utf8");
-      for (const callMatch of text.matchAll(/\binclude\s*(?:\(([^)]*)\)|([^\r\n]+))/g)) {
+      // A commented-out include declares no module; drop block and line
+      // comments (outside quotes) before scanning for include calls.
+      const uncommented = text
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .split(/\r?\n/)
+        .map((line) => {
+          let quote: string | undefined;
+          for (let i = 0; i < line.length; i += 1) {
+            const ch = line[i]!;
+            if (quote) {
+              if (ch === quote) quote = undefined;
+            } else if (ch === '"' || ch === "'") quote = ch;
+            else if (ch === "/" && line[i + 1] === "/") return line.slice(0, i);
+          }
+          return line;
+        })
+        .join("\n");
+      for (const callMatch of uncommented.matchAll(/\binclude\s*(?:\(([^)]*)\)|([^\r\n]+))/g)) {
         const argList = callMatch[1] ?? callMatch[2] ?? "";
         for (const strMatch of argList.matchAll(/["']([^"']+)["']/g)) {
           const raw = strMatch[1]!.trim().replace(/^:+/, "");
