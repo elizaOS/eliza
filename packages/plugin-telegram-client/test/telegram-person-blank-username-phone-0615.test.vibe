@@ -1,0 +1,13 @@
+// spec/telegram/chats.md
+import { assert, it } from "@effect/vitest"
+import { PersonWire } from "../src/wire.schema.vibe"
+
+it("no Telegram person is listed carrying a present username or phone of blanks", () => {
+  const person = { id: 42, firstName: "Ada" }
+  const decode = Schema.decodeUnknownOption(PersonWire)
+  assert.isTrue(Option.isNone(decode({ ...person, username: "" })))
+  assert.isTrue(Option.isNone(decode({ ...person, phone: "   " })))
+  assert.isTrue(Option.isNone(decode({ ...person, username: "\t", phone: "+15551234567" })))
+  assert.isTrue(Option.isSome(decode(person)))
+  assert.isTrue(Option.isSome(decode({ ...person, lastName: "Lovelace", username: "ada_l", phone: "+15551234567" })))
+})
