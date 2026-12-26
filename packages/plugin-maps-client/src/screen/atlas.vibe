@@ -81,13 +81,21 @@ function keyOf(spot: Spot): string {
 
 function mergeSpot(prior: Spot | undefined, next: Spot): Spot {
   if (prior === undefined) return next
+  const detail = (fresh: string | undefined, known: string | undefined): string | undefined =>
+    fresh !== undefined && fresh.trim() !== "" ? fresh : known !== undefined && known.trim() !== "" ? known : undefined
+  const address = detail(next.address, prior.address)
+  const phone = detail(next.phone, prior.phone)
+  const website = detail(next.website, prior.website)
+  const hours = detail(next.hours, prior.hours)
+  const { address: _priorAddress, phone: _priorPhone, website: _priorWebsite, hours: _priorHours, ...priorRest } = prior
+  const { address: _nextAddress, phone: _nextPhone, website: _nextWebsite, hours: _nextHours, ...nextRest } = next
   return {
-    ...prior,
-    ...next,
-    ...(next.address !== undefined ? { address: next.address } : prior.address !== undefined ? { address: prior.address } : {}),
-    ...(next.phone !== undefined ? { phone: next.phone } : prior.phone !== undefined ? { phone: prior.phone } : {}),
-    ...(next.website !== undefined ? { website: next.website } : prior.website !== undefined ? { website: prior.website } : {}),
-    ...(next.hours !== undefined ? { hours: next.hours } : prior.hours !== undefined ? { hours: prior.hours } : {}),
+    ...priorRest,
+    ...nextRest,
+    ...(address !== undefined ? { address } : {}),
+    ...(phone !== undefined ? { phone } : {}),
+    ...(website !== undefined ? { website } : {}),
+    ...(hours !== undefined ? { hours } : {}),
   }
 }
 
