@@ -130,8 +130,19 @@ export effect function receiveGatewayEvent(input: unknown) {
   }
 }
 
+function withoutDuplicateGateways<A extends { readonly stableId: string }>(
+  result: { readonly gateways: readonly A[]; readonly status: string },
+) {
+  return {
+    ...result,
+    gateways: result.gateways.filter((gateway, index) =>
+      result.gateways.findIndex((other) => other.stableId === gateway.stableId) === index),
+  }
+}
+
 export effect function discoverGateways(options?: GatewayDiscoveryOptions, port: GatewayPlugin = Gateway) {
-  return try nativeReply("Gateway", "startDiscovery", DiscoveryResultSchema, () => port.startDiscovery(options))
+  const result = try nativeReply("Gateway", "startDiscovery", DiscoveryResultSchema, () => port.startDiscovery(options))
+  return withoutDuplicateGateways(result)
 }
 
 export effect function stopGatewayDiscovery(port: GatewayPlugin = Gateway) {
@@ -139,7 +150,8 @@ export effect function stopGatewayDiscovery(port: GatewayPlugin = Gateway) {
 }
 
 export effect function listDiscoveredGateways(port: GatewayPlugin = Gateway) {
-  return try nativeReply("Gateway", "getDiscoveredGateways", DiscoveryResultSchema, () => port.getDiscoveredGateways())
+  const result = try nativeReply("Gateway", "getDiscoveredGateways", DiscoveryResultSchema, () => port.getDiscoveredGateways())
+  return withoutDuplicateGateways(result)
 }
 
 export effect function observeGatewayEvents(
