@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { sanitizeUploadFileName } from "../src/account/media-validation.vibe"
+
+it("an upload name is refused when Windows reserves it or strips it to another name", () => {
+  assert.strictEqual(sanitizeUploadFileName("CON.txt"), undefined)
+  assert.strictEqual(sanitizeUploadFileName("com1.log"), undefined)
+  assert.strictEqual(sanitizeUploadFileName("report."), undefined)
+  assert.strictEqual(sanitizeUploadFileName("console.txt"), "console.txt")
+  assert.strictEqual(sanitizeUploadFileName("report.txt"), "report.txt")
+})
