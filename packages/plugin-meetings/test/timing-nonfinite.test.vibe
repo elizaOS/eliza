@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { delayMs, scheduleOnce, schedulePeriodic } from "../src/timing.vibe"
+
+it("No meeting timer waits on a delay that is not a number", async () => {
+  await delayMs(Number.NaN)
+  let calls = 0
+  scheduleOnce(Number.POSITIVE_INFINITY, () => { calls += 1 })
+  const periodic = schedulePeriodic(Number.NaN, () => { calls += 1 })
+  await delayMs(5)
+  periodic.cancel()
+  assert.strictEqual(calls, 0)
+})
