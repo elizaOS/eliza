@@ -1,0 +1,56 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+
+const INVISIBLE = /[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0]/gu
+export const ENVIRONMENT_VALUES = ["development", "test", "staging", "production"] as const
+export type EnvironmentValue = (typeof ENVIRONMENT_VALUES)[number]
+const ALIASES: Readonly<Record<string, EnvironmentValue>> = {
+  development: "development", dev: "development", develop: "development",
+  local: "development", localhost: "development",
+  "development environment": "development", "dev environment": "development",
+  test: "test", testing: "test", tests: "test",
+  "test environment": "test", "testing environment": "test",
+  staging: "staging", stage: "staging", stg: "staging",
+  preprod: "staging", "pre prod": "staging", preproduction: "staging",
+  "pre production": "staging",
+  "staging environment": "staging", "stage environment": "staging",
+  production: "production", prod: "production",
+  "production environment": "production", "prod environment": "production",
+}
+function cleaned(value: string): string {
+  return value
+    .normalize("NFKC")
+    .replace(INVISIBLE, "")
+    .replace(/[’‘]/gu, "'")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .replace(/^(['"])(.*)\1$/u, "$2")
+    .trim()
+    .replace(/[,;.!]$/u, "")
+    .trim()
+    .toLowerCase()
+    .replace(/['.]/gu, "")
+    .replace(/[-_/]+/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .replace(/^(?:node env|environment|env)[:\s]+/u, "")
+    .trim()
+}
+function own<T>(table: Readonly<Record<string, T>>, key: string): T | undefined {
+  return Object.hasOwn(table, key) ? table[key] : undefined
+}
+export function parseEnvironmentValue(
+  value: unknown,
+): EnvironmentValue | undefined {
+  if (typeof value !== "string") return undefined
+  const key = cleaned(value)
+  let name = own(ALIASES, key)
+  if (name === undefined && key.endsWith(" env")) {
+    name = own(ALIASES, key.slice(0, -" env".length))
+  }
+  return name
+}
+export function normalizeEnvironmentValue(
+  value: unknown,
+): EnvironmentValue | undefined {
+  return parseEnvironmentValue(value)
+}

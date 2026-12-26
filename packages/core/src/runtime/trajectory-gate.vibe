@@ -1,6 +1,7 @@
 // spec/core/trajectories.md, "Trajectory persistence follows the existing precedence order"
 import { trajectoryEnabled, type LoggingChoice } from "../../gen/core__trajectories.effect.vibe"
 import { processEnv } from "../utils/environment.vibe"
+import { parseEnvironmentValue } from "../utils/environment-name.vibe"
 
 const TRUTHY = new Set(["1", "true", "yes", "on"])
 
@@ -38,8 +39,9 @@ export function resolveTrajectoryGate(
   const explicit = hardDisabled ? "Unspecified" : loggingChoice(env.ELIZA_TRAJECTORY_LOGGING)
   const protectedProfile = !hardDisabled && explicit === "Unspecified"
     && (env.ELIZA_PROTECTED_PROFILE ?? "").trim() !== ""
-  const testProfile = env.NODE_ENV === "test"
-  const productionProfile = env.NODE_ENV === "production"
+  const environment = parseEnvironmentValue(env.NODE_ENV)
+  const testProfile = environment === "test"
+  const productionProfile = environment === "production"
   return {
     enabled: trajectoryEnabled(hardDisabled, explicit, protectedProfile, testProfile, productionProfile),
     reason: decisionReason(hardDisabled, explicit, protectedProfile, testProfile, productionProfile),
