@@ -4,6 +4,7 @@ module browser {
   export function webAddress(value: string): boolean {
     const url = URL.parse(value)
     return url !== null && (url.protocol === "https:" || url.protocol === "http:") && url.username === "" && url.password === "" && value.length <= 2048
+      && value === value.trim() && !/[\t\r\n]/.test(value) && !/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*@/i.test(value)
   }
 }
 import { webAddress } from browser
@@ -152,11 +153,16 @@ export effect function coordinate(value: unknown): Coordinate!MapsFailure {
 
 function categoriesOf(labels: readonly unknown[]): string[] {
   const kept: string[] = []
+  const seen = new Set<string>()
   for (const item of labels) {
     if (kept.length >= placeCategoryLimit) break
     if (typeof item !== "string") continue
     const label = item.trim()
-    if (boundedText(label, 80) && !kept.includes(label)) kept.push(label)
+    const key = label.normalize("NFKC").toLowerCase().replace(/\s+/gu, " ")
+    if (boundedText(label, 80) && !seen.has(key)) {
+      seen.add(key)
+      kept.push(label)
+    }
   }
   return kept
 }
