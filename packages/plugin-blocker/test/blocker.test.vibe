@@ -87,7 +87,8 @@ it.effect('A website block lowercases its domains and never reads the installed 
     const block = try enableFocus({ ownerId: owner("owner-1"), blockKind: "WebsiteBlock", targets: [" https://Social.Example./path?q=1 ", "social.example"], deadline: 30 * 60_000 })
     const relative = try enableFocus({ ownerId: owner("owner-2"), blockKind: "WebsiteBlock", targets: ["//Video.Example/watch?v=1"], deadline: 30 * 60_000 })
     const bareScheme = try enableFocus({ ownerId: owner("owner-3"), blockKind: "WebsiteBlock", targets: ["https:News.Example/story"], deadline: 30 * 60_000 })
-    try equal({ phase: block.phase, targets: block.targets, relativeTargets: relative.targets, bareSchemeTargets: bareScheme.targets, asked }, { phase: "Blocking", targets: ["social.example"], relativeTargets: ["video.example"], bareSchemeTargets: ["news.example"], asked: ["apply:social.example", "apply:video.example", "apply:news.example"] })
+    const spelled = try enableFocus({ ownerId: owner("owner-5"), blockKind: "WebsiteBlock", targets: ["https://Spelled.Example:/path", "spel\tled.example", "spel\nled.example", "spelled.example"], deadline: 30 * 60_000 })
+    try equal({ phase: block.phase, targets: block.targets, relativeTargets: relative.targets, bareSchemeTargets: bareScheme.targets, spelledTargets: spelled.targets, asked }, { phase: "Blocking", targets: ["social.example"], relativeTargets: ["video.example"], bareSchemeTargets: ["news.example"], spelledTargets: ["spelled.example"], asked: ["apply:social.example", "apply:video.example", "apply:news.example", "apply:spelled.example"] })
   }
 })
 
