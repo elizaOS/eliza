@@ -232,7 +232,7 @@ export effect function dispatchDiscordInteraction(
   }, From.gateway) catch () => undefined
   if (admitted === undefined) {
     const denial = dmAccess?.replyMessage ?? "Not authorized to run commands here."
-    tryPromise(() => chat.reply({ content: truncateWellFormed(denial, MAX_MESSAGE_LENGTH), ephemeral: true })) catch () => undefined
+    tryPromise(() => chat.reply({ content: truncateWellFormed(denial, MAX_MESSAGE_LENGTH), ephemeral: true, allowedMentions: { parse: [] } })) catch () => undefined
     return
   }
   const opts: Record<string, string | number | boolean | undefined> = {}
@@ -252,9 +252,9 @@ export effect function dispatchDiscordInteraction(
     options: opts,
     reply: async (text, ephemeral) => {
       if (chat.replied || chat.deferred) {
-        await chat.followUp({ content: truncateWellFormed(text, MAX_MESSAGE_LENGTH), ephemeral: ephemeral === true })
+        await chat.followUp({ content: truncateWellFormed(text, MAX_MESSAGE_LENGTH), ephemeral: ephemeral === true, allowedMentions: { parse: [] } })
       } else {
-        await chat.reply({ content: truncateWellFormed(text, MAX_MESSAGE_LENGTH), ephemeral: ephemeral === true })
+        await chat.reply({ content: truncateWellFormed(text, MAX_MESSAGE_LENGTH), ephemeral: ephemeral === true, allowedMentions: { parse: [] } })
       }
     },
   })) catch () => undefined
