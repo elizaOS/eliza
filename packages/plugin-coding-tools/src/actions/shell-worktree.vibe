@@ -75,6 +75,11 @@ const DEFAULT_TIMEOUT_MS = 120_000
 type ShellRequest<V extends Exclude<ShellToolInput, string>["tag"]> = Omit<Extract<ShellToolInput, { readonly tag: V }>, "tag">
 type Confirmation = Pick<ShellRequest<"Run">, "confirm" | "confirmation_challenge">
 
+export function boundedShellTimeoutMs(requested: number | undefined, fallback: number): number {
+  const value = requested !== undefined && Number.isFinite(requested) ? Math.floor(requested) : fallback
+  return Math.min(Math.max(value, TIMEOUT_MIN_MS), TIMEOUT_MAX_MS)
+}
+
 function resolveShellTimeout(runtime: IAgentRuntime, requested: number | undefined): { readonly ok: true; readonly ms: number } | { readonly ok: false; readonly message: string } {
   const configuredRaw = runtime.getSetting("CODING_TOOLS_SHELL_TIMEOUT_MS")
   let fallback = DEFAULT_TIMEOUT_MS
@@ -85,8 +90,7 @@ function resolveShellTimeout(runtime: IAgentRuntime, requested: number | undefin
     }
     fallback = parsed
   }
-  const value = requested === undefined ? fallback : Math.floor(requested)
-  return { ok: true, ms: Math.min(Math.max(value, TIMEOUT_MIN_MS), TIMEOUT_MAX_MS) }
+  return { ok: true, ms: boundedShellTimeoutMs(requested, fallback) }
 }
 
 function conversationIdOf(message: Memory): string | undefined {
