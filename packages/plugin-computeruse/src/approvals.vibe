@@ -91,6 +91,29 @@ interface PendingEntry {
   readonly onAbort?: () => void
 }
 
+// Deep-copies the JSON-shaped parameter values (arrays, plain objects) plus
+// Date and Uint8Array. Other non-plain values (class instances) are shared
+// by reference: approval parameters are command arguments, and cloning an
+// arbitrary instance would break its identity/methods.
+function copyApprovalValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(copyApprovalValue)
+  if (value instanceof Date) return new Date(value.getTime())
+  if (value instanceof Uint8Array) return new Uint8Array(value)
+  if (value !== null && typeof value === "object") {
+    const prototype: unknown = Object.getPrototypeOf(value)
+    if (prototype === Object.prototype || prototype === null) {
+      return Object.fromEntries(
+        Object.entries(value as Record<string, unknown>).map(([key, entry]) => [key, copyApprovalValue(entry)]),
+      )
+    }
+  }
+  return value
+}
+
+function copyApprovalParameters(parameters: Record<string, unknown>): Record<string, unknown> {
+  return copyApprovalValue(parameters) as Record<string, unknown>
+}
+
 export type ApprovalListener = (snapshot: ApprovalSnapshot) => void
 
 export class ComputerUseApprovalManager {
@@ -242,7 +265,7 @@ export class ComputerUseApprovalManager {
       numericId: assignedNumericId,
       id,
       command,
-      parameters,
+      parameters: copyApprovalParameters(parameters),
       requestedAt,
       resolve: deferred.resolve,
       ...(signal ? { signal, onAbort: cancel } : {}),
@@ -291,7 +314,7 @@ export class ComputerUseApprovalManager {
     const pendingApprovals: PendingApproval[] = [...this.pending.values()].map((entry) => ({
       id: entry.id,
       command: entry.command,
-      parameters: entry.parameters,
+      parameters: copyApprovalParameters(entry.parameters),
       requestedAt: entry.requestedAt,
     }))
     return {
