@@ -89,7 +89,11 @@ export effect function importClockSnapshot(text: string, at: Moment) {
   if (snapshot === undefined) throw new ClockImportUnreadable({ reason: "The Clock snapshot is not a valid Clock records snapshot." })
   const alarms = present(snapshot.alarms, readAlarm).slice(0, maxAlarms).map((row, index) => importAlarm(row, index + 1, at))
   const timers = present(snapshot.timers, readTimer).slice(0, maxTimers).map((row, index) => importTimer(row, index + 1, at))
-  const cities = [...new Set(present(snapshot.world, readCity).flatMap((row) => cityForZone(row.timeZone, row.city)?.id ?? []))].slice(0, maxCities)
+  const foldCity = (name: string) => name.normalize("NFD").replace(/\p{Diacritic}/gu, "").trim().toLowerCase()
+  const cities = [...new Set(present(snapshot.world, readCity).flatMap((row) => {
+    const found = cityForZone(row.timeZone, row.city)
+    return found !== undefined && found.timeZone === row.timeZone && foldCity(found.city) === foldCity(row.city) ? [found.id] : []
+  }))].slice(0, maxCities)
   return {
     alarms: decodeAlarms({ ...noAlarms, issued: alarms.length, items: alarms }) catch () => noAlarms,
     timers: decodeTimers({ issued: timers.length, items: timers }) catch () => noTimers,
