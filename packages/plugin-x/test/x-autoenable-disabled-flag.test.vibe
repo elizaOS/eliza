@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import { shouldEnableX } from "../src/capabilities.vibe"
+
+const withConnectors = (connectors: Record<string, unknown>) =>
+  shouldEnableX({ config: { connectors } } as never)
+
+it.effect("a connector whose enabled flag says off does not auto-enable X", () =>
+  effect {
+    assert.strictEqual(withConnectors({ x: { enabled: "false" } }), false)
+    assert.strictEqual(withConnectors({ x: { enabled: " off " } }), false)
+    assert.strictEqual(withConnectors({ x: { enabled: 0 } }), false)
+    assert.strictEqual(withConnectors({ x: { enabled: false } }), false)
+    assert.strictEqual(withConnectors({ x: { enabled: true } }), true)
+    assert.strictEqual(withConnectors({ x: { enabled: "true" } }), true)
+    assert.strictEqual(withConnectors({ x: {} }), true)
+    assert.strictEqual(withConnectors({ x: { enabled: "false" }, twitter: {} }), true)
+  })
