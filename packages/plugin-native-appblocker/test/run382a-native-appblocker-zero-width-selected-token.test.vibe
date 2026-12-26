@@ -1,0 +1,30 @@
+import { assert, describe, it } from "@effect/vitest"
+import { applyAppBlock } from "../src/index.vibe"
+
+describe("applyAppBlock zero-width selected token", () => {
+  it.effect("blocks each selected app once under the token its zero-width characters hide", effect () => {
+    const blocked: string[][] = []
+    const port = {
+      getStatus: async () => ({
+        available: true, active: false, status: "inactive", platform: "ios",
+        engine: "family-controls",
+        capabilities: {
+          canSelectApps: true, canBlockApps: true, canScheduleTimedBlocks: true,
+          canUnblockEarly: true, requiresFamilyControls: true,
+          requiresUsageAccess: false, requiresOverlay: false,
+        },
+        blockedCount: 0, blockedPackageNames: [], endsAt: null,
+        permissionStatus: "granted", canRequest: false, canOpenSettings: false, settingsTarget: null,
+      }),
+      blockApps: async (options: { appTokens?: string[] }) => {
+        blocked.push(options.appTokens ?? [])
+        return { success: true, endsAt: null, blockedCount: 1 }
+      },
+    }
+    try applyAppBlock(
+      { appTokens: ["tok\u200b-1\u2066\u2069\u206a\ufe0f", "tok-1"] } as never,
+      port as never,
+    )
+    try Effect.try(() => assert.deepStrictEqual(blocked, [["tok-1"]]))
+  })
+})
