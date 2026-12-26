@@ -1,0 +1,22 @@
+// spec/trajectoryLogger/index.md, "Captured trajectories flow through bounded active and completed buffers"
+import { assert, it } from "@effect/vitest"
+import { TrajectoryLoggerService } from "../src/index.vibe"
+
+it.effect(`Keep a trajectory reward finite when rewards accumulate past the number range (spec/trajectoryLogger/index.md, "Captured trajectories flow through bounded active and completed buffers")`, effect () => {
+  const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
+  const runId = service.startTrajectory("agent-1", { trajectoryId: "turn-overflow" })
+  const stepId = service.startStep(runId)
+  service.applyReward(runId, 1e308)
+  service.applyReward(runId, 1e308)
+  service.completeStep(runId, stepId, { actionName: "TODO", success: true }, 1e308)
+  try tryPromise(() => service.endTrajectory(runId, "completed"))
+  service.applyReward(runId, 1e308)
+  const negativeId = service.startTrajectory("agent-1", { trajectoryId: "turn-negative" })
+  service.applyReward(negativeId, -1e308)
+  service.applyReward(negativeId, -1e308)
+  try Effect.try(() => {
+    assert.strictEqual(service.getTrajectory(runId)?.reward, 1e308)
+    assert.strictEqual(service.listSummaries().find((row) => row.id === runId)?.totalReward, 1e308)
+    assert.strictEqual(service.getTrajectory(negativeId)?.reward, -1e308)
+  })
+})
