@@ -749,6 +749,18 @@ it.effect('Bind a credential clipboard lease to its admitting backend, preserve 
   const scopedPort = makePort(0, "/usr/bin/pbcopy")
   const scopedSecretDuring = try Effect.scoped(withScopedClipboardLease([scopedPort], "scoped-secret", (held) => held.activeSecret()))
 
+  const p0RawStep = makePort(0, "/usr/bin/pbcopy")
+  const leaseRawStep = try makeClipboardLease([p0RawStep])
+  try leaseRawStep.admit("raw-step-secret")
+  const finishedRawStep = try leaseRawStep.step({ type: "finishLease" })
+  const secretAfterRawStep = try leaseRawStep.activeSecret()
+
+  const p0RawReceive = makePort(0, "/usr/bin/pbcopy")
+  const leaseRawReceive = try makeClipboardLease([p0RawReceive])
+  try leaseRawReceive.admit("raw-receive-secret")
+  const finishedRawReceive = try leaseRawReceive.receive({ type: "finishLease" })
+  const secretAfterRawReceive = try leaseRawReceive.activeSecret()
+
   try Effect.try(() => {
     assert.strictEqual(admitted?.bound, 0)
     assert.strictEqual(switched?.current, 1)
@@ -765,6 +777,14 @@ it.effect('Bind a credential clipboard lease to its admitting backend, preserve 
     assert.strictEqual(p1Missing.value, "initial-other")
     assert.strictEqual(scopedSecretDuring, "scoped-secret")
     assert.strictEqual(scopedPort.value, "")
+    assert.strictEqual(finishedRawStep?.phase, "LeaseFinished")
+    assert.strictEqual(p0RawStep.value, "")
+    assert.strictEqual(p0RawStep.clears, 1)
+    assert.isUndefined(secretAfterRawStep)
+    assert.strictEqual(finishedRawReceive?.phase, "LeaseFinished")
+    assert.strictEqual(p0RawReceive.value, "")
+    assert.strictEqual(p0RawReceive.clears, 1)
+    assert.isUndefined(secretAfterRawReceive)
   })
 })
 
