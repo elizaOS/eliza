@@ -692,6 +692,9 @@ function walletOperations(
       : terms.backend === "RemoteSigner" && host.remoteSigner !== undefined
         ? { venueId: "remote-signer", observedAt: now, maximumFee: (try reach(() => host.remoteSigner!.quote(intent, terms))).maximumFee, simulationOk: true }
         : { venueId: "chain", observedAt: now, maximumFee: net.feeCap, simulationOk: true }
+    if (!operationPolicyAllows(net, terms, { maximumFee: venueQuoted.maximumFee })) {
+      throw new WalletRefused({ reason: "The recipient or the network fee is outside this wallet's limits." })
+    }
     const marketQuote = { quotedIntent: intent, venueId: venueQuoted.venueId, observedAt: venueQuoted.observedAt }
     const quoteUntil = terms.quoteExpiresAt ?? (now + reviewTtlMs)
     const prepared = try prepareWalletOperationRun(intent, marketQuote, quoteUntil, now)

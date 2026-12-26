@@ -1083,12 +1083,13 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
     let preflightAllowed = false
     let remoteSignCalls = 0
     let allowedRecipientsSetting = ""
+    let remoteMaximumFee = "100000000000000"
     const remoteHash = `0x${"b".repeat(64)}`
     const remoteSigner: RemoteSignerBackend = {
       backend: "RemoteSigner",
       account: () => Promise.resolve(evmAddress),
       preflight: () => Promise.resolve(preflightAllowed ? { allowed: true } : { allowed: false, reason: "policy-denied" }),
-      quote: () => Promise.resolve({ maximumFee: "100000000000000" }),
+      quote: () => Promise.resolve({ maximumFee: remoteMaximumFee }),
       sign: () => {
         remoteSignCalls += 1
         return Promise.resolve({ operationRef: remoteHash, broadcast: () => Promise.resolve() })
@@ -1153,6 +1154,18 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
       family: "evm", chainId: "31337", backend: "RemoteSigner", operation: "TokenSwap", intentMode: "WalletExecution",
       account: evmAddress, recipient: chain.recipient, asset: "native", atomicUnits: "100000000000000",
     })
+    allowedRecipientsSetting = "0x000000000000000000000000000000000000dEaD"
+    const previewDisallowedRecipient = try Effect.flip(wallet.previewOperation({
+      family: "EvmWallet", chainId: "31337", backend: "RemoteSigner", operation: "TokenSwap", intentMode: "WalletSimulation",
+      account: evmAddress, recipient: chain.recipient, asset: "native", atomicUnits: "100000000000000", slippageBps: 50,
+    }))
+    allowedRecipientsSetting = ""
+    remoteMaximumFee = "30000000000000000"
+    const previewOverFeeCap = try Effect.flip(wallet.previewOperation({
+      family: "EvmWallet", chainId: "31337", backend: "RemoteSigner", operation: "TokenSwap", intentMode: "WalletSimulation",
+      account: evmAddress, recipient: chain.recipient, asset: "native", atomicUnits: "100000000000000", slippageBps: 50,
+    }))
+    remoteMaximumFee = "100000000000000"
     const remoteReviewDenied = try wallet.openOperationReview({
       family: "EvmWallet", chainId: "31337", backend: "RemoteSigner", operation: "GovernanceWrite", intentMode: "WalletExecution",
       account: evmAddress, recipient: chain.recipient, asset: "native", atomicUnits: "100000000000000", governanceCalldata: "0xdeadbeef",
@@ -1196,6 +1209,7 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
       secondOverDaily: secondOverDaily.status,
       auto: [freshAutoAllowed, staleAutoRefused],
       swapSim: [swapSim.run.phase, swapSim.requiresReview],
+      previewPolicy: [previewDisallowedRecipient._tag, previewOverFeeCap._tag],
       previewRoute: [previewRoute.status, previewRoute.body.operation, previewRoute.body.requiresReview, previewRoute.body.simulationOk, badPreviewRoute.status],
       remoteDenied: deniedDecision._tag,
       remoteDisallowedReview: remoteDisallowedReview._tag,
@@ -1212,6 +1226,7 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
       secondOverDaily: 409,
       auto: [true, false],
       swapSim: ["WalletPreview", false],
+      previewPolicy: ["WalletRefused", "WalletRefused"],
       previewRoute: [200, "TokenSwap", false, true, 400],
       remoteDenied: "WalletRefused",
       remoteDisallowedReview: "WalletRefused",
