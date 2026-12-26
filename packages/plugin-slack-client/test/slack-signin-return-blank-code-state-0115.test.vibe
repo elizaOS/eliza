@@ -1,0 +1,13 @@
+// spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"
+import { assert, it } from "@effect/vitest"
+import { SlackSignInReturnWire } from "../src/wire.schema.vibe"
+
+it("no Slack sign-in return is accepted carrying a blank code or state", () => {
+  const returned = { code: "1234.5678.abcdef", state: "abc" }
+  const decode = Schema.decodeUnknownOption(SlackSignInReturnWire)
+  assert.isTrue(Option.isNone(decode({ ...returned, code: "" })))
+  assert.isTrue(Option.isNone(decode({ ...returned, code: "   " })))
+  assert.isTrue(Option.isNone(decode({ ...returned, state: "" })))
+  assert.isTrue(Option.isNone(decode({ ...returned, state: "\t" })))
+  assert.isTrue(Option.isSome(decode(returned)))
+})
