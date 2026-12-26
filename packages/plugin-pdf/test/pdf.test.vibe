@@ -6,6 +6,7 @@ import { PdfExtractionFailed, PdfReadSession, PdfService, plugin, type PdfReadPa
 module node {
   interface PdfFixtureSpec {
     readonly pages: readonly (readonly string[])[]
+    readonly image?: boolean
     readonly metadata?: {
       readonly title?: string
       readonly author?: string
@@ -45,21 +46,31 @@ module node {
       const pageObjNum = firstPageObj + i * 2
       const contentObjNum = pageObjNum + 1
       const lines = spec.pages[i] ?? []
-      const commands = lines.length === 0
-        ? ""
-        : [
-            "BT",
-            "/F1 12 Tf",
-            "72 720 Td",
-            ...lines.flatMap((line, index) => (index === 0 ? [`(${escapePdfString(line)}) Tj`] : ["0 -16 Td", `(${escapePdfString(line)}) Tj`])),
-            "ET",
-          ].join("\n")
+      const imageObjNum = firstPageObj + pageCount * 2
+      const commands = [
+        ...(spec.image === true && i === 0 ? ["q 100 0 0 100 72 600 cm /Im1 Do Q"] : []),
+        ...(lines.length === 0
+          ? []
+          : [
+              "BT",
+              "/F1 12 Tf",
+              "72 720 Td",
+              ...lines.flatMap((line, index) => (index === 0 ? [`(${escapePdfString(line)}) Tj`] : ["0 -16 Td", `(${escapePdfString(line)}) Tj`])),
+              "ET",
+            ]),
+      ].join("\n")
       const streamLength = Buffer.byteLength(commands, "utf8")
       objects.push(
-        `${pageObjNum} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${contentObjNum} 0 R >>\nendobj\n`,
+        `${pageObjNum} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >>${spec.image === true && i === 0 ? ` /XObject << /Im1 ${imageObjNum} 0 R >>` : ""} >> /Contents ${contentObjNum} 0 R >>\nendobj\n`,
       )
       objects.push(
         `${contentObjNum} 0 obj\n<< /Length ${streamLength} >>\nstream\n${commands}\nendstream\nendobj\n`,
+      )
+    }
+
+    if (spec.image === true) {
+      objects.push(
+        `${firstPageObj + pageCount * 2} 0 obj\n<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Length 3 >>\nstream\n\u0000\u0000\u0000\nendstream\nendobj\n`,
       )
     }
 
@@ -263,6 +274,28 @@ describe('Extract a complete document while active (spec/pdf/index.md, "Story: E
       await cancelSession.dispose()
       await failSession.dispose()
       await authFailSession.dispose()
+      await service.stop()
+      await runtime.stop()
+    }
+  })
+
+  it('refuses a blank-page answer for a page that paints an image even when OCR finds no text (spec/pdf/index.md, "Complete extraction visits every selected page in order")', async () => {
+    const pdf = buildMinimalPdf({ pages: [[]], image: true })
+    const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+    runtime.registerDatabaseAdapter({ createLogs: async () => undefined } as never)
+    runtime.registerModel(
+      ModelType.IMAGE_DESCRIPTION,
+      async () => ({ title: "Blank", description: "[BLANK PAGE]" }),
+      "pdf-blank-image-test",
+    )
+    const service = await PdfService.start(runtime)
+    try {
+      const refused = await service
+        .extractCompleteDocument(pdf, { renderScale: 1, ocrPage: async () => "  " })
+        .catch((err: unknown) => err)
+      assert.ok(refused instanceof PdfExtractionFailed)
+      assert.strictEqual(refused.reason, "PDF page visual transcription lacked matching evidence.")
+    } finally {
       await service.stop()
       await runtime.stop()
     }

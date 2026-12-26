@@ -195,7 +195,7 @@ effect function extractPdfOnMachine(runtime: IAgentRuntime, bytes: Uint8Array, o
           })
           try ensureCurrent(options)
           visionText = observation.description.trim()
-          if (visionText === "" || (visionText === "[BLANK PAGE]" && (nativeText.trim() !== "" || ocrText !== null || (operations.fnArray.length > 0 && ocrPage === undefined)))) {
+          if (visionText === "" || (visionText === "[BLANK PAGE]" && (nativeText.trim() !== "" || ocrText !== null || hasVisualContent || (operations.fnArray.length > 0 && ocrPage === undefined)))) {
             throw new PdfExtractionFailed({ reason: "PDF page visual transcription lacked matching evidence." })
           }
           method = visionText === "[BLANK PAGE]" ? "blank" : nativeText.trim() === "" ? "vision" : "native+vision"
