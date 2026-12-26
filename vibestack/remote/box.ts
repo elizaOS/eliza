@@ -955,7 +955,22 @@ const PAGE = (() => {
 })();
 
 /** `cpu`: clock ticks the process and its reaped children used. */
-interface ProcessInfo { readonly ppid: number; readonly pgrp: number; readonly sid: number; readonly rss: number; readonly cpu: number }
+export interface ProcessInfo { readonly ppid: number; readonly pgrp: number; readonly sid: number; readonly rss: number; readonly cpu: number }
+
+/** A `/proc/<pid>/stat` line's process, or null where the line does not report one whole: a truncated or corrupt read names no session to kill or count. */
+export function processInfoOf(stat: string, page: number): ProcessInfo | null {
+  const close = stat.lastIndexOf(")");
+  if (close < 0) return null;
+  const fields = stat.slice(close + 2).split(" ");
+  if (fields.length < 22) return null;
+  const ints = [1, 2, 3, 11, 12, 13, 14, 21].map((i) => (/^-?\d+$/.test(fields[i]!) ? Number(fields[i]) : NaN));
+  if (!ints.every((value) => Number.isSafeInteger(value))) return null;
+  const [ppid, pgrp, sid, utime, stime, cutime, cstime, rssPages] = ints as [number, number, number, number, number, number, number, number];
+  const cpu = utime + stime + cutime + cstime;
+  const rss = rssPages * page;
+  if (ppid < 0 || pgrp < 0 || sid < 0 || rssPages < 0 || !Number.isSafeInteger(cpu) || !Number.isSafeInteger(rss)) return null;
+  return { ppid, pgrp, sid, rss, cpu };
+}
 
 /** Every process by pid. */
 function processes(): Map<number, ProcessInfo> {
@@ -965,10 +980,8 @@ function processes(): Map<number, ProcessInfo> {
   for (const name of names) {
     if (!/^\d+$/.test(name)) continue;
     try {
-      const stat = fs.readFileSync(`/proc/${name}/stat`, "utf8");
-      const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-      const cpu = Number(fields[11]) + Number(fields[12]) + Number(fields[13]) + Number(fields[14]);
-      out.set(Number(name), { ppid: Number(fields[1]), pgrp: Number(fields[2]), sid: Number(fields[3]), rss: Number(fields[21]) * PAGE, cpu });
+      const info = processInfoOf(fs.readFileSync(`/proc/${name}/stat`, "utf8"), PAGE);
+      if (info) out.set(Number(name), info);
     } catch { /* exited */ }
   }
   return out;
