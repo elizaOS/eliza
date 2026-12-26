@@ -306,6 +306,7 @@ export function isValidSnowflake(value: unknown): value is string {
 }
 
 export function normalizeSnowflake(value: unknown): string | undefined {
+  if (typeof value === "number" && !Number.isSafeInteger(value)) return undefined
   if (typeof value !== "string" && typeof value !== "number") return undefined
   const trimmed = String(value).trim()
   return SNOWFLAKE_RE.test(trimmed) ? trimmed : undefined
@@ -327,25 +328,23 @@ export function parseBoolSetting(value: unknown, fallback: boolean): boolean {
 }
 
 export function parseIntSetting(value: unknown, fallback: number, min: number, max: number): number {
-  const num = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value.trim()) : NaN
-  if (!Number.isFinite(num)) return fallback
-  const rounded = Math.trunc(num)
-  return Math.max(min, Math.min(max, rounded))
+  const text = typeof value === "string" ? value.trim() : ""
+  const num = typeof value === "number" ? value : /^[+-]?\d+$/.test(text) ? Number(text) : NaN
+  const bounded = (candidate: number) => {
+    const rounded = Math.trunc(candidate)
+    const low = Number.isFinite(min) ? Math.max(min, rounded) : rounded
+    return Number.isFinite(max) ? Math.min(max, low) : low
+  }
+  return Number.isFinite(num) ? bounded(num) : Number.isFinite(fallback) ? bounded(fallback) : fallback
 }
 
 export function parseStringListSetting(value: unknown): string[] {
-  if (Array.isArray(value)) {
-    return value
-      .map((entry) => (typeof entry === "string" || typeof entry === "number" ? String(entry).trim() : ""))
-      .filter((entry) => entry.length > 0)
-  }
-  if (typeof value === "string") {
-    return value
-      .split(",")
-      .map((entry) => entry.trim())
-      .filter((entry) => entry.length > 0)
-  }
-  return []
+  const entries = Array.isArray(value)
+    ? value.map((entry) => (typeof entry === "string" || typeof entry === "number" ? String(entry).trim() : ""))
+    : typeof value === "string"
+      ? value.split(",").map((entry) => entry.trim())
+      : []
+  return [...new Set(entries.filter((entry) => entry.length > 0))]
 }
 
 export function lookupRuntimeServices(runtime: IAgentRuntime, name: string): readonly Service[] {
