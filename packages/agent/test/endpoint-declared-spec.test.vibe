@@ -1,0 +1,31 @@
+// spec/agent/access/routes.md, "Story: Admit only the routes a product lists"
+import { assert, it } from "@effect/vitest"
+import { localRead, type EndpointInstance } from "../src/kinds/endpoint.vibe"
+
+const declared: EndpointInstance[] = [
+  { method: "Get", path: "/api/status", does: "status", as: "", machine: { spec: "spec/agent/status.md" } },
+]
+const input = {
+  parameters: new Map<string, string>(),
+  query: new Map<string, string>(),
+  headers: new Map<string, string>(),
+  body: undefined,
+  signal: new AbortController().signal,
+}
+
+it("serves a declared endpoint only under the machine spec its declaration names", async () => {
+  let reads = 0
+  const shell = { read: () => { reads += 1; return Effect.succeed({ ok: true }) } }
+  const served = localRead(declared, { instance: declared[0]! }, shell)
+  const answer = await served.handler(input) as { status: number; body: object }
+  const otherSpec = localRead(
+    declared,
+    { instance: { ...declared[0]!, machine: { spec: "spec/agent/other.md" } } },
+    shell,
+  )
+  const refused = await (otherSpec.handler(input) as Promise<unknown>).then(
+    () => "served",
+    () => "refused",
+  )
+  assert.deepStrictEqual([answer.status, answer.body, refused, reads], [200, { ok: true }, "refused", 1])
+})
