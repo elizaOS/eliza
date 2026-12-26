@@ -30,18 +30,37 @@ function isValidDomain(domain: string): boolean {
   return labels.every((label) => label.length >= 1 && label.length <= 63 && !label.startsWith("-") && !label.endsWith("-"))
 }
 
-function extractAddress(value: string, extractor: (slice: string) => string | null): string | null {
+function withoutQuotedSpans(value: string): string {
+  let out = ""
   let cursor = 0
   while (cursor < value.length) {
-    const open = value.indexOf("<", cursor)
+    const char = value[cursor] ?? ""
+    if (char !== "\"") {
+      out += char
+      cursor += 1
+      continue
+    }
+    let end = cursor + 1
+    while (end < value.length && value[end] !== "\"") end += value[end] === "\\" ? 2 : 1
+    if (end >= value.length) return out + value.slice(cursor)
+    cursor = end + 1
+  }
+  return out
+}
+
+function extractAddress(value: string, extractor: (slice: string) => string | null): string | null {
+  const unquoted = withoutQuotedSpans(value)
+  let cursor = 0
+  while (cursor < unquoted.length) {
+    const open = unquoted.indexOf("<", cursor)
     if (open < 0) break
-    const close = value.indexOf(">", open + 1)
+    const close = unquoted.indexOf(">", open + 1)
     if (close < 0) break
-    const inside = extractor(value.slice(open + 1, close))
+    const inside = extractor(unquoted.slice(open + 1, close))
     if (inside !== null) return inside
     cursor = close + 1
   }
-  return extractor(value)
+  return extractor(unquoted)
 }
 
 function scanEmailToken(

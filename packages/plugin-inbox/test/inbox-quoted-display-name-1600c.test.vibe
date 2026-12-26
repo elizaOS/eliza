@@ -1,0 +1,10 @@
+// spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
+import { assert, it } from "@effect/vitest"
+import { extractAsciiEmailAddress } from "../src/index.vibe"
+
+it.effect("an address inside a quoted display name does not win over the real address (spec/inbox/display.md, \"Only an absolute web link without credentials is kept, and its shown text is plain\")", effect () => {
+  assert.equal(extractAsciiEmailAddress('"<evil@example.com>" <real@example.com>'), "real@example.com")
+  assert.equal(extractAsciiEmailAddress('"Ana <ana@example.com>" <ana@real.example.com>'), "ana@real.example.com")
+  assert.isNull(extractAsciiEmailAddress('"<evil@example.com>"'))
+  assert.equal(extractAsciiEmailAddress("Ana <ANA@Example.COM>"), "ana@example.com")
+})
