@@ -52,10 +52,36 @@ schema PlaybackFrame {
   readonly frameIndex: Schema.Int
 }
 
+schema TalkSpeakerMetadata {
+  readonly entityId?: string
+  readonly sourceId?: string
+  readonly source?: string
+  readonly name?: string
+  readonly userName?: string
+  readonly channelId?: string
+  readonly roomId?: string
+  readonly metadata?: Schema.Record(Schema.String, Schema.Unknown)
+}
+
+schema TalkVoiceTurn {
+  readonly id?: string
+  readonly text: string
+  readonly mode: "idle" | "compose" | "push-to-talk" | "hands-free" | "passive"
+  readonly isFinal: boolean
+  readonly speaker?: TalkSpeakerMetadata
+  readonly source?: string
+  readonly startedAtMs?: number
+  readonly endedAtMs?: number
+  readonly confidence?: number
+  readonly metadata?: Schema.Record(Schema.String, Schema.Unknown)
+}
+
 schema TalkTranscriptPayload {
   readonly transcript: string
   readonly isFinal: boolean
   readonly mode?: "compose" | "push-to-talk" | "hands-free" | "passive"
+  readonly speaker?: TalkSpeakerMetadata
+  readonly turn?: TalkVoiceTurn
   readonly source?: string
   readonly confidence?: number
 }
