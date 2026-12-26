@@ -29,12 +29,14 @@ export function createNativeFocusBackend(app: AppBlockerPlugin = AppBlocker, web
     },
     effect read(block) {
       const current = try nativeFocusStatus(block.blockKind, app, website)
-      return current.active && matchesTargets(current.targets, block.targets)
+      return current.active && matchesTargets(current.targets, block.targets, block.blockKind)
     },
     effect clear(block) {
       const current = try nativeFocusStatus(block.blockKind, app, website)
       if (!current.active) return true
-      if (!matchesTargets(current.targets, block.targets)) return false
+      const seen = new Set(current.targets.map((target) => normalizedTarget(block.blockKind, target)))
+      if (!block.targets.some((target) => seen.has(normalizedTarget(block.blockKind, target)))) return true
+      if (!matchesTargets(current.targets, block.targets, block.blockKind)) return false
       const result = try tryPromise({
         try: () => block.blockKind === "ApplicationBlock" ? app.unblockApps() : website.stopBlock(),
         catch: () => new FocusBackendFailed({ operation: "clear", reason: "device refused to clear focus" }),
@@ -75,9 +77,13 @@ effect function installedTargets(backend: FocusBackend.Shape, blockKind: BlockKi
   return asInstalled(requested, installedIds)
 }
 
-function matchesTargets(seen: readonly string[], expected: readonly string[]): boolean {
-  const unique = new Set(seen)
-  return unique.size === expected.length && expected.every((target) => unique.has(target))
+function normalizedTarget(blockKind: BlockKind, target: string): string {
+  return blockKind === "WebsiteBlock" ? canonicalWebsiteDomain(target) : foldCase(target)
+}
+
+function matchesTargets(seen: readonly string[], expected: readonly string[], blockKind: BlockKind): boolean {
+  const unique = new Set(seen.map((target) => normalizedTarget(blockKind, target)))
+  return unique.size === expected.length && expected.every((target) => unique.has(normalizedTarget(blockKind, target)))
 }
 
 effect function nativeFocusStatus(kind: BlockKind, app: AppBlockerPlugin, website: WebsiteBlockerPlugin) {

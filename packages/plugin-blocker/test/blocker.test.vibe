@@ -305,3 +305,32 @@ it.live('blockerPlugin exposes owner-gated focus actions and status provider bac
     assert.strictEqual(statusAfter.values?.websitePhase, "BlockIdle")
   })
 })
+
+it.effect('A focus block the device no longer holds clears without touching the replacement block, while a partly overlapping device block is left alone (spec/blocker/index.md, "Observations and expiry callbacks only affect the matching generation")', effect () => {
+  const seen = device([app("com.Slack"), app("com.whatsapp")])
+  const basePort = appPort(seen)
+  let unblocks = 0
+  const port: AppBlockerPlugin = {
+    ...basePort,
+    unblockApps: async () => { unblocks += 1; return { success: true } },
+  }
+  provide KeyValueStore.layerMemory, Layer.succeed(FocusBackend, createNativeFocusBackend(port, noWebsites)) {
+    const first = try enableFocus({ ownerId: owner("owner-replaced"), blockKind: "ApplicationBlock", targets: ["com.slack"], deadline: 30 * 60_000 })
+    seen.blocked.push(["com.whatsapp"])
+    const cleared = try clearFocus(owner("owner-replaced"), "ApplicationBlock", first.generation, false)
+
+    const second = try enableFocus({ ownerId: owner("owner-overlap"), blockKind: "ApplicationBlock", targets: ["com.Slack", "com.whatsapp"], deadline: 30 * 60_000 })
+    seen.blocked.push(["com.whatsapp", "org.other"])
+    const stillBlocking = try clearFocus(owner("owner-overlap"), "ApplicationBlock", second.generation, false)
+
+    seen.installed = undefined
+    const recorded = try enableFocus({ ownerId: owner("owner-case"), blockKind: "ApplicationBlock", targets: ["com.slack"], deadline: 30 * 60_000 })
+    seen.blocked.push(["com.Slack"])
+    const caseCleared = try clearFocus(owner("owner-case"), "ApplicationBlock", recorded.generation, false)
+
+    try equal(
+      { firstPhase: first.phase, clearedPhase: cleared.phase, secondPhase: second.phase, stillPhase: stillBlocking.phase, recordedTargets: recorded.targets, casePhase: caseCleared.phase, unblocks },
+      { firstPhase: "Blocking", clearedPhase: "BlockIdle", secondPhase: "Blocking", stillPhase: "Blocking", recordedTargets: ["com.slack"], casePhase: "BlockIdle", unblocks: 1 },
+    )
+  }
+})
