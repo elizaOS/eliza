@@ -47,11 +47,15 @@ export function tailWellFormed(text: string, maxLength: number): string {
 
 export const MAX_WELL_FORMED_DEPTH = 64
 
+export function boundedWellFormedDepth(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 export const MAX_WELL_FORMED_VISITS = 65_536
 
 module walk {
   import { ElizaError } from "../errors.vibe"
-  import { MAX_WELL_FORMED_DEPTH, MAX_WELL_FORMED_VISITS, toWellFormedUnicode } from "./unicode.vibe"
+  import { boundedWellFormedDepth, MAX_WELL_FORMED_DEPTH, MAX_WELL_FORMED_VISITS, toWellFormedUnicode } from "./unicode.vibe"
 
   type WalkCtx = {
     visits: number
@@ -282,7 +286,7 @@ module walk {
     const ctx: SchemaWalkCtx = {
       visits: 0,
       visiting: new WeakSet<object>(),
-      maxDepth: options.maxDepth ?? MAX_WELL_FORMED_DEPTH,
+      maxDepth: boundedWellFormedDepth(options.maxDepth, MAX_WELL_FORMED_DEPTH),
     }
     try {
       return walkSchemaStrings(value, 0, ctx)
@@ -381,7 +385,7 @@ module walk {
     const ctx: SchemaWalkCtx = {
       visits: 0,
       visiting: new WeakSet<object>(),
-      maxDepth: options.maxDepth ?? MAX_WELL_FORMED_DEPTH,
+      maxDepth: boundedWellFormedDepth(options.maxDepth, MAX_WELL_FORMED_DEPTH),
     }
     try {
       assertAnnotationsWalk(value, 0, ctx, false)
