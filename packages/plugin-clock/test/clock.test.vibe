@@ -465,3 +465,21 @@ journey(`A kept Clock file that cannot be read is set aside, and the agent start
   assert.deepStrictEqual((await run(again.phone.snapshot())).alarms.items.map((alarm) => alarm.hour), [9])
   await again.stop()
 })
+
+journey(`Import an alarm repeat mask by its weekday bits, inventing no repeat days (${stories.manage})`, async (dir) => {
+  const snapshotFile = keep(dir, "clock-import.json", JSON.stringify({
+    alarms: [
+      { hour: 7, minute: 0, daysMask: 128, label: "Once", enabled: true },
+      { hour: 8, minute: 0, daysMask: 190, label: "Weekdays", enabled: true },
+      { hour: 9, minute: 0, daysMask: 255, label: "Daily", enabled: true },
+    ],
+    timers: [], world: [],
+  }))
+  const agent = await startAgent(dir, snapshotFile)
+  try {
+    const snapshot = await run(agent.phone.snapshot())
+    assert.deepStrictEqual(snapshot.alarms.items.map((alarm) => [alarm.label, alarm.daysMask]), [["Once", 0], ["Weekdays", 62], ["Daily", 127]])
+  } finally {
+    await agent.stop()
+  }
+})
