@@ -693,8 +693,12 @@ async function runActionsProvidersRoutesJourney(): Promise<void> {
     const attFile = writeTempFile(dir, "photo.png", "PNGDATA12345")
     const dbPath = createFixtureChatDb(dir, attFile)
     setNativeContactsBridge(makeMockContactsBridge())
+    const sentActionTexts: string[] = []
     const executor: NativeMessagesExecutor = {
-      sendText: async () => "imessage-effect:act-1",
+      sendText: async (_to, text) => {
+        sentActionTexts.push(text)
+        return "imessage-effect:act-1"
+      },
       sendAttachment: async () => "imessage-effect:act-2",
     }
     const harness = makeRuntimeHarness({
@@ -739,6 +743,12 @@ async function runActionsProvidersRoutesJourney(): Promise<void> {
     assert.strictEqual(searchRes.success, true)
     assert.strictEqual(sendRes.success, true)
     assert.strictEqual(sendLocalBlocked.success, false)
+    const indentedText = "    indented code\nline two  \n"
+    const indentedSendRes = await sendVirtual.handler(harness.runtime, dummyMsg, dummyState, {
+      parameters: { to: "+15551234567", text: indentedText },
+    })
+    assert.strictEqual(indentedSendRes.success, true)
+    assert.isTrue(sentActionTexts.includes(indentedText))
 
     const createdId = await addContact({ firstName: "Bob", lastName: "Jones", phones: [{ value: "+15557654321" }] })
     assert.isNotNull(createdId)
