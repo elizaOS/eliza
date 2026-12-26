@@ -898,8 +898,11 @@ function isCatalogAllowedVersion(spec: string): boolean {
   return !/^(?:file:|link:|workspace:|https?:|git\+|git:|github:)/i.test(spec);
 }
 
-function formatYamlScalar(value: string): string {
-  return /[:\s#"'{}[\],&*?|>!%@`]/.test(value) ? JSON.stringify(value) : value;
+export function formatYamlScalar(value: string): string {
+  // A plain scalar YAML would read back as null, a boolean or a number (or as a document marker) is quoted, so the
+  // pin keeps the string it was given; an empty value is quoted rather than written as no value at all.
+  const reserved = /^(?:~|null|true|false|yes|no|on|off|-|---|\.\.\.|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?(?:0x[0-9a-f]+|0o[0-7]+|\.inf|\.nan))$/i;
+  return !value || reserved.test(value) || /[:\s#"'{}[\],&*?|>!%@`]/.test(value) ? JSON.stringify(value) : value;
 }
 
 /** The key a top-level line of pnpm-workspace.yaml opens a block of indented lines with, a comment after it allowed; none for a key written with its value. */
