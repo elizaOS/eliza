@@ -1,0 +1,13 @@
+// spec/inbox/handoff.md, "Story: Put the agent's words into an email draft without sending it"
+import { assert, it } from "@effect/vitest"
+import { admitEmailDraft } from "../src/screen/handoff.vibe"
+
+it("a draft recipient is measured after trimming, not before", () => {
+  const atLimit = `${"a".repeat(242)}@example.com`
+  assert.strictEqual(atLimit.length, 254)
+  const draft = (to: readonly string[]) => admitEmailDraft({ requestMessageId: "req-1", to, subject: "Hi", body: "Body" })
+  assert.deepEqual(draft([`  ${atLimit}  `])?.to, [atLimit])
+  assert.deepEqual(draft(["ana@example.com"])?.to, ["ana@example.com"])
+  assert.strictEqual(draft([`${"a".repeat(243)}@example.com`]), undefined)
+  assert.strictEqual(draft(["not-an-address"]), undefined)
+})

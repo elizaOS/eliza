@@ -74,9 +74,9 @@ function recipientsOf(addresses: readonly string[]): string[] | undefined {
   const seen = new Set<string>()
   const recipients: string[] = []
   for (const raw of addresses) {
-    if (headerBreak.test(raw) || raw.length > maxAddressLength) return undefined
+    if (headerBreak.test(raw)) return undefined
     const address = raw.trim()
-    if (!acceptable(address)) return undefined
+    if (address.length > maxAddressLength || !acceptable(address)) return undefined
     const key = address.toLowerCase()
     if (seen.has(key)) continue
     seen.add(key)
