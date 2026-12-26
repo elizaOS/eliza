@@ -1,0 +1,60 @@
+// spec/scheduling/index.md, "Story: Automatically run an eligible task without consuming its anchor during a manual run"; spec/scheduling/index.md, "An automatic claim must match both revisions and the waiting occurrence"; spec/scheduling/index.md, "Every trigger kind evaluates due state and next fire time deterministically"; spec/scheduling/index.md, "The scheduling spine enforces exclusive ticks, CAS anchor claims, and typed port registries"
+//
+// One shared reader for the identifier words every plugin-scheduling
+// site binds: the task id a claim, gate, completion check, anchor
+// provider and consolidation policy act on, the anchor task and
+// cache-key prefix an anchor store persists under, the event,
+// dependency-task and anchor names a trigger spec names, the cron
+// time-zone word, and the gate, completion-check, escalation-ladder,
+// anchor-provider, consolidation-policy and tick-hook ids the
+// registries key by, beside the descriptive cron expression they
+// arrive with. Their producers issue them clean (shipped spellings:
+// "dossier", "t1", "sync", "wake", "UTC", "Asia/Jakarta",
+// "eliza:scheduling:anchor:", "allow", "done-check", "urgent",
+// "morning", "dedup", "reminders"), and clean words pass through
+// unchanged, case preserved. What was not shipped is respelling: a
+// blank, padded, NBSP or invisible-character task, anchor, event,
+// dependency, registry or cache-key word stored, looked up or
+// trusted beside the clean word it aliases, so a respelled gate
+// registered without ever gating, a respelled ladder shadowed the
+// clean one, a respelled anchor persisted under a lookalike key,
+// and a trigger naming a respelled event, dependency or anchor
+// still read as due on its matched/completed flags alone.
+// Granting identifier words therefore read exact-literal through
+// this reader and a respelled word is refused (registration,
+// lookup, claim, store and trigger all fail closed) rather than
+// cleaned into the clean word. The descriptive cron expression
+// keeps only its shipped ASCII-space padding and interior spaces;
+// a respelled expression or time zone names no schedule instead of
+// being trimmed into one. Trigger-kind words keep their own
+// reader; task and message text beyond these words is untouched.
+// eslint-disable-next-line no-control-regex -- Scheduling identifier words refuse whitespace, C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+// eslint-disable-next-line no-control-regex -- Cron expression words keep only the shipped interior ASCII space; every other control or invisible character is refused.
+const refusedLabelCharacter = /[\u0000-\u001f\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readSchedulingIdentifierWord(value: unknown, limit = 512): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value === "" || value.length > limit || refusedIdentifierCharacter.test(value)) return undefined
+  return value
+}
+
+// The registry ids are the same identifier family; the earlier
+// registry-only name keeps reading through the shared reader.
+export function readSchedulingRegistryWord(value: unknown, limit = 512): string | undefined {
+  return readSchedulingIdentifierWord(value, limit)
+}
+
+export function hasSchedulingRefusedCharacter(value: string): boolean {
+  return refusedLabelCharacter.test(value)
+}
+
+// A descriptive cron expression keeps only its shipped ASCII-space
+// padding and interior spaces; any other respelling is refused
+// rather than cleaned into the schedule the spine then acts on.
+export function readSchedulingLabelWord(value: unknown, limit = 512): string | undefined {
+  if (typeof value !== "string") return undefined
+  const folded = value.replace(/^ +| +$/gu, "")
+  if (folded === "" || folded.length > limit || refusedLabelCharacter.test(folded)) return undefined
+  return folded
+}

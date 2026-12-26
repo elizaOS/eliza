@@ -1,0 +1,205 @@
+// spec/scheduling/index.md, "Story: Automatically run an eligible task without consuming its anchor during a manual run"; spec/scheduling/index.md, "An automatic claim must match both revisions and the waiting occurrence"; spec/scheduling/index.md, "Every trigger kind evaluates due state and next fire time deterministically"; spec/scheduling/index.md, "The scheduling spine enforces exclusive ticks, CAS anchor claims, and typed port registries"
+import { assert, describe, it } from "@effect/vitest"
+import { initial as initialTask } from "../gen/agent__schedule__scheduledTasks.effect.vibe"
+import {
+  hasSchedulingRefusedCharacter,
+  readSchedulingIdentifierWord,
+  readSchedulingLabelWord,
+  readSchedulingRegistryWord,
+} from "../src/identifier-words.vibe"
+import {
+  claimScheduledTask,
+  evaluateTrigger,
+  makeDatabaseScheduleAnchors,
+  makeMemoryScheduleAnchorsLayer,
+  SchedulingService,
+  type ScheduleAnchorCacheAdapter,
+} from "../src/index.vibe"
+
+describe("scheduling identifier words", () => {
+  it("reads task, anchor, event, dependency, registry, cache-prefix and time-zone identifiers exact-literal only, with clean positive controls", () => {
+    for (const word of ["dossier", "t1", "sync", "wake", "UTC", "Asia/Jakarta", "eliza:scheduling:anchor:", "sched:test:", "allow", "done-check", "urgent", "Urgent", "morning", "dedup", "reminders", "gate_2", "anchor.v1"]) {
+      assert.strictEqual(readSchedulingIdentifierWord(word), word)
+      assert.strictEqual(readSchedulingRegistryWord(word), word)
+    }
+    for (const word of [" dossier", "dossier ", "\u00a0t1\u00a0", "\tsync", "wake\n", "UT\u200bC", "Asia/\u200bJakarta", "eliza:scheduling:anchor:\ufeff", "allow\u200b", "\u00a0urgent", "urgent\u202e", "urg\u0085ent", "urg\u0001ent", "my gate", "", " ", "\t", "\u00a0"]) {
+      assert.strictEqual(readSchedulingIdentifierWord(word), undefined, JSON.stringify(word))
+    }
+    assert.strictEqual(readSchedulingIdentifierWord("x".repeat(513)), undefined)
+    assert.strictEqual(readSchedulingIdentifierWord(42), undefined)
+    assert.strictEqual(readSchedulingIdentifierWord(null), undefined)
+    assert.strictEqual(readSchedulingIdentifierWord(undefined), undefined)
+    assert.strictEqual(hasSchedulingRefusedCharacter("0 12 * * *"), false)
+    assert.strictEqual(hasSchedulingRefusedCharacter("0 12 * * *\u200b"), true)
+  })
+
+  it("keeps shipped ASCII-space padding on the descriptive cron expression and refuses respelling", () => {
+    assert.strictEqual(readSchedulingLabelWord("0 12 * * *"), "0 12 * * *")
+    assert.strictEqual(readSchedulingLabelWord(" 0 12 * * * "), "0 12 * * *")
+    for (const word of ["\u00a00 12 * * *\u00a0", "\t0 12 * * *", "0 12 * * *\u200b", "0\u00a012 * * *", "", "   ", undefined]) {
+      assert.strictEqual(readSchedulingLabelWord(word), undefined)
+    }
+  })
+
+  it("reads a trigger naming a respelled event, dependency, anchor, expression or time zone as not due, clean triggers unchanged", () => {
+    const now = Date.UTC(2026, 5, 1, 12, 0, 0)
+    assert.isTrue(evaluateTrigger({ kind: "event", eventName: "sync", matched: true }, now).due)
+    assert.isFalse(evaluateTrigger({ kind: "event", eventName: "sync\u200b", matched: true }, now).due)
+    assert.isFalse(evaluateTrigger({ kind: "event", eventName: "\u00a0sync", matched: true }, now).due)
+    assert.isTrue(evaluateTrigger({ kind: "after_task", dependsOnTaskId: "t1", dependencyCompleted: true }, now).due)
+    assert.isFalse(evaluateTrigger({ kind: "after_task", dependsOnTaskId: "t1 ", dependencyCompleted: true }, now).due)
+    assert.deepStrictEqual(
+      evaluateTrigger({ kind: "relative_to_anchor", anchorName: "wake", anchorTimeMs: now - 1000, offsetMs: 500 }, now),
+      { due: true, nextFireAtMs: null },
+    )
+    assert.deepStrictEqual(
+      evaluateTrigger({ kind: "relative_to_anchor", anchorName: "wake\ufeff", anchorTimeMs: now - 1000, offsetMs: 500 }, now),
+      { due: false, nextFireAtMs: null },
+    )
+    const cron = evaluateTrigger({ kind: "cron", expression: "0 12 * * *", timeZone: "UTC", scheduledAt: now }, now)
+    assert.isTrue(cron.due)
+    assert.isNotNull(cron.nextFireAtMs)
+    assert.deepStrictEqual(
+      evaluateTrigger({ kind: "cron", expression: "0 12 * * *", timeZone: "\u00a0UTC\u00a0", scheduledAt: now }, now),
+      { due: false, nextFireAtMs: null },
+    )
+    assert.deepStrictEqual(
+      evaluateTrigger({ kind: "cron", expression: "0 12 * * *\u200b", timeZone: "UTC", scheduledAt: now }, now),
+      { due: false, nextFireAtMs: null },
+    )
+  })
+
+  it.effect("refuses respelled registrations, lookups and task contexts across every registry, clean ids unchanged", () => effect {
+    const service = new SchedulingService()
+    const hookEpochs: number[] = []
+    const gateTaskIds: string[] = []
+
+    try tryPromise(async () => {
+      // Respelled registrations are refused with the existing false shape and register
+      // nothing: the denying gate, the completed check and the tick hook never take effect.
+      assert.isFalse(service.registerGate({ id: "allow\u200b", evaluate: () => false }))
+      assert.isFalse(service.registerCompletionCheck({ id: "\u00a0done-check", isCompleted: () => true }))
+      assert.isFalse(service.registerTickHook({ id: "reminders\ufeff", onTick: ({ epoch }) => { hookEpochs.push(epoch) } }))
+      assert.isFalse(service.registerGate({ id: "", evaluate: () => false }))
+      assert.isTrue(await service.evaluateGates("dossier", 15_000))
+      assert.isFalse(await service.isTaskAlreadyCompleted("dossier", 15_000))
+
+      // Clean registrations still work exactly as before.
+      assert.isTrue(service.registerGate({
+        id: "allow",
+        evaluate: ({ taskId }) => { gateTaskIds.push(taskId); return true },
+      }))
+      assert.isTrue(service.registerCompletionCheck({ id: "done-check", isCompleted: ({ taskId }) => taskId === "already-done" }))
+      assert.isTrue(service.registerEscalationLadder({ id: "urgent", delaysMs: [60_000, 300_000], maxSteps: 2 }))
+      assert.isTrue(service.registerAnchorProvider({ id: "morning", resolveAnchorTimeMs: () => 10_000 }))
+      assert.isTrue(service.registerConsolidationPolicy({ id: "dedup", consolidate: (ids) => [...new Set(ids)] }))
+      assert.isTrue(service.registerTickHook({ id: "reminders", onTick: ({ epoch }) => { hookEpochs.push(epoch) } }))
+
+      // A respelled re-registration cannot shadow the clean port beside it.
+      assert.isFalse(service.registerEscalationLadder({ id: "urgent\u200b", delaysMs: [1], maxSteps: 1 }))
+      assert.isFalse(service.registerConsolidationPolicy({ id: " dedup", consolidate: () => [] }))
+
+      // Clean lookups resolve; respelled or padded lookups are unknown ids, never cleaned aliases.
+      assert.strictEqual(service.resolveEscalationDelayMs("urgent", 0), 60_000)
+      assert.strictEqual(service.resolveEscalationDelayMs("urgent\u200b", 0), null)
+      assert.strictEqual(service.resolveEscalationDelayMs(" urgent", 0), null)
+      assert.strictEqual(await service.resolveAnchorTimeMs("morning", "dossier", 15_000), 10_000)
+      assert.strictEqual(await service.resolveAnchorTimeMs("\u00a0morning", "dossier", 15_000), null)
+      assert.strictEqual(await service.resolveAnchorTimeMs("morning", "dossier\u200b", 15_000), null)
+      assert.deepStrictEqual(service.consolidateTaskIds("dedup", ["a", "a", "b"]), ["a", "b"])
+      assert.deepStrictEqual(service.consolidateTaskIds("dedup", ["a", "a\u200b", "\u00a0b", ""]), ["a"])
+      assert.deepStrictEqual(service.consolidateTaskIds("dedup\ufeff", ["a", "a", "b"]), ["a", "a", "b"])
+
+      // A respelled task id fails closed and never reaches a gate or completion check.
+      assert.isTrue(await service.evaluateGates("dossier", 15_000))
+      assert.isFalse(await service.evaluateGates("dossier\u200b", 15_000))
+      assert.isTrue(await service.isTaskAlreadyCompleted("already-done", 15_000))
+      assert.isFalse(await service.isTaskAlreadyCompleted("already-done\u00a0", 15_000))
+      assert.deepStrictEqual(gateTaskIds, ["dossier", "dossier"])
+
+      const summary = await service.runTick(15_000)
+      assert.deepStrictEqual(summary, { epoch: 1, hooksExecuted: 1 })
+      assert.deepStrictEqual(hookEpochs, [1])
+    })
+  })
+
+  it.effect("refuses respelled task and anchor words in claims and anchor stores, clean anchors unchanged", () => effect {
+    const anchor = { anchorTask: "dossier", anchorRevision: 1, anchorOccurrence: 1, eligible: true, consumed: false }
+    provide makeMemoryScheduleAnchorsLayer({ dossier: anchor, "dossier\u200b": { ...anchor, anchorTask: "dossier\u200b" } }) {
+      const manual = try claimScheduledTask({
+        task: initialTask,
+        taskId: "dossier",
+        taskRevision: initialTask.revision,
+        anchorRevision: 1,
+        manual: true,
+      })
+      const respelledManual = try claimScheduledTask({
+        task: initialTask,
+        taskId: "dossier\u200b",
+        taskRevision: initialTask.revision,
+        anchorRevision: 1,
+        manual: true,
+      })
+      const respelledAuto = try claimScheduledTask({
+        task: initialTask,
+        taskId: "\u00a0dossier",
+        taskRevision: initialTask.revision,
+        anchorRevision: 1,
+        manual: false,
+      })
+      const autoWin = try claimScheduledTask({
+        task: initialTask,
+        taskId: "dossier",
+        taskRevision: initialTask.revision,
+        anchorRevision: 1,
+        manual: false,
+      })
+      try Effect.try(() => {
+        assert.strictEqual(manual, "RunManually")
+        assert.strictEqual(respelledManual, "AnchorIneligible")
+        assert.strictEqual(respelledAuto, "AnchorIneligible")
+        assert.strictEqual(autoWin, "ClaimAnchor")
+      })
+    }
+
+    const cache = new Map<string, unknown>()
+    const adapter: ScheduleAnchorCacheAdapter = {
+      async getCaches<T>(keys: string[]) {
+        const out = new Map<string, T>()
+        for (const k of keys) {
+          if (cache.has(k)) out.set(k, cache.get(k) as T)
+        }
+        return out
+      },
+      async setCaches<T>(entries: Array<{ key: string; value: T }>) {
+        for (const e of entries) cache.set(e.key, e.value)
+        return true
+      },
+      async compareAndSetCache<T>(key: string, expected: unknown, replacement: T) {
+        if (JSON.stringify(cache.get(key)) !== JSON.stringify(expected)) return false
+        cache.set(key, replacement)
+        return true
+      },
+    }
+    const store = makeDatabaseScheduleAnchors(adapter, "sched:test:")
+    try store.write("dossier", anchor)
+    const persisted = try store.read("dossier")
+    const respelledRead = try store.read("dossier\u200b")
+    const respelledWrite = try Effect.flip(store.write("\u00a0dossier", anchor))
+    const respelledAnchorWrite = try Effect.flip(store.write("dossier", { ...anchor, anchorTask: "dossier\ufeff" }))
+    const respelledCas = try store.compareAndSwap("dossier ", 1, anchor, { ...anchor, consumed: true })
+    const prefixed = makeDatabaseScheduleAnchors(adapter, "\u00a0sched:test:")
+    const prefixedRead = try prefixed.read("dossier")
+    const prefixedWrite = try Effect.flip(prefixed.write("dossier", anchor))
+    try Effect.try(() => {
+      assert.strictEqual(persisted?.anchorTask, "dossier")
+      assert.strictEqual(respelledRead, undefined)
+      assert.strictEqual(respelledWrite._tag, "AnchorStoreUnavailable")
+      assert.strictEqual(respelledAnchorWrite._tag, "AnchorStoreUnavailable")
+      assert.isFalse(respelledCas)
+      assert.strictEqual(prefixedRead, undefined)
+      assert.strictEqual(prefixedWrite._tag, "AnchorStoreUnavailable")
+      assert.deepStrictEqual([...cache.keys()], ["sched:test:dossier"])
+    })
+  })
+})

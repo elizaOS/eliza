@@ -23,6 +23,8 @@ import {
   type TriggerInput,
 } from "../gen/scheduling.effect.vibe"
 import type { ScheduledTask } from "../gen/agent__schedule__scheduledTasks.effect.vibe"
+import { readSchedulingIdentifierWord, readSchedulingLabelWord } from "./identifier-words.vibe"
+export { hasSchedulingRefusedCharacter, readSchedulingIdentifierWord, readSchedulingLabelWord, readSchedulingRegistryWord } from "./identifier-words.vibe"
 
 export error AnchorStoreUnavailable { reason: string }
 export error SchedulerSpineRefused { reason: string }
@@ -42,6 +44,7 @@ export interface AnchorClaim {
 }
 
 export effect function claimScheduledTask(request: AnchorClaim) {
+  if (readSchedulingIdentifierWord(request.taskId) === undefined) return "AnchorIneligible" as const
   const now = try Clock.currentTimeMillis
   if (request.manual) return classifyManualRun(request.task, request.taskRevision, now)
   const anchors = try ScheduleAnchors
@@ -64,18 +67,31 @@ function sameAnchor(left: AnchorState, right: AnchorState): boolean {
 }
 
 export function makeMemoryScheduleAnchors(seed: Readonly<Record<string, AnchorState>> = {}): ScheduleAnchors.Shape {
-  const table = new Map<string, AnchorState>(Object.entries(seed))
+  const table = new Map<string, AnchorState>(
+    Object.entries(seed).filter(
+      ([taskId, anchor]) =>
+        readSchedulingIdentifierWord(taskId) !== undefined
+        && readSchedulingIdentifierWord(anchor.anchorTask) !== undefined,
+    ),
+  )
   return {
     effect read(taskId: string) {
-      return table.get(taskId)
+      const id = readSchedulingIdentifierWord(taskId)
+      return id === undefined ? undefined : table.get(id)
     },
     effect write(taskId: string, anchor: AnchorState) {
-      table.set(taskId, anchor)
+      const id = readSchedulingIdentifierWord(taskId)
+      if (id === undefined || readSchedulingIdentifierWord(anchor.anchorTask) === undefined) {
+        throw new AnchorStoreUnavailable({ reason: "Refused scheduling anchor identifier" })
+      }
+      table.set(id, anchor)
     },
     effect compareAndSwap(taskId: string, _seenTaskRevision: number, current: AnchorState, replacement: AnchorState) {
-      const existing = table.get(taskId)
+      const id = readSchedulingIdentifierWord(taskId)
+      if (id === undefined || readSchedulingIdentifierWord(replacement.anchorTask) === undefined) return false
+      const existing = table.get(id)
       if (!existing || !sameAnchor(existing, current)) return false
-      table.set(taskId, replacement)
+      table.set(id, replacement)
       return true
     },
   }
@@ -90,9 +106,15 @@ const decodeAnchor = Schema.decodeUnknownOption(Schemas.AnchorState)
 export type ScheduleAnchorCacheAdapter = Pick<IDatabaseAdapter, "getCaches" | "setCaches" | "compareAndSetCache">
 
 export function makeDatabaseScheduleAnchors(adapter: ScheduleAnchorCacheAdapter, keyPrefix = "eliza:scheduling:anchor:"): ScheduleAnchors.Shape {
+  const prefix = readSchedulingIdentifierWord(keyPrefix)
+  const anchorKey = (taskId: string): string | undefined => {
+    const id = readSchedulingIdentifierWord(taskId)
+    return prefix === undefined || id === undefined ? undefined : `${prefix}${id}`
+  }
   return {
     effect read(taskId: string) {
-      const key = `${keyPrefix}${taskId}`
+      const key = anchorKey(taskId)
+      if (key === undefined) return undefined
       const map = try tryPromise({
         try: () => adapter.getCaches<unknown>([key]),
         catch: () => new AnchorStoreUnavailable({ reason: "Failed to read anchor from database cache" }),
@@ -104,14 +126,18 @@ export function makeDatabaseScheduleAnchors(adapter: ScheduleAnchorCacheAdapter,
       return decoded.value
     },
     effect write(taskId: string, anchor: AnchorState) {
-      const key = `${keyPrefix}${taskId}`
+      const key = anchorKey(taskId)
+      if (key === undefined || readSchedulingIdentifierWord(anchor.anchorTask) === undefined) {
+        throw new AnchorStoreUnavailable({ reason: "Refused scheduling anchor identifier" })
+      }
       try tryPromise({
         try: () => adapter.setCaches([{ key, value: anchor }]),
         catch: () => new AnchorStoreUnavailable({ reason: "Failed to write anchor to database cache" }),
       })
     },
     effect compareAndSwap(taskId: string, _seenTaskRevision: number, current: AnchorState, replacement: AnchorState) {
-      const key = `${keyPrefix}${taskId}`
+      const key = anchorKey(taskId)
+      if (key === undefined || readSchedulingIdentifierWord(replacement.anchorTask) === undefined) return false
       return try tryPromise({
         try: () => adapter.compareAndSetCache(key, current, replacement),
         catch: () => new AnchorStoreUnavailable({ reason: "Failed to compare-and-swap anchor in database cache" }),
@@ -154,7 +180,11 @@ function toTriggerInput(spec: ScheduleTriggerSpec, nowMs: number): TriggerInput 
   }
   switch (spec.kind) {
     case "cron": {
-      const scheduledAt = spec.scheduledAt ?? computeNextCronRunAtMs(spec.expression, nowMs - 60_000, spec.timeZone ?? "UTC") ?? 0
+      const expression = readSchedulingLabelWord(spec.expression)
+      const timeZone = spec.timeZone === undefined ? "UTC" : readSchedulingIdentifierWord(spec.timeZone)
+      const scheduledAt = expression === undefined || timeZone === undefined
+        ? 0
+        : spec.scheduledAt ?? computeNextCronRunAtMs(expression, nowMs - 60_000, timeZone) ?? 0
       return { ...base, kind: "CronTrigger", scheduledAt }
     }
     case "interval":
@@ -162,11 +192,25 @@ function toTriggerInput(spec: ScheduleTriggerSpec, nowMs: number): TriggerInput 
     case "once":
       return { ...base, kind: "OnceTrigger", scheduledAt: spec.atMs, lastFiredAt: spec.lastFiredAt ?? 0 }
     case "event":
-      return { ...base, kind: "EventTrigger", eventMatched: spec.matched }
+      return {
+        ...base,
+        kind: "EventTrigger",
+        eventMatched: spec.matched && readSchedulingIdentifierWord(spec.eventName) !== undefined,
+      }
     case "after_task":
-      return { ...base, kind: "AfterTaskTrigger", dependencyCompleted: spec.dependencyCompleted }
+      return {
+        ...base,
+        kind: "AfterTaskTrigger",
+        dependencyCompleted:
+          spec.dependencyCompleted && readSchedulingIdentifierWord(spec.dependsOnTaskId) !== undefined,
+      }
     case "relative_to_anchor":
-      return { ...base, kind: "RelativeToAnchorTrigger", anchorTime: spec.anchorTimeMs, offsetMs: spec.offsetMs }
+      return {
+        ...base,
+        kind: "RelativeToAnchorTrigger",
+        anchorTime: readSchedulingIdentifierWord(spec.anchorName) === undefined ? 0 : spec.anchorTimeMs,
+        offsetMs: spec.offsetMs,
+      }
     case "during_window":
       return { ...base, kind: "DuringWindowTrigger", windowStart: spec.windowStartMs, windowEnd: spec.windowEndMs }
   }
@@ -176,7 +220,10 @@ export function evaluateTrigger(spec: ScheduleTriggerSpec, nowMs: number): Trigg
   const input = toTriggerInput(spec, nowMs)
   const due = triggerDue(input)
   if (spec.kind === "cron") {
-    const next = computeNextCronRunAtMs(spec.expression, nowMs, spec.timeZone ?? "UTC")
+    const expression = readSchedulingLabelWord(spec.expression)
+    const timeZone = spec.timeZone === undefined ? "UTC" : readSchedulingIdentifierWord(spec.timeZone)
+    if (expression === undefined || timeZone === undefined) return { due: false, nextFireAtMs: null }
+    const next = computeNextCronRunAtMs(expression, nowMs, timeZone)
     return { due, nextFireAtMs: next ?? null }
   }
   if (spec.kind === "interval") {
@@ -187,6 +234,7 @@ export function evaluateTrigger(spec: ScheduleTriggerSpec, nowMs: number): Trigg
     return { due, nextFireAtMs: (spec.lastFiredAt ?? 0) === 0 && spec.atMs > nowMs ? spec.atMs : null }
   }
   if (spec.kind === "relative_to_anchor") {
+    if (readSchedulingIdentifierWord(spec.anchorName) === undefined) return { due: false, nextFireAtMs: null }
     const target = spec.anchorTimeMs > 0 ? spec.anchorTimeMs + spec.offsetMs : null
     return { due, nextFireAtMs: target !== null && target > nowMs ? target : null }
   }
@@ -281,42 +329,55 @@ export class SchedulingService extends Service {
   }
 
   registerGate(gate: ScheduleGate): boolean {
+    const id = readSchedulingIdentifierWord(gate.id)
+    if (id === undefined) return false
     if (!this.stepSync({ type: "registerPort", registry: "GateRegistry" })) return false
-    this.gates.set(gate.id, gate)
+    this.gates.set(id, gate)
     return true
   }
 
   registerCompletionCheck(check: CompletionCheck): boolean {
+    const id = readSchedulingIdentifierWord(check.id)
+    if (id === undefined) return false
     if (!this.stepSync({ type: "registerPort", registry: "CompletionCheckRegistry" })) return false
-    this.completionChecks.set(check.id, check)
+    this.completionChecks.set(id, check)
     return true
   }
 
   registerEscalationLadder(ladder: EscalationLadder): boolean {
+    const id = readSchedulingIdentifierWord(ladder.id)
+    if (id === undefined) return false
     if (!this.stepSync({ type: "registerPort", registry: "EscalationLadderRegistry" })) return false
-    this.escalationLadders.set(ladder.id, ladder)
+    this.escalationLadders.set(id, ladder)
     return true
   }
 
   registerAnchorProvider(provider: AnchorProvider): boolean {
+    const id = readSchedulingIdentifierWord(provider.id)
+    if (id === undefined) return false
     if (!this.stepSync({ type: "registerPort", registry: "AnchorRegistry" })) return false
-    this.anchorProviders.set(provider.id, provider)
+    this.anchorProviders.set(id, provider)
     return true
   }
 
   registerConsolidationPolicy(policy: ConsolidationPolicy): boolean {
+    const id = readSchedulingIdentifierWord(policy.id)
+    if (id === undefined) return false
     if (!this.stepSync({ type: "registerPort", registry: "ConsolidationRegistry" })) return false
-    this.consolidationPolicies.set(policy.id, policy)
+    this.consolidationPolicies.set(id, policy)
     return true
   }
 
   registerTickHook(hook: TickHook): boolean {
+    const id = readSchedulingIdentifierWord(hook.id)
+    if (id === undefined) return false
     if (!this.stepSync({ type: "registerTickHook" })) return false
-    this.tickHooks.set(hook.id, hook)
+    this.tickHooks.set(id, hook)
     return true
   }
 
   async evaluateGates(taskId: string, nowMs: number): Promise<boolean> {
+    if (readSchedulingIdentifierWord(taskId) === undefined) return false
     for (const gate of this.gates.values()) {
       if (!(await gate.evaluate({ taskId, nowMs }))) return false
     }
@@ -324,6 +385,7 @@ export class SchedulingService extends Service {
   }
 
   async isTaskAlreadyCompleted(taskId: string, nowMs: number): Promise<boolean> {
+    if (readSchedulingIdentifierWord(taskId) === undefined) return false
     for (const check of this.completionChecks.values()) {
       if (await check.isCompleted({ taskId, nowMs })) return true
     }
@@ -331,21 +393,27 @@ export class SchedulingService extends Service {
   }
 
   resolveEscalationDelayMs(ladderId: string, followups: number): number | null {
-    const ladder = this.escalationLadders.get(ladderId)
+    const id = readSchedulingIdentifierWord(ladderId)
+    const ladder = id === undefined ? undefined : this.escalationLadders.get(id)
     if (!ladder || followups >= ladder.maxSteps || ladder.delaysMs.length === 0) return null
     const index = Math.min(Math.max(0, followups), ladder.delaysMs.length - 1)
     return ladder.delaysMs[index]
   }
 
   async resolveAnchorTimeMs(providerId: string, taskId: string, nowMs: number): Promise<number | null> {
-    const provider = this.anchorProviders.get(providerId)
+    const id = readSchedulingIdentifierWord(providerId)
+    const provider = id === undefined || readSchedulingIdentifierWord(taskId) === undefined
+      ? undefined
+      : this.anchorProviders.get(id)
     if (!provider) return null
     return provider.resolveAnchorTimeMs(taskId, nowMs)
   }
 
   consolidateTaskIds(policyId: string, taskIds: readonly string[]): readonly string[] {
-    const policy = this.consolidationPolicies.get(policyId)
-    return policy ? policy.consolidate(taskIds) : [...taskIds]
+    const id = readSchedulingIdentifierWord(policyId)
+    const policy = id === undefined ? undefined : this.consolidationPolicies.get(id)
+    const cleanTaskIds = taskIds.filter((taskId) => readSchedulingIdentifierWord(taskId) !== undefined)
+    return policy ? policy.consolidate(cleanTaskIds) : cleanTaskIds
   }
 
   async claim(request: AnchorClaim): Promise<ClaimDecision> {
