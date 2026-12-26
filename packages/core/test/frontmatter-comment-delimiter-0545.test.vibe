@@ -1,0 +1,14 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseFrontmatterDocument } from "../src/markdown/frontmatter.vibe"
+
+it("reads frontmatter whose delimiters carry a comment", () => {
+  const commented = parseFrontmatterDocument("--- # metadata\ntitle: Hi\n--- # end\nBody")
+  assert.strictEqual(commented.kind, "parsed")
+  if (commented.kind === "parsed") {
+    assert.deepStrictEqual(commented.frontmatter, { title: "Hi" })
+    assert.strictEqual(commented.body, "Body")
+  }
+  assert.strictEqual(parseFrontmatterDocument("---\ntitle: Hi\n---\nBody").kind, "parsed")
+  assert.strictEqual(parseFrontmatterDocument("---x\ntitle: Hi\n---\nBody").kind, "none")
+})
