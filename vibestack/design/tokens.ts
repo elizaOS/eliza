@@ -151,12 +151,12 @@ export const contrast = (one: string, other: string) => {
 }
 
 /** Text color on surface: each `x-foreground` on `x`, every color used as text on the page and on a card, and `muted-foreground` on each quiet fill. */
-const contrastPairs: [ColorName, ColorName][] = [
+const contrastPairs: [ColorName, ColorName][] = [...new Map(([
   ["foreground", "background"], ["foreground", "muted"],
   ...(["popover", "muted", "secondary", "accent"] as const).map((surface): [ColorName, ColorName] => ["muted-foreground", surface]),
   ...colorNames.filter((name) => name.endsWith("-foreground")).map((name): [ColorName, ColorName] => [name, name.slice(0, -11) as ColorName]),
   ...(["muted-foreground", "primary", "destructive", "ok", "warn", "info"] as const).flatMap((name): [ColorName, ColorName][] => [[name, "background"], [name, "card"]]),
-]
+] as [ColorName, ColorName][]).map((pair) => [pair.join("\0"), pair])).values()]
 /** WCAG 1.4.11: the edge of a control and the focus ring, on what they sit on. */
 const boundaryPairs = (["input", "ring"] as const).flatMap((name): [ColorName, ColorName][] => [[name, "background"], [name, "card"]])
 
