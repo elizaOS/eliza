@@ -94,7 +94,8 @@ export effect function digestKeys(value: Record<string, unknown>, keys: readonly
   if (Object.keys(value).some((key) => !keys.includes(key))) try refuse("Unexpected digest field")
 }
 
-export effect function digestText(value: unknown, maximum: number): string!DigestRefused {
+export effect function digestText(value: unknown, givenMaximum: number): string!DigestRefused {
+  const maximum = boundedDigestTextMaximum(givenMaximum)
   if (typeof value !== "string" || value.trim() === "" || value.length > maximum || value.includes("\0")) return try refuse("Invalid digest text")
   return value
 }
@@ -167,4 +168,8 @@ export function digestPhoneSpec(spec: DigestSpec, source: DigestSourceRecord): P
 
 export function missedRunNowMutationId(runId: string): string | undefined {
   return /^[A-Za-z0-9][A-Za-z0-9_-]{0,100}$/.test(runId) ? `missed-run-now-${runId}` : undefined
+}
+
+export function boundedDigestTextMaximum(maximum: number | undefined): number {
+  return typeof maximum === "number" && Number.isFinite(maximum) ? maximum : 0
 }
