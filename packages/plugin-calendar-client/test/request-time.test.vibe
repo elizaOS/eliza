@@ -1,6 +1,6 @@
 // spec/calendar/readClock.md, "A stated clock time is refused only where the owner's words give another"; spec/calendar/readClock.md, "The owner's words are read for a free-time window only to note one they seem to give otherwise"
 import { describe, expect, it } from "@effect/vitest"
-import { parseStatedClockTimes, windowWordsOf, zoneNamedIn } from "../src/index.vibe"
+import { createTimeZone, parseStatedClockTimes, requestTimeZone, windowWordsOf, zoneNamedIn } from "../src/index.vibe"
 
 describe("parseStatedClockTimes", () => {
   it("reads word-clock endpoints on both sides of a range", () => {
@@ -72,5 +72,14 @@ describe("zoneNamedIn", () => {
     expect(zoneNamedIn("Meet 9am UTC-14")).toEqual({ kind: "unknown"})
     expect(zoneNamedIn("Meet 9am UTC-12")).toEqual({ kind: "zone", zone: "Etc/GMT+12"})
     expect(zoneNamedIn("Meet 9am UTC+14")).toEqual({ kind: "zone", zone: "Etc/GMT-14"})
+  })
+})
+
+describe("createTimeZone", () => {
+  it("falls back to UTC when no named zone can be read", () => {
+    expect(createTimeZone({ client: "Not/AZone", owner: "   " })).toBe("UTC")
+    expect(requestTimeZone({ explicit: "Not/AZone", client: "Also/Invalid", owner: "Not/AZone" })).toBe("UTC")
+    expect(createTimeZone({ client: "Not/AZone", owner: "Asia/Jakarta" })).toBe("Asia/Jakarta")
+    expect(createTimeZone({ client: "Europe/London", owner: "Asia/Jakarta" })).toBe("Europe/London")
   })
 })
