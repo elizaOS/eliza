@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import type { Accepted } from "../gen/_machine.ts"
 import {
-  WORKFLOW_ENGINE, validatePhoneWorkflowSpec, workflowCalendarRead, workflowHttpError, workflowNotesRead, workflowRemindersRead, workflowSha,
+  WORKFLOW_ENGINE, parseDigestTimestamp, validatePhoneWorkflowSpec, workflowCalendarRead, workflowHttpError, workflowNotesRead, workflowRemindersRead, workflowSha,
   type WorkflowApproval, type WorkflowCalendarReadOperation, type WorkflowNoteSource, type WorkflowNotesReadOperation, type WorkflowReminderReadOperation, type WorkflowRun,
 } from "../src/index.vibe"
 import {
@@ -935,4 +935,19 @@ it.effect('Describe an alarm, review and hand it over to Clock, and record what 
     assert.equal(finalState.hour, 7)
     assert.equal(finalState.minute, 30)
   }
+})
+
+it.effect('Read no digest timestamp at a written day its month does not hold (spec/workflow/hostedDigest.md, "Source freshness and newer results determine whether a retry offer is visible")', effect () => {
+  const refused = [
+    "2026-02-30T00:00:00.000Z", "2026/02/30", "2026-2-30", "02/30/2026", "Feb 30 2026", "30 February 2026", "2026-04-31",
+  ].map((value) => Number.isNaN(parseDigestTimestamp(value)))
+  const accepted = [
+    parseDigestTimestamp("2026-02-28T00:00:00.000Z"),
+    parseDigestTimestamp("2024-02-29T00:00:00.000Z"),
+    parseDigestTimestamp("2026/02/28"),
+  ].map((value) => Number.isFinite(value))
+  try Effect.try(() => assert.deepStrictEqual({ refused, accepted }, {
+    refused: [true, true, true, true, true, true, true],
+    accepted: [true, true, true],
+  }))
 })
