@@ -240,7 +240,7 @@ effect function handleEmbeddingRequest(embedding: Embedding, payload: EmbeddingG
     return
   }
   const pendingKey = memory.id
-    ? JSON.stringify([memory.id, memory.agentId, memory.roomId, memory.entityId, memory.content.text, priority])
+    ? JSON.stringify([memory.id, memory.agentId, memory.roomId, memory.entityId, memory.content.text])
     : undefined
   if (pendingKey && embedding.pending.has(pendingKey)) return
   const queueItem: EmbeddingQueueItem = {
