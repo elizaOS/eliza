@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedReceiptCreatedAt } from "../src/device-actions/proposal/receipts.vibe"
+
+it("NaN receipt created time falls back to the oldest", () => {
+  assert.strictEqual(boundedReceiptCreatedAt(Number.NaN), 0)
+  assert.strictEqual(boundedReceiptCreatedAt(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedReceiptCreatedAt(undefined), 0)
+  assert.strictEqual(boundedReceiptCreatedAt(123), 123)
+})

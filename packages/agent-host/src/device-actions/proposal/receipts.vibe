@@ -134,7 +134,7 @@ module node {
 
   async function newestTextStatus(turn: DeviceTurn): Promise<TextStatus> {
     const read = (which: "open" | "settled") => Effect.runPromise(conversationRequests(turn.runtime.adapter, turn.by, turn.conversationId, which, scanned))
-    const rows = [...await read("open"), ...await read("settled")].sort((left, right) => right.createdAt - left.createdAt)
+    const rows = [...await read("open"), ...await read("settled")].sort((left, right) => boundedReceiptCreatedAt(right.createdAt) - boundedReceiptCreatedAt(left.createdAt))
     for (const row of rows) {
       const operation = readOperation(row.terms.operation)?.operation
       if (operation !== undefined && textOperations.has(operation.type)) return textStatusOf(row, operation)
@@ -196,3 +196,7 @@ module node {
 }
 
 export { deviceOutcomesNote, earlierRequests, outcomesGuidance, outcomesUnchecked, proposalEffectReceipts, textSendCheck } from node
+
+export function boundedReceiptCreatedAt(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0
+}
