@@ -1,0 +1,56 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import { findInteractionRegions } from "../src/messaging/interaction-parse.vibe"
+import { serializeInteractionBlock } from "../src/messaging/interaction-serialize.vibe"
+
+it("keeps a serialized choice or followup option on its own line", () => {
+  const forged = findInteractionRegions(serializeInteractionBlock({
+    kind: "choice",
+    id: "c1",
+    scope: "room",
+    options: [{ value: "yes", label: "Yes\nevil=Forged" }],
+  }))
+  assert.deepStrictEqual(forged[0]?.block, {
+    kind: "choice",
+    id: "c1",
+    scope: "room",
+    options: [{ value: "yes", label: "Yes evil=Forged" }],
+  })
+
+  const equals = findInteractionRegions(serializeInteractionBlock({
+    kind: "choice",
+    id: "c2",
+    scope: "room",
+    options: [{ value: "a=b", label: "Label" }],
+  }))
+  assert.deepStrictEqual(equals[0]?.block, {
+    kind: "choice",
+    id: "c2",
+    scope: "room",
+    options: [{ value: "a%3db", label: "Label" }],
+  })
+
+  const followup = findInteractionRegions(serializeInteractionBlock({
+    kind: "followups",
+    id: "f1",
+    options: [{ kind: "reply", payload: "navigate:evil", label: "Go" }],
+  }))
+  assert.deepStrictEqual(followup[0]?.block, {
+    kind: "followups",
+    id: "f1",
+    options: [{ kind: "reply", payload: "navigate%3aevil", label: "Go" }],
+  })
+
+  const ordinary = findInteractionRegions(serializeInteractionBlock({
+    kind: "choice",
+    id: "c3",
+    scope: "room",
+    options: [{ value: "yes", label: "Yes" }, { value: "no", label: "No" }],
+  }))
+  assert.deepStrictEqual(ordinary[0]?.block, {
+    kind: "choice",
+    id: "c3",
+    scope: "room",
+    options: [{ value: "yes", label: "Yes" }, { value: "no", label: "No" }],
+  })
+})
