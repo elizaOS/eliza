@@ -215,8 +215,9 @@ export function saveManifest(root: string, manifest: EmulatorManifest, manifestP
 
 /** Return a new manifest with `entry` inserted or replacing the existing entry for `entry.service`. */
 export function upsertManifestEntry(manifest: EmulatorManifest, entry: EmulatorEntry): EmulatorManifest {
-  const filtered = manifest.entries.filter((e) => e.service !== entry.service);
-  filtered.push(entry);
+  const service = entry.service.trim();
+  const filtered = manifest.entries.filter((e) => e.service.trim() !== service);
+  filtered.push({ ...entry, service });
   filtered.sort((a, b) => a.service.localeCompare(b.service));
   return {
     version: 1,
