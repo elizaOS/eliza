@@ -165,6 +165,7 @@ module fake {
     holdNextMedia(): { readonly started: Promise<void>; finish(): void }
     holdNextProfile(): { readonly started: Promise<void>; finish(): void }
     holdNextDifference(): { readonly started: Promise<void>; finish(): void }
+    refuseNextState(): void
     setPhoto(chat: string, revision: number, bytes: Uint8Array): void
     setBio(chat: string, about: string): void
     setCanViewParticipants(chat: string, allowed: boolean): void
@@ -313,6 +314,7 @@ module fake {
     let loggedOut = 0
     let floodSeconds = 0
     let refusedHistory: string | undefined
+    let refusedState = false
     let heldHistory: { readonly chat: string; started(): void; readonly finished: Promise<void> } | undefined
     let loseAnswer: LostSend | undefined
     let offline = false
@@ -614,6 +616,10 @@ module fake {
           return rpcError(400, "LOCATION_INVALID")
         }
         case "updates.getState":
+          if (refusedState) {
+            refusedState = false
+            return rpcError(400, "TIMEOUT")
+          }
           return state()
         case "updates.getDifference": {
           if (heldDifference !== undefined) {
@@ -1164,6 +1170,7 @@ module fake {
       holdNextProfile() { return createHold((gate) => { heldProfile = gate }) },
       holdNextDifference() { return createHold((gate) => { heldDifference = gate }) },
       refuseNextHistory(chat) { refusedHistory = chat },
+      refuseNextState() { refusedState = true },
       holdNextHistory(chat) { return createHold((gate) => { heldHistory = gate === undefined ? undefined : { chat, ...gate } }) },
       setPhoto(chat, revision, bytes) { photoHistory.set(chat, [{ revision, bytes }]) },
       setBio(chat, about) {
