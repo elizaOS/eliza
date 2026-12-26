@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { isDiscoveryActionName } from "../src/actions/to-tool.vibe"
+
+it("A discovery action reads past its spelling", () => {
+  assert.strictEqual(isDiscoveryActionName("discover-actions"), true)
+  assert.strictEqual(isDiscoveryActionName(" DISCOVER\\u2066 TOOLS "), true)
+  assert.strictEqual(isDiscoveryActionName("discover\\u2069_actions"), true)
+  assert.strictEqual(isDiscoveryActionName("discover\\u206a-tools"), true)
+  assert.strictEqual(isDiscoveryActionName("discover\\ufe0f_tools"), true)
+  assert.strictEqual(isDiscoveryActionName("HANDLE_RESPONSE"), false)
+})
