@@ -1,0 +1,22 @@
+import { assert, describe, it } from "@effect/vitest"
+import { joinNativeWifi } from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+describe(`Native wifi join failure (spec/nativeWifi/index.md, "Story: See whether I joined the network I chose")`, () => {
+  it.effect(`reports an unverified join instead of throwing when the approved join itself fails (spec/nativeWifi/index.md, "A confirmed join names the same network and Android's observed link")`, effect () => {
+    let connectivityReads = 0
+    const device = {
+      getCapabilities: async () => ({ sdk: 34, approvedJoin: true, internetPanel: true }),
+      addNetworkWithApproval: async () => { throw new Error("SecurityException") },
+      openInternetPanel: async () => "Refused",
+      getConnectivity: async () => { connectivityReads += 1; return { online: true, validated: true, captivePortal: false, ssid: "HomeWifi" } },
+    }
+    const joined = try joinNativeWifi({ ssid: "HomeWifi" }, device as never)
+    try equal({ receipt: joined.receipt, report: joined.report, connectivityReads }, {
+      receipt: { status: "unverified" },
+      report: "WifiJoinUnverified",
+      connectivityReads: 0,
+    })
+  })
+})
