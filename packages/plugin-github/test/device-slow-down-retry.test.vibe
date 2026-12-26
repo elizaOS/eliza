@@ -1,0 +1,39 @@
+// spec/github/deviceFlow.md, "A slow-down response delays the same flow by another five seconds"
+import { assert, it } from "@effect/vitest"
+import { startGitHubDeviceConnection } from "../src/device-flow.vibe"
+
+module node {
+  import { Effect, Layer } from "effect"
+  import { HttpClient, HttpClientResponse } from "effect/http"
+  import { AgentRuntime, type IAgentRuntime } from "@elizaos/core"
+
+  export function slowDownApi() {
+    const client = HttpClient.make((request, url) => {
+      const json = url.href === "https://github.com/login/device/code"
+        ? { device_code: "dev-code-slow", user_code: "SLOW-1234", verification_uri: "https://github.com/login/device", expires_in: 900, interval: 5 }
+        : { error: "slow_down" }
+      return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(JSON.stringify(json), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })))
+    })
+    return Layer.succeed(HttpClient.HttpClient, client)
+  }
+
+  /** @throws {never} */
+  export function slowDownRuntime(): IAgentRuntime {
+    return new AgentRuntime({ character: { name: "GitHubSlowDown", bio: [] }, logLevel: "fatal", settings: { GITHUB_OAUTH_CLIENT_ID: "client-id-123" } })
+  }
+}
+import { slowDownApi, slowDownRuntime } from node
+
+it.effect("reports the slowed poll delay after a slow_down response (spec/github/deviceFlow.md, \"A slow-down response delays the same flow by another five seconds\")", () => effect {
+  const runtime = slowDownRuntime()
+  const layer = try Effect.try(() => slowDownApi())
+  provide layer {
+    const started = try startGitHubDeviceConnection(runtime, "agent-1")
+    try TestClock.adjust("5 seconds")
+    const polled = try started.poll(started.flowId, "agent-1")
+    try Effect.try(() => assert.deepStrictEqual(polled, { status: "pending", retryAfterSeconds: 10 }))
+  }
+})

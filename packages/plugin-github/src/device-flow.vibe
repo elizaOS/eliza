@@ -167,7 +167,7 @@ export effect function startGitHubDeviceConnection(runtime: IAgentRuntime, agent
       if (done.state.phase === "GitHubDeviceDenied") return { status: "denied" as const }
       if (done.state.phase === "GitHubDeviceExpired") return { status: "expired" as const }
       if (done.state.phase === "GitHubDeviceFailed") throw new GitHubDeviceConnectionFailed({ stage: storageFailed ? "storage" : "provider" })
-      return { status: "pending" as const, retryAfterSeconds: done.state.intervalSeconds }
+      return { status: "pending" as const, retryAfterSeconds: Math.max(1, Math.ceil((done.state.nextPollAt - nowMs) / 1000)) }
     },
   }
 }
