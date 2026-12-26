@@ -1,0 +1,39 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import { stripDashboardOnlyMarkers } from "../src/messaging/interaction-dashboard-markers.vibe"
+
+it.effect('stripDashboardOnlyMarkers removes empty widget blocks and recovers valid blocks after stray opening markers (spec/core/messaging.md, "Story: Dispatch through a selected connector account")', effect () => {
+  assert.strictEqual(stripDashboardOnlyMarkers("[CHECKLIST]\n[/CHECKLIST]"), "")
+  assert.strictEqual(stripDashboardOnlyMarkers("[WORKFLOW]\n[/WORKFLOW]"), "")
+  assert.strictEqual(
+    stripDashboardOnlyMarkers("Before\n[CHECKLIST]\n[/CHECKLIST]\nAfter"),
+    "Before\n\nAfter",
+  )
+
+  const strayThenValid = [
+    "Intro [CHECKLIST]",
+    "still plain text",
+    "[CHECKLIST]",
+    JSON.stringify({ title: "Plan", items: [{ content: "Deploy", status: "completed" }] }),
+    "[/CHECKLIST]",
+    "Done",
+  ].join("\n")
+
+  assert.strictEqual(
+    stripDashboardOnlyMarkers(strayThenValid),
+    "Intro [CHECKLIST]\nstill plain text\nPlan:\n- [x] Deploy\nDone",
+  )
+
+  const strayWorkflow = [
+    "[WORKFLOW]",
+    "note",
+    "[WORKFLOW]",
+    JSON.stringify({ steps: [{ label: "Build", status: "done" }] }),
+    "[/WORKFLOW]",
+  ].join("\n")
+
+  assert.strictEqual(
+    stripDashboardOnlyMarkers(strayWorkflow),
+    "[WORKFLOW]\nnote\n1. Build — done",
+  )
+})
