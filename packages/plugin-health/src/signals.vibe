@@ -75,6 +75,7 @@ const blankScreenAppIds = new Set([
   "com.android.dreams.phototable",
   "scrnsave.scr",
   "screensaver",
+  "screen_saver",
   "display_sleep",
 ])
 
@@ -96,7 +97,7 @@ const inactivityAppIds = new Set([
 ])
 
 const lockedLabels = new Set(["locked", "device_locked", "keyguard", "lockscreen", "lock_screen"])
-const blankLabels = new Set(["screen_off", "screen_blank", "display_off", "display_sleep", "screensaver", "asleep"])
+const blankLabels = new Set(["screen_off", "screen_blank", "display_off", "display_sleep", "screensaver", "screen_saver", "asleep"])
 const inactivityLabels = new Set(["idle", "inactivity", "inactivity_placeholder", "placeholder", "passive", "background", "system_idle"])
 const foregroundLabels = new Set(["foreground", "foreground_use", "active", "active_use", "interactive"])
 
