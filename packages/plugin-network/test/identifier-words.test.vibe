@@ -1,0 +1,73 @@
+// spec/network/index.md, "Only the authenticated turn may request a state write or relay"; spec/network/index.md, "A successful Network action requires its own matching receipt"; spec/network/index.md, "SET_STATE, RELAY and GET_UPDATES act for the member's current turn alone"
+import { assert, describe, it } from "@effect/vitest"
+import { AgentRuntime, stringToUuid } from "@elizaos/core"
+import { FetchHttpClient } from "effect/http"
+import { createNetworkEdgePlugin, postNetwork } from "../src/index.vibe"
+import { networkIdentifierWordsValid, readNetworkIdentifierWord } from "../src/identifier-words.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+const secret = Redacted.make("network-local-identifier-secret-32-bytes")
+
+describe(`Network identifier words (spec/network/index.md, "SET_STATE, RELAY and GET_UPDATES act for the member's current turn alone")`, () => {
+  it.effect(`reads shipped identifier spellings unchanged and refuses padded, blank or respelled words instead of cleaning them`, effect {
+    for (const [word, limit] of [["local-member", 512], ["local-msg-1", 512], ["match-1", 512], ["blooio", 64], ["twilio", 64], ["NtwrkApp", 64], ["UTC", 128], ["http://127.0.0.1:4317", 2048], ["state:local-member:local-msg-1", 512], ["state-2027-02-28T00:00:00.000Z", 512], ["traveling", 64], ["upd-1", 512]] as const) {
+      try equal(readNetworkIdentifierWord(word, limit), word)
+    }
+    try equal(networkIdentifierWordsValid([["local-member", 512], [undefined, 512]]), true)
+    try equal(networkIdentifierWordsValid([[" local-member", 512]]), false)
+    for (const word of [" local-member", "local-member ", "\tlocal-msg-1", "", " ", "   ", "match\u200b-1", "\u00a0blooio", "blooio\u202e", "upd\u0085-1", "\ufeffupd-1", "https://svc.exa\tmple", "https://svc.exa\nmple", " msg-1 ", "travel\u200bing"]) {
+      try equal(readNetworkIdentifierWord(word, 2048), undefined)
+    }
+    try equal(readNetworkIdentifierWord("x".repeat(513), 512), undefined)
+    try equal(readNetworkIdentifierWord(42, 512), undefined)
+  })
+
+  it.effect(`refuses a padded or tab-respelled service base URL and a padded or blank-ish request key before any signed request is sent`, effect {
+    provide FetchHttpClient.layer {
+      const paddedUrl = postNetwork({ baseUrl: " http://127.0.0.1:9 ", secret }, "/internal/relay", "local-msg-1", {}) catch error => error.stage
+      const tabUrl = postNetwork({ baseUrl: "http://127.0.0.1\t:9", secret }, "/internal/relay", "local-msg-1", {}) catch error => error.stage
+      const paddedKey = postNetwork({ baseUrl: "http://127.0.0.1:9", secret }, "/internal/relay", " local-msg-1 ", {}) catch error => error.stage
+      const blankKey = postNetwork({ baseUrl: "http://127.0.0.1:9", secret }, "/internal/relay", "   ", {}) catch error => error.stage
+      const respelledKey = postNetwork({ baseUrl: "http://127.0.0.1:9", secret }, "/internal/relay", "local\u200b-msg-1", {}) catch error => error.stage
+      // Positive control: the clean base URL and key pass configuration
+      // and only fail later, at the request itself (nothing listens).
+      const clean = postNetwork({ baseUrl: "http://127.0.0.1:9", secret }, "/internal/relay", "local-msg-1", {}) catch error => error.stage
+      try equal([paddedUrl, tabUrl, paddedKey, blankKey, respelledKey, clean],
+        ["configuration", "configuration", "configuration", "configuration", "configuration", "request"])
+    }
+  })
+
+  it.live(`refuses a relay item identifier that padding or respelling folds into the active item, and a turn bound to a respelled member`, () => effect {
+    const service = { baseUrl: "http://127.0.0.1:9", secret }
+    const runtime = try Effect.try(() => new AgentRuntime({ character: { name: "Eliza", bio: [] } }))
+    const entityId = try Effect.try(() => stringToUuid("test-network-identifier-member"))
+    const roomId = try Effect.try(() => stringToUuid("test-network-identifier-room"))
+    const runRelay = (memberId: string, itemId: string) => effect {
+      const text = "Tell Sam I am on my way."
+      const plugin = createNetworkEdgePlugin({ service, authority: {
+        turn: { memberId, app: "NtwrkApp", routeGeneration: 1, messageId: "relay-identifier", activeItemIds: ["match-1"], messageUnits: [] },
+        channel: "blooio", text, timeZone: "UTC", singlePlayer: false,
+      } })
+      const action = plugin.actions?.find(({ name }) => name === "RELAY")
+      if (action === undefined) return try Effect.die("The Network relay action is missing")
+      return try promise(() => action.handler(runtime, { entityId, roomId, content: { text } }, undefined, { itemId }))
+    }
+    const paddedItem = try runRelay("local-member", " match-1 ")
+    const blankItem = try runRelay("local-member", "   ")
+    const respelledItem = try runRelay("local-member", "match\u200b-1")
+    const respelledMember = try runRelay(" local-member ", "match-1")
+    // Positive control: the clean member and clean active item pass the
+    // identifier reader and only fail because no service is listening.
+    const clean = try runRelay("local-member", "match-1")
+    try equal(
+      [paddedItem, blankItem, respelledItem, respelledMember, clean].map(({ success, text }) => [success, text]),
+      [
+        [false, "That relay item identifier does not match an active item."],
+        [false, "That relay item identifier does not match an active item."],
+        [false, "That relay item identifier does not match an active item."],
+        [false, "The Network request no longer matches the member's turn."],
+        [false, "The Network service could not confirm this request."],
+      ],
+    )
+  })
+})
