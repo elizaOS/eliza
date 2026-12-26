@@ -1,0 +1,17 @@
+// spec/core/embeddingSpace.md, "Story: Keep stored vectors in their verified representation"; spec/core/embeddingSpace.md, "The vector write rechecks captured representation after every await"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  copyEmbeddingVectorSpaceOrThrow,
+  getEmbeddingVectorSpace,
+  identifyEmbeddingVectorOrThrow,
+} from "../src/embedding-vector-space.vibe"
+
+describe("copyEmbeddingVectorSpaceOrThrow", () => {
+  it("refuses a target whose zero changed sign and accepts an exact copy", () => {
+    const source = identifyEmbeddingVectorOrThrow([-0, 1], "test-space-1845")
+    assert.throws(() => copyEmbeddingVectorSpaceOrThrow(source, [0, 1]))
+    const exact = [-0, 1]
+    copyEmbeddingVectorSpaceOrThrow(source, exact)
+    assert.strictEqual(getEmbeddingVectorSpace(exact), "test-space-1845")
+  })
+})
