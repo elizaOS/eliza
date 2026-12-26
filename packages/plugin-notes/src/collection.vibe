@@ -160,7 +160,7 @@ export effect function resolveIndex(notes: readonly StickyNote[], target: NoteTa
   return first.index
 }
 
-const listMarker = /^(\s*)(?:(\d+)([.)]\s+)|([-*+•]\s+)?(\[[ xX]\]\s+)?)/
+const listMarker = /^(\s*)(?:(\d+)([.)]\s+)(\[[ xX]\]\s+)?|([-*+•]\s+)?(\[[ xX]\]\s+)?)/
 const lastListDelimiter = /([,;，；、،؛])(\s*)[^,;，；、،؛]*$/
 
 function listItemSuffix(body: string, item: string): string {
@@ -169,8 +169,8 @@ function listItemSuffix(body: string, item: string): string {
   const lines = body.split(/\r?\n/).filter((line) => line.trim() !== "")
   const last = lines.at(-1) ?? ""
   const marker = listMarker.exec(last)
-  const prefix = marker?.[2] !== undefined ? `${marker[1] ?? ""}${Number(marker[2]) + 1}${marker[3] ?? ""}`
-    : marker?.[4] !== undefined || marker?.[5] !== undefined ? `${marker[1] ?? ""}${marker[4] ?? ""}${marker[5]?.replace(/[xX]/, " ") ?? ""}`
+  const prefix = marker?.[2] !== undefined ? `${marker[1] ?? ""}${Number(marker[2]) + 1}${marker[3] ?? ""}${marker[4]?.replace(/^\[[ xX]\]/, "[ ]") ?? ""}`
+    : marker?.[5] !== undefined || marker?.[6] !== undefined ? `${marker[1] ?? ""}${marker[5] ?? ""}${marker[6]?.replace(/^\[[ xX]\]/, "[ ]") ?? ""}`
     : ""
   const delimiter = prefix === "" && !atLineStart && lines.length === 1 ? lastListDelimiter.exec(last) : null
   if (delimiter !== null) return `${delimiter[1] ?? ""}${delimiter[2] ?? ""}${item.trim()}`

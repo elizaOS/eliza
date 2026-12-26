@@ -452,6 +452,13 @@ it.effect('Search notes by their written text (spec/notes/records.md, "A read by
   ))
 })
 
+it.effect('An item appended to a numbered checklist stays an unchecked checklist item (spec/notes/records.md, "Story: Keep my notes as one collection the agent edits only as I asked")', effect () => {
+  const notes = notesOver(fixture())
+  const made = try notes.create({ content: "Packing\n1. [x] tent\n2. [x] stove" })
+  const appended = try notes.update({ id: made.value.note.id }, { textEdit: { action: "append", field: "item", text: "lamp" } }, made.snapshot.revision)
+  assert.equal(appended.value.body, "\n1. [x] tent\n2. [x] stove\n3. [ ] lamp")
+})
+
 it.effect('The edit forms the Notes actions describe pass their own parameter schemas, so an item can be added and removed (spec/notes/records.md, "Removing one item from a list is an edit of that note, never a delete")', effect () => {
   const actions = notesPlugin(notesOver(fixture())).actions ?? []
   const errorsOf = (action: string, name: string, value: unknown) => {
