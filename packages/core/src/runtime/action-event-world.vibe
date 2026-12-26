@@ -6,6 +6,44 @@ import type { Memory } from "../types/memory.vibe"
 import type { UUID } from "../types/primitives.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function worldEventText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+const WORLD_EVENT_FIELDS = new Set(["worldId", "roomId", "agentId", "reportScope", "code"])
+
+export function worldEventValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string): unknown {
+  // Keys read however they are spelled; only the identifier fields above
+  // are canonicalised as values, every other string round-trips verbatim
+  // (whitespace, line breaks, ZWNJ/ZWJ included). Non-plain values pass
+  // through, cycles/shared references stay shared via the memo, colliding keys keep the first value,
+  // and __proto__ lands as an own property. No depth cap: the memo, not a
+  // depth limit, is what bounds the walk.
+  if (typeof value === "string") return field !== undefined && WORLD_EVENT_FIELDS.has(field) ? worldEventText(value) : value
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(worldEventValue(item, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const name = worldEventText(key)
+      if (Object.hasOwn(plain, name)) continue
+      Object.defineProperty(plain, name, { value: worldEventValue(item, seen, name), enumerable: true, writable: true, configurable: true })
+    }
+    return plain
+  }
+  return value
+}
+
 type ActionEventWorldRuntime = Pick<
   IAgentRuntime,
   "agentId" | "getRoom" | "reportError"
@@ -22,13 +60,13 @@ effect function fallBackToAgentWorld(
   cause?: Error,
 ): UUID!Foreign {
   const error = new ElizaError(text, {
-    code,
+    code: worldEventText(code),
     cause,
     severity: "ephemeral",
-    context: { roomId: message.roomId },
+    context: { roomId: worldEventText(message.roomId) },
   })
-  try foreignSync(() => runtime.reportError(reportScope, error))
-  return runtime.agentId
+  try foreignSync(() => runtime.reportError(worldEventText(reportScope), error))
+  return worldEventText(runtime.agentId) as UUID
 }
 
 export effect function resolveActionEventWorldId(
@@ -36,11 +74,14 @@ export effect function resolveActionEventWorldId(
   message: ActionEventWorldMessage,
   reportScope: string,
 ): UUID!Foreign {
-  if (message.worldId) {
-    return message.worldId
+  // An invisible-only worldId is absent, not an empty-string world: fall
+  // through to the room/agent resolution below.
+  const statedWorldId = message.worldId ? worldEventText(message.worldId) : ""
+  if (statedWorldId) {
+    return statedWorldId as UUID
   }
 
-  const lookup = try result(foreign(() => runtime.getRoom(message.roomId)))
+  const lookup = try result(foreign(() => runtime.getRoom(worldEventText(message.roomId) as UUID)))
   if (Result.isFailure(lookup)) {
     const cause = lookup.failure.cause
     return try fallBackToAgentWorld(
@@ -58,10 +99,10 @@ export effect function resolveActionEventWorldId(
     return try fallBackToAgentWorld(runtime, reportScope, message, "Action event room was not found", "ACTION_EVENT_ROOM_NOT_FOUND")
   }
 
-  if (!room.worldId) {
+  if (!room.worldId || worldEventText(room.worldId) === "") {
     return try fallBackToAgentWorld(runtime, reportScope, message, "Action event room has no world", "ACTION_EVENT_ROOM_WORLD_MISSING")
   }
 
-  return room.worldId
+  return worldEventText(room.worldId) as UUID
 }
 
