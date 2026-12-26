@@ -126,6 +126,33 @@ function screenTimeDataPresent(signal: MobileSignalsSignal): boolean {
   )
 }
 
+function validSnapshotInstant(value: number | null): boolean {
+  return value === null || (Number.isFinite(value) && value >= 0)
+}
+
+function validSnapshotRange(value: number | null, low: number, high: number, lowExclusive = false): boolean {
+  return value === null || (Number.isFinite(value) && (lowExclusive ? value > low : value >= low) && value <= high)
+}
+
+function validDeviceSnapshot(snapshot: DeviceObservation): boolean {
+  return validSnapshotInstant(snapshot.observedAt) && validSnapshotRange(snapshot.idleTimeSeconds, 0, Number.MAX_SAFE_INTEGER)
+}
+
+function validHealthSnapshot(snapshot: HealthObservation): boolean {
+  const { sleep, biometrics } = snapshot
+  return validSnapshotInstant(snapshot.observedAt) &&
+    validSnapshotRange(snapshot.idleTimeSeconds, 0, Number.MAX_SAFE_INTEGER) &&
+    validSnapshotInstant(sleep.asleepAt) && validSnapshotInstant(sleep.awakeAt) &&
+    (sleep.asleepAt === null || sleep.awakeAt === null || sleep.awakeAt >= sleep.asleepAt) &&
+    validSnapshotRange(sleep.durationMinutes, 0, Number.MAX_SAFE_INTEGER) &&
+    validSnapshotInstant(biometrics.sampleAt) &&
+    validSnapshotRange(biometrics.heartRateBpm, 0, 300, true) &&
+    validSnapshotRange(biometrics.restingHeartRateBpm, 0, 300, true) &&
+    validSnapshotRange(biometrics.heartRateVariabilityMs, 0, Number.MAX_SAFE_INTEGER) &&
+    validSnapshotRange(biometrics.respiratoryRate, 0, 100, true) &&
+    validSnapshotRange(biometrics.bloodOxygenPercent, 0, 100)
+}
+
 function mayPublishSignal(monitor: MobileMonitor, generation: number, grants: SignalGrants, signal: MobileSignalsSignal): boolean {
   return mayObserveSignal(monitor, generation, grants, classifyMobileSignal(signal)) &&
     (signal.source !== "mobile_health" || !healthDataPresent(signal) || mayObserveSignal(monitor, generation, grants, "HealthSignal")) &&
@@ -223,9 +250,12 @@ export effect function readMobileSignalSnapshot(
     if (healthDataPresent(reply.healthSnapshot) && !mayObserveSignal(after, before.generation, grants(), "HealthSignal")) {
       throw new MobileObservationRefused()
     }
+    if (!validHealthSnapshot(reply.healthSnapshot)) {
+      throw new MobileObservationRefused()
+    }
     return reply.healthSnapshot
   }
-  if (reply.snapshot === null) {
+  if (reply.snapshot === null || !validDeviceSnapshot(reply.snapshot)) {
     throw new MobileObservationRefused()
   }
   return reply.snapshot
