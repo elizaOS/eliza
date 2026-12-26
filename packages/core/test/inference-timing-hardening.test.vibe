@@ -1,0 +1,88 @@
+import { describe, expect, it } from "@effect/vitest"
+import {
+  buildInferenceFlowBreakdown,
+  buildInferenceTimingDevPayload,
+  INFERENCE_MARKS,
+  inferenceTimingRegistry,
+  InferenceTurnTimer,
+  type InferenceTurnSummary,
+} from "../src/inference-timing.vibe"
+
+function baseSummary(overrides: Partial<InferenceTurnSummary> = {}): InferenceTurnSummary {
+  return {
+    turnId: "turn-1",
+    traceId: "0123456789abcdef0123456789abcdef",
+    label: "chat",
+    roomId: null,
+    modelProvider: "openai",
+    t0EpochMs: 1_700_000_000_000,
+    closedAtEpochMs: 1_700_000_000_100,
+    totalMs: 100,
+    timeToFirstTokenMs: 20,
+    timeToFirstVisibleMs: 50,
+    timeToReplyMs: 90,
+    timeToResponseFinalizedMs: 100,
+    spans: [
+      { name: "model:gpt", startMs: 10, endMs: 60, durationMs: 50 },
+    ],
+    marks: [],
+    byName: { "model:gpt": { totalMs: 50, count: 1 } },
+    anomalies: [],
+    ...overrides,
+  }
+}
+
+describe("inference-timing hardening", () => {
+  it.live("ignores non-finite spans, totalMs, and timeToFirstVisibleMs in buildInferenceFlowBreakdown", () => effect {
+    const infTotal = buildInferenceFlowBreakdown(baseSummary({ totalMs: Number.POSITIVE_INFINITY }))
+    expect(infTotal.totalMs).toBeNull()
+    expect(infTotal.stages).toEqual([])
+
+    const nanSpan = buildInferenceFlowBreakdown(
+      baseSummary({
+        timeToFirstVisibleMs: Number.NaN,
+        spans: [
+          { name: "model:bad", startMs: Number.NaN, endMs: 40, durationMs: 40 },
+          { name: "model:good", startMs: 10, endMs: 60, durationMs: 50 },
+        ],
+      }),
+    )
+    expect(nanSpan.timeToFirstVisibleMs).toBeNull()
+    const llmStage = nanSpan.stages.find((s) => s.stage === "llm-inference")
+    expect(llmStage?.totalMs).toBe(50)
+    expect(llmStage?.percentOfTotal).toBe(50)
+  })
+
+  it.live("ignores non-finite t0EpochMs/mark timestamps and blank modelProvider values on InferenceTurnTimer", () => effect {
+    const timer = try Effect.try(() =>
+      new InferenceTurnTimer({
+        turnId: "t-nan",
+        label: "chat",
+        t0EpochMs: Number.NaN,
+      })
+    )
+    expect(Number.isFinite(timer.t0EpochMs)).toBe(true)
+
+    timer.mark(INFERENCE_MARKS.firstToken, Number.NaN)
+    expect(timer.summary().timeToFirstTokenMs).toBeNull()
+
+    timer.setModelProvider("   ")
+    expect(timer.modelProvider).toBeNull()
+    timer.setModelProvider("  anthropic  ")
+    expect(timer.modelProvider).toBe("anthropic")
+  })
+
+  it.live("returns no turns when recentTurns or buildInferenceTimingDevPayload receives NaN or non-positive limit", () => effect {
+    inferenceTimingRegistry.reset()
+    inferenceTimingRegistry.record(baseSummary({ turnId: "t-a" }))
+    inferenceTimingRegistry.record(baseSummary({ turnId: "t-b" }))
+    expect(inferenceTimingRegistry.recentTurns(Number.NaN)).toEqual([])
+    expect(inferenceTimingRegistry.recentTurns(-3)).toEqual([])
+    expect(inferenceTimingRegistry.recentTurns(1).map((t) => t.turnId)).toEqual(["t-b"])
+
+    const nanPayload = buildInferenceTimingDevPayload(Number.NaN)
+    expect(nanPayload.turns).toEqual([])
+    expect(nanPayload.flows).toEqual([])
+    inferenceTimingRegistry.reset()
+  })
+})
