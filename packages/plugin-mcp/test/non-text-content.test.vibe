@@ -1,0 +1,24 @@
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"
+import { assert, it } from "@effect/vitest"
+import { toolText } from "../src/index.vibe"
+
+it.effect('A tool result names every content block it returned (spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments")', effect () => {
+  const image = { type: "image", data: "aGVsbG8=", mimeType: "image/png" }
+  assert.strictEqual(toolText({ content: [image] }), "[image image/png]")
+  assert.strictEqual(toolText({ content: [{ type: "audio", data: "AA==", mimeType: "audio/wav" }] }), "[audio audio/wav]")
+  assert.ok(toolText({ content: [{ type: "resource_link", uri: "file:///r.pdf", name: "report" }] }).includes("file:///r.pdf"))
+  assert.strictEqual(
+    toolText({ content: [{ type: "resource", resource: { uri: "file:///a.txt", mimeType: "text/plain", text: "hello" } }] }),
+    "hello",
+  )
+  assert.strictEqual(toolText({ content: [{ type: "text", text: "see" }, image] }), "see\n[image image/png]")
+  assert.ok(toolText({
+    content: [{ type: "text", text: "failed" }],
+    structuredContent: { code: 42 },
+    isError: true,
+  }).includes('"code":42'))
+
+  assert.strictEqual(toolText({ content: [{ type: "text", text: "hi" }] }), "hi")
+  assert.strictEqual(toolText({ content: [], structuredContent: { sum: 3 } }), JSON.stringify({ sum: 3 }))
+  assert.strictEqual(toolText({ content: [] }), "")
+})
