@@ -1,0 +1,15 @@
+// spec/cloud/client.md, "Story: Tell an account that needs attention from a failing service"
+import { assert, it } from "@effect/vitest"
+import { bodyOf, type CloudAnswer } from "../src/client/answer.vibe"
+
+const answer = (text: string): CloudAnswer => ({
+  headers: { get: () => null },
+  text: async () => text,
+  arrayBuffer: async () => new ArrayBuffer(0),
+})
+
+it("reads an empty cloud answer body as no body, not unreadable JSON", async () => {
+  assert.strictEqual(await bodyOf(answer("")), undefined)
+  assert.strictEqual(await bodyOf(answer("  \n")), undefined)
+  assert.deepStrictEqual(await bodyOf(answer('{"ok":true}')), { ok: true })
+})
