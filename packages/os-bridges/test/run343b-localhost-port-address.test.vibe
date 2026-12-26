@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { addressFacts } from "../src/browser/address.ts"
+
+it("Localhost with its port reads as local", () => {
+  assert.strictEqual(addressFacts("localhost:3000", "DefaultHttp").localHost, true)
+  assert.strictEqual(addressFacts("localhost.:3000/path", "DefaultHttp").localHost, true)
+  assert.strictEqual(addressFacts("localhost.example.com", "DefaultHttp").localHost, false)
+  assert.strictEqual(addressFacts("dev.localhost:3000", "DefaultHttp").localHost, true)
+  assert.strictEqual(addressFacts("a.b.localhost.:3000/path", "DefaultHttp").localHost, true)
+})
