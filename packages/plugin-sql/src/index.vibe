@@ -113,7 +113,7 @@ function clientTransaction(client: SqlQueryClient, tenantTables: readonly string
       if (expected.length === 0) return true
       const result = try tryPromise({
         try: () => client.query(
-          "SELECT count(*)::int AS matched FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relname = ANY($1::text[]) AND c.relrowsecurity AND EXISTS (SELECT 1 FROM pg_catalog.pg_policy p WHERE p.polrelid = c.oid)",
+          "SELECT count(*)::int AS matched FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = current_schema() AND c.relname = ANY($1::text[]) AND c.relrowsecurity AND EXISTS (SELECT 1 FROM pg_catalog.pg_policy p WHERE p.polrelid = c.oid)",
           [expected],
         ),
         catch: () => new SqlMigrationFailed({ reason: "tenant policy catalog read failed" }),

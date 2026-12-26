@@ -13,6 +13,8 @@ import {
   openEmbeddedPostgresAdapter,
   openPostgresAdapter,
   prepareEmbeddedPostgres,
+  prepareSqlClient,
+  SQL_TENANT_TABLES,
   sqlPlugin,
   sqlRecordVisible,
 } from "../src/index.vibe"
@@ -244,4 +246,21 @@ it.effect(`createPostgresClient wraps pg Pool, pg Client, and connection strings
     assert.strictEqual(fromUrl.kind, "postgres")
     await fromUrl.close()
   })
+})
+
+it.effect(`Prepare and attach a SQL adapter in a non-public search_path schema (spec/sql/index.md, "Story: Attach a SQL adapter only after its schema is ready")`, effect () => {
+  const db = try tryPromise(() => PGlite.create({ extensions: { vector } }))
+  const client = try Effect.try(() => createPgliteClient(db))
+  try ensuring(effect {
+    try tryPromise(async () => {
+      await client.exec("CREATE SCHEMA tenant_schema")
+      await client.exec("SET search_path TO tenant_schema")
+    })
+    try prepareSqlClient(client, SQL_TENANT_TABLES, [CORE_SCHEMA_MIGRATION], true)
+    const adapter = try openPostgresAdapter({ connection: client, actor: { tenantId: "tenant-schema", agentId: AGENT_A } })
+    try tryPromise(async () => {
+      await adapter.setCaches([{ key: "schema-scoped", value: "ready" }])
+      assert.strictEqual((await adapter.getCaches<string>(["schema-scoped"])).get("schema-scoped"), "ready")
+    })
+  }, orDie(tryPromise(() => client.close())))
 })
