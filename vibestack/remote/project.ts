@@ -94,7 +94,7 @@ export const DEFAULTS = {
 
 /** The box's Node unless the project names one: exact, so every box of a repository computes the same cache keys. */
 export const BOX_NODE = "26.13.1";
-const NODE_VERSION = /^\d+\.\d+\.\d+$/;
+const NODE_VERSION = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 
 const WATCHED = /(?:^|:)(?:dev|start|serve|preview|studio|storybook|watch)(?::|$)/;
 const GB = 1024 ** 3;
