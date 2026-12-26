@@ -55,8 +55,8 @@ import {
 
 const RECENCY_WINDOW_MS = 30 * 60 * 1_000
 const EMPTY_COMPLETION_PLACEHOLDER = "sub-agent reports task complete (no captured output)."
-const TOOL_FAILURE_MARKER_RE = /\b(?:command not found|permission denied|no such file or directory|timed? out|timeout|exit code [1-9]\d*|non[-\s]?zero exit|unable to find)\b/iu
-const POSITIVE_QUANTITATIVE_RE = /\b(?:found|located|matched|passed|created|updated|verified)\s+(?:[1-9]\d*|all)\b/iu
+const TOOL_FAILURE_MARKER_RE = /\b(?:command not found|permission denied|no such file or directory|timed? out|timeout|exit code [1-9]\d*|non[-\s]?zero exit|unable to find|(?:[1-9]\d*\s+)?(?:tests?\s+)?(?:failed|failing)|tests?\s+failed)\b/iu
+const POSITIVE_QUANTITATIVE_RE = /\b(?:found|located|matched|passed|created|updated|verified)\s+(?:[1-9]\d*|all)\b(?!\s+(?:errors?|failures?|problems?|issues?)\b)/iu
 const URL_IN_TEXT_RE = /https?:\/\/[^\s<>"'`)\]*]+/gu
 
 const taskWatchdogServiceKey = serviceContractKey(
@@ -303,7 +303,8 @@ function readSubAgentMeta(message: Memory): Readonly<Record<string, unknown>> {
 }
 
 export function completionHasFailureMarkerWithoutPositiveEvidence(text: string): boolean {
-  return TOOL_FAILURE_MARKER_RE.test(text) && !POSITIVE_QUANTITATIVE_RE.test(text)
+  const cleaned = text.replace(/\b(?:no|none|nothing|never|not|zero|0)\s+(?:tests?\s+)?(?:failed|failing)\b/giu, "")
+  return TOOL_FAILURE_MARKER_RE.test(cleaned) && !POSITIVE_QUANTITATIVE_RE.test(cleaned)
 }
 
 export function verifiedUrlsExcludingDead(text: string, deadUrls: readonly string[] = []): readonly string[] {

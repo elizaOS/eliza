@@ -245,6 +245,7 @@ import {
   captureWorkspaceChangeSet,
   classifyIpLiteral,
   codingAgentExamplesProvider,
+  completionHasFailureMarkerWithoutPositiveEvidence,
   codingSessionChangesProvider,
   collectFsObservedFiles,
   compactContextWindow,
@@ -2161,4 +2162,11 @@ it.effect('Detail lookup by task id shows an archived task while plain history s
     assert.ok((sessionDetail.text ?? "").includes("goal: Migrate auth service and pass unit tests"), "detail lookup by sessionId shows the archived task goal")
     assert.ok(!(plain.promptData as { tasks: { id: string }[] }).tasks.some((t) => t.id === taskId), "plain history still hides archived tasks")
   })
+})
+
+it.effect('A completion that only counts errors or failed tests is not positive evidence (spec/agentOrchestrator/verification.md, "Diff secrets, critical findings and oversized diffs block a commit, and refined criteria keep a floor")', effect () => {
+  assert.strictEqual(completionHasFailureMarkerWithoutPositiveEvidence("found 3 errors: command not found"), true)
+  assert.strictEqual(completionHasFailureMarkerWithoutPositiveEvidence("2 tests failed"), true)
+  assert.strictEqual(completionHasFailureMarkerWithoutPositiveEvidence("verified 3 checks with no timeout"), false)
+  assert.strictEqual(completionHasFailureMarkerWithoutPositiveEvidence("passed 12 tests"), false)
 })
