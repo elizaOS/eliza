@@ -290,7 +290,16 @@ async function callContactsBridge(
     lastContactsFailure = "bridge_unavailable"
     return null
   }
-  const response = parseNativeContactsResponse(await invoke(bridge))
+  let raw: string | null
+  try {
+    raw = await invoke(bridge)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    lastContactsFailure = /not authorized|permission|denied|-1743/i.test(message) ? "permission" : "native_error"
+    logger.warn(`[imessage] ${op} failed: ${message}`)
+    return null
+  }
+  const response = parseNativeContactsResponse(raw)
   if (response.ok) {
     lastContactsFailure = null
     return response
