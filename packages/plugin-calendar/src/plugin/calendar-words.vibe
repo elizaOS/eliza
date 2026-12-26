@@ -1,0 +1,39 @@
+// spec/calendar/seriesScope.md, "A write names its scope: this event, this and following, or all"; spec/calendar/actions.md, "Only an invitee answers an invitation, and an invitee's delete is a decline"
+
+const calendarWords: ReadonlyMap<string, string> = new Map([
+  ["organizer_cancel", "organizer_cancel"],
+  ["organizercancel", "organizer_cancel"],
+  ["decline_invitation", "decline_invitation"],
+  ["declineinvitation", "decline_invitation"],
+  ["remove_private_copy", "remove_private_copy"],
+  ["removeprivatecopy", "remove_private_copy"],
+  ["instance", "instance"],
+  ["this_and_following", "this_and_following"],
+  ["thisandfollowing", "this_and_following"],
+  ["series", "series"],
+  ["accepted", "accepted"],
+  ["tentative", "tentative"],
+  ["declined", "declined"],
+])
+
+export function readCalendarWord(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./,+]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return calendarWords.get(folded) ?? calendarWords.get(folded.replace(/_/gu, "")) ?? trimmed
+}
+
+export function readCalendarBodyWords(value: unknown, fields: readonly string[]): unknown {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return value
+  const body: Record<string, unknown> = { ...value }
+  for (const field of fields) {
+    if (typeof body[field] === "string") body[field] = readCalendarWord(body[field])
+  }
+  return body
+}

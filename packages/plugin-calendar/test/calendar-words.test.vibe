@@ -1,0 +1,81 @@
+// spec/calendar/seriesScope.md, "A write names its scope: this event, this and following, or all"; spec/calendar/actions.md, "Only an invitee answers an invitation, and an invitee's delete is a decline"
+import { assert, it } from "@effect/vitest"
+import { calendarRoutes } from "../src/index.vibe"
+import { readCalendarWord } from "../src/plugin/calendar-words.vibe"
+import type { CalendarHost } from "../src/plugin/host.vibe"
+
+it.effect('One reader for the cancellation, scope and answer words calendar routes are driven by (spec/calendar/seriesScope.md, "A write names its scope: this event, this and following, or all")', effect () => {
+  for (const [written, word] of [
+    ["ORGANIZER_CANCEL", "organizer_cancel"],
+    ["OrganizerCancel", "organizer_cancel"],
+    ["organizer-cancel", "organizer_cancel"],
+    ["organizercancel", "organizer_cancel"],
+    ["DECLINE_INVITATION", "decline_invitation"],
+    ["DeclineInvitation", "decline_invitation"],
+    ["decline invitation", "decline_invitation"],
+    ["REMOVE_PRIVATE_COPY", "remove_private_copy"],
+    ["RemovePrivateCopy", "remove_private_copy"],
+    ["remove-private-copy", "remove_private_copy"],
+    ["INSTANCE", "instance"],
+    ["Instance", "instance"],
+    ["THIS_AND_FOLLOWING", "this_and_following"],
+    ["ThisAndFollowing", "this_and_following"],
+    ["this-and-following", "this_and_following"],
+    ["thisandfollowing", "this_and_following"],
+    ["SERIES", "series"],
+    ["Series", "series"],
+    ["ACCEPTED", "accepted"],
+    ["Accepted", "accepted"],
+    ["TENTATIVE", "tentative"],
+    ["Tentative", "tentative"],
+    ["DECLINED", "declined"],
+    ["Declined", "declined"],
+  ] as const) assert.strictEqual(readCalendarWord(written), word)
+  for (const word of ["organizer_cancel", "decline_invitation", "remove_private_copy", "instance", "this_and_following", "series", "accepted", "tentative", "declined"])
+    assert.strictEqual(readCalendarWord(word), word)
+  assert.strictEqual(readCalendarWord("  Series  "), "series")
+  assert.strictEqual(readCalendarWord("  everything  "), "everything")
+  assert.strictEqual(readCalendarWord("yes"), "yes")
+  assert.strictEqual(readCalendarWord("__proto__"), "__proto__")
+  assert.strictEqual(readCalendarWord("constructor"), "constructor")
+  assert.strictEqual(readCalendarWord(""), "")
+  assert.strictEqual(readCalendarWord(undefined), undefined)
+
+  const host = { find: async () => undefined } as unknown as CalendarHost
+  const routes = calendarRoutes(async () => host)
+  const remove = routes.find((route) => route.method === "DELETE")
+  const respond = routes.find((route) => route.method === "POST" && route.path.endsWith("/response"))
+  const update = routes.find((route) => route.method === "PATCH")
+  assert.notStrictEqual(remove, undefined)
+  assert.notStrictEqual(respond, undefined)
+  assert.notStrictEqual(update, undefined)
+  const parameters = new Map([["eventId", "event-1"]])
+  const key = { expectedProviderVersion: "v1", idempotencyKey: "key-1" }
+
+  const respelledDelete = try promise(() => remove!.handler({ parameters, body: undefined,
+    query: new Map([["expectedProviderVersion", "v1"], ["idempotencyKey", "key-1"], ["cancellationMode", "DeclineInvitation"], ["recurrenceScope", "SERIES"]]) }))
+  const unknownScope = try promise(() => remove!.handler({ parameters, body: undefined,
+    query: new Map([["expectedProviderVersion", "v1"], ["idempotencyKey", "key-1"], ["cancellationMode", "organizer_cancel"], ["recurrenceScope", "everything"]]) }))
+  const unknownMode = try promise(() => remove!.handler({ parameters, body: undefined,
+    query: new Map([["expectedProviderVersion", "v1"], ["idempotencyKey", "key-1"], ["cancellationMode", "erase"]]) }))
+  const respelledAnswer = try promise(() => respond!.handler({ parameters, query: new Map(),
+    body: { ...key, responseStatus: "DECLINED", recurrenceScope: "Series" } }))
+  const unknownAnswer = try promise(() => respond!.handler({ parameters, query: new Map(),
+    body: { ...key, responseStatus: "yes" } }))
+  const followingAnswer = try promise(() => respond!.handler({ parameters, query: new Map(),
+    body: { ...key, responseStatus: "accepted", recurrenceScope: "this_and_following" } }))
+  const respelledUpdate = try promise(() => update!.handler({ parameters, query: new Map(),
+    body: { ...key, title: "Standup", recurrenceScope: "this-and-following" } }))
+  const unknownUpdate = try promise(() => update!.handler({ parameters, query: new Map(),
+    body: { ...key, title: "Standup", recurrenceScope: "everything" } }))
+  try Effect.try(() => {
+    assert.strictEqual(respelledDelete.status, 404)
+    assert.strictEqual(unknownScope.status, 400)
+    assert.strictEqual(unknownMode.status, 400)
+    assert.strictEqual(respelledAnswer.status, 404)
+    assert.strictEqual(unknownAnswer.status, 400)
+    assert.strictEqual(followingAnswer.status, 400)
+    assert.strictEqual(respelledUpdate.status, 404)
+    assert.strictEqual(unknownUpdate.status, 400)
+  })
+})

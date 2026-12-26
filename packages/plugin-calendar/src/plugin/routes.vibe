@@ -4,6 +4,7 @@ import { type CalendarEvent, FieldsRecord, RecurrenceRecord, WriteScopeRecord } 
 import { fieldsSpanValid } from "../mutations/provider-port.vibe"
 import { eventVersion } from "./providers.vibe"
 import type { CalendarChangeResult, CalendarFound, CalendarHost, CalendarRefusal } from "./host.vibe"
+import { readCalendarBodyWords, readCalendarWord } from "./calendar-words.vibe"
 
 export interface CalendarRouteInput {
   readonly parameters: ReadonlyMap<string, string>
@@ -186,7 +187,7 @@ export function calendarRoutes(host: () => Promise<CalendarHost | undefined>): r
       }) },
     { method: "PATCH", path: `${base}/events/{eventId}`, maxBodyBytes: 65_536,
       handler: (input) => withHost(async (calendar) => {
-        const body = decodeUpdate(input.body)
+        const body = decodeUpdate(readCalendarBodyWords(input.body, ["recurrenceScope"]))
         if (Option.isNone(body)) return refused(400, "CALENDAR_REQUEST_INVALID", "An update needs expectedProviderVersion and an idempotency key.")
         const request = body.value
         const found = await changeTarget(calendar, input, request.calendarId, request.expectedProviderVersion, request.notifyAttendees === true, request.grantId)
@@ -209,7 +210,7 @@ export function calendarRoutes(host: () => Promise<CalendarHost | undefined>): r
       }) },
     { method: "POST", path: `${base}/events/{eventId}/response`, maxBodyBytes: 4_096,
       handler: (input) => withHost(async (calendar) => {
-        const body = decodeRespond(input.body)
+        const body = decodeRespond(readCalendarBodyWords(input.body, ["responseStatus", "recurrenceScope"]))
         if (Option.isNone(body)) {
           return refused(400, "CALENDAR_REQUEST_INVALID", "An answer needs responseStatus accepted, tentative or declined, a scope of instance or series, expectedProviderVersion and an idempotency key.")
         }
@@ -223,11 +224,11 @@ export function calendarRoutes(host: () => Promise<CalendarHost | undefined>): r
       handler: (input) => withHost(async (calendar) => {
         const expected = input.query.get("expectedProviderVersion") ?? ""
         const key = input.query.get("idempotencyKey") ?? ""
-        const mode = decodeCancellation(input.query.get("cancellationMode"))
+        const mode = decodeCancellation(readCalendarWord(input.query.get("cancellationMode")))
         if (expected === "" || key.trim() === "" || Option.isNone(mode)) {
           return refused(400, "CALENDAR_REQUEST_INVALID", "A deletion needs expectedProviderVersion, an idempotency key and a cancellation mode.")
         }
-        const scope = input.query.has("recurrenceScope") ? decodeScope(input.query.get("recurrenceScope")) : Option.some("instance" as const)
+        const scope = input.query.has("recurrenceScope") ? decodeScope(readCalendarWord(input.query.get("recurrenceScope"))) : Option.some("instance" as const)
         if (Option.isNone(scope)) return refused(400, "CALENDAR_SCOPE_INVALID", "The recurrence scope is instance, this_and_following or series.")
         const declines = cancellationRoute(cancellationModes[mode.value]) === "AnswerDeclined"
         if (declines && scope.value === "this_and_following") return refused(400, "CALENDAR_ANSWER_SCOPE", "An answer covers this event or the whole series, so the event was kept.")
