@@ -47,7 +47,7 @@ const DOCUMENT_LIST_SCOPES = new Set([
   "user-private",
   "agent-private",
 ])
-const DOCUMENT_SEARCH_SEPARATOR = /[ \t\r\n\f]+/
+const DOCUMENT_SEARCH_SEPARATOR = /\s+/u
 
 module listing {
   import { compareMemoryIds } from "../database.vibe"

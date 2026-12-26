@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { portableDocumentSearchTokens } from "../src/database/document-list-query.vibe"
+
+it("A non-breaking space separates search tokens like a space", () => {
+  assert.deepStrictEqual(portableDocumentSearchTokens("deploy\u00a0checklist"), ["deploy", "checklist"])
+  assert.deepStrictEqual(portableDocumentSearchTokens("deploy checklist"), ["deploy", "checklist"])
+})
