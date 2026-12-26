@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { parseRetryAfterMs } from "../src/keyless-web-search.vibe"
+
+it("an overflowing Retry-After is ignored", () => {
+  assert.strictEqual(parseRetryAfterMs("9".repeat(400)), undefined)
+  assert.strictEqual(parseRetryAfterMs("30"), 30000)
+  assert.strictEqual(parseRetryAfterMs("0"), 0)
+  assert.strictEqual(parseRetryAfterMs(null), undefined)
+  assert.strictEqual(parseRetryAfterMs("junk"), undefined)
+})
