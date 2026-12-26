@@ -120,16 +120,21 @@ public final class PaymentCardRecords {
    * Never exposes {@code cardNumber}, {@code cvv}, {@code pin}, {@code notes},
    * {@code recoveryCodes}, {@code apiKeys}, or street address fields.
    */
+  /** An explicit JSON null optional field is missing like an absent one, not the word "null". */
+  static String opt(JSONObject record, String key, String fallback) {
+    return record.isNull(key) ? fallback : record.optString(key, fallback);
+  }
+
   public static JSONObject summaryOf(JSONObject record) throws JSONException {
     return new JSONObject()
       .put("id", record.getString("id"))
       .put("label", record.getString("label"))
-      .put("brand", record.optString("brand", "other"))
+      .put("brand", opt(record, "brand", "other"))
       .put("last4", record.getString("last4"))
-      .put("cardholderName", record.optString("cardholderName", ""))
+      .put("cardholderName", opt(record, "cardholderName", ""))
       .put("expiryMonth", record.getInt("expiryMonth"))
       .put("expiryYear", record.getInt("expiryYear"))
-      .put("billingZip", record.optString("billingZip", ""))
+      .put("billingZip", opt(record, "billingZip", ""))
       .put("updatedAt", record.optLong("updatedAt", 0))
       .put("revision", record.optLong("revision", 0));
   }
@@ -138,7 +143,7 @@ public final class PaymentCardRecords {
   public static JSONObject editableOf(JSONObject record) throws JSONException {
     JSONObject editable = summaryOf(record);
     for (String part : new String[]{"billingAddress", "billingCity", "billingRegion", "billingCountry"})
-      editable.put(part, record.optString(part, ""));
+      editable.put(part, opt(record, part, ""));
     return editable;
   }
 
