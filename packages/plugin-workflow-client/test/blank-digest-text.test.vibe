@@ -1,0 +1,31 @@
+// spec/workflow/hostedDigest.md, "Source freshness and newer results determine whether a retry offer is visible"; spec/core/occurrenceWindow.md, "An occurrence more than thirty minutes past its scheduled instant is missed, and stays missed"
+import { assert, it } from "@effect/vitest"
+import { digestText, workflowDigestText } from "../src/contract/digest.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(workflowDigestText("\u200b"), undefined)
+  assert.strictEqual(workflowDigestText("\u2800"), undefined)
+  assert.strictEqual(workflowDigestText("\uFFFC"), undefined)
+  assert.strictEqual(workflowDigestText("\u{16FE4}"), undefined)
+  assert.strictEqual(workflowDigestText("\u11A7"), undefined)
+  assert.strictEqual(workflowDigestText("\u11FF"), undefined)
+  assert.strictEqual(workflowDigestText("\u0301"), undefined)
+  assert.strictEqual(workflowDigestText("\uFFFF"), undefined)
+  assert.strictEqual(workflowDigestText("\uD800"), undefined)
+  assert.strictEqual(workflowDigestText("\uE000"), undefined)
+  assert.strictEqual(workflowDigestText("\u0378"), undefined)
+  assert.strictEqual(workflowDigestText("e\u0301"), "e\u0301")
+  assert.strictEqual(workflowDigestText("report\u200b"), "report")
+  assert.strictEqual(workflowDigestText("Ana \u0301"), "Ana")
+})
+
+it("accept no digest label or text by blank-rendering text", () => {
+  assert.strictEqual(workflowDigestText("Morning digest"), "Morning digest")
+})
+
+it.effect("refuse a digest label made only of blank-rendering text", effect () => {
+  const refused = try Effect.flip(digestText("\u200b", 128))
+  assert.strictEqual(refused.message, "Invalid digest text")
+  assert.strictEqual(try digestText("Morning digest", 128), "Morning digest")
+  assert.strictEqual(try digestText("Morning digest\u200b", 128), "Morning digest")
+})
