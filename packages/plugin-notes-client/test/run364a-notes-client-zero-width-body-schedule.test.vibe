@@ -1,0 +1,16 @@
+import { assert, describe, it } from "@effect/vitest"
+import { noteScheduleText, type StickyNote } from "../src/index.vibe"
+
+describe("noteScheduleText zero-width body", () => {
+  it.effect("schedules no note body that renders as nothing", effect () => {
+    const blank: StickyNote = {
+      id: "note-1", title: "Errands", body: "\u200b", color: "yellow",
+      createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z",
+    }
+    const real: StickyNote = { ...blank, id: "note-2", body: "Call \u200bAna" }
+    try Effect.try(() => {
+      assert.strictEqual(noteScheduleText(blank), "")
+      assert.strictEqual(noteScheduleText(real), "Call Ana")
+    })
+  })
+})
