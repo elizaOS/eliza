@@ -93,8 +93,76 @@ function normalizeTokenUsage(rawUsage) {
   };
 }
 
-const SECRET_QUERY_KEY =
-  /^(?:token|access_token|id_token|refresh_token|api_key|apikey|key|secret|password|passwd|pwd|pass|code|otp|auth|session|sid|ssn|cvv|cvc|pin)$/i;
+const SECRET_QUERY_TOKENS = new Set([
+  "token",
+  "secret",
+  "password",
+  "passwd",
+  "pwd",
+  "passcode",
+  "passphrase",
+  "credential",
+  "credentials",
+  "otp",
+  "auth",
+  "session",
+  "sid",
+  "ssn",
+  "cvv",
+  "cvc",
+  "pin",
+  "apikey",
+]);
+const SECRET_KEY_CONTEXT_TOKENS = new Set([
+  "api",
+  "access",
+  "private",
+  "secret",
+  "encryption",
+  "signing",
+  "session",
+  "master",
+  "credential",
+  "credentials",
+]);
+const SECRET_CODE_CONTEXT_TOKENS = new Set([
+  "auth",
+  "verification",
+  "otp",
+  "reset",
+  "recovery",
+  "security",
+  "access",
+  "credential",
+  "credentials",
+]);
+
+// Token-based so camelCase (clientSecret), dot-separated (access.token),
+// and snake/kebab spellings of the same compound key all match, while
+// benign keys whose tokens are not secret words (zip_code, sort_key,
+// boarding_pass, monkey, author) stay visible.
+function isSecretQueryKey(key) {
+  const tokens = key
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  if (tokens.length === 1) {
+    return (
+      SECRET_QUERY_TOKENS.has(tokens[0]) ||
+      tokens[0] === "pass" ||
+      tokens[0] === "key" ||
+      tokens[0] === "code"
+    );
+  }
+  return tokens.some(
+    (token, index) =>
+      SECRET_QUERY_TOKENS.has(token) ||
+      (token === "key" && SECRET_KEY_CONTEXT_TOKENS.has(tokens[index - 1])) ||
+      (token === "code" && SECRET_CODE_CONTEXT_TOKENS.has(tokens[index - 1])),
+  );
+}
 
 const luhnValid = (digits) => {
   if (digits.length < 13 || digits.length > 19) return false;
@@ -126,11 +194,21 @@ export function redactSensitiveText(input, extraSecrets = []) {
     /\b(?:Bearer\s+[A-Za-z0-9._~+/-]{12,}|(?:sk|pk|csk|ghp|gho|xox[baprs])[-_][A-Za-z0-9_-]{12,})\b/gi,
     "[redacted-secret]",
   );
-  // Secret URL query parameters
+  // Secret URL query parameters, including percent-encoded keys
+  // (?client%5Fsecret=...) and OAuth implicit-flow fragment parameters
+  // (#access_token=...). The key is decoded only for classification; the
+  // original spelling is preserved in the output.
   out = out.replace(
-    /([?&])([A-Za-z0-9_.-]+)=([^&#\s]+)/g,
-    (match, sep, key) =>
-      SECRET_QUERY_KEY.test(key) ? `${sep}${key}=[redacted]` : match,
+    /([?&#])([A-Za-z0-9_.%-]+)=([^&#\s]+)/g,
+    (match, sep, key) => {
+      let decoded = key;
+      try {
+        decoded = decodeURIComponent(key);
+      } catch {
+        decoded = key;
+      }
+      return isSecretQueryKey(decoded) ? `${sep}${key}=[redacted]` : match;
+    },
   );
   // Inline key:value credential assignments (e.g. password: foo, otp=123456, cvv: 999)
   out = out.replace(
