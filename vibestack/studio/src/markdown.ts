@@ -93,7 +93,7 @@ export function textOf(o: Outline, tidy = false): string {
     text += s.body;
     for (const r of s.rules) { heading(`### ${r.title}\n`); text += r.body; }
   }
-  return tidy ? text.replace(/\n\n+$/, "\n") : text;
+  return tidy && text ? text.replace(/\n*$/, "\n") : text;
 }
 
 /** A rule's body as alternating prose and quint code, trimmed, empty runs dropped. */
