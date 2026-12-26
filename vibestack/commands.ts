@@ -613,13 +613,18 @@ export interface CiCacheSyncResult {
   readonly trouble: string | null;
 }
 
+/** Positive finite cache-sync timeout, otherwise the 120s default; a NaN deadline (`Date.now() + NaN`) never expires. */
+export function ciCacheTimeoutMs(timeoutMs: number | undefined): number {
+  return timeoutMs !== undefined && Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 120_000;
+}
+
 export async function syncSpecCacheRemote(options: CiCacheSyncOptions): Promise<CiCacheSyncResult> {
   const [{ depotPaths }, { harvest, pullPool, seedPool }] = await Promise.all([
     import("./remote/depot.ts"),
     import("./remote/warm.ts"),
   ]);
   const { root, action, apiUrl, token, slug, repoKey } = options;
-  const timeoutMs = options.timeoutMs ?? 120_000;
+  const timeoutMs = ciCacheTimeoutMs(options.timeoutMs);
   const depotDir = options.depotRoot ?? path.join(root, ".cache", "spec-cache-depot");
   fs.mkdirSync(depotDir, { recursive: true });
   const depot: Depot = { root: depotDir, store: "copied" };
