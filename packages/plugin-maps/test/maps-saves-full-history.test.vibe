@@ -1,0 +1,51 @@
+// spec/maps/savedPlaces.md, "A save under a known key repeats its first outcome, and only a new change writes"
+import { assert, it } from "@effect/vitest"
+import { agentSaves, type AgentSavedPlaceStore } from "../src/saves.vibe"
+
+it.effect('Change a saved place back to an earlier label when the change history is full (spec/maps/savedPlaces.md, "A save under a known key repeats its first outcome, and only a new change writes")', () => effect {
+  const documents = new Map<string, { readonly revision: number; readonly text: string }>()
+  const store: AgentSavedPlaceStore = {
+    read: (owner) => sync(() => documents.get(owner)),
+    write: (owner, expected, text) => sync(() => {
+      const current = documents.get(owner)
+      if (current?.revision !== expected) return false
+      documents.set(owner, { revision: (current?.revision ?? 0) + 1, text })
+      return true
+    }),
+  }
+  const saves = agentSaves(store)
+  const place = { provider: "eliza-cloud", providerPlaceId: "tower", name: "Coit Tower", coordinates: { latitude: 37.8024, longitude: -122.4058 } }
+  try saves.save("owner-1", place, "Work")
+  try saves.save("owner-1", place, "Office")
+  const seeded = try Effect.try(() => {
+    const current = documents.get("owner-1") ?? assert.fail("No saved-place document was written")
+    const parsed = JSON.parse(current.text) as {
+      savedPlaces: Array<Record<string, unknown>>
+      changes: Array<Record<string, unknown>>
+    }
+    const filler = Array.from({ length: 256 - parsed.changes.length }, (_, index) => ({
+      key: `archive-${index}`,
+      digest: `archive-digest-${index}`,
+      mutationId: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+      committedAt: "2020-01-01T00:00:00.000Z",
+      result: parsed.savedPlaces[0],
+    }))
+    const text = JSON.stringify({ ...parsed, changes: [...parsed.changes, ...filler] })
+    documents.set("owner-1", { revision: current.revision + 1, text })
+    return JSON.parse(text) as { changes: Array<{ key: string }> }
+  })
+  const back = try saves.save("owner-1", place, "Work")
+  try Effect.try(() => {
+    const current = documents.get("owner-1") ?? assert.fail("No saved-place document was written")
+    const parsed = JSON.parse(current.text) as {
+      savedPlaces: Array<{ label: string }>
+      changes: Array<{ key: string }>
+    }
+    assert.strictEqual(seeded.changes.length, 256)
+    assert.strictEqual(back.replayed, false)
+    assert.strictEqual(back.savedPlace.label, "Work")
+    assert.strictEqual(parsed.savedPlaces[0]?.label, "Work")
+    assert.strictEqual(parsed.changes.length, 256)
+    assert.strictEqual(parsed.changes.filter((change) => change.key.startsWith("archive-")).length, 254)
+  })
+})

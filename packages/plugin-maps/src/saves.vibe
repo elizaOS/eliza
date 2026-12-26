@@ -184,10 +184,12 @@ export function agentSaves(store: AgentSavedPlaceStore) {
       const { revision, saves } = try load(ownerEntityId)
       const prior = saves.changes.find((change) => change.key === key)
       const existing = saves.savedPlaces.find((saved) => saved.id === id)
+      const currentlyApplied = prior !== undefined && applied(prior, saves)
+      const replacesPrior = prior !== undefined && prior.digest === digest && explicit === undefined && !currentlyApplied
       const course = saveCourse({
         known: prior !== undefined, sameRequest: prior?.digest === digest, explicitKey: explicit !== undefined,
-        currentlyApplied: prior !== undefined && applied(prior, saves), existingPlace: existing !== undefined,
-        places: saves.savedPlaces.length, changes: saves.changes.length,
+        currentlyApplied, existingPlace: existing !== undefined,
+        places: saves.savedPlaces.length, changes: saves.changes.length - (replacesPrior ? 1 : 0),
       })
       if (course === "RefuseKeyReuse") throw new MapsFailure({ code: "unsupported", message: "The idempotency key belongs to a different saved-place change." })
       if (course === "RefuseFull") throw storage(`Saved-place storage is full for this owner: at most ${agentPlacesLimit} places and ${agentChangesLimit} changes.`)
