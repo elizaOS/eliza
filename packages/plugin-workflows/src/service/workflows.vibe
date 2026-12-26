@@ -1296,7 +1296,11 @@ function workflowSchedules(
       if (current.row.origin === "digest") try digestFire(current.row, armVersion, scheduledAt)
       else try fireTyped(current.row, armVersion, scheduledAt)
       try arm((try definitionOf(workflowId)).row, scheduledAt)
-    } catch effect (error) => try log("workflow occurrence could not be admitted", workflowId, error))
+    } catch effect (error) => effect {
+      try log("workflow occurrence could not be admitted", workflowId, error)
+      const current = definitionOf(workflowId) catch () => undefined
+      if (current !== undefined) try arm(current.row, scheduledAt)
+    })
   }
 
   return { arm, cleanup, recordOccurrence, fire }
