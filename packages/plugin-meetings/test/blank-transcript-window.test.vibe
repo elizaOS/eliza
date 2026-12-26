@@ -1,0 +1,23 @@
+// spec/meetings/index.md, "Transcript segments are bound to that meeting and appended once in sequence"; spec/meetings/import.md, "Transcript retrieval windows stay strictly bounded in segment count and character budget"
+import { assert, it } from "@effect/vitest"
+import { formatBoundedTranscriptWindow, meetingTranscriptText } from "../src/transcript-writer.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(meetingTranscriptText("\u200b"), undefined)
+  assert.strictEqual(meetingTranscriptText("\u0301"), undefined)
+  assert.strictEqual(meetingTranscriptText("\uFFFF"), undefined)
+  assert.strictEqual(meetingTranscriptText("\uD800"), undefined)
+  assert.strictEqual(meetingTranscriptText("\uE000"), undefined)
+  assert.strictEqual(meetingTranscriptText("\u0378"), undefined)
+  assert.strictEqual(meetingTranscriptText("e\u0301"), "e\u0301")
+})
+
+it("no transcript window is presented by a blank-rendering query or speaker label", () => {
+  const segments = [{ startMs: 0, endMs: 1000, speakerLabel: "\u200b", text: "hello" }, { startMs: 1000, endMs: 2000, speakerLabel: " Ana ", text: "hi" }] as never
+  const all = formatBoundedTranscriptWindow(segments, { query: "\u2800" })
+  assert.strictEqual(all.matchedSegments, 2)
+  assert.isTrue(all.text.includes("[00:00] Speaker: hello"))
+  assert.isTrue(all.text.includes("[00:01] Ana: hi"))
+  assert.strictEqual(formatBoundedTranscriptWindow(segments, { query: "hel\u200blo" }).matchedSegments, 0)
+  assert.strictEqual(meetingTranscriptText("hello\u200b"), "hello")
+})
