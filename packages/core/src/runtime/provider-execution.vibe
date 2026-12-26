@@ -63,10 +63,11 @@ export effect function awaitProviderExecution(
     }
     throw abortedProviderExecution(reason)
   }
-  const bounded = budgetMs === undefined
+  const budget = boundedProviderBudgetMs(budgetMs)
+  const bounded = budget === undefined
     ? joined
     : raceFirst(joined, effect {
-      try sleep(budgetMs)
+      try sleep(budget)
       return try abandon(new TurnAbortedError("providers-total-timeout"))
     })
   if (!signal) return try bounded
@@ -141,3 +142,6 @@ export effect function throwIfProviderCompositionAborted(
   }
 }
 
+export function boundedProviderBudgetMs(budgetMs: number | undefined): number | undefined {
+  return typeof budgetMs === "number" && Number.isFinite(budgetMs) ? budgetMs : undefined
+}
