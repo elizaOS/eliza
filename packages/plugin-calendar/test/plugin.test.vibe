@@ -1207,6 +1207,11 @@ it.effect(`Attendees hear of a change only when the owner asked and the calendar
   }
   const punctuated = try guestChange("message-13", "Invite kim@example.co.", { addGuests: ["kim@example.co"] })
   assert.deepStrictEqual([punctuated.success, emails(punctuated)], [true, ["ana@example.com", "kim@example.co"]])
+  const misplacedUpdate = try guestChange("message-14", "Invite lee@example.com to Sync", { attendees: ["lee@example.com"] })
+  const misplacedCreate = try runCalendarAction(host, { ...ask, id: "message-15", text: "Add lunch with ana@example.com and save it now" },
+    { subaction: "create_event", title: "Lunch", startAt: "2030-03-05T19:00:00Z", endAt: "2030-03-05T20:00:00Z", addGuests: ["ana@example.com"], timeZone: "UTC", reviewBeforeCreate: false, statedClock: "none" })
+  assert.deepStrictEqual([misplacedUpdate.success, at(misplacedUpdate.data, "code"), misplacedCreate.success, at(misplacedCreate.data, "code")],
+    [false, "CALENDAR_GUEST_NOT_GROUNDED", false, "CALENDAR_GUEST_NOT_GROUNDED"])
   const lunch = try runCalendarAction(host, { ...ask, id: "message-9", text: "Add lunch with ana@example.com and save it now" },
     { subaction: "create_event", title: "Lunch", startAt: "2030-03-05T19:00:00Z", endAt: "2030-03-05T20:00:00Z", attendees: ["ana@example.com"], timeZone: "UTC", reviewBeforeCreate: false, statedClock: "none" })
   assert.deepStrictEqual(emails(lunch), ["ana@example.com"])
