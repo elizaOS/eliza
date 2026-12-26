@@ -324,6 +324,7 @@ effect function walletCustody(host: WalletHost) {
       if (!state.held) throw new WalletRefused({ reason: "There is no wallet on this device yet." })
       if (state.on === wanted) return try statusOf(state)
       reviews.clear()
+      operationReviews.clear()
       read.holdings = undefined
       return try statusOf(try allowed(custody.send({ type: "switchWallet", wanted }, owner), "Only the owner switches the wallet."))
     })

@@ -875,6 +875,25 @@ it.effect('A review refuses terms outside the wallet\'s limits and an approval t
   }
 }, 60_000)
 
+it.effect('Switching the wallet off and on closes an operation review opened before the switch (spec/wallet/custody.md, "The owner switches the wallet off and on, and off means nothing is read or signed")', () => effect {
+  provide NodeServices.layer {
+    const { wallet, chain, account } = try world()
+    const review = try wallet.openOperationReview({
+      family: "EvmWallet", chainId: "31337", backend: "LocalSigner", operation: "AssetTransfer", intentMode: "WalletExecution",
+      account, recipient: chain.recipient, asset: "native", atomicUnits: AMOUNT,
+    })
+    try wallet.switchTo(false)
+    try wallet.switchTo(true)
+    const decided = try outcome(wallet.decideOperation(review.run.intent.intentId, {
+      decision: "approve", intentId: review.run.intent.intentId, commitment: review.run.intent.commitment,
+    }))
+    try Effect.try(() => assert.deepStrictEqual(
+      { reason: decided.reason, sends: chain.sent.length },
+      { reason: CLOSED, sends: 0 },
+    ))
+  }
+}, 60_000)
+
 const SOLANA_FEE = "5000"
 const SOLANA_FUNDED = 2_000_000_000n
 
