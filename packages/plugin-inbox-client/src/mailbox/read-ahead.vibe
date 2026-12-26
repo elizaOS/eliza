@@ -31,7 +31,10 @@ export effect function mailReadAhead<T, E>(): MailReadAhead<T, E>!! {
     effect prepare(key, cursor, read) {
       const now = try Clock.currentTimeMillis
       const kept = ready.get(key)
-      if (kept !== undefined && kept.cursor === cursor && aheadUsable(kept.at, now)) return
+      if (kept !== undefined && kept.cursor === cursor && aheadUsable(kept.at, now)) {
+        if (pending !== null && (pending.key !== key || pending.cursor !== cursor)) try pause()
+        return
+      }
       if (pending !== null && pending.key === key && pending.cursor === cursor && aheadUsable(pending.at, now)) return
       try pause()
       ready.delete(key)
