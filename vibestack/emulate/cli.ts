@@ -164,6 +164,9 @@ function parseHeaderFlags(rawHeaders: readonly string[]): Record<string, string>
     const key = raw.slice(0, colon).trim();
     const val = raw.slice(colon + 1).trim();
     if (!key) throw new Error("Invalid --header flag: header name cannot be empty");
+    if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(key)) {
+      throw new Error("Invalid --header flag: header name must be a valid HTTP token");
+    }
     out[key] = val;
   }
   return out;
