@@ -59,13 +59,18 @@ export function deterministicSample<T>(
   count: number,
   seed: string | number,
 ): T[] {
-  if (count <= 0 || items.length === 0) {
+  const wanted = count === Number.POSITIVE_INFINITY
+    ? items.length
+    : Number.isFinite(count)
+      ? Math.floor(count)
+      : 0
+  if (wanted <= 0 || items.length === 0) {
     return []
   }
 
   return deterministicShuffle(items, seed).slice(
     0,
-    Math.min(count, items.length),
+    Math.min(wanted, items.length),
   )
 }
 
@@ -125,5 +130,5 @@ export function hashArtworkSeed(value: string): number {
   for (let index = 0; index < value.length; index += 1) {
     hash = (hash * 31 + value.charCodeAt(index)) | 0
   }
-  return Math.abs(hash)
+  return hash === -0x80000000 ? 0x7fffffff : Math.abs(hash)
 }
