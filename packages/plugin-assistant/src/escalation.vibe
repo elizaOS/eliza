@@ -157,7 +157,10 @@ export effect function deliverEscalation(task: TaskRow) {
   const now = try (try Facts).now()
   const clock = try ownerClockAt(now)
   const zone = record === undefined || record.quietZone === "" ? clock : record.quietZone
-  const unanswered = record !== undefined && record.firedAt === firedAt && reminder?.status === "Fired"
+  const followups = followupsUnder(record === undefined ? noEscalation : planOf(record),
+    try followupIntensity(intensityKey(reminderTaskId)), reminder?.metadata.priority === "high")
+  const chased = (channel === "in_app" ? followups.inAppAfter : followups.pushAfter).length > 0
+  const unanswered = record !== undefined && record.firedAt === firedAt && reminder?.status === "Fired" && chased
   const outcome = escalationOutcome(channels[channel], record?.quiet ?? noQuiet, localMinutes(now, zone) % 1440, unanswered)
   if (outcome !== "NudgeSent") return { kind: "delivered" } satisfies DeliveryAnswer
   const body = `${task.promptInstructions.trim()} still needs your attention`
