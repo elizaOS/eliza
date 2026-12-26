@@ -358,8 +358,18 @@ export class SwarmCoordinatorService extends Service implements ISwarmCoordinato
   }
 
   publish(event: SwarmEvent): void {
-    for (const listener of this.listeners) listener(event)
-    this.wsBroadcast?.(event)
+    for (const listener of [...this.listeners]) {
+      try {
+        listener(event)
+      } catch {
+        // One listener must not starve the remaining listeners or the broadcast.
+      }
+    }
+    try {
+      this.wsBroadcast?.(event)
+    } catch {
+      // A failing broadcast must not break the publisher.
+    }
   }
 
   setChatCallback(cb: SwarmCoordinatorChatCallback): void {
