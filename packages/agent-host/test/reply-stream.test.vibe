@@ -85,6 +85,20 @@ module node {
     return { previews, ready, text: result.kind === "Done" ? result.text : result.kind }
   }
 
+  export async function unserializableReader() {
+    const circular: Record<string, unknown> = { label: "loop" }
+    circular.self = circular
+    const body = await openOwnedStream(async (writer) => {
+      const results = [{ action: "COUNT", data: { count: 7n, circular } }]
+      writer.ready("Ready.", results)
+      return {
+        type: "done" as const, fullText: "Ready.", actionResults: results,
+        agentName: "Agent", messageId: "reply", userMessageId: "user", kind: { tag: "Answered" as const },
+      }
+    })
+    return new Response(body).text()
+  }
+
   /** @throws {never} */
   export function delayReplyWrite(runtime: AgentRuntime, reject: boolean): void {
     const save = runtime.createMessageMemory.bind(runtime)
@@ -129,7 +143,7 @@ module node {
     return { started: entered.promise, release: () => gate.resolve(), completed: () => settled }
   }
 }
-import { delayReplyWrite, registerHeldEvaluator, settledReader, slowReader } from node
+import { delayReplyWrite, registerHeldEvaluator, settledReader, slowReader, unserializableReader } from node
 
 const parsed = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))
 
@@ -177,6 +191,17 @@ it.live('A slow reader receives the accepted cue and keeps settled text, while e
     { previews: [{ text: "Ready.", provisional: false }], ready: [], text: "Ready." },
     { previews: [{ text: "Ready.", provisional: false }], ready: [], text: "Failed" },
   ]))
+})
+
+it.live('Action data JSON cannot carry still ends the stream with one done frame (spec/agent/conversation/replyStream.md, "Every stream that is not dropped ends with exactly one done or error frame, after which nothing is written")', effect () => {
+  const text = try host("read a stream whose action data is not JSON", () => unserializableReader())
+  try Effect.try(() => {
+    assert.include(text, '"type":"reply_ready"')
+    assert.include(text, '"type":"done"')
+    assert.include(text, '"count":"7"')
+    assert.include(text, '"self":null')
+    assert.notInclude(text, '"type":"error"')
+  })
 })
 
 for (const transport of ["socket", "http"] as const) {

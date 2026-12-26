@@ -71,6 +71,25 @@ module node {
 
   const mark = (provisional: boolean): Mark => provisional ? { provisional: true } : {}
 
+  function plainData(value: unknown): unknown {
+    const stack: object[] = []
+    try {
+      return JSON.parse(JSON.stringify(value, function (this: unknown, _key: string, entry: unknown) {
+        if (typeof entry === "bigint") return entry.toString()
+        if (typeof entry !== "object" || entry === null) return entry
+        while (stack.length > 0 && stack[stack.length - 1] !== this) stack.pop()
+        if (stack.includes(entry)) return null
+        stack.push(entry)
+        return entry
+      }) ?? "null")
+    } catch {
+      return null
+    }
+  }
+
+  const plainResults = (results: readonly ActionResultFrame[]): ActionResultFrame[] =>
+    results.map(({ action, data }) => ({ action, data: plainData(data) }))
+
   export class ReplyWire {
     #state: ReplyStream = initial
     #end: TurnEnd | undefined
@@ -130,7 +149,7 @@ module node {
     ready(fullText: string, actionResults: readonly ActionResultFrame[]): boolean {
       const event: Event = { type: "announceReply", units: unitsOf(fullText), results: actionResults.length }
       if (!enabled(this.#state, event)) return false
-      this.#announced = actionResults
+      this.#announced = plainResults(actionResults)
       return this.#send(event)
     }
 
@@ -139,7 +158,9 @@ module node {
         ? { type: "finish", reply: 1, units: unitsOf(end.fullText), kind: end.kind, results: end.actionResults.length }
         : { type: "answerError", code: end.code }
       if (!enabled(this.#state, event)) return false
-      this.#end = end
+      this.#end = end.type === "done"
+        ? { ...end, actionResults: plainResults(end.actionResults), ...(end.taskChoices === undefined ? {} : { taskChoices: plainData(end.taskChoices) as readonly unknown[] }) }
+        : end
       return this.#send(event)
     }
 
