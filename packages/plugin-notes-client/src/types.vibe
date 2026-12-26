@@ -41,7 +41,12 @@ export interface NotesSnapshot {
 }
 
 export type NotesTrashErase =
-  | { scope: "all"; expectedRevision: number }
+  // `entries` is the reviewed Trash the caller saw at `expectedRevision` (empty
+  // when the reviewed Trash was empty); it is required for scope "all", stays
+  // client-side (never sent), and binds the erased count and any
+  // recording-cleanup receipts the erase answer carries to entries that were
+  // actually reviewed.
+  | { scope: "all"; expectedRevision: number; entries: readonly { id: string; deletedAt: string }[] }
   | { scope: "entry"; expectedRevision: number; id: string; deletedAt: string }
 
 export interface NotesTrashRecordingCleanup {
