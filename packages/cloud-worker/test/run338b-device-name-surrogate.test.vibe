@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { deviceName } from "../src/native-clients/device-keys.vibe"
+
+it("A device name with a lone surrogate is refused", () => {
+  assert.strictEqual(deviceName("Pixel \uD83D"), null)
+  assert.strictEqual(deviceName("Pixel 9"), "Pixel 9")
+})
