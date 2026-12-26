@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { renderTodos, statusFilterOf } from "../src/index.vibe"
+
+describe("todos zero-width status filter", () => {
+  it.effect("lists the to-dos in the status its zero-width characters hide", effect () => {
+    const rendered = renderTodos([
+      { todoId: 3, content: "Water plants", todoStatus: "TodoPending" },
+    ] as never, false)
+    try Effect.try(() => assert.include(rendered, "Water plants"))
+    try Effect.try(() => assert.deepStrictEqual(statusFilterOf("pen\u200b\u2066ding"), { tag: "SelectedTodoStatus", wantedStatus: "TodoPending" }))
+    try Effect.try(() => assert.deepStrictEqual(statusFilterOf("in_\ufe0fprogress"), { tag: "SelectedTodoStatus", wantedStatus: "TodoInProgress" }))
+    try Effect.try(() => assert.deepStrictEqual(statusFilterOf("comp\u206aleted"), { tag: "SelectedTodoStatus", wantedStatus: "TodoCompleted" }))
+    try Effect.try(() => assert.deepStrictEqual(statusFilterOf("whenever"), { tag: "EveryTodo" }))
+  })
+})
