@@ -106,7 +106,10 @@ export function plain(v: Json, carrying: (tag: string) => boolean): Json {
   }
   if (Array.isArray(v["#set"])) return v["#set"].map((item: Json) => { const p = next(item); return { p, k: JSON.stringify(p) }; }).sort((a: { k: string }, b: { k: string }) => (a.k < b.k ? -1 : a.k > b.k ? 1 : 0)).map((x: { p: Json }) => x.p);
   if (Array.isArray(v["#tup"])) return v["#tup"].map(next);
-  if (Array.isArray(v["#map"])) return Object.fromEntries(v["#map"].map(([k, x]: [Json, Json]) => { const key = next(k); return [String(typeof key === "object" ? JSON.stringify(key) : key), next(x)]; }));
+  if (Array.isArray(v["#map"])) {
+    const entries = v["#map"].map(([k, x]: [Json, Json]): [string, Json] => { const key = next(k); return [String(typeof key === "object" ? JSON.stringify(key) : key), next(x)]; });
+    return Object.fromEntries(entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+  }
   if (typeof v.tag === "string" && Object.keys(v).length === 2 && "value" in v) {
     const empty = Array.isArray(v.value?.["#tup"]) && !v.value["#tup"].length;
     return empty ? (carrying(v.tag) ? { tag: v.tag } : v.tag) : { tag: v.tag, value: next(v.value) };
