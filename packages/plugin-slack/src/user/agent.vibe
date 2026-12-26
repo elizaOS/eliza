@@ -284,7 +284,7 @@ function recapWorkspaceLabel(teamName: string): string {
 effect function recapWorkspace(ports: SlackAgentPorts, account: SlackAccount, query: string, limit: number, window: SearchWindow): WorkspaceRecap!! {
   const workspace = recapWorkspaceLabel(account.teamName)
   const missing = { workspace, coverage: "unavailable" } as const
-  const found = ports.workspaces.search(account.accountId, query, undefined, account.connection) catch () => undefined
+  const found = ports.workspaces.search(account.accountId, query, undefined, account.connection, limit) catch () => undefined
   return found === undefined ? missing : searchReply(workspace, found, limit, window, slackRecapEvidencePerWorkspace).data
 }
 
@@ -447,7 +447,7 @@ export function slackActions(ports: SlackAgentPorts): Action[] {
             throw new SlackAsked({ text: "A workspace search can include other conversations. Read the verified Slackbot direct conversation instead.", reason: "slackbot-direct" })
           }
           if (scoped && !slackbotSearch(query)) throw wrongSender()
-          const found = try workspaces.search(account.accountId, candidateQuery(query, window), undefined, scoped ? account.connection : undefined)
+          const found = try workspaces.search(account.accountId, candidateQuery(query, window), undefined, scoped ? account.connection : undefined, limit)
           if (scoped) try sameConnection(accounts, account)
           if (scoped && found.matches.some(row => row.user !== slackbotId)) throw wrongSender()
           return { account, found, limit, window }

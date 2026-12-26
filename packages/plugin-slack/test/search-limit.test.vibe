@@ -1,0 +1,42 @@
+// spec/slack/accounts.md, "Slack search reports partial coverage when matching rows or message text are missing"
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime, type UUID } from "@elizaos/core"
+import { slackActions } from "../src/user/agent.vibe"
+import { act } from "./slack-host.ts"
+
+it.live('A Slack search asked for 25 matches asks Slack for 25, not one fixed page of 20 (spec/slack/accounts.md, "Slack search reports partial coverage when matching rows or message text are missing")', () => effect {
+  const account = {
+    accountId: "T1", team: 1, teamId: "T1", teamName: "Acme", userId: "UOWNER",
+    userName: "ana", credential: 1, connection: 1,
+  }
+  const all = Array.from({ length: 25 }, (_unused, index) => ({
+    channel: "CGENERAL", channelName: "general", ts: `1700000${100 + index}.000000`,
+    user: "UBOB", userName: "Bob Stone", text: `budget note ${index + 1}`,
+    permalink: `https://acme.slack.com/archives/CGENERAL/p${index + 1}`,
+  }))
+  const askedLimits: (number | undefined)[] = []
+  const ports = {
+    accounts: {
+      list: () => Effect.succeed([account]),
+      get: () => Effect.succeed(account),
+    },
+    workspaces: {
+      search: (_accountId: string, _query: string, _page?: number, _connection?: number, limit?: number) => {
+        askedLimits.push(limit)
+        return Effect.succeed({ matches: all.slice(0, limit ?? 20), total: all.length })
+      },
+    },
+    drafts: {},
+  }
+  const actions = slackActions(ports as never)
+  const runtime = new AgentRuntime({
+    agentId: "00000000-0000-4000-8000-000000000001" as UUID,
+    character: { name: "SlackTest", bio: [] },
+    logLevel: "fatal",
+  })
+  const result = try promise(() => act(actions, "SLACK_SEARCH_MESSAGES", runtime, { query: "budget", limit: 25 }))
+  try Effect.try(() => {
+    assert.deepStrictEqual(askedLimits, [25])
+    assert.strictEqual((result?.data as { matches?: unknown[] } | undefined)?.matches?.length, 25)
+  })
+})

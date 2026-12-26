@@ -434,7 +434,7 @@ export interface SlackWorkspaces {
   edit(accountId: string, channel: string, ts: string, text: string): void!(SlackFailure | SlackNoAccount)
   remove(accountId: string, channel: string, ts: string): void!(SlackFailure | SlackNoAccount)
   react(accountId: string, channel: string, ts: string, name: string, add: boolean): void!(SlackFailure | SlackNoAccount)
-  search(accountId: string, query: string, page?: number, connection?: number): SlackSearchPage!(SlackFailure | SlackNoAccount)
+  search(accountId: string, query: string, page?: number, connection?: number, limit?: number): SlackSearchPage!(SlackFailure | SlackNoAccount)
   runCommand(accountId: string, channel: string, command: SlackSlashCommand, text: string, threadTs?: string): SlackCommandResult!(SlackFailure | SlackNoAccount)
   forget(accountId: string): void!!
 }
@@ -937,13 +937,14 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
         throw failure
       }
     },
-    search: effect (accountId, query, page, connection) => {
+    search: effect (accountId, query, page, connection, limit) => {
       if (query.trim() === "") {
         try accounts.get(accountId)
         return { matches: [], total: 0 }
       }
       const cache = cacheOf(accountId)
-      const found = try accounts.withToken(accountId, (account) => readCall(account, "search.messages", { query, count: 20, page: page ?? 1 }, Found), connection)
+      const count = limit !== undefined && Number.isSafeInteger(limit) ? Math.min(Math.max(limit, 1), 100) : 20
+      const found = try accounts.withToken(accountId, (account) => readCall(account, "search.messages", { query, count, page: page ?? 1 }, Found), connection)
       if (caches.get(accountId) !== cache) throw new SlackLost({ stage: "interrupted" })
       const result = formatSearchMatches(found, try safeOwner(accountId), try safeDirectory(accountId), try channelMap(accountId))
       if (caches.get(accountId) !== cache) throw new SlackLost({ stage: "interrupted" })
