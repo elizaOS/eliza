@@ -1,0 +1,95 @@
+// spec/core/protocols.md, "A store holds only values of the version it declares"
+import { assert, it } from "@effect/vitest"
+import { validateMeetingArtifact } from "../src/meeting-artifacts.vibe"
+
+function validArtifact(): Record<string, unknown> {
+  return {
+    schemaVersion: "eliza.meeting_artifact.v1",
+    artifactId: "artifact-1",
+    meeting: {
+      id: "meeting-1",
+      captureMode: "local_capture",
+      platform: "local",
+      consent: { state: "granted" },
+      retentionPolicy: { retainAudio: true, retainTranscript: true, scope: "owner-private" },
+    },
+    media: [{ id: "media-1", url: "/api/media/0123456789abcdef.wav", mimeType: "audio/wav" }],
+    sourceStreams: [{ id: "stream-1", kind: "local_mic", mediaRefId: "media-1", platformParticipantId: "participant-1" }],
+    platformParticipants: [{ id: "participant-1", joinedAtMs: 0, leftAtMs: 5000 }],
+    diarizedSpeakers: [{
+      id: "speaker-1",
+      sourceStreamIds: ["stream-1"],
+      platformParticipantIds: ["participant-1"],
+      entityBindingId: "binding-1",
+      name: { displayName: "Ada", provenance: "self_introduction", confidence: 0.9 },
+    }],
+    entityBindings: [{
+      id: "binding-1",
+      diarizedSpeakerId: "speaker-1",
+      entityId: "entity-1",
+      status: "active",
+      provenance: "self_introduction",
+      confidence: 0.9,
+    }],
+    transcriptSpans: [{
+      id: "span-1",
+      sourceStreamId: "stream-1",
+      speakerId: "speaker-1",
+      platformParticipantId: "participant-1",
+      startMs: 1000,
+      endMs: 2000,
+      text: "hello world",
+      words: [
+        { text: "hello", startMs: 1000, endMs: 1400 },
+        { text: "world", startMs: 1400, endMs: 2000 },
+      ],
+    }],
+    notes: [{ id: "note-1", text: "n", transcriptSpanIds: ["span-1"] }],
+    actionItems: [],
+    decisions: [],
+    evidenceArtifacts: [],
+  }
+}
+
+it("validateMeetingArtifact keeps every transcript word inside its span's time range", () => {
+  const words = (a: Record<string, unknown>) =>
+    ((a.transcriptSpans as Record<string, unknown>[])[0].words as Record<string, unknown>[])
+
+  assert.isTrue(validateMeetingArtifact(validArtifact()).valid)
+
+  const before = validArtifact()
+  words(before)[0] = { text: "hello", startMs: 0, endMs: 500 }
+  const beforeResult = validateMeetingArtifact(before)
+  assert.isFalse(beforeResult.valid)
+  assert.include(
+    beforeResult.errors.join("; "),
+    "transcriptSpans[0].words[0] must lie within the span time range",
+  )
+
+  const after = validArtifact()
+  words(after)[1] = { text: "world", startMs: 5000, endMs: 6000 }
+  const afterResult = validateMeetingArtifact(after)
+  assert.isFalse(afterResult.valid)
+  assert.include(
+    afterResult.errors.join("; "),
+    "transcriptSpans[0].words[1] must lie within the span time range",
+  )
+
+  const straddle = validArtifact()
+  words(straddle)[1] = { text: "world", startMs: 1900, endMs: 2500 }
+  assert.isFalse(validateMeetingArtifact(straddle).valid)
+
+  const exactBounds = validArtifact()
+  words(exactBounds)[0] = { text: "hello", startMs: 1000, endMs: 2000 }
+  words(exactBounds)[1] = { text: "world", startMs: 1000, endMs: 2000 }
+  assert.isTrue(validateMeetingArtifact(exactBounds).valid)
+
+  const ownRangeInvalid = validArtifact()
+  words(ownRangeInvalid)[0] = { text: "hello", startMs: 1500, endMs: 1400 }
+  const ownRangeResult = validateMeetingArtifact(ownRangeInvalid)
+  assert.isFalse(ownRangeResult.valid)
+  assert.notInclude(
+    ownRangeResult.errors.join("; "),
+    "must lie within the span time range",
+  )
+})
