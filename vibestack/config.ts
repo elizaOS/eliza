@@ -407,15 +407,17 @@ function parseDrivers(raw: unknown, field: string, source: string): Record<strin
   return drivers;
 }
 
-function assertNoOwnerOverlap(entries: readonly { area: string; dir: string; origin: string }[]): void {
+export function assertNoOwnerOverlap(entries: readonly { area: string; dir: string; origin: string }[]): void {
   for (let i = 0; i < entries.length; i++) {
     for (let j = i + 1; j < entries.length; j++) {
       const a = entries[i];
       const b = entries[j];
-      if (a.dir === b.dir) {
+      if (a.dir.toLowerCase() === b.dir.toLowerCase()) {
         throw new Error(`${b.origin} assigns ${b.dir || "."} to more than one spec area`);
       }
-      if (a.dir && b.dir && (a.dir.startsWith(`${b.dir}/`) || b.dir.startsWith(`${a.dir}/`))) {
+      const aLower = a.dir.toLowerCase();
+      const bLower = b.dir.toLowerCase();
+      if (a.dir && b.dir && (aLower.startsWith(`${bLower}/`) || bLower.startsWith(`${aLower}/`))) {
         throw new Error(`${b.origin}: overlapping owner directories "${a.dir}" and "${b.dir}"`);
       }
     }
