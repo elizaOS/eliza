@@ -13,6 +13,7 @@ import { validateToolArgsOrThrow } from "../src/actions/validate-tool-args.vibe"
 import { SqliteAdapter, SqliteStore } from "./support/sqlite-adapter.ts"
 import { sha1Digest, sha256HexDigest } from "../src/utils/crypto-primitives.vibe"
 import { redactSensitiveText } from "../src/security/redact.vibe"
+import { recentErrorsProvider } from "../src/runtime/recent-errors-provider.vibe"
 import { assertNoUnresolvedSecretPlaceholders, restoreSecretText } from "../src/security/secret-swap.vibe"
 import { Schemas as SettingsSchemas } from "../gen/core__settings.effect.vibe"
 import { parseToonKeyValue } from "../src/utils.vibe"
@@ -6711,4 +6712,23 @@ it.effect('A later send handler keeps the message connector it shares a source w
     [found?.capabilities, typeof found?.editHandler, typeof found?.typingHandler, "sendHandler" in (found ?? {}), sent, edited, typed],
     [["send_message", "edit_message"], "function", "function", false, ["late:hello"], ["edited"], ["typing"]],
   ))
+})
+
+it.effect('Recent errors carry no unredacted message or context in provider data (spec/core/security.md, "A secret never appears in a log line")', effect () => {
+  const runtime = {
+    getRecentReportedErrors: () => [{
+      scope: "run475",
+      code: "RUN475_FAILURE",
+      message: "upstream refused s3cr3t-run475",
+      context: { detail: "token s3cr3t-run475", status: 500 },
+      at: Date.now(),
+    }],
+    redactSecrets: (value: string) => value.replaceAll("s3cr3t-run475", "[redacted]"),
+  } as unknown as IAgentRuntime
+  const result = try host(() => recentErrorsProvider.get(runtime, {} as never))
+  assert.notInclude(JSON.stringify(result), "s3cr3t-run475")
+  const data = result.data as { recentErrors: { message: string; context?: { detail?: string; status?: number } }[] }
+  assert.equal(data.recentErrors[0]?.message, "upstream refused [redacted]")
+  assert.equal(data.recentErrors[0]?.context?.detail, "token [redacted]")
+  assert.equal(data.recentErrors[0]?.context?.status, 500)
 })
