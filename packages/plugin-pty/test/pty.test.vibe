@@ -936,6 +936,25 @@ describe("Optimized PTY incremental reads, send_wait batching, and real OS PTY",
     await store.stopAll()
   })
 
+  it('leaves no orphan session when registering PTY listeners fails during start (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', async () => {
+    let killed = false
+    const spawn = () => ({
+      pid: 4242,
+      write: () => undefined,
+      resize: () => undefined,
+      kill: () => { killed = true },
+      onData: () => { throw new Error("listener refused") },
+      onExit: () => ({ dispose: () => undefined }),
+    })
+    const bridge = new PtyConsoleBridge()
+    const store = new PtySessionStore(bridge, () => Promise.resolve(spawn), { allowedRoot: fsTools.cwd(), idleTimeoutMs: 0 })
+    await expect(store.start(makeSpec({ cwd: fsTools.cwd() }))).rejects.toThrow("listener refused")
+    expect(killed).toBe(true)
+    expect(store.size).toBe(0)
+    expect(store.list()).toEqual([])
+    expect(store.getPoolState().entries).toEqual([])
+  })
+
   it.live('runs a real OS PTY end-to-end through the session store (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', effect () => {
     const bridge = new PtyConsoleBridge()
     const store = new PtySessionStore(bridge, defaultSpawnResolver, { allowedRoot: fsTools.cwd(), idleTimeoutMs: 0 })
