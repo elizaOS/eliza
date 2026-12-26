@@ -45,20 +45,21 @@ const FOREIGN = 2
 const TAB_ID = /^[A-Za-z0-9_-]{1,80}$/
 const NAVIGATION_ID = /^[1-9][0-9]{0,15}$/
 
+const ShownText = Schema.String.check(Schema.makeFilter((text: string) => text === "" || text.trim() !== ""))
 schema TabState {
   session: string
   id: string
   sequence: number
   navigation?: string
   url?: string
-  title?: string
+  title?: ShownText
   loading?: boolean
   committed?: boolean
   httpStatus?: number
   progress?: number
   canBack?: boolean
   canForward?: boolean
-  error?: string
+  error?: ShownText
   private?: boolean
   surfaceResumed?: boolean
   externalOnly?: boolean

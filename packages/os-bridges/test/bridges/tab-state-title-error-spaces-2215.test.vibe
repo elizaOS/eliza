@@ -1,0 +1,18 @@
+// spec/os/browser/tabHost/document.md, "Only a later event from this live tab replaces its document"
+import { assert, it } from "@effect/vitest"
+import { BrowserTabSession } from "../../src/bridges/tab-host.vibe"
+
+it.live("no tab is read titled or failed only with spaces", () => effect {
+  const tabs = new BrowserTabSession({ session: "session-1" })
+  try promise(() => tabs.ensure("t1", false, async () => undefined))
+  let sequence = 0
+  const state = (fields: Record<string, unknown>) => ({ session: "session-1", id: "t1", sequence: ++sequence, url: "https://example.test/a", navigation: "2", committed: true, loading: false, error: "", ...fields })
+  assert.strictEqual(tabs.applyState(state({ title: "Example" }))?.info.title, "Example")
+  for (const bad of [{ title: "   " }, { title: "\t" }, { error: "   " }, { error: "\t" }]) {
+    assert.strictEqual(tabs.applyState(state(bad)), undefined)
+  }
+  assert.strictEqual(tabs.info("t1")?.title, "Example")
+  assert.strictEqual(tabs.info("t1")?.error, "")
+  assert.strictEqual(tabs.applyState(state({ title: "", error: "" }))?.info.title, "")
+  assert.strictEqual(tabs.applyState(state({ title: "Example", error: "Page could not load." }))?.info.error, "Page could not load.")
+})
