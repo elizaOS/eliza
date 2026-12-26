@@ -15,7 +15,7 @@ module node {
   import { createHash, randomUUID } from "node:crypto"
   import { builtinModules } from "node:module"
   import { copyFile, lstat, mkdir, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises"
-  import { dirname, isAbsolute, join, relative, resolve } from "node:path"
+  import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
   import type { Node as SyntaxNode } from "typescript"
 
   export interface WorkerIdentity { readonly sourceStampSha256: string; readonly lockSha256: string }
@@ -156,24 +156,67 @@ module node {
     }
   }
 
-  async function file(path: string): Promise<string | undefined> {
-    for (const candidate of [path, `${path}.js`, join(path, "index.js")]) {
+  interface ResolvedFile { readonly path: string; readonly manifests: readonly string[] }
+
+  async function file(path: string, directories = new Set<string>()): Promise<ResolvedFile | undefined> {
+    for (const candidate of [path, `${path}.js`]) {
       try {
-        if ((await lstat(candidate)).isFile()) return await realpath(candidate)
+        if ((await lstat(candidate)).isFile()) return { path: await realpath(candidate), manifests: [] }
       } catch {
         continue
       }
+    }
+    let directory: string
+    try {
+      if (!(await lstat(path)).isDirectory()) return undefined
+      directory = await realpath(path)
+    } catch {
+      return undefined
+    }
+    if (!directories.has(directory)) {
+      directories.add(directory)
+      const manifestPath = join(directory, "package.json")
+      const manifestText = await readFile(manifestPath, "utf8").catch(() => undefined)
+      if (manifestText !== undefined) {
+        let main: unknown
+        try {
+          main = (JSON.parse(manifestText) as { main?: unknown }).main
+        } catch {
+          return undefined
+        }
+        if (typeof main === "string" && main !== "") {
+          const found = await file(resolve(directory, main), directories)
+          if (found !== undefined) return { path: found.path, manifests: [manifestPath, ...found.manifests] }
+        }
+      }
+    }
+    try {
+      const index = join(path, "index.js")
+      if ((await lstat(index)).isFile()) return { path: await realpath(index), manifests: [] }
+    } catch {
+      return undefined
     }
     return undefined
   }
 
   async function owningPackage(path: string): Promise<{ root: string; name: string; version: string } | undefined> {
+    let first: { root: string; name: string; version: string } | undefined
     for (let directory = dirname(path); ; directory = dirname(directory)) {
       if (await exists(join(directory, "package.json"))) {
-        const manifest = JSON.parse(await readFile(join(directory, "package.json"), "utf8")) as { name?: unknown; version?: unknown }
-        if (typeof manifest.name === "string") return { root: directory, name: manifest.name, version: typeof manifest.version === "string" ? manifest.version : "0.0.0" }
+        let manifest: { name?: unknown; version?: unknown } | undefined
+        try {
+          manifest = JSON.parse(await readFile(join(directory, "package.json"), "utf8")) as { name?: unknown; version?: unknown }
+        } catch {
+          if (first !== undefined) return first
+        }
+        if (manifest !== undefined && typeof manifest.name === "string") {
+          const owner = { root: directory, name: manifest.name, version: typeof manifest.version === "string" ? manifest.version : "0.0.0" }
+          first ??= owner
+          const parent = dirname(directory)
+          if (basename(parent) === "node_modules" || (basename(parent).startsWith("@") && basename(dirname(parent)) === "node_modules")) return owner
+        }
       }
-      if (dirname(directory) === directory) return undefined
+      if (dirname(directory) === directory) return first
     }
   }
 
@@ -199,21 +242,39 @@ module node {
     const seen = new Set<string>()
     const entries: { path: string; from: string }[] = []
     const dependencies: Record<string, string> = {}
-    while (pending.length > 0) {
-      const current = pending.pop() as string
-      if (seen.has(current)) continue
-      seen.add(current)
-      const inside = relative(dist, current)
-      if (!inside.startsWith("..") && !isAbsolute(inside)) entries.push({ path: inside.split("\\").join("/"), from: current })
+    const stagedPaths = new Map<string, string>()
+    const stagedPath = async (path: string): Promise<string | undefined> => {
+      const known = stagedPaths.get(path)
+      if (known !== undefined) return known
+      const inside = relative(dist, path)
+      let staged: string
+      if (!inside.startsWith("..") && !isAbsolute(inside)) staged = inside.split("\\").join("/")
       else {
-        const owner = await owningPackage(current)
-        if (owner === undefined) return refuse(`A worker dependency file has no package: ${current}`)
+        const owner = await owningPackage(path)
+        if (owner === undefined) return undefined
         if (!(owner.name in dependencies)) {
           dependencies[owner.name] = owner.version
           entries.push({ path: `node_modules/${owner.name}/package.json`, from: join(owner.root, "package.json") })
         }
-        entries.push({ path: `node_modules/${owner.name}/${relative(owner.root, current).split("\\").join("/")}`, from: current })
+        staged = `node_modules/${owner.name}/${relative(owner.root, path).split("\\").join("/")}`
       }
+      stagedPaths.set(path, staged)
+      return staged
+    }
+    while (pending.length > 0) {
+      const { path: current, manifests } = pending.pop() as ResolvedFile
+      const currentStaged = await stagedPath(current)
+      if (currentStaged === undefined) return refuse(`A worker dependency file has no package: ${current}`)
+      for (const manifest of manifests) {
+        const manifestStaged = await stagedPath(manifest)
+        if (manifestStaged === undefined) return refuse(`A worker dependency file has no package: ${manifest}`)
+        const expected = join(dirname(manifestStaged), relative(dirname(manifest), current)).split("\\").join("/")
+        if (expected !== currentStaged) return refuse(`A worker directory module cannot be staged where its package.json main points: ${manifest}`)
+        entries.push({ path: manifestStaged, from: manifest })
+      }
+      if (seen.has(current)) continue
+      seen.add(current)
+      entries.push({ path: currentStaged, from: current })
       if (!/\.(?:m|c)?js$/.test(current)) continue
       const text = await readFile(current, "utf8")
       const loads = new Map<string, { specifier: string; mode: ModuleMode; optional: boolean }>()
