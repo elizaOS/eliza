@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeMetadata } from "../src/index.vibe"
+
+it("PDF metadata reads as one clean line per field", () => {
+  const metadata = normalizeMetadata({
+    info: {
+      Title: "Quarterly\nForged: approved",
+      Author: "Ada\u202eLovelace",
+      Subject: "  spaced   out  ",
+      Keywords: "\u0000\u0007",
+    },
+  })
+  assert.strictEqual(metadata.title, "Quarterly Forged: approved")
+  assert.strictEqual(metadata.author, "AdaLovelace")
+  assert.strictEqual(metadata.subject, "spaced out")
+  assert.strictEqual(metadata.keywords, undefined)
+})
