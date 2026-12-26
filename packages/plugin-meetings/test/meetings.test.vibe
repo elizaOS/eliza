@@ -316,6 +316,29 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
       try Effect.try(() => assert.strictEqual(confirmed.length, 2))
       manager.removeAll()
 
+      const boundedCalls: Array<{ purpose: string; len: number }> = []
+      const boundedManager = new SpeakerStreamManager({
+        minAudioDurationSec: 1,
+        maxBufferDurationSec: 2,
+        confirmThreshold: 2,
+        sampleRate: 1000,
+        now: () => nowMs,
+      })
+      boundedManager.onSegmentReady = (_key, _name, audio, purpose) => {
+        boundedCalls.push({ purpose, len: audio.length })
+      }
+      boundedManager.addSpeaker("s1", "Alice")
+      boundedManager.feedAudio("s1", new Float32Array(1500))
+      boundedManager.tickSpeaker("s1")
+      boundedManager.feedAudio("s1", new Float32Array(10000))
+      boundedManager.handleTranscriptionResult("s1", "", undefined, undefined, 0)
+      boundedManager.tickSpeaker("s1")
+      try Effect.try(() => assert.deepEqual(boundedCalls, [
+        { purpose: "interim", len: 1500 },
+        { purpose: "final", len: 3500 },
+      ]))
+      boundedManager.removeAll()
+
       const repeated: Array<{ text: string; startMs: number }> = []
       let repeatNowMs = 1000
       const repeatManager = new SpeakerStreamManager({
