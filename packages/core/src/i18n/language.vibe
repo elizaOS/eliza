@@ -14,16 +14,236 @@ export type UiLanguage = (typeof UI_LANGUAGES)[number]
 
 export const DEFAULT_UI_LANGUAGE: UiLanguage = "en"
 
-const UI_LANGUAGE_BY_TAG = new Map<string, UiLanguage>([
-  ...UI_LANGUAGES.map((language) => [language, language] as const),
-  ["zh", "zh-CN"],
-  ["fil", "tl"],
+/**
+ * One reading of a language value, however it is spelled.
+ *
+ * `primary` is the canonical primary subtag ("es", "zh", "fr", ...),
+ * `script` and `region` the canonical script and region when the value
+ * names them, and `supported` the supported language the value names,
+ * when it names one. Traditional Chinese names no supported language:
+ * the supported Chinese entry is simplified, so a traditional tag is
+ * read as traditional (`traditionalChinese`), never as simplified.
+ */
+export interface LanguageValue {
+  readonly primary: string
+  readonly script: string | undefined
+  readonly region: string | undefined
+  readonly supported: UiLanguage | undefined
+  readonly traditionalChinese: boolean
+}
+
+const SUPPORTED_BY_PRIMARY: ReadonlyMap<string, UiLanguage> = new Map([
+  ["en", "en"],
+  ["ko", "ko"],
+  ["es", "es"],
+  ["pt", "pt"],
+  ["vi", "vi"],
+  ["tl", "tl"],
+  ["ja", "ja"],
 ])
 
+// ISO 639-2/3 and legacy spellings of the languages read here.
+const PRIMARY_ALIASES: ReadonlyMap<string, string> = new Map([
+  ["eng", "en"],
+  ["zho", "zh"],
+  ["chi", "zh"],
+  ["cmn", "zh"],
+  ["yue", "zh"],
+  ["kor", "ko"],
+  ["spa", "es"],
+  ["por", "pt"],
+  ["vie", "vi"],
+  ["tgl", "tl"],
+  ["fil", "tl"],
+  ["jpn", "ja"],
+  ["fra", "fr"],
+  ["fre", "fr"],
+])
+
+// The name of a language, in English or in the language itself, names
+// the same language as its tag.
+const LANGUAGE_NAMES: ReadonlyMap<string, string> = new Map([
+  ["english", "en"],
+  ["chinese", "zh"],
+  ["mandarin", "zh"],
+  ["中文", "zh"],
+  ["汉语", "zh"],
+  ["漢語", "zh"],
+  ["简体中文", "zh"],
+  ["简体", "zh"],
+  ["繁體中文", "zh-hant"],
+  ["繁体中文", "zh-hant"],
+  ["繁體", "zh-hant"],
+  ["繁体", "zh-hant"],
+  ["cantonese", "zh-hant"],
+  ["粵語", "zh-hant"],
+  ["粤语", "zh-hant"],
+  ["korean", "ko"],
+  ["한국어", "ko"],
+  ["조선말", "ko"],
+  ["spanish", "es"],
+  ["español", "es"],
+  ["espanol", "es"],
+  ["castellano", "es"],
+  ["portuguese", "pt"],
+  ["português", "pt"],
+  ["portugues", "pt"],
+  ["vietnamese", "vi"],
+  ["tiếng việt", "vi"],
+  ["tieng viet", "vi"],
+  ["tagalog", "tl"],
+  ["filipino", "tl"],
+  ["japanese", "ja"],
+  ["日本語", "ja"],
+  ["にほんご", "ja"],
+  ["french", "fr"],
+  ["français", "fr"],
+  ["francais", "fr"],
+])
+
+// Values that name no language at all.
+const NO_LANGUAGE = new Set([
+  "und",
+  "zxx",
+  "mul",
+  "mis",
+  "unknown",
+  "none",
+  "null",
+  "default",
+  "auto",
+  "c",
+  "posix",
+])
+
+const TRADITIONAL_REGIONS = new Set(["TW", "HK", "MO"])
+
+// Format characters and other blank-rendering marks hide a value
+// without changing what it names; they are not part of the reading.
+const INVISIBLE = /[\p{Cf}\u00ad\u180e\ufeff]/gu
+
+function fold(value: string): string {
+  return value
+    .normalize("NFKC")
+    .replace(INVISIBLE, "")
+    .trim()
+    .replace(/^[[({<"'`]+|[\])}>"'`]+$/gu, "")
+    .trim()
+}
+
+function readTag(tag: string): LanguageValue | undefined {
+  // A POSIX locale carries its encoding and modifier after the tag:
+  // es_MX.UTF-8, zh_TW@traditional, en_US_POSIX.
+  const bare = tag.split(/[.@]/u, 1)[0] ?? ""
+  const subtags = bare.split(/[-_\s/]+/u).filter(Boolean)
+  const first = subtags[0]?.toLowerCase()
+  if (!first || NO_LANGUAGE.has(first)) return undefined
+  const primary = PRIMARY_ALIASES.get(first)
+    ?? (/^[a-z]{2,3}$/u.test(first) ? first : undefined)
+  if (!primary) return undefined
+
+  let script: string | undefined
+  let region: string | undefined
+  let extlang: string | undefined
+  const rest = subtags.slice(1)
+  for (let index = 0; index < rest.length; index += 1) {
+    const subtag = rest[index] ?? ""
+    if (/^[a-z0-9]$/iu.test(subtag)) {
+      break
+    } else if (
+      /^[a-z]{3}$/iu.test(subtag)
+      && index < 3
+      && script === undefined
+      && region === undefined
+      && rest.slice(0, index).every((prior) => /^[a-z]{3}$/iu.test(prior))
+    ) {
+      extlang ??= subtag.toLowerCase()
+    } else if (/^[a-z]{4}$/iu.test(subtag) && script === undefined) {
+      script = subtag[0].toUpperCase() + subtag.slice(1).toLowerCase()
+    } else if (/^(?:[a-z]{2}|\d{3})$/iu.test(subtag) && region === undefined) {
+      region = subtag.toUpperCase()
+    } else if (/^[a-z0-9]{4,8}$/iu.test(subtag)) {
+      // A variant or extension subtag (es-419, de-DE-1996) does not
+      // change the language the tag names.
+      continue
+    } else {
+      return undefined
+    }
+  }
+
+  const traditionalChinese = primary === "zh"
+    && (script === "Hant"
+      || (script === undefined
+        && ((region !== undefined && TRADITIONAL_REGIONS.has(region))
+          || first === "yue"
+          || extlang === "yue")))
+  const simplifiedChinese = primary === "zh" && !traditionalChinese
+    && (script === "Hans"
+      || script === undefined)
+  const supported = simplifiedChinese
+    ? "zh-CN"
+    : traditionalChinese
+      ? undefined
+      : SUPPORTED_BY_PRIMARY.get(primary)
+  return { primary, script, region, supported, traditionalChinese }
+}
+
+function readOne(value: string): LanguageValue | undefined {
+  const folded = fold(value)
+  if (!folded) return undefined
+  const named = LANGUAGE_NAMES.get(folded.toLowerCase())
+  if (named) return readTag(named)
+  if (NO_LANGUAGE.has(folded.toLowerCase())) return undefined
+  return readTag(folded)
+}
+
+export function isNoLanguageValue(input: unknown): boolean {
+  if (typeof input !== "string") return false
+  const folded = fold(input).toLowerCase()
+  if (!folded) return true
+  if (NO_LANGUAGE.has(folded)) return true
+  const first = folded.split(/[-_\s/.@;]+/u).filter(Boolean)[0]
+  return first !== undefined && NO_LANGUAGE.has(first)
+}
+
+/**
+ * Read a language value however it is spelled: a BCP 47 tag in any
+ * case with hyphen, underscore, space or slash separators, a POSIX
+ * locale, an ISO 639-2/3 code, the language's own name, or an
+ * Accept-Language list, where the first entry that names a supported
+ * language (and is not refused with q=0) is the reading. A value that
+ * names no language reads as undefined.
+ */
+export function parseLanguageValue(input: unknown): LanguageValue | undefined {
+  if (typeof input !== "string") return undefined
+  const folded = fold(input)
+  if (!folded) return undefined
+  if (!folded.includes(",")) return readOne(folded)
+
+  const ranked = folded
+    .split(",")
+    .map((entry, index) => {
+      const [tag, ...params] = entry.split(";")
+      let quality = 1
+      for (const param of params) {
+        const match = /^\s*q\s*=\s*(\d+(?:\.\d+)?)\s*$/u.exec(param)
+        if (match) quality = Math.min(1, Number(match[1]))
+      }
+      return { tag: tag ?? "", quality, index }
+    })
+    .sort((a, b) => b.quality - a.quality || a.index - b.index)
+
+  let firstRead: LanguageValue | undefined
+  for (const { tag, quality } of ranked) {
+    if (quality === 0) continue
+    const reading = readOne(tag)
+    if (!reading) continue
+    if (reading.supported !== undefined) return reading
+    firstRead ??= reading
+  }
+  return firstRead
+}
+
 export function normalizeLanguage(input: unknown): UiLanguage {
-  if (typeof input !== "string") return DEFAULT_UI_LANGUAGE
-  const trimmed = input.trim()
-  return UI_LANGUAGE_BY_TAG.get(trimmed)
-    ?? UI_LANGUAGE_BY_TAG.get(trimmed.toLowerCase().split(/[-_]/u, 1)[0])
-    ?? DEFAULT_UI_LANGUAGE
+  return parseLanguageValue(input)?.supported ?? DEFAULT_UI_LANGUAGE
 }
