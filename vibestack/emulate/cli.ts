@@ -89,6 +89,11 @@ const VALUE_FLAGS = new Set([
   "timeout",
 ]);
 
+// Only these value flags may repeat (usage shows [--header K:V]...); every
+// other value flag is a singleton, so a second occurrence is a typo, not
+// a silent last-wins override.
+const REPEATABLE_FLAGS = new Set(["header", "ignore-key"]);
+
 const BOOLEAN_FLAGS = new Set([
   "json",
   "strict-verified",
@@ -102,6 +107,9 @@ function parseFlags(args: readonly string[]): ParsedFlags {
   const values = new Map<string, string[]>();
 
   const pushValue = (key: string, val: string): void => {
+    if (values.has(key) && !REPEATABLE_FLAGS.has(key)) {
+      throw new CliUsageError(`--${key} may only be given once`);
+    }
     const list = values.get(key) ?? [];
     list.push(val);
     values.set(key, list);
