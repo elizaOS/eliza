@@ -168,3 +168,30 @@ it.effect(`Read the latest completed run when a trajectory id is reused (spec/tr
     )
   })
 })
+
+it.effect(`Fall back to the purpose when a model call step type names no phase (spec/trajectoryLogger/index.md, "Known calls and events are assigned to their canonical phase")`, effect () => {
+  const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
+  const runId = service.startTrajectory("agent-1", { trajectoryId: "turn-purpose-fallback" })
+  const stepId = service.startStep(runId, { timestamp: 1000 })
+  const call = {
+    stepId,
+    model: "gpt-5",
+    systemPrompt: "sys",
+    userPrompt: "plan",
+    response: "act",
+    runId,
+  }
+  service.logLlmCall({ ...call, purpose: "reasoning", ...({ stepType: "chat" } as Record<string, string>) })
+  service.logLlmCall({ ...call, purpose: "reasoning", ...({ stepType: "evaluation" } as Record<string, string>) })
+  service.logLlmCall({ ...call, purpose: "background", ...({ stepType: "chat" } as Record<string, string>) })
+  try Effect.try(() => {
+    const inspection = service.inspectTrajectory(runId)
+    assert.isDefined(inspection)
+    assert.strictEqual(inspection!.groups.PlanPhase.length, 1)
+    assert.strictEqual(inspection!.groups.PlanPhase[0]?.label, "reasoning")
+    assert.strictEqual(inspection!.groups.EvaluatePhase.length, 1)
+    assert.strictEqual(inspection!.groups.EvaluatePhase[0]?.label, "evaluation")
+    assert.strictEqual(inspection!.groups.UnknownPhase.length, 1)
+    assert.strictEqual(inspection!.groups.UnknownPhase[0]?.label, "chat")
+  })
+})
