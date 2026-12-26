@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { fillPageSlots } from "../src/native-clients/return-routes.vibe"
+
+it("A slot value is not filled through another slot", () => {
+  const html = fillPageSlots("<h1>{{deploymentName}}</h1><a href=\"{{intentHref}}\">open</a>", { deploymentName: "{{intentHref}}", intentHref: "intent://example" })
+  assert.strictEqual(html, "<h1>{{intentHref}}</h1><a href=\"intent://example\">open</a>")
+})
