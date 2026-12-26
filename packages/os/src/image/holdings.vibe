@@ -128,9 +128,27 @@ function stagedPolicy(xml: readonly string[], packageName: string): Pick<Holding
 }
 
 function privilegedProductModule(rulesFile: string, rules: string): boolean {
-  return rulesFile.endsWith(".bp")
-    ? [...rules.matchAll(/android_app_import \{([\s\S]*?)\n\}/g)].some(([, body = ""]) => body.includes('apk: "Launcher.apk"') && body.includes("privileged: true,") && body.includes("product_specific: true,"))
-    : rules.includes("LOCAL_SRC_FILES := Launcher.apk") && rules.includes("LOCAL_PRIVILEGED_MODULE := true") && rules.includes("LOCAL_PRODUCT_MODULE := true")
+  if (rulesFile.endsWith(".bp")) {
+    return [...rules.matchAll(/android_app_import \{([\s\S]*?)\n\}/g)].some(([, body = ""]) =>
+      body.includes('apk: "Launcher.apk"') && /\bprivileged:\s*true\b/.test(body) && /\bproduct_specific:\s*true\b/.test(body))
+  }
+  return rules.split(/^\s*include\s+\$\(CLEAR_VARS\)\s*$/m).some((module) => {
+    let sources: string[] = []
+    let privileged = false
+    let product = false
+    for (const [, name = "", operator = "", value = ""] of module.matchAll(/^\s*(LOCAL_SRC_FILES|LOCAL_PRIVILEGED_MODULE|LOCAL_PRODUCT_MODULE)\s*(:=|\+=|=)\s*([^#\n]*)$/gm)) {
+      const assigned = value.trim()
+      if (name === "LOCAL_SRC_FILES") {
+        const files = assigned.split(/\s+/).filter(Boolean)
+        sources = operator === "+=" ? [...sources, ...files] : files
+      } else if (name === "LOCAL_PRIVILEGED_MODULE") {
+        privileged = assigned === "true"
+      } else {
+        product = assigned === "true"
+      }
+    }
+    return sources.includes("Launcher.apk") && privileged && product
+  })
 }
 
 function resourceValue(dump: string, resource: string): string | undefined {
