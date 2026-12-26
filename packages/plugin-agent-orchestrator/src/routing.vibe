@@ -36,6 +36,10 @@ import {
   sanitizeCompletionRelay,
 } from "./optimization.vibe"
 
+export function boundedLaneParallel(value: number | undefined): number {
+  return value !== undefined && Number.isFinite(value) ? value : 3
+}
+
 export const SUB_AGENT_ROUTER_SERVICE_TYPE = "ACPX_SUB_AGENT_ROUTER"
 export const TASK_SUPERVISOR_SERVICE_TYPE = "TASK_SUPERVISOR_SERVICE"
 export const TASK_WATCHDOG_SERVICE_TYPE = "TASK_WATCHDOG_SERVICE"
@@ -179,7 +183,7 @@ export function createDeterministicLanePlan(input: {
   })
   return {
     lanes,
-    maxParallel: Math.max(1, Math.min(input.maxParallel ?? 3, 8)),
+    maxParallel: Math.max(1, Math.min(boundedLaneParallel(input.maxParallel), 8)),
   }
 }
 
