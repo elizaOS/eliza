@@ -1,0 +1,42 @@
+import { assert, describe, it } from "@effect/vitest"
+import { place } from "../src/client/contracts.vibe"
+
+describe("place zero-width website", () => {
+  it.effect("shows the website its zero-width characters hide", effect () => {
+    const kept = try place({
+      providerId: "cloud", id: "place-1", name: "Ferry Building",
+      coordinate: { latitude: 37.7955, longitude: -122.3937 },
+      website: "ht\u200btps://example.com/cafe\u2066\u2069\u206a\ufe0f",
+      attribution: "OpenStreetMap contributors",
+      fetchedAt: 1700000000000,
+    })
+    const joined = try place({
+      providerId: "cloud", id: "place-1", name: "Ferry Building",
+      coordinate: { latitude: 37.7955, longitude: -122.3937 },
+      website: "https://example.com/ca\u200cfe",
+      attribution: "OpenStreetMap contributors",
+      fetchedAt: 1700000000000,
+    })
+    try Effect.try(() => {
+      assert.strictEqual(kept.website, "https://example.com/cafe")
+      assert.strictEqual(joined.website, "https://example.com/ca\u200cfe")
+    })
+  })
+
+  it.effect("drops an invisible-only website and refuses a scheme the cleaning un-hides", effect () => {
+    const base = {
+      providerId: "cloud", id: "place-1", name: "Ferry Building",
+      coordinate: { latitude: 37.7955, longitude: -122.3937 },
+      attribution: "OpenStreetMap contributors",
+      fetchedAt: 1700000000000,
+    }
+    const dropped = try place({ ...base, website: "\u200b\u2066\u2069\ufe0f" })
+    const refused = try place({ ...base, website: "java\u200bscript:alert(1)" }) catch (failure) => failure
+    const refusedData = try place({ ...base, website: "da\u200bta:text/html,hi" }) catch (failure) => failure
+    try Effect.try(() => {
+      assert.strictEqual(dropped.website, undefined)
+      assert.strictEqual((refused as { code?: string }).code, "invalid-response")
+      assert.strictEqual((refusedData as { code?: string }).code, "invalid-response")
+    })
+  })
+})
