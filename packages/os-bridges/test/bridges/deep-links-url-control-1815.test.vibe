@@ -1,0 +1,29 @@
+// spec/os/android/deepLinks.md, "Story: Open the link I followed exactly once, even across a cold start"
+import { assert, it } from "@effect/vitest"
+import { deepLinksClient } from "../../src/bridges/deep-links.vibe"
+import type { DeepLinksNativePlugin } from "../../src/bridges/definitions/deep-links.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no followed link whose url carries a tab or control character is opened", () => effect {
+  let url = "https://links.example.test/open\tcold"
+  const opened: string[] = []
+  const plugin: DeepLinksNativePlugin = {
+    pending: async () => ({ link: { receipt: 1, url } }),
+    acknowledge: async () => ({ cleared: true }),
+    addListener: async () => ({ remove: async () => undefined }),
+  }
+  const links = deepLinksClient(async (followed) => { opened.push(followed); return "LinkApplied" }, plugin)
+
+  for (const carried of ["https://links.example.test/open\tcold", "https://links.example.test/open\u0007cold", "https://links.example.test/open\u007fcold"]) {
+    url = carried
+    assert.strictEqual(try promise(() => failureOf(links.poll())), "MalformedReply")
+  }
+  assert.deepStrictEqual(opened, [])
+
+  url = "https://links.example.test/open/cold"
+  try promise(() => links.poll())
+  try promise(() => links.ready())
+  try promise(() => new Promise((resolve) => setTimeout(resolve, 50)))
+  assert.deepStrictEqual(opened, ["https://links.example.test/open/cold"])
+})

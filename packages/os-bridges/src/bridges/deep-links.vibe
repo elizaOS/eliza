@@ -20,7 +20,7 @@ export { deepLinksPlugin }
 
 const PLUGIN = "ElizaDeepLinks"
 const Receipt = Schema.Int.check(Schema.isGreaterThan(0)).pipe(Schema.brand("LinkReceipt"))
-const Link = Schema.Struct({ receipt: Receipt, url: Schema.String.check(Schema.isPattern(/^\S(?:[^\r\n]*\S)?$/)) })
+const Link = Schema.Struct({ receipt: Receipt, url: Schema.String.check(Schema.isPattern(/^\S(?:[^\r\n\t\u0000-\u001f\u007f]*\S)?$/)) })
 const Pending = Schema.Struct({ link: Schema.NullOr(Link) })
 schema Cleared { cleared: boolean }
 
