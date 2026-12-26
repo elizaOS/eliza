@@ -1,0 +1,13 @@
+// spec/drive/index.md, "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval"
+import { assert, it } from "@effect/vitest"
+import { isDriveFolderUploadMime } from "../src/agent/write-actions.vibe"
+
+it.effect("recognizes the Drive folder type however an upload mimeType spells it", effect () => {
+  try Effect.try(() => {
+    assert.isTrue(isDriveFolderUploadMime("application/vnd.google-apps.folder"))
+    assert.isTrue(isDriveFolderUploadMime(" Application/VND.Google-Apps.Folder "))
+    assert.isTrue(isDriveFolderUploadMime("application/vnd.google-apps.folder; charset=utf-8"))
+    assert.isFalse(isDriveFolderUploadMime("text/plain"))
+    assert.isFalse(isDriveFolderUploadMime("application/vnd.google-apps.document"))
+  })
+})
