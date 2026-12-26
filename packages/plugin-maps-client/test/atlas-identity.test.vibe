@@ -1,0 +1,59 @@
+// spec/maps/screen/places.md, "A saved place keeps its name, its coordinates and the provider's identity of it, and nothing else"; spec/maps/screen/index.md, "Story: Look at a place"
+import { describe, expect, it } from "@effect/vitest"
+import { createAtlas, type Spot } from "../src/screen/atlas.vibe"
+
+const spot = (name: string, providerId: string, id: string, lat = 37_795_500, lng = -122_393_700): Spot => ({
+  name, category: "", at: { lat, lng }, providerId, id, google: false,
+})
+
+describe("atlas spot identity", () => {
+  it('keeps distinct provider identities distinct however their parts join (spec/maps/screen/places.md, "A saved place keeps its name, its coordinates and the provider\'s identity of it, and nothing else")', () => {
+    const atlas = createAtlas()
+    const first = atlas.numberOf(spot("A", "openstreetmap/node", "1"))
+    const second = atlas.numberOf(spot("B", "openstreetmap", "node/1"))
+    expect(second).not.toBe(first)
+    expect(atlas.spot(first)?.name).toBe("A")
+    expect(atlas.spot(second)?.name).toBe("B")
+  })
+
+  it('does not collapse a partial identity onto a pin or another partial identity at the same coordinate (spec/maps/screen/places.md, "A saved place keeps its name, its coordinates and the provider\'s identity of it, and nothing else")', () => {
+    const atlas = createAtlas()
+    const numbers = atlas.numberAll([
+      spot("Pin", "", ""),
+      spot("Provider only", "osm", ""),
+      spot("Id only", "", "node/9"),
+      spot("Other provider only", "other", ""),
+    ])
+    expect(new Set(numbers).size).toBe(4)
+    expect(atlas.numberOf(spot("Provider only renamed", "osm", ""))).toBe(numbers[1])
+  })
+
+  it('reads a padded provider identity as the identity it names and stores it trimmed (spec/maps/screen/places.md, "A saved place keeps its name, its coordinates and the provider\'s identity of it, and nothing else")', () => {
+    const atlas = createAtlas()
+    const plain = atlas.numberOf(spot("Ferry Building", "osm", "node/1"))
+    const padded = atlas.numberOf(spot("Ferry Building", " osm ", " node/1 "))
+    expect(padded).toBe(plain)
+    expect(atlas.spot(plain)?.providerId).toBe("osm")
+    expect(atlas.spot(plain)?.id).toBe("node/1")
+    const pin = atlas.numberOf(spot("Pin", "", "", 1_000_000, 2_000_000))
+    expect(atlas.numberOf(spot("Pin", "   ", "  ", 1_000_000, 2_000_000))).toBe(pin)
+  })
+
+  it('numbers the antimeridian and a pole as the one point they are (spec/maps/screen/index.md, "Story: Look at a place")', () => {
+    const atlas = createAtlas()
+    expect(atlas.numberOf(spot("Dateline", "", "", 0, -180_000_000)))
+      .toBe(atlas.numberOf(spot("Dateline", "", "", 0, 180_000_000)))
+    expect(atlas.numberOf(spot("Pole", "", "", 90_000_000, 120_000_000)))
+      .toBe(atlas.numberOf(spot("Pole", "", "", 90_000_000, 0)))
+  })
+
+  it('still merges one full identity across a corrected coordinate and keeps distinct places distinct (spec/maps/screen/places.md, "A saved place keeps its name, its coordinates and the provider\'s identity of it, and nothing else")', () => {
+    const atlas = createAtlas()
+    const ferry = atlas.numberOf(spot("Ferry Building", "osm", "node/1"))
+    expect(atlas.numberOf(spot("Ferry Building", "osm", "node/1", 1_000_000, 2_000_000))).toBe(ferry)
+    expect(atlas.numberOf(spot("Other", "osm", "node/2"))).not.toBe(ferry)
+    const pin = atlas.numberOf(spot("Pin", "", "", 3_000_000, 4_000_000))
+    expect(atlas.numberOf(spot("Pin", "", "", 3_000_000, 4_000_000))).toBe(pin)
+    expect(atlas.numberOf(spot("Nearby pin", "", "", 3_000_001, 4_000_000))).not.toBe(pin)
+  })
+})
