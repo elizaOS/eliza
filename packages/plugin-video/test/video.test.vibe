@@ -189,6 +189,20 @@ describe("Read metadata and captions from a video (spec/video/index.md, \"Story:
     assert.strictEqual(normalizeCaptionText(vtt), "Hello & welcome 42 Turn left --> then right")
     assert.strictEqual(normalizeCaptionText(vtt.split("\n").join("\r")), "Hello & welcome 42 Turn left --> then right")
     assert.strictEqual(normalizeCaptionText(srt), "First line 42")
+    const voiced = [
+      "WEBVTT",
+      "",
+      "00:00:01.000 --> 00:00:03.000",
+      "<v Alice>Hello there</v>",
+      "",
+      "00:00:03.000 --> 00:00:05.000",
+      "<v.loud Bob Smith>Hi Alice</v>",
+      "",
+      "00:00:05.000 --> 00:00:07.000",
+      "<v.loud>Quiet now</v>",
+      "",
+    ].join("\n")
+    assert.strictEqual(normalizeCaptionText(voiced), "Alice: Hello there Bob Smith: Hi Alice Quiet now")
     assert.strictEqual(normalizeCaptionText("WEBVTT\nKind: captions\nLanguage: en\n"), "")
   })
 
