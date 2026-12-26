@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { splitMessageForIMessage } from "../src/types.vibe"
+
+it("splitting a long message yields no empty chunk", () => {
+  assert.deepStrictEqual(splitMessageForIMessage(`${" ".repeat(20)}hello world`, 6), ["hello", "world"])
+  assert.deepStrictEqual(splitMessageForIMessage(" ".repeat(20), 6), [])
+  assert.deepStrictEqual(splitMessageForIMessage("hello world", 6), ["hello", "world"])
+})
