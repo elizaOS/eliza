@@ -1,0 +1,27 @@
+// spec/nativeFilesystem/index.md, "Story: Work with device files inside the directory I granted"; spec/nativeFilesystem/index.md, "A native request stays within the selected root and its operation grant"
+import { assert, it } from "@effect/vitest"
+import {
+  listDeviceFiles,
+  type ElizaFilesPlugin,
+} from "../src/index.vibe"
+
+it.effect('a path whose form differs from the granted root is denied before reaching the bridge (spec/nativeFilesystem/index.md, "A native request stays within the selected root and its operation grant")', effect () => {
+  let listed = 0
+  const device = {
+    storageState: async () => ({ status: "ready", access: "granted", volumes: [] }),
+    storageList: async () => {
+      listed += 1
+      return { status: "ready", entries: [], truncated: false }
+    },
+  } as unknown as ElizaFilesPlugin
+
+  const relativeUnderAbsolute = try listDeviceFiles({ rootPath: "/Documents", path: "Documents" }, device)
+  const absoluteUnderRelative = try listDeviceFiles({ rootPath: "Documents", path: "/Documents" }, device)
+  assert.strictEqual(relativeUnderAbsolute.outcome, "FileDenied")
+  assert.strictEqual(absoluteUnderRelative.outcome, "FileDenied")
+  assert.strictEqual(listed, 0)
+
+  const sameForm = try listDeviceFiles({ rootPath: "/Documents", path: "/Documents" }, device)
+  assert.strictEqual(sameForm.outcome, "FileApplied")
+  assert.strictEqual(listed, 1)
+})
