@@ -140,9 +140,13 @@ function dueInstant(item: ReminderItem | undefined, timeZone: string): number | 
 }
 
 export function alertInstant(item: ReminderItem | undefined, timeZone: string): number | null {
-  if (item === undefined || item.alertMinutes === null) return null
+  if (item === undefined) return null
+  const snoozed = item.snoozedUntilMs !== null && Number.isFinite(item.snoozedUntilMs) ? item.snoozedUntilMs : null
+  if (item.alertMinutes === null) return snoozed
   const due = dueInstant(item, timeZone)
-  return due === null ? null : due - item.alertMinutes * 60_000
+  if (due === null) return snoozed
+  const alert = due - item.alertMinutes * 60_000
+  return snoozed === null ? alert : Math.max(alert, snoozed)
 }
 
 function advanceDueDate(dueDate: string, recurrence: ReminderRecurrence): string | null {
