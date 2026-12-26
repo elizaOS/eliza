@@ -76,7 +76,7 @@ module fake {
     readonly id: number
     firstName: string
     lastName?: string
-    readonly username?: string
+    username?: string
     readonly phone?: string
     readonly bot?: boolean
     about?: string
@@ -166,6 +166,8 @@ module fake {
     holdNextProfile(): { readonly started: Promise<void>; finish(): void }
     holdNextDifference(): { readonly started: Promise<void>; finish(): void }
     setPhoto(chat: string, revision: number, bytes: Uint8Array): void
+    renamePersonElsewhere(chat: string, firstName: string, lastName: string, username: string): void
+    changePhotoElsewhere(chat: string, revision: number, bytes: Uint8Array): void
     setBio(chat: string, about: string): void
     setCanViewParticipants(chat: string, allowed: boolean): void
     setRefuseParticipants(chat: string, code: string | undefined): void
@@ -1166,6 +1168,20 @@ module fake {
       refuseNextHistory(chat) { refusedHistory = chat },
       holdNextHistory(chat) { return createHold((gate) => { heldHistory = gate === undefined ? undefined : { chat, ...gate } }) },
       setPhoto(chat, revision, bytes) { photoHistory.set(chat, [{ revision, bytes }]) },
+      renamePersonElsewhere(key, firstName, lastName, username) {
+        const person = people.find((p) => `user:${p.id}` === key)
+        if (person === undefined) throw new Error(`No fake person ${key}`)
+        person.firstName = firstName
+        person.lastName = lastName
+        person.username = username
+        push(wrap([{ _: "updateUserName", userId: person.id, firstName, lastName, usernames: [{ _: "username", active: true, username }] }]))
+      },
+      changePhotoElsewhere(key, revision, bytes) {
+        const person = people.find((p) => `user:${p.id}` === key)
+        if (person === undefined) throw new Error(`No fake person ${key}`)
+        photoHistory.set(key, [{ revision, bytes }])
+        push(wrap([{ _: "updateUserPhoto", userId: person.id, date: now(), photo: { _: "userProfilePhoto", photoId: Long.fromNumber(revision), dcId: 2 } }]))
+      },
       setBio(chat, about) {
         if (chat.startsWith("user:")) {
           const person = people.find((p) => `user:${p.id}` === chat)

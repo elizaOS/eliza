@@ -736,6 +736,25 @@ it.live(`Stopping a restored agent while its catch-up is still answering leaves 
   }), sync(() => forget(dir)))
 })
 
+it.live('A contact renaming themselves or changing their profile photo refreshes the chat list (spec/telegram/chats.md, "Story: Browse and search my Telegram chats")', () => withAgent(async (agent, fake) => {
+  const { phone } = agent
+  assert.strictEqual((await signIn(phone)).auth.stage, "Authenticated")
+  const listed = async (chat: string) => (await run(phone.chats({ limit: 10 }))).chats.find((entry) => entry.chat === chat)
+  assert.deepStrictEqual([(await listed("user:2001"))?.title, (await listed("user:2001"))?.username, (await listed("user:2001"))?.photoVersion], ["Bo Chen", "bochen", undefined])
+  const chatsHeard = () => agent.events.filter((event) => event.kind === "chats").length
+  const messagesHeard = (chat: string) => agent.events.filter((event) => event.kind === "messages" && event.chat === chat).length
+  let chatsBefore = chatsHeard()
+  let messagesBefore = messagesHeard("user:2001")
+  fake.renamePersonElsewhere("user:2001", "Bo", "Renamed", "borenamed")
+  await until(() => chatsHeard() > chatsBefore && messagesHeard("user:2001") > messagesBefore)
+  assert.deepStrictEqual([(await listed("user:2001"))?.title, (await listed("user:2001"))?.username], ["Bo Renamed", "borenamed"])
+  chatsBefore = chatsHeard()
+  messagesBefore = messagesHeard("user:2001")
+  fake.changePhotoElsewhere("user:2001", 910, decodeFixtureJpeg())
+  await until(() => chatsHeard() > chatsBefore && messagesHeard("user:2001") > messagesBefore)
+  assert.strictEqual((await listed("user:2001"))?.photoVersion, "910")
+}))
+
 it.live('The owner\'s self-chat is titled Saved Messages in chat lists, lookups, and search while outgoing messages keep the owner\'s display name (spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation")', () => effect {
   const dir = scratch()
   try ensuring(Effect.tryPromise(async () => {
