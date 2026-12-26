@@ -1,0 +1,117 @@
+// spec/agent/conversation/conversations.md, "Story: Read history a page at a time"
+import { assert, it } from "@effect/vitest"
+
+module node {
+  import { createHash } from "node:crypto"
+  import {
+    MESSAGE_CONTENT_SEGMENT_TABLE, messageContentSegmentId, stringToUuid,
+    type IDatabaseAdapter, type Memory, type UUID,
+  } from "@elizaos/core"
+  import { storedText } from "../src/conversation/history.vibe"
+
+  const sha256 = (text: string) => createHash("sha256").update(text).digest("hex")
+
+  function buildCorruptSegmentCase(kind: "wrong-ordinal" | "overlapping-bytes" | "short-total") {
+    const messageId = stringToUuid(`seg-msg-${kind}`) as UUID
+    const roomId = stringToUuid(`seg-room-${kind}`) as UUID
+    const agentId = stringToUuid(`seg-agent-${kind}`) as UUID
+    const entityId = stringToUuid(`seg-entity-${kind}`) as UUID
+    const chunkA = "A".repeat(40_000)
+    const chunkB = "B".repeat(40_000)
+    const full = chunkA + chunkB
+    const revision = `rev:${sha256(full)}`
+    const id0 = messageContentSegmentId({ messageId, kind: "message-text", revision, ordinal: 0 })
+    const id1 = messageContentSegmentId({ messageId, kind: "message-text", revision, ordinal: 1 })
+
+    const seg0: Memory = {
+      id: id0,
+      roomId,
+      agentId,
+      entityId,
+      content: { text: chunkA },
+      metadata: {
+        type: "message-content-segment",
+        messageId,
+        sourceKind: "message-text",
+        sourceRevision: revision,
+        segmentVersion: 1,
+        ordinal: kind === "wrong-ordinal" ? 5 : 0,
+        byteStart: 0,
+        byteEnd: 40_000,
+        segmentSha256: sha256(chunkA),
+        timestamp: 1_700_000_000_000,
+      },
+    }
+    const seg1: Memory = {
+      id: id1,
+      roomId,
+      agentId,
+      entityId,
+      content: { text: chunkB },
+      metadata: {
+        type: "message-content-segment",
+        messageId,
+        sourceKind: "message-text",
+        sourceRevision: revision,
+        segmentVersion: 1,
+        ordinal: 1,
+        byteStart: kind === "overlapping-bytes" ? 0 : 40_000,
+        byteEnd: kind === "overlapping-bytes" ? 40_000 : 80_000,
+        segmentSha256: sha256(chunkB),
+        timestamp: 1_700_000_000_000,
+      },
+    }
+    const memory: Memory = {
+      id: messageId,
+      roomId,
+      agentId,
+      entityId,
+      content: {
+        messageTextSource: {
+          kind: "message-text",
+          storage: "segments",
+          version: 1,
+          revision,
+          byteLength: kind === "short-total" ? 90_000 : 80_000,
+          segmentCount: 2,
+          sha256: sha256(full),
+        },
+      },
+    }
+    const store = new Map<UUID, Memory>([[id0, seg0], [id1, seg1]])
+    const adapter = {
+      getMemoriesByIds: async (ids: readonly UUID[], tableName?: string) => {
+        if (tableName !== MESSAGE_CONTENT_SEGMENT_TABLE) return []
+        return ids.flatMap((id) => {
+          const hit = store.get(id)
+          return hit === undefined ? [] : [hit]
+        })
+      },
+    } as unknown as IDatabaseAdapter
+    return { adapter, memory }
+  }
+
+  export async function runSegmentIntegrityChecks() {
+    const outcomes: Record<string, string> = {}
+    for (const kind of ["wrong-ordinal", "overlapping-bytes", "short-total"] as const) {
+      const { adapter, memory } = buildCorruptSegmentCase(kind)
+      try {
+        const text = await storedText(adapter, memory)
+        outcomes[kind] = `accepted:${text.length}`
+      } catch (error) {
+        outcomes[kind] = `rejected:${error instanceof Error ? error.message : String(error)}`
+      }
+    }
+    return outcomes
+  }
+}
+import { runSegmentIntegrityChecks } from node
+
+it.effect("storedText rejects segments with mismatched ordinal, non-contiguous byte ranges, or mismatched total byteLength", effect () => {
+  const outcomes = try Effect.promise(() => runSegmentIntegrityChecks())
+  try Effect.try(() => {
+    assert.strictEqual(outcomes["wrong-ordinal"], "rejected:The conversation's stored content is incomplete")
+    assert.strictEqual(outcomes["overlapping-bytes"], "rejected:The conversation's stored content is incomplete")
+    assert.strictEqual(outcomes["short-total"], "rejected:The conversation's stored content is incomplete")
+  })
+})

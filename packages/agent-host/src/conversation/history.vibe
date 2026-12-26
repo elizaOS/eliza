@@ -74,15 +74,32 @@ module node {
     if (descriptor === null || messageId === undefined) return ""
     const ids = textSegmentIds(memory)
     const found = new Map((await adapter.getMemoriesByIds(ids, MESSAGE_CONTENT_SEGMENT_TABLE)).map((segment) => [segment.id, segment]))
-    const text = ids.map((id) => {
+    let expectedByteStart = 0
+    const text = ids.map((id, index) => {
       const segment = found.get(id)
       const meta = segmentMetadataOf(segment?.metadata)
-      if (segment === undefined || meta === undefined || segment.roomId !== memory.roomId) {
+      if (
+        segment === undefined
+        || meta === undefined
+        || segment.roomId !== memory.roomId
+        || meta.messageId !== messageId
+        || meta.sourceKind !== "message-text"
+        || meta.sourceRevision !== descriptor.revision
+        || meta.ordinal !== index
+        || !Number.isSafeInteger(meta.byteStart)
+        || !Number.isSafeInteger(meta.byteEnd)
+        || meta.byteStart !== expectedByteStart
+        || meta.byteEnd <= meta.byteStart
+        || meta.byteEnd > descriptor.byteLength
+      ) {
         throw new Error("The conversation's stored content is incomplete")
       }
+      expectedByteStart = meta.byteEnd
       return readMessageContentProjection({ descriptor, segments: [segment], messageId, offset: meta.byteStart, limit: meta.byteEnd - meta.byteStart }).text
     }).join("")
-    if (createHash("sha256").update(text).digest("hex") !== descriptor.sha256) throw new Error("The conversation's stored content is incomplete")
+    if (expectedByteStart !== descriptor.byteLength || createHash("sha256").update(text).digest("hex") !== descriptor.sha256) {
+      throw new Error("The conversation's stored content is incomplete")
+    }
     return text
   }
 
