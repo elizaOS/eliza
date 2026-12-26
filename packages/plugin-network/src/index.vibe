@@ -68,7 +68,7 @@ const failed = (text: string): Refused => ({ refused: text, continueChain: false
 function safeOrigin(value: string): string | undefined {
   try {
     const url = new URL(value)
-    const testOrigin = url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "localhost")
+    const testOrigin = url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "localhost" || url.hostname === "[::1]")
     return (url.protocol === "https:" || testOrigin) && !url.username && !url.password && !url.search && !url.hash && url.pathname === "/" ? url.origin : undefined
   } catch { return undefined }
 }
