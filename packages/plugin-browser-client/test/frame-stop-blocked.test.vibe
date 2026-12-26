@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { WebFrames } from "../src/screen/frames.vibe"
+
+it("stopping the load of a blocked frame does not replace its blocked report", () => {
+  const frames = new WebFrames(() => {})
+  frames.create("tab", false)
+  assert.strictEqual(frames.navigate("tab", 1, "https://example.com/"), true)
+  const request = frames.current("tab", 1)
+  assert.notStrictEqual(request, undefined)
+  if (request !== undefined) frames.blocked(request)
+  assert.strictEqual(frames.snapshot().frames[0]?.status, "Blocked")
+  frames.stop("tab", 1)
+  assert.strictEqual(frames.snapshot().frames[0]?.status, "Blocked")
+})
