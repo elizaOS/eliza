@@ -1,0 +1,9 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { completeUserReferenceView, userReferenceLogView } from "../src/utils/reference-echo.vibe"
+
+it("keeps terminal controls out of a user reference log view", () => {
+  assert.strictEqual(userReferenceLogView("a\u001b[31mred\u0007"), "a[31mred")
+  assert.strictEqual(completeUserReferenceView("a\u202eb"), "ab")
+  assert.strictEqual(userReferenceLogView("  two   words  "), "two words")
+})
