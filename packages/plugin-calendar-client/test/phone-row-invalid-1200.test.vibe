@@ -1,0 +1,12 @@
+// spec/calendar/screen/presentation.md, "A day is free only when the read covering it was complete"
+import { assert, it } from "@effect/vitest"
+import { phoneRow } from "../src/screen/feed.vibe"
+
+it("an all-day phone row with an unreadable instant is NaN instead of throwing", () => {
+  const broken = phoneRow({ id: "broken", calendarId: "3", begin: Number.NaN, end: Number.POSITIVE_INFINITY, allDay: true, recurring: false })
+  assert.isTrue(Number.isNaN(broken.begin))
+  assert.isTrue(Number.isNaN(broken.end))
+  const holiday = phoneRow({ id: "holiday", calendarId: "3", begin: Date.UTC(2026, 10, 24), end: Date.UTC(2026, 10, 25), allDay: true, recurring: false })
+  assert.isTrue(Number.isFinite(holiday.begin))
+  assert.isTrue(holiday.end > holiday.begin)
+})
