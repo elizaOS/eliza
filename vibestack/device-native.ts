@@ -761,6 +761,7 @@ export function planUniffiRelease(opts: UniffiReleaseOptions): NativeDevicePlan 
     "UniFFI --ios release requires macOS with Xcode.",
   );
   const cargoBin = opts.cargoBin ?? "cargo";
+  const featureArgs = cargoHasUniffiFeature(detectedCrateDir) ? ["--features", "uniffi"] : [];
   const targetBase = resolveUniffiTargetBase(detectedCrateDir, appDir);
   const steps: NativeCommandStep[] = [];
   if (opts.platform === "ios") {
@@ -771,7 +772,7 @@ export function planUniffiRelease(opts: UniffiReleaseOptions): NativeDevicePlan 
       {
         label: "cargo build --release (ios)",
         command: cargoBin,
-        args: ["build", "--release", "--features", "uniffi", "--target", "aarch64-apple-ios", "--target", "aarch64-apple-ios-sim"],
+        args: ["build", "--release", ...featureArgs, "--target", "aarch64-apple-ios", "--target", "aarch64-apple-ios-sim"],
         cwd: detectedCrateDir,
         shell: false,
       },
@@ -795,7 +796,7 @@ export function planUniffiRelease(opts: UniffiReleaseOptions): NativeDevicePlan 
       {
         label: "cargo ndk build --release (android)",
         command: cargoBin,
-        args: ["ndk", "-t", "arm64-v8a", "-t", "x86_64", "-o", jniLibsDir, "build", "--release", "--features", "uniffi"],
+        args: ["ndk", "-t", "arm64-v8a", "-t", "x86_64", "-o", jniLibsDir, "build", "--release", ...featureArgs],
         cwd: detectedCrateDir,
         shell: false,
       },
