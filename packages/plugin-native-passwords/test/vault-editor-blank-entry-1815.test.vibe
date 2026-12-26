@@ -1,0 +1,62 @@
+// spec/nativePasswords/index.md, "Story: Manage saved passwords without revealing them to the application renderer"; spec/nativePasswords/index.md, "The renderer can observe only public vault status and owner-authorized metadata"
+import { assert, it } from "@effect/vitest"
+import {
+  VaultOperationRefused,
+  createPasswordsClient,
+  openVaultEditor,
+  type ElizaPasswordsPlugin,
+  type PasswordsStatus,
+} from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+it.effect('The vault editor opens for no entry under a blank identity, while a padded identity is trimmed and a new entry still opens (spec/nativePasswords/index.md, "The renderer can observe only public vault status and owner-authorized metadata")', effect () => {
+  const seen: (string | null)[] = []
+  const status: PasswordsStatus = {
+    available: true,
+    locked: false,
+    unlockRemainingMs: 120000,
+    unlockSeconds: 120,
+    biometric: true,
+    autofill: { supported: true, selected: "this-app" },
+  }
+  const plugin: ElizaPasswordsPlugin = {
+    status: async () => status,
+    unlock: async () => ({ unlocked: true, unlockRemainingMs: 120000 }),
+    lock: async () => ({ locked: true }),
+    list: async () => ({ entries: [] }),
+    anySaved: async () => ({ saved: true }),
+    save: async () => ({ id: "entry-1" }),
+    openEditor: async (input) => {
+      seen.push(input?.entryId ?? null)
+      return { status: "saved", id: "entry-1", revision: 5 }
+    },
+    remove: async () => ({ removed: true }),
+    reset: async () => ({ reset: true }),
+    reveal: async () => ({ shown: true, hidesAfterMs: 15000 }),
+    copy: async () => ({ copied: true, clearsAfterMs: 30000 }),
+    openAutofillSettings: async () => ({ status: "opened", destination: "autofill-picker" }),
+  }
+  const client = createPasswordsClient(plugin)
+
+  const blank = openVaultEditor({ appOwner: true, input: { entryId: "", expectedRevision: 4 } }, client) catch (error) =>
+    error instanceof VaultOperationRefused ? error.operation : "unexpected"
+  const spaces = openVaultEditor({ appOwner: true, input: { entryId: "   ", expectedRevision: 4 } }, client) catch (error) =>
+    error instanceof VaultOperationRefused ? error.operation : "unexpected"
+  const padded = try openVaultEditor({ appOwner: true, input: { entryId: " entry-1 ", expectedRevision: 4 } }, client)
+  const fresh = try openVaultEditor({ appOwner: true }, client)
+
+  try equal({
+    blank,
+    spaces,
+    paddedStatus: padded.status,
+    freshStatus: fresh.status,
+    seen,
+  }, {
+    blank: "OpenVaultEditor",
+    spaces: "OpenVaultEditor",
+    paddedStatus: "saved",
+    freshStatus: "saved",
+    seen: ["entry-1", null],
+  })
+})
