@@ -64,6 +64,7 @@ interface Recording<Stream extends RecordingStream, Chunk extends RecordingChunk
   chunks: Chunk[]
   bytes: number
   previews: boolean
+  previewSeq: number
   ended: boolean
 }
 
@@ -174,11 +175,12 @@ effect function hear(call: () => Promise<unknown>): Heard!! {
 effect function offer<S extends RecordingStream, C extends RecordingChunk>(core: Core<S, C>, s: Recording<S, C>, chunk: C): void!PortFailure {
   const previews = () => core.current === s && s.previews
   if (!previews()) return
+  const seq = ++s.previewSeq
   const mimeType = chunk.type === "" ? previewMimeType : chunk.type
   const encoded = try port(() => core.options.encode([chunk], mimeType))
-  if (!previews()) return
+  if (!previews() || seq !== s.previewSeq) return
   const text = textOf(try port(() => core.options.transcribe(encoded, mimeType)))
-  if (previewPublishable(core.current === s, s.previews, text.trim() !== "")) try host(() => s.transcript(text, false))
+  if (seq === s.previewSeq && previewPublishable(core.current === s, s.previews, text.trim() !== "")) try host(() => s.transcript(text, false))
 }
 
 effect function conclude<S extends RecordingStream, C extends RecordingChunk>(core: Core<S, C>, s: Recording<S, C>, mimeType: string): void!PortFailure {
@@ -279,7 +281,7 @@ effect function begin<S extends RecordingStream, C extends RecordingChunk>(core:
   if (core.current !== undefined) return
   const s: Recording<S, C> = {
     transcript, stream: undefined, recorder: undefined, timer: undefined, endpoint: undefined, live: undefined,
-    chunks: [], bytes: 0, previews: true, ended: false,
+    chunks: [], bytes: 0, previews: true, previewSeq: 0, ended: false,
   }
   core.current = s
   publish(core, "RecordingConnecting")
