@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { plainText } from "../src/device-actions/operation-schemas/personal.schema.vibe"
+
+it("No personal field is filled only with what renders as nothing", () => {
+  assert.isFalse(plainText("\u200b", 200, false))
+  assert.isTrue(plainText("Dentist", 200, false))
+  assert.isTrue(plainText("Coffee Shop 2", 200, false))
+})
