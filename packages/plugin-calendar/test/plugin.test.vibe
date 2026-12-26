@@ -8,6 +8,7 @@ import {
   cacheKeyValueStore,
 } from "../src/index.vibe"
 import { managedGoogleCalendar } from "../src/plugin/managed-provider.vibe"
+import { tripEvents } from "../src/plugin/lookup.vibe"
 
 function memoryCache(rows = new Map<string, unknown>(), refused = new Set<string>()): CalendarCache {
   return {
@@ -1385,4 +1386,18 @@ it.effect(`The managed Google calendar is changed only for its owner account (sp
   assert.deepStrictEqual([foreignCreate._tag, foreignUpdate._tag, writes], ["Failure", "Failure", 0])
   try managed.create(owner, source, fields, null, "owner-1")
   assert.strictEqual(writes, 1)
+})
+
+describe("trip window with an unreadable matching date", () => {
+  it("keeps the readable trip events", () => {
+    const event = (title: string, startAt: string, endAt: string) =>
+      ({ title, description: "", location: "", attendees: [], startAt, endAt }) as unknown as CalendarEvent
+    const events = [
+      event("Paris flight", "2026-06-01T09:00:00Z", "2026-06-02T09:00:00Z"),
+      event("Museum", "2026-06-03T09:00:00Z", "2026-06-04T09:00:00Z"),
+      event("Paris hotel", "not-a-date", "2026-06-05T09:00:00Z"),
+      event("Paris checkout", "2026-06-05T10:00:00Z", "2026-06-06T09:00:00Z"),
+    ]
+    assert.deepStrictEqual(tripEvents(events, "Paris").map((found) => found.title), ["Paris flight", "Museum", "Paris checkout"])
+  })
 })
