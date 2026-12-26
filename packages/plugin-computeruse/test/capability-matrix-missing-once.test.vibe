@@ -1,0 +1,20 @@
+// spec/computerUse/index.md, "Story: Control an authorized computer session"
+import { assert, it } from "@effect/vitest"
+import { validateCapabilityMatrix } from "../src/capabilities.vibe"
+
+it.effect("capability matrix reports each missing action once however it is registered (spec/computerUse/index.md, \"Story: Control an authorized computer session\")", () =>
+  effect {
+    const none = validateCapabilityMatrix([])
+    assert.strictEqual(none.valid, false)
+    assert.deepStrictEqual(
+      none.problems.map((problem) => problem.message),
+      [
+        "Missing registered action \"COMPUTER_USE\"",
+        "Missing registered action \"WINDOW\"",
+        "Missing registered action \"CLIPBOARD\"",
+        "Missing registered action \"COMPUTER_USE_AGENT\"",
+      ],
+    )
+    const padded = validateCapabilityMatrix([" computer_use ", "window", "Clipboard", "COMPUTER_USE_AGENT"])
+    assert.deepStrictEqual(padded, { valid: true, problems: [] })
+  })
