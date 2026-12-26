@@ -1,0 +1,60 @@
+// spec/nativeFilesystem/index.md, "Story: Work with device files inside the directory I granted"; spec/nativeFilesystem/index.md, "A native request stays within the selected root and its operation grant"
+import { assert, it } from "@effect/vitest"
+import {
+  deleteDeviceFiles,
+  filesClient,
+  type ElizaFilesPlugin,
+  type FileOutcomeRow,
+} from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+function bridgeReturning(trashRows: (paths: readonly string[]) => readonly FileOutcomeRow[]) {
+  const plugin: ElizaFilesPlugin = {
+    storageState: async () => ({
+      status: "ready",
+      access: "granted",
+      volumes: [{ id: "primary", name: "Internal", primary: true, free: 1000, total: 2000 }],
+    }),
+    storageRequestAccess: async () => ({ status: "ready", access: "granted" }),
+    storageList: async () => ({ status: "ready", entries: [], truncated: false }),
+    storageCategory: async () => ({ status: "ready", entries: [], count: 0, bytes: 0, truncated: false, folders: [] }),
+    storageQuery: async () => ({ status: "ready", entries: [] }),
+    storageReviewedIdentities: async () => ({ status: "ready", reviewed: [] }),
+    storageTransfer: async (input) => ({
+      status: "ready",
+      outcomes: input.paths.map((path) => ({ path, status: "moved" as const, to: `${input.dest}/moved.txt` })),
+    }),
+    storageRename: async (input) => ({ status: "ready", path: input.path }),
+    storageCreateFolder: async (input) => ({ status: "ready", path: `${input.parent}/${input.name}` }),
+    storageTrash: async (input) => ({ status: "ready", outcomes: trashRows(input.paths) }),
+    storageTrashList: async () => ({ status: "ready", items: [] }),
+    storageRestore: async () => ({ status: "ready", outcomes: [] }),
+    storageEmptyTrash: async () => ({ status: "ready", count: 0 }),
+    storageShare: async () => ({ status: "opened", count: 1 }),
+    storageOpen: async () => ({ status: "opened", count: 1 }),
+    storageSelect: async () => ({ status: "selected", action: "files", selectionId: "sel-1", name: "notes.txt", mimeType: "text/plain", canRename: true }),
+    storageWatch: async () => ({ status: "ready" }),
+    storageUnwatch: async () => ({ status: "ready" }),
+    addListener: async () => ({ remove: async () => undefined }),
+  }
+  return filesClient(plugin)
+}
+
+it.effect(`A batch delete is applied only when the outcome rows name every requested file (spec/nativeFilesystem/index.md, "Story: Work with device files inside the directory I granted")`, effect () => {
+  const paths = ["/Documents/a.txt", "/Documents/b.txt", "/Documents/c.txt"]
+  const partial = bridgeReturning((requested) => [{ path: requested[0] ?? "", status: "trashed" as const, to: "trash:1" }])
+  const duplicated = bridgeReturning((requested) => [
+    { path: requested[0] ?? "", status: "trashed" as const, to: "trash:1" },
+    { path: requested[0] ?? "", status: "trashed" as const, to: "trash:2" },
+    { path: requested[1] ?? "", status: "trashed" as const, to: "trash:3" },
+  ])
+  const complete = bridgeReturning((requested) => requested.map((path) => ({ path, status: "trashed" as const, to: "trash:1" })))
+  const partialOutcome = try deleteDeviceFiles({ rootPath: "/Documents", paths }, partial)
+  const duplicatedOutcome = try deleteDeviceFiles({ rootPath: "/Documents", paths }, duplicated)
+  const completeOutcome = try deleteDeviceFiles({ rootPath: "/Documents", paths }, complete)
+  try equal(
+    { partial: partialOutcome.outcome, duplicated: duplicatedOutcome.outcome, complete: completeOutcome.outcome },
+    { partial: "FileUncertain", duplicated: "FileUncertain", complete: "FileApplied" },
+  )
+})
