@@ -1,0 +1,27 @@
+// spec/maps/attribution.md, "Story: Show the right copyright for the map I am looking at"
+import { assert, it } from "@effect/vitest"
+import { viewportAttribution, type CloudMapsBasemap } from "../src/client/cloud-provider.vibe"
+
+it.live('panning across the antimeridian out of the attributed area hides the copyright (spec/maps/attribution.md, "Story: Show the right copyright for the map I am looking at")', effect () => {
+  const basemap: CloudMapsBasemap = {
+    kind: "cloud-raster", attribution: "Google", minZoom: 0, maxZoom: 20, tileSize: 256,
+    tile: () => succeed(new Uint8Array()),
+    effect copyright() {
+      return "Map data ©2026 Google"
+    },
+  }
+  const attribution = try viewportAttribution(basemap)
+  const shown = try attribution.show({ zoom: 3, north: 60, south: -40, east: 180, west: 0 })
+  try attribution.move({ zoom: 3, north: 50, south: -30, east: 120, west: 100 })
+  const within = try attribution.current()
+  try attribution.move({ zoom: 3, north: 50, south: -30, east: -170, west: 170 })
+  const crossed = try attribution.current()
+  try attribution.dispose()
+  const world = try viewportAttribution(basemap)
+  try world.show({ zoom: 3, north: 60, south: -40, east: 180, west: -180 })
+  try world.move({ zoom: 3, north: 50, south: -30, east: -170, west: 170 })
+  const worldKept = try world.current()
+  try world.dispose()
+  try Effect.try(() => assert.deepStrictEqual({ shown, within, crossed, worldKept },
+    { shown: "Map data ©2026 Google", within: "Map data ©2026 Google", crossed: "", worldKept: "Map data ©2026 Google" }))
+})
