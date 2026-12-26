@@ -1,6 +1,9 @@
 // spec/core/views.md, "Completion requires matching request renderer installation and view identities"; spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
 import type { UiLanguage } from "./i18n/language.vibe"
-import { readNonEmptyString } from "./utils/type-guards.vibe"
+import {
+  readShellNavigateHandoffId,
+  snapshotShellNavigateWords,
+} from "./shell-navigate-words.vibe"
 
 export const COMMAND_PALETTE_EVENT = "eliza:command-palette" as const
 
@@ -152,61 +155,59 @@ export type ShellNavigateViewWsFrame = ShellNavigateViewPayload & {
   type: typeof SHELL_NAVIGATE_VIEW_WS_EVENT
 }
 
-const COMPLETED_ACTION_HANDOFF_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/
-
 export function normalizeCompletedActionHandoffId(
   value: unknown,
 ): string | undefined {
-  return typeof value === "string"
-      && COMPLETED_ACTION_HANDOFF_ID_PATTERN.test(value)
-    ? value
-    : undefined
-}
-
-function readViewType(value: unknown): NavigateViewType | undefined {
-  return value === "gui" || value === "tui" || value === "xr"
-    ? value
-    : undefined
+  return readShellNavigateHandoffId(value)
 }
 
 export function normalizeShellNavigateViewPayload(
-  data: Record<string, unknown>,
+  data: unknown,
 ): ShellNavigateViewPayload {
-  const views = Array.isArray(data.views)
-    ? data.views.filter(
-      (value): value is string => typeof value === "string" && value.length > 0,
-    )
-    : undefined
-
-  const completedActionHandoffId = normalizeCompletedActionHandoffId(
-    data.completedActionHandoffId,
-  )
-
+  const words = snapshotShellNavigateWords(data)
   return {
-    viewId: typeof data.viewId === "string" ? data.viewId : undefined,
-    viewPath: typeof data.viewPath === "string" ? data.viewPath : undefined,
-    viewLabel: typeof data.viewLabel === "string" ? data.viewLabel : undefined,
-    viewType: readViewType(data.viewType),
-    source: data.source === "agent" || data.source === "user"
-      ? data.source
-      : undefined,
-    action: typeof data.action === "string" ? data.action : undefined,
-    subview: readNonEmptyString(data.subview),
-    views: views && views.length > 0 ? views : undefined,
-    layout: readNonEmptyString(data.layout),
-    placement: readNonEmptyString(data.placement),
-    alwaysOnTop: data.alwaysOnTop === true,
-    ...(Object.hasOwn(data, "payload") ? { payload: data.payload } : {}),
-    ...(completedActionHandoffId ? { completedActionHandoffId } : {}),
+    viewId: words.viewId,
+    viewPath: words.viewPath,
+    viewLabel: words.viewLabel,
+    viewType: words.viewType,
+    source: words.source,
+    action: words.action,
+    subview: words.subview,
+    views: words.views,
+    layout: words.layout,
+    placement: words.placement,
+    alwaysOnTop: words.alwaysOnTop,
+    ...(words.hasPayload ? { payload: words.payload } : {}),
+    ...(words.completedActionHandoffId
+      ? { completedActionHandoffId: words.completedActionHandoffId }
+      : {}),
   }
 }
 
 export function createShellNavigateViewWsFrame(
   payload: ShellNavigateViewPayload,
 ): ShellNavigateViewWsFrame {
+  const normalized = normalizeShellNavigateViewPayload(payload)
+  for (const key of Object.keys(normalized) as Array<
+    keyof ShellNavigateViewPayload
+  >) {
+    if (normalized[key] === undefined) delete normalized[key]
+  }
+  let explicitAlwaysOnTop = false
+  try {
+    explicitAlwaysOnTop = Object.prototype.hasOwnProperty.call(
+      payload,
+      "alwaysOnTop",
+    )
+  } catch {
+    explicitAlwaysOnTop = false
+  }
+  if (!explicitAlwaysOnTop && normalized.alwaysOnTop === false) {
+    delete normalized.alwaysOnTop
+  }
   return {
+    ...normalized,
     type: SHELL_NAVIGATE_VIEW_WS_EVENT,
-    ...payload,
   }
 }
 
