@@ -1,0 +1,21 @@
+// spec/calendar/actions.md, "A repeating create carries its reviewed recurrence and reads back with it"
+import { describe, expect, it } from "@effect/vitest"
+import { holdsRecurrence, reviewedGoogleRecurrenceLines } from "../src/index.vibe"
+
+describe("reviewedGoogleRecurrenceLines", () => {
+  it("refuses an impossible until or excluded date instead of rolling it into the next month (spec/calendar/actions.md, \"A repeating create carries its reviewed recurrence and reads back with it\")", () => {
+    expect(reviewedGoogleRecurrenceLines({ rule: "daily", until: "2026-02-29T00:00:00Z" })).toBeUndefined()
+    expect(reviewedGoogleRecurrenceLines({ rule: "weekly", excluded: ["2026-02-30T00:00:00Z"] })).toBeUndefined()
+    expect(reviewedGoogleRecurrenceLines({ rule: "daily", until: "2026-02-29T00:00:00Z" }, "Asia/Jakarta")).toBeUndefined()
+    expect(reviewedGoogleRecurrenceLines({ rule: "daily", until: "not-a-date" })).toBeUndefined()
+    expect(holdsRecurrence(["RRULE:FREQ=DAILY;UNTIL=20260301T000000Z"], { rule: "daily", until: "2026-02-29T00:00:00Z" })).toBe(false)
+  })
+
+  it("keeps a real leap day and a fractional until unchanged", () => {
+    expect(reviewedGoogleRecurrenceLines({ rule: "daily", until: "2024-02-29T00:00:00Z" }))
+      .toEqual(["RRULE:FREQ=DAILY;UNTIL=20240229T000000Z"])
+    expect(reviewedGoogleRecurrenceLines({ rule: "daily", until: "2026-03-02T00:00:00.123Z", excluded: ["2026-03-01T00:00:00Z"] }))
+      .toEqual(["RRULE:FREQ=DAILY;UNTIL=20260302T000000Z", "EXDATE:20260301T000000Z"])
+    expect(reviewedGoogleRecurrenceLines(null)).toEqual([])
+  })
+})
