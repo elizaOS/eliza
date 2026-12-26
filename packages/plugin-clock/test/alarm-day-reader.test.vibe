@@ -1,0 +1,37 @@
+// spec/clock/alarms.md, "Story: Manage my alarms"
+import { assert, describe, it } from "@effect/vitest"
+import { daysMaskOf } from "../src/agent.vibe"
+
+describe("One reader for the repeat days an alarm call names, however they are spelled", () => {
+  it("reads the canonical day names and three-letter forms", () => {
+    assert.deepStrictEqual(daysMaskOf(["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]), { mask: 127 })
+    assert.deepStrictEqual(daysMaskOf(["sun", "mon", "tue", "wed", "thu", "fri", "sat"]), { mask: 127 })
+    assert.deepStrictEqual(daysMaskOf(["monday", "wednesday", "friday"]), { mask: 42 })
+    assert.deepStrictEqual(daysMaskOf([]), { mask: 0 })
+  })
+
+  it("reads the plural, tues/thurs and grouped words a model writes", () => {
+    assert.deepStrictEqual(daysMaskOf(["Mondays", "Wednesdays", "Fridays"]), { mask: 42 })
+    assert.deepStrictEqual(daysMaskOf(["tues", "thur"]), { mask: 20 })
+    assert.deepStrictEqual(daysMaskOf(["thurs"]), { mask: 16 })
+    assert.deepStrictEqual(daysMaskOf(["weekdays"]), { mask: 62 })
+    assert.deepStrictEqual(daysMaskOf(["weekends"]), { mask: 65 })
+    assert.deepStrictEqual(daysMaskOf(["every weekday"]), { mask: 62 })
+    assert.deepStrictEqual(daysMaskOf(["workdays", "saturday"]), { mask: 126 })
+    assert.deepStrictEqual(daysMaskOf(["daily"]), { mask: 127 })
+    assert.deepStrictEqual(daysMaskOf(["every day"]), { mask: 127 })
+  })
+
+  it("folds case, padding, separators, trailing stops and fullwidth spellings", () => {
+    assert.deepStrictEqual(daysMaskOf([" Mon. ", "WED", "fri-day"]), { mask: 42 })
+    assert.deepStrictEqual(daysMaskOf(["ｔｕｅｓｄａｙ"]), { mask: 4 })
+    assert.deepStrictEqual(daysMaskOf(["week_days"]), { mask: 62 })
+  })
+
+  it("names nothing for a word that names no day, and keeps the refusal whole", () => {
+    assert.deepStrictEqual(daysMaskOf(["frobnicate"]), { unknown: ["frobnicate"] })
+    assert.deepStrictEqual(daysMaskOf(["monday", ""]), { unknown: [""] })
+    assert.deepStrictEqual(daysMaskOf(["mon\u200bday"]), { unknown: ["mon\u200bday"] })
+    assert.deepStrictEqual(daysMaskOf(["constructor"]), { unknown: ["constructor"] })
+  })
+})
