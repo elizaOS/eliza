@@ -36,6 +36,51 @@ export const IMESSAGE_OPS = [
 
 export type IMessageOp = (typeof IMESSAGE_OPS)[number]
 
+export type IMessageContactOp = "list" | "search" | "create" | "update" | "delete"
+
+function foldContactOpWord(value: string): string {
+  return value.normalize("NFKC").trim().toLowerCase().replace(/[-_\s'.!?]+/gu, "")
+}
+
+// One table for every word a model names a contacts sub-operation with: the
+// five canonical operations the action advertises (list, search, create,
+// update, delete), those names carrying the contact noun (list_contacts,
+// create-contact), and the plain synonyms for each (show, find, add, edit,
+// remove). Ambiguous words (get, save, set) name nothing, as does any word
+// outside the table, so an unknown operation is still refused.
+const CONTACT_OP_WORDS: Readonly<Record<string, IMessageContactOp>> = {
+  list: "list", lists: "list", listcontacts: "list", listcontact: "list",
+  show: "list", showcontacts: "list", view: "list", viewcontacts: "list",
+  browse: "list", browsecontacts: "list", all: "list", allcontacts: "list",
+  contacts: "list", imessagecontacts: "list",
+  search: "search", searchcontacts: "search", searchcontact: "search",
+  find: "search", findcontacts: "search", findcontact: "search",
+  lookup: "search", lookupcontacts: "search", lookupcontact: "search",
+  query: "search", querycontacts: "search",
+  create: "create", createcontacts: "create", createcontact: "create",
+  add: "create", addcontacts: "create", addcontact: "create",
+  new: "create", newcontact: "create",
+  insert: "create", insertcontact: "create",
+  update: "update", updatecontacts: "update", updatecontact: "update",
+  edit: "update", editcontacts: "update", editcontact: "update",
+  modify: "update", modifycontacts: "update", modifycontact: "update",
+  change: "update", changecontact: "update",
+  patch: "update", patchcontact: "update",
+  delete: "delete", deletecontacts: "delete", deletecontact: "delete",
+  remove: "delete", removecontacts: "delete", removecontact: "delete",
+  del: "delete", erase: "delete", erasecontact: "delete",
+}
+
+export function readIMessageContactOp(
+  value: string | null | undefined,
+): IMessageContactOp | undefined {
+  if (!value) return undefined
+  const folded = foldContactOpWord(value)
+  return folded.length > 0 && Object.hasOwn(CONTACT_OP_WORDS, folded)
+    ? CONTACT_OP_WORDS[folded]
+    : undefined
+}
+
 function readText(value: MaybeText): string | undefined {
   if (value.tag !== "SomeText") return undefined
   const trimmed = value.given.trim()
@@ -258,7 +303,11 @@ export const imessageContactsAction: Action = defineAction(imessageContactsActio
     ManageContacts: async (input, { runtime }) => {
       const service = serviceOf(runtime, imessageServiceKey)
       if (!service) return refused("contacts", "SERVICE_UNAVAILABLE", "iMessage service is not running.")
-      const contactOp = readText(input.contactOp) ?? "list"
+      const rawContactOp = readText(input.contactOp)
+      const contactOp = rawContactOp ? readIMessageContactOp(rawContactOp) : "list"
+      if (!contactOp) {
+        return refused("contacts", "INVALID_CONTACT_OP", `Unsupported contactOp: ${rawContactOp}`)
+      }
       const limit = clampMessagesLimit(readInt(input.limit) ?? 25, 25, MAX_ACTION_PAGE_LIMIT)
       if (contactOp === "list" || contactOp === "search") {
         const query = readText(input.query)?.toLowerCase() ?? ""
