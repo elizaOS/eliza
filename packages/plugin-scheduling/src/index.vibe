@@ -63,6 +63,12 @@ function sameAnchor(left: AnchorState, right: AnchorState): boolean {
   )
 }
 
+function staleAnchorWrite(existing: AnchorState | undefined, replacement: AnchorState): boolean {
+  return existing !== undefined
+    && (replacement.anchorRevision < existing.anchorRevision
+      || (replacement.anchorRevision === existing.anchorRevision && !sameAnchor(existing, replacement)))
+}
+
 export function makeMemoryScheduleAnchors(seed: Readonly<Record<string, AnchorState>> = {}): ScheduleAnchors.Shape {
   const table = new Map<string, AnchorState>(Object.entries(seed))
   return {
@@ -70,6 +76,9 @@ export function makeMemoryScheduleAnchors(seed: Readonly<Record<string, AnchorSt
       return table.get(taskId)
     },
     effect write(taskId: string, anchor: AnchorState) {
+      if (staleAnchorWrite(table.get(taskId), anchor)) {
+        throw new AnchorStoreUnavailable({ reason: "Refused stale schedule anchor write" })
+      }
       table.set(taskId, anchor)
     },
     effect compareAndSwap(taskId: string, _seenTaskRevision: number, current: AnchorState, replacement: AnchorState) {
@@ -105,6 +114,16 @@ export function makeDatabaseScheduleAnchors(adapter: ScheduleAnchorCacheAdapter,
     },
     effect write(taskId: string, anchor: AnchorState) {
       const key = `${keyPrefix}${taskId}`
+      const map = try tryPromise({
+        try: () => adapter.getCaches<unknown>([key]),
+        catch: () => new AnchorStoreUnavailable({ reason: "Failed to read anchor from database cache" }),
+      })
+      const raw = map.get(key)
+      const decoded = raw === undefined ? undefined : decodeAnchor(raw)
+      const existing = decoded !== undefined && Option.isSome(decoded) ? decoded.value : undefined
+      if (staleAnchorWrite(existing, anchor)) {
+        throw new AnchorStoreUnavailable({ reason: "Refused stale schedule anchor write" })
+      }
       try tryPromise({
         try: () => adapter.setCaches([{ key, value: anchor }]),
         catch: () => new AnchorStoreUnavailable({ reason: "Failed to write anchor to database cache" }),
