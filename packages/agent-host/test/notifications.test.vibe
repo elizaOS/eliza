@@ -605,3 +605,66 @@ it.effect('RAM floor skips local below 1024 MiB, cloud requires consent and rout
     assert.strictEqual(namedLocalCalls, 1)
   })
 }, 120_000)
+
+it.effect('Cloud fallback rechecks consent revoked while the local model runs (spec/agent/notificationSummaries.md, "Local inference requires readiness and at least 1024 MiB of free RAM, and cloud requires explicit consent and router permission"; spec/agent/notificationSummaries.md, "Disabling summarization or opting out a package immediately purges matching digest entries")', effect () => {
+  const dir = try scratch("notif-summaries-cloud-consent-recheck")
+  const agent = try startInProcess(loaded)
+  let localCalls = 0
+  let cloudCalls = 0
+  let releaseLocal: () => void = () => {}
+  let markLocalStarted: () => void = () => {}
+  const localGate = new Promise<void>((resolve) => { releaseLocal = resolve })
+  const localStarted = new Promise<void>((resolve) => { markLocalStarted = resolve })
+
+  agent.agent.runtime.registerModel(
+    ModelType.TEXT_SMALL,
+    async () => {
+      localCalls++
+      markLocalStarted()
+      await localGate
+      return ""
+    },
+    "test-local",
+    10,
+    { local: true },
+  )
+  agent.agent.runtime.registerModel(
+    ModelType.TEXT_SMALL,
+    async () => {
+      cloudCalls++
+      return JSON.stringify({ summary: "Cloud summary." })
+    },
+    "test-cloud",
+    5,
+    { local: false },
+  )
+
+  const coordinator = try createNotificationSummaryCoordinator({
+    runtime: agent.agent.runtime,
+    stateDirectory: dir.path,
+    freeRamMb: () => 2048,
+    modelTimeoutMs: 5000,
+  })
+  try coordinator.updatePolicy({ summarizationEnabled: true, cloudFallbackEnabled: true })
+
+  const pending = fork coordinator.summarize({
+    id: "consent-recheck-1",
+    packageName: "com.example.news",
+    title: "Headline",
+    text: "City library opens Sunday.",
+    routerMode: "auto",
+  })
+  try host("local summary model started", () => localStarted)
+  try coordinator.updatePolicy({ cloudFallbackEnabled: false, optedOutPackages: ["com.example.news"] })
+  releaseLocal()
+  const answered = try join pending
+  const digest = try coordinator.digest()
+
+  try Effect.try(() => {
+    assert.strictEqual(localCalls, 1)
+    assert.strictEqual(cloudCalls, 0)
+    assert.strictEqual(answered.result.redacted, true)
+    assert.strictEqual(answered.result.summary, "")
+    assert.strictEqual(digest.count, 0)
+  })
+}, 120_000)

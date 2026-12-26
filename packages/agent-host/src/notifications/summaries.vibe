@@ -419,10 +419,14 @@ export effect function createNotificationSummaryCoordinator(options: Notificatio
           localOutcome = verified.outcome
           if (verified.outcome === "ModelClear") chosenSummary = verified.summary
         }
-        if (chosenSummary === "" && cloudProvider !== undefined && cloudEligible(current.cloudFallbackEnabled, routerMode, cloudReady)) {
-          const verified = try invokeModelProvider(options.runtime, cloudProvider, wrappedPrompt, modelTimeoutMs, signal)
-          cloudOutcome = verified.outcome
-          if (verified.outcome === "ModelClear") chosenSummary = verified.summary
+        if (chosenSummary === "" && cloudProvider !== undefined) {
+          const latest = try stateMachine.get()
+          const stillClear = classifyNotification(latest.summarizationEnabled, latest.optedOutPackages, payload).sensitivity === "SensitivityClear"
+          if (stillClear && cloudEligible(latest.cloudFallbackEnabled, routerMode, cloudReady)) {
+            const verified = try invokeModelProvider(options.runtime, cloudProvider, wrappedPrompt, modelTimeoutMs, signal)
+            cloudOutcome = verified.outcome
+            if (verified.outcome === "ModelClear") chosenSummary = verified.summary
+          }
         }
         if (chosenSummary === "") {
           chosenSummary = buildDeterministicNotificationSummary(payload)
