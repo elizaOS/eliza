@@ -447,8 +447,12 @@ effect function read<A>(
   return try outcome
 }
 
+export function boundedContactPageLimit(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 effect function list(book: Book, plugin: AddressBookNativePlugin, journal: ActionJournalPlugin, ask: ContactPageAsk) {
-  const limit = ask.limit ?? ADDRESS_BOOK_DEFAULT_PAGE
+  const limit = boundedContactPageLimit(ask.limit, ADDRESS_BOOK_DEFAULT_PAGE)
   const page = pageAsk(ask.query, limit)
   const resume = ask.cursor === undefined ? undefined : resumeOf(ask.cursor)
   if (ask.cursor !== undefined && resume === undefined) throw new InvalidContactRequest({ problem: "invalid-cursor" })
