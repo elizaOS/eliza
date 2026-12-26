@@ -1,0 +1,21 @@
+import { assert, describe, it } from "@effect/vitest"
+import { admitEmailDraft } from "../src/screen/handoff.vibe"
+
+const draft = {
+  to: ["person@example.com"],
+  subject: "Hello",
+  body: "Draft body",
+}
+
+describe("admitEmailDraft request binding", () => {
+  it("admits no draft whose request message id names nothing", () => {
+    assert.strictEqual(admitEmailDraft({ ...draft, requestMessageId: "" }), undefined)
+    assert.strictEqual(admitEmailDraft({ ...draft, requestMessageId: "   " }), undefined)
+  })
+
+  it("still admits a draft bound to a request message", () => {
+    const admitted = admitEmailDraft({ ...draft, requestMessageId: "msg-1" })
+    assert.strictEqual(admitted?.requestMessageId, "msg-1")
+    assert.deepStrictEqual(admitted?.to, ["person@example.com"])
+  })
+})
