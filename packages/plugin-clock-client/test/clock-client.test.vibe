@@ -205,3 +205,20 @@ it.effect('City catalog, time zone helpers, and stopwatch laps behave accurately
     })
   }
 })
+
+it.effect('City lookup honours aliases inside a shared zone and region-qualified alias or city queries (spec/clock/world.md, "Story: Track times around the world")', () => effect {
+  try Effect.try(() => {
+    assert.strictEqual(cityForZone("America/Los_Angeles", "SF")?.city, "San Francisco")
+    assert.strictEqual(cityForZone("Asia/Kolkata", "Delhi")?.city, "New Delhi")
+    assert.strictEqual(cityForZone("Asia/Kolkata", "Bangalore")?.city, "Bengaluru")
+    assert.strictEqual(cityForZone("Nope/Zone", "SF")?.city, "San Francisco")
+    assert.strictEqual(findCity("NYC, United States")?.city, "New York")
+    assert.strictEqual(findCity("Delhi, India")?.city, "New Delhi")
+    assert.strictEqual(findCity("NYC, France"), undefined)
+    assert.deepStrictEqual(searchCities("London, United Kingdom").map((entry) => entry.city), ["London"])
+    assert.deepStrictEqual(searchCities("New York, United States").map((entry) => entry.city), ["New York"])
+    assert.deepStrictEqual(searchCities("NYC, United States").map((entry) => entry.city), ["New York"])
+    assert.deepStrictEqual(searchCities("St. John's, Canada").map((entry) => entry.city), ["St. John's"])
+    assert.deepStrictEqual(searchCities("London, Ontario"), [])
+  })
+})
