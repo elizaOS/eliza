@@ -16,9 +16,9 @@ shows is built from the client's machines.
 
 > As an owner, I can keep an assistant reminder's schedule and escalation data across upgrades and deliveries.
 
-### A legacy reminder is imported only into the matching owner without replacing a current row
+### A reminder is imported only into the matching owner without replacing a current row
 
-Reminder creation and scheduling belong to the existing assistant and task runner. This plugin owns the import policy and reminder delivery metadata. A transaction reads the legacy and current rows and inserts the eligible record at its existing identifier.
+Reminder creation and scheduling belong to the assistant and task runner. This plugin owns the import policy and reminder delivery metadata. A transaction reads the imported and current rows and inserts the eligible record at its existing identifier.
 
 ```quint
 type ReminderStatus = ReminderPending | ReminderDelivered | ReminderSnoozed | ReminderDismissed

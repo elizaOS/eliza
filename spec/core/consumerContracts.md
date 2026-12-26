@@ -61,7 +61,7 @@ pure def lawTerminalEvidenceDoesNotReplay(effect: CommitEvidence, exactIdentity:
   effect != UnknownDelivery implies not(canReplayUnknown(effect, exactIdentity, exactScope, retryPermitted))
 ```
 
-### Each consumer supplies its own compatibility evidence for the candidate
+### Each consumer supplies its own conformance evidence for the candidate
 
 Package replacement requires at least one declared consumer, and every
 declared consumer to pass with the same candidate artifact built from one
@@ -175,30 +175,6 @@ moved to another spec owns it when exactly one current spec holds the same
 heading. A heading that was rewritten resolves only through a successor
 named here. A heading that no current spec holds, or that more than one
 holds, with no successor, leaves the record unmapped.
-
-Eliza's own workspace packages are consumers too. Their inventory is the
-[consumer import baseline](./baseline/core-consumers.json), and each name it
-records reaches its declaring source through the
-[public surface](./baseline/core-public-surface.json) and its owning rules
-through the [source contract map](./baseline/source-contract-map.json). Its
-recorded rules either stand where it says or moved to exactly one current
-spec, with these exceptions:
-
-- the trace heading "Expired trace progress follows the observed wall
-  clock" in [traces](./traces.md) has the successor "Native expiry
-  observations retire the exact captured key";
-- `TrajectoryChatMessage` is dropped with trajectory export, which v4 no
-  longer provides;
-- a name listed in `v4RetiredNames` at the import that recorded it is
-  dropped with the export v4 removed, for the reason the baseline's
-  `v4Reduction` records for that import and name;
-- the five request issuer headings recorded for
-  `actions/task-extraction-context.ts` are dropped with that module, which
-  v4 no longer provides;
-- the deep path `runtime/prepared-model-request` is dropped as an import
-  path, because no declared leaf serves it, and its guard is reached through
-  the root entry, owned by "A request guard captures its exact admitted
-  serialization" in [prepared requests](./preparedRequests.md).
 
 ```quint
 type Successor = { replaced: RuleRef, successor: RuleRef }

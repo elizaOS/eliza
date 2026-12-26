@@ -26,7 +26,7 @@ export { CalendarApprovalExecutorService, CalendarService, calendarApprovalExecu
 export { calendarBrokerLink, calendarLinkOf } from "./plugin/broker.vibe"
 export type { CalendarEventFacts } from "./plugin/service.vibe"
 export { linkedCalendarRoutes, type LinkedRouteContext } from "./plugin/linked-routes.vibe"
-export { ResidentNeedsReview, importPriorResident } from "./plugin/providers.vibe"
+export { ResidentNeedsReview, importResidentDocument } from "./plugin/providers.vibe"
 export { calendarProposalFamily }
 export * from "@elizaos/plugin-calendar-client"
 

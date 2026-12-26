@@ -228,12 +228,12 @@ export effect function readJsonFile<T>(filePath: string) {
 }
 
 module edge {
-  import { asLegacy, runDetached } from "@elizaos/core"
+  import { toError, runDetached } from "@elizaos/core"
   import { readJsonFile } from "./atomic-json.vibe"
 
   /** @throws {never} */
   export function readJsonFilePromise<T>(filePath: string): Promise<T | null> {
-    return runDetached(asLegacy(TypeError, readJsonFile<T>(filePath)))
+    return runDetached(toError(TypeError, readJsonFile<T>(filePath)))
   }
 }
 import { readJsonFilePromise } from edge

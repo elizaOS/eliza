@@ -155,24 +155,24 @@ struct SafariActionJournal: Sendable {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    private static func entry(_ old: SafariActionRequest) throws -> SafariActionEntry {
+    private static func entry(_ source: SafariActionRequest) throws -> SafariActionEntry {
         let request = SafariActionRequest(
-            id: old.id, kind: old.kind, targetDomain: old.targetDomain, selector: old.selector,
-            value: old.value, url: old.url, reason: old.reason, createdAt: old.createdAt
+            id: source.id, kind: source.kind, targetDomain: source.targetDomain, selector: source.selector,
+            value: source.value, url: source.url, reason: source.reason, createdAt: source.createdAt
         )
         let identity = SafariActionRequest(
-            id: old.id, kind: old.kind, targetDomain: old.targetDomain, selector: old.selector,
-            value: old.value, url: old.url, reason: old.reason, createdAt: Date(timeIntervalSinceReferenceDate: 0)
+            id: source.id, kind: source.kind, targetDomain: source.targetDomain, selector: source.selector,
+            value: source.value, url: source.url, reason: source.reason, createdAt: Date(timeIntervalSinceReferenceDate: 0)
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         return SafariActionEntry(
-            id: old.id, signature: digest(try encoder.encode(identity)), kind: old.kind,
-            domain: old.targetDomain, createdAt: old.createdAt, phase: .pending(request)
+            id: source.id, signature: digest(try encoder.encode(identity)), kind: source.kind,
+            domain: source.targetDomain, createdAt: source.createdAt, phase: .pending(request)
         )
     }
 
-    private func loadLegacy() throws -> [String: SafariActionEntry] {
+    private func loadQueuedJson() throws -> [String: SafariActionEntry] {
         let source = directory.appendingPathComponent("safari_action_queue.json")
         let data: Data
         do {
@@ -202,7 +202,7 @@ struct SafariActionJournal: Sendable {
         try execute(handle, "CREATE TABLE IF NOT EXISTS queue (slot INTEGER PRIMARY KEY CHECK (slot = 1), body BLOB NOT NULL);")
 
         let stored = try read(handle)
-        var entries = try stored ?? loadLegacy()
+        var entries = try stored ?? loadQueuedJson()
         let result = try change(&entries)
         if entries != stored { try save(entries, in: handle) }
         try execute(handle, "COMMIT;")

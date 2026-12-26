@@ -65,7 +65,7 @@ pure def lawWithoutAnAccountSpeechStaysOnThePhone(r: Route, now: int): bool =
 The disclosure says what is sent, and to whom. Declining keeps speech on the
 phone and is not asked again for that account; a new account or key starts
 unanswered. Signing in to the cloud is itself the answer for that account,
-as in the earlier voice client, so only a new key of the
+so only a new key of the
 owner's own asks afresh.
 
 ```quint
@@ -93,7 +93,7 @@ pure def lawANewAccountAsksAgain(r: Route, account: Account, key: int, now: int)
 ### Settings names where speech goes as the owner set it up: this phone, the cloud or the owner's own key, leaving out a hold after a failure
 
 A hold lasts at most an hour and lifts by itself, so Privacy names the
-route the owner chose, as the earlier voice client named it on its Voice row,
+route the owner chose on its Voice row,
 and it is where speech goes whenever no hold is in force.
 
 ```quint

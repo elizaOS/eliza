@@ -681,7 +681,7 @@ export const getMeetingTranscriptAction: Action = defineAction(getMeetingTranscr
   },
 })
 
-export const MEETINGS_PARITY_MATRIX = {
+export const MEETINGS_CAPABILITY_MATRIX = {
   services: ["MeetingService (meetings)"],
   actions: ["MEETINGS (join|leave|transcript|status|import_zoom)", "JOIN_MEETING", "LEAVE_MEETING", "GET_MEETING_TRANSCRIPT"],
   providers: ["MEETING_CAPABILITIES (cacheStable)", "ACTIVE_MEETINGS (dynamic, owner-exclusive)"],

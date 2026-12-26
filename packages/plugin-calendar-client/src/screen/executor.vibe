@@ -61,12 +61,12 @@ function appliedReceipt(checked: CheckedOperation, call: ExecutorCall, result: u
 }
 
 export function sameTarget(open: CalendarObject | undefined, target: Target): boolean {
-  return open?.kind === "calendar-event" && open.accountId === target.sourceId && open.sourceRevision === target.sourceRevision
+  return open?.kind === "calendar-event" && "accountId" in open && open.accountId === target.sourceId && open.sourceRevision === target.sourceRevision
     && open.id === target.eventId && open.revision === target.revision
 }
 
 export function targetOf(open: CalendarObject | undefined): Target | undefined {
-  return open?.kind === "calendar-event" ? { sourceId: open.accountId, sourceRevision: open.sourceRevision, eventId: open.id, revision: open.revision } : undefined
+  return open?.kind === "calendar-event" && "accountId" in open ? { sourceId: open.accountId, sourceRevision: open.sourceRevision, eventId: open.id, revision: open.revision } : undefined
 }
 
 export function foldedIncludes(title: string, name: string): boolean {
@@ -168,7 +168,7 @@ function contextOf(now: CalendarPhoneNow, visible: boolean): NamedCalendarReadCo
   return {
     view: !visible ? "hidden" : now.screen === "OnCalendar" ? "calendar" : now.screen === "OnHome" ? "home" : "other",
     sensitive: now.sensitive || now.locked, owner: now.owner ?? "",
-    ...(now.subject?.kind === "calendar-event" ? { selectedObject: now.subject } : {}),
+    ...(now.subject?.kind === "calendar-event" && "accountId" in now.subject ? { selectedObject: now.subject } : {}),
   }
 }
 

@@ -13,10 +13,9 @@ import java.util.Set;
  * model, the profiles' lifetimes, pop-ups, app links, clearing, find, reading, autofill binding) is
  * the shared host's.
  *
- * <p>Names are compatibility identifiers. A host that already shipped keeps the names its earlier
- * builds wrote, so the persistent profile (website sign-ins), download history, retired-profile
- * ledger and one-time notices stay readable after it adopts the shared host. Changing a name starts
- * a new, empty profile or store; nothing is migrated.
+ * <p>Names are persistent storage identifiers. Keep them stable so the persistent profile (website
+ * sign-ins), download history, retired-profile ledger and one-time notices stay readable; changing
+ * a name starts a fresh, empty profile or store.
  *
  * <p>Profile rules are checked here, before any WebView exists. The persistent normal-tab profile is
  * never Android's {@code Default} (the host document's) and never matches a prefix whose profiles
@@ -39,8 +38,8 @@ public final class BrowserTabHostConfig {
   public final String persistentProfile;
   /** Private tabs get {@code privatePrefix + namespace + "_" + tabId}; purged on close and at start. */
   public final String privatePrefix;
-  /** Ephemeral prefixes earlier builds used; their leftovers are purged at start like private ones. */
-  public final List<String> legacyEphemeralPrefixes;
+  /** Additional ephemeral prefixes whose leftover profiles are purged at start like private ones. */
+  public final List<String> ephemeralPrefixes;
   /** Prefix of activity-result keys and camera file names (for example {@code app-browser}). */
   public final String storagePrefix;
   /** Preference file of the download list. */
@@ -71,7 +70,7 @@ public final class BrowserTabHostConfig {
   private BrowserTabHostConfig(Builder b) {
     persistentProfile = b.persistentProfile;
     privatePrefix = b.privatePrefix;
-    legacyEphemeralPrefixes = Collections.unmodifiableList(new ArrayList<>(b.legacyEphemeralPrefixes));
+    ephemeralPrefixes = Collections.unmodifiableList(new ArrayList<>(b.ephemeralPrefixes));
     storagePrefix = b.storagePrefix;
     downloadPreferences = b.downloadPreferences != null ? b.downloadPreferences : storagePrefix + "-downloads";
     retiredProfilePreferences = b.retiredProfilePreferences != null
@@ -94,11 +93,11 @@ public final class BrowserTabHostConfig {
     return new Builder(persistentProfile, privatePrefix, storagePrefix);
   }
 
-  /** Whether {@code name} is one of this host's ephemeral (private or legacy per-tab) profiles. */
+  /** Whether {@code name} is one of this host's ephemeral profiles. */
   public boolean ephemeral(String name) {
     if (name == null) return false;
     if (name.startsWith(privatePrefix)) return true;
-    for (String prefix : legacyEphemeralPrefixes) if (name.startsWith(prefix)) return true;
+    for (String prefix : ephemeralPrefixes) if (name.startsWith(prefix)) return true;
     return false;
   }
 
@@ -176,8 +175,8 @@ public final class BrowserTabHostConfig {
     require(privatePrefix != null && privatePrefix.matches(PREFIX), "privatePrefix");
     List<String> prefixes = new ArrayList<>();
     prefixes.add(privatePrefix);
-    for (String prefix : legacyEphemeralPrefixes) {
-      require(prefix != null && prefix.matches(PREFIX), "legacyEphemeralPrefixes");
+    for (String prefix : ephemeralPrefixes) {
+      require(prefix != null && prefix.matches(PREFIX), "ephemeralPrefixes");
       prefixes.add(prefix);
     }
     require(!ephemeral(persistentProfile), "persistentProfile must not be ephemeral");
@@ -210,7 +209,7 @@ public final class BrowserTabHostConfig {
 
   public static final class Builder {
     private final String persistentProfile, privatePrefix, storagePrefix;
-    private final List<String> legacyEphemeralPrefixes = new ArrayList<>();
+    private final List<String> ephemeralPrefixes = new ArrayList<>();
     private final Set<String> hostSchemes = new LinkedHashSet<>();
     private String downloadPreferences, retiredProfilePreferences, noticePreferences;
     private String appName = "this app", hostName = "this app", browserName, logTag;
@@ -224,7 +223,7 @@ public final class BrowserTabHostConfig {
       this.storagePrefix = storagePrefix;
     }
 
-    public Builder legacyEphemeralPrefix(String prefix) { legacyEphemeralPrefixes.add(prefix); return this; }
+    public Builder ephemeralPrefix(String prefix) { ephemeralPrefixes.add(prefix); return this; }
     public Builder downloadPreferences(String name) { downloadPreferences = name; return this; }
     public Builder retiredProfilePreferences(String name) { retiredProfilePreferences = name; return this; }
     public Builder noticePreferences(String name) { noticePreferences = name; return this; }

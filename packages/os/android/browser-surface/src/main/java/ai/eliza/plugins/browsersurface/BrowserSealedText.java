@@ -4,7 +4,7 @@ package ai.eliza.plugins.browsersurface;
  * Host port that seals browser records at rest. Saved addresses, history and site-permission
  * origins reveal what a person visited and may carry private query parameters, so the shared
  * stores never write them in clear text. The host supplies its own key (for example an Android
- * Keystore AES-GCM frame) and keeps its key alias, so records written by earlier builds still open.
+ * Keystore AES-GCM frame) and keeps its key alias stable so saved records stay readable.
  */
 public interface BrowserSealedText {
   /** Returns the sealed form of {@code plain}; throws when the key is unavailable. */

@@ -3,8 +3,7 @@
 One account is one user and the one organization that user owns, kept as one
 record. There are no members, invites or roles: the organization exists so
 that `organization_id` stays on the wire and the ledger and invoices have a
-key that outlives the person. Sources: develop's first sign-in account sync,
-`lib/services/{users,organizations,referrals}.ts`, `api/v1/{user,referrals}`.
+key that outlives the person.
 
 One machine instance is one account row. Rules across rows enter as
 observations the shell reads in the same transaction, each backed by a unique
@@ -107,7 +106,9 @@ This record is the one owner of an account's identities and of the unique
 subject index. A proven address is kept on the identity row that proved it,
 so unlinking that identity releases the address in the same delete.
 `identity/signInMethods` checks the review, the step-up and the proof of the
-new identity, then applies `link` or `unlink` here. An identity held by
+new identity, then applies `link` or `unlink` here. A native Google connect
+on the Google mount applies `link` for the proven address of an account that
+has no Google identity (`federatedSignIn`). An identity held by
 another account answers `409 identity_in_use`; one this account already holds
 answers success and changes nothing; removing the last one answers `409
 last_method`.

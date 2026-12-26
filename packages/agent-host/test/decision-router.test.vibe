@@ -465,7 +465,7 @@ it.live("A wrong advisory source never excuses the planner from checking phone r
   assert.deepStrictEqual(observed, { reply: "I haven't read your texts for this yet. Ask me again and I'll check them.", calls: 2, routed: true })
 }, 120_000)
 
-it.live("Path E pre-turn Decision shortlisting keeps system and top-level tools byte-identical for agentCache and does not persist ephemeral preambles into history", effect () => {
+it.live("Pre-turn Decision shortlisting keeps system and top-level tools byte-identical for agentCache and does not persist ephemeral preambles into history", effect () => {
   const cloud = try cloudFake(deviceKey)
   let slackReads = 0
   const slackRead: Action = {

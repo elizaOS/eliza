@@ -94,14 +94,27 @@ object BrowserSurfaceRequests {
 
     /** What a surface reports while a refused certificate blocks its page. */
     const val CERTIFICATE_REFUSED = "The website's security certificate was not accepted."
+    const val FLAGGED_UNSAFE = "The website was reported as unsafe."
+    const val INSECURE_ONLY = "The website has no secure version."
+    const val MOVED_TOO_OFTEN = "The website sent the page on too many times."
+
+    val TEXT_ZOOM = 50..300
+    const val WEBVIEW_SHELL = "org.chromium.webview_shell"
+
+    // spec/os/browser/surface/pageRequests.md, "The page I see or the one that failed opens in one named other browser only when I choose, and its closing is reported"
+    fun openableAddress(page: String?, insecureOnly: String?, securityBlocked: Boolean, appPage: String?): String? = when {
+        securityBlocked -> null
+        insecureOnly != null -> insecureOnly.takeIf { it.length <= BrowserExternalPage.MAX_PAGE && BrowserWebOrigin.of(it) != null }
+        else -> page?.takeIf { BrowserExternalPage.allowed(it, appPage) }
+    }
 
     /**
      * Why the main frame failed, or null while it stands. A refused certificate wins over the
      * generic error WebView follows it with; either one keeps the page from being read,
      * captured, controlled or walked through history.
      */
-    fun pageFailure(pageError: String?, securityBlocked: String?): String? =
-        securityBlocked?.let { CERTIFICATE_REFUSED } ?: pageError
+    fun pageFailure(pageError: String?, securityBlocked: String?, flagged: Boolean = false, insecureOnly: Boolean = false): String? =
+        securityBlocked?.let { if (flagged) FLAGGED_UNSAFE else CERTIFICATE_REFUSED } ?: if (insecureOnly) INSECURE_ONLY else pageError
 
     /**
      * The page's zoom as density-independent pixels per CSS pixel, to two places: 1 is the
@@ -111,14 +124,15 @@ object BrowserSurfaceRequests {
         if (scale <= 0f || density <= 0f) 1.0 else Math.round(scale / density * 100.0) / 100.0
 
     /**
-     * The browser that opens a refused sign-in page: the person's default when it is a browser
-     * other than this app, else the first other browser. Never this app, so the page cannot come
-     * back into the host; null when there is no other browser. [defaultPackage] is the package
+     * The browser that opens a page outside this app: the person's default when it is a browser
+     * other than this app, else one in [besideTheApp], which can show the page next to the app, else
+     * the first other browser. Never this app, so the page cannot come back into the host, and never
+     * Android's WebView test shell; null when there is no other browser. [defaultPackage] is the package
      * Android resolves the address to (`android` when it would ask the person).
      */
-    fun identityBrowser(own: String, defaultPackage: String?, browsers: List<String>): String? {
-        val others = browsers.filter { it != own }
-        return defaultPackage?.takeIf { it in others } ?: others.firstOrNull()
+    fun identityBrowser(own: String, defaultPackage: String?, browsers: List<String>, besideTheApp: Set<String> = emptySet()): String? {
+        val others = browsers.filter { it != own && it != WEBVIEW_SHELL }
+        return defaultPackage?.takeIf { it in others } ?: others.firstOrNull { it in besideTheApp } ?: others.firstOrNull()
     }
 }
 

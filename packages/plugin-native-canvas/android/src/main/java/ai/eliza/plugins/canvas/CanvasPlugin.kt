@@ -1730,9 +1730,9 @@ class CanvasPlugin : Plugin() {
                     val action = optionalString("action")?.trim()
                     val actionName = name?.takeIf { it.isNotEmpty() } ?: action?.takeIf { it.isNotEmpty() }
                         ?: throw InvalidA2uiAction("A non-empty action or name is required")
-                    val legacyId = optionalString("id")
-                    val messageId = optionalString("messageId") ?: legacyId
-                    val actionId = legacyId ?: messageId ?: UUID.randomUUID().toString()
+                    val fallbackId = optionalString("id")
+                    val messageId = optionalString("messageId") ?: fallbackId
+                    val actionId = fallbackId ?: messageId ?: UUID.randomUUID().toString()
                     val actionData = if (userAction.has("data")) {
                         userAction.opt("data") as? JSONObject ?: throw InvalidA2uiAction("data must be an object")
                     } else JSONObject()

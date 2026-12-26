@@ -50,8 +50,8 @@ lemma lawRecordingRunsUnderItsOwnCapabilityAlone_ensures(t: OperationType)
   }
 }
 
-lemma lawTheLegacyPairStillRecords_ensures(neg: agent__deviceActions__capabilities_Negotiation)
-  ensures (lawTheLegacyPairStillRecords(neg) == true)
+lemma lawOrganizeAndLocalRecordStillRecords_ensures(neg: agent__deviceActions__capabilities_Negotiation)
+  ensures (lawOrganizeAndLocalRecordStillRecords(neg) == true)
 {
   var organize := agent__deviceActions__capabilities_Capability.NotesOrganizeV1;
   var local := agent__deviceActions__capabilities_Capability.NotesLocalRecordV1;
@@ -124,15 +124,15 @@ lemma lawClosingEveryTabNeedsItsOwnCapability_ensures(neg: agent__deviceActions_
   }
 }
 
-lemma lawTheTabListNeedsOnlyItsCapability_ensures(versionTwo: bool, neg: agent__deviceActions__capabilities_Negotiation)
-  ensures (lawTheTabListNeedsOnlyItsCapability(versionTwo, neg) == true)
+lemma lawTheTabListNeedsOnlyItsCapability_ensures(extendedForm: bool, neg: agent__deviceActions__capabilities_Negotiation)
+  ensures (lawTheTabListNeedsOnlyItsCapability(extendedForm, neg) == true)
 {
   var t := OperationType.BrowserTabsShow;
   var cap := agent__deviceActions__capabilities_Capability.BrowserTabsShowV1;
   assert family(t) == Family.BrowserFamily;
-  assert operationNeed(t, versionTwo) == agent__deviceActions__capabilities_needOne(cap);
+  assert operationNeed(t, extendedForm) == agent__deviceActions__capabilities_needOne(cap);
   if agent__deviceActions__capabilities_negotiatedHas(neg, cap) {
-    OpsMeetsRequired(neg, operationNeed(t, versionTwo));
+    OpsMeetsRequired(neg, operationNeed(t, extendedForm));
   }
 }
 
@@ -148,7 +148,7 @@ lemma lawARecordingIsValidUnderEitherForm_ensures(prop: Proposal, neg: agent__de
       assert operationNeed(t, true) == agent__deviceActions__capabilities_needOne(record);
       OpsMeetsRequired(neg, operationNeed(t, true));
     } else {
-      lawTheLegacyPairStillRecords_ensures(neg);
+      lawOrganizeAndLocalRecordStillRecords_ensures(neg);
     }
     assert bindingAdmitted(prop, neg);
   }
@@ -204,9 +204,9 @@ lemma OpsClockFamily(t: OperationType)
 {
 }
 
-lemma OpsFamilyNeed(f: Family, t: OperationType, versionTwo: bool)
+lemma OpsFamilyNeed(f: Family, t: OperationType, extendedForm: bool)
   requires !f.ClockFamily?
-  ensures var n := familyNeed(f, t, versionTwo);
+  ensures var n := familyNeed(f, t, extendedForm);
     (|n.required| > 0 && !n.required[0].ClockHandoffV1? && !n.required[0].ClockHandoffV2?) ||
     (|n.required| == 0 && |n.oneOf| > 0 && forall c :: c in n.oneOf ==> !c.ClockHandoffV1? && !c.ClockHandoffV2?)
 {
@@ -217,25 +217,25 @@ lemma OpsFamilyNeed(f: Family, t: OperationType, versionTwo: bool)
   }
 }
 
-lemma lawEveryOperationNamesANeed_ensures(t: OperationType, versionTwo: bool)
-  ensures (lawEveryOperationNamesANeed(t, versionTwo) == true)
+lemma lawEveryOperationNamesANeed_ensures(t: OperationType, extendedForm: bool)
+  ensures (lawEveryOperationNamesANeed(t, extendedForm) == true)
 {
-  var n := operationNeed(t, versionTwo);
+  var n := operationNeed(t, extendedForm);
   if family(t).ClockFamily? {
-    if versionTwo { OpsNamesFirst(n.required); } else { OpsNamesFirst(n.oneOf); }
+    if extendedForm { OpsNamesFirst(n.required); } else { OpsNamesFirst(n.oneOf); }
   } else {
-    OpsFamilyNeed(family(t), t, versionTwo);
+    OpsFamilyNeed(family(t), t, extendedForm);
     if |n.required| > 0 { OpsNamesFirst(n.required); } else { OpsNamesFirst(n.oneOf); }
   }
 }
 
-lemma lawAClockOnlyDeviceReceivesOnlyClockHandoffs_ensures(t: OperationType, versionTwo: bool, neg: agent__deviceActions__capabilities_Negotiation)
-  ensures (lawAClockOnlyDeviceReceivesOnlyClockHandoffs(t, versionTwo, neg) == true)
+lemma lawAClockOnlyDeviceReceivesOnlyClockHandoffs_ensures(t: OperationType, extendedForm: bool, neg: agent__deviceActions__capabilities_Negotiation)
+  ensures (lawAClockOnlyDeviceReceivesOnlyClockHandoffs(t, extendedForm, neg) == true)
 {
-  var n := operationNeed(t, versionTwo);
+  var n := operationNeed(t, extendedForm);
   if clockOnly(neg) && agent__deviceActions__capabilities_meets(neg, n) && !t.ClockHandoff? {
     OpsClockFamily(t);
-    OpsFamilyNeed(family(t), t, versionTwo);
+    OpsFamilyNeed(family(t), t, extendedForm);
     var c: agent__deviceActions__capabilities_Capability;
     if |n.required| > 0 {
       c := n.required[0];

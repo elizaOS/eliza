@@ -1,7 +1,7 @@
 // spec/core/memo.md, "A rejection affects only its captured key and promise identity"; spec/core/entities.md, "Each mutation invalidates exactly the affected cache families"; spec/core/memoConcurrency.md, "Every served reader observes at least its invocation's completed-write floor"
 import { ensureConnection as ensureConnectionStandalone } from "../connection.vibe"
 import { validateQueryEntitiesPagination, validateTaskQueryPagination, type InvalidPagination } from "../database.vibe"
-import { mergeWorldMetadataForLegacyWrite, worldMetadataValueEquals } from "../database/world-metadata-cas.vibe"
+import { mergeWorldMetadataForUncheckedWrite, worldMetadataValueEquals } from "../database/world-metadata-cas.vibe"
 import { foreign, foreignSync, runDetached, type Foreign } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
 import { serviceContractKey, serviceOf } from "../kinds/service.vibe"
@@ -474,7 +474,7 @@ export effect function ensureWorldExists({ id, name, messageServerId, metadata }
   for (let attempt = 0; attempt < WORLD_ENSURE_ATTEMPTS; attempt += 1) {
     stored = (try foreign(() => runtime.adapter.getWorldsByIds([id])))[0] ?? null
     const mergedMetadata = stored
-      ? try mergeWorldMetadataForLegacyWrite(stored.metadata as Metadata | undefined, metadata as Metadata | undefined, String(id))
+      ? try mergeWorldMetadataForUncheckedWrite(stored.metadata as Metadata | undefined, metadata as Metadata | undefined, String(id))
       : metadata
     if (
       stored

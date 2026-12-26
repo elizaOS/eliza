@@ -977,7 +977,7 @@ export effect function stopTaskService(runner: TaskRunner, prepareStop: () => vo
 
 module edge {
   import { Effect } from "effect"
-  import { asLegacy, runDetached, runDetachedSync } from "../edge.vibe"
+  import { toError, runDetached, runDetachedSync } from "../edge.vibe"
   import { ElizaError } from "../errors.vibe"
   import type { UUID } from "../types/primitives.vibe"
   import type { IAgentRuntime } from "../types/runtime.vibe"
@@ -1042,17 +1042,17 @@ module edge {
 
     /** @throws {never} */
     async executeTaskById(taskId: UUID): Promise<void> {
-      return runDetached(asLegacy(Error, executeTaskById(this.runner, taskId), ElizaError))
+      return runDetached(toError(Error, executeTaskById(this.runner, taskId), ElizaError))
     }
 
     /** @throws {never} */
     async pauseTask(taskId: UUID): Promise<void> {
-      return runDetached(asLegacy(Error, pauseTask(this.runtime, taskId)))
+      return runDetached(toError(Error, pauseTask(this.runtime, taskId)))
     }
 
     /** @throws {never} */
     async resumeTask(taskId: UUID, runImmediately?: boolean): Promise<void> {
-      return runDetached(asLegacy(Error, resumeTask(this.runner, taskId, runImmediately), ElizaError))
+      return runDetached(toError(Error, resumeTask(this.runner, taskId, runImmediately), ElizaError))
     }
 
     /** @throws {never} */

@@ -11,9 +11,6 @@ reads the provider's live subscription and opens a period once per invoice
 (`spec/cloud/billing/subscriptions.md`), and a clawback or restore moves a
 period once (`spec/cloud/billing/allowance.md`).
 
-Sources are develop `packages/cloud/api/stripe/webhook/route.ts`,
-`api/src/queue/stripe-event.ts`, `shared/src/lib/services/stripe-delivery-outbox.ts`
-and the Quint models `StripeDeliveryOutbox` and `subscription_event_receipts`.
 Signature checking, payload parsing, the provider reads a handler makes and
 the store stay in the shell; the spec receives their verdicts. Each lease is
 the kernel's claim (`spec/core/sessions.md`): a fresh token per claim and a

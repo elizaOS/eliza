@@ -1,4 +1,4 @@
-# The agent's canonical Notes collection
+# The agent's Notes collection
 
 The agent keeps the owner's Notes as one document in the agent's own
 storage: the saved notes, their [Trash](./trash.md), and one collection
@@ -442,44 +442,43 @@ pure def notesCapability(call: NotesCall): NotesCapability = if (call == WriteCa
 pure def lawOnlyAWriteActionIsTaggedForWriting(call: NotesCall): bool = (notesCapability(call) == WriteCapability) iff (call == WriteCall)
 ```
 
-## Story: Keep the notes I saved before this version
+## Story: Import saved Notes documents into the collection
 
-> As the owner, I want the notes, Trash and pending recording cleanup I
-> saved with the earlier Notes store to be here after the update, once,
-> exactly, and never to overwrite what I saved since.
+> As the owner, I want a saved Notes document with its notes, Trash and
+> pending recording cleanup imported into the collection once, exactly,
+> and never to overwrite what I saved since.
 
-### The earlier document is imported once, exactly, and never over the collection
+### A saved Notes document is imported once, exactly, and never over the collection
 
-When the collection has never been saved, the agent reads the earlier
+When the collection has never been saved, the agent reads the saved
 Notes document of this agent from its state directory: schema 1, 2 or 3,
-validated as the earlier store did, with schema 1 bodies given their
-framing newline. A valid document becomes the collection with the same
-notes, Trash, creation IDs and pending recording cleanup, a revision one
-past its own, and an import receipt naming its schema, revision, SHA-256
-and counts. No earlier document means an empty collection. An earlier
-document that cannot be read or validated makes Notes unavailable for
-review and never starts an empty collection. Once the collection has been
-saved, with a receipt or by any change, the earlier document is never read
-again, and it is never changed or removed. An import whose commit is
-unknown is not reported; the next read either finds its receipt or imports
-again from the same document.
+validated with schema 1 bodies given their framing newline. A valid
+document becomes the collection with the same notes, Trash, creation IDs
+and pending recording cleanup, a revision one past its own, and an import
+receipt naming its schema, revision, SHA-256 and counts. No saved
+document means an empty collection. A saved document that cannot be read
+or validated makes Notes unavailable for review and never starts an empty
+collection. Once the collection has been saved, with a receipt or by any
+change, the saved document is never read again, and it is never changed
+or removed. An import whose commit is unknown is not reported; the next
+read either finds its receipt or imports again from the same document.
 
 ```quint
-type PriorDocument = PriorAbsent | PriorValid | PriorInvalid | PriorUnreadable
+type SourceDocument = SourceAbsent | SourceValid | SourceInvalid | SourceUnreadable
 type CollectionHolds = NothingSaved | SavedCollection
-type ImportStep = StartEmpty | ImportPrior | KeepCollection | ImportNeedsReview
-pure def importStep(holds: CollectionHolds, prior: PriorDocument): ImportStep =
+type ImportStep = StartEmpty | ImportSource | KeepCollection | ImportNeedsReview
+pure def importStep(holds: CollectionHolds, source: SourceDocument): ImportStep =
   if (holds == SavedCollection) KeepCollection
-  else if (prior == PriorAbsent) StartEmpty
-  else if (prior == PriorValid) ImportPrior
+  else if (source == SourceAbsent) StartEmpty
+  else if (source == SourceValid) ImportSource
   else ImportNeedsReview
-pure def importedRevision(priorRevision: int): int = priorRevision + 1
+pure def importedRevision(sourceRevision: int): int = sourceRevision + 1
 pure def importSettled(commitSaved: bool, receiptReadBack: bool): bool = commitSaved or receiptReadBack
-pure val priorRevisionValues = Set(0, 7)
-pure def lawImportNeverOverwritesTheCollection(prior: PriorDocument): bool = importStep(SavedCollection, prior) == KeepCollection
-pure def lawBrokenPriorNeverStartsEmpty(holds: CollectionHolds): bool =
-  importStep(holds, PriorInvalid) != StartEmpty and importStep(holds, PriorUnreadable) != StartEmpty
-pure def lawImportedRevisionAdvances(priorRevision: int): bool = importedRevision(priorRevision) > priorRevision
+pure val sourceRevisionValues = Set(0, 7)
+pure def lawImportNeverOverwritesTheCollection(source: SourceDocument): bool = importStep(SavedCollection, source) == KeepCollection
+pure def lawBrokenSourceNeverStartsEmpty(holds: CollectionHolds): bool =
+  importStep(holds, SourceInvalid) != StartEmpty and importStep(holds, SourceUnreadable) != StartEmpty
+pure def lawImportedRevisionAdvances(sourceRevision: int): bool = importedRevision(sourceRevision) > sourceRevision
 pure def lawUnknownImportIsNotSettled(receiptReadBack: bool): bool = importSettled(false, receiptReadBack) == receiptReadBack
 ```
 

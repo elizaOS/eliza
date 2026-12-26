@@ -589,15 +589,15 @@ public final class DeviceKeyJourney {
       seen.add(take("sameOwnerReEnrolledAtNewVersion", previous.account().equals(reEnrolled.account()) && previous.version() < reEnrolled.version()));
 
       var beforeRenewal = store.current();
-      String legacyBinding = Base64.getUrlEncoder().withoutPadding().encodeToString(
+      String derivedBinding = Base64.getUrlEncoder().withoutPadding().encodeToString(
         MessageDigest.getInstance("SHA-256").digest(beforeRenewal.value().getBytes(StandardCharsets.UTF_8)));
       String keySlot = DeviceCredentialStore.NAMESPACE + ":" + DeviceCredentialStore.authorityDigest(origin) + ":key:" + beforeRenewal.version();
       String written = slots.read(keySlot);
-      String installed = written.replace(",\"binding\":" + CredentialJson.quote(legacyBinding), "");
+      String installed = written.replace(",\"binding\":" + CredentialJson.quote(derivedBinding), "");
       if (written.equals(installed)) throw new IllegalStateException("The test did not restore the pre-binding record shape");
       slots.write(keySlot, installed);
       var upgraded = new DeviceCredentialStore(slots, DeviceCredentialStore.authorityDigest(origin), clock::get);
-      seen.add(take("legacyVaultBindingMatches", legacyBinding.equals(upgraded.accountBinding(beforeRenewal.value()))));
+      seen.add(take("derivedVaultBindingMatches", derivedBinding.equals(upgraded.accountBinding(beforeRenewal.value()))));
 
       cloud.beforeMailReply.set(() -> {
         clock.addAndGet(16 * DAY_MS);
@@ -608,7 +608,7 @@ public final class DeviceKeyJourney {
       seen.add(take("sameOwnerRenewedAtNewVersion", reEnrolled.account().equals(renewed.account()) && reEnrolled.version() < renewed.version()));
       seen.add(take("readAfterRenewal", outcome(managed.readMail(origin, custody, renewed, feed, Map.of()))));
       var restored = new DeviceCredentialStore(slots, DeviceCredentialStore.authorityDigest(origin), clock::get);
-      seen.add(take("vaultBindingAfterRenewalRestart", legacyBinding.equals(restored.accountBinding(store.current().value()))
+      seen.add(take("vaultBindingAfterRenewalRestart", derivedBinding.equals(restored.accountBinding(store.current().value()))
           && restored.accountBinding(beforeRenewal.value()) == null));
       clock.addAndGet(16 * 60_000L);
       cloud.beforeLeaseReply.set(() -> {
@@ -723,7 +723,7 @@ public final class DeviceKeyJourney {
         .replace(",\"ownerGeneration\":" + secondGeneration, "")
         .replace(",\"lease\":{\"tag\":\"NoLease\"}", ""));
     start();
-    seen.add(take("legacyOwnerGenerationAdoptedTheActiveVersion", ownerGeneration() == secondGeneration));
+    seen.add(take("missingOwnerGenerationAdoptedTheActiveVersion", ownerGeneration() == secondGeneration));
     cloud.offline = true;
     client.settleDuties();
     cloud.offline = false;

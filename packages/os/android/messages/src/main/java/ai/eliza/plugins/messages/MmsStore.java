@@ -42,12 +42,12 @@ public final class MmsStore {
  }
 
  static boolean checkedDefaultSmsApp(Context context) {
-  // The legacy package lookup can return null for the role holder when another SMS AppOp is denied.
+  // The default-SMS package lookup can return null for the role holder when another SMS AppOp is denied.
   if (android.os.Build.VERSION.SDK_INT >= 29) {
    try {
     RoleManager roles = context.getSystemService(RoleManager.class);
     if (roles != null && roles.isRoleAvailable(RoleManager.ROLE_SMS)) return roles.isRoleHeld(RoleManager.ROLE_SMS);
-   } catch (RuntimeException unavailable) { /* Try the legacy package lookup. */ }
+   } catch (RuntimeException unavailable) { /* Fall back to the default-SMS package lookup. */ }
   }
   String smsPackage = Telephony.Sms.getDefaultSmsPackage(context);
   if (smsPackage == null || smsPackage.isEmpty()) throw new IllegalStateException("Default SMS app could not be verified");

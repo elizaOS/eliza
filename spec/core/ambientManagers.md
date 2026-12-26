@@ -1,6 +1,6 @@
 # Shared ambient manager selection
 
-Bundled core copies read shared global symbol slots on every manager lookup. A default AsyncLocalStorage manager is created only when a slot is undefined. Sources include [ambient-context.ts](https://github.com/elizaOS/eliza/blob/72fed7e4069ecd35d61d886ab6eec5c02c137517/packages/core/src/ambient-context.ts), [trajectory-context.ts](https://github.com/elizaOS/eliza/blob/72fed7e4069ecd35d61d886ab6eec5c02c137517/packages/core/src/trajectory-context.ts), [streaming-context.ts](https://github.com/elizaOS/eliza/blob/72fed7e4069ecd35d61d886ab6eec5c02c137517/packages/core/src/streaming-context.ts), [action-routing-context.ts](https://github.com/elizaOS/eliza/blob/72fed7e4069ecd35d61d886ab6eec5c02c137517/packages/core/src/runtime/action-routing-context.ts) and [trajectory-utils.ts](https://github.com/elizaOS/eliza/blob/72fed7e4069ecd35d61d886ab6eec5c02c137517/packages/core/src/trajectory-utils.ts). Per-continuation value isolation is specified in the async context model.
+Bundled core copies read shared global symbol slots on every manager lookup. A default AsyncLocalStorage manager is created only when a slot is undefined. Sources include `ambient-context.vibe`, `trajectory-context.vibe`, `streaming-context.vibe`, `runtime/action-routing-context.vibe` and `trajectory-utils.vibe`. Per-continuation value isolation is specified in the async context model.
 
 ## Story: Share injected managers across bundled core copies
 

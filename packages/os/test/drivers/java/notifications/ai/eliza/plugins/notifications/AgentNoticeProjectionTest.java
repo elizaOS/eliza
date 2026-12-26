@@ -383,7 +383,7 @@ public final class AgentNoticeProjectionTest {
         "/signal/chats/aci%3Aalice", "/signal/chats/group%3Aab_C-2", "/signal/chats/note%3Aself",
         "/signal/chats/%2B15551234567", "/signal/proposals/7", "/signal/proposals/9007199254740991")) {
       check(("app:/" + link).equals(NativeNotificationRoute.uri("app", link, direct.getString("id"), EPOCH, NEXT_EPOCH)),
-          "a Signal tap forwards one canonical path without the agent chat's identifiers");
+          "a Signal tap forwards one exact path without the agent chat's identifiers");
     }
     for (String invalid : List.of(
         "/signal/chats/aci:alice", "/signal/chats/aci%3aalice", "/signal/chats/aci%253Aalice",
@@ -406,15 +406,15 @@ public final class AgentNoticeProjectionTest {
     JSONObject wrongView = agent.notify("Mixed", "/chat", "signal:aci:dave");
     JSONObject wrongCategory = agent.notify("Mixed", "/signal/chats/group%3Ateam", "signal:group:team").put("category", "workflow");
     for (JSONObject notice : List.of(signal, review, wrongChat, wrongGroup, wrongView, wrongCategory)) agent.arrive(notice);
-    JSONObject oldChat = agent.notify("Signal", "/signal/chats/%2B15551234567", "signal:+15551234567").put("source", "signal");
+    JSONObject directChat = agent.notify("Signal", "/signal/chats/%2B15551234567", "signal:+15551234567").put("source", "signal");
     JSONObject other = agent.notify("Mixed", "/signal/chats/group%3Aother", "signal:group:other").put("source", "slack");
     JSONObject unknown = agent.notify("Unknown", "/signal/chats/aci%3Aunknown", "signal:aci:unknown");
-    for (JSONObject legacy : List.of(oldChat, other, unknown)) agent.publish("notification", new JSONObject().put("notification", legacy));
+    for (JSONObject rawNotice : List.of(directChat, other, unknown)) agent.publish("notification", new JSONObject().put("notification", rawNotice));
     settle(work);
     check(shade.posted.subList(7, 16).equals(List.of(signal.getString("id") + " signal/chats/aci%3Aalice",
         review.getString("id") + " signal/proposals/7", wrongChat.getString("id") + " null",
         wrongGroup.getString("id") + " null", wrongView.getString("id") + " null", wrongCategory.getString("id") + " null",
-        oldChat.getString("id") + " signal/chats/%2B15551234567", other.getString("id") + " null",
+        directChat.getString("id") + " signal/chats/%2B15551234567", other.getString("id") + " null",
         unknown.getString("id") + " null")),
         "the host sees a Signal destination only for a message with its exact chat or proposal group");
     agent.read(signal);

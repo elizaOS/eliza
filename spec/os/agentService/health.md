@@ -145,3 +145,25 @@ pure val nValues = Set(0, 1, 2, 3, 4, 5, 6, 7, 8)
 pure def lawDelayGrowsAndIsCapped(n: int): bool =
   n >= 0 implies (restartDelay(n) >= 1000 and restartDelay(n) <= 60000 and restartDelay(n) <= restartDelay(n + 1))
 ```
+
+### A host that allows only so many restarts counts only the exits since the last stable run
+
+An app that embeds the agent runtime names how many restarts in a row it
+allows, and the exit after the last of them leaves the runtime failed until
+it is explicitly started again. Seeing the child alive `stableRunMs` or more after
+it became ready clears the count, so exits that are days apart never add up
+to a failure, and a loop of early exits still stops at the limit.
+
+```quint
+type Budget = MayRestart({ exits: int }) | Exhausted
+pure def exitsAfterRun(exits: int, aliveMs: int): int = if (aliveMs >= stableRunMs) 0 else exits
+pure def budgetAfterExit(exits: int, aliveMs: int, allowed: int): Budget =
+  if (exitsAfterRun(exits, aliveMs) < allowed) MayRestart({ exits: exitsAfterRun(exits, aliveMs) + 1 }) else Exhausted
+pure val exitsValues = Set(0, 1, 2, 3)
+pure val aliveMsValues = Set(0, 1, stableRunMs - 1, stableRunMs, stableRunMs + 1)
+pure val allowedValues = Set(0, 1, 2, 3)
+pure def lawStableRunRefillsBudget(exits: int, aliveMs: int, allowed: int): bool =
+  (exits >= 0 and aliveMs >= stableRunMs and allowed > 0) implies budgetAfterExit(exits, aliveMs, allowed) == MayRestart({ exits: 1 })
+pure def lawEarlyExitsExhaustBudget(exits: int, aliveMs: int, allowed: int): bool =
+  (exits >= allowed and aliveMs < stableRunMs) implies budgetAfterExit(exits, aliveMs, allowed) == Exhausted
+```

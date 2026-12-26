@@ -5,7 +5,7 @@ import { millisPerSecond } from "../../../gen/cloud__shared__types.effect.vibe"
 import type { Signed } from "../../http/request-auth.vibe"
 import { refused } from "../../http/refusal.vibe"
 import { rateLimitRetryAt } from "../../identity-store.vibe"
-import { decodeGrant, inspectKey, isFlatGrant } from "../../native-clients/grants.vibe"
+import { decodeGrant, inspectKey, isDirectTokenGrant } from "../../native-clients/grants.vibe"
 import { capabilityEnabled, Deployment } from "@elizaos/cloud"
 import { googleSubjectPattern, readIdToken } from "../../providers/google-identity.vibe"
 import { googleJson, tokenForm, type GoogleProfile } from "../../providers/google.vibe"
@@ -104,11 +104,11 @@ effect function nativeRegistration(tx: Tx, owner: Owner, grantKey: string, envir
   if (row === undefined) throw refused("AuthenticationRequired", "CredentialRevoked")
   const live = inspectKey(row, now) catch effect () => { throw refused("ServiceUnavailable") }
   if (live.reason !== "NoReason") throw refused("AuthenticationRequired", live.reason)
-  const legacyNative = isFlatGrant(row.state)
+  const directNative = isDirectTokenGrant(row.state)
   const grant = live.authority.tag === "GrantAuthority" ? live.authority.grant
-    : legacyNative ? undefined : (decodeGrant(row.state) catch effect () => { throw refused("ServiceUnavailable") })
+    : directNative ? undefined : (decodeGrant(row.state) catch effect () => { throw refused("ServiceUnavailable") })
   const bound = grant?.client.tag === "BoundClient" ? grant.client : undefined
-  if (!legacyNative && bound === undefined && row.registered_client === null) return false
+  if (!directNative && bound === undefined && row.registered_client === null) return false
   if (bound !== undefined && (bound.clientId !== row.registered_client || bound.environment !== (environment === "production" ? "Production" : "Staging"))) {
     throw refused("InvalidClient")
   }

@@ -1,4 +1,4 @@
-// spec/core/storage.md, "Story: Preserve storage compatibility without hiding unsupported operations"
+// spec/core/storage.md, "Story: Enforce storage contracts without hiding unsupported operations"
 import { failingAs, foreign, promised, type Foreign } from "./edge.vibe"
 import { createLogger } from "./logger.vibe"
 import type { Agent, Character } from "./types/agent.vibe"

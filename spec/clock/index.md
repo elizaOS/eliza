@@ -9,9 +9,9 @@ its state directory, and the owner changes them from the device's Clock
 screen or by asking the agent. Each is written whole or not at all; one of
 these kept files the agent cannot read is set aside beside it, and Clock
 starts without it rather than keeping the agent from starting. When a host
-supplies an earlier snapshot, the agent saves only the parts it does not yet
-keep. An unreadable snapshot stops adoption. Once all three parts are saved,
-the agent opens its saved state without the earlier file. The agent's Clock actions are
+supplies a snapshot to import, the agent saves only the parts it does not yet
+keep. An unreadable snapshot stops import. Once all three parts are saved,
+the agent opens its saved state without reading the snapshot file. The agent's Clock actions are
 `CLOCK_ALARM`, `CLOCK_TIMER` and `CLOCK_WORLD`, and its `CLOCK_CONTEXT`
 provider tells the model the device's local time, what is ringing, the
 alarms, the running timers and the pinned cities; only the owner reaches
@@ -21,7 +21,7 @@ time: the agent passes in the time it received the event, and each next fire
 time on the wall clock of the device's time zone, which the host gives the
 agent when it starts it. The agent wakes when an alarm or timer comes due,
 and posts a notice of each alarm or timer that starts ringing, or that an
-adopted earlier snapshot holds ringing, opening Clock, and withdraws it once
+imported snapshot holds ringing, opening Clock, and withdraws it once
 it stops, after a restart too. After each change it
 keeps, whether the device, the agent or the time made it, the agent
 publishes `clock:state-updated`. The device re-reads the Clock when it

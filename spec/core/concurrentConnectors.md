@@ -1,6 +1,6 @@
 # Concurrent connector dispatches
 
-This composes [connector selection](./messaging.md) across one shared registry and independent invocations. Sources are `packages/core/src/runtime/connector-registry.ts` and `connector-registration.ts` at `72fed7e4069ecd35d61d886ab6eec5c02c137517`.
+This composes [connector selection](./messaging.md) across one shared registry and independent invocations. Sources are `packages/core/src/runtime/connector-registry.vibe` and `connector-registration.vibe`.
 
 ## Story: Retain captured transports during registry replacement
 

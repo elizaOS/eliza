@@ -1,6 +1,7 @@
 package ai.eliza.plugins.securestore.nativeonly;
 
 import java.io.IOException;
+import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -21,7 +22,7 @@ public final class PaymentCardRecords {
   public static final int MAX_LABEL = 200, MAX_CARDHOLDER = 200, MAX_ZIP = 32;
   public static final int MAX_ADDRESS = 512, MAX_CITY = 128, MAX_REGION = 128, MAX_COUNTRY = 64;
   public static final int MAX_NOTES = 4096, MAX_EXTRA_ITEMS = 32, MAX_EXTRA_ITEM_LEN = 1024;
-  public static final int MIN_PAN_DIGITS = 12, MAX_PAN_DIGITS = 19;
+  public static final int MIN_PAN_DIGITS = PaymentCardNumber.MIN_DIGITS, MAX_PAN_DIGITS = PaymentCardNumber.MAX_DIGITS;
   public static final int MIN_YEAR = 2000, MAX_YEAR = 2199;
   public static final int MAX_BINDINGS = 20;
 
@@ -74,37 +75,14 @@ public final class PaymentCardRecords {
 
   /** Strips spaces and dashes and validates length (12-19 digits) and Luhn check digit. */
   public static String normalizeAndValidatePan(String input) throws IOException {
-    if (input == null) throw new IOException("Enter a valid card number");
-    StringBuilder digits = new StringBuilder(20);
-    for (int i = 0; i < input.length(); i++) {
-      char c = input.charAt(i);
-      if (c >= '0' && c <= '9') digits.append(c);
-      else if (c == ' ' || c == '-' || c == '\u00A0') continue;
-      else throw new IOException("Enter a valid card number");
-    }
-    String pan = digits.toString();
-    if (pan.length() < MIN_PAN_DIGITS || pan.length() > MAX_PAN_DIGITS || !isValidLuhn(pan))
-      throw new IOException("Enter a valid card number");
+    String pan = PaymentCardNumber.digitsOf(input);
+    if (!PaymentCardNumber.passesLuhn(pan)) throw new IOException("Enter a valid card number");
     return pan;
   }
 
   /** Standard Luhn mod-10 checksum over an ASCII digit string. */
   public static boolean isValidLuhn(String digits) {
-    if (digits == null || digits.length() < MIN_PAN_DIGITS || digits.length() > MAX_PAN_DIGITS) return false;
-    int sum = 0;
-    boolean alternate = false;
-    for (int i = digits.length() - 1; i >= 0; i--) {
-      char c = digits.charAt(i);
-      if (c < '0' || c > '9') return false;
-      int n = c - '0';
-      if (alternate) {
-        n *= 2;
-        if (n > 9) n -= 9;
-      }
-      sum += n;
-      alternate = !alternate;
-    }
-    return sum % 10 == 0;
+    return PaymentCardNumber.passesLuhn(digits);
   }
 
   /** Detects card network brand from a normalized digits-only PAN. */
@@ -154,6 +132,26 @@ public final class PaymentCardRecords {
       .put("billingZip", record.optString("billingZip", ""))
       .put("updatedAt", record.optLong("updatedAt", 0))
       .put("revision", record.optLong("revision", 0));
+  }
+
+  // spec/os/android/passwords/vault.md, "An edited card keeps the billing address left in the editor, and an expired card is kept and marked"
+  public static JSONObject editableOf(JSONObject record) throws JSONException {
+    JSONObject editable = summaryOf(record);
+    for (String part : new String[]{"billingAddress", "billingCity", "billingRegion", "billingCountry"})
+      editable.put(part, record.optString(part, ""));
+    return editable;
+  }
+
+  public static boolean expired(int expiryMonth, int expiryYear, YearMonth today) {
+    return YearMonth.of(expiryYear, expiryMonth).isBefore(today);
+  }
+
+  // spec/os/android/passwords/vault.md, "A card security code is kept, asked for and filled only when the host opts in"
+  public static boolean dropSecurityCodes(JSONArray records) throws JSONException {
+    boolean dropped = false;
+    for (int i = 0; i < records.length(); i++)
+      for (String name : new String[]{"cvv", "cvc"}) dropped |= records.getJSONObject(i).remove(name) != null;
+    return dropped;
   }
 
   /** Optional facet bindings on a card; empty list means unrestricted after user confirmation. */

@@ -1,0 +1,14 @@
+name: PR intake signal
+
+on:
+  pull_request:
+    types: [opened, reopened]
+
+permissions: {}
+
+jobs:
+  notify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - run: echo "The default branch checks the live GitHub queue separately."

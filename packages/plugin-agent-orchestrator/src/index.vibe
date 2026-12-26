@@ -58,7 +58,7 @@ import {
   buildPromotedTaskActions,
   createTerminalUnsupportedTasksAction,
   getAcpService,
-  looksLikePersonalLifeOpsTask,
+  looksLikePersonalAssistantTask,
   normalizeTaskOp,
   tasksAction,
   tasksSandboxStubAction,
@@ -264,7 +264,7 @@ export function createAgentOrchestratorPlugin(opts?: {
   }
   return {
     name: "@elizaos/plugin-agent-orchestrator",
-    description: "Canonical ElizaOS plugin for spawning and orchestrating ACP coding subagents (elizaos, pi-agent, claude, codex, kimi, grok) with verified lifecycles, parallel lanes, workspaces, and Cerebras fast evaluation.",
+    description: "ElizaOS plugin for spawning and orchestrating ACP coding subagents (elizaos, pi-agent, claude, codex, kimi, grok) with verified lifecycles, parallel lanes, workspaces, and Cerebras fast evaluation.",
     services: [
       AcpService,
       OrchestratorTaskService,
@@ -488,7 +488,7 @@ export {
   listAgentsAction,
   listBuiltApps,
   listTaskAgentsAction,
-  looksLikePersonalLifeOpsTask,
+  looksLikePersonalAssistantTask,
   manageIssuesAction,
   matchesCredentialBridgeToken,
   mineCandidatePaths,

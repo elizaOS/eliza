@@ -237,7 +237,7 @@ local views = {}
 if request.replay then
   local encoded = string.gsub(org, "[^%w_%-%.!~%*'()]", function(c) return string.format("%%%02X", string.byte(c)) end)
   local replay = redis.call("HGET", request.prefix .. "usage:call:" .. encoded .. "/" .. request.replayService .. "/" .. encoded .. "/" .. request.replay .. "/request", "state")
-  if not replay then replay = redis.call("HGET", request.prefix .. "legacy:replay:" .. encoded .. ":" .. request.replayService, request.legacyReplay) end
+  if not replay then replay = redis.call("HGET", request.prefix .. "direct:replay:" .. encoded .. ":" .. request.replayService, request.directReplay) end
   if replay then views.replay = replay end
 end
 if request.clef then
@@ -595,7 +595,7 @@ async function observedDecision(input: ReadOnlyGrant, revalidated: boolean): Pro
         countCredential: counter.own && !revalidated, windowMs: end - input.now,
         now: input.now, maxAgeMs: cacheMaxAgeMs, digest, kind: credential?.kind, prefix: input.cache.prefix,
         replay: input.rate.replay ? encodeURIComponent(input.rate.replay.requestId) : undefined,
-        replayService: input.rate.replay?.service, legacyReplay: input.rate.replay ? tokenDigest(input.rate.replay.requestId) : undefined,
+        replayService: input.rate.replay?.service, directReplay: input.rate.replay ? tokenDigest(input.rate.replay.requestId) : undefined,
         clef: input.rate.clef ? clefScopes : undefined, socket: input.rate.socket?.id, day: utcDayStart(input.now),
       }
       const socket = input.cache.prefix + "speech:socket:" + (request.socket ?? "")

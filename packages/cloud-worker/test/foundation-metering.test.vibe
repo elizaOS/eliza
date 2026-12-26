@@ -4,7 +4,7 @@ import { drainProviderEvents, webhookPath } from "../src/billing/provider-events
 import { observeSubscription, reconcileSubscription } from "../src/billing/subscriptions.vibe"
 import { addCredits, stepFunds } from "../src/billing/funds.vibe"
 import { refusalBody } from "../src/http/refusal.vibe"
-import { activateFundingLease, activateSpeechDay, applyFundingReceipt, applyMapsFundingReturn, applySpeechDayReceipt, claimSpeechDay, fenceFundingLease, holdRows, issueFundingLease, lockLegacySpeechDay, markDispatched, periodRows, releaseFundingLease, releaseSpeechDay, renderHoldKey, renewFundingLease, reserve, reserveMapsFromLeaseIn, settle, sweepHolds, type FundingReceipt, type HoldOwner, type HoldKey, type MapsFundingReturn } from "../src/shared/metering.vibe"
+import { activateFundingLease, activateSpeechDay, applyFundingReceipt, applyMapsFundingReturn, applySpeechDayReceipt, claimSpeechDay, fenceFundingLease, holdRows, issueFundingLease, lockDirectSpeechDay, markDispatched, periodRows, releaseFundingLease, releaseSpeechDay, renderHoldKey, renewFundingLease, reserve, reserveMapsFromLeaseIn, settle, sweepHolds, type FundingReceipt, type HoldOwner, type HoldKey, type MapsFundingReturn } from "../src/shared/metering.vibe"
 import { stepRow } from "../src/store/rows.vibe"
 import { dunningGrace, initial as noSubscription } from "../gen/cloud__billing__subscriptions.ts"
 import { realtimeSpeechPerDay, utcDayStart } from "../gen/cloud__billing__plans.effect.vibe"
@@ -63,7 +63,7 @@ function holdKey(caller: string, requestId: string) {
   return { service: "MeteredInference", caller, requestId, part: { tag: "WholeRequest" } } as const
 }
 
-effect function retainLegacyInference(cloud: TestCloud, owner: HoldOwner, requestId: string) {
+effect function retainDirectInference(cloud: TestCloud, owner: HoldOwner, requestId: string) {
   const now = try Clock.currentTimeMillis
   const key = holdKey(owner.userId, requestId)
   const storedKey = renderHoldKey(owner, key)
@@ -100,7 +100,7 @@ describe("WP0 Foundation: metering and funds", () => {
         settlement: { kind: "known", actual: 17_000_000 }
       }
       const stillPrepared = try failureOf(applyFundingReceipt(receipt))
-      const legacyAdmission = try failureOf(reserve(owner, holdKey(organizationId, "legacy"), 1))
+      const directAdmission = try failureOf(reserve(owner, holdKey(organizationId, "direct"), 1))
       const activation = { ...scope, activationNonce: "cache-instance-1" }
       const activated = try activateFundingLease(activation)
       const activatedAgain = try activateFundingLease(activation)
@@ -149,13 +149,13 @@ describe("WP0 Foundation: metering and funds", () => {
       try check(() => assert.deepStrictEqual({
         prepared: [prepared.phase, repeated.id, prepared.allowancePeriod, prepared.allowanceMicros, prepared.creditMicros],
         refusals: [otherScope, stillPrepared, otherActivation, changed, otherFence, early, wrongRefund],
-        legacy: typeof legacyAdmission === "object" && legacyAdmission !== null && "error" in legacyAdmission ? legacyAdmission.error : legacyAdmission,
+        direct: typeof directAdmission === "object" && directAdmission !== null && "error" in directAdmission ? directAdmission.error : directAdmission,
         terminal: [activated.phase, activatedAgain.activationNonce, duplicate.charged, entitled.replayed, released.phase, releasedAgain.phase, released.appliedThrough],
         abandoned: [unactivated.phase, abandonedRelease.phase, abandonedRelease.activationNonce],
         afterCrash, usage, balances
       }, {
         prepared: ["prepared", prepared.id, period, 25_000_000, 5_000_000],
-        refusals: Array(7).fill("FundingLeaseConflict"), legacy: "service_unavailable",
+        refusals: Array(7).fill("FundingLeaseConflict"), direct: "service_unavailable",
         terminal: ["open", activation.activationNonce, 16_500_000, true, "released", "released", 2],
         abandoned: ["prepared", "released", abandoned.activationNonce],
         afterCrash: ["replacement", 10_000_000, 4_000_000, "replacement", "open"],
@@ -304,7 +304,7 @@ describe("WP0 Foundation: metering and funds", () => {
     const now = try Clock.currentTimeMillis
     const day = utcDayStart(now)
     const userId = "speech-day-owner"
-    const legacy = { userId, day, now }
+    const directDay = { userId, day, now }
     const requested = { id: "speech-day-1", userId, day, cacheScope: "speech-cache" }
     // spec/cloud/billing/plans.md, "Story: Share realtime speech fairly"
     const seed = realtimeSpeechPerDay - 3 * minute
@@ -313,7 +313,7 @@ describe("WP0 Foundation: metering and funds", () => {
       const prepared = try claimSpeechDay(requested)
       const same = try claimSpeechDay({ ...requested, id: "racing-speech-day" })
       const otherScope = try failureOf(claimSpeechDay({ ...requested, cacheScope: "other-speech-cache" }))
-      const blocked = try failureOf(cloud.store.transaction((tx) => lockLegacySpeechDay(tx, legacy)))
+      const blocked = try failureOf(cloud.store.transaction((tx) => lockDirectSpeechDay(tx, directDay)))
       const activation = { id: prepared.id, userId, day, activationNonce: "speech-cache-nonce" }
       const first = { ...activation, sequence: 1, sessionId: "session-first", window: 1, admittedAt: now }
       const beforeActivation = try failureOf(applySpeechDayReceipt(first))
@@ -329,8 +329,8 @@ describe("WP0 Foundation: metering and funds", () => {
       const wrongFence = try failureOf(releaseSpeechDay({ ...fence, fenceThrough: 3 }))
       const wrongUse = try failureOf(releaseSpeechDay({ ...fence, usedMs: seed + minute }))
       try releaseSpeechDay(fence)
-      const legacyUsage = try cloud.store.transaction(effect (tx) => {
-        const used = try lockLegacySpeechDay(tx, legacy)
+      const directUsage = try cloud.store.transaction(effect (tx) => {
+        const used = try lockDirectSpeechDay(tx, directDay)
         try tx.query("UPDATE speech_usage_days SET used_ms = $3 WHERE user_id = $1 AND usage_day = $2", [userId, day, used + minute])
         return used
       })
@@ -343,7 +343,7 @@ describe("WP0 Foundation: metering and funds", () => {
         prepare: [prepared.seedMs, same.id],
         blocked: typeof blocked === "object" && blocked !== null && "error" in blocked ? blocked.error : blocked,
         refusals: [otherScope, beforeActivation, otherNonce, gap, duplicateWindow, wrongFence, wrongUse, overCap],
-        amounts: [chargedFirst, chargedSecond, replay, legacyUsage, returned.usedMs, next.seedMs]
+        amounts: [chargedFirst, chargedSecond, replay, directUsage, returned.usedMs, next.seedMs]
       }, {
         prepare: [seed, requested.id], blocked: "service_unavailable", refusals: Array(8).fill("SpeechDayConflict"),
         amounts: [seed + minute, seed + 2 * minute, seed + minute, seed + 2 * minute, seed + 2 * minute, realtimeSpeechPerDay]
@@ -437,10 +437,10 @@ describe("WP0 Foundation: metering and funds", () => {
     provide Store = cloud.store {
       try addCredits({ organizationId: owner.organizationId, amount: 10_000_000, requestKey: "shared-meter-funds" })
       try addCredits({ organizationId: another.organizationId, amount: 10_000_000, requestKey: "other-meter-funds" })
-      const legacy = try retainLegacyInference(cloud, previousOwner, "earlier-request")
-      try markDispatched(legacy)
-      try settle(legacy, { kind: "known", actual: 100_000 })
-      const replayedLegacy = try reserve(owner, holdKey(owner.organizationId, "earlier-request"), 100_000)
+      const direct = try retainDirectInference(cloud, previousOwner, "user-scoped-request")
+      try markDispatched(direct)
+      try settle(direct, { kind: "known", actual: 100_000 })
+      const replayedDirect = try reserve(owner, holdKey(owner.organizationId, "user-scoped-request"), 100_000)
       const attempts = try Effect.all([
         reserve(owner, holdKey(owner.userId, "both-ingress"), 100_000),
         reserve(owner, holdKey(owner.organizationId, "both-ingress"), 100_000)
@@ -457,25 +457,25 @@ describe("WP0 Foundation: metering and funds", () => {
       const firstMap = try reserve(owner, { service: "MeteredMaps", caller: "device-a", requestId: "both-ingress", part: { tag: "WholeRequest" } }, 100_000)
       const secondMap = try reserve(owner, { service: "MeteredMaps", caller: "device-b", requestId: "both-ingress", part: { tag: "WholeRequest" } }, 100_000)
       try reserve(owner, holdKey(owner.organizationId, "duplicate-history"), 100_000)
-      try retainLegacyInference(cloud, previousOwner, "duplicate-history")
+      try retainDirectInference(cloud, previousOwner, "duplicate-history")
       const ambiguous = try failureOf(reserve(owner, holdKey(owner.organizationId, "duplicate-history"), 100_000))
       const refusal = try Schema.decodeUnknownEffect(Schema.Struct({ error: Schema.String, retryable: Schema.Boolean }))(ambiguous)
       const rows = try sql(cloud, "SELECT hold_key, charged::int AS charged FROM usage_records WHERE organization_id = $1 ORDER BY hold_key", [owner.organizationId])
       try check(() => assert.deepStrictEqual({
-        legacy: [replayedLegacy.replayed, replayedLegacy.key, replayedLegacy.hold.key.caller],
+        direct: [replayedDirect.replayed, replayedDirect.key, replayedDirect.hold.key.caller],
         current: [attempts.map((ticket) => ticket.replayed).sort(), attempts[0].key === attempts[1].key, attempts[0].hold.key.caller],
         isolated: [otherOrganization.replayed, otherOrganization.key !== current],
         speech: [transcribe.replayed, replayedSpeech.replayed, replayedSpeech.key === transcribe.key, synthesize.replayed, nextWindow.replayed, new Set([transcribe.key, synthesize.key, nextWindow.key]).size],
         maps: [firstMap.replayed, secondMap.replayed, firstMap.key !== secondMap.key],
         refusal, charged: rows.map((row) => [row.hold_key, row.charged])
       }, {
-        legacy: [true, legacy, previousOwner.userId],
+        direct: [true, direct, previousOwner.userId],
         current: [[false, true], true, owner.organizationId],
         isolated: [false, true],
         speech: [false, true, true, false, false, 3],
         maps: [false, false, true],
         refusal: { error: "service_unavailable", retryable: true },
-        charged: [current, legacy].sort().map((key) => [key, 100_000])
+        charged: [current, direct].sort().map((key) => [key, 100_000])
       }))
     }
   }))
@@ -574,7 +574,7 @@ it.live('Follow the verified Checkout and scope shared charge events (spec/cloud
   const stripe = try sync(() => createStripeFake())
   const cloud = try testCloud({ stripe })
   const owner = try signedCaller(cloud, "verified-checkout")
-  const legacy = try signedCaller(cloud, "legacy-checkout")
+  const second = try signedCaller(cloud, "stored-checkout")
   const path = "/api/v1/subscriptions/checkout"
   schema OpenCheckout { readonly sessionId: string }
   const buildCheckout = (headers: Readonly<Record<string, string>>, idempotencyKey: string) =>
@@ -585,21 +585,21 @@ it.live('Follow the verified Checkout and scope shared charge events (spec/cloud
   const { sessionId } = try Schema.decodeUnknownEffect(OpenCheckout)(opened.body)
   const completed = try sync(() => stripe.completeSession(sessionId))
   if (completed.kind !== "paid") return try Effect.die("The provider fixture did not pay for Checkout")
-  const refused = try confirm(sessionId, legacy.headers)
+  const refused = try confirm(sessionId, second.headers)
   const beforeConfirm = try sql(cloud, "SELECT status FROM subscriptions WHERE key=$1", [owner.organizationId])
   const confirmed = try confirm(sessionId, owner.headers)
   const confirmedAgain = try confirm(sessionId, owner.headers)
-  const legacyOpened = try buildCheckout(legacy.headers, "verified-checkout-legacy")
-  const legacySession = (try Schema.decodeUnknownEffect(OpenCheckout)(legacyOpened.body)).sessionId
-  const old = try sync(() => stripe.completeSession(legacySession))
-  const legacyConfirmed = try confirm(legacySession, legacy.headers)
-  const legacyState = { customerId: old.subscription.customer, subscriptionId: old.subscription.id,
-    planKey: "plus_monthly", status: "active", periodEnd: old.subscription.current_period_end * 1000 }
-  try sql(cloud, "UPDATE subscriptions SET state=$2::jsonb WHERE key=$1", [legacy.organizationId, JSON.stringify(legacyState)])
+  const secondOpened = try buildCheckout(second.headers, "verified-checkout-stored")
+  const secondSession = (try Schema.decodeUnknownEffect(OpenCheckout)(secondOpened.body)).sessionId
+  const secondCompleted = try sync(() => stripe.completeSession(secondSession))
+  const secondConfirmed = try confirm(secondSession, second.headers)
+  const storedState = { customerId: secondCompleted.subscription.customer, subscriptionId: secondCompleted.subscription.id,
+    planKey: "plus_monthly", status: "active", periodEnd: secondCompleted.subscription.current_period_end * 1000 }
+  try sql(cloud, "UPDATE subscriptions SET state=$2::jsonb WHERE key=$1", [second.organizationId, JSON.stringify(storedState)])
   const now = try Clock.currentTimeMillis
   const recovered = try cloud.inside(cloud.store.transaction(effect (tx) => {
-    const checked = try observeSubscription(tx, legacy.organizationId)
-    return try reconcileSubscription(tx, legacy.organizationId, checked, now)
+    const checked = try observeSubscription(tx, second.organizationId)
+    return try reconcileSubscription(tx, second.organizationId, checked, now)
   }))
   const refresh = (at: number, status: "active" | "past_due", latestInvoice: "PlanChangeInvoice" | "PeriodInvoiceFailed") =>
     cloud.inside(cloud.store.transaction(effect (tx) => {
@@ -632,10 +632,10 @@ it.live('Follow the verified Checkout and scope shared charge events (spec/cloud
   const refundDelivery = try deliver(refundEvent)
   const refundReplay = try deliver(refundEvent)
   const afterRefund = try allowance()
-  const otherAllowance = try sql(cloud, "SELECT status FROM allowance_periods WHERE organization_id=$1", [legacy.organizationId])
+  const otherAllowance = try sql(cloud, "SELECT status FROM allowance_periods WHERE organization_id=$1", [second.organizationId])
   const queued = [200, { received: true, queued: true }]
   try check(() => {
-    assert.deepStrictEqual([refused.status, beforeConfirm, confirmed.status, confirmedAgain.body, legacyConfirmed.status, recovered.status],
+    assert.deepStrictEqual([refused.status, beforeConfirm, confirmed.status, confirmedAgain.body, secondConfirmed.status, recovered.status],
       [404, [{ status: "none" }], 200, confirmed.body, 200, "Active"])
     assert.deepStrictEqual([failed.status, planChange.status, planChange.dunning], ["Dunning", "Dunning", failed.dunning])
     assert.deepStrictEqual([unknown, dispute, returned, refundDelivery, refundReplay, ignored],

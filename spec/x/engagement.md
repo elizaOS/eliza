@@ -70,7 +70,7 @@ pure val eval_refuse_canRecordRecentPost = { textWeight: 0 }
 
 ### Fast read/engage/status subactions route to TEXT_SMALL while generation writes route to TEXT_LARGE
 
-The consolidated `X` action splits subactions between `TEXT_SMALL` (read, engage, status) and `TEXT_LARGE` (post, reply, quote, dm). Context window slicing always caps returned items to `maxItems`.
+The `X` action splits subactions between `TEXT_SMALL` (read, engage, status) and `TEXT_LARGE` (post, reply, quote, dm). Context window slicing always caps returned items to `maxItems`.
 
 ```quint
 type XActionOp = XOpPost | XOpReply | XOpQuote | XOpDm | XOpEngage | XOpRead | XOpStatus
@@ -93,7 +93,7 @@ pure def lawBoundedWindowNeverExceedsLimit(total: int, maxItems: int): bool = ma
 
 ### The X action and providers are offered to the owner in social, connectors, messaging and x contexts
 
-The consolidated `X` action exposes `post`, `reply`, `quote`, `dm`, `engage`,
+The `X` action exposes `post`, `reply`, `quote`, `dm`, `engage`,
 `read`, and `status` to the owner across the `social`, `connectors`,
 `messaging`, and `x` contexts. `TWITTER_IDENTITY` advertises static connector
 capabilities to the owner, and `X_CONTEXT` exposes live account state and

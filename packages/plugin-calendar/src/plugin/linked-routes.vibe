@@ -18,7 +18,7 @@ export interface LinkedSyncWorker {
   readonly dispatchRunning?: (linkId: string) => boolean
 }
 
-const base = "/api/lifeops/calendar"
+const base = "/api/calendar"
 const Text = Schema.String.check(Schema.makeFilter((text) => text.trim() !== "" && text.length <= 1024))
 const Revision = Schema.Number.check(Schema.makeFilter((value) => Number.isSafeInteger(value) && value >= 0))
 const Destination = Schema.Struct({ connectorAccountId: Text, providerCalendarId: Text, grantId: Schema.optionalKey(Text) })

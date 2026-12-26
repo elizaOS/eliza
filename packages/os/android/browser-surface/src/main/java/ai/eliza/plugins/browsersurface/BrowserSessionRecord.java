@@ -42,8 +42,8 @@ public final class BrowserSessionRecord {
         .put("history", new JSONArray(saved.history))
         .put("tabs", rows)
         .put("cur", saved.current);
-    if (input.has("normalTabsV1"))
-      result.put("normalTabsV1", normalTabs(input.getJSONObject("normalTabsV1"), saved.tabs));
+    if (input.has("normalTabs"))
+      result.put("normalTabs", normalTabs(input.getJSONObject("normalTabs"), saved.tabs));
     JSONObject visitTimes = input.optJSONObject("visitTimes");
     if (visitTimes != null) {
       JSONObject retained = new JSONObject();

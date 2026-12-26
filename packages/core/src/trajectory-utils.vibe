@@ -2,7 +2,7 @@
 // spec/core/ambientManagers.md, "Story: Share injected managers across bundled core copies"; spec/core/ambientManagers.md, "A symbol slot is the single source of manager identity"; spec/core/trajectories.md, "The latest copied metadata record determines exclusion"
 import { formatError } from "./utils/errors.vibe"
 import { getAmbientSingleton } from "./ambient-context.vibe"
-import { asLegacy, type Foreign, foreign, foreignSync, failingAs, promised, runDetached, thrown, thrownValue } from "./edge.vibe"
+import { toError, type Foreign, foreign, foreignSync, failingAs, promised, runDetached, thrown, thrownValue } from "./edge.vibe"
 import { ElizaError } from "./errors.vibe"
 import { serviceContractKey, serviceOf, servicesOf } from "./kinds/service.vibe"
 import type { ContextEvent, ContextObject } from "./runtime/context-object.vibe"
@@ -1163,7 +1163,7 @@ export effect function recordLlmCall<T>(
       })
       return try logActiveTrajectoryLlmCall(runtime, failedCall)
     }
-    asLegacy(Error, logFailedCall, ElizaError) catch (recordingError) => {
+    toError(Error, logFailedCall, ElizaError) catch (recordingError) => {
       runtime?.reportError?.(
         "TrajectoryFailedProviderCall",
         thrownValue(recordingError),
@@ -1190,7 +1190,7 @@ export effect function recordLlmCall<T>(
     response: responseText,
     latencyMs: Math.max(0, Math.round(elapsed)),
   })
-  asLegacy(Error, logCall, ElizaError) catch (recordingError) => {
+  toError(Error, logCall, ElizaError) catch (recordingError) => {
     runtime?.reportError?.("TrajectoryProviderCall", thrownValue(recordingError))
     return false
   }
@@ -1538,7 +1538,7 @@ export effect function spawnWithTrajectoryLink<T>(
 }
 
 module edge {
-  import { asLegacy, runDetached } from "./edge.vibe"
+  import { toError, runDetached } from "./edge.vibe"
   import { ElizaError } from "./errors.vibe"
   import type { ActionResult } from "./types/components.vibe"
   import type { IAgentRuntime } from "./types/runtime.vibe"
@@ -1588,7 +1588,7 @@ module edge {
     details: RecordLlmCallDetails,
     fn: () => Promise<T> | T,
   ): Promise<T> {
-    return runDetached(asLegacy(Error, recordLlmCall<T>(runtime, details, fn), ElizaError))
+    return runDetached(toError(Error, recordLlmCall<T>(runtime, details, fn), ElizaError))
   }
 
   /** @throws {never} */

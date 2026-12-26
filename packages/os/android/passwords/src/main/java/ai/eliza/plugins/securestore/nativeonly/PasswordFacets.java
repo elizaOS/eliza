@@ -27,9 +27,7 @@ public final class PasswordFacets {
   public static final int MAX_LENGTH = 512;
 
   /**
-   * Normalizes like {@link PasswordVaultStore#origin(String)}, and additionally validates ASCII
-   * host syntax and drops a trailing root dot. The legacy method is left unchanged so existing
-   * browser-metadata validation and stored legacy origins keep their behavior.
+   * Normalizes an HTTPS origin, validates ASCII host syntax, and drops a trailing root dot.
    */
   public static String web(String input) throws IOException {
     if (input == null || input.length() > MAX_LENGTH) throw new IOException("Use an HTTPS website address without a path");

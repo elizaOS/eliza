@@ -341,7 +341,7 @@ public class SwabblePlugin: CAPPlugin, CAPBridgedPlugin {
     private var lastSpeechTime: Date?
     private var lastAudioLevelEmitTime: Date?
 
-    // Voice-activity detection tunables (from classic VoiceWakeRuntime)
+    // Voice-activity detection tunables
     private let minSpeechRMS: Double = 1e-3
     private let speechBoostFactor: Double = 6.0
     private let audioLevelEmitInterval: TimeInterval = 0.066 // ~15 Hz
@@ -356,7 +356,7 @@ public class SwabblePlugin: CAPPlugin, CAPBridgedPlugin {
     private var lastTranscriptTime: Date?
     private var cooldownUntil: Date?
 
-    // Capture tunables (from classic VoiceWakeRuntime)
+    // Capture tunables
     private let silenceWindow: TimeInterval = 2.0
     private let triggerOnlySilenceWindow: TimeInterval = 5.0
     private let captureHardStop: TimeInterval = 120.0
@@ -990,7 +990,7 @@ public class SwabblePlugin: CAPPlugin, CAPBridgedPlugin {
 
     private func startDrainTimer() {
         stopDrainTimer()
-        // 40ms interval matches the classic iOS implementation's drain cadence
+        // 40ms drain interval
         drainTimer = Timer.scheduledTimer(withTimeInterval: 0.04, repeats: true) { [weak self] _ in
             guard let self else { return }
             let buffers = self.bufferQueue.drain()

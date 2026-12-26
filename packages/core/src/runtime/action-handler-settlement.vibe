@@ -1,5 +1,5 @@
 // spec/core/execution.md, "Story: Settle an action before publishing its callback"; spec/core/execution.md, "Callbacks wait for a valid admitted result"; spec/core/execution.md, "Mutation delivery requires bound receipts and matching canonical text"; spec/core/execution.md, "Every callback from a finished source reaches delivery settlement"
-import { Foreign, failingAs, foreign, foreignSync, asLegacy, promised, runDetached, thrownValue } from "../edge.vibe"
+import { Foreign, failingAs, foreign, foreignSync, toError, promised, runDetached, thrownValue } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
 import {
   admitProcessing,
@@ -351,7 +351,7 @@ export effect function settleActionHandler(options: SettleActionHandlerOptions) 
     effectContractDeclared = "effectReceipts" in rawResult
       || "userFacingEffectReceiptIds" in rawResult
   }
-  const normalized = try result(Effect.catchDefect(asLegacy(TypeError, effect {
+  const normalized = try result(Effect.catchDefect(toError(TypeError, effect {
     const checked = try normalizeActionResult(options.action.name, rawResult)
     if (
       checked.success !== false

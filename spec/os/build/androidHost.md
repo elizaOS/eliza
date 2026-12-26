@@ -289,7 +289,7 @@ pure def hostVerdict(f: HostFacts): HostVerdict = {
 > that I move to schema 2 when I choose and never build from a field that
 > lost its meaning.
 
-### A schema-1 field without a successor is refused when it is set, and an upstream source becomes the os module its path lies in
+### A removed schema-1 field is refused when it is set, and an upstream source becomes the os module its path lies in
 
 `embeddedAgent` becomes `agent`, `residentHost.{notification,environmentHook}`
 become `agentService.{notification,launchHook}`, and `settingsAdmission`
@@ -298,8 +298,8 @@ commands run first among the admission commands.
 the payload inventory covers `preserveRuntimeBytes` and `generationInputs`,
 `testMocks` was removed, and a versioned coordinate has no toolchain key: setting one is
 `FieldDropped`. An `upstream` path maps through a prefix table, first match
-first: a module that kept its layout keeps the rest as a `sources` entry, a
-rewritten one is selected whole, no match is `UpstreamUnmapped`.
+first: a module that kept its layout keeps the rest as a `sources` entry, one
+whose layout changed is selected whole, no match is `UpstreamUnmapped`.
 
 ```quint
 pure val schemaOneDropped = List("residentHost.classes", "residentHost.sockets", "residentHost.helpers", "preserveRuntimeBytes", "generationInputs", "testMocks", "dependencies.coordinate")

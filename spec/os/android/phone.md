@@ -1,8 +1,6 @@
 # Phone calls, call controls, dial handoff, call log and SIM lines
 
-The phone module (`packages/os/android/phone/`, from
-`plugins/plugin-native-phone/android` and the call-log and placement parts of
-the telephony plugin of `plugins/plugin-native-messages/android`). A host
+The phone module (`packages/os/android/phone/`). A host
 that holds the dialer role subclasses `TelecomCallService`, Android's
 `InCallService`, which keeps the calls Android reports and their ongoing-call
 notices; the call screen acts only on the Telecom call it names, never on a

@@ -110,7 +110,7 @@ The VibeLang compiler plugin `vibelang-vite` follows the same restriction.
 A product bundling coding tools from compiled packages needs neither a
 compiler installation nor a compiler in its device payload.
 So is `encoding`, the optional peer `node-fetch` 2 loads inside a guard
-and uses only to convert a legacy charset: Telegram's Bot API transport,
+and uses only to convert a non-UTF-8 charset: Telegram's Bot API transport,
 telegraf, reaches `node-fetch`, and without the stub the absent peer
 becomes an unreadable input that refuses every build carrying
 `@elizaos/plugin-telegram`.
@@ -184,7 +184,7 @@ The load smoke boots the finished bundle in memory with model backend
 product plugin, so its registry holds every action a launch can register.
 The smoke supplies the device launcher's base environment. It takes
 `PATH` from the host and sets `HOME` and `TMPDIR` to its scratch state
-directory. It exercises this baseline before the device supplies its
+directory. It exercises this default environment before the device supplies its
 own deployment settings.
 
 ```quint

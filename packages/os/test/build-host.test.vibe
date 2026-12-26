@@ -191,7 +191,7 @@ it.effect(`Generate my app's Android host from data: an agent host gets the agen
   }
 })
 
-it.effect(`Generate my app's Android host from data: a schema-1 resident host maps to os modules and drops what no module was asked for (spec/os/build/androidHost.md, "Story: Generate my app's Android host from data"; spec/os/build/androidHost.md, "An os module adds no permission or exported component the profile did not request"; spec/os/build/androidHost.md, "A schema-1 field without a successor is refused when it is set, and an upstream source becomes the os module its path lies in")`, effect () => {
+it.effect(`Generate my app's Android host from data: a schema-1 resident host maps to os modules and drops what no module was asked for (spec/os/build/androidHost.md, "Story: Generate my app's Android host from data"; spec/os/build/androidHost.md, "An os module adds no permission or exported component the profile did not request"; spec/os/build/androidHost.md, "A removed schema-1 field is refused when it is set, and an upstream source becomes the os module its path lies in")`, effect () => {
   provide NodeServices.layer {
     const path = try Path.Path
     const workspaceTree = { "pnpm-workspace.yaml": "packages:\n  - apps/*\n  - packages/*\n", "packages/capacitor-android/package.json": JSON.stringify({ name: "@capacitor/android" }), "packages/capacitor-android/capacitor/build.gradle": "" }

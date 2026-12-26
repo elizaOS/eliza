@@ -7,9 +7,7 @@ refusal. `storageUnwatch` and plugin teardown clear the slot. The shell
 serializes every event under the slot lock, registers and unregisters the
 Android observers, and turns a burst of changes into one `storageChanged`.
 The spec holds the ticket and the one registered watch, and decides which
-watch is stopped and which callback may publish. Source:
-`plugins/plugin-native-filesystem/android/.../browser/StorageBrowser.java`
-(`WatchSlot`) and `plugins/plugin-native-filesystem/quint/StorageWatch.qnt`.
+watch is stopped and which callback may publish.
 
 ## Story: Watch a folder with one live observer
 

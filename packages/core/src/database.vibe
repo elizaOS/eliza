@@ -1,4 +1,4 @@
-// spec/core/storage.md, "Story: Preserve storage compatibility without hiding unsupported operations"; spec/core/storage.md, "A stale or malformed revision, or invalid pagination, exposes no page"
+// spec/core/storage.md, "Story: Enforce storage contracts without hiding unsupported operations"; spec/core/storage.md, "A stale or malformed revision, or invalid pagination, exposes no page"
 import { failingAs, thrown } from "./edge.vibe"
 import type { Task } from "./types/task.vibe"
 import { validPagination } from "../gen/core__storage.effect.vibe"

@@ -37,11 +37,11 @@ export { clearCommandExistsCache, commandExists, currentPlatform, isHeadfulGuiAv
 
 export const NORMALIZED_COORD_MAX = 1000
 
-export type DriverName = "native" | "legacy"
-export type ParityStatus = "verified" | "code-parity" | "unavailable" | "blocked"
+export type DriverName = "native" | "fallback"
+export type PlatformCapabilityStatus = "verified" | "supported" | "unavailable" | "blocked"
 
-export interface ParityNote {
-  readonly status: ParityStatus
+export interface PlatformCapabilityNote {
+  readonly status: PlatformCapabilityStatus
   readonly note?: string
 }
 
@@ -53,7 +53,7 @@ export interface CapabilityDetectionOptions {
   readonly isWaylandSession?: () => boolean
 }
 
-export const DESKTOP_PARITY: Readonly<Record<PlatformOS, Readonly<Record<keyof PlatformCapabilities, ParityNote>>>> = {
+export const DESKTOP_CAPABILITIES: Readonly<Record<PlatformOS, Readonly<Record<keyof PlatformCapabilities, PlatformCapabilityNote>>>> = {
   linux: {
     screenshot: { status: "verified" },
     computerUse: { status: "verified" },
@@ -64,27 +64,27 @@ export const DESKTOP_PARITY: Readonly<Record<PlatformOS, Readonly<Record<keyof P
     clipboard: { status: "verified", note: "wl-clipboard / xclip / xsel" },
   },
   darwin: {
-    screenshot: { status: "code-parity", note: "screencapture (built-in)" },
-    computerUse: { status: "code-parity", note: "cliclick + AppleScript fallbacks" },
-    windowList: { status: "code-parity", note: "AppleScript System Events" },
-    browser: { status: "code-parity", note: "Chrome / Edge / Brave / Arc CDP" },
-    terminal: { status: "code-parity", note: "/bin/sh via execFile" },
+    screenshot: { status: "supported", note: "screencapture (built-in)" },
+    computerUse: { status: "supported", note: "cliclick + AppleScript fallbacks" },
+    windowList: { status: "supported", note: "AppleScript System Events" },
+    browser: { status: "supported", note: "Chrome / Edge / Brave / Arc CDP" },
+    terminal: { status: "supported", note: "/bin/sh via execFile" },
     fileSystem: { status: "verified" },
-    clipboard: { status: "code-parity", note: "pbpaste / pbcopy (built-in)" },
+    clipboard: { status: "supported", note: "pbpaste / pbcopy (built-in)" },
   },
   win32: {
-    screenshot: { status: "code-parity", note: "PowerShell System.Drawing" },
-    computerUse: { status: "code-parity", note: "PowerShell user32.dll" },
-    windowList: { status: "code-parity", note: "PowerShell Get-Process MainWindowTitle" },
-    browser: { status: "code-parity", note: "Chrome / Edge / Brave CDP" },
-    terminal: { status: "code-parity", note: "powershell.exe -NoProfile" },
+    screenshot: { status: "supported", note: "PowerShell System.Drawing" },
+    computerUse: { status: "supported", note: "PowerShell user32.dll" },
+    windowList: { status: "supported", note: "PowerShell Get-Process MainWindowTitle" },
+    browser: { status: "supported", note: "Chrome / Edge / Brave CDP" },
+    terminal: { status: "supported", note: "powershell.exe -NoProfile" },
     fileSystem: { status: "verified" },
-    clipboard: { status: "code-parity", note: "PowerShell Get-Clipboard / Set-Clipboard" },
+    clipboard: { status: "supported", note: "PowerShell Get-Clipboard / Set-Clipboard" },
   },
 }
 
-export function parityFor(osName: PlatformOS, capability: keyof PlatformCapabilities): ParityNote {
-  return DESKTOP_PARITY[osName][capability]
+export function capabilityNoteFor(osName: PlatformOS, capability: keyof PlatformCapabilities): PlatformCapabilityNote {
+  return DESKTOP_CAPABILITIES[osName][capability]
 }
 
 export function isBrowserAvailable(): boolean {

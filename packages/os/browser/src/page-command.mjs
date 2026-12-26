@@ -220,6 +220,23 @@ export function pageCommand(
     command.subaction === "snapshot"
       ? command.childFrames !== false
       : store[key]?.descend !== false;
+  const rendered = (element) => {
+    const rect = element.getBoundingClientRect();
+    const view = element.ownerDocument.defaultView;
+    const page =
+      element.ownerDocument.scrollingElement ??
+      element.ownerDocument.documentElement;
+    return (
+      element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) &&
+      rect.width > 0 &&
+      rect.height > 0 &&
+      rect.right + view.scrollX > 0 &&
+      rect.bottom + view.scrollY > 0 &&
+      rect.left + view.scrollX <
+        Math.max(page.scrollWidth, view.innerWidth) &&
+      rect.top + view.scrollY < Math.max(page.scrollHeight, view.innerHeight)
+    );
+  };
   const walk = () => {
     const parts = [];
     const frames = [];
@@ -229,23 +246,6 @@ export function pageCommand(
       Boolean(store.__elizaWalkthroughHudHostsV1?.has?.(node))
         ? NodeFilter.FILTER_REJECT
         : NodeFilter.FILTER_ACCEPT;
-    const rendered = (element) => {
-      const rect = element.getBoundingClientRect();
-      const view = element.ownerDocument.defaultView;
-      const page =
-        element.ownerDocument.scrollingElement ??
-        element.ownerDocument.documentElement;
-      return (
-        element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) &&
-        rect.width > 0 &&
-        rect.height > 0 &&
-        rect.right + view.scrollX > 0 &&
-        rect.bottom + view.scrollY > 0 &&
-        rect.left + view.scrollX <
-          Math.max(page.scrollWidth, view.innerWidth) &&
-        rect.top + view.scrollY < Math.max(page.scrollHeight, view.innerHeight)
-      );
-    };
     const enter = (root, frame) => {
       const part = { root, frame };
       parts.push(part);
@@ -727,6 +727,22 @@ export function pageCommand(
   };
   const closestFormDeep = (el) =>
     el?.form ?? (is(el, "HTMLFormElement") ? el : closestDeep(el, "form"));
+  const identityOf = (node, name) => ({
+    name,
+    words: JSON.stringify([
+      node.localName,
+      node.getAttribute("role"),
+      name,
+      node.getAttribute("placeholder"),
+      is(node, "HTMLAnchorElement")
+        ? [node.getAttribute("href"), node.baseURI.replace(/[?#].*$/s, "")]
+        : null,
+    ]),
+    form: closestFormDeep(node),
+    disabled:
+      node.matches(":disabled") ||
+      node.getAttribute("aria-disabled") === "true",
+  });
   const submitControl = (element) =>
     (is(element, "HTMLButtonElement") && element.type === "submit") ||
     (is(element, "HTMLInputElement") &&
@@ -789,22 +805,131 @@ export function pageCommand(
       return false;
     }
   };
-  const showsMoney = () =>
-    scan.parts
-      .flatMap(({ root }) => [
-        ...root.querySelectorAll("input,textarea,select,[contenteditable]"),
-      ])
-      .some((field) =>
-        ["payment-card", "bank-account"].includes(sensitivity(field)),
-      ) ||
-    /(?:\p{Sc}|\b(?:USD|EUR|GBP|MXN|CAD|AUD|JPY|CNY|INR|BRL|CHF)\b)\s?\d|\d\s?(?:\p{Sc}|\b(?:USD|EUR|GBP|MXN|CAD|AUD|JPY|CNY|INR|BRL|CHF)\b)/u.test(
-      readVisibleText(document.body ?? document.documentElement),
-    );
-  let cachedShowsMoney = null;
-  const pageShowsMoney = () => {
-    if (cachedShowsMoney === null) cachedShowsMoney = showsMoney();
-    return cachedShowsMoney;
+  const FRAME_TAKES_CARD =
+    /\b(?:cards?|credit|debit|payments?|checkout|cvv2?|cvc2?|csc|billing|bank)\b/i;
+  const once = (read) => {
+    let known = null;
+    return () => (known ??= read());
   };
+  const unreadFrames = once(() =>
+    scan.order
+      .map(({ node }) => node)
+      .filter(
+        (node) =>
+          (is(node, "HTMLIFrameElement") || is(node, "HTMLFrameElement")) &&
+          !readFrame.has(node) &&
+          rendered(node),
+      ),
+  );
+  const frameTakesCard = (frame) => {
+    let address = "";
+    try {
+      const { hostname, pathname } = new URL(frame.src);
+      address = `${hostname} ${pathname}`;
+    } catch {}
+    return FRAME_TAKES_CARD.test(
+      [frame.title, frame.getAttribute("aria-label"), frame.name, frame.id, address]
+        .join(" ")
+        .replace(/([a-z])([A-Z])/g, "$1 $2")
+        .replace(/[^\p{L}\p{N}]+/gu, " "),
+    );
+  };
+  const pageAsksForCard = once(
+    () =>
+      scan.parts
+        .flatMap(({ root }) => [
+          ...root.querySelectorAll("input,textarea,select,[contenteditable]"),
+        ])
+        .some((field) =>
+          ["payment-card", "bank-account"].includes(sensitivity(field)),
+        ) || unreadFrames().some(frameTakesCard),
+  );
+  const pageHasUnknownFrame = once(() =>
+    unreadFrames().some(
+      (frame) =>
+        !(frame.title || frame.getAttribute("aria-label") || "").trim(),
+    ),
+  );
+  const showsPrice = (root) =>
+    /(?:\p{Sc}|\b(?:USD|EUR|GBP|MXN|CAD|AUD|JPY|CNY|INR|BRL|CHF)\b)\s?\d|\d\s?(?:\p{Sc}|\b(?:USD|EUR|GBP|MXN|CAD|AUD|JPY|CNY|INR|BRL|CHF)\b)/u.test(
+      readVisibleText(root),
+    );
+  const pageShowsPrice = once(() =>
+    showsPrice(document.body ?? document.documentElement),
+  );
+  const pagePlayers = once(() =>
+    scan.parts
+      .flatMap(({ root }) => [...root.querySelectorAll("audio,video")])
+      .filter((media) => !(media.loop && (media.muted || media.defaultMuted))),
+  );
+  const pathOf = (node) => {
+    const path = [];
+    for (let item = node; item; item = item.parentNode ?? item.host ?? null)
+      path.push(item);
+    return path;
+  };
+  const playsOwnMedia = (node) => {
+    const above = pathOf(node);
+    const controlled = (node.getAttribute("aria-controls") ?? "")
+      .split(/\s+/)
+      .map((id) => id && node.getRootNode().getElementById?.(id))
+      .filter(Boolean);
+    return pagePlayers().some((media) => {
+      const path = pathOf(media);
+      return [above.find((item) => path.includes(item)), ...controlled]
+        .map((item) => (is(item, "ShadowRoot") ? item.host : item))
+        .some(
+          (holder) =>
+            is(holder, "Element") &&
+            path.includes(holder) &&
+            !holder.matches("html,body,main,form") &&
+            !holder.querySelector("main,nav,header,footer,form") &&
+            !showsPrice(holder),
+        );
+    });
+  };
+  const plainEffectOf = (() => {
+    const amount = String.raw`(?:\p{Sc}\s?\d[\d.,]*|\d[\d.,]*\s?\p{Sc})`;
+    const cart = new RegExp(
+      String.raw`^(?:add\s+(?:\S.{0,120}\s)?to\s+(?:(?:my|your|the)\s+)?(?:cart|bag|basket)(?:\s*[-–—·•|,(]?\s*${amount}\)?)?|(?:increase|decrease|increment|decrement|reduce)\s+(?:(?:the|item|product)\s+)?(?:quantity|qty)(?:\s+(?:of|for|by)\s+\S.{0,120})?|(?:quantity|qty)\s+(?:up|down))$`,
+      "iu",
+    );
+    const otherAction =
+      /[&+;]|\b(?:and|then|(?:re-?|pre-?)?order(?:s|ed|ing)?|rent(?:s|ed|als?|ing)?|leas(?:e|es|ed|ing)|hir(?:e|es|ed|ing)|book(?:s|ed|ings?)?|reserv(?:e|es|ed|ing|ations?)|bid(?:s|ding)?|renew(?:s|ed|ing|als?)?|auto[-\s]?(?:ship|renew|refill|pay)|redeem|claim|request)\b/i;
+    const playback =
+      /^(?:play|pause|mute|unmute|(?:play|pause|resume|stop|mute|unmute|replay)\s+(?:(?:the|this)\s+)?(?:video|music|audio|sound|song|track|album|playlist|episode|trailer|preview|podcast|radio|playback|station)|(?:next|previous|skip)\s+(?:track|song|episode|video)|skip\s+ad|volume(?:\s+(?:up|down))?|(?:increase|decrease|raise|lower)\s+(?:the\s+)?volume|turn\s+(?:the\s+)?volume\s+(?:up|down))(?:\s*\((?:shift\s*\+\s*)?(?:[a-z]|space)\))?$/i;
+    const search =
+      /^(?:(?:open|clear)\s+)?search(?:\s+(?:bar|box|products?|items?|stores?))?$/i;
+    const close =
+      /^(?:close|dismiss|×|✕|✖|x)$|^close(?:\s+(?:(?:this|the)\s+)?(?:dialog|modal|popup|pop-up|banner|window|overlay|drawer|panel|menu|alert|notice|message|ad|offer)|\s+(?:this|it))$/i;
+    const effectOf = (text) =>
+      cart.test(text) && !otherAction.test(text)
+        ? "cart"
+        : playback.test(text)
+          ? "playback"
+          : search.test(text)
+            ? "search"
+            : close.test(text)
+              ? "close"
+              : null;
+    const wordsIn = (text) =>
+      ` ${(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).join(" ")} `;
+    return (name, shown) => {
+      const effect = effectOf(name);
+      const named = wordsIn(name);
+      return effect !== null &&
+        shown.every((text) => {
+          const words = wordsIn(text);
+          return (
+            words.trim() === "" ||
+            named.includes(words) ||
+            effectOf(text) === effect
+          );
+        })
+        ? effect
+        : null;
+    };
+  })();
   const COMMIT_WORDS_INLINE =
     /\b(?:pay|pays|paying|payments?|submit|confirm|sign\s*in|sign\s*on|log\s*in|log\s*on|sign\s*up|verify|send|delete|remove|cancel|close\s+account|authori[sz]e|agree|accept|save|continue|proceed|buy|purchase|place\s+(?:my\s+|your\s+|the\s+)?order|order\s+now|check\s*out|schedule|transfer|donate|subscribe|(?:complete|finali[sz]e|process|execute)\s+(?:order|transaction|booking|appointment)|book\s+(?:now|appointment|visit|booking)|reserve\s+now|create\s+(?:an?\s+)?account|register|post\s+(?:comment|reply|message|now)|publish|wire|enroll|start\s+(?:free\s+)?trial)\b/i;
   const SAFE_DISMISS_INLINE =
@@ -1014,13 +1139,24 @@ export function pageCommand(
         reasons: ["follow-link"],
         requiresGrant: false,
       };
+    const shown = [
+      readVisibleText(node),
+      node.title,
+      is(node, "HTMLInputElement") ? node.value : "",
+      ...[...(node.labels ?? [])].map((item) => item.textContent),
+      ...[node, ...(node.shadowRoot ? [node.shadowRoot] : [])].flatMap(
+        (root) =>
+          [...root.querySelectorAll("[alt],[aria-label]")].flatMap((item) => [
+            item.getAttribute("alt"),
+            item.getAttribute("aria-label"),
+          ]),
+      ),
+    ].map((text) => (text ?? "").replace(/\s+/g, " ").trim());
     const labelText = [
       accessibleName(node),
       node.getAttribute("aria-label"),
       node.textContent,
-      node.title,
-      is(node, "HTMLInputElement") ? node.value : "",
-      ...[...(node.labels ?? [])].map((item) => item.textContent),
+      ...shown,
     ]
       .filter(Boolean)
       .join(" ")
@@ -1041,18 +1177,32 @@ export function pageCommand(
       SAFE_DISMISS_INLINE.test(primaryLabel) &&
       !DISMISS_AGREES_INLINE.test(labelText);
     const shadowHost = node.getRootNode?.()?.host ?? null;
+    const submitButton = node.matches(
+      "button:not([type=button]):not([type=reset]),input[type=submit],input[type=image]",
+    );
     const submitCommit =
-      node.matches(
-        "button:not([type=button]):not([type=reset]),input[type=submit],input[type=image]",
-      ) ||
+      (submitButton && closestFormDeep(node) !== null) ||
       (!!shadowHost &&
         (shadowHost.getAttribute?.("type") || "").toLowerCase() === "submit");
     const hostCommit = !!commitPattern?.test(labelText);
-    const moneyPageLock = !inert(node) && pageShowsMoney();
+    const effect = plainEffectOf(primaryLabel, shown);
+    const routine = effect !== null && effect !== "close";
+    const active = !inert(node);
+    const cardPageLock = active && pageAsksForCard();
+    const pricePageLock =
+      active &&
+      !cardPageLock &&
+      pageShowsPrice() &&
+      (!routine ||
+        pageHasUnknownFrame() ||
+        (effect === "playback" && !playsOwnMedia(node)));
     if (hasCommitWord) reasons.push("commit-label");
     if (hostCommit) reasons.push("host-commit-pattern");
     if (submitCommit) reasons.push("form-submit");
-    if (moneyPageLock) reasons.push("money-page");
+    if (cardPageLock) reasons.push("payment-credential-page");
+    if (pricePageLock) reasons.push("money-page");
+    if (submitButton && !submitCommit && effect === null)
+      reasons.push("unknown-effect");
     if (reasons.length > 0)
       return { consequence: "commit", reasons, requiresGrant: true };
     if (tag === "summary" || discloses(node) || isSafeDismiss)
@@ -1080,6 +1230,7 @@ export function pageCommand(
         "textbox",
         "searchbox",
       ].includes(role) ||
+      effect === "cart" ||
       STAGE_WORDS_INLINE.test(primaryLabel)
     )
       return {
@@ -1644,9 +1795,11 @@ export function pageCommand(
       const geometry = bounds(node);
       const scroll = scrollState(node);
       const scrollOnly = !!scroll && !node.matches(NATIVE) && !custom.has(node);
+      const name = scrollOnly ? "" : accessibleName(node);
       // This equality sentinel never leaves the isolated page realm.
       nodes.set(id, {
         node,
+        identity: identityOf(node, name),
         bounds: geometry,
         href: is(node, "HTMLAnchorElement") ? node.href : null,
         scroll,
@@ -1705,7 +1858,7 @@ export function pageCommand(
                 ? frame.element.title.trim() || "Frame"
                 : "Page"
               : groupName(node) || "Scrollable region"
-            : accessibleName(node),
+            : name,
         ),
         ...(scroll ? { scroll, scrollOnly } : {}),
         type: node.getAttribute("type"),
@@ -2283,6 +2436,8 @@ export function pageCommand(
     store[key] = {
       snapshotId,
       nodes,
+      identityOf: ({ node, scrollOnly }) =>
+        identityOf(node, scrollOnly ? "" : accessibleName(node)),
       document,
       url: location.href,
       domRevision: monitor.domRevision,
@@ -5067,6 +5222,49 @@ const DISMISS_AGREES_PATTERN =
 const STAGE_CONTROL_PATTERN =
   /\b(?:add\s+to\s+(?:cart|bag)|one[- ]?time\s+purchase|standard\s+shipping|free\s+shipping|apply|filter|sort|search|select|update\s+(?:cart|quantity)|save\s+draft|statement\s+balance|minimum\s+(?:payment|due)|current\s+balance|other\s+amount)\b/i;
 
+const plainEffectOf = (() => {
+  const amount = String.raw`(?:\p{Sc}\s?\d[\d.,]*|\d[\d.,]*\s?\p{Sc})`;
+  const cart = new RegExp(
+    String.raw`^(?:add\s+(?:\S.{0,120}\s)?to\s+(?:(?:my|your|the)\s+)?(?:cart|bag|basket)(?:\s*[-–—·•|,(]?\s*${amount}\)?)?|(?:increase|decrease|increment|decrement|reduce)\s+(?:(?:the|item|product)\s+)?(?:quantity|qty)(?:\s+(?:of|for|by)\s+\S.{0,120})?|(?:quantity|qty)\s+(?:up|down))$`,
+    "iu",
+  );
+  const otherAction =
+    /[&+;]|\b(?:and|then|(?:re-?|pre-?)?order(?:s|ed|ing)?|rent(?:s|ed|als?|ing)?|leas(?:e|es|ed|ing)|hir(?:e|es|ed|ing)|book(?:s|ed|ings?)?|reserv(?:e|es|ed|ing|ations?)|bid(?:s|ding)?|renew(?:s|ed|ing|als?)?|auto[-\s]?(?:ship|renew|refill|pay)|redeem|claim|request)\b/i;
+  const playback =
+    /^(?:play|pause|mute|unmute|(?:play|pause|resume|stop|mute|unmute|replay)\s+(?:(?:the|this)\s+)?(?:video|music|audio|sound|song|track|album|playlist|episode|trailer|preview|podcast|radio|playback|station)|(?:next|previous|skip)\s+(?:track|song|episode|video)|skip\s+ad|volume(?:\s+(?:up|down))?|(?:increase|decrease|raise|lower)\s+(?:the\s+)?volume|turn\s+(?:the\s+)?volume\s+(?:up|down))(?:\s*\((?:shift\s*\+\s*)?(?:[a-z]|space)\))?$/i;
+  const search =
+    /^(?:(?:open|clear)\s+)?search(?:\s+(?:bar|box|products?|items?|stores?))?$/i;
+  const close =
+    /^(?:close|dismiss|×|✕|✖|x)$|^close(?:\s+(?:(?:this|the)\s+)?(?:dialog|modal|popup|pop-up|banner|window|overlay|drawer|panel|menu|alert|notice|message|ad|offer)|\s+(?:this|it))$/i;
+  const effectOf = (text) =>
+    cart.test(text) && !otherAction.test(text)
+      ? "cart"
+      : playback.test(text)
+        ? "playback"
+        : search.test(text)
+          ? "search"
+          : close.test(text)
+            ? "close"
+            : null;
+  const wordsIn = (text) =>
+    ` ${(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).join(" ")} `;
+  return (name, shown) => {
+    const effect = effectOf(name);
+    const named = wordsIn(name);
+    return effect !== null &&
+      shown.every((text) => {
+        const words = wordsIn(text);
+        return (
+          words.trim() === "" ||
+          named.includes(words) ||
+          effectOf(text) === effect
+        );
+      })
+      ? effect
+      : null;
+  };
+})();
+
 /**
  * Pure, site-agnostic tiered consequence classifier matching the in-page guard
  * inside `pageCommand`. Maps a target descriptor and page context to
@@ -5119,7 +5317,12 @@ export function classifyActionConsequence(target = {}, context = {}) {
   const visibleText = String(target?.visibleText ?? "")
     .replace(/\s+/g, " ")
     .trim();
-  const combinedLabel = [label, visibleText].filter(Boolean).join(" ");
+  const imageText = String(target?.imageText ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const combinedLabel = [label, visibleText, imageText]
+    .filter(Boolean)
+    .join(" ");
   const hasCommitWord = COMMIT_CONTROL.test(combinedLabel);
   const isSafeDismiss =
     !hasCommitWord &&
@@ -5134,9 +5337,16 @@ export function classifyActionConsequence(target = {}, context = {}) {
       hostRegex = null;
     }
   const hostCommit = !!hostRegex?.test(combinedLabel);
+  const submitButton =
+    (tag === "input" && ["submit", "image"].includes(type)) ||
+    (tag === "button" && !["button", "reset"].includes(type));
   const submitCommit =
     target?.submits === true ||
-    (["input", "button"].includes(tag) && ["submit", "image"].includes(type));
+    (target?.submits !== false &&
+      ["input", "button"].includes(tag) &&
+      ["submit", "image"].includes(type));
+  const effect = plainEffectOf(label, [visibleText, imageText]);
+  const routine = effect !== null && effect !== "close";
   const isInert =
     target?.inert === true ||
     (target?.inert !== false &&
@@ -5146,10 +5356,20 @@ export function classifyActionConsequence(target = {}, context = {}) {
         (tag === "a" && target?.hasHref === true)));
   const paymentPageLock =
     context?.hasPaymentCredentialField === true && !isInert;
+  const pricePageLock =
+    context?.showsPrice === true &&
+    !isInert &&
+    !paymentPageLock &&
+    (!routine ||
+      context?.hasUnknownFrame === true ||
+      (effect === "playback" && target?.playsOwnMedia !== true));
   if (hasCommitWord) reasons.push("commit-label");
   if (hostCommit) reasons.push("host-commit-pattern");
   if (submitCommit) reasons.push("form-submit");
   if (paymentPageLock) reasons.push("payment-credential-page");
+  if (pricePageLock) reasons.push("money-page");
+  if (submitButton && target?.submits === false && effect === null)
+    reasons.push("unknown-effect");
   if (reasons.length > 0)
     return { consequence: "commit", reasons, requiresGrant: true };
   if (tag === "summary" || target?.discloses === true || isSafeDismiss)
@@ -5177,6 +5397,7 @@ export function classifyActionConsequence(target = {}, context = {}) {
       "textbox",
       "searchbox",
     ].includes(role) ||
+    effect === "cart" ||
     STAGE_CONTROL_PATTERN.test(label)
   )
     return {

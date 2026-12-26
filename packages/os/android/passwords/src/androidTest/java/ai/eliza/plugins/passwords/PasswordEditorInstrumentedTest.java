@@ -26,7 +26,7 @@ public final class PasswordEditorInstrumentedTest {
 
   private enum Withdrawal { LOCK, REPLACED, REPLACED_WITH_BLANK_NUMBER, UNAVAILABLE_WITH_BLANK_MONTH }
 
-  // spec/os/android/passwords/vault.md, "A native card editor saves only for its original unlock and owner"
+  // spec/os/android/passwords/vault.md, "A native card editor saves only for its original unlock and owner"; spec/os/android/passwords/vault.md, "A card security code is kept, asked for and filled only when the host opts in"
   @Test public void cardEditorWithdrawsTheWholeDraftOnOwnerReplacementOrLock() {
     for (Withdrawal withdrawal : Withdrawal.values()) {
       Object owner = new Object();
@@ -66,14 +66,16 @@ public final class PasswordEditorInstrumentedTest {
             for (View root : WindowInspector.getGlobalWindowViews()) {
               List<EditText> candidate = new ArrayList<>();
               fields(root, candidate);
-              if (candidate.size() != 8) continue;
+              if (candidate.size() != 10) continue;
               var params = (WindowManager.LayoutParams) root.getLayoutParams();
               assertTrue((params.flags & WindowManager.LayoutParams.FLAG_SECURE) != 0);
               drafts.addAll(candidate);
               save = root.findViewById(android.R.id.button1);
             }
             assertNotNull(save);
-            assertEquals(8, drafts.size());
+            assertEquals(10, drafts.size());
+            for (EditText field : drafts)
+              assertNotEquals(activity.getString(R.string.eliza_passwords_card_editor_cvv), field.getContentDescription().toString());
             for (EditText field : drafts) field.setText("1");
             drafts.get(4).setText("2038");
             if (withdrawal == Withdrawal.REPLACED_WITH_BLANK_NUMBER || withdrawal == Withdrawal.UNAVAILABLE_WITH_BLANK_MONTH) {
@@ -101,6 +103,96 @@ public final class PasswordEditorInstrumentedTest {
         });
       }
       assertEquals(1, cancelled.get());
+    }
+  }
+
+  private static List<String> shown(int boxes) {
+    for (View root : WindowInspector.getGlobalWindowViews()) {
+      List<EditText> candidate = new ArrayList<>(); fields(root, candidate);
+      if (candidate.size() != boxes) continue;
+      List<String> texts = new ArrayList<>();
+      for (EditText field : candidate) texts.add(field.getText().toString());
+      return texts;
+    }
+    throw new AssertionError("The editor did not open");
+  }
+
+  private static List<String> opened(android.app.Activity activity, long ticket, EditorDrafts.Kind kind, String reference) throws Exception {
+    PasswordVaultAccess access = PasswordVaultAccess.get(activity);
+    var request = PasswordEditorPolicy.admit(List.of("draft").iterator(), null, null, reference);
+    if (kind == EditorDrafts.Kind.CARD_NUMBER) {
+      CardEditor.open(activity, access, ticket, request, new Object(), () -> true, new CardEditor.Result() {
+        public void saved(String id, long revision) { fail("No save requested"); }
+        public void cancelled() {}
+      });
+      try { return shown(10); } finally { CardEditor.dismiss(); }
+    }
+    PasswordEditor.open(activity, access, ticket, request, new PasswordEditor.Result() {
+      public void saved(String id, long revision) { fail("No save requested"); }
+      public void cancelled() {}
+    });
+    try { return shown(4); } finally { PasswordEditor.dismiss(); }
+  }
+
+  private static long unlock(PasswordVaultAccess access) {
+    long ticket = access.begin();
+    assertTrue(access.complete(ticket, true));
+    return ticket;
+  }
+
+  // spec/os/android/passwords/vault.md, "A held draft opens one editor once and expires"
+  @Test public void aHeldDraftFillsOneEditorAndALockErasesIt() {
+    try (ActivityScenario<Host> scenario = ActivityScenario.launch(Host.class)) {
+      scenario.onActivity(activity -> {
+        try {
+          PasswordVaultAccess access = PasswordVaultAccess.get(activity);
+          for (EditorDrafts.Kind kind : EditorDrafts.Kind.values()) {
+            boolean card = kind == EditorDrafts.Kind.CARD_NUMBER;
+            String value = card ? "4242424242424242" : "synthetic-draft";
+            List<String> empty = java.util.Collections.nCopies(card ? 10 : 4, "");
+            List<String> filled = new ArrayList<>(empty);
+            filled.set(card ? 1 : 3, value);
+            EditorDrafts.Kind other = card ? EditorDrafts.Kind.PASSWORD : EditorDrafts.Kind.CARD_NUMBER;
+
+            long ticket = unlock(access);
+            String held = access.holdEditorDraft(kind, value.toCharArray(), () -> true);
+            assertEquals(filled, opened(activity, ticket, kind, held));
+            assertEquals(empty, opened(activity, ticket, kind, held));
+            String mistaken = access.holdEditorDraft(other, value.toCharArray(), () -> true);
+            assertEquals(empty, opened(activity, ticket, kind, mistaken));
+            String retired = access.holdEditorDraft(kind, value.toCharArray(), () -> false);
+            assertEquals(empty, opened(activity, ticket, kind, retired));
+
+            String erased = access.holdEditorDraft(kind, value.toCharArray(), () -> true);
+            access.lock();
+            assertEquals(empty, opened(activity, unlock(access), kind, erased));
+          }
+        } catch (Exception failure) { throw new AssertionError(failure); }
+      });
+    }
+  }
+
+  // spec/os/android/passwords/vault.md, "A held draft opens one editor once and expires"
+  @Test public void aHeldDraftOutlastsAnUnlockPromptUnlessThePromptFails() {
+    try (ActivityScenario<Host> scenario = ActivityScenario.launch(Host.class)) {
+      scenario.onActivity(activity -> {
+        try {
+          PasswordVaultAccess access = PasswordVaultAccess.get(activity);
+          for (EditorDrafts.Kind kind : EditorDrafts.Kind.values()) {
+            access.lock();
+            String held = access.holdEditorDraft(kind, "4242424242424242".toCharArray(), () -> true);
+            long prompt = access.begin();
+            assertTrue(access.pending());
+            assertTrue(access.complete(prompt, true));
+            assertTrue(opened(activity, prompt, kind, held).contains("4242424242424242"));
+
+            access.lock();
+            String abandoned = access.holdEditorDraft(kind, "4242424242424242".toCharArray(), () -> true);
+            access.lock(access.begin());
+            assertFalse(opened(activity, unlock(access), kind, abandoned).contains("4242424242424242"));
+          }
+        } catch (Exception failure) { throw new AssertionError(failure); }
+      });
     }
   }
 

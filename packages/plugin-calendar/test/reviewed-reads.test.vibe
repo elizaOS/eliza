@@ -256,7 +256,7 @@ it.effect(`Propose on my phone only the Calendar request I made (spec/calendar/r
   assert.deepStrictEqual([offered(turn("add lunch tomorrow at noon")).includes('["calendar_create_local"]'), offered(turn("put lunch with Ana on my phone calendar Friday at noon")).includes('["calendar_create_local"]')],
     [true, true])
   assert.deepStrictEqual(offered(turn("delete this", { ...onHome, view: "calendar", sensitive: true })), [])
-  assert.deepStrictEqual(offered(turn("delete this", { ...onCalendar, selectedObject: { kind: "canonical-calendar-event", id: "e" } })), [])
+  assert.deepStrictEqual(offered(turn("delete this", { ...onCalendar, selectedObject: { kind: "calendar-event", id: "e" } })), [])
 
   const deleting = { type: "calendar_delete", target }
   assert.deepStrictEqual([try grounded(deleting, turn("Delete this event", onCalendar)), try grounded(deleting, turn("Delete my 3pm, I don't need it", onCalendar)), try grounded(deleting, turn("削除して", onCalendar))],

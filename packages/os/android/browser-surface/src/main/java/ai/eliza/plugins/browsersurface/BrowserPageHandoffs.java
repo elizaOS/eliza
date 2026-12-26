@@ -123,6 +123,26 @@ public final class BrowserPageHandoffs {
     return BrowserWebOrigin.of(target) == null ? WindowDecision.BLOCK : WindowDecision.REQUEST;
   }
 
+  public enum WindowLoad { LOAD, HAND_BACK, REFUSE }
+
+  // spec/os/browser/surface/pageRequests.md, "A window's page that needs another app or a refused sign-in is handed back to its opener"
+  public static WindowLoad windowLoad(boolean held, boolean openerLive, String target) {
+    if (identityProvider(target) != null)
+      return held || openerLive ? WindowLoad.HAND_BACK : WindowLoad.LOAD;
+    if (!held || BrowserWebOrigin.of(target) != null || "about:blank".equals(target))
+      return WindowLoad.LOAD;
+    return BrowserExternalLinkPolicy.external(target) ? WindowLoad.HAND_BACK : WindowLoad.REFUSE;
+  }
+
+  public enum WindowFile { ASK_HERE, ASK_OPENER, ASK_ONCE_CLAIMED }
+
+  // spec/os/browser/surface/pageRequests.md, "A file a waiting window gets is asked for on its opener, or on the window once it is claimed"
+  public static WindowFile windowFile(boolean held, boolean openerShown, boolean started) {
+    if (!held)
+      return WindowFile.ASK_HERE;
+    return openerShown && !started ? WindowFile.ASK_OPENER : WindowFile.ASK_ONCE_CLAIMED;
+  }
+
   /**
    * The identity provider whose sign-in refuses embedded WebViews ({@code disallowed_useragent}),
    * or null. Google refuses every embedded sign-in page on accounts.google.com; Facebook refuses
@@ -144,12 +164,13 @@ public final class BrowserPageHandoffs {
   }
 
   private static String pathOf(String url) {
-    try {
-      String path = new java.net.URI(url).getRawPath();
-      return path == null ? "" : path;
-    } catch (Exception invalid) {
-      return "";
-    }
+    int start = url.indexOf("://") + 3;
+    while (start < url.length() && "/?#".indexOf(url.charAt(start)) < 0)
+      start++;
+    int end = start;
+    while (end < url.length() && "?#".indexOf(url.charAt(end)) < 0)
+      end++;
+    return url.substring(start, end);
   }
 
   /**

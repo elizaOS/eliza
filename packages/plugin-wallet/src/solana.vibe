@@ -131,12 +131,12 @@ module node {
         return factsOf(mint, (await mintOf(mint)).decimals)
       },
       tokenHoldings: async () => {
-        const [legacy, extended] = tokenPrograms.map((programId) => rpc("getTokenAccountsByOwner", [owner, { programId }, jsonParsed], OwnedTokens))
+        const [standard, extended] = tokenPrograms.map((programId) => rpc("getTokenAccountsByOwner", [owner, { programId }, jsonParsed], OwnedTokens))
         const unserved = (refusal: unknown) => {
           if (refusal instanceof Error && refusal.cause === invalidParams) return { value: [] }
           throw refusal
         }
-        const answers = await Promise.all([legacy, extended?.catch(unserved)])
+        const answers = await Promise.all([standard, extended?.catch(unserved)])
         const held = new Map<Address, { readonly decimals: number; readonly units: bigint }>()
         for (const { account: { data: { parsed: { info } } } } of answers.flatMap((answer) => answer?.value ?? [])) {
           if (info.owner !== owner) throw new Error("The wallet RPC listed another account's tokens")

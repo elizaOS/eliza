@@ -1,6 +1,6 @@
 // spec/core/serviceInstances.md, "Story: Share starts and stop each returned object once"; spec/core/serviceInstances.md, "Instance stop promises retain identity across every caller"
 import { formatError } from "../utils/errors.vibe"
-import { asLegacy, Foreign, foreign, foreignSync, runDetached, thrownValue } from "../edge.vibe"
+import { toError, Foreign, foreign, foreignSync, runDetached, thrownValue } from "../edge.vibe"
 import { warnOnDuplicateServiceTypeRegistration } from "../plugin-lifecycle.vibe"
 import { ElizaError } from "../errors.vibe"
 import type { AgentRuntime } from "../runtime.vibe"
@@ -187,7 +187,7 @@ function classStart(
   }
   const starting = runtime._runServiceStart(key, serviceType, serviceClass)
   const start = runDetached(onExit(
-    asLegacy(Error, adoptClassStart(runtime, serviceClass, starting)),
+    toError(Error, adoptClassStart(runtime, serviceClass, starting)),
     () => sync(() => runtime.startingServiceClasses.delete(serviceClass)),
   ))
   runtime.startingServiceClasses.set(serviceClass, start)

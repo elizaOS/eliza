@@ -1,7 +1,6 @@
 # Asynchronous context scopes
 
-The source is `packages/core/src/utils/async-context-manager.ts` at
-`72fed7e4069ecd35d61d886ab6eec5c02c137517`. The current implementation
+The source is `packages/core/src/utils/async-context-manager.vibe`. The implementation
 delegates to Node `AsyncLocalStorage`. This model specifies context
 inheritance and restoration for logical continuations. The future Effect
 adapter must preserve the public `run` and `active` behavior through real

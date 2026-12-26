@@ -91,10 +91,10 @@ final class SafariAllowlistPolicyTests: XCTestCase {
         defer { try? files.removeItem(at: directory) }
         let journal = SafariActionJournal(directory: directory)
         let policy = SafariAllowlistPolicy(allowedDomains: ["allowed.test", "blocked.test"], blockedDomains: ["blocked.test"])
-        let original = SafariActionRequest(id: "legacy", kind: .click, targetDomain: "allowed.test", selector: "#reviewed",
+        let original = SafariActionRequest(id: "queued-click", kind: .click, targetDomain: "allowed.test", selector: "#reviewed",
                                            reason: "Synthetic click", approvedByOwner: true)
-        let oldQueue = directory.appendingPathComponent("safari_action_queue.json")
-        try JSONEncoder().encode([original]).write(to: oldQueue)
+        let jsonQueue = directory.appendingPathComponent("safari_action_queue.json")
+        try JSONEncoder().encode([original]).write(to: jsonQueue)
         let digest = String(repeating: "a", count: 64)
         let page = try XCTUnwrap(SafariActionDocument(tab: 7, instance: UUID(), host: "allowed.test", urlDigest: digest))
         XCTAssertNil(SafariActionDocument(tab: 7, instance: UUID(), host: "allowed.test/path", urlDigest: digest))

@@ -1,6 +1,6 @@
 # Corpus pseudonym identity
 
-The source is `packages/core/src/security/pii-pseudonym-map.ts` at the pinned baseline. A protected map owns clusters, case-folded alias owners, unique platform identity owners, pseudonym names and superseded names. Case-folding and alias filtering occur before the normalized inputs below. Assigning a platform identity to another cluster is rejected before mutation. Cluster merging is owned by the identity merge engine.
+The source is `packages/core/src/security/pii-pseudonym-map.vibe`. A protected map owns clusters, case-folded alias owners, unique platform identity owners, pseudonym names and superseded names. Case-folding and alias filtering occur before the normalized inputs below. Assigning a platform identity to another cluster is rejected before mutation. Cluster merging is owned by the identity merge engine.
 
 ## Story: Preserve one pseudonym per verified cluster across corpus writes
 

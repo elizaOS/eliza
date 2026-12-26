@@ -11,27 +11,27 @@ public class AtomicFile {
   public static java.util.function.Consumer<File> beforeWrite = file -> {};
   private final File base;
   private final File next;
-  private final File legacy;
+  private final File backup;
 
   public AtomicFile(File base) {
     this.base = base;
     this.next = new File(base.getPath() + ".new");
-    this.legacy = new File(base.getPath() + ".bak");
+    this.backup = new File(base.getPath() + ".bak");
   }
 
   public File getBaseFile() {
     return base;
   }
 
-  private void restoreLegacy() {
-    if (legacy.exists()) {
+  private void restoreBackup() {
+    if (backup.exists()) {
       base.delete();
-      if (!legacy.renameTo(base)) throw new IllegalStateException("legacy backup not restored");
+      if (!backup.renameTo(base)) throw new IllegalStateException("backup not restored");
     }
   }
 
   public FileInputStream openRead() throws FileNotFoundException {
-    restoreLegacy();
+    restoreBackup();
     if (next.exists() && base.exists()) next.delete();
     return new FileInputStream(base);
   }
@@ -42,7 +42,7 @@ public class AtomicFile {
 
   public FileOutputStream startWrite() throws IOException {
     beforeWrite.accept(base);
-    restoreLegacy();
+    restoreBackup();
     return new FileOutputStream(next);
   }
 
@@ -66,6 +66,6 @@ public class AtomicFile {
   public void delete() {
     base.delete();
     next.delete();
-    legacy.delete();
+    backup.delete();
   }
 }

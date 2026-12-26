@@ -165,7 +165,7 @@ export effect function listGoalHistory(ownerId: string, goalId: string) {
   return checkinsFor(try directory.checkinsForOwner(ownerId, goalId), ownerId, goalId)
 }
 
-export effect function importLegacyGoal(ownerId: string, row: GoalViewRow) {
+export effect function importGoal(ownerId: string, row: GoalViewRow) {
   if (ownerId === "") return false
   const directory = try GoalDirectory
   const existing = try directory.listForOwner(ownerId)

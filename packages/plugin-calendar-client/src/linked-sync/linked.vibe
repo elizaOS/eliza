@@ -70,7 +70,7 @@ export function linkedCalendarSemanticText(event: LinkedCalendarSemanticEvent): 
   return semanticText(event, true)
 }
 
-function legacySemanticText(event: LinkedCalendarSemanticEvent): string {
+function plainSemanticText(event: LinkedCalendarSemanticEvent): string {
   return semanticText(event, false)
 }
 
@@ -98,5 +98,5 @@ export effect function linkedCalendarSemanticDigest(event: LinkedCalendarSemanti
 }
 
 export effect function matchesCheckpoint(hash: string | null, event: LinkedCalendarSemanticEvent, current: string): boolean!CalendarSyncRefused {
-  return hash === current || (hash !== null && hash === try digestText(legacySemanticText(event)))
+  return hash === current || (hash !== null && hash === try digestText(plainSemanticText(event)))
 }

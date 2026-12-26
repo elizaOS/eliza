@@ -5,8 +5,7 @@ private Unix socket the os agent service connects to, or loopback HTTP on
 `127.0.0.1` for a development host (`host/launch.md` picks one). Both feed
 one router; os imports the frames (`spec/os/agentService/channel.md`).
 
-The socket carries one newline-terminated JSON frame each way per message,
-byte-compatible with develop's resident. In:
+The socket carries one newline-terminated JSON frame each way per message. In:
 `{id, method: "http_request" | "http_request_stream" | "events_subscribe", payload}`,
 where a request's payload is `{path, method, headers, body | bodyBase64}`
 and a subscription's is `{streams: [...], clientId?}`. Out, buffered:

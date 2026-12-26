@@ -61,7 +61,7 @@ public final class ScratchReplay {
             return;
         }
         Path partial;
-        if (mode.equals("legacy-cut")) {
+        if (mode.equals("untracked-cut")) {
             partial = java.io.File.createTempFile("payload-", ".partial", root.toFile()).toPath();
         } else {
             partial = PackageVerifier.reclaimExtractionScratch(root);

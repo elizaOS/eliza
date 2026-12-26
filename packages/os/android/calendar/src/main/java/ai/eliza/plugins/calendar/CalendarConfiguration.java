@@ -1,6 +1,6 @@
 package ai.eliza.plugins.calendar;
 
-/** Immutable host identity. Changing these values is a storage migration. */
+/** Immutable host storage identity. Keep these values stable. */
 public final class CalendarConfiguration {
  public final String accountName, localCalendarName, displayName, journalName, creationUriPrefix;
  public final int color;

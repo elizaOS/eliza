@@ -1,4 +1,4 @@
-// spec/core/authorization.md, "Memory and artifact scopes preserve their distinct compatibility decisions"
+// spec/core/authorization.md, "Memory and artifact scopes enforce their distinct access rules"
 import type { ArtifactShareGrant, MemoryScope } from "../types/memory.vibe"
 import type { UUID } from "../types/primitives.vibe"
 import { validateUuid } from "../utils/uuid.vibe"

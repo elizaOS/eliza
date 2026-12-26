@@ -156,9 +156,9 @@ public final class OwnedAlbums {
         if (offset < 0 || offset > MAX_MEMBERS) throw new IllegalArgumentException();
       }
       List<JSONObject> rows = new ArrayList<>();
-      JSArray legacy = ownedRows(album, false, Long.MAX_VALUE, MAX_MEMBERS);
+      JSArray ownedItems = ownedRows(album, false, Long.MAX_VALUE, MAX_MEMBERS);
       JSArray full = permittedRows(album, 0, MAX_MEMBERS);
-      for (int i = 0; i < legacy.length(); i++) rows.add(legacy.getJSONObject(i));
+      for (int i = 0; i < ownedItems.length(); i++) rows.add(ownedItems.getJSONObject(i));
       for (int i = 0; i < full.length(); i++) rows.add(full.getJSONObject(i));
       rows.sort((a, b) -> a.optString("id").compareTo(b.optString("id")));
       // The fence covers only the metadata listing; previews (up to 3 s each) load afterwards and

@@ -28,10 +28,12 @@ it("resolve no tokenizer encoding by a blank-rendering model name", () => {
   assert.strictEqual(openAiTokenizerText("gpt-4o"), "gpt-4o")
   assert.strictEqual(openAiTokenizerText("\u200b"), undefined)
   assert.strictEqual(openAiTokenizerId("gpt-4o"), "gpt-4o")
-  assert.strictEqual(openAiTokenizerModel("\u200bgpt-4o\u200b"), "gpt-4o")
+  assert.strictEqual(openAiTokenizerModel("gpt-4o"), "gpt-4o")
+  assert.strictEqual(openAiTokenizerModel("\u200bgpt-4o\u200b"), "")
   assert.strictEqual(openAiTokenizerModel("\u200b"), "")
   assert.strictEqual(openAiTokenizerPrompt("\u200b"), undefined)
-  assert.strictEqual(resolveTokenizerEncodingName("\u200bgpt-4o\u200b"), resolveTokenizerEncodingName("gpt-4o"))
+  assert.strictEqual(resolveTokenizerEncodingName("\u200bgpt-4o\u200b"), "cl100k_base")
+  assert.notStrictEqual(resolveTokenizerEncodingName("gpt-4o"), "cl100k_base")
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {

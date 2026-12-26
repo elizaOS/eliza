@@ -33,7 +33,7 @@ export {
 
 export {
   imessageActions,
-  imessageCanonicalAction,
+  imessageAction,
   imessageContactsAction,
   IMESSAGE_OPS,
   type IMessageOp,

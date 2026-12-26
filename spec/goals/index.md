@@ -1,6 +1,6 @@
 # Goals and check-in views
 
-The [assistant goal policy](../assistant/goals.md) owns goal mutations and the reconciliation of check-in schedules. This package serves the owner-facing goal and check-in view and maps stored goal records, including eligible legacy records, to it.
+The [assistant goal policy](../assistant/goals.md) owns goal mutations and the reconciliation of check-in schedules. This package serves the owner-facing goal and check-in view and maps stored goal records to it.
 
 ## Story: Review my goals and check-in history
 

@@ -1,5 +1,5 @@
 // spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary"; spec/core/media.md, "Fetching requires a screened endpoint and finishing requires complete bounded bytes"
-import { asLegacy, Foreign, foreign, promised, thrownValue } from "@elizaos/core"
+import { toError, Foreign, foreign, promised, thrownValue } from "@elizaos/core"
 import { fetchWithSsrfGuard, type PinnedLookupFetchLike } from "../network/fetch-guard.vibe"
 import { type LookupFn, SsrfBlockedError, type SsrfPolicy } from "@elizaos/core"
 import { toWellFormedUnicode, truncateWellFormed } from "@elizaos/core"
@@ -264,7 +264,7 @@ effect function fetchGuardedMedia(options: FetchMediaOptions) {
     lookupFn: options.lookupFn,
     pinnedFetchImpl: options.pinnedFetchImpl,
   })
-  return asLegacy(Error, guarded, SsrfBlockedError) catch effect (error) => {
+  return toError(Error, guarded, SsrfBlockedError) catch effect (error) => {
     const err = thrownValue(error)
     throw new MediaFetchError(
       "fetch_failed",

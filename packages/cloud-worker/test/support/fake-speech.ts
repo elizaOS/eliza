@@ -55,6 +55,7 @@ export interface SpeechFake {
   scriptRealtime(...next: ReadonlyArray<RealtimeScript>): void;
   turns(next: ReadonlyArray<ProviderTurn>): void;
   closeIdle(route: RealtimeRoute, idleMs: number, code?: number): number;
+  fail(route: RealtimeRoute): number;
 }
 
 export const spokenTranscript = "turn on the porch light";
@@ -271,6 +272,11 @@ export function speechFake({ sendSttConnected = true }: { readonly sendSttConnec
       const idle = live.filter((each) => each.open && each.route === route && Date.now() - each.last >= idleMs);
       for (const each of idle) each.peer.close(code);
       return idle.length;
+    },
+    fail: (route) => {
+      const open = live.filter((each) => each.open && each.route === route);
+      for (const each of open) each.peer.text({ type: "error", context_id: "provider", message: "scripted failure" });
+      return open.length;
     },
   };
 }

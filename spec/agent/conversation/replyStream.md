@@ -180,7 +180,10 @@ provisional until the turn has decided its reply, unless the host opts into
 no open failures, unsatisfied owed reads, coding providers, reply checks,
 grounding risks, or task presentations (in which case clean tokens may append
 unmarked from the first token and are never silently wiped with a provisional
-restart). A tool call or reply check
+restart). A response with no tool offered needs no `[answer]`. The text of a
+JSON answer's named field ([planning](./planning.md)) always carries the mark,
+since the rest of the object can still take it back, and the settled frame
+carries the whole JSON. A tool call or reply check
 can still change the preview. Once planning and the reply check
 ([planning](./planning.md)) have decided the reply the turn will store, and
 nothing left in the turn can change it, the turn queues the whole reply

@@ -100,8 +100,8 @@ pure def alwaysPrivateConfigurationHasKey(k: KeyCache): bool = k.configured == P
 
 ### Recognized ciphertext fails explicitly when authentication or decryption fails
 
-New encryption uses AES-256-GCM with a 12-byte IV, 16-byte tag and the
-`elizaos:settings:v2` authenticated data. Supported legacy CBC envelopes
+Encryption uses AES-256-GCM with a 12-byte IV, 16-byte tag and the
+`elizaos:settings:v2` authenticated data. Supported AES-CBC envelopes
 remain readable. Encrypting plaintext yields a GCM envelope, and encrypting a
 recognized envelope preserves it, so encryption never wraps ciphertext twice.
 Non-envelopes remain plaintext on reading. Authentication failure carries
@@ -119,7 +119,7 @@ derivation's SHA-256 is the audited `@noble/hashes` implementation, which
 gives the same digest on every host.
 
 ```quint
-type EnvelopeKind = Plaintext | LegacyCbc | AuthenticatedGcm
+type EnvelopeKind = Plaintext | AesCbc | AuthenticatedGcm
 type DecryptionResult = OriginalText | DecryptedText | SettingDecryptionFailed
 pure def encryptedEnvelope(kind: EnvelopeKind): EnvelopeKind = if (kind == Plaintext) AuthenticatedGcm else kind
 pure def decryptionResult(kind: EnvelopeKind, cryptoSucceeded: bool): DecryptionResult =

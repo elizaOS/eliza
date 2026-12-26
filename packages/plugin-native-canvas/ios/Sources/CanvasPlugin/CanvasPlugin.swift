@@ -1764,8 +1764,8 @@ extension ElizaCanvasPlugin {
 /// Handles navigation policy for the canvas web view: intercepts eliza:// deep links,
 /// reports load errors, and emits navigation events to the Capacitor layer.
 // `@MainActor` on the whole delegate class lets us invoke
-// `decisionHandler` (which WebKit now types as `@MainActor @Sendable`
-// in modern SDKs) synchronously from the nonisolated
+// `decisionHandler` (which WebKit types as `@MainActor @Sendable`)
+// synchronously from the nonisolated
 // `webView(_:decidePolicyFor:decisionHandler:)` method. Without the
 // isolation, Swift 6 strict concurrency rejects the direct call with:
 //   error: call to main actor-isolated parameter 'decisionHandler'

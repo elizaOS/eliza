@@ -1,6 +1,6 @@
 # Event hooks
 
-Hooks are handlers the owner installs to run on host events. The hook service owns event hook registrations, event index membership, mutable metadata, the eligibility configuration and PATH cache, and the interceptors it installs in the runtime event system. The runtime's pipeline hooks are [pipeline hooks](./hooks.md) and [concurrent hooks](./concurrentHooks.md). The source is `packages/core/src/services/hook.ts:38-505`, `packages/core/src/types/hook.ts` and `packages/core/src/types/events.ts:127-154` at `72fed7e4069ecd35d61d886ab6eec5c02c137517`.
+Hooks are handlers the owner installs to run on host events. The hook service owns event hook registrations, event index membership, mutable metadata, the eligibility configuration and PATH cache, and the interceptors it installs in the runtime event system. The runtime's pipeline hooks are [pipeline hooks](./hooks.md) and [concurrent hooks](./concurrentHooks.md). The source is `packages/core/src/services/hook.vibe`, `packages/core/src/types/hook.vibe` and `packages/core/src/types/events.vibe`.
 
 ## Story: Dispatch eligible event hooks in a stable order
 

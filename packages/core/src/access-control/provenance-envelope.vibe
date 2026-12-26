@@ -2,7 +2,7 @@
 // spec/core/trustedAudience.md, "Renewal rechecks lease identity and audience after the authority await"
 import { buildAccessContext, buildCrossWorldConversationAccessContext } from "../access-context.vibe"
 import { normalizeConnectorSource } from "../connectors.vibe"
-import { asLegacy, failingAs, foreign, promised, thrownValue } from "../edge.vibe"
+import { toError, failingAs, foreign, promised, thrownValue } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
 import {
   evaluateOwnerExclusiveDisclosure,
@@ -491,7 +491,7 @@ effect function resolveRequesterAccessContext(
     ? buildCrossWorldConversationAccessContext(runtime, deliveryMessage)
     : buildAccessContext(runtime, deliveryMessage)
   return Effect.catchDefect(
-    Effect.map(asLegacy(TypeError, built, ElizaError), (context) => ({ ok: true as const, context })),
+    Effect.map(toError(TypeError, built, ElizaError), (context) => ({ ok: true as const, context })),
     (defect) => Effect.succeed({ ok: false as const, cause: defect }),
   ) catch (failure) => ({ ok: false as const, cause: thrownValue(failure) })
 }

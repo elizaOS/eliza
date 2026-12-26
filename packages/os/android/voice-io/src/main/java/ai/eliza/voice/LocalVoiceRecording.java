@@ -1,5 +1,4 @@
 // spec/os/voice/microphone.md, "Story: Dictate a draft while live capture was running"
-// Copied from eliza-develop plugins/plugin-local-inference/native/android/src/main/java/ai/eliza/voice/LocalVoiceRecording.java
 package ai.eliza.voice;
 
 import android.content.Context;

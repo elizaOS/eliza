@@ -4,8 +4,7 @@ The person's permitted photos and videos, a page at a time, newest first,
 for the Photos view and the agent's photo catalog alike. It models
 `PermittedMediaCatalog.java` (`list`, `readTicket`, `requireReadTicket`,
 `publish`, `invalidate`) and the read ticket that `PermittedPhotosPlugin`
-captures, in `plugins/plugin-native-media/android`, and the publication
-model `NativePhotosOwnership.qnt`. [Media tokens](./rows.md) give the
+captures, in `packages/os/android/media`. [Media tokens](./rows.md) give the
 one-shot page cursors, and [keyset paging](../paging.md), imported as `Pg`,
 gives the page order, the page and the lookahead. One serialized catalog
 worker runs one page read at a time. The provider queries, the snapshot
@@ -24,7 +23,7 @@ and filters on date added: the lower bound rounds up to provider seconds,
 the upper bound rounds down. The search is at most 128 UTF-16 units with no
 NUL; the shell trims it and matches it as a case-insensitive name
 substring. All, Camera and Screenshots work everywhere, Favorites and Trash
-only on Android 11 and later (`modern`). An image query reads no video
+only on Android 11 and later (`android11OrLater`). An image query reads no video
 source, and the reverse; the shell's selection always excludes pending rows.
 
 ```quint
@@ -35,10 +34,10 @@ type CatalogFilter = AllMedia | FavoriteMedia | TrashMedia | CameraMedia | Scree
 type CatalogQuery = { kind: MediaKind, album: CatalogFilter, fromMillis: int, toMillis: int, limit: int, search: str, searchUnits: int, hasNul: bool }
 pure val maxCatalogPage = 24
 pure val maxSearchUnits = 128
-pure def filterSupported(modern: bool, album: CatalogFilter): bool = modern or not(album == FavoriteMedia or album == TrashMedia)
-pure def validCatalogQuery(modern: bool, query: CatalogQuery): bool =
+pure def filterSupported(android11OrLater: bool, album: CatalogFilter): bool = android11OrLater or not(album == FavoriteMedia or album == TrashMedia)
+pure def validCatalogQuery(android11OrLater: bool, query: CatalogQuery): bool =
   query.limit >= 1 and query.limit <= maxCatalogPage and query.fromMillis >= 0 and query.toMillis >= query.fromMillis and
-    query.searchUnits >= 0 and query.searchUnits <= maxSearchUnits and not(query.hasNul) and filterSupported(modern, query.album)
+    query.searchUnits >= 0 and query.searchUnits <= maxSearchUnits and not(query.hasNul) and filterSupported(android11OrLater, query.album)
 pure def readsSource(kind: MediaKind, video: bool, readable: bool): bool = readable and (if (video) kind != ImageKind else kind != VideoKind)
 pure def dateLowerSeconds(millis: int): int = millis / 1000 + (if (millis % 1000 == 0) 0 else 1)
 pure def dateUpperSeconds(millis: int): int = millis / 1000
@@ -112,7 +111,7 @@ pure def requestPage(s: CatalogPaging, query: CatalogQuery, tokenId: int): Catal
   { ...s, read: { ...idleRead, phase: if (ownerUsable(s)) ReadQueued else ReadRefused({ reason: AccessRetired }), ticket: s.epoch, query: query, tokenId: tokenId } }
 pure val volumeCountValues = Set(1, 17)
 pure def canBeginPage(s: CatalogPaging): bool = s.read.phase == ReadQueued
-pure def beginPage(s: CatalogPaging, modern: bool, volumeCount: int): CatalogPaging = {
+pure def beginPage(s: CatalogPaging, android11OrLater: bool, volumeCount: int): CatalogPaging = {
   val r = s.read
   val taken = takeToken(s.tokens, r.tokenId, s.now)
   val binding = s.cursors.select(c => c.id == r.tokenId)
@@ -120,7 +119,7 @@ pure def beginPage(s: CatalogPaging, modern: bool, volumeCount: int): CatalogPag
   val resumes = taken.live and binding.length() > 0 and bound.snapshot == currentSnapshot(s) and bound.query == r.query
   val consumed = { ...s, tokens: taken.left, cursors: s.cursors.select(c => c.id != r.tokenId) }
   if (not(ownerUsable(s)) or r.ticket != s.epoch) { ...s, read: { ...r, phase: ReadRefused({ reason: AccessRetired }) } }
-  else if (not(validCatalogQuery(modern, r.query))) { ...s, read: { ...r, phase: ReadRefused({ reason: InvalidQuery }) } }
+  else if (not(validCatalogQuery(android11OrLater, r.query))) { ...s, read: { ...r, phase: ReadRefused({ reason: InvalidQuery }) } }
   else if (volumeCount < 0 or volumeCount > maxMediaVolumes) { ...s, read: { ...r, phase: ReadRefused({ reason: LibraryUnavailable }) } }
   else if (r.tokenId == 0) { ...s, read: { ...r, phase: ReadRunning, start: Pg::FromFirst, snapshot: currentSnapshot(s) } }
   else if (resumes) { ...consumed, read: { ...r, phase: ReadRunning, start: Pg::AfterRow({ last: bound.last }), snapshot: currentSnapshot(s) } }

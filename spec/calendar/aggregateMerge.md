@@ -1,4 +1,4 @@
-# Canonical Calendar occurrence grouping and source projection
+# Calendar occurrence grouping and source projection
 
 The resident calendar merges the events of every connected source into
 one feed, keeping each event's exact source identity. The [managed

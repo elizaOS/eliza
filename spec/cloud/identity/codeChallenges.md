@@ -1,11 +1,7 @@
 # Code challenges
 
 Sign-in, and proof of a phone being linked, with a six-digit code sent by
-email or SMS. Sources are develop `packages/auth/src/server/auth/email.ts`
-(10-minute code, 5 attempts, keyed digest) and `phone.ts` (5-minute code),
-`sms-destination.ts` (allowed country codes, hourly budget), the code routes
-of `packages/auth/src/server/api/routes/auth.ts`, and the server half of the
-old `spec/auth/codeSignIn.md`. The device half (typing the code, resend,
+email or SMS. The device half (typing the code, resend,
 cancel) is `spec/os/signIn/flow.md`.
 
 Routes: `POST /api/v1/auth/email/code/{send,verify}`,

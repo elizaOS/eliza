@@ -1845,7 +1845,7 @@ public enum OnDeviceIntelligence {
         options: [.caseInsensitive]
     )
 
-    /// Legacy fallback or bogus model claims that are ALWAYS poisoned in prior history,
+    /// Fallback or bogus model claims that are ALWAYS poisoned in prior history,
     /// even when the user explicitly asked what model the assistant is using.
     private static let alwaysPoisonedPriorAssistantRegex: NSRegularExpression? = try? NSRegularExpression(
         pattern: #"running\s+on(?:\s+the)?\s+gpt-5\b|\bgpt-5\s+model\b|running\s+on[- ]?device\s+elizaos\s+core|apple\s+foundation\s*models?\s+isn['’]?t\s+available|on[- ]?device\s+ai\s+isn['’]?t\s+available|^i\s+couldn['’]?t\s+answer\s+that\s+directly"#,
@@ -1867,7 +1867,7 @@ public enum OnDeviceIntelligence {
 
     /// Returns true if `text` leaks internal model/framework identity such as
     /// `"Apple FoundationModels"`, `"FoundationModels"`, `"foundation model"`, `"ElizaOS"`,
-    /// or legacy `"running on the GPT-5 model"` claims.
+    /// or bogus `"running on the GPT-5 model"` claims.
     public static func containsLeakedModelIdentity(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let regex = leakedModelIdentityRegex else { return false }
@@ -1875,7 +1875,7 @@ public enum OnDeviceIntelligence {
         return regex.firstMatch(in: trimmed, options: [], range: range) != nil
     }
 
-    /// Returns true if a prior assistant turn is an always-poisoned legacy fallback/hallucination
+    /// Returns true if a prior assistant turn is an always-poisoned fallback/hallucination
     /// (e.g. `"I'm running on the GPT-5 model."` or `"Running on-device ElizaOS Core..."`).
     public static func isAlwaysPoisonedPriorAssistantTurn(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)

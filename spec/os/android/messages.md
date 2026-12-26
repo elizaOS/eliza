@@ -1,7 +1,6 @@
 # Text messages: reviewed sends, receipts, incoming messages, notices, reads and deletion
 
-The messages module (`packages/os/android/messages/`, from
-`plugins/plugin-native-messages/android`). A host that declares telephony
+The messages module (`packages/os/android/messages/`). A host that declares telephony
 subclasses the abstract `TelephonyPlugin` under its own plugin name and
 registers it only on a verified system image; calls are admitted as
 [the bridge](./bridge.md) says. The operations `sms_send` and `mms_send`,

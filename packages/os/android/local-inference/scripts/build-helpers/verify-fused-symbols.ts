@@ -57,20 +57,15 @@ export const REQUIRED_ELIZA_INFERENCE_SYMBOLS = Object.freeze([
   // reference-voice cloning, which the on-device STT→agent→TTS path never
   // exercises. Requiring them failed every fresh fused build for symbols that
   // are not part of the live ABI, so they are dropped from the required set.
-  // ABI v3 — native Silero VAD backend.
+  // Native Silero VAD backend.
   "eliza_inference_vad_supported",
   "eliza_inference_vad_open",
   "eliza_inference_vad_process",
   "eliza_inference_vad_reset",
   "eliza_inference_vad_close",
   "eliza_inference_free_string",
-  // ABI v8/v9 — in-process streaming LLM, MTP, KV-cache quant, embeddings,
-  // tokenizer, and mmproj vision. The fused libelizainference is now the SOLE
-  // on-device inference library (the standalone libllama.so +
-  // libeliza-llama-shim.so "MTP set" is retired), so a fused lib missing any of
-  // these is NOT a tolerable half-build that falls back to libllama — it is a
-  // hard build error. Names are the exact exports declared in the engine's
-  // tools/omnivoice/include/eliza-inference-ffi.h.
+  // In-process streaming LLM, MTP, KV-cache quant, embeddings, tokenizer, and
+  // mmproj vision. Names match tools/omnivoice/include/eliza-inference-ffi.h.
   "eliza_inference_llm_stream_supported",
   "eliza_inference_llm_stream_open",
   "eliza_inference_llm_stream_next",
@@ -80,41 +75,15 @@ export const REQUIRED_ELIZA_INFERENCE_SYMBOLS = Object.freeze([
   "eliza_inference_tokenize",
   "eliza_inference_vision_supported",
   "eliza_inference_describe_image",
-  // ABI v10 — Kokoro-82M TTS folded in-process. The static-fuse recipe sets
-  // LLAMA_BUILD_KOKORO=ON so kokoro_lib (its own GGUF reader + iSTFT decoder)
-  // links into libelizainference under the ELIZA_ENABLE_KOKORO define. These
-  // exports prove the fold took effect — a fused lib that built omnivoice but
-  // dropped kokoro (e.g. a target-ordering miss where kokoro_lib was not a
-  // defined target when elizainference's `if(TARGET kokoro_lib)` evaluated) is
-  // a half-fused artifact, not a tolerable fallback. Device-proven on a real
-  // Pixel: kokoro_supported()==1 + 2.36s of synthesized PCM. The `*_supported`
-  // entry is always exported (returns 0 when the build lacked kokoro_lib); the
-  // `_load`/`_synthesize`/`_sample_rate` entries are exported by the v10 FFI
-  // surface regardless, so requiring all four asserts the v10 ABI is present.
+  // Kokoro-82M TTS built in-process (LLAMA_BUILD_KOKORO=ON / ELIZA_ENABLE_KOKORO).
   "eliza_inference_kokoro_supported",
   "eliza_inference_kokoro_load",
   "eliza_inference_kokoro_synthesize",
   "eliza_inference_kokoro_sample_rate",
-  // ABI v14 — Kokoro IPA input + G2P-kind query (#11776) intentionally remains
-  // optional until the pinned llama.cpp submodule declares and exports it. The
-  // current develop gitlink is ABI v12: runtime bindings probe these symbols and
-  // fall back to `"unknown"` G2P when absent. Requiring the future v14 exports
-  // here made every Android fused build fail after producing a valid v12
-  // libelizainference.so, leaving mobile builds with stale prebuilt artifacts.
-  // ABI v11 — end-of-turn scoring folded in-process. A single causal forward
-  // pass over the tokenized partial transcript reads P(end-of-turn token),
-  // replacing the retired node-llama-cpp controlledEvaluate() the EOT
-  // classifiers needed. The model-based turn detector now runs through the
-  // fused lib instead of a JS-only heuristic, so a fused build missing these is
-  // a hard error (the heuristic is a degraded last resort, not a parallel
-  // runtime). `_supported` always returns 1 for a v11 build.
+  // End-of-turn scoring in-process.
   "eliza_inference_llm_eot_supported",
   "eliza_inference_llm_eot_score",
-  // ABI v17 — Paradee-8M TTS with native misaki G2P, the batch ASR probe and
-  // ASR cancel. Every v17 build exports these; `paradee_supported()` returns 0
-  // in a build without ELIZA_ENABLE_PARADEE, so presence proves the ABI, not
-  // the capability. Android staging reads what the probes return with
-  // `assertAndroidVoiceLibrary`.
+  // Paradee-8M TTS with native misaki G2P, batch ASR probe, and ASR cancel.
   "eliza_inference_paradee_supported",
   "eliza_inference_paradee_load",
   "eliza_inference_paradee_sample_rate",

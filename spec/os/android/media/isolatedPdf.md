@@ -3,8 +3,8 @@
 A PDF is untrusted input. It is parsed only in a permissionless isolated
 process that receives a read-only descriptor and returns one page of raw
 pixels. The viewer and the selected-document registry each map those pixels
-only after they check the reply. The source is
-`plugins/plugin-native-media` (`PdfPageLimits`, `IsolatedPdfRenderService`,
+only after they check the reply. The native classes live in
+`packages/os/android/media` (`PdfPageLimits`, `IsolatedPdfRenderService`,
 `IsolatedPdfViewerActivity`, `ReviewedFileHandoff` and the PDF path of
 `SelectedDocuments`). The host declares the concrete activity and isolated
 service. The platform owns process isolation, descriptor transport,

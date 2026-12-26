@@ -465,16 +465,16 @@ model to summarize the transcript or ask how they want to proceed (while
 non-read-only tool calls are refused before dispatch and read-only lookups such
 as `NOTES_GET` remain allowed). The flag is kept only when its value is
 `true` and the same message's kept observation is stated not sensitive with a
-selected `canonical-note` record. Any other value, or a missing, sensitive or
+selected `saved-note` record. Any other value, or a missing, sensitive or
 non-note observation, drops the flag so nothing of it is stored or shown.
 
 ```quint
-type NoteBinding = NoNoteObservation | SensitiveNote | OtherSelectedObject | SelectedCanonicalNote
+type NoteBinding = NoNoteObservation | SensitiveNote | OtherSelectedObject | SelectedSavedNote
 type VoiceNoteTranscriptFacts = { requested: bool, binding: NoteBinding }
 pure def voiceNoteTranscriptAccepted(flag: VoiceNoteTranscriptFacts): bool =
-  flag.requested and flag.binding == SelectedCanonicalNote
+  flag.requested and flag.binding == SelectedSavedNote
 pure val flagValues: Set[VoiceNoteTranscriptFacts] = {
-  val kept = { requested: true, binding: SelectedCanonicalNote }
+  val kept = { requested: true, binding: SelectedSavedNote }
   List(
     kept,
     { ...kept, requested: false },
@@ -483,8 +483,8 @@ pure val flagValues: Set[VoiceNoteTranscriptFacts] = {
     { ...kept, binding: OtherSelectedObject }
   ).foldl(Set(), (acc, f) => acc.union(Set(f)))
 }
-pure def lawAVoiceNoteTranscriptNeedsANonSensitiveCanonicalNote(flag: VoiceNoteTranscriptFacts): bool =
-  flag.binding != SelectedCanonicalNote implies not(voiceNoteTranscriptAccepted(flag))
+pure def lawAVoiceNoteTranscriptNeedsANonSensitiveNote(flag: VoiceNoteTranscriptFacts): bool =
+  flag.binding != SelectedSavedNote implies not(voiceNoteTranscriptAccepted(flag))
 pure def lawAnUnrequestedVoiceNoteTranscriptIsNotKept(flag: VoiceNoteTranscriptFacts): bool =
   not(flag.requested) implies not(voiceNoteTranscriptAccepted(flag))
 ```

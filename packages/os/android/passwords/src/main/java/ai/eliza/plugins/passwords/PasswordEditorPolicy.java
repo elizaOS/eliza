@@ -10,23 +10,28 @@ public final class PasswordEditorPolicy {
   private PasswordEditorPolicy() {}
 
   public static final class Request {
-    public final String entryId; public final long expectedRevision;
-    Request(String entryId, long expectedRevision) { this.entryId = entryId; this.expectedRevision = expectedRevision; }
+    public final String entryId, draft; public final long expectedRevision;
+    Request(String entryId, long expectedRevision, String draft) { this.entryId = entryId; this.expectedRevision = expectedRevision; this.draft = draft; }
     public boolean editing() { return entryId != null; }
   }
-  public static final Request CREATE = new Request(null, 0);
+  public static final Request CREATE = new Request(null, 0, null);
 
-  /** An empty call creates. An edit names both an entry and its revision. Any other key is a draft field. */
-  public static Request admit(Iterator<String> keys, Object entryId, Object expectedRevision) {
+  // spec/os/android/passwords/vault.md, "A held draft opens one editor once and expires"
+  /** An empty call creates, and so does a lone reference to a held draft. An edit names both an entry and its revision. Any other key is a draft field. */
+  public static Request admit(Iterator<String> keys, Object entryId, Object expectedRevision, Object draft) {
     int count = 0;
     for (; keys.hasNext(); count++) {
       String key = keys.next();
-      if (!"entryId".equals(key) && !"expectedRevision".equals(key)) throw new IllegalArgumentException("Unknown editor field");
+      if (!"entryId".equals(key) && !"expectedRevision".equals(key) && !"draft".equals(key)) throw new IllegalArgumentException("Unknown editor field");
     }
     if (count == 0) return CREATE;
+    if (draft != null) {
+      if (count != 1 || !(draft instanceof String) || !((String) draft).matches("[0-9a-f]{48}")) throw new IllegalArgumentException("Invalid draft");
+      return new Request(null, 0, (String) draft);
+    }
     if (!(entryId instanceof String) || ((String) entryId).isEmpty() || ((String) entryId).length() > 128) throw new IllegalArgumentException("Invalid entry");
     if (!(expectedRevision instanceof Integer || expectedRevision instanceof Long) || ((Number) expectedRevision).longValue() < 0) throw new IllegalArgumentException("Invalid revision");
-    return new Request((String) entryId, ((Number) expectedRevision).longValue());
+    return new Request((String) entryId, ((Number) expectedRevision).longValue(), null);
   }
 
   /**

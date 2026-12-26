@@ -37,8 +37,8 @@ const canonicalNoteGuidance = "Phone offers no local notes: use canonical NOTES 
 const viewsLead = "Open app views with VIEWS (mode show) on this message."
 const viewsUnavailable = "VIEWS cannot show a view on this message."
 
-function needed(opType: OperationType, versionTwo = false): (device: NegotiatedDevice) => boolean {
-  return (device) => meets(device.negotiation, operationNeed(opType, versionTwo))
+function needed(opType: OperationType, extendedForm = false): (device: NegotiatedDevice) => boolean {
+  return (device) => meets(device.negotiation, operationNeed(opType, extendedForm))
 }
 
 const recordSource = Schema.is(CalendarSource)

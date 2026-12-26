@@ -331,9 +331,9 @@ account-bound host with unresolved custody withholds its policy and
 history, unbinds its listener, and invalidates queued work. A return of
 the same verified owner keeps the policy and history. Retiring a
 different or signed-out owner first durably removes admission. Only
-when old history is actually deleted does retirement store a fresh off
-policy, and only then can a verified owner be bound again. A legacy
-policy with no account binding needs fresh consent.
+when prior history is actually deleted does retirement store a fresh off
+policy, and only then can a verified owner be bound again. An unbound
+policy needs fresh consent.
 
 ```quint
 pure val scopeValues = Set(DeviceScope, UnknownScope, AccountScope({ ownerKey: "first" }), AccountScope({ ownerKey: "second" }))

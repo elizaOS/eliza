@@ -19,9 +19,7 @@ a profile directory once Android releases it (retrying, and at the next
 process start), and refuses an isolated surface on a WebView without
 multi-profile support. Here a profile's `name` stands for one life of a
 profile: a keyed profile opened again after a purge starts a new life
-with a new name. Sources: `GI:plugins/plugin-native-browser-surface`
-(`BrowserProfilePolicy.java`, `purgeProfiles` in
-`BrowserSurfacePlugin.kt`, `definitions.ts`).
+with a new name.
 
 ## Story: Keep two sites' storage apart unless I share a profile
 
@@ -31,6 +29,9 @@ with a new name. Sources: `GI:plugins/plugin-native-browser-surface`
 
 ### Two surfaces share a profile only when it is the keyed profile of their owner and key
 
+A window a page opened (`lifecycle.md`) is one more surface with its
+opener's key, waiting or claimed, so a purge closes it too; a surface
+on a fresh profile opens none.
 Creating a surface with a key reuses the owner's live profile for that
 key, marked as used now, or starts one; without a key it starts a fresh
 profile. Closing a surface deletes a fresh profile and keeps a keyed one,

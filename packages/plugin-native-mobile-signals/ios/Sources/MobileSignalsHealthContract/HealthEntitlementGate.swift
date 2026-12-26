@@ -1,5 +1,5 @@
 /**
- * Resolves the canonical native build marker that authorizes HealthKit calls.
+ * Resolves the native build marker that authorizes HealthKit calls.
  *
  * The app build writes this marker only when its signed configuration is
  * expected to include HealthKit. Disabled or malformed values fail closed so

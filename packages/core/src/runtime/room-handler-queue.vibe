@@ -638,7 +638,7 @@ export effect function awaitIdle(signals: readonly Deferred.Deferred<void>[]): v
 
 module edge {
   import { Effect } from "effect"
-  import { asLegacy, Foreign, foreign, runDetached, runDetachedSync } from "../edge.vibe"
+  import { toError, Foreign, foreign, runDetached, runDetachedSync } from "../edge.vibe"
   import type { ElizaError } from "../errors.vibe"
   import {
     acquireRoomLease,
@@ -672,7 +672,7 @@ module edge {
 
     /** @throws {RangeError} */
     constructor(options: RoomHandlerQueueOptions = {}) {
-      const limits = runDetachedSync(asLegacy(RangeError, roomQueueLimits(options)))
+      const limits = runDetachedSync(toError(RangeError, roomQueueLimits(options)))
       this.maxPendingPerRoom = limits.maxPendingPerRoom
       this.maxPendingTotal = limits.maxPendingTotal
       this.maxActiveRooms = limits.maxActiveRooms

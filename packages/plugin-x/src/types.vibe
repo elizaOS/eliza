@@ -486,10 +486,9 @@ export type RequestRetryPolicy =
 export const NO_REQUEST_RETRY: RequestRetryPolicy = { kind: "never" }
 export const RETRY_TRANSIENT_X_READ: RequestRetryPolicy = { kind: "transient-read" }
 
-export interface XParityEntry {
+export interface XCapabilityEntry {
   readonly area: string
-  readonly v3Source: string
-  readonly vibestackTarget: string
+  readonly target: string
   readonly specRef: string
-  readonly status: "migrated" | "optimized"
+  readonly status: "supported"
 }

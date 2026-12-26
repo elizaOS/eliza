@@ -1,6 +1,6 @@
 // spec/core/plugins.md, "Story: Load and roll back a plugin"; spec/core/plugins.md, "Duplicate callers share the registration outcome"; spec/core/plugins.md, "Cleanup removes only owned contributions"; spec/core/plugins.md, "Service start remains owned across rollback and unload"; spec/core/pluginServices.md, "Story: Withdraw plugin declarations without losing asynchronous instances"
 import { unregisterConnectorSourceMetadataOwner } from "./connectors.vibe"
-import { Foreign, asLegacy, foreign, foreignSync, runDetached } from "./edge.vibe"
+import { Foreign, toError, foreign, foreignSync, runDetached } from "./edge.vibe"
 import { normalizeConnectorAccountId } from "./runtime/connector-registration.vibe"
 import { roleRank } from "./runtime/context-gates.vibe"
 import type { ContextRegistry } from "./runtime/context-registry.vibe"
@@ -1296,7 +1296,7 @@ function installPluginOwnership(runtime: RuntimeWithPluginLifecycle): void {
     return shareUntilSettled(
       teardowns,
       pluginName,
-      asLegacy(Error, unloadOwnedPlugin(runtime, ownership)),
+      toError(Error, unloadOwnedPlugin(runtime, ownership)),
     )
   }
 

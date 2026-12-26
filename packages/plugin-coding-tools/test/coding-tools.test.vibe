@@ -2568,23 +2568,23 @@ it.effect('EDIT blocks secrets assembled across existing prefixes or multiple ed
 
       const existingKey = `${"AKIAIOSFODNN"}${"7EXAMPLE"}`
       const fileMarker = "synthetic non-key bytes"
-      const legacyBlock = `const k = "${existingKey}"\n-----BEGIN PRIVATE KEY-----\n${fileMarker}\n-----END PRIVATE KEY-----`
-      const original = `${legacyBlock}\nconst label = "old"\n`
-      const preexisting = joinFs(workspace, "legacy.ts")
+      const preexistingBlock = `const k = "${existingKey}"\n-----BEGIN PRIVATE KEY-----\n${fileMarker}\n-----END PRIVATE KEY-----`
+      const original = `${preexistingBlock}\nconst label = "old"\n`
+      const preexisting = joinFs(workspace, "existing.ts")
       try tryPromise(() => writeDiskFile(preexisting, original))
-      const readLegacy = try tryPromise(() => readAction.handler(env.runtime, message, undefined, { file_path: preexisting }))
+      const readPreexisting = try tryPromise(() => readAction.handler(env.runtime, message, undefined, { file_path: preexisting }))
       const unrelatedEdit = try tryPromise(() => editAction.handler(env.runtime, message, undefined, {
         file_path: preexisting,
         old_string: 'label = "old"',
         new_string: 'label = "new"',
       }))
-      const legacyUnchanged = try tryPromise(() => readDiskFile(preexisting))
+      const preexistingUnchanged = try tryPromise(() => readDiskFile(preexisting))
       const removed = try tryPromise(() => editAction.handler(env.runtime, message, undefined, {
         file_path: preexisting,
-        old_string: legacyBlock,
+        old_string: preexistingBlock,
         new_string: 'const k = "removed"',
       }))
-      const legacyAfter = try tryPromise(() => readDiskFile(preexisting))
+      const preexistingAfter = try tryPromise(() => readDiskFile(preexisting))
 
       try check(() => {
         assert.strictEqual(readRes.success, true)
@@ -2595,13 +2595,13 @@ it.effect('EDIT blocks secrets assembled across existing prefixes or multiple ed
         assert.strictEqual(splitEdit.success, false)
         assert.match(splitEdit.text ?? "", /refusing to .*secrets/)
         assert.strictEqual(splitAfter, 'export const a = "PLACEHOLDER_A"\nexport const b = "PLACEHOLDER_B"\n')
-        assert.strictEqual(readLegacy.success, true)
-        assert.notInclude(JSON.stringify(readLegacy), existingKey)
-        assert.notInclude(JSON.stringify(readLegacy), fileMarker)
+        assert.strictEqual(readPreexisting.success, true)
+        assert.notInclude(JSON.stringify(readPreexisting), existingKey)
+        assert.notInclude(JSON.stringify(readPreexisting), fileMarker)
         assert.strictEqual(unrelatedEdit.success, false)
-        assert.strictEqual(legacyUnchanged, original)
+        assert.strictEqual(preexistingUnchanged, original)
         assert.strictEqual(removed.success, true)
-        assert.strictEqual(legacyAfter, 'const k = "removed"\nconst label = "old"\n')
+        assert.strictEqual(preexistingAfter, 'const k = "removed"\nconst label = "old"\n')
         assert.strictEqual((removed.text ?? "").includes(existingKey), false)
         assert.strictEqual((removed.text ?? "").includes(fileMarker), false)
       })

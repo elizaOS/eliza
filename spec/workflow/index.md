@@ -11,7 +11,7 @@ remove it. Every run is bound to the exact version the owner reviewed.
 | Running | [Schedule occurrences](./schedule.md), [execution and wakeups](./execution.md), [budgets, compaction and routing](./budget.md), [approvals](./approvals.md), [run scope](./runScope.md) |
 | Hosted digests | [Offers and delivery](./hostedDigest.md) |
 | Notices | [Run notices](./notices.md) |
-| Updating | [Workflows saved by the earlier version](./earlierStore.md) |
+| Importing | [Imported workflow store](./importedStore.md) |
 | On the phone | [The Workflows screen](./screen/index.md): [its list](./screen/list.md), [a change asked once](./screen/request.md), [runs](./screen/runs.md), [approvals](./screen/approvals.md), [history and a run's sheet](./screen/sheet.md), [steps](./screen/steps.md), [schedules](./screen/schedule.md), [the builder](./screen/builder.md), [a generated draft](./screen/generate.md), [automations](./screen/automations.md), [the Clock handoff](./screen/clock.md) |
 
 The client and agent keep separate records. The [request archive](./intents.md)

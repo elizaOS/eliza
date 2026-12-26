@@ -31,8 +31,8 @@ it.effect("The native session record keeps history visit times and committed nor
   )
   assert.deepStrictEqual(timed, { history, tabs: [], cur: "", visitTimes: visited })
   const untimed = { ...timed, visitTimes: { "http://docs.example.test/guide": 0 } }
-  const withBlank = { ...timed, tabs: [{ id: "tab3", url: history[0], title: "News" }], cur: "", normalTabsV1: { members: [3, 7], chosen: 7, issued: 9 } }
-  const closed = { ...withBlank, normalTabsV1: { members: [3], chosen: 3, issued: 9 } }
+  const withBlank = { ...timed, tabs: [{ id: "tab3", url: history[0], title: "News" }], cur: "", normalTabs: { members: [3, 7], chosen: 7, issued: 9 } }
+  const closed = { ...withBlank, normalTabs: { members: [3], chosen: 3, issued: 9 } }
   const native = try tryPromise(() => nativeSessions([
     { ...timed, visitTimes: { ...visited, "http://docs.example.test/guide": 1.5, "https://elsewhere.example.test/": 9, "javascript:alert(1)": 7 } },
     untimed,
@@ -42,9 +42,9 @@ it.effect("The native session record keeps history visit times and committed nor
   ]))
   assert.deepStrictEqual(native, [timed, normalizeBrowsing(untimed), { ...normalizeBrowsing(untimed), visitTimes: { "http://docs.example.test/guide": 9_007_199_254_740_991 } }, withBlank, closed])
   const reopened = restoreNativeBrowsing(native[3], { visits: [] }, true)
-  assert.deepStrictEqual([reopened?.membership, reopened?.restored], [withBlank.normalTabsV1, withBlank.tabs])
+  assert.deepStrictEqual([reopened?.membership, reopened?.restored], [withBlank.normalTabs, withBlank.tabs])
   const invalid = [
-    { ...withBlank, normalTabsV1: { members: [3, 3], chosen: 3, issued: 3 } },
+    { ...withBlank, normalTabs: { members: [3, 3], chosen: 3, issued: 3 } },
     { ...withBlank, tabs: [{ ...withBlank.tabs[0], id: "tab9" }] },
     { ...withBlank, tabs: [{ ...withBlank.tabs[0], id: "tab03" }] },
   ]

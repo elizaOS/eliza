@@ -51,11 +51,11 @@ public class ReminderStoreRetentionTest {
   assertFalse(receipts(context,config).has("read-1"));
   assertEquals(ReminderStore.MAX_OPERATIONS,receipts(context,config).length());
 
-  // A legacy receipt without seq is retired before any sequenced one.
+  // A receipt without seq is retired before any sequenced one.
   String last="edit-"+ReminderStore.MAX_OPERATIONS;
   rewrite(context,config,null,last);
-  engine.operate("edit-legacy",HASH,edit(engine,0));
-  saved=receipts(context,config);assertFalse(saved.has(last));assertTrue(saved.has("edit-1"));assertTrue(saved.has("edit-legacy"));
+  engine.operate("edit-unsequenced",HASH,edit(engine,0));
+  saved=receipts(context,config);assertFalse(saved.has(last));assertTrue(saved.has("edit-1"));assertTrue(saved.has("edit-unsequenced"));
 
   // When every receipt is still uncertain the ledger refuses and nothing changes.
   rewrite(context,config,"effects-uncertain",null);String before=envelope(context,config).getString("envelope",null);

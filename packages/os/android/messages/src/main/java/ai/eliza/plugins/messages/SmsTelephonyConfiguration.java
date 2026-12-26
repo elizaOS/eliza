@@ -4,10 +4,9 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 
 /**
- * Host identity of the reviewed SMS core. Every string is migration-sensitive: in-flight sent and
- * delivery PendingIntents name the receiver, actions and data scheme, and an installed journal lives
- * in the configured slot with its retired-ID namespace. A host adopting this module keeps the values
- * it already shipped. No request can override them.
+ * Host identity of the reviewed SMS core. Keep these strings stable: in-flight sent and delivery
+ * PendingIntents name the receiver, actions and data scheme, and an installed journal lives in the
+ * configured slot with its retired-ID namespace. No request can override them.
  */
 public final class SmsTelephonyConfiguration {
  /** The AOSP telephony capability profile. Hosts decide it natively from facts an ordinary install cannot produce. */
@@ -19,7 +18,7 @@ public final class SmsTelephonyConfiguration {
  }
  public interface JournalStoreFactory { JournalStore open(Context context) throws Exception; }
 
- public final String journalSlot, legacyJournalFile, retiredNamespace, sentAction, deliveredAction, callbackScheme, operationExtra, indexExtra, imageFeature;
+ public final String journalSlot, fallbackJournalFile, retiredNamespace, sentAction, deliveredAction, callbackScheme, operationExtra, indexExtra, imageFeature;
  public final Class<? extends BroadcastReceiver> receiverClass;
  public final Admission admission;
  public final JournalStoreFactory store;
@@ -27,16 +26,16 @@ public final class SmsTelephonyConfiguration {
  public final String mmsFileAuthority;
 
  /**
-  * @param legacyJournalFile a plaintext journal in {@code noBackupFilesDir} written by an earlier host
-  *     release, migrated into the encrypted slot and then removed; null when there is none.
+  * @param fallbackJournalFile a plaintext journal in {@code noBackupFilesDir}, imported into the
+  *     encrypted slot and then removed; null when there is none.
   * @param imageFeature the system feature an AOSP image declares for this host, reported by
   *     {@code imageCapability}; it is a marker, never an alternative admission path.
   */
- public SmsTelephonyConfiguration(String journalSlot, String legacyJournalFile, String retiredNamespace, String sentAction, String deliveredAction,
+ public SmsTelephonyConfiguration(String journalSlot, String fallbackJournalFile, String retiredNamespace, String sentAction, String deliveredAction,
    String callbackScheme, String operationExtra, String indexExtra, String imageFeature, Class<? extends BroadcastReceiver> receiverClass,
    Admission admission, JournalStoreFactory store) {
   this.journalSlot = text(journalSlot, "[A-Za-z0-9][A-Za-z0-9:._-]{0,127}");
-  this.legacyJournalFile = legacyJournalFile == null ? null : text(legacyJournalFile, "[A-Za-z0-9][A-Za-z0-9._-]{0,127}");
+  this.fallbackJournalFile = fallbackJournalFile == null ? null : text(fallbackJournalFile, "[A-Za-z0-9][A-Za-z0-9._-]{0,127}");
   this.retiredNamespace = text(retiredNamespace, "[a-z0-9][a-z0-9._:-]{0,63}");
   this.sentAction = text(sentAction, "[A-Za-z0-9_.]{1,200}");
   this.deliveredAction = text(deliveredAction, "[A-Za-z0-9_.]{1,200}");
@@ -58,7 +57,7 @@ public final class SmsTelephonyConfiguration {
   return new SmsTelephonyConfiguration(this, text(mmsFileAuthority, "[A-Za-z0-9_.-]{1,200}"));
  }
  private SmsTelephonyConfiguration(SmsTelephonyConfiguration base, String mmsFileAuthority) {
-  journalSlot = base.journalSlot; legacyJournalFile = base.legacyJournalFile; retiredNamespace = base.retiredNamespace;
+  journalSlot = base.journalSlot; fallbackJournalFile = base.fallbackJournalFile; retiredNamespace = base.retiredNamespace;
   sentAction = base.sentAction; deliveredAction = base.deliveredAction; callbackScheme = base.callbackScheme;
   operationExtra = base.operationExtra; indexExtra = base.indexExtra; imageFeature = base.imageFeature;
   receiverClass = base.receiverClass; admission = base.admission; store = base.store;
@@ -69,5 +68,5 @@ public final class SmsTelephonyConfiguration {
   return value;
  }
  /** Identity of the installed journal: two configurations with the same key share one journal. */
- String journalKey() { return journalSlot + "\u0000" + retiredNamespace + "\u0000" + legacyJournalFile; }
+ String journalKey() { return journalSlot + "\u0000" + retiredNamespace + "\u0000" + fallbackJournalFile; }
 }

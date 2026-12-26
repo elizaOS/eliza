@@ -107,10 +107,11 @@ function screenOf(turn: DeviceTurn): Screen | undefined {
   const calendar = selectedSource(selected)
   const kind = selected?.kind ?? ""
   const view = viewOf(observed.view)
-  const otherCalendar = event === undefined && calendar === undefined && /^(?:calendar-|legacy-app-calendar-)/.test(kind)
+  const appSelected = kind === "calendar-event" && selected?.accountId === undefined && selected?.sourceRevision === undefined
+  const otherCalendar = event === undefined && calendar === undefined && !appSelected && /^calendar-/.test(kind)
   return {
     view, source: recordSource(view, observed.sensitive, event !== undefined || calendar !== undefined, otherCalendar),
-    appSelected: kind.startsWith("canonical-calendar"), event, calendar,
+    appSelected, event, calendar,
   }
 }
 

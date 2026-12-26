@@ -119,7 +119,7 @@ public abstract class SpeechStreamBridgePlugin extends Plugin {
   /** Told once when the cloud refused the session's credential itself, so the product can mark it rejected. */
   protected void credentialRefused(String environment, String credentialId, String reason) {}
 
-  /** Host-native retirement of the speech authority: a pending start is cancelled and the open session ends under the old key. */
+  /** Host-native retirement of the speech authority: a pending start is cancelled and the open session ends under the retired key. */
   protected final void retireSpeechAuthority() {
     final PluginCall waiting;
     final Session own;

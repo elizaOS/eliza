@@ -140,7 +140,7 @@ export function buildMocapLibrary(seed = 0x56455841): MocapLibrary {
     }
   }
   return {
-    meta: { generator: "elizaOS clean-room procedural mocap", license: "Apache-2.0", seed: `0x${seed.toString(16)}`, count: sequences.length },
+    meta: { generator: "elizaOS procedural mocap", license: "Apache-2.0", seed: `0x${seed.toString(16)}`, count: sequences.length },
     sequences,
   }
 }

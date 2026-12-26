@@ -15,7 +15,7 @@ import {
 } from "@elizaos/core"
 import {
   actionNoteSent, askedAgainAt, looksElsewhere, answerableLater, answeredAgain, callAdmission, callRunOf, cueDelivered, standsBy, cutOffReply, failedOpen, isTurnStep, maxPlanSteps, mayAnswer, nextMove, offered, openOutcomes, plannerOnlyCoaching, plansOn, resendWait, spokenFrom, terminatesOnTools, toolActivity, useHostIntent,
-  admitsPlannerWork, settleShown, shownOutcome, startShown, withdrawShown, type ShownStep, contextRestoreOf, heldAnswer, heldMove, loneObjectMove, maxRestoredHistoryBytes, nothingRan, offersContextRestore, plannerTemperature, terminalAnswerOf, toolDispatch, turnNarrowed, unavailableNotice, writtenMarkupOf, type CallFailure, type PlanStep, type QuoteSpan, type StepOutcome, type ToolSettlement,
+  admitsPlannerWork, settleShown, shownUnmarked, shownOutcome, startShown, withdrawShown, type ShownStep, contextRestoreOf, heldAnswer, heldMove, loneObjectMove, maxRestoredHistoryBytes, nothingRan, offersContextRestore, plannerTemperature, terminalAnswerOf, toolDispatch, turnNarrowed, unavailableNotice, writtenMarkupOf, type CallFailure, type PlanStep, type QuoteSpan, type StepOutcome, type ToolSettlement,
 } from "../../gen/agent__conversation__planning.ts"
 import { originAfterResend } from "../../gen/agent__conversation__turns.ts"
 import { actionIntent, asksForQuietActions, readTurnContext, unauthoredTurnAllowsCall } from "@elizaos/agent"
@@ -24,7 +24,7 @@ import { asksWhatIs, claimsWork } from "./claims.vibe"
 import { mayNeedEventOrPhoneCheck, type Ungrounded } from "./clock.vibe"
 import { codingContextTool, executeGetLiveContext, findDeviceOpType, GET_LIVE_CONTEXT_NAME, hasDeferredToolProfile, pathEMetaTools, plannerProfileOf, RUN_ACTION_NAME, TOOL_SEARCH_NAME, validateActionArguments, validateDeviceOperation } from "./planner-profile.vibe"
 import { executeToolSearchWithDecision, selectPlannerModel, type PreTurnDecisionResult } from "./decision-router.vibe"
-import { actionNameKey, asksSomething, composeReply, cueOf, declaredOf, draftOf, holdsHostText, hostObjects, shownUpTo, streamable, withCue, withoutOfferedCalls, withoutWrittenCalls, writtenCallFree, writtenCallOf } from "./reply-text.vibe"
+import { actionNameKey, asksSomething, composeReply, cueOf, declaredOf, draftOf, holdsHostText, hostObjects, shownUpTo, streamable, streamableField, withCue, withoutOfferedCalls, withoutWrittenCalls, writtenCallFree, writtenCallOf } from "./reply-text.vibe"
 import { estimateChatMessagesTokens, type RecordedExchange, type RecordedToolResult, unshownResult } from "./tool-record.vibe"
 
 module node {
@@ -311,6 +311,7 @@ export interface PlanInput {
   readonly system: string
   readonly messages: readonly ChatMessage[]
   readonly hostNotes: readonly string[]
+  readonly turnContext?: string
   readonly deferredHistory: { readonly rows: readonly HistorySource[]; readonly earlier: number }
   readonly cacheRoomId?: string
   readonly codeProviders?: ReadonlyMap<string, Provider>
@@ -1279,6 +1280,7 @@ function createStepStreamSink(
   holdPreview: boolean,
   restartFirst: boolean,
   stepProvisional: boolean,
+  replyTextField: string | undefined,
   state: { written: string; streamed: string; restarted: boolean; emittedUnheld: boolean },
 ): StreamChunkCallback | undefined {
   if (input.onStreamChunk === undefined && input.onReplyChunk === undefined) return undefined
@@ -1286,7 +1288,9 @@ function createStepStreamSink(
   return (chunk: string, messageId?: string, accumulated?: string) => {
     if (holdPreview) return
     state.written = accumulated ?? state.written + chunk
-    const visible = streamable(state.written)
+    const visible = replyTextField === undefined
+      ? streamable(state.written)
+      : streamableField(state.written.slice(0, shownUpTo(state.written, input.hostNotes)), replyTextField)
     const shown = visible.slice(0, shownUpTo(visible, input.hostNotes, state.streamed.length))
     if (shown.length <= state.streamed.length) return
     const fresh = shown.slice(state.streamed.length)
@@ -1296,7 +1300,7 @@ function createStepStreamSink(
       input.onReplyRestart?.(state.streamed)
       return
     }
-    streamUnheld ??= !stepProvisional && (toolsCount === 0 || declaredOf(state.written).declared === "DeclaredAnswer")
+    streamUnheld ??= shownUnmarked(!stepProvisional, replyTextField !== undefined, toolsCount > 0, declaredOf(state.written).declared)
     if (streamUnheld) state.emittedUnheld = true
     return input.onReplyChunk !== undefined
       ? input.onReplyChunk(fresh, !streamUnheld, messageId, state.streamed)
@@ -1316,6 +1320,7 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
   const catalog = { runtime, named: new Map(actions.map((action) => [action.name, action])) }
   const offeredNames = new Set(tools.map(({ name }) => actionNameKey(name)))
   const cacheOptions = agentCache(runtime, "planner", input.cacheRoomId)
+  const { replyTextField } = plannerProfileOf(runtime)
   let taken = 0
   let displayed = false
   let streamed = ""
@@ -1358,7 +1363,7 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
       input.canStreamUnheld, holdPreview, restartFirst, hasUnsatisfiedOwedReads, (input.codeProviders?.size ?? 0) > 0,
       steps, catalog.named, runtime.agentId,
     )
-    const stepStreamSink = createStepStreamSink(input, tools.length, holdPreview, restartFirst, stepProvisional, stepStream)
+    const stepStreamSink = createStepStreamSink(input, tools.length, holdPreview, restartFirst, stepProvisional, replyTextField, stepStream)
     let given: ReturnType<typeof answerOf>
     try {
       given = await ask({
@@ -1391,6 +1396,7 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
             ...(turnContext.browserPage === undefined ? [] : [JSON.stringify(turnContext.browserPage)]),
             ...(turnContext.reviewedEmail === undefined ? [] : [JSON.stringify(turnContext.reviewedEmail)]),
             ...(turnContext.screen === undefined ? [] : [JSON.stringify(turnContext.screen)]),
+            ...(input.turnContext === undefined ? [] : [input.turnContext]),
           ],
           host: hostObjects(input.hostNotes, results),
         }

@@ -2,7 +2,7 @@
 
 `StructuredFieldStreamExtractor` in `utils/streaming.ts` retains the complete line buffer, independent streamed and tracked field pointers, per-field raw and emitted content, validation status, start and done identities and stream revision. This model specifies all of them with [UTF-16 operations](./streamUnits.md); observers read field lengths, validation and missing, invalid or incomplete fields directly from these records.
 
-The line decoder is a pure boundary given exactly the extracted line. A header follows `STRUCTURED_TOP_LEVEL_FIELD_RE`, strips its bracket or brace suffix, and decodes the trimmed inline scalar with the source JSON and single-quote fallback; a continuation strips exactly two leading spaces or one tab. The decoder never changes or omits the extracted units. Its [contracts](./baseline/stream-decoder-contracts.json) and [source fixtures](./baseline/stream-decoder-fixtures.json) cover malformed headers, incomplete input and raw escape fallbacks.
+The line decoder is a pure boundary given exactly the extracted line. A header follows `STRUCTURED_TOP_LEVEL_FIELD_RE`, strips its bracket or brace suffix, and decodes the trimmed inline scalar with the source JSON and single-quote fallback; a continuation strips exactly two leading spaces or one tab. The decoder never changes or omits the extracted units. Core tests cover malformed headers, incomplete input and raw escape fallbacks.
 
 ## Story: Preserve complete field contents across arbitrary chunk boundaries
 

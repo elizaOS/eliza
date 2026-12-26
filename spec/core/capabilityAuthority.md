@@ -1,6 +1,6 @@
 # Provider capability dispatch authority
 
-The baseline is `elizaOS/eliza@72fed7e4069ecd35d61d886ab6eec5c02c137517`, `packages/core/src/types/provider-integrations.ts`. Policy and confirmation authority are consumed atomically against the exact request and current account snapshot. An authorized request is an immutable in-process object registered in a private WeakSet. Its symbol and serialized fields alone cannot recreate that identity. `TrustedAuthority` represents possession of the host-installed authority and is supplied independently of decoded event payloads. Opaque digest inputs are computed by the canonical hashing boundary. This machine owns their exact binding and consumption.
+The source is `packages/core/src/types/provider-integrations.vibe`. Policy and confirmation authority are consumed atomically against the exact request and current account snapshot. An authorized request is an immutable in-process object registered in a private WeakSet. Its symbol and serialized fields alone cannot recreate that identity. `TrustedAuthority` represents possession of the host-installed authority and is supplied independently of decoded event payloads. Opaque digest inputs are computed by the canonical hashing boundary. This machine owns their exact binding and consumption.
 
 ## Story: Dispatch only after current policy authority is consumed once
 

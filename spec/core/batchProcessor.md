@@ -1,6 +1,6 @@
 # Bounded-concurrency batch processing
 
-Every per-item attempt releases its permit before retry delay or exhaustion callback. Source [batch-queue.ts](https://github.com/elizaOS/eliza/blob/72fed7e4069ecd35d61d886ab6eec5c02c137517/packages/core/src/utils/batch-queue.ts). The configured retry budget and explicit per-item attempt override determine admission; payload fields named maxRetries have no special meaning.
+Every per-item attempt releases its permit before retry delay or exhaustion callback. Source: `packages/core/src/utils/batch-queue.vibe`. The configured retry budget and explicit per-item attempt override determine admission; payload fields named maxRetries have no special meaning.
 
 ## Story: Process every batch item with independent outcomes
 

@@ -431,7 +431,7 @@ public final class PermittedMediaCatalog implements AutoCloseable {
   }
   /**
    * {@code args} narrowed to this app's own rows. Scoped storage already hides other apps' media
-   * without a grant; the explicit filter keeps the {@code owned} answer true under legacy storage.
+   * without a grant; the explicit filter keeps the {@code owned} answer true under external storage.
    */
   private Bundle ownedOnly(Bundle args) {
     Bundle out = new Bundle(args);
