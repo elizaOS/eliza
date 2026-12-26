@@ -1,0 +1,95 @@
+// spec/core/models.md, "Admission checks the complete request without changing its source bytes"; spec/core/index.md, "Promise entry points translate asynchronous results without losing failures"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  LLM_MODE_WORDS,
+  MODEL_TYPE_WORDS,
+  TEXT_GENERATION_WORDS,
+  llmModeWord,
+  modelModalityWord,
+  modelTypeWord,
+  textGenerationModelWord,
+} from "../src/types/model-words.vibe"
+import { isTextGenerationModelType, ModelType } from "../src/types/model.vibe"
+import { modalityForModelType } from "../src/runtime/model-modality.vibe"
+
+describe("Model type, modality and LLM mode words", () => {
+  it("reads every shipped model word and modality through frozen tables", () => {
+    assert.equal(Object.isFrozen(MODEL_TYPE_WORDS), true)
+    assert.equal(Object.isFrozen(TEXT_GENERATION_WORDS), true)
+    assert.equal(Object.isFrozen(LLM_MODE_WORDS), true)
+    assert.deepEqual([...LLM_MODE_WORDS], ["DEFAULT", "SMALL", "LARGE"])
+    const shipped: readonly (readonly [string, string])[] = [
+      [ModelType.TEXT_NANO, "text"], [ModelType.TEXT_SMALL, "text"],
+      [ModelType.TEXT_MEDIUM, "text"], [ModelType.TEXT_LARGE, "text"],
+      [ModelType.TEXT_MEGA, "text"], [ModelType.RESPONSE_HANDLER, "text"],
+      [ModelType.ACTION_PLANNER, "text"],
+      [ModelType.TEXT_REASONING_SMALL, "text"],
+      [ModelType.TEXT_REASONING_LARGE, "text"],
+      [ModelType.TEXT_COMPLETION, "text"],
+      [ModelType.TEXT_EMBEDDING, "embedding"],
+      [ModelType.TEXT_EMBEDDING_BATCH, "embedding"],
+      [ModelType.PII_SCRUB, "pii_scrub"],
+      [ModelType.TEXT_TOKENIZER_ENCODE, "tokenizer"],
+      [ModelType.TEXT_TOKENIZER_DECODE, "tokenizer"],
+      [ModelType.IMAGE, "image"],
+      [ModelType.IMAGE_DESCRIPTION, "image_description"],
+      [ModelType.TRANSCRIPTION, "transcription"],
+      [ModelType.TEXT_TO_SPEECH, "speech"], [ModelType.AUDIO, "audio"],
+      [ModelType.VIDEO, "video"], [ModelType.RESEARCH, "research"],
+      [ModelType.DECISION, "decision"],
+    ]
+    assert.deepEqual([...MODEL_TYPE_WORDS], shipped.map(([word]) => word))
+    for (const [word, modality] of shipped) {
+      assert.equal(modelTypeWord(word), word)
+      assert.equal(modelModalityWord(word), modality)
+      assert.equal(modalityForModelType(word), modality)
+    }
+    for (const word of TEXT_GENERATION_WORDS) {
+      assert.equal(textGenerationModelWord(word), word)
+      assert.equal(isTextGenerationModelType(word), true)
+    }
+    for (const word of ["TEXT_EMBEDDING", "IMAGE", "DECISION", "TRANSCRIPTION"]) {
+      assert.isUndefined(textGenerationModelWord(word))
+      assert.equal(isTextGenerationModelType(word), false)
+    }
+    assert.equal(llmModeWord("DEFAULT"), "DEFAULT")
+    assert.equal(llmModeWord("SMALL"), "SMALL")
+    assert.equal(llmModeWord("LARGE"), "LARGE")
+  })
+
+  it("folds case and surrounding whitespace consistently, as the live readers partly did", () => {
+    for (const word of [" text_small ", "text_small", "Text_Small", "\tRESPONSE_HANDLER\n"]) {
+      assert.equal(modelTypeWord(word), word.trim().toUpperCase())
+      assert.equal(textGenerationModelWord(word), word.trim().toUpperCase())
+      assert.equal(isTextGenerationModelType(word), true)
+      assert.equal(modalityForModelType(word), "text")
+    }
+    assert.equal(modelTypeWord(" reasoning_small "), "REASONING_SMALL")
+    assert.equal(modalityForModelType(" text_embedding "), "embedding")
+    assert.equal(llmModeWord(" small "), "SMALL")
+    assert.equal(llmModeWord("Large"), "LARGE")
+    assert.equal(llmModeWord("default"), "DEFAULT")
+  })
+
+  it("reads unknown, respelled, invisible and non-string words as unknown", () => {
+    for (const word of [
+      "TEXT_REASONING_SMALL", "TEXT-SMALL", "TEXT SMALL", "SMALL", "NANO", "",
+      "__proto__", "constructor", "TEXT_SMALL\u200b", "\ufeffTEXT_SMALL",
+      "ＴＥＸＴ＿ＳＭＡＬＬ",
+    ]) {
+      assert.isUndefined(modelTypeWord(word))
+      assert.isUndefined(textGenerationModelWord(word))
+      assert.isUndefined(modelModalityWord(word))
+      assert.equal(isTextGenerationModelType(word), false)
+      assert.isUndefined(modalityForModelType(word))
+    }
+    for (const word of ["smol", " small x", "", "__proto__", "ｓｍａｌｌ", "small\u200b"]) {
+      assert.isUndefined(llmModeWord(word))
+    }
+    for (const value of [undefined, null, 42, true, ["TEXT_SMALL"], { toString: () => "TEXT_SMALL" }]) {
+      assert.isUndefined(modelTypeWord(value))
+      assert.isUndefined(llmModeWord(value))
+      assert.equal(isTextGenerationModelType(value), false)
+    }
+  })
+})

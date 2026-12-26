@@ -1,0 +1,131 @@
+// spec/core/models.md, "Admission checks the complete request without changing its source bytes"; spec/core/index.md, "Promise entry points translate asynchronous results without losing failures"
+
+export const MODEL_TYPE_WORDS: readonly string[] = Object.freeze([
+  "TEXT_NANO", "TEXT_SMALL", "TEXT_MEDIUM", "TEXT_LARGE", "TEXT_MEGA",
+  "RESPONSE_HANDLER", "ACTION_PLANNER", "REASONING_SMALL", "REASONING_LARGE",
+  "TEXT_COMPLETION", "TEXT_EMBEDDING", "TEXT_EMBEDDING_BATCH", "PII_SCRUB",
+  "TEXT_TOKENIZER_ENCODE", "TEXT_TOKENIZER_DECODE", "IMAGE",
+  "IMAGE_DESCRIPTION", "TRANSCRIPTION", "TEXT_TO_SPEECH", "AUDIO", "VIDEO",
+  "RESEARCH", "DECISION",
+])
+export const TEXT_GENERATION_WORDS: readonly string[] = Object.freeze([
+  "TEXT_NANO", "TEXT_SMALL", "TEXT_MEDIUM", "TEXT_LARGE", "TEXT_MEGA",
+  "RESPONSE_HANDLER", "ACTION_PLANNER", "REASONING_SMALL", "REASONING_LARGE",
+  "TEXT_COMPLETION",
+])
+export const LLM_MODE_WORDS: readonly string[] = Object.freeze(["DEFAULT", "SMALL", "LARGE"])
+
+export type ModelTypeWord =
+  | "TEXT_NANO" | "TEXT_SMALL" | "TEXT_MEDIUM" | "TEXT_LARGE" | "TEXT_MEGA"
+  | "RESPONSE_HANDLER" | "ACTION_PLANNER" | "REASONING_SMALL"
+  | "REASONING_LARGE" | "TEXT_COMPLETION" | "TEXT_EMBEDDING"
+  | "TEXT_EMBEDDING_BATCH" | "PII_SCRUB" | "TEXT_TOKENIZER_ENCODE"
+  | "TEXT_TOKENIZER_DECODE" | "IMAGE" | "IMAGE_DESCRIPTION" | "TRANSCRIPTION"
+  | "TEXT_TO_SPEECH" | "AUDIO" | "VIDEO" | "RESEARCH" | "DECISION"
+export type TextGenerationWord =
+  | "TEXT_NANO" | "TEXT_SMALL" | "TEXT_MEDIUM" | "TEXT_LARGE" | "TEXT_MEGA"
+  | "RESPONSE_HANDLER" | "ACTION_PLANNER" | "REASONING_SMALL"
+  | "REASONING_LARGE" | "TEXT_COMPLETION"
+export type ProcessingModality =
+  | "text" | "embedding" | "image" | "image_description" | "transcription"
+  | "speech" | "audio" | "video" | "pii_scrub" | "tokenizer" | "research"
+  | "decision"
+export type LlmModeWord = "DEFAULT" | "SMALL" | "LARGE"
+
+// Model-type and LLM-mode words are descriptive config words. The text
+// generation check already folded surrounding whitespace and case, and the
+// LLM_MODE setting already folded case, while the modality lookup read the
+// same model word exact-literal and the setting reader ignored padding, so
+// one spelling could be a text model with no modality, or a padded mode
+// silently read as DEFAULT. The shared reader folds case and surrounding
+// whitespace consistently, refuses invisible-carrying spellings instead of
+// cleaning them, and never coerces a non-string (an array or an object with
+// a toString used to read as a model type). Unknown words stay unknown.
+function folded(word: unknown): string | undefined {
+  if (typeof word !== "string") return undefined
+  if (/[\u200b-\u200d\u2060\ufeff]/.test(word)) return undefined
+  return word.trim().toUpperCase()
+}
+
+export function modelTypeWord(word: unknown): ModelTypeWord | undefined {
+  switch (folded(word)) {
+    case "TEXT_NANO": return "TEXT_NANO"
+    case "TEXT_SMALL": return "TEXT_SMALL"
+    case "TEXT_MEDIUM": return "TEXT_MEDIUM"
+    case "TEXT_LARGE": return "TEXT_LARGE"
+    case "TEXT_MEGA": return "TEXT_MEGA"
+    case "RESPONSE_HANDLER": return "RESPONSE_HANDLER"
+    case "ACTION_PLANNER": return "ACTION_PLANNER"
+    case "REASONING_SMALL": return "REASONING_SMALL"
+    case "REASONING_LARGE": return "REASONING_LARGE"
+    case "TEXT_COMPLETION": return "TEXT_COMPLETION"
+    case "TEXT_EMBEDDING": return "TEXT_EMBEDDING"
+    case "TEXT_EMBEDDING_BATCH": return "TEXT_EMBEDDING_BATCH"
+    case "PII_SCRUB": return "PII_SCRUB"
+    case "TEXT_TOKENIZER_ENCODE": return "TEXT_TOKENIZER_ENCODE"
+    case "TEXT_TOKENIZER_DECODE": return "TEXT_TOKENIZER_DECODE"
+    case "IMAGE": return "IMAGE"
+    case "IMAGE_DESCRIPTION": return "IMAGE_DESCRIPTION"
+    case "TRANSCRIPTION": return "TRANSCRIPTION"
+    case "TEXT_TO_SPEECH": return "TEXT_TO_SPEECH"
+    case "AUDIO": return "AUDIO"
+    case "VIDEO": return "VIDEO"
+    case "RESEARCH": return "RESEARCH"
+    case "DECISION": return "DECISION"
+    default: return undefined
+  }
+}
+
+export function textGenerationModelWord(word: unknown): TextGenerationWord | undefined {
+  switch (modelTypeWord(word)) {
+    case "TEXT_NANO": return "TEXT_NANO"
+    case "TEXT_SMALL": return "TEXT_SMALL"
+    case "TEXT_MEDIUM": return "TEXT_MEDIUM"
+    case "TEXT_LARGE": return "TEXT_LARGE"
+    case "TEXT_MEGA": return "TEXT_MEGA"
+    case "RESPONSE_HANDLER": return "RESPONSE_HANDLER"
+    case "ACTION_PLANNER": return "ACTION_PLANNER"
+    case "REASONING_SMALL": return "REASONING_SMALL"
+    case "REASONING_LARGE": return "REASONING_LARGE"
+    case "TEXT_COMPLETION": return "TEXT_COMPLETION"
+    default: return undefined
+  }
+}
+
+export function modelModalityWord(word: unknown): ProcessingModality | undefined {
+  switch (modelTypeWord(word)) {
+    case "TEXT_NANO":
+    case "TEXT_SMALL":
+    case "TEXT_MEDIUM":
+    case "TEXT_LARGE":
+    case "TEXT_MEGA":
+    case "RESPONSE_HANDLER":
+    case "ACTION_PLANNER":
+    case "REASONING_SMALL":
+    case "REASONING_LARGE":
+    case "TEXT_COMPLETION": return "text"
+    case "TEXT_EMBEDDING":
+    case "TEXT_EMBEDDING_BATCH": return "embedding"
+    case "PII_SCRUB": return "pii_scrub"
+    case "TEXT_TOKENIZER_ENCODE":
+    case "TEXT_TOKENIZER_DECODE": return "tokenizer"
+    case "IMAGE": return "image"
+    case "IMAGE_DESCRIPTION": return "image_description"
+    case "TRANSCRIPTION": return "transcription"
+    case "TEXT_TO_SPEECH": return "speech"
+    case "AUDIO": return "audio"
+    case "VIDEO": return "video"
+    case "RESEARCH": return "research"
+    case "DECISION": return "decision"
+    default: return undefined
+  }
+}
+
+export function llmModeWord(word: unknown): LlmModeWord | undefined {
+  switch (folded(word)) {
+    case "DEFAULT": return "DEFAULT"
+    case "SMALL": return "SMALL"
+    case "LARGE": return "LARGE"
+    default: return undefined
+  }
+}

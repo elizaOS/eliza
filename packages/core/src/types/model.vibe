@@ -5,6 +5,7 @@ import type { AgentContext } from "./contexts.vibe"
 import type { ContentValue, JsonValue } from "./primitives.vibe"
 import type { IAgentRuntime } from "./runtime.vibe"
 import type { JSONSchema } from "./schema.vibe"
+import { textGenerationModelWord } from "./model-words.vibe"
 
 export const MODEL_CANONICAL_CONTEXT: unique symbol = Symbol.for(
   "elizaos.modelCanonicalContext",
@@ -82,17 +83,10 @@ export const TEXT_GENERATION_MODEL_TYPES = [
   ModelType.TEXT_COMPLETION,
 ] as const satisfies readonly TextGenerationModelType[]
 
-const TEXT_GENERATION_MODEL_TYPE_SET: ReadonlySet<string> = new Set(
-  TEXT_GENERATION_MODEL_TYPES,
-)
-
 export function isTextGenerationModelType(
   modelType: unknown,
 ): modelType is TextGenerationModelType {
-  const normalized = String(modelType ?? "")
-    .trim()
-    .toUpperCase()
-  return TEXT_GENERATION_MODEL_TYPE_SET.has(normalized)
+  return textGenerationModelWord(modelType) !== undefined
 }
 
 export interface PromptSegment {
