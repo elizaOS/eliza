@@ -1,0 +1,11 @@
+// spec/imessage/context.md, "Setup status, pagination limits, and contact identifiers fail closed"
+import { assert, it } from "@effect/vitest"
+import { parseContactsOutput } from "../src/contacts.vibe"
+
+it("keeps the rest of a contact name after a tab in it", () => {
+  const contacts = parseContactsOutput(
+    "1\t+1 (555) 010-1234\tAda\tLovelace\n2\tAda@Example.com\tAda Example",
+  )
+  assert.strictEqual(contacts.get("+15550101234")?.name, "Ada\tLovelace")
+  assert.strictEqual(contacts.get("ada@example.com")?.name, "Ada Example")
+})

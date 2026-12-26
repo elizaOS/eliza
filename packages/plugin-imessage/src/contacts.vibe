@@ -237,7 +237,7 @@ export function parseContactsOutput(raw: string): ContactsMap {
   if (!raw.trim()) return map
   for (const line of raw.split("\n")) {
     const fields = line.trim().split("\t")
-    if (fields.length >= 3) addContactEntry(map, fields[1], fields[2])
+    if (fields.length >= 3) addContactEntry(map, fields[1], fields.slice(2).join("\t"))
   }
   return map
 }
