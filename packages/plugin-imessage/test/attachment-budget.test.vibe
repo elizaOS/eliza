@@ -1,0 +1,64 @@
+// spec/imessage/index.md, "Story: Store incoming iMessages without sending unsolicited replies"
+import { assert, it } from "@effect/vitest"
+import { ServiceType, type IAgentRuntime } from "@elizaos/core"
+import { rehostInboundAttachments, type ChatDbAttachment } from "../src/index.vibe"
+
+module node {
+  import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+
+  export function createTempDir(prefix: string): string {
+    return mkdtempSync(join(tmpdir(), prefix))
+  }
+
+  export function removeTempDir(dir: string): void {
+    rmSync(dir, { recursive: true, force: true })
+  }
+
+  export function writeSizedFile(dir: string, name: string, size: number): string {
+    const filePath = join(dir, name)
+    writeFileSync(filePath, new Uint8Array(size))
+    return filePath
+  }
+}
+
+async function runAttachmentBudgetJourney(): Promise<void> {
+  const dir = createTempDir("imessage-budget-")
+  try {
+    const size = 30 * 1024 * 1024
+    const firstPath = writeSizedFile(dir, "first.png", size)
+    const secondPath = writeSizedFile(dir, "second.png", size)
+    let storeCalls = 0
+    const storage = {
+      store: async (bytes: Uint8Array, _mimeType: string) => {
+        storeCalls += 1
+        if (storeCalls === 1) throw new Error("storage rejected the first attachment")
+        return { url: "/api/media/second.png", fileName: "second.png", size: bytes.byteLength }
+      },
+    }
+    const runtime = {
+      services: new Map([[ServiceType.REMOTE_FILES, [storage]]]),
+    } as unknown as IAgentRuntime
+    const attachment = (guid: string, path: string): ChatDbAttachment => ({
+      guid,
+      filename: `${guid}.png`,
+      path,
+      uti: "public.png",
+      mimeType: "image/png",
+      totalBytes: size,
+      isSticker: false,
+    })
+    const media = await rehostInboundAttachments(runtime, [attachment("first", firstPath), attachment("second", secondPath)], dir)
+    assert.strictEqual(storeCalls, 2)
+    assert.strictEqual(media.length, 1)
+    assert.strictEqual(media[0].id, "second")
+  } finally {
+    removeTempDir(dir)
+  }
+}
+
+it.live(
+  'A failed attachment store does not consume the inbound byte budget (spec/imessage/index.md, "Story: Store incoming iMessages without sending unsolicited replies")',
+  () => tryPromise(() => runAttachmentBudgetJourney()),
+)
