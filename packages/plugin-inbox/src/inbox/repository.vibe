@@ -304,12 +304,16 @@ export class InboxRepository {
     return true
   }
 
+  isClaimedForReply(id: string): boolean {
+    const entry = this.store.entries.get(id)
+    return entry !== undefined && this.store.claimedKeys.has(this.queueKey(entry))
+  }
+
   markResolved(id: string, opts?: { readonly draftResponse?: string; readonly autoReplied?: boolean }): boolean {
     const entry = this.store.entries.get(id)
     if (!entry) return false
     const key = this.queueKey(entry)
-    const stepped = Effect.runSync(this.store.session.step({ type: "archiveEntry", key })) ??
-      Effect.runSync(this.store.session.step({ type: "confirmReply", key }))
+    const stepped = Effect.runSync(this.store.session.step({ type: "archiveEntry", key }))
     if (stepped === undefined && !entry.resolved) return false
     this.store.claimedKeys.delete(key)
     const now = new Date().toISOString()
