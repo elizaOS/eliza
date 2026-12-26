@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { spokenForm } from "../src/screen/speech-text.vibe"
+
+describe("spokenForm approximately sign", () => {
+  it.effect("says an approximately sign in words", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(spokenForm("It is ≈5."), "It is approximately 5.")
+      assert.strictEqual(spokenForm("It is 5."), "It is 5.")
+    })
+  })
+})
