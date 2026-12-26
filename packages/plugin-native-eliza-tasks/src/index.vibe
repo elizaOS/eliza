@@ -77,9 +77,10 @@ export effect function currentTaskSchedule() {
 }
 
 export effect function scheduleTaskWake(
-  options?: ElizaTasksScheduleOptions,
+  requested?: ElizaTasksScheduleOptions,
   port: ElizaTasksPlugin = ElizaTasks,
 ) {
+  const options = requested === undefined ? undefined : structuredClone(requested)
   const nowMs = try Clock.currentTimeMillis
   const delaySeconds = options?.earliestBeginSec ?? 15 * 60
   const delayMs = Math.round(delaySeconds * 1000)

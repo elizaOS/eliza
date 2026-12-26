@@ -16,7 +16,7 @@ import {
 
 const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
 
-function makeFakeTasksPort(options: { scheduled?: boolean; processingScheduled?: boolean; cancelled?: boolean; cancelThrows?: boolean } = {}) {
+function makeFakeTasksPort(options: { scheduled?: boolean; processingScheduled?: boolean; cancelled?: boolean; cancelThrows?: boolean; onScheduleNext?: () => void } = {}) {
   let listener: ((event: ElizaTasksWakeEvent) => void) | undefined
   let removed = 0
   let cancelCalls = 0
@@ -24,6 +24,7 @@ function makeFakeTasksPort(options: { scheduled?: boolean; processingScheduled?:
     async scheduleNext(opts) {
       const scheduled = options.scheduled ?? true
       const processingScheduled = opts?.alsoProcessing === true ? (options.processingScheduled ?? scheduled) : undefined
+      options.onScheduleNext?.()
       return {
         scheduled,
         identifier: processingScheduled === false ? "ai.eliza.tasks.processing" : "ai.eliza.tasks.refresh",
@@ -201,6 +202,25 @@ it.effect('A failed or refused platform cancellation keeps both wake slots pendi
       retriedCancelled: true,
       afterRetryRefresh: 0,
       afterRetryProcessing: 0,
+    })
+  }
+})
+
+it.effect('A background wake is scheduled as called, however the options are edited while the device answers (spec/nativeElizaTasks/index.md, "Refresh and processing have separate pending slots")', effect () => {
+  const wakeOptions: { earliestBeginSec: number; alsoProcessing: boolean } = { earliestBeginSec: 15, alsoProcessing: true }
+  const { port } = makeFakeTasksPort({
+    onScheduleNext: () => {
+      Object.assign(wakeOptions, { alsoProcessing: false })
+    },
+  })
+  provide elizaTasksMachine() {
+    const scheduled = try scheduleTaskWake(wakeOptions, port)
+    try equal({
+      refreshPositive: scheduled.schedule.refreshAt > 0,
+      processingPositive: scheduled.schedule.processingAt > 0,
+    }, {
+      refreshPositive: true,
+      processingPositive: true,
     })
   }
 })
