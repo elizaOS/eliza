@@ -357,3 +357,31 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
     })
   })
 })
+
+describe("Active form selection (spec/form/index.md, \"Story: Guide a conversational form through agent actions, context, evaluation, and service\")", () => {
+  it.effect("The most recently started working form is the active one (spec/form/index.md, \"Story: Guide a conversational form through agent actions, context, evaluation, and service\")", () => effect {
+    const { runtime, formService } = formRuntime(() => 1_000)
+    try formService.registerDefinitionEffect({
+      formId: "intake",
+      ttlMs: 10_000,
+      controls: [{ name: "name", required: true }],
+    })
+    try formService.registerDefinitionEffect({
+      formId: "survey",
+      ttlMs: 10_000,
+      controls: [{ name: "q1", required: true }],
+    })
+    const ownerId = "00000000-0000-4000-8000-0000000000aa"
+    try formService.startSessionEffect({ ownerId, sessionId: "s-old" }, { formId: "intake" })
+    try formService.startSessionEffect({ ownerId, sessionId: "s-new" }, { formId: "survey" })
+    const active = try formService.getActiveSessionEffect(ownerId)
+    const context = try promise(() => formContextProvider.get(runtime, participantMessage(ownerId, "hello"), emptyState))
+    try formService.stashSessionEffect({ ownerId, sessionId: "s-new" })
+    const fallback = try formService.getActiveSessionEffect(ownerId)
+    try Effect.try(() => {
+      assert.strictEqual(active?.sessionId, "s-new")
+      assert.strictEqual(context.values?.activeSessionId, "s-new")
+      assert.strictEqual(fallback?.sessionId, "s-old")
+    })
+  })
+})
