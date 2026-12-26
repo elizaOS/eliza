@@ -952,7 +952,7 @@ it.effect('The owner\'s stated zone runs their clock, a trip overrides it only d
     try equal([atStart, afterStating, onTrip, zones()], [["America/New_York"], ["America/Los_Angeles"], ["Europe/Berlin"], ["America/Los_Angeles"]])
     const offset = try stateOwnerZone("+07:00")
     const badOffset = try stateOwnerZone("+07:60")
-    try equal([offset, badOffset.changed, try ownerCalendarZone(), normalizeClockTimeZone("-05:30"), normalizeClockTimeZone("+07:60")], [{ changed: true, zone: "+07:00" }, false, "+07:00", "-05:30", undefined])
+    try equal([offset, badOffset.changed, try ownerCalendarZone(), normalizeClockTimeZone("-05:30"), normalizeClockTimeZone("+07:60"), normalizeClockTimeZone("EST"), normalizeClockTimeZone("america/new_york"), normalizeClockTimeZone("GMT")], [{ changed: true, zone: "+07:00" }, false, "+07:00", "-05:30", undefined, "America/New_York", "America/New_York", "UTC"])
   }
 })
 
