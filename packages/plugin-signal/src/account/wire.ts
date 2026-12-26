@@ -83,6 +83,10 @@ export interface DecodedSignalContent {
     readonly timestamp?: number
     readonly body: string
     readonly attachments?: readonly DecodedSignalAttachment[]
+    readonly expireTimer?: number
+    readonly quote?: DecodedSignalQuote
+    readonly reaction?: DecodedSignalReaction
+    readonly deleteTargetTimestamp?: number
   }
   readonly receiptMessage?: {
     readonly type: number
@@ -480,6 +484,10 @@ function decodeSyncSent(bytes: Uint8Array): DecodedSignalContent["syncSentMessag
   let timestamp: number | undefined
   let body = ""
   let attachments: readonly DecodedSignalAttachment[] | undefined
+  let expireTimer: number | undefined
+  let quote: DecodedSignalQuote | undefined
+  let reaction: DecodedSignalReaction | undefined
+  let deleteTargetTimestamp: number | undefined
   for (const field of decodeFields(bytes)) {
     if (field.fieldNumber === 1) destinationE164 = stringOf(field)
     else if (field.fieldNumber === 2) timestamp = numberOf(field)
@@ -491,11 +499,15 @@ function decodeSyncSent(bytes: Uint8Array): DecodedSignalContent["syncSentMessag
           body = parsed.body
           groupId = parsed.groupId
           attachments = parsed.attachments
+          expireTimer = parsed.expireTimer
+          quote = parsed.quote
+          reaction = parsed.reaction
+          deleteTargetTimestamp = parsed.deleteTargetTimestamp
         }
       }
     } else if (field.fieldNumber === 7) destinationServiceId = stringOf(field)
   }
-  if (body === "" && (attachments === undefined || attachments.length === 0)) return undefined
+  if (body === "" && (attachments === undefined || attachments.length === 0) && reaction === undefined && deleteTargetTimestamp === undefined) return undefined
   return {
     ...(destinationServiceId === undefined ? {} : { destinationServiceId }),
     ...(destinationE164 === undefined ? {} : { destinationE164 }),
@@ -503,6 +515,10 @@ function decodeSyncSent(bytes: Uint8Array): DecodedSignalContent["syncSentMessag
     ...(timestamp === undefined ? {} : { timestamp }),
     body,
     ...(attachments === undefined ? {} : { attachments }),
+    ...(expireTimer === undefined ? {} : { expireTimer }),
+    ...(quote === undefined ? {} : { quote }),
+    ...(reaction === undefined ? {} : { reaction }),
+    ...(deleteTargetTimestamp === undefined ? {} : { deleteTargetTimestamp }),
   }
 }
 
