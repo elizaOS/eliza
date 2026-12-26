@@ -277,6 +277,10 @@ effect function getEntityMetadata(
   return asRecord(entity?.metadata)
 }
 
+function normalizeOwnerEntityId(entityId: string): string {
+  return validateUuid(entityId) ? entityId.toLowerCase() : entityId
+}
+
 effect function findWorldsForOwner(
   runtime: IAgentRuntime,
   entityId: string,
@@ -303,7 +307,8 @@ effect function findWorldsForOwner(
   for (const world of worlds) {
     const worldMetadata = world.metadata
     const worldMetadataOwnership = worldMetadata?.ownership
-    if (worldMetadataOwnership && worldMetadataOwnership.ownerId === entityId) {
+    if (worldMetadataOwnership && normalizeOwnerEntityId(worldMetadataOwnership.ownerId) ===
+        normalizeOwnerEntityId(entityId)) {
       ownerWorlds.push(world)
     }
   }
@@ -328,11 +333,11 @@ effect function getConfiguredOwnerEntityIds(
   const deduped = new Set<string>()
 
   if (configuredAdminEntityId) {
-    deduped.add(configuredAdminEntityId)
+    deduped.add(normalizeOwnerEntityId(configuredAdminEntityId))
   }
 
   for (const entityId of ownerContactEntityIds) {
-    deduped.add(entityId)
+    deduped.add(normalizeOwnerEntityId(entityId))
   }
 
   return [...deduped]
@@ -354,7 +359,8 @@ effect function resolveCanonicalOwnerId(
   if (configuredOwnerIds.length > 0) {
     return configuredOwnerIds[0] ?? null
   }
-  return validateUuid(metadata?.ownership?.ownerId)
+  const recordedOwnerId = validateUuid(metadata?.ownership?.ownerId)
+  return recordedOwnerId ? recordedOwnerId.toLowerCase() : null
 }
 
 export const resolveCanonicalOwnerIdOrThrow = thrown(resolveCanonicalOwnerId)
@@ -526,7 +532,7 @@ effect function resolveOwnershipRole(
     : try getEntityMetadata(runtime, entityId)
 
   for (const ownerId of ownerIds) {
-    if (ownerId === entityId) {
+    if (ownerId === normalizeOwnerEntityId(entityId)) {
       return "OWNER"
     }
   }
