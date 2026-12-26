@@ -1411,4 +1411,18 @@ final class DirectKeyAndCartesiaTests: XCTestCase {
 
         print("[LIVE_CEREBRAS_METRICS] model=\(activeModel) probeLatencyMs=\(probe.latencyMs) modelsCount=\(probe.models.count) homeLatencyMs=\(homeLatencyMs) timerLatencyMs=\(timerLatencyMs) homeCall=\(viewsCall?.name ?? "")(\(viewsCall?.argumentsJSON ?? "")) timerCall=\(timerCall?.name ?? "")(\(timerCall?.argumentsJSON ?? ""))")
     }
+
+
+    func testWrittenToolCallParsingSurvivesDuplicateOfferedToolNames() {
+        let tools = [
+            DirectLlmToolSpec(name: "VIEWS", parameters: ["type": "object", "properties": ["viewId": ["type": "string"]]]),
+            DirectLlmToolSpec(name: "VIEWS", parameters: ["type": "object", "properties": ["other": ["type": "string"]]]),
+        ]
+        let parsed = DirectLlmWire.extractWrittenToolCalls(
+            from: "<tool_call>{\"name\":\"VIEWS\",\"arguments\":{\"viewId\":\"home\"}}</tool_call>",
+            offeredTools: tools
+        )
+        XCTAssertEqual(parsed?.calls.count, 1)
+        XCTAssertEqual(parsed?.calls.first?.decodedArguments()["viewId"] as? String, "home")
+    }
 }

@@ -1100,8 +1100,10 @@ public enum DirectLlmWire {
             return nil
         }
 
+        // Duplicate offered names must not trap: keep the first spec for a name.
         let offeredByName: [String: DirectLlmToolSpec] = Dictionary(
-            uniqueKeysWithValues: offeredTools.map { ($0.name, $0) }
+            offeredTools.map { ($0.name, $0) },
+            uniquingKeysWith: { first, _ in first }
         )
         let matches = writtenBlockRegex.matches(in: text, range: fullRange)
         guard !matches.isEmpty else { return nil }
