@@ -247,12 +247,13 @@ const words = (value: string) => value.toLowerCase().normalize("NFKD").replace(/
 function kindMatches(kind: FilterKind, entry: StorageEntry): boolean {
   if (kind === "folder") return entry.directory
   if (entry.directory) return false
+  const mimeType = entry.mimeType.replace(/[\u200b\ufeff\u2060]/gu, "")
   switch (kind) {
-    case "image": return entry.mimeType.startsWith("image/")
-    case "video": return entry.mimeType.startsWith("video/")
-    case "audio": return entry.mimeType.startsWith("audio/")
-    case "pdf": return entry.mimeType === "application/pdf"
-    case "document": return DOCUMENT_MIME_TYPES.includes(entry.mimeType)
+    case "image": return mimeType.startsWith("image/")
+    case "video": return mimeType.startsWith("video/")
+    case "audio": return mimeType.startsWith("audio/")
+    case "pdf": return mimeType === "application/pdf"
+    case "document": return DOCUMENT_MIME_TYPES.includes(mimeType)
   }
 }
 

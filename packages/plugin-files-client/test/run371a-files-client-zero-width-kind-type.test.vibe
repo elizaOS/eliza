@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { filterMatches } from "../src/storage/model.vibe"
+
+describe("filterMatches zero-width kind type", () => {
+  it.effect("matches a file kind by the type its zero-width characters hide", effect () => {
+    const entry = { path: "photo.png", name: "photo.png", directory: false, mimeType: "im\u200bage/png", size: 1, modified: 1 }
+    const pdf = { path: "report.pdf", name: "report.pdf", directory: false, mimeType: "application/p\u200bdf", size: 1, modified: 1 }
+    try Effect.try(() => {
+      assert.strictEqual(filterMatches({ kind: "image" }, entry), true)
+      assert.strictEqual(filterMatches({ kind: "pdf" }, pdf), true)
+      assert.strictEqual(filterMatches({ kind: "video" }, entry), false)
+    })
+  })
+})
