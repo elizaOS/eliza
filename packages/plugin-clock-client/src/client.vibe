@@ -1,5 +1,6 @@
 // spec/clock/index.md, "Story: Move between Clock tabs and sheets"; spec/clock/alarms.md, "Story: Manage my alarms"; spec/clock/timers.md, "Story: Run multiple countdown timers"; spec/clock/world.md, "Story: Track times around the world"
 import { decodeSnapshot, type AlarmIntent, type ClockSnapshot, type TimerIntent, type WorldIntent } from "./wire.vibe"
+import { readClockIntentWords } from "./words.vibe"
 
 export const clockRoot = "/api/clock"
 
@@ -40,8 +41,8 @@ export function clockClient(transport: ClockTransport): ClockClient {
   }
   return {
     snapshot: () => call("GET", clockRoot),
-    alarm: (intent) => call("POST", `${clockRoot}/alarms`, intent),
-    timer: (intent) => call("POST", `${clockRoot}/timers`, intent),
-    world: (intent) => call("POST", `${clockRoot}/world`, intent),
+    alarm: (intent) => call("POST", `${clockRoot}/alarms`, readClockIntentWords(intent)),
+    timer: (intent) => call("POST", `${clockRoot}/timers`, readClockIntentWords(intent)),
+    world: (intent) => call("POST", `${clockRoot}/world`, readClockIntentWords(intent)),
   }
 }

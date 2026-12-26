@@ -1,0 +1,49 @@
+// spec/clock/alarms.md, "Story: Manage my alarms"; spec/clock/timers.md, "Story: Run multiple countdown timers"; spec/clock/world.md, "Story: Track times around the world"
+
+const clockWords: ReadonlyMap<string, string> = new Map([
+  ["create", "create"],
+  ["update", "update"],
+  ["toggle", "toggle"],
+  ["request_delete", "requestDelete"],
+  ["snooze", "snooze"],
+  ["dismiss", "dismiss"],
+  ["ack_missed", "ackMissed"],
+  ["undo_delete", "undoDelete"],
+  ["add_time", "addTime"],
+  ["start", "start"],
+  ["pause", "pause"],
+  ["resume", "resume"],
+  ["reset", "reset"],
+  ["remove", "remove"],
+  ["add_city", "addCity"],
+  ["remove_city", "removeCity"],
+  ["move_city", "moveCity"],
+  ["requestdelete", "requestDelete"],
+  ["ackmissed", "ackMissed"],
+  ["undodelete", "undoDelete"],
+  ["addtime", "addTime"],
+  ["addcity", "addCity"],
+  ["removecity", "removeCity"],
+  ["movecity", "moveCity"],
+])
+
+export function readClockWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return clockWords.get(folded) ?? value
+}
+
+export function readClockIntentWords<T>(value: T): T {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return value
+  const intent = value as Record<string, unknown>
+  if (typeof intent.type !== "string") return value
+  const type = readClockWord(intent.type)
+  return type === intent.type ? value : { ...intent, type } as T
+}
