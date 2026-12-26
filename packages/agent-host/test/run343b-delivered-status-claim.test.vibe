@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { sendClaimOf } from "../src/conversation/claims.vibe"
+
+it("A delivered claim is heard said as a status", () => {
+  assert.strictEqual(sendClaimOf("Text delivered."), "ClaimsDelivered")
+  assert.strictEqual(sendClaimOf("Your message delivered."), "ClaimsDelivered")
+  assert.strictEqual(sendClaimOf("Texts delivered."), "ClaimsDelivered")
+  assert.strictEqual(sendClaimOf("Messages delivered."), "ClaimsDelivered")
+  assert.strictEqual(sendClaimOf("The texts were not delivered."), "ClaimsNoSend")
+  assert.strictEqual(sendClaimOf("The text was not delivered."), "ClaimsNoSend")
+})
