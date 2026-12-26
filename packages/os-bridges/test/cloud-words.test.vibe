@@ -1,0 +1,99 @@
+// spec/os/signIn/cloudRequests.md, "A request is sent only to the deployment origin, admitted by the gate, with headers its route admits"; spec/os/signIn/cloudRequests.md, "A reply body up to 8 MiB returns inline, up to 64 MiB through a one-use cache grant, and a larger one is refused"
+import { assert, it } from "@effect/vitest"
+import {
+  CloudRefused, cloudClient, readCloudWord, type CloudPath,
+} from "../src/bridges/cloud.vibe"
+
+module android {
+  import { CapacitorException } from "@capacitor/core"
+  import type { ElizaCloudPlugin } from "../src/bridges/definitions/cloud.ts"
+
+  /** @throws {never} */
+  function rejection(code: string): Error {
+    return Object.assign(new CapacitorException(code), { code })
+  }
+
+  /** @throws {never} */
+  export function refusing(code: string): ElizaCloudPlugin {
+    return {
+      request: async () => { throw rejection(code) },
+      readGrant: async () => { throw rejection(code) },
+      cancel: async () => ({ cancelled: false }),
+      openExternal: async () => { throw rejection(code) },
+    }
+  }
+
+  /** @throws {never} */
+  export function granting(code: string): ElizaCloudPlugin {
+    return {
+      request: async () => ({ status: 200, grant: { id: "grant-1", size: 1, sha256: "a".repeat(64) } }),
+      readGrant: async () => { throw rejection(code) },
+      cancel: async () => ({ cancelled: false }),
+      openExternal: async () => { throw rejection(code) },
+    }
+  }
+}
+import { granting, refusing } from android
+
+effect function failure(call: () => Promise<unknown>) {
+  const { cause } = try flip(tryPromise(() => call()))
+  return cause
+}
+
+it.live('One reader for the words a cloud bridge refusal carries (spec/os/signIn/cloudRequests.md, "A request is sent only to the deployment origin, admitted by the gate, with headers its route admits")', () => effect {
+  for (const [written, word] of [
+    ["NO_ORIGIN", "no-origin"],
+    ["NotListed", "not-listed"],
+    ["bodyTooLarge", "body-too-large"],
+    ["HEADER_REFUSED", "header-refused"],
+    ["signInRequired", "sign-in-required"],
+    ["SIGN_IN_REQUIRED", "sign-in-required"],
+    ["sign in required", "sign-in-required"],
+    ["MAIL_LEASE_UPGRADE_REQUIRED", "mail-lease-upgrade-required"],
+    ["reauth required", "reauth-required"],
+    ["Reply-Too-Large", "reply-too-large"],
+    ["NETWORK", "network"],
+    ["notConfigured", "not-configured"],
+    ["unknown_environment", "unknown-environment"],
+    ["InvalidRequest", "invalid-request"],
+    ["GRANT_UNKNOWN", "grant-unknown"],
+    ["grantUnreadable", "grant-unreadable"],
+    ["link refused", "link-refused"],
+    ["NoBrowser", "no-browser"],
+    ["nameInUse", "name-in-use"],
+    ["CANCELLED", "cancelled"],
+    [" Network ", "network"],
+  ] as const) {
+    assert.strictEqual(readCloudWord(written), word, written)
+  }
+  for (const word of ["no-origin", "not-listed", "body-too-large", "header-refused", "sign-in-required", "mail-lease-upgrade-required", "reauth-required", "reply-too-large", "network", "not-configured", "unknown-environment", "invalid-request", "grant-unknown", "grant-unreadable", "link-refused", "no-browser", "name-in-use", "cancelled", "unavailable", "timeout", "error", ""]) {
+    assert.strictEqual(readCloudWord(word), word, word)
+  }
+  assert.strictEqual(readCloudWord(undefined), "")
+  assert.strictEqual(readCloudWord(503), "")
+  assert.strictEqual(readCloudWord(null), "")
+
+  const path = "/api/v1/eliza/google/calendar/feed" as CloudPath
+  for (const [written, word] of [
+    ["sign-in-required", "sign-in-required"],
+    ["SIGN_IN_REQUIRED", "sign-in-required"],
+    ["mailLeaseUpgradeRequired", "mail-lease-upgrade-required"],
+    ["NO_ORIGIN", "no-origin"],
+    ["body too large", "body-too-large"],
+    ["Network", "network"],
+    ["CANCELLED", "cancelled"],
+  ] as const) {
+    const refused = try failure(() => cloudClient(refusing(written)).request({ method: "GET", path }))
+    assert.instanceOf(refused, CloudRefused, written)
+    assert.deepStrictEqual([(refused as CloudRefused).method, (refused as CloudRefused).failure], ["request", word], written)
+  }
+  const opened = try failure(() => cloudClient(refusing("LINK_REFUSED")).openExternal({ url: "https://example.com" }))
+  assert.instanceOf(opened, CloudRefused)
+  assert.deepStrictEqual([(opened as CloudRefused).method, (opened as CloudRefused).failure], ["openExternal", "link-refused"])
+  const granted = try failure(() => cloudClient(granting("GRANT_UNREADABLE")).request({ method: "GET", path }))
+  assert.instanceOf(granted, CloudRefused)
+  assert.deepStrictEqual([(granted as CloudRefused).method, (granted as CloudRefused).failure], ["readGrant", "grant-unreadable"])
+  const unknown = try failure(() => cloudClient(refusing("SOME_OTHER_CODE")).request({ method: "GET", path }))
+  assert.isFalse(unknown instanceof CloudRefused)
+  assert.strictEqual((unknown as { code: string }).code, "SOME_OTHER_CODE")
+})

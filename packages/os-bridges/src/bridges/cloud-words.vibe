@@ -1,0 +1,35 @@
+// spec/os/signIn/cloudRequests.md, "A request is sent only to the deployment origin, admitted by the gate, with headers its route admits"; spec/os/signIn/cloudRequests.md, "A reply body up to 8 MiB returns inline, up to 64 MiB through a one-use cache grant, and a larger one is refused"
+
+const cloudWords: ReadonlyMap<string, string> = new Map([
+  ["no_origin", "no-origin"],
+  ["not_listed", "not-listed"],
+  ["body_too_large", "body-too-large"],
+  ["header_refused", "header-refused"],
+  ["sign_in_required", "sign-in-required"],
+  ["mail_lease_upgrade_required", "mail-lease-upgrade-required"],
+  ["reauth_required", "reauth-required"],
+  ["reply_too_large", "reply-too-large"],
+  ["network", "network"],
+  ["not_configured", "not-configured"],
+  ["unknown_environment", "unknown-environment"],
+  ["invalid_request", "invalid-request"],
+  ["grant_unknown", "grant-unknown"],
+  ["grant_unreadable", "grant-unreadable"],
+  ["link_refused", "link-refused"],
+  ["no_browser", "no-browser"],
+  ["name_in_use", "name-in-use"],
+  ["cancelled", "cancelled"],
+])
+
+export function readCloudWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return cloudWords.get(folded) ?? trimmed
+}
