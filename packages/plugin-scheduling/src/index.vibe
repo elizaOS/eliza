@@ -184,7 +184,7 @@ export function evaluateTrigger(spec: ScheduleTriggerSpec, nowMs: number): Trigg
     return { due, nextFireAtMs: next > 0 ? next : null }
   }
   if (spec.kind === "once") {
-    return { due, nextFireAtMs: (spec.lastFiredAt ?? 0) === 0 && spec.atMs > nowMs ? spec.atMs : null }
+    return { due, nextFireAtMs: (spec.lastFiredAt ?? 0) < spec.atMs && spec.atMs > nowMs ? spec.atMs : null }
   }
   if (spec.kind === "relative_to_anchor") {
     const target = spec.anchorTimeMs > 0 ? spec.anchorTimeMs + spec.offsetMs : null
