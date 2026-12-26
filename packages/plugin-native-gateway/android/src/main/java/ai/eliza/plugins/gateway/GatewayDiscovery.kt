@@ -18,7 +18,13 @@ object GatewayDiscovery {
      */
     fun buildDiscoveryResult(gateways: Collection<JSObject>, isDiscovering: Boolean): JSObject {
         val sorted = JSArray()
-        for (gateway in gateways.sortedBy { it.getString("name")?.lowercase() }) {
+        val order = compareBy<JSObject>(
+            { it.getString("name")?.lowercase() },
+            { it.getString("stableId") },
+            { it.getString("host") },
+            { it.optInt("port", 0) },
+        )
+        for (gateway in gateways.sortedWith(order)) {
             sorted.put(gateway)
         }
         return JSObject().apply {
