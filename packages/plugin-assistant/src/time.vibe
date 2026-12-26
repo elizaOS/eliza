@@ -105,9 +105,10 @@ module node {
   export function recordTimeText(instant: number, zone: string): string | undefined {
     try {
       const date = new Date(instant)
+      const localSecond = ((Math.floor((instant + offsetAt(instant, offsetFormatter(zone))) / 1000) % 60) + 60) % 60
       return new Intl.DateTimeFormat("en-US", {
         timeZone: zone, year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit",
-        ...(date.getUTCSeconds() !== 0 || date.getUTCMilliseconds() !== 0 ? { second: "2-digit" as const } : {}), timeZoneName: "short",
+        ...(localSecond !== 0 || date.getUTCMilliseconds() !== 0 ? { second: "2-digit" as const } : {}), timeZoneName: "short",
       }).format(date)
     } catch {
       return undefined
