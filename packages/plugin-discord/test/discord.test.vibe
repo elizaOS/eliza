@@ -595,6 +595,39 @@ describe("Route Discord messages and commands through the account that received 
     },
   )
 
+  it.effect('Refuses a whitespace-only Discord send with no attachments instead of reporting partial delivery (spec/discord/index.md, "Outbound payload limits enforce message length and attachment bounds")', () => effect {
+    const service = new DiscordService()
+    const sent: unknown[] = []
+    const fakeChannel = {
+      isSendable: () => true,
+      send: async (opts: unknown) => {
+        sent.push(opts)
+        return { id: "900000000000000001" }
+      },
+    }
+    const fakeClient = { channels: { fetch: async (_id: string) => fakeChannel } }
+    service.pool.set(service.getDefaultAccountId(), {
+      accountId: service.getDefaultAccountId(),
+      account: {} as never,
+      client: fakeClient as never,
+      settings: { textChunkLimit: 2000, maxLinesPerMessage: 17 } as never,
+      dynamicChannelIds: new Set(),
+      clientReadyPromise: null,
+      loginFailed: false,
+      connected: true,
+      epoch: 0,
+    } as never)
+    const blank = try promise(() => service.sendConnectorMessage({ channelId: "800000000000000001", text: " \n " }))
+    const padded = try promise(() => service.sendConnectorMessage({ channelId: "800000000000000001", text: " hello " }))
+    try Effect.try(() => {
+      assert.isFalse(blank.ok)
+      assert.strictEqual(blank.error, "Message requires text or attachments.")
+      assert.deepStrictEqual(blank.messageIds, [])
+      assert.isTrue(padded.ok)
+      assert.strictEqual(sent.length, 1)
+    })
+  })
+
   it.effect('Clips a thread name at 100 chars without splitting an astral character (spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair")', () => effect {
     const service = new DiscordService()
     let createdName = ""

@@ -292,8 +292,9 @@ export effect function connectDiscordAccount(runtime: IAgentRuntime, config: Dis
       }
     }
     const text = normalizeDiscordMessageText(content.text ?? "")
+    const hasText = text.trim() !== ""
     const attachments = content.attachments ?? []
-    if ((text === "" && attachments.length === 0) || attachments.length > MAX_ATTACHMENTS_PER_MESSAGE) {
+    if ((!hasText && attachments.length === 0) || attachments.length > MAX_ATTACHMENTS_PER_MESSAGE) {
       return {
         kind: "not_delivered",
         code: "DISCORD_INVALID_CONTENT",
@@ -303,7 +304,7 @@ export effect function connectDiscordAccount(runtime: IAgentRuntime, config: Dis
     const files = attachments.length === 0
       ? []
       : try tryPromise({
-          try: () => prepareDiscordOutboundAttachments(attachments, text !== ""),
+          try: () => prepareDiscordOutboundAttachments(attachments, hasText),
           catch: () => new DiscordRequestFailed({ stage: "media" }),
         })
     const channel = try tryPromise({
@@ -317,7 +318,7 @@ export effect function connectDiscordAccount(runtime: IAgentRuntime, config: Dis
         message: "The selected Discord channel does not accept messages.",
       }
     }
-    const parts = text === ""
+    const parts = !hasText
       ? [""]
       : try Effect.try({
           try: () => chunkDiscordText(text, { maxChars: MAX_MESSAGE_LENGTH }),
@@ -907,15 +908,16 @@ export class DiscordService extends Service {
       return { ok: false, messageIds: [], error: `Discord channel ${params.channelId} is not sendable.` }
     }
     const cleanText = normalizeDiscordMessageText(params.text)
+    const hasText = cleanText.trim() !== ""
     const attachments = params.attachments ?? []
-    if (cleanText === "" && attachments.length === 0) {
+    if (!hasText && attachments.length === 0) {
       return { ok: false, messageIds: [], error: "Message requires text or attachments." }
     }
     const files = attachments.length > 0
-      ? await prepareDiscordOutboundAttachments(attachments, cleanText !== "")
+      ? await prepareDiscordOutboundAttachments(attachments, hasText)
       : []
     const settings = this.getAccountSettings(params.accountId)
-    const parts = cleanText === "" ? [""] : chunkDiscordText(cleanText, { maxChars: settings.textChunkLimit, maxLines: settings.maxLinesPerMessage })
+    const parts = !hasText ? [""] : chunkDiscordText(cleanText, { maxChars: settings.textChunkLimit, maxLines: settings.maxLinesPerMessage })
     const messageIds: string[] = []
     for (const [idx, part] of parts.entries()) {
       const id = await runPromise(
