@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { validateLaneDependencyGraph } from "../src/routing.vibe"
+
+describe("validateLaneDependencyGraph duplicate ids", () => {
+  it.effect("plans no lane wave under an id two lanes share", effect () => {
+    const lane = (task: string) => ({ id: "lane-1", task, dependencies: [], scopePaths: [], branchName: "orch/lane-1", estimatedCostCents: 1 })
+    try Effect.try(() => {
+      assert.deepStrictEqual(validateLaneDependencyGraph([lane("a"), lane("b")]), { valid: false, error: "Duplicate lane id: lane-1" })
+      assert.deepStrictEqual(validateLaneDependencyGraph([lane("a")]), { valid: true })
+    })
+  })
+})
