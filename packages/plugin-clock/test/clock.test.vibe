@@ -332,6 +332,14 @@ journey(`Import alarms, timers and cities from a snapshot once, and keep what ch
   assert.deepStrictEqual(third.alarms.items.map((alarm) => alarm.id), [1, 3])
 })
 
+journey(`Import a Clock snapshot that carries a byte order mark (${stories.manage})`, async (dir) => {
+  const snapshotFile = keep(dir, "clock-import.json", `\uFEFF${JSON.stringify({ alarms: [{ hour: 7, minute: 30, label: "Gym" }], timers: [], world: [] })}`)
+  const agent = await startAgent(dir, snapshotFile)
+  const snapshot = await run(agent.phone.snapshot())
+  await agent.stop()
+  assert.deepStrictEqual(snapshot.alarms.items.map((alarm) => [alarm.hour, alarm.minute, alarm.label]), [[7, 30, "Gym"]])
+})
+
 journey(`Imported alarms schedule missing idle times and keep ringing, snoozed, and disabled behavior (${stories.manage}; ${stories.ring})`, async (dir) => {
   const saved = { daysMask: 0, sound: "radar", vibrate: true, enabled: true, snoozeMinutes: 10, phase: "idle", snoozeUntilMs: null, missed: false, revision: 1, updatedAtMs: morning }
   const ringStarted = morning - 2 * minute
