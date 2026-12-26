@@ -89,6 +89,20 @@ function stoppedWrite(dispatched: boolean): Refused {
   return { refused: text, ...toldOwner(text), continueChain: false, data: uncertain ? { failure: "in-doubt" } : { refusal: "cancelled" } }
 }
 
+function createdFileRefusal(
+  outcome: Refused,
+  created: { readonly id: string; readonly name: string } | undefined,
+): Refused {
+  if (created === undefined) return outcome
+  const note = ` The file was already created as "${sanitizeDriveLabel(created.name)}" [id ${created.id}]; check that file before trying again instead of creating another one.`
+  return {
+    ...outcome,
+    refused: outcome.refused + note,
+    ...(outcome.userFacingText ? { userFacingText: outcome.userFacingText + note } : {}),
+    data: { ...outcome.data, file: created },
+  }
+}
+
 export async function runWriteStep<A>(step: A!!, signal: AbortSignal | undefined): Promise<A | undefined> {
   if (signal?.aborted) return undefined
   const value = await runDetached(step, signal).catch((cause: unknown) =>
@@ -240,10 +254,12 @@ export const driveEditAction = defineAction(driveEdit, {
         details: { title: asked.title, ...(folderId ? { folderId } : {}) },
       })
       if (gate.kind === "stop") return gate.result
+      let createdFile: { readonly id: string; readonly name: string } | undefined
       const outcome = await gate.run(effect (client, scope, acknowledge) => {
         const created = try client.createFile({
           name: asked.title, mimeType: DRIVE_MIME_TYPES.doc, ...(folderId ? { parents: [folderId] } : {}),
         }, scope)
+        createdFile = created
         acknowledge()
         if (initialText !== undefined) {
           const doc = try client.getDoc(created.id, scope)
@@ -251,7 +267,7 @@ export const driveEditAction = defineAction(driveEdit, {
         }
         return created
       })
-      if ("refused" in outcome) return outcome
+      if ("refused" in outcome) return createdFileRefusal(outcome, createdFile)
       return { text: `Created Google Doc "${sanitizeDriveLabel(outcome.value.name)}" [id ${outcome.value.id}].`, data: { file: outcome.value }, filed: [] }
     },
 
@@ -265,10 +281,12 @@ export const driveEditAction = defineAction(driveEdit, {
         details: { title: asked.title, ...(folderId ? { folderId } : {}) },
       })
       if (gate.kind === "stop") return gate.result
+      let createdFile: { readonly id: string; readonly name: string } | undefined
       const outcome = await gate.run(effect (client, scope, acknowledge) => {
         const created = try client.createFile({
           name: asked.title, mimeType: DRIVE_MIME_TYPES.sheet, ...(folderId ? { parents: [folderId] } : {}),
         }, scope)
+        createdFile = created
         acknowledge()
         if (sheetTitles && sheetTitles.length > 0) {
           const requests = sheetTitles.filter((t) => t.trim() !== "").map((t) => buildSheetAddTab(t.trim()))
@@ -276,7 +294,7 @@ export const driveEditAction = defineAction(driveEdit, {
         }
         return created
       })
-      if ("refused" in outcome) return outcome
+      if ("refused" in outcome) return createdFileRefusal(outcome, createdFile)
       return { text: `Created Google Sheet "${sanitizeDriveLabel(outcome.value.name)}" [id ${outcome.value.id}].`, data: { file: outcome.value }, filed: [] }
     },
 
