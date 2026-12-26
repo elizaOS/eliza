@@ -28,6 +28,29 @@ export const DEFAULT_INBOX_TRIAGE_CONFIG: InboxTriageConfig = {
   retentionDays: 30,
 }
 
+function copyList(value: readonly string[]): readonly string[] {
+  return Array.isArray(value) ? [...value] : value
+}
+
+function copyConfig(config: InboxTriageConfig): InboxTriageConfig {
+  return {
+    ...config,
+    channels: copyList(config.channels),
+    prioritySenders: copyList(config.prioritySenders),
+    priorityChannels: copyList(config.priorityChannels),
+    autoReply: {
+      ...config.autoReply,
+      senderWhitelist: copyList(config.autoReply.senderWhitelist),
+      channelWhitelist: copyList(config.autoReply.channelWhitelist),
+    },
+    triageRules: {
+      alwaysUrgent: copyList(config.triageRules.alwaysUrgent),
+      alwaysIgnore: copyList(config.triageRules.alwaysIgnore),
+      alwaysNotify: copyList(config.triageRules.alwaysNotify),
+    },
+  }
+}
+
 function deepMergeConfig(
   defaults: InboxTriageConfig,
   overrides: Partial<InboxTriageConfig>,
@@ -56,11 +79,11 @@ export function loadInboxTriageConfig(
     try {
       const parsed = JSON.parse(raw) as Partial<InboxTriageConfig>
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        return deepMergeConfig(DEFAULT_INBOX_TRIAGE_CONFIG, parsed)
+        return copyConfig(deepMergeConfig(DEFAULT_INBOX_TRIAGE_CONFIG, parsed))
       }
     } catch {
-      return { ...DEFAULT_INBOX_TRIAGE_CONFIG }
+      return copyConfig(DEFAULT_INBOX_TRIAGE_CONFIG)
     }
   }
-  return { ...DEFAULT_INBOX_TRIAGE_CONFIG }
+  return copyConfig(DEFAULT_INBOX_TRIAGE_CONFIG)
 }
