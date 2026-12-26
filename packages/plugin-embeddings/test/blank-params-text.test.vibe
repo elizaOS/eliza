@@ -1,0 +1,50 @@
+// spec/embeddings/index.md, "Story: Embed every input in the configured vector space"; spec/embeddings/index.md, "An endpoint's API key leaves only as the bearer of that endpoint's request"
+import { assert, it } from "@effect/vitest"
+import { embeddingParamsId, embeddingParamsText } from "../src/embedding.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(embeddingParamsText("\u200b"), undefined)
+  assert.strictEqual(embeddingParamsText("\u2800"), undefined)
+  assert.strictEqual(embeddingParamsText("\uFFFC"), undefined)
+  assert.strictEqual(embeddingParamsText("\u{16FE4}"), undefined)
+  assert.strictEqual(embeddingParamsText("\u11A7"), undefined)
+  assert.strictEqual(embeddingParamsText("\u11FF"), undefined)
+  assert.strictEqual(embeddingParamsText("\u0301"), undefined)
+  assert.strictEqual(embeddingParamsText("\uFFFF"), undefined)
+  assert.strictEqual(embeddingParamsText("\uD800"), undefined)
+  assert.strictEqual(embeddingParamsText("\uE000"), undefined)
+  assert.strictEqual(embeddingParamsText("\u0378"), undefined)
+  assert.strictEqual(embeddingParamsText("e\u0301"), "e\u0301")
+  assert.strictEqual(embeddingParamsText("report\u200b"), "report")
+  assert.strictEqual(embeddingParamsText("Ana \u0301"), "Ana")
+})
+
+it("read no blank-rendering embedding params text as given", () => {
+  assert.strictEqual(embeddingParamsText("hello"), "hello")
+  assert.strictEqual(embeddingParamsText("\u200bhello"), "hello")
+  assert.strictEqual(embeddingParamsText("\u200b"), undefined)
+  assert.strictEqual(embeddingParamsText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(embeddingParamsId("hello"), "hello")
+  assert.strictEqual(embeddingParamsId("hel\u200blo"), undefined)
+})
+
+it("visible graphemes and s-ending text survive blank cleaning", () => {
+  assert.strictEqual(embeddingParamsText("status"), "status")
+  assert.strictEqual(embeddingParamsText("class"), "class")
+  assert.strictEqual(embeddingParamsId("status"), "status")
+  assert.strictEqual(embeddingParamsText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(embeddingParamsText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(embeddingParamsText("#\uFE0F\u20E3"), "#\uFE0F\u20E3")
+  assert.strictEqual(embeddingParamsText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(embeddingParamsText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(embeddingParamsText("hello \u{E0100}"), "hello")
+  assert.strictEqual(embeddingParamsText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(embeddingParamsText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(embeddingParamsText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(embeddingParamsText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(embeddingParamsText("\u180B"), undefined)
+  assert.strictEqual(embeddingParamsText("\u034F"), undefined)
+})
