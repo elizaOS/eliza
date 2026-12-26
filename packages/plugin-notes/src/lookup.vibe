@@ -43,11 +43,13 @@ function queryMatches(notes: readonly StickyNote[], value: string): Indexed[] {
   const target = normalizedLookup(value)
   if (target === "") return []
   const indexed = notes.map((note, index) => ({ index, note }))
+  const words = [...new Set(target.split(/[^\p{L}\p{N}]+/u).filter((word) => word !== ""))]
   const tiers = [
     indexed.filter(({ note }) => normalizedLookup(note.title) === target),
     indexed.filter(({ note }) => titleAppearsAsNamedPhrase(searchable(note), value)),
     indexed.filter(({ note }) => normalizedLookup(searchable(note)).includes(target)),
     indexed.filter(({ note }) => titleAppearsAsNamedPhrase(value, note.title)),
+    words.length < 2 ? [] : indexed.filter(({ note }) => words.every((word) => titleAppearsAsNamedPhrase(searchable(note), word))),
   ]
   return tiers.find((tier) => tier.length > 0) ?? []
 }
