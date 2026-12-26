@@ -1071,7 +1071,7 @@ export class FaultArmory {
       retryAfter: rule.retryAfter,
       ...(headers ? { headers } : {}),
       body: rule.body,
-      remaining: Math.max(0, remaining),
+      remaining: Number.isFinite(remaining) ? Math.floor(Math.max(0, remaining)) : 0,
       delayMs: rule.delayMs !== undefined && rule.delayMs > 0 ? rule.delayMs : undefined,
       stall: rule.stall,
       dropConnection: rule.dropConnection,
