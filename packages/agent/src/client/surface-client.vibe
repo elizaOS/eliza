@@ -28,7 +28,7 @@ export type SurfaceFailure = SurfaceTransport | SurfaceProtocol
 
 type Reply = { readonly result: unknown } | { readonly error: { readonly code: string; readonly message: string } }
 schema Connection { readonly connectionId: Schema.NonEmptyString }
-schema Command { readonly id: string; readonly sequence: Schema.Int; readonly effect: boolean; readonly expiresAt: Schema.Int; readonly input: Schema.Unknown }
+schema Command { readonly id: Schema.NonEmptyString; readonly sequence: Schema.Int; readonly effect: boolean; readonly expiresAt: Schema.Int; readonly input: Schema.Unknown }
 error HandlerRefused { cause: unknown }
 
 const Pulled = Schema.Struct({ command: Schema.NullOr(Command), cancellations: Schema.Array(Schema.String) })
@@ -103,7 +103,7 @@ effect function pullLoop(
     const command = pulled.command
     if (command === null) continue
     const now = try Clock.currentTimeMillis
-    if (command.sequence <= sequence || command.expiresAt > now + commandTimeoutMs || active.size >= maxPending) {
+    if (command.sequence <= sequence || command.expiresAt > now + commandTimeoutMs || active.size >= maxPending || active.has(command.id)) {
       throw new SurfaceProtocol({ reason: "Invalid or repeated surface command" })
     }
     sequence = command.sequence
