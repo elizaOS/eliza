@@ -12,6 +12,8 @@ type InboxRouteOperation = "reply" | "snooze" | "archive" | "approve"
 const TRIAGE_CLASSIFICATIONS = new Set<TriageClassification>(["ignore", "info", "notify", "needs_reply", "urgent"])
 const MAX_TRIAGE_ROUTE_MESSAGES = 200
 
+let routeMessageSeq = 0
+
 function parseInboundMessages(raw: unknown): readonly InboundMessage[] | null {
   if (!Array.isArray(raw) || raw.length > MAX_TRIAGE_ROUTE_MESSAGES) return null
   const out: InboundMessage[] = []
@@ -28,7 +30,7 @@ function parseInboundMessages(raw: unknown): readonly InboundMessage[] | null {
         : source
     const channelType = rec.channelType === "group" ? "group" : "dm"
     out.push({
-      id: typeof rec.id === "string" && rec.id.trim() !== "" ? rec.id.trim() : `route-${out.length + 1}`,
+      id: typeof rec.id === "string" && rec.id.trim() !== "" ? rec.id.trim() : `route-${++routeMessageSeq}`,
       source,
       senderName: typeof rec.senderName === "string" && rec.senderName.trim() !== "" ? rec.senderName.trim() : "Unknown",
       channelName,
