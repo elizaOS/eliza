@@ -1,0 +1,23 @@
+// spec/core/protocols.md, "A store holds only values of the version it declares"
+import { assert, it } from "@effect/vitest"
+import { readDurableConversationChatMarker } from "../src/conversation-chat-marker.vibe"
+
+it("a durable chat marker whose outcome is not JSON is no marker", () => {
+  const marker = {
+    version: 1,
+    scope: "room-1",
+    clientMessageId: "message-1",
+    fingerprint: "a".repeat(64),
+  }
+  assert.deepStrictEqual({
+    brokenOutcome: readDurableConversationChatMarker({ ...marker, outcomeJson: "{broken" }),
+    emptyRecovery: readDurableConversationChatMarker({ ...marker, replyRecoveryJson: "" }),
+    sound: readDurableConversationChatMarker({ ...marker, outcomeJson: '{"ok":true}' })?.outcomeJson,
+    bare: readDurableConversationChatMarker(marker)?.clientMessageId,
+  }, {
+    brokenOutcome: null,
+    emptyRecovery: null,
+    sound: '{"ok":true}',
+    bare: "message-1",
+  })
+})
