@@ -1,0 +1,21 @@
+import { assert, describe, it } from "@effect/vitest"
+import { TodoMutationRejected, TodoStore, createTodoItem, makeMemoryTodoStoreLayer, setTodoItemStatus } from "../src/index.vibe"
+
+describe("setTodoItemStatus fractional identifier", () => {
+  it.effect("mutates no to-do by a fraction of an identifier", effect () => {
+    provide makeMemoryTodoStoreLayer() {
+      try createTodoItem("owner-a", "k1", "Buy milk")
+      const refused = setTodoItemStatus("owner-a", "k2", "Buy milk", 1.5, "TodoCompleted", 1000) catch (error) =>
+        error instanceof TodoMutationRejected ? "refused" : "unexpected"
+      const store = try TodoStore
+      const refusedStep = store.mutate("owner-a", { type: "setTodoStatus", key: "k2", content: "Buy milk", todoId: 1.5, status: "TodoCompleted", at: 1000 } as never) catch (error) =>
+        error instanceof TodoMutationRejected ? "refused" : "unexpected"
+      const byContent = try setTodoItemStatus("owner-a", "k3", "Buy milk", 0, "TodoCompleted", 1000)
+      try Effect.try(() => {
+        assert.strictEqual(refused, "refused")
+        assert.strictEqual(refusedStep, "refused")
+        assert.strictEqual(byContent.todos[0]?.todoStatus, "TodoCompleted")
+      })
+    }
+  })
+})
