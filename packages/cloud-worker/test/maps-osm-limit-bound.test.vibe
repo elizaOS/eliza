@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedOsmMapsLimit } from "../src/providers/maps-osm.vibe"
+
+it("a NaN OSM search limit reads as the default instead of a NaN query field", () => {
+  assert.strictEqual(boundedOsmMapsLimit(Number.NaN), 10)
+  assert.strictEqual(boundedOsmMapsLimit(undefined), 10)
+  assert.strictEqual(boundedOsmMapsLimit(5), 5)
+  assert.strictEqual(String(boundedOsmMapsLimit(Number.NaN)), "10")
+})

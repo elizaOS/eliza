@@ -6,6 +6,10 @@ import type {
 } from "@elizaos/cloud"
 import type { MapsProvider, MapsReply, ProviderRefusal } from "./maps.vibe"
 
+export function boundedOsmMapsLimit(value: number | undefined): number {
+  return value === undefined || Number.isNaN(value) ? 10 : value
+}
+
 export type OsmSettings = Extract<typeof MapsSettings.Type, { readonly provider: "osm" }>
 
 type Candidate = Pick<MapsPlace, "id" | "name" | "coordinate" | "address" | "phone" | "website" | "openingHours">
@@ -261,7 +265,7 @@ export function osmMapsProvider(settings: OsmSettings): MapsProvider {
     const near = request.near
     const outcome = try call(nominatim("search", {
       q: request.query,
-      limit: String(request.limit ?? 10),
+      limit: String(boundedOsmMapsLimit(request.limit)),
       ...(addressesOnly ? { layer: "address" } : {}),
       ...(near === undefined ? {} : { viewbox: [near.longitude - 0.1, near.latitude + 0.1, near.longitude + 0.1, near.latitude - 0.1].join(",") }),
     }))
