@@ -38,4 +38,5 @@ export effect function freshRequestId(): string!! {
 
 export function canonicalUuid(value: unknown): value is string {
   return typeof value === "string" && uuid.test(value)
+    && value.toLowerCase() !== "00000000-0000-0000-0000-000000000000"
 }

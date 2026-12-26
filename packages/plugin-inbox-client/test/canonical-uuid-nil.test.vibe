@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { canonicalUuid } from "../src/mailbox/digest.vibe"
+
+it.effect("the nil uuid is not a canonical request identity", () =>
+  effect {
+    assert.strictEqual(canonicalUuid("00000000-0000-0000-0000-000000000000"), false)
+    assert.strictEqual(canonicalUuid("123e4567-e89b-12d3-a456-426614174000"), true)
+    assert.strictEqual(canonicalUuid("123E4567-E89B-12D3-A456-426614174000"), true)
+    assert.strictEqual(canonicalUuid("not-a-uuid"), false)
+    assert.strictEqual(canonicalUuid(undefined), false)
+  })
