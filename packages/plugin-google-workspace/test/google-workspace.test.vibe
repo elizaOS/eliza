@@ -71,7 +71,7 @@ module node {
             access_token: `ya29.access_${state.tokenCounter}`,
             refresh_token: grantType === "authorization_code" ? "1//refresh_token_1" : "1//refresh_token_2",
             expires_in: 3600,
-            scope: [
+            scope: params.get("code") === "omit-scope" ? undefined : [
               "https://www.googleapis.com/auth/gmail.modify",
               "https://www.googleapis.com/auth/calendar.events",
               "https://www.googleapis.com/auth/drive.file",
@@ -357,4 +357,33 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
         assert.strictEqual(badRes.status, 403)
       })
   }))
+  it.live('keeps the requested scopes when the token reply omits scope, exchanges a doubled callback once, and refuses an unusable connect without dropping the connection (spec/googleWorkspace/index.md, "An OAuth connection advances monotonically through connect, callback, refresh and revocation")', () => withLoopbackWorkspace(({ server, svc }) => effect {
+      const started = try tryPromise(() => svc.beginConnect(OWNER_ID, "work", { redirectUri: "http://127.0.0.1/cb", scopes: ["GmailRead", "DriveRead"] }))
+      const connected = try tryPromise(() => svc.completeConnect(OWNER_ID, "work", { state: started.state, code: "omit-scope", redirectUri: "http://127.0.0.1/cb" }))
+      try Effect.try(() => {
+        assert.strictEqual(connected.phase, "Connected")
+        assert.deepStrictEqual([...connected.scopes].sort(), ["DriveRead", "GmailRead"])
+      })
+      const invalidBegin = (tryPromise({
+        try: () => svc.beginConnect(OWNER_ID, "work", { redirectUri: "not-a-url", scopes: ["GmailRead"] }),
+        catch: () => "refused",
+      })) catch (tag) => tag
+      try Effect.try(() => {
+        assert.strictEqual(invalidBegin, "refused")
+        assert.strictEqual(svc.currentConnection(OWNER_ID, "work").phase, "Connected")
+        assert.strictEqual(svc.listConnectedAccounts(OWNER_ID).length, 1)
+      })
+      const restarted = try tryPromise(() => svc.beginConnect(OWNER_ID, "other", { redirectUri: "http://127.0.0.1/cb", scopes: ["GmailRead"] }))
+      const exchangesBefore = server.state.tokenCounter
+      const doubled = try tryPromise(() => Promise.allSettled([
+        svc.completeConnect(OWNER_ID, "other", { state: restarted.state, code: "auth-code-123", redirectUri: "http://127.0.0.1/cb" }),
+        svc.completeConnect(OWNER_ID, "other", { state: restarted.state, code: "auth-code-123", redirectUri: "http://127.0.0.1/cb" }),
+      ]))
+      try Effect.try(() => {
+        assert.deepStrictEqual(doubled.map((row) => row.status), ["fulfilled", "rejected"])
+        assert.strictEqual(server.state.tokenCounter, exchangesBefore + 1)
+        assert.strictEqual(svc.currentConnection(OWNER_ID, "other").phase, "Connected")
+      })
+  }))
+
 })

@@ -129,6 +129,8 @@ interface StoredAccountEntry {
   connection: WorkspaceConnection
   sealedAccess: SealedEnvelope | undefined
   sealedRefresh: SealedEnvelope | undefined
+  requestedScopes: GoogleScope[]
+  lifecycle: Promise<void>
 }
 
 export interface BeginOAuthResult {
@@ -198,7 +200,7 @@ export class GoogleWorkspaceService extends Service {
     const key = accountKey(ownerId, accountId)
     const found = this.entries.get(key)
     if (found !== undefined) return found
-    const created: StoredAccountEntry = { connection: initial, sealedAccess: undefined, sealedRefresh: undefined }
+    const created: StoredAccountEntry = { connection: initial, sealedAccess: undefined, sealedRefresh: undefined, requestedScopes: [], lifecycle: Promise.resolve() }
     this.entries.set(key, created)
     return created
   }
@@ -213,6 +215,12 @@ export class GoogleWorkspaceService extends Service {
         throw new WorkspaceConnectionRejected({ reason: `Google Workspace transition ${event.type} was refused.` })
       }
     })
+  }
+
+  private enqueueLifecycle<A>(entry: StoredAccountEntry, run: () => Promise<A>): Promise<A> {
+    const queued = entry.lifecycle.then(run, run)
+    entry.lifecycle = queued.then(() => undefined, () => undefined)
+    return queued
   }
 
   currentConnection(ownerId: string, accountId: string): WorkspaceConnection {
@@ -241,11 +249,24 @@ export class GoogleWorkspaceService extends Service {
     accountId: string,
     options: { readonly scopes: readonly GoogleScope[]; readonly redirectUri: string; readonly state?: string },
   ): Promise<BeginOAuthResult> {
+    return this.enqueueLifecycle(this.entryFor(ownerId, accountId), () => this.beginConnectInner(ownerId, accountId, options))
+  }
+
+  private async beginConnectInner(
+    ownerId: string,
+    accountId: string,
+    options: { readonly scopes: readonly GoogleScope[]; readonly redirectUri: string; readonly state?: string },
+  ): Promise<BeginOAuthResult> {
+    const redirect = URL.parse(options.redirectUri)
+    if (this.clientId() === "" || options.scopes.length === 0 || redirect === null || (redirect.protocol !== "http:" && redirect.protocol !== "https:")) {
+      throw new WorkspaceOAuthFailed({ stage: "config", detail: "Google Workspace connect needs a client id, scopes, and an absolute http(s) redirect URI." })
+    }
     const entry = this.entryFor(ownerId, accountId)
     const state = options.state !== undefined && options.state.trim() !== "" ? options.state.trim() : generateOAuthStateToken()
     const connection = await this.stepEntry(entry, { type: "beginConnect", ownerId, accountId, stateToken: state })
     entry.sealedAccess = undefined
     entry.sealedRefresh = undefined
+    entry.requestedScopes = [...new Set(options.scopes)]
     const authorize = new URL(this.endpoints.oauthAuthorizeUrl)
     authorize.searchParams.set("client_id", this.clientId())
     authorize.searchParams.set("redirect_uri", options.redirectUri)
@@ -258,6 +279,14 @@ export class GoogleWorkspaceService extends Service {
   }
 
   async completeConnect(
+    ownerId: string,
+    accountId: string,
+    options: { readonly state: string; readonly code: string; readonly redirectUri: string; readonly fallbackScopes?: readonly GoogleScope[] },
+  ): Promise<WorkspaceConnection> {
+    return this.enqueueLifecycle(this.entryFor(ownerId, accountId), () => this.completeConnectInner(ownerId, accountId, options))
+  }
+
+  private async completeConnectInner(
     ownerId: string,
     accountId: string,
     options: { readonly state: string; readonly code: string; readonly redirectUri: string; readonly fallbackScopes?: readonly GoogleScope[] },
@@ -294,7 +323,7 @@ export class GoogleWorkspaceService extends Service {
         throw new WorkspaceOAuthFailed({ stage: "exchange", detail: "OAuth token response failed schema validation." })
       }
     }, FetchHttpClient.layer))
-    const parsedScopes = exchanged.scope !== undefined ? parseGoogleScopes(exchanged.scope) : [...(options.fallbackScopes ?? [])]
+    const parsedScopes = exchanged.scope !== undefined ? parseGoogleScopes(exchanged.scope) : entry.requestedScopes.length > 0 ? [...entry.requestedScopes] : [...(options.fallbackScopes ?? [])]
     const nowSec = Math.floor(Date.now() / 1000)
     const expiresAt = nowSec + Math.max(1, Math.floor(exchanged.expires_in))
     const next = await this.stepEntry(entry, {
@@ -310,10 +339,15 @@ export class GoogleWorkspaceService extends Service {
     if (exchanged.refresh_token !== undefined) {
       entry.sealedRefresh = sealGoogleSecret(Redacted.make(exchanged.refresh_token), key)
     }
+    entry.requestedScopes = []
     return next
   }
 
   async refreshToken(ownerId: string, accountId: string): Promise<WorkspaceConnection> {
+    return this.enqueueLifecycle(this.entryFor(ownerId, accountId), () => this.refreshTokenInner(ownerId, accountId))
+  }
+
+  private async refreshTokenInner(ownerId: string, accountId: string): Promise<WorkspaceConnection> {
     const entry = this.entryFor(ownerId, accountId)
     if (entry.connection.phase !== "Connected" || entry.sealedRefresh === undefined) {
       throw new WorkspaceOAuthFailed({ stage: "refresh", detail: "No connected account or sealed refresh token available." })
@@ -353,16 +387,18 @@ export class GoogleWorkspaceService extends Service {
   }
 
   async revokeConnection(ownerId: string, accountId: string, options?: { readonly notifyProvider?: boolean }): Promise<WorkspaceConnection> {
+    return this.enqueueLifecycle(this.entryFor(ownerId, accountId), () => this.revokeConnectionInner(ownerId, accountId, options))
+  }
+
+  private async revokeConnectionInner(ownerId: string, accountId: string, options?: { readonly notifyProvider?: boolean }): Promise<WorkspaceConnection> {
     const entry = this.entryFor(ownerId, accountId)
     const key = this.sealKey()
-    const tokenToRevoke = entry.sealedRefresh !== undefined
-      ? unsealGoogleSecret(entry.sealedRefresh, key, parseToken)
-      : entry.sealedAccess !== undefined
-        ? unsealGoogleSecret(entry.sealedAccess, key, parseToken)
-        : undefined
+    const tokenToRevoke = (entry.sealedRefresh !== undefined ? unsealGoogleSecret(entry.sealedRefresh, key, parseToken) : undefined)
+      ?? (entry.sealedAccess !== undefined ? unsealGoogleSecret(entry.sealedAccess, key, parseToken) : undefined)
     const next = await this.stepEntry(entry, { type: "revokeConnection", ownerId, accountId })
     entry.sealedAccess = undefined
     entry.sealedRefresh = undefined
+    entry.requestedScopes = []
     if (options?.notifyProvider !== false && tokenToRevoke !== undefined) {
       const request = googleOAuthRevokeRequest(this.endpoints.oauthRevokeUrl, tokenToRevoke)
       await runPromise(Effect.provide(effect {
