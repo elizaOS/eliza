@@ -207,6 +207,20 @@ it.effect('Provider revision drift, user scope mismatch, missing owner review, o
     ownerReviewed: false,
   }, client) catch (error) => error instanceof MediaSelectionRefused ? error.operation : "unexpected"
 
+  const zeroEdge = readReviewedMedia({
+    id,
+    reviewed: reviewedFence,
+    observed: { ...reviewedFence },
+    edge: 0,
+  }, client) catch (error) => error instanceof MediaSelectionRefused ? error.operation : "unexpected"
+
+  const fractionalEdge = readReviewedMedia({
+    id,
+    reviewed: reviewedFence,
+    observed: { ...reviewedFence },
+    edge: 12.5,
+  }, client) catch (error) => error instanceof MediaSelectionRefused ? error.operation : "unexpected"
+
   const denied = createFakePhotosBridge({ scope: "denied", images: "denied", videos: "denied" })
   const deniedTrash = trashReviewedMedia({
     reviewed: reviewedFence,
@@ -220,6 +234,8 @@ it.effect('Provider revision drift, user scope mismatch, missing owner review, o
     unreviewedReplace,
     unreviewedDelete,
     deniedTrash,
+    zeroEdge,
+    fractionalEdge,
     calls,
     deniedCalls: denied.calls,
   }, {
@@ -228,6 +244,8 @@ it.effect('Provider revision drift, user scope mismatch, missing owner review, o
     unreviewedReplace: "ReplaceOriginal",
     unreviewedDelete: "PermanentlyDeleteMedia",
     deniedTrash: "TrashMedia",
+    zeroEdge: "ReadMediaBytes",
+    fractionalEdge: "ReadMediaBytes",
     calls: { readPermitted: 0, saveEdit: 0, setTrashed: 0, deletePermittedTrash: 0 },
     deniedCalls: { readPermitted: 0, saveEdit: 0, setTrashed: 0, deletePermittedTrash: 0 },
   })
