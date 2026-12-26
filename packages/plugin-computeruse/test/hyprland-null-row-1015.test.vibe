@@ -1,0 +1,17 @@
+// spec/computerUse/observation.md, "Story: Minimize vision tokens while keeping coordinates and history strictly bounded"
+import { assert, it } from "@effect/vitest"
+import { parseHyprlandClients } from "../src/scene.vibe"
+
+it("skips Hyprland client rows that are not objects", () => {
+  const nodes = parseHyprlandClients(JSON.stringify([
+    null,
+    "not a client",
+    { title: "Editor", at: [10, 20], size: [800, 600] },
+    { class: "term", at: ["bad", null], size: [null, 480] },
+  ]))
+  assert.strictEqual(nodes.length, 2)
+  assert.strictEqual(nodes[0]?.label, "Editor")
+  assert.deepStrictEqual(nodes[0]?.bbox, [10, 20, 800, 600])
+  assert.strictEqual(nodes[1]?.label, "term")
+  assert.deepStrictEqual(nodes[1]?.bbox, [0, 0, 0, 480])
+})
