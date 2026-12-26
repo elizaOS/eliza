@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { genNameText, genNameValue, taken } from "../../gen.ts"
+
+it("A taken name reads past its spelling", () => {
+  assert.strictEqual(genNameText(" cl\u2066ass "), "class")
+  assert.strictEqual(taken("cl\u2069ass"), true)
+  assert.strictEqual(taken("eval\u206a_witness"), true)
+  assert.strictEqual(taken("step\ufe0f"), true)
+  assert.strictEqual(taken("ordinary\u2066Name"), false)
+  assert.deepStrictEqual(
+    genNameValue({ name: "a\u2066", literal: " keep\u2066 ", nested: { kind: "con\u206ast", value: " y\\n" } }),
+    { name: "a", literal: " keep\u2066 ", nested: { kind: "const", value: " y\\n" } },
+  )
+})
