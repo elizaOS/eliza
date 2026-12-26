@@ -441,12 +441,14 @@ export function diffShapes(
     return { ok: issues.length === 0, issues };
   }
 
-  const expNode = isShapeNode(expected)
-    ? stripIgnoredFromNode(expected, ignore, stripVolatileKeys)
-    : extractShape(expected, options);
-  const actNode = isShapeNode(actual)
-    ? stripIgnoredFromNode(actual, ignore, stripVolatileKeys)
-    : extractShape(actual, options);
+  const toNode = (value: ResponseShape | ShapeNode | unknown): ShapeNode =>
+    isResponseShape(value)
+      ? stripIgnoredFromNode(value.body, ignore, stripVolatileKeys)
+      : isShapeNode(value)
+        ? stripIgnoredFromNode(value, ignore, stripVolatileKeys)
+        : extractShape(value, options);
+  const expNode = toNode(expected);
+  const actNode = toNode(actual);
   diffNodes(expNode, actNode, "$", issues, allowExtraKeys);
   return { ok: issues.length === 0, issues };
 }
