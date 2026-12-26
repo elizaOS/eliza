@@ -414,13 +414,18 @@ export function parseKeylessSearchResponse(rawText: string, contentType: string)
   for (const frame of frames) {
     if (typeof frame !== "object" || frame === null) continue
     const envelope = frame as {
-      error?: { message?: unknown }
+      error?: unknown
       result?: { isError?: unknown; content?: unknown }
     }
     if (envelope.error) {
+      const rpcMessage = typeof envelope.error === "string"
+        ? envelope.error
+        : typeof envelope.error === "object" && typeof (envelope.error as { message?: unknown }).message === "string"
+          ? (envelope.error as { message: string }).message
+          : ""
       return {
         kind: "error",
-        message: typeof envelope.error.message === "string" ? envelope.error.message : "Public web search returned JSON-RPC error",
+        message: rpcMessage.trim().length > 0 ? rpcMessage : "Public web search returned JSON-RPC error",
       }
     }
     const result = envelope.result
@@ -431,7 +436,7 @@ export function parseKeylessSearchResponse(rawText: string, contentType: string)
             .flatMap((item) => (typeof item === "object" && item !== null && typeof (item as { text?: unknown }).text === "string" ? [(item as { text: string }).text] : []))
             .join("\n")
         : ""
-      return { kind: "error", message: errText || "Public web search returned an error result" }
+      return { kind: "error", message: errText.trim().length > 0 ? errText : "Public web search returned an error result" }
     }
     if (Array.isArray(result.content)) {
       for (const item of result.content) {

@@ -1562,6 +1562,18 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
         parseKeylessSearchResponse(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [] } }), "application/json"),
         parseKeylessSearchResponse("data: [DONE]\n\n", "text/event-stream"),
       ]
+      const blankRpcErrParsed = parseKeylessSearchResponse(
+        JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: -32000, message: "   " } }),
+        "application/json",
+      )
+      const stringRpcErrParsed = parseKeylessSearchResponse(
+        JSON.stringify({ jsonrpc: "2.0", id: 1, error: "upstream exploded" }),
+        "application/json",
+      )
+      const blankResultErrParsed = parseKeylessSearchResponse(
+        JSON.stringify({ jsonrpc: "2.0", id: 1, result: { isError: true, content: [{ type: "text", text: "  " }, { type: "text", text: "" }] } }),
+        "application/json",
+      )
       const zeroHitParsed = parseKeylessSearchResponse(
         JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "{\"search_id\":\"s1\",\"results\":[]}" }] } }),
         "application/json",
@@ -1674,6 +1686,9 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
         assert.deepEqual(sseParsed, { kind: "ok", text: "alpha result" })
         assert.deepEqual(emptyParsed, { kind: "empty" })
         assert.equal(rpcErrParsed.kind, "error")
+        assert.deepEqual(blankRpcErrParsed, { kind: "error", message: "Public web search returned JSON-RPC error" })
+        assert.deepEqual(stringRpcErrParsed, { kind: "error", message: "upstream exploded" })
+        assert.deepEqual(blankResultErrParsed, { kind: "error", message: "Public web search returned an error result" })
         assert.deepEqual(malformedParsed.map((parsed) => parsed.kind), ["error", "error", "error", "error", "error"])
         assert.deepEqual(zeroHitParsed, { kind: "empty" })
         assert.equal(byteRead.success, true)
