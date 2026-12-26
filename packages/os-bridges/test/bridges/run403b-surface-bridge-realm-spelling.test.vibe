@@ -1,0 +1,20 @@
+import { assert, it } from "@effect/vitest"
+import { sameRealm, surfaceBridgeText, surfaceBridgeValue } from "../../src/bridges/surface.vibe"
+
+it("A surface notice reads past its spelling", () => {
+  assert.strictEqual(surfaceBridgeText(" Eliza\u2066SurfaceManager "), "ElizaSurfaceManager")
+  assert.strictEqual(surfaceBridgeText("iso\u2069lated"), "isolated")
+  assert.strictEqual(surfaceBridgeText("profile-\u206apurged"), "profile-purged")
+  assert.deepStrictEqual(surfaceBridgeValue({ owner: "a\ufe0f", note: " keep\u200cme\u2069 " }), { owner: "a", note: " keep\u200cme\u2069 " })
+  assert.throws(() => surfaceBridgeValue({ owner: "a", "own\u200ber": "b" }))
+  // Realm ids are issued canonically: a canonical realm hears a spelled
+  // notice, but a non-canonical realm never matches (no collision between
+  // issued realms differing only by invisible characters).
+  assert.strictEqual(sameRealm({ owner: "ab", session: "s1", epoch: 1 } as never, { owner: "a\u200bb", session: "s\u20661", epoch: 1 } as never), true)
+  assert.strictEqual(sameRealm({ owner: "ab", session: "s1", epoch: 1 } as never, { owner: "ac", session: "s1", epoch: 1 } as never), false)
+  assert.strictEqual(sameRealm({ owner: "ab", session: "s1", epoch: 1 } as never, { owner: "a\u200bb", session: "s1", epoch: 2 } as never), false)
+  assert.strictEqual(sameRealm({ owner: "a\u200bb", session: "s1", epoch: 1 } as never, { owner: "ab", session: "s1", epoch: 1 } as never), false)
+  let deep: Record<string, unknown> = { owner: "a" }
+  for (let i = 0; i < 150; i++) deep = { nested: deep }
+  assert.throws(() => surfaceBridgeValue(deep))
+})
