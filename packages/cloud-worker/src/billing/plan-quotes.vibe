@@ -2,7 +2,7 @@
 // spec/cloud/billing/subscriptionCommands.md, "A command starts only while its quote holds, the subscription is at the reviewed revision and no other command is live"
 import { canReview, parseState, recordScheduleReview, review, type Command } from "../../gen/cloud__billing__subscriptionCommands.effect.vibe"
 import { amountCentsOf } from "../../gen/cloud__billing__plans.effect.vibe"
-import { authenticate, type Caller } from "../http/request-auth.vibe"
+import { authenticate, recheckAccessIn, type Caller } from "../http/request-auth.vibe"
 import { refused } from "../http/refusal.vibe"
 import { Deployment } from "@elizaos/cloud"
 import { bindPlanChange, previewPlanChange, previewUndoRenewal, readScheduleToConfigure, verifySchedulePreview, StripePlanBinding, StripeScheduleBinding } from "../providers/stripe.vibe"
@@ -175,14 +175,11 @@ export effect function reviewPlanChange(authorization: string | undefined, reque
   }
   const command = request.kind !== "DowngradeCommand" ? previewed : recordScheduleReview(previewed,
     schedule === undefined ? { tag: "NoAttachedSchedule" } : { tag: "ExistingSchedule", scheduleId: schedule.scheduleId })
-  const fresh = try authenticate(authorization, "FreshSession")
-  if (fresh.kind !== "session" || fresh.sessionKey !== caller.sessionKey ||
-    fresh.organizationId !== caller.organizationId || fresh.userId !== caller.userId)
-    throw refused("AuthenticationRequired", "CredentialUnknown")
   const terms = command.quote
   try store.transaction(effect (tx: Tx) => {
     try tx.query("SELECT id FROM organizations WHERE id=$1 FOR UPDATE", [caller.organizationId])
     try tx.query("SELECT key FROM subscriptions WHERE key=$1 FOR UPDATE", [caller.organizationId])
+    try recheckAccessIn(tx, authorization, caller, "FreshSession")
     const current = try readSubscription(tx, caller.organizationId)
     if (current.revision !== command.expectedRevision || current.subscriptionId !== command.subscriptionId ||
       current.planKey !== terms.sourcePlanKey || current.periodStart !== terms.periodStart || current.periodEnd !== terms.periodEnd ||
