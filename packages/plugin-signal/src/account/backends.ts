@@ -17,6 +17,7 @@ import {
   type SignalSafetyNumber,
 } from "@elizaos/plugin-signal-client"
 import type { SignalAccountUpdate, SignalAuthResult, SignalUserApi } from "./api.vibe"
+import { isSignalServerCodeWord, readSignalErrorCodeWord, readSignalPhoneSharingWord } from "./signal-words.ts"
 import {
   CACHED_ATTACHMENT_TTL_MS,
   DEFAULT_TIMEOUT_MS,
@@ -165,8 +166,7 @@ function wsUrlOf(origin: string, path: string): string {
 
 function errorFromStatus(status: number, data: Record<string, unknown>, fallbackCode: string, fallbackMessage: string): SignalWireError {
   if (status === 401) return new SignalWireError(401, "UNAUTHORIZED", "Signal session expired or was revoked.")
-  const rawCode = readStr(data, "code")
-  const code = rawCode !== undefined && rawCode !== "" ? rawCode.toUpperCase() : fallbackCode
+  const code = readSignalErrorCodeWord(readStr(data, "code"), fallbackCode)
   const message = readStr(data, "message") ?? readStr(data, "error") ?? fallbackMessage
   return new SignalWireError(status, code, message)
 }
@@ -246,7 +246,7 @@ function makeHttpContext(origin: string, timeoutMs: number, storage: SignalBacke
     if (response.status === 401) {
       throw new SignalWireError(
         401,
-        readStr(data, "code") ?? "UNAUTHORIZED",
+        readSignalErrorCodeWord(readStr(data, "code"), "UNAUTHORIZED"),
         readStr(data, "message") ?? "Signal session expired or was revoked.",
       )
     }
@@ -256,7 +256,7 @@ function makeHttpContext(origin: string, timeoutMs: number, storage: SignalBacke
         { retryAfter: Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : 30 },
       )
     }
-    if (response.status === 409 && readStr(data, "code") === "mismatched_identity") {
+    if (response.status === 409 && isSignalServerCodeWord(readStr(data, "code"), "mismatched_identity")) {
       throw new SignalWireError(409, "SAFETY_NUMBER_CHANGED", "Safety number changed for this contact.")
     }
     return { status: response.status, data, retryAfter: Number.isFinite(retryAfter) ? retryAfter : 0 }
@@ -462,24 +462,24 @@ function registrationAndLinkMethods(ctx: HttpServiceCtx): Pick<
       const res = await request("POST", "/v1/verification/session", { number: normalized }, signal)
       const sessionId = readStr(res.data, "id") ?? randomUUID()
       state.sessionId = sessionId
-      if (res.status === 402 || readStr(res.data, "code") === "captcha_required") return { sessionId, needsCaptcha: true, resendAfterSeconds: 30 }
+      if (res.status === 402 || isSignalServerCodeWord(readStr(res.data, "code"), "captcha_required")) return { sessionId, needsCaptcha: true, resendAfterSeconds: 30 }
       if (res.status >= 400) throw errorFromStatus(res.status, res.data, "INVALID_PHONE", "Could not start phone verification.")
       const patch = await request("PATCH", `/v1/verification/session/${encodeURIComponent(sessionId)}`, { transport: transport === "Voice" ? "voice" : "sms" }, signal)
-      if (patch.status === 402 || readStr(patch.data, "code") === "captcha_required") return { sessionId, needsCaptcha: true, resendAfterSeconds: 30 }
+      if (patch.status === 402 || isSignalServerCodeWord(readStr(patch.data, "code"), "captcha_required")) return { sessionId, needsCaptcha: true, resendAfterSeconds: 30 }
       if (patch.status >= 400) throw errorFromStatus(patch.status, patch.data, "UNREACHABLE", "Could not send verification code.")
       return { sessionId, needsCaptcha: false, resendAfterSeconds: 30 }
     },
     async registerCaptcha(token, signal) {
       if (state.sessionId === undefined) throw new SignalWireError(409, "EXPIRED_CODE", "Verification session expired. Start again.")
       const res = await request("PATCH", `/v1/verification/session/${encodeURIComponent(state.sessionId)}`, { captcha: token, transport: "sms" }, signal)
-      if (res.status === 402 || readStr(res.data, "code") === "captcha_required") return { sessionId: state.sessionId, needsCaptcha: true, resendAfterSeconds: 30 }
+      if (res.status === 402 || isSignalServerCodeWord(readStr(res.data, "code"), "captcha_required")) return { sessionId: state.sessionId, needsCaptcha: true, resendAfterSeconds: 30 }
       if (res.status >= 400) throw errorFromStatus(res.status, res.data, "CAPTCHA_REQUIRED", "CAPTCHA verification failed.")
       return { sessionId: state.sessionId, needsCaptcha: false, resendAfterSeconds: 30 }
     },
     async registerResend(transport, signal) {
       if (state.sessionId === undefined) throw new SignalWireError(409, "EXPIRED_CODE", "Verification session expired. Start again.")
       const res = await request("PATCH", `/v1/verification/session/${encodeURIComponent(state.sessionId)}`, { transport: transport === "Voice" ? "voice" : "sms" }, signal)
-      if (res.status === 402 || readStr(res.data, "code") === "captcha_required") return { sessionId: state.sessionId, needsCaptcha: true, resendAfterSeconds: 30 }
+      if (res.status === 402 || isSignalServerCodeWord(readStr(res.data, "code"), "captcha_required")) return { sessionId: state.sessionId, needsCaptcha: true, resendAfterSeconds: 30 }
       if (res.status >= 400) throw errorFromStatus(res.status, res.data, "UNREACHABLE", "Could not resend verification code.")
       return { sessionId: state.sessionId, needsCaptcha: false, resendAfterSeconds: 30 }
     },
@@ -808,7 +808,7 @@ function migrationAndAccountSettingsMethods(ctx: HttpServiceCtx): Pick<
           linkPreviews: readBool(res.data, "linkPreviews") ?? state.privacy.linkPreviews,
           sealedSender: readBool(res.data, "sealedSender") ?? state.privacy.sealedSender,
           defaultDisappearingSeconds: asDisappearingTimer(readNum(res.data, "defaultDisappearingSeconds") ?? state.privacy.defaultDisappearingSeconds),
-          phoneNumberSharing: share === "everybody" || share === "contacts" || share === "nobody" ? share : state.privacy.phoneNumberSharing,
+          phoneNumberSharing: readSignalPhoneSharingWord(share, state.privacy.phoneNumberSharing),
         }
       }
       return { ...state.privacy }
