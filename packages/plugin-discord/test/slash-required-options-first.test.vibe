@@ -1,0 +1,28 @@
+// spec/discord/index.md, "A slash command is registered in the shape Discord accepts"
+import { assert, it } from "@effect/vitest"
+import { transformCommandToDiscordApi } from "../src/commands.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const mixed = transformCommandToDiscordApi({
+      name: "lookup",
+      description: "Look up",
+      options: [
+        { name: "query", description: "Query", type: "string" },
+        { name: "target", description: "Target", type: "string", required: true },
+        { name: "note", description: "Note", type: "string" },
+      ],
+      execute: async () => "",
+    })
+    assert.deepStrictEqual((mixed.options as readonly { readonly name: string }[]).map((opt) => opt.name), ["target", "query", "note"])
+    const many = transformCommandToDiscordApi({
+      name: "many",
+      description: "Many",
+      options: Array.from({ length: 30 }, (_, i) => ({ name: `opt${i}`, description: "Option", type: "string" as const, required: i === 29 })),
+      execute: async () => "",
+    })
+    const names = (many.options as readonly { readonly name: string }[]).map((opt) => opt.name)
+    assert.strictEqual(names.length, 25)
+    assert.strictEqual(names[0], "opt29")
+  })
+})
