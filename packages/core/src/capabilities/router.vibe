@@ -130,6 +130,18 @@ const FILE_LIST_DETAIL_KEYS = [
   "ignore",
 ] as const satisfies readonly (keyof FileListParams)[]
 
+// eslint-disable-next-line no-control-regex
+export function capRouterText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+
+
+function capabilityEnvironment(value: string): CapabilityEnvironment {
+  const cleaned = capRouterText(value)
+  return (["desktop", "node", "server", "browser", "mobile", "unknown"].includes(cleaned) ? cleaned : "unknown") as CapabilityEnvironment
+}
+
 export class UnavailableCapabilityRouter implements ElizaCapabilityRouter {
   readonly fs: FileCapability
   readonly pty: TerminalCapability
@@ -137,10 +149,12 @@ export class UnavailableCapabilityRouter implements ElizaCapabilityRouter {
   readonly model: LocalModelCapability
   readonly plugin: RemotePluginCapability
 
+  readonly environment: CapabilityEnvironment
   constructor(
-    readonly environment: CapabilityEnvironment = "unknown",
+    environment: CapabilityEnvironment = "unknown",
     private readonly reason = "Capability router is not available.",
   ) {
+    this.environment = capabilityEnvironment(environment)
     this.fs = {
       list: (params) =>
         this.unavailable(
@@ -329,7 +343,7 @@ export class RuntimeBrokerCapabilityRouter implements ElizaCapabilityRouter {
   private readonly invokeRuntime: RuntimeBrokerInvoke
 
   constructor(options: RuntimeBrokerCapabilityRouterOptions) {
-    this.environment = options.environment ?? "desktop"
+    this.environment = capabilityEnvironment(options.environment ?? "desktop")
     this.invokeRuntime = options.invokeRuntime
     const invoke: RuntimeBrokerInvoke = (method, params) => this.invokeRuntime(method, params)
     this.fs = {
