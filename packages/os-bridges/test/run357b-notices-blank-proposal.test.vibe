@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { validProposalId } from "../src/bridges/definitions/notices.ts"
+
+it("No approval proposal id that is only spaces is accepted", () => {
+  assert.isFalse(validProposalId("   "))
+  assert.isFalse(validProposalId(" proposal-1 "))
+  assert.isTrue(validProposalId("proposal-1"))
+})
