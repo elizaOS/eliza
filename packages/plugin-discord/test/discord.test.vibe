@@ -271,6 +271,11 @@ describe("Keep Discord replies useful as the conversation moves on (spec/discord
     let nested: Record<string, unknown> = { text: "leaf" }
     for (let i = 0; i < 60; i += 1) nested = { content: nested }
     const boundedText = normalizeDiscordMessageText(nested)
+    const sharedPart = { text: "repeat" }
+    const repeatedText = normalizeDiscordMessageText({ parts: [sharedPart, sharedPart] })
+    const cyclicPart: { text: string; content?: unknown } = { text: "loop" }
+    cyclicPart.content = cyclicPart
+    const cyclicText = normalizeDiscordMessageText(cyclicPart)
     const coalesced = formatCoalescedDiscordMessages("123456789012345678", [
       { id: "1001", authorName: "Alice", text: "first", attachments: [{ id: "att-1", url: "https://cdn.discordapp.com/a.png", title: "a.png", source: "discord" }] },
       { id: "1002", authorName: "Bob", text: "second", attachments: [{ id: "att-2", url: "https://cdn.discordapp.com/b.png", title: "b.png", source: "discord" }] },
@@ -286,6 +291,8 @@ describe("Keep Discord replies useful as the conversation moves on (spec/discord
       assert.strictEqual((tightCombined.match(/b/g) ?? []).length, 80)
       assert.isTrue(modeParts.length >= 2 && modeParts.every((p) => p.length <= 20))
       assert.strictEqual(boundedText, "")
+      assert.strictEqual(repeatedText, "repeat\nrepeat")
+      assert.strictEqual(cyclicText, "loop")
       assert.deepStrictEqual(coalesced?.meta.originalIds, ["1001", "1002"])
       assert.deepStrictEqual(coalesced?.meta.attachmentIds, ["att-1", "att-2"])
       assert.strictEqual(staleTag.content.text, "(catching up:) hello")
