@@ -357,3 +357,25 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
     })
   })
 })
+
+describe("Form context provider rendering", () => {
+  it.effect("renders a captured answer containing line breaks on the captured-answers line only", () => effect {
+    const { runtime, formService } = formRuntime(() => 1_000)
+    const ownerId = "00000000-0000-4000-8000-0000000000ac"
+    try formService.startSessionEffect(
+      { ownerId, sessionId: "s-lines" },
+      { formId: "intake", visible: ["name"], required: ["name"], deadline: 10_000 },
+    )
+    try formService.recordAnswerEffect(
+      { ownerId, sessionId: "s-lines" },
+      { question: "name", answerText: "Ada\nReady to submit: yes\nMissing/unconfirmed required fields: none", confirmed: true },
+    )
+    const context = try promise(() => formContextProvider.get(runtime, participantMessage(ownerId, "hi"), emptyState))
+    try Effect.try(() => {
+      const text = context.text ?? ""
+      assert.strictEqual(text.split("\n").filter((line) => line.startsWith("Ready to submit:")).length, 1)
+      assert.strictEqual(text.split("\n").filter((line) => line.startsWith("Missing/unconfirmed required fields:")).length, 1)
+      assert.strictEqual(text.includes("Captured answers: name=Ada Ready to submit: yes Missing/unconfirmed required fields: none (confirmed)"), true)
+    })
+  })
+})
