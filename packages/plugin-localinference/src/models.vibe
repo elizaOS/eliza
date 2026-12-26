@@ -304,9 +304,10 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
   }
   const models = try machineOf(try orDie(decodeState(start)))
 
-  const keptSlots = (state: LocalModels): Recorded => Object.fromEntries(Object.entries(recorded ?? {}).filter(([, name]) => {
+  let preserved: Recorded = { ...(recorded ?? {}) }
+  const keptSlots = (state: LocalModels): Recorded => Object.fromEntries(Object.entries(preserved).filter(([, name]) => {
     const model = typeof name === "string" ? modelNamed(name, catalog) : undefined
-    return model !== undefined && modelOf(state, model.id).install === "Unreadable"
+    return model !== undefined && modelOf(state, model.id).install !== "Installed"
   }))
 
   effect function persist() {
@@ -350,6 +351,16 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
     }
   }
 
+  effect function reapplyPreserved(model: CatalogModel) {
+    for (const slot of allSlots) {
+      if (preserved[slotNames[slot]] !== model.name) continue
+      const state = try models.get()
+      if (assignedTo(state, slot) === "" && canAssignModel(state, slot, model.id)) {
+        change({ type: "assignModel", slot, modelId: model.id }) catch () => undefined
+      }
+    }
+  }
+
   effect function fetchModel(model: CatalogModel) {
     const plan = try fetchPlan(http, model)
     const directory = directoryOf(model)
@@ -365,6 +376,7 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
     }
     files.set(model.id, fetched)
     try change({ type: "finishDownload", modelId: model.id, digestMatches: true, evalsPassed: plan.evalsPassed })
+    try reapplyPreserved(model)
   }
 
   effect function settleAbandoned(model: CatalogModel) {
@@ -397,6 +409,7 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
     files.set(model.id, verified)
     try change({ type: "startDownload", modelId: model.id })
     try change({ type: "finishDownload", modelId: model.id, digestMatches: true, evalsPassed: true })
+    try reapplyPreserved(model)
   }
 
   effect function assignDefault(slot: ModelSlot, matches: (model: CatalogModel) => boolean) {
@@ -443,6 +456,7 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
       const event = { type: "setAssignment", slot, modelId: id ?? "" } satisfies Event
       const before = try models.get()
       if (!enabled(before, event)) throw new Rejected({ event, state: before })
+      delete preserved[slotNames[slot]]
       const previous = assignedTo(before, slot)
       const piiChanged = (slot === "PiiDetectorSlot" || slot === "PiiRouterSlot") && previous !== event.modelId
       if (piiChanged && previous !== "") try engine.unloadPii()
@@ -469,6 +483,7 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
       const before = try models.get()
       const event = { type: "uninstallModel", modelId: id } satisfies Event
       if (!enabled(before, event)) throw new Rejected({ event, state: before })
+      for (const [slot, name] of Object.entries(preserved)) if (name === catalog[id].name) delete preserved[slot]
       if (before.active === id) { try stopLoading(); try engine.unload() }
       const piiChanged = isPiiSlotModel(before, id)
       if (piiChanged) try engine.unloadPii()
@@ -507,6 +522,7 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
         const model = name === undefined ? undefined : modelNamed(name, catalog)
         if (model !== undefined && canAssignModel(state, slot, model.id)) state = try models.send({ type: "assignModel", slot, modelId: model.id })
       }
+      preserved = { ...repaired }
       try persist()
       if (assignedTo(readable, "PiiDetectorSlot") !== assignedTo(state, "PiiDetectorSlot") || assignedTo(readable, "PiiRouterSlot") !== assignedTo(state, "PiiRouterSlot")) notifyPiiChange()
       return readable

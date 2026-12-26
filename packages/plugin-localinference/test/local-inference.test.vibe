@@ -232,6 +232,15 @@ it.effect('Download, verify, assign, activate and remove models, keeping the own
       ["installed", true, ["TEXT_SMALL", "TEXT_LARGE", "TEXT_TO_SPEECH", "TRANSCRIPTION"]], ["installed", true, ["TEXT_EMBEDDING"]], ["absent", false, []], ["absent", false, []],
     ])
 
+    try fs.remove(path.join(modelsDirectory, "bge-small-en-v1.5-f16.gguf"))
+    const absent = try openLocalModels(state, testCatalog)
+    assert.deepStrictEqual((try absent.view()).models[1].slots, [])
+    try absent.download("model2")
+    try settled(absent, "model2")
+    assert.include(try fs.readFileString(assignmentsFile), '"TEXT_EMBEDDING": "bge-small-en-v1.5"')
+    assert.deepStrictEqual((try absent.view()).models[1].slots, ["TEXT_EMBEDDING"])
+    try absent.close()
+
     try fs.writeFileString(assignmentsFile, "{ not json")
     const unreadable = try openLocalModels(state, testCatalog)
     assert.isFalse((try unreadable.view()).assignmentsReadable)
