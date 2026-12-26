@@ -7,6 +7,7 @@ import {
 } from "@elizaos/plugin-maps-client"
 import type { TravelMode } from "@elizaos/plugin-maps-client"
 import type { LocalRoute, RouteInput } from "@elizaos/agent-host"
+import { readMapsRelayWords } from "./relay-words.vibe"
 
 module node {
   /** @throws {never} */
@@ -172,7 +173,7 @@ export effect function mapsNavigationRelay(limits: RelayLimits = defaultLimits) 
   }
 
   effect function statusFor(operation: DeviceNavigationOperation, raw: unknown): MapsDeviceNavigationStatus!RelayRefused {
-    const status = try mapError(decodeStatus(raw), () => new RelayRefused({ reason: "Invalid navigation status" }))
+    const status = try mapError(decodeStatus(readMapsRelayWords(raw)), () => new RelayRefused({ reason: "Invalid navigation status" }))
     if (!statesFor[operation.kind].includes(status.state) || (status.route !== undefined && status.state !== "awaiting-confirmation")) {
       throw new RelayRefused({ reason: "Invalid navigation status" })
     }
@@ -180,7 +181,7 @@ export effect function mapsNavigationRelay(limits: RelayLimits = defaultLimits) 
   }
 
   effect function handle(key: string, input: unknown): RelayReply!RelayRefused {
-    const message = try mapError(decodeMessage(input), () => new RelayRefused({ reason: "Invalid navigation request" }))
+    const message = try mapError(decodeMessage(readMapsRelayWords(input)), () => new RelayRefused({ reason: "Invalid navigation request" }))
     const answer = try serialize(effect {
       const now = try Clock.currentTimeMillis
       try sweep(now)

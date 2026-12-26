@@ -1,0 +1,100 @@
+// spec/maps/relay.md, "A queued command waits for the phone's current offer and survives a new offer it never reached"; spec/maps/navigation.md, "A resident relay admits each command for execution at most once within its offer"
+import { assert, it } from "@effect/vitest"
+import { mapsNavigationRelay, mapsNavigationRoute } from "../src/relay.vibe"
+import { readMapsRelayWord, readMapsRelayWords } from "../src/relay-words.vibe"
+
+it.effect('One reader for the phase, state, mode, traffic and failure words a Maps relay message carries (spec/maps/relay.md, "A queued command waits for the phone\'s current offer and survives a new offer it never reached")', effect () => {
+  for (const [written, word] of [
+    ["OPEN", "open"],
+    ["Poll", "poll"],
+    ["RESULT", "result"],
+    ["Retire", "retire"],
+    ["SELECTED", "selected"],
+    ["Navigating", "navigating"],
+    ["STOPPED", "stopped"],
+    ["AWAITING_LOCATION", "awaiting-location"],
+    ["awaitingLocation", "awaiting-location"],
+    ["awaiting location", "awaiting-location"],
+    ["awaitinglocation", "awaiting-location"],
+    ["AwaitingConfirmation", "awaiting-confirmation"],
+    ["awaiting_confirmation", "awaiting-confirmation"],
+    ["DRIVE", "drive"],
+    ["Walk", "walk"],
+    ["BICYCLE", "bicycle"],
+    ["Transit", "transit"],
+    ["NONE", "none"],
+    ["Approximated", "approximated"],
+    ["LIVE", "live"],
+    ["maps_device_unavailable", "MAPS_DEVICE_UNAVAILABLE"],
+    ["mapsDeviceUnavailable", "MAPS_DEVICE_UNAVAILABLE"],
+    ["maps-device-unavailable", "MAPS_DEVICE_UNAVAILABLE"],
+    ["maps invalid input", "MAPS_INVALID_INPUT"],
+    ["mapsNotFound", "MAPS_NOT_FOUND"],
+    ["maps_unsupported_region", "MAPS_UNSUPPORTED_REGION"],
+    ["mapsAuthExpired", "MAPS_AUTH_EXPIRED"],
+    ["maps-not-entitled", "MAPS_NOT_ENTITLED"],
+    ["mapsProviderChanged", "MAPS_PROVIDER_CHANGED"],
+    ["maps_provider_rejected", "MAPS_PROVIDER_REJECTED"],
+    ["mapsRateLimited", "MAPS_RATE_LIMITED"],
+    ["maps budget exhausted", "MAPS_BUDGET_EXHAUSTED"],
+    ["mapsProviderUnavailable", "MAPS_PROVIDER_UNAVAILABLE"],
+    ["maps_provider_network", "MAPS_PROVIDER_NETWORK"],
+    ["mapsProviderTimeout", "MAPS_PROVIDER_TIMEOUT"],
+    ["maps-malformed-response", "MAPS_MALFORMED_RESPONSE"],
+  ] as const) assert.strictEqual(readMapsRelayWord(written), word)
+  for (const word of ["open", "poll", "result", "retire", "selected", "navigating", "stopped", "awaiting-location", "awaiting-confirmation", "drive", "walk", "bicycle", "transit", "none", "approximated", "live", "MAPS_DEVICE_UNAVAILABLE", "MAPS_INVALID_INPUT", "MAPS_NOT_FOUND", "MAPS_UNSUPPORTED_REGION", "MAPS_AUTH_EXPIRED", "MAPS_NOT_ENTITLED", "MAPS_PROVIDER_CHANGED", "MAPS_PROVIDER_REJECTED", "MAPS_RATE_LIMITED", "MAPS_BUDGET_EXHAUSTED", "MAPS_PROVIDER_UNAVAILABLE", "MAPS_PROVIDER_NETWORK", "MAPS_PROVIDER_TIMEOUT", "MAPS_MALFORMED_RESPONSE"])
+    assert.strictEqual(readMapsRelayWord(word), word)
+  assert.strictEqual(readMapsRelayWord("  Poll  "), "poll")
+  assert.strictEqual(readMapsRelayWord("  sideways  "), "sideways")
+  assert.strictEqual(readMapsRelayWord("paused"), "paused")
+  assert.strictEqual(readMapsRelayWord("__proto__"), "__proto__")
+  assert.strictEqual(readMapsRelayWord("constructor"), "constructor")
+  assert.strictEqual(readMapsRelayWord(""), "")
+  assert.strictEqual(readMapsRelayWord(undefined), undefined)
+
+  const nested = readMapsRelayWords({
+    phase: "RESULT",
+    conversationId: "11111111-2222-4333-8444-555555555555",
+    status: { state: "awaitingLocation", placeName: "STOPPED", travelMode: "WALK",
+      route: { durationSeconds: 720, distanceMeters: 4800, traffic: "LIVE" } },
+    failed: { code: "mapsDeviceUnavailable", message: "OPEN" },
+  }) as { phase: string; conversationId: string;
+    status: { state: string; placeName: string; travelMode: string; route: { traffic: string } };
+    failed: { code: string; message: string } }
+  assert.strictEqual(nested.phase, "result")
+  assert.strictEqual(nested.conversationId, "11111111-2222-4333-8444-555555555555")
+  assert.strictEqual(nested.status.state, "awaiting-location")
+  assert.strictEqual(nested.status.placeName, "STOPPED")
+  assert.strictEqual(nested.status.travelMode, "walk")
+  assert.strictEqual(nested.status.route.traffic, "live")
+  assert.strictEqual(nested.failed.code, "MAPS_DEVICE_UNAVAILABLE")
+  assert.strictEqual(nested.failed.message, "OPEN")
+  const proto = JSON.parse('{"phase":"OPEN","__proto__":{"polluted":true}}') as Record<string, unknown>
+  const readProto = readMapsRelayWords(proto) as Record<string, unknown>
+  assert.strictEqual(readProto.phase, "open")
+  assert.strictEqual(Object.getPrototypeOf(readProto), Object.prototype)
+  assert.strictEqual(({} as Record<string, unknown>).polluted, undefined)
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(readProto, "__proto__"), true)
+
+  const conversationId = "11111111-2222-4333-8444-555555555555"
+  const offerId = "aaaaaaaa-2222-4333-8444-555555555555"
+  const relay = try mapsNavigationRelay({ leaseMs: 1_000, commandMs: 3_000, liveMs: 2_000, idleMs: 30_000, pollMs: 20 })
+  const agent = relay.navigation("scope", conversationId, () => true)
+  try relay.handle("scope", { phase: "OPEN", conversationId, offerId })
+  const stopped = fork agent.stop()
+  try sleep("20 millis")
+  const delivered = try relay.handle("scope", { phase: "Poll", conversationId, offerId })
+  try relay.handle("scope", { phase: "RESULT", conversationId, offerId, id: delivered.request?.id ?? "",
+    status: { state: "STOPPED", travelMode: "Walk" } })
+  const settled = try join stopped
+  const unknownPhase = try Effect.flip(relay.handle("scope", { phase: "sideways", conversationId, offerId }))
+  const route = mapsNavigationRoute(relay)
+  const refused = try promise(async () => await route.handler({ parameters: new Map(), query: new Map(), headers: new Map(),
+    body: { phase: "sideways", conversationId, offerId }, signal: new AbortController().signal }))
+  try Effect.try(() => {
+    assert.strictEqual(delivered.request?.operation.kind, "stop")
+    assert.strictEqual(settled.state, "stopped")
+    assert.strictEqual(unknownPhase.reason, "Invalid navigation request")
+    assert.strictEqual(refused.status, 409)
+  })
+})

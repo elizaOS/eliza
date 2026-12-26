@@ -1,0 +1,76 @@
+// spec/maps/relay.md, "A queued command waits for the phone's current offer and survives a new offer it never reached"; spec/maps/navigation.md, "A resident relay admits each command for execution at most once within its offer"
+
+const relayWords: ReadonlyMap<string, string> = new Map([
+  ["open", "open"],
+  ["poll", "poll"],
+  ["result", "result"],
+  ["retire", "retire"],
+  ["selected", "selected"],
+  ["navigating", "navigating"],
+  ["stopped", "stopped"],
+  ["awaiting_location", "awaiting-location"],
+  ["awaitinglocation", "awaiting-location"],
+  ["awaiting_confirmation", "awaiting-confirmation"],
+  ["awaitingconfirmation", "awaiting-confirmation"],
+  ["drive", "drive"],
+  ["walk", "walk"],
+  ["bicycle", "bicycle"],
+  ["transit", "transit"],
+  ["none", "none"],
+  ["approximated", "approximated"],
+  ["live", "live"],
+  ["maps_device_unavailable", "MAPS_DEVICE_UNAVAILABLE"],
+  ["mapsdeviceunavailable", "MAPS_DEVICE_UNAVAILABLE"],
+  ["maps_invalid_input", "MAPS_INVALID_INPUT"],
+  ["mapsinvalidinput", "MAPS_INVALID_INPUT"],
+  ["maps_not_found", "MAPS_NOT_FOUND"],
+  ["mapsnotfound", "MAPS_NOT_FOUND"],
+  ["maps_unsupported_region", "MAPS_UNSUPPORTED_REGION"],
+  ["mapsunsupportedregion", "MAPS_UNSUPPORTED_REGION"],
+  ["maps_auth_expired", "MAPS_AUTH_EXPIRED"],
+  ["mapsauthexpired", "MAPS_AUTH_EXPIRED"],
+  ["maps_not_entitled", "MAPS_NOT_ENTITLED"],
+  ["mapsnotentitled", "MAPS_NOT_ENTITLED"],
+  ["maps_provider_changed", "MAPS_PROVIDER_CHANGED"],
+  ["mapsproviderchanged", "MAPS_PROVIDER_CHANGED"],
+  ["maps_provider_rejected", "MAPS_PROVIDER_REJECTED"],
+  ["mapsproviderrejected", "MAPS_PROVIDER_REJECTED"],
+  ["maps_rate_limited", "MAPS_RATE_LIMITED"],
+  ["mapsratelimited", "MAPS_RATE_LIMITED"],
+  ["maps_budget_exhausted", "MAPS_BUDGET_EXHAUSTED"],
+  ["mapsbudgetexhausted", "MAPS_BUDGET_EXHAUSTED"],
+  ["maps_provider_unavailable", "MAPS_PROVIDER_UNAVAILABLE"],
+  ["mapsproviderunavailable", "MAPS_PROVIDER_UNAVAILABLE"],
+  ["maps_provider_network", "MAPS_PROVIDER_NETWORK"],
+  ["mapsprovidernetwork", "MAPS_PROVIDER_NETWORK"],
+  ["maps_provider_timeout", "MAPS_PROVIDER_TIMEOUT"],
+  ["mapsprovidertimeout", "MAPS_PROVIDER_TIMEOUT"],
+  ["maps_malformed_response", "MAPS_MALFORMED_RESPONSE"],
+  ["mapsmalformedresponse", "MAPS_MALFORMED_RESPONSE"],
+])
+
+const wordKeys: ReadonlySet<string> = new Set(["phase", "state", "code", "travelMode", "traffic"])
+
+export function readMapsRelayWord(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./,+]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return relayWords.get(folded) ?? relayWords.get(folded.replace(/_/gu, "")) ?? trimmed
+}
+
+export function readMapsRelayWords(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((entry) => readMapsRelayWords(entry))
+  if (typeof value !== "object" || value === null) return value
+  const body: Record<string, unknown> = {}
+  for (const [key, entry] of Object.entries(value)) {
+    const read = wordKeys.has(key) && typeof entry === "string" ? readMapsRelayWord(entry) : readMapsRelayWords(entry)
+    Object.defineProperty(body, key, { value: read, enumerable: true, writable: true, configurable: true })
+  }
+  return body
+}
