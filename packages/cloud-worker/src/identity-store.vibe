@@ -192,7 +192,7 @@ function browserAccessBearer(request: Request): string | undefined {
   return token !== undefined && accessPattern.test(token) ? token : undefined
 }
 
-export effect function browserAccount(request: Request, db: Client, source: "cookie" | "bearer" = "cookie") {
+export effect function browserAccount(request: Request, db: Client, source: "cookie" | "bearer" = "cookie", lock = false) {
   const access = source === "bearer" ? browserAccessBearer(request) : readCookie(request, accessCookie)
   if (!access || !accessPattern.test(access)) return null
   const token = try digestCredential(access)
@@ -200,6 +200,7 @@ export effect function browserAccount(request: Request, db: Client, source: "coo
     SELECT a.key AS id, a.email, a.organization_id, a.sessions_revoked_before::text, s.state, s.key
     FROM sessions s JOIN accounts a ON a.key = s.user_id
     WHERE s.access_digest = $1 AND s.live AND a.status = 'active'
+    ${lock ? "FOR SHARE OF s" : ""}
   `, [token])
   const row = rows[0]
   if (!row) return null
