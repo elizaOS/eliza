@@ -18,6 +18,7 @@ import {
   curateEmailCandidates,
   emailDraftAnswer,
   extractAsciiEmailAddress,
+  fetchInboxItems,
   gmailTransportOf,
   inboxAccess,
   inboxAccessProvider,
@@ -1277,6 +1278,16 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
   const summaryItem = (id: string, receivedAt: string) => ({ id, platform: "gmail" as const, channel: "inbox", senderName: "Ana", snippet: "hi", receivedAt })
   assert.deepEqual(buildInboxSummary([summaryItem("bad", "not-a-date"), summaryItem("old", "2026-12-10T00:00:00.000Z"), summaryItem("new", "2026-12-11T00:00:00.000Z")], ["gmail"]), [{ platform: "gmail", count: 3, latestAt: "2026-12-11T00:00:00.000Z" }])
   assert.deepEqual(buildInboxSummary([summaryItem("bad", "not-a-date")], ["gmail"]), [{ platform: "gmail", count: 1, latestAt: null }])
+  setInboxFetchers(runtime, {
+    gmail: async () => [
+      summaryItem("oldest", "2026-12-10T00:00:00.000Z"),
+      summaryItem("middle", "2026-12-11T00:00:00.000Z"),
+      summaryItem("newest", "2026-12-12T00:00:00.000Z"),
+    ],
+  })
+  const cappedFetch = try fetchInboxItems({ runtime, platforms: ["gmail"], limit: 2 })
+  assert.deepEqual(cappedFetch.merged.map((item) => item.id), ["newest", "middle"])
+  assert.deepEqual(cappedFetch.capped, ["gmail"])
 
   try promise(() => startedService.stop())
   try promise(() => Promise.resolve(inboxPlugin.dispose?.(runtime)))
