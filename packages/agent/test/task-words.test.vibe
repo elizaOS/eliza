@@ -1,0 +1,71 @@
+// spec/agent/tasks/wire.md, "Story: Stop a task even before its creation reply arrives"; spec/agent/tasks/wire.md, "A view shows six public fields of the held task, or null"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  TASK_COMMAND_WORDS,
+  TASK_SHOWN_STATUS_WORDS,
+  TASK_STATUS_WORDS,
+  taskCommandWord,
+  taskShownStatusWord,
+  taskStatusWord,
+  taskWireStatusWord,
+} from "../src/client/task-words.vibe"
+
+describe("Task command and status words", () => {
+  it("reads the exact shipped literals through frozen tables", () => {
+    assert.equal(Object.isFrozen(TASK_COMMAND_WORDS), true)
+    assert.equal(Object.isFrozen(TASK_STATUS_WORDS), true)
+    assert.equal(Object.isFrozen(TASK_SHOWN_STATUS_WORDS), true)
+    assert.deepEqual([...TASK_COMMAND_WORDS], ["pause", "close", "resume", "cancel"])
+    assert.deepEqual([...TASK_STATUS_WORDS], ["active", "paused", "waiting", "blocked", "completed", "cancelled"])
+    assert.deepEqual([...TASK_SHOWN_STATUS_WORDS], ["ShownActive", "ShownPaused", "ShownWaiting", "ShownBlocked", "ShownCompleted", "ShownCancelled"])
+    assert.equal(taskCommandWord("pause"), "Pause")
+    assert.equal(taskCommandWord("close"), "Close")
+    assert.equal(taskCommandWord("resume"), "Resume")
+    assert.equal(taskCommandWord("cancel"), "Cancel")
+    assert.equal(taskStatusWord("active"), "Active")
+    assert.equal(taskStatusWord("paused"), "Paused")
+    assert.equal(taskStatusWord("waiting"), "Waiting")
+    assert.equal(taskStatusWord("blocked"), "Blocked")
+    assert.equal(taskStatusWord("completed"), "Completed")
+    assert.equal(taskStatusWord("cancelled"), "Cancelled")
+    assert.equal(taskShownStatusWord("active"), "ShownActive")
+    assert.equal(taskShownStatusWord("paused"), "ShownPaused")
+    assert.equal(taskShownStatusWord("waiting"), "ShownWaiting")
+    assert.equal(taskShownStatusWord("blocked"), "ShownBlocked")
+    assert.equal(taskShownStatusWord("completed"), "ShownCompleted")
+    assert.equal(taskShownStatusWord("cancelled"), "ShownCancelled")
+    assert.equal(taskWireStatusWord("ShownActive"), "active")
+    assert.equal(taskWireStatusWord("ShownPaused"), "paused")
+    assert.equal(taskWireStatusWord("ShownWaiting"), "waiting")
+    assert.equal(taskWireStatusWord("ShownBlocked"), "blocked")
+    assert.equal(taskWireStatusWord("ShownCompleted"), "completed")
+    assert.equal(taskWireStatusWord("ShownCancelled"), "cancelled")
+  })
+
+  it("reads respelled or unknown command words as unknown, never Pause", () => {
+    for (const word of ["stop", "Pause", " pause", "pause ", "PAUSE", "close ", "resum", "delete", "", "__proto__", "constructor", "pause\u200b", "\ufeffpause"]) {
+      assert.isUndefined(taskCommandWord(word))
+    }
+    assert.isUndefined(taskCommandWord(undefined))
+    assert.isUndefined(taskCommandWord(null))
+    assert.isUndefined(taskCommandWord(42))
+    assert.isUndefined(taskCommandWord(["pause"]))
+    assert.isUndefined(taskCommandWord({ command: "pause" }))
+  })
+
+  it("reads respelled or unknown status words as unknown in both directions", () => {
+    for (const word of ["Active", " paused", "paused ", "done", "", "__proto__", "constructor", "toString"]) {
+      assert.isUndefined(taskStatusWord(word))
+      assert.isUndefined(taskShownStatusWord(word))
+    }
+    assert.isUndefined(taskStatusWord(undefined))
+    assert.isUndefined(taskStatusWord(null))
+    assert.isUndefined(taskShownStatusWord(undefined))
+    for (const word of ["shownActive", "ShownPaused ", "active", "", "__proto__", "constructor"]) {
+      assert.isUndefined(taskWireStatusWord(word))
+    }
+    assert.isUndefined(taskWireStatusWord(undefined))
+    assert.isUndefined(taskWireStatusWord(null))
+    assert.isUndefined(taskWireStatusWord(0))
+  })
+})
