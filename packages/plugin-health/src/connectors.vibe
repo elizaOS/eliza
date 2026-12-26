@@ -309,6 +309,8 @@ export effect function decodeAppleHealthPayload(ownerId: string, payload: unknow
       const active = screenEventToObservation(event)
       if (active !== undefined) observations.push(active)
     } else if (lowerType.includes("step") || lowerType.includes("active") || lowerType.includes("workout") || lowerType.includes("exercise") || lowerType.includes("distance")) {
+      const rawValue = typeof sample.value === "string" && sample.value.trim() !== "" ? Number(sample.value.trim()) : sample.value
+      if (typeof rawValue === "number" && Number.isFinite(rawValue) && rawValue <= 0) continue
       observations.push({ subjectId, sourceId, kind: "ActivityInterval", span })
     }
   }
