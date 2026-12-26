@@ -18,9 +18,9 @@ export interface SolanaChain {
   /** @throws {never} */
   wallet(lamports: bigint): SolanaWallet
   /** @throws {never} */
-  mint(program: TokenProgram, decimals: number): string
+  mint(program: TokenProgram, decimals: number, extensions?: readonly object[]): string
   /** @throws {never} */
-  tokenAccount(owner: string, mint: string, amount: bigint, associated?: boolean): string
+  tokenAccount(owner: string, mint: string, amount: bigint, associated?: boolean, shape?: { readonly state?: string; readonly extensions?: readonly object[] }): string
   /** @throws {never} */
   balance(address: string): bigint
   /** @throws {never} */
@@ -34,8 +34,8 @@ export interface SolanaChain {
 
 interface Call { readonly id: unknown; readonly method: string; readonly params: readonly unknown[] }
 interface Answer { readonly result?: unknown; readonly error?: { readonly code: number; readonly message: string } }
-interface Mint { readonly program: PublicKey; readonly decimals: number }
-interface TokenAccount { readonly program: PublicKey; readonly mint: string; readonly owner: string; amount: bigint }
+interface Mint { readonly program: PublicKey; readonly decimals: number; readonly extensions?: readonly object[] }
+interface TokenAccount { readonly program: PublicKey; readonly mint: string; readonly owner: string; amount: bigint; readonly state?: string; readonly extensions?: readonly object[] }
 type Transfer =
   | { readonly kind: "native"; readonly from: string; readonly to: string; readonly lamports: bigint }
   | { readonly kind: "token"; readonly program: PublicKey; readonly source: string; readonly mint: string; readonly destination: string; readonly owner: string; readonly amount: bigint; readonly decimals: number }
@@ -136,7 +136,7 @@ export async function startSolanaChain(): Promise<SolanaChain> {
     data: {
       program: account.program.equals(programs.token) ? "spl-token" : "spl-token-2022", space: 165,
       parsed: { type: "account", info: {
-        isNative: false, mint: account.mint, owner: account.owner, state: "initialized",
+        isNative: false, mint: account.mint, owner: account.owner, state: account.state ?? "initialized", ...(account.extensions === undefined ? {} : { extensions: account.extensions }),
         tokenAmount: { amount: String(account.amount), decimals: mints.get(account.mint)?.decimals ?? 0 },
       } },
     },
@@ -147,7 +147,7 @@ export async function startSolanaChain(): Promise<SolanaChain> {
     const tokenAccount = tokenAccounts.get(address)
     if (mint !== undefined) {
       return {
-        data: { program: mint.program.equals(programs.token) ? "spl-token" : "spl-token-2022", space: 82, parsed: { type: "mint", info: { decimals: mint.decimals, isInitialized: true, mintAuthority: null, freezeAuthority: null } } },
+        data: { program: mint.program.equals(programs.token) ? "spl-token" : "spl-token-2022", space: 82, parsed: { type: "mint", info: { decimals: mint.decimals, isInitialized: true, mintAuthority: null, freezeAuthority: null, ...(mint.extensions === undefined ? {} : { extensions: mint.extensions }) } } },
         executable: false, lamports: 1461600, owner: mint.program.toBase58(), space: 82,
       }
     }
@@ -171,6 +171,7 @@ export async function startSolanaChain(): Promise<SolanaChain> {
     const [first, second] = call.params
     switch (call.method) {
       case "getGenesisHash": return { result: state.genesisHash }
+      case "getEpochInfo": return { result: { absoluteSlot: context.slot, blockHeight: context.slot, epoch: 100, slotIndex: 0, slotsInEpoch: 432000 } }
       case "getBalance": return { result: { context, value: Number(balance(String(first))) } }
       case "getLatestBlockhash": return { result: { context, value: { blockhash, lastValidBlockHeight: 150 } } }
       case "getFeeForMessage": return { result: { context, value: fee(first) } }
@@ -216,16 +217,16 @@ export async function startSolanaChain(): Promise<SolanaChain> {
       balances.set(keys.publicKey.toBase58(), lamports)
       return { seed: keys.secretKey.slice(0, 32), address: keys.publicKey.toBase58() }
     },
-    mint: (program, decimals) => {
+    mint: (program, decimals, extensions) => {
       const address = fresh()
-      mints.set(address, { program: programs[program], decimals })
+      mints.set(address, { program: programs[program], decimals, ...(extensions === undefined ? {} : { extensions }) })
       return address
     },
-    tokenAccount: (owner, mint, amount, associated = true) => {
+    tokenAccount: (owner, mint, amount, associated = true, shape) => {
       const program = mints.get(mint)?.program ?? programs.token
       const seeds = [new PublicKey(owner), program, new PublicKey(mint)].map((key) => key.toBuffer())
       const address = associated ? PublicKey.findProgramAddressSync(seeds, associatedTokenProgram)[0].toBase58() : fresh()
-      tokenAccounts.set(address, { program, mint, owner, amount })
+      tokenAccounts.set(address, { program, mint, owner, amount, ...(shape?.state === undefined ? {} : { state: shape.state }), ...(shape?.extensions === undefined ? {} : { extensions: shape.extensions }) })
       return address
     },
     balance,
