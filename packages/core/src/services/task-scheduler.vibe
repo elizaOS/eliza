@@ -54,10 +54,39 @@ effect function disposeProcessTask(name: string, task: ProcessTask) {
   if (task.active) try join task.active
 }
 
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/
+
+function isCleanToken(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.trim() === value && !CONTROL_CHAR_RE.test(value)
+}
+
+function isValidAdapter(value: unknown): value is IDatabaseAdapter {
+  return value !== null && typeof value === "object" && typeof (value as { getTasks?: unknown }).getTasks === "function"
+}
+
+function isValidRuntime(value: unknown): value is IAgentRuntime {
+  return (
+    value !== null
+    && typeof value === "object"
+    && isCleanToken((value as { agentId?: unknown }).agentId)
+    && typeof (value as { reportError?: unknown }).reportError === "function"
+  )
+}
+
+function isValidTaskService(value: unknown): value is TaskServiceLike {
+  return value !== null && typeof value === "object" && typeof (value as { runTick?: unknown }).runTick === "function"
+}
+
 effect function registerScheduledProcessTask(
   name: string,
   run: (signal: AbortSignal) => Promise<void>,
 ) {
+  if (!isCleanToken(name) || typeof run !== "function") {
+    throw new ElizaError("Invalid scheduled process task registration", {
+      code: "TASK_SCHEDULER_INVALID_PROCESS_TASK",
+      context: { name: typeof name === "string" ? name : null },
+    })
+  }
   if (processTasks.has(name)) {
     throw new ElizaError("Scheduled process task is already registered", {
       code: "TASK_SCHEDULER_DUPLICATE_PROCESS_TASK",
@@ -160,6 +189,9 @@ function registrationChanged(agentId: string, registrationId: number, message: s
 effect function tick(generation: number) {
   if (generation !== schedulerGeneration) throw staleGenerationError(generation)
 
+  const adp = adapter
+  if (!adp) return
+
   const snapshot = Array.from(dirtyAgents)
   const registrations = new Map<string, number>()
   const queryOwners = new Set<TaskServiceLike>()
@@ -173,9 +205,6 @@ effect function tick(generation: number) {
     dirtyAgents.delete(agentId)
   }
   if (registrations.size === 0) return
-
-  const adp = adapter
-  if (!adp) return
 
   const agentIds = Array.from(registrations.keys()) as UUID[]
   const queryDone = try Deferred.make<void>()
@@ -191,16 +220,30 @@ effect function tick(generation: number) {
     }),
   )
   if (generation !== schedulerGeneration) throw staleGenerationError(generation)
+  if (!Array.isArray(allTasks)) {
+    throw queryFailure(
+      generation,
+      registrations,
+      agentIds,
+      new TypeError("Task scheduler adapter getTasks did not return an array"),
+    )
+  }
 
   const byAgent = new Map<string, { registrationId: number; tasks: Task[] }>()
   const staleRegistrations = new Set<string>()
   for (const task of allTasks) {
-    const aid = task.agentId ?? ""
+    const validRecord = task !== null && typeof task === "object"
+    const rawAgentId = validRecord ? (task as { agentId?: unknown }).agentId : undefined
+    const aid = typeof rawAgentId === "string" ? rawAgentId : ""
     const registrationId = aid ? registrations.get(aid) : undefined
-    if (!aid || registrationId === undefined) {
+    if (!validRecord || !aid || registrationId === undefined) {
       const error = new ElizaError("Task scheduler adapter returned an out-of-scope task", {
         code: "TASK_SCHEDULER_SCOPE_VIOLATION",
-        context: { taskId: task.id, returnedAgentId: aid || null, queriedAgentIds: agentIds },
+        context: {
+          taskId: validRecord ? ((task as { id?: unknown }).id ?? null) : null,
+          returnedAgentId: aid || null,
+          queriedAgentIds: agentIds,
+        },
         severity: "fatal",
       })
       for (const [queriedAgentId, queriedRegistrationId] of registrations) {
@@ -243,6 +286,17 @@ effect function tick(generation: number) {
 }
 
 export function startTaskScheduler(adapterInstance: IDatabaseAdapter): void {
+  if (!isValidAdapter(adapterInstance)) {
+    logger.error(
+      {
+        err: new ElizaError("Task scheduler adapter must provide getTasks()", {
+          code: "TASK_SCHEDULER_INVALID_ADAPTER",
+        }),
+      },
+      "[TaskScheduler] rejected invalid adapter",
+    )
+    return
+  }
   if (timer && adapter === adapterInstance) return
 
   schedulerGeneration += 1
@@ -289,6 +343,13 @@ export function handoffTaskSchedulerAdapter(
   retiringAdapter: IDatabaseAdapter,
   replacementAdapter: IDatabaseAdapter,
 ): Promise<void> {
+  if (!isValidAdapter(retiringAdapter) || !isValidAdapter(replacementAdapter)) {
+    return Promise.reject(
+      new ElizaError("Task scheduler handoff requires valid adapters with getTasks()", {
+        code: "TASK_SCHEDULER_INVALID_ADAPTER",
+      }),
+    )
+  }
   if (retiringAdapter === replacementAdapter) return Promise.resolve()
   for (const ownership of pendingQueries.values()) {
     if (ownership.adapters.has(retiringAdapter)) {
@@ -313,6 +374,17 @@ export function registerTaskSchedulerRuntime(
   runtime: IAgentRuntime,
   taskService: TaskServiceLike,
 ): void {
+  if (!isValidRuntime(runtime) || !isValidTaskService(taskService)) {
+    logger.error(
+      {
+        err: new ElizaError("Invalid task scheduler runtime or taskService registration", {
+          code: "TASK_SCHEDULER_INVALID_REGISTRATION",
+        }),
+      },
+      "[TaskScheduler] rejected invalid runtime registration",
+    )
+    return
+  }
   const agentIdKey = runtime.agentId
   nextRegistrationId += 1
   registry.set(agentIdKey, {
@@ -327,6 +399,7 @@ export function unregisterTaskSchedulerRuntime(
   agentId: UUID,
   taskService?: TaskServiceLike,
 ): Promise<void> {
+  if (!isCleanToken(agentId)) return Promise.resolve()
   const agentIdKey = agentId
   const entry = registry.get(agentIdKey)
   const owner = taskService ?? entry?.taskService
@@ -353,6 +426,7 @@ function drainQueries(
 }
 
 export function markTaskSchedulerDirty(agentId: UUID): void {
+  if (!isCleanToken(agentId) || !registry.has(agentId)) return
   dirtyAgents.add(agentId)
 }
 
