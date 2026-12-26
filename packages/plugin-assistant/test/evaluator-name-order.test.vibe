@@ -1,0 +1,90 @@
+// spec/assistant/evaluatorRunner.md, "Story: Apply output in priority order under the original custody"
+import { assert, it } from "@effect/vitest"
+import type { RegisteredEvaluator } from "@elizaos/core"
+import { compareEvaluatorNames, orderedEntries } from "../src/evaluators/runner.vibe"
+
+function permutations<T>(rows: T[]): T[][] {
+  if (rows.length <= 1) return [rows]
+  return rows.flatMap((one, at) =>
+    permutations([...rows.slice(0, at), ...rows.slice(at + 1)]).map((rest) => [one, ...rest]))
+}
+
+function evaluator(name: string, priority?: number): RegisteredEvaluator {
+  return {
+    name,
+    description: name,
+    priority,
+    schema: { type: "object" },
+    shouldRun: async () => true,
+    prompt: () => "",
+  }
+}
+
+const namesOf = (evaluators: RegisteredEvaluator[]) =>
+  orderedEntries(evaluators).map((entry) => entry.evaluator.name)
+
+// Names the locale collator calls equal in pairs: composed vs decomposed
+// accents, Kelvin sign vs K, Ohm sign vs Omega, Angstrom sign vs A-ring.
+// All can be distinct registered evaluator names at once, and a locale-only
+// name sort keeps whichever order they were registered in, so same-priority
+// evaluators ran (and applied output) in registration order alone.
+const tied = ["K", "\u212a", "\u03a9", "\u2126", "\u00e9", "e\u0301"]
+const tiedPairs = [
+  ["e\u0301", "\u00e9"],
+  ["K", "\u212a"],
+  ["\u03a9", "\u2126"],
+  ["\u00c5", "\u212b"],
+  ["cafe\u0301", "caf\u00e9"],
+] as const
+
+it("orders collator-equal evaluator names the same however they were registered", () => {
+  const orders = new Set(
+    permutations(tied).map((names) => namesOf(names.map((name) => evaluator(name))).join("|")),
+  )
+  assert.strictEqual(orders.size, 1)
+  for (const name of tied) {
+    const ranks = new Set(
+      permutations(tied).map((names) =>
+        orderedEntries(names.map((one) => evaluator(one))).find((entry) => entry.evaluator.name === name)?.nameOrder),
+    )
+    assert.strictEqual(ranks.size, 1)
+  }
+})
+
+it("puts exactly one of two collator-equal names first, by exact name", () => {
+  for (const [first, second] of tiedPairs) {
+    assert.strictEqual(first.localeCompare(second), 0)
+    assert.strictEqual(Math.sign(compareEvaluatorNames(first, second)), -1)
+    assert.strictEqual(Math.sign(compareEvaluatorNames(second, first)), 1)
+    assert.deepStrictEqual(namesOf([evaluator(first), evaluator(second)]), [first, second])
+    assert.deepStrictEqual(namesOf([evaluator(second), evaluator(first)]), [first, second])
+  }
+  for (const first of tied) {
+    for (const second of tied) {
+      if (first === second) continue
+      assert.notStrictEqual(compareEvaluatorNames(first, second), 0)
+      assert.strictEqual(
+        Math.sign(compareEvaluatorNames(first, second)),
+        -Math.sign(compareEvaluatorNames(second, first)),
+      )
+    }
+    assert.strictEqual(compareEvaluatorNames(first, first), 0)
+  }
+})
+
+it("keeps priority first and locale order where the collator decides", () => {
+  assert.deepStrictEqual(namesOf([evaluator("work"), evaluator("personal")]), ["personal", "work"])
+  assert.deepStrictEqual(namesOf([evaluator("banana"), evaluator("apple")]), ["apple", "banana"])
+  assert.deepStrictEqual(namesOf([evaluator("B"), evaluator("a")]), ["a", "B"])
+  assert.deepStrictEqual(namesOf([evaluator("zebra", 10), evaluator("apple", 50)]), ["zebra", "apple"])
+  assert.deepStrictEqual(namesOf([evaluator("K", 50), evaluator("\u212a", 10)]), ["\u212a", "K"])
+  assert.deepStrictEqual(namesOf([]), [])
+  assert.deepStrictEqual(namesOf([evaluator("only")]), ["only"])
+})
+
+it("keeps registration position between evaluators sharing one exact name", () => {
+  const first = evaluator("facts")
+  const second = evaluator("facts")
+  assert.deepStrictEqual(orderedEntries([first, second]).map((entry) => entry.position), [0, 1])
+  assert.deepStrictEqual(orderedEntries([second, first]).map((entry) => entry.evaluator), [second, first])
+})
