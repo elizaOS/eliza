@@ -102,6 +102,50 @@ it.effect("parseJSONObjectFromText parses tilde-fenced JSON and json info string
   })
 })
 
+it.effect("parseJsonObject repairs missing commas in model output (spec/core/execution.md, \"Story: Settle an action before publishing its callback\")", effect () => {
+  assert.deepStrictEqual({
+    numberThenKey: parseJsonObject('{"a":1 "b":2}'),
+    stringThenKey: parseJsonObject('{"a":"x" "b":2}'),
+    literalThenKey: parseJsonObject('{"a":true "b":null}'),
+    nestedThenKey: parseJsonObject('{"a":{"x":1} "b":2}'),
+    arrayNumbers: parseJsonObject('{"a":[1 2 3]}'),
+    arrayStrings: parseJsonObject('{"a":["x" "y"]}'),
+    arrayLiterals: parseJsonObject('{"a":[true false null]}'),
+    arrayObjects: parseJsonObject('{"a":[{"x":1} {"y":2}]}'),
+    arrayNegative: parseJsonObject('{"a":[1 -2]}'),
+    noSpaceNumberKey: parseJsonObject('{"a":1"b":2}'),
+    prose: parseJsonObject('Result: {"a":1 "b":2} done'),
+    escapeAndMissingComma: parseJsonObject('{"a":"\\x" "b":2}'),
+    validObject: parseJsonObject('{"a":1,"b":2}'),
+    commaLikeStringContent: parseJsonObject('{"a":"1 \\"b\\" 2","c":3}'),
+    mergedNumber: parseJsonObject('{"a":1-2}'),
+    mergedLiteral: parseJsonObject('{"a":truefalse}'),
+    missingColon: parseJsonObject('{"a" 1}'),
+    missingValue: parseJsonObject('{"a":1 "b":}'),
+    doubleComma: parseJsonObject('{"a":1,,"b":2}'),
+  }, {
+    numberThenKey: { a: 1, b: 2 },
+    stringThenKey: { a: "x", b: 2 },
+    literalThenKey: { a: true, b: null },
+    nestedThenKey: { a: { x: 1 }, b: 2 },
+    arrayNumbers: { a: [1, 2, 3] },
+    arrayStrings: { a: ["x", "y"] },
+    arrayLiterals: { a: [true, false, null] },
+    arrayObjects: { a: [{ x: 1 }, { y: 2 }] },
+    arrayNegative: { a: [1, -2] },
+    noSpaceNumberKey: { a: 1, b: 2 },
+    prose: { a: 1, b: 2 },
+    escapeAndMissingComma: { a: "\\x", b: 2 },
+    validObject: { a: 1, b: 2 },
+    commaLikeStringContent: { a: '1 "b" 2', c: 3 },
+    mergedNumber: null,
+    mergedLiteral: null,
+    missingColon: null,
+    missingValue: null,
+    doubleComma: null,
+  })
+})
+
 it.effect("Read whole model responses with formal and compact fences (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", effect () => {
   const tildeJson = [
     "~~~json",
