@@ -1,0 +1,33 @@
+// spec/core/batchQueue.md, "Story: Dispose the queue and optionally flush urgent work"
+import { assert, it } from "@effect/vitest"
+import { BatchQueue } from "../src/utils/batch-queue.vibe"
+
+it("disposing a batch queue finishes when its outcome hook throws, like a drain does (spec/core/batchQueue.md, \"Story: Dispose the queue and optionally flush urgent work\")", async () => {
+  const processed: string[] = []
+  const reported: unknown[] = []
+  const queue = new BatchQueue<{ id: string; priority: "high" | "normal" }>({
+    name: "dispose-outcome-hook",
+    batchSize: 10,
+    drainIntervalMs: 1000,
+    getPriority: (item) => item.priority,
+    process: async (item) => {
+      processed.push(item.id)
+    },
+    onDrainBatchOutcomes: () => {
+      throw new Error("outcome hook disconnected")
+    },
+  })
+  queue.enqueue({ id: "urgent", priority: "high" })
+  queue.enqueue({ id: "later", priority: "normal" })
+
+  await queue.dispose({
+    reportError: (_scope: string, error: unknown) => {
+      reported.push(error)
+    },
+  } as never)
+
+  assert.deepStrictEqual(processed, ["urgent"])
+  assert.strictEqual(reported.length, 1)
+  assert.strictEqual(queue.size, 0)
+  assert.strictEqual(queue.enqueue({ id: "after", priority: "high" }), false)
+})
