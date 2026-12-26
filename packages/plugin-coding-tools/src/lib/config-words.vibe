@@ -1,0 +1,134 @@
+// spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs"; spec/codingTools/webGuard.md, "Story: Fetch and search the public web without leaking secrets or touching private networks"
+//
+// One reader for every word a coding-tools setting is written with. The web
+// kill switches, the integer settings (shell timeout, max file size), the
+// text settings and the list settings (denied commands, blocked paths,
+// workspace roots) each read their setting their own exact way, so a kill
+// switch written "disabled" left the web on, a quoted or fullwidth integer
+// named no number, a quoted list was used with its quotes on, a list written
+// with semicolons, newlines or as JSON read as one bogus item, and a blocked
+// paths setting rendering as nothing replaced the default blocked paths
+// with none. Words are folded for case, padding, separators, trailing stops
+// and fullwidth spellings before the table lookup; invisible characters
+// neither hide a setting nor invent one, so a value rendering as nothing
+// reads as unset.
+
+function cleanConfigText(value: string): string {
+  const unquoted = value
+    .normalize("NFKC")
+    .replace(/\p{Cf}/gu, "")
+    .trim()
+  const pair = unquoted.length >= 2
+    && ((unquoted.startsWith("\"") && unquoted.endsWith("\""))
+      || (unquoted.startsWith("'") && unquoted.endsWith("'"))
+      || (unquoted.startsWith("`") && unquoted.endsWith("`")))
+  return (pair ? unquoted.slice(1, -1) : unquoted).trim()
+}
+
+function foldConfigWord(value: string): string {
+  return cleanConfigText(value).toLowerCase().replace(/[-_\s'/.+!?]+/gu, "")
+}
+
+// One table for every word a kill switch is written with on its off side.
+// Only a word naming the off side disables; a word naming the on side, or
+// neither side, leaves the switch as it was.
+const OFF_WORDS: Readonly<Record<string, boolean>> = {
+  "0": true, false: true, no: true, n: true, off: true,
+  disable: true, disabled: true, deactivate: true, deactivated: true, inactive: true,
+}
+
+export function readCodingKillSwitch(value: unknown): boolean {
+  if (typeof value === "boolean") return !value
+  if (value === 0) return true
+  if (typeof value !== "string") return false
+  const folded = foldConfigWord(value)
+  return folded.length > 0 && Object.hasOwn(OFF_WORDS, folded)
+}
+
+// The text a setting names, without the padding, invisible characters or
+// one pair of surrounding quotes it was written with. A setting naming no
+// text reads as unset. Path-valued settings are the exception: a path is
+// an identity, not a word, so blocked paths and workspace roots keep their
+// exact characters (compatibility ligatures, zero-width joiners, fullwidth
+// spellings) and only lose padding and one pair of surrounding quotes.
+export function readCodingTextSetting(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const cleaned = cleanConfigText(value)
+  return cleaned === "" ? undefined : cleaned
+}
+
+// The integer text as written, cleaned the same way, for the strict
+// positive-decimal check in format.vibe: "+30000", "30000.0", "3e4",
+// "0x7530", "30,000" and "030000" still name no integer there, while a
+// quoted or fullwidth "30000" names 30000.
+export function readCodingIntegerText(value: unknown): string | undefined {
+  return readCodingTextSetting(value)
+}
+
+// The items a list setting names, however the list is written: a JSON array
+// of strings, or items separated by commas, semicolons or newlines. Each
+// item is cleaned the same way as a text setting, and an item naming no
+// text names nothing.
+export function readCodingListSetting(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.flatMap((item) => {
+      const cleaned = readCodingTextSetting(item)
+      return cleaned === undefined ? [] : [cleaned]
+    })
+  }
+  const text = readCodingTextSetting(value)
+  if (text === undefined) return []
+  if (text.startsWith("[")) {
+    try {
+      const parsed: unknown = JSON.parse(text)
+      if (Array.isArray(parsed)) return readCodingListSetting(parsed)
+    } catch {
+      // Not JSON after all; read it as a separated list below.
+    }
+  }
+  return text.split(/[,;\n]/u).flatMap((item) => {
+    const cleaned = readCodingTextSetting(item)
+    return cleaned === undefined ? [] : [cleaned]
+  })
+}
+
+// The path a setting names, byte-for-byte apart from padding and one pair
+// of surrounding quotes: no NFKC folding and no format-character stripping,
+// so "/srv/\uFB01les" and a directory name holding U+200C stay themselves
+// instead of being silently redirected to a different directory.
+export function readCodingPathSetting(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  const pair = trimmed.length >= 2
+    && ((trimmed.startsWith("\"") && trimmed.endsWith("\""))
+      || (trimmed.startsWith("'") && trimmed.endsWith("'"))
+      || (trimmed.startsWith("`") && trimmed.endsWith("`")))
+  const path = (pair ? trimmed.slice(1, -1) : trimmed).trim()
+  return path === "" ? undefined : path
+}
+
+// The paths a list setting names, however the list is written (JSON array
+// of strings, or comma/semicolon/newline separated), each path exact as in
+// readCodingPathSetting.
+export function readCodingPathListSetting(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.flatMap((item) => {
+      const path = readCodingPathSetting(item)
+      return path === undefined ? [] : [path]
+    })
+  }
+  const text = readCodingPathSetting(value)
+  if (text === undefined) return []
+  if (text.startsWith("[")) {
+    try {
+      const parsed: unknown = JSON.parse(text)
+      if (Array.isArray(parsed)) return readCodingPathListSetting(parsed)
+    } catch {
+      // Not JSON after all; read it as a separated list below.
+    }
+  }
+  return text.split(/[,;\n]/u).flatMap((item) => {
+    const path = readCodingPathSetting(item)
+    return path === undefined ? [] : [path]
+  })
+}

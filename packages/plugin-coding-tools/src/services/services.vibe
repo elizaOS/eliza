@@ -56,7 +56,8 @@ import {
   type WorktreeSession,
 } from "../../gen/codingTools__worktree.effect.vibe"
 import { clearRuntimeOutputs, invalidateFileReadReferences } from "../lib/artifacts.vibe"
-import { DEFAULT_OUTPUT_MAX_BYTES, DEFAULT_OUTPUT_MAX_LINES, readStringSetting, truncateHead } from "../lib/format.vibe"
+import { DEFAULT_OUTPUT_MAX_BYTES, DEFAULT_OUTPUT_MAX_LINES, truncateHead } from "../lib/format.vibe"
+import { readCodingPathListSetting, readCodingPathSetting } from "../lib/config-words.vibe"
 import {
   currentProcessCwd,
   defaultBlockedPaths,
@@ -443,9 +444,11 @@ import {
 
 export { fallbackGrepWalkNode, runShellProcessNode, statPathNode, type ExecOutcome, type ExecProcessOutput, type FileStatInfo }
 
+// Blocked paths and workspace roots are path identities, not config words:
+// read them exact (no NFKC/Cf folding) so a configured directory is the
+// directory that is blocked or allowed.
 function parseCsvList(raw: string | undefined): string[] {
-  if (!raw) return []
-  return raw.split(",").map((item) => item.trim()).filter((item) => item.length > 0)
+  return readCodingPathListSetting(raw)
 }
 
 function dedupeStrings(items: readonly string[]): string[] {
@@ -481,10 +484,11 @@ export class SandboxService extends Service {
   }
 
   async loadConfig(): Promise<void> {
-    const replace = readStringSetting(this.runtime, "CODING_TOOLS_BLOCKED_PATHS")
-    const additions = readStringSetting(this.runtime, "CODING_TOOLS_BLOCKED_PATHS_ADD")
-    const rootsRaw = readStringSetting(this.runtime, "CODING_TOOLS_WORKSPACE_ROOTS")
-    let rawBlocked = replace ? parseCsvList(replace) : defaultBlockedPaths()
+    const replace = readCodingPathSetting(this.runtime.getSetting("CODING_TOOLS_BLOCKED_PATHS"))
+    const additions = readCodingPathSetting(this.runtime.getSetting("CODING_TOOLS_BLOCKED_PATHS_ADD"))
+    const rootsRaw = readCodingPathSetting(this.runtime.getSetting("CODING_TOOLS_WORKSPACE_ROOTS"))
+    const replaceList = parseCsvList(replace)
+    let rawBlocked = replaceList.length > 0 ? replaceList : defaultBlockedPaths()
     if (additions) rawBlocked = rawBlocked.concat(parseCsvList(additions))
     const resolvedBlocked = await Promise.all(
       rawBlocked.map((p) => resolveRealPathNode(pathResolve(expandHome(p)))),
@@ -770,7 +774,7 @@ export class SessionCwdService extends Service {
   }
 
   defaultCwd(): string {
-    const configured = parseCsvList(readStringSetting(this.runtime, "CODING_TOOLS_WORKSPACE_ROOTS"))
+    const configured = parseCsvList(readCodingPathSetting(this.runtime.getSetting("CODING_TOOLS_WORKSPACE_ROOTS")))
     if (configured.length > 0) return pathResolve(expandHome(configured[0]))
     return currentProcessCwd()
   }

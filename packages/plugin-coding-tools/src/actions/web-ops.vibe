@@ -2,7 +2,6 @@
 import {
   defineAction,
   isBlockedHostname,
-  isEnvDisabled,
   isPrivateIpAddress,
   stripHtmlRawTextElements,
   toWellFormedUnicode,
@@ -21,6 +20,7 @@ import {
   truncateHeadWithFooter,
 } from "../lib/format.vibe"
 import { detectSecrets, envVar, gatedCodingAction, redactShellText } from "../lib/security.vibe"
+import { readCodingKillSwitch } from "../lib/config-words.vibe"
 
 const WEB_MAX_BYTES = 262_144
 const WEB_TIMEOUT_MS = 15_000
@@ -104,7 +104,7 @@ function resolveJsonPath(root: unknown, expr: string): unknown {
 const webSearchKillSwitches = ["ELIZA_WEB_SEARCH", "ELIZA_INLINE_WEB_SEARCH"] as const
 
 function webKillSwitchTriggered(name: "ELIZA_WEB_FETCH" | typeof webSearchKillSwitches[number], runtime?: IAgentRuntime): boolean {
-  return isEnvDisabled(envVar(name)) || isEnvDisabled(String(runtime?.getSetting(name) ?? ""))
+  return readCodingKillSwitch(envVar(name)) || readCodingKillSwitch(runtime?.getSetting(name))
 }
 
 export function isCodingWebFetchEnabled(runtime?: IAgentRuntime): boolean {

@@ -2,6 +2,7 @@
 import type { ActionResult, Handled, IAgentRuntime, ProviderDataRecord, Refused } from "@elizaos/core"
 import { tailWellFormed, toWellFormedUnicode, truncateWellFormed } from "@elizaos/core"
 import { projectOutput } from "../../gen/codingTools.effect.vibe"
+import { readCodingIntegerText, readCodingTextSetting } from "./config-words.vibe"
 import { FAILURE_TEXT_PREFIX, type ActionResultData, type ToolFailure } from "../types.vibe"
 
 export const DEFAULT_OUTPUT_MAX_LINES = 300
@@ -220,16 +221,16 @@ export function settled(result: ActionResult): Handled<readonly []> | Refused {
 export function readPositiveIntSetting(runtime: IAgentRuntime, key: string): number | undefined {
   const raw = runtime.getSetting(key)
   if (typeof raw === "number" && Number.isSafeInteger(raw) && raw > 0) return raw
-  if (typeof raw === "string" && /^[1-9]\d*$/.test(raw.trim())) {
-    const parsed = Number(raw.trim())
+  const text = readCodingIntegerText(raw)
+  if (text !== undefined && /^[1-9]\d*$/.test(text)) {
+    const parsed = Number(text)
     if (Number.isSafeInteger(parsed) && parsed > 0) return parsed
   }
   return undefined
 }
 
 export function readStringSetting(runtime: IAgentRuntime, key: string): string | undefined {
-  const raw = runtime.getSetting(key)
-  return typeof raw === "string" && raw.trim().length > 0 ? raw.trim() : undefined
+  return readCodingTextSetting(runtime.getSetting(key))
 }
 
 function payloadFields(
