@@ -453,6 +453,8 @@ function registrationAndLinkMethods(ctx: HttpServiceCtx): Pick<
   | "startLinkQr" | "pollProvisioning" | "finishLink" | "listDevices" | "sendProvisionEnvelope" | "unlinkDevice"
 > {
   const { origin, state, request, emit, buildAuthResult, persist } = ctx
+  const resendAfterSeconds = (retryAfter: number): number =>
+    Number.isFinite(retryAfter) && retryAfter > 30 ? Math.ceil(retryAfter) : 30
 
   return {
     async registerStart(phone, transport, signal) {
@@ -462,26 +464,26 @@ function registrationAndLinkMethods(ctx: HttpServiceCtx): Pick<
       const res = await request("POST", "/v1/verification/session", { number: normalized }, signal)
       const sessionId = readStr(res.data, "id") ?? randomUUID()
       state.sessionId = sessionId
-      if (res.status === 402 || readStr(res.data, "code") === "captcha_required") return { sessionId, needsCaptcha: true, resendAfterSeconds: 30 }
+      if (res.status === 402 || readStr(res.data, "code") === "captcha_required") return { sessionId, needsCaptcha: true, resendAfterSeconds: resendAfterSeconds(res.retryAfter) }
       if (res.status >= 400) throw errorFromStatus(res.status, res.data, "INVALID_PHONE", "Could not start phone verification.")
       const patch = await request("PATCH", `/v1/verification/session/${encodeURIComponent(sessionId)}`, { transport: transport === "Voice" ? "voice" : "sms" }, signal)
-      if (patch.status === 402 || readStr(patch.data, "code") === "captcha_required") return { sessionId, needsCaptcha: true, resendAfterSeconds: 30 }
+      if (patch.status === 402 || readStr(patch.data, "code") === "captcha_required") return { sessionId, needsCaptcha: true, resendAfterSeconds: resendAfterSeconds(patch.retryAfter) }
       if (patch.status >= 400) throw errorFromStatus(patch.status, patch.data, "UNREACHABLE", "Could not send verification code.")
-      return { sessionId, needsCaptcha: false, resendAfterSeconds: 30 }
+      return { sessionId, needsCaptcha: false, resendAfterSeconds: resendAfterSeconds(patch.retryAfter) }
     },
     async registerCaptcha(token, signal) {
       if (state.sessionId === undefined) throw new SignalWireError(409, "EXPIRED_CODE", "Verification session expired. Start again.")
       const res = await request("PATCH", `/v1/verification/session/${encodeURIComponent(state.sessionId)}`, { captcha: token, transport: "sms" }, signal)
-      if (res.status === 402 || readStr(res.data, "code") === "captcha_required") return { sessionId: state.sessionId, needsCaptcha: true, resendAfterSeconds: 30 }
+      if (res.status === 402 || readStr(res.data, "code") === "captcha_required") return { sessionId: state.sessionId, needsCaptcha: true, resendAfterSeconds: resendAfterSeconds(res.retryAfter) }
       if (res.status >= 400) throw errorFromStatus(res.status, res.data, "CAPTCHA_REQUIRED", "CAPTCHA verification failed.")
-      return { sessionId: state.sessionId, needsCaptcha: false, resendAfterSeconds: 30 }
+      return { sessionId: state.sessionId, needsCaptcha: false, resendAfterSeconds: resendAfterSeconds(res.retryAfter) }
     },
     async registerResend(transport, signal) {
       if (state.sessionId === undefined) throw new SignalWireError(409, "EXPIRED_CODE", "Verification session expired. Start again.")
       const res = await request("PATCH", `/v1/verification/session/${encodeURIComponent(state.sessionId)}`, { transport: transport === "Voice" ? "voice" : "sms" }, signal)
-      if (res.status === 402 || readStr(res.data, "code") === "captcha_required") return { sessionId: state.sessionId, needsCaptcha: true, resendAfterSeconds: 30 }
+      if (res.status === 402 || readStr(res.data, "code") === "captcha_required") return { sessionId: state.sessionId, needsCaptcha: true, resendAfterSeconds: resendAfterSeconds(res.retryAfter) }
       if (res.status >= 400) throw errorFromStatus(res.status, res.data, "UNREACHABLE", "Could not resend verification code.")
-      return { sessionId: state.sessionId, needsCaptcha: false, resendAfterSeconds: 30 }
+      return { sessionId: state.sessionId, needsCaptcha: false, resendAfterSeconds: resendAfterSeconds(res.retryAfter) }
     },
     async registerVerify(code, signal) {
       if (state.sessionId === undefined) throw new SignalWireError(409, "EXPIRED_CODE", "Verification session expired. Start again.")
