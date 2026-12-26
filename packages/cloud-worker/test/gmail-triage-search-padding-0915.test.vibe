@@ -1,0 +1,13 @@
+// spec/cloud/index.md, "Story: Ask for a bounded decision about a browser page"
+import { assert, it } from "@effect/vitest"
+import { gmailTriageInput } from "../src/google-read.vibe"
+
+it.live("a padded Gmail triage search is measured after trimming", () => effect {
+  const padded = try gmailTriageInput(new URLSearchParams({ q: ` ${"a".repeat(512)} ` }))
+  const ordinary = try gmailTriageInput(new URLSearchParams({ q: "invoice" }))
+  try Effect.try(() => {
+    assert.strictEqual(padded.q.length, 512)
+    assert.strictEqual(ordinary.q, "invoice")
+    assert.strictEqual(ordinary.folder, "inbox")
+  })
+})
