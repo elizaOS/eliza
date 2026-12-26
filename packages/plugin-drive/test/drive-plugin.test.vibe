@@ -520,6 +520,21 @@ it.effect(`Drive reads Docs/Sheets with escaped apostrophe names/Slides, sanitiz
   }
   assert.equal(server.state.calls.length, beforeImages)
 
+  const beforeArity = server.state.calls.length
+  for (const parameters of [
+    { action: "edit_doc", fileId: "file_1", requiredRevisionId: "rev_10", operationsJson: JSON.stringify([{}]) },
+    { action: "edit_doc", fileId: "file_1", requiredRevisionId: "rev_10", operationsJson: JSON.stringify([{ insertText: { text: "Hi", location: { index: 1 } }, deleteContentRange: { range: { startIndex: 1, endIndex: 2 } } }]) },
+    { action: "edit_slide", fileId: "file_3", requiredRevisionId: "srev_1", operationsJson: JSON.stringify([{}]) },
+    { action: "edit_slide", fileId: "file_3", requiredRevisionId: "srev_1", operationsJson: JSON.stringify([{ insertText: { objectId: "n1", text: "Hi" }, deleteObject: { objectId: "n1" } }]) },
+  ]) {
+    const blocked = try promise(() => driveEditAction.handler(runtime, plainMsg, undefined, { parameters }))
+    assert.isFalse(blocked.success)
+    assert.isUndefined(blocked.data?.approvalRequired)
+    assert.isTrue(blocked.verifiedUserFacing)
+    assert.include(blocked.userFacingText ?? "", "exactly one")
+  }
+  assert.equal(server.state.calls.length, beforeArity)
+
   const note = (text: string) => JSON.stringify([{ insertText: { objectId: "n1", text } }])
   const editSlide = { action: "edit_slide", fileId: "file_3", operationsJson: note("Note") }
   const noRevision = try promise(() => driveEditAction.handler(runtime, plainMsg, undefined, { parameters: editSlide }))

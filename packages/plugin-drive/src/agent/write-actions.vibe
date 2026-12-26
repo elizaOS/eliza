@@ -45,6 +45,10 @@ function base64ByteLength(base64: string): number {
 function workspaceBatch(json: string): { readonly value: typeof workspaceEdits.Type } | Refused {
   const decoded = decodeEdits(json)
   if (decoded._tag === "None") return { refused: "operationsJson must be a JSON array of Docs or Slides edit requests." }
+  if (decoded.value.some(request => Object.keys(request).length !== 1)) {
+    const detail = "Each operationsJson entry must contain exactly one Docs or Slides edit operation."
+    return { refused: detail, ...toldOwner(detail) }
+  }
   const issue = workspaceBatchIssue(decoded.value)
   return issue ? { refused: issue.detail, ...toldOwner(issue.detail) } : decoded
 }
