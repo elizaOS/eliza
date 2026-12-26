@@ -1011,6 +1011,22 @@ it.live('Read a Solana account\'s balance and its tokens under both token progra
   }))
 })
 
+it.live('Read no Solana token facts from a mint that is not initialized (spec/wallet/index.md, "Story: Inspect wallet holdings and venue quotes before making changes")', () => effect {
+  const chain = try solanaRunning()
+  const owner = chain.wallet(42_000_000n)
+  const uninitialized = chain.mint("token", 6, false)
+  const ready = chain.mint("token", 6)
+  const account = try promise(() => openSolanaAccount(solanaNetwork(chain), owner.address))
+  const refused = try solanaOutcome(() => account.tokenFacts(uninitialized))
+  const quoted = try solanaOutcome(() => account.quote({ asset: { kind: "token", address: uninitialized }, recipient: owner.address, atomicUnits: "1" }))
+  const facts = try promise(() => account.tokenFacts(ready))
+  try Effect.try(() => assert.deepStrictEqual({ refused, quoted, facts }, {
+    refused: "That address is not a token mint",
+    quoted: "That address is not a token mint",
+    facts: { address: ready, symbol: mintSymbol(ready), decimals: 6 },
+  }))
+})
+
 effect function solanaBroadcastThrough(chain: SolanaChain, gateway: SolanaGateway) {
   const payer = chain.wallet(SOLANA_FUNDED)
   const payee = chain.wallet(0n)

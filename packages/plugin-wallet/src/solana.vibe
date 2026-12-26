@@ -34,7 +34,7 @@ module node {
   const Fee = Schema.Struct({ value: Schema.NullOr(Schema.Number) })
   const LatestBlockhash = Schema.Struct({ value: Schema.Struct({ blockhash: Schema.String.pipe(Schema.refine(isBlockhash)), lastValidBlockHeight: Count }) })
   const Account = Schema.Struct({ value: Schema.NullOr(Schema.Struct({ owner: SolanaAddress, data: Schema.Unknown })) })
-  const MintData = Schema.Struct({ parsed: Schema.Struct({ type: Schema.Literal("mint"), info: Schema.Struct({ decimals: Decimals }) }) })
+  const MintData = Schema.Struct({ parsed: Schema.Struct({ type: Schema.Literal("mint"), info: Schema.Struct({ decimals: Decimals, isInitialized: Schema.Literal(true) }) }) })
   const TokenAccountData = Schema.Struct({ parsed: Schema.Struct({ type: Schema.Literal("account"), info: Schema.Struct({
     mint: SolanaAddress, owner: SolanaAddress, tokenAmount: Schema.Struct({ amount: Schema.String.check(Schema.isPattern(canonicalUnits)), decimals: Decimals }),
   }) }) })
