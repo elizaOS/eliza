@@ -357,3 +357,33 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
     })
   })
 })
+
+describe("Registered form definitions (spec/form/index.md, \"Story: Complete a form across several turns\")", () => {
+  it.effect("Refuses to replace a registered definition under a live form id, while identical re-registration is a no-op (spec/form/index.md, \"Story: Complete a form across several turns\")", () => effect {
+    const { formService } = formRuntime(() => 1_000)
+    const definition: FormDefinitionInput = {
+      formId: "intake",
+      ttlMs: 10_000,
+      controls: [{ name: "name", required: true }],
+    }
+    const first = try formService.registerDefinitionEffect(definition)
+    const ownerId = "00000000-0000-4000-8000-0000000000aa"
+    try formService.startSessionEffect({ ownerId, sessionId: "s-def" }, { formId: "intake" })
+    const again = try formService.registerDefinitionEffect(definition)
+    const replaced = try exit(formService.registerDefinitionEffect({
+      formId: "intake",
+      ttlMs: 10_000,
+      controls: [{ name: "name", required: true }, { name: "email", required: true }],
+    }))
+    const recorded = try formService.recordAnswerEffect(
+      { ownerId, sessionId: "s-def" },
+      { question: "name", answerText: "Ada", at: 1_100 },
+    )
+    try Effect.try(() => {
+      assert.strictEqual(again, first)
+      assert.strictEqual(Exit.isFailure(replaced), true)
+      assert.deepStrictEqual(recorded.session.requiredFields, ["name"])
+      assert.deepStrictEqual(formService.getDefinition("intake")?.order, ["name"])
+    })
+  })
+})
