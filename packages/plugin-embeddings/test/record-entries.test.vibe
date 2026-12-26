@@ -1,0 +1,52 @@
+// spec/embeddings/index.md, "Story: Embed every input in the configured vector space"
+import { assert, it } from "@effect/vitest"
+import { putRecordEntry } from "../src/record-entries.vibe"
+
+const inherited = ["__proto__", "constructor", "toString", "valueOf", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString", "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__"]
+
+it('response header entries keep every name as an own entry (spec/embeddings/index.md, "Story: Embed every input in the configured vector space")', () => {
+  // Positive controls: ordinary header names write exactly as before.
+  const headers: Record<string, string> = {}
+  putRecordEntry(headers, "content-type", "application/json")
+  putRecordEntry(headers, "retry-after", "120")
+  putRecordEntry(headers, "x-request-id", "r1")
+  assert.strictEqual(headers["content-type"], "application/json")
+  assert.strictEqual(headers["retry-after"], "120")
+  assert.strictEqual(headers["x-request-id"], "r1")
+
+  // Every inherited Object member name is a header entry like any other,
+  // and none of them touches the record's prototype.
+  for (const name of inherited) {
+    const headerRecord: Record<string, string> = {}
+    putRecordEntry(headerRecord, name, "hdr")
+    assert.isTrue(Object.hasOwn(headerRecord, name), `header ${name} is an own entry`)
+    assert.strictEqual(headerRecord[name], "hdr")
+    assert.strictEqual(Object.getPrototypeOf(headerRecord), Object.prototype)
+  }
+
+  // A written __proto__ header is visible to enumeration and JSON, the two
+  // ways the recorded error headers leave the package.
+  const visible: Record<string, string> = {}
+  putRecordEntry(visible, "__proto__", "proto-value")
+  putRecordEntry(visible, "content-type", "application/json")
+  assert.deepStrictEqual(Object.keys(visible), ["__proto__", "content-type"])
+  assert.strictEqual(JSON.stringify(visible), '{"__proto__":"proto-value","content-type":"application/json"}')
+
+  // Overwriting an existing entry behaves exactly as assignment did.
+  putRecordEntry(headers, "retry-after", "30")
+  assert.strictEqual(headers["retry-after"], "30")
+  assert.deepStrictEqual(Object.keys(headers), ["content-type", "retry-after", "x-request-id"])
+
+  // Names are written under the exact word they arrived with, never cleaned
+  // into a word they merely resemble.
+  const exact: Record<string, string> = {}
+  putRecordEntry(exact, " __proto__ ", "spaced")
+  putRecordEntry(exact, "__PROTO__", "cased")
+  assert.strictEqual(exact[" __proto__ "], "spaced")
+  assert.strictEqual(exact["__PROTO__"], "cased")
+  assert.isFalse(Object.hasOwn(exact, "__proto__"))
+
+  // An empty record stays empty.
+  const empty: Record<string, string> = {}
+  assert.deepStrictEqual(Object.keys(empty), [])
+})

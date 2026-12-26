@@ -1,0 +1,14 @@
+// spec/embeddings/index.md, "Story: Embed every input in the configured vector space"
+
+// The response-header record this package builds is keyed by words it does
+// not mint: header names the provider sent. Writing one of those keys by
+// plain assignment treats the word "__proto__" as an instruction instead of
+// an entry -- a string value is dropped outright -- so that header never
+// reaches the recorded error diagnostics, even though the Headers reader
+// upstream kept it as an entry of its own. This writer defines every key as
+// an own data entry under the exact word it arrived with: never trimmed,
+// case-folded or cleaned into a word it merely resembles, and overwriting an
+// existing entry exactly as assignment would.
+export function putRecordEntry<T>(record: Record<string, T>, key: string, value: T): void {
+  Object.defineProperty(record, key, { value, enumerable: true, writable: true, configurable: true })
+}
