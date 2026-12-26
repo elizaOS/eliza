@@ -1,0 +1,44 @@
+// spec/core/catalog.md, "Story: Discover and register first-party capabilities"
+import { assert, describe, it } from "@effect/vitest"
+import { catalogWordPattern, readCatalogWord } from "../src/catalog/catalog-words.vibe"
+import { registryEntrySchema, registryRuntimeOverlaySchema } from "../src/catalog/schema.vibe"
+
+describe("catalog words", () => {
+  it("reads shipped catalog identifier words exactly, case preserved", () => {
+    for (const value of ["@elizaos/plugin-discord", "discordLocal", "agent_wallet", "DISCORD_API_TOKEN", "sql", "x", "Curated", "eliza-1-27b", "café"]) {
+      assert.strictEqual(readCatalogWord(value), value)
+      assert.isTrue(catalogWordPattern.test(value), value)
+    }
+  })
+
+  it("refuses identifier words that render as nothing or carry invisible characters", () => {
+    for (const value of ["\u2800", "\ufe0f", "\u034f", "\u115f", "\u3164", "\ue000", "\u0378", "\u200b", "discord\u2800local", "sql\ue000", "a\u202eb", "a\u0001b", "", " discord", "discord ", "discord local", "DISCORD_API_TOKEN\u00a0", " ", "\u00a0"]) {
+      assert.strictEqual(readCatalogWord(value), undefined, JSON.stringify(value))
+      assert.isFalse(catalogWordPattern.test(value), JSON.stringify(value))
+    }
+    assert.strictEqual(readCatalogWord(42), undefined)
+    assert.strictEqual(readCatalogWord(null), undefined)
+    assert.strictEqual(readCatalogWord(undefined), undefined)
+  })
+
+  it("admits a shipped-shape entry and refuses respelled identifier fields", () => {
+    const entry = {
+      id: "discord", name: "Discord", npmName: "@elizaos/plugin-discord", tags: ["chat"],
+      dependsOn: ["sql"], channels: ["discord"], shortIds: ["discordLocal"],
+      config: { DISCORD_API_TOKEN: { type: "secret", required: true } },
+      render: { group: "connector" }, kind: "connector", subtype: "messaging",
+      auth: { kind: "token", credentialKeys: ["DISCORD_API_TOKEN"] },
+    }
+    assert.isTrue(registryEntrySchema.safeParse(entry).success)
+    for (const patch of [
+      { npmName: " @elizaos/plugin-discord" }, { tags: ["\u2800"] }, { dependsOn: ["sql "] },
+      { channels: ["discord\u200b"] }, { shortIds: [""] }, { render: { group: " connector" } },
+      { auth: { kind: "token", credentialKeys: ["DISCORD_API_TOKEN\u00a0"] } },
+      { config: { " DISCORD_API_TOKEN": { type: "secret", required: true } } },
+    ]) {
+      assert.isFalse(registryEntrySchema.safeParse({ ...entry, ...patch }).success, JSON.stringify(patch))
+    }
+    assert.isTrue(registryRuntimeOverlaySchema.safeParse({ id: "discord", enabled: true, configured: true, isActive: true }).success)
+    assert.isFalse(registryRuntimeOverlaySchema.safeParse({ id: "\u2800", enabled: true, configured: true, isActive: true }).success)
+  })
+})
