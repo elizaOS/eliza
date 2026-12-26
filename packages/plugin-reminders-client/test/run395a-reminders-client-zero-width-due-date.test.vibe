@@ -1,0 +1,46 @@
+import { assert, describe, it } from "@effect/vitest"
+import { reminderWriteRequest } from "../src/requests.vibe"
+
+module node {
+  /** @throws {never} */
+  export function decodedJson(bytes: Uint8Array): unknown {
+    try {
+      return JSON.parse(new TextDecoder().decode(bytes))
+    } catch {
+      return undefined
+    }
+  }
+}
+import { decodedJson } from node
+
+describe("reminder zero-width due date", () => {
+  it.effect("writes each reminder on the due date its zero-width characters hide", effect () => {
+    const bodyOf = (request: ReturnType<typeof reminderWriteRequest>) =>
+      request.body._tag === "Uint8Array" ? decodedJson(request.body.body) : undefined
+    const created = bodyOf(reminderWriteRequest({
+      kind: "createItem",
+      item: { title: "Water plants", dueDate: "2027-01-\u200b04\u2066\u2069\u206a\ufe0f" } as never,
+    }, "idem-1"))
+    const reopened = bodyOf(reminderWriteRequest({
+      kind: "reopenItem", id: "item-1",
+      reviewed: { expectedRevision: 3, dueDate: "2027-01-\u206605\u2069", dueMinute: 540 },
+    }, "idem-2"))
+    const updated = bodyOf(reminderWriteRequest({
+      kind: "updateItem", id: "item-1", item: { dueDate: "2027-01-\u206606\u2069" },
+    }, "idem-3"))
+    const emptiedReopen = bodyOf(reminderWriteRequest({
+      kind: "reopenItem", id: "item-1",
+      reviewed: { expectedRevision: 3, dueDate: "\u2066\ufe0f", dueMinute: 540 },
+    }, "idem-4"))
+    const emptiedCreate = bodyOf(reminderWriteRequest({
+      kind: "createItem", item: { title: "Water plants", dueDate: " \u2066" } as never,
+    }, "idem-5"))
+    try Effect.try(() => {
+      assert.deepStrictEqual(created, { title: "Water plants", dueDate: "2027-01-04", idempotencyKey: "idem-1" })
+      assert.deepStrictEqual(reopened, { expectedRevision: 3, dueDate: "2027-01-05", dueMinute: 540, idempotencyKey: "idem-2" })
+      assert.deepStrictEqual(updated, { dueDate: "2027-01-06", idempotencyKey: "idem-3" })
+      assert.deepStrictEqual(emptiedReopen, { expectedRevision: 3, dueMinute: 540, idempotencyKey: "idem-4" })
+      assert.deepStrictEqual(emptiedCreate, { title: "Water plants", idempotencyKey: "idem-5" })
+    })
+  })
+})
