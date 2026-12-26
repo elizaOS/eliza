@@ -1,0 +1,16 @@
+// spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
+import { assert, it } from "@effect/vitest"
+import { SlackReactWire } from "../src/wire.schema.vibe"
+
+it("no Slack message is reacted to in a blank channel at a blank time under a blank name", () => {
+  const react = { channel: "C1", ts: "1700000000.000100", name: "thumbsup", add: true }
+  const decode = Schema.decodeUnknownOption(SlackReactWire)
+  assert.isTrue(Option.isNone(decode({ ...react, channel: "" })))
+  assert.isTrue(Option.isNone(decode({ ...react, channel: "   " })))
+  assert.isTrue(Option.isNone(decode({ ...react, ts: "" })))
+  assert.isTrue(Option.isNone(decode({ ...react, ts: "\t" })))
+  assert.isTrue(Option.isNone(decode({ ...react, name: "" })))
+  assert.isTrue(Option.isNone(decode({ ...react, name: "   " })))
+  assert.isTrue(Option.isSome(decode(react)))
+  assert.isTrue(Option.isSome(decode({ ...react, add: false })))
+})
