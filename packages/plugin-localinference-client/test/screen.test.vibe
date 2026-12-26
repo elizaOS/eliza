@@ -296,3 +296,20 @@ it.effect(`Manage transcript consent, redaction and grants on the client machine
     ))
   }
 })
+
+it.effect(`A spoken reply says legal and typographic symbols in words (spec/localInference/screen/index.md, "A spoken reply says a written date, clock time, range and percentage in words")`, effect () => {
+  try Effect.try(() => assert.deepStrictEqual(
+    [
+      "© 2026 Eliza. All rights reserved.",
+      "Eliza™ and Eliza® are marks.",
+      "See § 5 and §§ 7-8.",
+      "¶ 3, note †, other ‡, ∞ loop.",
+    ].map(spokenForm),
+    [
+      "copyright 2026 Eliza. All rights reserved.",
+      "Eliza trademark and Eliza registered trademark are marks.",
+      "See section 5 and sections 7 to 8.",
+      "paragraph 3, note dagger, other double dagger, infinity loop.",
+    ],
+  ))
+})
