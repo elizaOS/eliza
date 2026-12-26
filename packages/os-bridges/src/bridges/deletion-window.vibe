@@ -165,7 +165,7 @@ const WireStaged = Schema.Struct({
 function recordOf(row: typeof WireEntry.Type): string | null {
   if (!isStagedRecordKind(row.kind)) return null
   const key = row.kind === "thread" ? row.target?.threadId : row.target?.id
-  return typeof key === "string" && key.length <= 64 ? key : null
+  return typeof key === "string" && key.trim() !== "" && key.length <= 64 ? key : null
 }
 
 function entryOf(row: typeof WireEntry.Type): DeferredDeletionEntry {
