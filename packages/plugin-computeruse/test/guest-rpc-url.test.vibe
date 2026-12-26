@@ -1,0 +1,17 @@
+// spec/computerUse/index.md, "A command is scoped to one session generation, surface and authorized operation"
+import { assert, it } from "@effect/vitest"
+import { resolveGuestRpcUrl } from "../src/index.vibe"
+
+it("Reach the guest rpc endpoint that was configured, and no other (spec/computerUse/index.md, \"A command is scoped to one session generation, surface and authorized operation\")", () => {
+  assert.strictEqual(resolveGuestRpcUrl("HTTP://guest.test:9000/rpc"), "http://guest.test:9000/rpc")
+  assert.strictEqual(resolveGuestRpcUrl("https://guest.test/rpc"), "https://guest.test/rpc")
+  assert.strictEqual(resolveGuestRpcUrl(" http://127.0.0.1:8766/rpc "), "http://127.0.0.1:8766/rpc")
+  assert.strictEqual(resolveGuestRpcUrl("http://"), "http://127.0.0.1:8765/rpc")
+  assert.strictEqual(resolveGuestRpcUrl("http://127.0.0.1:99999/rpc"), "http://127.0.0.1:8765/rpc")
+  assert.strictEqual(resolveGuestRpcUrl("http://user:pass@guest.test/rpc"), "http://127.0.0.1:8765/rpc")
+  assert.strictEqual(resolveGuestRpcUrl("ftp://guest.test/rpc"), "http://127.0.0.1:8765/rpc")
+  assert.strictEqual(resolveGuestRpcUrl(undefined, 99999), "http://127.0.0.1:8765/rpc")
+  assert.strictEqual(resolveGuestRpcUrl(undefined, Number.NaN), "http://127.0.0.1:8765/rpc")
+  assert.strictEqual(resolveGuestRpcUrl(undefined, 8765.5), "http://127.0.0.1:8765/rpc")
+  assert.strictEqual(resolveGuestRpcUrl(undefined, 9000), "http://127.0.0.1:9000/rpc")
+})
