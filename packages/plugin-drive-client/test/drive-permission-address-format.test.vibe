@@ -1,0 +1,19 @@
+// spec/cloud/services/google/drive.md, "Sharing validates permission targets by type and requires explicit owner confirmation for public or external shares"
+import { assert, it } from "@effect/vitest"
+import { isPermissionTargetValid } from "../src/index.vibe"
+
+it.effect('a sharing target is refused when its email or domain is not an address (spec/cloud/services/google/drive.md, "Sharing validates permission targets by type and requires explicit owner confirmation for public or external shares")', effect () => {
+  assert.isTrue(isPermissionTargetValid({ type: "user", role: "writer", emailAddress: "a@b.com" }))
+  assert.isTrue(isPermissionTargetValid({ type: "group", role: "reader", emailAddress: "team+drive@example.co.id" }))
+  assert.isFalse(isPermissionTargetValid({ type: "user", role: "writer", emailAddress: "not-an-email" }))
+  assert.isFalse(isPermissionTargetValid({ type: "user", role: "writer", emailAddress: "a@b" }))
+  assert.isFalse(isPermissionTargetValid({ type: "user", role: "writer", emailAddress: "a b@c.com" }))
+  assert.isFalse(isPermissionTargetValid({ type: "user", role: "writer", emailAddress: "a@@c.com" }))
+  assert.isTrue(isPermissionTargetValid({ type: "domain", role: "reader", domain: "example.com" }))
+  assert.isFalse(isPermissionTargetValid({ type: "domain", role: "reader", domain: "not a domain" }))
+  assert.isFalse(isPermissionTargetValid({ type: "domain", role: "reader", domain: "example" }))
+  assert.isFalse(isPermissionTargetValid({ type: "domain", role: "reader", domain: "-bad.com" }))
+  assert.isFalse(isPermissionTargetValid({ type: "domain", role: "reader", domain: "bad-.com" }))
+  assert.isTrue(isPermissionTargetValid({ type: "anyone", role: "reader" }))
+  assert.isFalse(isPermissionTargetValid({ type: "user", role: "writer" }))
+})
