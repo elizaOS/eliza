@@ -35,10 +35,11 @@ const MediaBase64 = Schema.String.check(
   Schema.isTrimmed(),
   Schema.makeFilter((data) => base64Bytes(data) <= telegramMediaMaxBytes),
 )
+const MediaMimeText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
 export const MessageMediaWire = Schema.Struct({
   kind: MediaKindWire,
   id: PhotoVersionWire,
-  mime: Text,
+  mime: MediaMimeText,
   size: Schema.optionalKey(Count),
   width: Schema.optionalKey(Count),
   height: Schema.optionalKey(Count),
