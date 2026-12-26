@@ -879,3 +879,38 @@ it.live(
   'Optimized actions, providers, setup/data/local routes, contacts CRUD, accounts, and adapters (spec/imessage/context.md, "Story: Keep iMessage provider context windows bounded and deduplicated"; spec/imessage/context.md, "Story: Enforce fail-closed setup status, pagination bounds, and contact identifier safety")',
   () => tryPromise(() => runActionsProvidersRoutesJourney()),
 )
+
+it.live(
+  'iMessage context keeps only chats and messages its identifiers name (spec/imessage/context.md, "Provider context caps recent chats and messages with unique non-empty identifiers")',
+  () => tryPromise(async () => {
+    const harness = makeRuntimeHarness()
+    const fakeService = {
+      getStatus: () => ({ connected: true, chatDbAvailable: true, sendOnly: false, transport: "native" }),
+      getContacts: () => new Map(),
+      getChats: async () => [
+        { chatId: "  ", chatType: "direct", displayName: "", participants: [{ handle: "" }] },
+        { chatId: "chat-1", chatType: "direct", displayName: "  ", participants: [{ handle: "+15551234567" }] },
+        { chatId: " chat-1 ", chatType: "direct", displayName: "Duplicate", participants: [{ handle: "+16665550101" }] },
+        { chatId: "chat-2", chatType: "group", displayName: " Family ", participants: [{ handle: " " }] },
+      ],
+      getRecentMessages: async () => [
+        { id: " ", chatId: "chat-1", handle: "", isFromMe: false, text: "blank id", timestamp: 1 },
+        { id: "m1", chatId: " chat-1 ", handle: " ", isFromMe: false, text: "hi", timestamp: 2 },
+        { id: " m1 ", chatId: "chat-1", handle: "+17775550102", isFromMe: false, text: "duplicate", timestamp: 3 },
+        { id: "m2", chatId: "chat-2", handle: "+17775550102", isFromMe: false, text: "yo", timestamp: 4 },
+      ],
+    }
+    harness.services.set(IMessageService.serviceType, fakeService as unknown as IMessageService)
+    const dummyMsg = { id: "00000000-0000-0000-0000-000000000010" as UUID, entityId: harness.runtime.agentId, roomId: harness.runtime.agentId, content: { text: "check" } } as Memory
+    const ctx = await imessageContextProvider.get(harness.runtime, dummyMsg, { values: {}, data: {}, text: "" })
+    assert.deepStrictEqual(ctx.data?.recentChats, [
+      { chatId: "chat-1", chatType: "direct", label: "+15551234567" },
+      { chatId: "chat-2", chatType: "group", label: "Family" },
+    ])
+    const messages = (ctx.data?.recentMessages ?? []) as Array<{ id: string; chatId: string; from: string }>
+    assert.deepStrictEqual(messages.map((message) => [message.id, message.chatId, message.from]), [
+      ["m1", "chat-1", "unknown"],
+      ["m2", "chat-2", "+17775550102"],
+    ])
+  }),
+)
