@@ -83,6 +83,7 @@ it.effect(`Coordinate registries and exclusive reminder tick hooks via Schedulin
   service.registerGate({ id: "allow", evaluate: () => true })
   service.registerCompletionCheck({ id: "done-check", isCompleted: ({ taskId }) => taskId === "already-done" })
   service.registerEscalationLadder({ id: "urgent", delaysMs: [60_000, 300_000], maxSteps: 2 })
+  service.registerEscalationLadder({ id: "broken", delaysMs: [-5_000, Number.NaN, Number.POSITIVE_INFINITY], maxSteps: 3 })
   service.registerAnchorProvider({ id: "morning", resolveAnchorTimeMs: () => 10_000 })
   service.registerConsolidationPolicy({ id: "dedup", consolidate: (ids) => [...new Set(ids)] })
   service.registerTickHook({
@@ -98,6 +99,9 @@ it.effect(`Coordinate registries and exclusive reminder tick hooks via Schedulin
     assert.isTrue(await service.isTaskAlreadyCompleted("already-done", 15_000))
     assert.strictEqual(service.resolveEscalationDelayMs("urgent", 0), 60_000)
     assert.strictEqual(service.resolveEscalationDelayMs("urgent", 2), null)
+    assert.strictEqual(service.resolveEscalationDelayMs("broken", 0), null)
+    assert.strictEqual(service.resolveEscalationDelayMs("broken", 1), null)
+    assert.strictEqual(service.resolveEscalationDelayMs("broken", 2), null)
     assert.strictEqual(await service.resolveAnchorTimeMs("morning", "dossier", 15_000), 10_000)
     assert.deepStrictEqual(service.consolidateTaskIds("dedup", ["a", "a", "b"]), ["a", "b"])
 
