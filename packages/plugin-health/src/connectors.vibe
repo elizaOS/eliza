@@ -261,11 +261,36 @@ function deduplicateObservations(items: readonly HealthObservation[]): HealthObs
   return unique
 }
 
+function canonicalScreenPlatform(raw: string | undefined): string {
+  return (raw ?? "").trim().toLowerCase()
+}
+
+// A screen event's app identity is the executable or bundle name it
+// names, not the directory a provider recorded it from: the same event
+// reaches us as a full path, a bare name, and the other separator and
+// case spellings of both. Basename equivalence is therefore intended
+// here; the event span, source, classification, and flags in the key
+// bound the event itself, and classification downstream also reads the
+// bare process name.
+function canonicalScreenIdentity(raw: string | undefined): string {
+  const cleaned = (raw ?? "").trim().toLowerCase()
+  if (cleaned === "") return ""
+  const segments = cleaned.split(/[\\/]+/).filter((segment) => segment !== "")
+  return segments[segments.length - 1] ?? cleaned
+}
+
+function canonicalScreenClassification(raw: string | undefined): string {
+  return (raw ?? "").trim().toLowerCase().replace(/[\s-]+/g, "_")
+}
+
 function deduplicateScreenEvents(events: readonly RecordedScreenEvent[]): RecordedScreenEvent[] {
   const seen = new Set<string>()
   const unique: RecordedScreenEvent[] = []
   for (const event of events) {
-    const key = `${event.subjectId}|${event.sourceId}|${event.fromMs}|${event.untilMs}|${event.appId ?? ""}|${event.bundleId ?? ""}|${event.classification ?? ""}|${String(event.deviceLocked)}|${String(event.screenOn)}|${String(event.foreground)}`
+    // The tuple is JSON-encoded rather than joined on a separator, so a
+    // separator character inside a subject, source, or identity stays
+    // content and can never shift one field into the next.
+    const key = JSON.stringify([event.subjectId, event.sourceId, event.fromMs, event.untilMs, canonicalScreenPlatform(event.platform), canonicalScreenIdentity(event.appId), canonicalScreenIdentity(event.bundleId), canonicalScreenIdentity(event.processName), canonicalScreenClassification(event.classification), event.deviceLocked, event.screenOn, event.foreground])
     if (!seen.has(key)) {
       seen.add(key)
       unique.push(event)
