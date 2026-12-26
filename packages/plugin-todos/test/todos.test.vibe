@@ -123,6 +123,11 @@ it.effect(`Drive all 9 TODO umbrella action branches and currentTodosProvider th
     })
     assert.isTrue(renamed?.success)
 
+    const renamedAgain = await todosAction.handler(runtime, msg(18, "rename"), undefined, {
+      parameters: { action: "rename", target: "t-1", content: "Buy organic oat milk tonight" },
+    })
+    assert.isTrue(renamedAgain?.success)
+
     const cancelled = await todosAction.handler(runtime, msg(19, "cancel"), undefined, {
       parameters: { action: "cancel", target: "t-1" },
     })
@@ -132,7 +137,7 @@ it.effect(`Drive all 9 TODO umbrella action branches and currentTodosProvider th
       parameters: { action: "list_todos", status: "cancelled" },
     })
     assert.isTrue(listedCancelled?.success)
-    assert.include(listedCancelled?.text ?? "", "Buy organic oat milk")
+    assert.include(listedCancelled?.text ?? "", "Buy organic oat milk tonight")
 
     const deleted = await todosAction.handler(runtime, msg(21, "delete"), undefined, {
       parameters: { action: "delete", target: "t-1" },
