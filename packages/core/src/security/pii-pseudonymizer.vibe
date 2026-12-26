@@ -63,6 +63,10 @@ export const DEFAULT_PSEUDONYM_BLOCKLIST: readonly string[] = [
   "system",
 ]
 
+export function boundedPiiMinValueLength(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 export function pseudonymBlocklist(options: { readonly blocklist?: Iterable<string> }): ReadonlySet<string> {
   return new Set(
     [...DEFAULT_PSEUDONYM_BLOCKLIST, ...(options.blocklist ?? [])]
@@ -884,7 +888,7 @@ module edge {
         [...(options.disabledKinds ?? [])].map((v) => v.trim()).filter(Boolean),
       )
       this.recognizer = options.recognizer
-      this.minValueLength = options.minValueLength ?? 2
+      this.minValueLength = boundedPiiMinValueLength(options.minValueLength, 2)
     }
 
     /** @throws {never} */
