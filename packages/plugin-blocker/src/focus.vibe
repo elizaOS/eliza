@@ -7,6 +7,7 @@ import * as From from "./senders.auth.vibe"
 
 export error FocusBackendFailed { operation: "apply" | "read" | "clear"; reason: string }
 export error FocusIdentityMissing
+export error FocusTargetsMissing
 
 export service FocusBackend {
   apply(block: FocusBlock): boolean!FocusBackendFailed
@@ -107,6 +108,7 @@ export effect function enableFocus(request: FocusRequest) {
   const now = try Clock.currentTimeMillis
   const backend = try FocusBackend
   const requested = requestedTargets(request.blockKind, request.targets)
+  if (requested.length === 0) throw new FocusTargetsMissing()
   const targets = try installedTargets(backend, request.blockKind, requested)
   provide stored(key) {
     const gate = try Machine
