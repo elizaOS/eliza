@@ -313,7 +313,7 @@ export const driveReadAction = defineAction(driveRead, {
       ))
       if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
       if (outcome.kind === "failed") return refusedFromFailure(outcome.error)
-      const files = outcome.value.files.slice(0, DRIVE_MAX_LIST_ITEMS)
+      const files = outcome.value.files.slice(0, limit)
       const body = files.length === 0 ? "No files matched." : files.map(formatFileLine).join("\n")
       const framed = wrapUntrustedDriveData("drive:list_files", body)
       return {
@@ -342,7 +342,7 @@ export const driveReadAction = defineAction(driveRead, {
       ))
       if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
       if (outcome.kind === "failed") return refusedFromFailure(outcome.error)
-      const files = outcome.value.files.slice(0, DRIVE_MAX_LIST_ITEMS)
+      const files = outcome.value.files.slice(0, limit)
       const body = files.length === 0 ? "No matching files found." : files.map(formatFileLine).join("\n")
       const framed = wrapUntrustedDriveData("drive:search_files", body)
       return {
@@ -390,7 +390,7 @@ export const driveReadAction = defineAction(driveRead, {
       ))
       if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
       if (outcome.kind === "failed") return refusedFromReadFailure("other", outcome.error)
-      const comments = outcome.value.comments.slice(0, DRIVE_MAX_LIST_ITEMS)
+      const comments = outcome.value.comments.slice(0, limit)
       const lines = comments.length === 0
         ? "No comments on this file."
         : comments.map((c) => `- [${c.id}] ${sanitizeDriveLabel(c.author?.displayName ?? "Unknown", 60)}${c.resolved ? " (resolved)" : ""}: ${sanitizeDriveLabel(c.content, 240)}`).join("\n")
