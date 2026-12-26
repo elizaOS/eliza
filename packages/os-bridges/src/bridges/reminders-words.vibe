@@ -1,0 +1,58 @@
+// spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"; spec/os/android/bridge.md, "Story: Report a device change only as Android confirmed it"
+
+const reminderWords: ReadonlyMap<string, string> = new Map([
+  ["todo", "todo"],
+  ["completed", "completed"],
+  ["cancelled", "cancelled"],
+  ["scheduled", "scheduled"],
+  ["pending", "pending"],
+  ["posted", "posted"],
+  ["permission_denied", "permission-denied"],
+  ["scheduling_failed", "scheduling-failed"],
+  ["succeeded", "succeeded"],
+  ["unknown", "unknown"],
+  ["saved", "saved"],
+  ["failed", "failed"],
+  ["past", "past"],
+  ["storage_full", "storage-full"],
+  ["none", "none"],
+  ["inexact", "inexact"],
+  ["reminder_create", "reminder_create"],
+  ["reminder_read_selected", "reminder_read_selected"],
+  ["reminder_update", "reminder_update"],
+  ["reminder_complete", "reminder_complete"],
+  ["reminder_snooze", "reminder_snooze"],
+  ["reminder_cancel", "reminder_cancel"],
+  ["daily", "daily"],
+  ["weekdays", "weekdays"],
+  ["weekly", "weekly"],
+])
+
+const reminderWordKeys: ReadonlySet<string> = new Set([
+  "status", "mode", "kind", "rule",
+])
+
+export function readReminderWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return reminderWords.get(folded) ?? trimmed
+}
+
+export function readReminderReplyWords(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => readReminderReplyWords(item))
+  if (typeof value !== "object" || value === null) return value
+  const reply: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(value)) {
+    reply[key] = reminderWordKeys.has(key) && typeof item === "string"
+      ? readReminderWord(item)
+      : readReminderReplyWords(item)
+  }
+  return reply
+}
