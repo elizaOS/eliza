@@ -1,0 +1,34 @@
+// spec/os/android/system.md, "Device setup opens only a listed browser or password manager, or Android's own defaults pages"
+import { assert, it } from "@effect/vitest"
+import { deviceSetupClient } from "../../src/bridges/system.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+const ready = (over: Record<string, unknown>) => ({
+  installedBrowsers: ["com.example.browser"],
+  configuredBrowserPackage: "com.example.browser",
+  browserDispatchStatus: "ready",
+  browserObservationAvailable: false,
+  installedPasswordManagers: ["com.example.passwords"],
+  preferredBrowserPackage: "com.example.browser",
+  preferredBrowserIsSupported: true,
+  autofillProviderPackage: "com.example.passwords",
+  autofillProviderIsSupported: true,
+  providerVaultReadinessKnown: false,
+  canChangeDefaultsSilently: false,
+  ...over,
+})
+
+it.live("no preferred browser is named by a blank package", () => effect {
+  let reply: unknown
+  const setup = deviceSetupClient({ readiness: async () => reply } as unknown as Parameters<typeof deviceSetupClient>[0], "ElizaDeviceSetup")
+
+  for (const preferredBrowserPackage of ["", "   "]) {
+    reply = ready({ preferredBrowserPackage })
+    assert.strictEqual(try promise(() => failureOf(setup.readiness())), "MalformedReply")
+  }
+  reply = ready({})
+  assert.strictEqual((try promise(() => setup.readiness())).preferredBrowserPackage, "com.example.browser")
+  reply = ready({ preferredBrowserPackage: null, preferredBrowserIsSupported: false })
+  assert.strictEqual((try promise(() => setup.readiness())).preferredBrowserPackage, null)
+})
