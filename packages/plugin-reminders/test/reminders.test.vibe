@@ -333,11 +333,19 @@ it.effect("REMINDERS_MANAGE refuses an unknown list on create and toggles only t
     await run({ op: "add_subtask", title: "Shop", subtaskTitle: "Milk" })
     const toggled = await run({ op: "toggle_subtask", title: "Shop", subtaskTitle: "Milk" })
     const subtasks = ((toggled.data as { readonly item?: ReminderItem })?.item?.subtasks ?? []).map((sub) => ({ title: sub.title, done: sub.done }))
+    await run({ op: "create_list", name: "Work" })
+    await run({ op: "create_list", name: "work" })
+    const ambiguousList = await run({ op: "create", title: "File taxes", listName: "Work" })
+    const listed = await run({ op: "list_reminders" })
+    const workLists = ((listed.data as { readonly lists: readonly { readonly id: string; readonly name: string }[] }).lists).filter((list) => list.name.toLowerCase() === "work")
+    const byExactId = await run({ op: "create", title: "File taxes", listName: workLists[0]?.id ?? "" })
     return {
       missingList: { success: missingList.success, text: missingList.text, receipts: missingList.effectReceipts },
       afterMissingCount: ((afterMissing.data as { readonly items: readonly ReminderItem[] }).items).length,
       created: created.success,
       toggled: { success: toggled.success, subtasks },
+      ambiguousList: { success: ambiguousList.success, text: ambiguousList.text, workListCount: workLists.length },
+      byExactId: { success: byExactId.success, listId: (byExactId.data as { readonly item?: ReminderItem })?.item?.listId === workLists[0]?.id },
     }
   })
   try Effect.try(() => assert.deepStrictEqual(said, {
@@ -351,6 +359,8 @@ it.effect("REMINDERS_MANAGE refuses an unknown list on create and toggles only t
         { title: "Milk", done: true },
       ],
     },
+    ambiguousList: { success: false, text: "Reminder list not found.", workListCount: 2 },
+    byExactId: { success: true, listId: true },
   }))
 })
 
