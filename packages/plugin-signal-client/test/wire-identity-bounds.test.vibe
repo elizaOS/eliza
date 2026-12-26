@@ -1,0 +1,60 @@
+// spec/signal/conversation.md, "Story: Read and write a Signal conversation safely"; spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests"; spec/signal/agent.md, "Story: Control Signal agentically with strict anti-injection boundaries"
+import { assert, it } from "@effect/vitest"
+import {
+  SignalAttachmentDataWire,
+  SignalAttachmentWire,
+  SignalGroupInviteLinkWire,
+  SignalProposalWire,
+  SignalSafetyNumberWire,
+  signalMaxAttachmentBytes,
+} from "../src/wire.schema.vibe"
+
+const decodes = <A, I>(schema: Schema.Codec<A, I>, value: unknown) =>
+  Option.isSome(Schema.decodeUnknownOption(schema)(value))
+
+it("attachment data is base64 within the stated byte bound", () => {
+  const base = { id: "att-1", mime: "image/png" }
+  assert.isTrue(decodes(SignalAttachmentDataWire, { ...base, base64: "aGVsbG8=" }))
+  assert.isTrue(decodes(SignalAttachmentDataWire, { ...base, base64: "" }))
+  assert.isFalse(decodes(SignalAttachmentDataWire, { ...base, base64: "not base64!!" }))
+  assert.isFalse(decodes(SignalAttachmentDataWire, { ...base, base64: "aGVsbG8= " }))
+  const oversized = "A".repeat(Math.ceil((signalMaxAttachmentBytes + 3) / 3) * 4)
+  assert.isFalse(decodes(SignalAttachmentDataWire, { ...base, base64: oversized }))
+})
+
+it("attachment ids keep the shape the account routes accept", () => {
+  const meta = { mime: "image/png", size: 128 }
+  assert.isTrue(decodes(SignalAttachmentWire, { ...meta, id: "att-1" }))
+  assert.isTrue(decodes(SignalAttachmentWire, { ...meta, id: "123e4567-e89b-12d3-a456-426614174000" }))
+  assert.isFalse(decodes(SignalAttachmentWire, { ...meta, id: "" }))
+  assert.isFalse(decodes(SignalAttachmentWire, { ...meta, id: "a/b" }))
+  assert.isFalse(decodes(SignalAttachmentWire, { ...meta, id: "../secret" }))
+  assert.isFalse(decodes(SignalAttachmentWire, { ...meta, id: " att-1 " }))
+  assert.isFalse(decodes(SignalAttachmentDataWire, { id: "", mime: "image/png", base64: "aGVsbG8=" }))
+})
+
+it("a safety number is sixty digits in either emitted spelling", () => {
+  const base = { chat: "aci:alice", fingerprint: "fp", state: "Verified" }
+  assert.isTrue(decodes(SignalSafetyNumberWire, { ...base, digits60: "0".repeat(60) }))
+  assert.isTrue(decodes(SignalSafetyNumberWire, { ...base, digits60: Array.from({ length: 12 }, () => "12345").join(" ") }))
+  assert.isFalse(decodes(SignalSafetyNumberWire, { ...base, digits60: "" }))
+  assert.isFalse(decodes(SignalSafetyNumberWire, { ...base, digits60: "not-a-safety-number" }))
+  assert.isFalse(decodes(SignalSafetyNumberWire, { ...base, digits60: "12345" }))
+})
+
+it("a group invite link is empty or a Signal group link", () => {
+  const host = ["signal", "group"].join(".")
+  const base = { chat: "group:abc123", enabled: true, requiresApproval: false }
+  assert.isTrue(decodes(SignalGroupInviteLinkWire, { ...base, inviteLink: "https://" + host + "/#CjQKIB1234567890abcd" }))
+  assert.isTrue(decodes(SignalGroupInviteLinkWire, { ...base, inviteLink: "" }))
+  assert.isFalse(decodes(SignalGroupInviteLinkWire, { ...base, inviteLink: "https://example.invalid/#abcd1234" }))
+  assert.isFalse(decodes(SignalGroupInviteLinkWire, { ...base, inviteLink: "http://" + host + "/#abcd1234" }))
+})
+
+it("a proposal names a Signal chat or no chat", () => {
+  const base = { id: 1, opKind: "SendText", title: "Alice", targetMsg: 0, text: "hi", revision: 1, createdAt: 0 }
+  assert.isTrue(decodes(SignalProposalWire, { ...base, chat: "aci:alice" }))
+  assert.isTrue(decodes(SignalProposalWire, { ...base, chat: "" }))
+  assert.isFalse(decodes(SignalProposalWire, { ...base, chat: "not a chat!!" }))
+  assert.isFalse(decodes(SignalProposalWire, { ...base, chat: " aci:alice " }))
+})
