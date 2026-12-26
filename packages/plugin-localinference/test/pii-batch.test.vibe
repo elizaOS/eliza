@@ -1,0 +1,43 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, it } from "@effect/vitest"
+import { curatedModels } from "../src/catalog.vibe"
+import { InferenceEngine, type InstalledModel, type PiiBatchScanRequest } from "../src/engine.vibe"
+import type { LocalModelsApi } from "../src/models.vibe"
+import { scanPiiBatchLocally } from "../src/pii.vibe"
+
+it.effect(`A batch PII scan that answers for fewer texts than it was given fails instead of clearing the rest`, effect () => {
+  const detector: InstalledModel = { model: curatedModels.model4, directory: "/models", files: [] }
+  const models = {
+    withPii: (work: unknown) => work,
+    effect piiDetectorModel() { return detector },
+    effect piiRouterModel() { return undefined },
+  } as unknown as LocalModelsApi
+  let returned = 1
+  const engine = {
+    effect scanPiiBatch(_request: PiiBatchScanRequest) {
+      return {
+        results: Array.from({ length: returned }, () => ({
+          routed: true,
+          spans: [{ kind: "person", value: "Nadia", start: 8, end: 13, score: 0.9 }],
+        })),
+      }
+    },
+  } as unknown as InferenceEngine.Shape
+  const texts = ["Patient Nadia checked in.", "Follow up with Nadia tomorrow."]
+  provide InferenceEngine = engine {
+    const failure = try map(
+      Effect.flip(scanPiiBatchLocally(models, texts)),
+      (error) => error._tag === "EngineFailed" ? error.reason : error._tag,
+    )
+    assert.strictEqual(failure, "batch scan returned 1 results for 2 texts")
+    returned = 3
+    const extra = try map(
+      Effect.flip(scanPiiBatchLocally(models, texts)),
+      (error) => error._tag === "EngineFailed" ? error.reason : error._tag,
+    )
+    assert.strictEqual(extra, "batch scan returned 3 results for 2 texts")
+    returned = 2
+    const complete = try scanPiiBatchLocally(models, texts)
+    assert.strictEqual(complete.result.results.length, 2)
+  }
+})
