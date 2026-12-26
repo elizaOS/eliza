@@ -62,9 +62,9 @@ effect function opened(url: string, current: boolean!!, bringUp = false): boolea
   if (accepted === undefined) return false
   const tab = accepted.state.agent
   const page = try pageOf(tab)
-  if (!Page.canSubmit(page, facts)) return false
+  if (!Page.canSubmit(page, facts)) { try tellTabs({ type: "agentDone" }); return false }
   try (try BrowserPages).aim(tab, facts.href, { load: page.load + 1, current })
-  if (!(try tellPage(tab, { type: "submit", facts }))) return false
+  if (!(try tellPage(tab, { type: "submit", facts }))) { try tellTabs({ type: "agentDone" }); return false }
   if (!(try tellTabs({ type: "agentDone" }))) return false
   if (!(try tellTabs({ type: "pick", tab }))) return false
   try screen.lowerAssistant()
