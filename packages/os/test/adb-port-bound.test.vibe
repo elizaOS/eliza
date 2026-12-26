@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedAdbPort } from "../src/image/device.vibe"
+
+it("NaN adb port falls back to the default", () => {
+  assert.strictEqual(boundedAdbPort(Number.NaN, 5037), 5037)
+  assert.strictEqual(boundedAdbPort(Number.POSITIVE_INFINITY, 5037), 5037)
+  assert.strictEqual(boundedAdbPort(undefined, 5037), 5037)
+  assert.strictEqual(boundedAdbPort(5555, 5037), 5555)
+})

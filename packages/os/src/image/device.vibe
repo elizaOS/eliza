@@ -318,6 +318,10 @@ const LOCK_UNPARSABLE_GRACE_MS = 1000
 const OUTPUT_BOUND = 4 * 1024 * 1024
 export const HELD_FOR_THE_RUN = Number.MAX_SAFE_INTEGER
 
+export function boundedAdbPort(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 effect function refuse(holds: boolean, reason: string) {
   if (!holds) throw new InvalidDeviceInput({ reason })
 }
@@ -362,7 +366,7 @@ effect function adbRunner(adb: string, serial: AdbSerial, timeoutMs: (args: read
 export effect function startSingleDeviceAdb(serial: string, options: { readonly adbHost?: string; readonly adbPort?: number } = {}) {
   const admitted = try adbSerial(serial)
   const server = try acquireRelease(
-    tryPromise({ try: () => listenSingleDevice(admitted, options.adbHost ?? "127.0.0.1", options.adbPort ?? 5037), catch: (cause) => new AdbEndpointFailed({ serial, cause: String(cause) }) }),
+    tryPromise({ try: () => listenSingleDevice(admitted, options.adbHost ?? "127.0.0.1", boundedAdbPort(options.adbPort, 5037)), catch: (cause) => new AdbEndpointFailed({ serial, cause: String(cause) }) }),
     (listening) => promise(() => listening.close()),
   )
   const endpoint: SingleDeviceAdb = { host: server.host, port: server.port, serial: admitted, refused: () => [...server.refused] }
