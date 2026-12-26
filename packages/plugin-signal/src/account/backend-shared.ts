@@ -164,6 +164,27 @@ export function paginateSlice<T>(items: readonly T[], cursor: string, limit: num
   }
 }
 
+function compareExactText(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
+// One total order for every chat page, whichever backend listed the chats:
+// pinned first, then most recent last message, then title (locale order with
+// an exact-text tiebreak for collator-equal titles), then the exact chat id.
+// Offset cursors page through this order, so it must not depend on the order
+// a bridge fetch or a local map happened to hand the chats over in.
+export function compareSignalChats(left: SignalChat, right: SignalChat): number {
+  if (left.pinned !== right.pinned) return left.pinned ? -1 : 1
+  const leftAt = left.lastMessage?.timestamp ?? 0
+  const rightAt = right.lastMessage?.timestamp ?? 0
+  if (leftAt !== rightAt) return rightAt - leftAt
+  return (
+    left.title.localeCompare(right.title)
+    || compareExactText(left.title, right.title)
+    || compareExactText(left.chat, right.chat)
+  )
+}
+
 export function filterChatsPage(
   all: readonly SignalChat[],
   query: { readonly filter: string; readonly query: string; readonly cursor?: string; readonly limit: number },
@@ -179,7 +200,7 @@ export function filterChatsPage(
     if (query.filter === "note-to-self") return c.kind === "NoteToSelf"
     return !c.archived && c.requestState !== "PendingRequest"
   })
-  filtered.sort((a, b) => (a.pinned === b.pinned ? 0 : a.pinned ? -1 : 1))
+  filtered.sort(compareSignalChats)
   const unread = all.reduce((sum, c) => sum + (c.archived || c.muted ? 0 : c.unread), 0)
   const requests = all.filter((c) => c.requestState === "PendingRequest").length
   const page = paginateSlice(filtered, query.cursor ?? "", query.limit)
