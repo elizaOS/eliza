@@ -177,8 +177,11 @@ export function managedGmailClient(transport: ManagedGmailTransport) {
       const messages: GmailMessage[] = []
       const sentIds: string[] = []
       const draftIds: string[] = []
+      const seenIds = new Set<string>()
       for (const card of page.messages) {
         const message = try messageOf(card)
+        if (seenIds.has(message.id)) throw invalid()
+        seenIds.add(message.id)
         messages.push(message)
         if (card.labels.includes("SENT")) sentIds.push(message.id)
         if (card.labels.includes("DRAFT")) draftIds.push(message.id)
@@ -209,8 +212,10 @@ export function managedGmailClient(transport: ManagedGmailTransport) {
         value.nextOffset !== (offset + value.messages.length < value.total ? offset + value.messages.length : null) ||
         (cursor !== undefined && cursor.historyId !== value.historyId) || !revision.test(value.historyId)) throw invalid()
       const messages: GmailReadResult[] = []
+      const seenIds = new Set<string>()
       for (const row of value.messages) {
-        if (row.message.threadId !== threadId) throw invalid()
+        if (row.message.threadId !== threadId || seenIds.has(row.message.id)) throw invalid()
+        seenIds.add(row.message.id)
         messages.push(try readOf(row, row.historyId))
       }
       return { messages, total: value.total, offset, historyId: value.historyId, nextOffset: value.nextOffset }
@@ -237,7 +242,13 @@ export function managedGmailClient(transport: ManagedGmailTransport) {
       const value = try decoded(DraftsWire, try call(`${inbox}/drafts?${query({ grantId, pageToken: token })}`))
       if (value.drafts.length > 50) throw invalid()
       const drafts: GmailDraftSummary[] = []
-      for (const draft of value.drafts) drafts.push({ ...draft, draftId: try present(draft.draftId), messageId: try present(draft.messageId) })
+      const seenIds = new Set<string>()
+      for (const draft of value.drafts) {
+        const draftId = try present(draft.draftId)
+        if (seenIds.has(draftId)) throw invalid()
+        seenIds.add(draftId)
+        drafts.push({ ...draft, draftId, messageId: try present(draft.messageId) })
+      }
       return { drafts, nextPageToken: try nextToken(value.nextPageToken, token) }
     },
 
