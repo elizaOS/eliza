@@ -131,6 +131,11 @@ function headerValue(headers: Readonly<Record<string, unknown>> | undefined, key
   return null
 }
 
+export function boundedUnsubscribeScanLimit(maxMessages: number): number {
+  const requested = Number.isNaN(maxMessages) ? 100 : maxMessages
+  return Math.max(1, Math.min(250, Math.floor(requested)))
+}
+
 export function isOneClickPostHeader(value: string | null): boolean {
   if (!value) return false
   const pair = value.trim()
@@ -293,7 +298,7 @@ export class InboxUnsubscribeService {
   ) {}
 
   effect scan(query = "unsubscribe", maxMessages = 100): EmailSubscriptionScanResult!UnsubscribeRefused {
-    const clamped = Math.max(1, Math.min(250, Math.floor(maxMessages)))
+    const clamped = boundedUnsubscribeScanLimit(maxMessages)
     const messages = try tryPromise({
       try: () => this.gateway.listPromotionalMessages(query, clamped),
       catch: () => new UnsubscribeRefused({ status: 502, reason: "Failed to scan promotional messages." }),
