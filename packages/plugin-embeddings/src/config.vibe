@@ -107,8 +107,15 @@ function nonEmptySetting(runtime: IAgentRuntime, key: string): string | undefine
   return value && value.length > 0 ? value : undefined
 }
 
+const HTTP_ENDPOINT_PATTERN = /^https?:\/\/(?:\[[0-9a-fA-F:]+\]|[A-Za-z0-9.-]+)(?::\d+)?(?:[/?#]\S*)?$/i
+
+function httpEndpointSetting(runtime: IAgentRuntime, key: string): string | undefined {
+  const value = nonEmptySetting(runtime, key)
+  return value !== undefined && HTTP_ENDPOINT_PATTERN.test(value) ? value : undefined
+}
+
 export function getEmbeddingBaseURL(runtime: IAgentRuntime): string | undefined {
-  return nonEmptySetting(runtime, "EMBEDDING_BASE_URL")
+  return httpEndpointSetting(runtime, "EMBEDDING_BASE_URL")
 }
 
 export function getEmbeddingApiKey(runtime: IAgentRuntime): EmbeddingApiKey | undefined {
@@ -120,7 +127,7 @@ export function getEmbeddingModel(runtime: IAgentRuntime): string {
 }
 
 export function getEmbeddingFallbackBaseURL(runtime: IAgentRuntime): string | undefined {
-  return nonEmptySetting(runtime, "EMBEDDING_FALLBACK_BASE_URL")
+  return httpEndpointSetting(runtime, "EMBEDDING_FALLBACK_BASE_URL")
 }
 
 export function getEmbeddingFallbackApiKey(runtime: IAgentRuntime): EmbeddingApiKey | undefined {
@@ -147,7 +154,7 @@ export effect function resolveEmbeddingDimension(runtime: IAgentRuntime): Vector
 
 export function shouldEnable(ctx: PluginAutoEnableContext): boolean {
   const hasBaseUrl = typeof ctx.env.EMBEDDING_BASE_URL === "string"
-    && ctx.env.EMBEDDING_BASE_URL.trim() !== ""
+    && HTTP_ENDPOINT_PATTERN.test(ctx.env.EMBEDDING_BASE_URL.trim())
   const hasApiKey = typeof ctx.env.EMBEDDING_API_KEY === "string"
     && ctx.env.EMBEDDING_API_KEY.trim() !== ""
   return autoEnableEmbedding(hasBaseUrl, hasApiKey)
