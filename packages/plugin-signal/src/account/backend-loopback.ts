@@ -43,6 +43,7 @@ import {
   readNum,
   readStr,
   savePersistedState,
+  serializeSignalPersistedEntries,
   troubleFromCause,
   wipePersistedState,
   type SignalBackendStorage,
@@ -1687,7 +1688,7 @@ export function createAndroidLoopbackSignalApi(
   }
   const persistOverlays = async () => {
     await savePersistedState(storage, {
-      overlays: Object.fromEntries(state.chatOverlays.entries()),
+      overlays: serializeSignalPersistedEntries(state.chatOverlays.entries()),
       privacy: state.privacy,
     }).catch(() => undefined)
   }
