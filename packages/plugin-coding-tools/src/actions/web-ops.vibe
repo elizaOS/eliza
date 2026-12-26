@@ -30,6 +30,8 @@ const SENSITIVE_QUERY_KEYS = new Set([
   "apikey", "xapikey", "accesstoken", "refreshtoken", "idtoken", "sessiontoken",
   "authtoken", "auth", "authorization", "bearer", "clientsecret", "apisecret",
   "privatekey", "key", "password", "passwd", "pwd", "secret", "token", "jwt",
+  "sig", "signature", "xamzsignature", "xgoogsignature", "sessionid",
+  "apitoken", "secretkey", "authkey", "privatetoken", "bearertoken", "csrftoken",
 ])
 
 const NAMED_ENTITIES: Readonly<Record<string, string>> = {
