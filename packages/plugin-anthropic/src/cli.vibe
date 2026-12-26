@@ -233,8 +233,9 @@ module node {
             const next = await output.next()
             if (next.done) break
             const line = next.value
-            if (!line.startsWith("{")) continue
-            const value: unknown = JSON.parse(line)
+            const record = line.trimStart()
+            if (!record.startsWith("{")) continue
+            const value: unknown = JSON.parse(record)
             if (typeof value !== "object" || value === null || !("type" in value)) continue
             let data: object
             if (value.type === "result") {
