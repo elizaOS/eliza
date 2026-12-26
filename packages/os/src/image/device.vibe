@@ -318,6 +318,10 @@ const LOCK_UNPARSABLE_GRACE_MS = 1000
 const OUTPUT_BOUND = 4 * 1024 * 1024
 export const HELD_FOR_THE_RUN = Number.MAX_SAFE_INTEGER
 
+export function boundedDeviceBound(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 effect function refuse(holds: boolean, reason: string) {
   if (!holds) throw new InvalidDeviceInput({ reason })
 }
@@ -481,7 +485,7 @@ effect function removeIfUnchanged(leasePath: string, expected: Snapshot) {
 
 effect function claim(deviceKey: string, leasePath: string, options: LeaseOptions) {
   const files = try FileSystem.FileSystem
-  const waitMs = options.waitMs ?? LEASE_WAIT_MS
+  const waitMs = boundedDeviceBound(options.waitMs, LEASE_WAIT_MS)
   const started = try Clock.currentTimeMillis
   while (true) {
     const now = try Clock.currentTimeMillis
@@ -523,7 +527,7 @@ effect function claim(deviceKey: string, leasePath: string, options: LeaseOption
       const holder = current.kind === "parsed" ? `pid ${current.lease.pid} session ${current.lease.sessionId}${current.lease.writeMarked === true ? ` with an interrupted write; inspect the device and journal before removing ${leasePath}` : ""}` : `an unparsable lease file ${leasePath}`
       throw new DeviceLeased({ deviceKey, holder, waitedMs: now - started })
     }
-    try sleep(options.pollMs ?? LEASE_POLL_MS)
+    try sleep(boundedDeviceBound(options.pollMs, LEASE_POLL_MS))
   }
 }
 
@@ -1070,8 +1074,8 @@ effect function admitIsolatedTest(options: IsolatedTestOptions) {
   try refuse(Number.isSafeInteger(options.expectedTests) && options.expectedTests >= classes.length, "Expected test count required")
   try refuse(Number.isSafeInteger(options.androidUser) && options.androidUser >= 0, "Explicit Android user required")
   try refuse(path.isAbsolute(options.directory), "Explicit absolute report directory required")
-  const commandTimeoutMs = options.commandTimeoutMs ?? 120000
-  const instrumentationTimeoutMs = options.instrumentationTimeoutMs ?? 600000
+  const commandTimeoutMs = boundedDeviceBound(options.commandTimeoutMs, 120000)
+  const instrumentationTimeoutMs = boundedDeviceBound(options.instrumentationTimeoutMs, 600000)
   const runnerArgs = try runnerExtras(options.runnerArgs ?? [])
   const upgradeRunnerArgs = try runnerExtras(options.upgradeRunnerArgs ?? [])
   const appFiles = options.appEvidence
