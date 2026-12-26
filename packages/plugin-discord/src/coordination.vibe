@@ -74,9 +74,14 @@ export function deterministicDiscordNonce(seed: string): string {
 export function compareDiscordSnowflake(a: string, b: string): number {
   const cleanA = a.trim()
   const cleanB = b.trim()
-  if (cleanA.length !== cleanB.length) return cleanA.length < cleanB.length ? -1 : 1
-  if (cleanA < cleanB) return -1
-  if (cleanA > cleanB) return 1
+  const digits = /^\d+$/u
+  const valueA = digits.test(cleanA) ? cleanA.replace(/^0+(?=\d)/u, "") : cleanA
+  const valueB = digits.test(cleanB) ? cleanB.replace(/^0+(?=\d)/u, "") : cleanB
+  if (digits.test(cleanA) && digits.test(cleanB) && valueA.length !== valueB.length) {
+    return valueA.length < valueB.length ? -1 : 1
+  }
+  if (valueA < valueB) return -1
+  if (valueA > valueB) return 1
   return 0
 }
 
@@ -115,9 +120,8 @@ export class DiscordGroupCoordinator {
 
   recordHumanEdge(channelId: string, messageId: string, userId: string, now = Date.now()): void {
     const prev = this.humanEdges.get(channelId)
-    if (!prev || compareDiscordSnowflake(messageId, prev.lastHumanMessageId) >= 0) {
-      this.humanEdges.set(channelId, { channelId, lastHumanMessageId: messageId, lastHumanUserId: userId, observedAt: now })
-    }
+    if (prev && compareDiscordSnowflake(messageId, prev.lastHumanMessageId) <= 0) return
+    this.humanEdges.set(channelId, { channelId, lastHumanMessageId: messageId, lastHumanUserId: userId, observedAt: now })
     this.stepMachine(channelId, { type: "recordHumanEdge" })
   }
 
@@ -193,11 +197,12 @@ export class DiscordGroupCoordinator {
     return slot.botRepliesSinceHuman >= slot.botReplyBudget
   }
 
-  activeLeases(): SpeakerLease[] {
-    return Array.from(this.leases.values())
+  activeLeases(now = Date.now()): SpeakerLease[] {
+    return Array.from(this.leases.values()).filter((lease) => lease.expiresAt > now)
   }
 
   recentReceipts(limit = 20): readonly CoordinationReceipt[] {
-    return this.receipts.slice(-Math.max(1, limit))
+    const bounded = Number.isFinite(limit) ? Math.min(this.maxReceipts, Math.max(1, Math.floor(limit))) : 20
+    return this.receipts.slice(-bounded)
   }
 }
