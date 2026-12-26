@@ -1,0 +1,21 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
+import { assert, it } from "@effect/vitest"
+import { InboxService } from "../src/inbox/service.vibe"
+import type { InboundMessage } from "../src/inbox/types.vibe"
+
+const message = (id: string, timestamp: number): InboundMessage => ({
+  id, source: "gmail", senderName: "Deals <deals@shop.test>", senderEmail: "deals@shop.test",
+  channelName: "50% off flash sale", channelType: "dm",
+  text: "Shop now with promo code SAVE50. Unsubscribe anytime.", snippet: "50% off", timestamp,
+})
+
+it.effect("curation survives a message whose timestamp is not a valid date (spec/inbox/triage.md)", effect () => {
+  const service = new InboxService()
+  const output = service.curate(
+    [message("bad-nan", Number.NaN), message("bad-inf", Number.POSITIVE_INFINITY), message("bad-range", 8_640_000_000_000_001), message("good", Date.parse("2026-12-20T00:00:00.000Z"))],
+    { now: "2026-12-21T00:00:00.000Z" },
+  )
+  assert.isAbove(output.decisions.length, 0)
+  const decided = new Set(output.decisions.flatMap((decision) => [decision.candidateId, ...decision.duplicateMessageIds]))
+  assert.isTrue(decided.has("good"))
+})
