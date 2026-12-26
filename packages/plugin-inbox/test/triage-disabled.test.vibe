@@ -1,0 +1,34 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime, stringToUuid, type IAgentRuntime } from "@elizaos/core"
+import { DEFAULT_INBOX_TRIAGE_CONFIG, InboxService, type InboundMessage } from "../src/index.vibe"
+
+it.effect('Disabled triage config classifies and stores nothing, while classifyOnly still previews (spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply")', effect () => {
+  const runtime = new AgentRuntime({ agentId: stringToUuid("inbox-triage-disabled-0630"), character: { name: "TriageDisabled", bio: [] } })
+  let modelCalls = 0
+  runtime.useModel = (async () => {
+    modelCalls += 1
+    return '[{"classification":"urgent","urgency":"high","confidence":0.95,"reasoning":"Deadline today"}]'
+  }) as IAgentRuntime["useModel"]
+  const service = new InboxService(runtime)
+  const messages: InboundMessage[] = [{
+    id: "m-disabled-1",
+    source: "gmail",
+    senderName: "Alice Lee",
+    channelName: "inbox",
+    channelType: "dm",
+    text: "Urgent invoice due today",
+    snippet: "Urgent invoice due today",
+    timestamp: 1_700_000_000_000,
+  }]
+  const config = { ...DEFAULT_INBOX_TRIAGE_CONFIG, enabled: false }
+  const disabled = try service.triage(messages, { config })
+  assert.strictEqual(disabled.triaged.length, 0)
+  assert.strictEqual(modelCalls, 0)
+  assert.strictEqual(service.getRepository().getUnresolved().length, 0)
+  const preview = try service.triage(messages, { config, classifyOnly: true })
+  assert.strictEqual(preview.triaged.length, 1)
+  assert.strictEqual(preview.triaged[0]?.classification, "urgent")
+  assert.strictEqual(modelCalls, 1)
+  assert.strictEqual(service.getRepository().getUnresolved().length, 0)
+})

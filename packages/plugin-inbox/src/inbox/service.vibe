@@ -98,6 +98,7 @@ export class InboxService extends Service {
     if (messages.length === 0) return { triaged: [] }
     if (this.agentRuntime === undefined) return { triaged: [] }
     const config = opts.config ?? loadInboxTriageConfig(this.agentRuntime)
+    if (!config.enabled && !opts.classifyOnly) return { triaged: [] }
     const examples = opts.classifyOnly ? [] : this.repository.getExamples(opts.exampleLimit ?? 10)
     const results = try classifyMessages(this.agentRuntime, messages, {
       config,
