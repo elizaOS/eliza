@@ -13,6 +13,7 @@ import {
   fetchSlackFileBytes,
   isTrustedSlackFileUrl,
   slackConversationOf,
+  splitSlackMessageText,
   slackModuleWith,
   slackUserScopes,
   slackWriteRetries,
@@ -230,6 +231,21 @@ describe("Know how much of a Slack send reached the provider (spec/slack/index.m
       assert.deepStrictEqual({ post, kept: api.kept, file, completed: upload.kept }, { post: "failed", kept: ["agent reply"], file: "failed", completed: ["completed upload"] })
     }, 20_000)
   }
+
+  it("A long message is split at whitespace so a link is not cut in two (spec/slack/index.md, \"Complete, partial and unconfirmed Slack sends follow distinct part receipts\")", () => {
+    const link = "https://example.com/a/very/long/path"
+    const text = `${"word ".repeat(799)}${link} tail`
+    const parts = splitSlackMessageText(text)
+    assert.deepStrictEqual(parts, ["word ".repeat(799), `${link} tail`])
+    assert.ok(parts.every(part => part.length <= 4000))
+    assert.strictEqual(parts.join(""), text)
+    const hard = splitSlackMessageText("x".repeat(4001))
+    assert.deepStrictEqual(hard.map(part => part.length), [4000, 1])
+    const emoji = `${"x".repeat(3999)}\u{1F600}y`
+    const emojiParts = splitSlackMessageText(emoji)
+    assert.strictEqual(emojiParts.join(""), emoji)
+    assert.ok(emojiParts.every(part => part.length <= 4000))
+  })
 
   it("A rate-limited post is sent again (spec/slack/index.md, \"A Slack post is sent again only after a rate limit, never after a lost answer\")", async () => {
     const api = await slackApi("429")

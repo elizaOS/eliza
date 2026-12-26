@@ -151,6 +151,22 @@ export effect function createSlackInbound(runtime: IAgentRuntime, config: SlackI
   }
 }
 
+export function splitSlackMessageText(text: string): string[] {
+  const parts: string[] = []
+  let rest = text
+  while (rest.length > 4000) {
+    const window = rest.slice(0, 4000)
+    const boundary = Math.max(window.lastIndexOf(" "), window.lastIndexOf("\n"), window.lastIndexOf("\t"))
+    let cut = boundary > 0 ? boundary + 1 : 4000
+    const lastUnit = rest.charCodeAt(cut - 1)
+    if (boundary <= 0 && lastUnit >= 0xd800 && lastUnit <= 0xdbff) cut -= 1
+    parts.push(rest.slice(0, cut))
+    rest = rest.slice(cut)
+  }
+  if (rest !== "") parts.push(rest)
+  return parts
+}
+
 export effect function connectSlackAccount(runtime: IAgentRuntime, config: SlackConnection) {
   const app = try Effect.try({ try: () => slackApp(config.botToken, config.appToken), catch: () => new SlackRequestFailed({ stage: "client" }) })
   const writer = try Effect.try({ try: () => slackWriter(config.botToken, { retryConfig: slackWriteRetries }), catch: () => new SlackRequestFailed({ stage: "client" }) })
@@ -165,13 +181,7 @@ export effect function connectSlackAccount(runtime: IAgentRuntime, config: Slack
     const attachments = content.attachments ?? []
     if ((text === "" && attachments.length === 0) || target.channelId === undefined || attachments.length > 10 || attachments.some(attachment => attachment.url.trim() === "")) return { kind: "not_delivered", code: "SLACK_INVALID_CONTENT", message: "Slack needs a channel and text or attachments." }
     const channelId = target.channelId
-    const parts: string[] = []
-    let block = ""
-    for (const unit of text) {
-      if (block.length + unit.length > 4000) { parts.push(block); block = "" }
-      block += unit
-    }
-    if (block !== "") parts.push(block)
+    const parts = splitSlackMessageText(text)
     const observed: SlackPartReceipt[] = []
     const ids: string[] = []
     for (const part of parts) {
