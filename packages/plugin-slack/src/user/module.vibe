@@ -64,13 +64,13 @@ export function slackModuleWith(options: SlackModuleOptions = {}): ModuleFactory
     }
     const activity = slackActivity({ web, accounts, workspaces, every: options.every ?? "20 seconds", notify, withdraw, publish: (event) => publish(slackActivityStream, event) })
     const draftNotices = (accountId: string) => `slack:${accountId}:drafts`
-    const draftShown = new Map<string, string>()
+    const draftShown = new Map<string, { readonly id: string; readonly revision: number }>()
     const shadeDrafts = (accountId: string) => effect {
       const newest = (try drafts.list()).find((draft) => draft.accountId === accountId && draft.phase === "open")
       const shown = draftShown.get(accountId)
-      const shade = slackDraftShade(newest !== undefined, shown !== undefined, newest !== undefined && newest.id === shown)
+      const shade = slackDraftShade(newest !== undefined, shown !== undefined, newest !== undefined && shown !== undefined && newest.id === shown.id && newest.revision === shown.revision)
       if (shade === "SlackShadeShows" && newest !== undefined) {
-        draftShown.set(accountId, newest.id)
+        draftShown.set(accountId, { id: newest.id, revision: newest.revision })
         try notify({
           title: `Slack message to ${newest.destination} waits for your review`, body: slackNoticeBody(newest.text), category: "message", priority: "normal", source: "slack",
           groupKey: draftNotices(accountId), deepLink: slackDraftDeepLink(newest.id), data: { accountId, draftId: newest.id, revision: newest.revision },

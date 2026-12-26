@@ -497,6 +497,8 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
 
       const byId = (await run(agent.drafts())).find((draft) => draft.text === "Found by ID" && draft.phase === "open")
       assert.deepEqual(await draftNotice(), [["Slack message to Bob Stone waits for your review", "Found by ID", `/slack/drafts/${byId?.id}`]])
+      await run(agent.revise(byId?.id ?? "", "Found by ID, revised"))
+      assert.deepEqual(await draftNotice(), [["Slack message to Bob Stone waits for your review", "Found by ID, revised", `/slack/drafts/${byId?.id}`]])
       const handed = await host.connectors.get("T1")?.sendHandler?.(host.runtime, { source: "slack", accountId: "T1", channelId: "CGENERAL" } as TargetInfo, { text: "Standup moved to 10" } as Content)
       const handedLink = (await draftNotice())[0]?.[2]
       assert.deepEqual([handed !== undefined && "kind" in handed ? handed.kind : undefined, await draftNotice()], ["not_delivered", [["Slack message to #general waits for your review", "Standup moved to 10", handedLink]]])
