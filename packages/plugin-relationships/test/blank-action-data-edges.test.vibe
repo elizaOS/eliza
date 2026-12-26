@@ -1,0 +1,53 @@
+// spec/relationships/index.md, "Story: Resolve people and manage the graph inside my agent"; spec/relationships/index.md, "Identity evidence is scoped by tenant and namespace before it can resolve a person"; spec/relationships/index.md, "The two endpoints of a relationship must belong to the requested tenant"; spec/relationships/index.md, "Merging duplicates retargets the edges of that tenant and preserves other tenants"; spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges"; spec/relationships/index.md, "RELATIONSHIPS manages non-identity graph nodes and edges and RELATIONSHIPS_CONTEXT summarizes them"
+import { assert, it } from "@effect/vitest"
+import { graphActionDataId, graphActionDataText, graphActionDataValue, graphActionDataEdges } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(graphActionDataText("\u200b"), undefined)
+  assert.strictEqual(graphActionDataText("\u2800"), undefined)
+  assert.strictEqual(graphActionDataText("\uFFFC"), undefined)
+  assert.strictEqual(graphActionDataText("\u{16FE4}"), undefined)
+  assert.strictEqual(graphActionDataText("\u11A7"), undefined)
+  assert.strictEqual(graphActionDataText("\u11FF"), undefined)
+  assert.strictEqual(graphActionDataText("\u0301"), undefined)
+  assert.strictEqual(graphActionDataText("\uFFFF"), undefined)
+  assert.strictEqual(graphActionDataText("\uD800"), undefined)
+  assert.strictEqual(graphActionDataText("\uE000"), undefined)
+  assert.strictEqual(graphActionDataText("\u0378"), undefined)
+  assert.strictEqual(graphActionDataText("e\u0301"), "e\u0301")
+  assert.strictEqual(graphActionDataText("report\u200b"), "report")
+  assert.strictEqual(graphActionDataText("Ana \u0301"), "Ana")
+  assert.strictEqual(graphActionDataText("status"), "status")
+  assert.strictEqual(graphActionDataText("class"), "class")
+  assert.strictEqual(graphActionDataText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(graphActionDataText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(graphActionDataText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("return no relationship action data with blank-rendering edges", () => {
+  assert.strictEqual(graphActionDataText("ana-1"), "ana-1")
+  assert.strictEqual(graphActionDataText("\u200b"), undefined)
+  assert.strictEqual(graphActionDataId("ana-1"), "ana-1")
+  assert.strictEqual(graphActionDataValue("\u200bana-1\u200b"), "ana-1")
+  assert.strictEqual(graphActionDataValue("\u2800"), "")
+  assert.strictEqual(graphActionDataValue("ana\u200b-1"), "ana\u200b-1")
+  const edges = graphActionDataEdges([{ edgeSpace: "\u200btenant-1", fromId: "ana-1\u2800", toId: "\u200bbo-1", relation: "\u200bknows\u200b" }] as never)
+  assert.deepStrictEqual(edges, [{ edgeSpace: "tenant-1", fromId: "ana-1", toId: "bo-1", relation: "knows" }])
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(graphActionDataText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(graphActionDataText("hello \u{E0100}"), "hello")
+  assert.strictEqual(graphActionDataText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(graphActionDataText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(graphActionDataText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(graphActionDataText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(graphActionDataText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(graphActionDataText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(graphActionDataText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(graphActionDataText("\u2764\uFE0F\uFE0F"), "\u2764\uFE0F\uFE0F")
+  assert.strictEqual(graphActionDataText("x\u034F\u034F"), "x\u034F\u034F")
+  assert.strictEqual(graphActionDataText("1\uFE0F\u20E3\uFE0F"), "1\uFE0F\u20E3\uFE0F")
+  assert.strictEqual(graphActionDataText("\u180B"), undefined)
+  assert.strictEqual(graphActionDataText("\u034F"), undefined)
+})
