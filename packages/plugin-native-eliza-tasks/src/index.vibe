@@ -15,7 +15,9 @@ import type {
   ElizaTasksScheduleOptions,
   ElizaTasksWakeEvent,
 } from "./native-contract.vibe"
+import { readTaskReply } from "./status-words.vibe"
 
+export * from "./status-words.vibe"
 export type * from "./native-contract.vibe"
 export type { TaskSchedule, WakeKind } from "../gen/nativeElizaTasks.effect.vibe"
 
@@ -89,7 +91,7 @@ export effect function scheduleTaskWake(
       !canScheduleNext(current, nowMs, delayMs, true)) {
     throw new InvalidWakeDelay({ delaySeconds })
   }
-  const reply = try nativeReply("ElizaTasks", "scheduleNext", ScheduleResult, () => port.scheduleNext(options))
+  const reply = try nativeReply("ElizaTasks", "scheduleNext", ScheduleResult, () => port.scheduleNext(options).then(readTaskReply))
   const alsoProcessing = options?.alsoProcessing === true && reply.processingScheduled !== false
   const schedule = scheduler.send({
     type: "scheduleNext",
@@ -143,7 +145,7 @@ export effect function recordTaskWake(
 }
 
 export effect function readTaskStatus(port: ElizaTasksPlugin = ElizaTasks) {
-  return try nativeReply("ElizaTasks", "getStatus", TaskStatusResult, () => port.getStatus())
+  return try nativeReply("ElizaTasks", "getStatus", TaskStatusResult, () => port.getStatus().then(readTaskReply))
 }
 
 export effect function receiveTaskScheduleEvent(input: unknown) {
@@ -168,7 +170,7 @@ export effect function observeTaskWakes(
   const remotePushEnabled = options?.remotePushEnabled === true
   const handle = try acquireRelease(
     tryPromise(() => port.addListener("wake", (raw) => {
-      const decoded = Schema.decodeUnknownOption(WakeEventSchema)(raw)
+      const decoded = Schema.decodeUnknownOption(WakeEventSchema)(readTaskReply(raw))
       if (Option.isNone(decoded)) return
       const wake = decoded.value
       const kind = wakeKinds[wake.kind]
