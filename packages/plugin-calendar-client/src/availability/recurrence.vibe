@@ -77,7 +77,7 @@ export function seriesOccurrences(series: CalendarRow, win: TimeWindow, override
 
 export function seriesOccursAt(series: CalendarRow, begin: number): boolean {
   const duration = series.end - series.begin
-  if (!repeatingRow(series) || !Number.isFinite(duration) || duration <= 0 || !Number.isFinite(new Date(begin).getTime())) return false
+  if (!repeatingRow(series) || !Number.isFinite(duration) || duration < 0 || !Number.isFinite(new Date(begin).getTime())) return false
   const starts = seriesStarts(series)
   if (starts === undefined) return false
   const near = Math.floor((begin - series.begin) / starts.span)
