@@ -1,0 +1,21 @@
+import { assert, describe, it } from "@effect/vitest"
+import { openNativePhoneDialer, placeNativePhoneCall } from "../src/index.vibe"
+
+describe("phone zero-width dialled number", () => {
+  it.effect("dials and calls the number its zero-width characters hide", effect () => {
+    const seen: string[] = []
+    const device = {
+      status: async () => ({
+        voiceCapable: true,
+        permissions: { phoneState: "granted", callLog: "granted" },
+        roles: { dialer: { available: true, held: true } },
+        defaultDialer: "com.android.dialer",
+      }),
+      dial: async (number: string) => { seen.push(number); return { status: "handed-off" } },
+      placeCall: async (number: string) => { seen.push(number); return { status: "placed" } },
+    }
+    try openNativePhoneDialer("+1\u200b4155550199\u2066\u2069\u206a\ufe0f", device as never)
+    try placeNativePhoneCall("+1\u20664155550199\u2069", device as never)
+    try Effect.try(() => assert.deepStrictEqual(seen, ["+14155550199", "+14155550199"]))
+  })
+})
