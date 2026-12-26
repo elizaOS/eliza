@@ -222,7 +222,7 @@ export function linkProjectAgents(project: string, warn: (message: string) => vo
     }
   }
 
-  linked.push(...linkWorktreeHook(project));
+  linked.push(...linkWorktreeHook(project, warn));
   return linked;
 }
 
@@ -462,7 +462,12 @@ function configHooks(project: string): boolean {
   return major > 2 || (major === 2 && minor >= 54);
 }
 
-function writeExecutable(file: string, text: string): boolean {
+function writeExecutable(file: string, text: string, warn?: (message: string) => void): boolean {
+  const existing = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (existing && !existing.isFile() && !existing.isSymbolicLink()) {
+    warn?.(`Preserved ${file}. Expected a file.`);
+    return false;
+  }
   const current = readText(file);
   const mode = current === text ? fs.statSync(file, { throwIfNoEntry: false })?.mode : undefined;
   if (current === text && mode !== undefined && (mode & 0o111) !== 0) return false;
@@ -575,12 +580,12 @@ function removeScripts(place: HookPlace): string[] {
  * moved or changed, nor a line the user added to Vibestack's. Idempotent; nothing outside a git repository or in a clone
  * that opted out.
  */
-function linkWorktreeHook(project: string): string[] {
+function linkWorktreeHook(project: string, warn?: (message: string) => void): string[] {
   const place = hookPlace(project);
   if (!place || optedOut(project)) return [];
   const changed: string[] = [];
   const launcher = wantedLauncher(place);
-  if (launcher && writeExecutable(place.launcher, launcher)) changed.push(`${LAUNCHER} (worktree hook launcher)`);
+  if (launcher && writeExecutable(place.launcher, launcher, warn)) changed.push(`${LAUNCHER} (worktree hook launcher)`);
   if (configHooks(project)) {
     if (configHook(project) !== POST_CHECKOUT_LINE) {
       git(project, ["config", "--local", `${CONFIG_HOOK}.event`, "post-checkout"]);
@@ -592,7 +597,7 @@ function linkWorktreeHook(project: string): string[] {
   const script = ownScript(place);
   if (script) {
     fs.mkdirSync(place.hooks, { recursive: true });
-    if (writeExecutable(script, scriptText(script))) changed.push(`${path.basename(script)} (worktree hook)`);
+    if (writeExecutable(script, scriptText(script), warn)) changed.push(`${path.basename(script)} (worktree hook)`);
   }
   return changed;
 }
