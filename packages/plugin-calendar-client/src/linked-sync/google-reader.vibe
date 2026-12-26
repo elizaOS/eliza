@@ -1,5 +1,6 @@
 // spec/calendar/linkedSync.md, "A link writes only to a verified owner destination, and a saved destination never switches"; spec/calendar/managedFeed.md, "The resident accepts only a whole Cloud answer for the exact selected calendar"
 import type { ManagedGoogleCalendar, ManagedGoogleCalendarFeed, ManagedGoogleEvent } from "../feed/cloud-wire.schema.vibe"
+import { compareCalendarText } from "../model.vibe"
 
 export const GOOGLE_CALENDAR_READ_CAPABILITY = "google.calendar.read"
 
@@ -270,7 +271,7 @@ export class GoogleCalendarReader {
         const row = try googleCalendarReadEvent(event, calendar)
         if (row.begin < end && row.end > start) events.push(row)
       }
-      events.sort((left, right) => left.begin - right.begin || left.id.localeCompare(right.id))
+      events.sort((left, right) => left.begin - right.begin || compareCalendarText(left.id, right.id))
       return { status: "ready", calendar, events, syncedAt: feed.syncedAt, truncated: false } as GoogleCalendarRead
     } catch effect (error) => {
       if (error._tag === "GoogleCalendarInvalidResponse") return unavailable() as GoogleCalendarRead

@@ -114,3 +114,12 @@ export function sameSourceKey(left: CalendarSourceKey, right: CalendarSourceKey)
   return left.provider === right.provider && left.side === right.side && left.grantId === right.grantId
     && left.connectorAccountId === right.connectorAccountId && left.calendarId === right.calendarId
 }
+
+// Distinct ids can be equal to the locale collator (composed vs decomposed
+// accents, the Kelvin sign vs K, the Ohm sign vs Omega), so ordering by
+// locale alone leaves a tie to whichever copy was fed first. Locale stays
+// primary, keeping every existing order, and exact text breaks collator
+// ties so the same set always orders the same way.
+export function compareCalendarText(left: string, right: string): number {
+  return left.localeCompare(right) || (left < right ? -1 : left > right ? 1 : 0)
+}
