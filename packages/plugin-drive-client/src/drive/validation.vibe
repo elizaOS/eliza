@@ -305,3 +305,43 @@ export function isPermissionTargetValid(input: {
     ownerConfirmed: true,
   })
 }
+
+export function sheetWriteAskedRectangle(
+  values: readonly (readonly (string | number | boolean | null)[])[],
+  majorDimension: "ROWS" | "COLUMNS",
+  window?: { readonly rows: number; readonly cols: number },
+): { readonly rows: number; readonly cols: number } {
+  const outer = values.length
+  const inner = values.reduce((max, line) => Math.max(max, line.length), 0)
+  const payloadRows = majorDimension === "COLUMNS" ? inner : outer
+  const payloadCols = majorDimension === "COLUMNS" ? outer : inner
+  return {
+    rows: Math.max(payloadRows, window?.rows ?? 0),
+    cols: Math.max(payloadCols, window?.cols ?? 0),
+  }
+}
+
+export function sheetWriteAnswerIssue(
+  answer: {
+    readonly updatedRows?: number | null
+    readonly updatedColumns?: number | null
+    readonly updatedCells?: number | null
+  },
+  asked: { readonly rows: number; readonly cols: number },
+): string | undefined {
+  const counts: ReadonlyArray<readonly [string, number | null | undefined, number]> = [
+    ["updatedRows", answer.updatedRows, asked.rows],
+    ["updatedColumns", answer.updatedColumns, asked.cols],
+    ["updatedCells", answer.updatedCells, asked.rows * asked.cols],
+  ]
+  for (const [field, value, bound] of counts) {
+    if (value === undefined || value === null) continue
+    if (!Number.isSafeInteger(value) || value < 0) {
+      return `sheet write answer ${field} ${value} is not a whole count`
+    }
+    if (value > bound) {
+      return `sheet write answer ${field} ${value} exceeds the ${bound} asked for`
+    }
+  }
+  return undefined
+}
