@@ -71,7 +71,7 @@ export const contract = <A, B>(declared: Contract<A, B>) => ({ ...declared, [CON
 export const isContract = (u: unknown): u is Contract<any, any> => typeof u === "object" && u !== null && CONTRACT in u;
 
 /** The properties `c` declares, by name: generate.ts writes one `contractTest` for each. */
-export const declared = <A, B>(c: Contract<A, B>): Record<string, ((input: A) => boolean) | undefined> => ({
+export const declared = <A, B>(c: Contract<A, B>): Record<string, ((input: A) => boolean) | undefined> => Object.assign(Object.create(null), {
   deterministic: c.deterministic ? deterministic(c.run) : undefined,
   idempotent: c.idempotent ? idempotent(c.run as unknown as (input: A) => A) : undefined,
   invariant: c.invariant && invariant(c.run, c.invariant),
