@@ -13,6 +13,10 @@ import { slackTsMicros } from "./web.vibe"
 import { slackWorkspaces } from "./workspace.vibe"
 
 export const slackActivityStream = "slack.activity"
+
+export function boundedSlackMessageLimit(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.min(Math.max(value, 1), 50) : 20
+}
 const noticeWaits = 60
 
 export interface SlackModuleOptions {
@@ -134,7 +138,7 @@ export function slackModuleWith(options: SlackModuleOptions = {}): ModuleFactory
       fetchMessages: (_context, params) => runPromise(effect {
         const channel = params.target.channelId
         if (channel === undefined) return []
-        const limit = Math.min(Math.max(params.limit ?? 20, 1), 50)
+        const limit = boundedSlackMessageLimit(params.limit)
         const page = params.target.threadId === undefined
           ? try workspaces.history(account.accountId, channel, params.cursor, limit)
           : try workspaces.replies(account.accountId, channel, params.target.threadId, params.cursor, limit)
@@ -142,7 +146,7 @@ export function slackModuleWith(options: SlackModuleOptions = {}): ModuleFactory
       }.pipe(Effect.orElseSucceed(() => []))),
       searchMessages: (_context, params) => runPromise(effect {
         const found = try workspaces.search(account.accountId, params.query)
-        return found.matches.slice(0, Math.min(Math.max(params.limit ?? 20, 1), 50)).map((match) => memoryOf(account, match.channel, match))
+        return found.matches.slice(0, boundedSlackMessageLimit(params.limit)).map((match) => memoryOf(account, match.channel, match))
       }.pipe(Effect.orElseSucceed(() => []))),
       resolveTargets: (query) => runPromise(effect {
         const wanted = query.trim().replace(/^[#@]/, "").toLowerCase()
