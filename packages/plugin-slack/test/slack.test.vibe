@@ -21,6 +21,8 @@ import {
   type SlackConnection,
 } from "../src/index.vibe"
 import { isAllowedSlackUploadUrl } from "../src/user/web.vibe"
+import { slackDrafts, type SlackDraftRequest } from "../src/user/drafts.vibe"
+import type { SlackWorkspaces } from "../src/user/workspace.vibe"
 import { startFakeSlack } from "./fake-slack.ts"
 import { act, call, decoded, hostFor, keptAccounts, offered, ownerTurn, serve } from "./slack-host.ts"
 
@@ -212,6 +214,38 @@ describe("Answer one Slack message through its proper installation and thread (s
         pairedSenders: ["U2"],
       },
     ))
+  })
+})
+
+describe("Send what I approved to Slack, once (spec/slack/reviewedSend.md, \"Story: Send what I approved to Slack, once, and tell me what happened\")", () => {
+  it.effect("posts the reviewed destination even if the draft request object is edited after creation (spec/slack/reviewedSend.md, \"Only the revision the owner approved is posted, and only once\")", () => effect {
+    const sent: string[] = []
+    const workspaces = {
+      send: (accountId: string, channel: string, text: string, threadTs?: string) => effect {
+        sent.push(`${accountId}/${channel}/${threadTs ?? "-"}/${text}`)
+        return { kind: "sent" as const, ts: "1700000001.000001" }
+      },
+    } as unknown as SlackWorkspaces
+    const drafts = slackDrafts(workspaces, () => effect {})
+    const request: SlackDraftRequest = {
+      accountId: "T1",
+      teamName: "Acme",
+      channel: "C1",
+      destination: "#general",
+      threadTs: "1700000000.000001",
+      text: "reviewed text",
+    }
+    const created = try drafts.create(request)
+    const edited = request as { accountId: string; channel: string; destination: string; threadTs?: string }
+    edited.accountId = "T2"
+    edited.channel = "C-OTHER"
+    edited.destination = "#other"
+    edited.threadTs = undefined
+    const approved = try drafts.approve(created.id, created.revision)
+    try Effect.try(() => {
+      assert.deepStrictEqual(sent, ["T1/C1/1700000000.000001/reviewed text"])
+      assert.deepStrictEqual([approved.accountId, approved.channel, approved.destination, approved.phase], ["T1", "C1", "#general", "sent"])
+    })
   })
 })
 

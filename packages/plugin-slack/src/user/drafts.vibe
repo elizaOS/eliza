@@ -90,7 +90,8 @@ export function slackDrafts(workspaces: SlackWorkspaces, changed: (draft: SlackD
     create: effect (request) => {
       const id = freshDraftId()
       const machine = try reviewedModel()
-      const draft: Draft = { request, machine, text: request.text }
+      const snapshot: SlackDraftRequest = { ...request }
+      const draft: Draft = { request: snapshot, machine, text: snapshot.text }
       drafts.set(id, draft)
       for (const old of [...drafts.keys()].slice(0, Math.max(0, drafts.size - kept))) drafts.delete(old)
       return try settled(id, draft)
