@@ -45,11 +45,12 @@ export function advanceStep(
     const maneuver = route.steps[at]
     return maneuver !== undefined && distanceToRoute(fix.coordinate, [maneuver.coordinate]) < nearManeuverMeters
   }
-  while (index < last && near(index)) {
+  if (index < last && near(index)) {
     current = progressStep(current, { type: "nearPosition" })
-    if (current.step !== "ArrivalStep") break
-    index++
-    current = pendingManeuver
+    if (current.step === "ArrivalStep") {
+      index++
+      current = pendingManeuver
+    }
   }
   if (index < last) {
     const clearing = onRoute && clearedMeters(fix.coordinate, route, progress, index) > Math.max(clearanceMeters, fix.accuracyMeters * 2)
