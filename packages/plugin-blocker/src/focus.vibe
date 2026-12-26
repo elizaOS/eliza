@@ -61,7 +61,10 @@ function canonicalWebsiteDomain(target: string): string {
 }
 
 function requestedTargets(blockKind: BlockKind, targets: readonly string[]): readonly string[] {
-  return [...new Set(targets.map((target) => blockKind === "WebsiteBlock" ? canonicalWebsiteDomain(target) : target.trim()).filter((target) => target !== ""))]
+  const invalidInside = blockKind === "WebsiteBlock"
+    ? /[ \u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u
+    : /[\s\u0000-\u001f\u007f]/u
+  return [...new Set(targets.map((target) => blockKind === "WebsiteBlock" ? canonicalWebsiteDomain(target) : target.trim()).filter((target) => target !== "" && !invalidInside.test(target)))]
 }
 
 function asInstalled(requested: readonly string[], installedIds: readonly string[]): readonly string[] {
