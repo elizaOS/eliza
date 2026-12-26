@@ -5,7 +5,7 @@ import { apply as applySpeechLifecycle, decodeState as decodeSpeechLifecycle, in
 import { relayChannels, relaySampleRate } from "../../gen/cloud__services__speechRelay.effect.vibe"
 import type { HoldKey, SpeechDirection } from "../../gen/cloud__shared__types.ts"
 import { refused, Refused, wireName } from "../http/refusal.vibe"
-import { signed, type Signed } from "../http/request-auth.vibe"
+import { recheckAccessIn, signed, type Signed } from "../http/request-auth.vibe"
 import { json, jsonBody, type Route, type RouteContext, type Sweep } from "../http/routes.vibe"
 import type { RelaySession, SessionEnd, WindowAdmission, WindowUsage } from "./speech-relay.vibe"
 import { Deployment } from "@elizaos/cloud"
@@ -219,11 +219,51 @@ export effect function sessionEnding(id: string): SessionEnd!! {
   }))
 }
 
+effect function requireLiveSessionCredential(tx: Tx, id: string, now: number): void!(Refused | StoreFailure) {
+  try tx.query(
+    "SELECT a.key FROM accounts a JOIN speech_sessions s ON s.user_id = a.key WHERE s.key = $1 FOR UPDATE OF a",
+    [id]
+  )
+  const row = (try tx.query(
+    `SELECT s.credential_kind, a.status AS account_status, a.sessions_revoked_before, a.device_epoch AS account_epoch,
+      g.state AS device_state, g.phase AS device_phase, g.key_expires_at, g.device_epoch AS grant_epoch,
+      c.live AS session_live, c.kind AS session_kind, (c.state->>'epoch')::bigint AS session_epoch,
+      c.access_expires_at, c.refresh_expires_at,
+      lg.phase AS lease_grant_phase, lg.device_epoch AS lease_grant_epoch
+    FROM speech_sessions s
+    LEFT JOIN accounts a ON a.key = s.user_id
+    LEFT JOIN device_grants g ON s.credential_kind = 'device_key' AND g.key = s.credential_ref AND g.user_id = s.user_id
+    LEFT JOIN sessions c ON s.credential_kind = 'session' AND c.key = s.credential_ref AND c.user_id = s.user_id
+    LEFT JOIN device_grants lg ON c.kind = 'device_lease' AND lg.key = c.grant_key AND lg.user_id = s.user_id
+    WHERE s.key = $1`,
+    [id]
+  ))[0]
+  if (row === undefined) throw refused("NotFound")
+  if (row.account_status !== "active") throw refused("AccessDenied", "AccountInactive")
+  if (row.credential_kind === "device_key") {
+    if (row.device_state === null || row.device_state === undefined) throw refused("AuthenticationRequired", "CredentialRevoked")
+    const key = inspectKey({ ...row, state: row.device_state, phase: row.device_phase }, now) catch effect () => { throw refused("ServiceUnavailable") }
+    if (key.reason !== "NoReason") throw refused("AuthenticationRequired", key.reason)
+    return
+  }
+  if (row.session_live !== true || toInt(row.session_epoch) !== toInt(row.sessions_revoked_before)) {
+    throw refused("AuthenticationRequired", "CredentialRevoked")
+  }
+  if (!(now < toInt(row.refresh_expires_at))) throw refused("AuthenticationRequired", "CredentialUnknown")
+  if (!(now < toInt(row.access_expires_at))) throw refused("AuthenticationRequired", "CredentialExpired")
+  if (row.session_kind === "device_lease") {
+    if ((row.lease_grant_phase !== "active" && row.lease_grant_phase !== "expired") || toInt(row.lease_grant_epoch) !== toInt(row.account_epoch)) {
+      throw refused("AuthenticationRequired", "CredentialRevoked")
+    }
+  }
+}
+
 export effect function openSocket(id: string): OpenedSession!SessionFailure!Store {
   const store = try Store
   return try store.transaction(effect (tx: Tx) => {
-    const found = try readSession(tx, id, true)
     const now = try Clock.currentTimeMillis
+    try requireLiveSessionCredential(tx, id, now)
+    const found = try readSession(tx, id, true)
     const state = stepSession(tx, id, { type: "openSocket", now }, now) catch effect (failure) => match (failure) {
       when Rejected: throw refused("SessionClosed");
       default: throw failure;
@@ -255,8 +295,9 @@ effect function reservedHolds(tx: Tx, holds: WindowHolds): ReadonlyArray<string>
 effect function admitIn(tx: Tx, id: string, window: number, rates: Rates): AdmittedWindow!SessionFailure {
   const organization = try tx.query("SELECT o.id FROM organizations o JOIN speech_sessions s ON s.organization_id = o.id WHERE s.key = $1 FOR UPDATE OF o", [id])
   if (organization.length !== 1) throw refused("NotFound")
-  const current = try readSession(tx, id, true)
   const now = try Clock.currentTimeMillis
+  try requireLiveSessionCredential(tx, id, now)
+  const current = try readSession(tx, id, true)
   const day = utcDayStart(now)
   const known = try windowHolds(tx, id, window)
   if (known !== undefined) {
@@ -311,10 +352,13 @@ effect function openFirstWindow(id: string): WindowAdmission!SessionFailure!(Sto
   }))
 }
 
-effect function dispatchWindow(id: string, window: number): void!SessionFailure!Store {
+export effect function dispatchWindow(id: string, window: number): void!SessionFailure!Store {
   const store = try Store
   const now = try Clock.currentTimeMillis
   try store.transaction(effect (tx: Tx) => {
+    try requireLiveSessionCredential(tx, id, now)
+    const current = try readSession(tx, id, true)
+    if (current.state.phase !== "Active" || !(now < current.state.expiresAt)) throw refused("SessionClosed")
     const holds = try windowHolds(tx, id, window)
     if (holds === undefined || holds.settled) throw refused("SessionClosed")
     try dispatchIn(tx, try reservedHolds(tx, holds), now)
@@ -1025,9 +1069,11 @@ effect function acquireConsent(context: RouteContext) {
     if (denied !== undefined) throw denied
   }
   const record: unknown!(Refused | StoreFailure) = access ? cacheCommand(access.cache, ["EVAL", createConsent, 2, consentKey(access.cache, nonce), inferenceDrainKey(access.cache),
-    consentOwner(caller, credential), expiresAt]) : (try Store).transaction((tx) =>
-    recordConsent(tx, { caller, nonce, now: context.now, spent: false })
-  )
+    consentOwner(caller, credential), expiresAt]) : (try Store).transaction(effect (tx: Tx) => {
+    try tx.query("SELECT key FROM accounts WHERE key = $1 FOR UPDATE", [caller.userId])
+    try recheckAccessIn(tx, context.request.headers.authorization, caller, "ServiceAccess")
+    return try recordConsent(tx, { caller, nonce, now: context.now, spent: false })
+  })
   const saved = try timedPhase(log, "speech_consent_write", record)
   if (access !== undefined && saved !== "OK") throw refused("ServiceUnavailable", "NoReason", context.now + 1000)
   return json({ consentNonce: nonce, expiresAt: iso(expiresAt) }, { headers: try phaseTimings(log) })
@@ -1043,6 +1089,8 @@ effect function mint(context: RouteContext) {
   const token = secretText("", 32, "base64url")
   const access = context.inference
   const issued = access ? cachedMint(context, access, caller, credential, source, sessionId, token) : (try Store).transaction(effect (tx: Tx) => {
+    try tx.query("SELECT key FROM accounts WHERE key = $1 FOR UPDATE", [caller.userId])
+    try recheckAccessIn(tx, context.request.headers.authorization, caller, "ServiceAccess")
     if (source.kind === "nonce") try tx.query("SELECT nonce FROM speech_consents WHERE nonce = $1 FOR UPDATE", [consentNonce])
     const now = try Clock.currentTimeMillis
     const expiresAt = firstSessionDeadline(now, credential.expiresAt)
@@ -1088,9 +1136,20 @@ effect function revoke(context: RouteContext) {
     return json({ revoked: true })
   }
   const store = try Store
-  const row = (try store.transaction((tx) => tx.query("SELECT user_id FROM speech_sessions WHERE key = $1", [sessionId])))[0]
-  if (row === undefined || toText(row.user_id) !== caller.userId) throw refused("NotFound")
-  try retire(sessionId, "Revoked")
+  const now = try Clock.currentTimeMillis
+  try store.transaction(effect (tx: Tx) => {
+    try tx.query("SELECT key FROM accounts WHERE key = $1 FOR UPDATE", [caller.userId])
+    try recheckAccessIn(tx, context.request.headers.authorization, caller, "ServiceAccess")
+    const found = try readSession(tx, sessionId, true)
+    if (found.userId !== caller.userId) throw refused("NotFound")
+    stepSession(tx, sessionId, { type: "retire" }, now) catch effect (failure) => match (failure) {
+      when Rejected: undefined;
+      default: throw failure;
+    }
+    try closeIfSettled(tx, sessionId, now)
+  })
+  const end = endOf("Revoked")
+  if (end !== undefined) try announceEnd(sessionId, end)
   return json({ revoked: true })
 }
 
@@ -1116,6 +1175,82 @@ effect function sessionTokenMatches(id: string, token: string): boolean!SessionF
   return tokenMatches(found, token)
 }
 
+effect function observeSession(id: string): void!SessionFailure!Store {
+  const store = try Store
+  const now = try Clock.currentTimeMillis
+  const outcome = try store.transaction(effect (tx: Tx) => {
+    const checked = requireLiveSessionCredential(tx, id, now) catch effect (failure) => {
+      if (failure instanceof Refused) return failure
+      throw failure
+    }
+    if (checked instanceof Refused) return checked
+    const current = try readSession(tx, id, false)
+    if ((current.state.phase !== "Starting" && current.state.phase !== "Active") || !(now < current.state.expiresAt)) {
+      return refused("SessionClosed")
+    }
+    return undefined
+  })
+  if (outcome === undefined) return
+  if (outcome.refusal.code === "NotFound") {
+    try announceEnd(id, "SessionOver")
+    throw outcome
+  }
+  const cause: RetireCause = outcome.refusal.code === "AuthenticationRequired"
+    ? "CredentialRevoked"
+    : outcome.refusal.code === "AccessDenied"
+      ? "AccountDeleting"
+      : "DeadlinePassed"
+  try retire(id, cause)
+  throw outcome
+}
+
+export function directRelaySession(): RelaySession {
+  let sessionId: string | undefined
+  let storeService: Store.Shape | undefined
+  let refusedError: Refused | undefined
+  const recordRefusal = (failure: Refused) => {
+    if (failure.refusal.code !== "ServiceUnavailable") refusedError = failure
+  }
+  return {
+    openSocket: (id) => effect {
+      storeService = try Store
+      sessionId = id
+      try Effect.asVoid(refusedOnly(openSocket(id)))
+    },
+    tokenMatches: sessionTokenMatches,
+    openFirstWindow,
+    admitWindow,
+    dispatchWindow: (id, window) => dispatchWindow(id, window),
+    beforeProviderStart: () => effect {
+      if (refusedError !== undefined) throw refusedError
+      if (storeService === undefined || sessionId === undefined) return
+      const activeStore = storeService
+      const id = sessionId
+      const now = try Clock.currentTimeMillis
+      refusedOnly(activeStore.transaction(effect (tx: Tx) => {
+        try requireLiveSessionCredential(tx, id, now)
+        const current = try readSession(tx, id, false)
+        if ((current.state.phase !== "Starting" && current.state.phase !== "Active") || !(now < current.state.expiresAt)) {
+          throw refused("SessionClosed")
+        }
+      })) catch effect (failure) => {
+        recordRefusal(failure)
+        throw failure
+      }
+    },
+    providerInputAllowed: () => Effect.succeed(refusedError === undefined),
+    observe: (id) => effect {
+      observeSession(id) catch effect (failure) => {
+        if (failure instanceof Refused) recordRefusal(failure)
+        throw failure
+      }
+    },
+    settleWindow: (id, window, usage) => Effect.asVoid(settleWindow(id, window, usage)),
+    retire: (id) => Effect.asVoid(retire(id, "Stopped")),
+    ended: sessionEnding
+  }
+}
+
 export const relaySession: RelaySession = {
   openSocket: (id) => Effect.asVoid(refusedOnly(openSocket(id))),
   tokenMatches: sessionTokenMatches,
@@ -1124,7 +1259,7 @@ export const relaySession: RelaySession = {
   dispatchWindow: (id, window) => dispatchWindow(id, window),
   beforeProviderStart: () => Effect.void,
   providerInputAllowed: () => Effect.succeed(true),
-  observe: () => Effect.void,
+  observe: (id) => Effect.asVoid(observeSession(id)),
   settleWindow: (id, window, usage) => Effect.asVoid(settleWindow(id, window, usage)),
   retire: (id) => Effect.asVoid(retire(id, "Stopped")),
   ended: sessionEnding
