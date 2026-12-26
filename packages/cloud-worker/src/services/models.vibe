@@ -83,14 +83,15 @@ export effect function pricesFromSeed(tx: Tx, settings: InferenceSettings, input
   return rows
 }
 
-function bounded(tokens: number): number {
-  return Math.min(Math.max(tokens, 0), maxTokensPerSide)
+export function boundedModelTokenCount(tokens: number): number {
+  if (tokens < 0) return 0
+  return Number.isFinite(tokens) ? Math.min(tokens, maxTokensPerSide) : maxTokensPerSide
 }
 
 export effect function callCostFor(model: Model, counts: TokenCounts): number!! {
   if (countsInBound(counts)) return callCost(model, counts)
   try annotateLogs(logError("a call's token count is past the bound and is priced at the bound"), { model: model.id, inputTokens: counts.inputTokens, cachedTokens: counts.cachedTokens, outputTokens: counts.outputTokens })
-  return callCost(model, { inputTokens: bounded(counts.inputTokens), cachedTokens: bounded(counts.cachedTokens), outputTokens: bounded(counts.outputTokens) })
+  return callCost(model, { inputTokens: boundedModelTokenCount(counts.inputTokens), cachedTokens: boundedModelTokenCount(counts.cachedTokens), outputTokens: boundedModelTokenCount(counts.outputTokens) })
 }
 
 export effect function billedFromUsage(usage: unknown): BilledUsage!! {

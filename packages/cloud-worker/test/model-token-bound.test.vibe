@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { boundedModelTokenCount } from "../src/services/models.vibe"
+
+it("a NaN token count is priced at the bound instead of pricing the call at NaN", () => {
+  assert.ok(Number.isFinite(boundedModelTokenCount(Number.NaN)))
+  assert.ok(boundedModelTokenCount(Number.NaN) > 0)
+  assert.strictEqual(boundedModelTokenCount(Number.POSITIVE_INFINITY), boundedModelTokenCount(Number.NaN))
+  assert.strictEqual(boundedModelTokenCount(0), 0)
+  assert.strictEqual(boundedModelTokenCount(123), 123)
+  assert.strictEqual(boundedModelTokenCount(Number.NEGATIVE_INFINITY), 0)
+  assert.strictEqual(boundedModelTokenCount(-5), 0)
+})
