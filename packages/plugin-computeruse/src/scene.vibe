@@ -191,8 +191,8 @@ export function hamming(left: bigint, right: bigint): number {
 }
 
 export function blockGridFromImage(img: RawImage, cols = 4, rows = 4): BlockGrid {
-  const safeCols = Math.max(1, cols)
-  const safeRows = Math.max(1, rows)
+  const safeCols = Number.isFinite(cols) ? Math.max(1, Math.trunc(cols)) : 4
+  const safeRows = Number.isFinite(rows) ? Math.max(1, Math.trunc(rows)) : 4
   const blockWidth = Math.max(1, Math.floor(img.width / safeCols))
   const blockHeight = Math.max(1, Math.floor(img.height / safeRows))
   const hashes: bigint[] = []
