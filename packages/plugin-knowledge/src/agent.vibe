@@ -3,7 +3,6 @@ import {
   defineAction,
   defineProvider,
   serviceOf,
-  truncateWellFormed,
   type Action,
   type Provider,
   type Refused,
@@ -18,6 +17,17 @@ import {
   type MaybeScopeInput,
 } from "../gen/knowledge.effect.vibe"
 import { knowledgeServiceKey } from "./service.vibe"
+
+export function knowledgeExcerpt(text: string, limit: number): string {
+  if (text.length <= limit) return text
+  let end = 0
+  for (const part of new Intl.Segmenter("en", { granularity: "grapheme" }).segment(text)) {
+    const next = part.index + part.segment.length
+    if (next > limit) break
+    end = next
+  }
+  return text.slice(0, end)
+}
 
 function scopeFromInput(input: KnowledgeScopeInput): DocumentScope {
   switch (input) {
@@ -104,7 +114,7 @@ export const knowledgeAction: Action = defineAction(knowledgeActionInstance, {
       const hits = await service.searchDocuments(viewerId, input.query, { limit: maybeInt(input.limit) })
       const text = hits.length === 0
         ? "No matching indexed knowledge documents found."
-        : hits.map((hit) => `- [${hit.doc.docId}] ${hit.doc.title}: ${truncateWellFormed(hit.chunk.text, 160)}`).join("\n")
+        : hits.map((hit) => `- [${hit.doc.docId}] ${hit.doc.title}: ${knowledgeExcerpt(hit.chunk.text, 160)}`).join("\n")
       return { text, data: { hits }, filed: [] as const }
     },
     ListKnowledge: async (input, { runtime, message }) => {
@@ -199,7 +209,7 @@ export const knowledgeContextProvider: Provider = defineProvider(knowledgeContex
     if (hits.length > 0) {
       lines.push("Relevant excerpts:")
       for (const hit of hits) {
-        lines.push(`- [${hit.doc.docId}] ${hit.doc.title}: ${truncateWellFormed(hit.chunk.text, 200)}`)
+        lines.push(`- [${hit.doc.docId}] ${hit.doc.title}: ${knowledgeExcerpt(hit.chunk.text, 200)}`)
       }
     }
     return {
