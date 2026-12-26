@@ -1,0 +1,35 @@
+// spec/calendar/readClock.md, "A time sent without an offset is wall time in the request's zone"; spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"
+import { assert, it } from "@effect/vitest"
+import { calendarHost, runCalendarAction } from "../src/index.vibe"
+import { memoryCache } from "./support/memory-cache.ts"
+
+function at(value: unknown, ...path: string[]): unknown {
+  return path.reduce<unknown>((inner, key) => typeof inner === "object" && inner !== null && key in inner ? (inner as Record<string, unknown>)[key] : undefined, value)
+}
+
+it.effect("an offset-less wall time keeps its fractional seconds (spec/calendar/readClock.md)", effect () => {
+  try TestClock.setTime(Date.parse("2030-03-03T20:00:00Z"))
+  const host = try calendarHost({ cache: memoryCache(), agentId: "agent", approvals: () => undefined })
+  const ask = { by: "owner-entity", conversation: "room:owner", text: "", ownerZone: "UTC" }
+  const created = try runCalendarAction(host, { ...ask, id: "fraction-1" }, {
+    subaction: "create_event", title: "Blink", startAt: "2030-03-04T19:00:00.900", endAt: "2030-03-04T19:00:01.100",
+    reviewBeforeCreate: false, statedClock: "none",
+  })
+  assert.deepStrictEqual(
+    [created.success, at(created.data, "event", "startAt"), at(created.data, "event", "endAt")],
+    [true, "2030-03-04T19:00:00.900Z", "2030-03-04T19:00:01.100Z"],
+  )
+  const tenths = try runCalendarAction(host, { ...ask, id: "fraction-2" }, {
+    subaction: "create_event", title: "Tenths", startAt: "2030-03-04T20:00:00.5", endAt: "2030-03-04T20:00:01.25",
+    reviewBeforeCreate: false, statedClock: "none",
+  })
+  assert.deepStrictEqual(
+    [tenths.success, at(tenths.data, "event", "startAt"), at(tenths.data, "event", "endAt")],
+    [true, "2030-03-04T20:00:00.500Z", "2030-03-04T20:00:01.250Z"],
+  )
+  const pastMidnight = try runCalendarAction(host, { ...ask, id: "fraction-3" }, {
+    subaction: "create_event", title: "Past midnight", startAt: "2030-03-04T24:00:00.500", endAt: "2030-03-05T01:00:00",
+    reviewBeforeCreate: false, statedClock: "none",
+  })
+  assert.deepStrictEqual([pastMidnight.success, at(pastMidnight.data, "code")], [false, "CALENDAR_TIME_INVALID"])
+})
