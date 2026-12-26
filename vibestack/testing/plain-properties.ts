@@ -66,18 +66,30 @@ class SeededRng {
   }
 }
 
-function wireValue(value: unknown): unknown {
+export function wireValue(value: unknown): unknown {
   if (typeof value === "bigint") return value.toString();
   if (value === null || typeof value !== "object") return value;
   if (value instanceof Set) return [...value].map(wireValue);
   if (value instanceof Map) {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of value.entries()) out[String(k)] = wireValue(v);
-    return out;
+    // A plain object can only hold string keys: String(k) silently merges
+    // distinct keys (1 and "1", any two objects) and a "__proto__" entry is
+    // swallowed by the prototype setter instead of being stored. Keep the
+    // object shape only when every key is a string; otherwise emit entry
+    // pairs so no entry is dropped or overwritten.
+    if ([...value.keys()].every((k) => typeof k === "string")) {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of value.entries()) {
+        Object.defineProperty(out, k as string, { value: wireValue(v), enumerable: true, writable: true, configurable: true });
+      }
+      return out;
+    }
+    return [...value.entries()].map(([k, v]) => [wireValue(k), wireValue(v)]);
   }
   if (Array.isArray(value)) return value.map(wireValue);
   const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(value)) out[k] = wireValue(v);
+  for (const [k, v] of Object.entries(value)) {
+    Object.defineProperty(out, k, { value: wireValue(v), enumerable: true, writable: true, configurable: true });
+  }
   return out;
 }
 
