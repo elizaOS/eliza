@@ -18,6 +18,12 @@ import {
   resolveEffectiveCloudModels,
 } from "./catalog.vibe"
 import { getElizaCloudService, validateCloudOrigin } from "./connection.vibe"
+import {
+  readCloudImageMediaTypeWord,
+  readCloudImageUrlWord,
+  readCloudMediaTypeWord,
+  readCloudResponseFormatWord,
+} from "./media-words.ts"
 
 export error CloudModelFailed { stage: string; status: number; detail: string }
 
@@ -87,15 +93,18 @@ function imageUrlOf(part: { readonly type: string }): string | undefined {
   if (part.type !== "image" || !("image" in part)) return undefined
   const image: unknown = part.image
   if (typeof image === "string") {
-    return /^(?:https?:\/\/\S+|data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+)$/.test(image) ? image : undefined
+    return readCloudImageUrlWord(image)
   }
   if (image instanceof Uint8Array) {
     if (image.byteLength === 0) return undefined
-    const mediaType = "mediaType" in part && typeof part.mediaType === "string" ? part.mediaType.toLowerCase() : ""
-    return /^image\/[a-z0-9.+-]+$/.test(mediaType) ? `data:${mediaType};base64,${Base64.encode(image)}` : undefined
+    const mediaType = "mediaType" in part && typeof part.mediaType === "string"
+      ? readCloudImageMediaTypeWord(part.mediaType)
+      : undefined
+    return mediaType === undefined ? undefined : `data:${mediaType};base64,${Base64.encode(image)}`
   }
   if (typeof image === "object" && image !== null && "href" in image && typeof image.href === "string") {
-    return /^https?:\/\/\S+$/.test(image.href) ? image.href : undefined
+    const url = readCloudImageUrlWord(image.href)
+    return url !== undefined && !url.startsWith("data:") ? url : undefined
   }
   return undefined
 }
@@ -147,7 +156,9 @@ effect function runChatCompletion(runtime: IAgentRuntime, modelId: string, param
   }
   const client = createElizaCloudClient(access.origin, access.key, access.fetchFn)
   const [firstStop, ...restStop] = params.stopSequences ?? []
-  const format = typeof params.responseFormat === "string" ? params.responseFormat : params.responseFormat?.type
+  const format = readCloudResponseFormatWord(
+    typeof params.responseFormat === "string" ? params.responseFormat : params.responseFormat?.type,
+  )
   const request: ChatRequest = {
     model: params.model !== undefined && params.model.trim() !== "" ? params.model.trim() : modelId,
     messages: [firstMessage, ...restMessages],
@@ -155,7 +166,7 @@ effect function runChatCompletion(runtime: IAgentRuntime, modelId: string, param
     ...(params.temperature === undefined ? {} : { temperature: params.temperature }),
     ...(params.topP === undefined ? {} : { top_p: params.topP }),
     ...(firstStop === undefined ? {} : { stop: [firstStop, ...restStop] }),
-    ...(format === "json_object" || format === "text" ? { response_format: { type: format } } : {}),
+    ...(format === undefined ? {} : { response_format: { type: format } }),
   }
   const stream = try tryPromise({
     try: () => client.chatCompletionStream(request, { signal: params.signal }),
@@ -349,9 +360,9 @@ export function handleCloudTranscription(runtime: IAgentRuntime, params: Transcr
       throw new CloudModelFailed({ stage: "transcription", status: 400, detail: "Cloud transcription requires audio bytes; an audio URL alone is not accepted." })
     }
     const declared = typeof params === "string" || params instanceof Uint8Array || params instanceof ArrayBuffer
-      ? ""
-      : (params.mimeType ?? "").split(";", 1)[0]?.trim().toLowerCase() ?? ""
-    const mimeType = declared === "" ? "audio/wav" : declared
+      ? undefined
+      : readCloudMediaTypeWord(params.mimeType)
+    const mimeType = declared ?? "audio/wav"
     const extension = mimeType === "audio/wav" || mimeType === "audio/x-wav" ? "wav"
       : mimeType === "audio/mpeg" || mimeType === "audio/mp3" ? "mp3"
         : mimeType === "audio/webm" ? "webm"
