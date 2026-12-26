@@ -295,7 +295,13 @@ function getService(runtime: IAgentRuntime): TodosService | undefined {
 }
 
 function ownerOf(runtime: IAgentRuntime): string {
-  const configured = runtime.getSetting?.("ELIZA_OWNER_ID")
+  const configured = ((): unknown => {
+    try {
+      return runtime.getSetting?.("ELIZA_OWNER_ID")
+    } catch {
+      return undefined
+    }
+  })()
   return typeof configured === "string" && configured.trim() !== "" ? configured.trim() : runtime.agentId
 }
 

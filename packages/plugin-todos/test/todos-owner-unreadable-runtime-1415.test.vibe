@@ -1,0 +1,14 @@
+// spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"
+import { assert, it } from "@effect/vitest"
+import { currentTodosProvider, TodosService } from "../src/index.vibe"
+
+it("a runtime that cannot answer scopes to-dos by the agent", async () => {
+  const unreadable = { agentId: "agent-1415", getSetting: () => { throw new Error("down") } } as never
+  void new TodosService(unreadable)
+  const context = await currentTodosProvider.get(unreadable, {} as never, { values: {}, data: {}, text: "" })
+  assert.strictEqual(context.text, "")
+  const unconfigured = { agentId: "agent-1415", getSetting: () => "" } as never
+  void new TodosService(unconfigured)
+  const blank = await currentTodosProvider.get(unconfigured, {} as never, { values: {}, data: {}, text: "" })
+  assert.strictEqual(blank.text, "")
+})
