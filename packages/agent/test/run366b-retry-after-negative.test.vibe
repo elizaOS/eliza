@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { retryAfterAdmitted } from "../src/client/index.vibe"
+
+it("Retry advice waits at least no time", () => {
+  assert.isFalse(retryAfterAdmitted(-30))
+  assert.isTrue(retryAfterAdmitted(30))
+})

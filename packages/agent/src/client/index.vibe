@@ -129,10 +129,14 @@ module node {
     return Object.keys(headers).length === 0 ? {} : { headers }
   }
 
+  export function retryAfterAdmitted(value: unknown): value is number {
+    return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+  }
+
   function retryOf(data: unknown): RetryAdvice {
     const said = refusal(data)
     const retryAfter = said._tag === "Some" ? said.value.retryAfter : undefined
-    return typeof retryAfter === "number" && Number.isSafeInteger(retryAfter) ? { tag: "RetryAfter", seconds: retryAfter } : { tag: "NoAdvice" }
+    return retryAfterAdmitted(retryAfter) ? { tag: "RetryAfter", seconds: retryAfter } : { tag: "NoAdvice" }
   }
 
   function parsedOrNull(text: string): unknown {
@@ -522,7 +526,7 @@ module node {
   }
 }
 
-export { createRuntimeJsonClient, RuntimeRequestError, type RuntimeClientOptions, type RuntimeJsonBridge, type RuntimeJsonResponse, type RuntimeRequestHeaders, type RuntimeStatus, type RuntimeStream, type RuntimeStreamFrame } from node
+export { createRuntimeJsonClient, retryAfterAdmitted, RuntimeRequestError, type RuntimeClientOptions, type RuntimeJsonBridge, type RuntimeJsonResponse, type RuntimeRequestHeaders, type RuntimeStatus, type RuntimeStream, type RuntimeStreamFrame } from node
 export { DeviceExecution, NOT_DISPATCHED, type ApproveResult, type DeviceAgent, type DeviceClaim, type DeviceExecutionPorts, type DeviceJournal, type DeviceProposal, type DeviceReceipt, type DeviceReview, type DeviceReviewEvidence, type ExecutorCall, type JournalEntry, type JournalIdentity, type RecoverResult, type ReviewResult, type ScreenCheck } from "./device-execution.vibe"
 export { readReplyStream, actionIntent, REPLY_STREAM_PROTOCOL, type ReplyOutcome, type ReplyStreamHooks, type StreamedReply } from "./stream-reader.vibe"
 export type { ShownStep } from "./reply-frame.schema.vibe"
