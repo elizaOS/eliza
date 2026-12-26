@@ -343,10 +343,12 @@ export function formatModelError(operationName: string, error: unknown): Anthrop
     ...(shape?.responseHeaders && typeof shape.responseHeaders === "object"
       ? { responseHeaders: shape.responseHeaders as Record<string, string> }
       : {}),
-    ...(typeof shape?.retryAfterMs === "number" ? { retryAfterMs: shape.retryAfterMs } : {}),
+    ...(typeof shape?.retryAfterMs === "number" && Number.isFinite(shape.retryAfterMs) && shape.retryAfterMs >= 0
+      ? { retryAfterMs: shape.retryAfterMs }
+      : {}),
     ...(typeof shape?.responseBody === "string" ? { responseBody: shape.responseBody } : {}),
     ...(shape?.data !== undefined ? { data: shape.data } : {}),
-    ...(typeof shape?.url === "string" ? { url: shape.url } : {}),
+    ...(typeof shape?.url === "string" ? { url: sanitizeUrlForLogs(shape.url) } : {}),
     cause: error,
   })
 }

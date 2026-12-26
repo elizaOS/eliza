@@ -1,0 +1,28 @@
+// spec/anthropic/index.md, "Provider errors classify retryability and failover without retrying credit or auth failures"
+import { assert, it } from "@effect/vitest"
+import { AnthropicFailed, formatModelError } from "../src/errors.vibe"
+
+it("formats no model error with the query string its url carries", () => {
+  const formatted = formatModelError("TextSmall", {
+    status: 500,
+    message: "upstream failed",
+    url: "https://gateway.example/v1/messages?api_key=secret-value#frag",
+    retryAfterMs: Number.NaN,
+  })
+  assert.isTrue(formatted instanceof AnthropicFailed)
+  if (formatted instanceof AnthropicFailed) {
+    assert.strictEqual(formatted.url, "https://gateway.example/v1/messages")
+    assert.strictEqual(formatted.retryAfterMs, undefined)
+  }
+  const kept = formatModelError("TextSmall", {
+    status: 429,
+    message: "rate limited",
+    url: "https://api.anthropic.com/v1/messages",
+    retryAfterMs: 1500,
+  })
+  assert.isTrue(kept instanceof AnthropicFailed)
+  if (kept instanceof AnthropicFailed) {
+    assert.strictEqual(kept.url, "https://api.anthropic.com/v1/messages")
+    assert.strictEqual(kept.retryAfterMs, 1500)
+  }
+})
