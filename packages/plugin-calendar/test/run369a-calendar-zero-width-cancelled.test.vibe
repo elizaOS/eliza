@@ -1,0 +1,16 @@
+import { assert, describe, it } from "@effect/vitest"
+import { blockingSpans } from "../src/plugin/free-time.vibe"
+
+describe("blockingSpans zero-width cancelled status", () => {
+  it.effect("blocks no free time for a cancelled event past its zero-width characters", effect () => {
+    const event = (status: string) => ({
+      title: "Focus", description: "", location: "", isAllDay: false, status,
+      startAt: "2026-12-16T09:00:00.000Z", endAt: "2026-12-16T10:00:00.000Z", timezone: "UTC",
+      metadata: {}, attendees: [],
+    })
+    try Effect.try(() => {
+      assert.deepStrictEqual(blockingSpans([event("can\u200bcelled")] as never, "UTC"), [])
+      assert.strictEqual(blockingSpans([event("confirmed")] as never, "UTC")?.length, 1)
+    })
+  })
+})
