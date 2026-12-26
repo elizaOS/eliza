@@ -487,6 +487,11 @@ it.live('Sign in with a code and the two-factor password, browse and read, send 
     fake.deliver("chat:3001", "Are you here?", { from: "user:2002" })
     await until(() => heard("chat:3001") > family)
     assert.strictEqual(agent.posted.length, 2)
+    const withdrawnBeforePartial = agent.withdrawn.filter((key) => key === "telegram:user:2001").length
+    const partialRead = await run(phone.markRead("user:2001", 1))
+    assert.isAbove(partialRead.unread, 0)
+    await runPromise(sleep("10 millis"))
+    assert.strictEqual(agent.withdrawn.filter((key) => key === "telegram:user:2001").length, withdrawnBeforePartial)
     await run(phone.markRead("user:2001", 200))
     assert.include(agent.withdrawn, "telegram:user:2001")
     assert.strictEqual((await run(phone.mute("user:2001", true))).outcome, "delivered")

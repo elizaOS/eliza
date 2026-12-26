@@ -33,7 +33,7 @@ export interface IncomingUpdate {
 export type AccountUpdate =
   | { readonly kind: "message"; readonly update: IncomingUpdate }
   | { readonly kind: "changed"; readonly chat: string }
-  | { readonly kind: "read"; readonly chat: string }
+  | { readonly kind: "read"; readonly chat: string; readonly unread?: number }
 
 export interface CatchUp {
   readonly pts: number
