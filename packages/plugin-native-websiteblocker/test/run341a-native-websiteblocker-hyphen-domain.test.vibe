@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { classifyDomainRelation, matchesDomain } from "../src/index.vibe"
+
+describe("website blocker hyphen domain", () => {
+  it.effect("blocks no domain a hyphen edges", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(matchesDomain("-example.com", "-example.com", "ExactDomain"), false)
+      assert.strictEqual(classifyDomainRelation("example-.com", "example.com"), "DomainUnrelated")
+      assert.strictEqual(matchesDomain("my-example.com", "my-example.com", "ExactDomain"), true)
+    })
+  })
+})
