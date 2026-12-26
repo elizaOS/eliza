@@ -1,0 +1,15 @@
+// spec/os/android/contacts.md, "Story: Read my contacts only while I am looking at them"
+import { assert, it } from "@effect/vitest"
+import { parseAddressBookPage } from "../../src/bridges/contacts.vibe"
+
+it.live("no contact is listed named or revised only with spaces", () => effect {
+  const row = { id: "1", lookup: "lookup-1", name: "Ada", revision: "rev-1", starred: false, phones: [], emails: [] }
+  const ask = { query: "", limit: 50, start: { tag: "FromFirst" } as never }
+  for (const bad of [{ ...row, name: "   " }, { ...row, name: "\t" }, { ...row, revision: "  " }]) {
+    assert.strictEqual(Exit.isFailure(try Effect.exit(parseAddressBookPage({ contacts: [bad], more: false }, ask))), true)
+  }
+  const unnamed = try parseAddressBookPage({ contacts: [{ ...row, name: "", revision: "" }], more: false }, ask)
+  assert.strictEqual(unnamed.contacts.length, 1)
+  const listed = try parseAddressBookPage({ contacts: [row], more: false }, ask)
+  assert.strictEqual(listed.contacts.length, 1)
+})

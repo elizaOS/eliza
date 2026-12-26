@@ -193,6 +193,10 @@ function cleanText(max: number) {
   return Schema.String.check(Schema.makeFilter((value: string) => clean(value, max)))
 }
 
+function shownText(max: number) {
+  return Schema.String.check(Schema.makeFilter((value: string) => value.length <= max && (value === "" || value.trim() !== "")))
+}
+
 const Id = Schema.String.pipe(Schema.refine(isContactId))
 const Version = Schema.String.pipe(Schema.refine(isContactVersion))
 const Listing = Schema.mutable(Schema.Array(text(1024))).check(Schema.isMaxLength(CONTACT_MAX_FIELDS))
@@ -202,8 +206,8 @@ const Status = Schema.Struct({ available: Schema.Boolean, readable: Schema.Boole
 const Listed = Schema.Struct({
   id: Id,
   lookup: text(1024),
-  name: text(1024),
-  revision: Schema.optionalKey(text(32)),
+  name: shownText(1024),
+  revision: Schema.optionalKey(shownText(32)),
   starred: Schema.Boolean,
   phones: Listing,
   emails: Listing,
