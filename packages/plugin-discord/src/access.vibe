@@ -79,7 +79,8 @@ export function isDiscordUserAddressed(
 ): boolean {
   if (!botUserId) return false
   if (message.mentions?.users?.has(botUserId)) return true
-  if (repliedToAuthorId && repliedToAuthorId === botUserId) return true
+  const repliedId = repliedToAuthorId ?? message.mentions?.repliedUser?.id
+  if (repliedId && repliedId === botUserId) return true
   const content = message.content ?? ""
   return content.includes(`<@${botUserId}>`) || content.includes(`<@!${botUserId}>`)
 }

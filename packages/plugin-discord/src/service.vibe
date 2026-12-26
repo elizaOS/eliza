@@ -53,6 +53,7 @@ import {
   checkDiscordDmAccess,
   DmChannelRegistry,
   isAliasedDiscordEntityId,
+  isDiscordUserAddressed,
   resolveDiscordRuntimeEntityId,
 } from "./access.vibe"
 import {
@@ -403,7 +404,7 @@ export effect function connectDiscordAccount(runtime: IAgentRuntime, config: Dis
         senderId: message.author.id,
         scope: thread !== undefined ? "DiscordThread" : message.guildId === null ? "DiscordDirect" : "DiscordGuild",
         inboundKind: "DiscordMessage",
-        mentioned: message.mentions.users.has(bot.id),
+        mentioned: isDiscordUserAddressed(message, bot.id),
         commandAllowed: false,
       },
       policy,

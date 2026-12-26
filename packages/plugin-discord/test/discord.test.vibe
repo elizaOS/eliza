@@ -427,6 +427,14 @@ describe("Route Discord messages and commands through the account that received 
       { content: "hey <@111111111111111111> check this", mentions: { users: new Map() } as never, reference: null },
       "111111111111111111",
     )
+    const replyAddressed = isDiscordUserAddressed(
+      { content: "yes please", mentions: { users: new Map(), repliedUser: { id: "111111111111111111" } } as never, reference: { messageId: "999" } as never },
+      "111111111111111111",
+    )
+    const replyToOther = isDiscordUserAddressed(
+      { content: "yes please", mentions: { users: new Map(), repliedUser: { id: "222222222222222222" } } as never, reference: { messageId: "999" } as never },
+      "111111111111111111",
+    )
     const tmp = try Effect.try(() => createTempPath("discord-dm-reg-"))
     const registry = new DmChannelRegistry(`${tmp.dir}/dm.json`)
     registry.record("222222222222222222", "123456789012345678", 1000)
@@ -460,6 +468,8 @@ describe("Route Discord messages and commands through the account that received 
       assert.isFalse(adminBlockedInAllowlist.allowed)
       assert.isTrue(adminAllowedInPairing.allowed)
       assert.isTrue(addressed)
+      assert.isTrue(replyAddressed)
+      assert.isFalse(replyToOther)
       assert.strictEqual(storedEntry?.userId, "123456789012345678")
       assert.isFalse(ssrfLoopback)
       assert.isFalse(ssrfMetadata)
