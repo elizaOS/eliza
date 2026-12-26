@@ -24,7 +24,7 @@ export interface Indexed {
 export type NoteSelector = "title" | "query"
 
 function normalizedLookup(value: string): string {
-  return value.normalize("NFC").trim().toLowerCase().normalize("NFC").replace(/\s+/gu, " ")
+  return value.normalize("NFKC").trim().toLowerCase().normalize("NFKC").replace(/\s+/gu, " ")
 }
 
 export function sameTitle(title: string, value: string): boolean {

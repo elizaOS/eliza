@@ -1,0 +1,12 @@
+// spec/notes/records.md, "The agent reads and changes Notes only for the owner, and changes the note the model picked"
+import { assert, it } from "@effect/vitest"
+import { sameTitle, titleAppearsAsNamedPhrase } from "../src/lookup.vibe"
+
+it.effect('a note is found by the plain spelling of its ligature and fullwidth title (spec/notes/records.md, "The agent reads and changes Notes only for the owner, and changes the note the model picked")', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(sameTitle("\uFB01le notes", "file notes"), true)
+    assert.strictEqual(sameTitle("\uFF26\uFF49\uFF4C\uFF45", "file"), true)
+    assert.strictEqual(titleAppearsAsNamedPhrase("open the \uFB01le please", "file"), true)
+    assert.strictEqual(sameTitle("file", "files"), false)
+  })
+})
