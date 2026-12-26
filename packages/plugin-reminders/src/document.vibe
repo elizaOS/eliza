@@ -297,7 +297,7 @@ function patchedItem(document: RemindersSnapshot, existing: ReminderItem, patch:
     notes: patch.notes === undefined ? existing.notes : capped(patch.notes.trim(), 2000),
     dueDate,
     dueMinute: dueDate === null ? null : patch.dueMinute === undefined ? existing.dueMinute : patch.dueMinute === null ? null : clamp(patch.dueMinute, 0, 1439),
-    alertMinutes: dueDate === null ? null : patch.alertMinutes === undefined ? existing.alertMinutes : patch.alertMinutes === null ? null : clamp(patch.alertMinutes, 0, 1440),
+    alertMinutes: dueDate === null ? null : patch.alertMinutes === undefined ? existing.alertMinutes ?? (existing.dueDate === null ? 0 : null) : patch.alertMinutes === null ? null : clamp(patch.alertMinutes, 0, 1440),
     recurrence: dueDate === null ? "none" : kept("recurrence", existing.recurrence),
     priority: kept("priority", existing.priority),
     flagged: kept("flagged", existing.flagged),
