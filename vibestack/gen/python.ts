@@ -671,6 +671,7 @@ interface PrinterHelpers {
   readonly pyTuple: (items: string[]) => string;
   readonly pairs: (args: Json[], rec?: Json) => string;
   readonly unroll: (e: Json, rec?: Json) => { base: Json; updates: string[] };
+  readonly replaceChain: (base: string, updates: string[]) => string;
   readonly ref: (name: string) => string;
   readonly renamed: Map<string, string>;
   readonly matchedAs: Map<string, string>;
@@ -678,7 +679,7 @@ interface PrinterHelpers {
 }
 
 function printCollectionOrCallApp(h: PrinterHelpers, e: Json): string {
-  const { ctx, ex, pyLambda, pyTuple, pairs, unroll, ref, renamed, matchedAs, getSlot } = h;
+  const { ctx, ex, pyLambda, pyTuple, pairs, unroll, replaceChain, ref, renamed, matchedAs, getSlot } = h;
   const { ir, types, opaqueCallers, usedRuntime } = ctx;
   const { fields, resolve, payload, tagged, ownerOf, named } = types;
   const typeOf = ir.typeOf;
@@ -785,7 +786,7 @@ function printCollectionOrCallApp(h: PrinterHelpers, e: Json): string {
     if (base.kind === "name" && matchedAs.get(base.name) === tagName) {
       if (!updates.length) return renamed.get(base.name)!;
       ctx.usedDataclassReplace.value = true;
-      return `replace(${renamed.get(base.name)!}, ${updates.join(", ")})`;
+      return replaceChain(renamed.get(base.name)!, updates);
     }
     if (a[0].kind !== "app" || a[0].opcode !== "Rec") {
       fail(`${op}(...): give the record field by field, or update the matched value`);
@@ -949,6 +950,13 @@ function createPyPrinter(ctx: PyModuleContext): ExprPrinter {
     return { base: cur, updates };
   };
 
+  // A field spread twice ({ ...{ ...s, x: 1 }, x: 2 }) must not become one
+  // replace() call with the keyword twice, which is a Python SyntaxError.
+  // Nest one replace per update, innermost first, so the outer value wins
+  // and every update expression is still evaluated.
+  const replaceChain = (base: string, updates: string[]): string =>
+    updates.reduce((acc, update) => `replace(${acc}, ${update})`, base);
+
   const pyLambda = (params: Json[], bodyExpr: Json, negate = false): string => {
     const hidden = params.map((p) => [p.name, renamed.get(p.name), matchedAs.get(p.name)] as const);
     for (const [n] of hidden) { renamed.delete(n); matchedAs.delete(n); }
@@ -1033,12 +1041,12 @@ function createPyPrinter(ctx: PyModuleContext): ExprPrinter {
         ctx.usedDataclassReplace.value = true;
         const info = declaredRec(e, currentSlot);
         const { base, updates } = unroll(e, info?.rec);
-        return `replace(${ex(base)}, ${updates.join(", ")})`;
+        return replaceChain(ex(base), updates);
       }
       default: break;
     }
     return printCollectionOrCallApp({
-      ctx, ex, pyLambda, pyTuple, pairs, unroll, ref, renamed, matchedAs, getSlot: () => currentSlot,
+      ctx, ex, pyLambda, pyTuple, pairs, unroll, replaceChain, ref, renamed, matchedAs, getSlot: () => currentSlot,
     }, e);
   };
 
