@@ -54,7 +54,12 @@ export effect function makeClipboardLease(backends: readonly ClipboardBackendPor
     if (next === undefined) return undefined
     heldSecret = secret
     if (backend !== undefined && (try backend.isAvailable())) {
-      try backend.write(secret)
+      const written = try backend.write(secret)
+      if (!written) {
+        heldSecret = undefined
+        try step({ type: "finishLease" })
+        return undefined
+      }
     }
     return next
   }
@@ -77,7 +82,8 @@ export effect function makeClipboardLease(backends: readonly ClipboardBackendPor
     if (bound !== undefined && current.available.includes(current.bound) && (try bound.isAvailable())) {
       const existing = try bound.read()
       if (heldSecret !== undefined && existing === heldSecret) {
-        try bound.clear()
+        const cleared = try bound.clear()
+        if (!cleared) return undefined
       }
     }
     heldSecret = undefined

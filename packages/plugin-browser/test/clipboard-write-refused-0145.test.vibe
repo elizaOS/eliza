@@ -1,0 +1,55 @@
+// spec/browser/clipboardLease.md, "Story: A copied credential is erased by the command that wrote it"; spec/browser/clipboardLease.md, "An active lease is always cleaned up"
+import { assert, it } from "@effect/vitest"
+import { makeClipboardLease, type ClipboardBackendPort } from "../src/clipboard-lease.vibe"
+
+const makePort = (refusals: { write?: number; clear?: number }): ClipboardBackendPort & { value: string } => {
+  const state = {
+    port: 0,
+    executable: "/usr/bin/pbcopy",
+    env: {},
+    value: "initial-other",
+    isAvailable: () => Effect.sync(() => true),
+    read: () => Effect.sync(() => state.value),
+    write: (next: string) => Effect.sync(() => {
+      if ((refusals.write ?? 0) > 0) {
+        refusals.write = (refusals.write ?? 0) - 1
+        return false
+      }
+      state.value = next
+      return true
+    }),
+    clear: () => Effect.sync(() => {
+      if ((refusals.clear ?? 0) > 0) {
+        refusals.clear = (refusals.clear ?? 0) - 1
+        return false
+      }
+      state.value = ""
+      return true
+    }),
+  }
+  return state
+}
+
+it.effect("A clipboard write or clear the backend refuses is not reported as done (spec/browser/clipboardLease.md, \"Story: A copied credential is erased by the command that wrote it\")", effect () => {
+  const writeRefused = makePort({ write: 1 })
+  const leaseWrite = try makeClipboardLease([writeRefused])
+  const admitted = try leaseWrite.admit("top-secret-password")
+  const secretAfterRefusedWrite = try leaseWrite.activeSecret()
+
+  const clearRefused = makePort({ clear: 1 })
+  const leaseClear = try makeClipboardLease([clearRefused])
+  try leaseClear.admit("top-secret-password")
+  const firstFinish = try leaseClear.finish()
+  const secretAfterRefusedClear = try leaseClear.activeSecret()
+  const secondFinish = try leaseClear.finish()
+
+  try Effect.try(() => {
+    assert.isUndefined(admitted)
+    assert.isUndefined(secretAfterRefusedWrite)
+    assert.strictEqual(writeRefused.value, "initial-other")
+    assert.isUndefined(firstFinish)
+    assert.strictEqual(secretAfterRefusedClear, "top-secret-password")
+    assert.strictEqual(secondFinish?.phase, "LeaseFinished")
+    assert.strictEqual(clearRefused.value, "")
+  })
+})
