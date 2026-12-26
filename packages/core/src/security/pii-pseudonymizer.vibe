@@ -847,6 +847,10 @@ module edge {
   const MAX_CORPUS_LOWER_CHARS = 65_536
   const MAX_CORPUS_TOKENS = 16_384
 
+    export function boundedMinValueLength(value: number | undefined, fallback: number): number {
+    return value !== undefined && Number.isFinite(value) ? value : fallback
+  }
+
   export class PseudonymSession {
     private readonly salt: string
     private readonly blocklist: ReadonlySet<string>
@@ -884,7 +888,7 @@ module edge {
         [...(options.disabledKinds ?? [])].map((v) => v.trim()).filter(Boolean),
       )
       this.recognizer = options.recognizer
-      this.minValueLength = options.minValueLength ?? 2
+      this.minValueLength = boundedMinValueLength(options.minValueLength, 2)
     }
 
     /** @throws {never} */
@@ -1103,5 +1107,5 @@ module edge {
     }
   }
 }
-import { PseudonymSession } from edge
-export { PseudonymSession }
+import { boundedMinValueLength, PseudonymSession } from edge
+export { boundedMinValueLength, PseudonymSession }
