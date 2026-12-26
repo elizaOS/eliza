@@ -19,6 +19,7 @@ import {
   type SettingInstance,
 } from "@elizaos/core"
 import { assert, describe, it } from "@effect/vitest"
+import { emitModelUsageEvent } from "../src/events.vibe"
 import {
   getAnthropicModelOutputLimit,
   isTemperatureLockedModel,
@@ -1256,5 +1257,29 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
       ANTHROPIC_TEMPERATURE_LOCKED_MODELS: "claude-opus-4-8, claude-sonnet-5",
     })
     assert.strictEqual(isTemperatureLockedModel(runtime, " claude-opus-4-8 "), true)
+  })
+
+  it("reports a synchronous MODEL_USED emitter failure instead of failing usage reporting", async () => {
+    const reported: Array<{ scope: string; message: string }> = []
+    const runtime = {
+      emitEvent: () => { throw new Error("sync MODEL_USED emitter failed") },
+      reportError: (scope: string, error: unknown) => {
+        reported.push({ scope, message: error instanceof Error ? error.message : String(error) })
+      },
+    } as unknown as IAgentRuntime
+    const usage = emitModelUsageEvent(runtime, ModelType.TEXT_SMALL, { input_tokens: 2, output_tokens: 1 }, "claude-test")
+    assert.deepStrictEqual(usage, { promptTokens: 2, completionTokens: 1, totalTokens: 3 })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    assert.deepStrictEqual(reported, [{ scope: "AnthropicModelUsage.emitEvent", message: "sync MODEL_USED emitter failed" }])
+
+    const reporterRuntime = {
+      emitEvent: async () => { throw new Error("async MODEL_USED emitter failed") },
+      reportError: () => { throw new Error("reporter failed") },
+    } as unknown as IAgentRuntime
+    assert.deepStrictEqual(
+      emitModelUsageEvent(reporterRuntime, ModelType.TEXT_SMALL, { input_tokens: 1, output_tokens: 1 }, "claude-test"),
+      { promptTokens: 1, completionTokens: 1, totalTokens: 2 },
+    )
+    await new Promise((resolve) => setTimeout(resolve, 0))
   })
 })
