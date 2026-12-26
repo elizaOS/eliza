@@ -3,6 +3,7 @@ import { Schema } from "effect"
 import { parseState, type TaskLifecycle, type TaskRole, type TaskStatus } from "../gen/agentOrchestrator__taskLifecycle.effect.vibe"
 import { type AdmissionPool, type PriorityLevel, type SessionSlotStatus } from "../gen/agentOrchestrator__sessionAdmission.effect.vibe"
 import { type BackendId } from "../gen/agentOrchestrator__lanesAndRouting.effect.vibe"
+import { readBackendWord } from "./command-words.vibe"
 
 export type AgentType = "elizaos" | "pi-agent" | "claude" | "codex" | "kimi" | "grok" | (string & {})
 
@@ -522,15 +523,7 @@ export function toSpecSessionSlotStatus(status: SessionStatus): SessionSlotStatu
 }
 
 export function toSpecBackendId(adapter: string | undefined): BackendId {
-  switch (adapter?.trim().toLowerCase()) {
-    case "elizaos": return "BackendElizaOs"
-    case "pi-agent": return "BackendPiAgent"
-    case "claude": return "BackendClaude"
-    case "codex": return "BackendCodex"
-    case "kimi": return "BackendKimi"
-    case "grok": return "BackendGrok"
-    default: return "BackendNone"
-  }
+  return readBackendWord(adapter) ?? "BackendNone"
 }
 
 export function fromSpecBackendId(id: BackendId): KnownAdapterId | undefined {
