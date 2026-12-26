@@ -407,6 +407,17 @@ module node {
     return true
   }
 
+  function inRequestedIdOrder<T extends { id?: UUID }>(rows: readonly T[], ids: readonly UUID[]): T[] {
+    const byId = new Map<UUID, T>()
+    for (const row of rows) {
+      if (row.id !== undefined && !byId.has(row.id)) byId.set(row.id, row)
+    }
+    return ids.flatMap((id) => {
+      const row = byId.get(id)
+      return row ? [row] : []
+    })
+  }
+
   interface ScopedDataRow<T> {
     readonly tenant_id: string
     readonly agent_id: string
@@ -533,7 +544,7 @@ module node {
         "SELECT tenant_id, agent_id, data FROM eliza_agents WHERE tenant_id = $1 AND agent_id = $2 AND id = ANY($3::text[])",
         [this.actor.tenantId, this.actor.agentId, agentIds],
       )
-      return this.filterVisible(res.rows)
+      return inRequestedIdOrder(this.filterVisible(res.rows), agentIds)
     }
 
     async createAgents(agents: Partial<Agent>[]): Promise<UUID[]> {
@@ -640,7 +651,7 @@ module node {
         "SELECT tenant_id, agent_id, data FROM eliza_entities WHERE tenant_id = $1 AND agent_id = $2 AND id = ANY($3::text[])",
         [this.actor.tenantId, this.actor.agentId, entityIds],
       )
-      return this.filterVisible(res.rows)
+      return inRequestedIdOrder(this.filterVisible(res.rows), entityIds)
     }
 
     async updateEntities(entities: Entity[]): Promise<void> {
@@ -762,7 +773,7 @@ module node {
         "SELECT tenant_id, agent_id, data FROM eliza_components WHERE tenant_id = $1 AND agent_id = $2 AND id = ANY($3::text[])",
         [this.actor.tenantId, this.actor.agentId, componentIds],
       )
-      return this.filterVisible(res.rows)
+      return inRequestedIdOrder(this.filterVisible(res.rows), componentIds)
     }
 
     async getComponentsForEntities(entityIds: UUID[], worldId?: UUID, sourceEntityId?: UUID): Promise<Component[]> {
@@ -855,7 +866,7 @@ module node {
         "SELECT tenant_id, agent_id, data FROM eliza_worlds WHERE tenant_id = $1 AND agent_id = $2 AND id = ANY($3::text[])",
         [this.actor.tenantId, this.actor.agentId, worldIds],
       )
-      return this.filterVisible(res.rows)
+      return inRequestedIdOrder(this.filterVisible(res.rows), worldIds)
     }
 
     async createWorlds(worlds: World[]): Promise<UUID[]> {
@@ -910,7 +921,7 @@ module node {
         "SELECT tenant_id, agent_id, data FROM eliza_rooms WHERE tenant_id = $1 AND agent_id = $2 AND id = ANY($3::text[])",
         [this.actor.tenantId, this.actor.agentId, roomIds],
       )
-      return this.filterVisible(res.rows)
+      return inRequestedIdOrder(this.filterVisible(res.rows), roomIds)
     }
 
     async getRoomsByWorlds(worldIds: UUID[], limit?: number, offset = 0): Promise<Room[]> {
@@ -1504,7 +1515,7 @@ module node {
         "SELECT tenant_id, agent_id, data FROM eliza_relationships WHERE tenant_id = $1 AND agent_id = $2 AND id = ANY($3::text[])",
         [this.actor.tenantId, this.actor.agentId, relationshipIds],
       )
-      return this.filterVisible(res.rows)
+      return inRequestedIdOrder(this.filterVisible(res.rows), relationshipIds)
     }
 
     async getRelationshipsByPairs(pairs: Array<{ sourceEntityId: UUID; targetEntityId: UUID }>): Promise<(Relationship | null)[]> {
@@ -1577,7 +1588,7 @@ module node {
         "SELECT tenant_id, agent_id, data FROM eliza_tasks WHERE tenant_id = $1 AND agent_id = $2 AND id = ANY($3::text[])",
         [this.actor.tenantId, this.actor.agentId, taskIds],
       )
-      return this.filterVisible(res.rows)
+      return inRequestedIdOrder(this.filterVisible(res.rows), taskIds)
     }
 
     async getTasksByName(name: string): Promise<Task[]> {
@@ -1662,7 +1673,7 @@ module node {
         "SELECT tenant_id, agent_id, data FROM eliza_logs WHERE tenant_id = $1 AND agent_id = $2 AND id = ANY($3::text[])",
         [this.actor.tenantId, this.actor.agentId, logIds],
       )
-      return this.filterVisible(res.rows).map((row) => ({ ...row, createdAt: new Date(row.createdAt) }))
+      return inRequestedIdOrder(this.filterVisible(res.rows), logIds).map((row) => ({ ...row, createdAt: new Date(row.createdAt) }))
     }
 
     async getLogInventory(params: { excludeTypes?: readonly string[] }) {
