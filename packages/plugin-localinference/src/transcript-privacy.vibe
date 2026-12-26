@@ -133,7 +133,13 @@ export effect function openTranscriptPrivacy(original: OriginalTranscript, ports
     Effect.mapError(privacy.send(event), (_rejected: Rejected) => new TranscriptPrivacyRefused({ reason: "rejected" }))
 
   return {
-    original: frozen,
+    get original(): OriginalTranscript {
+      return {
+        id: frozen.id,
+        text: frozen.text,
+        ...(frozen.audio === undefined ? {} : { audio: new Uint8Array(frozen.audio) }),
+      }
+    },
     state: () => privacy.get(),
     variant: () => sync(() => linkedVariant === undefined ? undefined : {
       ...linkedVariant,

@@ -515,6 +515,10 @@ it.effect('Share a transcript only as its consent allows, keeping the original i
   const redacted = try withAudioService.redact("OwnerRequester")
   assert.strictEqual(redacted.variant, "AudioVariant")
   assert.strictEqual(withAudioService.original.text, "Contact bob@example.com for details.")
+  const exposedAudio = withAudioService.original.audio
+  assert.isDefined(exposedAudio)
+  exposedAudio[0] = 99
+  assert.deepStrictEqual(withAudioService.original.audio, originalAudio)
   const variant = try withAudioService.variant()
   assert.deepStrictEqual([variant?.kind, variant?.text, variant?.audio], ["AudioVariant", "Contact [REDACTED] for details.", redactedAudio])
   assert.strictEqual(try refusalOf(withAudioService.redact("OwnerRequester", variant?.id)), "TranscriptPrivacyRefused")
