@@ -2,7 +2,7 @@
 import { defineAction, defineProvider, isAffirmativeConfirmationReply, type Action, type ActionResult, type Memory } from "@elizaos/core"
 import { Machine, awaitsClearConfirmation, matching, nearMiss, stored, type Event, type Todo, type TodoStatus, type Todos, currentTodosProvider as currentTodosProviderInstance, ownerTodosAction as ownerTodosActionInstance } from "../gen/assistant__todos.effect.vibe"
 import type { MaybeText } from "../gen/core__actionInput.effect.vibe"
-import { Facts, onAgent, readRecord, requestOf, writeRecord } from "./host.vibe"
+import { Facts, onAgent, readRecord, removeRecord, requestOf, writeRecord } from "./host.vibe"
 import { appliedReceipt, attributed, failedReceipt, forTheOwner, previewReceipt, settledActionResult, unchangedReceipt } from "./replies.vibe"
 import { TodoRequest } from "./requests.schema.vibe"
 
@@ -106,6 +106,9 @@ export effect function changeTodos(input: unknown, message: Memory) {
         success: true, effectReceipts: [unchangedReceipt(facts, "already_recorded")],
         text: "That request was already recorded. Nothing changed.", data: { outcome: "replayed", todos: after.todos },
       } satisfies ActionResult
+    }
+    if (event.type === "createTodo" && affirmed && asked !== undefined && after.lastOutcome !== "Duplicate" && after.lastOutcome !== "Missed" && after.lastOutcome !== "AlreadySet") {
+      try removeRecord(questionKey)
     }
     switch (after.lastOutcome) {
       case "AlreadySet": {
