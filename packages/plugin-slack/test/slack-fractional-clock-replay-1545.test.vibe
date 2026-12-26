@@ -1,0 +1,15 @@
+// spec/slack/security.md, "Webhook signature verification enforces timestamp freshness and bounded replay protection"
+import { assert, it } from "@effect/vitest"
+import { SlackWebhookReplayGuard, computeSlackV0Signature } from "../src/security.vibe"
+
+it("a webhook verified at a fractional clock reading is recorded against replay (spec/slack/security.md, \"Webhook signature verification enforces timestamp freshness and bounded replay protection\")", () => {
+  const guard = new SlackWebhookReplayGuard()
+  const rawBody = "{\"event_id\":\"Ev1\"}"
+  const timestampHeader = "1700000000"
+  const signatureHeader = computeSlackV0Signature("signing-secret", timestampHeader, rawBody)
+  const input = { signingSecret: "signing-secret", rawBody, timestampHeader, signatureHeader, eventId: "Ev1", nowSec: 1700000000.5 }
+  assert.strictEqual(guard.verify(input).verified, true)
+  const replay = guard.verify(input)
+  assert.strictEqual(replay.verified, false)
+  assert.strictEqual(replay.reason, "replayed")
+})
