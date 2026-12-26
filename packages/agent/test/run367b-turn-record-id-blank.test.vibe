@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { turnIdWritten } from "../src/client/turn-controller.vibe"
+
+it("No turn conversation or message id renders as nothing", () => {
+  assert.isFalse(turnIdWritten("\u200b"))
+  assert.isFalse(turnIdWritten("  "))
+  assert.isTrue(turnIdWritten("room-1"))
+})
