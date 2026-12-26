@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { parseRetryAfterMs } from "../browser/src/walkthrough-engine.mjs"
+
+it("A walkthrough retry waits the delay its spelling names", () => {
+  assert.strictEqual(parseRetryAfterMs("1e1"), null)
+  assert.strictEqual(parseRetryAfterMs("0x10"), null)
+  assert.strictEqual(parseRetryAfterMs("2"), 2000)
+})
