@@ -20,6 +20,11 @@ function libraryPermits(access: LibraryAccess, kind?: MediaKind): boolean {
   return access.images !== "denied" || access.videos !== "denied"
 }
 
+function ownedAccessPermits(access: LibraryAccess, item: MediaItem): boolean {
+  const kindAccess = item.kind === "image" ? access.images : access.videos
+  return (access.scope !== "owned" && kindAccess !== "owned") || item.owned === true
+}
+
 effect function requireMediaFence(
   reviewed: MediaFence,
   observed: MediaFence,
@@ -56,7 +61,7 @@ export effect function readReviewedMedia(
       ...(input.edge === undefined ? {} : { edge: input.edge }),
     }),
   )
-  try requireMediaFence(input.reviewed, input.observed, operation, item.id === input.id && libraryPermits(access, item.kind), false)
+  try requireMediaFence(input.reviewed, input.observed, operation, item.id === input.id && libraryPermits(access, item.kind) && ownedAccessPermits(access, item), false)
   return item
 }
 
