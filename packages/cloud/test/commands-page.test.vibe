@@ -1,0 +1,25 @@
+// spec/cloud/client.md, "Story: Use the cloud from the device as configured"
+import { assert, it } from "@effect/vitest"
+import { CloudError, createCloudClient } from "../src/index.vibe"
+
+it("A commands page limit that cannot hold is refused before any request, and a blank cursor sends no cursor", async () => {
+  const seen: string[] = []
+  const client = createCloudClient({
+    baseUrl: "https://api.example.com",
+    credential: () => "eliza_mobile_billing",
+    fetch: async (input, init) => {
+      const request = new Request(input, init)
+      seen.push(request.url)
+      return Response.json({ observedAt: Date.now(), items: [], nextCursor: null })
+    },
+  })
+
+  for (const limit of [0, -5, 1.5, Number.NaN]) {
+    const refused = await client.subscriptionCommands({ limit }).then(() => undefined, (error: unknown) => error)
+    assert.instanceOf(refused, CloudError)
+  }
+  assert.deepStrictEqual(seen, [])
+
+  await client.subscriptionCommands({ limit: 10, cursor: "  " })
+  assert.deepStrictEqual(seen.map((url) => new URL(url).search), ["?limit=10"])
+})
