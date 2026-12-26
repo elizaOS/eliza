@@ -214,6 +214,16 @@ export function blockGrid(bytes: Uint8Array, cols = 4, rows = 4): BlockGrid {
 
 export function diffBlocks(prev: BlockGrid, next: BlockGrid, threshold = SCREEN_STATE_HAMMING_THRESHOLD): DirtyBlock[] {
   const dirty: DirtyBlock[] = []
+  const sameGeometry = prev.cols === next.cols && prev.rows === next.rows
+    && prev.blockWidth === next.blockWidth && prev.blockHeight === next.blockHeight
+    && prev.hashes.length === prev.cols * prev.rows && next.hashes.length === next.cols * next.rows
+  if (!sameGeometry) {
+    return next.hashes.map((_, i) => {
+      const col = i % next.cols
+      const row = Math.floor(i / next.cols)
+      return { col, row, x: col * next.blockWidth, y: row * next.blockHeight, width: next.blockWidth, height: next.blockHeight, distance: 64 }
+    })
+  }
   const count = Math.min(prev.hashes.length, next.hashes.length)
   for (let i = 0; i < count; i += 1) {
     const dist = hamming(prev.hashes[i] ?? 0n, next.hashes[i] ?? 0n)
