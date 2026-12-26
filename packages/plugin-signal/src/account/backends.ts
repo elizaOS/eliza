@@ -281,10 +281,14 @@ function makeHttpContext(origin: string, timeoutMs: number, storage: SignalBacke
   }
 
   const appendMessage: HttpServiceCtx["appendMessage"] = (chat, message) => {
-    const nextRows = [message, ...(state.messages.get(chat) ?? [])].slice(0, MAX_CACHED_MESSAGES_PER_CHAT)
+    const rows = [...(state.messages.get(chat) ?? [])]
+    const insertAt = rows.findIndex((row) => row.timestamp < message.timestamp)
+    if (insertAt === -1) rows.push(message)
+    else rows.splice(insertAt, 0, message)
+    const nextRows = rows.slice(0, MAX_CACHED_MESSAGES_PER_CHAT)
     state.messages.set(chat, nextRows)
     const current = state.chats.get(chat)
-    if (current !== undefined) state.chats.set(chat, { ...current, lastMessage: message })
+    if (current !== undefined && nextRows[0] !== undefined) state.chats.set(chat, { ...current, lastMessage: nextRows[0] })
     return message
   }
 
@@ -878,9 +882,9 @@ function newInboundChat(chat: string, senderName?: string): SignalChat {
 
 function handleInboundWsMessage(ctx: HttpServiceCtx, raw: unknown): void {
   const { state, emit, appendMessage, persist } = ctx
-  const deliverMessage = (chatRaw: string, senderRaw: string, text: string, timestamp: number, attachments?: readonly SignalAttachment[], out = false, senderName?: string) => {
+  const deliverMessage = (chatRaw: string, senderRaw: string, text: string, timestamp: number, attachments?: readonly SignalAttachment[], out = false, senderName?: string, quote?: { readonly id: number; readonly author?: string; readonly text?: string }, expireTimer?: number) => {
     const chat = normalizeWireChatId(chatRaw)
-    const current = state.chats.get(chat) ?? newInboundChat(chat, senderName)
+    const current = state.chats.get(chat) ?? { ...newInboundChat(chat, senderName), ...(out ? { requestState: "Accepted" as const } : {}) }
     const msgId = state.nextMsgId++
     const message: SignalMessage = {
       id: msgId,
@@ -892,6 +896,8 @@ function handleInboundWsMessage(ctx: HttpServiceCtx, raw: unknown): void {
       out,
       reactions: [],
       ...(attachments !== undefined && attachments.length > 0 ? { attachments } : {}),
+      ...(quote === undefined ? {} : { replyTo: quote.id, quote: { id: quote.id, author: quote.author ?? senderRaw, text: quote.text ?? "" } }),
+      ...(expireTimer === undefined || expireTimer <= 0 ? {} : { expiresInSeconds: expireTimer }),
     }
     state.chats.set(chat, { ...current, unread: current.unread + (out ? 0 : 1) })
     appendMessage(chat, message)
@@ -969,6 +975,20 @@ function handleInboundWsMessage(ctx: HttpServiceCtx, raw: unknown): void {
     }
     return
   }
+  const applyToMessage = (chatRaw: string, targetSentTimestamp: number, update: (message: SignalMessage) => SignalMessage) => {
+    const chat = normalizeWireChatId(chatRaw)
+    const rows = state.messages.get(chat) ?? []
+    const target = rows.find((row) => row.timestamp === targetSentTimestamp || row.id === targetSentTimestamp)
+    if (target === undefined) return
+    const updated = update(target)
+    if (updated === target) return
+    state.messages.set(chat, rows.map((row) => row.id === target.id ? updated : row))
+    const current = state.chats.get(chat)
+    if (current?.lastMessage?.id === target.id) state.chats.set(chat, { ...current, lastMessage: updated })
+    void persist()
+    emit({ kind: "changed", chat })
+  }
+
   const handleBinaryBytes = (bytes: Uint8Array) => {
     try {
       const env = decodeSignalEnvelope(bytes)
@@ -998,8 +1018,62 @@ function handleInboundWsMessage(ctx: HttpServiceCtx, raw: unknown): void {
             ...(a.caption === undefined ? {} : { caption: a.caption }),
           }]
         })
+        if (chat.trim() !== "" && dm.reaction !== undefined) {
+          const reaction = dm.reaction
+          applyToMessage(chat, reaction.targetSentTimestamp, (message) => {
+            if (reaction.emoji === "") return message
+            if (reaction.remove) {
+              const reactions = message.reactions.flatMap((entry) => {
+                if (entry.chosen || entry.emoji !== reaction.emoji) return [entry]
+                return entry.count > 1 ? [{ ...entry, count: entry.count - 1 }] : []
+              })
+              return reactions.length === message.reactions.length && reactions.every((entry, index) => entry === message.reactions[index]) ? message : { ...message, reactions }
+            }
+            const existing = message.reactions.find((entry) => !entry.chosen && entry.emoji === reaction.emoji)
+            const reactions = existing === undefined
+              ? [...message.reactions, { emoji: reaction.emoji, count: 1, chosen: false }]
+              : message.reactions.map((entry) => entry === existing ? { ...entry, count: entry.count + 1 } : entry)
+            return { ...message, reactions }
+          })
+        }
+        if (chat.trim() !== "" && dm.deleteTargetTimestamp !== undefined) {
+          const source = normalizeWireChatId(env.sourceServiceId ?? chat)
+          applyToMessage(chat, dm.deleteTargetTimestamp, (message) => message.senderId === source || message.out
+            ? { ...message, text: "", deletedForEveryone: true }
+            : message)
+        }
         if (chat.trim() !== "" && (dm.body !== "" || attachments.length > 0)) {
-          deliverMessage(chat, env.sourceServiceId ?? chat, dm.body, dm.timestamp ?? env.timestamp, attachments, false)
+          deliverMessage(chat, env.sourceServiceId ?? chat, dm.body, dm.timestamp ?? env.timestamp, attachments, false, undefined, dm.quote, dm.expireTimer)
+        }
+      }
+      if (content.editMessage !== undefined) {
+        const edit = content.editMessage
+        const chat = edit.groupId ?? env.sourceServiceId ?? ""
+        if (chat.trim() !== "") {
+          const source = normalizeWireChatId(env.sourceServiceId ?? chat)
+          applyToMessage(chat, edit.targetSentTimestamp, (message) => message.senderId === source || message.out
+            ? { ...message, text: edit.body, editCount: (message.editCount ?? 0) + 1, editedAt: env.timestamp > 0 ? env.timestamp : Date.now() }
+            : message)
+        }
+      }
+      if (content.syncSentMessage !== undefined) {
+        const sent = content.syncSentMessage
+        const chat = sent.groupId ?? sent.destinationServiceId ?? sent.destinationE164 ?? ""
+        const attachments: SignalAttachment[] = (sent.attachments ?? []).flatMap((a) => {
+          if (a.id === undefined) return []
+          return [{
+            id: a.id,
+            mime: normalizeAttachmentMime(a.contentType),
+            size: a.size ?? 0,
+            ...(a.fileName === undefined ? {} : { fileName: a.fileName }),
+            ...(a.voiceNote === true ? { voiceNote: true } : {}),
+            ...(a.caption === undefined ? {} : { caption: a.caption }),
+          }]
+        })
+        const timestamp = sent.timestamp ?? env.timestamp
+        const alreadyStored = (state.messages.get(normalizeWireChatId(chat)) ?? []).some((row) => row.out && row.timestamp === timestamp && row.text === sent.body)
+        if (chat.trim() !== "" && !alreadyStored && (sent.body !== "" || attachments.length > 0)) {
+          deliverMessage(chat, state.profile?.aci ?? "aci:self", sent.body, timestamp, attachments, true)
         }
       }
     } catch { return }
