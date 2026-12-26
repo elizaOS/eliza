@@ -125,13 +125,14 @@ function wireTask(row: ScheduledTaskRow) {
 }
 
 function requested(name: VerbName, body: unknown): { readonly request: VerbRequest; readonly key: RequestKey } | undefined {
-  const sent = body ?? {}
+  const sent = body === undefined ? {} : body
   if (name === "snooze") {
     const snooze = Option.getOrUndefined(snoozeBody(sent))
-    const verb: Verb | undefined = snooze?.untilIso !== undefined ? { tag: "SnoozeUntil", until: Date.parse(snooze.untilIso) }
-      : snooze?.minutes !== undefined ? { tag: "SnoozeFor", minutes: snooze.minutes }
+    if (snooze === undefined || (snooze.untilIso !== undefined && snooze.minutes !== undefined)) return undefined
+    const verb: Verb | undefined = snooze.untilIso !== undefined ? { tag: "SnoozeUntil", until: Date.parse(snooze.untilIso) }
+      : snooze.minutes !== undefined ? { tag: "SnoozeFor", minutes: snooze.minutes }
       : undefined
-    return snooze === undefined || verb === undefined || !wellFormedVerb(verb) ? undefined
+    return verb === undefined || !wellFormedVerb(verb) ? undefined
       : { request: { kind: "verb", verb }, key: keyOf(snooze.idempotencyKey) }
   }
   if (name === "edit") {
@@ -219,7 +220,7 @@ function scheduledTaskRoutes(tasks: ScheduledTaskPort): LocalRoute[] {
     },
     {
       method: "POST", path: "/api/scheduled-tasks/{id}/fire",
-      handler: ({ parameters, body }) => Option.isNone(fireBody(body ?? {})) ? failure(400, refusal.Malformed.error)
+      handler: ({ parameters, body }) => Option.isNone(fireBody(body === undefined ? {} : body)) ? failure(400, refusal.Malformed.error)
         : runPromise(fireAnswer(tasks, parameters.get("id") ?? "")),
     },
   ]

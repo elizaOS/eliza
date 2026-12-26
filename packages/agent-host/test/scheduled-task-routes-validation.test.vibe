@@ -1,0 +1,49 @@
+// spec/agent/schedule/scheduledTasks.md, "A verb's reply says whether it was applied, refused, or reached no task"
+import { assert, it } from "@effect/vitest"
+import type { IAgentRuntime } from "@elizaos/core"
+import type { ModuleContext } from "../src/host/module.vibe"
+import { scheduledTasksModuleFactory } from "../src/schedule/scheduled-task-routes.vibe"
+import { closeTestStore, openTestStore, scratch } from "./support/kernel.vibe"
+
+const input = (id: string, body: unknown) => ({
+  parameters: new Map([["id", id]]),
+  query: new Map<string, string>(),
+  headers: new Map<string, string>(),
+  body,
+  rawBodyBytes: 0,
+  signal: new AbortController().signal,
+})
+
+it.live('scheduled-task routes reject conflicting dual-mode snooze and explicit JSON null bodies as 400 malformed', effect () => {
+  const dir = try scratch("scheduled-task-routes-validation")
+  const store = try openTestStore(dir.file("state"), true)
+  try ensuring(effect {
+    const runtime = { adapter: store.adapter, getService: () => null } as unknown as IAgentRuntime
+    const mod = try scheduledTasksModuleFactory({ runtime } as unknown as ModuleContext)
+    const routes = mod.plugin.routes ?? []
+    const snooze = routes.find((r) => r.method === "POST" && r.path === "/api/scheduled-tasks/{id}/snooze")
+    const fire = routes.find((r) => r.method === "POST" && r.path === "/api/scheduled-tasks/{id}/fire")
+    const skip = routes.find((r) => r.method === "POST" && r.path === "/api/scheduled-tasks/{id}/skip")
+    assert.isDefined(snooze)
+    assert.isDefined(fire)
+    assert.isDefined(skip)
+
+    // Conflicting dual-mode snooze (both minutes and untilIso, including invalid negative minutes) must be rejected 400 malformed (not 404 not_found)
+    const dualValid = try Effect.promise(() => Promise.resolve(snooze!.handler(input("missing-task", { minutes: 15, untilIso: "2027-01-01T00:00:00.000Z" }))))
+    assert.deepStrictEqual(dualValid, { status: 400, body: { error: "malformed" } })
+
+    const dualInvalid = try Effect.promise(() => Promise.resolve(snooze!.handler(input("missing-task", { minutes: -5, untilIso: "2027-01-01T00:00:00.000Z" }))))
+    assert.deepStrictEqual(dualInvalid, { status: 400, body: { error: "malformed" } })
+
+    // Explicit JSON null body must be rejected 400 malformed instead of coerced to {} (which reaches the store and returns 404)
+    const nullFire = try Effect.promise(() => Promise.resolve(fire!.handler(input("missing-task", null))))
+    assert.deepStrictEqual(nullFire, { status: 400, body: { error: "malformed" } })
+
+    const nullSkip = try Effect.promise(() => Promise.resolve(skip!.handler(input("missing-task", null))))
+    assert.deepStrictEqual(nullSkip, { status: 400, body: { error: "malformed" } })
+
+    // Omitted body (undefined) still reaches the store (404 not_found for missing-task)
+    const undefFire = try Effect.promise(() => Promise.resolve(fire!.handler(input("missing-task", undefined))))
+    assert.deepStrictEqual(undefFire, { status: 404, body: { error: "not_found" } })
+  }, Effect.ignore(closeTestStore(store.adapter)))
+})
