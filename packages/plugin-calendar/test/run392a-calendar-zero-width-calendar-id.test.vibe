@@ -1,0 +1,37 @@
+import { assert, describe, it } from "@effect/vitest"
+import { calendarHost } from "../src/plugin/host.vibe"
+import { memoryCache } from "./support/memory-cache.ts"
+
+describe("calendar zero-width calendar id", () => {
+  it.effect("writes to the calendar its zero-width characters hide", effect () => {
+    const owner = { agentId: "agent", ownerId: "owner", accountId: "google-account" }
+    const row = {
+      provider: "google", side: "owner", grantId: "grant-work", connectorAccountId: owner.accountId,
+      calendarId: "primary", accountEmail: "owner@example.com", summary: "Work", description: null,
+      primary: true, accessRole: "owner", timeZone: "UTC", selected: true, includeInFeed: true,
+    }
+    const port = {
+      provider: "google", recurrenceLines: false, notifies: false,
+      effect sources() { return [row] },
+      effect read() { return { events: [], complete: true } },
+      effect get() { return undefined },
+      effect create() { return try die("never writes") },
+      effect update() { return try die("never writes") },
+      effect remove() { try die("never writes") },
+    }
+    const host = try calendarHost({ cache: memoryCache(), agentId: "agent", approvals: () => undefined })
+    try host.register(port as never)
+    try host.bindAccount(owner as never)
+    const target = try host.writeTarget("pri\u200bmary\u2066\u2069\u206a\ufe0f")
+    try Effect.try(() => {
+      assert.strictEqual(target?.grantId, "grant-work")
+      assert.strictEqual(target?.calendarId, "primary")
+    })
+    const invisible = try host.writeTarget("\u200b")
+    const spacedInvisible = try host.writeTarget(" \u200b ")
+    try Effect.try(() => {
+      assert.strictEqual(invisible, undefined)
+      assert.strictEqual(spacedInvisible, undefined)
+    })
+  })
+})
