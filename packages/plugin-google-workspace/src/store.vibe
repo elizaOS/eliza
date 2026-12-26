@@ -141,6 +141,12 @@ function accountKey(ownerId: string, accountId: string): string {
   return `${ownerId.length}:${ownerId}:${accountId}`
 }
 
+export function googleTokenExpiresAt(expiresIn: number, nowSec: number): number | undefined {
+  if (!Number.isFinite(expiresIn) || expiresIn < 1 || !Number.isSafeInteger(nowSec)) return undefined
+  const expiresAt = nowSec + Math.floor(expiresIn)
+  return Number.isSafeInteger(expiresAt) ? expiresAt : undefined
+}
+
 function parseToken(raw: string): SecretGoogleToken | undefined {
   const exit = Schema.decodeUnknownExit(Schemas.SecretGoogleToken)(raw)
   return Exit.isSuccess(exit) ? exit.value : undefined
@@ -262,8 +268,8 @@ export class GoogleWorkspaceService extends Service {
     accountId: string,
     options: { readonly state: string; readonly code: string; readonly redirectUri: string; readonly fallbackScopes?: readonly GoogleScope[] },
   ): Promise<WorkspaceConnection> {
-    const entry = this.entryFor(ownerId, accountId)
-    if (entry.connection.phase !== "PendingOAuth" || entry.connection.pendingState !== options.state) {
+    const entry = this.entries.get(accountKey(ownerId, accountId))
+    if (entry === undefined || entry.connection.phase !== "PendingOAuth" || entry.connection.pendingState !== options.state) {
       throw new WorkspaceConnectionRejected({ reason: "OAuth callback state does not match pending connection." })
     }
     const secret = this.clientSecret()
@@ -296,7 +302,10 @@ export class GoogleWorkspaceService extends Service {
     }, FetchHttpClient.layer))
     const parsedScopes = exchanged.scope !== undefined ? parseGoogleScopes(exchanged.scope) : [...(options.fallbackScopes ?? [])]
     const nowSec = Math.floor(Date.now() / 1000)
-    const expiresAt = nowSec + Math.max(1, Math.floor(exchanged.expires_in))
+    const expiresAt = googleTokenExpiresAt(exchanged.expires_in, nowSec)
+    if (expiresAt === undefined) {
+      throw new WorkspaceOAuthFailed({ stage: "exchange", detail: "OAuth token response carried no usable expiry." })
+    }
     const next = await this.stepEntry(entry, {
       type: "completeConnect",
       ownerId,
@@ -314,8 +323,8 @@ export class GoogleWorkspaceService extends Service {
   }
 
   async refreshToken(ownerId: string, accountId: string): Promise<WorkspaceConnection> {
-    const entry = this.entryFor(ownerId, accountId)
-    if (entry.connection.phase !== "Connected" || entry.sealedRefresh === undefined) {
+    const entry = this.entries.get(accountKey(ownerId, accountId))
+    if (entry === undefined || entry.connection.phase !== "Connected" || entry.sealedRefresh === undefined) {
       throw new WorkspaceOAuthFailed({ stage: "refresh", detail: "No connected account or sealed refresh token available." })
     }
     const secret = this.clientSecret()
@@ -343,7 +352,11 @@ export class GoogleWorkspaceService extends Service {
       }
     }, FetchHttpClient.layer))
     const nowSec = Math.floor(Date.now() / 1000)
-    const nextExpiresAt = Math.max(entry.connection.expiresAt + 1, nowSec + Math.max(1, Math.floor(refreshed.expires_in)))
+    const refreshedExpiresAt = googleTokenExpiresAt(refreshed.expires_in, nowSec)
+    if (refreshedExpiresAt === undefined) {
+      throw new WorkspaceOAuthFailed({ stage: "refresh", detail: "OAuth refresh response carried no usable expiry." })
+    }
+    const nextExpiresAt = Math.max(entry.connection.expiresAt + 1, refreshedExpiresAt)
     const next = await this.stepEntry(entry, { type: "refreshToken", ownerId, accountId, nextExpiresAt })
     entry.sealedAccess = sealGoogleSecret(Redacted.make(refreshed.access_token), key)
     if (refreshed.refresh_token !== undefined) {

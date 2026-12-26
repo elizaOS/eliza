@@ -1,0 +1,14 @@
+// spec/googleWorkspace/index.md, "An OAuth connection advances monotonically through connect, callback, refresh and revocation"
+import { assert, it } from "@effect/vitest"
+import { googleTokenExpiresAt } from "../src/store.vibe"
+
+it.effect('a token expiry comes only from a usable provider lifetime (spec/googleWorkspace/index.md, "An OAuth connection advances monotonically through connect, callback, refresh and revocation")', effect () => {
+  assert.equal(googleTokenExpiresAt(3600, 1700000000), 1700003600)
+  assert.equal(googleTokenExpiresAt(3599.9, 1700000000), 1700003599)
+  assert.equal(googleTokenExpiresAt(0, 1700000000), undefined)
+  assert.equal(googleTokenExpiresAt(-100, 1700000000), undefined)
+  assert.equal(googleTokenExpiresAt(0.5, 1700000000), undefined)
+  assert.equal(googleTokenExpiresAt(Number.NaN, 1700000000), undefined)
+  assert.equal(googleTokenExpiresAt(Number.POSITIVE_INFINITY, 1700000000), undefined)
+  assert.equal(googleTokenExpiresAt(Number.MAX_SAFE_INTEGER, 1700000000), undefined)
+})
