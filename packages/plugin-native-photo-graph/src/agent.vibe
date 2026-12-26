@@ -36,11 +36,13 @@ export function createPhotoGraphProvider(port: PhotoGraphPlugin = PhotoGraph): P
       const saved = try listSavedPlaces(port)
       const deadlines = try listUpcomingDeadlines(45, port)
       const geofenced = selectGeofenceCandidates(saved.places)
+      const shownDeadlines = deadlines.deadlines.slice(0, 5)
+      const shownIds = new Set(shownDeadlines.map((record) => record.id))
       const lines = [
         "# Photo Graph Memory",
         `Saved geo-tagged places: ${saved.places.length} (${geofenced.length} within geofence cap). Upcoming deadlines (45d): ${deadlines.deadlines.length}.`,
-        ...deadlines.deadlines.slice(0, 5).map(formatRecordLine),
-        ...saved.places.slice(0, 5).map(formatRecordLine),
+        ...shownDeadlines.map(formatRecordLine),
+        ...saved.places.filter((record) => !shownIds.has(record.id)).slice(0, 5).map(formatRecordLine),
       ]
       return {
         text: lines.join("\n"),
