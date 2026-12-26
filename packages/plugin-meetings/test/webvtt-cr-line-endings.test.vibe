@@ -1,0 +1,15 @@
+// spec/meetings/import.md, "Story: Enforce byte limits, atomic validation before media persistence, and bounded transcript windows"
+import { assert, it } from "@effect/vitest"
+import { parseWebVtt } from "../src/index.vibe"
+
+it('a CR-only WebVTT transcript still yields its cues (spec/meetings/import.md, "Story: Enforce byte limits, atomic validation before media persistence, and bounded transcript windows")', () => {
+  const lines = ["WEBVTT", "", "1", "00:00:01.000 --> 00:00:03.500", "Alice: Hello", "", "2", "00:00:04.000 --> 00:00:07.000", "Bob: World"]
+  for (const separator of ["\r", "\r\n", "\n"]) {
+    const cues = parseWebVtt(lines.join(separator))
+    assert.strictEqual(cues.length, 2)
+    assert.strictEqual(cues[0]?.speakerLabel, "Alice")
+    assert.strictEqual(cues[0]?.text, "Hello")
+    assert.strictEqual(cues[1]?.speakerLabel, "Bob")
+    assert.strictEqual(cues[1]?.text, "World")
+  }
+})

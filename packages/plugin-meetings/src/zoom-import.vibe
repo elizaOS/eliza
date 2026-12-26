@@ -585,12 +585,13 @@ export function parseWebVtt(value: string): VttCue[] {
     value.replace(/&(?:amp|lt|gt|nbsp|lrm|rlm);/g, (entity) => entities[entity] ?? entity)
   const blocks = value
     .replace(/^\uFEFF/, "")
-    .split(/\r?\n\r?\n+/)
+    .replace(/\r\n?/g, "\n")
+    .split(/\n\n+/)
     .map((block) => block.trim())
     .filter((block) => block && !block.startsWith("WEBVTT"))
   const cues: VttCue[] = []
   for (const block of blocks) {
-    const lines = block.split(/\r?\n/)
+    const lines = block.split(/\n/)
     const timingIndex = lines.findIndex((line) => line.includes("-->"))
     if (timingIndex === -1) continue
     const timing = lines[timingIndex]?.split("-->")
