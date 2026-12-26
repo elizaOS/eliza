@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { extractAnswer } from "../src/limits-and-text.vibe"
+
+describe("extractAnswer non-string post", () => {
+  it.effect("extracts no post when the post field is not text", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(extractAnswer(JSON.stringify({ post: 123 })), "")
+      assert.strictEqual(extractAnswer(JSON.stringify({ post: null })), "")
+      assert.strictEqual(extractAnswer(JSON.stringify({ post: { text: "hi" } })), "")
+      assert.strictEqual(extractAnswer(JSON.stringify({ post: "ferry" })), "ferry")
+      assert.strictEqual(extractAnswer("plain text"), "plain text")
+    })
+  })
+})
