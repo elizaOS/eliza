@@ -1,0 +1,50 @@
+// spec/webSearch/index.md, "Story: Search the web through my selected profile"; spec/webSearch/edge.md, "Fallback search requires explicit host opt-in"
+import { assert, it } from "@effect/vitest"
+import { canSearchInBrowser } from "../src/browser-search.vibe"
+import { readSearchWord } from "../src/search-words.vibe"
+import type { SearchOptions } from "../src/types.vibe"
+
+it('One reader for the search option and provider words (spec/webSearch/index.md, "Story: Search the web through my selected profile")', () => {
+  for (const [written, word] of [
+    ["OFFSET", "offset"],
+    ["Limit", "limit"],
+    ["TYPE", "type"],
+    ["Topic", "topic"],
+    ["include-answer", "includeAnswer"],
+    ["INCLUDE_ANSWER", "includeAnswer"],
+    ["search_depth", "searchDepth"],
+    ["SearchDepth", "searchDepth"],
+    ["include-images", "includeImages"],
+    ["DAYS", "days"],
+    ["Query", "query"],
+    ["PROVIDER", "provider"],
+    ["num-results", "numResults"],
+    ["General", "general"],
+    ["NEWS", "news"],
+    ["Basic", "basic"],
+    ["ADVANCED", "advanced"],
+    ["Default", "default"],
+    ["FALLBACK", "fallback"],
+    ["Browser", "browser"],
+  ] as const) assert.strictEqual(readSearchWord(written), word)
+  for (const word of ["offset", "limit", "type", "topic", "includeAnswer", "searchDepth", "includeImages", "days", "query", "provider", "numResults", "general", "news", "basic", "advanced", "default", "fallback", "browser"])
+    assert.strictEqual(readSearchWord(word), word)
+  assert.strictEqual(readSearchWord("  general  "), "general")
+  assert.strictEqual(readSearchWord("  sideways  "), "sideways")
+  assert.strictEqual(readSearchWord("__proto__"), "__proto__")
+  assert.strictEqual(readSearchWord("constructor"), "constructor")
+  assert.strictEqual(readSearchWord(""), "")
+  assert.strictEqual(readSearchWord(undefined), undefined)
+
+  const asOptions = (value: Record<string, unknown>) => value as SearchOptions
+  assert.strictEqual(canSearchInBrowser(asOptions({ type: "General" })), true)
+  assert.strictEqual(canSearchInBrowser(asOptions({ topic: "GENERAL" })), true)
+  assert.strictEqual(canSearchInBrowser(asOptions({ search_depth: "Basic" })), true)
+  assert.strictEqual(canSearchInBrowser(asOptions({ "include-images": false })), true)
+  assert.strictEqual(canSearchInBrowser(asOptions({ type: "News" })), false)
+  assert.strictEqual(canSearchInBrowser(asOptions({ searchDepth: "Advanced" })), false)
+  assert.strictEqual(canSearchInBrowser(asOptions({ days: 3 })), false)
+  assert.strictEqual(canSearchInBrowser(asOptions({ sideways: true })), false)
+  assert.strictEqual(canSearchInBrowser({ type: "general", searchDepth: "basic" }), true)
+  assert.strictEqual(canSearchInBrowser({ type: "news" }), false)
+})

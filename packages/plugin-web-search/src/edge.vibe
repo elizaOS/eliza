@@ -33,6 +33,7 @@ module node {
     searchKeylessWeb,
   } from "./keyless-web-search.vibe"
   import type { CompactSearchDigest, CompactSearchSnippet } from "./types.vibe"
+  import { readSearchWord } from "./search-words.vibe"
 
   const MAX_PROVIDER_JSON_NODES = 512
   const MAX_WEB_SEARCH_QUERY_CODE_POINTS = 2048
@@ -278,8 +279,9 @@ module node {
   }
 
   function toProviderChoice(provider: unknown): EdgeProviderChoice {
-    if (provider === undefined || provider === "default") return "DefaultChoice"
-    if (provider === "fallback") return "FallbackChoice"
+    const word = typeof provider === "string" ? readSearchWord(provider) : undefined
+    if (provider === undefined || word === "default") return "DefaultChoice"
+    if (word === "fallback") return "FallbackChoice"
     return "UnknownChoice"
   }
 
@@ -349,7 +351,7 @@ module node {
         provider: result.provider,
         observedAt,
         sourceUrls: evidence.sourceUrls,
-        sources: result.provider === "browser" ? [] : evidence.sources,
+        sources: readSearchWord(result.provider) === "browser" ? [] : evidence.sources,
         evidenceOverflowed: evidence.overflowed,
         truncated: result.truncated,
         value: result.text,

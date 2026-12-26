@@ -7,6 +7,7 @@ import {
   type KeylessWebSearchResult,
 } from "./keyless-web-search.vibe"
 import type { SearchOptions, SearchResponse } from "./types.vibe"
+import { readSearchWord } from "./search-words.vibe"
 
 export interface BrowserFirstSearchOptions extends KeylessWebSearchOptions {
   readonly searchOptions?: SearchOptions
@@ -101,16 +102,19 @@ function settingsString(runtime: IAgentRuntime, name: string): string | null {
 
 export function canSearchInBrowser(options?: SearchOptions): boolean {
   if (!options) return true
-  return Object.entries(options).every(
-    ([name, value]) =>
+  return Object.entries(options).every(([rawName, rawValue]) => {
+    const name = readSearchWord(rawName)
+    const value = typeof rawValue === "string" ? readSearchWord(rawValue) : rawValue
+    return (
       value === undefined ||
       name === "limit" ||
       name === "includeAnswer" ||
       (name === "offset" && value === 0) ||
       ((name === "type" || name === "topic") && value === "general") ||
       (name === "searchDepth" && value === "basic") ||
-      (name === "includeImages" && value === false),
-  )
+      (name === "includeImages" && value === false)
+    )
+  })
 }
 
 function resolveBrowserSelection(saved: unknown, runtime: IAgentRuntime): BrowserSelection {
