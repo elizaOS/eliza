@@ -20,6 +20,7 @@ class WebsiteBlockerPlugin : Plugin() {
     private data class PendingStartRequest(
         val websites: List<String>,
         val endsAtEpochMs: Long?,
+        val cancelled: Boolean = false,
     )
 
     private var pendingStartRequest: PendingStartRequest? = null
@@ -55,6 +56,7 @@ class WebsiteBlockerPlugin : Plugin() {
 
     @PluginMethod
     fun stopBlock(call: PluginCall) {
+        pendingStartRequest = pendingStartRequest?.copy(cancelled = true)
         WebsiteBlockerStateStore.clear(context)
         if (WebsiteBlockerVpnService.isRunning()) {
             // stopService does not deliver the action and the VPN framework may
@@ -122,10 +124,18 @@ class WebsiteBlockerPlugin : Plugin() {
     private fun handleVpnPermissionResult(call: PluginCall, result: ActivityResult) {
         if (result.resultCode != android.app.Activity.RESULT_OK) {
             if (pendingStartRequest != null) {
+                val cancelled = pendingStartRequest?.cancelled == true
                 pendingStartRequest = null
                 call.resolve(JSObject().apply {
                     put("success", false)
-                    put("error", "Android VPN consent was not granted.")
+                    put(
+                        "error",
+                        if (cancelled) {
+                            "Website block start was cancelled before VPN consent was granted."
+                        } else {
+                            "Android VPN consent was not granted."
+                        },
+                    )
                 })
                 return
             }
@@ -137,6 +147,13 @@ class WebsiteBlockerPlugin : Plugin() {
         val pendingStart = pendingStartRequest
         if (pendingStart != null) {
             pendingStartRequest = null
+            if (pendingStart.cancelled) {
+                call.resolve(JSObject().apply {
+                    put("success", false)
+                    put("error", "Website block start was cancelled before VPN consent was granted.")
+                })
+                return
+            }
             startBlockInternal(
                 pendingStart.websites,
                 pendingStart.endsAtEpochMs,
