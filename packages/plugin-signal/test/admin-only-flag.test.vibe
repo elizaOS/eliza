@@ -1,0 +1,63 @@
+// spec/signal/agent.md, "Story: Control Signal agentically with strict anti-injection boundaries"
+import { assert, it } from "@effect/vitest"
+import { openSignalAccount, openSignalAgent } from "../src/index.vibe"
+import { Schemas as AccountSchemas } from "../gen/signal__account.effect.vibe"
+import { createSignalFake } from "./signal-fake.vibe"
+
+module nodeHelpers {
+  import { mkdtempSync, rmSync } from "node:fs"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+
+  /** @throws {never} */
+  export function tempDir(): { readonly file: string; readonly cleanup: () => void } {
+    const dir = mkdtempSync(join(tmpdir(), "eliza-signal-admin-only-"))
+    return { file: join(dir, "session.json"), cleanup: () => rmSync(dir, { recursive: true, force: true }) }
+  }
+}
+import { tempDir } from nodeHelpers
+
+it.live("Turn a Signal group admin-only only on a flag that names a boolean (spec/signal/agent.md, \"Story: Control Signal agentically with strict anti-injection boundaries\")", effect () => {
+  const tmp = tempDir()
+  const fake = createSignalFake()
+  const account = try openSignalAccount({ api: fake.api, sessionFile: tmp.file, publish: () => undefined, notices: undefined })
+  const agent = try openSignalAgent(account, () => undefined, { show: () => Promise.resolve(), withdraw: () => Promise.resolve() })
+  try account.registerStart("+15550100", "Sms")
+  const code = try Schema.decodeUnknownEffect(AccountSchemas.SecretVerifyCode)("123456")
+  try account.registerVerify(code)
+  const pin = try Schema.decodeUnknownEffect(AccountSchemas.SecretPin)("2468")
+  try account.registerProfilePin("Alice", pin, false)
+  const group = try account.createGroup("Ops", ["aci:alice"], 0, true)
+
+  const proposeAdminOnly = effect (target: string) => {
+    const staged = try agent.propose({
+      opKind: "ManageGroup",
+      chat: group.chat,
+      targetMsg: 0,
+      text: JSON.stringify({ op: "admin-only", target }),
+    })
+    return try agent.approve(staged.proposal.id, staged.proposal.revision)
+  }
+  const adminOnlyNow = effect () => {
+    const page = try account.chats({ filter: "groups", query: "", cursor: "", limit: 10 })
+    return page.chats.find((chat) => chat.chat === group.chat)?.adminOnly
+  }
+
+  const typo = try proposeAdminOnly("treu")
+  const afterTypo = try adminOnlyNow()
+  const off = try proposeAdminOnly("false")
+  const afterOff = try adminOnlyNow()
+  const capitalised = try proposeAdminOnly("True")
+  const afterCapitalised = try adminOnlyNow()
+  try account.close()
+
+  try Effect.try(() => {
+    assert.strictEqual(typo.told, "NotDelivered")
+    assert.strictEqual(afterTypo, true)
+    assert.strictEqual(off.told, "Delivered")
+    assert.strictEqual(afterOff, false)
+    assert.strictEqual(capitalised.told, "Delivered")
+    assert.strictEqual(afterCapitalised, true)
+  })
+  try Effect.try(() => tmp.cleanup())
+})
