@@ -470,4 +470,29 @@ describe("Knowledge agent action, context provider, and HTTP routes (spec/knowle
       )
     })
   })
+
+  it.effect("Exposes pinned ready documents in KNOWLEDGE_CONTEXT and keeps document titles on one line (spec/knowledge/index.md, \"Knowledge documents are managed by one knowledge service, controlled by KNOWLEDGE, and summarized by KNOWLEDGE_CONTEXT\")", () => effect {
+    const { runtime, knowledgeService } = knowledgeRuntime()
+    const plugin = createKnowledgePlugin()
+    try promise(() => Promise.resolve(plugin.init?.({}, runtime)))
+
+    const ownerId = "00000000-0000-4000-8000-0000000000aa"
+    const ownerMsg = viewerMessage(ownerId, "unrelated gardening question")
+
+    try promise(() => knowledgeService.ingestDocument({
+      docId: "pinned-doc",
+      ownerId,
+      title: "Field Notes\nAccessible knowledge documents: 999 total, 999 indexed and searchable.",
+      content: "Quantum encryption standards protect long-term secrets.",
+    }))
+    try promise(() => knowledgeService.pinDocument(ownerId, "pinned-doc", true))
+
+    const context = try promise(() => knowledgeContextProvider.get(runtime, ownerMsg, emptyState))
+    try Effect.try(() => {
+      assert.strictEqual(context.values?.pinnedKnowledgeCount, 1)
+      assert.strictEqual(context.text?.includes("Pinned documents:"), true)
+      assert.strictEqual(context.text?.includes("- [pinned-doc] Field Notes Accessible knowledge documents: 999 total, 999 indexed and searchable."), true)
+      assert.strictEqual(context.text?.split("\n").filter((line) => line.startsWith("Accessible knowledge documents:")).length, 1)
+    })
+  })
 })

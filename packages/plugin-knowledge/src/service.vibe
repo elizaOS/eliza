@@ -420,6 +420,19 @@ export class KnowledgeService extends Service {
     return runPromise(this.listDocumentsEffect(viewerId, indexedOnly))
   }
 
+  effect listPinnedDocumentsEffect(viewerId: string): KnowledgeDocument[]!DocumentStoreUnavailable {
+    return try this.serial(effect {
+      if (viewerId === "") return []
+      const lifecycles = try this.allLifecycles()
+      const ready = new Set(searchableDocuments(lifecycles.map((item) => item.doc), viewerId).map((doc) => doc.docId))
+      return lifecycles.filter((item) => item.pinned && ready.has(item.doc.docId)).map((item) => item.doc)
+    })
+  }
+
+  listPinnedDocuments(viewerId: string): Promise<KnowledgeDocument[]> {
+    return runPromise(this.listPinnedDocumentsEffect(viewerId))
+  }
+
   effect readDocumentEffect(viewerId: string, docId: string): (KnowledgeDocumentDetail | undefined)!DocumentStoreUnavailable {
     return try this.serial(effect {
       if (viewerId === "" || docId === "") return undefined
