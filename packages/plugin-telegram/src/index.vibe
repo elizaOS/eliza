@@ -27,6 +27,13 @@ export interface TelegramConnection {
   readonly passive: boolean
 }
 
+export function parseTelegramTopicId(threadId: string | undefined): number | undefined | null {
+  if (threadId === undefined) return undefined
+  if (!/^[1-9][0-9]*$/.test(threadId)) return null
+  const topic = Number(threadId)
+  return Number.isSafeInteger(topic) ? topic : null
+}
+
 export effect function connectTelegramAccount(runtime: IAgentRuntime, config: TelegramConnection) {
   const key = try Effect.try({ try: () => pollerIdentity(config.token), catch: () => new TelegramRequestFailed({ stage: "identity" }) })
   const claimed = try pollerRegistry.claim(key.fingerprint, { instanceId: key.instanceId, ownerId: config.ownerId, accountId: config.accountId, mode: config.mode }, From.host)
@@ -45,8 +52,8 @@ export effect function connectTelegramAccount(runtime: IAgentRuntime, config: Te
     const text = content.text?.trim() ?? ""
     const attachments = content.attachments ?? []
     if (!(try pollerRegistry.isOwner(key.fingerprint, key.instanceId)) || target.accountId !== undefined && target.accountId !== config.accountId || chat === undefined || !/^-?\d+$/.test(chat) || text === "" && attachments.length === 0 || attachments.length > 10) return { kind: "not_delivered", code: "TELEGRAM_INVALID_SEND", message: "The selected Telegram account, chat, or message is unavailable." }
-    const topic = target.threadId === undefined ? undefined : Number(target.threadId)
-    if (topic !== undefined && (!Number.isSafeInteger(topic) || topic <= 0)) return { kind: "not_delivered", code: "TELEGRAM_BAD_TOPIC", message: "The selected Telegram topic is invalid." }
+    const topic = parseTelegramTopicId(target.threadId)
+    if (topic === null) return { kind: "not_delivered", code: "TELEGRAM_BAD_TOPIC", message: "The selected Telegram topic is invalid." }
     const acquired = try delivery.tryAcquire()
     if (acquired === "draining") return { kind: "not_delivered", code: "TELEGRAM_STOPPING", message: "The Telegram connector is draining for shutdown." }
     if (acquired === "rate_limited") return { kind: "not_delivered", code: "TELEGRAM_RATE_LIMITED", message: "Telegram rate-limited outbound sends; wait for the retry-after cooldown." }
