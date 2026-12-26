@@ -1,0 +1,15 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseMeetingUrlOrThrow } from "../src/meetings.vibe"
+
+it("a Teams meetup-join URL names the thread, not the trailing route segment (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  const parsed = parseMeetingUrlOrThrow(
+    "https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc123%40thread.v2/0?context=%7B%22Tid%22%3A%22x%22%7D",
+  )
+  assert.strictEqual(parsed?.platform, "teams")
+  assert.strictEqual(parsed?.nativeMeetingId, "19:meeting_abc123@thread.v2")
+  const bare = parseMeetingUrlOrThrow(
+    "https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc123%40thread.v2?context=x",
+  )
+  assert.strictEqual(bare?.nativeMeetingId, "19:meeting_abc123@thread.v2")
+})
