@@ -35,7 +35,12 @@ public final class LiveCaptureOptions {
  }
  /** The same request as an automatic reopen ({@code true}) or a start the person made ({@code false}). */
  public LiveCaptureOptions reopening(boolean reopen){return new LiveCaptureOptions(echoCancel,startWindows,endWindows,bargeIn,bargeInWindows,reopen);}
- static int windows(int ms,int minimum,int maximum){return Math.round(Math.max(minimum,Math.min(maximum,ms))/(float)WINDOW_MS);}
+ static int windows(int ms,int minimum,int maximum){
+  int rounded=Math.round(Math.max(minimum,Math.min(maximum,ms))/(float)WINDOW_MS);
+  int low=(minimum+WINDOW_MS-1)/WINDOW_MS;
+  int high=Math.max(low,maximum/WINDOW_MS);
+  return Math.max(low,Math.min(high,rounded));
+ }
  public int startMs(){return startWindows*WINDOW_MS;}
  public int endHangoverMs(){return endWindows*WINDOW_MS;}
  public int bargeInMs(){return bargeInWindows*WINDOW_MS;}
