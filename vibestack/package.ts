@@ -6,6 +6,10 @@ import { cargoHasUniffiFeature, detectNativeMode, findUniffiCrateDir } from "./d
 import { exec, onPath, parseCommandString } from "./run.ts";
 import { packageScripts } from "./util.ts";
 
+export function bosAppTextWritten(value: string): boolean {
+  return value.replace(/(?:\p{Cc}|\p{Cf}|\p{Cs}|\p{Co}|\p{Cn}|\p{M}|\p{Default_Ignorable_Code_Point}|[\u11a7\u11ff\u{16fe4}]|[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}])/gu, "").trim().length > 0;
+}
+
 export interface PackageStep {
   readonly target: string;
   readonly owner: string;
@@ -485,14 +489,14 @@ async function verifyManifestStep(step: PackageStep): Promise<{ ok: boolean; out
     if (!app || typeof app !== "object") {
       return { ok: false, output: `${rel}: expected exported bosApp object`, artifacts: [] };
     }
-    if (typeof app.id !== "string" || !app.id.trim()) {
+    if (typeof app.id !== "string" || !bosAppTextWritten(app.id)) {
       return { ok: false, output: `${rel}: bosApp.id must be a non-empty string`, artifacts: [] };
     }
     if (!app.contract || typeof app.contract !== "object") {
       return { ok: false, output: `${rel}: bosApp.contract must be an object`, artifacts: [] };
     }
     const hasMounts = (Array.isArray(app.mounts) && app.mounts.length > 0)
-      || (typeof app.mountRoute === "string" && app.mountRoute.trim().length > 0);
+      || (typeof app.mountRoute === "string" && bosAppTextWritten(app.mountRoute));
     if (!hasMounts) {
       return { ok: false, output: `${rel}: bosApp must declare non-empty mounts or mountRoute`, artifacts: [] };
     }
