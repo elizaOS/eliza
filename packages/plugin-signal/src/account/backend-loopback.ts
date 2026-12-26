@@ -236,11 +236,22 @@ function resolveStagedAttachments(state: LoopbackState, attachmentIds: readonly 
   return resolved
 }
 
+// Newest first; simultaneous messages break ties by id so the order (and
+// which rows survive the cache cap) never depends on bridge page order or
+// on whether a row arrived via the existing cache or the incoming page.
+// Ids are unique per chat: mergeCachedMessages already keys rows by id.
+export function loopbackMessageOrder(
+  a: Pick<SignalMessage, "timestamp" | "id">,
+  b: Pick<SignalMessage, "timestamp" | "id">,
+): number {
+  return b.timestamp - a.timestamp || b.id - a.id
+}
+
 function mergeCachedMessages(existing: readonly SignalMessage[], incoming: readonly SignalMessage[]): SignalMessage[] {
   const byId = new Map<number, SignalMessage>()
   for (const m of existing) byId.set(m.id, m)
   for (const m of incoming) byId.set(m.id, m)
-  return [...byId.values()].sort((a, b) => b.timestamp - a.timestamp).slice(0, MAX_CACHED_MESSAGES_PER_CHAT)
+  return [...byId.values()].sort(loopbackMessageOrder).slice(0, MAX_CACHED_MESSAGES_PER_CHAT)
 }
 
 function decodeOverlayRecord(raw: unknown): LoopbackChatOverlay {
@@ -1377,7 +1388,7 @@ function loopbackMessageMethods(
         const msg = decodeBridgeMessage(item, wire, state)
         if (msg !== undefined) decoded.push(msg)
       }
-      decoded.sort((a, b) => b.timestamp - a.timestamp)
+      decoded.sort(loopbackMessageOrder)
       const deleted = state.deletedMessageIds.get(wire)
       const pageRows = decoded.map((m) => (deleted?.has(m.id) === true ? { ...m, deletedForMe: true } : m))
       const cached = cursor.trim() === ""
