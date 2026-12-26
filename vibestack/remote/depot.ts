@@ -181,7 +181,7 @@ export function depotEnv(want: { readonly depot: Depot; readonly repoKey: string
     npm_config_store_dir: paths.store,
     ...(want.turboLinked ? {} : { TURBO_CACHE_DIR: paths.turbo }),
     XDG_CACHE_HOME: paths.cache,
-    PATH: `${want.nodeBin}:${want.path}`,
+    PATH: [want.nodeBin, ...want.path.split(":")].filter((part) => part.trim() !== "").join(":"),
   };
 }
 
