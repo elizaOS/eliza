@@ -43,14 +43,18 @@ function storeCipherFor(runtime: IAgentRuntime): SignalStoreCipher | undefined {
 }
 
 export function configuredSignalApi(runtime: IAgentRuntime, storage?: SignalBackendStorage): SignalUserApi | undefined {
-  const bridgeUrl = setting(runtime, "ALPHA_SIGNAL_BRIDGE_URL")
-  const bridgeToken = runtime.getSecret(signalBridgeToken.instance, SignalSchemas.SecretSignalBridgeToken)
-  if (bridgeUrl !== "" && bridgeToken !== undefined) {
-    return androidLoopbackSignalApi(bridgeUrl, bridgeToken, undefined, storage)
-  }
-  const serviceUrl = setting(runtime, "SIGNAL_SERVICE_URL")
-  if (serviceUrl !== "") {
-    return createSignalServiceHttpApi(serviceUrl, undefined, storage)
+  try {
+    const bridgeUrl = setting(runtime, "ALPHA_SIGNAL_BRIDGE_URL")
+    const bridgeToken = runtime.getSecret(signalBridgeToken.instance, SignalSchemas.SecretSignalBridgeToken)
+    if (bridgeUrl !== "" && bridgeToken !== undefined) {
+      return androidLoopbackSignalApi(bridgeUrl, bridgeToken, undefined, storage)
+    }
+    const serviceUrl = setting(runtime, "SIGNAL_SERVICE_URL")
+    if (serviceUrl !== "") {
+      return createSignalServiceHttpApi(serviceUrl, undefined, storage)
+    }
+  } catch {
+    // A runtime that cannot answer names no bridge or service, so the default below applies.
   }
   return createSignalServiceHttpApi("https://chat.signal.org", undefined, storage)
 }
