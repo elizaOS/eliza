@@ -89,7 +89,14 @@ export function pageSourceExcerpt(source: string): PageSource | undefined {
     .replace(/ *\n */g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim()
-  return text === "" ? undefined : { text: text.slice(0, MAX_READING_EXCERPT), truncated: text.length > MAX_READING_EXCERPT }
+  if (text === "") return undefined
+  let whole = ""
+  for (const part of new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text)) {
+    if (part.index + part.segment.length > MAX_READING_EXCERPT) break
+    whole += part.segment
+    if (whole.length >= MAX_READING_EXCERPT) break
+  }
+  return { text: whole, truncated: text.length > MAX_READING_EXCERPT }
 }
 
 type Body =
