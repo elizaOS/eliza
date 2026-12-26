@@ -69,26 +69,39 @@ function targetsLayer(command: CanvasDrawBatchCommand, layerId: string): boolean
   return command.type === "clear" ? command.args.layerId === layerId : command.args.drawOptions?.layerId === layerId
 }
 
+function listedLayerId(layers: readonly { readonly id: string }[], layerId: string): string | undefined {
+  if (layerId === "") return undefined
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const matches = layers.filter((layer) => layer.id.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim() === layerId)
+  return matches.length === 1 ? matches[0]?.id : undefined
+}
+
 export effect function drawCanvasLayer(input: { frame: CanvasFrame; canvasId: string; layerId: string; commands: readonly CanvasDrawBatchCommand[] }, port: CanvasPlugin = Canvas) {
   const { canvasId, layerId, commands } = input
   if (!hasValidFrameDimensions(input.frame)) {
     throw new CanvasLayerUnavailable({ canvasId, layerId })
   }
   const layers = try nativeReply("ElizaCanvas", "getLayers", Layers, () => port.getLayers({ canvasId }))
-  const layerExists = layerId !== "" && layers.layers.some((layer) => layer.id === layerId)
+  const listedId = listedLayerId(layers.layers, layerId)
+  const layerExists = listedId !== undefined
   if (!mayUseCanvas(input.frame, canvasId, "DrawCanvas", layerExists) || !commands.every((command) => targetsLayer(command, layerId))) {
     throw new CanvasLayerUnavailable({ canvasId, layerId })
   }
-  try nativeCall("ElizaCanvas", "drawBatch", () => port.drawBatch({ canvasId, commands: [...commands] }))
+  const exactCommands = commands.map((command) => command.type === "clear"
+    ? { ...command, args: { ...command.args, layerId: listedId } }
+    : { ...command, args: { ...command.args, drawOptions: { ...command.args.drawOptions, layerId: listedId } } })
+  try nativeCall("ElizaCanvas", "drawBatch", () => port.drawBatch({ canvasId, commands: exactCommands as typeof commands }))
 }
 
 export effect function clearCanvas(input: { frame: CanvasFrame; canvasId: string; rect?: CanvasRect; layerId?: string }, port: CanvasPlugin = Canvas) {
   const { frame, canvasId, rect, layerId } = input
   if (!hasValidFrameDimensions(frame)) throw new CanvasOperationRefused({ canvasId, operation: "ClearCanvas" })
   let layerExists = true
+  let listedId: string | undefined
   if (layerId !== undefined) {
     const layers = try nativeReply("ElizaCanvas", "getLayers", Layers, () => port.getLayers({ canvasId }))
-    layerExists = layerId !== "" && layers.layers.some((layer) => layer.id === layerId)
+    listedId = listedLayerId(layers.layers, layerId)
+    layerExists = listedId !== undefined
   }
   if (!layerExists || !mayUseCanvas(frame, canvasId, "ClearCanvas", layerExists)) {
     throw new CanvasOperationRefused({ canvasId, operation: "ClearCanvas" })
@@ -96,7 +109,7 @@ export effect function clearCanvas(input: { frame: CanvasFrame; canvasId: string
   try nativeCall("ElizaCanvas", "clear", () => port.clear({
     canvasId,
     ...(rect === undefined ? {} : { rect }),
-    ...(layerId === undefined ? {} : { layerId }),
+    ...(layerId === undefined ? {} : { layerId: listedId ?? layerId }),
   }))
 }
 
