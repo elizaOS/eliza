@@ -1,0 +1,13 @@
+// spec/telegram/account.md, "Story: Sign in to my Telegram user account"
+import { assert, it } from "@effect/vitest"
+import { troubleOf } from "../src/account/api.vibe"
+
+it.effect('every flood-wait variant Telegram names keeps its code and its wait (spec/telegram/account.md, "Story: Sign in to my Telegram user account")', effect () => {
+  assert.deepStrictEqual(troubleOf({ text: "FLOOD_WAIT_30" }), { code: "FLOOD_WAIT", seconds: 30 })
+  assert.deepStrictEqual(troubleOf({ text: "FLOOD_WAIT_%d", seconds: 45 }), { code: "FLOOD_WAIT", seconds: 45 })
+  assert.deepStrictEqual(troubleOf({ text: "FLOOD_PREMIUM_WAIT_%d", seconds: 60 }), { code: "FLOOD_PREMIUM_WAIT", seconds: 60 })
+  assert.deepStrictEqual(troubleOf({ text: "FLOOD_PREMIUM_WAIT_90" }), { code: "FLOOD_PREMIUM_WAIT", seconds: 90 })
+  assert.deepStrictEqual(troubleOf({ text: "PASSWORD_TOO_FRESH_%d", seconds: 86400 }), { code: "PASSWORD_TOO_FRESH", seconds: 86400 })
+  assert.deepStrictEqual(troubleOf({ text: "PASSWORD_TOO_FRESH", seconds: 3600 }), { code: "PASSWORD_TOO_FRESH", seconds: 3600 })
+  assert.deepStrictEqual(troubleOf({ text: "TIMEOUT" }), { code: "UNREACHABLE", seconds: 0 })
+})
