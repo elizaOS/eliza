@@ -4,6 +4,22 @@ import * as NodeServices from "@effect/platform-node/NodeServices"
 import { ChannelType, type UUID } from "@elizaos/core"
 import { fenceSqliteLease, openSqlite, openSqliteAdapter, sqlitePlugin } from "../src/index.vibe"
 
+module node {
+  import { DatabaseSync } from "node:sqlite"
+
+  export function seedLeaseMarker(path: string, processKey: string, leaseGeneration: number): void {
+    const db = new DatabaseSync(path)
+    try {
+      db.exec("CREATE TABLE eliza_sqlite_lease (singleton INTEGER PRIMARY KEY, process_key TEXT NOT NULL, lease_generation INTEGER NOT NULL)")
+      db.prepare("INSERT INTO eliza_sqlite_lease (singleton, process_key, lease_generation) VALUES (1, ?, ?)").run(processKey, leaseGeneration)
+    } finally {
+      db.close()
+    }
+  }
+}
+
+import { seedLeaseMarker } from node
+
 const AGENT_A = "00000000-0000-0000-0000-000000000001" as UUID
 const WORLD_1 = "00000000-0000-0000-0000-000000000010" as UUID
 const ROOM_1 = "00000000-0000-0000-0000-000000000020" as UUID
@@ -161,6 +177,25 @@ it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart reco
         assert.strictEqual((await reopened.getMemoriesByIds([MEM_1, MEM_2])).length, 2)
         assert.deepStrictEqual((await reopened.getCaches<{ seq: number }>(["cursor"])).get("cursor"), { seq: 2 })
       }), orDie(tryPromise(() => reopened.close())))
+    })
+  }
+})
+
+it.effect(`A stored lease marker naming no process or no positive generation is refused (spec/sqlite/index.md, "A file opens for its bound agent only under a current process lease")`, effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const zeroPath = try tempDbPath("zero-lease.sqlite")
+      try Effect.try(() => seedLeaseMarker(zeroPath, "host-1", 0))
+      const zeroFence = try exit(fenceSqliteLease(zeroPath, { processKey: "host-2", leaseGeneration: 1 }))
+
+      const blankPath = try tempDbPath("blank-lease.sqlite")
+      try Effect.try(() => seedLeaseMarker(blankPath, "   ", 5))
+      const blankFence = try exit(fenceSqliteLease(blankPath, { processKey: "host-2", leaseGeneration: 6 }))
+
+      try Effect.try(() => {
+        assert.isTrue(Exit.isFailure(zeroFence))
+        assert.isTrue(Exit.isFailure(blankFence))
+      })
     })
   }
 })
