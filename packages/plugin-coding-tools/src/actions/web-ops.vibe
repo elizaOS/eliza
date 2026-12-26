@@ -63,7 +63,10 @@ function normalizeWhitespace(text: string): string {
 
 export function htmlToReadableText(html: string): string {
   const cleaned = stripHtmlRawTextElements(html, { readableText: true })
-  const titleMatch = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(cleaned)
+  const titleSource = cleaned
+    .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, " ")
+    .replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, " ")
+  const titleMatch = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(titleSource)
   const withoutNoise = cleaned
     .replace(/<head\b[^>]*>[\s\S]*?<\/head>/gi, " ")
     .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, " ")
@@ -74,7 +77,7 @@ export function htmlToReadableText(html: string): string {
     .replace(/&([a-zA-Z][a-zA-Z0-9]+|#[0-9]+|#[xX][0-9a-fA-F]+);/g, (_m, ent: string) => decodeHtmlEntity(ent))
   const body = normalizeWhitespace(toWellFormedUnicode(decoded))
   const title = titleMatch
-    ? normalizeWhitespace(titleMatch[1].replace(/&([a-zA-Z][a-zA-Z0-9]+|#[0-9]+|#[xX][0-9a-fA-F]+);/g, (_m, ent: string) => decodeHtmlEntity(ent)))
+    ? normalizeWhitespace(toWellFormedUnicode(titleMatch[1].replace(/<[^>]+>/g, " ").replace(/&([a-zA-Z][a-zA-Z0-9]+|#[0-9]+|#[xX][0-9a-fA-F]+);/g, (_m, ent: string) => decodeHtmlEntity(ent))))
     : ""
   if (title && !body.startsWith(title)) return normalizeWhitespace(`${title}\n\n${body}`)
   return body
@@ -366,7 +369,7 @@ export type KeylessSearchParseResult =
 
 function parseJsonSafe(raw: string): { readonly ok: true; readonly value: unknown } | { readonly ok: false } {
   try {
-    return { ok: true, value: JSON.parse(raw) as unknown }
+    return { ok: true, value: JSON.parse(raw.trimStart().replace(/^\uFEFF/, "")) as unknown }
   } catch {
     return { ok: false }
   }
@@ -394,7 +397,7 @@ export function parseKeylessSearchResponse(rawText: string, contentType: string)
         .split(/\r?\n/)
         .flatMap((line) => (line.startsWith("data:") ? [line.slice(5).trimStart()] : []))
         .join("\n")
-      if (data === "" || data === "[DONE]") continue
+      if (data.trim() === "" || data.trim() === "[DONE]") continue
       const parsed = parseJsonSafe(data)
       if (!parsed.ok) return { kind: "error", message: "Public search SSE frame contained invalid JSON" }
       frames.push(parsed.value)
