@@ -1296,6 +1296,10 @@ it.live('List an every-minute task on the requested local day (spec/workflow/lif
     content: { text: "Which workflows are scheduled March 8?", metadata: { voiceUi: { uiTimeZone: "America/Los_Angeles" } } },
   }))
   const listed = try promise(() => workflowAction.handler(runtime, message, undefined, { parameters: { action: "list", date: "2026-03-08" } }) as Promise<ActionResult>)
+  const tomorrowListed = try promise(() => workflowAction.handler(runtime, message, undefined, { parameters: { action: "list", date: "tomorrow" } }) as Promise<ActionResult>)
+  const todayCivil = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit" }).format(Date.now())
+  const tomorrowCivil = new Date(Date.parse(`${todayCivil}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10)
+  try check(() => assert.strictEqual((tomorrowListed.data?.scheduled as { readonly date: string } | undefined)?.date, tomorrowCivil))
   const schedule = listed.data?.scheduled as { readonly date: string; readonly items: readonly { readonly name: string; readonly times: readonly string[] }[] } | undefined
   try check(() => assert.deepStrictEqual({
     date: schedule?.date, items: schedule?.items.map(({ name, times }) => [name, times[0], times.at(-1), times.length]),
