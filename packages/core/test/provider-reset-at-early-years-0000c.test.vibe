@@ -1,0 +1,13 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseProviderResetAt } from "../src/utils/model-retry.vibe"
+
+it.effect('parseProviderResetAt reads a four-digit year below 100 at face value (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', effect () => {
+  assert.strictEqual(parseProviderResetAt("0099-01-15T00:00:00Z"), "0099-01-15T00:00:00.000Z")
+  assert.strictEqual(parseProviderResetAt("0001-01-01T00:00:00Z"), "0001-01-01T00:00:00.000Z")
+  assert.strictEqual(parseProviderResetAt("0000-02-29T00:00:00Z"), "0000-02-29T00:00:00.000Z")
+  assert.strictEqual(parseProviderResetAt("0099-01-15T02:00:00+02:00"), "0099-01-15T00:00:00.000Z")
+  assert.strictEqual(parseProviderResetAt("0100-02-29T00:00:00Z"), undefined)
+  assert.strictEqual(parseProviderResetAt("2026-02-29T00:00:00Z"), undefined)
+  assert.strictEqual(parseProviderResetAt("2024-02-29T12:00:00Z"), "2024-02-29T12:00:00.000Z")
+})
