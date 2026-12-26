@@ -1,0 +1,286 @@
+// spec/cloud/identity/signInMethods.md, "Story: Review, link and remove my sign-in methods"; spec/cloud/identity/sessions.md, "Story: Admit a request only for a live credential of an active account"
+import { assert, describe, it } from "@effect/vitest"
+import { decodeRegistration, registerClient } from "../../src/native-clients/registry.vibe"
+import { authenticate, type Caller } from "../../src/http/request-auth.vibe"
+import { Refused } from "../../src/http/refusal.vibe"
+import { routes as methodRoutes } from "../../src/identity/methods.vibe"
+import { s256, secretText } from "../../src/shared/credential-crypto.vibe"
+import type { Tx } from "../../src/store/connection.vibe"
+import { authenticatorCode } from "../support/authenticator.ts"
+import { callAsOwner as asOwner, check, formatRefusal as refusal, sql, testCloud, type TestCloud } from "../support/cloud.vibe"
+import { signedIn } from "../support/identity-fixture.ts"
+import { latestCode } from "../support/inbox.ts"
+
+module node {
+  import { exportJWK, generateKeyPair, SignJWT } from "jose"
+
+  export async function nativeGoogleFixture() {
+    const { privateKey, publicKey } = await generateKeyPair("RS256", { extractable: true })
+    const key = { ...await exportJWK(publicKey), kid: "google-test", alg: "RS256" }
+    return {
+      keys: [key],
+      issue: (nonce: string) => new SignJWT({ nonce, email: "linked@example.test", email_verified: true })
+        .setProtectedHeader({ alg: "RS256", kid: "google-test" })
+        .setIssuer("https://accounts.google.com")
+        .setAudience("google-server-client")
+        .setSubject("linked-google-subject")
+        .setExpirationTime("5m")
+        .sign(privateKey),
+    }
+  }
+  export function buildWebRequest(url: string, method: string, authorization: string, body?: unknown): Request {
+    const headers: Record<string, string> = { authorization }
+    const init: RequestInit = { method, headers }
+    if (body !== undefined) {
+      headers["content-type"] = "application/json"
+      init.body = JSON.stringify(body)
+    }
+    return new Request(url, init)
+  }
+
+  export async function postLogout(url: string, accessToken: string, refreshToken: string): Promise<number> {
+    const res = await fetch(`${url}/api/v1/auth/logout`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ refreshToken })
+    })
+    return res.status
+  }
+}
+import { buildWebRequest, nativeGoogleFixture, postLogout } from node
+
+const web = "https://www.staging.example.com"
+const signInOne = `${web}/apps/one/sign-in`
+const clientId = "com.example.one"
+const one = {
+  clientId, environment: "staging", displayName: "One", androidPackage: clientId,
+  certFingerprints: ["E3:DC:37:EF:3F:94:F0:CB:F5:06:F2:6E:CD:F7:99:99:29:C2:B2:D0:53:D1:63:83:56:91:F7:C9:67:F6:7E:A5"],
+  signInReturn: signInOne, billingReturn: `${web}/apps/one/billing`, credentialTtlMs: 30 * 86_400_000, nativeGoogle: true, enabled: true
+}
+
+effect function stepUp(cloud: TestCloud, token: string) {
+  const enrolled = (try asOwner(cloud, token, "/api/v1/auth/mfa/totp/enroll", {})).body as { readonly secret: string }
+  const now = try Clock.currentTimeMillis
+  try asOwner(cloud, token, "/api/v1/auth/mfa/totp/confirm", { code: try sync(() => authenticatorCode(enrolled.secret, now)) })
+  return try asOwner(cloud, token, "/api/v1/auth/mfa/step-up", { method: "totp", code: try sync(() => authenticatorCode(enrolled.secret, now, 1)) })
+}
+
+error MissingMethodRoute { message: string }
+
+effect function invokeMethodRoute(
+  cloud: TestCloud,
+  spec: {
+    readonly method: "POST" | "DELETE"
+    readonly path: string
+    readonly url: string
+    readonly params?: Readonly<Record<string, string>>
+    readonly query?: Readonly<Record<string, string>>
+    readonly authorization: string
+    readonly body?: unknown
+    readonly caller: Caller
+  }
+) {
+  const route = methodRoutes.find((candidate) => candidate.method === spec.method && candidate.path === spec.path)
+  if (route === undefined) throw new MissingMethodRoute({ message: `missing route ${spec.method} ${spec.path}` })
+  const request = HttpServerRequest.fromWeb(try Effect.try(() => buildWebRequest(spec.url, spec.method, spec.authorization, spec.body)))
+  const now = try Clock.currentTimeMillis
+  const query = new URLSearchParams(spec.query ?? {})
+  return try cloud.inside(
+    Effect.scoped(
+      Effect.result(
+        route.handler({
+          request,
+          params: spec.params ?? {},
+          query,
+          caller: spec.caller,
+          requestId: "req-revocation-test",
+          now
+        })
+      )
+    )
+  )
+}
+
+describe("WP1 Identity: sign-in methods session standing recheck", () => {
+  it.live("refuses Google link when session is revoked during JWKS fetch without linking, spending challenge, or consuming review", () => scoped(effect {
+    const google = try tryPromise(() => nativeGoogleFixture())
+    let onJwksFetch: (() => Promise<void>) | undefined
+    const cloud = try testCloud({
+      mount: (fakes) => fakes.mount("/google/", async () => {
+        if (onJwksFetch !== undefined) {
+          const run = onJwksFetch
+          onJwksFetch = undefined
+          await run()
+        }
+        return { status: 200, body: { keys: google.keys } }
+      })
+    })
+    const now = try Clock.currentTimeMillis
+    try cloud.inside(cloud.store.transaction(effect (tx: Tx) => { try registerClient(tx, try decodeRegistration(one), now) }))
+    const owner = try signedIn(cloud, "google-toctou@example.com")
+    const ownerHeaders = { authorization: `Bearer ${owner.accessToken}` }
+    const verifier = "v".repeat(43)
+    const challengeRes = try cloud.call("/api/v1/user/methods/google/challenge", {
+      headers: ownerHeaders,
+      json: { clientId, environment: "staging", redirectUri: signInOne, codeChallenge: s256(verifier), codeChallengeMethod: "S256" }
+    })
+    const { challengeId, nonce } = challengeRes.body as { readonly challengeId: string; readonly nonce: string }
+    const idToken = try tryPromise(() => google.issue(nonce))
+    const reviewRes = try cloud.call("/api/v1/user/methods", { headers: ownerHeaders })
+    const { reviewId } = reviewRes.body as { readonly reviewId: string }
+
+    onJwksFetch = async () => {
+      const status = await postLogout(cloud.url, owner.accessToken, owner.refreshToken)
+      assert.strictEqual(status, 204)
+    }
+
+    const linked = try cloud.call("/api/v1/user/methods/google/link", {
+      headers: ownerHeaders,
+      json: { reviewId, challengeId, idToken, codeVerifier: verifier }
+    })
+
+    const identities = try sql(cloud, "SELECT provider FROM cloud_sign_in_identities WHERE account_id = $1 ORDER BY provider", [owner.user.id])
+    const reviews = try sql(cloud, "SELECT state->>'used' AS used FROM method_reviews WHERE key = $1", [owner.user.id])
+    const attempts = try sql(cloud, "SELECT state->'native'->>'tag' AS native_tag FROM oauth_attempts WHERE key = $1", [challengeId])
+
+    try check(() => assert.deepStrictEqual(
+      {
+        linked: refusal(linked),
+        providers: identities.map((row) => row.provider),
+        reviewUsed: reviews[0]?.used,
+        challengeTag: attempts[0]?.native_tag
+      },
+      {
+        linked: "401 authentication_required credential_revoked",
+        providers: ["email"],
+        reviewUsed: "false",
+        challengeTag: "ChallengeOpen"
+      }
+    ))
+  }), 30_000)
+
+  it.live("refuses phone link verify when session is revoked after ingress auth without linking, consuming SMS challenge, or consuming review", () => scoped(effect {
+    const cloud = try testCloud()
+    const owner = try signedIn(cloud, "phone-toctou@example.com")
+    const authorization = `Bearer ${owner.accessToken}`
+    const phone = "+15555550188"
+    const reviewBody = (try asOwner(cloud, owner.accessToken, "/api/v1/user/methods")).body as { readonly reviewId: string }
+    const verifier = secretText("", 32, "base64url")
+    try asOwner(cloud, owner.accessToken, "/api/v1/user/methods/phone/code/send", {
+      phone, clientId: "app.test", codeChallenge: s256(verifier), codeChallengeMethod: "S256"
+    })
+    const code = try latestCode(cloud, phone)
+
+    const preAuthCaller = try cloud.inside(authenticate(authorization, "SignedSession", false))
+    const logout = try cloud.call("/api/v1/auth/logout", {
+      headers: { authorization },
+      json: { refreshToken: owner.refreshToken }
+    })
+    try check(() => assert.strictEqual(logout.status, 204))
+
+    const outcome = try invokeMethodRoute(cloud, {
+      method: "POST",
+      path: "/api/v1/user/methods/phone/code/verify",
+      url: `${cloud.url}/api/v1/user/methods/phone/code/verify`,
+      authorization,
+      caller: preAuthCaller,
+      body: { reviewId: reviewBody.reviewId, phone, code, clientId: "app.test", codeVerifier: verifier }
+    })
+
+    const identities = try sql(cloud, "SELECT provider FROM cloud_sign_in_identities WHERE account_id = $1 ORDER BY provider", [owner.user.id])
+    const reviews = try sql(cloud, "SELECT state->>'used' AS used FROM method_reviews WHERE key = $1", [owner.user.id])
+    const challenges = try sql(cloud, "SELECT phase FROM code_challenges WHERE user_id = $1", [owner.user.id])
+
+    const refusedCode = Result.isFailure(outcome) && outcome.failure instanceof Refused ? outcome.failure.refusal.code : undefined
+    try check(() => assert.deepStrictEqual(
+      {
+        refusedCode,
+        providers: identities.map((row) => row.provider),
+        reviewUsed: reviews[0]?.used,
+        challengePhases: challenges.map((row) => row.phase)
+      },
+      {
+        refusedCode: "AuthenticationRequired",
+        providers: ["email"],
+        reviewUsed: "false",
+        challengePhases: ["open"]
+      }
+    ))
+  }), 30_000)
+
+  it.live("refuses DELETE /api/v1/user/methods/:methodId when step-up expired or access token rotated after ingress auth without unlinking or revoking other sessions", () => scoped(effect {
+    const cloud = try testCloud()
+    const owner = try signedIn(cloud, "unlink-toctou@example.com")
+    const other = try signedIn(cloud, "unlink-toctou@example.com")
+    const phone = "+15555550179"
+
+    const linkReview = (try asOwner(cloud, owner.accessToken, "/api/v1/user/methods")).body as { readonly reviewId: string }
+    const verifier = secretText("", 32, "base64url")
+    try asOwner(cloud, owner.accessToken, "/api/v1/user/methods/phone/code/send", {
+      phone, clientId: "app.test", codeChallenge: s256(verifier), codeChallengeMethod: "S256"
+    })
+    const code = try latestCode(cloud, phone)
+    const linked = try asOwner(cloud, owner.accessToken, "/api/v1/user/methods/phone/code/verify", {
+      reviewId: linkReview.reviewId, phone, code, clientId: "app.test", codeVerifier: verifier
+    })
+    try check(() => assert.strictEqual(linked.status, 200))
+
+    const stepped = try stepUp(cloud, owner.accessToken)
+    try check(() => assert.strictEqual(stepped.status, 200))
+
+    const authorization = `Bearer ${owner.accessToken}`
+    const preAuthCaller = try cloud.inside(authenticate(authorization, "StepUp", false))
+    const unlinkReview = (try asOwner(cloud, owner.accessToken, "/api/v1/user/methods")).body as { readonly reviewId: string }
+
+    // Subcase A: step-up window expires after ingress auth
+    try sql(cloud, "UPDATE sessions SET step_up_at = 1, mfa_at = 1, auth_at = 1 WHERE user_id = $1", [owner.user.id])
+    const staleStepUp = try invokeMethodRoute(cloud, {
+      method: "DELETE",
+      path: "/api/v1/user/methods/:methodId",
+      url: `${cloud.url}/api/v1/user/methods/phone?reviewId=${encodeURIComponent(unlinkReview.reviewId)}`,
+      params: { methodId: "phone" },
+      query: { reviewId: unlinkReview.reviewId },
+      authorization,
+      caller: preAuthCaller
+    })
+
+    // Subcase B: restore fresh step-up, then rotate session token so family stays Live while presented access token is stale
+    const now = try Clock.currentTimeMillis
+    try sql(cloud, "UPDATE sessions SET step_up_at = $2, mfa_at = $2, auth_at = $2 WHERE user_id = $1", [owner.user.id, now])
+    const rotated = try cloud.call("/api/v1/auth/refresh", { json: { refreshToken: owner.refreshToken } })
+    try check(() => assert.strictEqual(rotated.status, 200))
+    const staleAccess = try invokeMethodRoute(cloud, {
+      method: "DELETE",
+      path: "/api/v1/user/methods/:methodId",
+      url: `${cloud.url}/api/v1/user/methods/phone?reviewId=${encodeURIComponent(unlinkReview.reviewId)}`,
+      params: { methodId: "phone" },
+      query: { reviewId: unlinkReview.reviewId },
+      authorization,
+      caller: preAuthCaller
+    })
+
+    const identities = try sql(cloud, "SELECT provider FROM cloud_sign_in_identities WHERE account_id = $1 ORDER BY provider", [owner.user.id])
+    const reviews = try sql(cloud, "SELECT state->>'used' AS used FROM method_reviews WHERE key = $1", [owner.user.id])
+    const otherStillAlive = try asOwner(cloud, other.accessToken, "/api/v1/user")
+
+    const staleStepUpCode = Result.isFailure(staleStepUp) && staleStepUp.failure instanceof Refused ? staleStepUp.failure.refusal.code : undefined
+    const staleAccessCode = Result.isFailure(staleAccess) && staleAccess.failure instanceof Refused ? staleAccess.failure.refusal.code : undefined
+
+    try check(() => assert.deepStrictEqual(
+      {
+        staleStepUpCode,
+        staleAccessCode,
+        providers: identities.map((row) => row.provider),
+        reviewUsed: reviews[0]?.used,
+        otherStatus: otherStillAlive.status
+      },
+      {
+        staleStepUpCode: "FreshSessionRequired",
+        staleAccessCode: "AuthenticationRequired",
+        providers: ["email", "sms"],
+        reviewUsed: "false",
+        otherStatus: 200
+      }
+    ))
+  }), 30_000)
+})

@@ -2,7 +2,7 @@
 import { Rejected, apply, decodeState, initial, isFreshReview, isRemovable, reviewExpiresAt, reviewRefusal, type Attempt, type Event, type LinkProof, type Methods, type MethodsEffect, type NotAState, type SubjectHolder, type MethodsStep } from "../../gen/cloud__identity__signInMethods.effect.vibe"
 import { fileReceipt, type Proven } from "../../gen/_machine.ts"
 import { refused, Refused } from "../http/refusal.vibe"
-import type { Signed } from "../http/request-auth.vibe"
+import { recheckAccessIn, type Signed } from "../http/request-auth.vibe"
 import { json, jsonBody, type Route, type RouteContext } from "../http/routes.vibe"
 import { newId } from "../shared/sealing.vibe"
 import { loadRow, outputRows, stepRow } from "../store/rows.vibe"
@@ -14,7 +14,7 @@ import { revokeOthers } from "./sessions.vibe"
 
 type MethodKind = "email" | "phone" | "google"
 
-type MethodsCaller = Pick<Extract<Signed, { readonly kind: "session" }>, "userId" | "sessionKey">
+type MethodsCaller = Extract<Signed, { readonly kind: "session" }>
 
 interface Entry {
   readonly kind: MethodKind
@@ -75,9 +75,18 @@ effect function stepReview(tx: Tx, userId: string, event: Event) {
   }
 }
 
-effect function requireFreshReview(userId: string, reviewId: string, now: number) {
+function isSessionStandingRefusal(failure: Refused): boolean {
+  return failure.refusal.code === "AuthenticationRequired"
+    || failure.refusal.code === "FreshSessionRequired"
+    || (failure.refusal.code === "AccessDenied" && failure.refusal.reason === "AccountInactive")
+}
+
+effect function requireFreshReview(caller: MethodsCaller, authorization: string | undefined, reviewId: string, now: number) {
   const store = try Store
-  const loaded = try store.transaction((tx) => loadRow(tx, reviewRows, userId, false))
+  const loaded = try store.transaction(effect (tx) => {
+    try recheckAccessIn(tx, authorization, caller, "SignedSession")
+    return try loadRow(tx, reviewRows, caller.userId, false)
+  })
   if (!isFreshReview(loaded.state, reviewId, now)) throw new Refused({ refusal: reviewRefusal })
 }
 
@@ -115,9 +124,10 @@ effect function answered(outcome: Attempt, method: string) {
   }
 }
 
-effect function openReview(caller: MethodsCaller, reviewId: string, now: number) {
+effect function openReview(caller: MethodsCaller, authorization: string | undefined, reviewId: string, now: number) {
   const store = try Store
   return try store.transaction(effect (tx) => {
+    try recheckAccessIn(tx, authorization, caller, "SignedSession")
     const stepped = try stepReview(tx, caller.userId, { type: "review", reviewId, now })
     return { state: stepped.state, entries: try entriesOf(tx, caller.userId, false) }
   })
@@ -135,10 +145,11 @@ effect function useUpOnRefusal(caller: MethodsCaller, reviewId: string, failure:
   store.transaction((tx) => stepReview(tx, caller.userId, { type: "link", reviewId, now, proof: { tag: "Unproven", refusal: failure.refusal }, holder: "NobodyHolds", kindHeld: false })) catch () => undefined
 }
 
-effect function attemptLink(caller: MethodsCaller, reviewId: string, entry: Entry, proof: LinkProof, now: number, provenEmail?: string) {
+effect function attemptLink(caller: MethodsCaller, authorization: string | undefined, reviewId: string, entry: Entry, proof: LinkProof, now: number, provenEmail?: string) {
   const store = try Store
   const identity: LinkedIdentity = { method: methodsOf[entry.kind].method, subject: entry.subject, ...(provenEmail === undefined ? {} : { provenEmail }) }
   return store.transaction(effect (tx) => {
+    try recheckAccessIn(tx, authorization, caller, "SignedSession")
     const observed = proof.tag === "ProvenThisAttempt" ? try holderOf(tx, caller, entry) : { holder: "NobodyHolds" as SubjectHolder, kindHeld: false }
     const stepped = try stepReview(tx, caller.userId, { type: "link", reviewId, now, proof, holder: observed.holder, kindHeld: observed.kindHeld })
     for (const action of stepped.out.out) {
@@ -147,14 +158,15 @@ effect function attemptLink(caller: MethodsCaller, reviewId: string, entry: Entr
     }
     return stepped.state.outcome
   }) catch effect (failure) => {
-    if (failure instanceof Refused) try useUpOnRefusal(caller, reviewId, failure, now)
+    if (failure instanceof Refused && !isSessionStandingRefusal(failure)) try useUpOnRefusal(caller, reviewId, failure, now)
     throw failure
   }
 }
 
-effect function attemptUnlink(caller: MethodsCaller, kind: MethodKind | undefined, reviewId: string, now: number) {
+effect function attemptUnlink(caller: MethodsCaller, authorization: string | undefined, kind: MethodKind | undefined, reviewId: string, now: number) {
   const store = try Store
   return try store.transaction(effect (tx) => {
+    try recheckAccessIn(tx, authorization, caller, "StepUp")
     const entries = try entriesOf(tx, caller.userId, true)
     const target = entries.find((entry) => entry.kind === kind)
     const stepped = try stepReview(tx, caller.userId, { type: "unlink", reviewId, now, held: target !== undefined, others: entries.filter((entry) => entry !== target).length })
@@ -175,7 +187,7 @@ export const routes: ReadonlyArray<Route> = [
     auth: "SignedSession",
     handler: (context) => effect {
       const caller = try sessionOf(context)
-      const { state, entries } = try openReview(caller, newId(), context.now)
+      const { state, entries } = try openReview(caller, context.request.headers.authorization, newId(), context.now)
       return json({
         reviewId: state.reviewId,
         expiresAt: reviewExpiresAt(state),
@@ -201,12 +213,23 @@ export const routes: ReadonlyArray<Route> = [
     auth: "SignedSession",
     handler: (context) => effect {
       const caller = try sessionOf(context)
+      const authorization = context.request.headers.authorization
       const body = try jsonBody(context, PhoneVerify)
-      try requireFreshReview(caller.userId, body.reviewId, context.now)
-      const verified = verifyLinkCode({ userId: caller.userId, phone: body.phone, code: body.code, clientId: body.clientId, codeVerifier: body.codeVerifier, address: clientAddress(context), now: context.now })
-      const { proof, value } = map(verified, provenWith) catch effect (failure) => match (failure) { when Refused: unproven(failure); default: throw failure; }
+      try requireFreshReview(caller, authorization, body.reviewId, context.now)
+      const verified = verifyLinkCode({
+        userId: caller.userId, phone: body.phone, code: body.code, clientId: body.clientId, codeVerifier: body.codeVerifier,
+        address: clientAddress(context), now: context.now,
+        beforeVerify: (tx) => recheckAccessIn(tx, authorization, caller, "SignedSession")
+      })
+      const { proof, value } = map(verified, provenWith) catch effect (failure) => {
+        if (failure instanceof Refused) {
+          if (isSessionStandingRefusal(failure)) throw failure
+          return unproven(failure)
+        }
+        throw failure
+      }
       const entry: Entry = { kind: "phone", subject: value?.phone ?? body.phone }
-      return try answered(try attemptLink(caller, body.reviewId, entry, proof, context.now), entry.kind)
+      return try answered(try attemptLink(caller, authorization, body.reviewId, entry, proof, context.now), entry.kind)
     }
   },
   {
@@ -225,12 +248,22 @@ export const routes: ReadonlyArray<Route> = [
     auth: "SignedSession",
     handler: (context) => effect {
       const caller = try sessionOf(context)
+      const authorization = context.request.headers.authorization
       const body = try jsonBody(context, GoogleLink)
-      try requireFreshReview(caller.userId, body.reviewId, context.now)
-      const verified = googleLinkProof({ userId: caller.userId, challengeId: body.challengeId, idToken: body.idToken, codeVerifier: body.codeVerifier, now: context.now })
-      const { proof, value } = map(verified, provenWith) catch effect (failure) => match (failure) { when Refused: unproven(failure); default: throw failure; }
+      try requireFreshReview(caller, authorization, body.reviewId, context.now)
+      const verified = googleLinkProof({
+        userId: caller.userId, challengeId: body.challengeId, idToken: body.idToken, codeVerifier: body.codeVerifier, now: context.now,
+        recheck: (tx) => recheckAccessIn(tx, authorization, caller, "SignedSession")
+      })
+      const { proof, value } = map(verified, provenWith) catch effect (failure) => {
+        if (failure instanceof Refused) {
+          if (isSessionStandingRefusal(failure)) throw failure
+          return unproven(failure)
+        }
+        throw failure
+      }
       const entry: Entry = { kind: "google", subject: value?.subject ?? "" }
-      return try answered(try attemptLink(caller, body.reviewId, entry, proof, context.now, value?.provenEmail), entry.kind)
+      return try answered(try attemptLink(caller, authorization, body.reviewId, entry, proof, context.now, value?.provenEmail), entry.kind)
     }
   },
   {
@@ -240,7 +273,7 @@ export const routes: ReadonlyArray<Route> = [
     handler: (context) => effect {
       const caller = try sessionOf(context)
       const methodId = context.params.methodId ?? ""
-      return try answered(try attemptUnlink(caller, kindOf(methodId), context.query.get("reviewId") ?? "", context.now), methodId)
+      return try answered(try attemptUnlink(caller, context.request.headers.authorization, kindOf(methodId), context.query.get("reviewId") ?? "", context.now), methodId)
     }
   }
 ]
