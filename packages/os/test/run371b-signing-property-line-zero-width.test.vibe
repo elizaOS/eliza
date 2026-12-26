@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { propertyLineWritten } from "../src/image/signing-archive.vibe"
+
+it("No signing property line renders as nothing", () => {
+  assert.isFalse(propertyLineWritten("\u200b"))
+  assert.isFalse(propertyLineWritten("  "))
+  assert.isTrue(propertyLineWritten("ro.build.id=1"))
+})
