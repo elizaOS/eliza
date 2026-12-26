@@ -1,0 +1,15 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { scopeMemoryFilterToProjectOrThrow } from "../src/utils/project-memory-scope.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+
+it("a project scope refuses an agent id that is not a UUID (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.throws(() =>
+    scopeMemoryFilterToProjectOrThrow({}, { agentId: "b:c" as UUID, projectId: "a" }),
+  )
+  const scoped = scopeMemoryFilterToProjectOrThrow(
+    {},
+    { agentId: "00000000-0000-4000-8000-000000000001" as UUID, projectId: "a" },
+  )
+  assert.isString(scoped.worldId)
+})
