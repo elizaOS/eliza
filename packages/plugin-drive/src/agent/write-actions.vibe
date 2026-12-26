@@ -476,6 +476,7 @@ export const driveOrganizeAction = defineAction(driveOrganize, {
       if (!isValidDriveId(asked.fileId)) return invalidIdRefusal("fileId")
       if (!isValidDriveId(asked.addParentId)) return invalidIdRefusal("addParentId")
       if (!isValidDriveId(asked.removeParentId)) return invalidIdRefusal("removeParentId")
+      if (asked.addParentId === asked.removeParentId) return { refused: "addParentId and removeParentId name the same folder; the file is already there." }
       const gate = await gateDriveWrite(tools, "OpChange", asked, {
         operation: "move_file", highRisk: false, fileId: asked.fileId, targetLabel: asked.addParentId,
         summary: `Move file ${asked.fileId} to folder ${asked.addParentId}`,
