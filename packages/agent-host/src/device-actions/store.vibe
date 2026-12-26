@@ -491,8 +491,10 @@ module node {
     })
   }
 
-  async function profileIn(sql: Sql): Promise<ViewProfile> {
-    const found = await sql.query<{ revision: string; views: unknown }>("SELECT revision, views FROM device_view_profile WHERE singleton")
+  async function profileIn(sql: Sql, lock = false): Promise<ViewProfile> {
+    const found = await sql.query<{ revision: string; views: unknown }>(
+      `SELECT revision, views FROM device_view_profile WHERE singleton${lock ? " FOR UPDATE" : ""}`,
+    )
     const row = found.rows[0]
     return row === undefined ? { tag: "NoProfile" } : { tag: "Profile", revision: row.revision, views: [...decodeViews(row.views)] }
   }
@@ -503,16 +505,21 @@ module node {
 
   export function writeViewProfile(adapter: IDatabaseAdapter, read: RevisionRead, wanted: readonly DeviceView[]): Promise<ProfileChange> {
     return within(adapter, async (sql) => {
-      const profile = await profileIn(sql)
+      const profile = await profileIn(sql, true)
       const fresh = randomUUID()
       if (!canSetViewProfile(profile, read, fresh)) return { kind: "stale", profile }
       const next = setViewProfile(profile, [...decodeViews(wanted)], fresh)
       if (next.tag === "Profile") {
-        await sql.query(
-          `INSERT INTO device_view_profile (singleton, revision, views) VALUES (true, $1, $2::jsonb)
-             ON CONFLICT (singleton) DO UPDATE SET revision = EXCLUDED.revision, views = EXCLUDED.views`,
-          [next.revision, JSON.stringify(next.views)],
-        )
+        const written = profile.tag === "NoProfile"
+          ? await sql.query(
+            "INSERT INTO device_view_profile (singleton, revision, views) VALUES (true, $1, $2::jsonb) ON CONFLICT (singleton) DO NOTHING",
+            [next.revision, JSON.stringify(next.views)],
+          )
+          : await sql.query(
+            "UPDATE device_view_profile SET revision = $1, views = $2::jsonb WHERE singleton AND revision = $3",
+            [next.revision, JSON.stringify(next.views), profile.revision],
+          )
+        if (written.affectedRows !== 1) return { kind: "stale", profile: await profileIn(sql) }
       }
       return { kind: "set", profile: next }
     })
