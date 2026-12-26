@@ -97,6 +97,14 @@ describe("Deterministic chunking and BM25 + cosine retrieval (spec/knowledge/ind
     try Effect.try(() => {
       assert.strictEqual(scoreChunksBm25AndCosine("консенсус", russianChunks).length, 1)
     })
+    const chineseChunks = chunkText("doc-chinese-search", "分布式共识协议协调状态转换。")
+    const japaneseChunks = chunkText("doc-japanese-search", "分散合意は状態遷移を調整します。")
+    try Effect.try(() => {
+      assert.deepStrictEqual(tokenizeText("分布式共识"), ["分", "布", "式", "共", "识"])
+      assert.strictEqual(scoreChunksBm25AndCosine("共识", chineseChunks).length, 1)
+      assert.strictEqual(scoreChunksBm25AndCosine("合意", japaneseChunks).length, 1)
+      assert.strictEqual(scoreChunksBm25AndCosine("共识", japaneseChunks).length, 0)
+    })
 
     const hybrid = scoreChunksBm25AndCosine("programming", hybridChunks, { queryEmbedding: [1, 0, 0] })
     try Effect.try(() => {
