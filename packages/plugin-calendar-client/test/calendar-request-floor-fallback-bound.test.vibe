@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedChangeRequestFloor } from "../src/screen/requests.vibe"
+
+it("NaN filing floor leaves the counter unchanged", () => {
+  assert.strictEqual(boundedChangeRequestFloor(7, Number.NaN), 7)
+  assert.strictEqual(boundedChangeRequestFloor(7, Number.POSITIVE_INFINITY), 7)
+  assert.strictEqual(boundedChangeRequestFloor(7, undefined), 7)
+  assert.strictEqual(boundedChangeRequestFloor(7, 3), 7)
+  assert.strictEqual(boundedChangeRequestFloor(7, 20), 20)
+})
