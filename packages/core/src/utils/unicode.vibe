@@ -4,45 +4,77 @@ import type { Utf8Counter } from "../../gen/core__unicode.ts"
 import { thrown } from "../edge.vibe"
 import { elizaErrorOrForeign } from "../errors.vibe"
 
+function readText(value: unknown): string {
+  return typeof value === "string" ? value : ""
+}
+
+function readLimit(value: unknown): number {
+  if (value === Number.POSITIVE_INFINITY) return Number.POSITIVE_INFINITY
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.floor(value)
+    : 0
+}
+
+function readMaxDepth(options: unknown): number {
+  try {
+    if (!options || typeof options !== "object" || Array.isArray(options)) {
+      return MAX_WELL_FORMED_DEPTH
+    }
+    const descriptor = Object.getOwnPropertyDescriptor(options, "maxDepth")
+    if (!descriptor || !("value" in descriptor)) return MAX_WELL_FORMED_DEPTH
+    const value = descriptor.value
+    return typeof value === "number" && Number.isFinite(value)
+      ? Math.max(0, Math.floor(value))
+      : MAX_WELL_FORMED_DEPTH
+  } catch {
+    return MAX_WELL_FORMED_DEPTH
+  }
+}
+
 export function utf8ByteLength(text: string): number {
+  const genuineText = readText(text)
   let counter: Utf8Counter = { pendingHigh: false, bytes: 0 }
-  for (let index = 0; index < text.length; index += 1) counter = countCodeUnit(counter, text.charCodeAt(index))
+  for (let index = 0; index < genuineText.length; index += 1) counter = countCodeUnit(counter, genuineText.charCodeAt(index))
   return counter.bytes + (counter.pendingHigh ? 3 : 0)
 }
 
 export function toWellFormedUnicode(text: string): string {
-  return text.toWellFormed()
+  return readText(text).toWellFormed()
 }
 
 export function truncateWellFormed(text: string, maxLength: number): string {
-  if (!Number.isFinite(maxLength) || maxLength <= 0) {
+  const genuineText = readText(text)
+  const limit = readLimit(maxLength)
+  if (limit <= 0) {
     return ""
   }
-  if (text.length <= maxLength) {
-    return text
+  if (genuineText.length <= limit) {
+    return genuineText
   }
-  const end = highSurrogate(text.charCodeAt(maxLength - 1))
-      && lowSurrogate(text.charCodeAt(maxLength))
-    ? maxLength - 1
-    : maxLength
-  return text.slice(0, end)
+  const end = highSurrogate(genuineText.charCodeAt(limit - 1))
+      && lowSurrogate(genuineText.charCodeAt(limit))
+    ? limit - 1
+    : limit
+  return genuineText.slice(0, end)
 }
 
 export function tailWellFormed(text: string, maxLength: number): string {
-  if (!Number.isFinite(maxLength) || maxLength <= 0) {
+  const genuineText = readText(text)
+  const limit = readLimit(maxLength)
+  if (limit <= 0) {
     return ""
   }
-  if (text.length <= maxLength) {
-    return text
+  if (genuineText.length <= limit) {
+    return genuineText
   }
-  let start = text.length - maxLength
+  let start = genuineText.length - limit
   if (
-    lowSurrogate(text.charCodeAt(start))
-    && highSurrogate(text.charCodeAt(start - 1))
+    lowSurrogate(genuineText.charCodeAt(start))
+    && highSurrogate(genuineText.charCodeAt(start - 1))
   ) {
     start++
   }
-  return text.slice(start)
+  return genuineText.slice(start)
 }
 
 export const MAX_WELL_FORMED_DEPTH = 64
@@ -275,14 +307,11 @@ module walk {
   type SchemaWalkCtx = WalkCtx & { maxDepth: number }
 
   /** @throws {ElizaError} */
-  export function walkSchemaFromRoot<T>(
-    value: T,
-    options: { maxDepth?: number } = {},
-  ): T {
+  export function walkSchemaFromRoot<T>(value: T, maxDepth: number): T {
     const ctx: SchemaWalkCtx = {
       visits: 0,
       visiting: new WeakSet<object>(),
-      maxDepth: options.maxDepth ?? MAX_WELL_FORMED_DEPTH,
+      maxDepth,
     }
     try {
       return walkSchemaStrings(value, 0, ctx)
@@ -376,12 +405,12 @@ module walk {
   /** @throws {ElizaError} */
   export function assertAnnotationsFromRoot(
     value: unknown,
-    options: { maxDepth?: number } = {},
+    maxDepth: number,
   ): void {
     const ctx: SchemaWalkCtx = {
       visits: 0,
       visiting: new WeakSet<object>(),
-      maxDepth: options.maxDepth ?? MAX_WELL_FORMED_DEPTH,
+      maxDepth,
     }
     try {
       assertAnnotationsWalk(value, 0, ctx, false)
@@ -530,11 +559,11 @@ export effect function deepToWellFormedUnicode<T>(value: T) {
 }
 
 export effect function wellFormedUnicodeSchemaStructure<T>(value: T, options: { maxDepth?: number } = {}) {
-  return try Effect.try({ try: () => walkSchemaFromRoot(value, options), catch: elizaErrorOrForeign })
+  return try Effect.try({ try: () => walkSchemaFromRoot(value, readMaxDepth(options)), catch: elizaErrorOrForeign })
 }
 
 effect function assertSchemaAnnotationsSerializable(value: unknown, options: { maxDepth?: number } = {}) {
-  try Effect.try({ try: () => assertAnnotationsFromRoot(value, options), catch: elizaErrorOrForeign })
+  try Effect.try({ try: () => assertAnnotationsFromRoot(value, readMaxDepth(options)), catch: elizaErrorOrForeign })
 }
 
 export const assertSchemaAnnotationsSerializableOrThrow = thrown(assertSchemaAnnotationsSerializable)
