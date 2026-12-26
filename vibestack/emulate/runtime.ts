@@ -10,6 +10,11 @@ export const EMULATE_STATE_DIR = ".spec-cache/emulate";
 const DEFAULT_START_TIMEOUT_MS = 10_000;
 const DEFAULT_STOP_TIMEOUT_MS = 3_000;
 
+/** A finite timeout, clamped to the 200ms floor the wait loops already used; NaN/Infinity fall back. */
+export function effectiveTimeoutMs(timeoutMs: number | undefined, fallback: number): number {
+  return timeoutMs !== undefined && Number.isFinite(timeoutMs) ? Math.max(200, timeoutMs) : fallback;
+}
+
 export interface ParsedEmulatorCommand {
   readonly command: string;
   readonly args: readonly string[];
@@ -131,7 +136,7 @@ function sleep(ms: number): Promise<void> {
 async function terminatePid(pid: number, timeoutMs = DEFAULT_STOP_TIMEOUT_MS): Promise<void> {
   if (!isPidAlive(pid)) return;
   sendSignal(pid, "SIGTERM");
-  const deadline = Date.now() + Math.max(200, timeoutMs);
+  const deadline = Date.now() + effectiveTimeoutMs(timeoutMs, DEFAULT_STOP_TIMEOUT_MS);
   while (Date.now() < deadline) {
     if (!isPidAlive(pid)) return;
     await sleep(40);
@@ -365,7 +370,7 @@ export async function startEmulators(
   const resolvedRoot = path.resolve(root);
   const manifestPath = options?.manifestPath ?? DEFAULT_MANIFEST_PATH;
   const manifest = loadManifest(resolvedRoot, manifestPath);
-  const timeoutMs = options?.timeoutMs ?? DEFAULT_START_TIMEOUT_MS;
+  const timeoutMs = effectiveTimeoutMs(options?.timeoutMs, DEFAULT_START_TIMEOUT_MS);
   const fetchImpl = options?.fetchImpl ?? fetch;
 
   let targets: readonly EmulatorEntry[];
@@ -398,7 +403,7 @@ export async function stopEmulators(
   options?: StopEmulatorsOptions,
 ): Promise<readonly StoppedEmulatorProcess[]> {
   const resolvedRoot = path.resolve(root);
-  const timeoutMs = options?.timeoutMs ?? DEFAULT_STOP_TIMEOUT_MS;
+  const timeoutMs = effectiveTimeoutMs(options?.timeoutMs, DEFAULT_STOP_TIMEOUT_MS);
 
   if (options?.service) {
     const pidPath = pidFileFor(resolvedRoot, options.service);
