@@ -170,6 +170,10 @@ effect function settle<A>(outcome: Outcome<A>): A!Refused {
   return outcome.value
 }
 
+export function appStateWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 effect function authorize(context: RouteContext) {
   const query = context.query
   const clientId = query.get("client_id")
@@ -189,7 +193,7 @@ effect function authorize(context: RouteContext) {
   const asked = {
     responseType: query.get("response_type") === "code" ? "CodeResponse" : "OtherResponse",
     method: query.get("code_challenge_method") === "S256" ? "S256" : "PlainMethod",
-    hasState: appState !== ""
+    hasState: appStateWritten(appState)
   } as const
   const location = try settle(try inTransaction(effect (tx: Tx) => {
     const served = try servedEnvironment()
