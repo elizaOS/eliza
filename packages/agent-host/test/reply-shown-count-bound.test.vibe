@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { boundedShownCount, shownUpTo } from "../src/conversation/reply-text.vibe"
+
+it("a NaN shown count reads as zero instead of a NaN reply position", () => {
+  assert.strictEqual(boundedShownCount(Number.NaN), 0)
+  assert.strictEqual(boundedShownCount(undefined), 0)
+  assert.strictEqual(boundedShownCount(7), 7)
+  assert.strictEqual(boundedShownCount(300.5), 300)
+  assert.strictEqual(boundedShownCount(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedShownCount(Number.NEGATIVE_INFINITY), 0)
+  assert.strictEqual(boundedShownCount(-3), 0)
+  assert.strictEqual(shownUpTo("hello", [], Number.NaN), 5)
+})
