@@ -315,6 +315,43 @@ describe(`Review the exact GitHub operation before it changes a repository (spec
     ))
   })
 
+  it.effect(`A receipt whose state or identity contradicts the operation confirms nothing (spec/github/index.md, "A GitHub completion applies only to the dispatched request and uses the provider's receipt")`, () => effect {
+    const api = try Effect.try(() => githubApi({
+      "PATCH /repos/octo/projects/issues/42": { id: 9201, number: 42, state: "open" },
+      "POST /repos/octo/projects/pulls/42/reviews": { id: 9202, state: "COMMENTED" },
+      "POST /repos/octo/projects/issues/42/labels": [{ id: 0, name: "bug" }],
+      "POST /repos/octo/projects/issues": { id: 9203, number: 0, state: "closed" },
+    }))
+    const runtime = try ownerRuntime()
+    const closeParams = { parameters: { action: "issue_close", repo: "octo/projects", number: 42 } }
+    try run(runtime, turn("00000000-0000-4000-8000-000000000080", "close issue 42"), closeParams, api.layer)
+    const closed = try run(runtime, turn("00000000-0000-4000-8000-000000000081", "yes"), closeParams, api.layer)
+    const reviewParams = { parameters: { action: "PR_REVIEW", repo: "octo/projects", number: 42, reviewAction: "approve_review", body: "Looks good." } }
+    try run(runtime, turn("00000000-0000-4000-8000-000000000082", "approve PR 42"), reviewParams, api.layer)
+    const reviewed = try run(runtime, turn("00000000-0000-4000-8000-000000000083", "yes"), reviewParams, api.layer)
+    const labelParams = { parameters: { action: "issue_label", repo: "octo/projects", number: 42, labels: ["bug"] } }
+    try run(runtime, turn("00000000-0000-4000-8000-000000000084", "label issue 42"), labelParams, api.layer)
+    const labeled = try run(runtime, turn("00000000-0000-4000-8000-000000000085", "yes"), labelParams, api.layer)
+    const createParams = { parameters: { action: "issue_create", repo: "octo/projects", title: "Track release" } }
+    try run(runtime, turn("00000000-0000-4000-8000-000000000086", "open release issue"), createParams, api.layer)
+    const created = try run(runtime, turn("00000000-0000-4000-8000-000000000087", "yes"), createParams, api.layer)
+    try Effect.try(() => assert.deepStrictEqual({
+      closed: outcome(closed),
+      reviewed: outcome(reviewed),
+      labeled: outcome(labeled),
+      created: outcome(created),
+      filed: [closed, reviewed, labeled, created].flatMap(filedOf),
+      sends: api.sent.length,
+    }, {
+      closed: { success: false, text: "GitHub returned a receipt whose state contradicts the operation." },
+      reviewed: { success: false, text: "GitHub returned a receipt whose state contradicts the operation." },
+      labeled: { success: false, text: "GitHub returned no expected label receipt." },
+      created: { success: false, text: "GitHub did not return a mutation receipt." },
+      filed: [],
+      sends: 4,
+    }))
+  }))
+
   it.live(`issue_close, issue_reopen, and issue_comment execute over loopback HTTP after owner approval and file matching receipts (spec/github/index.md, "Story: Ask the agent to work on GitHub"; spec/github/index.md, "Each GitHub mutation requires the fields appropriate to its operation"; spec/github/index.md, "GITHUB reads under the chosen account and changes a repository only once the owner approves")`, () => scoped(effect {
     const loopback = try acquireRelease(
       tryPromise((signal) =>
