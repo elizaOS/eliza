@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedWidgetLimit } from "../src/tasks-service.vibe"
+
+it("NaN widget limit falls back to the default", () => {
+  assert.strictEqual(boundedWidgetLimit(Number.NaN), 20)
+  assert.strictEqual(boundedWidgetLimit(Number.POSITIVE_INFINITY), 20)
+  assert.strictEqual(boundedWidgetLimit(5), 5)
+  assert.strictEqual(boundedWidgetLimit(500), 100)
+  assert.strictEqual(boundedWidgetLimit(0), 1)
+})
