@@ -51,6 +51,7 @@ const SAMPLE_TSV = [
   "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext",
   "5\t1\t1\t1\t1\t1\t10\t20\t80\t16\t95\tSubmit",
   "5\t1\t1\t1\t1\t2\t100\t20\t70\t16\t92\tOrder",
+  "5\t1\t1\t1\t2\t1\t10\t50\t60\t16\t90\tCancel",
 ].join("\n")
 
 const SAMPLE_DATA_URL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
@@ -109,8 +110,8 @@ describe('Control visual sources and grounded screen reads (spec/vision/index.md
       assert.strictEqual(plugin.name, "@elizaos/plugin-vision")
 
       const screenRead = await service.observe("ScreenSource", "ReadControls", false)
-      assert.strictEqual(screenRead.text, "Submit Order")
-      assert.strictEqual(screenRead.elements.length, 2)
+      assert.strictEqual(screenRead.text, "Submit Order\nCancel")
+      assert.strictEqual(screenRead.elements.length, 3)
       assert.strictEqual(screenRead.image, undefined)
       assert.strictEqual(screenRead.revision, 1)
       assert.strictEqual((await service.state()).phase, "FrameReady")
