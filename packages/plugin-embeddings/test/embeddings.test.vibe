@@ -414,9 +414,10 @@ describe('Wire format, Unicode sanitization, index ordering, validation, and MOD
         }))
         return
       }
+      const negativeUsage = parsed.input === "negative usage"
       res.end(JSON.stringify({
         data: [{ index: 0, embedding: vectorOf(384, 5) }],
-        usage: { prompt_tokens: 6, total_tokens: 6 },
+        usage: negativeUsage ? { prompt_tokens: -6, total_tokens: -6 } : { prompt_tokens: 6, total_tokens: 6 },
       }))
     })
     try {
@@ -498,6 +499,19 @@ describe('Wire format, Unicode sanitization, index ordering, validation, and MOD
           },
         },
       )
+      const { runtime: negativeUsageRuntime, events: negativeUsageEvents } = makeRuntime({
+        EMBEDDING_BASE_URL: server.baseUrl,
+        EMBEDDING_DIMENSIONS: "384",
+        EMBEDDING_FALLBACK_BASE_URL: "",
+      })
+      await handleTextEmbedding(negativeUsageRuntime, "negative usage")
+      await flushMicrotasks()
+      assert.deepStrictEqual((negativeUsageEvents[0]!.payload as { tokens: unknown }).tokens, {
+        prompt: 0,
+        completion: 0,
+        total: 0,
+      })
+
       const servedDespiteListenerFailure = await handleTextEmbedding(throwingListenerRuntime, "keep serving")
       await flushMicrotasks()
       assert.strictEqual(servedDespiteListenerFailure[0], 5)
