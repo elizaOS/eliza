@@ -24,6 +24,7 @@ import {
   describeEmailTarget,
   draftFilesOf,
   editableCopy,
+  encodeInboxUnsaved,
   emailTargetTakes,
   endedAs,
   extractMailLinks,
@@ -36,6 +37,7 @@ import {
   mibOf,
   nothing,
   readDraftIds,
+  readInboxUnsaved,
   readLedger,
   readOneWords,
   readWords,
@@ -361,5 +363,23 @@ it.effect("Exercise InboxAccess, InboxAdding, InboxMarking, InboxShelf, InboxSug
     assert.equal((try suggestion.get()).text, 1)
     try suggestion.send({ type: "dismiss" }, InboxSenders.owner)
     assert.equal((try suggestion.get()).text, 0)
+  }
+})
+
+it.effect(`Read a retained draft only when its parts name a whole draft (${story.screenDraftsHand})`, effect () => {
+  const retained = { version: 1, owner: "ana", baseRevision: null, toQ: "", draft: {
+    version: 1, id: "local-1", revision: "r1", owner: "ana", to: ["bo@example.com"], subject: "Lunch", body: "Noon?", mode: "compose",
+  } } as const
+  const raw = try encodeInboxUnsaved(retained)
+  assert.equal((try readInboxUnsaved(raw, "ana")).draft.id, "local-1")
+  for (const draft of [
+    { to: ["bo@example.com", "  "] },
+    { attachments: [{ name: "a.txt", mimeType: "text/plain", dataBase64: "!!!not-base64" }] },
+    { mode: "reply" },
+    { provider: { draftId: "p1", providerDigest: " " } },
+    { id: " " },
+  ]) {
+    const refused = Effect.as(readInboxUnsaved(JSON.stringify({ ...retained, draft: { ...retained.draft, ...draft } }), "ana"), "read") catch (refusal) => refusal._tag
+    assert.equal(refused, "RetainedNeedsRecovery")
   }
 })

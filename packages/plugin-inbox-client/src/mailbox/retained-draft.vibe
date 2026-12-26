@@ -42,6 +42,19 @@ export effect function readInboxUnsaved(raw: string, owner: string): InboxUnsave
   const value = decoded.value
   const draft = value.draft
   const lists = [draft.to, draft.cc ?? [], draft.bcc ?? []]
+  const named = (value: string) => value.trim().length > 0
+  const base64 = (value: string) => {
+    const compact = value.replace(/\s+/g, "")
+    return compact.length > 0 && compact.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(compact)
+  }
+  const coherent = named(draft.id) && named(draft.revision)
+    && (value.baseRevision === null || named(value.baseRevision))
+    && lists.flat().every(named)
+    && (draft.attachments ?? []).every((attachment) => named(attachment.name) && named(attachment.mimeType) && base64(attachment.dataBase64))
+    && (draft.provider === undefined || (named(draft.provider.draftId) && named(draft.provider.providerDigest)))
+    && (draft.reply === undefined || (named(draft.reply.messageId) && named(draft.reply.threadId)))
+    && ((draft.mode !== "reply" && draft.mode !== "reply-all") || draft.reply !== undefined)
+  if (!coherent) throw new RetainedNeedsRecovery()
   const admitted = retainedAdmitted({
     bytes,
     versionOne: true,
