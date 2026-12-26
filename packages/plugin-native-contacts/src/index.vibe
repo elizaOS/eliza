@@ -3,7 +3,7 @@ export { addressBookPlugin, createAddressBookClient, createContactNames } from "
 export type { ContactId, ContactVersion, ContactCursor, ContactPhoneKind, ContactEmailKind, ContactCustomType, ContactPhoneType, ContactEmailType, AddressBookStatus, AddressBookContact, AddressBookIncompleteReason, IncompleteAddressBookContact, AddressBookRow, AddressBookPage, ContactPageAsk, ContactPhone, ContactEmail, ContactDetail, ReviewedContact, ContactDraft, ContactSaveResult, ContactRemoveResult, NameSurface, NameScreen, DisplayOnlyName, ContactName, ContactDraftProblem, ContactRequestProblem, AddressBookNativePlugin, AddressBookClientOptions, AddressBookClient, ContactNamesClient } from "@elizaos/os-bridges"
 export type { ContactCapability, ContactGrant, ContactPage } from "../gen/nativeContacts.effect.vibe"
 
-import { ADDRESS_BOOK_DEFAULT_PAGE } from "@elizaos/os-bridges"
+import { ADDRESS_BOOK_DEFAULT_PAGE, ADDRESS_BOOK_MAX_PAGE } from "@elizaos/os-bridges"
 import type { AddressBookClient, ContactDraft, ContactPageAsk } from "@elizaos/os-bridges"
 import { mayUseContacts, validContactsPage } from "../gen/nativeContacts.effect.vibe"
 
@@ -12,8 +12,9 @@ export error NativeContactsUnavailable
 export effect function readNativeContacts(device: AddressBookClient, ask: ContactPageAsk) {
   const status = try tryPromise(() => device.status())
   if (!status.available || !mayUseContacts(status, "BrowseContacts")) throw new NativeContactsUnavailable()
-  const page = try tryPromise(() => device.list(ask))
-  const maxRows = ask.limit ?? ADDRESS_BOOK_DEFAULT_PAGE
+  const askedRows = ask.limit ?? ADDRESS_BOOK_DEFAULT_PAGE
+  const maxRows = Number.isSafeInteger(askedRows) ? Math.min(askedRows, ADDRESS_BOOK_MAX_PAGE) : askedRows
+  const page = try tryPromise(() => device.list(maxRows === ask.limit ? ask : { ...ask, limit: maxRows }))
   if (!Number.isSafeInteger(maxRows) || !validContactsPage({ maxRows, returnedRows: page.contacts.length, hasContinuation: page.next !== null })) {
     throw new NativeContactsUnavailable()
   }
