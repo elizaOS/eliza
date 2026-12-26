@@ -1,0 +1,11 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { normalizeTranscriptScope } from "../src/transcripts.vibe"
+
+it("a transcript scope counts however it is spelled", () => {
+  assert.strictEqual(normalizeTranscriptScope(" Global "), "global")
+  assert.strictEqual(normalizeTranscriptScope("USER-PRIVATE"), "user-private")
+  assert.strictEqual(normalizeTranscriptScope("global"), "global")
+  assert.strictEqual(normalizeTranscriptScope("everyone"), "owner-private")
+  assert.strictEqual(normalizeTranscriptScope(undefined), "owner-private")
+})

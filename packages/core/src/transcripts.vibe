@@ -49,8 +49,9 @@ const TRANSCRIPT_SCOPES: ReadonlySet<string> = new Set<TranscriptScope>([
 ])
 
 export function normalizeTranscriptScope(scope: unknown): TranscriptScope {
-  return typeof scope === "string" && TRANSCRIPT_SCOPES.has(scope)
-    ? (scope as TranscriptScope)
+  const normalized = typeof scope === "string" ? scope.trim().toLowerCase() : undefined
+  return normalized !== undefined && TRANSCRIPT_SCOPES.has(normalized)
+    ? (normalized as TranscriptScope)
     : "owner-private"
 }
 
