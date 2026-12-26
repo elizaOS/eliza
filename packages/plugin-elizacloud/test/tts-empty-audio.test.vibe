@@ -1,0 +1,47 @@
+// spec/elizaCloud/index.md, "Story: Read account state and use Cloud under my current connection"
+import { assert, it } from "@effect/vitest"
+import { Redacted } from "effect"
+import { handleCloudTextToSpeech } from "../src/index.vibe"
+
+module node {
+  import { createServer } from "node:http"
+
+  export function startEmptyTtsCloud(): Promise<{ readonly origin: string; readonly close: () => Promise<void> }> {
+    const server = createServer((req, res) => {
+      req.resume()
+      req.on("end", () => {
+        if (req.url === "/api/v1/voice/tts") {
+          res.writeHead(200, { "content-type": "audio/mpeg", "content-length": "0" })
+          res.end()
+          return
+        }
+        res.writeHead(404)
+        res.end()
+      })
+    })
+    return new Promise((resolve) => {
+      server.listen(0, "127.0.0.1", () => {
+        const address = server.address()
+        const port = typeof address === "object" && address !== null ? address.port : 0
+        resolve({
+          origin: `http://127.0.0.1:${port}`,
+          close: () => new Promise<void>((done) => server.close(() => done())),
+        })
+      })
+    })
+  }
+}
+import { startEmptyTtsCloud } from node
+
+it.live(`Return no speech from an empty Cloud tts reply (spec/elizaCloud/index.md, "Story: Read account state and use Cloud under my current connection")`, effect () => {
+  const server = try tryPromise(() => startEmptyTtsCloud())
+  const runtime = {
+    getSetting: (key: string) => key === "ELIZAOS_CLOUD_BASE_URL" ? server.origin : "",
+    getSecret: () => Redacted.make("test-cloud-key"),
+  }
+  const outcome = tryPromise(() => handleCloudTextToSpeech(runtime as never, { text: "good morning" }))
+    .then((audio) => `audio:${audio.length}`, (error: unknown) => error instanceof Error ? error.message : String(error))
+  const result = try tryPromise(() => outcome)
+  try tryPromise(() => server.close())
+  try Effect.try(() => assert.include(result, "returned no audio"))
+})
