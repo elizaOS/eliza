@@ -325,6 +325,20 @@ function validateMeetingMetadata(meeting: unknown, errors: string[]): void {
         "meeting.consent.state",
         errors,
       )
+      if (
+        consent.evidence !== undefined
+        && !isNonEmptyString(consent.evidence)
+      ) {
+        errors.push("meeting.consent.evidence must be a non-empty string")
+      }
+      if (
+        consent.grantedByEntityId !== undefined
+        && !isNonEmptyString(consent.grantedByEntityId)
+      ) {
+        errors.push(
+          "meeting.consent.grantedByEntityId must be a non-empty string",
+        )
+      }
     }
     const retentionPolicy = meeting.retentionPolicy
     if (!isObjectRecord(retentionPolicy)) {
