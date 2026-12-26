@@ -50,9 +50,9 @@ export function readSubaction<TSubaction extends string>(
       ? aliases[normalized]
       : undefined
     if (aliased) return aliased
-    return (options.allowed as readonly string[]).includes(normalized)
-      ? (normalized as TSubaction)
-      : undefined
+    if ((options.allowed as readonly string[]).includes(normalized)) {
+      return normalized as TSubaction
+    }
   }
 
   return options.defaultValue
