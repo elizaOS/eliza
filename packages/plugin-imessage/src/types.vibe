@@ -233,10 +233,19 @@ export function normalizeIMessageConnectorHandle(value: string): string {
   return normalizeContactHandle(normalizedTarget) || normalizedTarget
 }
 
+function isPhoneShapedHandle(value: string): boolean {
+  return /^\+?[\d\s\-().]+$/u.test(value.trim())
+}
+
 export function isAllowlistedHandle(allowFrom: readonly string[], handle: string): boolean {
+  if (!handle.includes("@") && !isPhoneShapedHandle(handle)) return false
   const normalizedHandle = normalizeContactHandle(handle)
   if (!normalizedHandle) return false
-  return allowFrom.some((allowed) => normalizeContactHandle(allowed) === normalizedHandle)
+  return allowFrom.some(
+    (allowed) =>
+      (allowed.includes("@") || isPhoneShapedHandle(allowed)) &&
+      normalizeContactHandle(allowed) === normalizedHandle,
+  )
 }
 
 export type ParsedContactId =
