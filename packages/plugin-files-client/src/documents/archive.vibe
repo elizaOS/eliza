@@ -69,7 +69,25 @@ export interface SelectedMedia {
   readonly bytes: Uint8Array<ArrayBuffer>
 }
 
+const mimeExtensions: Readonly<Record<string, string>> = {
+  "image/jpeg": ".jpg",
+  "image/png": ".png",
+  "image/webp": ".webp",
+  "image/gif": ".gif",
+  "image/avif": ".avif",
+  "image/heic": ".heic",
+  "image/heif": ".heif",
+  "video/mp4": ".mp4",
+  "video/quicktime": ".mov",
+  "video/webm": ".webm",
+  "video/x-matroska": ".mkv",
+  "video/mpeg": ".mpeg",
+}
+
 const extension = (media: SelectedMedia) => {
+  const mimeType = media.mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? ""
+  const known = mimeExtensions[mimeType]
+  if (known !== undefined) return known
   const dot = media.name.lastIndexOf(".")
   return dot > 0 && /^\.[A-Za-z0-9]{1,8}$/.test(media.name.slice(dot)) ? media.name.slice(dot).toLowerCase() : ""
 }
