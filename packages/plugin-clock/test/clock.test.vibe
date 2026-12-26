@@ -171,6 +171,10 @@ journey(`Set an alarm by asking the agent, hear it ring on time, snooze it, dism
   assert.deepInclude(repeating.alarms.items[1], { id: 2, label: "Work", sound: "Chime", fireAt: Date.UTC(2026, 11, 2, 6, 45) })
   const disagree = await agent.act(clockAlarmActionName, { action: "toggle", label: "Work", hour: 7, minute: 30 })
   assert.deepStrictEqual([disagree.success, filed(disagree)], [false, undefined])
+  const byHour = await agent.act(clockAlarmActionName, { action: "toggle", label: "Wake", hour: 7, enabled: true })
+  assert.deepStrictEqual([byHour.success, filed(byHour)], [true, [["alarm.toggle", "clock.alarm", "1"]]])
+  const byHourOff = await agent.act(clockAlarmActionName, { action: "toggle", hour: 7, enabled: false })
+  assert.deepStrictEqual([byHourOff.success, filed(byHourOff)], [true, [["alarm.toggle", "clock.alarm", "1"]]])
   const updated = await agent.act(clockAlarmActionName, { action: "update", id: 2, label: "Office", hour: 8, minute: 15 })
   assert.deepStrictEqual([updated.success, filed(updated)], [true, [["alarm.update", "clock.alarm", "2"]]])
   assert.deepStrictEqual((await run(agent.phone.snapshot())).alarms.items.map((entry) => [entry.id, entry.label, entry.hour, entry.minute]),
