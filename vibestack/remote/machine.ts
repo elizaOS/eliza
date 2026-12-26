@@ -177,7 +177,7 @@ export function loadMachine(): MachineConfig {
   return {
     defaultProvider: typeof raw.defaultProvider === "string" ? raw.defaultProvider : "",
     providers: raw.providers && typeof raw.providers === "object" ? raw.providers : {},
-    homeFiles: Array.isArray(raw.homeFiles) ? raw.homeFiles : DEFAULT_MACHINE.homeFiles,
+    homeFiles: Array.isArray(raw.homeFiles) ? raw.homeFiles.filter((file): file is string => typeof file === "string") : DEFAULT_MACHINE.homeFiles,
     onUnavailable: raw.onUnavailable === "local" ? "local" : "fail",
     ...sharedCacheOf(raw.sharedCache, file),
   };
