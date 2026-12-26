@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { inflectionTermKeys } from "../src/utils/inflection-term-keys.vibe"
+
+it("A non-plural final s is kept", () => {
+  assert.deepStrictEqual(inflectionTermKeys("status"), ["status"])
+  assert.deepStrictEqual(inflectionTermKeys("news"), ["news"])
+  assert.deepStrictEqual(inflectionTermKeys("series"), ["series"])
+  assert.isTrue(inflectionTermKeys("cats").includes("cat"))
+})
