@@ -1,6 +1,7 @@
 // spec/core/confirmation.md, "Story: Settle an explicit confirmation from the user's reply"; spec/core/confirmation.md, "A refusal overrides an initial affirmative and an unclear reply stays pending"
 import { initial, step } from "../../gen/core__confirmation.effect.vibe"
 import { type Foreign, foreign, promised } from "../edge.vibe"
+import { stripDefaultIgnorableCodePoints } from "../security/external-content.vibe"
 import { unwrapUserMessageText } from "../security/incoming-message-security.vibe"
 import type { HandlerCallback } from "../types/components.vibe"
 import type { Memory } from "../types/memory.vibe"
@@ -12,6 +13,19 @@ const AFFIRMATIVE_WORDS = new Set([
   "yes",
   "yeah",
   "yep",
+  "yup",
+  "absolutely",
+  "definitely",
+  "certainly",
+  "alright",
+  "agree",
+  "agreed",
+  "accept",
+  "accepted",
+  "authorize",
+  "authorise",
+  "authorized",
+  "authorised",
   "y",
   "ok",
   "okay",
@@ -21,6 +35,11 @@ const AFFIRMATIVE_WORDS = new Set([
   "proceed",
   "approve",
   "approved",
+  "sim",
+  "da",
+  "evet",
+  "vale",
+  "d'accord",
   "si",
   "sí",
   "oui",
@@ -30,13 +49,31 @@ const AFFIRMATIVE_WORDS = new Set([
   "确认",
   "確認",
   "확인",
+  "네",
+  "예",
+  "好",
+  "好的",
+  "可以",
+  "行",
+  "对",
+  "是的",
 ])
-const AFFIRMATIVE_PHRASES = new Set(["do it", "go ahead"])
+const AFFIRMATIVE_PHRASES = new Set([
+  "do it",
+  "go ahead",
+  "of course",
+  "sounds good",
+  "all right",
+  "go for it",
+  "please do",
+])
 
 const FILLER_WORDS = new Set(["please"])
 const FILLER_PHRASES = new Set(["por favor"])
 
-const ACKNOWLEDGING_WORDS = new Set(["ok", "okay", "sure"])
+const STANDALONE_AFFIRMATIVE_WORDS = new Set(["correct", "allow", "allowed"])
+const ACKNOWLEDGING_WORDS = new Set(["ok", "okay", "sure", "alright"])
+const ACKNOWLEDGING_PHRASES = new Set(["all right"])
 const THANKS_WORDS = new Set(["thanks", "thank", "thx", "ty", "cheers"])
 
 const NEGATIVE_WORDS = new Set([
@@ -52,6 +89,14 @@ const NEGATIVE_WORDS = new Set([
   "don't",
   "dont",
   "cancel",
+  "decline",
+  "declined",
+  "reject",
+  "rejected",
+  "deny",
+  "denied",
+  "refuse",
+  "refused",
   "abort",
   "stop",
   "wait",
@@ -59,6 +104,9 @@ const NEGATIVE_WORDS = new Set([
   "pas",
   "nein",
   "nicht",
+  "não",
+  "нет",
+  "hayır",
   "いいえ",
   "だめ",
   "やめ",
@@ -79,6 +127,8 @@ const NEGATIVE_WORDS = new Set([
 
 const UNSPACED_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u
 const UNSPACED_NEGATIVE_WORDS = [...NEGATIVE_WORDS].filter((word) => UNSPACED_SCRIPT.test(word))
+const UNSPACED_AFFIRMATIVE_WORDS = [...AFFIRMATIVE_WORDS].filter((word) => UNSPACED_SCRIPT.test(word))
+const UNSPACED_AFFIRMATIVE_SUFFIXES = ["一下", "的", "吧", "啊", "呀", "哦", "了", "请", "お願いします", "お願い"]
 
 const KOREAN_NEGATIVE_STEMS = ["아니", "않", "안", "못", "취소", "그만"]
 
@@ -104,22 +154,31 @@ function isNegativeWord(word: string): boolean {
   )
 }
 
+const NEGATIVE_PHRASES = ["never mind", "forget it", "scratch that", "hold on"]
+
 const NEGATIVE_SYMBOLS = /[\u{1F44E}\u274C\u274E\u{1F6AB}\u2716]/u
+const AFFIRMATIVE_SYMBOLS = /[\u{1F44D}\u2705\u2714\uFE0F?\u2611\uFE0F?\u{1F197}\u{1F44C}]/u
 
-type ConfirmationReply = "affirmative" | "negative" | "unclear"
+export type ConfirmationReply = "affirmative" | "negative" | "unclear"
 
-function classifyConfirmationReply(message: Memory): ConfirmationReply {
-  const text = unwrapUserMessageText(message)
-    .normalize("NFKC")
-    .toLowerCase()
+export function readConfirmationReply(rawText: string): ConfirmationReply {
+  const text = stripDefaultIgnorableCodePoints(rawText.normalize("NFKC").toLowerCase())
     .replace(/\u2019/g, "'")
   const words = (text.match(/[\p{L}\p{N}']+/gu) ?? [])
     .map((word) => word.replace(/^'+|'+$/g, ""))
     .filter(Boolean)
-  if (NEGATIVE_SYMBOLS.test(text) || words.some(isNegativeWord)) {
+  const joined = words.join(" ")
+  if (
+    NEGATIVE_SYMBOLS.test(text)
+    || words.some(isNegativeWord)
+    || NEGATIVE_PHRASES.some((phrase) => ` ${joined} `.includes(` ${phrase} `))
+  ) {
     return "negative"
   }
-  if (/[?？¿]/u.test(text)) return "unclear"
+  if (/[?？¿吗么呢]/u.test(text)) return "unclear"
+  if (words.length === 0) {
+    return AFFIRMATIVE_SYMBOLS.test(text) ? "affirmative" : "unclear"
+  }
 
   let i = 0
   while (i < words.length) {
@@ -128,17 +187,29 @@ function classifyConfirmationReply(message: Memory): ConfirmationReply {
     else break
   }
   const opensWithYes = AFFIRMATIVE_PHRASES.has(`${words[i]} ${words[i + 1]}`)
+    || AFFIRMATIVE_PHRASES.has(`${words[i]} ${words[i + 1]} ${words[i + 2]}`)
     || AFFIRMATIVE_WORDS.has(words[i])
+    || (STANDALONE_AFFIRMATIVE_WORDS.has(words[i])
+      && words.slice(i + 1).every((word) => THANKS_WORDS.has(word) || FILLER_WORDS.has(word)))
+    || (words[i] !== undefined
+      && UNSPACED_SCRIPT.test(words[i])
+      && UNSPACED_AFFIRMATIVE_WORDS.some((word) =>
+        words[i] === word || (words[i].startsWith(word) && UNSPACED_AFFIRMATIVE_SUFFIXES.includes(words[i].slice(word.length)))))
   if (!opensWithYes) return "unclear"
 
   const thanked = words.some((word) => THANKS_WORDS.has(word))
   const firmYes = words.some(
     (word, j) =>
-      (AFFIRMATIVE_WORDS.has(word) && !ACKNOWLEDGING_WORDS.has(word))
-      || AFFIRMATIVE_PHRASES.has(`${word} ${words[j + 1]}`),
+      ((AFFIRMATIVE_WORDS.has(word) || (j === i && STANDALONE_AFFIRMATIVE_WORDS.has(word))) && !ACKNOWLEDGING_WORDS.has(word))
+      || (AFFIRMATIVE_PHRASES.has(`${word} ${words[j + 1]}`) && !ACKNOWLEDGING_PHRASES.has(`${word} ${words[j + 1]}`))
+      || AFFIRMATIVE_PHRASES.has(`${word} ${words[j + 1]} ${words[j + 2]}`),
   )
   if (thanked && !firmYes) return "unclear"
   return "affirmative"
+}
+
+function classifyConfirmationReply(message: Memory): ConfirmationReply {
+  return readConfirmationReply(unwrapUserMessageText(message))
 }
 
 export type ConfirmationStatus = "pending" | "confirmed" | "cancelled"

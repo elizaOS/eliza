@@ -65,7 +65,11 @@ const EXTERNAL_SOURCE_LABELS: Record<ExternalContentSource, string> = {
 }
 
 const INVISIBLE_CHAR = /\p{Default_Ignorable_Code_Point}/u
-const INVISIBLE_CODE_POINTS = new RegExp(INVISIBLE_CHAR.source, "gu")
+const INVISIBLE_CODE_POINTS = new RegExp(`[\\u180E${INVISIBLE_CHAR.source}]`, "gu")
+
+export function stripDefaultIgnorableCodePoints(text: string): string {
+  return text.replace(INVISIBLE_CODE_POINTS, "")
+}
 
 const CONFUSABLE_TO_LATIN: Record<string, string> = {
   А: "A",
@@ -284,9 +288,7 @@ const ENVELOPE_WARNING_NEEDLE = "security notice: the following content is from 
 const MARKER_PROXIMITY_WINDOW = 64
 
 function buildEnvelopeDetectionSkeleton(text: string): string {
-  return text
-    .normalize("NFKC")
-    .replace(INVISIBLE_CODE_POINTS, "")
+  return stripDefaultIgnorableCodePoints(text.normalize("NFKC"))
     .replace(CONFUSABLE_PATTERN, (char) => CONFUSABLE_TO_LATIN[char] ?? char)
     .toLowerCase()
 }

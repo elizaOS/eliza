@@ -1,5 +1,5 @@
 // spec/workflow/lifecycle.md, "Story: Change the workflow I named in my own words"; spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name"; spec/workflow/lifecycle.md, "A search ranks workflows by how many of its words their name or description holds"
-import { incomingMessagePersistenceSnapshot, unwrapUserMessageText, type IAgentRuntime, type Memory } from "@elizaos/core"
+import { incomingMessagePersistenceSnapshot, readConfirmationReply, unwrapUserMessageText, type IAgentRuntime, type Memory } from "@elizaos/core"
 import { readTurnContext } from "@elizaos/agent"
 import { referenceAnswer, resolveWorkflow, searchKeeps, searchScore, type ReferenceOp } from "../gen/workflow__lifecycle.effect.vibe"
 import type { WorkflowRefused, WorkflowService } from "./service/workflows.vibe"
@@ -34,11 +34,27 @@ export function confirmationAnswer(words: string, name?: string): "none" | "yes"
     if (at < named.length && word === named[at]) at += 1
     else outside.push(word)
   }
-  const first = outside[0] ?? ""
-  if (/^(?:no|not|dont|don|never)$/u.test(first) || (first === "do" && outside[1] === "not")) return "declined"
-  if (outside.some((word) => /^(?:no|not|dont|don|never)$/u.test(word))) return "declined"
-  if (!/^(?:yes|yeah|yep|yup|sure|correct|confirm|confirmed|ok|okay)$/u.test(first)) return "none"
-  if (outside.some((word) => /^(?:no|not|dont|don|cancel|stop|wait|never)$/u.test(word))) return "declined"
+  const opensYes = [1, 2, 3].some((count) => {
+    const prefix = outside.slice(0, count)
+    return prefix.length === count
+      && readConfirmationReply(prefix.join(" ")) === "affirmative"
+      && !(count === 1 && /^(?:correct|allow|allowed)$/u.test(prefix[0] ?? "") && outside.length > 1 && !/^(?:thanks|thank|thx|ty|cheers|please)$/u.test(outside[1] ?? ""))
+  })
+  const first = outside[0] === "please" ? 1 : 0
+  // After a yes, stop/wait as content ("yes, rename it to Stop List",
+  // "yes, add a wait step") is not a refusal; a bare "yes, but wait"
+  // still declines, so only the content-shaped uses come out.
+  const replyWords = opensYes ? outside.filter((word, index) =>
+    !(/^(?:stop|wait)$/u.test(word)
+      && (/^(?:to|a|an|the|add|rename|named|call|called)$/u.test(outside[index - 1] ?? "")
+        || /^(?:list|step|steps)$/u.test(outside[index + 1] ?? "")))) : outside.filter((word, index) =>
+    !/^(?:stop|cancel)$/u.test(word)
+    && !(word === "wait" && index !== first)
+    && !(word === "hold" && index !== first && outside[index + 1] === "on")
+    && !(word === "on" && index - 1 !== first && outside[index - 1] === "hold"))
+  const reply = readConfirmationReply(replyWords.length > 0 ? replyWords.join(" ") : spokenName(words) === "" ? words : "")
+  if (reply === "negative") return "declined"
+  if (reply !== "affirmative") return "none"
   return outside.length <= 8 ? "yes" : "none"
 }
 

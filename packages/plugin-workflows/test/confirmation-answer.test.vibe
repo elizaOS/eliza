@@ -1,0 +1,45 @@
+// spec/workflow/lifecycle.md, "Story: Change the workflow I named in my own words"; spec/workflow/lifecycle.md, "A remove or rename acts only on what the owner's own words name"
+import { assert, it } from "@effect/vitest"
+import { confirmationAnswer } from "../src/request.vibe"
+
+it('hears a refusal that names the workflow (spec/workflow/lifecycle.md, "A remove or rename acts only on what the owner\'s own words name")', () => {
+  assert.strictEqual(confirmationAnswer("Nope, Daily journal stays", "Daily journal"), "declined")
+  assert.strictEqual(confirmationAnswer("Nah, leave Daily journal alone", "Daily journal"), "declined")
+  assert.strictEqual(confirmationAnswer("Daily journal? Nevermind.", "Daily journal"), "declined")
+  assert.strictEqual(confirmationAnswer("Wait, Daily journal", "Daily journal"), "declined")
+  assert.strictEqual(confirmationAnswer("Hold on, Daily journal", "Daily journal"), "declined")
+  assert.strictEqual(confirmationAnswer("No, don't remove Daily journal", "Daily journal"), "declined")
+  assert.strictEqual(confirmationAnswer("Please don't remove Daily journal", "Daily journal"), "declined")
+  assert.strictEqual(confirmationAnswer("yes, but wait", "Daily journal"), "declined")
+  assert.strictEqual(confirmationAnswer("yes cancel Daily journal", "Daily journal"), "declined")
+  assert.strictEqual(confirmationAnswer("yes, rename Daily journal to Stop List", "Daily journal"), "yes")
+  assert.strictEqual(confirmationAnswer("yes, add a wait step to Daily journal", "Daily journal"), "yes")
+})
+
+it('lets a fresh stop or cancel request and content words through (spec/workflow/lifecycle.md, "A remove or rename acts only on what the owner\'s own words name")', () => {
+  assert.strictEqual(confirmationAnswer("stop Daily journal", "Daily journal"), "none")
+  assert.strictEqual(confirmationAnswer("cancel Daily journal", "Daily journal"), "none")
+  assert.strictEqual(confirmationAnswer("please stop Daily journal", "Daily journal"), "none")
+  assert.strictEqual(confirmationAnswer("please cancel Daily journal", "Daily journal"), "none")
+  assert.strictEqual(confirmationAnswer("Daily journal, stop", "Daily journal"), "none")
+  assert.strictEqual(confirmationAnswer("Add a wait step to Daily journal", "Daily journal"), "none")
+  assert.strictEqual(confirmationAnswer("Rename Daily journal to Wait List", "Daily journal"), "none")
+  assert.strictEqual(confirmationAnswer("Rename Daily journal to Stop List", "Daily journal"), "none")
+  assert.strictEqual(confirmationAnswer("Remove Wait List", "Wait List"), "none")
+  assert.strictEqual(confirmationAnswer("Never miss a bill", "Never miss a bill"), "none")
+  assert.strictEqual(confirmationAnswer("ok thanks", "Daily journal"), "none")
+  assert.strictEqual(confirmationAnswer("one moment 👍", "Daily journal"), "none")
+})
+
+it('still hears a plain yes (spec/workflow/lifecycle.md, "A remove or rename acts only on what the owner\'s own words name")', () => {
+  assert.strictEqual(confirmationAnswer("yes", "Daily journal"), "yes")
+  assert.strictEqual(confirmationAnswer("yes Daily journal", "Daily journal"), "yes")
+  assert.strictEqual(confirmationAnswer("Yes, Never miss a bill", "Never miss a bill"), "yes")
+  assert.strictEqual(confirmationAnswer("do it", "Daily journal"), "yes")
+  assert.strictEqual(confirmationAnswer("go ahead", "Daily journal"), "yes")
+  assert.strictEqual(confirmationAnswer("approve", "Daily journal"), "yes")
+  assert.strictEqual(confirmationAnswer("sí", "Daily journal"), "yes")
+  assert.strictEqual(confirmationAnswer("네", "Daily journal"), "yes")
+  assert.strictEqual(confirmationAnswer("👍", "Daily journal"), "yes")
+  assert.strictEqual(confirmationAnswer("correct", "Daily journal"), "yes")
+})
