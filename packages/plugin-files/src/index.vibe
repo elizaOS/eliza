@@ -43,7 +43,12 @@ export class DeviceFilesystemService extends Service {
 export const deviceFilesystemServiceKey = serviceKey(deviceFilesystemService.instance, DeviceFilesystemService)
 
 export function deviceFilesystem(runtime: IAgentRuntime): Pick<DeviceFilesystemService, "read" | "write" | "list"> | undefined {
-  return serviceOf(runtime, deviceFilesystemServiceKey) ?? undefined
+  if (!runtime || (typeof runtime !== "object" && typeof runtime !== "function")) return undefined
+  try {
+    return serviceOf(runtime, deviceFilesystemServiceKey) ?? undefined
+  } catch {
+    return undefined
+  }
 }
 
 export const plugin: Plugin = {
