@@ -1,0 +1,17 @@
+// spec/cloud/services/google/mailOperations.md, "Story: Change or send from my mailbox once, as I reviewed it"; spec/cloud/services/google/mailRead.md, "Story: Read my mail through the grant I chose"
+import { assert, it } from "@effect/vitest"
+import { composeAddress, composeMailboxAddress, mailAddress } from "../src/google-read.vibe"
+
+it('a mail address local part is dot-separated atoms (spec/cloud/services/google/mailOperations.md, "Story: Change or send from my mailbox once, as I reviewed it")', () => {
+  for (const bad of [".ada@example.org", "ada.@example.org", "ada..lovelace@example.org"]) {
+    assert.strictEqual(composeAddress.test(bad), false)
+    assert.strictEqual(mailAddress.test(bad), false)
+    assert.strictEqual(composeMailboxAddress(bad), undefined)
+    assert.strictEqual(composeMailboxAddress(`Ada <${bad}>`), undefined)
+  }
+  for (const good of ["ada@example.org", "ada.lovelace+tag@example.org", "a.b.c@sub.example.org"]) {
+    assert.strictEqual(composeAddress.test(good), true)
+    assert.strictEqual(mailAddress.test(good), true)
+    assert.strictEqual(composeMailboxAddress(`Ada <${good}>`), good)
+  }
+})
