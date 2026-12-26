@@ -1,0 +1,14 @@
+// spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { detectImageMediaMime, validMediaPayloadBytes } from "../src/account/media-validation.vibe"
+
+const bytes = (text: string): Uint8Array => new TextEncoder().encode(text)
+
+it.effect("only GIF87a and GIF89a headers count as GIF media", effect () => {
+  assert.strictEqual(detectImageMediaMime(bytes("GIF87a")), "image/gif")
+  assert.strictEqual(detectImageMediaMime(bytes("GIF89a")), "image/gif")
+  assert.isUndefined(detectImageMediaMime(bytes("GIF8zz")))
+  assert.isUndefined(detectImageMediaMime(bytes("GIF88a")))
+  assert.isTrue(validMediaPayloadBytes("image/gif", bytes("GIF89a")))
+  assert.isFalse(validMediaPayloadBytes("image/gif", bytes("GIF8zz")))
+})
