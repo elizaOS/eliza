@@ -1287,10 +1287,16 @@ async function sharedCache(run: RunRequest, wt: string): Promise<{ turbo: NodeJS
  * Why a command cannot start (missing directory or program), checked before
  * spawning, so a scope wrapper's shell cannot turn it into an ordinary exit.
  */
+/** Where a spawn from `cwd` would look for `program`: a relative PATH entry, and an empty one, are read from `cwd`, not from where this box process stands. */
+export function programCandidates(program: string, cwd: string, searchPath: string): string[] {
+  if (program.includes("/")) return [path.resolve(cwd, program)];
+  return searchPath.split(":").map((dir) => path.resolve(cwd, dir || ".", program));
+}
+
 function cannotStart(program: string, cwd: string, searchPath: string): NodeJS.ErrnoException | null {
   const missing = (message: string) => Object.assign(new Error(message), { code: "ENOENT" });
   if (!fs.statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) return missing(`no directory ${cwd}`);
-  const candidates = program.includes("/") ? [path.resolve(cwd, program)] : searchPath.split(":").filter(Boolean).map((dir) => path.join(dir, program));
+  const candidates = programCandidates(program, cwd, searchPath);
   const runnable = (file: string) => {
     try { fs.accessSync(file, fs.constants.X_OK); return fs.statSync(file).isFile(); } catch { return false; }
   };
