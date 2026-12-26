@@ -227,11 +227,7 @@ export class NativeMessageSender {
       );
     const key = `${frame.id}:${frame.index}`;
     const pending = this.waiting.get(key);
-    if (!pending)
-      throw new BridgeError(
-        "INVALID_REQUEST",
-        "Unexpected native chunk acknowledgement.",
-      );
+    if (!pending) return true;
     this.waiting.delete(key);
     clearTimeout(pending.timer);
     pending.resolve();
