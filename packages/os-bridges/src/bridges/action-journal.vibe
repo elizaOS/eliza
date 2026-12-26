@@ -66,7 +66,8 @@ const base = {
 }
 const Entry = Schema.Union([
   Schema.Struct({ ...base, phase: Schema.Literal("reserved") }),
-  Schema.Struct({ ...base, phase: Schema.Literal("applying"), attemptId: Schema.String, applyingAt: Schema.optionalKey(Schema.Number) }),
+  Schema.Struct({ ...base, phase: Schema.Literal("applying"), attemptId: Schema.String, applyingAt: Schema.optionalKey(Schema.Number) })
+    .check(Schema.makeFilter((entry) => entry.applyingAt === undefined || entry.applyingAt >= entry.createdAt)),
   Schema.Struct({
     ...base,
     phase: Schema.Literal("terminal"),
@@ -76,7 +77,9 @@ const Entry = Schema.Union([
     applyingAt: Schema.optionalKey(Schema.Number),
     finishedAt: Schema.optionalKey(Schema.Number),
     result: Schema.optionalKey(Fields),
-  }).check(Schema.makeFilter((entry) => entry.status !== "succeeded" || entry.attemptId !== undefined)),
+  }).check(Schema.makeFilter((entry) => (entry.status !== "succeeded" || entry.attemptId !== undefined)
+    && (entry.applyingAt === undefined || entry.applyingAt >= entry.createdAt)
+    && (entry.finishedAt === undefined || (entry.finishedAt >= entry.createdAt && (entry.applyingAt === undefined || entry.finishedAt >= entry.applyingAt))))),
 ])
 schema Reserved { created: boolean; entry: Entry }
 schema Stored { entry: Entry }
