@@ -195,18 +195,9 @@ export function splitXDirectMessageContent(text: string): string[] {
     }
   }
   for (const segment of segmentGraphemes(text)) {
-    const scalars = Array.from(segment)
-    const segmentLength = scalars.length
-    if (segmentLength > X_MAX_DM_LENGTH) {
-      flush()
-      for (let index = 0; index < scalars.length; index += X_MAX_DM_LENGTH) {
-        chunks.push(scalars.slice(index, index + X_MAX_DM_LENGTH).join(""))
-      }
-      continue
-    }
-    if (chunkLength + segmentLength > X_MAX_DM_LENGTH) flush()
+    if (chunkLength + 1 > X_MAX_DM_LENGTH) flush()
     chunk += segment
-    chunkLength += segmentLength
+    chunkLength += 1
   }
   flush()
   return chunks
