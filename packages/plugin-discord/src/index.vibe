@@ -8,6 +8,17 @@ import {
 } from "@elizaos/core"
 import { discordApiToken, instances as discordSettings, Schemas } from "../gen/discord.effect.vibe"
 import {
+  GUILD_OPERATION_WORDS,
+  readAudioLaneWord,
+  readBoolWord,
+  readDmPolicyWord,
+  readGroupPolicyWord,
+  readGuildOperationWord,
+  readPermissionWord,
+  readSourceWord,
+  readStalenessWord,
+} from "./policy-words.vibe"
+import {
   DISCORD_CAPABILITY_MATRIX,
   discordActions,
   discordMessageAction,
@@ -417,16 +428,15 @@ function readIds(value: unknown): Set<string> {
   return new Set(typeof value === "string" ? value.split(",").map(id => id.trim()).filter(id => /^\d+$/.test(id)) : [])
 }
 
-function readMode(runtime: IAgentRuntime, key: string): string | undefined {
-  const value = runtime.getSetting(key)
-  return typeof value === "string" ? value.trim().toLowerCase() : undefined
+function readMode(runtime: IAgentRuntime, key: string): unknown {
+  return runtime.getSetting(key)
 }
 
 export function readDiscordConnection(runtime: IAgentRuntime): DiscordConnection | undefined {
   const token = runtime.getSecret(discordApiToken.instance, Schemas.SecretDiscordToken)
   if (token === undefined) return undefined
-  const dmSetting = readMode(runtime, "DISCORD_DM_POLICY")
-  const groupSetting = readMode(runtime, "DISCORD_GROUP_POLICY")
+  const dmSetting = readDmPolicyWord(readMode(runtime, "DISCORD_DM_POLICY"))
+  const groupSetting = readGroupPolicyWord(readMode(runtime, "DISCORD_GROUP_POLICY"))
   const requireMention = parseBooleanValue(runtime.getSetting("DISCORD_REQUIRE_MENTION"), { truthy: ["true"], falsy: ["false"] }) ?? true
   return {
     accountId: "default",
@@ -620,7 +630,16 @@ export {
   persistDiscordAccountDisabled,
   postDiscordPart,
   prepareDiscordOutboundAttachments,
+  GUILD_OPERATION_WORDS,
+  readAudioLaneWord,
+  readBoolWord,
   readDiscordAccountPolicy,
+  readDmPolicyWord,
+  readGroupPolicyWord,
+  readGuildOperationWord,
+  readPermissionWord,
+  readSourceWord,
+  readStalenessWord,
   reconcileStrandedStatusReactions,
   recordDiscordChannelMessageSeen,
   registerDiscordDmSensitiveRequestAdapter,

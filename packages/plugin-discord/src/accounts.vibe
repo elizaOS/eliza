@@ -10,6 +10,7 @@ import type { Client as DiscordJsClient } from "discord.js"
 import { discordApiToken, Schemas, type SecretDiscordToken } from "../gen/discord.effect.vibe"
 import { accountDisabledByTokenPolicy } from "../gen/discord__coordination.effect.vibe"
 import { fingerprintDiscordToken } from "./login.egress.vibe"
+import { readDmPolicyWord, readGroupPolicyWord, readStalenessWord } from "./policy-words.vibe"
 import { readEnvValue, sha256Hex } from "./native.vibe"
 import {
   asRecord,
@@ -62,30 +63,15 @@ export function normalizeDiscordToken(raw?: string | null): string | undefined {
 }
 
 export function resolveDiscordDmPolicy(raw?: unknown): DiscordDmPolicy {
-  if (typeof raw !== "string") return DISCORD_DEFAULTS.DM_POLICY
-  const normalized = raw.trim().toLowerCase()
-  if (normalized === "open") return "open"
-  if (normalized === "disabled") return "disabled"
-  if (normalized === "allowlist") return "allowlist"
-  if (normalized === "pairing") return "pairing"
-  return DISCORD_DEFAULTS.DM_POLICY
+  return readDmPolicyWord(raw) ?? DISCORD_DEFAULTS.DM_POLICY
 }
 
 export function resolveDiscordGroupPolicy(raw?: unknown): DiscordGroupPolicy {
-  if (typeof raw !== "string") return DISCORD_DEFAULTS.GROUP_POLICY
-  const normalized = raw.trim().toLowerCase()
-  if (normalized === "open") return "open"
-  if (normalized === "disabled") return "disabled"
-  if (normalized === "allowlist") return "allowlist"
-  return DISCORD_DEFAULTS.GROUP_POLICY
+  return readGroupPolicyWord(raw) ?? DISCORD_DEFAULTS.GROUP_POLICY
 }
 
 export function resolveDiscordStalenessBehavior(raw?: unknown): DiscordStalenessBehavior {
-  if (typeof raw !== "string") return "tag"
-  const normalized = raw.trim().toLowerCase()
-  if (normalized === "skip") return "skip"
-  if (normalized === "ignore") return "ignore"
-  return "tag"
+  return readStalenessWord(raw) ?? "tag"
 }
 
 export function getMultiAccountConfig(runtime: IAgentRuntime): DiscordMultiAccountConfig {

@@ -18,6 +18,7 @@ import {
   type DynamicVoiceModule,
 } from "./native.vibe"
 import { parseBoolSetting } from "./types.vibe"
+import { readAudioLaneWord } from "./policy-words.vibe"
 
 export const DISCORD_AUDIO_LANE_TTS = "tts" as const
 export const DISCORD_AUDIO_LANE_MUSIC = "music" as const
@@ -79,11 +80,7 @@ export const DEFAULT_DISCORD_AUDIO_LANES: DiscordAudioLaneConfigMap = {
 }
 
 export function normalizeDiscordAudioLane(raw?: string | null): DiscordAudioLane {
-  const norm = (raw ?? "").trim().toLowerCase()
-  if (norm === "music") return "music"
-  if (norm === "sfx") return "sfx"
-  if (norm === "ambient") return "ambient"
-  return "tts"
+  return readAudioLaneWord(raw) ?? "tts"
 }
 
 export function getDiscordAudioLaneConfig(lane?: string | null): DiscordAudioLaneConfig {

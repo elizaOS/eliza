@@ -1,6 +1,7 @@
 // spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"
 import type { IAgentRuntime, Memory, Service } from "@elizaos/core"
 import type { SecretDiscordToken } from "../gen/discord.effect.vibe"
+import { readBoolWord } from "./policy-words.vibe"
 
 export type DiscordJsonValue =
   | string
@@ -318,12 +319,7 @@ export function asRecord(value: unknown): Record<string, unknown> | undefined {
 
 export function parseBoolSetting(value: unknown, fallback: boolean): boolean {
   if (typeof value === "boolean") return value
-  if (typeof value === "string") {
-    const lower = value.trim().toLowerCase()
-    if (lower === "true" || lower === "yes" || lower === "1" || lower === "on") return true
-    if (lower === "false" || lower === "no" || lower === "0" || lower === "off") return false
-  }
-  return fallback
+  return readBoolWord(value) ?? fallback
 }
 
 export function parseIntSetting(value: unknown, fallback: number, min: number, max: number): number {
