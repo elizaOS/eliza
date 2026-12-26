@@ -1,6 +1,6 @@
 // spec/codingTools/index.md, "Sandbox path policy blocks sensitive locations, pseudo-descriptors, and escapes outside configured roots"; spec/codingTools/shellSession.md, "Destructive commands require a bound, unexpired, single-use confirmation challenge"; spec/codingTools/shellSession.md, "Background stdin reaches a command interpreter only through the command policy"
 import type { Action, ActionResult, HandlerCallback, IAgentRuntime, Memory, ProviderDataRecord } from "@elizaos/core"
-import { ElizaError, resolveActionGateFailure } from "@elizaos/core"
+import { ElizaError, resolveActionGateFailure, truncateWellFormed } from "@elizaos/core"
 import { canConsumeChallenge, canIssueChallenge, consumeChallenge, initial as initialShellSession, issueChallenge, type ShellSession, type StdinTarget } from "../../gen/codingTools__shellSession.effect.vibe"
 import { finalLineEnding, successActionResult } from "./format.vibe"
 
@@ -1509,7 +1509,7 @@ export function extractCompactFailureDiagnostics(output: string, maxLines = 12):
     const trimmed = line.trim()
     if (!trimmed) continue
     if (errorLine.test(trimmed)) {
-      picked.push(trimmed.length > 180 ? `${trimmed.slice(0, 177)}...` : trimmed)
+      picked.push(trimmed.length > 180 ? `${truncateWellFormed(trimmed, 177)}...` : trimmed)
       if (picked.length >= maxLines) break
     }
   }
