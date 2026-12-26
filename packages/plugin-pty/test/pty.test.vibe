@@ -936,6 +936,137 @@ describe("Optimized PTY incremental reads, send_wait batching, and real OS PTY",
     await store.stopAll()
   })
 
+  it('matches a sendAndWait pattern evicted from scrollback by the chunk that carried it (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', async () => {
+    const fake = makeFakeSpawn()
+    const clock = createFakeClock()
+    const bridge = new PtyConsoleBridge()
+    const store = new PtySessionStore(bridge, fake.resolver, { allowedRoot: fsTools.cwd(), idleTimeoutMs: 0 }, clock.schedule)
+    const info = await store.start(makeSpec({ cwd: fsTools.cwd() }))
+    const pty = fake.ptys[0]
+
+    pty.onWrite = () => {
+      pty.emitData("EARLY_TOKEN\n" + "x".repeat(250_000))
+      pty.emitExit(0)
+    }
+    const sync = await store.sendAndWait(info.sessionId, "exit\r", routeOperator, {
+      pattern: "EARLY_TOKEN",
+      maxChars: 64,
+      waitMs: 1_000,
+    })
+    expect(sync?.exited).toBe(true)
+    expect(sync?.truncated).toBe(true)
+    expect(sync?.matched).toBe(true)
+
+    const second = await store.start(makeSpec({ cwd: fsTools.cwd() }))
+    const pty2 = fake.ptys[1]
+    pty2.onWrite = () => {
+      queueMicrotask(() => {
+        pty2.emitData("LATE_TOKEN\n" + "y".repeat(250_000))
+        pty2.emitExit(0)
+      })
+    }
+    const asyncResult = await store.sendAndWait(second.sessionId, "exit\r", routeOperator, {
+      pattern: "LATE_TOKEN",
+      maxChars: 64,
+      waitMs: 1_000,
+    })
+    expect(asyncResult?.exited).toBe(true)
+    expect(asyncResult?.truncated).toBe(true)
+    expect(asyncResult?.matched).toBe(true)
+
+    const third = await store.start(makeSpec({ cwd: fsTools.cwd() }))
+    const pty3 = fake.ptys[2]
+    pty3.onWrite = () => {
+      pty3.emitData("z".repeat(3_616) + "EARLY_TOKEN" + "z".repeat(16_373))
+      pty3.emitData("x".repeat(250_000))
+      pty3.emitExit(0)
+    }
+    const anchored = await store.sendAndWait(third.sessionId, "exit\r", routeOperator, {
+      pattern: "^EARLY_TOKEN",
+      maxChars: 64,
+      waitMs: 1_000,
+    })
+    expect(anchored?.exited).toBe(true)
+    expect(anchored?.matched).toBe(false)
+
+    const fourth = await store.start(makeSpec({ cwd: fsTools.cwd() }))
+    const pty4 = fake.ptys[3]
+    pty4.onWrite = () => {
+      pty4.emitData("z".repeat(3_616) + "EARLY_TOKEN" + "z".repeat(16_373))
+      pty4.emitData("x".repeat(250_000))
+      pty4.emitExit(0)
+    }
+    const boundary = await store.sendAndWait(fourth.sessionId, "exit\r", routeOperator, {
+      pattern: "\\bEARLY_TOKEN",
+      maxChars: 64,
+      waitMs: 1_000,
+    })
+    expect(boundary?.exited).toBe(true)
+    expect(boundary?.matched).toBe(false)
+
+    const fifth = await store.start(makeSpec({ cwd: fsTools.cwd() }))
+    const pty5 = fake.ptys[4]
+    pty5.onWrite = () => {
+      pty5.emitData("A".repeat(20_000))
+      pty5.emitData("B" + "x".repeat(250_000))
+      pty5.emitExit(0)
+    }
+    const spanning = await store.sendAndWait(fifth.sessionId, "exit\r", routeOperator, {
+      pattern: "A{20000}B",
+      maxChars: 64,
+      waitMs: 1_000,
+    })
+    expect(spanning?.exited).toBe(true)
+    expect(spanning?.matched).toBe(true)
+
+    const sixth = await store.start(makeSpec({ cwd: fsTools.cwd() }))
+    const pty6 = fake.ptys[5]
+    pty6.onWrite = () => {
+      for (let chunk = 0; chunk < 20; chunk += 1) pty6.emitData("x".repeat(10_000))
+      pty6.emitData("CHATTY_TOKEN\n")
+      pty6.emitExit(0)
+    }
+    const chatty = await store.sendAndWait(sixth.sessionId, "exit\r", routeOperator, {
+      pattern: "CHATTY_TOKEN",
+      maxChars: 64,
+      waitMs: 1_000,
+    })
+    expect(chatty?.exited).toBe(true)
+    expect(chatty?.matched).toBe(true)
+
+    const seventh = await store.start(makeSpec({ cwd: fsTools.cwd() }))
+    const pty7 = fake.ptys[6]
+    pty7.onWrite = () => {
+      pty7.emitData("z".repeat(40_000) + "EARLY_TOKEN")
+      pty7.emitData("x".repeat(250_000))
+      pty7.emitExit(0)
+    }
+    const anchoredAfterTrim = await store.sendAndWait(seventh.sessionId, "exit\r", routeOperator, {
+      pattern: "^EARLY_TOKEN",
+      maxChars: 64,
+      waitMs: 1_000,
+    })
+    expect(anchoredAfterTrim?.exited).toBe(true)
+    expect(anchoredAfterTrim?.matched).toBe(false)
+
+    const eighth = await store.start(makeSpec({ cwd: fsTools.cwd() }))
+    const pty8 = fake.ptys[7]
+    pty8.onWrite = () => {
+      pty8.emitData("z".repeat(40_000) + "EARLY_TOKEN")
+      pty8.emitData("x".repeat(250_000))
+      pty8.emitExit(0)
+    }
+    const boundaryAfterTrim = await store.sendAndWait(eighth.sessionId, "exit\r", routeOperator, {
+      pattern: "\\bEARLY_TOKEN",
+      maxChars: 64,
+      waitMs: 1_000,
+    })
+    expect(boundaryAfterTrim?.exited).toBe(true)
+    expect(boundaryAfterTrim?.matched).toBe(false)
+
+    await store.stopAll()
+  })
+
   it.live('runs a real OS PTY end-to-end through the session store (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', effect () => {
     const bridge = new PtyConsoleBridge()
     const store = new PtySessionStore(bridge, defaultSpawnResolver, { allowedRoot: fsTools.cwd(), idleTimeoutMs: 0 })
