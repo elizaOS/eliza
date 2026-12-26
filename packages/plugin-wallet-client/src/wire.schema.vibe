@@ -1,4 +1,8 @@
 // spec/wallet/custody.md, "Story: Hold my own keys on my device"; spec/wallet/requests.md, "A request waits with the exact terms it was asked with"; spec/wallet/index.md, "A review binds the complete immutable wallet operation"; spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"; spec/wallet/index.md, "Story: Enforce exact spend limits when making a payment"; spec/wallet/index.md, "The payment must fit each budget before it spends"
+const AtomicUnits = Schema.String.check(Schema.isPattern(/^[0-9]+$/))
+const Decimals = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 255 }))
+const SlippageBps = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 10000 }))
+
 export schema WalletFamilyName = "evm" | "solana"
 
 export schema CustodyState = "none" | "ready" | "off" | "unavailable"
@@ -10,7 +14,7 @@ export schema WalletAccount {
   readonly chainId: string
   readonly network: string
   readonly nativeSymbol: string
-  readonly nativeDecimals: number
+  readonly nativeDecimals: Decimals
   readonly canSend: boolean
 }
 
@@ -84,8 +88,8 @@ export schema WalletHolding {
   readonly chainId: string
   readonly asset: string
   readonly symbol: string
-  readonly decimals: number
-  readonly atomicUnits: string
+  readonly decimals: Decimals
+  readonly atomicUnits: AtomicUnits
 }
 
 export schema WalletHoldings {
@@ -126,11 +130,11 @@ export schema WalletQuote {
   readonly recipient: string
   readonly asset: string
   readonly symbol: string
-  readonly decimals: number
-  readonly atomicUnits: string
-  readonly maximumFee: string
+  readonly decimals: Decimals
+  readonly atomicUnits: AtomicUnits
+  readonly maximumFee: AtomicUnits
   readonly feeSymbol: string
-  readonly feeDecimals: number
+  readonly feeDecimals: Decimals
 }
 
 export schema WalletReview {
@@ -141,11 +145,11 @@ export schema WalletReview {
   readonly recipient: string
   readonly asset: string
   readonly symbol: string
-  readonly decimals: number
-  readonly atomicUnits: string
-  readonly maximumFee: string
+  readonly decimals: Decimals
+  readonly atomicUnits: AtomicUnits
+  readonly maximumFee: AtomicUnits
   readonly feeSymbol: string
-  readonly feeDecimals: number
+  readonly feeDecimals: Decimals
   readonly requestId: number
   readonly intentId: string
   readonly commitment: string
@@ -171,10 +175,10 @@ export schema WalletOperation {
   readonly chainId: string
   readonly asset: string
   readonly symbol: string
-  readonly decimals: number
-  readonly atomicUnits: string
+  readonly decimals: Decimals
+  readonly atomicUnits: AtomicUnits
   readonly recipient: string
-  readonly maximumFee: string
+  readonly maximumFee: AtomicUnits
   readonly reservedAt: number
   readonly status: "notSent" | "pending" | "confirmed" | "failed"
   readonly operationRef: string
@@ -186,10 +190,10 @@ export schema WalletActivity {
 }
 
 export schema WalletSpendLimits {
-  readonly globalRequest: string
-  readonly serviceRequest: string
-  readonly globalDay: string
-  readonly serviceDay: string
+  readonly globalRequest: AtomicUnits
+  readonly serviceRequest: AtomicUnits
+  readonly globalDay: AtomicUnits
+  readonly serviceDay: AtomicUnits
 }
 
 export schema WalletSpendRoom {
@@ -197,8 +201,8 @@ export schema WalletSpendRoom {
   readonly family: WalletFamilyName
   readonly chainId: string
   readonly asset: string
-  readonly spentToday: string
-  readonly reservedToday: string
+  readonly spentToday: AtomicUnits
+  readonly reservedToday: AtomicUnits
   readonly remaining: WalletSpendLimits
   readonly autonomousTradesToday: number
 }
@@ -233,12 +237,12 @@ export schema WalletOperationPreviewRequest {
   readonly account: string
   readonly recipient: string
   readonly asset: string
-  readonly atomicUnits: string
+  readonly atomicUnits: AtomicUnits
   readonly service?: string
   readonly outputAsset?: string
-  readonly minimumOutputUnits?: string
+  readonly minimumOutputUnits?: AtomicUnits
   readonly quoteExpiresAt?: number
-  readonly slippageBps?: number
+  readonly slippageBps?: SlippageBps
   readonly destinationChainId?: string
   readonly governanceCalldata?: string
   readonly poolId?: string
@@ -259,11 +263,11 @@ export schema WalletOperationPreviewResponse {
   readonly account: string
   readonly recipient: string
   readonly asset: string
-  readonly atomicUnits: string
+  readonly atomicUnits: AtomicUnits
   readonly venueId: string
   readonly observedAt: number
   readonly quoteUntil: number
-  readonly maximumFee: string
+  readonly maximumFee: AtomicUnits
   readonly simulationOk: boolean
   readonly requiresReview: boolean
 }

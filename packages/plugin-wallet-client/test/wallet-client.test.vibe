@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import { HttpClient, HttpClientResponse } from "effect/http"
 import {
-  WalletClientMalformed, WalletClientRefused, WalletSpendLimits, WalletSpendRoom, atomicOf, createWalletClient, shownUnits, walletPaths,
+  WalletClientMalformed, WalletClientRefused, WalletHolding, WalletQuote, WalletSpendLimits, WalletSpendRoom, atomicOf, createWalletClient, shownUnits, walletPaths,
 } from "../src/index.vibe"
 
 module node {
@@ -166,4 +166,29 @@ it.effect(`Call every wallet HTTP route with typed decoding and surface refusals
       ],
     ))
   }
+})
+
+it.effect(`Decode only exact atomic amounts and asset decimals from wallet answers (spec/wallet/index.md, "A chain amount compares exactly at every digit")`, effect () => {
+  const holding = { family: "evm", chainId: "1", asset: "native", symbol: "ETH", decimals: 18, atomicUnits: "1000" }
+  const quote = {
+    family: "evm", chainId: "1", network: "Ethereum", account: "0xA1", recipient: "0xB2", asset: "native", symbol: "ETH",
+    decimals: 18, atomicUnits: "1000", maximumFee: "21000", feeSymbol: "ETH", feeDecimals: 18,
+  }
+  const valid = try Schema.decodeUnknownEffect(WalletHolding)(holding)
+  const rejected = [
+    try Effect.flip(Schema.decodeUnknownEffect(WalletHolding)({ ...holding, atomicUnits: "1.5" })),
+    try Effect.flip(Schema.decodeUnknownEffect(WalletHolding)({ ...holding, atomicUnits: "-100" })),
+    try Effect.flip(Schema.decodeUnknownEffect(WalletHolding)({ ...holding, atomicUnits: "" })),
+    try Effect.flip(Schema.decodeUnknownEffect(WalletHolding)({ ...holding, decimals: 2.5 })),
+    try Effect.flip(Schema.decodeUnknownEffect(WalletHolding)({ ...holding, decimals: -1 })),
+    try Effect.flip(Schema.decodeUnknownEffect(WalletHolding)({ ...holding, decimals: 256 })),
+    try Effect.flip(Schema.decodeUnknownEffect(WalletQuote)({ ...quote, maximumFee: "0.01" })),
+    try Effect.flip(Schema.decodeUnknownEffect(WalletSpendLimits)({
+      globalRequest: "1.5", serviceRequest: "250", globalDay: "2000", serviceDay: "1000",
+    })),
+  ]
+  try Effect.try(() => assert.deepStrictEqual(
+    [valid.atomicUnits, valid.decimals, rejected.length, rejected.every((error) => error instanceof Error)],
+    ["1000", 18, 8, true],
+  ))
 })
