@@ -23,8 +23,15 @@ export interface LimitCheck {
 
 export const minute = 60_000
 
-function windowKey(check: LimitCheck): string {
-  return `${check.rule.name}|${check.subject}`
+function encodeKeyPart(value: string): string {
+  return [...value].map((char) => {
+    const code = char.codePointAt(0) ?? 0
+    return code >= 0xd800 && code <= 0xdfff ? `%u${code.toString(16)}` : encodeURIComponent(char)
+  }).join("")
+}
+
+export function windowKey(check: LimitCheck): string {
+  return `${encodeKeyPart(check.rule.name)}|${encodeKeyPart(check.subject)}`
 }
 
 effect function lockWindow(tx: Tx, key: string) {
