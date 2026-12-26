@@ -154,3 +154,18 @@ it.effect(`Serialize concurrent database graph mutations so neither update is lo
     assert.strictEqual(snap.revision, 2)
   })
 })
+
+it.effect(`Match graph identifiers across unicode normalization forms (spec/relationships/index.md, "Identity evidence is scoped by tenant and namespace before it can resolve a person")`, effect () => {
+  provide makeMemoryGraphStoreLayer() {
+    try addGraphEntity("owner", "caf\u00e9", "Caf\u00e9")
+    try addGraphEntity("owner", "grace", "Grace Hopper")
+    try addGraphRelationship({ edgeSpace: "owner", fromId: "cafe\u0301", toId: "grace", relation: "knows" })
+    try recordGraphIdentity({ tenant: "owner", entity: "cafe\u0301", identitySource: "email", identityValue: "caf\u00e9@example.com" })
+    const resolved = try resolveIdentity("owner", "email", "cafe\u0301@example.com")
+    const edges = try readRelationships("owner")
+    try Effect.try(() => {
+      assert.strictEqual(resolved, "caf\u00e9")
+      assert.deepStrictEqual(edges, [{ edgeSpace: "owner", fromId: "caf\u00e9", toId: "grace", relation: "knows" }])
+    })
+  }
+})
