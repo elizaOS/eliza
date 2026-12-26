@@ -1,0 +1,34 @@
+// spec/localInference/speechRoute.md, "Story: Hear a reply on the admitted speech route"
+import { assert, describe, it } from "@effect/vitest"
+import { InferenceEngine } from "../src/engine.vibe"
+import { speakLocally } from "../src/speech.vibe"
+
+function engineReturning(pcm: { sampleRate: number; samples: Float32Array }) {
+  return {
+    effect speechReady() { return { synthesis: true, transcription: true } },
+    effect synthesize(_text: string) { return pcm },
+  } as unknown as InferenceEngine.Shape
+}
+
+describe("Local speech synthesis result", () => {
+  it.effect("refuses an empty synthesis instead of returning a header-only WAV", () => effect {
+    provide InferenceEngine = engineReturning({ sampleRate: 24000, samples: new Float32Array(0) }) {
+      const reason = try map(Effect.flip(speakLocally("hello")), (failure) => failure._tag === "SpeechInputRefused" ? failure.reason : failure._tag)
+      assert.strictEqual(reason, "no-audio")
+    }
+  })
+
+  it.effect("refuses a synthesis whose sample rate cannot name a WAV header rate", () => effect {
+    provide InferenceEngine = engineReturning({ sampleRate: Number.NaN, samples: new Float32Array([0.5]) }) {
+      const reason = try map(Effect.flip(speakLocally("hello")), (failure) => failure._tag === "SpeechInputRefused" ? failure.reason : failure._tag)
+      assert.strictEqual(reason, "no-audio")
+    }
+  })
+
+  it.effect("still returns WAV bytes for a synthesis with samples", () => effect {
+    provide InferenceEngine = engineReturning({ sampleRate: 24000, samples: new Float32Array([0, 0.5, -0.5]) }) {
+      const wav = try speakLocally("hello")
+      assert.strictEqual(wav.byteLength, 50)
+    }
+  })
+})
