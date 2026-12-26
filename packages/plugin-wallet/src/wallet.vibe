@@ -593,6 +593,17 @@ effect function broadcastSubmitted(
   return { status: broadcast ? "submitted" : "unresolved", operationRef: signed.operationRef } satisfies WalletDecided
 }
 
+effect function recordTerms(journal: string, terms: OperationTerms) {
+  if (try reach(() => writeJournalRow(journal, terms.intentId, "terms", terms))) return
+  const existing = Option.getOrUndefined(Schema.decodeUnknownOption(OperationTerms)(try reach(() => readJournalRow(journal, terms.intentId, "terms"))))
+  if (existing === undefined || existing.intentId !== terms.intentId || existing.asset !== terms.asset ||
+    existing.atomicUnits !== terms.atomicUnits || existing.recipient !== terms.recipient ||
+    (existing.service ?? defaultService) !== (terms.service ?? defaultService) ||
+    startOfUtcDay(existing.reservedAt) !== startOfUtcDay(terms.reservedAt)) {
+    throw new WalletRefused({ reason: "This wallet operation was already recorded with different terms." })
+  }
+}
+
 function walletSpend(base: WalletCustody) {
   const { host, serving, planOf } = base
 
@@ -762,11 +773,11 @@ function walletOperations(
           const preflight = try reach(() => remote.preflight(intent, open.terms))
           if (!preflight.allowed) throw new WalletRefused({ reason: preflight.reason ?? "The remote signer preflight refused this operation." })
           try reach(() => openJournal(journal))
-          try reach(() => writeJournalRow(journal, intent.intentId, "terms", {
+          try recordTerms(journal, {
             intentId: intent.intentId, asset: open.terms.asset, symbol: open.net.nativeSymbol, decimals: open.net.nativeDecimals,
             atomicUnits: open.terms.atomicUnits, recipient: open.terms.recipient, maximumFee: open.quoted.maximumFee, reservedAt: now,
             ...(open.service === defaultService ? {} : { service: open.service }),
-          } satisfies OperationTerms))
+          } satisfies OperationTerms)
           const reservation = try allowed(operation.send({ type: "reserveWalletSigning", intentId: intent.intentId, commitment: intent.commitment, wallTime: try Clock.currentTimeMillis }), "This wallet review expired.")
           const ownershipSeal = try checked(() => keystore.sealOperation(intent), "The wallet operation could not be bound to its owner.")
           if (!(try reach(() => reserveWalletSigning(journal, reservation, ownershipSeal)))) {
@@ -926,11 +937,11 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
       const reservedAt = try Clock.currentTimeMillis
       const currentState = try serving()
       try ensureSpendFits(currentState, open.net, assetId(open.terms.facts.asset), transfer.atomicUnits, open.service, reservedAt)
-      try reach(() => writeJournalRow(journal, intent.intentId, "terms", {
+      try recordTerms(journal, {
         intentId: intent.intentId, asset: assetId(open.terms.facts.asset), symbol: open.terms.facts.symbol, decimals: open.terms.facts.decimals,
         atomicUnits: transfer.atomicUnits, recipient: transfer.recipient, maximumFee: open.quoted.maximumFee, reservedAt,
         ...(open.service === defaultService ? {} : { service: open.service }),
-      } satisfies OperationTerms))
+      } satisfies OperationTerms)
       const reservation = try allowed(operation.send({
         type: "reserveWalletSigning", intentId: intent.intentId, commitment: intent.commitment, wallTime: try Clock.currentTimeMillis,
       }), "This wallet review expired.")
