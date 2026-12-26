@@ -1,0 +1,88 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { inferSpeakerNameOrThrow as inferSpeakerName } from "../src/speaker-name-inference.vibe"
+
+it("detects unresolved name conflicts against lower-ranked candidates behind a weak intermediate candidate", () => {
+  // Sorted by weighted score = confidence * SOURCE_PRIORITY:
+  // 0: Alice (self_introduction, 0.85 * 0.90 = 0.765)
+  // 1: Bob   (voice_profile,     0.65 * 0.96 = 0.624) -> below 0.7 conflict floor
+  // 2: Carol (calendar_attendee, 0.88 * 0.70 = 0.616) -> >= 0.7 and stronger than Alice
+  const result = inferSpeakerName({
+    speakerId: "spk-1",
+    evidence: [
+      { source: "self_introduction", confidence: 0.85, name: "Alice" },
+      { source: "voice_profile", confidence: 0.65, name: "Bob" },
+      { source: "calendar_attendee", confidence: 0.88, name: "Carol" },
+    ],
+  })
+
+  assert.strictEqual(result.resolution, "needs_confirmation")
+  assert.strictEqual(result.requiresReview, true)
+  assert.isTrue(result.reasonCodes.includes("conflicting_name_evidence"))
+  assert.strictEqual(result.bindingPlan.action, "none")
+})
+
+it("flags unresolved conflict when an alternate candidate has confidence at least 0.18 higher than the score leader", () => {
+  // 0: Alice (self_introduction, 0.72 * 0.90 = 0.648)
+  // 1: Bob   (calendar_attendee, 0.92 * 0.70 = 0.644) -> confidence exceeds leader by 0.20
+  const result = inferSpeakerName({
+    speakerId: "spk-2",
+    minConfirmedConfidence: 0.7,
+    evidence: [
+      { source: "self_introduction", confidence: 0.72, name: "Alice" },
+      { source: "calendar_attendee", confidence: 0.92, name: "Bob" },
+    ],
+  })
+
+  assert.strictEqual(result.resolution, "needs_confirmation")
+  assert.isTrue(result.reasonCodes.includes("conflicting_name_evidence"))
+  assert.strictEqual(result.bindingPlan.action, "none")
+})
+
+it("still confirms when the chosen candidate leads every alternate by at least 0.18 confidence", () => {
+  const result = inferSpeakerName({
+    speakerId: "spk-3",
+    evidence: [
+      { source: "voice_profile", confidence: 0.95, name: "Alice" },
+      { source: "calendar_attendee", confidence: 0.72, name: "Bob" },
+    ],
+  })
+
+  assert.strictEqual(result.resolution, "confirmed")
+  assert.strictEqual(result.displayName, "Alice")
+  assert.isFalse(result.reasonCodes.includes("conflicting_name_evidence"))
+})
+
+it("ignores punctuation-only and whitespace-only platform_roster names in borrowed-device detection", () => {
+  const result = inferSpeakerName({
+    speakerId: "spk-4",
+    evidence: [
+      { source: "platform_roster", confidence: 0.8, name: " ... " },
+      { source: "self_introduction", confidence: 0.92, name: "Alice" },
+    ],
+  })
+
+  assert.strictEqual(result.resolution, "confirmed")
+  assert.strictEqual(result.displayName, "Alice")
+  assert.isFalse(result.reasonCodes.includes("borrowed_device_guardrail"))
+})
+
+it("deduplicates repeated entityId entries in existingEntities instead of requesting a self-merge", () => {
+  const result = inferSpeakerName({
+    speakerId: "spk-5",
+    evidence: [
+      { source: "voice_profile", confidence: 0.94, name: "Alice" },
+    ],
+    existingEntities: [
+      { entityId: "ent-1", displayName: "Alice" },
+      { entityId: "ent-1", displayName: "Alice." },
+    ],
+  })
+
+  assert.strictEqual(result.resolution, "confirmed")
+  assert.strictEqual(result.requiresReview, false)
+  assert.strictEqual(result.bindingPlan.action, "bind_existing_entity")
+  assert.strictEqual(result.bindingPlan.entityId, "ent-1")
+  assert.deepStrictEqual(result.bindingPlan.mergeEntityIds, [])
+  assert.isFalse(result.bindingPlan.reasonCodes.includes("duplicate_entity_merge_required"))
+})
