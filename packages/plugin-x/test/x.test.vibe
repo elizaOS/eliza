@@ -886,6 +886,7 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               handleXRoute(runtime, { method: "POST", path: "/api/x/oauth/start", body: {} }),
             )
             const realState = String(startedOauth.body.state ?? "")
+            const missingCodeCb = try postCallback({ state: realState })
             const validCb = try postCallback({ code: "real-code", state: realState })
             const replayCb = try postCallback({ code: "real-code", state: realState })
 
@@ -1013,6 +1014,7 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.strictEqual(c3, "cold-tok-1")
               assert.strictEqual(forgedCb.status, 400)
               assert.strictEqual(startedOauth.status, 200)
+              assert.strictEqual(missingCodeCb.status, 400)
               assert.strictEqual(validCb.status, 200)
               assert.strictEqual(replayCb.status, 400)
               assert.ok(ssrfProdErr instanceof Error)

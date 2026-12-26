@@ -114,8 +114,8 @@ export async function handleXRoute(
       const manager = getConnectorAccountManager(runtime)
       const code = asString(body.code)
       const receivedState = asString(body.state)
-      if (!receivedState) {
-        return { status: 400, body: { ok: false, code: "X_OAUTH_FLOW_INVALID", error: "Missing OAuth state." } }
+      if (!receivedState || !code) {
+        return { status: 400, body: { ok: false, code: "X_OAUTH_FLOW_INVALID", error: "Missing OAuth state or code." } }
       }
       const cacheKey = `twitter/oauth_flow/${receivedState}`
       const storedFlow = await runtime.getCache<{
@@ -131,7 +131,7 @@ export async function handleXRoute(
         readonly expiresAt: number
       }>(cacheKey)
       await runtime.deleteCache(cacheKey)
-      if (!storedFlow || storedFlow.state !== receivedState || storedFlow.expiresAt < Date.now()) {
+      if (!storedFlow || storedFlow.provider !== "x" || storedFlow.status !== "pending" || storedFlow.state !== receivedState || !Number.isFinite(storedFlow.expiresAt) || storedFlow.expiresAt < Date.now()) {
         return {
           status: 400,
           body: { ok: false, code: "X_OAUTH_FLOW_INVALID", error: "Unknown or expired OAuth flow." },
@@ -142,7 +142,7 @@ export async function handleXRoute(
           provider: "x",
           code,
           query: {
-            ...(code ? { code } : {}),
+            code,
             state: receivedState,
           },
           flow: storedFlow,
