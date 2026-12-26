@@ -1,0 +1,31 @@
+// spec/webSearch/edge.md, "Public article fetch validates canonical public URLs and batch bounds before dispatch"
+import { describe, expect, it, vi } from "@effect/vitest"
+import { fetchKeylessWebTransport } from "../src/index.vibe"
+
+describe("keyless article fetch batch identity", () => {
+  it("refuses one article named twice in a batch before dispatch", async () => {
+    const fetchImpl = vi.fn(async () =>
+      Response.json({
+        jsonrpc: "2.0",
+        id: 1,
+        result: { content: [{ type: "text", text: "ok" }] },
+      }),
+    )
+    for (const urls of [
+      ["https://publisher.example/a#one", "https://publisher.example/a#two"],
+      ["https://publisher.example./a", "https://publisher.example/a"],
+      ["https://publisher.example/%61", "https://publisher.example/a"],
+    ]) {
+      await expect(fetchKeylessWebTransport(urls, { fetchImpl })).rejects.toThrow(
+        "One or two distinct public article URLs are required",
+      )
+    }
+    expect(fetchImpl).not.toHaveBeenCalled()
+    const fetched = await fetchKeylessWebTransport(
+      ["https://publisher.example/a", "https://publisher.example/b"],
+      { fetchImpl },
+    )
+    expect(fetched?.text).toBe("ok")
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+})
