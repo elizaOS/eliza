@@ -54,13 +54,13 @@ const BLOCKED_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype", "$
 const BLOCKED_FLAGS_BY_COMMAND: Readonly<Record<string, ReadonlySet<string>>> = Object.fromEntries(
   (
     [
-      ["node", "-e --eval -p --print -r --require --import --loader --experimental-loader --inspect --inspect-brk"],
-      ["bun", "-e --eval -p --print -r --preload --inspect --inspect-brk"],
+      ["node", "-e --eval -p --print -r --require --import --loader --experimental-loader --inspect --inspect-brk --inspect-wait"],
+      ["bun", "-e --eval -p --print -r --preload --require --import --inspect --inspect-brk --inspect-wait"],
       ["python", "-c --command"],
       ["python3", "-c --command"],
       ["npx", "-c --call --shell"],
       ["uvx", "-c --call --shell"],
-      ["deno", "-A --allow-all"],
+      ["deno", "-A --allow-all --inspect --inspect-wait --inspect-brk"],
     ] as const
   ).map(([cmd, flagList]) => [cmd, new Set<string>(flagList.split(" "))]),
 )
@@ -112,6 +112,15 @@ export function validateStdioArgs(command: string, args: readonly string[]): str
   if (blockedFlags !== undefined) {
     const matched = findBlockedFlag(args, blockedFlags)
     if (matched !== undefined) return `stdio argument flag "${matched}" is blocked for "${normalized}"`
+  }
+  if (normalized === "bun") {
+    for (const arg of args) {
+      const trimmed = arg.trim()
+      if (trimmed === "run") continue
+      if (trimmed === "--" || !trimmed.startsWith("-")) break
+      const cluster = /^-[bi]+([epr])/.exec(trimmed)
+      if (cluster !== null) return `stdio argument flag "-${cluster[1]}" is blocked for "bun"`
+    }
   }
   const blockedPositional = BLOCKED_FIRST_POSITIONAL_BY_COMMAND[normalized]
   if (blockedPositional !== undefined) {
