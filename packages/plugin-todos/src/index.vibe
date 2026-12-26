@@ -112,8 +112,10 @@ export function makeMemoryTodoStoreLayer(seed: Readonly<Record<string, Todos>> =
 export type TodoCacheAdapter = Pick<IDatabaseAdapter, "getCaches" | "setCaches">
 
 export function makeDatabaseTodoStore(adapter: TodoCacheAdapter, keyPrefix = "eliza:todos:"): TodoStore.Shape {
+  const keyFor = (ownerId: string): string =>
+    `${keyPrefix}${encodeURIComponent(ownerId).replace(/[!'()*]/gu, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`)}`
   const load = effect (ownerId: string): Todos!TodoStoreUnavailable => {
-    const key = `${keyPrefix}${ownerId}`
+    const key = keyFor(ownerId)
     const map = try tryPromise({
       try: () => adapter.getCaches<unknown>([key]),
       catch: () => new TodoStoreUnavailable({ reason: "Failed to read todos from database cache" }),
@@ -141,7 +143,7 @@ export function makeDatabaseTodoStore(adapter: TodoCacheAdapter, keyPrefix = "el
         throw new TodoMutationRejected({ ownerId, reason: `Todo mutation refused: ${event.type}` })
       }
       try tryPromise({
-        try: () => adapter.setCaches([{ key: `${keyPrefix}${ownerId}`, value: next }]),
+        try: () => adapter.setCaches([{ key: keyFor(ownerId), value: next }]),
         catch: () => new TodoStoreUnavailable({ reason: "Failed to persist todos to database cache" }),
       })
       return next

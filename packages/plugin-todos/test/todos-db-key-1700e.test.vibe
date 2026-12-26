@@ -1,0 +1,36 @@
+// spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"
+import { assert, it } from "@effect/vitest"
+import {
+  createTodoItem,
+  listTodos,
+  makeDatabaseTodoStoreLayer,
+  type TodoCacheAdapter,
+} from "../src/index.vibe"
+
+it.effect(`Keep database to-do keys apart however a prefix and owner id split (spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status")`, effect () => {
+  const storeMap = new Map<string, unknown>()
+  const adapter: TodoCacheAdapter = {
+    async getCaches<T>(keys: string[]) {
+      return keys.reduce((acc, k) => {
+        if (storeMap.has(k)) acc.set(k, storeMap.get(k) as T)
+        return acc
+      }, new Map<string, T>())
+    },
+    async setCaches<T>(entries: Array<{ key: string; value: T }>) {
+      for (const item of entries) storeMap.set(item.key, item.value)
+      return true
+    },
+  }
+
+  provide makeDatabaseTodoStoreLayer(adapter) {
+    try createTodoItem("x:y", "k1", "Owner XY task")
+  }
+
+  provide makeDatabaseTodoStoreLayer(adapter, "eliza:todos:x:") {
+    const rows = try listTodos("y", { tag: "EveryTodo" })
+    try Effect.try(() => {
+      assert.strictEqual(rows.length, 0)
+      assert.deepStrictEqual([...storeMap.keys()], ["eliza:todos:x%3Ay"])
+    })
+  }
+})
