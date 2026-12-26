@@ -79,7 +79,8 @@ export effect function savedPlaces(key: string) {
     return items
   }
 
-  effect function save(input: SavedPlaceInput): SavedPlace!MapsFailure {
+  effect function save(requested: SavedPlaceInput): SavedPlace!MapsFailure {
+    const input = structuredClone(requested)
     const identity = input.providerId === undefined && input.providerPlaceId === undefined
       || Schema.is(Identity)({ providerId: input.providerId, providerPlaceId: input.providerPlaceId })
     if (!boundedText(input.label, 300) || !identity) {
