@@ -1,0 +1,30 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import {
+  buildAgentPeerSessionKey,
+  buildGroupHistoryKey,
+  parseAgentSessionKey,
+} from "../src/utils/session-key.vibe"
+
+it("keeps a peer id with colons inside its own session-key segment", () => {
+  assert.strictEqual(
+    buildAgentPeerSessionKey({ agentId: "main", channel: "matrix", peerKind: "group", peerId: "!room:matrix.org" }),
+    "agent:main:matrix:group:!room%3amatrix.org",
+  )
+  const dm = buildAgentPeerSessionKey({ agentId: "main", channel: "matrix", peerKind: "dm", dmScope: "per-peer", peerId: "x:thread:99" })
+  assert.strictEqual(dm, "agent:main:dm:x%3athread%3a99")
+  assert.isUndefined(parseAgentSessionKey(dm)?.threadId)
+  assert.isUndefined(parseAgentSessionKey(dm)?.parentKey)
+  assert.notStrictEqual(
+    dm,
+    buildAgentPeerSessionKey({ agentId: "main", channel: "matrix", peerKind: "dm", dmScope: "per-peer", peerId: "x%3athread%3a99" }),
+  )
+  assert.strictEqual(
+    buildAgentPeerSessionKey({ agentId: "main", channel: "discord", peerKind: "channel", peerId: "42" }),
+    "agent:main:discord:channel:42",
+  )
+  assert.strictEqual(
+    buildGroupHistoryKey({ channel: "matrix", peerKind: "group", peerId: "!room:matrix.org" }),
+    "matrix:default:group:!room%3amatrix.org",
+  )
+})
