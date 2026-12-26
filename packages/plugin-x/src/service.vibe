@@ -1034,6 +1034,9 @@ export class XService extends Service {
       readonly targetId: string
     },
   ): Promise<{ readonly ok: boolean; readonly dryRun?: boolean; readonly alreadyEngaged?: boolean; readonly reason?: string }> {
+    if (params.targetId.trim().length === 0) {
+      return { ok: false, reason: "targetId is required" }
+    }
     const handle = await this.getAccountHandle(accountId)
     const writeKind =
       params.verb === "like" || params.verb === "unlike"

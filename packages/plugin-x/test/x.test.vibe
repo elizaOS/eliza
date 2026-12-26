@@ -1134,4 +1134,36 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
       },
     )
   })
+
+  it.live('Engagement with a blank target is refused before any provider call (spec/x/engagement.md, "Story: Guard timeline and mention pagination against repeated cursors and engage each tweet at most once")', () =>
+    effect {
+      let providerCalls = 0
+      const server = try promise(() =>
+        startLoopbackXServer((req: RecordedXRequest) => {
+          providerCalls += 1
+          if (req.path === "/2/users/me") {
+            return { body: { data: { id: "500", username: "agent_x", name: "Agent X" } } }
+          }
+          return { body: { data: { liked: true } } }
+        }),
+      )
+      try ensuring(
+        effect {
+          const { runtime } = makeRuntime({
+            TWITTER_AUTH_MODE: "env", TWITTER_API_KEY: "k", TWITTER_API_SECRET_KEY: "s",
+            TWITTER_ACCESS_TOKEN: "t", TWITTER_ACCESS_TOKEN_SECRET: "ts",
+            TWITTER_ENABLE_ACTIONS: "true", TWITTER_API_BASE_URL: server.baseUrl,
+          })
+          const service = new XService(runtime, { allowLoopback: true })
+          const refused = try promise(() => service.engageTweetForAccount(undefined, { verb: "like", targetId: "  " }))
+          try Effect.try(() => {
+            assert.strictEqual(refused.ok, false)
+            assert.strictEqual(refused.reason, "targetId is required")
+            assert.strictEqual(providerCalls, 0)
+          })
+        },
+        promise(() => server.close()),
+      )
+    },
+  )
 })
