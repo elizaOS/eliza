@@ -1,0 +1,13 @@
+// spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
+import { assert, it } from "@effect/vitest"
+import { SlackUploadedFileWire } from "../src/wire.schema.vibe"
+
+it("no Slack upload is reported landed under a blank file or channel identity", () => {
+  const uploaded = { ok: true, fileId: "F1", fileName: "note.txt", mimeType: "text/plain", size: 4, channelId: "C1" }
+  const decode = Schema.decodeUnknownOption(SlackUploadedFileWire)
+  assert.isTrue(Option.isNone(decode({ ...uploaded, fileId: "" })))
+  assert.isTrue(Option.isNone(decode({ ...uploaded, fileName: "   " })))
+  assert.isTrue(Option.isNone(decode({ ...uploaded, mimeType: "" })))
+  assert.isTrue(Option.isNone(decode({ ...uploaded, channelId: "\t" })))
+  assert.isTrue(Option.isSome(decode(uploaded)))
+})
