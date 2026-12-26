@@ -1,0 +1,20 @@
+// spec/os/android/files/storage.md, "A row answers copied, moved or trashed only for an admitted row whose own write was acknowledged"
+import { assert, it } from "@effect/vitest"
+import { filesClient } from "../../src/bridges/files.vibe"
+import type { ElizaFilesPlugin } from "../../src/bridges/definitions/files.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no trashed file is listed under a blank id, name or origin", () => effect {
+  let reply: unknown
+  const files = filesClient({ storageTrashList: async () => reply } as unknown as ElizaFilesPlugin)
+  const item = { id: "t-1", name: "a.txt", origin: "/docs/a.txt", directory: false, mimeType: "text/plain", size: 10, deletedAt: 1 }
+  for (const bad of [{ ...item, id: "" }, { ...item, id: "   " }, { ...item, name: "" }, { ...item, name: "  " }, { ...item, origin: "" }, { ...item, origin: "   " }]) {
+    reply = { status: "ready", items: [bad] }
+    assert.strictEqual(try promise(() => failureOf(files.storageTrashList({}))), "MalformedReply")
+  }
+  reply = { status: "ready", items: [item, { id: "t-2", name: "gone.txt", unreadable: true }] }
+  assert.strictEqual((try promise(() => files.storageTrashList({}))).items?.[0]?.id, "t-1")
+  reply = { status: "ready", items: [] }
+  assert.strictEqual((try promise(() => files.storageTrashList({}))).status, "ready")
+})
