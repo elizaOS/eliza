@@ -1,0 +1,144 @@
+// spec/os/android/phone.md, "Story: Hand an approved number to my phone"; spec/os/android/phone.md, "Story: Read my recent calls"; spec/os/android/phone.md, "Story: See my SIM lines without guesses"; spec/os/android/voicemail.md, "Story: See my voicemail only when my carrier offers it"
+import { androidJournal } from "../support/bridge-helpers.ts"
+import { assert, it } from "@effect/vitest"
+import {
+  phoneClient, readPhoneReplyWords, readPhoneWord,
+} from "../../src/bridges/phone.vibe"
+
+module android {
+  import type { PhoneNativePlugin } from "../../src/bridges/definitions/phone.ts"
+
+  const unimplemented = () => Promise.reject(Object.assign(new Error("Not implemented"), { code: "UNIMPLEMENTED" }))
+
+  /** @throws {never} */
+  export function respelled(): PhoneNativePlugin {
+    return {
+      imageCapability: unimplemented,
+      status: async () => ({
+        version: 2,
+        voiceCapable: true,
+        smsCapable: true,
+        permissions: { contacts: "granted", phoneState: "granted", sms: "denied", sendSms: "denied", callLog: "granted" },
+        sendMode: "handoff",
+        mmsSend: false,
+        roles: { dialer: { available: true, held: true, eligible: true }, sms: { available: true, held: false, eligible: true } },
+        defaultDialer: "com.android.dialer",
+        defaultSms: null,
+        subscriptions: null,
+        defaultSmsSubscriptionId: null,
+      }),
+      requestAccess: unimplemented,
+      requestRole: unimplemented,
+      listRecentCalls: async () => ({
+        calls: [{ id: "5", number: "+15550100105", cachedName: "FAILED", date: 5000, durationSeconds: 30, type: "answered-externally", isNew: false }],
+      }),
+      dial: async () => ({ status: "Handed Off", target: "DIALER", handler: "FAILED", message: "READY" }),
+      placeCall: async () => ({ status: "Emergency Handoff", message: "BUSY" }),
+      phoneInfo: async () => ({
+        access: { phoneState: true, phoneNumbers: false, deviceIdentifiers: false },
+        lines: [{ subscriptionId: 1, slot: 0, displayName: "READY", carrierName: "Carrier", number: null, countryIso: "us", networkType: "WIFI CALLING", roaming: false, signalLevel: 3, embedded: false, iccid: null, imei: null }],
+      }),
+      voicemailStatus: unimplemented,
+      listVoicemail: unimplemented,
+      fetchVoicemailAudio: unimplemented,
+      voicemailAudio: unimplemented,
+      voicemailPcm: unimplemented,
+      markVoicemailHeard: unimplemented,
+      deleteVoicemail: unimplemented,
+      observeVoicemail: unimplemented,
+      addListener: unimplemented,
+    }
+  }
+}
+import { respelled } from android
+
+it.live('One reader for the words a phone bridge reply carries (spec/os/android/phone.md, "Story: Read my recent calls")', () => effect {
+  for (const [written, word] of [
+    ["INCOMING", "incoming"],
+    ["Outgoing", "outgoing"],
+    ["MISSED", "missed"],
+    [" VoiceMail ", "voicemail"],
+    ["REJECTED", "rejected"],
+    ["Blocked", "blocked"],
+    ["answered-externally", "answered_externally"],
+    ["answeredExternally", "answered_externally"],
+    ["ANSWERED EXTERNALLY", "answered_externally"],
+    ["Unknown", "unknown"],
+    ["handed_off", "handed-off"],
+    ["handedOff", "handed-off"],
+    ["Handed Off", "handed-off"],
+    ["UNAVAILABLE", "unavailable"],
+    ["Cancelled", "cancelled"],
+    ["FAILED", "failed"],
+    ["DIALER", "dialer"],
+    ["Placed", "placed"],
+    ["emergency_handoff", "emergency-handoff"],
+    ["emergencyHandoff", "emergency-handoff"],
+    ["BUSY", "busy"],
+    ["None", "none"],
+    ["2G", "2g"],
+    [" 3G ", "3g"],
+    ["4G", "4g"],
+    ["5G", "5g"],
+    ["wifi_calling", "wifi-calling"],
+    ["wifiCalling", "wifi-calling"],
+    ["WIFI CALLING", "wifi-calling"],
+    ["READY", "ready"],
+    ["Unconfigured", "unconfigured"],
+    ["UNSUPPORTED", "unsupported"],
+    ["Fetching", "fetching"],
+    ["MARKED", "marked"],
+    ["Unconfirmed", "unconfirmed"],
+    ["not_found", "not-found"],
+    ["notFound", "not-found"],
+    ["QUEUED", "queued"],
+    ["Stale", "stale"],
+  ] as const) {
+    assert.strictEqual(readPhoneWord(written), word, written)
+  }
+  for (const word of ["incoming", "outgoing", "missed", "voicemail", "rejected", "blocked", "answered_externally", "unknown", "handed-off", "unavailable", "cancelled", "failed", "dialer", "placed", "emergency-handoff", "busy", "none", "2g", "3g", "4g", "5g", "wifi-calling", "ready", "unconfigured", "unsupported", "fetching", "marked", "unconfirmed", "not-found", "queued", "stale", "granted", "sms", "done", ""]) {
+    assert.strictEqual(readPhoneWord(word), word, word)
+  }
+  assert.strictEqual(readPhoneWord(undefined), "")
+  assert.strictEqual(readPhoneWord(503), "")
+  assert.strictEqual(readPhoneWord(null), "")
+
+  assert.deepStrictEqual(
+    readPhoneReplyWords({
+      calls: [{ id: "5", number: "+15550100105", cachedName: "FAILED", type: "answered-externally" }],
+      status: "Handed Off",
+      target: "DIALER",
+      handler: "READY",
+      message: "BUSY",
+      lines: [{ displayName: "READY", carrierName: "FAILED", countryIso: "us", networkType: "5G", iccid: null }],
+      state: "Unconfigured",
+      deletion: { id: "staged-1", kind: "voicemail", target: { id: "11", title: "QUEUED" } },
+      mimeType: "audio/wav",
+      data: "FAILED",
+      carrierTranscript: "READY",
+    }),
+    {
+      calls: [{ id: "5", number: "+15550100105", cachedName: "FAILED", type: "answered_externally" }],
+      status: "handed-off",
+      target: "dialer",
+      handler: "READY",
+      message: "BUSY",
+      lines: [{ displayName: "READY", carrierName: "FAILED", countryIso: "us", networkType: "5g", iccid: null }],
+      state: "unconfigured",
+      deletion: { id: "staged-1", kind: "voicemail", target: { id: "11", title: "QUEUED" } },
+      mimeType: "audio/wav",
+      data: "FAILED",
+      carrierTranscript: "READY",
+    },
+  )
+
+  const client = phoneClient(respelled(), androidJournal({ staged: [] }))
+  const page = try promise(() => client.recentCalls())
+  const dialed = try promise(() => client.dial("+15550100105"))
+  const placed = try promise(() => client.placeCall("+15550100105"))
+  const info = try promise(() => client.phoneInfo())
+  assert.deepStrictEqual(
+    [page.calls[0]?.type, page.calls[0]?.cachedName, dialed.dialStatus, dialed.handler, placed.placeStatus, info.lines[0]?.networkType, info.lines[0]?.displayName],
+    ["answered_externally", "FAILED", "DialHandedOff", "FAILED", "CallEmergencyHandoff", "wifi-calling", "READY"],
+  )
+})

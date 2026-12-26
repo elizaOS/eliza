@@ -65,8 +65,10 @@ import {
   type VoicemailPcm,
   type VoicemailWriteStatus,
 } from "./definitions/phone.ts"
+import { readPhoneReplyWords } from "./phone-words.vibe"
 
 export type * from "./definitions/phone.ts"
+export * from "./phone-words.vibe"
 
 module capacitor {
   import { registerPlugin } from "@capacitor/core"
@@ -176,7 +178,7 @@ const Staged = Schema.Union([
 ])
 
 effect function parsed<A>(method: string, shape: Schema.Decoder<A>, raw: unknown): A!MalformedReply {
-  return try mapError(Schema.decodeUnknownEffect(shape, strict)(raw), (refusal) => new MalformedReply({ plugin: PLUGIN, method, issue: refusal.message }))
+  return try mapError(Schema.decodeUnknownEffect(shape, strict)(readPhoneReplyWords(raw)), (refusal) => new MalformedReply({ plugin: PLUGIN, method, issue: refusal.message }))
 }
 
 effect function reply<A>(method: string, shape: Schema.Decoder<A>, call: () => Promise<unknown>) {

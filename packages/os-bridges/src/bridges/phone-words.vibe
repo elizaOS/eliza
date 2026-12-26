@@ -1,0 +1,64 @@
+// spec/os/android/phone.md, "Story: Hand an approved number to my phone"; spec/os/android/phone.md, "Story: Read my recent calls"; spec/os/android/phone.md, "Story: See my SIM lines without guesses"; spec/os/android/voicemail.md, "Story: See my voicemail only when my carrier offers it"; spec/os/android/voicemail.md, "Story: Change a voicemail only as the provider confirms it"
+
+const phoneWords: ReadonlyMap<string, string> = new Map([
+  ["incoming", "incoming"],
+  ["outgoing", "outgoing"],
+  ["missed", "missed"],
+  ["voicemail", "voicemail"],
+  ["rejected", "rejected"],
+  ["blocked", "blocked"],
+  ["answered_externally", "answered_externally"],
+  ["unknown", "unknown"],
+  ["handed_off", "handed-off"],
+  ["unavailable", "unavailable"],
+  ["cancelled", "cancelled"],
+  ["failed", "failed"],
+  ["dialer", "dialer"],
+  ["placed", "placed"],
+  ["emergency_handoff", "emergency-handoff"],
+  ["busy", "busy"],
+  ["none", "none"],
+  ["2g", "2g"],
+  ["3g", "3g"],
+  ["4g", "4g"],
+  ["5g", "5g"],
+  ["wifi_calling", "wifi-calling"],
+  ["ready", "ready"],
+  ["unconfigured", "unconfigured"],
+  ["unsupported", "unsupported"],
+  ["fetching", "fetching"],
+  ["marked", "marked"],
+  ["unconfirmed", "unconfirmed"],
+  ["not_found", "not-found"],
+  ["queued", "queued"],
+  ["stale", "stale"],
+])
+
+const phoneWordKeys: ReadonlySet<string> = new Set([
+  "type", "status", "target", "networkType", "state",
+])
+
+export function readPhoneWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return phoneWords.get(folded) ?? trimmed
+}
+
+export function readPhoneReplyWords(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => readPhoneReplyWords(item))
+  if (typeof value !== "object" || value === null) return value
+  const reply: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(value)) {
+    reply[key] = phoneWordKeys.has(key) && typeof item === "string"
+      ? readPhoneWord(item)
+      : readPhoneReplyWords(item)
+  }
+  return reply
+}
