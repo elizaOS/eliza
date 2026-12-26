@@ -206,6 +206,7 @@ export function managedGmailClient(transport: ManagedGmailTransport) {
       const offset = cursor?.offset ?? 0
       if (value.threadId !== threadId || value.messages.length > 25 || !Number.isSafeInteger(value.total) || value.offset !== offset ||
         value.total < offset + value.messages.length || value.total > 2000 ||
+        (value.messages.length === 0 && offset < value.total) ||
         value.nextOffset !== (offset + value.messages.length < value.total ? offset + value.messages.length : null) ||
         (cursor !== undefined && cursor.historyId !== value.historyId) || !revision.test(value.historyId)) throw invalid()
       const messages: GmailReadResult[] = []
