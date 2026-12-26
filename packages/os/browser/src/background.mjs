@@ -2,7 +2,10 @@
 
 import { createCommandHandler } from "./command-handler.mjs";
 import { createEffectWatch } from "./effect-watch.mjs";
-import { NativeConnection } from "./native-connection.mjs";
+import {
+  NativeConnection,
+  resolveStoredProfileId,
+} from "./native-connection.mjs";
 import { nativeHost } from "./runtime-config.mjs";
 
 // Registered at the worker's top level, so every request wakes it.
@@ -40,11 +43,9 @@ const connection = new NativeConnection({
   nativeHost,
   hello: async () => {
     const stored = await chrome.storage.local.get("profileId");
-    const profileId =
-      typeof stored.profileId === "string"
-        ? stored.profileId
-        : crypto.randomUUID();
-    if (!stored.profileId) await chrome.storage.local.set({ profileId });
+    const profileId = resolveStoredProfileId(stored.profileId);
+    if (stored.profileId !== profileId)
+      await chrome.storage.local.set({ profileId });
     return {
       type: "hello",
       protocol: 2,
