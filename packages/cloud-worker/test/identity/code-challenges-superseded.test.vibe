@@ -1,0 +1,46 @@
+// spec/cloud/identity/codeChallenges.md, "Story: Sign in with a code sent to my email or phone"; spec/cloud/identity/codeChallenges.md, "Story: Stop guessing at my code"
+import { assert, it } from "@effect/vitest"
+import { s256, secretText } from "../../src/shared/credential-crypto.vibe"
+import { check, formatRefusal as refusal, testCloud, type TestCloud } from "../support/cloud.vibe"
+import { latestCode } from "../support/inbox.ts"
+
+const clientId = "app.test"
+const email = { email: "superseded@example.com" }
+
+function pkce() {
+  const verifier = secretText("", 32, "base64url")
+  return { verifier, challenge: s256(verifier) }
+}
+
+effect function send(cloud: TestCloud, codeChallenge: string) {
+  return try cloud.call("/api/v1/auth/email/code/send", { json: { ...email, clientId, codeChallenge, codeChallengeMethod: "S256" } })
+}
+
+effect function verify(cloud: TestCloud, code: string, codeVerifier: string) {
+  return try cloud.call("/api/v1/auth/email/code/verify", { json: { ...email, code, clientId, codeVerifier } })
+}
+
+it.live("a superseded code spends attempts on the open challenge until it locks (spec/cloud/identity/codeChallenges.md, \"Story: Stop guessing at my code\")", () => scoped(effect {
+  const cloud = try testCloud()
+  const first = pkce()
+  try send(cloud, first.challenge)
+  const firstCode = try latestCode(cloud, email.email)
+  let current = pkce()
+  try send(cloud, current.challenge)
+  let currentCode = try latestCode(cloud, email.email)
+  for (let attempt = 0; currentCode === firstCode && attempt < 3; attempt += 1) {
+    current = pkce()
+    try send(cloud, current.challenge)
+    currentCode = try latestCode(cloud, email.email)
+  }
+  const superseded: string[] = []
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    superseded.push(refusal(try verify(cloud, firstCode, current.verifier)))
+  }
+  try cloud.store.transaction((tx) => tx.query("DELETE FROM rate_windows WHERE key LIKE 'codeVerifyPerDestination|%'"))
+  const rightButLocked = try verify(cloud, currentCode, current.verifier)
+  try check(() => assert.deepStrictEqual(
+    { first: superseded[0], locked: refusal(rightButLocked) },
+    { first: "401 credential_proof_invalid", locked: "403 access_denied challenge_locked" },
+  ))
+}))
