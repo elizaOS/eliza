@@ -274,6 +274,17 @@ describe('Name and track an observed subject with current evidence (spec/vision/
       assert.strictEqual(selected.label, "Alice")
       assert.strictEqual(service.getTrackedSubject("person-1")?.label, "Alice")
 
+      Reflect.set(named, "label", "Mallory")
+      Reflect.set(selected, "label", "Mallory")
+      assert.strictEqual(service.getNamedSubject("person-1")?.label, "Alice")
+      assert.strictEqual(service.getTrackedSubject("person-1")?.label, "Alice")
+      const handedOutNamed = service.getNamedSubject("person-1")
+      const handedOutTracked = service.getTrackedSubject("person-1")
+      if (handedOutNamed) Reflect.set(handedOutNamed, "label", "Mallory")
+      if (handedOutTracked) Reflect.set(handedOutTracked, "label", "Mallory")
+      assert.strictEqual(service.getNamedSubject("person-1")?.label, "Alice")
+      assert.strictEqual(service.getTrackedSubject("person-1")?.label, "Alice")
+
       await service.invalidateSurface({ mode: "VisionOff" })
       const staleName = await service.nameSubject(subject, "Bob", true).catch((err: unknown) => err)
       assert.ok(staleName instanceof VisionRefused)
