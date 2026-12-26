@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedApprovalStampMs } from "../src/approvals/queue.vibe"
+
+it("NaN approval clock falls back to the finite side", () => {
+  assert.strictEqual(boundedApprovalStampMs(Number.NaN, 123), 123)
+  assert.strictEqual(boundedApprovalStampMs(456, Number.NaN), 456)
+  assert.strictEqual(boundedApprovalStampMs(Number.NaN, Number.NaN), 0)
+  assert.strictEqual(boundedApprovalStampMs(100, 200), 200)
+  assert.strictEqual(boundedApprovalStampMs(undefined, 123), 123)
+})
