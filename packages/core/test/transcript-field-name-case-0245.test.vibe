@@ -1,0 +1,19 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import {
+  extractReplyTextFromTranscript,
+  looksLikeRawFieldTranscript,
+  parseFieldTranscript,
+} from "../src/runtime/response-field-transcript.vibe"
+
+it("reads a response field transcript however its field names are cased", () => {
+  const text = "ShouldRespond: RESPOND\nReplyText: hello"
+  assert.strictEqual(looksLikeRawFieldTranscript(text), true)
+  assert.strictEqual(extractReplyTextFromTranscript(text), "hello")
+  assert.strictEqual(parseFieldTranscript(text)?.fields.shouldRespond, "RESPOND")
+  assert.strictEqual(
+    extractReplyTextFromTranscript("shouldRespond: RESPOND\nreplyText: hello"),
+    "hello",
+  )
+  assert.strictEqual(extractReplyTextFromTranscript("Notes: hello"), null)
+})
