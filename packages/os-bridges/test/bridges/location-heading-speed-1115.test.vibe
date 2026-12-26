@@ -1,0 +1,32 @@
+// spec/os/android/system.md, "A location fix needs a grant at the time of the read, and a cached fix is never older than asked"
+import { assert, it } from "@effect/vitest"
+import { locationClient } from "../../src/bridges/location.vibe"
+import type { LocationPlugin, LocationResult } from "../../src/bridges/definitions/location.ts"
+
+it.live("no location fix is read heading or moving outside possible readings", () => effect {
+  let heard: ((raw: unknown) => void) | undefined
+  const plugin = {
+    addListener: async (_event: string, listener: (raw: unknown) => void) => {
+      heard = listener
+      return { remove: async () => undefined }
+    },
+  } as unknown as LocationPlugin
+  const seen: LocationResult[] = []
+  try promise(() => locationClient(plugin).onLocation((fix) => seen.push(fix)))
+  const coords = { latitude: 1, longitude: 2, accuracy: 5, timestamp: 1_700_000_000_000 }
+
+  for (const bad of [
+    { ...coords, heading: -1 },
+    { ...coords, heading: 360 },
+    { ...coords, speed: -0.5 },
+    { ...coords, altitudeAccuracy: -1 },
+    { ...coords, timestamp: -1 },
+    { ...coords, timestamp: 1_700_000_000_000.5 },
+  ]) {
+    heard?.({ coords: bad, cached: false })
+  }
+  assert.deepStrictEqual(seen, [])
+  heard?.({ coords: { ...coords, heading: 359.5, speed: 0, altitudeAccuracy: 3 }, cached: false })
+  assert.strictEqual(seen.length, 1)
+  assert.strictEqual(seen[0]?.coords.heading, 359.5)
+})
