@@ -1,0 +1,36 @@
+// spec/core/security.md, "Story: Trust only a request from this machine"
+import { assert, it } from "@effect/vitest"
+import {
+  isLoopbackBindHost,
+  isWildcardBindHost,
+  stripOptionalHostPort,
+} from "../src/security/bind-host.vibe"
+
+it('bind-host rejects URLs with empty userinfo, query, or fragment delimiters (spec/core/security.md, "Story: Trust only a request from this machine")', () => {
+  assert.deepStrictEqual(
+    [
+      isLoopbackBindHost("http://@127.0.0.1"),
+      isLoopbackBindHost("http://:@localhost:3000"),
+      isLoopbackBindHost("http://127.0.0.1?"),
+      isLoopbackBindHost("http://127.0.0.1#"),
+      isLoopbackBindHost("https://[::1]:443/?#"),
+      isWildcardBindHost("http://@0.0.0.0:8080"),
+      isWildcardBindHost("http://0.0.0.0?"),
+      isWildcardBindHost("http://0.0.0.0#"),
+    ],
+    [false, false, false, false, false, false, false, false],
+  )
+
+  assert.strictEqual(stripOptionalHostPort("http://@127.0.0.1"), "http://@127.0.0.1")
+  assert.strictEqual(stripOptionalHostPort("http://127.0.0.1?"), "http://127.0.0.1?")
+  assert.strictEqual(stripOptionalHostPort("http://127.0.0.1#"), "http://127.0.0.1#")
+
+  assert.deepStrictEqual(
+    [
+      isLoopbackBindHost("http://127.0.0.1:3000"),
+      isLoopbackBindHost("https://[::1]:443/"),
+      isWildcardBindHost("http://0.0.0.0:8080/"),
+    ],
+    [true, true, true],
+  )
+})
