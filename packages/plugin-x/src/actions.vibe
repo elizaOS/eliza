@@ -80,11 +80,56 @@ export function modelClassForXOp(op: XOp): ActionModelClass {
   return xOpModelClass(toSpecOp(op)) === "XTextSmall" ? "TEXT_SMALL" : "TEXT_LARGE"
 }
 
+const xOpAliases: Readonly<Record<string, XOp>> = {
+  post: "post", tweet: "post", publish: "post", createpost: "post", newpost: "post", thread: "post",
+  reply: "reply", replyto: "reply",
+  quote: "quote", quotepost: "quote", quotetweet: "quote",
+  dm: "dm", directmessage: "dm", senddm: "dm", senddirectmessage: "dm",
+  engage: "engage", like: "engage", unlike: "engage", repost: "engage", retweet: "engage",
+  unrepost: "engage", delete: "engage", follow: "engage",
+  read: "read", timeline: "read", feed: "read", mentions: "read", mention: "read",
+  search: "read", profile: "read", dms: "read",
+  status: "status", accountstatus: "status", checkstatus: "status", account: "status",
+}
+
+function foldXWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  return value.normalize("NFKC").replace(/[\u200b-\u200d\ufeff]/g, "")
+    .trim().toLowerCase().replace(/[-_\s'.]+/g, "")
+}
+
+export function readXOp(value: unknown): XOp | undefined {
+  const folded = foldXWord(value)
+  return folded !== undefined && Object.hasOwn(xOpAliases, folded) ? xOpAliases[folded] : undefined
+}
+
+const xReadKindAliases: Readonly<Record<string, XReadKind>> = {
+  timeline: "timeline", feed: "timeline",
+  mentions: "mentions", mention: "mentions",
+  search: "search", profile: "profile", dms: "dms",
+}
+
+export function readXReadKind(value: unknown): XReadKind | undefined {
+  const folded = foldXWord(value)
+  return folded !== undefined && Object.hasOwn(xReadKindAliases, folded)
+    ? xReadKindAliases[folded]
+    : undefined
+}
+
 function normalizeXOp(params: Record<string, unknown>): XOp {
   const candidate = typeof params.action === "string" ? params.action : params.op
-  const raw = typeof candidate === "string" ? candidate.trim().toLowerCase() : ""
-  const found = X_SUPPORTED_OPS.find((item) => item === raw)
-  return found ?? "status"
+  const op = readXOp(candidate) ?? "status"
+  // A spelling that names a read kind ("search", "dms", ...) selects the read
+  // operation, but the handler only receives the decoded readKind, so carry
+  // the kind the spelling named as the default before the action is pinned
+  // to "read". An explicit readKind still wins.
+  if (op === "read" && strParam(params, "readKind") === undefined) {
+    const kind = readXReadKind(candidate)
+    if (kind !== undefined) {
+      ;(params as Record<string, unknown>).readKind = kind
+    }
+  }
+  return op
 }
 
 function maybeText(value: MaybeText): string | undefined {
