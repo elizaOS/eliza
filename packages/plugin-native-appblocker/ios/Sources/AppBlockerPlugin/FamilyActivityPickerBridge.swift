@@ -13,6 +13,9 @@ enum FamilyActivityPickerBridge {
             rootView: PickerWrapper(completion: completion)
         )
         pickerController.modalPresentationStyle = UIModalPresentationStyle.formSheet
+        // A swipe-dismiss would never call completion, leaving the
+        // selectApps promise pending forever; force Cancel/Done instead.
+        pickerController.isModalInPresentation = true
         viewController.present(pickerController, animated: true)
     }
 }
