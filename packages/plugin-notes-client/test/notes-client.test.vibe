@@ -3,6 +3,7 @@ import { assert, it } from "@effect/vitest"
 import {
   NOTES_LIST_FILTER_CAPABILITY,
   clipLongTranscript,
+  NotesClientRefused,
   createNotesClient,
   draftRecoveryMode,
   evaluateTranscriptionWindow,
@@ -248,5 +249,25 @@ it.effect('Notes audio custody governs retention plans, operation receipts, tran
     assert.isTrue(mayUploadWindow(win.result, true, true, false))
     assert.isFalse(mayUploadWindow(emptyWin.result, true, true, false))
     assert.isTrue(mayPublishSilence(emptyWin.result, true, true, false))
+  })
+})
+
+it.effect('Notes client checks the mutation target as called, however the params are edited while the transport answers (spec/notes/client.md, "A save owns the captured draft and adopts only the server\'s exact target")', () => effect {
+  const otherNote = sampleNote("note-2", "Other", "landed elsewhere")
+  const snap: NotesSnapshot = { notes: [otherNote], revision: 2, deleteAtRevision: true, trash: [] }
+  const params: Record<string, unknown> = { id: "note-1", content: "Shopping\noat milk", expectedRevision: 1 }
+  const client = createNotesClient({
+    async fetch<T>(): Promise<T> {
+      Object.assign(params, { id: "note-2" })
+      return {
+        requestId: "req-1",
+        success: true,
+        result: { success: true, text: "Updated Other", state: snap, data: { note: otherNote } },
+      } as T
+    },
+  })
+  const outcome = tryPromise(() => client.interact("update-note", params)) catch (error) => error instanceof NotesClientRefused ? "refused" : "other"
+  try Effect.try(() => {
+    assert.strictEqual(outcome, "refused")
   })
 })
