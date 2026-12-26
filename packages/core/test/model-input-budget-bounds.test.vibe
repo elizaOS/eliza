@@ -1,0 +1,178 @@
+// spec/core/models.md, "Story: Dispatch a complete admitted request"; spec/core/models.md, "Admission checks the complete request without changing its source bytes"
+import { assert, it } from "@effect/vitest"
+import type { ChatMessage, PromptSegment, ToolDefinition } from "../src/types/model.vibe"
+import {
+  buildModelInputBudgetOrThrow,
+  DEFAULT_CONTEXT_WINDOW_TOKENS,
+  DEFAULT_INPUT_RESERVE_TOKENS,
+  estimateTokensFromChars,
+  withModelInputBudgetProviderOptions,
+} from "../src/runtime/model-input-budget.vibe"
+
+const SPEC = 'spec/core/models.md, "Admission checks the complete request without changing its source bytes"'
+
+it(`estimateTokensFromChars clamps non-finite and non-positive counts to zero (${SPEC})`, () => {
+  assert.strictEqual(estimateTokensFromChars(Number.NaN), 0)
+  assert.strictEqual(estimateTokensFromChars(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(estimateTokensFromChars(Number.NEGATIVE_INFINITY), 0)
+  assert.strictEqual(estimateTokensFromChars(0), 0)
+  assert.strictEqual(estimateTokensFromChars(-1), 0)
+  assert.strictEqual(estimateTokensFromChars(-100), 0)
+  assert.strictEqual(Object.is(estimateTokensFromChars(-1), -0), false)
+  assert.strictEqual(estimateTokensFromChars(7), 2)
+  assert.strictEqual(estimateTokensFromChars(8), 3)
+})
+
+it(`buildModelInputBudget falls back to per-field measurement when completeRequest is undefined or null (${SPEC})`, () => {
+  const payload = "x".repeat(700)
+  const withUndefined = buildModelInputBudgetOrThrow({
+    completeRequest: undefined,
+    system: payload,
+    messages: [{ role: "user", content: payload }],
+    estimationMode: "utf8-upper-bound",
+  })
+  const withNull = buildModelInputBudgetOrThrow({
+    completeRequest: null,
+    system: payload,
+    messages: [{ role: "user", content: payload }],
+    estimationMode: "utf8-upper-bound",
+  })
+  const withoutKey = buildModelInputBudgetOrThrow({
+    system: payload,
+    messages: [{ role: "user", content: payload }],
+    estimationMode: "utf8-upper-bound",
+  })
+  assert.strictEqual(withUndefined.estimatedInputTokens > 1400, true)
+  assert.strictEqual(withUndefined.estimatedInputTokens, withoutKey.estimatedInputTokens)
+  assert.strictEqual(withNull.estimatedInputTokens, withoutKey.estimatedInputTokens)
+
+  const withDefinedRequest = buildModelInputBudgetOrThrow({
+    completeRequest: { text: "short" },
+    system: payload,
+    estimationMode: "utf8-upper-bound",
+  })
+  assert.strictEqual(withDefinedRequest.estimatedInputTokens, JSON.stringify({ text: "short" }).length)
+})
+
+it(`buildModelInputBudget measures malformed non-array messages, promptSegments, and tools instead of dropping them (${SPEC})`, () => {
+  const largeText = "m".repeat(350)
+  const malformedHeuristic = buildModelInputBudgetOrThrow({
+    messages: largeText as unknown as readonly ChatMessage[],
+    promptSegments: { body: largeText } as unknown as readonly PromptSegment[],
+    tools: { name: "search", payload: largeText } as unknown as readonly ToolDefinition[],
+    estimationMode: "heuristic",
+  })
+  assert.strictEqual(malformedHeuristic.estimatedInputTokens >= 300, true)
+
+  const malformedUpperBound = buildModelInputBudgetOrThrow({
+    messages: largeText as unknown as readonly ChatMessage[],
+    promptSegments: { body: largeText } as unknown as readonly PromptSegment[],
+    tools: { name: "search", payload: largeText } as unknown as readonly ToolDefinition[],
+    estimationMode: "utf8-upper-bound",
+  })
+  assert.strictEqual(malformedUpperBound.estimatedInputTokens > 1050, true)
+})
+
+it(`buildModelInputBudget rejects non-positive context windows and clamps oversized or negative reserves (${SPEC})`, () => {
+  const negativeWindow = buildModelInputBudgetOrThrow({
+    prompt: "hello",
+    contextWindowTokens: -50,
+  })
+  assert.strictEqual(negativeWindow.contextWindowTokens, DEFAULT_CONTEXT_WINDOW_TOKENS)
+  assert.strictEqual(negativeWindow.reserveTokens, DEFAULT_INPUT_RESERVE_TOKENS)
+  assert.strictEqual(
+    negativeWindow.dispatchThresholdTokens,
+    DEFAULT_CONTEXT_WINDOW_TOKENS - DEFAULT_INPUT_RESERVE_TOKENS,
+  )
+
+  const zeroWindow = buildModelInputBudgetOrThrow({
+    prompt: "hello",
+    contextWindowTokens: 0,
+  })
+  assert.strictEqual(zeroWindow.contextWindowTokens, DEFAULT_CONTEXT_WINDOW_TOKENS)
+
+  const smallWindowDefaultReserve = buildModelInputBudgetOrThrow({
+    prompt: "hello",
+    contextWindowTokens: 4096,
+  })
+  assert.strictEqual(smallWindowDefaultReserve.contextWindowTokens, 4096)
+  assert.strictEqual(smallWindowDefaultReserve.reserveTokens, 4096)
+  assert.strictEqual(smallWindowDefaultReserve.dispatchThresholdTokens, 1)
+
+  const oversizedReserve = buildModelInputBudgetOrThrow({
+    prompt: "hello",
+    contextWindowTokens: 8192,
+    reserveTokens: 200_000,
+  })
+  assert.strictEqual(oversizedReserve.contextWindowTokens, 8192)
+  assert.strictEqual(oversizedReserve.reserveTokens, 8192)
+  assert.strictEqual(oversizedReserve.dispatchThresholdTokens, 1)
+
+  const negativeReserve = buildModelInputBudgetOrThrow({
+    prompt: "hello",
+    contextWindowTokens: 64_000,
+    reserveTokens: -100,
+  })
+  assert.strictEqual(negativeReserve.reserveTokens, DEFAULT_INPUT_RESERVE_TOKENS)
+  assert.strictEqual(negativeReserve.dispatchThresholdTokens, 54_000)
+
+  const explicitZeroReserve = buildModelInputBudgetOrThrow({
+    prompt: "hello",
+    contextWindowTokens: 8192,
+    reserveTokens: 0,
+  })
+  assert.strictEqual(explicitZeroReserve.reserveTokens, 0)
+  assert.strictEqual(explicitZeroReserve.dispatchThresholdTokens, 8192)
+})
+
+it(`withModelInputBudgetProviderOptions ignores non-record options, array eliza, and prototype-inherited eliza (${SPEC})`, () => {
+  const budget = buildModelInputBudgetOrThrow({
+    prompt: "hello",
+    contextWindowTokens: 16_000,
+    reserveTokens: 2_000,
+  })
+
+  const inheritedProto = { eliza: { injected: true } }
+  const inheritedOptions = Object.create(inheritedProto) as Record<string, unknown>
+  inheritedOptions.openai = { temperature: 0.2 }
+  const fromInherited = withModelInputBudgetProviderOptions(inheritedOptions, budget) as Record<string, unknown>
+  assert.deepStrictEqual(fromInherited.openai, { temperature: 0.2 })
+  assert.deepStrictEqual(fromInherited.eliza, { modelInputBudget: budget })
+
+  const fromArrayEliza = withModelInputBudgetProviderOptions(
+    { eliza: ["leaked"] as unknown, anthropic: { cache: true } },
+    budget,
+  ) as Record<string, unknown>
+  assert.deepStrictEqual(fromArrayEliza.anthropic, { cache: true })
+  assert.deepStrictEqual(fromArrayEliza.eliza, { modelInputBudget: budget })
+
+  const fromNull = withModelInputBudgetProviderOptions(
+    null as unknown as Record<string, unknown>,
+    budget,
+  ) as Record<string, unknown>
+  assert.deepStrictEqual(fromNull, { eliza: { modelInputBudget: budget } })
+
+  const fromArrayOptions = withModelInputBudgetProviderOptions(
+    ["top-level-leak"] as unknown as Record<string, unknown>,
+    budget,
+  ) as Record<string, unknown>
+  assert.deepStrictEqual(fromArrayOptions, { eliza: { modelInputBudget: budget } })
+
+  const fromOwnEliza = withModelInputBudgetProviderOptions(
+    { eliza: { traceId: "t-1" }, other: 42 },
+    budget,
+  ) as Record<string, unknown>
+  assert.deepStrictEqual(fromOwnEliza, {
+    eliza: { traceId: "t-1", modelInputBudget: budget },
+    other: 42,
+  })
+})
+
+it(`buildModelInputBudget normalizes unknown estimationMode and tolerates nullish message entries (${SPEC})`, () => {
+  const budget = buildModelInputBudgetOrThrow({
+    messages: [null as unknown as { role: "user"; content: string }, { role: "user", content: "1234567" }],
+    estimationMode: "unknown-mode" as unknown as "heuristic",
+  })
+  assert.strictEqual(budget.estimationMode, "heuristic")
+  assert.strictEqual(budget.estimatedInputTokens, 2)
+})
