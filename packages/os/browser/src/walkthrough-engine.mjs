@@ -190,7 +190,12 @@ function redactDeep(value, extraSecrets = [], seen = new WeakSet()) {
   }
   const out = {};
   for (const [k, v] of Object.entries(value)) {
-    out[k] = redactDeep(v, extraSecrets, seen);
+    Object.defineProperty(out, k, {
+      value: redactDeep(v, extraSecrets, seen),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
   }
   return out;
 }
