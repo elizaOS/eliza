@@ -23,6 +23,53 @@ import { asObjectRecordOrUndefined } from "../utils/type-guards.vibe"
 import { actorFromAccessContext, canReadScope } from "./filter.vibe"
 import { isMemoryScope, scopedEntityIdFromMetadata } from "./memory-scope.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function provenanceText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+const PROVENANCE_FIELDS = new Set(["provider", "accountId", "platformMessageId", "scope", "chatType", "source", "entityId", "roomId", "userId", "agentId", "kind", "type"])
+
+export function provenanceValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string): unknown {
+  // Keys read however they are spelled; only the identifier fields above
+  // are canonicalised as values, every other string round-trips verbatim
+  // (whitespace, line breaks, ZWNJ/ZWJ included). Non-plain values pass
+  // through, cycles/shared references stay shared via the memo, colliding
+  // keys keep the first value, and __proto__ lands as an own property.
+  if (typeof value === "string") return field !== undefined && PROVENANCE_FIELDS.has(field) ? provenanceText(value) : value
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(provenanceValue(item, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const name = provenanceText(key)
+      if (Object.hasOwn(plain, name)) {
+        // On this trust boundary an obfuscated duplicate key with a
+        // different value is conflicting provenance, never first-wins.
+        if (JSON.stringify(plain[name]) !== JSON.stringify(provenanceValue(item, seen, name)))
+          throw new Error(`conflicting provenance fields collide after canonicalisation: ${name}`)
+        continue
+      }
+      Object.defineProperty(plain, name, { value: provenanceValue(item, seen, name), enumerable: true, writable: true, configurable: true })
+    }
+    return plain
+  }
+  return value
+}
+
+export function provenanceName(value: unknown): string {
+  return typeof value === "string" ? provenanceText(value) : ""
+}
+
 export type CanonicalTrust = "self" | "sender-stamped" | "unverified"
 
 export interface CanonicalProvenance {
@@ -95,6 +142,16 @@ export function deriveCanonicalProvenance(
   memory: Memory,
   agentId: UUID,
 ): CanonicalProvenanceResult {
+  try {
+    memory = provenanceValue(memory) as Memory
+  } catch (e) {
+    return {
+      valid: false,
+      code: "invalid_provenance",
+      reason: e instanceof Error ? e.message : "stored memory records conflicting provenance fields",
+    }
+  }
+  agentId = provenanceText(agentId) as UUID
   const metadata = asObjectRecordOrUndefined(memory.metadata)
   const content = asObjectRecordOrUndefined(memory.content)
 
@@ -251,6 +308,7 @@ export function deriveCanonicalProvenance(
 }
 
 export function canonicalDedupeKey(provenance: CanonicalProvenance): string {
+  provenance = provenanceValue(provenance) as CanonicalProvenance
   if (
     provenance.accountId.includes(":")
     || provenance.platformMessageId.includes(":")
