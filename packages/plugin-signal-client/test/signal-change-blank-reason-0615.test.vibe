@@ -1,0 +1,12 @@
+// spec/signal/conversation.md, "Story: Read and write a Signal conversation safely"
+import { assert, it } from "@effect/vitest"
+import { SignalChangeWire } from "../src/wire.schema.vibe"
+
+it("no Signal change is reported refused for a present reason of blanks", () => {
+  const decode = Schema.decodeUnknownOption(SignalChangeWire)
+  assert.isTrue(Option.isNone(decode({ outcome: "not-delivered", reason: "" })))
+  assert.isTrue(Option.isNone(decode({ outcome: "unknown", reason: "   " })))
+  assert.isTrue(Option.isNone(decode({ outcome: "not-delivered", reason: "\t" })))
+  assert.isTrue(Option.isSome(decode({ outcome: "delivered" })))
+  assert.isTrue(Option.isSome(decode({ outcome: "not-delivered", reason: "recipient blocked" })))
+})
