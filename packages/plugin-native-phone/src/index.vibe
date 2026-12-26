@@ -18,7 +18,9 @@ export interface PhoneAuthorityOptions {
 export function phoneAuthorityFromStatus(status: TelephonyStatus, options: PhoneAuthorityOptions = {}): PhoneAuthority {
   return {
     supported: status.voiceCapable,
-    dialerAvailable: status.roles.dialer.available || status.defaultDialer !== null,
+    // isRoleAvailable only says the device offers the dialer role; a dialer
+    // is there to open only when an app holds it or one is named default.
+    dialerAvailable: status.roles.dialer.held || status.defaultDialer !== null,
     telecomAvailable: options.telecomAvailable ?? (status.voiceCapable && status.roles.dialer.held),
     callGrant: options.callGrant ?? (status.permissions.phoneState === "granted"),
     historyGrant: status.permissions.callLog === "granted",
