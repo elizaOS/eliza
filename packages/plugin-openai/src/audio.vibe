@@ -323,7 +323,7 @@ export function handleTextToSpeech(
     if (!text || text.trim().length === 0) {
       throw new OpenAiFailure({ reason: "TEXT_TO_SPEECH requires non-empty text.", retryable: false })
     }
-    if (text.length > 4096) {
+    if ([...text].length > 4096) {
       throw new OpenAiFailure({ reason: "TEXT_TO_SPEECH text exceeds 4096 character limit.", retryable: false })
     }
     const model = request.model ?? getTTSModel(runtime)
