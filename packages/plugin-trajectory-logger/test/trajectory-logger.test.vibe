@@ -168,3 +168,15 @@ it.effect(`Read the latest completed run when a trajectory id is reused (spec/tr
     )
   })
 })
+
+it.effect(`Start no trajectory under the inspector current-route name (spec/trajectoryLogger/index.md, "Story: Inspect the phases of an agent turn")`, effect () => {
+  const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
+  const refused = service.startTrajectory("agent-1", { trajectoryId: "current" })
+  const started = service.startTrajectory("agent-1", { trajectoryId: "turn-current" })
+  try Effect.try(() => {
+    assert.strictEqual(refused, "")
+    assert.strictEqual(started, "turn-current")
+    assert.strictEqual(service.getTrajectory("current"), undefined)
+    assert.strictEqual(service.inspectCurrent()?.runId, "turn-current")
+  })
+})
