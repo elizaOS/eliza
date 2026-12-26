@@ -1,7 +1,7 @@
 // spec/agent/host/launch.md, "Story: Start the agent from one launch document"; spec/agent/host/launch.md, "The launch frame is one stdin line with the token, the epoch, and the optional credential and storage key"; spec/agent/host/launch.md, "A refused document is a configuration error, and a cloud or own-key launch without a credential is a credential error"
 export { type LaunchDocument, type LaunchFrame } from "@elizaos/agent"
 import { exitCode } from "../../gen/agent__host__launch.effect.vibe"
-import { ownKeyMaxUnits, type Backend, type LaunchDocument as LaunchModel, type UrlShape } from "../../gen/agent__host__launch.ts"
+import { ownKeyMaxUnits, type Backend, type EnvKeyKind, type LaunchDocument as LaunchModel, type UrlShape } from "../../gen/agent__host__launch.ts"
 export { exitClass, exitCode, type BootFailure, type ExitClass } from "../../gen/agent__host__launch.effect.vibe"
 import { Stdio } from "effect/Stdio"
 import { decodeLaunchDocument, decodeLaunchFrame, LaunchDocumentRejected, LaunchFrameRejected, type LaunchDocument } from "@elizaos/agent"
@@ -61,6 +61,16 @@ export function backendOf(model: LaunchDocument["model"]): Backend {
   }
 }
 
+const reservedEnvPrefix = /^(?:ELIZA_AGENT_|ELIZA_CLOUD_|ELIZA_OWN_|LD_|NODE_)/
+const reservedEnvNames: ReadonlySet<string> = new Set(["PATH", "HOME", "TMPDIR"])
+const envNamePattern = /^[A-Z][A-Z0-9_]*$/
+
+function envKeyKind(key: string): EnvKeyKind {
+  if (!envNamePattern.test(key)) return "MalformedKey"
+  if (reservedEnvPrefix.test(key) || reservedEnvNames.has(key)) return "ReservedKey"
+  return "PluginSetting"
+}
+
 export function launchModel(launch: LaunchDocument): LaunchModel {
   const { character, policy, account, retention } = launch
   return {
@@ -82,7 +92,7 @@ export function launchModel(launch: LaunchDocument): LaunchModel {
     },
     retention: retention === undefined ? { tag: "KeepLogs" }
       : { tag: "PruneLogs", dayThousandths: Math.ceil(retention.days * 1000), maxRowsPerRoom: retention.maxRowsPerRoom, intervalMinutes: retention.intervalMinutes },
-    environment: Object.entries(launch.environment ?? {}).map(([key, value]) => ({ key, keyKind: "PluginSetting", singleLine: !/[\r\n]/.test(value) })),
+    environment: Object.entries(launch.environment ?? {}).map(([key, value]) => ({ key, keyKind: envKeyKind(key), singleLine: !/[\u0000\r\n]/.test(value) })),
   }
 }
 

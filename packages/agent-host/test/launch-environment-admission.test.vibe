@@ -1,0 +1,43 @@
+// spec/agent/host/launch.md, "The launch document is accepted whole or refused whole"
+import { assert, it } from "@effect/vitest"
+import { documentAdmitted } from "../gen/agent__host__launch.ts"
+import { launchModel, type LaunchDocument } from "../src/host/launch.vibe"
+
+function baseLaunch(environment?: Record<string, string>): LaunchDocument {
+  return {
+    schema: 1,
+    character: { name: "Eliza", system: "Be helpful." },
+    policy: {
+      actions: { allowed: ["REPLY"] },
+      plugins: { load: [] },
+    },
+    model: { backend: "none" },
+    embeddings: "none",
+    callerRole: "owner",
+    ...(environment === undefined ? {} : { environment }),
+  }
+}
+
+it.effect('launchModel classifies reserved and malformed env keys and rejects NUL bytes in environment values (spec/agent/host/launch.md, "The launch document is accepted whole or refused whole")', effect () => {
+  try Effect.try(() => {
+    const valid = launchModel(baseLaunch({ MY_PLUGIN_KEY: "plain-value" }))
+    assert.isTrue(documentAdmitted(valid))
+    assert.deepStrictEqual(valid.environment, [{ key: "MY_PLUGIN_KEY", keyKind: "PluginSetting", singleLine: true }])
+
+    for (const reserved of ["LD_PRELOAD", "NODE_OPTIONS", "PATH", "HOME", "TMPDIR", "ELIZA_AGENT_TOKEN", "ELIZA_CLOUD_KEY", "ELIZA_OWN_API_KEY"]) {
+      const modeled = launchModel(baseLaunch({ [reserved]: "val" }))
+      assert.strictEqual(modeled.environment[0]?.keyKind, "ReservedKey", `expected ReservedKey for ${reserved}`)
+      assert.isFalse(documentAdmitted(modeled), `expected documentAdmitted=false for reserved key ${reserved}`)
+    }
+
+    for (const malformed of ["bad key", "lower_case", "1STARTS_WITH_DIGIT", "", "A-B"]) {
+      const modeled = launchModel(baseLaunch({ [malformed]: "val" }))
+      assert.strictEqual(modeled.environment[0]?.keyKind, "MalformedKey", `expected MalformedKey for ${malformed}`)
+      assert.isFalse(documentAdmitted(modeled), `expected documentAdmitted=false for malformed key ${malformed}`)
+    }
+
+    const withNul = launchModel(baseLaunch({ SAFE_KEY: "abc\u0000def" }))
+    assert.strictEqual(withNul.environment[0]?.singleLine, false)
+    assert.isFalse(documentAdmitted(withNul))
+  })
+})
