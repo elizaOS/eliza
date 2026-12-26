@@ -173,6 +173,7 @@ function toTriggerInput(spec: ScheduleTriggerSpec, nowMs: number): TriggerInput 
 }
 
 export function evaluateTrigger(spec: ScheduleTriggerSpec, nowMs: number): TriggerEvaluation {
+  if (!["cron", "interval", "once", "event", "after_task", "relative_to_anchor", "during_window"].includes(spec.kind)) return { due: false, nextFireAtMs: null }
   const input = toTriggerInput(spec, nowMs)
   const due = triggerDue(input)
   if (spec.kind === "cron") {

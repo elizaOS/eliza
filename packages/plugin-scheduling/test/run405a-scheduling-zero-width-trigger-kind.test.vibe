@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { evaluateTrigger } from "../src/index.vibe"
+
+describe("scheduling zero-width trigger kind", () => {
+  it.effect("evaluates no trigger for a kind respelled with zero-width characters, and the exact kind still fires", effect () => {
+    const evaluated = evaluateTrigger({
+      kind: "inter\u200b\u2066\u2069\u206a\ufe0fval", intervalMs: 60000, lastFiredAt: 1000,
+    } as never, 2000)
+    try Effect.try(() => { assert.strictEqual(evaluated.due, false); assert.strictEqual(evaluated.nextFireAtMs, null); assert.strictEqual(evaluateTrigger({ kind: "interval", intervalMs: 60000, lastFiredAt: 1000 } as never, 2000).nextFireAtMs, 61000) })
+  })
+})
