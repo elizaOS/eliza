@@ -56,12 +56,14 @@ export function outlineOf(file: string, text: string): Outline {
   const o: Outline = { title: "", body: "", stories: [], counter: 1 };
   let story: Story | undefined;
   let rule: Rule | undefined;
+  let titlePending = true;
   const lines = scanSpec(text);
   lines.forEach(({ text: line, kind }, i) => {
     const end = i < lines.length - 1 ? "\n" : "";
     if (kind === "story" || (kind === "rule" && !story)) {
       const title = kind === "story" ? line.slice(3) : "";
       story = { id: o.counter++, title, body: "", origin: kind === "story" ? nodeId(file, storyKey(title)) : "", rules: [] };
+      titlePending = false;
       o.stories.push(story);
       rule = undefined;
       if (kind === "story") return;
@@ -69,10 +71,11 @@ export function outlineOf(file: string, text: string): Outline {
     if (kind === "rule") {
       rule = { id: o.counter++, title: line.slice(4), body: "", origin: nodeId(file, ruleKey(story!.title, line.slice(4))) };
       story!.rules.push(rule);
-    } else if (i === 0 && line.startsWith("# ")) o.title = line.slice(2);
+    } else if (titlePending && line.startsWith("# ")) o.title = line.slice(2);
     else if (rule) rule.body += line + end;
     else if (story) story.body += line + end;
     else o.body += line + end;
+    if (line.trim()) titlePending = false;
   });
   return o;
 }
