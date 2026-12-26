@@ -1,0 +1,167 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/privacy.md, "A marker follows successful scrub and persisted pseudonym assignments"
+//
+// One shared reader for the scrub-marker family: the ruleset version
+// word, the content hash, the marker record a cache hands back, the
+// marker fields a caller asks to write, and the cache's write
+// confirmation. Key building, marker lookup and marker writing all
+// read through here, so a spelling or a record accepted at one seam
+// is accepted the same way at every seam.
+//
+// A marker is a granting record: believing one skips scrubbing the
+// content it names. It therefore reads exact-literal. The record
+// must be a plain own-field object naming this content hash and
+// this ruleset version, with a non-empty model word, an exact
+// boolean tier flag and a finite completion time; anything else --
+// a primitive, an array, inherited or missing fields, a marker for
+// other content or another ruleset -- reads as no marker, and the
+// content is scrubbed. Fields are read once and materialised into a
+// plain record, so an accessor cannot answer one value to the
+// check and another to the caller.
+//
+// The version word is an opaque operator identifier, so it is never
+// case- or confusable-folded: two spellings that render differently
+// may be different rulesets and keep different markers. Only
+// padding and characters that render as nothing are stripped, so a
+// version copied with stray whitespace or an invisible character
+// keys the same marker it was written under instead of silently
+// never matching. A version that is blank once those are stripped
+// names no ruleset and reads as absent.
+
+export interface ScrubMarkerRecord {
+  readonly contentHash: string
+  readonly rulesetVersion: string
+  readonly modelId: string
+  readonly completedAt: number
+  readonly tier0Only: boolean
+}
+
+const MAX_WORD_LENGTH = 256
+const CONTENT_HASH = /^[0-9a-f]{64}$/
+// Characters that render as nothing: C0/C1 controls, soft hyphen,
+// combining grapheme joiner, Arabic letter mark, Hangul fillers,
+// Mongolian vowel separators, zero-width and bidi controls, word
+// joiners and interlinear annotation anchors, and the BOM.
+const RENDERS_AS_NOTHING =
+  /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]/g
+
+function readWord(value: unknown): string | null {
+  if (typeof value !== "string") return null
+  const word = value.replace(RENDERS_AS_NOTHING, "").trim()
+  if (word.length === 0 || word.length > MAX_WORD_LENGTH) return null
+  return word
+}
+
+export function readRulesetVersion(value: unknown): string | null {
+  return readWord(value)
+}
+
+export function readModelId(value: unknown): string | null {
+  return readWord(value)
+}
+
+export function readContentHash(value: unknown): string | null {
+  return typeof value === "string" && CONTENT_HASH.test(value) ? value : null
+}
+
+export function scrubMarkerKeyFor(
+  contentHash: unknown,
+  rulesetVersion: unknown,
+): string | null {
+  const hash = readContentHash(contentHash)
+  const version = readRulesetVersion(rulesetVersion)
+  if (hash === null || version === null) return null
+  return `pii:${hash}:v${version}`
+}
+
+function ownField(value: object, key: string): { present: boolean; field: unknown } {
+  const descriptor = Object.getOwnPropertyDescriptor(value, key)
+  if (descriptor === undefined) return { present: false, field: undefined }
+  // An accessor is invoked exactly once, here, and the value it
+  // answered is the value every later reader sees.
+  return { present: true, field: "value" in descriptor ? descriptor.value : value[key as keyof object] }
+}
+
+function readTier0Only(value: unknown): boolean | null {
+  return value === true ? true : value === false ? false : null
+}
+
+function readCompletedAt(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? value
+    : null
+}
+
+export function readScrubMarkerRecord(
+  value: unknown,
+  expected: { readonly contentHash: string; readonly rulesetVersion: string },
+): ScrubMarkerRecord | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return null
+  }
+  const contentHash = ownField(value, "contentHash")
+  const rulesetVersion = ownField(value, "rulesetVersion")
+  const modelId = ownField(value, "modelId")
+  const completedAt = ownField(value, "completedAt")
+  const tier0Only = ownField(value, "tier0Only")
+  if (
+    !contentHash.present
+    || !rulesetVersion.present
+    || !modelId.present
+    || !completedAt.present
+    || !tier0Only.present
+  ) {
+    return null
+  }
+  if (readContentHash(contentHash.field) !== expected.contentHash) return null
+  if (readRulesetVersion(rulesetVersion.field) !== expected.rulesetVersion) {
+    return null
+  }
+  const model = readModelId(modelId.field)
+  const completed = readCompletedAt(completedAt.field)
+  const tier0 = readTier0Only(tier0Only.field)
+  if (model === null || completed === null || tier0 === null) return null
+  return {
+    contentHash: expected.contentHash,
+    rulesetVersion: expected.rulesetVersion,
+    modelId: model,
+    completedAt: completed,
+    tier0Only: tier0,
+  }
+}
+
+export function readScrubMarkerWrite(
+  value: unknown,
+  contentHash: string,
+  now: number,
+): ScrubMarkerRecord | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return null
+  }
+  const rulesetVersion = ownField(value, "rulesetVersion")
+  const modelId = ownField(value, "modelId")
+  const tier0Only = ownField(value, "tier0Only")
+  const completedAt = ownField(value, "completedAt")
+  if (!rulesetVersion.present || !modelId.present || !tier0Only.present) {
+    return null
+  }
+  const version = readRulesetVersion(rulesetVersion.field)
+  const model = readModelId(modelId.field)
+  const tier0 = readTier0Only(tier0Only.field)
+  const completed = completedAt.present && completedAt.field !== undefined
+    ? readCompletedAt(completedAt.field)
+    : readCompletedAt(now)
+  if (version === null || model === null || tier0 === null || completed === null) {
+    return null
+  }
+  return {
+    contentHash,
+    rulesetVersion: version,
+    modelId: model,
+    completedAt: completed,
+    tier0Only: tier0,
+  }
+}
+
+export function readCacheConfirmation(value: unknown): boolean {
+  return value === true
+}

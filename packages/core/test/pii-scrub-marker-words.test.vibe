@@ -1,0 +1,230 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/privacy.md, "A marker follows successful scrub and persisted pseudonym assignments"
+import { assert, it } from "@effect/vitest"
+import {
+  getScrubMarkerPromise,
+  hashScrubContent,
+  isScrubDonePromise,
+  markScrubDonePromise,
+  scrubMarkerKeyForContentOrThrow,
+  scrubMarkerKeyOrThrow,
+  type PiiScrubDoneMarker,
+  type ScrubMarkerCache,
+} from "../src/security/pii-scrub-markers.vibe"
+import {
+  readRulesetVersion,
+  readScrubMarkerRecord,
+} from "../src/security/pii-scrub-marker-words.vibe"
+
+const CONTENT = "call me at 555-0100"
+const VERSION = "rules-1"
+
+function markerFor(content: string, version: string): PiiScrubDoneMarker {
+  return {
+    contentHash: hashScrubContent(content),
+    rulesetVersion: version,
+    modelId: "tier0",
+    completedAt: 1700000000000,
+    tier0Only: true,
+  }
+}
+
+function cacheHolding(value: unknown): ScrubMarkerCache {
+  return {
+    getCache: async <T>() => value as T,
+    setCache: async () => true,
+    deleteCache: async () => true,
+  }
+}
+
+it("a genuine marker still reads as done and an absent one does not (spec/core/privacy.md, \"A marker follows successful scrub and persisted pseudonym assignments\")", async () => {
+  const genuine = markerFor(CONTENT, VERSION)
+  assert.strictEqual(
+    await isScrubDonePromise(cacheHolding(genuine), CONTENT, VERSION),
+    true,
+  )
+  assert.deepStrictEqual(
+    await getScrubMarkerPromise(cacheHolding(genuine), CONTENT, VERSION),
+    genuine,
+  )
+  assert.strictEqual(
+    await isScrubDonePromise(cacheHolding(undefined), CONTENT, VERSION),
+    false,
+  )
+  assert.strictEqual(
+    scrubMarkerKeyOrThrow(genuine.contentHash, VERSION),
+    `pii:${genuine.contentHash}:v${VERSION}`,
+  )
+  assert.throws(() => scrubMarkerKeyOrThrow(genuine.contentHash, ""))
+  assert.throws(() => scrubMarkerKeyOrThrow("", VERSION))
+})
+
+it("a cache value that is not a marker for this content and ruleset reads as no marker", async () => {
+  const genuine = markerFor(CONTENT, VERSION)
+  const impostors: unknown[] = [
+    { ...genuine, contentHash: hashScrubContent("other content") },
+    { ...genuine, rulesetVersion: "rules-0" },
+    "done",
+    1,
+    true,
+    {},
+    [],
+    { ...genuine, tier0Only: "false" },
+    { ...genuine, tier0Only: 1 },
+    { ...genuine, modelId: undefined },
+    { ...genuine, modelId: "   " },
+    { ...genuine, completedAt: Number.NaN },
+    { ...genuine, completedAt: -5 },
+    { ...genuine, completedAt: "1700000000000" },
+    Object.create(genuine),
+  ]
+  for (const impostor of impostors) {
+    assert.strictEqual(
+      await isScrubDonePromise(cacheHolding(impostor), CONTENT, VERSION),
+      false,
+    )
+    assert.strictEqual(
+      await getScrubMarkerPromise(cacheHolding(impostor), CONTENT, VERSION),
+      undefined,
+    )
+  }
+})
+
+it("marker fields are read once and materialised at the checked values", async () => {
+  const genuine = markerFor(CONTENT, VERSION)
+  let reads = 0
+  const accessor = { ...genuine }
+  Object.defineProperty(accessor, "contentHash", {
+    enumerable: true,
+    get() {
+      reads += 1
+      return reads === 1 ? genuine.contentHash : hashScrubContent("other")
+    },
+  })
+  const read = await getScrubMarkerPromise(
+    cacheHolding(accessor),
+    CONTENT,
+    VERSION,
+  )
+  assert.deepStrictEqual(read, genuine)
+  assert.strictEqual(read?.contentHash, genuine.contentHash)
+  assert.strictEqual(reads, 1)
+})
+
+it("the version word strips padding and invisible characters but never folds case", () => {
+  assert.strictEqual(readRulesetVersion(" rules-1 "), VERSION)
+  assert.strictEqual(readRulesetVersion("rules\u200b-1"), VERSION)
+  assert.strictEqual(readRulesetVersion("\ufeffrules-1"), VERSION)
+  assert.strictEqual(readRulesetVersion("   "), null)
+  assert.strictEqual(readRulesetVersion("\u200b\ufeff"), null)
+  assert.strictEqual(readRulesetVersion(1), null)
+  assert.strictEqual(
+    scrubMarkerKeyForContentOrThrow(CONTENT, " rules-1 "),
+    scrubMarkerKeyForContentOrThrow(CONTENT, VERSION),
+  )
+  assert.notStrictEqual(
+    scrubMarkerKeyForContentOrThrow(CONTENT, "RULES-1"),
+    scrubMarkerKeyForContentOrThrow(CONTENT, VERSION),
+  )
+  assert.throws(() => scrubMarkerKeyForContentOrThrow(CONTENT, "   "))
+  assert.throws(() =>
+    scrubMarkerKeyOrThrow(hashScrubContent(CONTENT).toUpperCase(), VERSION),
+  )
+  assert.throws(() => scrubMarkerKeyOrThrow("not-a-hash", VERSION))
+})
+
+it("writing a marker validates its words and only an exact true confirms it", async () => {
+  const written: Array<[string, PiiScrubDoneMarker]> = []
+  const cache: ScrubMarkerCache = {
+    getCache: async () => undefined,
+    setCache: async (key, value) => {
+      written.push([key, value as PiiScrubDoneMarker])
+      return true
+    },
+    deleteCache: async () => true,
+  }
+  assert.strictEqual(
+    await markScrubDonePromise(cache, CONTENT, {
+      rulesetVersion: " rules-1 ",
+      modelId: "tier0",
+      tier0Only: true,
+      completedAt: 1700000000000,
+    }),
+    true,
+  )
+  assert.deepStrictEqual(written, [[
+    `pii:${hashScrubContent(CONTENT)}:v${VERSION}`,
+    markerFor(CONTENT, VERSION),
+  ]])
+
+  const unconfirmed: ScrubMarkerCache = {
+    ...cache,
+    setCache: async () => "yes" as unknown as boolean,
+  }
+  assert.strictEqual(
+    await markScrubDonePromise(unconfirmed, CONTENT, {
+      rulesetVersion: VERSION,
+      modelId: "tier0",
+      tier0Only: false,
+    }),
+    false,
+  )
+
+  for (const bad of [
+    { rulesetVersion: "   ", modelId: "tier0", tier0Only: true },
+    { rulesetVersion: VERSION, modelId: 42, tier0Only: true },
+    { rulesetVersion: VERSION, modelId: "tier0", tier0Only: "false" },
+    {
+      rulesetVersion: VERSION,
+      modelId: "tier0",
+      tier0Only: true,
+      completedAt: -5,
+    },
+  ]) {
+    await assert.rejects(
+      markScrubDonePromise(
+        cache,
+        CONTENT,
+        bad as Parameters<typeof markScrubDonePromise>[2],
+      ),
+    )
+  }
+  assert.strictEqual(written.length, 1)
+})
+
+it("an accessor version cannot key one ruleset and record another", async () => {
+  const written: Array<[string, PiiScrubDoneMarker]> = []
+  const cache: ScrubMarkerCache = {
+    getCache: async () => undefined,
+    setCache: async (key, value) => {
+      written.push([key, value as PiiScrubDoneMarker])
+      return true
+    },
+    deleteCache: async () => true,
+  }
+  let reads = 0
+  const marker = { modelId: "tier0", tier0Only: true }
+  Object.defineProperty(marker, "rulesetVersion", {
+    enumerable: true,
+    get() {
+      reads += 1
+      return reads === 1 ? VERSION : "rules-0"
+    },
+  })
+  assert.strictEqual(
+    await markScrubDonePromise(
+      cache,
+      CONTENT,
+      marker as Parameters<typeof markScrubDonePromise>[2],
+    ),
+    true,
+  )
+  assert.strictEqual(reads, 1)
+  assert.strictEqual(written[0][1].rulesetVersion, VERSION)
+  assert.strictEqual(
+    readScrubMarkerRecord(written[0][1], {
+      contentHash: hashScrubContent(CONTENT),
+      rulesetVersion: VERSION,
+    })?.rulesetVersion,
+    VERSION,
+  )
+})

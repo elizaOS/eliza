@@ -1,25 +1,30 @@
 // spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/privacy.md, "A marker follows successful scrub and persisted pseudonym assignments"
 import { failingAs, foreign, promised, thrown } from "../edge.vibe"
 import { sha256Hex } from "../runtime/trajectory-provider-attribution.vibe"
+import {
+  readCacheConfirmation,
+  readContentHash,
+  readRulesetVersion,
+  readScrubMarkerRecord,
+  readScrubMarkerWrite,
+  scrubMarkerKeyFor,
+  type ScrubMarkerRecord,
+} from "./pii-scrub-marker-words.vibe"
 
 export const PII_SCRUB_MARKER_PREFIX = "pii"
 
-export interface PiiScrubDoneMarker {
-  readonly contentHash: string
-
-  readonly rulesetVersion: string
-
-  readonly modelId: string
-
-  readonly completedAt: number
-
-  readonly tier0Only: boolean
-}
+export type PiiScrubDoneMarker = ScrubMarkerRecord
 
 error MissingRulesetVersion { message: string }
 error MissingContentHash { message: string }
+error InvalidScrubMarker { message: string }
 
 export function hashScrubContent(content: string): string {
+  if (typeof content !== "string") {
+    throw new MissingContentHash({
+      message: "[pii-scrub-markers] content must be a string to hash for a scrub marker",
+    })
+  }
   return sha256Hex(content)
 }
 
@@ -27,17 +32,17 @@ effect function scrubMarkerKey(
   contentHash: string,
   rulesetVersion: string,
 ) {
-  if (typeof rulesetVersion !== "string" || rulesetVersion.length === 0) {
+  if (readRulesetVersion(rulesetVersion) === null) {
     throw new MissingRulesetVersion({
-      message: "[pii-scrub-markers] rulesetVersion must be a non-empty string; refusing to build a version-collapsed marker key",
+      message: "[pii-scrub-markers] rulesetVersion must be a non-blank string; refusing to build a version-collapsed marker key",
     })
   }
-  if (typeof contentHash !== "string" || contentHash.length === 0) {
+  if (readContentHash(contentHash) === null) {
     throw new MissingContentHash({
-      message: "[pii-scrub-markers] contentHash must be a non-empty string",
+      message: "[pii-scrub-markers] contentHash must be a sha256 hex digest",
     })
   }
-  return `${PII_SCRUB_MARKER_PREFIX}:${contentHash}:v${rulesetVersion}`
+  return scrubMarkerKeyFor(contentHash, rulesetVersion) as string
 }
 
 export const scrubMarkerKeyOrThrow = thrown(failingAs(Error, scrubMarkerKey))
@@ -75,15 +80,17 @@ export effect function markScrubDone(
   },
 ) {
   const contentHash = hashScrubContent(content)
-  const key = try scrubMarkerKey(contentHash, marker.rulesetVersion)
-  const record: PiiScrubDoneMarker = {
-    contentHash,
-    rulesetVersion: marker.rulesetVersion,
-    modelId: marker.modelId,
-    tier0Only: marker.tier0Only,
-    completedAt: marker.completedAt ?? Date.now(),
+  const record = readScrubMarkerWrite(marker, contentHash, Date.now())
+  if (record === null) {
+    throw new InvalidScrubMarker({
+      message: "[pii-scrub-markers] refusing to write a scrub marker whose ruleset version, model, tier flag or completion time does not read as a marker",
+    })
   }
-  return try foreign(() => cache.setCache<PiiScrubDoneMarker>(key, record))
+  const key = try scrubMarkerKey(record.contentHash, record.rulesetVersion)
+  const confirmed: unknown = try foreign(() =>
+    cache.setCache<PiiScrubDoneMarker>(key, record),
+  )
+  return readCacheConfirmation(confirmed)
 }
 
 export const markScrubDonePromise = promised(failingAs(Error, markScrubDone))
@@ -93,9 +100,17 @@ effect function getScrubMarker(
   content: string,
   rulesetVersion: string,
 ) {
-  const key = try scrubMarkerKeyForContent(content, rulesetVersion)
-  const marker = try foreign(() => cache.getCache<PiiScrubDoneMarker>(key))
-  return marker ?? undefined
+  const contentHash = hashScrubContent(content)
+  const version = readRulesetVersion(rulesetVersion)
+  const key = try scrubMarkerKey(contentHash, rulesetVersion)
+  const marker: unknown = try foreign(() => cache.getCache<unknown>(key))
+  if (marker === undefined || marker === null || version === null) {
+    return undefined
+  }
+  return readScrubMarkerRecord(marker, {
+    contentHash,
+    rulesetVersion: version,
+  }) ?? undefined
 }
 
 export const getScrubMarkerPromise = promised(failingAs(Error, getScrubMarker))
