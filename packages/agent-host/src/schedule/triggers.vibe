@@ -147,6 +147,13 @@ function atOf(facts: ScheduleFacts, timing: TriggerTiming, timezone: string, now
   }
 }
 
+function fireEventFor(facts: ScheduleFacts, row: StoredTrigger, now: number): Event {
+  const expression = row.details.cronExpression
+  const nextInstant = row.state.schedule === "CronSchedule" && expression !== undefined
+    ? facts.nextInstant(expression, row.details.timezone, now) ?? 0 : 0
+  return { type: "fire", nextInstant, processStartedAt: facts.processStartedAt }
+}
+
 function timingOf(state: Trigger, details: TriggerDetails): TriggerTiming {
   switch (state.schedule) {
     case "OnceAt": return { kind: "once", at: state.nextAt }
@@ -226,10 +233,17 @@ export function promptTriggers(deps: TriggerDeps): PromptTriggers {
 
   function serial<A>(work: A!!): A!! { return lock.withPermits(1)(work) }
 
-  effect function transition(id: string, event: Event, details?: TriggerDetails, record?: (before: Trigger, after: Trigger) => StoredRun | undefined): Moved!! {
+  effect function transition(
+    id: string,
+    event: Event,
+    details?: TriggerDetails,
+    record?: (before: Trigger, after: Trigger) => StoredRun | undefined,
+    atNow?: number,
+  ): Moved!! {
+    const now = atNow ?? try Clock.currentTimeMillis
     const write: { details?: TriggerDetails; run?: StoredRun } = details === undefined ? {} : { details }
     const keeping = triggerKeeping(host.adapter, id, write)
-    const machine = try orDie(machineOver(effect () => ({ ...(try keeping.load()), now: try Clock.currentTimeMillis }), keeping.keep))
+    const machine = try orDie(machineOver(effect () => ({ ...(try keeping.load()), now }), keeping.keep))
     const before = try machine.get()
     const predicted = enabled(before, event) ? step(before, event) : undefined
     if (predicted !== undefined && record !== undefined) write.run = record(before, predicted)
@@ -237,29 +251,38 @@ export function promptTriggers(deps: TriggerDeps): PromptTriggers {
     return { before, after }
   }
 
+  effect function finishLocked(id: string, delivered: Delivery, startedAt: number, controller: AbortController): TriggerRun!! {
+    const facts = finishFacts(delivered)
+    const finishedAt = try Clock.currentTimeMillis
+    const error = runError(delivered)
+    const moved = try transition(id, { type: "finishRun", ...facts }, undefined,
+      (before, after) => before.life === "Saved" ? storedRun(lastRecord(after), startedAt, finishedAt, error) : undefined, finishedAt)
+    if (running.get(id)?.controller === controller) running.delete(id)
+    try armTrigger(host, id, moved.after ?? moved.before)
+    const record = lastRecord(finished({ ...moved.before, life: "Saved" }, facts.roomExists, facts.turn))
+    return { startedAt, finishedAt, record, error }
+  }
+
   effect function finish(id: string, delivered: Delivery, startedAt: number, controller: AbortController): TriggerRun!! {
-    return try serial(effect {
-      const facts = finishFacts(delivered)
-      const finishedAt = try Clock.currentTimeMillis
-      const error = runError(delivered)
-      const moved = try transition(id, { type: "finishRun", ...facts }, undefined,
-        (before, after) => before.life === "Saved" ? storedRun(lastRecord(after), startedAt, finishedAt, error) : undefined)
-      if (running.get(id)?.controller === controller) running.delete(id)
-      try armTrigger(host, id, moved.after ?? moved.before)
-      const record = lastRecord(finished({ ...moved.before, life: "Saved" }, facts.roomExists, facts.turn))
-      return { startedAt, finishedAt, record, error }
-    })
+    uninterruptible {
+      return try serial(finishLocked(id, delivered, startedAt, controller))
+    }
   }
 
   effect function perform(id: string, room: string, prompt: FiredPrompt, startedAt: number, controller: AbortController): TriggerRun!! {
-    if (controller.signal.aborted) return try finish(id, interrupted, startedAt, controller)
-    const outcome = try exit(promise(() => delivery.deliver(room, prompt, id, controller.signal)))
-    const delivered: Delivery = Exit.isSuccess(outcome) ? outcome.value
-      : { kind: "Turn", turn: controller.signal.aborted ? "Cancelled" : "Failed", reason: String(Cause.squash(outcome.cause)) }
-    return try finish(id, delivered, startedAt, controller)
+    return try ensuring(
+      effect {
+        if (controller.signal.aborted) return try finish(id, interrupted, startedAt, controller)
+        const outcome = try exit(promise(() => delivery.deliver(room, prompt, id, controller.signal)))
+        const delivered: Delivery = Exit.isSuccess(outcome) ? outcome.value
+          : { kind: "Turn", turn: controller.signal.aborted ? "Cancelled" : "Failed", reason: String(Cause.squash(outcome.cause)) }
+        return try finish(id, delivered, startedAt, controller)
+      },
+      sync(() => { if (running.get(id)?.controller === controller) running.delete(id) }),
+    )
   }
 
-  effect function begin(id: string, event: Event): Begun!! {
+  effect function begin(id: string, requested: Event | { readonly type: "fireDue" }): Begun!! {
     return try serial(effect {
       if (stopping) return { kind: "refused" } satisfies Begun
       const ongoing = running.get(id)
@@ -270,8 +293,9 @@ export function promptTriggers(deps: TriggerDeps): PromptTriggers {
         return { kind: "gone" } satisfies Begun
       }
       const startedAt = try Clock.currentTimeMillis
+      const event = requested.type === "fireDue" ? fireEventFor(facts, row, startedAt) : requested
       const moved = try transition(id, event, undefined,
-        (_, after) => after.activity.tag === "Idle" ? storedRun(lastRecord(after), startedAt, startedAt, runError({ kind: "Missed" })) : undefined)
+        (_, after) => after.activity.tag === "Idle" ? storedRun(lastRecord(after), startedAt, startedAt, runError({ kind: "Missed" })) : undefined, startedAt)
       if (moved.before.activity.tag === "Running") return { kind: "busy", run: undefined } satisfies Begun
       try armTrigger(host, id, moved.after ?? moved.before)
       const after = moved.after
@@ -302,18 +326,17 @@ export function promptTriggers(deps: TriggerDeps): PromptTriggers {
   }
 
   effect function fire(id: string): Fired!! {
-    const row = try orDie(getTrigger(host.adapter, id))
-    const now = try Clock.currentTimeMillis
-    const expression = row?.details.cronExpression
-    const nextInstant = row?.state.schedule === "CronSchedule" && expression !== undefined
-      ? facts.nextInstant(expression, row.details.timezone, now) ?? 0 : 0
-    return (try begin(id, { type: "fire", nextInstant, processStartedAt: facts.processStartedAt })).kind
+    return (try begin(id, { type: "fireDue" })).kind
   }
 
   effect function startRun(id: string, request: RunRequest): Fired!! { return (try begin(id, request)).kind }
 
   effect function idle() {
-    for (const run of [...running.values()]) try Fiber.await(run.fiber)
+    while (true) {
+      const runs = try serial(effect { return [...running.values()] })
+      if (runs.length === 0) return
+      for (const run of runs) try Fiber.await(run.fiber)
+    }
   }
 
   effect function create(draft: TriggerDraft): TriggerWrite!! {
@@ -328,7 +351,7 @@ export function promptTriggers(deps: TriggerDeps): PromptTriggers {
         defaultRoom: resolved.kind === "Resolved" && draft.deliveryConversationId === undefined ? resolved.conversationId : "",
         eventKind: draft.timing.kind === "event" ? draft.timing.eventKind : "", at: atOf(facts, draft.timing, draft.timezone, now),
         roomExists: resolved.kind === "Resolved",
-      }, details)
+      }, details, undefined, now)
       if (moved.after !== undefined) return { kind: "saved", trigger: savedOf(id, moved.after, details) } satisfies TriggerWrite
       return roomRefusal(resolved)
     })
@@ -348,7 +371,7 @@ export function promptTriggers(deps: TriggerDeps): PromptTriggers {
         type: "edit", schedule: scheduleOf[draft.timing.kind], requested: requested ?? "",
         eventKind: draft.timing.kind === "event" ? draft.timing.eventKind : "", at: atOf(facts, draft.timing, draft.timezone, now),
         roomExists: resolved?.kind === "Resolved", expected,
-      }, details)
+      }, details, undefined, now)
       const after = moved.after
       if (after !== undefined) {
         try armTrigger(host, id, after)
@@ -367,7 +390,7 @@ export function promptTriggers(deps: TriggerDeps): PromptTriggers {
       const activeOthers = try orDie(countEnabledTriggers(host.adapter, id))
       const now = try Clock.currentTimeMillis
       const at = atOf(facts, timingOf(row.state, row.details), row.details.timezone, now)
-      const moved = try transition(id, { type: "setEnabled", on, at, activeOthers, expected })
+      const moved = try transition(id, { type: "setEnabled", on, at, activeOthers, expected }, undefined, undefined, now)
       const after = moved.after
       if (after !== undefined) {
         try armTrigger(host, id, after)
@@ -448,26 +471,30 @@ export function promptTriggers(deps: TriggerDeps): PromptTriggers {
   }
 
   effect function start() {
-    stopping = false
-    for (const row of try saved()) {
-      if (row.state.activity.tag === "Running" && !running.has(row.id)) {
-        try finish(row.id, interrupted, try Clock.currentTimeMillis, new AbortController())
+    try serial(effect {
+      stopping = false
+      for (const row of try saved()) {
+        if (row.state.activity.tag === "Running" && !running.has(row.id)) {
+          try finishLocked(row.id, interrupted, try Clock.currentTimeMillis, new AbortController())
+        }
       }
-    }
-    try serial(reconcile())
-    try sync(() => host.registerTaskWorker(worker))
-    events = deps.listen(target)
+      try reconcile()
+      try sync(() => host.registerTaskWorker(worker))
+      if (events === undefined) events = deps.listen(target)
+    })
   }
 
   effect function stop() {
-    stopping = true
-    const runs = [...running.values()]
+    const { runs, listening } = try serial(effect {
+      stopping = true
+      const listening = events
+      events = undefined
+      try sync(() => host.unregisterTaskWorker(triggerTask))
+      return { runs: [...running.values()], listening }
+    })
     for (const run of runs) run.controller.abort()
     for (const run of runs) try Fiber.await(run.fiber)
-    const listening = events
-    events = undefined
     if (listening !== undefined) try promise(() => listening.stop())
-    try sync(() => host.unregisterTaskWorker(triggerTask))
   }
 
   return {
