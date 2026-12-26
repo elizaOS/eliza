@@ -1690,6 +1690,41 @@ it.effect('Evaluators run in priority order, a failing processor leaves its peer
   }
 })
 
+it.effect('An evaluator whose routing or local-output predicate throws fails alone and its peers still run (spec/assistant/evaluatorRunner.md, "Story: Prepare the evaluator batch without blocking peer callbacks")', effect () => {
+  const ran: string[] = []
+  const evaluators: RegisteredEvaluator[] = [
+    {
+      name: "broken-routing", description: "broken-routing", schema: { type: "object" },
+      incremental: () => { throw new Error("routing unavailable") },
+      shouldRun: async () => true, prompt: () => "",
+    },
+    {
+      name: "broken-local", description: "broken-local", schema: { type: "object" },
+      shouldRun: async () => true, prompt: () => "",
+      resolveOutputWhen: () => { throw new Error("local check unavailable") },
+      resolveOutput: () => ({ link: "porto" }),
+      processors: [{ name: "keep", process: async () => { ran.push("broken-local:keep"); return { success: true } } }],
+    },
+    {
+      name: "peer", description: "peer", schema: { type: "object" },
+      shouldRun: async () => true, prompt: () => "",
+      resolveOutputWhen: () => true, resolveOutput: () => ({ link: "lisbon" }),
+      processors: [{ name: "keep", process: async () => { ran.push("peer:keep"); return { success: true } } }],
+    },
+  ]
+  const seen = ports()
+  provide portsLayer(seen) {
+    const answered = try runEvaluators({ runtime: evaluatorRuntime(async () => { throw new Error("no model") }), message: turn, state: { values: {}, data: {}, text: "" }, options: {}, evaluators, postTurn: false })
+    try equal({
+      ran, active: answered.activeEvaluators, processed: answered.processedEvaluators,
+      failed: answered.errors.map((error) => error.evaluatorName),
+    }, {
+      ran: ["peer:keep"], active: ["broken-local", "peer"], processed: ["peer"],
+      failed: ["broken-routing", "broken-local"],
+    })
+  }
+})
+
 it.effect('A staged evaluator output is kept with its binding until every reducer succeeded, and a different output for the same batch is refused (spec/assistant/evaluatorProgress.md, "Story: Resume validated output without redoing its inference")', effect () => {
   const seen = ports()
   const scope = { agentId: "agent-1", roomId: "room-1", entityId: "owner-1", evaluator: "facts", schemaVersion: 1 }
