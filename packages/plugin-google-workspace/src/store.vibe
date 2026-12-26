@@ -141,6 +141,11 @@ function accountKey(ownerId: string, accountId: string): string {
   return `${ownerId.length}:${ownerId}:${accountId}`
 }
 
+function tokenExpiresAt(nowSec: number, expiresIn: number): number | undefined {
+  const expiresAt = nowSec + Math.max(1, Math.floor(expiresIn))
+  return Number.isSafeInteger(expiresAt) ? expiresAt : undefined
+}
+
 function parseToken(raw: string): SecretGoogleToken | undefined {
   const exit = Schema.decodeUnknownExit(Schemas.SecretGoogleToken)(raw)
   return Exit.isSuccess(exit) ? exit.value : undefined
@@ -296,7 +301,10 @@ export class GoogleWorkspaceService extends Service {
     }, FetchHttpClient.layer))
     const parsedScopes = exchanged.scope !== undefined ? parseGoogleScopes(exchanged.scope) : [...(options.fallbackScopes ?? [])]
     const nowSec = Math.floor(Date.now() / 1000)
-    const expiresAt = nowSec + Math.max(1, Math.floor(exchanged.expires_in))
+    const expiresAt = tokenExpiresAt(nowSec, exchanged.expires_in)
+    if (expiresAt === undefined) {
+      throw new WorkspaceOAuthFailed({ stage: "exchange", detail: "OAuth token response failed schema validation." })
+    }
     const next = await this.stepEntry(entry, {
       type: "completeConnect",
       ownerId,
@@ -343,7 +351,11 @@ export class GoogleWorkspaceService extends Service {
       }
     }, FetchHttpClient.layer))
     const nowSec = Math.floor(Date.now() / 1000)
-    const nextExpiresAt = Math.max(entry.connection.expiresAt + 1, nowSec + Math.max(1, Math.floor(refreshed.expires_in)))
+    const refreshedExpiresAt = tokenExpiresAt(nowSec, refreshed.expires_in)
+    if (refreshedExpiresAt === undefined) {
+      throw new WorkspaceOAuthFailed({ stage: "refresh", detail: "OAuth refresh response failed schema validation." })
+    }
+    const nextExpiresAt = Math.max(entry.connection.expiresAt + 1, refreshedExpiresAt)
     const next = await this.stepEntry(entry, { type: "refreshToken", ownerId, accountId, nextExpiresAt })
     entry.sealedAccess = sealGoogleSecret(Redacted.make(refreshed.access_token), key)
     if (refreshed.refresh_token !== undefined) {

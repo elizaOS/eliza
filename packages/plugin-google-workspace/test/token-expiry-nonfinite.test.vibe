@@ -1,0 +1,113 @@
+// spec/googleWorkspace/index.md, "An OAuth connection advances monotonically through connect, callback, refresh and revocation"
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime, stringToUuid, type ServiceTypeName, type UUID } from "@elizaos/core"
+import {
+  getGoogleWorkspaceService,
+  googleWorkspacePlugin,
+  GoogleWorkspaceService,
+  googleWorkspaceServiceKey,
+  type GoogleApiEndpoints,
+} from "../src/index.vibe"
+
+module node {
+  import { createServer } from "node:http"
+
+  export interface LoopbackTokenServer {
+    readonly origin: string
+    readonly state: { expiresInRaw: string }
+    readonly close: () => Promise<void>
+  }
+
+  /** @throws {never} */
+  export async function startLoopbackToken(): Promise<LoopbackTokenServer> {
+    const state = { expiresInRaw: "3600" }
+    const server = createServer((req, res) => {
+      void (async () => {
+        for await (const _chunk of req) { /* drain */ }
+        const payload = `{"access_token":"google-access-token-1","refresh_token":"google-refresh-token-1","expires_in":${state.expiresInRaw},"scope":"https://www.googleapis.com/auth/gmail.readonly","token_type":"Bearer"}`
+        res.writeHead(200, { "content-type": "application/json", "content-length": String(Buffer.byteLength(payload)) })
+        res.end(payload)
+      })()
+    })
+    await new Promise<void>((ready) => { server.listen(0, "127.0.0.1", () => ready()) })
+    const addr = server.address()
+    const port = typeof addr === "object" && addr !== null ? addr.port : 0
+    return {
+      origin: `http://127.0.0.1:${port}`,
+      state,
+      close: () => new Promise<void>((done) => { server.close(() => done()) }),
+    }
+  }
+}
+import { startLoopbackToken } from node
+
+const OWNER_ID: UUID = stringToUuid("gws-expiry-owner")
+
+function loopbackEndpoints(origin: string): GoogleApiEndpoints {
+  return {
+    oauthAuthorizeUrl: `${origin}/auth`,
+    oauthTokenUrl: `${origin}/token`,
+    oauthRevokeUrl: `${origin}/revoke`,
+    gmailBaseUrl: origin,
+    calendarBaseUrl: origin,
+    driveBaseUrl: origin,
+    driveUploadBaseUrl: origin,
+    meetBaseUrl: origin,
+    peopleBaseUrl: origin,
+  }
+}
+
+it.live("refuse an OAuth token response whose expires_in is not a finite lifetime instead of connecting with an expiry no clock reaches, while an ordinary lifetime connects and refreshes", effect () => {
+  const server = try tryPromise(() => startLoopbackToken())
+  return try ensuring(effect {
+    const runtime = new AgentRuntime({
+      character: {
+        name: "GoogleWorkspaceExpiryTestAgent",
+        bio: ["Google Workspace expiry test agent"],
+        settings: {
+          ELIZA_ADMIN_ENTITY_ID: OWNER_ID,
+          GOOGLE_CLIENT_ID: "google_test_client_id",
+          GOOGLE_CLIENT_SECRET: "google_test_client_secret",
+          GOOGLE_WORKSPACE_SEAL_KEY: "google_workspace_seal_key_32bytes!",
+        },
+      },
+    })
+    try tryPromise(() => runtime.registerPlugin(googleWorkspacePlugin))
+    const started = try tryPromise(() => GoogleWorkspaceService.start(runtime))
+    runtime.services.set(googleWorkspaceServiceKey.key as ServiceTypeName, [started])
+    const svc = getGoogleWorkspaceService(runtime)!
+    svc.setEndpoints(loopbackEndpoints(server.origin))
+    const begun = try tryPromise(() => svc.beginConnect(OWNER_ID, "work", {
+      redirectUri: "http://127.0.0.1/callback",
+      scopes: ["GmailRead"],
+    }))
+    server.state.expiresInRaw = "1e999"
+    const refusedConnect = (tryPromise({
+      try: () => svc.completeConnect(OWNER_ID, "work", { state: begun.state, code: "code-1", redirectUri: "http://127.0.0.1/callback" }),
+      catch: () => "refused",
+    })) catch (tag) => tag
+    const stillPending = svc.currentConnection(OWNER_ID, "work").phase
+    server.state.expiresInRaw = "3600"
+    const connected = try tryPromise(() => svc.completeConnect(OWNER_ID, "work", {
+      state: begun.state,
+      code: "code-1",
+      redirectUri: "http://127.0.0.1/callback",
+    }))
+    server.state.expiresInRaw = "1e999"
+    const refusedRefresh = (tryPromise({
+      try: () => svc.refreshToken(OWNER_ID, "work"),
+      catch: () => "refused",
+    })) catch (tag) => tag
+    server.state.expiresInRaw = "3600"
+    const refreshed = try tryPromise(() => svc.refreshToken(OWNER_ID, "work"))
+    try Effect.try(() => {
+      assert.strictEqual(refusedConnect, "refused")
+      assert.strictEqual(stillPending, "PendingOAuth")
+      assert.strictEqual(connected.phase, "Connected")
+      assert.isTrue(Number.isSafeInteger(connected.expiresAt))
+      assert.strictEqual(refusedRefresh, "refused")
+      assert.strictEqual(refreshed.phase, "Connected")
+      assert.isTrue(Number.isSafeInteger(refreshed.expiresAt))
+    })
+  }, promise(() => server.close()))
+})
