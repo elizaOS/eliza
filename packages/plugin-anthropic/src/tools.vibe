@@ -311,11 +311,16 @@ export effect function readToolSetEffect(
 
   const claimKey = effect (sanitizedKey: string, sourceKey: string): string!ElizaError => {
     const previous = sourceBySanitizedKey.get(sanitizedKey)
-    if (previous !== undefined && previous !== sourceKey) {
-      throw new ElizaError("[Anthropic] Native tool names collide after Unicode normalization.", {
-        code: "ANTHROPIC_TOOL_NAME_COLLISION",
-        severity: "ephemeral",
-      })
+    if (previous !== undefined) {
+      throw new ElizaError(
+        previous === sourceKey
+          ? "[Anthropic] Native tool set contains two tools with the same name."
+          : "[Anthropic] Native tool names collide after Unicode normalization.",
+        {
+          code: "ANTHROPIC_TOOL_NAME_COLLISION",
+          severity: "ephemeral",
+        },
+      )
     }
     sourceBySanitizedKey.set(sanitizedKey, sourceKey)
     return sanitizedKey

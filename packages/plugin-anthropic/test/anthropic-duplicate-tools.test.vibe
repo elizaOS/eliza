@@ -1,0 +1,26 @@
+// spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits"
+import { assert, describe, it } from "@effect/vitest"
+import { readToolSet } from "../src/tools.vibe"
+
+describe("Anthropic tool names are claimed once", () => {
+  it("refuses two tools with the same name instead of silently dropping the first", () => {
+    let caught: unknown
+    try {
+      readToolSet([
+        { name: "lookup", description: "first", parameters: { type: "object", properties: { a: { type: "string" } } } },
+        { name: "lookup", description: "second", parameters: { type: "object", properties: { b: { type: "number" } } } },
+      ] as never)
+    } catch (error) {
+      caught = error
+    }
+    assert.strictEqual((caught as { code?: string } | undefined)?.code, "ANTHROPIC_TOOL_NAME_COLLISION")
+  })
+
+  it("keeps distinct tool names in order", () => {
+    const tools = readToolSet([
+      { name: "lookup", parameters: { type: "object" } },
+      { name: "store", parameters: { type: "object" } },
+    ] as never)
+    assert.deepStrictEqual(tools?.map((tool) => tool.name), ["lookup", "store"])
+  })
+})
