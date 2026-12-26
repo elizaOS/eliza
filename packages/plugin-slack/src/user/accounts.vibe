@@ -305,9 +305,12 @@ export effect function slackUserAccounts(ports: SlackAccountsPorts): SlackUserAc
       try drop(account, "signedOut", "signed_out")
       for (const out of step.out) {
         if (out.tag !== "RevokeSlackToken") continue
+        const refreshAnswer = account.refresh === undefined
+          ? undefined
+          : slackMethod(ports.web, "auth.revoke", {}, account.refresh, Schema.Struct({ revoked: Schema.Boolean })) catch () => undefined
         const answer = slackMethod(ports.web, "auth.revoke", {}, account.token, Schema.Struct({ revoked: Schema.Boolean })) catch () => undefined
         if (answer !== undefined) fileReceipt("slack__accounts", out.tag, step)
-        return answer?.revoked === true
+        return answer?.revoked === true && (account.refresh === undefined || refreshAnswer?.revoked === true)
       }
       return false
     },
