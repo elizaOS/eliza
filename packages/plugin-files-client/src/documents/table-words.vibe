@@ -1,0 +1,12 @@
+// spec/files/localOcr.md, "One exact worker reply advances the next local OCR action"; spec/files/scan/review.md, "Page batches meet every image, count and size limit"; spec/files/sourceReferences.md, "Link metadata names approved content without authorizing a read"
+
+// The document tables in this package are keyed by words the package does not
+// mint: a worker reply status, a blob type, a link mime type. Reading one of
+// those tables directly also answers for words nobody wrote into it --
+// "constructor", "toString" and kin resolve through the prototype chain, so
+// the caller's fallback for an unknown word never runs. This reader answers
+// only for a table's own entries, under the exact word it arrived with:
+// never trimmed, case-folded or cleaned into a word it merely resembles.
+export function readTableWord<T>(table: Readonly<Record<string, T>>, word: string): T | undefined {
+  return Object.hasOwn(table, word) ? table[word] : undefined
+}
