@@ -195,7 +195,9 @@ schema MirrorApp { packageName: string; label: string; preview: boolean; availab
 schema Mirror { revision: string; enabled: boolean; accessGranted: boolean; connected: boolean; paused: boolean; history: boolean; historyUnavailable: boolean; apps: MirrorApp[] }
 schema Choice { packageName: string; label: string }
 schema Choices { apps: Choice[] }
-schema HistoryRow { id: string; appLabel: string; at: number; state: string }
+const HistoryText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
+const HistoryAt = Schema.Number.check(Schema.makeFilter((value: number) => Number.isSafeInteger(value) && value >= 0))
+schema HistoryRow { id: HistoryText; appLabel: string; at: HistoryAt; state: HistoryText }
 schema History { items: HistoryRow[] }
 schema Row { id: string; revision: string; source: "own" | "external"; kind?: string; appLabel: string; title: string; text: string; at: number; clearable: boolean; canOpen: boolean; redacted?: boolean }
 schema Rows { items: Row[]; scope: string }
