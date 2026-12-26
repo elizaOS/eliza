@@ -3,6 +3,9 @@ import type { CalendarEvent, CalendarFeed, CalendarSourceHealth, CalendarSummary
 import type { CalendarAnswerScope, CalendarInvitationResponse, CalendarMutationReceipt } from "../mutations/ledger.vibe"
 import type { CalendarWriteScope } from "../series/document.vibe"
 import type { CalendarRecurrence } from "../series/recurrence-rule.vibe"
+import { readCalendarIdentifierWord } from "./identifier-words.vibe"
+
+export { calendarIdentifierWordsValid, readCalendarIdentifierWord } from "./identifier-words.vibe"
 
 export interface CalendarFeedRequest {
   readonly side?: ConnectorSide
@@ -101,35 +104,62 @@ function query(values: Readonly<Record<string, string | undefined>>): string {
   return text === "" ? "" : `?${text}`
 }
 
-async function required(value: string | undefined, sentence: string): Promise<string> {
-  if (value === undefined || value.trim() === "") throw new Error(sentence)
-  return value
+function identifier(value: string | undefined, sentence: string): string {
+  const read = readCalendarIdentifierWord(value)
+  if (read === undefined) throw new Error(sentence)
+  return read
+}
+
+function optionalIdentifier(value: string | undefined, sentence: string): void {
+  if (value !== undefined) identifier(value, sentence)
 }
 
 export function createCalendarApi(fetch: CalendarFetch): CalendarApi {
   return {
-    getCalendarFeed: (options = {}, request) => fetch<CalendarFeed>(`${base}/feed${query({ ...options })}`, request?.signal ? { signal: request.signal } : undefined),
-    getCalendars: (options = {}, request) => fetch(`${base}/calendars${query({ ...options })}`, request?.signal ? { signal: request.signal } : undefined),
-    getNextCalendarEventContext: (options = {}) => fetch<CalendarNextEventContext>(`${base}/next-context${query({ ...options })}`),
+    getCalendarFeed: async (options = {}, request) => {
+      optionalIdentifier(options.grantId, "Calendar feed requires an exact grantId.")
+      optionalIdentifier(options.calendarId, "Calendar feed requires an exact calendarId.")
+      return fetch<CalendarFeed>(`${base}/feed${query({ ...options })}`, request?.signal ? { signal: request.signal } : undefined)
+    },
+    getCalendars: async (options = {}, request) => {
+      optionalIdentifier(options.grantId, "Calendar listing requires an exact grantId.")
+      return fetch(`${base}/calendars${query({ ...options })}`, request?.signal ? { signal: request.signal } : undefined)
+    },
+    getNextCalendarEventContext: async (options = {}) => {
+      optionalIdentifier(options.grantId, "Calendar next-event context requires an exact grantId.")
+      optionalIdentifier(options.calendarId, "Calendar next-event context requires an exact calendarId.")
+      return fetch<CalendarNextEventContext>(`${base}/next-context${query({ ...options })}`)
+    },
     createCalendarEvent: async (data) => {
-      await required(data.idempotencyKey, "Calendar event creation requires a stable idempotencyKey.")
-      return fetch<CalendarChangeReply>(`${base}/events`, { method: "POST", body: JSON.stringify(data) })
+      optionalIdentifier(data.calendarId, "Calendar event creation requires an exact calendarId.")
+      identifier(data.idempotencyKey, "Calendar event creation requires a stable idempotencyKey.")
+      const body = JSON.stringify(data)
+      return fetch<CalendarChangeReply>(`${base}/events`, { method: "POST", body })
     },
     updateCalendarEvent: async (eventId, patch) => {
-      await required(patch.expectedProviderVersion, "Calendar event update requires expectedProviderVersion.")
-      await required(patch.idempotencyKey, "Calendar event update requires a stable idempotencyKey.")
-      return fetch<CalendarChangeReply>(`${base}/events/${encodeURIComponent(eventId)}`, { method: "PATCH", body: JSON.stringify(patch) })
+      identifier(eventId, "Calendar event update requires an exact eventId.")
+      optionalIdentifier(patch.calendarId, "Calendar event update requires an exact calendarId.")
+      identifier(patch.expectedProviderVersion, "Calendar event update requires expectedProviderVersion.")
+      identifier(patch.idempotencyKey, "Calendar event update requires a stable idempotencyKey.")
+      const body = JSON.stringify(patch)
+      return fetch<CalendarChangeReply>(`${base}/events/${encodeURIComponent(eventId)}`, { method: "PATCH", body })
     },
     deleteCalendarEvent: async (eventId, options) => {
-      await required(options.expectedProviderVersion, "Calendar event deletion requires expectedProviderVersion.")
-      await required(options.idempotencyKey, "Calendar event deletion requires a stable idempotencyKey.")
+      identifier(eventId, "Calendar event deletion requires an exact eventId.")
+      optionalIdentifier(options.calendarId, "Calendar event deletion requires an exact calendarId.")
+      optionalIdentifier(options.grantId, "Calendar event deletion requires an exact grantId.")
+      identifier(options.expectedProviderVersion, "Calendar event deletion requires expectedProviderVersion.")
+      identifier(options.idempotencyKey, "Calendar event deletion requires a stable idempotencyKey.")
       const { notifyAttendees, ...rest } = options
       return fetch<CalendarChangeReply>(`${base}/events/${encodeURIComponent(eventId)}${query({ ...rest, ...(notifyAttendees === undefined ? {} : { notifyAttendees: String(notifyAttendees) }) })}`, { method: "DELETE" })
     },
     respondToCalendarEvent: async (eventId, answer) => {
-      await required(answer.expectedProviderVersion, "An invitation answer requires expectedProviderVersion.")
-      await required(answer.idempotencyKey, "An invitation answer requires a stable idempotencyKey.")
-      return fetch<CalendarChangeReply>(`${base}/events/${encodeURIComponent(eventId)}/response`, { method: "POST", body: JSON.stringify(answer) })
+      identifier(eventId, "An invitation answer requires an exact eventId.")
+      optionalIdentifier(answer.calendarId, "An invitation answer requires an exact calendarId.")
+      identifier(answer.expectedProviderVersion, "An invitation answer requires expectedProviderVersion.")
+      identifier(answer.idempotencyKey, "An invitation answer requires a stable idempotencyKey.")
+      const body = JSON.stringify(answer)
+      return fetch<CalendarChangeReply>(`${base}/events/${encodeURIComponent(eventId)}/response`, { method: "POST", body })
     },
   }
 }

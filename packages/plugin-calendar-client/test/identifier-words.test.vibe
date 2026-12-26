@@ -1,0 +1,81 @@
+// spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"; spec/calendar/linkedSync.md, "Story: Link my resident calendar to a verified provider destination"; spec/calendar/linkedSync.md, "Story: Pause, resume or recover without replacing a newer sync decision"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  calendarIdentifierWordsValid, createCalendarApi, createLinkedSyncApi, readCalendarIdentifierWord,
+  type CalendarFetch, type LinkedCalendarMapping,
+} from "../src/index.vibe"
+
+describe("calendar identifier words", () => {
+  it("reads shipped calendar binding words exactly, case preserved", () => {
+    for (const value of ["grant", "primary", "work", "lunch", "g-lunch", "41", "3", "owner", "key-1", "__proto__"]) {
+      assert.strictEqual(readCalendarIdentifierWord(value), value)
+    }
+    assert.isTrue(calendarIdentifierWordsValid(["grant", undefined, "primary"]))
+    assert.isTrue(calendarIdentifierWordsValid([]))
+  })
+
+  it("refuses padded, blank and respelled calendar binding words instead of aliasing a clean one", () => {
+    for (const value of [" grant", "grant ", "\tgrant", "", " ", "primary\u200b", "\u200b", "\u00a0primary", "g-\u00a0lunch", "lunch\u202e", "41\u0085", "3\u0007", "key-1\n", "\ufeffgrant", "work\u2060", "41 42"]) {
+      assert.strictEqual(readCalendarIdentifierWord(value), undefined, JSON.stringify(value))
+    }
+    assert.strictEqual(readCalendarIdentifierWord(42), undefined)
+    assert.strictEqual(readCalendarIdentifierWord(null), undefined)
+    assert.isFalse(calendarIdentifierWordsValid(["grant", "primary\u200b"]))
+  })
+
+  it("sends shipped binding words exactly and sends nothing for a padded or respelled one", async () => {
+    const calls: Array<{ readonly path: string; readonly init?: RequestInit }> = []
+    const fetch: CalendarFetch = async (path, init) => {
+      calls.push({ path, ...(init === undefined ? {} : { init }) })
+      return {} as never
+    }
+    const api = createCalendarApi(fetch)
+    const linked = createLinkedSyncApi(fetch)
+    const reviewed: LinkedCalendarMapping = {
+      linkId: "link-1", localEventId: "lunch", destination: { connectorAccountId: "owner", providerCalendarId: "primary", grantId: "grant" },
+      providerEventId: "g-lunch", handoffKey: "handoff-1", localOnly: false, staged: false, state: "dirty",
+    }
+    await api.getCalendarFeed({ grantId: "grant", calendarId: "primary" })
+    await api.getCalendars({ grantId: "grant" })
+    await api.createCalendarEvent({ title: "Lunch", startAt: "2026-12-22T12:00:00.000Z", endAt: "2026-12-22T13:00:00.000Z", calendarId: "primary", idempotencyKey: "key-1" })
+    await api.updateCalendarEvent("lunch", { calendarId: "primary", expectedProviderVersion: "41", idempotencyKey: "key-2" })
+    await api.deleteCalendarEvent("lunch", { calendarId: "primary", grantId: "grant", expectedProviderVersion: "41", idempotencyKey: "key-3", cancellationMode: "organizer_cancel" })
+    await api.respondToCalendarEvent("lunch", { responseStatus: "accepted", calendarId: "primary", expectedProviderVersion: "41", idempotencyKey: "key-4" })
+    await linked.updateLinkedCalendarControl({ operation: "select", expectedRevision: 3, idempotencyKey: "key-5", destination: { connectorAccountId: "owner", providerCalendarId: "primary", grantId: "grant" } })
+    await linked.linkCalendarEvent({ connectorAccountId: "owner", providerCalendarId: "primary", grantId: "grant", localEventId: "lunch", expectedLocalRevision: "3", idempotencyKey: "key-6" })
+    await linked.disconnectLinkedCalendar(reviewed, 3)
+    await linked.rebindLinkedCalendar(reviewed, 3, { connectorAccountId: "owner", providerCalendarId: "work" })
+    assert.include(calls[0]?.path ?? "", "grantId=grant")
+    assert.include(calls[0]?.path ?? "", "calendarId=primary")
+
+    const sent = calls.length
+    const refused = [
+      api.getCalendarFeed({ grantId: " grant" }),
+      api.getCalendarFeed({ calendarId: "primary\u200b" }),
+      api.getCalendars({ grantId: "" }),
+      api.getNextCalendarEventContext({ grantId: "grant\u202e" }),
+      api.createCalendarEvent({ title: "Lunch", startAt: "2026-12-22T12:00:00.000Z", endAt: "2026-12-22T13:00:00.000Z", calendarId: " primary", idempotencyKey: "key-1" }),
+      api.createCalendarEvent({ title: "Lunch", startAt: "2026-12-22T12:00:00.000Z", endAt: "2026-12-22T13:00:00.000Z", idempotencyKey: "key-1 " }),
+      api.updateCalendarEvent(" lunch", { expectedProviderVersion: "41", idempotencyKey: "key-2" }),
+      api.updateCalendarEvent("lunch", { expectedProviderVersion: "41\u200b", idempotencyKey: "key-2" }),
+      api.deleteCalendarEvent("lunch", { grantId: "\u00a0grant", expectedProviderVersion: "41", idempotencyKey: "key-3", cancellationMode: "organizer_cancel" }),
+      api.deleteCalendarEvent("lunch", { expectedProviderVersion: "41", idempotencyKey: "" , cancellationMode: "organizer_cancel" }),
+      api.respondToCalendarEvent("lunch\u2060", { responseStatus: "accepted", expectedProviderVersion: "41", idempotencyKey: "key-4" }),
+      api.respondToCalendarEvent("lunch", { responseStatus: "accepted", calendarId: "primary ", expectedProviderVersion: "41", idempotencyKey: "key-4" }),
+      linked.updateLinkedCalendarControl({ operation: "pause", expectedRevision: 3, idempotencyKey: " key-5" }),
+      linked.updateLinkedCalendarControl({ operation: "recover", expectedRevision: 3, idempotencyKey: "key-5", dispatchReference: "dispatch-1\u200b" }),
+      linked.updateLinkedCalendarControl({ operation: "select", expectedRevision: 3, idempotencyKey: "key-5", destination: { connectorAccountId: "owner", providerCalendarId: " primary" } }),
+      linked.linkCalendarEvent({ connectorAccountId: "owner", providerCalendarId: "primary", localEventId: "lunch ", expectedLocalRevision: "3", idempotencyKey: "key-6" }),
+      linked.linkCalendarEvent({ connectorAccountId: "owner", providerCalendarId: "primary", grantId: "grant\u200b", localEventId: "lunch", expectedLocalRevision: "3", idempotencyKey: "key-6" }),
+      linked.disconnectLinkedCalendar({ ...reviewed, linkId: " link-1" }, 3),
+      linked.disconnectLinkedCalendar({ ...reviewed, handoffKey: "handoff-1\u202e" }, 3),
+      linked.rebindLinkedCalendar(reviewed, 3, { connectorAccountId: "owner\u200b", providerCalendarId: "work" }),
+    ]
+    for (const attempt of refused) {
+      let rejected = false
+      try { await attempt } catch { rejected = true }
+      assert.isTrue(rejected)
+    }
+    assert.strictEqual(calls.length, sent)
+  })
+})
