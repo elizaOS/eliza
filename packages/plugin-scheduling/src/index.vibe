@@ -23,6 +23,7 @@ import {
   type TriggerInput,
 } from "../gen/scheduling.effect.vibe"
 import type { ScheduledTask } from "../gen/agent__schedule__scheduledTasks.effect.vibe"
+import { readSchedulingRegistryWord } from "./identifier-words.vibe"
 
 export error AnchorStoreUnavailable { reason: string }
 export error SchedulerSpineRefused { reason: string }
@@ -281,38 +282,50 @@ export class SchedulingService extends Service {
   }
 
   registerGate(gate: ScheduleGate): boolean {
+    const id = readSchedulingRegistryWord(gate.id)
+    if (id === undefined) return false
     if (!this.stepSync({ type: "registerPort", registry: "GateRegistry" })) return false
-    this.gates.set(gate.id, gate)
+    this.gates.set(id, gate)
     return true
   }
 
   registerCompletionCheck(check: CompletionCheck): boolean {
+    const id = readSchedulingRegistryWord(check.id)
+    if (id === undefined) return false
     if (!this.stepSync({ type: "registerPort", registry: "CompletionCheckRegistry" })) return false
-    this.completionChecks.set(check.id, check)
+    this.completionChecks.set(id, check)
     return true
   }
 
   registerEscalationLadder(ladder: EscalationLadder): boolean {
+    const id = readSchedulingRegistryWord(ladder.id)
+    if (id === undefined) return false
     if (!this.stepSync({ type: "registerPort", registry: "EscalationLadderRegistry" })) return false
-    this.escalationLadders.set(ladder.id, ladder)
+    this.escalationLadders.set(id, ladder)
     return true
   }
 
   registerAnchorProvider(provider: AnchorProvider): boolean {
+    const id = readSchedulingRegistryWord(provider.id)
+    if (id === undefined) return false
     if (!this.stepSync({ type: "registerPort", registry: "AnchorRegistry" })) return false
-    this.anchorProviders.set(provider.id, provider)
+    this.anchorProviders.set(id, provider)
     return true
   }
 
   registerConsolidationPolicy(policy: ConsolidationPolicy): boolean {
+    const id = readSchedulingRegistryWord(policy.id)
+    if (id === undefined) return false
     if (!this.stepSync({ type: "registerPort", registry: "ConsolidationRegistry" })) return false
-    this.consolidationPolicies.set(policy.id, policy)
+    this.consolidationPolicies.set(id, policy)
     return true
   }
 
   registerTickHook(hook: TickHook): boolean {
+    const id = readSchedulingRegistryWord(hook.id)
+    if (id === undefined) return false
     if (!this.stepSync({ type: "registerTickHook" })) return false
-    this.tickHooks.set(hook.id, hook)
+    this.tickHooks.set(id, hook)
     return true
   }
 
@@ -331,20 +344,23 @@ export class SchedulingService extends Service {
   }
 
   resolveEscalationDelayMs(ladderId: string, followups: number): number | null {
-    const ladder = this.escalationLadders.get(ladderId)
+    const id = readSchedulingRegistryWord(ladderId)
+    const ladder = id === undefined ? undefined : this.escalationLadders.get(id)
     if (!ladder || followups >= ladder.maxSteps || ladder.delaysMs.length === 0) return null
     const index = Math.min(Math.max(0, followups), ladder.delaysMs.length - 1)
     return ladder.delaysMs[index]
   }
 
   async resolveAnchorTimeMs(providerId: string, taskId: string, nowMs: number): Promise<number | null> {
-    const provider = this.anchorProviders.get(providerId)
+    const id = readSchedulingRegistryWord(providerId)
+    const provider = id === undefined ? undefined : this.anchorProviders.get(id)
     if (!provider) return null
     return provider.resolveAnchorTimeMs(taskId, nowMs)
   }
 
   consolidateTaskIds(policyId: string, taskIds: readonly string[]): readonly string[] {
-    const policy = this.consolidationPolicies.get(policyId)
+    const id = readSchedulingRegistryWord(policyId)
+    const policy = id === undefined ? undefined : this.consolidationPolicies.get(id)
     return policy ? policy.consolidate(taskIds) : [...taskIds]
   }
 

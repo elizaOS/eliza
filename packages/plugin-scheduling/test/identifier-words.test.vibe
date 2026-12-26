@@ -1,0 +1,61 @@
+// spec/scheduling/index.md, "The scheduling spine enforces exclusive ticks, CAS anchor claims, and typed port registries"
+import { assert, describe, it } from "@effect/vitest"
+import { readSchedulingRegistryWord } from "../src/identifier-words.vibe"
+import { SchedulingService } from "../src/index.vibe"
+
+describe("scheduling registry identifier words", () => {
+  it("reads shipped registry ids exactly, case preserved", () => {
+    for (const value of ["allow", "done-check", "urgent", "morning", "dedup", "reminders", "Urgent", "gate_2", "anchor.v1"]) {
+      assert.strictEqual(readSchedulingRegistryWord(value), value)
+    }
+  })
+
+  it("refuses respelled or padded registry ids instead of registering a lookalike port", () => {
+    for (const value of ["\u00a0urgent", "urgent\ufeff", "\u2003urgent", "urgent\u3000", "urgent\u200b", "urgent\u202e", "urg\u0085ent", "urg\u0001ent", "urg\tent", " urgent", "urgent ", "\turgent", "", " ", "\t", "\u00a0"]) {
+      assert.strictEqual(readSchedulingRegistryWord(value), undefined, JSON.stringify(value))
+    }
+    assert.strictEqual(readSchedulingRegistryWord(42), undefined)
+    assert.strictEqual(readSchedulingRegistryWord(null), undefined)
+    assert.strictEqual(readSchedulingRegistryWord(undefined), undefined)
+  })
+
+  it.effect("refuses respelled registrations and lookups across every registry, clean ids unchanged", () => effect {
+    const service = new SchedulingService()
+    const hookEpochs: number[] = []
+
+    try tryPromise(async () => {
+      // Respelled registrations are refused with the existing false shape and register nothing:
+      // the denying gate, the completed check and the tick hook never take effect.
+      assert.isFalse(service.registerGate({ id: "allow\u200b", evaluate: () => false }))
+      assert.isFalse(service.registerCompletionCheck({ id: "\u00a0done-check", isCompleted: () => true }))
+      assert.isFalse(service.registerTickHook({ id: "reminders\ufeff", onTick: ({ epoch }) => { hookEpochs.push(epoch) } }))
+      assert.isTrue(await service.evaluateGates("dossier", 15_000))
+      assert.isFalse(await service.isTaskAlreadyCompleted("dossier", 15_000))
+
+      // Clean registrations still work exactly as before.
+      assert.isTrue(service.registerGate({ id: "allow", evaluate: () => true }))
+      assert.isTrue(service.registerEscalationLadder({ id: "urgent", delaysMs: [60_000, 300_000], maxSteps: 2 }))
+      assert.isTrue(service.registerAnchorProvider({ id: "morning", resolveAnchorTimeMs: () => 10_000 }))
+      assert.isTrue(service.registerConsolidationPolicy({ id: "dedup", consolidate: (ids) => [...new Set(ids)] }))
+      assert.isTrue(service.registerTickHook({ id: "reminders", onTick: ({ epoch }) => { hookEpochs.push(epoch) } }))
+
+      // A respelled re-registration cannot shadow the clean port beside it.
+      assert.isFalse(service.registerEscalationLadder({ id: "urgent\u200b", delaysMs: [1], maxSteps: 1 }))
+      assert.isFalse(service.registerConsolidationPolicy({ id: " dedup", consolidate: () => [] }))
+
+      // Clean lookups resolve; respelled or padded lookups are unknown ids, never cleaned aliases.
+      assert.strictEqual(service.resolveEscalationDelayMs("urgent", 0), 60_000)
+      assert.strictEqual(service.resolveEscalationDelayMs("urgent\u200b", 0), null)
+      assert.strictEqual(service.resolveEscalationDelayMs(" urgent", 0), null)
+      assert.strictEqual(await service.resolveAnchorTimeMs("morning", "dossier", 15_000), 10_000)
+      assert.strictEqual(await service.resolveAnchorTimeMs("\u00a0morning", "dossier", 15_000), null)
+      assert.deepStrictEqual(service.consolidateTaskIds("dedup", ["a", "a", "b"]), ["a", "b"])
+      assert.deepStrictEqual(service.consolidateTaskIds("dedup\ufeff", ["a", "a", "b"]), ["a", "a", "b"])
+      assert.isTrue(await service.evaluateGates("dossier", 15_000))
+
+      const summary = await service.runTick(15_000)
+      assert.deepStrictEqual(summary, { epoch: 1, hooksExecuted: 1 })
+      assert.deepStrictEqual(hookEpochs, [1])
+    })
+  })
+})
