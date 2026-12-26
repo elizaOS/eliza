@@ -307,9 +307,14 @@ effect function groundNotes(runtime: IAgentRuntime, operation: DeviceOperation, 
         case "notes_filter": return operation.folder === undefined ? grounded(operation) : listedFolder(turn, operation.folder, operation)
         case "notes_folder_create": {
           const named = titleAppearsAsNamedPhrase(turn.ownerText, operation.name)
-          if (folderGrounded("NewFolderName", false, false, named, askedToCreateFolder(turn.ownerText, operation.name))) return grounded(operation)
+          const asked = askedToCreateFolder(turn.ownerText, operation.name)
           const folders = readNoteFolders(turn.message.content.metadata)
-          if (named && (folders === undefined || !findNoteFolder(folders, operation.name))) return missingFolder(operation.name, folders !== undefined)
+          const existing = folders === undefined ? undefined : findNoteFolder(folders, operation.name)
+          if (asked && existing !== undefined) {
+            return refused("NOTES_FOLDER_EXISTS", `A folder named ${json(existing.name)} is already in the list the phone sent, so no new folder was proposed.`, `You already have a Notes folder named ${json(existing.name)}.`)
+          }
+          if (folderGrounded("NewFolderName", false, false, named, asked)) return grounded(operation)
+          if (named && (folders === undefined || existing === undefined)) return missingFolder(operation.name, folders !== undefined)
           return refused("NOTES_FOLDER_NOT_REQUESTED", "This message did not ask to create a folder with that name. No device proposal was created.", "I didn't create a folder.")
         }
         default: return grounded(operation)
