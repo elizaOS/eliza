@@ -1154,6 +1154,23 @@ class CanvasPlugin : Plugin() {
 
     // ---- Pixel Data / Export ----
 
+    private fun compositeBitmap(canvas: ManagedCanvas): Bitmap {
+        val bitmap = Bitmap.createBitmap(
+            canvas.size.width, canvas.size.height, Bitmap.Config.ARGB_8888
+        )
+        val compositeCanvas = Canvas(bitmap)
+        compositeCanvas.drawBitmap(canvas.view.getBitmap(), 0f, 0f, null)
+        canvas.layers.values.sortedBy { it.zIndex }.forEach { layer ->
+            if (layer.visible) {
+                val layerPaint = Paint().apply {
+                    alpha = (layer.opacity * 255).toInt().coerceIn(0, 255)
+                }
+                compositeCanvas.drawBitmap(layer.view.getBitmap(), 0f, 0f, layerPaint)
+            }
+        }
+        return bitmap
+    }
+
     @PluginMethod
     fun getPixelData(call: PluginCall) {
         val canvasId = call.getString("canvasId") ?: run {
@@ -1167,7 +1184,7 @@ class CanvasPlugin : Plugin() {
         val rectObj = call.getObject("rect")
 
         activity.runOnUiThread {
-            val bitmap = canvas.view.getBitmap()
+            val bitmap = compositeBitmap(canvas)
 
             val region = if (rectObj != null) {
                 val x = rectObj.int("x")
@@ -1177,6 +1194,7 @@ class CanvasPlugin : Plugin() {
                 // Reject invalid origins before Bitmap.getPixels can throw on the UI thread.
                 // Clamp extents before adding so large positive sizes cannot overflow.
                 if (x < 0 || y < 0 || x >= bitmap.width || y >= bitmap.height || w <= 0 || h <= 0) {
+                    bitmap.recycle()
                     call.reject("Invalid pixel region")
                     return@runOnUiThread
                 }
@@ -1188,6 +1206,7 @@ class CanvasPlugin : Plugin() {
             val w = region.width()
             val h = region.height()
             if (w <= 0 || h <= 0) {
+                bitmap.recycle()
                 call.reject("Invalid dimensions")
                 return@runOnUiThread
             }
@@ -1208,6 +1227,7 @@ class CanvasPlugin : Plugin() {
             }
 
             val base64 = Base64.encodeToString(rgba, Base64.NO_WRAP)
+            bitmap.recycle()
 
             call.resolve(JSObject().apply {
                 put("data", base64)
@@ -1249,19 +1269,7 @@ class CanvasPlugin : Plugin() {
                 }
             } else {
                 // Draw the main canvas view plus all layers.
-                bitmap = Bitmap.createBitmap(
-                    canvas.size.width, canvas.size.height, Bitmap.Config.ARGB_8888
-                )
-                val compositeCanvas = Canvas(bitmap)
-                compositeCanvas.drawBitmap(canvas.view.getBitmap(), 0f, 0f, null)
-                canvas.layers.values.sortedBy { it.zIndex }.forEach { layer ->
-                    if (layer.visible) {
-                        val layerPaint = Paint().apply { alpha = (layer.opacity * 255).toInt() }
-                        compositeCanvas.drawBitmap(
-                            layer.view.getBitmap(), 0f, 0f, layerPaint
-                        )
-                    }
-                }
+                bitmap = compositeBitmap(canvas)
             }
 
             val outputStream = ByteArrayOutputStream()
@@ -1820,6 +1828,7 @@ class CanvasPlugin : Plugin() {
                 error: WebResourceError
             ) {
                 super.onReceivedError(view, request, error)
+                if (!request.isForMainFrame) return
                 pluginRef.notifyListeners("navigationError", JSObject().apply {
                     put("canvasId", canvasId)
                     val message = error.description?.toString() ?: "Unknown error"
