@@ -18,7 +18,7 @@ const providers: Readonly<Record<string, Provider>> = {
 }
 
 export function feedVersion(event: FeedEvent): string {
-  const etag = typeof event.metadata["etag"] === "string" ? event.metadata["etag"] : ""
+  const etag = typeof event.metadata["etag"] === "string" ? event.metadata["etag"].trim() : ""
   return etag !== "" ? etag : event.updatedAt
 }
 
