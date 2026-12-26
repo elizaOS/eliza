@@ -100,7 +100,16 @@ effect function probeRevokePeer(
   epoch: number,
 ): { readonly peer: ArbitrationRevokePeer; readonly answer?: PeerCallResult }!! {
   if (port === undefined || !port.hasProfile()) return { peer: ABSENT_REVOKE_PEER }
-  const answer = try port.revoke(bindingKey, epoch)
+  const outcome = try Effect.exit(port.revoke(bindingKey, epoch))
+  if (Exit.isFailure(outcome)) {
+    if (Cause.hasInterruptsOnly(outcome.cause)) return try Effect.failCause(outcome.cause)
+    const answer: PeerCallResult = { accepted: false, kindPresent: true, kind: "UNCERTAIN_OUTCOME", code: "UNCERTAIN_OUTCOME", message: "Browser peer revoke failed" }
+    return {
+      peer: { reached: true, accepted: false, kindPresent: true, kind: "UNCERTAIN_OUTCOME", code: "UNCERTAIN_OUTCOME" },
+      answer,
+    }
+  }
+  const answer = outcome.value
   return {
     peer: {
       reached: true,
