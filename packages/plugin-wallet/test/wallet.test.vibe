@@ -875,6 +875,31 @@ it.effect('A review refuses terms outside the wallet\'s limits and an approval t
   }
 }, 60_000)
 
+it.live('Refuse a quote, a transfer request and a local operation review on an EVM network the wallet cannot sign on (spec/wallet/index.md, "A chain amount compares exactly at every digit"; spec/wallet/index.md, "Story: Preview an exact wallet operation before executing it")', () => effect {
+  provide NodeServices.layer {
+    const files = try acquireRelease(sync(() => scratch()), (made) => sync(() => made.remove()))
+    const chain = try acquireRelease(promise(() => startChain(137n)), (running) => promise(() => running.close()))
+    const wallet = try openWallet(hostOver(files, chain, { WALLET_EVM_CHAIN_ID: "137" }))
+    const routes = walletPlugin(wallet, OWNER).routes ?? []
+    const made = try called<WalletStatus>(routes, "POST", "/api/wallet")
+    const account = made.body.accounts.find((held) => held.family === "evm")?.address ?? ""
+    chain.fund(account, 10n ** 19n)
+    const transfer = { family: "EvmWallet" as const, token: "", recipient: chain.recipient, amount: "0.001" }
+    const quoted = try outcome(wallet.quote(transfer))
+    const asked = try outcome(wallet.ask(transfer, "OwnerAsks"))
+    const waiting = try wallet.requests()
+    const reviewed = try outcome(wallet.openOperationReview({
+      family: "EvmWallet", chainId: "137", backend: "LocalSigner", operation: "AssetTransfer", intentMode: "WalletExecution",
+      account, recipient: chain.recipient, asset: "native", atomicUnits: "1000000000000000",
+    }))
+    const refused = "This network has no supported fee policy for sending."
+    try Effect.try(() => assert.deepStrictEqual({
+      canSend: made.body.accounts.find((held) => held.family === "evm")?.canSend,
+      quoted: quoted.reason, asked: asked.reason, waiting: waiting.length, reviewed: reviewed.reason, sends: chain.sent.length,
+    }, { canSend: false, quoted: refused, asked: refused, waiting: 0, reviewed: refused, sends: 0 }))
+  }
+}, 60_000)
+
 const SOLANA_FEE = "5000"
 const SOLANA_FUNDED = 2_000_000_000n
 
