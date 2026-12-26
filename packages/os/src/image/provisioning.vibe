@@ -75,10 +75,15 @@ export type {
 }
 
 const Sha256Hex = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/))
+export function cameraFileWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
+const Written = Schema.String.check(Schema.isMinLength(1), Schema.makeFilter(cameraFileWritten))
 const SecureCameraModuleSchema = Schema.Struct({
   path: Schema.String.check(Schema.isPattern(/^(?!\/)(?!.*(?:^|\/)\.\.?(?:\/|$))[^\0\\]+$/)),
   commit: Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/)),
-  files: Schema.Record(Schema.String, Sha256Hex),
+  files: Schema.Record(Written, Sha256Hex),
 })
 const SecureCameraContractSchema = Schema.Struct({ schemaVersion: Schema.Literal(1), modules: Schema.Array(SecureCameraModuleSchema).check(Schema.isMinLength(1)) })
 type SecureCameraModule = typeof SecureCameraModuleSchema.Type

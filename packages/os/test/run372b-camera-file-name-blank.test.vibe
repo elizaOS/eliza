@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { cameraFileWritten } from "../src/image/provisioning.vibe"
+
+it("No secure-camera file name renders as nothing", () => {
+  assert.isFalse(cameraFileWritten("\u200b"))
+  assert.isFalse(cameraFileWritten("  "))
+  assert.isTrue(cameraFileWritten("camera.cpp"))
+})
