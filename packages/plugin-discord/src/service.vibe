@@ -737,7 +737,7 @@ export class DiscordService extends Service {
         const connection = await runPromise(connectDiscordAccount(runtime, {
           accountId: account.accountId,
           token: secretToken,
-          channelIds: new Set(settings.allowedChannelIds ?? []),
+          channelIds: new Set([...(settings.allowedChannelIds ?? []), ...(settings.listenChannelIds ?? [])]),
           guildIds: new Set(settings.guildIds ?? []),
           directSenderIds: new Set(settings.dmAllowFrom),
           dmMode: settings.dmPolicy === "open" ? "DiscordDmOpen" : settings.dmPolicy === "disabled" ? "DiscordDmDisabled" : settings.dmPolicy === "allowlist" ? "DiscordDmAllowlist" : "DiscordDmPairing",
@@ -814,15 +814,22 @@ export class DiscordService extends Service {
       existing.client = client
       existing.connected = true
       existing.epoch += 1
-      if (settings) existing.settings = settings
+      if (settings) {
+        existing.settings = settings
+        existing.allowedChannelIds = settings.allowedChannelIds ? [...settings.allowedChannelIds] : undefined
+        existing.listenChannelIds = settings.listenChannelIds ? [...settings.listenChannelIds] : undefined
+      }
       return
     }
     const resolved = resolveDiscordAccount(this.runtime as IAgentRuntime, id)
+    const resolvedSettings = settings ?? getDiscordSettings(this.runtime as IAgentRuntime, resolved.config)
     this.pool.set(id, {
       accountId: id,
       account: resolved,
       client,
-      settings: settings ?? getDiscordSettings(this.runtime as IAgentRuntime, resolved.config),
+      settings: resolvedSettings,
+      ...(resolvedSettings.allowedChannelIds ? { allowedChannelIds: [...resolvedSettings.allowedChannelIds] } : {}),
+      ...(resolvedSettings.listenChannelIds ? { listenChannelIds: [...resolvedSettings.listenChannelIds] } : {}),
       dynamicChannelIds: new Set(),
       clientReadyPromise: null,
       loginFailed: false,
@@ -840,8 +847,9 @@ export class DiscordService extends Service {
   isChannelAllowed(channelId: string, accountId?: string | null): boolean {
     if (this.dynamicAllowedChannels.has(channelId)) return true
     const state = this.pool.get(accountId ?? this.defaultAccountId)
-    if (!state?.allowedChannelIds || state.allowedChannelIds.length === 0) return true
-    return state.allowedChannelIds.includes(channelId) || state.dynamicChannelIds.has(channelId)
+    const configured = [...(state?.allowedChannelIds ?? []), ...(state?.listenChannelIds ?? [])]
+    if (configured.length === 0) return true
+    return configured.includes(channelId) || (state?.dynamicChannelIds.has(channelId) ?? false)
   }
 
   addAllowedChannel(channelId: string, accountId?: string | null): boolean {
@@ -861,6 +869,7 @@ export class DiscordService extends Service {
     const state = this.pool.get(accountId ?? this.defaultAccountId)
     return Array.from(new Set([
       ...(state?.allowedChannelIds ?? []),
+      ...(state?.listenChannelIds ?? []),
       ...(state?.dynamicChannelIds ?? []),
       ...this.dynamicAllowedChannels,
     ]))
