@@ -219,10 +219,9 @@ export function blockerStatusId(value: string | undefined): string | undefined {
 export function blockerStatusTargets(targets: readonly string[]): string[] {
   const seen = new Set<string>()
   return targets.flatMap((target) => {
-    const trimmed = target.trim()
-    if (blockerStatusId(trimmed) !== trimmed || seen.has(trimmed)) return []
-    seen.add(trimmed)
-    return [trimmed]
+    if (blockerStatusId(target) !== target || seen.has(target)) return []
+    seen.add(target)
+    return [target]
   })
 }
 
@@ -231,13 +230,18 @@ export function blockerStatusBlock(block: FocusBlock): FocusBlock {
     || block.phase === "ApplyingBlock" || block.phase === "ClearingBlock" || block.phase === "BlockIdle"
   const kindKnown = block.blockKind === "WebsiteBlock" || block.blockKind === "ApplicationBlock"
   const ownerId = typeof block.ownerId === "string" && blockerStatusId(block.ownerId) === block.ownerId ? block.ownerId : ""
-  if (!phaseKnown || !kindKnown) return { ...block, phase: "BlockIdle", targets: [], ownerId }
+  // Presentation only: a block whose owner, phase or kind is not a visible
+  // exact spelling is not attributable as stated, so it presents as idle.
+  // Callers keep the stored block itself in data/resourceId (see below).
+  if (!phaseKnown || !kindKnown || ownerId === "") return { ...block, phase: "BlockIdle", targets: [], ownerId: "" }
   return { ...block, targets: blockerStatusTargets(block.targets), ownerId }
 }
 
 export function blockerStatusTargetList(block: FocusBlock): string {
   const visible = blockerStatusBlock(block)
-  return visible.targets.length === 0 ? "no visible targets" : visible.targets.join(", ")
+  const hidden = block.targets.filter((target) => blockerStatusId(target) !== target).length
+  const listed = visible.targets.length === 0 ? "no visible targets" : visible.targets.join(", ")
+  return hidden === 0 ? listed : `${listed} (+${hidden} blank-rendering target${hidden === 1 ? "" : "s"} not shown)`
 }
 
 export function blockerStatusDescribe(label: string, block: FocusBlock): string {
@@ -296,12 +300,11 @@ export function createBlockerActions(options?: BlockerPluginOptions): Action[] {
               return refused("The device refused or could not apply the focus block.")
             }
             const receipt = try Effect.orDie(Effect.try({ try: () => enableFocusBlock.receipt("focus.enable", applied), catch: (error) => error }))
-            const visibleApplied = blockerStatusBlock(applied)
             return {
-              text: `Enabled ${visibleApplied.blockKind === "WebsiteBlock" ? "website" : "application"} focus block for ${blockerStatusTargetList(applied)} (generation ${visibleApplied.generation}).`,
-              data: { block: visibleApplied },
+              text: `Enabled ${applied.blockKind === "WebsiteBlock" ? "website" : "application"} focus block for ${blockerStatusTargetList(applied)} (generation ${applied.generation}).`,
+              data: { block: applied },
               filed: [receipt] as const,
-              resourceId: `${visibleApplied.blockKind}:${visibleApplied.ownerId}:${visibleApplied.generation}`,
+              resourceId: `${applied.blockKind}:${applied.ownerId}:${applied.generation}`,
             } satisfies Handled<FiledOn<typeof enableFocusBlock, "Enable">>
           }, env)) catch () => refused("Could not enable the focus block right now.")
         })
@@ -363,13 +366,15 @@ export function createFocusStatusProvider(options?: BlockerPluginOptions): Provi
       const readKind = (kind: BlockKind) => effect {
         return Effect.provide(reconcileFocus(owner.ownerId, kind), env) catch () => ({ ...initial, blockKind: kind })
       }
-      const website: FocusBlock = blockerStatusBlock(await runPromise(readKind("WebsiteBlock")))
-      const application: FocusBlock = blockerStatusBlock(await runPromise(readKind("ApplicationBlock")))
+      const storedWebsite: FocusBlock = await runPromise(readKind("WebsiteBlock"))
+      const storedApplication: FocusBlock = await runPromise(readKind("ApplicationBlock"))
+      const website: FocusBlock = blockerStatusBlock(storedWebsite)
+      const application: FocusBlock = blockerStatusBlock(storedApplication)
       return {
         text: [
           "# Focus Blocker Status",
-          describeBlock("Websites", website),
-          describeBlock("Applications", application),
+          describeBlock("Websites", storedWebsite),
+          describeBlock("Applications", storedApplication),
         ].join("\n"),
         values: {
           websitePhase: website.phase,
@@ -377,7 +382,7 @@ export function createFocusStatusProvider(options?: BlockerPluginOptions): Provi
           websiteTargetCount: website.targets.length,
           applicationTargetCount: application.targets.length,
         },
-        data: { website, application },
+        data: { website: storedWebsite, application: storedApplication },
       }
     },
   })

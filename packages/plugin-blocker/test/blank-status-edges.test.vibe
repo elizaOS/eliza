@@ -27,11 +27,11 @@ it("blank-rendering text reads as unset", () => {
 it("report no focus status with blank-rendering edges", () => {
   assert.strictEqual(blockerStatusText("Websites"), "Websites")
   assert.strictEqual(blockerStatusText("\u200b"), undefined)
-  assert.deepStrictEqual(blockerStatusTargets(["example.com", "\u200bexample.org", "example.com", "\u200b", " news.example "]), ["example.com", "news.example"])
+  assert.deepStrictEqual(blockerStatusTargets(["example.com", "\u200bexample.org", "example.com", "\u200b", " news.example "]), ["example.com"])
   const block = { phase: "Blocking", blockKind: "WebsiteBlock", ownerId: "owner-1", targets: ["example.com", "\u200b", "example.com"], generation: 2 }
   assert.deepStrictEqual(blockerStatusBlock(block as never).targets, ["example.com"])
-  assert.strictEqual(blockerStatusDescribe("Websites", block as never), "- Websites: active (example.com, generation 2)")
-  assert.strictEqual(blockerStatusDescribe("\u200b", { ...block, targets: ["\u200b"] } as never), "- Focus: active (no visible targets, generation 2)")
+  assert.strictEqual(blockerStatusDescribe("Websites", block as never), "- Websites: active (example.com (+1 blank-rendering target not shown), generation 2)")
+  assert.strictEqual(blockerStatusDescribe("\u200b", { ...block, targets: ["\u200b"] } as never), "- Focus: active (no visible targets (+1 blank-rendering target not shown), generation 2)")
   assert.strictEqual(blockerStatusDescribe("Websites", { ...block, phase: "\u200bBlocking" } as never), "- Websites: idle")
   assert.strictEqual(blockerStatusBlock({ ...block, ownerId: "\u200bowner-1" } as never).ownerId, "")
 })
@@ -80,6 +80,14 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
 })
 blockerStatusBlock, blockerStatusDescribe, blockerStatusTargets
 ;it("review follow-up: all-blank target list reads as no visible targets in enable text", () => {
-  assert.strictEqual(blockerStatusTargetList({ phase: "Blocking", blockKind: "WebsiteBlock", ownerId: "owner-1", targets: ["\u200b"], generation: 3 } as never), "no visible targets")
+  assert.strictEqual(blockerStatusTargetList({ phase: "Blocking", blockKind: "WebsiteBlock", ownerId: "owner-1", targets: ["\u200b"], generation: 3 } as never), "no visible targets (+1 blank-rendering target not shown)")
   assert.strictEqual(blockerStatusTargetList({ phase: "Blocking", blockKind: "WebsiteBlock", ownerId: "owner-1", targets: ["example.com"], generation: 3 } as never), "example.com")
+})
+
+;it("review follow-up: blank-edged owner presents idle and hidden targets are disclosed, not rewritten", () => {
+  const block = { phase: "Blocking", blockKind: "WebsiteBlock", ownerId: "\u200bowner-1", targets: ["example.com"], generation: 2 }
+  assert.deepStrictEqual(blockerStatusBlock(block as never), { ...block, phase: "BlockIdle", targets: [], ownerId: "" })
+  assert.strictEqual(blockerStatusDescribe("Websites", block as never), "- Websites: idle")
+  const mixed = { phase: "Blocking", blockKind: "WebsiteBlock", ownerId: "owner-1", targets: ["example.com", "\u200bexample.org", "example.com"], generation: 2 }
+  assert.strictEqual(blockerStatusTargetList(mixed as never), "example.com (+1 blank-rendering target not shown)")
 })
