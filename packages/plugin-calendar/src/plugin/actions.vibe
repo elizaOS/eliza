@@ -18,6 +18,7 @@ import { calendarDraftOffered, phoneCalendarOffered, phoneReadOffered } from "./
 import { blockingSpans, hourOfDay, openingText, openings, spanText, windowFitsWeek } from "./free-time.vibe"
 import type { CalendarChangeResult, CalendarFound, CalendarHost, CalendarSearch, CalendarSearchResult } from "./host.vibe"
 import { guestAddresses } from "./providers.vibe"
+import { readCalendarEmailWord, readCalendarEmailWords } from "./email-words.vibe"
 import { calendarServiceKey } from "./service.vibe"
 
 export const calendarActionName = calendarActionSpec.instance.name
@@ -559,7 +560,9 @@ function newGuests(parameters: Parameters, text: string): Guests {
   const unwritten = asked.find((address) => !addressWrittenInWords(address, text))
   const verdict = guestChange(unwritten === undefined, true, true)
   if (verdict !== "GuestsAsAsked") return guestsRefused(verdict, unwritten ?? "")
-  return asked.length === 0 ? { kind: "guests" } : { kind: "guests", attendees: [...new Set(asked.map((address) => address.trim().toLowerCase()))] }
+  const attendees = readCalendarEmailWords(asked)
+  if (attendees === undefined) return { kind: "refused", text: `I won't invite ${asked.find((address) => readCalendarEmailWord(address) === undefined) ?? ""}: that is not a clean guest address. Nothing was changed.` }
+  return asked.length === 0 ? { kind: "guests" } : { kind: "guests", attendees }
 }
 
 function changedGuests(event: CalendarEvent, parameters: Parameters, text: string): Guests {
@@ -572,8 +575,13 @@ function changedGuests(event: CalendarEvent, parameters: Parameters, text: strin
   const missing = removals.find(({ matched }) => matched.length === 0)
   const verdict = guestChange(unwritten === undefined, unnamed === undefined, missing === undefined)
   if (verdict !== "GuestsAsAsked") return guestsRefused(verdict, unwritten ?? unnamed?.said ?? missing?.said ?? "")
-  const removed = new Set(removals.flatMap(({ matched }) => matched.flatMap((guest) => guest.email === null ? [] : [guest.email.trim().toLowerCase()])))
-  return { kind: "guests", attendees: [...new Set([...guestAddresses(event).filter((address) => !removed.has(address)), ...adds.map((address) => address.trim().toLowerCase())])] }
+  const added = readCalendarEmailWords(adds)
+  if (added === undefined) return { kind: "refused", text: `I won't invite ${adds.find((address) => readCalendarEmailWord(address) === undefined) ?? ""}: that is not a clean guest address. Nothing was changed.` }
+  const removed = new Set(removals.flatMap(({ matched }) => matched.flatMap((guest) => {
+    const email = readCalendarEmailWord(guest.email)
+    return email === undefined ? [] : [email]
+  })))
+  return { kind: "guests", attendees: [...new Set([...guestAddresses(event).filter((address) => !removed.has(address)), ...added])] }
 }
 
 function updatedFields(found: CalendarFound, parameters: Parameters, zone: string, attendees: readonly string[] | undefined): CalendarEventFields {
