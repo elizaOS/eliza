@@ -1,0 +1,10 @@
+// spec/codingTools/webGuard.md, "Story: Fetch and search the public web without leaking secrets or touching private networks"
+import { assert, it } from "@effect/vitest"
+import { htmlToReadableText } from "../src/actions/web-ops.vibe"
+
+it("keeps a page title that is only a prefix of the first body word", () => {
+  const html = "<html><head><title>News</title></head><body><p>Newsletter opens today.</p></body></html>"
+  assert.strictEqual(htmlToReadableText(html), "News\n\nNewsletter opens today.")
+  const dup = "<html><head><title>News</title></head><body><h1>News</h1><p>Story body.</p></body></html>"
+  assert.strictEqual(htmlToReadableText(dup), "News\nStory body.")
+})
