@@ -161,6 +161,12 @@ export function validateLaneDependencyGraph(lanes: readonly LaneSpec[]): { reado
   return { valid: true }
 }
 
+export function boundedLaneMaxParallel(maxParallel: number | undefined): number {
+  return maxParallel === undefined || !Number.isFinite(maxParallel)
+    ? 3
+    : Math.max(1, Math.min(Math.floor(maxParallel), 8))
+}
+
 export function createDeterministicLanePlan(input: {
   readonly parts: readonly string[]
   readonly dependencies?: Readonly<Record<string, readonly string[]>>
@@ -179,7 +185,7 @@ export function createDeterministicLanePlan(input: {
   })
   return {
     lanes,
-    maxParallel: Math.max(1, Math.min(input.maxParallel ?? 3, 8)),
+    maxParallel: boundedLaneMaxParallel(input.maxParallel),
   }
 }
 
