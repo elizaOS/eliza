@@ -1,0 +1,103 @@
+import { assert, describe, it } from "@effect/vitest"
+import {
+  pinnedDiscriminatorForPromotedChild,
+  promoteSubactionsToActions,
+} from "../src/actions/promote-subactions.vibe"
+import type { Action } from "../src/types/components.vibe"
+
+describe("promote-subactions enum casing and own-property overrides", () => {
+  it.effect("preserves declared discriminator enum casing in schema, handler, validator, and accepts exact-case overrides", effect () => {
+    const validated: Record<string, unknown>[] = []
+    const handled: Record<string, unknown>[] = []
+
+    const parent: Action = {
+      name: "TASKS",
+      description: "Manage tasks.",
+      parameters: [
+        {
+          name: "action",
+          description: "Operation.",
+          required: false,
+          schema: { type: "string", enum: ["createTask", "listTasks"] },
+        },
+        {
+          name: "title",
+          description: "Task title.",
+          required: false,
+          subactions: ["createTask"],
+          requiredForSubactions: ["createTask"],
+          schema: { type: "string" },
+        },
+      ],
+      validate: async (_runtime, _message, _state, options) => {
+        validated.push(((options as { parameters?: Record<string, unknown> } | undefined)?.parameters) ?? {})
+        return true
+      },
+      handler: async (_runtime, _message, _state, options) => {
+        handled.push(((options as { parameters?: Record<string, unknown> } | undefined)?.parameters) ?? {})
+        return { success: true, text: "ok" }
+      },
+    }
+
+    const promoted = promoteSubactionsToActions(parent, {
+      overrides: {
+        createTask: { description: "Create a new task item" },
+        listTasks: { modelClass: "TEXT_SMALL" },
+      },
+    })
+    const createVirtual = promoted.find((a) => a.name === "TASKS_CREATETASK")
+    const listVirtual = promoted.find((a) => a.name === "TASKS_LISTTASKS")
+    assert.isDefined(createVirtual)
+    assert.isDefined(listVirtual)
+
+    assert.include(createVirtual!.description, "Create a new task item")
+    assert.strictEqual(listVirtual!.modelClass, "TEXT_SMALL")
+
+    const discriminator = createVirtual!.parameters?.find((p) => p.name === "action")
+    assert.deepStrictEqual(discriminator?.schema.enum, ["createTask"])
+    assert.strictEqual(discriminator?.schema.default, "createTask")
+
+    const pinned = pinnedDiscriminatorForPromotedChild(
+      parent,
+      createVirtual!.name,
+      (name) => promoted.find((a) => a.name === name),
+    )
+    assert.deepStrictEqual(pinned, {
+      child: "TASKS_CREATETASK",
+      discriminator: "action",
+      value: "createTask",
+    })
+
+    try Effect.promise(() =>
+      createVirtual!.validate({} as never, {} as never, undefined, { parameters: { title: "Ship" } } as never)
+    )
+    try Effect.promise(() =>
+      createVirtual!.handler({} as never, {} as never, undefined, { parameters: { title: "Ship" } } as never)
+    )
+
+    assert.strictEqual(validated[0]?.action, "createTask")
+    assert.strictEqual(handled[0]?.action, "createTask")
+  })
+
+  it.effect("does not read Object.prototype properties as overrides when a subaction matches a prototype key", effect () => {
+    const parent: Action = {
+      name: "FORMAT",
+      description: "Format values.",
+      parameters: [
+        {
+          name: "action",
+          description: "Format op.",
+          required: false,
+          schema: { type: "string", enum: ["toString", "valueOf"] },
+        },
+      ],
+      validate: async () => true,
+      handler: async () => ({ success: true }),
+    }
+
+    const promoted = promoteSubactionsToActions(parent, { overrides: {} })
+    const toStringVirtual = promoted.find((a) => a.name === "FORMAT_TOSTRING")
+    assert.isDefined(toStringVirtual)
+    assert.strictEqual(toStringVirtual!.description, 'FORMAT operation "toString".')
+  })
+})
