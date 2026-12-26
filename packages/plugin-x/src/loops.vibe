@@ -183,6 +183,8 @@ export async function getRecentPostedTweets(
   return Array.isArray(stored) ? stored.slice(0, X_MAX_RECENT_POSTS) : []
 }
 
+const recentPostWrites = new Map<string, Promise<void>>()
+
 export async function recordRecentPostedTweet(
   runtime: IAgentRuntime,
   accountId: string,
@@ -191,13 +193,25 @@ export async function recordRecentPostedTweet(
   engagement?: XEngagementController,
 ): Promise<void> {
   const key = `twitter/${accountId}/${profileId}/recent_posts`
-  const existing = await getRecentPostedTweets(runtime, accountId, profileId)
-  const updated = [text, ...existing].slice(0, X_MAX_RECENT_POSTS)
-  await runtime.setCache(key, updated)
-  engagement?.step(`${accountId}:${profileId}`, {
-    type: "recordRecentPost",
-    textWeight: Math.max(1, countTwitterWeightedLength(text)),
+  // Serialize the read-modify-write per account: two posts finishing at the
+  // same time would otherwise both read the same list and the later write
+  // would drop the earlier post from duplicate detection.
+  const prior = recentPostWrites.get(key) ?? Promise.resolve()
+  const write = prior.catch(() => undefined).then(async () => {
+    const existing = await getRecentPostedTweets(runtime, accountId, profileId)
+    const updated = [text, ...existing].slice(0, X_MAX_RECENT_POSTS)
+    await runtime.setCache(key, updated)
+    engagement?.step(`${accountId}:${profileId}`, {
+      type: "recordRecentPost",
+      textWeight: Math.max(1, countTwitterWeightedLength(text)),
+    })
   })
+  recentPostWrites.set(key, write)
+  try {
+    await write
+  } finally {
+    if (recentPostWrites.get(key) === write) recentPostWrites.delete(key)
+  }
 }
 
 export async function isDuplicateRecentTweet(

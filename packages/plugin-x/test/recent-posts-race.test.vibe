@@ -1,0 +1,24 @@
+import { assert, it } from "@effect/vitest"
+import { getRecentPostedTweets, recordRecentPostedTweet } from "../src/loops.vibe"
+
+it.effect("concurrent recent-post records keep both posts for duplicate detection", () => effect {
+  const store = new Map<string, unknown>()
+  const runtime = {
+    getCache: async (key: string) => {
+      const snapshot = store.get(key)
+      await new Promise((resolve) => setTimeout(resolve, 1))
+      return snapshot
+    },
+    setCache: async (key: string, value: unknown) => {
+      store.set(key, value)
+      return true
+    },
+  } as never
+
+  try promise(() => Promise.all([
+    recordRecentPostedTweet(runtime, "acct", "profile", "first post"),
+    recordRecentPostedTweet(runtime, "acct", "profile", "second post"),
+  ]))
+  const recent = try promise(() => getRecentPostedTweets(runtime, "acct", "profile"))
+  assert.deepStrictEqual([...recent].sort(), ["first post", "second post"])
+})
