@@ -604,3 +604,63 @@ it.live('projectMcpSchema partitions wire and instruction constraints and McpSer
     assert.strictEqual(afterStop[0]?.status, "disconnected")
   })
 }), 30_000)
+
+it.effect('A disconnect during connect is not overwritten when the late connection attempt fails (spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider")', effect () => {
+  let release: (error: Error) => void = () => undefined
+  let markStarted: () => void = () => undefined
+  const started = new Promise<void>((resolve) => { markStarted = resolve })
+  const hangingFetch = (() => {
+    markStarted()
+    return new Promise<Response>((_resolve, reject) => { release = reject })
+  }) as typeof fetch
+  const service = McpService.create({
+    servers: {
+      peer: { transport: "HttpTransport", url: "https://example.com/mcp" },
+    },
+    approvedFetch: hangingFetch,
+  })
+  const pending = service.connect("peer")
+  try tryPromise(() => started)
+  service.disconnect("peer")
+  release(new Error("late connection failure"))
+  const snapshot = try tryPromise(() => pending)
+  try Effect.try(() => {
+    assert.strictEqual(snapshot?.status, "disconnected")
+    assert.deepStrictEqual(snapshot?.tools, [])
+    assert.isUndefined(snapshot?.lastError)
+    assert.strictEqual(service.getServers()[0]?.status, "disconnected")
+    assert.isUndefined(service.getServers()[0]?.lastError)
+  })
+})
+
+it.effect('A disconnect during connectAll is not undone for servers the loop has not reached yet (spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider")', effect () => {
+  let release: (error: Error) => void = () => undefined
+  let markStarted: () => void = () => undefined
+  let fetchCalls = 0
+  const started = new Promise<void>((resolve) => { markStarted = resolve })
+  const deferredFetch = (() => {
+    fetchCalls += 1
+    if (fetchCalls > 1) return Promise.reject(new Error("unexpected connect attempt"))
+    markStarted()
+    return new Promise<Response>((_resolve, reject) => { release = reject })
+  }) as typeof fetch
+  const service = McpService.create({
+    servers: {
+      "slow-a": { transport: "HttpTransport", url: "https://example.com/slow-a" },
+      b: { transport: "HttpTransport", url: "https://example.com/b" },
+    },
+    approvedFetch: deferredFetch,
+  })
+  const pending = service.connectAll()
+  try tryPromise(() => started)
+  service.disconnect("b")
+  release(new Error("slow-a connection failure"))
+  const snapshots = try tryPromise(() => pending)
+  try Effect.try(() => {
+    const b = snapshots.find((item) => item.server.serverId === "b")
+    assert.strictEqual(fetchCalls, 1)
+    assert.strictEqual(b?.status, "disconnected")
+    assert.deepStrictEqual(b?.tools, [])
+    assert.isUndefined(b?.lastError)
+  })
+})
