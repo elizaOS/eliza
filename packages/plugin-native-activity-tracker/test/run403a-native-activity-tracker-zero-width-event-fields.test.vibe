@@ -1,0 +1,25 @@
+import { assert, describe, it } from "@effect/vitest"
+import { activityCollectorMachine, currentCollectorState, receiveCollectorEvent, stopActivityCollector } from "../src/index.vibe"
+
+describe("activity zero-width collector event fields", () => {
+  it.effect("receives the collector event whose field names its zero-width characters hide", effect () => {
+    provide activityCollectorMachine() {
+      const proto = try Effect.exit(receiveCollectorEvent(JSON.parse('{"__proto__":{"type":"startCollector","platform":"MacCollector","binaryPresent":true}}')))
+      try receiveCollectorEvent({
+        ["ty\u200b\u2066\u2069\u206a\ufe0fpe"]: "startCollector",
+        ["plat\u200bform"]: "MacCollector",
+        binaryPresent: true,
+      })
+      const colliding = try Effect.exit(receiveCollectorEvent({ ["ty\u200bpe"]: "startCollector", type: "stopCollector" }))
+      const array = try Effect.exit(receiveCollectorEvent(["startCollector"]))
+      const state = try currentCollectorState()
+      try stopActivityCollector()
+      try Effect.try(() => {
+        assert.strictEqual(state.running, true)
+        assert.strictEqual(colliding._tag, "Failure")
+        assert.strictEqual(array._tag, "Failure")
+        assert.strictEqual(proto._tag, "Failure")
+      })
+    }
+  })
+})
