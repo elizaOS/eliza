@@ -1,0 +1,13 @@
+// spec/maps/screen/index.md, "Coordinates typed into Search drop a pin"
+import { assert, it } from "@effect/vitest"
+import { creditedArea, normalizedView, viewWithin } from "../src/screen/geometry.vibe"
+
+it("a map view whose north edge sits below its south edge is normalized upright", () => {
+  const view = normalizedView({ north: -10, south: 20, east: 30, west: 10, zoom: 5 })
+  assert.deepStrictEqual(view, { north: 20, south: -10, east: 30, west: 10, zoom: 5 })
+  assert.isTrue(viewWithin({ north: 0, south: -5, east: 25, west: 15, zoom: 5 }, creditedArea(view)))
+  assert.deepStrictEqual(
+    normalizedView({ north: 95, south: -95, east: 30, west: 10, zoom: 5 }),
+    { north: 90, south: -90, east: 30, west: 10, zoom: 5 },
+  )
+})
