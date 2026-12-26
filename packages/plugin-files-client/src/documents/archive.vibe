@@ -70,8 +70,9 @@ export interface SelectedMedia {
 }
 
 const extension = (media: SelectedMedia) => {
-  const dot = media.name.lastIndexOf(".")
-  return dot > 0 && /^\.[A-Za-z0-9]{1,8}$/.test(media.name.slice(dot)) ? media.name.slice(dot).toLowerCase() : ""
+  const name = media.name.trim()
+  const dot = name.lastIndexOf(".")
+  return dot > 0 && /^\.[A-Za-z0-9]{1,8}$/.test(name.slice(dot)) ? name.slice(dot).toLowerCase() : ""
 }
 
 export effect function mediaArchive(selection: readonly SelectedMedia[]): Blob!ArchiveRefused {
