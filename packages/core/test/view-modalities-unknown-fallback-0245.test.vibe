@@ -1,0 +1,17 @@
+// spec/core/views.md, "Story: Deliver a completed action to the intended view"
+import { assert, it } from "@effect/vitest"
+import { getViewModalities } from "../src/views/declarations.vibe"
+
+it("a view naming no known modality falls back to gui instead of none", () => {
+  assert.deepStrictEqual({
+    unknownOnly: getViewModalities({ modalities: ["hologram"] as never }),
+    unknownType: getViewModalities({ viewType: "hologram" as never }),
+    mixed: getViewModalities({ modalities: ["tui", "hologram", "gui"] as never }),
+    plain: getViewModalities({}),
+  }, {
+    unknownOnly: ["gui"],
+    unknownType: ["gui"],
+    mixed: ["gui", "tui"],
+    plain: ["gui"],
+  })
+})
