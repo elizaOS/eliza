@@ -100,7 +100,9 @@ export effect function newSecret(kind: "device" | "session" | "refresh") {
 
 export function readCookie(request: Request, name: string) {
   const entries = (request.headers.get("cookie") ?? "").split(";").map((entry) => entry.trim()).filter((entry) => entry.startsWith(name + "="))
-  return entries.length === 1 ? entries[0].slice(name.length + 1) : null
+  if (entries.length !== 1) return null
+  const value = entries[0].slice(name.length + 1).trim()
+  return value.length >= 2 && value.startsWith("\"") && value.endsWith("\"") ? value.slice(1, -1) : value
 }
 
 export effect function accessDigest(request: Request) {
