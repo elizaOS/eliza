@@ -1,0 +1,52 @@
+import { assert, describe, it } from "@effect/vitest"
+import { HttpClient } from "effect/http"
+import { calendarCreateEvent, calendarDeleteEvent, calendarUpdateEvent, WorkspaceCredentials } from "../src/index.vibe"
+
+describe("calendarCreateEvent zero-width calendar id", () => {
+  it.effect("refuses a calendar id its zero-width characters disguise, sending nothing", effect () => {
+    const sent: string[] = []
+    const endpoints = {
+      oauthAuthorizeUrl: "https://example.test/auth",
+      oauthTokenUrl: "https://example.test/token",
+      oauthRevokeUrl: "https://example.test/revoke",
+      gmailBaseUrl: "https://example.test",
+      calendarBaseUrl: "https://example.test",
+      driveBaseUrl: "https://example.test",
+      driveUploadBaseUrl: "https://example.test",
+      meetBaseUrl: "https://example.test",
+      peopleBaseUrl: "https://example.test",
+    }
+    const http = {
+      execute: (request: unknown) => {
+        sent.push(JSON.stringify(request))
+        return succeed({ status: 200, json: succeed({}), text: succeed("") })
+      },
+    }
+    const credentials = {
+      account: () => succeed({
+        account: {
+          accountOwner: "owner-1", accountId: "work", connected: true,
+          credentialEpoch: 1, scopes: ["CalendarWrite"],
+        },
+        token: "fake-test-value",
+      }),
+    }
+    let refused = 0
+    provide Layer.merge(
+      Layer.succeed(HttpClient.HttpClient, http as never),
+      Layer.succeed(WorkspaceCredentials, credentials as never),
+    ) {
+      const principal = { ownerId: "owner-1", accountId: "work", seenEpoch: 1 }
+      const event = { summary: "Standup", startIso: "2026-12-20T05:00:00Z", endIso: "2026-12-20T06:00:00Z" }
+      refused += try calendarCreateEvent(principal, "cal\u200b-1", event, endpoints as never) catch effect () => 1
+      refused += try calendarUpdateEvent(principal, "cal\u200b-1", "event-1", { summary: "Moved" }, endpoints as never) catch effect () => 1
+      refused += try calendarDeleteEvent(principal, "cal\u200b-1", "event-1", endpoints as never) catch effect () => 1
+      try calendarCreateEvent(principal, "cal-1", event, endpoints as never)
+    }
+    try Effect.try(() => {
+      assert.strictEqual(refused, 3)
+      assert.strictEqual(sent.length, 1)
+      assert.isTrue(sent[0]?.includes("calendars/cal-1/events"))
+    })
+  })
+})
