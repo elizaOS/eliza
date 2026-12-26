@@ -56,8 +56,13 @@
     if (action.kind === "click" && typeof target.click === "function") {
       const link = target.closest?.("a[href],area[href]");
       if (link && !sameOrigin(link.href)) return;
-      if (target.type === "submit" && target.form &&
-          !sameOrigin(target.hasAttribute("formaction") ? target.formAction : target.form.action)) return;
+      // A click on a child of a submitter (or on its label) activates the
+      // submitter, and image inputs submit too: gate the effective
+      // submitter, not only a target that is itself type="submit".
+      const submitter = target.closest?.("button,input") ??
+        target.closest?.("label")?.control ?? target.control;
+      if ((submitter?.type === "submit" || submitter?.type === "image") && submitter.form &&
+          !sameOrigin(submitter.hasAttribute("formaction") ? submitter.formAction : submitter.form.action)) return;
       return () => target.click();
     }
     if (action.kind === "submit") {
