@@ -32,7 +32,7 @@ export effect function createMcpInvocationSession<A, E, R>(
         catch: () => new McpRefused({ serverId, reason: "argument validation failed" }),
       })
       const next = try invocation.send({ type: "observeArguments", valid })
-      if (valid) try Ref.set(acceptedArgs, { ...candidate })
+      if (valid) try Ref.set(acceptedArgs, structuredClone(candidate))
       return next
     },
     effect authorizeAndInvoke() {
