@@ -2,6 +2,7 @@
 import { cancellationRoute, changedEndMs, clientNoticeRefused } from "../../gen/calendar__actions.effect.vibe"
 import { type CalendarEvent, FieldsRecord, RecurrenceRecord, WriteScopeRecord } from "@elizaos/plugin-calendar-client"
 import { fieldsSpanValid } from "../mutations/provider-port.vibe"
+import { readCalendarIdentifierWord } from "./identifier-words.vibe"
 import { eventVersion } from "./providers.vibe"
 import type { CalendarChangeResult, CalendarFound, CalendarHost, CalendarRefusal } from "./host.vibe"
 
@@ -176,20 +177,25 @@ export function calendarRoutes(host: () => Promise<CalendarHost | undefined>): r
         const body = decodeCreate(input.body)
         if (Option.isNone(body)) return refused(400, "CALENDAR_REQUEST_INVALID", "The event needs a title, a start, an end and an idempotency key.")
         const request = body.value
+        const key = readCalendarIdentifierWord(request.idempotencyKey)
+        if (key === undefined) return refused(400, "CALENDAR_REQUEST_INVALID", "The event needs a title, a start, an end and an idempotency key.")
         const fields = decodeFields({ title: request.title, description: request.description ?? "", location: request.location ?? "",
           startAt: canonical(request.startAt), endAt: canonical(request.endAt), isAllDay: request.isAllDay ?? false, timeZone: request.timeZone ?? hostZone(),
           ...(request.attendees === undefined ? {} : { attendees: request.attendees }) })
         if (Option.isNone(fields) || !fieldsSpanValid(fields.value)) return refused(400, "CALENDAR_FIELDS_INVALID", "The event needs a title and a start before its end.")
         const source = await runPromise(calendar.writeTarget(request.calendarId, request.grantId))
         if (source === undefined) return refused(403, "CALENDAR_NOT_WRITABLE", "There is no calendar this account can write.")
-        return changed(await runPromise(Effect.option(calendar.change({ kind: "create", source, fields: fields.value, recurrence: request.recurrence ?? null, askedBy: "owner", askId: request.idempotencyKey }))))
+        return changed(await runPromise(Effect.option(calendar.change({ kind: "create", source, fields: fields.value, recurrence: request.recurrence ?? null, askedBy: "owner", askId: key }))))
       }) },
     { method: "PATCH", path: `${base}/events/{eventId}`, maxBodyBytes: 65_536,
       handler: (input) => withHost(async (calendar) => {
         const body = decodeUpdate(input.body)
         if (Option.isNone(body)) return refused(400, "CALENDAR_REQUEST_INVALID", "An update needs expectedProviderVersion and an idempotency key.")
         const request = body.value
-        const found = await changeTarget(calendar, input, request.calendarId, request.expectedProviderVersion, request.notifyAttendees === true, request.grantId)
+        const key = readCalendarIdentifierWord(request.idempotencyKey)
+        const expected = readCalendarIdentifierWord(request.expectedProviderVersion)
+        if (key === undefined || expected === undefined) return refused(400, "CALENDAR_REQUEST_INVALID", "An update needs expectedProviderVersion and an idempotency key.")
+        const found = await changeTarget(calendar, input, request.calendarId, expected, request.notifyAttendees === true, request.grantId)
         if (!("event" in found)) return found
         const event = found.event
         const previousStart = Date.parse(event.startAt)
@@ -205,7 +211,7 @@ export function calendarRoutes(host: () => Promise<CalendarHost | undefined>): r
         })
         if (Option.isNone(fields) || !fieldsSpanValid(fields.value)) return refused(400, "CALENDAR_FIELDS_INVALID", "The event needs a title and a start before its end.")
         return changed(await runPromise(Effect.option(calendar.change({ kind: "update", target: found, scope: request.recurrenceScope ?? "instance", fields: fields.value,
-          notifyAttendees: request.notifyAttendees === true, askedBy: "owner", askId: request.idempotencyKey }))))
+          notifyAttendees: request.notifyAttendees === true, askedBy: "owner", askId: key }))))
       }) },
     { method: "POST", path: `${base}/events/{eventId}/response`, maxBodyBytes: 4_096,
       handler: (input) => withHost(async (calendar) => {
@@ -214,17 +220,20 @@ export function calendarRoutes(host: () => Promise<CalendarHost | undefined>): r
           return refused(400, "CALENDAR_REQUEST_INVALID", "An answer needs responseStatus accepted, tentative or declined, a scope of instance or series, expectedProviderVersion and an idempotency key.")
         }
         const request = body.value
-        const found = await changeTarget(calendar, input, request.calendarId, request.expectedProviderVersion, request.notifyAttendees === true, request.grantId)
+        const key = readCalendarIdentifierWord(request.idempotencyKey)
+        const expected = readCalendarIdentifierWord(request.expectedProviderVersion)
+        if (key === undefined || expected === undefined) return refused(400, "CALENDAR_REQUEST_INVALID", "An answer needs expectedProviderVersion and an idempotency key.")
+        const found = await changeTarget(calendar, input, request.calendarId, expected, request.notifyAttendees === true, request.grantId)
         if (!("event" in found)) return found
         return changed(await runPromise(Effect.option(calendar.change({ kind: "respond", target: found, scope: request.recurrenceScope ?? "instance", response: request.responseStatus,
-          notifyAttendees: request.notifyAttendees === true, askedBy: "owner", askId: request.idempotencyKey }))))
+          notifyAttendees: request.notifyAttendees === true, askedBy: "owner", askId: key }))))
       }) },
     { method: "DELETE", path: `${base}/events/{eventId}`, query: anyOf("calendarId", "grantId", "side", "recurrenceScope", "notifyAttendees", "expectedProviderVersion", "idempotencyKey", "cancellationMode"),
       handler: (input) => withHost(async (calendar) => {
-        const expected = input.query.get("expectedProviderVersion") ?? ""
-        const key = input.query.get("idempotencyKey") ?? ""
+        const expected = readCalendarIdentifierWord(input.query.get("expectedProviderVersion"))
+        const key = readCalendarIdentifierWord(input.query.get("idempotencyKey"))
         const mode = decodeCancellation(input.query.get("cancellationMode"))
-        if (expected === "" || key.trim() === "" || Option.isNone(mode)) {
+        if (expected === undefined || key === undefined || Option.isNone(mode)) {
           return refused(400, "CALENDAR_REQUEST_INVALID", "A deletion needs expectedProviderVersion, an idempotency key and a cancellation mode.")
         }
         const scope = input.query.has("recurrenceScope") ? decodeScope(input.query.get("recurrenceScope")) : Option.some("instance" as const)
