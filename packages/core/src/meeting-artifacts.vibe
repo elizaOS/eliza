@@ -483,6 +483,31 @@ export function validateMeetingArtifact(
     errors,
   )
 
+  const participantSessionIds = new Set<string>()
+  const participantTileIds = new Set<string>()
+  participants.forEach((row, index) => {
+    if (!isObjectRecord(row)) return
+    for (
+      const [field, seen] of [
+        ["sessionId", participantSessionIds],
+        ["tileId", participantTileIds],
+      ] as const
+    ) {
+      const value = row[field]
+      if (value === undefined) continue
+      if (!isNonEmptyString(value)) {
+        errors.push(
+          `platformParticipants[${index}].${field} must be a non-empty string`,
+        )
+        continue
+      }
+      if (seen.has(value)) {
+        errors.push(`duplicate platformParticipants ${field}: ${value}`)
+      }
+      seen.add(value)
+    }
+  })
+
   media.forEach((row, index) => {
     if (!isObjectRecord(row)) return
     if ("fileId" in row) {
