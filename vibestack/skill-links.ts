@@ -626,7 +626,8 @@ function guards(project: string, file: string): "all" | "some" | undefined {
   try { json = JSON.parse(readText(path.join(project, file)) ?? ""); } catch { return undefined; }
   const list = isObject(json) && isObject(json.hooks) && Array.isArray(json.hooks.PreToolUse) ? json.hooks.PreToolUse as unknown[] : [];
   const ours = list.filter((item) => isObject(item) && Array.isArray(item.hooks) && item.hooks.some(isOurHook)) as Record<string, unknown>[];
-  return ours.some((item) => item.matcher === GUARDED_TOOLS) ? "all" : ours.length ? "some" : undefined;
+  const guarded = GUARDED_TOOLS.split("|");
+  return ours.some((item) => typeof item.matcher === "string" && guarded.every((tool) => item.matcher.split("|").includes(tool))) ? "all" : ours.length ? "some" : undefined;
 }
 
 /** Whether Claude Code passes each tool call through the guard in this project, and if not, what puts it there; nothing outside a git repository, before init, or in a clone that opted out. */
