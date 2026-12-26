@@ -1,0 +1,28 @@
+// spec/codingTools/fileSession.md, "WEB_FETCH, PUBLIC_WEB_FETCH and CODING_WEB_SEARCH read the public web"
+import { assert, it } from "@effect/vitest"
+import { htmlToReadableText } from "../src/actions/web-ops.vibe"
+
+it.effect('Keep an image alt text in readable web text (spec/codingTools/fileSession.md, "WEB_FETCH, PUBLIC_WEB_FETCH and CODING_WEB_SEARCH read the public web")', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(
+      htmlToReadableText('<p>Revenue grew.</p><img src="chart.png" alt="Chart: revenue up 40% in Q3"><p>Details follow.</p>'),
+      "Revenue grew.\nChart: revenue up 40% in Q3\nDetails follow.",
+    )
+    assert.strictEqual(
+      htmlToReadableText("<p>Before</p><img alt='A &amp; B diagram'><p>After</p>"),
+      "Before\nA & B diagram\nAfter",
+    )
+    assert.strictEqual(
+      htmlToReadableText("<p>Before</p><img alt=Diagram><p>After</p>"),
+      "Before\nDiagram\nAfter",
+    )
+    assert.strictEqual(
+      htmlToReadableText('<p>Before</p><img src="x.png" data-alt="not alt text"><p>After</p>'),
+      "Before\n\nAfter",
+    )
+    assert.strictEqual(
+      htmlToReadableText('<p>Before</p><img src="x.png" alt=""><p>After</p>'),
+      "Before\n\nAfter",
+    )
+  })
+})
