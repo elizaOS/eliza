@@ -233,6 +233,8 @@ it.effect.skipIf(skipped !== null)(`Compose a Pixel 10a production product with 
     assert.deepStrictEqual(try problemsOf({ ...withFeatures, contribution: unusedClock }), ["ProductInputUnreadable"])
     const unsafe = try prepareProductContribution((output) => writeTree(output, { "product.mk": "BOARD_KERNEL_CMDLINE += androidboot.selinux=permissive\nPRODUCT_PACKAGES += DeskClock DeskClock\n" }))
     assert.deepStrictEqual([...(try problemsOf({ ...withFeatures, contribution: unsafe }))].sort(), ["BuildSettingsChanged", "ClockNamedTwice"])
+    const overridden = try prepareProductContribution((output) => writeTree(output, { "product.mk": "override SELINUX_IGNORE_NEVERALLOWS := true\n" }))
+    assert.deepStrictEqual(try problemsOf({ ...withFeatures, contribution: overridden }), ["BuildSettingsChanged"])
     const attempts = [Effect.result(composeProduct(withFeatures)), Effect.result(composeProduct(withFeatures))]
     const published = try all(attempts, { concurrency: 2 })
     const successful = published.flatMap((attempt) => attempt._tag === "Success" ? [attempt.success] : [])

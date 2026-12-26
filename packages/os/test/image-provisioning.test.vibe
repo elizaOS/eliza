@@ -556,6 +556,8 @@ it.effect.skipIf(skipped !== null)(`Refuse a launcher that would show over the l
     assert.strictEqual((try files.readFileString(path.join(clock, "product.mk"))).match(/\bDeskClock\b/g)?.length, 1)
     const twice = try k.product("clock-twice", "PRODUCT_PACKAGES += DeskClock\nPRODUCT_PACKAGES += Camera2 DeskClock\n")
     assert.strictEqual((requireClockProduct(twice) |> map(%, () => "kept")) catch (error) => error._tag, "ClockRequiredTwice")
+    const overridden = try k.product("clock-override", "override PRODUCT_PACKAGES += DeskClock\n")
+    assert.strictEqual(try requireClockProduct(overridden), "ClockKept")
 
     const unverified = try k.product("camera-unverified")
     assert.strictEqual((writeSecureCameraOverlay(unverified, { tag: "CameraSourceUnverified" }) |> map(%, () => "written")) catch (error) => error._tag, "SecureCameraUnverified")
