@@ -202,6 +202,7 @@ module node {
   ).join("\n") + SQL_TENANT_TABLES.map(
     (table) => `
     ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE ${table} FORCE ROW LEVEL SECURITY;
     DROP POLICY IF EXISTS ${table}_tenant_isolation ON ${table};
     CREATE POLICY ${table}_tenant_isolation ON ${table}
       USING (

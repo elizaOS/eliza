@@ -13,6 +13,7 @@ import {
   openEmbeddedPostgresAdapter,
   openPostgresAdapter,
   prepareEmbeddedPostgres,
+  SQL_TENANT_TABLES,
   sqlPlugin,
   sqlRecordVisible,
 } from "../src/index.vibe"
@@ -31,6 +32,12 @@ it.effect(`Attach an embedded PGlite adapter and keep it open across CRUD, vecto
   const adapter = try openEmbeddedPostgresAdapter({ actor: { tenantId: "tenant-1", agentId: AGENT_A } })
   try ensuring(tryPromise(async () => {
     assert.isTrue(await adapter.isReady())
+    const rls = await (await adapter.getConnection()).query<{ relname: string; relforcerowsecurity: boolean }>(
+      "SELECT c.relname, c.relforcerowsecurity FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relname = ANY($1::text[])",
+      [[...SQL_TENANT_TABLES]],
+    )
+    assert.strictEqual(rls.rows.length, SQL_TENANT_TABLES.length)
+    assert.isTrue(rls.rows.every((row) => row.relforcerowsecurity))
     assert.deepStrictEqual(await adapter.createAgents([{ id: AGENT_A, name: "Postgres Eliza" }]), [AGENT_A])
     assert.strictEqual(await adapter.countAgents(), 1)
 
