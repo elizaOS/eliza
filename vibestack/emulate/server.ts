@@ -1061,12 +1061,18 @@ export class FaultArmory {
 
   arm(rule: FaultRuleInput): FaultRule {
     const remaining = rule.remaining ?? 1;
+    const namespace = rule.namespace === undefined ? undefined : sanitizeNamespace(rule.namespace);
+    if (rule.namespace !== undefined && rule.namespace.trim() !== "" && namespace === undefined) {
+      throw new InvalidFaultError(
+        `Invalid fault namespace ${JSON.stringify(rule.namespace)}: expected a usable namespace name`,
+      );
+    }
     const status = validateFaultStatus(rule.status);
     const headers = sanitizeHeadersRecord(rule.headers);
     const normalized: FaultRule = {
       method: rule.method?.toUpperCase(),
       path: rule.path,
-      namespace: rule.namespace ? sanitizeNamespace(rule.namespace) : undefined,
+      namespace,
       status,
       retryAfter: rule.retryAfter,
       ...(headers ? { headers } : {}),
@@ -1345,6 +1351,16 @@ function armFaultsFromParams(
     }
     const status = rawStatus ?? (delayMs === undefined && !stall && !dropConnection ? 503 : undefined);
     const headers = sanitizeHeadersRecord(rec.headers);
+    const rawNamespace = asString(rec.namespace);
+    if (
+      rec.namespace !== undefined &&
+      (rawNamespace === undefined ||
+        (rawNamespace.trim() !== "" && sanitizeNamespace(rawNamespace) === undefined))
+    ) {
+      throw new InvalidFaultError(
+        `Invalid fault namespace ${JSON.stringify(rec.namespace)}: expected a usable namespace name`,
+      );
+    }
     faults.arm({
       method: asString(rec.method),
       path: faultPath,
