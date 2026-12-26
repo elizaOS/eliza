@@ -343,8 +343,9 @@ export function knowledgeServiceId(value: string | undefined): string | undefine
 }
 
 export function knowledgeServiceIdentity(value: string): string | undefined {
-  const trimmed = value.trim()
-  return knowledgeServiceId(trimmed) === trimmed ? trimmed : undefined
+  // Exact-or-refuse: a blank-edged or padded viewer/actor/doc spelling is
+  // never normalised into the real identity it resembles.
+  return knowledgeServiceId(value) === value ? value : undefined
 }
 
 export function knowledgeServiceScope(scope: DocumentScope | undefined): DocumentScope {

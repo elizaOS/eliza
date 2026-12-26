@@ -27,7 +27,8 @@ it("blank-rendering text reads as unset", () => {
 it("list and read no document by a blank-rendering service identity", () => {
   assert.strictEqual(knowledgeServiceText("Guide"), "Guide")
   assert.strictEqual(knowledgeServiceText("\u200b"), undefined)
-  assert.strictEqual(knowledgeServiceIdentity(" owner-1 "), "owner-1")
+  assert.strictEqual(knowledgeServiceIdentity("owner-1"), "owner-1")
+  assert.strictEqual(knowledgeServiceIdentity(" owner-1 "), undefined)
   assert.strictEqual(knowledgeServiceIdentity("\u200bowner-1"), undefined)
   assert.strictEqual(knowledgeServiceScope("SharedDocument" as never), "SharedDocument")
   assert.strictEqual(knowledgeServiceScope("\u200bSharedDocument" as never), "OwnerDocument")
@@ -87,4 +88,21 @@ KnowledgeService, knowledgeServiceChunks, knowledgeServiceDocument, knowledgeSer
   assert.strictEqual(knowledgeServiceReadable(doc as never, "viewer-1"), false)
   assert.strictEqual(knowledgeServiceReadable({ ...doc, audience: ["viewer-1"] } as never, "viewer-1"), true)
   assert.strictEqual(knowledgeServiceReadable({ ...doc, documentScope: "PublicDocument", audience: [] } as never, "viewer-1"), true)
+})
+
+;it.effect("review follow-up: a blank-edged owner id does not list or read the owner's documents", () => effect {
+  const service = new KnowledgeService()
+  try service.ingestDocumentEffect({ docId: "doc-1", ownerId: "owner-1", title: "Guide", content: "Architecture notes.", scope: "OwnerDocument", autoIndex: false })
+  const exact = try service.listDocumentsEffect("owner-1", false)
+  const blankEdged = try service.listDocumentsEffect("\u200bowner-1", false)
+  const padded = try service.listDocumentsEffect(" owner-1 ", false)
+  const blankDoc = try service.readDocumentEffect("owner-1", "\u200bdoc-1")
+  const blankViewer = try service.readDocumentEffect("\u200bowner-1", "doc-1")
+  try Effect.try(() => {
+    assert.strictEqual(exact.length, 1)
+    assert.deepStrictEqual(blankEdged, [])
+    assert.deepStrictEqual(padded, [])
+    assert.strictEqual(blankDoc, undefined)
+    assert.strictEqual(blankViewer, undefined)
+  })
 })
