@@ -12,7 +12,7 @@ module node {
     const time = parts.find(item => /^t=\d+$/.test(item))?.slice(2)
     const mac = parts.find(item => /^v1=[a-f\d]{64}$/i.test(item))?.slice(3)
     const timestamp = Number(time)
-    if (!mac || !Number.isSafeInteger(timestamp) || Math.abs(nowSeconds - timestamp) > 300) return false
+    if (!mac || !Number.isSafeInteger(timestamp) || !Number.isFinite(nowSeconds) || Math.abs(nowSeconds - timestamp) > 300) return false
     return timingSafeEqual(Buffer.from(mac, "hex"), createHmac("sha256", declassifyToBlooioSignature(Redacted.value(secret))).update(`${timestamp}.${raw}`).digest())
   }
 }
