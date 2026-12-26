@@ -23,6 +23,13 @@ module words {
       return minutes === 1 ? "Every minute" : `Every ${String(minutes)} minutes`
     }
     if (minute === "0" && hour === "*" && date === "*" && weekday === "*") return "Every hour"
+    const hourStep = /^\*\/(\d+)$/.exec(hour)
+    if (hourStep && /^\d+$/.test(minute) && Number(minute) <= 59 && date === "*" && weekday === "*") {
+      const hours = Number(hourStep[1])
+      if (hours <= 0 || 24 % hours !== 0) return undefined
+      const every = hours === 1 ? "Every hour" : `Every ${String(hours)} hours`
+      return Number(minute) === 0 ? every : `${every} at ${String(Number(minute))} minutes past`
+    }
     if (!/^\d+$/.test(minute) || !/^\d+$/.test(hour) || date !== "*" || Number(minute) > 59 || Number(hour) > 23) return undefined
     const time = clockWords(Number(hour), Number(minute))
     if (weekday === "*") return `Every day at ${time}`
