@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { ungroundedTimeReply } from "../src/conversation/clock.vibe"
+
+it("No time outside the twelve-hour clock is read", () => {
+  const clock = { instant: Date.UTC(2026, 0, 1, 14, 0), zone: "UTC", reading: "2:00 PM", line: "" }
+  assert.strictEqual(ungroundedTimeReply("12:60 PM", "What time is it?", clock), undefined)
+  assert.strictEqual(ungroundedTimeReply("13 PM", "What time is it?", clock), undefined)
+  assert.isDefined(ungroundedTimeReply("3 PM", "What time is it?", clock))
+  assert.strictEqual(ungroundedTimeReply("14:30:99", "What time is it?", clock), undefined)
+  assert.isDefined(ungroundedTimeReply("14:30:45", "What time is it?", clock))
+})
