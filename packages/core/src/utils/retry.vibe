@@ -49,6 +49,9 @@ export type BackoffPolicy = {
 export function computeBackoff(policy: BackoffPolicy, attempt: number): number {
   const maxMs = Number.isFinite(policy.maxMs) ? Math.max(0, policy.maxMs) : 0
   const initialMs = Number.isFinite(policy.initialMs) ? Math.max(0, policy.initialMs) : 0
+  if (initialMs === 0 || maxMs === 0) {
+    return 0
+  }
   const factor = Number.isFinite(policy.factor) && policy.factor >= 0 ? policy.factor : 1
   const jitterRatio = Number.isFinite(policy.jitter) ? Math.max(0, policy.jitter) : 0
   const exponent = Number.isFinite(attempt) ? Math.max(attempt - 1, 0) : 0
@@ -79,13 +82,15 @@ const clampNumber = (
   min?: number,
   max?: number,
 ): number => {
-  const next = asFiniteNumber(value)
-  if (next === undefined) {
-    return fallback
-  }
   const floor = typeof min === "number" ? min : Number.NEGATIVE_INFINITY
   const ceiling = typeof max === "number" ? max : Number.POSITIVE_INFINITY
-  return Math.min(Math.max(next, floor), ceiling)
+  const next = asFiniteNumber(value)
+  if (next !== undefined) {
+    return Math.min(Math.max(next, floor), ceiling)
+  }
+  const safeFallback = asFiniteNumber(fallback)
+    ?? (Number.isFinite(floor) ? floor : 0)
+  return Math.min(Math.max(safeFallback, floor), ceiling)
 }
 
 export function resolveRetryConfig(
