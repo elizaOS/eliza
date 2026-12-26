@@ -57,6 +57,7 @@ export function createWalletClient(options: WalletClientOptions = {}): WalletCli
     path: string,
     schema: Schema.Decoder<A, never>,
     body?: object,
+    binds?: (answer: A) => boolean,
   ): A!WalletClientError!HttpClient.HttpClient {
     const http = try HttpClient.HttpClient
     const url = endpointUrl(baseUrl, path)
@@ -75,7 +76,11 @@ export function createWalletClient(options: WalletClientOptions = {}): WalletCli
         reason: refusal?.error ?? `HTTP ${response.status}`,
       })
     }
-    return Schema.decodeUnknownEffect(schema)(raw) catch effect (cause) => { throw new WalletClientMalformed({ path, cause }) }
+    const answer = try Schema.decodeUnknownEffect(schema)(raw) catch effect (cause) => { throw new WalletClientMalformed({ path, cause }) }
+    if (binds !== undefined && !binds(answer)) {
+      throw new WalletClientMalformed({ path, cause: "The wallet answer does not bind to the request it answers." })
+    }
+    return answer
   }
 
   return {
@@ -101,7 +106,7 @@ export function createWalletClient(options: WalletClientOptions = {}): WalletCli
       return request("GET", `${walletPaths.spendRoom}?${params.join("&")}`, WalletSpendRoom)
     },
     previewOperation: (input) => request("POST", walletPaths.previewOperation, WalletOperationPreviewResponse, input),
-    nativeExport: (claim) => request("POST", walletPaths.nativeExport, WalletNativeExported, claim),
+    nativeExport: (claim) => request("POST", walletPaths.nativeExport, WalletNativeExported, claim, (answer) => answer.family === claim.family && answer.address === claim.address),
     nativeImportPreview: (claim) => request("POST", walletPaths.nativeImportPreview, WalletNativeImportPreviewed, {
       ...claim,
       privateKey: Redacted.value(claim.privateKey),
