@@ -1,6 +1,7 @@
 // spec/goals/index.md, "Story: Review my goals and check-in history"; spec/goals/index.md, "Only the owner's goals are returned in the selected status group"; spec/goals/index.md, "A goal's history is scoped to the exact owner and goal identifier"
 import { Schemas as PolicySchemas } from "../gen/assistant__goals.effect.vibe"
 import type { GoalViewFilter, GoalViewRow } from "../gen/goals.effect.vibe"
+import { readGoalIdentifierWord } from "./identifier-words.vibe"
 import { GoalDirectory, importGoal, listGoalHistory, listGoals, type RuntimeGoalDirectory } from "./store.vibe"
 
 export interface GoalRouteInput {
@@ -85,8 +86,8 @@ export function goalRoutes(resolveContext: () => Promise<GoalRouteContext | unde
       method: "GET",
       path: "/api/goals/{goalId}/history",
       handler: (input) => withContext(async ({ ownerId, directory }) => {
-        const goalId = (input.parameters.get("goalId") ?? "").trim()
-        if (goalId === "") return refused(400, "GOALS_ID_REQUIRED", "A goal identifier is required.")
+        const goalId = readGoalIdentifierWord(input.parameters.get("goalId") ?? "")
+        if (goalId === undefined) return refused(400, "GOALS_ID_REQUIRED", "A goal identifier is required.")
         const entries = await runPromise(Effect.orElseSucceed(effect {
           provide GoalDirectory = directory {
             return try listGoalHistory(ownerId, goalId)
@@ -107,7 +108,7 @@ export function goalRoutes(resolveContext: () => Promise<GoalRouteContext | unde
         }
         const row: GoalViewRow = {
           ownerId,
-          goalId: decoded.value.goalId.trim(),
+          goalId: readGoalIdentifierWord(decoded.value.goalId) ?? "",
           title: decoded.value.title.trim(),
           goalStatus: decoded.value.goalStatus ?? "GoalActive",
           goalReview: decoded.value.goalReview ?? "ReviewIdle",
