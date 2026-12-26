@@ -227,3 +227,29 @@ it.effect('Monitor lifecycle filters all 5 signal kinds by grant and protected-d
     })
   }
 })
+
+it.effect('Monitor publishes no signal stamped earlier than the last signal from its source (spec/nativeMobileSignals/index.md, "A signal is published only by the current monitor and for a permitted source")', effect () => {
+  const { port, emitSignal } = makeFakeSignalsPort(true)
+  const grants: SignalGrants = {
+    deviceAllowed: true,
+    screenTimeAllowed: true,
+    healthAllowed: true,
+    protectedDataAvailable: true,
+  }
+  const seen: string[] = []
+  provide mobileSignalsMachine() {
+    try Effect.scoped(effect {
+      try observeMobileSignals(() => grants, (signal, kind) => {
+        seen.push(`${kind}@${signal.observedAt}`)
+      }, { emitInitial: false }, port)
+      emitSignal(deviceBattery)
+      emitSignal(deviceWake)
+      emitSignal(deviceLock)
+      emitSignal({ ...deviceWake, observedAt: 3000 })
+      emitSignal(healthBase)
+      emitSignal(screenTimeSignal)
+      emitSignal(healthBase)
+    })
+    try equal(seen, ["DeviceBattery@3000", "DeviceWake@3000", "HealthSignal@4000", "ScreenTimeSignal@5000"])
+  }
+})
