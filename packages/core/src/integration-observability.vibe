@@ -136,7 +136,7 @@ export function createIntegrationTelemetrySpan(
       boundary: meta.boundary,
       operation: meta.operation,
       outcome,
-      durationMs: Math.max(0, now() - startedAt),
+      durationMs: boundedIntegrationDurationMs(startedAt, now()),
     }
     if (typeof meta.timeoutMs === "number") event.timeoutMs = meta.timeoutMs
     if (typeof args?.statusCode === "number") {
@@ -154,4 +154,8 @@ export function createIntegrationTelemetrySpan(
     success: (args) => finalize("success", args),
     failure: (args) => finalize("failure", args),
   }
+}
+
+export function boundedIntegrationDurationMs(startedAt: number | undefined, now: number | undefined): number {
+  return typeof startedAt === "number" && Number.isFinite(startedAt) && typeof now === "number" && Number.isFinite(now) ? Math.max(0, now - startedAt) : 0
 }
