@@ -178,6 +178,10 @@ export function knowledgeRoutes(resolveService: () => Promise<KnowledgeRouteServ
         const docId = (input.parameters.get("docId") ?? "").trim()
         const parsed = decodeShare(input.body)
         if (docId === "" || Option.isNone(parsed)) return refused(400, "KNOWLEDGE_INVALID_SHARE", "Invalid share request.")
+        if (parsed.value.scope === "SharedDocument"
+          && (parsed.value.audience ?? []).every((member) => member.trim() === "")) {
+          return refused(400, "KNOWLEDGE_INVALID_SHARE", "Shared scope requires at least one audience member.")
+        }
         const updated = await service.shareDocument(viewer, docId, parsed.value.scope, parsed.value.audience ?? []).catch(() => undefined)
         if (updated === undefined) return refused(403, "KNOWLEDGE_SHARE_REFUSED", "Share update was refused.")
         return {
