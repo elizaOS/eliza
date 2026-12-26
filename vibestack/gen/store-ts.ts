@@ -1,6 +1,30 @@
 import { parseGeneratedTs } from "./effect-ts.ts";
 import { fail } from "./types.ts";
 
+// eslint-disable-next-line no-control-regex
+export function storeText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function storeSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+}
+
+export function storeValue(value: unknown): unknown {
+  if (typeof value === "string") return storeText(value)
+  if (Array.isArray(value)) return value.map((item) => storeValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[storeText(key)] = storeValue(item)
+    return plain
+  }
+  return value
+}
+
+export function storeName(value: unknown): string {
+  return typeof value === "string" ? storeText(value) : ""
+}
+
 const STORE_OWN = [
   "Result",
   "Rejected",
@@ -19,13 +43,17 @@ const STORE_OWN = [
   "StandardSchemas",
 ];
 
-export function plainStoreTs(name: string, source: string, text: string): string {
-  const { types: declared, consts: constants, funs } = parseGeneratedTs(text);
-  const types = declared.map((d) => d.name);
-  const isInstance = (c: { type: string }) => declared.find((d) => d.name === c.type)?.shape.kind === "instance";
+export function plainStoreTs(rawName: string, rawSource: string, rawText: string): string {
+  const name = storeText(rawName);
+  const source = storeText(rawSource);
+  const text = storeSource(rawText);
+  const parsed = storeValue(parseGeneratedTs(text)) as ReturnType<typeof parseGeneratedTs>;
+  const { types: declared, consts: constants, funs } = parsed;
+  const types = [...new Set(declared.map((d) => storeText(d.name)))];
+  const isInstance = (c: { type: string }) => storeName(declared.find((d) => storeText(d.name) === storeText(c.type))?.shape.kind) === "instance";
   const consts = constants.filter((c) => !isInstance(c));
-  const names = [...consts.map((c) => c.name), ...funs.map((f) => f.name)];
-  const step = funs.find((f) => f.name === "step");
+  const names = [...new Set([...consts.map((c) => storeText(c.name)), ...funs.map((f) => storeText(f.name))])];
+  const step = funs.find((f) => storeText(f.name) === "step");
 
   const reExports = names.length ? [`export { ${names.join(", ")} } from "./${name}.ts";`] : [];
   if (!step) {
@@ -37,15 +65,15 @@ export function plainStoreTs(name: string, source: string, text: string): string
     ].join("\n");
   }
 
-  const reserved = STORE_OWN.find((n) => names.includes(n) || types.includes(n));
+  const reserved = STORE_OWN.map((n) => storeText(n)).find((n) => names.includes(n) || types.includes(n));
   if (reserved) fail(`${source}: \`${reserved}\` is a name of the generated plain store (gen/${name}.store.ts); name the definition otherwise`);
 
-  const typed = (typeText: string, otherwise: string) => (types.includes(typeText) ? `T.${typeText}` : otherwise);
+  const typed = (rawTypeText: string, otherwise: string) => { const typeText = storeText(rawTypeText); return types.includes(typeText) ? `T.${typeText}` : otherwise; };
   const state = typed(step.params[0].type, "Parameters<typeof M.step>[0]");
   const stepped = typed(step.returnType, "ReturnType<typeof M.step>");
   const sender = step.params[2] && typed(step.params[2].type, "Parameters<typeof M.step>[2]");
-  const emits = step.returnType !== step.params[0].type;
-  const admitted = consts.some((c) => c.name === "admits");
+  const emits = storeText(step.returnType) !== storeText(step.params[0].type);
+  const admitted = consts.some((c) => storeText(c.name) === "admits");
   const signed = (event: string) => (sender ? `, by: Sender<${admitted ? `(typeof M.admits)[${event}["type"]][number]` : sender}>` : "");
   const byParam = sender ? `, by: ${sender}` : "";
   const passed = sender ? ", by" : "";
