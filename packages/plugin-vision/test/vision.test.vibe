@@ -236,6 +236,33 @@ describe('Control visual sources and grounded screen reads (spec/vision/index.md
       await runtime.stop()
     }
   })
+  it('refuses a malformed scene description and can describe the next capture (spec/vision/index.md, "VISION captures a still, reads the screen or describes a scene")', async () => {
+    let description = "A desk \ud800."
+    const runtime = new AgentRuntime({
+      enableAutonomy: false,
+      logLevel: "fatal",
+      settings: { VISION_MODE: "camera", VISION_CAMERA_INPUT: "0" },
+    })
+    runtime.registerDatabaseAdapter({ createLogs: async () => undefined } as never)
+    runtime.registerModel(
+      ModelType.IMAGE_DESCRIPTION,
+      async () => ({ title: "Scene", description }),
+      "vision-malformed-description-test",
+    )
+    const service = await VisionService.start(runtime, {
+      captureProvider: async () => ({ dataUrl: SAMPLE_DATA_URL, width: 640, height: 480, controlTable: "" }),
+    })
+    try {
+      const malformed = await service.observe("CameraSource", "DescribeScene", false).catch((err: unknown) => err)
+      assert.ok(malformed instanceof VisionRefused)
+      description = "A tidy desk."
+      const recovered = await service.observe("CameraSource", "DescribeScene", false)
+      assert.strictEqual(recovered.text, "A tidy desk.")
+    } finally {
+      await service.stop()
+      await runtime.stop()
+    }
+  })
 })
 
 describe('Name and track an observed subject with current evidence (spec/vision/index.md, "Story: Name and track an observed subject with current evidence")', () => {

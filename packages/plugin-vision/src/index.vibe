@@ -530,6 +530,10 @@ export class VisionService extends Service {
               try failCurrent
               throw err
             }
+            if (typeof described.description !== "string" || !described.description.isWellFormed()) {
+              try failCurrent
+              throw new VisionRefused({ reason: "The image description provider returned malformed text for this capture." })
+            }
             return described.description
           },
           sync(() => {
