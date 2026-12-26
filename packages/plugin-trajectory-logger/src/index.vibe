@@ -305,6 +305,9 @@ export class TrajectoryLoggerService extends Service {
   }
 
   logLlmCall(params: TrajectoryRuntimeLlmCallParams): void {
+    const promptTokens = params.promptTokens !== undefined && Number.isSafeInteger(params.promptTokens) && params.promptTokens >= 0 ? params.promptTokens : undefined
+    const completionTokens = params.completionTokens !== undefined && Number.isSafeInteger(params.completionTokens) && params.completionTokens >= 0 ? params.completionTokens : undefined
+    const latencyMs = params.latencyMs !== undefined && Number.isFinite(params.latencyMs) && params.latencyMs >= 0 ? params.latencyMs : undefined
     const trajectoryId = this.stepToTrajectory.get(params.stepId) ?? params.runId
     const target = this.recordActiveTrace(
       trajectoryId,
@@ -316,9 +319,9 @@ export class TrajectoryLoggerService extends Service {
           model: params.model,
           provider: params.provider,
           purpose: params.purpose,
-          promptTokens: params.promptTokens,
-          completionTokens: params.completionTokens,
-          latencyMs: params.latencyMs,
+          promptTokens,
+          completionTokens,
+          latencyMs,
         },
       }),
     )
@@ -333,9 +336,9 @@ export class TrajectoryLoggerService extends Service {
           model: params.model,
           provider: params.provider,
           purpose: params.purpose,
-          promptTokens: params.promptTokens,
-          completionTokens: params.completionTokens,
-          latencyMs: params.latencyMs,
+          promptTokens,
+          completionTokens,
+          latencyMs,
           response: params.response,
           timestamp: Date.now(),
         },
