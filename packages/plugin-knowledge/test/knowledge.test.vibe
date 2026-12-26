@@ -471,3 +471,53 @@ describe("Knowledge agent action, context provider, and HTTP routes (spec/knowle
     })
   })
 })
+
+it.effect("Knowledge routes show a shared document audience only to its owner (spec/knowledge/index.md, \"Access follows the document owner, the resolved sharing audience, and the document's removal state\")", () => effect {
+  const { runtime } = knowledgeRuntime()
+  const plugin = createKnowledgePlugin()
+  try promise(() => Promise.resolve(plugin.init?.({}, runtime)))
+
+  const ownerId = "00000000-0000-4000-8000-0000000000aa"
+  const teammateId = "00000000-0000-4000-8000-0000000000ab"
+  const thirdId = "00000000-0000-4000-8000-0000000000ac"
+  const listRoute = plugin.routes.find((r) => r.method === "GET" && r.path === "/api/knowledge/documents")
+  const detailRoute = plugin.routes.find((r) => r.method === "GET" && r.path === "/api/knowledge/documents/{docId}")
+  const searchRoute = plugin.routes.find((r) => r.method === "POST" && r.path === "/api/knowledge/search")
+  const ingestRoute = plugin.routes.find((r) => r.method === "POST" && r.path === "/api/knowledge/documents")
+
+  const created = try promise(() => ingestRoute!.handler({
+    principalId: ownerId,
+    parameters: new Map(),
+    query: new Map(),
+    body: { docId: "shared-doc", title: "Shared Notes", content: "Quantum encryption notes for the team.", scope: "SharedDocument", audience: [teammateId, thirdId] },
+  }))
+  try Effect.try(() => assert.strictEqual(created.status, 201))
+
+  const teammateList = try promise(() => listRoute!.handler({ principalId: teammateId, parameters: new Map(), query: new Map(), body: undefined }))
+  const teammateDetail = try promise(() => detailRoute!.handler({
+    principalId: teammateId,
+    parameters: new Map([["docId", "shared-doc"]]),
+    query: new Map(),
+    body: undefined,
+  }))
+  const teammateSearch = try promise(() => searchRoute!.handler({
+    principalId: teammateId,
+    parameters: new Map(),
+    query: new Map(),
+    body: { query: "quantum" },
+  }))
+  const ownerList = try promise(() => listRoute!.handler({ principalId: ownerId, parameters: new Map(), query: new Map(), body: undefined }))
+  try Effect.try(() => {
+    const listed = (teammateList.body as { documents: readonly { audience: readonly string[] }[] }).documents
+    assert.strictEqual(listed.length, 1)
+    assert.deepStrictEqual(listed[0].audience, [])
+    const detail = (teammateDetail.body as { document: { audience: readonly string[] } }).document
+    assert.deepStrictEqual(detail.audience, [])
+    const hits = (teammateSearch.body as { hits: readonly { doc: { audience: readonly string[] } }[] }).hits
+    assert.strictEqual(hits.length, 1)
+    assert.deepStrictEqual(hits[0].doc.audience, [])
+    const ownerDocs = (ownerList.body as { documents: readonly { audience: readonly string[] }[] }).documents
+    assert.strictEqual(ownerDocs.length, 1)
+    assert.strictEqual(ownerDocs[0].audience.length, 2)
+  })
+})
