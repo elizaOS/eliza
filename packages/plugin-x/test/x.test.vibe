@@ -336,6 +336,23 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.ok(countTwitterWeightedLength(postedPayloads[1]!) <= 280)
             })
 
+            const postService = try promise(() => service.getPostService())
+            const mediaErr = try promise(() =>
+              postService.createPost({
+                agentId: AGENT_ID,
+                roomId: ROOM_ID,
+                text: "five attachments",
+                media: Array.from({ length: 5 }, () => ({
+                  data: new Uint8Array([1]),
+                  mediaType: "image/png",
+                })),
+              }).catch((err: unknown) => err),
+            )
+            try Effect.try(() => {
+              assert.strictEqual((mediaErr as { code?: string }).code, "X_MEDIA_LIMIT_EXCEEDED")
+              assert.strictEqual(postedPayloads.length, 2)
+            })
+
             const cjkChunks = splitTweetContent("東京".repeat(150), 280)
             try Effect.try(() => {
               assert.strictEqual(cjkChunks.length, 3)
