@@ -1,0 +1,19 @@
+import { assert, it } from "@effect/vitest"
+import { TrajectoryLoggerService } from "../src/index.vibe"
+
+it.effect("no step is started under a parent the trajectory does not hold", effect () => {
+  const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
+  const runId = service.startTrajectory("agent-1", { trajectoryId: "turn-1", source: "chat" })
+  assert.strictEqual(runId, "turn-1")
+
+  assert.strictEqual(service.startStep(runId, { timestamp: 1000, parentStepId: "step-missing" }), "")
+  assert.strictEqual(service.startStep(runId, { timestamp: 1000, parentStepId: "" }), "")
+  assert.strictEqual(service.getTrajectory(runId)?.steps.length, 0)
+
+  const rootId = service.startStep(runId, { timestamp: 1000 })
+  assert.strictEqual(rootId !== "", true)
+  const childId = service.startStep(runId, { timestamp: 2000, parentStepId: rootId })
+  assert.strictEqual(childId !== "", true)
+  assert.strictEqual(service.getTrajectory(runId)?.steps.length, 2)
+  assert.strictEqual(service.getTrajectory(runId)?.steps[1]?.parentStepId, rootId)
+})
