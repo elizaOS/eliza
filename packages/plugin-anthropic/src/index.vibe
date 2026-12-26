@@ -1450,11 +1450,7 @@ export class AnthropicVisionProvider {
       return { success: false, error: `${this.name} API key is required` }
     }
     const imageSource = options.imageBase64
-      ? {
-          type: "base64",
-          media_type: options.mediaType || "image/jpeg",
-          data: options.imageBase64,
-        }
+      ? imageSourceForWire(options.imageBase64, options.mediaType || "image/jpeg")
       : options.imageUrl
         ? imageSourceForWire(options.imageUrl, options.mediaType)
         : undefined

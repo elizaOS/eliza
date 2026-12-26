@@ -1097,6 +1097,17 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
       const visionOk = await vision.analyze({ imageUrl: "https://example.com/bridge.png", maxTokens: 1024 })
       assert.strictEqual(visionOk.success, true)
       assert.strictEqual(server.requests.at(-1)?.json?.max_tokens, 1024)
+      const visionDataUrl = await vision.analyze({
+        imageBase64: "data:image/jpg;name=photo.jpg;base64,AQID\r\nBAUG",
+        mediaType: "image/jpg",
+        maxTokens: 1024,
+      })
+      assert.strictEqual(visionDataUrl.success, true)
+      const visionContent = (server.requests.at(-1)?.json?.messages as Array<{ content: Array<Record<string, unknown>> }>)[0]?.content
+      assert.deepStrictEqual(visionContent?.[0], {
+        type: "image",
+        source: { type: "base64", media_type: "image/jpeg", data: "AQIDBAUG" },
+      })
       const visionTooHigh = await vision.analyze({ imageUrl: "https://example.com/bridge.png", maxTokens: 64000 }).then(
         () => undefined,
         (e: unknown) => e,
