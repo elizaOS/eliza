@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedChoiceMax } from "../src/agent/choice-markers.vibe"
+
+it("NaN marker maximum falls back to the default", () => {
+  assert.strictEqual(boundedChoiceMax(Number.NaN), 8)
+  assert.strictEqual(boundedChoiceMax(Number.POSITIVE_INFINITY), 8)
+  assert.strictEqual(boundedChoiceMax(undefined), 8)
+  assert.strictEqual(boundedChoiceMax(4), 4)
+})
