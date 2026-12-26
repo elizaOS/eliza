@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedMaxSteps } from "../src/actions.vibe"
+
+it("NaN step maximum falls back to the default", () => {
+  assert.strictEqual(boundedMaxSteps(Number.NaN), 10)
+  assert.strictEqual(boundedMaxSteps(Number.POSITIVE_INFINITY), 10)
+  assert.strictEqual(boundedMaxSteps(undefined), 10)
+  assert.strictEqual(boundedMaxSteps(3), 3)
+  assert.strictEqual(boundedMaxSteps(99), 30)
+})
