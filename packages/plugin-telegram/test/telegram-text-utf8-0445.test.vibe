@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { validMediaPayloadBytes } from "../src/account/media-validation.vibe"
+
+it("a text payload is valid only when its bytes decode as UTF-8", () => {
+  assert.strictEqual(validMediaPayloadBytes("text/plain", new TextEncoder().encode("héllo")), true)
+  assert.strictEqual(validMediaPayloadBytes("text/plain", new Uint8Array([0xff, 0xfe, 0x41])), false)
+  assert.strictEqual(validMediaPayloadBytes("text/csv", new Uint8Array([0x61, 0x2c, 0xc3, 0x28])), false)
+  assert.strictEqual(validMediaPayloadBytes("application/json", new Uint8Array([0x7b, 0x22, 0x61, 0x22, 0x3a, 0x22, 0xe2, 0x82, 0x22, 0x7d])), false)
+})
