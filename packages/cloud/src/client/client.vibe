@@ -5,6 +5,7 @@ import type { ChatRequest } from "../services/chat-request.schema.ts"
 import { isDone, pushByte, segmenter } from "../services/sse.ts"
 import { parseEntitlementKeys, type EntitlementKey } from "./entitlement.vibe"
 import { CloudError, networkError, readCloudError } from "./errors.vibe"
+import { clientIdentifierPattern, clientLabelPattern } from "./client-words.vibe"
 import { googleCalls } from "./google.vibe"
 import { mapsCalls } from "./maps.vibe"
 import { admitsHeader, httpVerb, idempotencyKey, listedRoute, lookupPath, renderPath, routesByName, type DeviceRoute } from "./routes.vibe"
@@ -32,22 +33,25 @@ export interface CloudTransport {
 
 const cents = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const optionalText = Schema.NullOr(Schema.String)
+const identifier = Schema.String.check(Schema.isPattern(clientIdentifierPattern))
+const label = Schema.String.check(Schema.isPattern(clientLabelPattern))
+const optionalIdentifier = Schema.NullOr(identifier)
 const paidPlanKey = Schema.Literals(["plus_monthly", "pro_monthly"])
 
 const accountSchema = Schema.Struct({
   success: Schema.Literal(true),
   data: Schema.Struct({
-    id: Schema.String,
-    email: Schema.optionalKey(Schema.String),
-    phone: Schema.optionalKey(Schema.String),
-    name: Schema.optionalKey(Schema.String),
-    organization_id: Schema.String,
-    organization: Schema.Struct({ id: Schema.String, name: Schema.String })
+    id: identifier,
+    email: Schema.optionalKey(identifier),
+    phone: Schema.optionalKey(label),
+    name: Schema.optionalKey(label),
+    organization_id: identifier,
+    organization: Schema.Struct({ id: identifier, name: label })
   })
 })
 export type Account = typeof accountSchema.Type["data"]
 
-const referralSchema = Schema.Struct({ code: Schema.String, total_referrals: Schema.Int, is_active: Schema.Boolean })
+const referralSchema = Schema.Struct({ code: identifier, total_referrals: Schema.Int, is_active: Schema.Boolean })
 export type Referral = typeof referralSchema.Type
 
 schema Applied { success: true }
@@ -55,12 +59,12 @@ schema Applied { success: true }
 const Plans = Schema.Struct({
   plans: Schema.Array(Schema.Struct({
     key: paidPlanKey,
-    name: Schema.String,
+    name: label,
     amountCents: cents,
     currency: Schema.Literal("usd"),
     interval: Schema.Literal("month"),
     includedPlanUsage: Schema.optionalKey(Schema.Literal(true)),
-    allowance: Schema.Struct({ amountUsd: Schema.String })
+    allowance: Schema.Struct({ amountUsd: identifier })
   }))
 })
 export type PlanOffer = typeof Plans.Type["plans"][number]
@@ -69,7 +73,7 @@ schema EntitlementToken { entitlement: string }
 
 const Models = Schema.Struct({
   object: Schema.Literal("list"),
-  data: Schema.Array(Schema.Struct({ id: Schema.String, object: Schema.Literal("model"), owned_by: Schema.String }))
+  data: Schema.Array(Schema.Struct({ id: identifier, object: Schema.Literal("model"), owned_by: identifier }))
 })
 export type ModelList = typeof Models.Type
 export type CloudModel = ModelList["data"][number]
@@ -79,20 +83,20 @@ schema Usage { prompt_tokens: number; completion_tokens: number; total_tokens: n
 const ToolCalls = Schema.optionalKey(Schema.Array(Schema.Unknown))
 
 const chatChunkSchema = Schema.Struct({
-  id: Schema.String,
+  id: identifier,
   object: Schema.Literal("chat.completion.chunk"),
   created: Schema.Int,
-  model: Schema.String,
+  model: identifier,
   choices: Schema.Array(Schema.Struct({
     index: Schema.Int,
-    delta: Schema.Struct({ role: Schema.optionalKey(Schema.String), content: Schema.optionalKey(optionalText), tool_calls: ToolCalls }),
-    finish_reason: Schema.optionalKey(optionalText)
+    delta: Schema.Struct({ role: Schema.optionalKey(identifier), content: Schema.optionalKey(optionalText), tool_calls: ToolCalls }),
+    finish_reason: Schema.optionalKey(optionalIdentifier)
   })),
   usage: Schema.optionalKey(Schema.NullOr(Usage))
 })
 export type ChatChunk = typeof chatChunkSchema.Type
 
-const speechSessionSchema = Schema.Struct({ version: Schema.Literal(1), sessionId: Schema.String, token: Schema.String, expiresAt: Schema.String, wsUrl: Schema.String })
+const speechSessionSchema = Schema.Struct({ version: Schema.Literal(1), sessionId: identifier, token: identifier, expiresAt: identifier, wsUrl: identifier })
 export type SpeechSession = typeof speechSessionSchema.Type
 
 export interface PageRequest {
