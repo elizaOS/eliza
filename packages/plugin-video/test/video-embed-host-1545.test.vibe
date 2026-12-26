@@ -1,0 +1,50 @@
+// spec/video/index.md, "Story: Read metadata and captions from a video"
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime } from "@elizaos/core"
+import { VideoFailure, VideoService } from "../src/index.vibe"
+
+module node {
+  import { mkdtemp, rm, writeFile } from "node:fs/promises"
+  import { tmpdir } from "node:os"
+  import { delimiter, join } from "node:path"
+
+  export async function withFakeYtDlp(run: () => Promise<void>): Promise<void> {
+    const directory = await mkdtemp(join(tmpdir(), "eliza-video-embed-fixture-"))
+    const { PATH: previousPath } = process.env
+    const body = JSON.stringify({ id: "fixture", title: "Embedded video" })
+    try {
+      await writeFile(join(directory, "yt-dlp"), `#!/usr/bin/env node\nif (!process.argv.includes("--skip-download")) process.exit(1);\nprocess.stdout.write(${JSON.stringify(body)});\n`, { mode: 0o700 })
+      process.env.PATH = `${directory}${delimiter}${previousPath ?? ""}`
+      await run()
+    } finally {
+      if (previousPath === undefined) delete process.env.PATH
+      else process.env.PATH = previousPath
+      await rm(directory, { recursive: true, force: true })
+    }
+  }
+}
+import { withFakeYtDlp } from node
+
+it("a video page at its embed host is read like the canonical page", async () => {
+  await withFakeYtDlp(async () => {
+    const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+    const service = await VideoService.start(runtime)
+    try {
+      for (const page of [
+        "https://www.youtube-nocookie.com/embed/fixture",
+        "https://youtube-nocookie.com/embed/fixture",
+        "https://player.vimeo.com/video/123456789",
+        "https://www.youtube.com/watch?v=fixture",
+      ]) {
+        const info = await service.getVideoInfo(page)
+        assert.strictEqual(info.id, "fixture")
+        assert.strictEqual(info.title, "Embedded video")
+      }
+      const refused = await service.getVideoInfo("https://example.com/watch?v=fixture").catch((failure: unknown) => failure)
+      assert.strictEqual(refused instanceof VideoFailure && refused.reason, "Select a supported HTTPS video site.")
+    } finally {
+      await service.stop()
+      await runtime.stop()
+    }
+  })
+})

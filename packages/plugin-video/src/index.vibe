@@ -217,7 +217,7 @@ export function pinVideoCaption(metadata: typeof videoMetadata.Type): PinnedCapt
 }
 
 function supportedVideoPage(url: URL): boolean {
-  return ["www.youtube.com", "youtube.com", "m.youtube.com", "youtu.be", "www.vimeo.com", "vimeo.com"].includes(url.hostname)
+  return ["www.youtube.com", "youtube.com", "m.youtube.com", "youtu.be", "www.youtube-nocookie.com", "youtube-nocookie.com", "www.vimeo.com", "vimeo.com", "player.vimeo.com"].includes(url.hostname)
 }
 
 function directAudio(raw: unknown): URL | undefined {
