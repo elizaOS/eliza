@@ -236,6 +236,15 @@ export function stripAnsi(text: string): string {
   while (i < text.length) {
     if (text[i] === esc) {
       const next = text[i + 1]
+      if (next === undefined) break
+      if (next !== "[" && next !== "]") {
+        // Fe escape (ESC + one final byte, e.g. ESC c / ESC 7) and nF escape
+        // (ESC + intermediate bytes 0x20-0x2f + final byte, e.g. ESC ( B).
+        i += 1
+        while (i < text.length && text.charCodeAt(i) >= 0x20 && text.charCodeAt(i) <= 0x2f) i += 1
+        if (i < text.length && text.charCodeAt(i) >= 0x30 && text.charCodeAt(i) <= 0x7e) i += 1
+        continue
+      }
       if (next === "[") {
         i += 2
         while (i < text.length && text.charCodeAt(i) >= 0x20 && text.charCodeAt(i) <= 0x3f) i += 1
