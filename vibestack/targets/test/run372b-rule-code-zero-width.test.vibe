@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { ruleCodeWritten } from "../../review.ts"
+
+it("No rule code renders as nothing", () => {
+  assert.isFalse(ruleCodeWritten("\u200b"))
+  assert.isFalse(ruleCodeWritten("  "))
+  assert.isTrue(ruleCodeWritten("module M"))
+})
