@@ -106,9 +106,9 @@ export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirect
     insertMissing: (row) => serialize(effect {
       if (row.ownerId === "" || row.goalId === "") return false
       const existing = try readRows(row.ownerId)
-      const known = [...new Set(existing.map((goal) => goal.goalId))]
+      const known = [...new Set(existing.filter((goal) => goal.goalStatus !== "GoalDeleted").map((goal) => goal.goalId))]
       if (!mayImportGoal(row, row.ownerId, known)) return false
-      try writeRows(row.ownerId, [...existing, row])
+      try writeRows(row.ownerId, [...existing.filter((goal) => goal.goalId !== row.goalId), row])
       return true
     }),
     upsertGoal: (row) => serialize(effect {
@@ -169,7 +169,7 @@ export effect function importGoal(ownerId: string, row: GoalViewRow) {
   if (ownerId === "") return false
   const directory = try GoalDirectory
   const existing = try directory.listForOwner(ownerId)
-  const known = [...new Set(existing.map((goal) => goal.goalId))]
+  const known = [...new Set(existing.filter((goal) => goal.goalStatus !== "GoalDeleted").map((goal) => goal.goalId))]
   if (!mayImportGoal(row, ownerId, known)) return false
   return try directory.insertMissing(row)
 }
