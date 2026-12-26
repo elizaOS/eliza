@@ -292,13 +292,16 @@ module node {
     private poolState: PtyPool
     private readonly scheduleTimer: (delayMs: number, run: () => void) => PtyTimerHandle
 
+    private readonly opts: PtySessionStoreOptions
+
     /** @throws {never} */
     constructor(
       readonly bridge: PtyConsoleBridge,
       private readonly resolveSpawn: PtySpawnResolver = defaultSpawnResolver,
-      private readonly opts: PtySessionStoreOptions,
+      opts: PtySessionStoreOptions,
       scheduleTimer: (delayMs: number, run: () => void) => PtyTimerHandle = scheduleEffectTimer,
     ) {
+      this.opts = { ...opts }
       this.scheduleTimer = scheduleTimer
       this.poolState = { ...initialPool, maxSessions: this.maxSessions }
       bridge.attachStore(this)
@@ -322,7 +325,7 @@ module node {
 
     /** @throws {never} */
     getPoolState(): PtyPool {
-      return this.poolState
+      return JSON.parse(JSON.stringify(this.poolState)) as PtyPool
     }
 
     /** @throws {ElizaError} */
@@ -376,7 +379,8 @@ module node {
         if (!placement.confined) throw this.outsideRoot(spec.cwd)
         throw new Error(`PTY session limit reached (${this.maxSessions}); stop a session before starting another.`)
       }
-      const pty = spawnWithCredentials(spawn, spec.command, spec.args, {
+      const args = [...spec.args]
+      const pty = spawnWithCredentials(spawn, spec.command, [...args], {
         cwd,
         env,
         name: env.TERM,
@@ -387,7 +391,7 @@ module node {
       const info: PtySessionInfo = {
         sessionId,
         command: spec.command,
-        args: spec.args,
+        args,
         cwd,
         label: spec.label,
         kind: spec.kind,
@@ -419,7 +423,7 @@ module node {
       })
       if (onExit) disposers.push(onExit)
       logger.info(`[plugin-pty] started session ${sessionId} (${spec.label ?? spec.command}) pid=${pty.pid ?? "?"} cwd=${cwd}`)
-      return { ...info }
+      return { ...info, args: [...info.args] }
     }
 
     /** @throws {ElizaError} */
@@ -523,7 +527,7 @@ module node {
 
     /** @throws {never} */
     list(): PtySessionInfo[] {
-      return [...this.sessions.values()].map((s) => ({ ...s.info }))
+      return [...this.sessions.values()].map((s) => ({ ...s.info, args: [...s.info.args] }))
     }
 
     /** @throws {never} */
@@ -651,7 +655,8 @@ module node {
       session.totalOutputChars += data.length
       const next = session.outputBuffer + data
       if (next.length > DEFAULT_OUTPUT_BUFFER_CHARS) {
-        const drop = next.length - DEFAULT_OUTPUT_BUFFER_CHARS
+        let drop = next.length - DEFAULT_OUTPUT_BUFFER_CHARS
+        if (next.charCodeAt(drop) >= 0xdc00 && next.charCodeAt(drop) <= 0xdfff) drop += 1
         session.outputBuffer = next.slice(drop)
         session.bufferStartOffset += drop
       } else {
