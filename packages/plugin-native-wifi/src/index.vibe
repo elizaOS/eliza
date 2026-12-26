@@ -32,7 +32,7 @@ export effect function joinNativeWifi(network: ConnectOptions, device: WiFiClien
   }
   const read = tryPromise(() => device.getConnectivity()) catch () => undefined
   const observed: WifiRead = read === undefined ? { tag: "WifiNoAnswer" } :
-    read.ssid === null ? { tag: "WifiDisconnected" } :
+    read.ssid === null ? (read.online ? { tag: "WifiNoAnswer" } : { tag: "WifiDisconnected" }) :
     { tag: "WifiLink", networkId: read.ssid, validated: read.validated, portal: read.captivePortal }
   return { receipt, report: wifiJoinReport(network.ssid, false, observed) }
 }
