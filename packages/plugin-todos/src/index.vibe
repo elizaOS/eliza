@@ -231,7 +231,7 @@ export class TodosService extends Service {
     super(runtime)
     const adapter = runtime?.adapter
     this.store = store ?? (adapter ? makeDatabaseTodoStore(adapter) : makeMemoryTodoStore())
-    if (runtime) runtimeTodoServices.set(runtime, this)
+    if (runtime && !runtimeTodoServices.has(runtime)) runtimeTodoServices.set(runtime, this)
   }
 
   static override start(runtime: IAgentRuntime): Promise<TodosService> {
