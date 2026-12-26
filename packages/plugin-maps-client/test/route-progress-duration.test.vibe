@@ -1,0 +1,23 @@
+// spec/maps/guidanceRecovery.md, "A maneuver is passed only on a nearby position or two clearing fixes"
+import { assert, describe, it } from "@effect/vitest"
+import { routeProgress } from "../src/client/route-distance.vibe"
+
+describe("route progress remaining time", () => {
+  const geometry = [
+    { latitude: 0, longitude: 0 },
+    { latitude: 0, longitude: 0.01 },
+  ]
+  const atStart = { latitude: 0, longitude: 0 }
+
+  it("reports no remaining time for a duration that cannot be read (spec/maps/guidanceRecovery.md, \"A maneuver is passed only on a nearby position or two clearing fixes\")", () => {
+    assert.strictEqual(routeProgress(atStart, { geometry, steps: [], durationSeconds: -60 }).remainingSeconds, 0)
+    assert.strictEqual(routeProgress(atStart, { geometry, steps: [], durationSeconds: Number.NaN }).remainingSeconds, 0)
+    assert.strictEqual(routeProgress(atStart, { geometry, steps: [], durationSeconds: Number.POSITIVE_INFINITY }).remainingSeconds, 0)
+  })
+
+  it("keeps the remaining time a readable duration names (spec/maps/guidanceRecovery.md, \"A maneuver is passed only on a nearby position or two clearing fixes\")", () => {
+    const progress = routeProgress(atStart, { geometry, steps: [], durationSeconds: 120 })
+    assert.isAbove(progress.remainingSeconds, 119)
+    assert.isAtMost(progress.remainingSeconds, 120)
+  })
+})

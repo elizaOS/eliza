@@ -113,13 +113,14 @@ export function routeProgress(point: Coordinate, route: RouteGeometry): RoutePro
   for (const step of route.steps) starts.push(project(step.coordinate, line, lengths, starts.at(-1) ?? 0).along)
   const stepIndex = starts.reduce((reached, start, index) => start <= along.along + 1 ? index : reached, 0)
   const remainingMeters = Math.max(0, total - along.along)
+  const durationSeconds = Number.isFinite(route.durationSeconds) && route.durationSeconds > 0 ? route.durationSeconds : 0
   const nextStep = route.steps[stepIndex + 1]
   const thenStep = route.steps[stepIndex + 2]
   return {
     offRouteMeters: along.distance,
     alongMeters: along.along,
     remainingMeters,
-    remainingSeconds: total > 0 ? (route.durationSeconds * remainingMeters) / total : 0,
+    remainingSeconds: total > 0 ? (durationSeconds * remainingMeters) / total : 0,
     stepIndex,
     maneuverAlongMeters: starts,
     ...(nextStep === undefined ? {} : { next: { index: stepIndex + 1, step: nextStep, distanceMeters: Math.max(0, (starts[stepIndex + 1] ?? along.along) - along.along) } }),
