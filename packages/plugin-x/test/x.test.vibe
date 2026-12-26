@@ -420,6 +420,12 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
                 body: new Uint8Array([137, 80, 78, 71]),
               }
             }
+            if (req.path === "/media-unnamed.png") {
+              return {
+                headers: { "content-type": "application/octet-stream" },
+                body: new Uint8Array([137, 80, 78, 71]),
+              }
+            }
             return { status: 404, body: {} }
           }),
         )
@@ -473,6 +479,12 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
             const media = try promise(() =>
               fetchMediaDataSafe([{ url: `${server.baseUrl}/media.png` }], { allowLoopback: true }),
             )
+            const unnamedMedia = try promise(() =>
+              fetchMediaDataSafe(
+                [{ url: `${server.baseUrl}/media-unnamed.png`, contentType: "image/png; name=pic.png" }],
+                { allowLoopback: true },
+              ),
+            )
             const unknownAcct = try promise(() =>
               resolveTwitterAccountConfig(runtime, { accountId: "unrecognized-account" }),
             )
@@ -483,6 +495,8 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.strictEqual(brokerCreds.kind, "oauth2")
               assert.strictEqual(media.length, 1)
               assert.strictEqual(media[0]?.mediaType, "image/png")
+              assert.strictEqual(unnamedMedia.length, 1)
+              assert.strictEqual(unnamedMedia[0]?.mediaType, "image/png")
               assert.strictEqual(unknownAcct.TWITTER_API_KEY, "")
               assert.strictEqual(
                 resolveCloudApiKeyForXEndpoint("https://evil.example/api/v1/x", "secret-cloud-key"),
@@ -605,6 +619,17 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
             if (req.path === "/2/users/500/likes" && req.method === "POST") {
               return { body: { data: { liked: true } } }
             }
+            if (req.path === "/2/tweets/999/retweeted_by") {
+              return {
+                body: {
+                  data: [
+                    { id: "1", name: "One", username: "one" },
+                    { id: "2", name: "Two", username: "two" },
+                    { id: "3", name: "Three", username: "three" },
+                  ],
+                },
+              }
+            }
             if (req.path === "/2/dm_events") {
               return {
                 body: {
@@ -650,6 +675,7 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
             const postService = try promise(() => service.getPostService())
             const mentions = try promise(() => postService.getMentions(AGENT_ID, { limit: 5 }))
 
+            const retweeters = try promise(() => api.getAllRetweeters("999", 2))
             const like1 = try promise(() => service.engageTweetForAccount(undefined, { verb: "like", targetId: "999" }))
             const like2 = try promise(() => service.engageTweetForAccount(undefined, { verb: "like", targetId: "999" }))
 
@@ -691,6 +717,12 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.strictEqual(mentions.length, 1)
               assert.strictEqual(getEpochMs(-5), undefined)
               assert.strictEqual(getEpochMs(Number.NaN), undefined)
+              assert.strictEqual(retweeters.length, 2)
+              assert.strictEqual(retweeters[1]?.screen_name, "two")
+              assert.strictEqual(
+                receivedQueries.find((r) => r.path === "/2/tweets/999/retweeted_by")?.query.max_results,
+                "2",
+              )
               assert.strictEqual(like1.ok, true)
               assert.strictEqual(like2.alreadyEngaged, true)
               assert.strictEqual(inbox.length, 1)

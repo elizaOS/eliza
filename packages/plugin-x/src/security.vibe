@@ -635,7 +635,11 @@ export async function fetchMediaDataSafe(
             timeoutMs,
           )
         : await fetchBoundedBytes(resolved.url, maxBytes, timeoutMs, options.fetchImpl)
-    const mime = fetched.contentType || attachment.contentType?.toLowerCase() || ""
+    const declared = attachment.contentType?.split(";")[0]?.trim().toLowerCase() ?? ""
+    const mime =
+      fetched.contentType !== "" && fetched.contentType !== "application/octet-stream"
+        ? fetched.contentType
+        : declared
     if (!ALLOWED_MEDIA_MIME.has(mime)) {
       throw new ElizaError(`Unsupported X media type: ${mime || "unknown"}`, {
         code: "X_MEDIA_TYPE_UNSUPPORTED",
