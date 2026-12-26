@@ -204,14 +204,31 @@ public class ElizaCanvasPlugin: CAPPlugin, CAPBridgedPlugin {
         let rectObj = call.getObject("rect")
 
         DispatchQueue.main.async {
-            let targetView: CanvasView = layerId.flatMap { canvas.layers[$0]?.view } ?? canvas.view
+            // Fail closed: an unknown layerId must not silently clear the
+            // base canvas, and every path must settle the call.
+            let targetView: CanvasView
+            if let layerId = layerId {
+                guard let layer = canvas.layers[layerId] else {
+                    call.reject("Layer not found")
+                    return
+                }
+                targetView = layer.view
+            } else {
+                targetView = canvas.view
+            }
 
-            if let rectObj = rectObj,
-               let x = rectObj["x"] as? CGFloat,
-               let y = rectObj["y"] as? CGFloat,
-               let width = rectObj["width"] as? CGFloat,
-               let height = rectObj["height"] as? CGFloat {
-                guard let ctx = targetView.createContext() else { return }
+            if let rectObj = rectObj {
+                guard let x = rectObj["x"] as? CGFloat,
+                      let y = rectObj["y"] as? CGFloat,
+                      let width = rectObj["width"] as? CGFloat,
+                      let height = rectObj["height"] as? CGFloat else {
+                    call.reject("Invalid rect")
+                    return
+                }
+                guard let ctx = targetView.createContext() else {
+                    call.reject("Failed to create context")
+                    return
+                }
                 ctx.clear(CGRect(x: x, y: y, width: width, height: height))
                 targetView.commitContext()
             } else {
