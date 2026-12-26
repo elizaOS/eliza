@@ -21,6 +21,10 @@ export const DEFAULT_ROOM_HANDLER_QUEUE_MAX_PENDING_PER_ROOM = 32
 export const DEFAULT_ROOM_HANDLER_QUEUE_MAX_PENDING_TOTAL = 512
 export const DEFAULT_ROOM_HANDLER_QUEUE_MAX_ACTIVE_ROOMS = 256
 
+export function boundedRoomQueueLimit(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 export class RoomHandlerQueueClosedError extends ElizaError {
   override readonly _tag = "RoomHandlerQueueClosedError" as const
 
@@ -174,13 +178,12 @@ export interface RoomTable {
 export error InvalidRoomQueueLimit { message: string }
 
 export effect function roomQueueLimits(options: RoomHandlerQueueOptions): RoomQueueLimits!InvalidRoomQueueLimit {
-  const maxPendingPerRoom = options.maxPendingPerRoom
-    ?? DEFAULT_ROOM_HANDLER_QUEUE_MAX_PENDING_PER_ROOM
+  const maxPendingPerRoom = boundedRoomQueueLimit(options.maxPendingPerRoom, DEFAULT_ROOM_HANDLER_QUEUE_MAX_PENDING_PER_ROOM)
   if (!Number.isSafeInteger(maxPendingPerRoom) || maxPendingPerRoom < 1) {
     throw new InvalidRoomQueueLimit({ message: "maxPendingPerRoom must be a positive safe integer" })
   }
-  const maxPendingTotal = options.maxPendingTotal ?? DEFAULT_ROOM_HANDLER_QUEUE_MAX_PENDING_TOTAL
-  const maxActiveRooms = options.maxActiveRooms ?? DEFAULT_ROOM_HANDLER_QUEUE_MAX_ACTIVE_ROOMS
+  const maxPendingTotal = boundedRoomQueueLimit(options.maxPendingTotal, DEFAULT_ROOM_HANDLER_QUEUE_MAX_PENDING_TOTAL)
+  const maxActiveRooms = boundedRoomQueueLimit(options.maxActiveRooms, DEFAULT_ROOM_HANDLER_QUEUE_MAX_ACTIVE_ROOMS)
   if (!Number.isSafeInteger(maxPendingTotal) || maxPendingTotal < 1) {
     throw new InvalidRoomQueueLimit({ message: "maxPendingTotal must be a positive safe integer" })
   }
