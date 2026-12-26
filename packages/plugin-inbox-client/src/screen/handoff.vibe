@@ -131,9 +131,11 @@ export function emailDraftIn(
 export function decodeEmailDraftOffers(raw: string | undefined): ReadonlyArray<EmailDraftOffer> {
   const parsed = raw === undefined ? Option.none() : decodeStoredOffers(raw)
   if (Option.isNone(parsed)) return []
+  const seen = new Set<string>()
   return parsed.value.flatMap((item) => {
     const draft = admitEmailDraft(item.draft)
-    if (item.id.trim() === "" || item.conversationId.trim() === "" || draft === undefined) return []
+    if (item.id.trim() === "" || item.conversationId.trim() === "" || draft === undefined || seen.has(item.id)) return []
+    seen.add(item.id)
     return [{ ...item, draft }]
   })
 }
