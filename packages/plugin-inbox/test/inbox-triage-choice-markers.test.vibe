@@ -1,0 +1,25 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
+import { assert, it } from "@effect/vitest"
+import { appendInboxTriageChoiceMarkers } from "../src/agent/choice-markers.vibe"
+
+const entry = (id: string, senderName: string) => ({ id, senderName, channelName: "mail" }) as never
+const choiceCount = (text: string) => text.split("[CHOICE:").length - 1
+
+it("marks each inbox triage choice once however its entry is repeated (spec/inbox/triage.md, \"Story: Triage cross-channel messages once and never double-send a reply\")", () => {
+  assert.strictEqual(
+    choiceCount(appendInboxTriageChoiceMarkers("Triage", [entry("e1", "Ana"), entry("e1", "Ana")])),
+    1,
+  )
+  assert.strictEqual(
+    choiceCount(appendInboxTriageChoiceMarkers("Triage", [entry("e!1", "Ana"), entry("e?1", "Bo")])),
+    1,
+  )
+  assert.strictEqual(appendInboxTriageChoiceMarkers("Triage", [entry("e1", "Ana")], -1), "Triage")
+})
+
+it("distinct inbox triage entries still each get their choice (spec/inbox/triage.md, \"Story: Triage cross-channel messages once and never double-send a reply\")", () => {
+  const marked = appendInboxTriageChoiceMarkers("Triage", [entry("e1", "Ana"), entry("e2", "Bo")])
+  assert.strictEqual(choiceCount(marked), 2)
+  assert.include(marked, "[CHOICE:inbox-thread-e1 id=e1]")
+  assert.include(marked, "[CHOICE:inbox-thread-e2 id=e2]")
+})

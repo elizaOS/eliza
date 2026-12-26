@@ -20,17 +20,24 @@ inbox archive ${id}=Archive
 }
 
 export function appendInboxTriageChoiceMarkers(text: string, entries: readonly TriageEntry[], maxEntries = 8): string {
-  const bounded = entries.slice(0, maxEntries)
-  if (bounded.length === 0) return text
-  const blocks = bounded.map((entry) => {
+  const limit = maxEntries === Number.POSITIVE_INFINITY ? entries.length : Math.max(0, Math.floor(maxEntries) || 0)
+  const seen = new Set<string>()
+  const blocks: string[] = []
+  for (const entry of entries) {
+    if (blocks.length >= limit) break
     const id = safeChoiceId(entry.id)
+    // One choice per id: a repeated entry, or two entries whose ids
+    // sanitize to the same id, must not offer the same choice twice.
+    if (id === "" || seen.has(id)) continue
+    seen.add(id)
     const sender = choiceLabelText(entry.senderName ?? entry.channelName) || "sender"
-    return `[CHOICE:inbox-thread-${id} id=${id}]
+    blocks.push(`[CHOICE:inbox-thread-${id} id=${id}]
 inbox reply ${id}=Reply to ${sender}
 inbox snooze ${id}=Snooze
 inbox archive ${id}=Archive
-[/CHOICE]`
-  })
+[/CHOICE]`)
+  }
+  if (blocks.length === 0) return text
   return `${text}
 ${blocks.join("\n")}`
 }
