@@ -1,0 +1,35 @@
+// spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"
+import { assert, it } from "@effect/vitest"
+import type { CloudTransport } from "../src/client/client.vibe"
+import { cacheDirectivesOf, mapsCalls } from "../src/client/maps.vibe"
+
+const tileTransport = (headers: Readonly<Record<string, string>>): CloudTransport => ({
+  call: async () => ({
+    headers: { get: (name: string) => headers[name.toLowerCase()] ?? null },
+    text: async () => "",
+    arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer,
+    stream: () => new ReadableStream<Uint8Array>(),
+  }),
+})
+
+it.effect('a maps tile reads only the cache flags and headers the answer actually carries (spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once")', effect () => {
+  assert.deepStrictEqual(cacheDirectivesOf("no-store=false, max-age=3600"), { maxAge: 3600, staleWhileRevalidate: 0, mustRevalidate: false })
+  assert.deepStrictEqual(cacheDirectivesOf("must-revalidate=false, max-age=60"), { maxAge: 60, staleWhileRevalidate: 0, mustRevalidate: false })
+  assert.deepStrictEqual(cacheDirectivesOf("no-store, max-age=3600"), { maxAge: 0, staleWhileRevalidate: 0, mustRevalidate: false })
+  assert.deepStrictEqual(cacheDirectivesOf("must-revalidate, max-age=60"), { maxAge: 60, staleWhileRevalidate: 0, mustRevalidate: true })
+  const blank = try Effect.promise(() => mapsCalls(tileTransport({
+    "content-type": "  ",
+    etag: "",
+    "cache-control": "max-age=120",
+  })).mapsTile({ z: 12, x: 655, y: 1583 }))
+  assert.strictEqual(blank.contentType, "application/octet-stream")
+  assert.strictEqual(blank.etag, undefined)
+  assert.strictEqual(blank.maxAgeSeconds, 120)
+  const named = try Effect.promise(() => mapsCalls(tileTransport({
+    "content-type": " image/png ",
+    etag: ' "tile-1" ',
+    "cache-control": "max-age=60",
+  })).mapsTile({ z: 12, x: 655, y: 1583 }))
+  assert.strictEqual(named.contentType, "image/png")
+  assert.strictEqual(named.etag, '"tile-1"')
+})

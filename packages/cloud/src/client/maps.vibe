@@ -49,8 +49,9 @@ export function cacheDirectivesOf(header: string | null | undefined): CacheDirec
     const given = directives.filter((directive) => directive.name === name)
     return given.length === 1 ? deltaSecondsOf(given[0].value) : 0
   }
-  if (directives.some(({ name }) => name === "no-store" || name === "no-cache")) return { maxAge: 0, staleWhileRevalidate: 0, mustRevalidate: false }
-  return { maxAge: seconds("max-age"), staleWhileRevalidate: seconds("stale-while-revalidate"), mustRevalidate: directives.some(({ name }) => name === "must-revalidate") }
+  const flag = (name: string) => directives.some((directive) => directive.name === name && directive.value === undefined)
+  if (flag("no-store") || flag("no-cache")) return { maxAge: 0, staleWhileRevalidate: 0, mustRevalidate: false }
+  return { maxAge: seconds("max-age"), staleWhileRevalidate: seconds("stale-while-revalidate"), mustRevalidate: flag("must-revalidate") }
 }
 
 function isMapsRefusal(code: RefusalCode): code is Exclude<MapsRefusal, "ProviderInvalidResponse"> {
@@ -93,10 +94,10 @@ export function mapsCalls(transport: CloudTransport) {
       const answer = await transport.call(route, {
         params: { z: String(tile.z), x: String(tile.x), y: String(tile.y) }, headers: freshKey(route), signal: options.signal
       })
-      const etag = answer.headers.get("etag")
+      const etag = answer.headers.get("etag")?.trim()
       return {
-        contentType: answer.headers.get("content-type") ?? "application/octet-stream", bytes: await bytesOf(answer),
-        maxAgeSeconds: cacheDirectivesOf(answer.headers.get("cache-control")).maxAge, ...(etag === null ? {} : { etag })
+        contentType: answer.headers.get("content-type")?.trim() || "application/octet-stream", bytes: await bytesOf(answer),
+        maxAgeSeconds: cacheDirectivesOf(answer.headers.get("cache-control")).maxAge, ...(etag ? { etag } : {})
       }
     }
   }
