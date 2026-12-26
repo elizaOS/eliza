@@ -58,6 +58,13 @@ export function allowedRecipients(setting: Setting): readonly string[] {
   return listed(setting("WALLET_TRANSFER_RECIPIENTS"))
 }
 
+export function recipientAllowed(recipients: readonly string[], recipient: string, family: WalletFamily): boolean {
+  if (recipients.length === 0) return true
+  return family === "EvmWallet"
+    ? recipients.some((entry) => entry.toLowerCase() === recipient.toLowerCase())
+    : recipients.includes(recipient)
+}
+
 function validCap(raw: string, fallback: string): string | undefined {
   const value = raw === "" ? fallback : raw
   if (!/^[0-9]+$/.test(value)) return undefined
