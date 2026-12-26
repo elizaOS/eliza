@@ -1,0 +1,104 @@
+// spec/core/stateComposition.md, "Providers compose in their declared order"; spec/core/stateComposition.md, "A composition includes exactly the providers whose gate admits the caller"
+import { assert, it } from "@effect/vitest"
+import { foreign } from "../src/edge.vibe"
+import { ProviderStateComposer } from "../src/runtime/state-composition.vibe"
+import type { Provider } from "../src/types/components.vibe"
+import type { Memory } from "../src/types/memory.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+import type { State } from "../src/types/state.vibe"
+
+module node {
+  import type { Provider } from "../src/types/components.vibe"
+  import type { IAgentRuntime } from "../src/types/runtime.vibe"
+  import type { State } from "../src/types/state.vibe"
+
+  /** @throws {never} */
+  export function makeMockRuntime(providers: Provider[]): IAgentRuntime {
+    const stateCache = new Map<string, State>()
+    return {
+      agentId: "11111111-1111-4111-8111-111111111111",
+      character: { name: "Test", bio: ["test"], settings: {} },
+      providers,
+      stateCache,
+      turnControllers: { signalFor: () => undefined },
+      logger: {
+        debug: () => {},
+        info: () => {},
+        warn: () => {},
+        error: () => {},
+      },
+      redactSecrets: (text: string) => text,
+      reportError: () => {},
+      getActiveTrace: () => undefined,
+      getCurrentRunId: () => undefined,
+      applyPipelineHooks: async () => {},
+    } as unknown as IAgentRuntime
+  }
+
+  /** @throws {never} */
+  export function makeComposerLifecycle() {
+    return {
+      hasProviderSelectionHooks: () => false,
+      ensureServiceStarted: async () => null,
+      isStopping: () => false,
+    }
+  }
+
+  /** @throws {never} */
+  export function getOwnProp(obj: unknown, key: string): unknown {
+    return obj && typeof obj === "object"
+      ? Object.getOwnPropertyDescriptor(obj, key)?.value
+      : undefined
+  }
+}
+
+import { getOwnProp, makeComposerLifecycle, makeMockRuntime } from node
+
+it.live('ProviderStateComposer stores __proto__/toString provider results as own properties and normalizes non-finite provider positions (spec/core/stateComposition.md, "Providers compose in their declared order")', () => effect {
+  const providers: Provider[] = [
+    {
+      name: "__proto__",
+      position: Number.POSITIVE_INFINITY,
+      get: async () => ({
+        text: "proto text",
+        values: { protoKey: "ok" },
+      }),
+    },
+    {
+      name: "alpha",
+      position: 10,
+      get: async () => ({
+        text: "alpha text",
+        values: { alphaKey: "ok" },
+      }),
+    },
+    {
+      name: "toString",
+      position: 20,
+      get: async () => ({
+        text: "tostring text",
+        values: { tsKey: "ok" },
+      }),
+    },
+  ]
+  const runtime = makeMockRuntime(providers)
+  const composer = new ProviderStateComposer(runtime, makeComposerLifecycle())
+  const message: Memory = {
+    id: "22222222-2222-4222-8222-222222222222" as UUID,
+    agentId: "11111111-1111-4111-8111-111111111111" as UUID,
+    roomId: "33333333-3333-4333-8333-333333333333" as UUID,
+    entityId: "44444444-4444-4444-8444-444444444444" as UUID,
+    content: { text: "hello" },
+  }
+
+  const state = try foreign(() => composer.composeState(message, null, false, false, null))
+  // Non-finite position (Infinity) normalizes to 0, so order is __proto__ (0), alpha (10), toString (20)
+  assert.deepStrictEqual(state.data.providerOrder, ["__proto__", "alpha", "toString"])
+  const results = state.data.providers as Record<string, unknown>
+  assert.strictEqual(Object.hasOwn(results, "__proto__"), true)
+  assert.strictEqual(Object.getPrototypeOf(results), Object.prototype)
+  assert.strictEqual((getOwnProp(results, "__proto__") as { text?: string } | undefined)?.text, "proto text")
+  assert.strictEqual((getOwnProp(results, "toString") as { text?: string } | undefined)?.text, "tostring text")
+  assert.strictEqual(state.text, "proto text\nalpha text\ntostring text")
+})
