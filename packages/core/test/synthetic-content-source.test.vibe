@@ -1,0 +1,37 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { isSyntheticConversationArtifactMemory } from "../src/utils/synthetic-conversation-artifact.vibe"
+
+const memory = (value: unknown) =>
+  value as Parameters<typeof isSyntheticConversationArtifactMemory>[0]
+
+it("reads a synthetic artifact by the source its content names", () => {
+  assert.strictEqual(
+    isSyntheticConversationArtifactMemory(memory({
+      content: { text: "hello there", source: "synthetic" },
+      metadata: {},
+    })),
+    true,
+  )
+  assert.strictEqual(
+    isSyntheticConversationArtifactMemory(memory({
+      content: { text: "hello there", source: "compaction" },
+      metadata: {},
+    })),
+    true,
+  )
+  assert.strictEqual(
+    isSyntheticConversationArtifactMemory(memory({
+      content: { text: "hello there", source: "user" },
+      metadata: {},
+    })),
+    false,
+  )
+  assert.strictEqual(
+    isSyntheticConversationArtifactMemory(memory({
+      content: { text: "hello there" },
+      metadata: { source: "summary" },
+    })),
+    true,
+  )
+})
