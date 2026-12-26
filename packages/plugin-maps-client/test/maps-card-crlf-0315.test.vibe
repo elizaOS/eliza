@@ -1,0 +1,15 @@
+// spec/maps/attribution.md, "Only the reply to the latest request, for the current view, is shown"
+import { assert, it } from "@effect/vitest"
+import { serializeMapsCard, withoutMapsCards } from "../src/cards.vibe"
+
+it("removing a maps card keeps the CRLF endings of the text around it", () => {
+  const card = serializeMapsCard({
+    kind: "place",
+    place: {
+      name: "Park", latitude: 1, longitude: 2, provider: "test",
+      providerPlaceId: "park-1", categories: [],
+    },
+    attribution: null,
+  } as never).replaceAll("\n", "\r\n")
+  assert.strictEqual(withoutMapsCards(`Before\r\n\r\n${card}\r\n\r\nAfter`), "Before\r\n\r\nAfter")
+})

@@ -107,7 +107,9 @@ export function withoutMapsCards(text: string): string {
   if (cards.length === 0) return text
   const lines = text.split(/\r?\n/)
   const hidden = new Set(cards.flatMap(({ start, end }) => [start, start + 1, end]))
-  return lines.filter((_, index) => !hidden.has(index)).join("\n").replace(/\n{3,}/g, "\n\n").trim()
+  const separator = text.includes("\r\n") ? "\r\n" : "\n"
+  return lines.filter((_, index) => !hidden.has(index)).join(separator)
+    .replace(/(?:\r\n|\n){3,}/g, separator + separator).trim()
 }
 
 export function serializeMapsCard(card: MapsCard): string {
