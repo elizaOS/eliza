@@ -68,7 +68,7 @@ export interface Contract<A, B> {
 
 const CONTRACT = "~vibestack/testing/Contract";
 export const contract = <A, B>(declared: Contract<A, B>) => ({ ...declared, [CONTRACT]: true }) as Contract<A, B>;
-export const isContract = (u: unknown): u is Contract<any, any> => typeof u === "object" && u !== null && CONTRACT in u;
+export const isContract = (u: unknown): u is Contract<any, any> => typeof u === "object" && u !== null && Object.hasOwn(u, CONTRACT) && (u as Record<string, unknown>)[CONTRACT] === true;
 
 /** The properties `c` declares, by name: generate.ts writes one `contractTest` for each. */
 export const declared = <A, B>(c: Contract<A, B>): Record<string, ((input: A) => boolean) | undefined> => ({
