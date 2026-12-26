@@ -130,6 +130,22 @@ module walk {
           ).join(", ")
           if (innerText) fragments.push(`${key}: ${innerText}`)
         }
+        if (value instanceof Set) {
+          for (const item of value) {
+            reserveEdge(ctx)
+            fragments.push(...flattenTextValuesWithAncestors(item, depth + 1, ctx))
+          }
+        }
+        if (value instanceof Map) {
+          for (const [key, item] of value) {
+            reserveEdge(ctx)
+            const keyText = flattenTextValuesWithAncestors(key, depth + 1, ctx).join(", ")
+            const innerText = flattenTextValuesWithAncestors(item, depth + 1, ctx).join(", ")
+            if (keyText && innerText) fragments.push(`${keyText}: ${innerText}`)
+            else if (innerText) fragments.push(innerText)
+            else if (keyText) fragments.push(keyText)
+          }
+        }
         return fragments
       } finally {
         ctx.ancestors.delete(value)
