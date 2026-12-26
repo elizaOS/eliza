@@ -277,8 +277,14 @@ async function pushEarly(box: Box, worktree: Worktree, sha: string, upstream: st
 const HISTORY_BYTES = 50 * 1024 * 1024;
 
 /** Pure. Whether an upload of `bytes` of history the box lacks is refused: past the limit, and not when the user asked for it. */
+// eslint-disable-next-line no-control-regex
+export function remoteJobText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+
 export const refusesUpload = (bytes: number, env: NodeJS.ProcessEnv): boolean =>
-  bytes > HISTORY_BYTES && !/^(?:1|true|yes)$/.test(env.VSR_UPLOAD_HISTORY ?? "");
+  bytes > HISTORY_BYTES && !/^(?:1|true|yes)$/.test(remoteJobText(env.VSR_UPLOAD_HISTORY ?? ""));
 
 /** What a push of `sha` takes on disk beyond the commits of `held` this clone has: the history a box holding `held` lacks. */
 async function uploadBytes(worktree: Worktree, sha: string, held: readonly string[]): Promise<number> {
@@ -1132,7 +1138,14 @@ const cwdOf = (inv: Invocation) => path.relative(inv.worktree.path, inv.cwd).spl
  * The files are the snapshot's tree, not its commit, so a `git commit` of them between two runs keeps the job.
  */
 export function jobKey(inv: Invocation, snap: Pick<Snapshot, "tree">, env: Readonly<Record<string, string>>): JobKey {
-  const key = digest(JSON.stringify([inv.worktree.key, cwdOf(inv), inv.argv, inv.script, snap.tree, Object.entries(env).sort(([a], [b]) => (a < b ? -1 : 1))]), 32);
+  const plainEnv: Record<string, string> = {};
+  for (const [name, value] of Object.entries(env)) {
+    const plain = remoteJobText(name);
+    if (Object.hasOwn(plainEnv, plain)) throw new Error(`env names collide after cleaning: ${plain}`);
+    plainEnv[plain] = value;
+  }
+  // argv/script are content, keyed exactly; only identity fields fold.
+  const key = digest(JSON.stringify([remoteJobText(inv.worktree.key), cwdOf(inv), inv.argv, inv.script, snap.tree, Object.entries(plainEnv).sort(([a], [b]) => (a < b ? -1 : 1))]), 32);
   if (!isJobKey(key)) throw new Error(`not a job key: ${key}`);
   return key;
 }
