@@ -87,7 +87,7 @@ export function classify(funs: Json[], stateType: Json | undefined, sig: (d: Jso
   // A rule whose name is nearly right would otherwise be an unchecked helper.
   for (const d of funs) {
     const role = ROLES.find((r) => d.name.toLowerCase().startsWith(r.toLowerCase()));
-    if (role && !new RegExp(`^${role}[A-Z]`).test(d.name) && d.name.toLowerCase() !== role.toLowerCase()) fail(`${d.name}: write \`${role}\` rules as ${role}Something`);
+    if (role && !new RegExp(`^${role}[A-Z]`).test(d.name)) fail(`${d.name}: write \`${role}\` rules as ${role}Something`);
     if (/^Can[A-Z]/.test(d.name)) fail(`${d.name}: write guards as can${d.name.slice(3)}`);
   }
   const named = (prefix: string) => funs.filter((d) => new RegExp(`^${prefix}[A-Z]`).test(d.name));
