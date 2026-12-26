@@ -14,6 +14,7 @@ import {
   InboxSuggestion,
   acceptable,
   accountGrantOf,
+  admitEmailDraft,
   addressCounts,
   blankLedger,
   canPreviewAttachment,
@@ -269,6 +270,11 @@ it.effect(`Drive Inbox screen drafts, letter edits, sender roles, and reviewed o
   assert.deepEqual(readWords(JSON.stringify({ d1: nothing })), { d1: nothing })
   assert.deepEqual(readOneWords(JSON.stringify(nothing)), nothing)
   assert.deepEqual(readDraftIds(JSON.stringify(["d1", "d2"])), ["d1", "d2"])
+  assert.isDefined(admitEmailDraft({ requestMessageId: "m1", to: ["ana@example.com"], subject: "Hi\tthere", body: "Hello" }))
+  assert.isUndefined(admitEmailDraft({ requestMessageId: "m1", to: ["ana@example.com"], subject: "Hi\u0000Bcc: x@y.z", body: "Hello" }))
+  assert.isUndefined(admitEmailDraft({ requestMessageId: "m1", to: ["ana@example.com"], subject: "Hi\u2028Bcc: x@y.z", body: "Hello" }))
+  assert.isUndefined(admitEmailDraft({ requestMessageId: "m1", to: ["ana\u0000@example.com"], subject: "Hi", body: "Hello" }))
+  assert.isUndefined(admitEmailDraft({ requestMessageId: "m1", to: ["ana\u0007@example.com"], subject: "Hi", body: "Hello" }))
   assert.isDefined(draftFilesOf([{ name: "a.txt", mimeType: "text/plain", data: "QUJD", size: 3 }]))
   assert.isDefined(editableCopy({
     draftId: "d1",
