@@ -315,8 +315,12 @@ module node {
     return outcome.text
   }
 
-  function optionalSessionParam(sessionId?: string): Record<string, string> {
-    return sessionId && /^[A-Za-z0-9_-]{1,100}$/.test(sessionId) ? { session_id: sessionId } : {}
+  function sessionParam(sessionId?: string): Record<string, string> {
+    if (sessionId === undefined) return {}
+    if (!/^[A-Za-z0-9_-]{1,100}$/.test(sessionId)) {
+      throw new Error("Keyless web search session id must be 1-100 letters, digits, underscores or hyphens")
+    }
+    return { session_id: sessionId }
   }
 
   export async function searchKeylessWeb(
@@ -339,7 +343,7 @@ module node {
       {
         objective: normalizedQuery,
         search_queries: [normalizedQuery],
-        ...optionalSessionParam(options.sessionId),
+        ...sessionParam(options.sessionId),
       },
       transport,
     )
@@ -400,7 +404,7 @@ module node {
         urls: [...urls],
         objective,
         full_content: options.fullContent ?? false,
-        ...optionalSessionParam(options.sessionId),
+        ...sessionParam(options.sessionId),
       },
       {
         fetchImpl: options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init)),
