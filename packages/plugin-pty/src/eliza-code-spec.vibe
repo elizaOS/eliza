@@ -187,7 +187,7 @@ module node {
     }
     return {
       command: runner,
-      args: [opts.binPath, "--interactive", "--coding-only"],
+      args: [path.resolve(opts.binPath), "--interactive", "--coding-only"],
       cwd,
       env,
       credentials: { OPENAI_API_KEY: apiKey },
