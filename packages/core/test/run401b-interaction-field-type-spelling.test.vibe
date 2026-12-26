@@ -1,0 +1,18 @@
+import { assert, it } from "@effect/vitest"
+import { interactionFieldText, responseSchemaForInteractionOrThrow, validateMessageInteractionResponseOrThrow } from "../src/messaging/interaction-sessions.vibe"
+
+it("An interaction field reads past its spelling", () => {
+  assert.strictEqual(interactionFieldText(" sec\u2066ret "), "secret")
+  assert.throws(() => responseSchemaForInteractionOrThrow({ kind: "form", fields: [{ name: "pin", type: "sec\u2069ret" }] } as never))
+  const schema = responseSchemaForInteractionOrThrow({ kind: "form", fields: [{ name: "cho\u206aice", type: "sel\ufe0fect", options: [{ value: "ye\u2066s" }] }] } as never)
+  assert.deepStrictEqual(validateMessageInteractionResponseOrThrow({ choice: "yes" }, schema), { choice: "yes" })
+  assert.deepStrictEqual(validateMessageInteractionResponseOrThrow({ "cho\u2066ice": "yes" } as never, schema), { choice: "yes" })
+  assert.throws(() => responseSchemaForInteractionOrThrow({ kind: "form", fields: [{ name: "choice", type: "text" }, { name: "cho\u2066ice", type: "number" }] } as never))
+  const mixed = responseSchemaForInteractionOrThrow({ kind: "form", fields: [{ name: "agree", type: "check\u2066box" }, { name: "count", type: "num\u2069ber" }] } as never)
+  assert.deepStrictEqual(validateMessageInteractionResponseOrThrow({ agree: true, count: 3 }, mixed), { agree: true, count: 3 })
+  assert.throws(() => validateMessageInteractionResponseOrThrow({ agree: "yes", count: 3 } as never, mixed))
+  const protoSchema = responseSchemaForInteractionOrThrow({ kind: "form", fields: [{ name: "__proto__", type: "text", required: true }] } as never)
+  const protoResult = validateMessageInteractionResponseOrThrow(JSON.parse('{"__proto__":"x"}'), protoSchema) as Record<string, unknown>
+  assert.isTrue(Object.prototype.hasOwnProperty.call(protoResult, "__proto__"))
+  assert.strictEqual(protoResult["__proto__"], "x")
+})
