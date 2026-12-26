@@ -22,7 +22,19 @@ module dom {
 }
 import { currentWindow, dispatchNavigateView } from dom
 
+function readOwnHandoffId(detail: unknown): string | undefined {
+  if (!detail || typeof detail !== "object" || Array.isArray(detail)) {
+    return undefined
+  }
+  const desc = Object.getOwnPropertyDescriptor(detail, "completedActionHandoffId")
+  if (!desc || !Object.hasOwn(desc, "value")) {
+    return undefined
+  }
+  return normalizeCompletedActionHandoffId(desc.value)
+}
+
 export function createCompletedActionNavigationState(readPath: () => string) {
+  const safeReadPath = typeof readPath === "function" ? readPath : () => ""
   const MAX_TRACKED_HANDOFFS = 256
   const handledHandoffs = new Set<string>()
   const pendingHandoffs = new Map<
@@ -51,11 +63,11 @@ export function createCompletedActionNavigationState(readPath: () => string) {
     observeNavigationEpoch()
     const initialWindow = observedWindow
     const initialEpoch = navigationEpoch
-    const initialPath = readPath()
+    const initialPath = safeReadPath()
     return () =>
       observedWindow === initialWindow
       && navigationEpoch === initialEpoch
-      && readPath() === initialPath
+      && safeReadPath() === initialPath
   }
   function rememberHandledHandoff(id: string): void {
     pendingHandoffs.delete(id)
@@ -86,14 +98,15 @@ export function createCompletedActionNavigationState(readPath: () => string) {
   function dispatchCompletedActionNavigation(
     detail: NavigateViewDetail,
   ): boolean {
+    if (!detail || typeof detail !== "object" || Array.isArray(detail)) {
+      return false
+    }
     const target = currentWindow()
     if (target === undefined) return false
     observeNavigationEpoch()
-    const id = normalizeCompletedActionHandoffId(
-      detail.completedActionHandoffId,
-    )
+    const id = readOwnHandoffId(detail)
     if (id && handledHandoffs.has(id)) return false
-    const path = readPath()
+    const path = safeReadPath()
     const pending = id ? pendingHandoffs.get(id) : undefined
     if (
       id
@@ -117,8 +130,11 @@ export function createCompletedActionNavigationState(readPath: () => string) {
     detail: NavigateViewDetail | undefined,
   ): void {
     if (
-      !event.cancelable
-      || !normalizeCompletedActionHandoffId(detail?.completedActionHandoffId)
+      !event
+      || typeof event !== "object"
+      || !event.cancelable
+      || typeof event.preventDefault !== "function"
+      || !readOwnHandoffId(detail)
     ) {
       return
     }
@@ -134,11 +150,11 @@ export function createCompletedActionNavigationState(readPath: () => string) {
     navigationEpoch = 0
   }
 
-  return {
+  return Object.freeze({
     captureCompletedActionNavigationFence,
     dispatchCompletedActionNavigation,
     markCompletedActionNavigationHandled,
     resetCompletedActionNavigationForTests,
     dispose: resetCompletedActionNavigationForTests,
-  }
+  })
 }
