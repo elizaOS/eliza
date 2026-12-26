@@ -734,7 +734,7 @@ effect function runCompleteAttempt(
   }
   const toolCalls = parseWireToolCalls(choice.message.tool_calls ?? undefined, reverseToolNameMap)
   const hasContent = choice.message.content !== null && choice.message.content !== undefined
-  const hasToolCalls = choice.finish_reason === "tool_calls" && toolCalls.length > 0
+  const hasToolCalls = toolCalls.length > 0
   const rawText = choice.message.content ?? ""
   const restoredText = needsSchema ? restoreText(rawText) : rawText
   let shapeMatches = hasContent || hasToolCalls
