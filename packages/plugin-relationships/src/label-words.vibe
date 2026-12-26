@@ -1,0 +1,30 @@
+// spec/relationships/index.md, "Story: Resolve people and manage the graph inside my agent"; spec/relationships/index.md, "RELATIONSHIPS manages non-identity graph nodes and edges and RELATIONSHIPS_CONTEXT summarizes them"
+//
+// One shared reader for the graph label and cache-key words this
+// plugin binds, complementing the tenant, entity and identity
+// identifier reader. Each site used to accept these words on its
+// own: an entity name and a relation label were stored verbatim,
+// so a name rendering as nothing, a padded relation, or a label
+// carrying bidi controls became a graph row other surfaces then
+// had to hide one by one, and the database cache key was used
+// verbatim, so a padded or invisible key silently split the graph
+// into a second store a clean key could not reach. Entity names
+// and relation labels are descriptive, so they keep their existing
+// trim and internal spaces, but a label carrying control, bidi or
+// invisible format characters reads refused instead of stored.
+// The cache key is an identifier, so it reads exact-literal only:
+// never trimmed or cleaned into the key it resembles.
+// eslint-disable-next-line no-control-regex -- Graph label and cache-key words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedGraphCharacter = /[\u0000-\u001f\u007f-\u009f\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readGraphLabelWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.replace(/^[ \t]+|[ \t]+$/g, "")
+  if (trimmed === "") return undefined
+  return refusedGraphCharacter.test(trimmed) ? undefined : trimmed
+}
+
+export function readGraphCacheKeyWord(value: unknown): string | undefined {
+  if (typeof value !== "string" || value === "" || value !== value.trim()) return undefined
+  return refusedGraphCharacter.test(value) ? undefined : value
+}
