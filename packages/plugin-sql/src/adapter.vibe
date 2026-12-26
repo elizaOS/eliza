@@ -4,8 +4,11 @@ module node {
   import type { PGlite, Transaction } from "@electric-sql/pglite"
   import { Pool, type Client, type PoolClient } from "pg"
   import {
+    advanceWorldMetadataRevision,
     DatabaseAdapter,
     ElizaError,
+    initializeWorldMetadataRevision,
+    requireFreshWorldMetadataRevision,
     encodeCacheCasValue,
     filterMemoryReadByAccessContext,
     rerankMemories,
@@ -15,6 +18,7 @@ module node {
     type Entity,
     type IDatabaseAdapter,
     type Log,
+    type Metadata,
     type Memory,
     type MemoryEmbeddingUpdate,
     type MessageContentPublicationParams,
@@ -863,37 +867,94 @@ module node {
       const ids: UUID[] = []
       for (const world of worlds) {
         const agentId = this.own(world.agentId)
+        const metadata = initializeWorldMetadataRevision(world.metadata as Metadata | undefined)
         const res = await client.query<{ id: UUID }>(
           "INSERT INTO eliza_worlds (tenant_id, agent_id, id, created_at, data) VALUES ($1, $2, $3, $4, $5::jsonb) ON CONFLICT DO NOTHING RETURNING id",
-          [this.actor.tenantId, agentId, world.id, Date.now(), JSON.stringify({ ...world, agentId })],
+          [this.actor.tenantId, agentId, world.id, Date.now(), JSON.stringify({ ...world, agentId, metadata })],
         )
-        if (res.rows[0]) ids.push(res.rows[0].id)
+        if (res.rows[0]) {
+          world.metadata = structuredClone(metadata) as World["metadata"]
+          ids.push(res.rows[0].id)
+        }
       }
       return ids
     }
 
-    async upsertWorlds(worlds: World[]): Promise<void> {
+    // Whole-world writes are revision-checked (spec/core/storage.md): a stale
+    // or malformed metadata revision fails before mutation, and a fresh write
+    // advances the revision so the next stale copy is refused instead of
+    // silently reverting newer metadata. The row lock makes check-and-write
+    // atomic against concurrent writers on other connections.
+    private async writeWorlds(worlds: World[], insertIfMissing: boolean): Promise<void> {
       const client = this.requireOpen()
-      for (const world of worlds) {
-        const agentId = this.own(world.agentId)
-        await client.query(
-          `INSERT INTO eliza_worlds (tenant_id, agent_id, id, created_at, data)
-           VALUES ($1, $2, $3, $4, $5::jsonb)
-           ON CONFLICT (tenant_id, agent_id, id) DO UPDATE SET data = EXCLUDED.data`,
-          [this.actor.tenantId, agentId, world.id, Date.now(), JSON.stringify({ ...world, agentId })],
-        )
+      // Caller objects receive the advanced metadata only after the batch
+      // transaction commits; a rollback leaves every object untouched, so
+      // the same batch can be retried without looking stale.
+      const pending = new Map<World, Metadata>()
+      // Lock rows in a canonical (agent, id) order, not caller order, so two
+      // concurrent batches naming the same worlds cannot deadlock each
+      // other. The sort is stable, so a repeated object keeps its sequence.
+      const ordered = [...worlds].sort((a, b) => {
+        const agentA = a.agentId ?? this.actor.agentId
+        const agentB = b.agentId ?? this.actor.agentId
+        if (agentA !== agentB) return agentA < agentB ? -1 : 1
+        if (a.id !== b.id) return a.id < b.id ? -1 : 1
+        return 0
+      })
+      await client.transaction(async (tx) => {
+        for (const world of ordered) {
+          const agentId = this.own(world.agentId)
+          const existing = await tx.query<ScopedDataRow<World>>(
+            "SELECT tenant_id, agent_id, data FROM eliza_worlds WHERE tenant_id = $1 AND agent_id = $2 AND id = $3 FOR UPDATE",
+            [this.actor.tenantId, agentId, world.id],
+          )
+          let stored = existing.rows[0]?.data
+          if (!stored && insertIfMissing) {
+            const metadata = initializeWorldMetadataRevision(world.metadata as Metadata | undefined)
+            const inserted = await tx.query<{ id: UUID }>(
+              "INSERT INTO eliza_worlds (tenant_id, agent_id, id, created_at, data) VALUES ($1, $2, $3, $4, $5::jsonb) ON CONFLICT DO NOTHING RETURNING id",
+              [this.actor.tenantId, agentId, world.id, Date.now(), JSON.stringify({ ...world, agentId, metadata })],
+            )
+            if (inserted.rows[0]) {
+              pending.set(world, metadata)
+              continue
+            }
+            // A concurrent writer created the world first; fall through to the
+            // revision-checked update against its row.
+            const raced = await tx.query<ScopedDataRow<World>>(
+              "SELECT tenant_id, agent_id, data FROM eliza_worlds WHERE tenant_id = $1 AND agent_id = $2 AND id = $3 FOR UPDATE",
+              [this.actor.tenantId, agentId, world.id],
+            )
+            stored = raced.rows[0]?.data
+          }
+          if (!stored) continue
+          // A repeated object in the same batch checks against its pending
+          // (not yet applied) metadata, preserving sequential-write semantics.
+          const incoming = pending.get(world) ?? (world.metadata as Metadata | undefined)
+          const storedRevision = requireFreshWorldMetadataRevision(
+            stored.metadata as Metadata | undefined,
+            incoming,
+            world.id,
+          )
+          const metadata = advanceWorldMetadataRevision(incoming, storedRevision)
+          await tx.query(
+            "UPDATE eliza_worlds SET data = $1::jsonb WHERE tenant_id = $2 AND agent_id = $3 AND id = $4",
+            [JSON.stringify({ ...stored, ...world, agentId, metadata }), this.actor.tenantId, agentId, world.id],
+          )
+          pending.set(world, metadata)
+        }
+      })
+      for (const [world, metadata] of pending) {
+        world.metadata = structuredClone(metadata) as World["metadata"]
       }
     }
 
+    async upsertWorlds(worlds: World[]): Promise<void> {
+      await this.writeWorlds(worlds, true)
+    }
+
     async updateWorlds(worlds: World[]): Promise<void> {
-      const client = this.requireOpen()
-      for (const world of worlds) {
-        const agentId = this.own(world.agentId)
-        await client.query(
-          "UPDATE eliza_worlds SET data = $1::jsonb WHERE tenant_id = $2 AND agent_id = $3 AND id = $4",
-          [JSON.stringify({ ...world, agentId }), this.actor.tenantId, agentId, world.id],
-        )
-      }
+      await this.writeWorlds(worlds, false)
     }
 
     async deleteWorlds(worldIds: UUID[]): Promise<void> {
