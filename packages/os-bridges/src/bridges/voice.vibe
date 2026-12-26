@@ -283,6 +283,11 @@ async function waitMuteSettlement(
   if (reason) throw new CloudSpeechRefused({ reason })
 }
 
+export function spokenPhrase(text: string): string | undefined {
+  const value = text.trim()
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc\u{E0001}\u{E0020}-\u{E007F}]/gu, "").trim() === "" ? undefined : value
+}
+
 export function createCloudStreamingSpeech(input: CloudStreamingSpeechOptions, port: CloudStreamPort = cloudSpeechPlugin()): CloudStreamingSpeech {
   let sessionId = randomId() as SpeechSessionId
   const stopped = () => abortError("Cloud speech stopped")
@@ -389,7 +394,7 @@ export function createCloudStreamingSpeech(input: CloudStreamingSpeechOptions, p
           speechGeneration = undefined
           if (capture && owns) {
             capture.onSpeechEnd(now())
-            capture.onSegment(event.text.trim() || null)
+            capture.onSegment(spokenPhrase(event.text) ?? null)
           }
           return ended()
         }
@@ -524,8 +529,8 @@ export function createCloudStreamingSpeech(input: CloudStreamingSpeechOptions, p
   const speak = async (text: string, signal: AbortSignal, onStarted: () => void): Promise<void> => {
     await ensureOpened(signal)
     if (!opened) throw new CloudSpeechRefused({ reason: "not-connected" })
-    const value = text.trim()
-    if (!value) return
+    const value = spokenPhrase(text)
+    if (value === undefined) return
     if (value.length > MAX_PHRASE) throw new CloudSpeechRefused({ reason: "phrase-too-long" })
     await speakUtterance(port, utterances, sessionId, value, signal, onStarted, checkCurrent, stopped)
   }

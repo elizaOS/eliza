@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { spokenPhrase } from "../src/bridges/voice.vibe"
+
+it("No phrase that renders as nothing is spoken", () => {
+  assert.strictEqual(spokenPhrase("\u200b"), undefined)
+  assert.strictEqual(spokenPhrase("\u2060"), undefined)
+  assert.strictEqual(spokenPhrase("\u00ad"), undefined)
+  assert.strictEqual(spokenPhrase(" Hello "), "Hello")
+})
