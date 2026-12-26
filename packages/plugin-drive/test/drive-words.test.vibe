@@ -1,0 +1,97 @@
+// spec/drive/index.md, "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  isReadableDriveTextMime,
+  readDriveCorporaWord,
+  readDriveMimeTypeWord,
+  readDrivePermissionRoleWord,
+  readDrivePermissionTypeWord,
+  readDriveProposalRoleWord,
+  readDriveTabWord,
+  readDriveValueInputOptionWord,
+} from "../src/agent/drive-words.vibe"
+
+describe("One reader for Drive descriptive and authorisation words", () => {
+  it("folds descriptive corpus, tab and value-input words", () => {
+    assert.strictEqual(readDriveCorporaWord("user"), "user")
+    assert.strictEqual(readDriveCorporaWord(" USER "), "user")
+    assert.strictEqual(readDriveCorporaWord("Drive"), "drive")
+    assert.strictEqual(readDriveCorporaWord("allDrives"), "allDrives")
+    assert.strictEqual(readDriveCorporaWord("ALLDRIVES"), "allDrives")
+    assert.strictEqual(readDriveCorporaWord(" alldrives "), "allDrives")
+    assert.isUndefined(readDriveCorporaWord("shared"))
+    assert.isUndefined(readDriveCorporaWord(""))
+    assert.isUndefined(readDriveCorporaWord(undefined))
+    assert.isUndefined(readDriveCorporaWord("constructor"))
+
+    for (const tab of ["home", "starred", "shared", "files", "recent", "trash", "storage"]) {
+      assert.strictEqual(readDriveTabWord(tab), tab)
+      assert.strictEqual(readDriveTabWord(` ${tab.toUpperCase()} `), tab)
+    }
+    assert.strictEqual(readDriveTabWord(undefined), "home")
+    assert.strictEqual(readDriveTabWord("  "), "home")
+    assert.strictEqual(readDriveTabWord(" CustomTab "), "CustomTab")
+
+    assert.strictEqual(readDriveValueInputOptionWord("RAW"), "RAW")
+    assert.strictEqual(readDriveValueInputOptionWord("raw"), "RAW")
+    assert.strictEqual(readDriveValueInputOptionWord(" Raw "), "RAW")
+    assert.strictEqual(readDriveValueInputOptionWord("USER_ENTERED"), "USER_ENTERED")
+    assert.strictEqual(readDriveValueInputOptionWord("user_entered"), "USER_ENTERED")
+    assert.strictEqual(readDriveValueInputOptionWord(undefined), "USER_ENTERED")
+    assert.strictEqual(readDriveValueInputOptionWord(""), "USER_ENTERED")
+    assert.strictEqual(readDriveValueInputOptionWord("formula"), "USER_ENTERED")
+  })
+
+  it("reads MIME words by essence, whatever their case or parameters", () => {
+    assert.strictEqual(readDriveMimeTypeWord("text/plain"), "text/plain")
+    assert.strictEqual(readDriveMimeTypeWord(" Text/Plain ; charset=utf-8"), "text/plain")
+    assert.strictEqual(readDriveMimeTypeWord("APPLICATION/JSON"), "application/json")
+    assert.isUndefined(readDriveMimeTypeWord(undefined))
+    assert.isUndefined(readDriveMimeTypeWord(" ; charset=utf-8"))
+
+    for (const mime of [
+      "text/plain",
+      "text/markdown",
+      "Text/CSV; charset=utf-8",
+      "application/json",
+      "Application/JSON; charset=utf-8",
+      "application/xml",
+      "application/javascript",
+      "application/typescript",
+    ]) {
+      assert.isTrue(isReadableDriveTextMime(mime), mime)
+    }
+    for (const mime of [
+      "application/pdf",
+      "image/png",
+      "application/octet-stream",
+      "application/vnd.google-apps.document",
+      "text",
+      "",
+    ]) {
+      assert.isFalse(isReadableDriveTextMime(mime), mime)
+    }
+  })
+
+  it("keeps permission type and role words exact-literal", () => {
+    for (const word of ["user", "group", "domain", "anyone"] as const) {
+      assert.strictEqual(readDrivePermissionTypeWord(word), word)
+    }
+    for (const word of ["User", "USER", " anyone", "anyone ", "public", ""]) {
+      assert.isUndefined(readDrivePermissionTypeWord(word), word)
+    }
+    for (const word of ["organizer", "fileOrganizer", "writer", "commenter", "reader"] as const) {
+      assert.strictEqual(readDrivePermissionRoleWord(word), word)
+    }
+    for (const word of ["Writer", "WRITER", "fileorganizer", " writer", "owner", ""]) {
+      assert.isUndefined(readDrivePermissionRoleWord(word), word)
+    }
+    for (const word of ["reader", "commenter", "writer"] as const) {
+      assert.strictEqual(readDriveProposalRoleWord(word), word)
+    }
+    for (const word of ["Writer", "organizer", "fileOrganizer", ""]) {
+      assert.isUndefined(readDriveProposalRoleWord(word), word)
+    }
+    assert.isUndefined(readDriveProposalRoleWord(undefined))
+  })
+})
