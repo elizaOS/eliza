@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedNativePopupLimit } from "../src/screen/job.vibe"
+
+it("NaN popup limit falls back to zero", () => {
+  assert.strictEqual(boundedNativePopupLimit(Number.NaN), 0)
+  assert.strictEqual(boundedNativePopupLimit(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedNativePopupLimit(undefined), 0)
+  assert.strictEqual(boundedNativePopupLimit(4), 4)
+  assert.strictEqual(boundedNativePopupLimit(0), 0)
+})

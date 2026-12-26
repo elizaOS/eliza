@@ -18,7 +18,8 @@ export function newNativePopup(host: BrowserTabHost.Shape, raw: unknown) {
   return popup !== undefined && host.session.owns(popup) && /^p[0-9a-f]{32}$/.test(popup.id) && !host.session.has(popup.id) ? popup : undefined
 }
 
-export function claimNativePopup(host: BrowserTabHost.Shape, tab: number, popup: NonNullable<ReturnType<typeof newNativePopup>>, limit: number): boolean {
+export function claimNativePopup(host: BrowserTabHost.Shape, tab: number, popup: NonNullable<ReturnType<typeof newNativePopup>>, givenLimit: number): boolean {
+  const limit = boundedNativePopupLimit(givenLimit)
   const tabs = popupTabs.get(host) ?? new Map<number, string>()
   if (tabs.size >= limit || tabs.has(tab) || host.session.applyOpened(popup) === undefined) return false
   tabs.set(tab, popup.id)
@@ -63,3 +64,7 @@ module checks {
 }
 import { secure } from checks
 export { secure }
+
+export function boundedNativePopupLimit(limit: number | undefined): number {
+  return typeof limit === "number" && Number.isFinite(limit) ? limit : 0
+}
