@@ -1,0 +1,13 @@
+// spec/telegram/chats.md, "Story: Browse and search my Telegram chats"
+import { assert, it } from "@effect/vitest"
+import { ProfileMemberWire } from "../src/wire.schema.vibe"
+
+it("no Telegram profile member is listed under a blank name or a present username of blanks", () => {
+  const member = { id: "user:42", name: "Ada Lovelace", role: "member" }
+  const decode = Schema.decodeUnknownOption(ProfileMemberWire)
+  assert.isTrue(Option.isNone(decode({ ...member, name: "" })))
+  assert.isTrue(Option.isNone(decode({ ...member, username: "   " })))
+  assert.isTrue(Option.isNone(decode({ ...member, name: "\t", username: "ada_l" })))
+  assert.isTrue(Option.isSome(decode(member)))
+  assert.isTrue(Option.isSome(decode({ ...member, username: "ada_l" })))
+})

@@ -304,10 +304,11 @@ export const SendMediaMimeWire = Schema.Literals([
 
 export const MemberRoleWire = Schema.Literals(["creator", "admin", "member", "restricted", "banned", "left"])
 
+const MemberNameText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
 export const ProfileMemberWire = Schema.Struct({
   id: PeerKeyWire,
-  name: Text,
-  username: Schema.optionalKey(Text),
+  name: MemberNameText,
+  username: Schema.optionalKey(MemberNameText),
   photoVersion: Schema.optionalKey(PhotoVersionWire),
   role: MemberRoleWire,
 })
