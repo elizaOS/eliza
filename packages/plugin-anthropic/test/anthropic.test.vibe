@@ -1258,3 +1258,30 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
     assert.strictEqual(isTemperatureLockedModel(runtime, " claude-opus-4-8 "), true)
   })
 })
+
+describe('Anthropic prompt-segment cache TTL (spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits")', () => {
+  it('keeps a short prompt segment short under a long runtime cache TTL', async () => {
+    const server = await startAnthropicServer((_captured, _req, res) => {
+      res.writeHead(200, { "content-type": "application/json" })
+      res.end(JSON.stringify({ content: [{ type: "text", text: "ok" }], stop_reason: "end_turn" }))
+    })
+    try {
+      const runtime = makeRuntime(server.baseUrl, { ANTHROPIC_PROMPT_CACHE_TTL: "1h" })
+      await handleTextSmall(runtime, {
+        system: "Stable system.",
+        promptSegments: [
+          { content: "short segment", stable: true, ttl: "short" },
+          { content: "long segment", stable: true, ttl: "long" },
+          { content: "dynamic", stable: false },
+        ],
+        tools: [],
+      })
+      const content = (server.requests[0]?.json?.messages as Array<{ content: Array<{ text: string; cache_control?: unknown }> }>)[0]?.content ?? []
+      const byText = new Map(content.map((part) => [part.text, part.cache_control]))
+      assert.deepStrictEqual(byText.get("short segment"), { type: "ephemeral" })
+      assert.deepStrictEqual(byText.get("long segment"), { type: "ephemeral", ttl: "1h" })
+    } finally {
+      await server.close()
+    }
+  })
+})

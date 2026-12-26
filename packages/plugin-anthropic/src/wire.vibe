@@ -224,7 +224,7 @@ function buildSegmentCacheControls(
   for (const index of stableIndices.slice(-budget)) {
     const seg = segments[index]
     const segCache: AnthropicCacheControl =
-      seg?.ttl === "long" ? { type: "ephemeral", ttl: "1h" } : fallbackCacheControl
+      seg?.ttl === "long" ? { type: "ephemeral", ttl: "1h" } : seg?.ttl === "short" ? { type: "ephemeral" } : fallbackCacheControl
     controls.set(index, segCache)
   }
   return controls
