@@ -275,7 +275,16 @@ function detectBorrowedDeviceConflict(
 ): boolean {
   const platformNames = new Set(
     evidence
-      .filter((item) => item.source === "platform_roster" && item.name)
+      .filter(
+        (item) =>
+          item.source === "platform_roster"
+          && item.name
+          // The guardrail withholds a confirmed name, so the roster match
+          // behind it must itself be credible: a negligible roster mention
+          // of someone else must not veto a strong self-introduction. 0.7
+          // matches the floor the conflicting candidate must clear below.
+          && item.confidence >= 0.7,
+      )
       .map((item) => normalizeName(item.name ?? "")),
   )
   if (platformNames.size === 0) return false

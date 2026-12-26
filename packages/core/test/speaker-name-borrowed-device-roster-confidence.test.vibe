@@ -1,0 +1,45 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { inferSpeakerNameOrThrow as inferSpeakerName } from "../src/speaker-name-inference.vibe"
+
+it("does not let a negligible roster match trigger the borrowed-device guardrail", () => {
+  const inference = inferSpeakerName({
+    speakerId: "speaker-1",
+    evidence: [
+      { source: "platform_roster", name: "Alice", confidence: 0.01 },
+      { source: "self_introduction", name: "Bob", confidence: 0.99 },
+    ],
+  })
+  assert.strictEqual(inference.resolution, "confirmed")
+  assert.strictEqual(inference.displayName, "Bob")
+  assert.notInclude(inference.reasonCodes, "borrowed_device_guardrail")
+})
+
+it("does not let a below-floor roster match veto a voice profile match", () => {
+  const inference = inferSpeakerName({
+    speakerId: "speaker-1",
+    evidence: [
+      { source: "platform_roster", name: "Alice", confidence: 0.69 },
+      { source: "voice_profile", name: "Bob", confidence: 0.97 },
+    ],
+  })
+  assert.strictEqual(inference.resolution, "confirmed")
+  assert.strictEqual(inference.displayName, "Bob")
+  assert.notInclude(inference.reasonCodes, "borrowed_device_guardrail")
+})
+
+it("still withholds a name that contradicts a credible roster match", () => {
+  for (const confidence of [0.7, 0.9]) {
+    const inference = inferSpeakerName({
+      speakerId: "speaker-1",
+      evidence: [
+        { source: "platform_roster", name: "Alice", confidence },
+        { source: "self_introduction", name: "Bob", confidence: 0.99 },
+      ],
+    })
+    assert.strictEqual(inference.resolution, "withheld")
+    assert.strictEqual(inference.displayName, undefined)
+    assert.include(inference.reasonCodes, "borrowed_device_guardrail")
+    assert.strictEqual(inference.bindingPlan.action, "none")
+  }
+})
