@@ -633,6 +633,50 @@ describe("Route Discord messages and commands through the account that received 
     try Effect.try(() => assert.strictEqual(asciiName, "y".repeat(100)))
     try Effect.try(() => assert.strictEqual(asciiName, asciiName.toWellFormed()))
   })
+  it.effect('Enumerates target channels from every account, matching the guild list (spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them")', () => effect {
+    const service = new DiscordService()
+    const fakeClient = (guilds: { id: string; name: string }[], channels: { id: string; name: string; guildId: string; type: number }[]) => ({
+      guilds: { cache: new Map(guilds.map((guild) => [guild.id, guild])) },
+      channels: { cache: new Map(channels.map((channel) => [channel.id, channel])) },
+    })
+    const poolEntry = (accountId: string, client: ReturnType<typeof fakeClient>) => ({
+      accountId,
+      account: {} as never,
+      client: client as never,
+      settings: {} as never,
+      dynamicChannelIds: new Set(),
+      clientReadyPromise: null,
+      loginFailed: false,
+      connected: true,
+      epoch: 0,
+    }) as never
+    service.pool.set(service.getDefaultAccountId(), poolEntry(service.getDefaultAccountId(), fakeClient(
+      [{ id: "900000000000000001", name: "HQ" }, { id: "900000000000000003", name: "Shared" }],
+      [
+        { id: "800000000000000001", name: "general", guildId: "900000000000000001", type: 0 },
+        { id: "800000000000000003", name: "lounge", guildId: "900000000000000003", type: 0 },
+      ],
+    )))
+    service.pool.set("alt", poolEntry("alt", fakeClient(
+      [{ id: "900000000000000002", name: "Side" }, { id: "900000000000000003", name: "Shared" }],
+      [
+        { id: "800000000000000002", name: "announce", guildId: "900000000000000002", type: 0 },
+        { id: "800000000000000003", name: "lounge", guildId: "900000000000000003", type: 0 },
+      ],
+    )))
+    const rooms = try promise(() => service.listConnectorRooms())
+    const altRooms = try promise(() => service.listConnectorRooms(undefined, "alt"))
+    const runtime = try makeRuntime({}, { discord: service })
+    const enumeration = try promise(() => createDiscordTargetSource(runtime).enumerate())
+    const facts = try promise(() => createDiscordTargetSource(runtime).facts())
+    try Effect.try(() => {
+      assert.deepStrictEqual(rooms.map((room) => room.name).sort(), ["announce", "general", "lounge"])
+      assert.deepStrictEqual(altRooms.map((room) => room.name).sort(), ["announce", "lounge"])
+      assert.deepStrictEqual(enumeration.guilds.map((guild) => guild.id), ["900000000000000002", "900000000000000003", "900000000000000001"])
+      assert.include(facts.join("\n"), "#announce(800000000000000002)")
+      assert.isFalse(facts.some((line) => line.includes("no cached channels")))
+    })
+  })
 })
 
 describe("Batch inbound bursts, drain turns, coordinate leases, and manage guilds/voice (spec/discord/debouncer.md, \"Story: Batch inbound Discord bursts and drain active turns cleanly on shutdown\")", () => {

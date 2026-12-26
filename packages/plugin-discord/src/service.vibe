@@ -1048,21 +1048,26 @@ export class DiscordService extends Service {
   }
 
   async listConnectorRooms(guildId?: string, accountId?: string): Promise<DiscordChannelSummary[]> {
-    const client = this.getClient(accountId)
-    if (!client) return []
+    const ids = accountId ? [normalizeAccountId(accountId)] : this.getAccountIds()
     const out: DiscordChannelSummary[] = []
-    for (const ch of client.channels.cache.values()) {
-      const rec = asRecord(ch)
-      if (!rec || typeof rec.id !== "string") continue
-      const gId = typeof rec.guildId === "string" ? rec.guildId : undefined
-      if (guildId && gId !== guildId) continue
-      out.push({
-        id: rec.id,
-        name: typeof rec.name === "string" ? rec.name : rec.id,
-        ...(gId ? { guildId: gId } : {}),
-        type: String(rec.type ?? "unknown"),
-        ...(typeof rec.topic === "string" && rec.topic ? { topic: rec.topic } : {}),
-      })
+    const seen = new Set<string>()
+    for (const id of ids) {
+      const client = this.getClient(id)
+      if (!client) continue
+      for (const ch of client.channels.cache.values()) {
+        const rec = asRecord(ch)
+        if (!rec || typeof rec.id !== "string" || seen.has(rec.id)) continue
+        const gId = typeof rec.guildId === "string" ? rec.guildId : undefined
+        if (guildId && gId !== guildId) continue
+        seen.add(rec.id)
+        out.push({
+          id: rec.id,
+          name: typeof rec.name === "string" ? rec.name : rec.id,
+          ...(gId ? { guildId: gId } : {}),
+          type: String(rec.type ?? "unknown"),
+          ...(typeof rec.topic === "string" && rec.topic ? { topic: rec.topic } : {}),
+        })
+      }
     }
     return out
   }

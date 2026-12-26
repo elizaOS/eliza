@@ -222,8 +222,9 @@ export function createDiscordTargetSource(runtime: IAgentRuntime): {
       }
       const guilds = await service.listConnectorServers()
       const channels = await service.listConnectorRooms()
+      const seenGuilds = new Set<string>()
       cached = {
-        guilds: guilds.map((g) => ({ id: g.id, name: g.name })),
+        guilds: guilds.filter((g) => !seenGuilds.has(g.id) && (seenGuilds.add(g.id), true)).map((g) => ({ id: g.id, name: g.name })),
         channels: channels.map((c) => ({ id: c.id, name: c.name, ...(c.guildId ? { guildId: c.guildId } : {}) })),
         fetchedAt: now,
       }
