@@ -239,6 +239,12 @@ public final class BrowserDownloadPolicy {
         if (!entry.ephemeral && !entry.running)
           entries.put(entry.id, entry);
       }
+      // Persisted order is oldest first; an oversized store keeps only the newest entries.
+      Iterator<Long> oldest = entries.keySet().iterator();
+      while (entries.size() > MAX_ENTRIES && oldest.hasNext()) {
+        oldest.next();
+        oldest.remove();
+      }
     }
 
     public Entry get(long id) {
