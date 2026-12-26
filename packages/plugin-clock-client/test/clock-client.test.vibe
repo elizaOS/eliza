@@ -205,3 +205,12 @@ it.effect('City catalog, time zone helpers, and stopwatch laps behave accurately
     })
   }
 })
+
+it.effect('findCity honours a region qualifier instead of returning a same-named city elsewhere (spec/clock/world.md, "Story: Track times around the world")', () => effect {
+  try Effect.try(() => {
+    assert.strictEqual(findCity("Paris, France")?.timeZone, "Europe/Paris")
+    assert.strictEqual(findCity("London, UK")?.timeZone, "Europe/London")
+    assert.strictEqual(findCity("Paris, Texas"), undefined)
+    assert.strictEqual(findCity("London, Ontario"), undefined)
+  })
+})
