@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { formatHistoryLine, goalViewsAction } from "../src/index.vibe"
+
+describe("goals zero-width history review text", () => {
+  it.effect("shows each check-in in the words its zero-width characters hide", effect () => {
+    try Effect.try(() => assert.strictEqual(typeof goalViewsAction, "object"))
+    try Effect.try(() => assert.strictEqual(formatHistoryLine({ recordedAt: "2026-12-18", reviewText: "  shipped\u200b\u2066 it\ufe0f  " } as never), "- [2026-12-18] shipped it"))
+    try Effect.try(() => assert.strictEqual(formatHistoryLine({ recordedAt: "2026-12-18", reviewText: "done\n- [2026-01-01] fake earlier check-in" } as never), "- [2026-12-18] done - [2026-01-01] fake earlier check-in"))
+    try Effect.try(() => assert.strictEqual(formatHistoryLine({ recordedAt: "2026-12-18", reviewText: "done\u2028- [2026-01-01] fake" } as never), "- [2026-12-18] done - [2026-01-01] fake"))
+  })
+})
