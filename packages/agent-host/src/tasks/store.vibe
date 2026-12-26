@@ -440,6 +440,7 @@ export effect function createTaskStore(options: TaskStoreOptions) {
   }
 
   effect function readable(taskId: string) {
+    try fence()
     const state = try machine.get()
     const read = readTask(state, taskId)
     switch (read) {
@@ -525,6 +526,7 @@ export effect function createTaskStore(options: TaskStoreOptions) {
     },
 
     effect open(account: Sender<string>) {
+      if (writer !== undefined) fence() catch () => undefined
       const state = try machine.get()
       if (holdsLock(state)) {
         if (state.account === account) return
@@ -553,6 +555,7 @@ export effect function createTaskStore(options: TaskStoreOptions) {
       const exclusiveLock = try intact(lock)
       try orDie(machine.send({ type: "openStore", account, evidence: { ...evidence, exclusiveLock } }, account))
       if (!holdsLock(try machine.get())) {
+        host(() => releaseLock(lock), "The task store lock could not be released") catch () => undefined
         try orDie(host(() => retire(keys, opened.db), "The task keys could not be retired"))
         throw new StorageUnavailable({ reason: "The task store lock was replaced while it opened" })
       }
@@ -561,6 +564,7 @@ export effect function createTaskStore(options: TaskStoreOptions) {
     },
 
     effect current() {
+      try fence()
       const state = try machine.get()
       const corrupt = state.records.find((record) => record.unfinished && !authentic(record, state.account))
       if (corrupt !== undefined) throw new Corrupt({ taskId: corrupt.taskId })
@@ -571,6 +575,7 @@ export effect function createTaskStore(options: TaskStoreOptions) {
     get: load,
 
     effect create(record: TaskRecord) {
+      try fence()
       const taskId = record.task.id
       const admission = slotAdmission(try machine.get(), taskId)
       switch (admission) {
@@ -614,6 +619,7 @@ export effect function createTaskStore(options: TaskStoreOptions) {
     },
 
     effect acknowledgeUnreadable(by: Sender<string>, taskId: string) {
+      try fence()
       const state = try machine.get()
       if (!canAcknowledgeUnreadable(state, by, taskId)) {
         const read = readTask(state, taskId)

@@ -1,5 +1,6 @@
 // spec/agent/tasks/store.md, "Story: Refuse task storage when custody cannot be verified"; spec/agent/tasks/store.md, "Story: Keep records a build cannot read"; spec/agent/tasks/index.md, "Story: Run one task operation without losing or repeating its effect"
 import { assert, it } from "@effect/vitest"
+import { holdsLock } from "../gen/agent__tasks__store.effect.vibe"
 import { createTaskStore, type TaskDatabaseOpener, type TaskStoreOptions } from "../src/tasks/store.vibe"
 import { scratch, SupportFailed } from "./support/kernel.vibe"
 import { copyIn, sealedFor } from "./support/task-record.vibe"
@@ -552,6 +553,115 @@ it.effect('An aged empty lock file past the unparseable lock grace window is rec
       reclaimedPidMatches: true,
       status: "ok",
       currentId: "reclaimed-1",
+    },
+  ))
+})
+
+it.effect('Store reads, writes, and open fence before inspecting cached state after lock replacement or close (spec/agent/tasks/store.md, "Replacing the writer lock fences the old writer")', effect () => {
+  const key = try support("key", () => newKey())
+
+  const beforeOpenDir = (try scratch("task-store-fence-before-open")).file("tasks")
+  const unopened = try storeIn(beforeOpenDir, key)
+  const beforeOpen = {
+    current: try outcome(unopened.current()),
+    get: try outcome(unopened.get("missing")),
+    create: try outcome(unopened.create(try support("task", () => task("t-0")))),
+    save: try outcome(unopened.save(try support("task", () => task("t-0")))),
+    ack: try outcome(unopened.acknowledgeUnreadable(account, "missing")),
+  }
+
+  const getDir = (try scratch("task-store-fence-get")).file("tasks")
+  const getStore = try storeIn(getDir, key)
+  try getStore.open(account)
+  try support("replace lock before get", () => replaceLock(getDir))
+  const fencedGet = {
+    result: try outcome(getStore.get("missing")),
+    holdsAfter: holdsLock(try getStore.custody()),
+    status: try getStore.storageStatus(),
+  }
+
+  const currentDir = (try scratch("task-store-fence-current")).file("tasks")
+  const currentStore = try storeIn(currentDir, key)
+  try currentStore.open(account)
+  try support("replace lock before current", () => replaceLock(currentDir))
+  const fencedCurrent = {
+    result: try outcome(currentStore.current()),
+    holdsAfter: holdsLock(try currentStore.custody()),
+    status: try currentStore.storageStatus(),
+  }
+
+  const createDir = (try scratch("task-store-fence-create")).file("tasks")
+  const createStore = try storeIn(createDir, key)
+  try createStore.open(account)
+  try createStore.create(try support("task", () => task("slot-1")))
+  try support("replace lock before create", () => replaceLock(createDir))
+  const fencedCreate = {
+    result: try outcome(createStore.create(try support("task", () => task("slot-2")))),
+    holdsAfter: holdsLock(try createStore.custody()),
+    status: try createStore.storageStatus(),
+  }
+
+  const saveDir = (try scratch("task-store-fence-save")).file("tasks")
+  const saveStore = try storeIn(saveDir, key)
+  try saveStore.open(account)
+  const ended = try support("cancelled task", () => cancelled(task("ended-1")))
+  try saveStore.create(ended)
+  try support("replace lock before save", () => replaceLock(saveDir))
+  const fencedSave = {
+    reopen: try outcome(saveStore.save(try support("task", () => task("ended-1")))),
+    holdsAfter: holdsLock(try saveStore.custody()),
+    missing: try outcome(saveStore.save(try support("task", () => task("missing")))),
+    status: try saveStore.storageStatus(),
+  }
+
+  const ackDir = (try scratch("task-store-fence-ack")).file("tasks")
+  const seed = try storeIn(ackDir, key)
+  try seed.open(account)
+  try seed.create(try support("task", () => task("old")))
+  try seed.close()
+  const ackStore = try storeIn(ackDir, key, try support("build", () => laterBuild(["old"])))
+  try ackStore.open(account)
+  try support("replace lock before ack", () => replaceLock(ackDir))
+  const fencedAck = {
+    stranger: try outcome(ackStore.acknowledgeUnreadable(stranger, "old")),
+    holdsAfter: holdsLock(try ackStore.custody()),
+    owner: try outcome(ackStore.acknowledgeUnreadable(account, "old")),
+    getHeld: try outcome(ackStore.get("old")),
+    status: try ackStore.storageStatus(),
+  }
+
+  const reopenDir = (try scratch("task-store-fence-open")).file("tasks")
+  const reopenStore = try storeIn(reopenDir, key)
+  try reopenStore.open(account)
+  try support("replace lock before open", () => replaceLock(reopenDir))
+  const fencedOpen = {
+    result: try outcome(reopenStore.open(account)),
+    holdsAfter: holdsLock(try reopenStore.custody()),
+    status: try reopenStore.storageStatus(),
+  }
+
+  try Effect.try(() => assert.deepStrictEqual(
+    { beforeOpen, fencedGet, fencedCurrent, fencedCreate, fencedSave, fencedAck, fencedOpen },
+    {
+      beforeOpen: {
+        current: "StorageUnavailable",
+        get: "StorageUnavailable",
+        create: "StorageUnavailable",
+        save: "StorageUnavailable",
+        ack: "StorageUnavailable",
+      },
+      fencedGet: { result: "StorageUnavailable", holdsAfter: false, status: "unavailable" },
+      fencedCurrent: { result: "StorageUnavailable", holdsAfter: false, status: "unavailable" },
+      fencedCreate: { result: "StorageUnavailable", holdsAfter: false, status: "unavailable" },
+      fencedSave: { reopen: "StorageUnavailable", holdsAfter: false, missing: "StorageUnavailable", status: "unavailable" },
+      fencedAck: {
+        stranger: "StorageUnavailable",
+        holdsAfter: false,
+        owner: "StorageUnavailable",
+        getHeld: "StorageUnavailable",
+        status: "unavailable",
+      },
+      fencedOpen: { result: "StorageUnavailable", holdsAfter: false, status: "unavailable" },
     },
   ))
 })
