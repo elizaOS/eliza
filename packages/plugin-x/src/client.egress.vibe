@@ -47,6 +47,12 @@ module node {
     return false
   }
 
+  export function boundedXClientTimeoutMs(timeoutMs: number): number {
+    // AbortSignal.timeout throws outside integer 0..4294967295, and Node
+    // timers overflow-collapse above 2^31-1; anything else falls back.
+    return Number.isInteger(timeoutMs) && timeoutMs >= 0 && timeoutMs <= 2_147_483_647 ? timeoutMs : 30_000
+  }
+
   export function fetchXApi(
     url: string,
     method: string,
@@ -68,7 +74,7 @@ module node {
       },
       ...(body !== undefined ? { body } : {}),
       redirect: "error",
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(boundedXClientTimeoutMs(timeoutMs)),
     })
   }
 
@@ -86,7 +92,7 @@ module node {
         Accept: "application/json",
       },
       redirect: "error",
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(boundedXClientTimeoutMs(timeoutMs)),
     })
   }
 
@@ -103,4 +109,4 @@ module node {
   }
 }
 
-export { fetchXApi, fetchXBroker, sameXCredentials, xClient } from node
+export { boundedXClientTimeoutMs, fetchXApi, fetchXBroker, sameXCredentials, xClient } from node
