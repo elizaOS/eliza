@@ -32,6 +32,7 @@ module node {
         done({ status: Number(result.status), headers, body })
       })
       connection.once("error", fail)
+      connection.once("close", () => done({ status: 502, headers: {}, body: "" }))
     })
   }
 }
