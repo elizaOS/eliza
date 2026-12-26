@@ -27,6 +27,7 @@ import {
   type EngineUnavailable,
   type InstalledModel,
   type PiiBatchScanResult,
+  type PiiDetectedSpan,
   type PiiScanMode,
   type PiiScanResult,
 } from "./engine.vibe"
@@ -104,6 +105,35 @@ function occurrencesOf(text: string, needle: string): TextRange[] {
     offset = index + 1
   }
   return out
+}
+
+function compareExactText(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
+function compareFiniteAscending(left: number, right: number): number {
+  const a = Number.isFinite(left) ? left : undefined
+  const b = Number.isFinite(right) ? right : undefined
+  if (a === undefined || b === undefined) return a === b ? 0 : a === undefined ? 1 : -1
+  return a - b
+}
+
+function compareFiniteDescending(left: number, right: number): number {
+  const a = Number.isFinite(left) ? left : undefined
+  const b = Number.isFinite(right) ? right : undefined
+  if (a === undefined || b === undefined) return a === b ? 0 : a === undefined ? 1 : -1
+  return b - a
+}
+
+export function comparePiiSpans(left: PiiDetectedSpan, right: PiiDetectedSpan): number {
+  return right.value.length - left.value.length
+    || compareFiniteAscending(left.start, right.start)
+    || compareFiniteDescending(left.score, right.score)
+    || compareFiniteAscending(left.end, right.end)
+    || left.kind.localeCompare(right.kind)
+    || compareExactText(left.kind, right.kind)
+    || left.value.localeCompare(right.value)
+    || compareExactText(left.value, right.value)
 }
 
 function mergeRanges(ranges: readonly TextRange[]): TextRange[] {
@@ -486,7 +516,7 @@ export effect function scrubPiiLocally(
   const emitted = new Set<string>()
   const piiRawRanges: TextRange[] = []
 
-  const sortedSpans = [...result.spans].sort((a, b) => b.value.length - a.value.length || a.start - b.start)
+  const sortedSpans = [...result.spans].sort(comparePiiSpans)
   for (const span of sortedSpans) {
     const trimmed = span.value.trim()
     if (trimmed.length === 0 || emitted.has(trimmed) || !params.text.includes(span.value)) continue
