@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { joinNativeWifi } from "../src/index.vibe"
+
+describe("native-wifi invisible receipt status", () => {
+  it.effect("confirms a join by the receipt status its invisible characters hide", effect () => {
+    const device = {
+      getCapabilities: async () => ({ approvedJoin: true, internetPanel: true }),
+      addNetworkWithApproval: async () => ({ status: "con\u200b\u2066\u2069\u206a\ufe0fnected" }),
+      getConnectivity: async () => ({ online: true, validated: true, captivePortal: false, ssid: "HomeWifi" }),
+      openInternetPanel: async () => "Opened",
+    }
+    const joined = try joinNativeWifi({ ssid: "HomeWifi" } as never, device as never)
+    try Effect.try(() => assert.strictEqual(joined.receipt.status, "connected"))
+  })
+})
