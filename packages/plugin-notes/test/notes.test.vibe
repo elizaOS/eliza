@@ -1249,3 +1249,12 @@ it.effect('Decode a list filter only by text and kind, and refuse the rest (spec
     try refusedReason({ type: "notes_list_filter", text: "g".repeat(200) + " " }),
   ], ["Unexpected Notes field", "Invalid note kind", "Empty Notes filter", "Invalid Notes text"])
 })
+
+it.effect('Refuse a Notes list date range bound that names a day or hour that does not exist (spec/notes/records.md, "A read gives each note\'s created and updated times as instants")', effect(() => {
+  const f = fixture()
+  const notes = notesOver(f)
+  try notes.create({ content: "Packing" })
+  assert.equal(try code(notes.list({ dateRange: { field: "updatedAt", start: "2026-02-30T00:00:00Z" } })), "NOTES_VALIDATION_FAILED")
+  assert.equal(try code(notes.list({ dateRange: { field: "updatedAt", end: "2026-01-01T24:00:00Z" } })), "NOTES_VALIDATION_FAILED")
+  assert.equal(try notes.list({ dateRange: { field: "updatedAt", start: "2026-02-28T00:00:00Z" } }).notes.length, 1)
+})

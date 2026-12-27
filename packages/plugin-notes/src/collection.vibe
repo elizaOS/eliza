@@ -485,6 +485,13 @@ effect function bound(value: string | undefined): (number | undefined)!NotesRefu
   if (value === undefined) return undefined
   const ms = Date.parse(value)
   if (!offsetInstant.test(value) || !Number.isFinite(ms)) throw refused("NOTES_VALIDATION_FAILED", `dateRange bound "${value}" must be an instant with an offset.`)
+  const day = /^(\d{4})-(\d\d)-(\d\d)T/.exec(value)
+  const clock = Number(value.slice(11, 13))
+  const calendar = day === null ? undefined : new Date(Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3])))
+  if (day === null || calendar === undefined || calendar.getUTCFullYear() !== Number(day[1])
+    || calendar.getUTCMonth() !== Number(day[2]) - 1 || calendar.getUTCDate() !== Number(day[3]) || clock > 23) {
+    throw refused("NOTES_VALIDATION_FAILED", `dateRange bound "${value}" must name a real calendar day and clock time.`)
+  }
   return ms
 }
 
