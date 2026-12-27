@@ -1,0 +1,25 @@
+// spec/core/environment.md, "An absent cached value uses each call's own default"
+import { assert, describe, it } from "@effect/vitest"
+import { resolveSetting } from "../src/utils/environment.vibe"
+
+const runtimeWith = (value: string | boolean | number | null) => ({
+  getSetting: (_key: string) => value,
+})
+
+describe("resolveSetting ignores a blank character setting", () => {
+  it("falls back to the environment value for an empty or whitespace-only setting", () => {
+    const options = { env: { TYPESAFE_JEV_MODEL: "env-model" } }
+    assert.strictEqual(resolveSetting(runtimeWith(""), "TYPESAFE_JEV_MODEL", options), "env-model")
+    assert.strictEqual(resolveSetting(runtimeWith("   "), "TYPESAFE_JEV_MODEL", options), "env-model")
+  })
+
+  it("falls back to the default when neither setting nor environment names a value", () => {
+    assert.strictEqual(resolveSetting(runtimeWith(""), "TYPESAFE_JEV_MODEL", { env: {}, defaultValue: "fallback" }), "fallback")
+  })
+
+  it("keeps a real character setting, a false boolean and a zero number", () => {
+    assert.strictEqual(resolveSetting(runtimeWith("runtime-model"), "TYPESAFE_JEV_MODEL", { env: { TYPESAFE_JEV_MODEL: "env-model" } }), "runtime-model")
+    assert.strictEqual(resolveSetting(runtimeWith(false), "FLAG", { env: { FLAG: "true" } }), "false")
+    assert.strictEqual(resolveSetting(runtimeWith(0), "LIMIT", { env: { LIMIT: "5" } }), "0")
+  })
+})
