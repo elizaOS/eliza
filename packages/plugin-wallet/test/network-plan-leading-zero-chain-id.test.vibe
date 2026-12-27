@@ -1,0 +1,27 @@
+// spec/wallet/index.md, "Story: Inspect wallet holdings and venue quotes before making changes"
+import { assert, describe, it } from "@effect/vitest"
+import { networkPlan } from "../src/networks.vibe"
+
+function settings(values: Record<string, string>): (key: string) => string {
+  return (key) => values[key] ?? ""
+}
+
+describe("networkPlan canonicalizes a leading-zero decimal EVM chain id", () => {
+  it("plans mainnet when WALLET_EVM_CHAIN_ID is written 01", () => {
+    const plan = networkPlan(settings({ WALLET_EVM_RPC_URL: "https://mainnet.example", WALLET_EVM_CHAIN_ID: "01" }), "EvmWallet")
+    assert.isDefined(plan)
+    assert.strictEqual(plan!.chainId, "1")
+    assert.strictEqual(plan!.label, "Ethereum")
+    assert.strictEqual(plan!.tokens.length, 5)
+  })
+
+  it("keeps the canonical form for padded chain ids of any width", () => {
+    assert.strictEqual(networkPlan(settings({ WALLET_EVM_RPC_URL: "https://sepolia.example", WALLET_EVM_CHAIN_ID: "00011155111" }), "EvmWallet")!.chainId, "11155111")
+    assert.strictEqual(networkPlan(settings({ WALLET_EVM_RPC_URL: "https://local.example", WALLET_EVM_CHAIN_ID: "0" }), "EvmWallet")!.chainId, "0")
+  })
+
+  it("leaves a Solana cluster id untouched", () => {
+    const genesis = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d"
+    assert.strictEqual(networkPlan(settings({ WALLET_SOLANA_RPC_URL: "https://solana.example", WALLET_SOLANA_CHAIN_ID: genesis }), "SolanaWallet")!.chainId, genesis)
+  })
+})
