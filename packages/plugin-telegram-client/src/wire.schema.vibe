@@ -44,6 +44,44 @@ export const MessageMediaWire = Schema.Struct({
   height: Schema.optionalKey(Count),
   name: Schema.optionalKey(Text),
 })
+module mediaBytes {
+  /** @throws {never} */
+  export function riffFormType(base64: string): string | undefined {
+    try {
+      const head = atob(base64.slice(0, 16))
+      return head.slice(0, 4) === "RIFF" ? head.slice(8, 12) : undefined
+    } catch {
+      return undefined
+    }
+  }
+  /** @throws {never} */
+  export function decodedText(base64: string): string | undefined {
+    try {
+      const binary = atob(base64)
+      const bytes = new Uint8Array(binary.length)
+      for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index)
+      return new TextDecoder("utf-8", { fatal: true }).decode(bytes)
+    } catch {
+      return undefined
+    }
+  }
+  /** @throws {never} */
+  export function isJson(text: string): boolean {
+    try {
+      JSON.parse(text)
+      return true
+    } catch {
+      return false
+    }
+  }
+}
+import { decodedText, isJson, riffFormType } from mediaBytes
+
+const isMediaText = (base64: string): boolean => {
+  const text = decodedText(base64)
+  return text !== undefined && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text)
+}
+
 export const MessageMediaDataWire = Schema.Struct({
   mime: MediaMimeWire,
   base64: MediaBase64,
@@ -54,12 +92,14 @@ export const MessageMediaDataWire = Schema.Struct({
     : media.mime === "image/png"
       ? media.base64.startsWith("iVBORw0KGgo")
       : media.mime === "image/webp"
-        ? media.base64.startsWith("UklGR")
+        ? riffFormType(media.base64) === "WEBP"
         : media.mime === "image/gif"
           ? media.base64.startsWith("R0lGOD")
           : media.mime === "application/pdf"
             ? media.base64.startsWith("JVBERi0")
-            : true,
+            : media.mime === "application/json"
+              ? isMediaText(media.base64) && isJson(decodedText(media.base64) ?? "")
+              : isMediaText(media.base64),
 ))
 export const MessageMediaReplyWire = Schema.Struct({ media: Schema.optionalKey(MessageMediaDataWire) })
 
