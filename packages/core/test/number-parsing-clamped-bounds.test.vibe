@@ -1,0 +1,15 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import { parseClampedFloat, parseClampedInteger } from "../src/utils/number-parsing.vibe"
+
+describe("Clamped number parsing with a NaN bound", () => {
+  it("treats a NaN bound as unbounded on that side and keeps the other finite bound", () => {
+    assert.strictEqual(parseClampedFloat("2.5", { min: NaN, max: 10 }), 2.5)
+    assert.strictEqual(parseClampedFloat("2.5", { min: 0, max: NaN }), 2.5)
+    assert.strictEqual(parseClampedFloat("12.5", { min: NaN, max: 10 }), 10)
+    assert.strictEqual(parseClampedFloat("-1", { min: 0, max: NaN }), 0)
+    assert.strictEqual(parseClampedInteger("7", { min: NaN, max: 10 }), 7)
+    assert.strictEqual(parseClampedInteger("70", { min: 0, max: NaN }), 70)
+    assert.strictEqual(parseClampedInteger("70", { min: NaN, max: 10 }), 10)
+  })
+})
