@@ -4,15 +4,19 @@ import { ReminderRecords, reminderRecordsStore, remindersStore, remindersStoreId
 import { createItem, emptyReminders } from "../src/document.vibe"
 
 module node {
-  import { mkdtempSync } from "node:fs"
+  import { mkdtempSync, writeFileSync } from "node:fs"
   import { tmpdir } from "node:os"
   import { join } from "node:path"
   /** @throws {never} */
   export function scratch(): string {
     return mkdtempSync(join(tmpdir(), "reminders-blank-store-"))
   }
+  /** @throws {never} */
+  export function writeText(file: string, text: string): void {
+    writeFileSync(file, text)
+  }
 }
-import { scratch } from node
+import { scratch, writeText } from node
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(remindersStoreText("\u200b"), undefined)
@@ -39,6 +43,9 @@ it("blank-rendering text reads as unset", () => {
 it("store no reminder records under a blank-rendering directory or owner", () => {
   assert.strictEqual(remindersStoreDirectory(" /tmp/reminders "), "/tmp/reminders")
   assert.strictEqual(remindersStoreDirectory("\u200b/tmp/reminders"), undefined)
+  assert.strictEqual(remindersStoreDirectory("/tmp/a\u200bb"), undefined)
+  assert.strictEqual(remindersStoreDirectory("/tmp/my reminders/store"), "/tmp/my reminders/store")
+  assert.strictEqual(remindersStoreDirectory(" /tmp/my reminders "), "/tmp/my reminders")
   assert.strictEqual(remindersStoreOwner("owner-1"), "owner-1")
   assert.strictEqual(remindersStoreOwner("own\u200ber-1"), undefined)
   assert.strictEqual(remindersStoreDelivery({ ownerId: "owner-1", reminderId: "rem-1" }), true)
@@ -133,4 +140,22 @@ it.effect("whitespace-padded ids round-trip through the delivery records and the
       stashedPaddedId: "rem-stash",
     },
   ))
+})
+
+it("store no reminders from an interior blank-rendering import path", () => {
+  const dir = scratch()
+  assert.throws(() => remindersStore({ stateDirectory: dir, importDocument: "/tmp/a\u200bb/import.json" }))
+  assert.throws(() => remindersStore({ stateDirectory: "/tmp/a\u200bb" }))
+})
+
+it.effect("a whitespace-padded import path reads the trimmed validated path", () => effect {
+  const dir = scratch()
+  const state = scratch()
+  const base = emptyReminders(1000)
+  const item = createItem(base, 1000, { id: "rem-import", title: "Imported" }).value
+  const file = `${dir}/import.json`
+  writeText(file, JSON.stringify({ ...base, items: [item] }))
+  const store = remindersStore({ stateDirectory: state, importDocument: ` ${file} `, now: () => 2000 })
+  const snapshot = try store.read()
+  try Effect.try(() => assert.deepStrictEqual(snapshot.items.map((entry) => entry.id), ["rem-import"]))
 })

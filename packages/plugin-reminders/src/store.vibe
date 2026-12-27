@@ -273,7 +273,11 @@ export function remindersStoreExactId(value: unknown): string | undefined {
 }
 
 export function remindersStoreDirectory(value: unknown): string | undefined {
-  return remindersStoreValue(value)
+  // A path is an exact value like an id: ordinary interior spaces and
+  // separators stay, but an unanchored blank-rendering character inside
+  // the path ("/tmp/a\u200bb") names a different, invisible directory,
+  // so it is rejected instead of silently opening that directory.
+  return remindersStoreExactId(value)
 }
 
 export function remindersStoreOwner(value: unknown): string | undefined {
@@ -381,7 +385,8 @@ effect function text(reason: string, file: string): (string | undefined)!Reminde
 
 export function remindersStore(options: RemindersStoreOptions): RemindersStore {
   const directory = remindersStoreDirectory(options.stateDirectory)
-  if (directory === undefined || (options.importDocument !== undefined && remindersStoreValue(options.importDocument) === undefined)) {
+  const importDocument = options.importDocument === undefined ? undefined : remindersStoreDirectory(options.importDocument)
+  if (directory === undefined || (options.importDocument !== undefined && importDocument === undefined)) {
     throw new RemindersUnavailable({ reason: "Reminders need a visible state directory and import document path." })
   }
   const file = documentFile(directory)
@@ -397,8 +402,8 @@ export function remindersStore(options: RemindersStoreOptions): RemindersStore {
   }
 
   effect function readImport(now: number): { readonly found: ImportDocument; readonly document: RemindersSnapshot | undefined }!RemindersUnavailable {
-    if (options.importDocument === undefined) return { found: "ImportAbsent", document: undefined }
-    const raw = try text("The saved Reminders document could not be read; nothing started over it.", options.importDocument)
+    if (importDocument === undefined) return { found: "ImportAbsent", document: undefined }
+    const raw = try text("The saved Reminders document could not be read; nothing started over it.", importDocument)
     if (raw === undefined) return { found: "ImportAbsent", document: undefined }
     const document = documentOf(parsed(raw), now)
     return { found: document === undefined ? "ImportUnreadable" : "ImportReadable", document }
