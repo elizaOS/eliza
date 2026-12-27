@@ -533,10 +533,11 @@ function buildZoomSharedMeetingArtifact(input: {
 function mergeParticipants(participants: readonly ZoomParticipantResponse[]): MeetingArtifactPlatformParticipant[] {
   const byId = new Map<string, MeetingArtifactPlatformParticipant>()
   participants.forEach((participant, index) => {
+    const accountId = nonBlank(participant.id) ?? nonBlank(participant.user_id)
+    const email = nonBlank(participant.user_email)
     const id =
-      nonBlank(participant.id) ??
-      nonBlank(participant.user_id) ??
-      nonBlank(participant.user_email) ??
+      accountId ??
+      (email === undefined ? undefined : email.trim().toLowerCase()) ??
       `zoom-participant-${index + 1}`
     const row: MeetingArtifactPlatformParticipant = {
       id,
