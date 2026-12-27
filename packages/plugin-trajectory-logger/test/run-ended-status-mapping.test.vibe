@@ -1,0 +1,20 @@
+// spec/trajectoryLogger/index.md, "Story: Inspect the phases of an agent turn"
+import { assert, describe, it } from "@effect/vitest"
+import { trajectoryFinalStatus } from "../src/index.vibe"
+
+describe("trajectoryFinalStatus maps RUN_ENDED status to the trajectory status", () => {
+  it("records cancelled and denied runs as terminated", () => {
+    assert.strictEqual(trajectoryFinalStatus("cancelled", false), "terminated")
+    assert.strictEqual(trajectoryFinalStatus("denied", false), "terminated")
+  })
+
+  it("records failed runs as error even without an error field", () => {
+    assert.strictEqual(trajectoryFinalStatus("failed", false), "error")
+    assert.strictEqual(trajectoryFinalStatus("completed", true), "error")
+  })
+
+  it("keeps timeout and completed handling", () => {
+    assert.strictEqual(trajectoryFinalStatus("timeout", false), "timeout")
+    assert.strictEqual(trajectoryFinalStatus("completed", false), "completed")
+  })
+})

@@ -629,6 +629,13 @@ export interface TrajectoryLoggerPlugin extends Plugin {
   readonly routes: readonly TrajectoryInspectorRoute[]
 }
 
+export function trajectoryFinalStatus(status: string, hasError: boolean): TrajectoryFinalStatus {
+  if (status === "timeout") return "timeout"
+  if (status === "cancelled" || status === "denied") return "terminated"
+  if (status === "failed") return "error"
+  return hasError ? "error" : "completed"
+}
+
 export const trajectoryLoggerPlugin: TrajectoryLoggerPlugin = {
   name: "@elizaos/plugin-trajectory-logger",
   description: "Realtime trajectory inspector and bounded ring-buffer logger with HANDLE / PLAN / ACTION / EVALUATE phase drilldowns",
@@ -650,8 +657,7 @@ export const trajectoryLoggerPlugin: TrajectoryLoggerPlugin = {
       async (payload) => {
         const service = runtimeLoggers.get(payload.runtime)
         if (service) {
-          const status: TrajectoryFinalStatus = payload.status === "timeout" ? "timeout" : payload.error !== undefined ? "error" : "completed"
-          await service.endTrajectory(payload.runId, status)
+          await service.endTrajectory(payload.runId, trajectoryFinalStatus(payload.status, payload.error !== undefined))
         }
       },
     ],
