@@ -1,6 +1,6 @@
 # Approval ownership and durable choices
 
-The compatibility baseline is `elizaOS/eliza@72fed7e4069ecd35d61d886ab6eec5c02c137517`. Sources are `packages/core/src/services/approval.ts` and `messaging/interactive-task.ts`. Approval callbacks are process-owned capabilities. A durable task row alone cannot recreate them after restart. This machine follows one approval and separates publication, claim, callback settlement, deletion acknowledgement and service retirement.
+Sources are `packages/core/src/services/approval.vibe` and `messaging/interactive-task.vibe`. Approval callbacks are process-owned capabilities. A durable task row alone cannot recreate them after restart. This machine follows one approval and separates publication, claim, callback settlement, deletion acknowledgement and service retirement.
 
 ## Story: Resolve an approval exactly once
 
@@ -14,8 +14,8 @@ As a user, I can select, time out or cancel an approval while competing handlers
 ```quint
 type ApprovalPhase = New | Writing | Pending | Claimed | Cancelling | Deleting | LateCleanup | Terminal
 type Resolution = Unresolved | Selected | TimedOut | Cancelled | Rejected
-type Approval = { phase: ApprovalPhase, resolution: Resolution, desired: Resolution, durable: bool, callbackPresent: bool, callbackRequired: bool, callbackRan: bool, callbackSucceeded: bool, callbackCount: int, cleanupFailed: bool, legacyCancellation: bool, stopping: bool, retired: bool }
-pure val initial: Approval = { phase: New, resolution: Unresolved, desired: Unresolved, durable: false, callbackPresent: false, callbackRequired: true, callbackRan: false, callbackSucceeded: false, callbackCount: 0, cleanupFailed: false, legacyCancellation: false, stopping: false, retired: false }
+type Approval = { phase: ApprovalPhase, resolution: Resolution, desired: Resolution, durable: bool, callbackPresent: bool, callbackRequired: bool, callbackRan: bool, callbackSucceeded: bool, callbackCount: int, cleanupFailed: bool, directCancellation: bool, stopping: bool, retired: bool }
+pure val initial: Approval = { phase: New, resolution: Unresolved, desired: Unresolved, durable: false, callbackPresent: false, callbackRequired: true, callbackRan: false, callbackSucceeded: false, callbackCount: 0, cleanupFailed: false, directCancellation: false, stopping: false, retired: false }
 pure def canWrite(s: Approval, callbackRequired: bool): bool = s.phase == New and not(s.stopping)
 pure def write(s: Approval, callbackRequired: bool): Approval = { ...s, phase: Writing, callbackRequired: callbackRequired }
 pure def canPublish(s: Approval): bool = s.phase == Writing and not(s.stopping)
@@ -28,7 +28,7 @@ pure def writeFailed(s: Approval): Approval = { ...s, phase: Terminal, resolutio
 
 ### Claiming removes pending ownership before a callback starts
 
-The first selector, timeout or cancellation claims the request. Competing claims are rejected by the guard. Receipt-bearing cancellation retains its pending owner until acknowledged deletion. A failed deletion restores that owner and deadline unless the service stopped. Selection and timeout resolve their caller after the callback, before cleanup deletion; cleanup failure remains separately visible. The legacy cancel path also resolves before deletion.
+The first selector, timeout or cancellation claims the request. Competing claims are rejected by the guard. Receipt-bearing cancellation retains its pending owner until acknowledged deletion. A failed deletion restores that owner and deadline unless the service stopped. Selection and timeout resolve their caller after the callback, before cleanup deletion; cleanup failure remains separately visible. The direct cancel path also resolves before deletion.
 
 ```quint
 pure def canClaim(s: Approval, desired: Resolution): bool = s.phase == Pending and not(s.stopping) and desired != Unresolved and desired != Rejected and (not(s.callbackRequired) or s.callbackPresent)
@@ -43,10 +43,10 @@ pure def canDeleteFailed(s: Approval): bool = s.phase == Deleting or s.phase == 
 pure def deleteFailed(s: Approval): Approval =
   if (s.phase == Cancelling and not(s.stopping)) { ...s, phase: Pending, desired: Unresolved, cleanupFailed: true }
   else { ...s, phase: Terminal, callbackPresent: false, cleanupFailed: true, resolution: if (s.phase == Deleting) s.resolution else Rejected }
-pure def canLegacyCancel(s: Approval): bool = (s.phase == Pending or (s.phase == Terminal and s.durable)) and not(s.stopping)
-pure def legacyCancel(s: Approval): Approval = if (s.phase == Terminal) { ...s, phase: LateCleanup, callbackPresent: false, legacyCancellation: true } else { ...s, phase: Deleting, desired: Cancelled, resolution: Cancelled, callbackPresent: false, legacyCancellation: true }
+pure def canDirectCancel(s: Approval): bool = (s.phase == Pending or (s.phase == Terminal and s.durable)) and not(s.stopping)
+pure def directCancel(s: Approval): Approval = if (s.phase == Terminal) { ...s, phase: LateCleanup, callbackPresent: false, directCancellation: true } else { ...s, phase: Deleting, desired: Cancelled, resolution: Cancelled, callbackPresent: false, directCancellation: true }
 pure def alwaysClaimHasChosenResolution(s: Approval): bool = (s.phase == Claimed or s.phase == Deleting or s.phase == Cancelling) implies (s.desired != Unresolved and s.desired != Rejected)
-pure def alwaysDeletingHasSuccessfulClaim(s: Approval): bool = s.phase != Deleting or (s.desired != Unresolved and s.desired != Rejected and (s.legacyCancellation or not(s.callbackRequired) or (s.callbackRan and s.callbackSucceeded)))
+pure def alwaysDeletingHasSuccessfulClaim(s: Approval): bool = s.phase != Deleting or (s.desired != Unresolved and s.desired != Rejected and (s.directCancellation or not(s.callbackRequired) or (s.callbackRan and s.callbackSucceeded)))
 pure def alwaysAtMostOneCallback(s: Approval): bool = s.callbackCount >= 0 and s.callbackCount <= 1
 pure def alwaysAcknowledgedSelectionHasEffect(s: Approval): bool = (s.resolution == Selected and s.callbackRequired) implies (s.callbackRan and s.callbackSucceeded)
 pure def alwaysCallbackFreeDoesNotInventEffects(s: Approval): bool = not(s.callbackRequired) implies (not(s.callbackRan) and s.callbackCount == 0)
@@ -58,15 +58,15 @@ pure def sometimesAcknowledgedSelectionNeedsCleanup(s: Approval): bool = s.phase
 
 ### New requests, callback counts and cancellation phases retain their ownership facts
 
-Discovered by the proof: a fabricated new request could carry an earlier successful resolution into a changed callback requirement; an unrun callback could already have consumed the callback count; a cancellation phase could name selection; and a terminal request could still own a callback. The source begins with empty request state, records the callback count together with invocation, reserves cancellation phases for cancellation, and releases callback ownership before becoming terminal. A legacy cleanup stays in deletion, late cleanup or terminal state; it cannot reenter a live callback claim.
+Discovered by the proof: a fabricated new request could carry an earlier successful resolution into a changed callback requirement; an unrun callback could already have consumed the callback count; a cancellation phase could name selection; and a terminal request could still own a callback. The source begins with empty request state, records the callback count together with invocation, reserves cancellation phases for cancellation, and releases callback ownership before becoming terminal. A direct cleanup stays in deletion, late cleanup or terminal state; it cannot reenter a live callback claim.
 
 ```quint
-pure def alwaysFreshRequestIsEmpty(s: Approval): bool = s.phase == New implies (s.resolution == Unresolved and s.desired == Unresolved and not(s.durable) and not(s.callbackPresent) and not(s.callbackRan) and not(s.callbackSucceeded) and s.callbackCount == 0 and not(s.cleanupFailed) and not(s.legacyCancellation) and not(s.stopping))
+pure def alwaysFreshRequestIsEmpty(s: Approval): bool = s.phase == New implies (s.resolution == Unresolved and s.desired == Unresolved and not(s.durable) and not(s.callbackPresent) and not(s.callbackRan) and not(s.callbackSucceeded) and s.callbackCount == 0 and not(s.cleanupFailed) and not(s.directCancellation) and not(s.stopping))
 pure def alwaysCallbackAccounting(s: Approval): bool = s.callbackCount == (if (s.callbackRan) 1 else 0) and (s.callbackSucceeded implies s.callbackRan)
-pure def alwaysCancellationNamesCancellation(s: Approval): bool = (s.phase == Cancelling or (s.phase == Deleting and s.legacyCancellation)) implies s.desired == Cancelled
+pure def alwaysCancellationNamesCancellation(s: Approval): bool = (s.phase == Cancelling or (s.phase == Deleting and s.directCancellation)) implies s.desired == Cancelled
 pure def alwaysCallbackHasPendingOwner(s: Approval): bool = s.callbackPresent implies s.phase == Pending or s.phase == Cancelling
-pure def alwaysLegacyCleanupRetainsItsPhase(s: Approval): bool = s.legacyCancellation implies s.phase == Deleting or s.phase == LateCleanup or s.phase == Terminal
-pure def validApproval(s: Approval): bool = alwaysClaimHasChosenResolution(s) and alwaysDeletingHasSuccessfulClaim(s) and alwaysAtMostOneCallback(s) and alwaysAcknowledgedSelectionHasEffect(s) and alwaysCallbackFreeDoesNotInventEffects(s) and alwaysFreshRequestIsEmpty(s) and alwaysCallbackAccounting(s) and alwaysCancellationNamesCancellation(s) and alwaysCallbackHasPendingOwner(s) and alwaysLegacyCleanupRetainsItsPhase(s) and alwaysRetiredIsDrained(s)
+pure def alwaysDirectCleanupRetainsItsPhase(s: Approval): bool = s.directCancellation implies s.phase == Deleting or s.phase == LateCleanup or s.phase == Terminal
+pure def validApproval(s: Approval): bool = alwaysClaimHasChosenResolution(s) and alwaysDeletingHasSuccessfulClaim(s) and alwaysAtMostOneCallback(s) and alwaysAcknowledgedSelectionHasEffect(s) and alwaysCallbackFreeDoesNotInventEffects(s) and alwaysFreshRequestIsEmpty(s) and alwaysCallbackAccounting(s) and alwaysCancellationNamesCancellation(s) and alwaysCallbackHasPendingOwner(s) and alwaysDirectCleanupRetainsItsPhase(s) and alwaysRetiredIsDrained(s)
 ```
 
 ### Restart drops process-owned callbacks and service retirement drains a claimed callback

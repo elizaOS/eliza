@@ -30,8 +30,7 @@ the owner reviewed or the update time changes. The model counts it.
 ### Only the resolve route moves a request out of an open phase
 
 A request is open while it is pending, approved or retryable. No
-conversation turn, spoken or typed, and no action resolves a request:
-develop's owner-message resolution is not kept.
+conversation turn, spoken or typed, and no action resolves a request.
 
 ```quint
 type Phase = Pending | Approved | Retryable | ReconciliationRequired | Done | Declined | Expired

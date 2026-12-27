@@ -155,7 +155,7 @@ public final class BrowserDownloads {
         long id = item.getLong("id");
         if (id < localSequence)
           localSequence = id;
-        // A private or running row can only exist in a store written by an older build.
+        // Drop any private or running row from the persisted store.
         if (id == 0 || item.optBoolean("private", false) || item.optBoolean("running", false))
           continue;
         saved.add(new BrowserDownloadPolicy.Entry(id, item.optString("name"), item.optString("origin"),

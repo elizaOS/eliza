@@ -52,7 +52,7 @@ public abstract class ReminderPlugin extends Plugin {
    }); } catch (java.util.concurrent.RejectedExecutionException full) { /* Retain the original intent and non-auto-cancelled notice. */ }
    return;
   }
-  // Legacy read-only deep links remain supported; new OS notices use opaque routes.
+  // Read-only deep links remain supported; OS notices use opaque routes.
   String id = intent.getStringExtra(configuration.idExtra);
   if (ReminderStore.validId(id)) {
    JSObject result = new JSObject(); result.put("id", id); result.put("occurrenceId",intent.getStringExtra(configuration.occurrenceExtra));

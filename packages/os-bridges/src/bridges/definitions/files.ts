@@ -22,7 +22,7 @@ export interface FilesResult {
   status: FilesStatus;
   message?: string;
   access?: FilesAccess;
-  legacy?: boolean;
+  externalStoragePermissions?: boolean;
 }
 
 export interface StorageVolume {

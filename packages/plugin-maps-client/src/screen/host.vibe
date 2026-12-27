@@ -6,7 +6,7 @@ export type MapsScreenCloud = Pick<CloudClient, "account" | "mapsCapabilities" |
 export service MapsScreenHost {
   readonly cloud: MapsScreenCloud
   readonly savedKey: string
-  readonly earlierSavedKey: string
+  readonly importedSavedKey: string
   pageShown(): boolean!!
   readonly pageVisible: Stream.Stream<boolean>
   mapsShown(): boolean!!

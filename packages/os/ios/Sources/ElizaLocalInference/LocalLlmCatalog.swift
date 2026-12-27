@@ -17,7 +17,7 @@ public enum LocalModelRole: String, Codable, Sendable, CaseIterable {
     case piiDetector
 }
 
-/// Device memory classification matching AOSP `AlphaLocalLlmCatalog`.
+/// Device memory classification for model tier selection.
 public enum LocalRamTier: String, Codable, Sendable, CaseIterable {
     case constrained
     case standard
@@ -188,8 +188,7 @@ public struct LocalCatalogSnapshot: Codable, Sendable, Equatable {
     }
 }
 
-/// Pinned SHA-256 GGUF catalog matching `alpha/apps/agent/src/plugins/local-llm.ts`
-/// and AOSP `AlphaLocalLlmCatalog`.
+/// Pinned SHA-256 GGUF catalog for on-device chat, embedding, and PII models.
 public enum LocalLlmCatalog {
     /// Default recommended on-device chat model identifier.
     public static let defaultModelId = "gemma-4-e2b-it-q4"

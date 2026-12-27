@@ -1,5 +1,6 @@
 package ai.eliza.passwords;
 
+import ai.eliza.plugins.passwords.EditorDrafts;
 import ai.eliza.plugins.passwords.PasswordEditorPolicy;
 import ai.eliza.plugins.passwords.PasswordFormPolicy;
 import ai.eliza.plugins.passwords.PasswordFormPolicy.Node;
@@ -64,6 +65,12 @@ public final class PasswordPolicyCheck {
     node.text = true;
     node.inputType = inputType;
     node.hints = Arrays.asList(hints);
+    return node;
+  }
+
+  private static Node marked(String id, int inputType, String autocomplete) {
+    Node node = field(id, inputType);
+    node.htmlAutocomplete = autocomplete;
     return node;
   }
 
@@ -198,6 +205,16 @@ public final class PasswordPolicyCheck {
     }
     cursor.add(field("p", TEXT_PASSWORD));
     rejects("a structure past the bounds", "Form exceeds bounds", () -> fill(APP, false, deep));
+
+    // spec/os/android/passwords/autofill.md, "A form with a card box is never a sign-in"
+    rejects("a masked security code", "Card form", () -> fill(BROWSER, false, web("example.com", "https", field("n", TEXT), marked("csc", TEXT_PASSWORD, "billing cc-csc"))));
+    rejects("a card number before a password box", "Card form", () -> fill(BROWSER, false, web("example.com", "https", marked("n", TEXT, "cc-number"), field("p", TEXT_PASSWORD))));
+    Node unshown = marked("month", TEXT, "CC-Exp-Month");
+    unshown.visible = false;
+    unshown.text = false;
+    rejects("a hidden card list beside a password box", "Card form", () -> fill(BROWSER, false, web("example.com", "https", unshown, field("p", TEXT_PASSWORD))));
+    rejects("an app's masked security code", "Card form", () -> fill(APP, false, root(field("u", TEXT), field("p", TEXT_PASSWORD, "creditCardSecurityCode"))));
+    check("an address box leaves a sign-in alone", "p".equals(fill(BROWSER, false, web("example.com", "https", marked("zip", TEXT, "postal-code"), field("u", TEXT_EMAIL), field("p", TEXT_PASSWORD))).passwordId));
   }
 
   private void saves() throws Exception {
@@ -208,6 +225,22 @@ public final class PasswordPolicyCheck {
     Node user = valued("u", TEXT_EMAIL, "synthetic.user@example.test");
     rejects("confirm fields that differ", "Different passwords entered", () -> save(BROWSER, web("example.com", "https", user, valued("p", TEXT_PASSWORD, "synthetic-value-1"), valued("c", TEXT_PASSWORD, "synthetic-value-2"))));
     rejects("an empty password", "No password entered", () -> save(APP, root(valued("u", TEXT_EMAIL, "synthetic.user@example.test"), valued("p", TEXT_PASSWORD, ""))));
+    // spec/os/android/passwords/autofill.md, "A form with a card box is never a sign-in"
+    Node code = valued("csc", TEXT_PASSWORD, "synthetic-value-1");
+    code.htmlAutocomplete = "cc-csc";
+    rejects("a masked security code is never saved", "Card form", () -> save(BROWSER, web("example.com", "https", valued("u", TEXT, "synthetic.user"), code)));
+    for (String number : List.of("4242424242424242", "4242 4242 4242 4242", "3782-822463-10005"))
+      rejects("a card number as a username", "Card number entered", () -> save(BROWSER, web("example.com", "https", valued("u", TEXT, number), valued("p", TEXT_PASSWORD, "123"))));
+    for (String number : List.of("4242424242424242", "4242 4242 4242 4242", "3782-822463-10005"))
+      rejects("an unmarked checkout with an expiry before its masked code", "Card number entered", () -> save(BROWSER, web("example.com", "https",
+        valued("n", TEXT, number), valued("e", TEXT, "12/29"), valued("c", TEXT_PASSWORD, "739"))));
+    rejects("a card number after the masked code", "Card number entered", () -> save(APP, root(valued("e", TEXT, "12/29"), valued("c", TEXT_PASSWORD, "739"), valued("n", TEXT, "4242424242424242"))));
+    rejects("a masked card number", "Card number entered", () -> save(APP, root(valued("u", TEXT, "synthetic.user"), valued("n", TEXT_PASSWORD, "4242424242424242"))));
+    Node earlierStep = valued("n", TEXT, "4242424242424242");
+    earlierStep.visible = false;
+    rejects("a card number in a step no longer shown", "Card number entered", () -> save(APP, root(earlierStep, valued("e", TEXT, "12/29"), valued("c", TEXT_PASSWORD, "739"))));
+    check("a number with a wrong check digit is an ordinary username", "4242424242424241".equals(save(BROWSER, web("example.com", "https", valued("u", TEXT, "4242424242424241"), valued("p", TEXT_PASSWORD, "synthetic-value-1"))).username));
+    check("a phone number is an ordinary username", "2125550147".equals(save(BROWSER, web("example.com", "https", valued("u", TEXT, "2125550147"), valued("p", TEXT_PASSWORD, "synthetic-value-1"))).username));
     long[] now = {1000};
     PasswordRequests requests = new PasswordRequests(() -> now[0], RANDOM);
     String token = requests.offerSave(captured, captured.webOrigin);
@@ -266,18 +299,52 @@ public final class PasswordPolicyCheck {
   }
 
   private void editor() throws Exception {
-    check("nothing creates an entry", !PasswordEditorPolicy.admit(List.<String>of().iterator(), null, null).editing());
-    PasswordEditorPolicy.Request edit = PasswordEditorPolicy.admit(List.of("entryId", "expectedRevision").iterator(), "id-1", 3);
+    check("nothing creates an entry", !PasswordEditorPolicy.admit(List.<String>of().iterator(), null, null, null).editing());
+    PasswordEditorPolicy.Request edit = PasswordEditorPolicy.admit(List.of("entryId", "expectedRevision").iterator(), "id-1", 3, null);
     check("an edit names an entry and its revision", edit.editing() && edit.entryId.equals("id-1") && edit.expectedRevision == 3);
-    check("revision zero is a revision", PasswordEditorPolicy.admit(List.of("entryId", "expectedRevision").iterator(), "id-1", 0L).expectedRevision == 0);
-    rejects("a draft password", null, () -> PasswordEditorPolicy.admit(List.of("password").iterator(), null, null));
-    rejects("an edit with a draft password", null, () -> PasswordEditorPolicy.admit(List.of("entryId", "expectedRevision", "password").iterator(), "id-1", 3));
-    rejects("an entry without a revision", null, () -> PasswordEditorPolicy.admit(List.of("entryId").iterator(), "id-1", null));
-    rejects("a revision without an entry", null, () -> PasswordEditorPolicy.admit(List.of("expectedRevision").iterator(), null, 3));
-    rejects("an empty entry id", null, () -> PasswordEditorPolicy.admit(List.of("entryId", "expectedRevision").iterator(), "", 3));
-    rejects("a negative revision", null, () -> PasswordEditorPolicy.admit(List.of("entryId", "expectedRevision").iterator(), "id-1", -1));
-    rejects("a text revision", null, () -> PasswordEditorPolicy.admit(List.of("entryId", "expectedRevision").iterator(), "id-1", "3"));
-    rejects("a fractional revision", null, () -> PasswordEditorPolicy.admit(List.of("entryId", "expectedRevision").iterator(), "id-1", 1.5));
+    check("revision zero is a revision", PasswordEditorPolicy.admit(List.of("entryId", "expectedRevision").iterator(), "id-1", 0L, null).expectedRevision == 0);
+    rejects("a draft password", null, () -> PasswordEditorPolicy.admit(List.of("password").iterator(), null, null, null));
+    rejects("an edit with a draft password", null, () -> PasswordEditorPolicy.admit(List.of("entryId", "expectedRevision", "password").iterator(), "id-1", 3, null));
+    rejects("an entry without a revision", null, () -> PasswordEditorPolicy.admit(List.of("entryId").iterator(), "id-1", null, null));
+    rejects("a revision without an entry", null, () -> PasswordEditorPolicy.admit(List.of("expectedRevision").iterator(), null, 3, null));
+    rejects("an empty entry id", null, () -> PasswordEditorPolicy.admit(List.of("entryId", "expectedRevision").iterator(), "", 3, null));
+    rejects("a negative revision", null, () -> PasswordEditorPolicy.admit(List.of("entryId", "expectedRevision").iterator(), "id-1", -1, null));
+    rejects("a text revision", null, () -> PasswordEditorPolicy.admit(List.of("entryId", "expectedRevision").iterator(), "id-1", "3", null));
+    rejects("a fractional revision", null, () -> PasswordEditorPolicy.admit(List.of("entryId", "expectedRevision").iterator(), "id-1", 1.5, null));
+    // spec/os/android/passwords/vault.md, "A held draft opens one editor once and expires"
+    long[] now = {1_000};
+    boolean[] sameAccount = {true};
+    EditorDrafts drafts = new EditorDrafts(() -> now[0], RANDOM);
+    char[] typed = "synthetic-draft".toCharArray();
+    String reference = drafts.hold(EditorDrafts.Kind.PASSWORD, typed, () -> sameAccount[0]);
+    PasswordEditorPolicy.Request drafted = PasswordEditorPolicy.admit(List.of("draft").iterator(), null, null, reference);
+    check("a held draft creates by reference", !drafted.editing() && reference.equals(drafted.draft));
+    rejects("a draft that is not a reference", null, () -> PasswordEditorPolicy.admit(List.of("draft").iterator(), null, null, "synthetic-draft"));
+    rejects("a draft for an existing entry", null, () -> PasswordEditorPolicy.admit(List.of("entryId", "expectedRevision", "draft").iterator(), "id-1", 3, reference));
+    rejects("an empty draft", null, () -> drafts.hold(EditorDrafts.Kind.PASSWORD, new char[0], () -> true));
+    Arrays.fill(typed, 'x');
+    check("an unknown reference opens empty and leaves the draft", drafts.take("0".repeat(48), EditorDrafts.Kind.PASSWORD) == null);
+    now[0] += EditorDrafts.TTL_MILLIS - 1;
+    check("a held draft reaches one editor", Arrays.equals("synthetic-draft".toCharArray(), drafts.take(reference, EditorDrafts.Kind.PASSWORD)));
+    check("a second use opens empty", drafts.take(reference, EditorDrafts.Kind.PASSWORD) == null);
+    String expired = drafts.hold(EditorDrafts.Kind.PASSWORD, typed, () -> true);
+    now[0] += EditorDrafts.TTL_MILLIS;
+    check("an expired draft opens empty", drafts.take(expired, EditorDrafts.Kind.PASSWORD) == null);
+    String otherAccount = drafts.hold(EditorDrafts.Kind.PASSWORD, typed, () -> sameAccount[0]);
+    sameAccount[0] = false;
+    check("another account opens empty", drafts.take(otherAccount, EditorDrafts.Kind.PASSWORD) == null);
+    sameAccount[0] = true;
+    check("a draft its account refused is gone", drafts.take(otherAccount, EditorDrafts.Kind.PASSWORD) == null);
+    String unchecked = drafts.hold(EditorDrafts.Kind.PASSWORD, typed, () -> { throw new IllegalStateException(); });
+    check("an account that cannot be checked opens empty", drafts.take(unchecked, EditorDrafts.Kind.PASSWORD) == null);
+    String card = drafts.hold(EditorDrafts.Kind.CARD_NUMBER, typed, () -> true);
+    check("a card number never reaches the password editor", drafts.take(card, EditorDrafts.Kind.PASSWORD) == null);
+    String replaced = drafts.hold(EditorDrafts.Kind.PASSWORD, typed, () -> true);
+    String locked = drafts.hold(EditorDrafts.Kind.PASSWORD, typed, () -> true);
+    check("a newer draft replaces the last", drafts.take(replaced, EditorDrafts.Kind.PASSWORD) == null);
+    drafts.dropExpired();
+    drafts.clear();
+    check("a lock erases a held draft", drafts.take(locked, EditorDrafts.Kind.PASSWORD) == null);
     check("metadata of an existing entry", PasswordEditorPolicy.metadataOnly(List.of("id", "label", "username", "websites", "keepBindings").iterator(), "id-1"));
     check("a password is not metadata", !PasswordEditorPolicy.metadataOnly(List.of("id", "password").iterator(), "id-1"));
     check("generation is not metadata", !PasswordEditorPolicy.metadataOnly(List.of("id", "generate").iterator(), "id-1"));

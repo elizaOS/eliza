@@ -1313,7 +1313,7 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
             real_name: "Priya Dev",
             image_72: "https://avatars.slack-edge.com/priya_72.png",
             title: "Staff Engineer",
-            status_text: "Shipping Slack parity",
+            status_text: "Shipping Slack updates",
             status_emoji: ":rocket:",
           },
         })
@@ -1345,7 +1345,7 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
           realName: "Priya Dev",
           image: "https://avatars.slack-edge.com/priya_72.png",
           title: "Staff Engineer",
-          statusText: "Shipping Slack parity",
+          statusText: "Shipping Slack updates",
           statusEmoji: ":rocket:",
         }])
         const bots = await run(agent.users("T1", "Deploy Bot"))

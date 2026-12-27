@@ -1,4 +1,4 @@
-// spec/core/capabilityRouting.md, "Story: Route to a local or remote runner"; spec/core/capabilityRouting.md, "A failed request carries a typed failure"; spec/core/index.md, "Compatibility translates asynchronous results without losing failures"
+// spec/core/capabilityRouting.md, "Story: Route to a local or remote runner"; spec/core/capabilityRouting.md, "A failed request carries a typed failure"; spec/core/index.md, "Promise entry points translate asynchronous results without losing failures"
 import type { JsonObject, JsonValue } from "../types/primitives.vibe"
 import type { PageLayoutManifest, SurfaceCapability } from "../types/surface-manifest.vibe"
 import type { WorkspaceDeltaReceipt } from "../types/workspace-delta.vibe"

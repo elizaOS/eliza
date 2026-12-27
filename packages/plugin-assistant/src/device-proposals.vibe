@@ -123,7 +123,7 @@ const reminderForms: readonly ProposalForm[] = [
   {
     types: ["create_reminder"],
     schema: object({ type: typed("create_reminder"), title: string, dueAt: { type: "string", description: "UTC ISO timestamp." } }),
-    guidance: ["Legacy create_reminder (title+dueAt, always alerts): never drop timing; no-alert/lead/repeat requires reminder_create."],
+    guidance: ["Simple create_reminder (title+dueAt, always alerts): never drop timing; no-alert/lead/repeat requires reminder_create."],
     offered: (device) => device.capabilities.some((name) => !name.startsWith("clock.")), now: recordsNow,
   },
 ]

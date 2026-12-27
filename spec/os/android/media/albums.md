@@ -7,8 +7,7 @@ A member is an owned item (a positive photo ID or a `v:` video key, an
 untrashed, published row of the app's own package) or a permitted library
 item (an `m:` key the photo catalog can read). Albums need Android 11 or
 later; one process-wide lock serializes every album write, and a closed
-bridge refuses a write inside it. Source: `OwnedAlbums.java`,
-`OwnedMediaSelection.java` in `plugins/plugin-native-media`.
+bridge refuses a write inside it.
 
 This machine holds the album document and the media library as the bridge
 last read it. The shell reads MediaStore and the permitted catalog, trims

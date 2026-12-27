@@ -43,7 +43,7 @@ describe("Keep me signed in without a second copy of my key", () => {
 
   it('keeps an owner generation through renewal and restart, and retires it when custody ends (spec/os/signIn/credential.md, "A key becomes active only when the cloud acknowledges it, and each new key is announced once")', () => {
     const seen = journey();
-    expect([seen.explicitSignInReplacedOwnerGeneration, seen.legacyOwnerGenerationAdoptedTheActiveVersion,
+    expect([seen.explicitSignInReplacedOwnerGeneration, seen.missingOwnerGenerationAdoptedTheActiveVersion,
       seen.renewalsKeptOwnerGeneration, seen.restartKeptOwnerGeneration, seen.signOutEndedOwnerGeneration,
       seen.sameAccountAfterSignOutGotNewOwnerGeneration, seen.expiryEndedOwnerGeneration, seen.revokedLeaseEndedOwnerGeneration,
       seen.resetEndedOwnerGeneration]).toEqual(Array(9).fill(true));

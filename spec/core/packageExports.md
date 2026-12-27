@@ -1,29 +1,22 @@
 # Core package exports for consumer builds
 
 A consumer imports `@elizaos/core` through the published export map, or
-through a source projection of its own. The
-[public surface baseline](./baseline/core-public-surface.json) records the
-published names and signatures, and the [npm release](./release.md)
+through a source projection of its own. The [npm release](./release.md)
 owns the freshness of release evidence. This spec owns which entry a
 consumer's import reaches, which evidence may certify it, and which
 browser-safe leaves the package declares and packs. The package declares one
 code entry, its root, beside its JSON assets; the host-only modules ship
 separately as `@elizaos/core-node`. Source, TypeScript declaration and packed
 ESM resolution are separate observations.
-A compatibility projection keeps every required field and its exact
+A public projection keeps every required field and its exact
 discriminant; Effect environment requirements stay internal, and a public
 Promise entry point keeps the typed outcome (see the
 [core introduction](./index.md)).
 
-The [consumer resolution notes](./baseline/compatibility-decisions.json)
-distinguish a JSON default import from TypeScript export declarations, and
-record the one private test import and cloud imports used only as types.
-The restart asset retains its exported JSON shape and exit code. During
-implementation the cloud native application slot fixture switches to
-`createPreparedModelRequestGuard` from `@elizaos/core`, the public entry
-already used by the cloud text handler. The fixture must retain its
-blank-model rejection before dispatch and its admitted default-model case.
-The private source subpath stays outside the package exports.
+The restart asset keeps its exported JSON shape and exit code. Consumers
+import `createPreparedModelRequestGuard` from `@elizaos/core`, retaining
+blank-model rejection before dispatch and the admitted default-model case.
+Private source subpaths stay outside the package exports.
 
 ## Story: Preserve the imported core surface in the consumer build and the npm package
 
@@ -48,7 +41,7 @@ re-exports chosen names from several leaves. A projection the consumer
 configures but whose target is absent resolves nothing. Projection names
 and exact source path alternatives use the consumer's resolver
 configuration. File existence, successful evaluation and declaration
-compatibility must be observed for the chosen target. The model receives
+validity must be observed for the chosen target. The model receives
 the known alias classification after exact resolution.
 
 ```quint
@@ -134,7 +127,7 @@ subpath of its own. Each names the core spec whose rules own its behavior:
 | events | [event streams](./events.md) |
 | log redaction | [content and outbound security](./security.md) |
 | embedding vector space | [embedding identity](./embeddingSpace.md) |
-| errors, the i18n language catalog, `types/*`, the restart exit code asset | [public surface baseline](./baseline/core-public-surface.json) |
+| errors, the i18n language catalog, `types/*`, the restart exit code asset | root entry and declared JSON assets |
 
 ### An admitted pack serves exactly the declared leaves, each free of host-only code
 
@@ -184,8 +177,7 @@ pure def lawAdmittedPackServesExactlyTheDeclaredSafeLeaves(declared: Set[CoreLea
 
 The speech leaf exports the error type, the reduction of a reply to
 speakable text and the trimming of trailing characters, and nothing that
-starts the host; the error type and the trimming are in the
-[public surface baseline](./baseline/core-public-surface.json). A reply is modeled as the segments the reduction tells
+starts the host. A reply is modeled as the segments the reduction tells
 apart.
 
 ### Spoken text keeps the prose of a reply and drops reasoning, tool calls, code, addresses, markup and stage directions

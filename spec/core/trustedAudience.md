@@ -82,7 +82,7 @@ pure def setTime(s: AudienceLease, by: AudienceCaller, time: int): AudienceLease
 
 ### Renewal rechecks lease identity and audience after the authority await
 
-Every expired call captures its exact record, installed lease, audience and invocation time. There is no single-flight latch and no post-await audience-sequence fence in the pinned source. A derived audience consumes the registry's global sequence before final checks, including when those checks reject it. Renewal uses the fixed five-minute default TTL and the captured invocation time, not the clock when the await returns. A successful result can therefore already be expired; disclosure still checks the current clock. Disclosure is allowed only for fresh evidence of a private audience that still matches.
+Every expired call captures its exact record, installed lease, audience and invocation time. There is no single-flight latch and no post-await audience-sequence fence. A derived audience consumes the registry's global sequence before final checks, including when those checks reject it. Renewal uses the fixed five-minute default TTL and the captured invocation time, not the clock when the await returns. A successful result can therefore already be expired; disclosure still checks the current clock. Disclosure is allowed only for fresh evidence of a private audience that still matches.
 
 Final checks address the captured record. Ending or replacing that record's lease, cancellation, or changed audience rejects the call. Reattestation instead replaces the WeakMap's mapped record: an old call can still succeed on its retained old record without changing the newly mapped evidence. Overlapping calls on one lease can both succeed; their completion order determines the last write to that record.
 

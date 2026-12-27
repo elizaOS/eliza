@@ -23,7 +23,7 @@ import {
   createStatusReactionController,
   createTurnDrainRegistry,
   deterministicDiscordNonce,
-  DISCORD_PARITY_MATRIX,
+  DISCORD_CAPABILITY_MATRIX,
   discordAccountsProvider,
   discordCapabilitiesProvider,
   discordChannelStateProvider,
@@ -1077,7 +1077,7 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
     })
   })
 
-  it.effect("Verifies consolidated wire-strict actions, promoted virtuals, providers, routes, and evaluator (spec/discord/index.md, \"Story: Route Discord messages and commands through the account that received them\")", () => effect {
+  it.effect("Verifies wire-strict actions, promoted virtuals, providers, routes, and evaluator (spec/discord/index.md, \"Story: Route Discord messages and commands through the account that received them\")", () => effect {
     const localService = new DiscordLocalService()
     localService.seedInventory(
       [{ id: "900000000000000001", name: "HQ" }],
@@ -1192,7 +1192,7 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       assert.strictEqual(oauthBlankRefusal, "DISCORD_APPLICATION_ID is not set.")
       assert.isTrue(Array.isArray(facts))
       assert.isFalse(dmDeliver.delivered)
-      assert.strictEqual(DISCORD_PARITY_MATRIX.length, 14)
+      assert.strictEqual(DISCORD_CAPABILITY_MATRIX.length, 14)
     })
   })
 

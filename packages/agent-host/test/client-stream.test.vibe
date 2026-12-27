@@ -272,10 +272,10 @@ for (const rolledBack of [false, true]) {
     const initial = try stream(agent, { method: "POST", path: `${path}/stream`, body, headers })
     const live = (try read(initial.chunks, 7)).outcome
     const replay = try call(agent, { method: "POST", path, body, headers })
-    const legacy = try stream(agent, { method: "POST", path: `${path}/stream`, body })
-    const old = (try read(legacy.chunks, 7)).outcome
+    const unscoped = try stream(agent, { method: "POST", path: `${path}/stream`, body })
+    const unscopedOutcome = (try read(unscoped.chunks, 7)).outcome
     const expected = rolledBack ? undefined : "applied"
-    if (live.kind !== "Done" || old.kind !== "Done" || !("json" in replay)) return try Effect.die(new Error("The turn did not leave replayable replies"))
+    if (live.kind !== "Done" || unscopedOutcome.kind !== "Done" || !("json" in replay)) return try Effect.die(new Error("The turn did not leave replayable replies"))
     try Effect.try(() => {
       const buffered = replay.json as typeof live
       assert.deepStrictEqual([live.failureKind, live.cloudCode, buffered.cloudCode], ["insufficient_credits", "insufficient_credits", "insufficient_credits"])
@@ -283,10 +283,10 @@ for (const rolledBack of [false, true]) {
       assert.strictEqual(buffered.cutOffEffect, expected)
       assert.strictEqual(buffered.messageId, live.messageId)
       assert.strictEqual(buffered.userMessageId, live.userMessageId)
-      assert.strictEqual(old.messageId, live.messageId)
-      assert.strictEqual(old.cutOffEffect, undefined)
+      assert.strictEqual(unscopedOutcome.messageId, live.messageId)
+      assert.strictEqual(unscopedOutcome.cutOffEffect, undefined)
       assert.deepStrictEqual([live.actionResults, buffered.actionResults], [[], []])
-      const output = [initial.chunks.join(""), replay.text, legacy.chunks.join("")].join("")
+      const output = [initial.chunks.join(""), replay.text, unscoped.chunks.join("")].join("")
       assert.isFalse(output.includes(privateEffectPayload))
       assert.isFalse(output.includes(appliedReceiptId))
       assert.deepStrictEqual(toolRuns, rolledBack ? ["applied", "rolled_back"] : ["applied"])

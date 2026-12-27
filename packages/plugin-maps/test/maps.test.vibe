@@ -836,7 +836,7 @@ function messageWith(location: ContentValue | undefined, text = "coffee near me"
 
 it.live(`Search near me with where my phone is now: a recent reported position searches around the phone at any accuracy, an old one asks the phone for its location, routes keep their alternatives and attribution, a route from here is timed from a recent position reported within 100 m and otherwise goes to the phone with its destination, a place named with its locality is never a namesake elsewhere, a landmark and its same-named area are one place while same-named branches still ask, a kind of place near a named place is searched around the place the planner names while the owner's words alone never move the search, a place not found or not one is said or asked, coordinates are looked up or searched around, a destination is searched around the start, a first result named as asked is taken with the parts of its site around it, a route planned without traffic is warned on its card, every answer is the action's own text and an unreachable Maps says asking again can help, and the card stays recognizable outside a fence (spec/maps/phonePosition.md, "Story: Search near me with where my phone is now"; spec/maps/phonePosition.md, "A kind of place near a named place is searched around that place, never around the phone"; spec/maps/phonePosition.md, "A reported position never becomes the start of a route the phone guides"; spec/maps/phonePosition.md, "How long or how far from where I am is answered from a recent position reported within 100 m"; spec/maps/phonePosition.md, "Coordinates the owner names are looked up or searched around as given, never the phone's position"; spec/maps/attribution.md, "Story: Show the right copyright for the map I am looking at"; spec/maps/routing.md, "A place named with its locality is taken only from that locality, and otherwise Maps asks which one"; spec/maps/routing.md, "A route's destination that names no locality is taken from within 100 km of its start when any result is there"; spec/maps/routing.md, "Same-named areas close together are one place, and same-named street addresses still ask"; spec/maps/routing.md, "Only the owner's next turn answers an open question, with a listed place's id the model passes, within ten minutes"; spec/maps/routing.md, "A first result named as asked is taken when the others are parts of it or mostly around it"; spec/maps/routing.md, "A Maps failure tells the reply model whether asking again can help"; spec/maps/routing.md, "Places found around a point are listed nearest first with how far each is"; spec/maps/routing.md, "A route planned without any traffic says so on its card")`, effect () => {
   const { link, bodies } = linkFake({ ...offer, capabilities: { ...offer.capabilities, distanceRank: true } })
-  const older = linkFake()
+  const unranked = linkFake()
   const pluginOver = (cloud: MapsCloudLink) => createMapsPlugin({ cloud: () => cloud, navigation: () => sync(() => undefined), savedPlaces: () => undefined })
   const plugin = pluginOver(link)
   const runtime = {} as IAgentRuntime
@@ -897,12 +897,12 @@ it.live(`Search near me with where my phone is now: a recent reported position s
   const whichAnchor = try act("MAPS_PLACE", recent, { query: "pharmacy", near: "Union Square" })
   const second = try act("MAPS_PLACE", messageWith(undefined, "the second one"), { placeId: "union-sf" })
   const freshAnchor = try act("MAPS_PLACE", recent, { query: "pharmacy", placeId: "ferry", near: "Union Square" })
-  const olderCloud = try actOn(pluginOver(older.link), "MAPS_PLACE", recent, { query: "pharmacy", useCurrentLocation: true })
+  const unrankedCloud = try actOn(pluginOver(unranked.link), "MAPS_PLACE", recent, { query: "pharmacy", useCurrentLocation: true })
   const inItsName = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Hole in the Wall", travelMode: "walk" })
   const beforeNearest = bodies.length
   const nearestDestination = { destination: "Starbucks", useCurrentLocation: true }
   const nearestChain = try act("MAPS_NAVIGATION_START", recent, nearestDestination)
-  const nearestLegacy = try actOn(pluginOver(older.link), "MAPS_NAVIGATION_START", recent, nearestDestination)
+  const nearestUnranked = try actOn(pluginOver(unranked.link), "MAPS_NAVIGATION_START", recent, nearestDestination)
   const explicitBranch = try act("MAPS_NAVIGATION_START", recent, { ...nearestDestination, placeId: "market" })
   const destination = (result: typeof nearestChain) => {
     const card = recognizedMapsCards(result.text ?? "")[0]?.card
@@ -962,10 +962,10 @@ it.live(`Search near me with where my phone is now: a recent reported position s
     whichAnchor: [whichAnchor.success, (whichAnchor.data as { readonly choice?: string }).choice],
     second: [second.success, (second.text ?? "").startsWith("Near Union Square:"), searchedNear("pharmacy")[4]],
     freshAnchor: [freshAnchor.success, (freshAnchor.data as { readonly choice?: string }).choice],
-    ranks: [ranksOf(bodies, "pharmacy"), ranksOf(bodies, "Ferry Building"), ranksOf(bodies, "Union Square"), olderCloud.success, ranksOf(older.bodies, "pharmacy")],
-    nearestHandoff: [destination(nearestChain), destination(nearestLegacy), destination(explicitBranch)],
+    ranks: [ranksOf(bodies, "pharmacy"), ranksOf(bodies, "Ferry Building"), ranksOf(bodies, "Union Square"), unrankedCloud.success, ranksOf(unranked.bodies, "pharmacy")],
+    nearestHandoff: [destination(nearestChain), destination(nearestUnranked), destination(explicitBranch)],
     namedRank: ranksOf(bodies.slice(0, beforeNearest), "Starbucks"),
-    nearestRanks: [ranksOf(bodies.slice(beforeNearest), "Starbucks"), ranksOf(older.bodies, "Starbucks")],
+    nearestRanks: [ranksOf(bodies.slice(beforeNearest), "Starbucks"), ranksOf(unranked.bodies, "Starbucks")],
     inItsName: [inItsName.success, (inItsName.data as { readonly destination?: { readonly providerPlaceId: string } }).destination?.providerPlaceId],
   }, {
     nearby: [true, ["near", "far"]],

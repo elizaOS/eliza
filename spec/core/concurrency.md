@@ -1,6 +1,6 @@
 # Room leases and durable writes
 
-Room handler ownership serializes durable effects. Multiple-room requests acquire ascending room IDs and release in reverse order. Sources include [room-handler-queue.ts](https://github.com/elizaOS/eliza/blob/72fed7e4069ecd35d61d886ab6eec5c02c137517/packages/core/src/runtime/room-handler-queue.ts). Capacity is a host configuration input.
+Room handler ownership serializes durable effects. Multiple-room requests acquire ascending room IDs and release in reverse order. Sources include `packages/core/src/runtime/room-handler-queue.vibe`. Capacity is a host configuration input.
 
 ## Story: Own each room through durable settlement
 

@@ -109,7 +109,7 @@ public final class PasswordVaultEntriesInstrumentedTest {
       assertEquals("Example", entry.getString("label"));
       assertEquals(Arrays.asList("https://example.test", APP), PasswordVaultStore.bindings(entry));
       assertFalse(new String(Files.readAllBytes(new File(root, "vault.enc").toPath()), StandardCharsets.ISO_8859_1).contains(secret));
-      // Legacy readers keep working: list() still reports the primary web origin.
+      // list() reports the primary web origin.
       assertEquals("https://example.test", vault.list().getJSONObject(0).getString("origin"));
       // A null password keeps the stored value on update.
       vault.saveEntry(id, "Renamed", "fixture-user", Arrays.asList(APP), null);
@@ -118,23 +118,23 @@ public final class PasswordVaultEntriesInstrumentedTest {
       try { vault.saveEntry(null, "No password", "u", Arrays.asList("https://example.test"), null); fail("Created without a password"); } catch (java.io.IOException expected) {}
       try { vault.saveEntry(null, "Bad", "u", Arrays.asList("http://example.test"), "x"); fail("Accepted HTTP"); } catch (java.io.IOException expected) {}
       try { vault.saveEntry(null, " ", "u", Arrays.asList("https://example.test"), "x"); fail("Accepted empty name"); } catch (java.io.IOException expected) {}
-      // Legacy single-origin records appear with one derived binding.
-      String legacy = vault.save(null, "https://legacy.example.test", "legacy-user", "synthetic-legacy");
+      // Single-origin records appear with one derived binding.
+      String singleOrigin = vault.save(null, "https://single.example.test", "single-user", "synthetic-single");
       for (int i = 0; i < vault.entries().length(); i++) {
         JSONObject item = vault.entries().getJSONObject(i);
-        if (item.getString("id").equals(legacy)) assertEquals(Arrays.asList("https://legacy.example.test"), PasswordVaultStore.bindings(item));
+        if (item.getString("id").equals(singleOrigin)) assertEquals(Arrays.asList("https://single.example.test"), PasswordVaultStore.bindings(item));
       }
       JSONArray exported = vault.exportEntries();
       assertEquals(2, exported.length());
       assertEquals("Renamed", exported.getJSONObject(0).getString("label"));
       assertEquals(secret, exported.getJSONObject(0).getString("password"));
-      assertEquals("https://legacy.example.test", exported.getJSONObject(1).getString("label"));
-      assertEquals("synthetic-legacy", exported.getJSONObject(1).getString("password"));
+      assertEquals("https://single.example.test", exported.getJSONObject(1).getString("label"));
+      assertEquals("synthetic-single", exported.getJSONObject(1).getString("password"));
       // A readable vault is never reset.
       assertFalse(vault.unrecoverable());
       try { vault.resetUnrecoverable(); fail("Reset a readable vault"); } catch (java.io.IOException expected) { assertEquals("Saved passwords are not damaged", expected.getMessage()); }
       assertTrue(vault.entries().length() > 0);
-      vault.delete(id); vault.delete(legacy);
+      vault.delete(id); vault.delete(singleOrigin);
       assertEquals(0, vault.entries().length());
       // A reviewed import is one transaction against the current vault. A row
       // added since review is skipped; neither it nor repeated rows are overwritten.
@@ -204,11 +204,11 @@ public final class PasswordVaultEntriesInstrumentedTest {
       vault.removeExisting(revised, 3L);
       try { vault.useRecord(revised, 3L, value -> null); fail("Removed record accepted"); }
       catch (PasswordVaultStore.RevisionConflict expected) {}
-      // A record from before revisions is at revision 0, and the legacy writer moves it too.
-      String older = vault.save(null, "https://older.test", "older-user", "synthetic-older");
-      assertEquals(1, vault.get(older).getLong("revision"));
-      vault.save(older, "https://older.test", "older-user", "synthetic-older-2");
-      assertEquals(2, vault.get(older).getLong("revision"));
+      // A record without a stored revision starts at revision 0, and save() advances it too.
+      String unrevised = vault.save(null, "https://unrevised.test", "unrevised-user", "synthetic-unrevised");
+      assertEquals(1, vault.get(unrevised).getLong("revision"));
+      vault.save(unrevised, "https://unrevised.test", "unrevised-user", "synthetic-unrevised-2");
+      assertEquals(2, vault.get(unrevised).getLong("revision"));
       // Destroy takes a readable vault and its key, reports nothing left, and can repeat.
       assertFalse(vault.unrecoverable());
       vault.destroy();

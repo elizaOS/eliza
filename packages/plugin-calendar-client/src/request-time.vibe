@@ -300,6 +300,7 @@ function clockOf(hourText: string | undefined, minuteText: string | undefined, h
   const hour = Number(hourText), minute = minuteText === undefined ? 0 : Number(minuteText)
   if (!Number.isInteger(hour) || !Number.isInteger(minute) || minute < 0 || minute > 59) return undefined
   if (half === undefined) return hour >= 0 && hour <= 23 ? { hour, minute } : undefined
+  if (hour >= 13 && hour <= 23) return { hour, minute }
   if (hour < 1 || hour > 12) return undefined
   return { hour: (hour % 12) + (half.toLowerCase().startsWith("p") ? 12 : 0), minute }
 }

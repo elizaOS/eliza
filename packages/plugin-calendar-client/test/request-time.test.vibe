@@ -11,6 +11,12 @@ describe("parseStatedClockTimes", () => {
     expect(parseStatedClockTimes("Sync midnight to 6 am")).toEqual({ kind: "one", start: { hour: 0, minute: 0 }, end: { hour: 6, minute: 0 } })
   })
 
+  it("keeps a 13:00-or-later hour written with its own hour beside am or pm", () => {
+    expect(parseStatedClockTimes("13:10 am")).toEqual({ kind: "one", start: { hour: 13, minute: 10 } })
+    expect(parseStatedClockTimes("22:30 pm")).toEqual({ kind: "one", start: { hour: 22, minute: 30 } })
+    expect(parseStatedClockTimes("13:10 pm")).toEqual({ kind: "one", start: { hour: 13, minute: 10 } })
+  })
+
   it("reads midday as a standalone mention", () => {
     expect(parseStatedClockTimes("Lunch at midday")).toEqual({ kind: "one", start: { hour: 12, minute: 0 } })
     expect(parseStatedClockTimes("Sync noonish and 2")).toEqual({ kind: "none" })

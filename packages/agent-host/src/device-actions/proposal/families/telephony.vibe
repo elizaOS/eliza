@@ -4,7 +4,7 @@
 import { evaluateOwnerExclusiveDisclosure, OWNER_PRIVATE_DESTINATION_DISCLOSURE_BASIS, trustedDeliveryAudienceIsBoundToRuntime, type ActionParameterSchema, type Memory } from "@elizaos/core"
 import { plannerProfileOf } from "../../../conversation/planner-profile.vibe"
 import { availableNow, familyOf } from "../registry.vibe"
-import { completedActionRenderer } from "../turn.vibe"
+import { completedActionRenderer, ownerWords } from "../turn.vibe"
 import { completionOpen, retainedHint } from "../../../../gen/agent__deviceActions.effect.vibe"
 import { negotiatedHas, type Capability } from "../../../../gen/agent__deviceActions__capabilities.effect.vibe"
 import {
@@ -15,11 +15,12 @@ import { latestSenderGuidance, latestSenderReplyFor, opensConversation, readLate
 import { readReplyId, readReplyKey } from "../../read-completion.vibe"
 import { DeviceStoreUnavailable, openRequest } from "../../store.vibe"
 import { untrustedReturnGuidance, type DeviceProposalFamily, type DeviceTurn, type EarlierRequest, type Grounding, type NegotiatedDevice, type ProposalForm, type ProposalText } from "../family.vibe"
-import { withDialNumber, writesDialNumber } from "../telephony/dial-number.vibe"
+import { samePhoneNumber, withDialNumber, writesDialNumber, writtenPhoneNumbers } from "../telephony/dial-number.vibe"
 import { groundTelephonyTarget, swappedPhoneReferences, telephonyTargetRefusalReply } from "../telephony/grounding.vibe"
 import { writesContactName } from "../telephony/names.vibe"
 import { latestSenderOnly, phoneReadOutOfScope, phoneRecordRead, senderAddressRequest } from "../reads-first.vibe"
 import { emergencyServicesRequest } from "../telephony/request.vibe"
+import { spokenPhoneNumbers } from "../telephony/spoken-number.vibe"
 
 type Keypad = Extract<DeviceOperation, { type: "phone_keypad" }>
 type RecentTexts = Extract<DeviceOperation, { type: "messages_read_recent" }>
@@ -33,6 +34,11 @@ const telephonyTypes = [
 ] as const satisfies readonly DeviceOperationType[]
 
 const targetTypes: ReadonlySet<DeviceOperationType> = new Set(["phone_call", "phone_dial", "phone_keypad", "sms_compose", "sms_send", "contact_create", "contact_update"])
+const multiTurnTargetTypes: readonly DeviceOperationType[] = ["sms_send", "sms_compose", "phone_call", "phone_dial"]
+const multiTurnTargetSet: ReadonlySet<DeviceOperationType> = new Set(multiTurnTargetTypes)
+const earlierMessagesFetched = 12
+const earlierOwnerMessagesScanned = 3
+const earlierTargetsScanned = 5
 
 const phoneNumber: ActionParameterSchema = {
   type: "string",
@@ -421,10 +427,126 @@ export function opensNamedThread(input: unknown, query: string): boolean {
 
 const handedBack = new WeakSet<DeviceTurn>()
 
-function targetGrounding(operation: DeviceOperation, turn: DeviceTurn, asked: Asked): Grounding {
+function targetInBody(operation: DeviceOperation): boolean {
+  const body = operation.type === "sms_send" || operation.type === "sms_compose" ? operation.body?.trim() : undefined
+  if (body === undefined || body === "") return false
+  const bodyNumbers = [...writtenPhoneNumbers(body), ...spokenPhoneNumbers(body)]
+  if (operation.type === "sms_send") {
+    return operation.recipients.some((recipient) => bodyNumbers.some((inBody) => samePhoneNumber(inBody, recipient)))
+  }
+  if (operation.type === "sms_compose") {
+    const target = smsComposeTarget(operation)
+    return target.kind === "number"
+      ? bodyNumbers.some((inBody) => samePhoneNumber(inBody, target.number))
+      : writesContactName(body, target.query)
+  }
+  return false
+}
+
+function matchEarlierNumber(proposed: string, owned: readonly string[]): string | undefined {
+  const digits = proposed.replace("+", "")
+  return owned.find((number) => number.replace("+", "") === digits) ?? owned.find((number) => samePhoneNumber(number, proposed))
+}
+
+function matchEarlierContact(proposed: string, owned: readonly string[]): string | undefined {
+  const wanted = proposed.trim().toLowerCase()
+  return wanted === "" ? undefined : owned.find((name) => name.trim().toLowerCase() === wanted)
+}
+
+function groundFromEarlierRequests(operation: DeviceOperation, earlier: readonly EarlierRequest[]): DeviceOperation | undefined {
+  const earlierNumbers: string[] = []
+  const earlierContacts: string[] = []
+  for (const request of earlier) {
+    const prev = request.operation
+    if (prev.type === "phone_call" || prev.type === "phone_dial") {
+      if (prev.target.kind === "number") earlierNumbers.push(prev.target.number)
+      else earlierContacts.push(prev.target.query)
+    } else if (prev.type === "sms_compose") {
+      const target = smsComposeTarget(prev)
+      if (target.kind === "number") earlierNumbers.push(target.number)
+      else earlierContacts.push(target.query)
+    } else if (prev.type === "sms_send") {
+      earlierNumbers.push(...prev.recipients)
+    }
+  }
+  switch (operation.type) {
+    case "phone_call":
+    case "phone_dial": {
+      if (operation.target.kind === "number") {
+        const number = matchEarlierNumber(operation.target.number, earlierNumbers)
+        return number === undefined ? undefined : { ...operation, target: { kind: "number", number } }
+      }
+      const query = matchEarlierContact(operation.target.query, earlierContacts)
+      return query === undefined ? undefined : { ...operation, target: { kind: "contact", query } }
+    }
+    case "sms_compose": {
+      const target = smsComposeTarget(operation)
+      if (target.kind === "number") {
+        const number = matchEarlierNumber(target.number, earlierNumbers)
+        return number === undefined ? undefined : ("target" in operation ? { ...operation, target: { kind: "number", number } } : operation)
+      }
+      const query = matchEarlierContact(target.query, earlierContacts)
+      return query === undefined ? undefined : ("target" in operation ? { ...operation, target: { kind: "contact", query } } : operation)
+    }
+    case "sms_send": {
+      const recipients: string[] = []
+      for (const recipient of operation.recipients) {
+        const number = matchEarlierNumber(recipient, earlierNumbers)
+        if (number === undefined) return undefined
+        if (!recipients.includes(number)) recipients.push(number)
+      }
+      return recipients.length === 0 ? undefined : { ...operation, recipients }
+    }
+    default:
+      return undefined
+  }
+}
+
+effect function earlierTargetGrounding(operation: DeviceOperation, turn: DeviceTurn) {
+  if (!multiTurnTargetSet.has(operation.type) || targetInBody(operation)) return undefined
+  const { runtime, message, startedAt } = turn
+  const recent = try tryPromise({
+    try: () => runtime.getMemories({
+      tableName: "messages", roomId: message.roomId, agentId: runtime.agentId, end: startedAt, count: earlierMessagesFetched, orderBy: "createdAt", orderDirection: "desc",
+    }),
+    catch: (cause) => new DeviceStoreUnavailable({ step: "earlier owner messages", cause }),
+  })
+  const ownerMessages = recent
+    .filter((memory) =>
+      memory.id !== message.id &&
+      memory.roomId === message.roomId &&
+      memory.entityId === message.entityId &&
+      memory.entityId !== runtime.agentId &&
+      typeof memory.createdAt === "number" &&
+      memory.createdAt <= startedAt,
+    )
+    .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))
+    .slice(0, earlierOwnerMessagesScanned)
+  for (const memory of ownerMessages) {
+    const text = try Effect.try({
+      try: () => ownerWords(memory),
+      catch: (cause) => new DeviceStoreUnavailable({ step: "earlier owner message", cause }),
+    })
+    if (text.trim() === "") continue
+    const candidate = groundTelephonyTarget(operation, text, swappedPhoneReferences(turn.swapped, text), false)
+    if (candidate.kind === "grounded" && candidate.operation.type === operation.type) return candidate.operation
+  }
+  const earlier = try turn.earlier(multiTurnTargetTypes, earlierTargetsScanned)
+  return groundFromEarlierRequests(operation, earlier)
+}
+
+effect function targetGrounding(operation: DeviceOperation, turn: DeviceTurn, asked: Asked) {
   if (!targetTypes.has(operation.type)) return grounded(operation)
   const target = groundTelephonyTarget(operation, turn.ownerText, swappedPhoneReferences(turn.swapped, turn.ownerText), has(turn, "PhoneKeypadV1"))
   if (target.kind === "refused") {
+    if (target.verdict === "NumberNotWritten" || target.verdict === "ContactNotWritten") {
+      const fromEarlier = try earlierTargetGrounding(operation, turn)
+      if (fromEarlier !== undefined) {
+        return turn.admit(fromEarlier) === undefined
+          ? telephonyTargetRefusalReply({ kind: "refused", verdict: "RecipientForm", references: [] }, turn.ownerText, operation, false)
+          : ({ kind: "Grounded", operation: fromEarlier, grounding: "GroundedForReview" } as const)
+      }
+    }
     const handling = targetHandling(target.verdict, handedBack.has(turn))
     if (handling === "HandBackTarget") handedBack.add(turn)
     return telephonyTargetRefusalReply(target, turn.ownerText, operation, handling === "HandBackTarget")
@@ -594,7 +716,7 @@ export const telephonyFamily: DeviceProposalFamily = {
     if (deletesConversation(operation, turn.ownerText)) return refused(threadDeleteRefused)
     if (operation.type === "calls_read_recent") return asAsked(callsAsWritten(operation, turn.ownerText), "RecentCallsRead", true, { reviewRequested: asked.reviewRequested === true })
     const kind: RecipientKind = asked.recipientKind === undefined ? "KindUnstated" : kindOf[asked.recipientKind]
-    return textTarget(kind) === "DeliveredSenderAddress" && operation.type === "sms_compose" ? try senderText(operation, turn, asked) : targetGrounding(operation, turn, asked)
+    return textTarget(kind) === "DeliveredSenderAddress" && operation.type === "sms_compose" ? try senderText(operation, turn, asked) : try targetGrounding(operation, turn, asked)
   },
   prepare: prepared,
   proposedText: (operation, { direct, ownerText }) => !direct ? undefined
