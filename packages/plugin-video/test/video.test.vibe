@@ -189,6 +189,7 @@ describe("Read metadata and captions from a video (spec/video/index.md, \"Story:
     assert.strictEqual(normalizeCaptionText(vtt), "Hello & welcome 42 Turn left --> then right")
     assert.strictEqual(normalizeCaptionText(vtt.split("\n").join("\r")), "Hello & welcome 42 Turn left --> then right")
     assert.strictEqual(normalizeCaptionText(srt), "First line 42")
+    assert.strictEqual(normalizeCaptionText("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello <00:01.500>world"), "Hello world")
     assert.strictEqual(normalizeCaptionText("WEBVTT\nKind: captions\nLanguage: en\n"), "")
   })
 
