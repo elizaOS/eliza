@@ -668,7 +668,7 @@ export function sqlMemoryIds(values: readonly unknown[]): string[] | undefined {
   return unique
 }
 
-export function sqlMemoryText(text: unknown): boolean {
+export function sqlMemoryContentText(text: unknown): boolean {
   return text === undefined || (typeof text === "string" && (text.trim() === "" || sqlMemoryValue(text) !== undefined))
 }
 export function sqlMemoryRow(memory: {
@@ -684,7 +684,7 @@ export function sqlMemoryRow(memory: {
     && (memory.createdAt === undefined || (typeof memory.createdAt === "number" && Number.isFinite(memory.createdAt) && memory.createdAt >= 0))
     && (memory.unique === undefined || typeof memory.unique === "boolean")
     && (unique === undefined || typeof unique === "boolean")
-    && sqlMemoryText(memory.content?.text)
+    && sqlMemoryContentText(memory.content?.text)
     && (memory.embedding === undefined || (memory.embedding.length > 0
       && memory.embedding.every((entry) => typeof entry === "number" && Number.isFinite(entry))))
 }
