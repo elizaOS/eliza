@@ -73,7 +73,7 @@ public final class MailHistoryReconciliation {
   // the notice lifetime has timed out; the cursor already passed its message, so retiring it cannot repost.
   if(token==null){JSONObject tap=s.optJSONObject("tap");for(String key:keys(notices)){
    JSONObject notice=notices.getJSONObject(key);String phase=notice.getString("phase");
-   if(tap!=null&&key.equals(tap.optString("key"))||!notice.has("historyId")||new BigInteger(revision(notice.getString("historyId"))).compareTo(floor)>0)continue;
+   if(tap!=null&&key.equals(tap.optString("key"))||notice.isNull("historyId")||new BigInteger(revision(notice.getString("historyId"))).compareTo(floor)>0)continue;
    boolean terminal=Set.of("opened","withdrawn","denied").contains(phase);
    boolean expired=Set.of("posted","uncertain","dispatching").contains(phase)&&now-notice.getLong("createdAt")>=LIFETIME_MS&&!poster.active(key);
    if(terminal||expired){poster.cancel(key);notices.remove(key);}
@@ -124,7 +124,8 @@ public final class MailHistoryReconciliation {
    guard.check();try{poster.post(key,count);n.put("phase",poster.active(key)?"posted":"uncertain");}catch(SecurityException denied){n.put("phase","denied");}save(s);return;
   }
  }
- private static boolean older(JSONObject a,JSONObject b){int c=Long.compare(a.optLong("createdAt"),b.optLong("createdAt"));return c!=0?c<0:new BigInteger(a.optString("historyId","0")).compareTo(new BigInteger(b.optString("historyId","0")))<0;}
+ private static String historyOf(JSONObject row){return row.isNull("historyId")?"0":row.optString("historyId","0");}
+ private static boolean older(JSONObject a,JSONObject b){int c=Long.compare(a.optLong("createdAt"),b.optLong("createdAt"));return c!=0?c<0:new BigInteger(historyOf(a)).compareTo(new BigInteger(historyOf(b)))<0;}
  public boolean hasPending()throws Exception{JSONObject notices=state().getJSONObject("notices");for(String key:keys(notices))if("pending".equals(notices.getJSONObject(key).getString("phase")))return true;return false;}
  public void failure(String status)throws Exception{if(!Set.of("unsupported","retrying","grant-unavailable","capacity-reached").contains(status))throw new IllegalArgumentException();JSONObject s=state();s.put("status",status).put("lastAttemptAt",System.currentTimeMillis());save(s);}
  /**
