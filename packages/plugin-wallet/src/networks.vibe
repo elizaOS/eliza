@@ -88,8 +88,10 @@ export function networkPlan(setting: Setting, family: WalletFamily): NetworkPlan
   const evm = family === "EvmWallet"
   const prefix = evm ? "WALLET_EVM" : "WALLET_SOLANA"
   const rpc = setting(`${prefix}_RPC_URL`)
-  const chainId = setting(`${prefix}_CHAIN_ID`)
-  if (rpc === "" || chainId === "") return undefined
+  const rawChainId = setting(`${prefix}_CHAIN_ID`)
+  if (rpc === "" || rawChainId === "") return undefined
+  // A decimal EVM chain id names the same chain however many leading zeros it is written with.
+  const chainId = evm && /^[0-9]+$/.test(rawChainId) ? rawChainId.replace(/^0+(?=\d)/, "") : rawChainId
   const feeCap = setting(`${prefix}_MAX_FEE_ATOMIC`)
   return {
     family,
