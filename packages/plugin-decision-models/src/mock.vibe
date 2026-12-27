@@ -281,7 +281,7 @@ export function decisionAnswerExactId(value: unknown): string | undefined {
 }
 
 export function decisionAnswerTemperature(value: unknown): number {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0.5
+  return typeof value === "number" && Number.isFinite(value) && value > 0 && value <= 2 ? value : 0.5
 }
 export function decisionAnswerProbabilities(value: unknown): boolean {
   if (value === undefined) return true

@@ -27,7 +27,9 @@ it("blank-rendering text reads as unset", () => {
 it("answer no mock decision by a blank-rendering choice or score", () => {
   assert.strictEqual(decisionAnswerTemperature(0.7), 0.7)
   assert.strictEqual(decisionAnswerTemperature(Number.NaN), 0.5)
-  assert.strictEqual(decisionAnswerTemperature(0), 0)
+  assert.strictEqual(decisionAnswerTemperature(0), 0.5)
+  assert.strictEqual(decisionAnswerTemperature(2), 2)
+  assert.strictEqual(decisionAnswerTemperature(1e308), 0.5)
   assert.strictEqual(decisionAnswerCustom({ type: "choice", choice: "yes", probabilities: { yes: 0.8, no: 0.2 } }), true)
   assert.strictEqual(decisionAnswerCustom({ type: "choice", choice: "\u200b", probabilities: { yes: 1 } }), false)
   assert.strictEqual(decisionAnswerCustom({ type: "choice", choice: " yes ", probabilities: { yes: 1 } }), false)
