@@ -1,0 +1,13 @@
+// spec/telegram/agent.md, "Only the owner's approval of the revision shown sends, and it sends exactly the proposed text to the proposed chat"
+import { assert, it } from "@effect/vitest"
+import { AccountEventWire } from "../src/wire.schema.vibe"
+
+it("no Telegram proposal is shown both pending and decided", () => {
+  const decode = Schema.decodeUnknownOption(AccountEventWire)
+  const pending = { id: 7, chat: "user:2001", title: "Bo Chen", text: "On my way", revision: 1 }
+  assert.isTrue(Option.isNone(decode({ kind: "proposal", pending, decided: { id: 7, told: "Delivered" } })))
+  assert.isTrue(Option.isSome(decode({ kind: "proposal", pending, decided: { id: 8, told: "Delivered" } })))
+  assert.isTrue(Option.isSome(decode({ kind: "proposal", pending })))
+  assert.isTrue(Option.isSome(decode({ kind: "proposal", decided: { id: 7, told: "NotDelivered" } })))
+  assert.isTrue(Option.isSome(decode({ kind: "chats" })))
+})
