@@ -87,8 +87,8 @@ export function buildDeepLink(args: {
 
   if (source === "whatsapp") {
     const jid = str(room.jid)
-    if (jid?.includes("@") && !/^[0-9]+@s\.whatsapp\.net$/i.test(jid)) return null
-    const jidPhone = jid?.includes("@") ? jid.slice(0, jid.indexOf("@")) : jid
+    if (jid?.includes("@") && !/^[0-9]+(?::[0-9]+)?@s\.whatsapp\.net$/i.test(jid)) return null
+    const jidPhone = jid?.includes("@") ? jid.slice(0, jid.indexOf("@")).split(":")[0] : jid
     const raw = str(room.phoneNumber) ?? jidPhone
     if (!raw) return null
     const digits = raw.replace(/\D/g, "")
