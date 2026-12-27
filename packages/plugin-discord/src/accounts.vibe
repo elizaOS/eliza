@@ -253,13 +253,13 @@ export function getDiscordSettings(
     ...(allowedChannelIds ? { allowedChannelIds } : {}),
     ...(listenChannelIds ? { listenChannelIds } : {}),
     ...(guildIds ? { guildIds } : {}),
-    shouldIgnoreBotMessages: multi.shouldIgnoreBotMessages === undefined
+    shouldIgnoreBotMessages: multi.shouldIgnoreBotMessages == null
       ? parseBoolSetting(runtime.getSetting("DISCORD_SHOULD_IGNORE_BOT_MESSAGES"), true)
       : parseBoolSetting(multi.shouldIgnoreBotMessages, true),
-    shouldIgnoreDirectMessages: multi.shouldIgnoreDirectMessages === undefined
+    shouldIgnoreDirectMessages: multi.shouldIgnoreDirectMessages == null
       ? parseBoolSetting(runtime.getSetting("DISCORD_SHOULD_IGNORE_DIRECT_MESSAGES"), false)
       : parseBoolSetting(multi.shouldIgnoreDirectMessages, false),
-    shouldRespondOnlyToMentions: multi.shouldRespondOnlyToMentions === undefined
+    shouldRespondOnlyToMentions: multi.shouldRespondOnlyToMentions == null
       ? parseBoolSetting(
           runtime.getSetting("DISCORD_SHOULD_RESPOND_ONLY_TO_MENTIONS") ?? runtime.getSetting("DISCORD_REQUIRE_MENTION"),
           true,
@@ -268,7 +268,7 @@ export function getDiscordSettings(
     dmPolicy: resolveDiscordDmPolicy(multi.dm?.policy ?? runtime.getSetting("DISCORD_DM_POLICY")),
     groupPolicy: resolveDiscordGroupPolicy(multi.groupPolicy ?? runtime.getSetting("DISCORD_GROUP_POLICY")),
     dmAllowFrom: dmAllowRaw,
-    allowAutoThreads: multi.allowAutoThreads === undefined
+    allowAutoThreads: multi.allowAutoThreads == null
       ? parseBoolSetting(runtime.getSetting("DISCORD_ALLOW_AUTO_THREADS"), false)
       : parseBoolSetting(multi.allowAutoThreads, false),
     textChunkLimit: parseIntSetting(multi.textChunkLimit, DISCORD_DEFAULTS.TEXT_CHUNK_LIMIT, 200, 2000),

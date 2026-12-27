@@ -493,6 +493,15 @@ describe("Route Discord messages and commands through the account that received 
       })
     })
     const account = resolveDiscordAccount(runtime)
+    // An explicit null is unset, as before: the environment setting applies.
+    const nullRuntime = try makeRuntime({
+      DISCORD_SHOULD_IGNORE_BOT_MESSAGES: "false",
+      DISCORD_ALLOW_AUTO_THREADS: "true",
+    })
+    const nullSettings = getDiscordSettings(nullRuntime, {
+      shouldIgnoreBotMessages: null,
+      allowAutoThreads: null,
+    } as never)
     try Effect.try(() => {
       assert.strictEqual(settings.shouldIgnoreBotMessages, false)
       assert.strictEqual(settings.shouldIgnoreDirectMessages, false)
@@ -501,6 +510,8 @@ describe("Route Discord messages and commands through the account that received 
       assert.strictEqual(enabledSettings.shouldRespondOnlyToMentions, true)
       assert.strictEqual(enabledSettings.allowAutoThreads, true)
       assert.strictEqual(account.enabled, false)
+      assert.strictEqual(nullSettings.shouldIgnoreBotMessages, false)
+      assert.strictEqual(nullSettings.allowAutoThreads, true)
     })
   })
 
