@@ -1,0 +1,27 @@
+{
+  "name": "@tandabill/plugin-tandahbs-trust-guard",
+  "version": "3.6.1",
+  "type": "module",
+  "description": "TandaHBS Trust Guard v3.6.1 eliza plugin: 12 zero-key MCP tools, CTSLP_300S_SESSION_LEASE, T15_95_5_GENERATIONAL proof-of-trust engine.",
+  "main": "src/index.mjs",
+  "exports": {
+    "./package.json": "./package.json",
+    ".": "./src/index.mjs"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "test": "node --test test/plugin.test.mjs"
+  },
+  "license": "MIT",
+  "keywords": [
+    "tandahbs",
+    "trust-guard",
+    "eliza-plugin",
+    "mcp",
+    "eip155"
+  ],
+  "sideEffects": false,
+  "dependencies": {}
+}
