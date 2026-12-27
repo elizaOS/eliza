@@ -32,7 +32,7 @@ it("store no SQL cache by a blank-rendering key or entry", () => {
   assert.deepStrictEqual(sqlCacheKeys(["a", "a", "b"]), ["a", "b"])
   assert.strictEqual(sqlCacheKeys(["a", "\u200b"]), undefined)
   assert.strictEqual(sqlCacheEntries([{ key: "a" }, { key: "b" }]), true)
-  assert.strictEqual(sqlCacheEntries([{ key: "a" }, { key: "a" }]), true)
+  assert.strictEqual(sqlCacheEntries([{ key: "a" }, { key: "a" }]), false)
   assert.strictEqual(sqlCacheValue(" owner "), "owner")
   // A blank edge is never stripped into a colliding key: sqlCacheText is
   // only the visibility helper, while sqlCacheId/sqlCacheKey require the
