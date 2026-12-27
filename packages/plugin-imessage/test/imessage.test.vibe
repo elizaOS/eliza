@@ -694,6 +694,16 @@ async function runDeliverySecurityJourney(): Promise<void> {
     assert.strictEqual(messagePreview("😀".repeat(100)), `${"😀".repeat(79)}…`)
     // A first cluster larger than the whole budget is dropped whole, not split.
     assert.strictEqual(messagePreview(`a${"\u0301".repeat(159)}tail`), "…")
+    // Trailing whitespace inside a cluster is not trimmed out of it:
+    // "\u0600 " stays whole instead of leaving a bare "\u0600".
+    assert.strictEqual(
+      messagePreview(`${"A".repeat(157)}\u0600  trailing`),
+      `${"A".repeat(157)}\u0600 …`,
+    )
+    assert.strictEqual(
+      messagePreview(`${"a".repeat(155)}     ${"b".repeat(20)}`),
+      `${"a".repeat(155)}…`,
+    )
     assert.strictEqual(formatPhoneNumber("07123456789"), "07123456789")
     assert.strictEqual(formatPhoneNumber("1 (555) 123-4567"), "+15551234567")
     assert.isTrue(isPhoneNumber("+1 (555) 123-4567"))
