@@ -1,0 +1,23 @@
+// spec/agentOrchestrator/index.md, "Story: Run coding agents through an ACP adapter"
+import { assert, describe, it } from "@effect/vitest"
+import { splitAdapterCommand } from "../src/adapters.vibe"
+
+describe("splitAdapterCommand keeps a quoted executable path in one token", () => {
+  it("parses a quoted path with flags", () => {
+    assert.deepStrictEqual(splitAdapterCommand('"/opt/My Agents/claude-acp" --flag'), ["/opt/My Agents/claude-acp", "--flag"])
+  })
+
+  it("parses quoted arguments and single quotes", () => {
+    assert.deepStrictEqual(splitAdapterCommand("claude-acp --title 'My Agent'"), ["claude-acp", "--title", "My Agent"])
+  })
+
+  it("keeps unquoted commands and Windows backslashes unchanged", () => {
+    assert.deepStrictEqual(splitAdapterCommand("claude-agent-acp"), ["claude-agent-acp"])
+    assert.deepStrictEqual(splitAdapterCommand('"C:\\Program Files\\Agents\\claude-acp.exe" --flag'), ["C:\\Program Files\\Agents\\claude-acp.exe", "--flag"])
+    assert.deepStrictEqual(splitAdapterCommand("C:\\Agents\\claude-acp.exe"), ["C:\\Agents\\claude-acp.exe"])
+  })
+
+  it("collapses repeated whitespace and ignores surrounding blanks", () => {
+    assert.deepStrictEqual(splitAdapterCommand("  claude-acp   --flag  "), ["claude-acp", "--flag"])
+  })
+})
