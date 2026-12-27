@@ -1,0 +1,11 @@
+// spec/video/index.md, "Story: Read metadata and captions from a video"
+import { assert, describe, it } from "@effect/vitest"
+import { normalizeCaptionText } from "../src/index.vibe"
+
+describe("normalizeCaptionText drops inline WebVTT timestamps in both forms", () => {
+  it("removes the minute-form inline timestamp as well as the hour form", () => {
+    assert.strictEqual(normalizeCaptionText("WEBVTT\n\n00:01.000 --> 00:03.000\nHello <00:01.500>world"), "Hello world")
+    assert.strictEqual(normalizeCaptionText("WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nHello <00:00:01.500>world"), "Hello world")
+    assert.strictEqual(normalizeCaptionText("WEBVTT\n\n00:01.000 --> 00:03.000\nHello <00:01.500>big <00:02.500>world"), "Hello big world")
+  })
+})
