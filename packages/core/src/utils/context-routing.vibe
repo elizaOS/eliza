@@ -20,7 +20,27 @@ export interface ContextRoutingDecision {
 function normalizeContext(value: unknown): AgentContext | undefined {
   if (typeof value !== "string") return undefined
   const trimmed = value.trim().toLowerCase()
-  return trimmed ? (trimmed as AgentContext) : undefined
+  if (!trimmed) return undefined
+  // Canonical ids spell word breaks with underscores (social_posting); keep
+  // the page-scoped "page-" prefix because isPageScopedRoutingContext reads it.
+  if (trimmed === "page") return "page" as AgentContext
+  if (trimmed.startsWith("page-")) {
+    const rest = trimmed.slice(5).replace(/[\s-]+/g, "_")
+    return (rest ? `page-${rest}` : "page") as AgentContext
+  }
+  return trimmed.replace(/[\s-]+/g, "_") as AgentContext
+}
+
+function dedupeContexts(values: readonly string[]): AgentContext[] {
+  const seen = new Set<string>()
+  const result: AgentContext[] = []
+  for (const value of values) {
+    const context = normalizeContext(value)
+    if (!context || seen.has(context)) continue
+    seen.add(context)
+    result.push(context)
+  }
+  return result
 }
 
 function dedupeStringValues(values: string[]): string[] {
@@ -59,9 +79,7 @@ function parseDelimitedList(value: unknown): string[] {
 }
 
 export function parseContextList(value: unknown): AgentContext[] {
-  return parseDelimitedList(value)
-    .map((context) => normalizeContext(context))
-    .filter((context): context is AgentContext => Boolean(context))
+  return dedupeContexts(parseDelimitedList(value))
 }
 
 export function isPageScopedRoutingContext(context: unknown): boolean {
@@ -73,11 +91,9 @@ export function isPageScopedRoutingContext(context: unknown): boolean {
 function normalizeRoutingContexts(
   contexts: readonly unknown[] | undefined,
 ): AgentContext[] {
-  return dedupeStringValues(
+  return dedupeContexts(
     (contexts ?? []).flatMap((context) => typeof context === "string" ? context.split(LIST_SPLIT_RE) : []),
   )
-    .map((context) => normalizeContext(context))
-    .filter((context): context is AgentContext => Boolean(context))
 }
 
 export function getExplicitRoutingContexts(
@@ -167,11 +183,11 @@ export function mergeContextRouting(
   ) {
     losingPrimaries.push(stateRouting.primaryContext)
   }
-  const mergedSecondary = dedupeStringValues([
+  const mergedSecondary = dedupeContexts([
     ...(stateRouting.secondaryContexts || []),
     ...(messageRouting.secondaryContexts || []),
     ...losingPrimaries,
-  ]) as AgentContext[]
+  ])
 
   if (primaryContext && !mergedSecondary.includes(primaryContext)) {
     mergedSecondary.unshift(primaryContext)
@@ -223,10 +239,10 @@ export function withActiveRoutingContexts<T extends State | null | undefined>(
     return state
   }
   const primaryContext = routing.primaryContext ?? wanted[0]
-  const secondaryContexts = dedupeStringValues([
+  const secondaryContexts = dedupeContexts([
     ...(routing.secondaryContexts ?? []),
     ...wanted,
-  ]).filter((context) => context !== primaryContext) as AgentContext[]
+  ]).filter((context) => context !== primaryContext)
   return {
     ...state,
     values: {
