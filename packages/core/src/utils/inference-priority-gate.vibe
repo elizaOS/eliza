@@ -1,6 +1,6 @@
 // spec/core/inferenceGate.md, "Story: Prioritize interactive inference without changing requests"; spec/core/inferenceGate.md, "Native inference starts only for lane owners"; spec/core/inferenceGate.md, "Handoff prunes the examined background prefix only"; spec/core/inferenceGate.md, "Queued timeout and signal callbacks release only their own attachment"
 import type { LocalInferencePriority } from "../types/model.vibe"
-import { asLegacy, foreign, runDetached } from "../edge.vibe"
+import { toError, foreign, runDetached } from "../edge.vibe"
 import { unrefSleep, whenAborted } from "./retry.vibe"
 
 export class InferenceBackgroundWaitTimeoutError extends Data.TaggedError("InferenceBackgroundWaitTimeoutError")<{
@@ -169,7 +169,7 @@ export class InferencePriorityGate {
   }
 
   async runExclusive<T>(opts: RunExclusiveOptions, fn: () => Promise<T>): Promise<T> {
-    return runDetached(asLegacy(Error, runExclusive(this.lane, opts, fn), InferenceBackgroundWaitTimeoutError))
+    return runDetached(toError(Error, runExclusive(this.lane, opts, fn), InferenceBackgroundWaitTimeoutError))
   }
 }
 

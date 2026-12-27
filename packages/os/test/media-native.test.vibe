@@ -60,7 +60,7 @@ it.effect('Owned media keeps host placement, bounded filter math and exact readb
   try checked("OwnedMediaTest")
 }, 180_000)
 
-it.effect('A recording is saved only on a committed receipt, and its owner fences, trash window and legacy migration hold (spec/os/android/camera.md, "A recording is confirmed only by a complete bridge receipt that the host read back")', effect () => {
+it.effect('A recording is saved only on a committed receipt, and its owner fences, trash window and recording import hold (spec/os/android/camera.md, "A recording is confirmed only by a complete bridge receipt that the host read back")', effect () => {
   try checked("RecordingStoreTest")
 }, 180_000)
 

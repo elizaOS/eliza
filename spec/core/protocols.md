@@ -1,6 +1,6 @@
 # Protocol value contracts
 
-The renderer-safe `protocol`, `schema-types`, `permissions`, `task-events`, `task-widgets`, `speech` and `view-interaction` leaves expose DTOs and pure functions whose declarations are pinned in [the public surface](./baseline/core-public-surface.json). Connector accounts are [account lifecycle and storage](./connectorStorage.md), the capability catalog is [capability routing](./capabilityRouting.md) and the device bridge is [device bridge](./deviceBridge.md). Hosts own HTTP server registration and platform configuration. Effect failures keep their typed tags and causes at the public Promise boundary. The binary helpers in `utils/buffer.ts` accept Buffer and Uint8Array values and keep the platform's storage contract: a Buffer slice shares the source's storage, a Uint8Array slice is a copy, hex decoding strips non-hex separators, and UTF-8, base64, zero-filled allocation and cryptographic random bytes keep the source behavior.
+The renderer-safe `protocol`, `schema-types`, `permissions`, `task-events`, `task-widgets`, `speech` and `view-interaction` leaves expose DTOs and pure functions through `@elizaos/core`. Connector accounts are [account lifecycle and storage](./connectorStorage.md), the capability catalog is [capability routing](./capabilityRouting.md) and the device bridge is [device bridge](./deviceBridge.md). Hosts own HTTP server registration and platform configuration. Effect failures keep their typed tags and causes at the public Promise boundary. The binary helpers in `utils/buffer.ts` accept Buffer and Uint8Array values and keep the platform's storage contract: a Buffer slice shares the source's storage, a Uint8Array slice is a copy, hex decoding strips non-hex separators, and UTF-8, base64, zero-filled allocation and cryptographic random bytes keep the source behavior.
 
 ## Story: Share canonical values across hosts and plugins
 
@@ -142,7 +142,7 @@ the parts already trimmed, with a missing part as empty; trimming and the
 FNV-1a `hashStringToUint32` and `stableStringify` (object keys sorted by
 UTF-16 code units at every depth, arrays in order, dates through their
 `toJSON`) require host conformance against the
-[pinned helper](https://github.com/elizaOS/eliza/blob/72fed7e4069ecd35d61d886ab6eec5c02c137517/packages/core/src/utils/deterministic.ts#L5-L128).
+`packages/core/src/utils/deterministic.vibe`.
 
 ```quint
 type ShuffleScan = { slotIndex: int, swapped: List[str] }
@@ -218,7 +218,7 @@ Han in U+4E00–U+9FFF, the exact tokens from
 `trimmed.toLowerCase().match(/[\p{L}'-]+/gu)`, and whether either source
 diacritic expression matched the trimmed text. Missing or empty text has no
 tokens or marks. Tokenization, casing, trimming, and character classification
-require host conformance against the [pinned helper](https://github.com/elizaOS/eliza/blob/72fed7e4069ecd35d61d886ab6eec5c02c137517/packages/core/src/runtime/locale-detection.ts#L23-L169).
+follow `packages/core/src/runtime/locale-detection.vibe`.
 
 Kana wins before Han. Without either script, every matching word occurrence
 adds one point to that language and its diacritic flag adds one point.
@@ -331,7 +331,7 @@ and supplies the resulting UTF-16 code units, including lone surrogates.
 Original terms also retain their exact UTF-16 units. Document entries arrive
 in `/\n+/` split order with their original spelling trimmed. Normalization,
 splitting, trimming, and UTF-16 conversion require conformance against the
-[pinned helper](https://github.com/elizaOS/eliza/blob/72fed7e4069ecd35d61d886ab6eec5c02c137517/packages/core/src/i18n/keyword-matching.ts#L34-L261).
+`packages/core/src/i18n/keyword-matching.vibe`.
 The rules below cover built-in prepared entries. Caller-authored public
 `PreparedKeywordTerm.matches` callbacks retain their own invocation, result,
 and failure contract.

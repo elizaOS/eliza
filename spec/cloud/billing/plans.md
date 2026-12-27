@@ -1,11 +1,8 @@
 # Plan catalog
 
 The plans the cloud sells, what each includes and the request rates each
-allows. The catalog (`v1`) is fixed in code: an operator changes it only with
-a release. Sources are develop
-`packages/cloud/shared/src/lib/services/subscription-catalog.ts` (plans,
-prices, allowances), `org-rate-limits.ts` (rates per class) and
-`lib/voice-session/config.ts` (the realtime speech day). Downstream readers
+allows. The catalog is fixed in code: an operator changes it only with
+a release. Downstream readers
 are the products' plan screens, which list the paid plans by price and choose
 an upgrade or a downgrade by order. `spec/cloud/deployment.md` checks at
 start-up that the payment provider sells each paid plan at these terms;
@@ -154,6 +151,12 @@ simultaneous sessions. Read-only Workers check the recorded day once per window
 and count usage after the window ends. Concurrent windows can see the same
 remaining minutes. A Worker that terminates before recording a window can leave
 it uncounted.
+
+The day counts the time a session is live, not the length of its audio. The
+first window of a session can also carry up to 20 s its device recorded while
+connecting. That audio is held and charged with the window but uses none of
+the 120 minutes, because the person was not yet connected. A day of 120
+one-minute sessions can therefore carry up to 160 minutes of audio.
 
 An active direct complimentary compute grant exempts its account from the cap.
 Recorded complimentary windows count toward the same day if the grant is

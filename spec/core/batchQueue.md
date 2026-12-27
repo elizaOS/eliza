@@ -1,6 +1,6 @@
 # Scheduled batch queue
 
-Priority admission, per-item retry and scheduled draining share one queue owner. A batched provider success is never replayed when a sibling fails. Source [batch-queue.ts](https://github.com/elizaOS/eliza/blob/72fed7e4069ecd35d61d886ab6eec5c02c137517/packages/core/src/utils/batch-queue.ts).
+Priority admission, per-item retry and scheduled draining share one queue owner. A batched provider success is never replayed when a sibling fails. Source: `packages/core/src/utils/batch-queue.vibe`.
 
 ## Story: Schedule one drain at a time
 

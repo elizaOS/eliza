@@ -64,11 +64,11 @@ public final class OwnedCaptures {
     return new Result(true, id, null);
   }
 
-  /** The capture of one operation, in the current capture folder or an earlier one of this host. */
+  /** The capture of one operation, in the primary or additional capture folders of this host. */
   private Cursor lookup(String operation) throws IOException {
     java.util.List<String> paths = new java.util.ArrayList<>();
     paths.add(config.captureRelativePath);
-    paths.addAll(config.legacyCaptureRelativePaths);
+    paths.addAll(config.additionalCaptureRelativePaths);
     java.util.List<String> args = new java.util.ArrayList<>();
     args.add(owner);
     args.add(config.captureName(operation));

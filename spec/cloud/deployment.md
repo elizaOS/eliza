@@ -5,11 +5,8 @@ staging environments, the callers each one answers, the capabilities it
 enables, the sign-in methods it offers and the public documents it serves.
 One instance serves the one environment it was started with, and it starts
 only when the profile, the database and the payment provider's catalog all
-agree with it. Sources are develop `packages/cloud/deploy/src`,
-`shared/src/lib/services/subscription-catalog.ts` (`verifyPlan`),
-`shared/src/lib/cors/` and `api/src/public/service/route.ts`; downstream
-readers are the products' deployment scripts, readiness checks and the
-service-information parser.
+agree with it. Downstream readers are the products' deployment scripts,
+readiness checks and the service-information parser.
 
 This library has no state. The profile's Effect Schema
 (`src/profile/profile.schema.ts`) owns every string format (an origin is
@@ -242,7 +239,9 @@ capability refusal. An enabled transcription route refuses unadvertised file
 formats before contacting the supplier. The document also gives the maximum
 upload body in bytes. An existing session can still be
 revoked. A public release requires supplier cost limits for every operation
-and format it advertises.
+and format it advertises. Its limit for a live window covers the
+[largest window](./services/speechSession.md) at the configured speech rates, so
+no window can cost more than the capacity reserved for it.
 
 ```quint
 type SpeechDelivery = SpokenReply | LiveConversation | RecordedFile({ format: str })
@@ -373,9 +372,9 @@ both directions before starting either provider. Clef records each provider
 attempt before calling the model. These rules apply to account-funded and
 sponsored work.
 
-An Alpha release can use `readOnlyCloudWorker` when it pins that Worker and
-supplies its cache bindings. Grace uses `cachedGraceReadOnlyCloudWorker`
-to include its Google mount. Those Workers dispatch after one read-only
+A deployment can use `readOnlyCloudWorker` when it pins that Worker and
+supplies its cache bindings, or `cachedGoogleMountReadOnlyWorker`
+to include the Google mount. Those Workers dispatch after one read-only
 cache decision and schedule validation and usage recording outside the
 response path. Concurrent paid requests can spend against the same
 observation and a terminated Worker can lose a receipt. Chat, model
@@ -388,7 +387,7 @@ the cache fills. A missing cache binding refuses the request. The remaining
 routes use one database connection held until the answer’s body ends. It never migrates and never seeds:
 `elizaos-cloud migrate` and `elizaos-cloud client apply` (`operator`) prepare
 the database first. Its bindings `PUBLIC_API_ORIGIN`, `WEB_ORIGIN` and
-`CLOUD_IDENTITY_DIGEST`, which its Worker-only routes read, repeat the profile's API origin, web origin and database
+`CLOUD_IDENTITY_DIGEST`, which its direct Worker routes read, repeat the profile's API origin, web origin and database
 digest, and its `NATIVE_CLIENT_REGISTRY` binding, when set, repeats the
 database's registrations. Its return pages are the package's built pages
 (`dist/pages`, with their compiled stylesheet) bound as the Worker's static
@@ -448,7 +447,7 @@ pure def lawAWorkerNeverOpensTheOtherEnvironmentsDatabase(p: Profile, environmen
   workerStart(p, environment, read, bindingsAgree, catalog) == WorkerServes implies read != ReadDigest({ digest: rowOf(p, otherEnvironment(environment)).databaseDigest })
 ```
 
-### A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths
+### A Worker routes the declared Google mount, then the server table, then direct Worker paths
 
 The table is every route `serve` mounts. The relay socket
 (`services/speechRelay`) runs the same route on the server half of a Worker
@@ -458,7 +457,7 @@ enter the speech WebSocket route. Ordinary GET routes also accept HEAD.
 Other methods on the speech socket path receive the usual HTTP refusal or
 CORS preflight response before the Worker connects to the database or claims
 a speech session. The provider's realtime sockets are dialed by fetch
-upgrade, the Worker's way to send handshake headers. The Worker-only routes
+upgrade, the Worker's way to send handshake headers. The direct Worker routes
 are the device enrollment
 under `/api/auth/` with the native Google challenge, password backup,
 bounded decisions, the device's calendar reminders and selected Google
@@ -466,12 +465,12 @@ attachments, a product's own `/api/product/` routes and `/health`. A path in
 neither is answered by the table's return page fallback, or `404 not_found`.
 CORS and refusals are the table's for its routes.
 
-The Grace Worker explicitly mounts its existing Google connector on the exact
-methods and paths used by the Grace web app and its enrolled tablets. This
+The Google-mounted Worker explicitly mounts the Google connector on the exact
+methods and paths used by the web app and its enrolled tablets. This
 mount uses the established Google callback and saved grants, including
 read-only Calendar access and owned-event writes. Requests to the mount are
 admitted only on the API origin with managed Google enabled. Browser
-requests require a live session from the Grace web origin. The registered
+requests require a live session from the configured web origin. The registered
 GET callback may arrive without an Origin and still requires that session
 and the matching OAuth flow. Enrolled tablets use a live mail lease for
 managed reads and a recorded device credential for the new-mail hint, both
@@ -483,8 +482,9 @@ write lock, and only from the same admitted credential if it remains active
 for the configured client. The write is allowed only if that owner is still
 the original account, and it changes only that owner's connection, never
 another account's. A native connection follows the selected-permission rule
-in [Google sign-in](identity/federatedSignIn.md).
-Other Workers and other paths use the server table and Worker-only routes
+in [Google sign-in](identity/federatedSignIn.md), which also says when it
+links the owner's first Google identity.
+Other Workers and other paths use the server table and direct Worker routes
 in their usual order.
 
 ```quint
@@ -498,38 +498,38 @@ pure def lawOnlyGetMatchesAWebSocketRoute(declared: str, received: str): bool =
 pure def lawHeadCanMatchAnOrdinaryGet(declared: str): bool =
   routeMethodMatches(declared, "HEAD", false) iff (declared == "GET" or declared == "HEAD")
 
-type WorkerAnswer = FromGraceGoogle | FromServerTable | FromWorkerOnly | FromServerFallback
-pure def workerAnswer(inTable: bool, workerOnly: bool, graceGoogle: bool): WorkerAnswer =
-  if (graceGoogle) FromGraceGoogle else if (inTable) FromServerTable else if (workerOnly) FromWorkerOnly else FromServerFallback
+type WorkerAnswer = FromGoogleMount | FromServerTable | FromDirectRoute | FromServerFallback
+pure def workerAnswer(inTable: bool, directRoute: bool, googleMount: bool): WorkerAnswer =
+  if (googleMount) FromGoogleMount else if (inTable) FromServerTable else if (directRoute) FromDirectRoute else FromServerFallback
 pure val inTableValues = Set(true, false)
-pure val workerOnlyValues = Set(true, false)
-pure val graceGoogleValues = Set(true, false)
-pure def lawATableRouteIsNeverShadowedOutsideTheGraceGoogleMount(inTable: bool, workerOnly: bool, graceGoogle: bool): bool =
-  inTable and not(graceGoogle) implies workerAnswer(inTable, workerOnly, graceGoogle) == FromServerTable
-pure def lawAWorkerOnlyRouteNeverReplacesTheTable(inTable: bool, workerOnly: bool, graceGoogle: bool): bool =
-  workerAnswer(inTable, workerOnly, graceGoogle) == FromWorkerOnly implies (workerOnly and not(inTable))
-pure def lawTheGraceGoogleMountOnlyAndAlwaysAnswersItsRoutes(inTable: bool, workerOnly: bool, graceGoogle: bool): bool =
-  (workerAnswer(inTable, workerOnly, graceGoogle) == FromGraceGoogle) == graceGoogle
-pure def graceGoogleDeviceMayWrite(owner: str, liveOwner: str): bool =
+pure val directRouteValues = Set(true, false)
+pure val googleMountValues = Set(true, false)
+pure def lawATableRouteIsNeverShadowedOutsideTheGoogleMount(inTable: bool, directRoute: bool, googleMount: bool): bool =
+  inTable and not(googleMount) implies workerAnswer(inTable, directRoute, googleMount) == FromServerTable
+pure def lawADirectRouteNeverReplacesTheTable(inTable: bool, directRoute: bool, googleMount: bool): bool =
+  workerAnswer(inTable, directRoute, googleMount) == FromDirectRoute implies (directRoute and not(inTable))
+pure def lawTheGoogleMountOnlyAndAlwaysAnswersItsRoutes(inTable: bool, directRoute: bool, googleMount: bool): bool =
+  (workerAnswer(inTable, directRoute, googleMount) == FromGoogleMount) == googleMount
+pure def googleMountDeviceMayWrite(owner: str, liveOwner: str): bool =
   owner != "" and liveOwner == owner
 pure val ownerValues = Set("", "owner1", "owner2")
 pure val liveOwnerValues = ownerValues
-pure def lawAGraceGoogleDeviceWriteNeedsItsOriginalLiveOwner(owner: str, liveOwner: str): bool =
-  (owner == "" or liveOwner != owner) implies not(graceGoogleDeviceMayWrite(owner, liveOwner))
-type GraceGoogleAccess = GraceBrowser | GraceMailLease | GraceArrival | GraceCallback | GraceDeviceConnect | GraceDisconnect
-pure def graceDeviceWrite(access: GraceGoogleAccess, bearer: bool): bool =
-  bearer and (access == GraceDeviceConnect or access == GraceDisconnect)
-pure def graceGoogleAdmits(access: GraceGoogleAccess, bearer: bool): bool =
-  if (bearer) access == GraceMailLease or access == GraceArrival or graceDeviceWrite(access, bearer)
-  else access != GraceDeviceConnect
-pure val accessValues = Set(GraceBrowser, GraceMailLease, GraceArrival, GraceCallback, GraceDeviceConnect, GraceDisconnect)
+pure def lawAGoogleMountDeviceWriteNeedsItsOriginalLiveOwner(owner: str, liveOwner: str): bool =
+  (owner == "" or liveOwner != owner) implies not(googleMountDeviceMayWrite(owner, liveOwner))
+type GoogleMountAccess = MountBrowser | MountMailLease | MountArrival | MountCallback | MountDeviceConnect | MountDisconnect
+pure def googleMountDeviceWrite(access: GoogleMountAccess, bearer: bool): bool =
+  bearer and (access == MountDeviceConnect or access == MountDisconnect)
+pure def googleMountAdmits(access: GoogleMountAccess, bearer: bool): bool =
+  if (bearer) access == MountMailLease or access == MountArrival or googleMountDeviceWrite(access, bearer)
+  else access != MountDeviceConnect
+pure val accessValues = Set(MountBrowser, MountMailLease, MountArrival, MountCallback, MountDeviceConnect, MountDisconnect)
 pure val bearerValues = Set(true, false)
-pure def lawADeviceKeyWritesOnlyThroughNativeConnectAndDisconnect(access: GraceGoogleAccess): bool =
-  graceGoogleAdmits(access, true) iff (access == GraceMailLease or access == GraceArrival or graceDeviceWrite(access, true))
-pure def lawABrowserNeverUsesNativeConnect(access: GraceGoogleAccess): bool =
-  graceGoogleAdmits(access, false) iff access != GraceDeviceConnect
-pure def lawOnlyADeviceCredentialWrites(access: GraceGoogleAccess, bearer: bool): bool =
-  graceDeviceWrite(access, bearer) implies (bearer and graceGoogleAdmits(access, bearer))
+pure def lawADeviceKeyWritesOnlyThroughNativeConnectAndDisconnect(access: GoogleMountAccess): bool =
+  googleMountAdmits(access, true) iff (access == MountMailLease or access == MountArrival or googleMountDeviceWrite(access, true))
+pure def lawABrowserNeverUsesNativeConnect(access: GoogleMountAccess): bool =
+  googleMountAdmits(access, false) iff access != MountDeviceConnect
+pure def lawOnlyADeviceCredentialWrites(access: GoogleMountAccess, bearer: bool): bool =
+  googleMountDeviceWrite(access, bearer) implies (bearer and googleMountAdmits(access, bearer))
 ```
 
 ### A scheduled tick runs each sweep whose period ends within the tick

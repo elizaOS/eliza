@@ -7,5 +7,9 @@
             android:name="ai.eliza.plugins.browsersurface.SurfaceBridgeInstrumentedTest$Host"
             android:exported="false"
             android:theme="@style/AppTheme.NoActionBar" />
+        <activity
+            android:name="ai.eliza.plugins.browsersurface.SurfaceBridgeInstrumentedTest$Sheet"
+            android:exported="false"
+            android:theme="@style/AppTheme.NoActionBar" />
     </application>
 </manifest>

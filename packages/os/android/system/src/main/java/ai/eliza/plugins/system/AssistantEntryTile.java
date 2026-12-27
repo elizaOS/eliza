@@ -84,7 +84,7 @@ public abstract class AssistantEntryTile extends TileService {
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
             startActivityAndCollapse(pending);
         } else {
-            openLegacy(intent);
+            openWithIntent(intent);
         }
     }
 
@@ -94,7 +94,7 @@ public abstract class AssistantEntryTile extends TileService {
      */
     @SuppressLint("StartActivityAndCollapseDeprecated")
     @SuppressWarnings("deprecation")
-    private void openLegacy(Intent intent) {
+    private void openWithIntent(Intent intent) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             throw new IllegalStateException("Use the PendingIntent tile entry on Android 14 and later");
         }

@@ -1,5 +1,5 @@
 // spec/core/index.md, "Each boundary operation has one owning layer"; spec/core/journey.md, "A turn composes the existing machines without a second state store"
-import { asLegacy, type Kernel } from "../edge.vibe"
+import { toError, type Kernel } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
 import type { AgentRuntime } from "../runtime.vibe"
 import { SecretSwapUnresolvedPlaceholderError } from "../security/secret-swap.vibe"
@@ -43,8 +43,8 @@ const PUBLIC_FAILURES = [
   SecretSwapUnresolvedPlaceholderError,
 ]
 
-export function legacy<A, E extends Error, R>(work: A!E!R, Legacy: new (message: string, options?: ErrorOptions) => Error = Error): A!Error!R {
-  return asLegacy(Legacy, work, ...PUBLIC_FAILURES)
+export function toPublicError<A, E extends Error, R>(work: A!E!R, Target: new (message: string, options?: ErrorOptions) => Error = Error): A!Error!R {
+  return toError(Target, work, ...PUBLIC_FAILURES)
 }
 
 export interface RuntimeHelpers {

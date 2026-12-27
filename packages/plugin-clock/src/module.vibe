@@ -11,7 +11,7 @@ const clockStateUpdatedEvent = "clock:state-updated"
 
 export interface ClockModuleOptions {
   readonly stateDirectory?: string
-  readonly earlierSnapshot?: string
+  readonly importSnapshot?: string
   readonly now?: number!!
   readonly zone?: () => string
 }
@@ -46,7 +46,7 @@ export function clockModuleWith(options: ClockModuleOptions = {}): ModuleFactory
     const publishEvent = context.publishEvent
     const keeper = openClockKeeper({
       directory: `${options.stateDirectory ?? context.stateDirectory}/clock`,
-      earlierSnapshot: options.earlierSnapshot,
+      importSnapshot: options.importSnapshot,
       now: options.now,
       zone: options.zone ?? (() => context.timeZone),
       notices: noticesOf(runtime),

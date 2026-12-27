@@ -17,7 +17,7 @@ import { createWorkflowDispatchService, generatedDraftPrompt, generatedWorkflows
 import { inProcessWorkerPort, type WorkflowWorkerPort } from "../src/service/host.vibe"
 import { workflowOwner } from "../src/owner.auth.vibe"
 import { runtimeWorkflowHost } from "../src/runtime.vibe"
-import { EARLIER_RUN_STOPPED_TEXT } from "../src/service/prior.vibe"
+import { IMPORTED_RUN_STOPPED_TEXT } from "../src/service/import.vibe"
 import { workflowRoutes } from "../src/routes.vibe"
 import type { ManagedGoogleReads } from "../src/service/google.vibe"
 
@@ -83,7 +83,7 @@ module node {
     return { spawnWorker: async () => spawn(process.execPath, ["-e", `process.stdout.write("x".repeat(${bytes}))`]) }
   }
 
-  export interface EarlierStore {
+  export interface SourceWorkflowStore {
     readonly broken?: boolean
     readonly workflows: readonly { readonly agentId?: string; readonly id: string; readonly name: string; readonly active: boolean; readonly metadata?: Readonly<Record<string, unknown>>; readonly at: string; readonly versionId: string }[]
     readonly revisions: readonly { readonly workflowId: string; readonly versionId: string; readonly metadata: Readonly<Record<string, unknown>>; readonly at: string }[]
@@ -91,7 +91,7 @@ module node {
     readonly sources: readonly { readonly ownerId: string; readonly id: string; readonly source: Readonly<Record<string, unknown>>; readonly revoked: boolean }[]
   }
 
-  export function writeEarlierStore(sql: WorkflowSql, store: EarlierStore): Promise<void> {
+  export function writeSourceWorkflowStore(sql: WorkflowSql, store: SourceWorkflowStore): Promise<void> {
     return sql.transaction(async (q) => {
       await q.query("DROP SCHEMA IF EXISTS workflow CASCADE")
       await q.query("CREATE SCHEMA workflow")
@@ -99,7 +99,7 @@ module node {
         await q.query("CREATE TABLE workflow.embedded_workflows (agent_id text NOT NULL, id text NOT NULL)")
         return
       }
-      await q.query(`CREATE TABLE workflow.embedded_workflows (agent_id text NOT NULL DEFAULT '__legacy_unscoped__', id text NOT NULL, name text NOT NULL, active boolean NOT NULL DEFAULT false,
+      await q.query(`CREATE TABLE workflow.embedded_workflows (agent_id text NOT NULL DEFAULT '__unscoped__', id text NOT NULL, name text NOT NULL, active boolean NOT NULL DEFAULT false,
         workflow jsonb NOT NULL, created_at text NOT NULL, updated_at text NOT NULL, version_id text NOT NULL, PRIMARY KEY (agent_id, id))`)
       await q.query(`CREATE TABLE workflow.workflow_revisions (agent_id text NOT NULL, id text NOT NULL, workflow_id text NOT NULL, version_id text NOT NULL, name text NOT NULL,
         active boolean NOT NULL DEFAULT false, workflow jsonb NOT NULL, created_at text NOT NULL, updated_at text NOT NULL, captured_at text NOT NULL, operation text NOT NULL, PRIMARY KEY (agent_id, id))`)
@@ -113,8 +113,8 @@ module node {
           [row.agentId ?? "agent", row.id, row.name, row.active, JSON.stringify(workflow), row.at, row.versionId])
       }
       for (const [index, row] of store.revisions.entries()) {
-        await q.query("INSERT INTO workflow.workflow_revisions VALUES ('agent', $1, $2, $3, 'earlier', false, $4::jsonb, $5, $5, $5, 'update')",
-          [`revision-${index}`, row.workflowId, row.versionId, JSON.stringify({ name: "earlier", source: "export default 1", language: "tsx", metadata: row.metadata }), row.at])
+        await q.query("INSERT INTO workflow.workflow_revisions VALUES ('agent', $1, $2, $3, 'imported', false, $4::jsonb, $5, $5, $5, 'update')",
+          [`revision-${index}`, row.workflowId, row.versionId, JSON.stringify({ name: "imported", source: "export default 1", language: "tsx", metadata: row.metadata }), row.at])
       }
       for (const row of store.executions) {
         await q.query("INSERT INTO workflow.embedded_executions VALUES ('agent', $1, $2, $3, 'manual', $4, $5, $6, $7::jsonb, NULL)",
@@ -180,7 +180,7 @@ module node {
     }
   }
 }
-import { call, floodingWorker, joinPath, listEntries, openDatabase, pinnedLaunch, plant, publishDigestSourcesAt, readText, scratch, withFrozenDate, writeEarlierStore, writeTree, type EarlierStore } from node
+import { call, floodingWorker, joinPath, listEntries, openDatabase, pinnedLaunch, plant, publishDigestSourcesAt, readText, scratch, withFrozenDate, writeSourceWorkflowStore, writeTree, type SourceWorkflowStore } from node
 
 const owner = workflowOwner("owner")
 const device = { installationId: "phone-1", enrollmentId: "enrollment-1" }
@@ -194,10 +194,10 @@ interface Phone {
   notes: readonly { readonly id: string; readonly title: string; readonly text: string }[]
 }
 
-effect function harness(options: { readonly phone?: Phone; readonly draft?: (prompt: string, opts?: WorkflowDraftOptions) => string | undefined; readonly providerDraft?: WorkflowHost["draft"]; readonly providerDraftWithUsage?: WorkflowHost["draftWithUsage"]; readonly google?: ManagedGoogleReads; readonly native?: WorkflowNativeDigests; readonly worker?: WorkflowWorkerPort; readonly earlier?: EarlierStore } = {}) {
+effect function harness(options: { readonly phone?: Phone; readonly draft?: (prompt: string, opts?: WorkflowDraftOptions) => string | undefined; readonly providerDraft?: WorkflowHost["draft"]; readonly providerDraftWithUsage?: WorkflowHost["draftWithUsage"]; readonly google?: ManagedGoogleReads; readonly native?: WorkflowNativeDigests; readonly worker?: WorkflowWorkerPort; readonly sourceStore?: SourceWorkflowStore } = {}) {
   const db = try acquireRelease(promise(() => openDatabase()), (opened) => promise(() => opened.close()))
-  const earlier = options.earlier
-  if (earlier !== undefined) try promise(() => writeEarlierStore(db.sql as WorkflowSql, earlier))
+  const sourceStore = options.sourceStore
+  if (sourceStore !== undefined) try promise(() => writeSourceWorkflowStore(db.sql as WorkflowSql, sourceStore))
   const wakeups = new Map<string, { readonly dueAt: number; readonly metadata: Readonly<Record<string, string | number>> }>()
   const notices: WorkflowNotice[] = []
   const phone = options.phone
@@ -302,7 +302,7 @@ effect function editReviewedWorkflow(rig: Harness, workflowId: string) {
   })
   const device = Layer.succeed(WorkflowsDraftDevice, {
     device: () => succeed(undefined), notes: () => succeed(undefined), calendars: () => succeed(undefined),
-    calendarAccess: () => succeed("Denied"), openSettings: () => Effect.void, earlierDraft: () => succeed(undefined),
+    calendarAccess: () => succeed("Denied"), openSettings: () => Effect.void, importedDraft: () => succeed(undefined),
   })
   provide Layer.mergeAll(host, device, workflowRows, workflowDefinitions, draftWords, WorkflowsList.machine(), WorkflowsBuilder.machine()) {
     const rows = try WorkflowRows
@@ -1416,15 +1416,15 @@ it.live(`Run a digest over a live Google source read through managed Google (spe
     const rig = try harness({ google, native, draft: (prompt) => { prompts.push(prompt); return "Your morning brief" } })
     const protocol = hostedDigestProtocol(rig.request)
     const phoneLive = { provider: "native", ownerId: owner, agentId: "agent", ...device, sourceId: "tasks", revision: "a".repeat(64) }
-    const legacyWindow = { observedAt: "2026-03-02t11:00+0000", expiresAt: "Thu, 05 Mar 2026 12:00:00 GMT" }
-    const legacySource = { id: "phone-legacy", kind: "tasks", label: "Earlier phone source", ...legacyWindow, live: phoneLive, confirmed: true }
-    const earlierSources = [
-      { id: "phone-before-update", observedAt: "2026-03-02T11:00:00.000Z", expiresAt: "2026-02-30T13:00:00.000Z" },
-      { id: "phone-before-update-observed", observedAt: "2026-02-30T11:00:00.000Z", expiresAt: "2026-03-05T12:00:00.000Z" },
+    const alternateWindow = { observedAt: "2026-03-02t11:00+0000", expiresAt: "Thu, 05 Mar 2026 12:00:00 GMT" }
+    const alternateSource = { id: "phone-alternate", kind: "tasks", label: "Alternate phone source", ...alternateWindow, live: phoneLive, confirmed: true }
+    const storedSources = [
+      { id: "phone-invalid-expiry", observedAt: "2026-03-02T11:00:00.000Z", expiresAt: "2026-02-30T13:00:00.000Z" },
+      { id: "phone-invalid-observed", observedAt: "2026-02-30T11:00:00.000Z", expiresAt: "2026-03-05T12:00:00.000Z" },
     ]
     const historical: { id: string; revision: string; submitted: object }[] = []
-    for (const earlierSource of earlierSources) {
-      const { id, observedAt, expiresAt } = earlierSource
+    for (const storedSource of storedSources) {
+      const { id, observedAt, expiresAt } = storedSource
       const fields = { id, kind: "tasks", label: "Previously stored phone source",
         text: "Fresh selected-account read is resolved only at the scheduled occurrence.", live: phoneLive, observedAt, expiresAt }
       const { text: _text, ...source } = fields
@@ -1435,7 +1435,7 @@ it.live(`Run a digest over a live Google source read through managed Google (spe
       historical.push({ id: source.id, revision, submitted: { ...source, confirmed: true } })
     }
     const attempted = try promise(() => publishDigestSourcesAt(rig.routes, Date.parse("2026-03-02T12:00:00.000Z"),
-      { ...legacySource, id: "phone-impossible", observedAt: "2026-02-30T11:00:00.000Z" }, legacySource, historical))
+      { ...alternateSource, id: "phone-impossible", observedAt: "2026-02-30T11:00:00.000Z" }, alternateSource, historical))
     try check(() => {
       const listed = Schema.decodeUnknownSync(Schema.Struct({ sources: Schema.Array(Schema.Struct({
         id: Schema.String, observedAt: Schema.String, expiresAt: Schema.String,
@@ -1450,8 +1450,8 @@ it.live(`Run a digest over a live Google source read through managed Google (spe
         refusals: [400, { error: "Source must have a valid explicit freshness window of at most seven days",
           code: "HOSTED_SOURCE_NOT_SAVED", mutationId: "phone-impossible" }], accepted: 200,
         replay: 200, historical: [[200, 409, 409], [200, 409, 409]],
-        stored: [...earlierSources, { id: legacySource.id, ...legacyWindow }],
-        nativeExpiries: [Date.parse(legacyWindow.expiresAt)],
+        stored: [{ id: alternateSource.id, ...alternateWindow }, ...storedSources],
+        nativeExpiries: [Date.parse(alternateWindow.expiresAt)],
       })
     })
     const [account] = try protocol.liveAccounts()
@@ -1604,6 +1604,29 @@ it.live('Turn on generated code only after review and resume it without repeatin
   const reflectiveRun = try rig.client.run(reflectiveReceipt.workflowId, reflectiveOn.versionId, () => succeed(undefined))
   const reflected = try settled(rig.client, reflectiveRun)
   try check(() => assert.deepStrictEqual([reflected.status, drafts], ["failed", 1]))
+})
+
+it.live('Send every generate and generateBatch prompt to the model whole, however long', effect () => {
+  const prompts: string[] = []
+  const rig = try harness({ draft: (prompt) => { prompts.push(prompt); return "Your summary" } })
+  const source = `import type { WorkflowContext } from "eliza-workflow"
+export default async function (ctx: WorkflowContext) {
+  const single = await ctx.generate("draft", { prompt: "a".repeat(20000) })
+  const batch = await ctx.generateBatch("fanout", [{ prompt: "b".repeat(20000) }, { prompt: "c".repeat(20000) }])
+  return { single, batch }
+}
+`
+  const created = try rig.request("/api/workflow/workflows", { name: "Long prompts", description: "Drafts a summary", source, mutationId: "55555555-5555-4555-8555-555555555555" })
+  const receipt = (created as { readonly receipt: { readonly workflowId: string; readonly versionId: string; readonly sourceDigest: string } }).receipt
+  try rig.request(`/api/workflow/workflows/${receipt.workflowId}/review`, { expectedVersionId: receipt.versionId, sourceDigest: receipt.sourceDigest })
+  const on = try rig.client.activate(receipt.workflowId, receipt.versionId)
+  const run = try rig.client.run(receipt.workflowId, on.versionId, () => succeed(undefined))
+  const done = try settled(rig.client, run)
+  try check(() => assert.deepStrictEqual(
+    [done.status, ["a", "b", "c"].map((letter) => prompts.some((prompt) => prompt.includes(letter.repeat(20000))))],
+    ["finished", [true, true, true]],
+    done.error,
+  ))
 })
 
 it.live('Concurrent generated workflow saves with the same mutationId replay one receipt or return 409 on conflict (spec/workflow/lifecycle.md, "A retained mutation has the same receipt after later definition changes")', effect () => {
@@ -1892,50 +1915,50 @@ it.live(`Offer workflows through the pinned worker and the host's bridges, which
   try check(() => assert.deepStrictEqual([status.ready, digests.nativeSources, notes?.available], [true, true, true]))
 }, 180_000)
 
-it.live('Keep the workflows I saved before this version (spec/workflow/earlierStore.md, "Story: Keep the workflows I saved before this version"; spec/workflow/earlierStore.md, "The earlier workflow store is imported once, in one commit, and never again"; spec/workflow/earlierStore.md, "An earlier workflow comes back with its reviewed steps or digest preset, and on only where this version would turn it on"; spec/workflow/earlierStore.md, "Earlier runs come back as finished history, and an earlier run that had not finished never continues")', effect () => {
-  const rig = try harness({ earlier: { broken: true, workflows: [], revisions: [], executions: [], sources: [] } })
-  const unread = rig.service.status() as { readonly earlierImport?: unknown }
+it.live('Import saved workflows and run history once (spec/workflow/importedStore.md, "Story: Import saved workflows and run history once"; spec/workflow/importedStore.md, "The source workflow store is imported once, in one commit, and never again"; spec/workflow/importedStore.md, "A saved workflow comes back with its reviewed steps or digest preset, and on only where allowed"; spec/workflow/importedStore.md, "Imported runs come back as finished history, and an unfinished run never continues")', effect () => {
+  const rig = try harness({ sourceStore: { broken: true, workflows: [], revisions: [], executions: [], sources: [] } })
+  const unread = rig.service.status() as { readonly storeImport?: unknown }
   const { receipt: own } = try saved(rig, greeting)
   const listedFirst = (try rig.service.list(false)).map((row) => row.id)
-  try check(() => assert.deepStrictEqual([unread.earlierImport, listedFirst], [undefined, [own.workflowId]]))
+  try check(() => assert.deepStrictEqual([unread.storeImport, listedFirst], [undefined, [own.workflowId]]))
 
   const weekday = { kind: "time", localTime: "07:30", timeZone: "Europe/Paris", days: [1, 2, 3, 4, 5] } as const
   const first = manual("Weekday note", greeting.steps, { trigger: weekday })
   const second = manual("Weekday note", [greeting.steps[0], { id: "line", kind: "Write", operation: "compose_draft", source: "text", prefix: "Today: ", suffix: "" }], { trigger: weekday })
-  const typed = (spec: PhoneWorkflowSpec, extra: Record<string, unknown> = {}) => ({ elizaPhoneWorkflowSpec: JSON.stringify(spec), elizaOwnerEntityId: "earlier-owner", ...extra })
+  const typed = (spec: PhoneWorkflowSpec, extra: Record<string, unknown> = {}) => ({ elizaPhoneWorkflowSpec: JSON.stringify(spec), elizaOwnerEntityId: "imported-owner", ...extra })
   const revision = "a".repeat(64)
   const source = { id: "tasks-1", revision, kind: "tasks", label: "Tasks", text: "Ship the release", observedAt: new Date(Date.now() - 60_000).toISOString(), expiresAt: new Date(Date.now() + 86_400_000).toISOString(), revoked: false }
   const preset = { version: 1, template: "morning", sourceId: "tasks-1", sourceRevision: revision, timeZone: "UTC", localTime: "06:00", enabled: true }
   const at = (minute: number) => new Date(Date.UTC(2026, 9, 1, 8, minute)).toISOString()
-  const store: EarlierStore = {
+  const store: SourceWorkflowStore = {
     workflows: [
-      { id: "wf-timed", name: "Weekday note", active: true, metadata: typed(second), at: at(1), versionId: "earlier-2" },
-      { id: "wf-manual", name: "Morning note", active: true, metadata: typed(greeting), at: at(2), versionId: "earlier-3" },
-      { id: "wf-removed", name: "Morning note", active: false, metadata: typed(greeting, { elizaPhoneRemovedAt: at(3) }), at: at(3), versionId: "earlier-4" },
-      { id: "wf-digest", name: "Morning digest", active: true, metadata: typed(greeting, { elizaHostedDigestV1: JSON.stringify(preset) }), at: at(4), versionId: "earlier-5" },
-      { id: "wf-code", name: "Code", active: true, at: at(5), versionId: "earlier-6" },
-      { id: "wf-broken", name: "Broken", active: false, metadata: typed({ ...greeting, steps: [] }), at: at(6), versionId: "earlier-7" },
-      { id: own.workflowId, name: "Taken", active: false, metadata: typed(greeting), at: at(7), versionId: "earlier-8" },
-      { agentId: "__legacy_unscoped__", id: "wf-quarantined", name: "Quarantined", active: true, metadata: typed(greeting), at: at(8), versionId: "earlier-9" },
+      { id: "wf-timed", name: "Weekday note", active: true, metadata: typed(second), at: at(1), versionId: "source-2" },
+      { id: "wf-manual", name: "Morning note", active: true, metadata: typed(greeting), at: at(2), versionId: "source-3" },
+      { id: "wf-removed", name: "Morning note", active: false, metadata: typed(greeting, { elizaPhoneRemovedAt: at(3) }), at: at(3), versionId: "source-4" },
+      { id: "wf-digest", name: "Morning digest", active: true, metadata: typed(greeting, { elizaHostedDigestV1: JSON.stringify(preset) }), at: at(4), versionId: "source-5" },
+      { id: "wf-code", name: "Code", active: true, at: at(5), versionId: "source-6" },
+      { id: "wf-broken", name: "Broken", active: false, metadata: typed({ ...greeting, steps: [] }), at: at(6), versionId: "source-7" },
+      { id: own.workflowId, name: "Taken", active: false, metadata: typed(greeting), at: at(7), versionId: "source-8" },
+      { agentId: "__unscoped__", id: "wf-quarantined", name: "Quarantined", active: true, metadata: typed(greeting), at: at(8), versionId: "source-9" },
     ],
-    revisions: [{ workflowId: "wf-timed", versionId: "earlier-1", metadata: typed(first), at: at(0) }],
+    revisions: [{ workflowId: "wf-timed", versionId: "source-1", metadata: typed(first), at: at(0) }],
     executions: [
-      { id: "run-done", workflowId: "wf-timed", status: "finished", finished: true, at: at(10), execution: { workflowVersionId: "earlier-1", input: {}, output: "Say: good morning!", events: [{ type: "RunStarted", timestamp: at(10) }] } },
-      { id: "run-open", workflowId: "wf-timed", status: "running", finished: false, at: at(11), execution: { workflowVersionId: "earlier-2", input: {} } },
+      { id: "run-done", workflowId: "wf-timed", status: "finished", finished: true, at: at(10), execution: { workflowVersionId: "source-1", input: {}, output: "Say: good morning!", events: [{ type: "RunStarted", timestamp: at(10) }] } },
+      { id: "run-open", workflowId: "wf-timed", status: "running", finished: false, at: at(11), execution: { workflowVersionId: "source-2", input: {} } },
       { id: "run-code", workflowId: "wf-code", status: "finished", finished: true, at: at(12), execution: { input: {} } },
     ],
-    sources: [{ ownerId: "earlier-owner", id: "tasks-1", source, revoked: false }],
+    sources: [{ ownerId: "imported-owner", id: "tasks-1", source, revoked: false }],
   }
-  try promise(() => writeEarlierStore(rig.host.sql, store))
+  try promise(() => writeSourceWorkflowStore(rig.host.sql, store))
   const reopened = try openWorkflows(rig.host)
   try reopened.start()
-  const imported = (reopened.status() as { readonly earlierImport?: { readonly importedAt: string; readonly workflows: number; readonly runs: number; readonly sources: number; readonly notCarried: readonly unknown[] } }).earlierImport
+  const imported = (reopened.status() as { readonly storeImport?: { readonly importedAt: string; readonly workflows: number; readonly runs: number; readonly sources: number; readonly notCarried: readonly unknown[] } }).storeImport
   try check(() => assert.deepStrictEqual(imported, {
     importedAt: imported?.importedAt ?? "", workflows: 4, runs: 2, sources: 1,
     notCarried: [
-      { id: "wf-code", name: "Code", reason: "It was written as workflow code for the earlier engine, which this version cannot run." },
-      { id: "wf-broken", name: "Broken", reason: "Its reviewed steps are not valid in this version." },
-      { id: own.workflowId, name: "Taken", reason: "A workflow with the same ID already exists in this version." },
+      { id: "wf-code", name: "Code", reason: "It was written as raw workflow code, which cannot be run directly." },
+      { id: "wf-broken", name: "Broken", reason: "Its reviewed steps are not valid." },
+      { id: own.workflowId, name: "Taken", reason: "A workflow with the same ID already exists." },
     ],
   }))
   const view = (row: { readonly id: string; readonly active: boolean; readonly removed: boolean; readonly versionId: string }) => [row.id, row.active, row.removed, row.versionId]
@@ -1947,17 +1970,17 @@ it.live('Keep the workflows I saved before this version (spec/workflow/earlierSt
   const own_ = (try reopened.detail(own.workflowId)).name
   try check(() => assert.deepStrictEqual([listed, runs, history, loops, sources, own_, rig.wakeups.has("workflow:wf-timed"), rig.wakeups.has("workflow:wf-manual"), rig.wakeups.has("digest:wf-digest")], [
     [[own.workflowId, false, false, "v1"], ["wf-manual", false, false, "v1"], ["wf-timed", true, false, "v3"], ["wf-removed", false, true, "v1"]],
-    [["run-open", "v2", "cancelled", true, EARLIER_RUN_STOPPED_TEXT], ["run-done", "v1", "finished", true, "Say: good morning!"]],
+    [["run-open", "v2", "cancelled", true, IMPORTED_RUN_STOPPED_TEXT], ["run-done", "v1", "finished", true, "Say: good morning!"]],
     [["v2", "imported"], ["v1", "imported"]],
     [["wf-digest", true, true, "current"]],
     [["tasks-1", revision, false]],
     greeting.name, true, false, true,
   ]))
 
-  try promise(() => writeEarlierStore(rig.host.sql, { ...store, workflows: [...store.workflows, { id: "wf-late", name: "Late", active: false, metadata: typed(greeting), at: at(9), versionId: "earlier-10" }] }))
+  try promise(() => writeSourceWorkflowStore(rig.host.sql, { ...store, workflows: [...store.workflows, { id: "wf-late", name: "Late", active: false, metadata: typed(greeting), at: at(9), versionId: "source-10" }] }))
   const again = try openWorkflows(rig.host)
   const ids = (try again.list(false)).map((row) => row.id)
-  try check(() => assert.deepStrictEqual([(again.status() as { readonly earlierImport?: unknown }).earlierImport, ids.includes("wf-late"), ids.length], [imported, false, 3]))
+  try check(() => assert.deepStrictEqual([(again.status() as { readonly storeImport?: unknown }).storeImport, ids.includes("wf-late"), ids.length], [imported, false, 3]))
 })
 
 it.live('Dispatch workflows idempotently, serve revision and evaluation routes, and format digest zone notes (spec/workflow/admission.md, "One owner, workflow, submission, version and input survive a retry"; spec/workflow/hostedDigest.md, "Story: Acknowledge a page of digests only after it is stored")', effect () => {

@@ -603,12 +603,12 @@ it.live("Read an update's status from the device by cable (spec/os/update/operat
     ["0", "sideload", "Sideloading", false],
     ["1", "interrupted", "AwaitingSideload", true],
   ] as const) {
-    const legacy = JSON.stringify({ ...journal, state, from: { ...journal.from, flashLocked } })
-    try files.writeFileString(`${root}/journal.json`, legacy, { mode: 0o600 })
-    const legacyStatus = try run(...statusArgs)
-    assert.strictEqual(legacyStatus.status, 0, legacyStatus.stderr)
-    const observedLegacy = try parsed("ota status for an earlier journal", legacyStatus)
-    assert.deepStrictEqual([observedLegacy.executed, observedLegacy.next, observedLegacy.state], [false, "retry", {
+    const compact = JSON.stringify({ ...journal, state, from: { ...journal.from, flashLocked } })
+    try files.writeFileString(`${root}/journal.json`, compact, { mode: 0o600 })
+    const compactStatus = try run(...statusArgs)
+    assert.strictEqual(compactStatus.status, 0, compactStatus.stderr)
+    const observedCompact = try parsed("ota status for a compact journal", compactStatus)
+    assert.deepStrictEqual([observedCompact.executed, observedCompact.next, observedCompact.state], [false, "retry", {
       phase, lock: { tag: "Unlocked" }, start: {
         device: journal.release.device, installedBuild: journal.from.fingerprint, candidateBuild: journal.release.fingerprint,
         candidatePatch: 20260105, originalSlot: "SlotA", originalBoot: "Green", wasLocked, virtualAb: true,
@@ -617,9 +617,9 @@ it.live("Read an update's status from the device by cable (spec/os/update/operat
     if (state === "interrupted") {
       const repeated = try run(...statusArgs)
       assert.strictEqual(repeated.status, 0, repeated.stderr)
-      assert.deepStrictEqual(try parsed("repeat ota status for an earlier journal", repeated), observedLegacy)
+      assert.deepStrictEqual(try parsed("repeat ota status for a compact journal", repeated), observedCompact)
     }
-    assert.strictEqual(try files.readFileString(`${root}/journal.json`), legacy)
+    assert.strictEqual(try files.readFileString(`${root}/journal.json`), compact)
   }
 
   const readCalls = try Effect.try({ try: () => phone.calls(), catch: failed("read the cable calls") })
@@ -641,11 +641,11 @@ it.live("Read an update's status from the device by cable (spec/os/update/operat
   const interrupted = { ...journal, state: "interrupted", from: { ...journal.from, flashLocked: "1" } }
   try files.writeFileString(`${root}/interrupted.json`, JSON.stringify(interrupted), { mode: 0o600 })
   try Effect.try({ try: () => phone.set({ mode: "sideload", variables: {} }), catch: failed("return to sideload") })
-  const earlierArgs = ["--serial", serial, "--journal", `${root}/interrupted.json`, "--adb", phone.adb, "--fastboot", phone.fastboot]
-  const earlier = try run("ota", "status", ...earlierArgs)
-  assert.strictEqual(earlier.status, 0, earlier.stderr)
-  assert.deepNestedInclude(try parsed("ota status of an interrupted earlier journal", earlier), { next: "sideload", "state.phase": "AwaitingSideload", "state.start.wasLocked": true })
-  const refusedFallback = try run("ota", "fallback", ...earlierArgs)
+  const compactArgs = ["--serial", serial, "--journal", `${root}/interrupted.json`, "--adb", phone.adb, "--fastboot", phone.fastboot]
+  const compactStatus = try run("ota", "status", ...compactArgs)
+  assert.strictEqual(compactStatus.status, 0, compactStatus.stderr)
+  assert.deepNestedInclude(try parsed("ota status of an interrupted compact journal", compactStatus), { next: "sideload", "state.phase": "AwaitingSideload", "state.start.wasLocked": true })
+  const refusedFallback = try run("ota", "fallback", ...compactArgs)
   assert.strictEqual(refusedFallback.status, 1, refusedFallback.stdout)
   assert.include(refusedFallback.stderr, "Fallback is not done")
 }), 120_000)

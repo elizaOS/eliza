@@ -22,7 +22,7 @@ export interface Words {
   readonly files: ReadonlyArray<Attached>
   readonly answers: string | undefined
   readonly mode: "compose" | "reply" | "reply-all" | "forward"
-  readonly earlier?: string
+  readonly imported?: string
 }
 
 export const nothing: Words = { to: [], cc: [], bcc: [], subject: "", text: "", files: [], answers: undefined, mode: "compose" }
@@ -46,7 +46,7 @@ const WordsSchema = Schema.Struct({
   ])),
   answers: Schema.optionalKey(Schema.String),
   mode: Schema.Literals(["compose", "reply", "reply-all", "forward"]),
-  earlier: Schema.optionalKey(Schema.String),
+  imported: Schema.optionalKey(Schema.String),
 })
 const decodeWords = Schema.decodeUnknownOption(WordsSchema)
 const decodeObject = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))

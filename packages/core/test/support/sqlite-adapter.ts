@@ -1,4 +1,4 @@
-// spec/core/storage.md, "Story: Preserve storage compatibility without hiding unsupported operations"
+// spec/core/storage.md, "Story: Enforce storage contracts without hiding unsupported operations"
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync, type SQLInputValue, type SQLOutputValue } from "node:sqlite";
@@ -1526,7 +1526,7 @@ export class SqliteAdapter extends DatabaseAdapter<SqliteStore> {
         const attachment = (parent.content.attachments ?? []).find((item) => hashAttachmentIdForLocator(item.id) === params.source.attachmentIdHash);
         const text = params.source.kind === "message-text" ? (parent.content.text ?? "") : attachment ? canonicalAttachmentText(attachment) : "";
         if (new TextEncoder().encode(text).length > MESSAGE_CONTENT_PARENT_INLINE_MAX_BYTES) {
-          throw new ElizaError("Legacy content requires explicit segmented reindexing", {
+          throw new ElizaError("Unsegmented content requires explicit segmented reindexing", {
             code: params.source.kind === "message-text" ? "MESSAGE_REINDEX_REQUIRED" : "ATTACHMENT_REINDEX_REQUIRED",
             context: { messageId: params.messageId },
           });

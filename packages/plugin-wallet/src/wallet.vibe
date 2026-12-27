@@ -171,7 +171,7 @@ function operationOf(rows: JournalRows, accounts: readonly WalletKeyAddress[], c
   if (reserved === undefined || terms === undefined || terms.intentId !== reserved.intent.intentId) return []
   const { account, family, chainId, commitment, intentId } = reserved.intent
   if (!canReadOperation(reserved.intent, reservation === undefined
-    ? { kind: "legacy", accountHeld: accounts.some((held) => held.family === familyNames[family] && held.address === account) }
+    ? { kind: "simple", accountHeld: accounts.some((held) => held.family === familyNames[family] && held.address === account) }
     : { kind: "sealed", seal: reservation.ownershipSeal })) return []
   const submitted = parseState(rows.submission)
   const sent = submitted !== undefined && submitted.intent.intentId === intentId &&
@@ -203,14 +203,14 @@ effect function allowed<A, E>(sent: A!E, reason: string): A!WalletRefused {
 }
 
 const requestsKey = "requests"
-const requestsVersion = "wallet-requests-v3\n"
-const sendersVersion = "wallet-requests-v2\n"
-const LegacyDeskRow = Schema.Record(Schema.String, Schema.Unknown)
-schema LegacyDeskEnvelope {
-  readonly waiting: readonly LegacyDeskRow[]
+const requestsVersion = "wallet-requests-chains\n"
+const sendersVersion = "wallet-requests-senders\n"
+const SimpleDeskRow = Schema.Record(Schema.String, Schema.Unknown)
+schema SimpleDeskEnvelope {
+  readonly waiting: readonly SimpleDeskRow[]
   readonly issued: Schema.Int
 }
-const decodeRequestEnvelope = Schema.decodeUnknownOption(LegacyDeskEnvelope, { onExcessProperty: "error" })
+const decodeRequestEnvelope = Schema.decodeUnknownOption(SimpleDeskEnvelope, { onExcessProperty: "error" })
 
 // spec/wallet/requests.md, "A request waits with the exact terms it was asked with"
 const readableDesk = Layer.effect(KeyValueStore.KeyValueStore, effect {
@@ -225,7 +225,7 @@ const readableDesk = Layer.effect(KeyValueStore.KeyValueStore, effect {
     if (envelope === undefined || envelope.waiting.some((row) => "chain" in row || ("sender" in row) !== keptSenders)) {
       throw new KeyValueStore.KeyValueStoreError({ method: "get", key, message: "The wallet request desk has an unrecognized format." })
     }
-    const waiting = envelope.waiting.map((row) => ({ sender: { tag: "PrimaryAccount" }, ...row, chain: { tag: "LegacyChain" } }))
+    const waiting = envelope.waiting.map((row) => ({ sender: { tag: "PrimaryAccount" }, ...row, chain: { tag: "DefaultChain" } }))
     return JSON.stringify({ ...envelope, waiting })
   }
   return KeyValueStore.makeStringOnly({

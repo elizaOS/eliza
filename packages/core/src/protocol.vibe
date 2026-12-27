@@ -1,4 +1,4 @@
-// spec/core/release.md, "Story: Install the replacement through existing npm entry points"; spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+// spec/core/release.md, "Story: Install the package through its declared npm entry points"; spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
 export { actionToJsonSchemaOrThrow as actionToJsonSchema } from "./actions/action-schema.vibe"
 export {
   composedPromotedSubactionDescription,
@@ -740,8 +740,8 @@ export {
   getConnectorSourceMetadata,
   getConnectorWorldIdMetadataKeys,
   isPassiveConnectorSource,
-  LEGACY_DISCORD_CONNECTOR_SOURCE_METADATA,
-  LEGACY_DISCORD_CONNECTOR_SOURCE_OWNER,
+  DEFAULT_DISCORD_CONNECTOR_SOURCE_METADATA,
+  DEFAULT_DISCORD_CONNECTOR_SOURCE_OWNER,
   normalizeConnectorSource,
   registerConnectorSourceAliases,
   registerConnectorSourceDefinitions,
@@ -804,7 +804,7 @@ export {
   appendWorldMetadataRoleAuditOrThrow as appendWorldMetadataRoleAudit,
   getWorldMetadataRevision,
   initializeWorldMetadataRevisionOrThrow as initializeWorldMetadataRevision,
-  mergeWorldMetadataForLegacyWriteOrThrow as mergeWorldMetadataForLegacyWrite,
+  mergeWorldMetadataForUncheckedWriteOrThrow as mergeWorldMetadataForUncheckedWrite,
   requireFreshWorldMetadataRevisionOrThrow as requireFreshWorldMetadataRevision,
   WORLD_METADATA_REVISION_KEY,
   WORLD_METADATA_ROLE_AUDIT_KEY,
