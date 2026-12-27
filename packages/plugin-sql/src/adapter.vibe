@@ -434,8 +434,9 @@ module node {
     for (let i = suffixStart; i < chars.length; i += 1) {
       if (isSelector(chars[i])) { selectorIndex = i; break }
     }
+    let selectorEnd = -1
     if (selectorIndex >= 0 && anchored(selectorIndex)) {
-      let selectorEnd = selectorIndex
+      selectorEnd = selectorIndex
       while (selectorEnd < chars.length && isSelector(chars[selectorEnd])) selectorEnd += 1
       const run = chars.slice(selectorIndex, selectorEnd).join("")
       if (!cleaned.endsWith(run)) cleaned += run
@@ -518,7 +519,12 @@ module node {
         break
       }
     }
-    if (extenderIndex >= 0 && extenderIndex >= graphemeEnd && anchored(extenderIndex)) {
+    const selectorAnchoredExtender =
+      extenderIndex >= 0 &&
+      selectorEnd === extenderIndex &&
+      extenderEnd < chars.length &&
+      /^\p{Me}$/u.test(chars[extenderEnd])
+    if (extenderIndex >= 0 && extenderIndex >= graphemeEnd && (anchored(extenderIndex) || selectorAnchoredExtender)) {
       const extender = chars.slice(extenderIndex, extenderEnd).join("")
       let enclosing = ""
       let keptEnclosing = false
