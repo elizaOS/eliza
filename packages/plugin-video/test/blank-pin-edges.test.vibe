@@ -37,6 +37,7 @@ it("pin no video caption by a blank-rendering language or track", () => {
   assert.strictEqual(videoPinTrack("en", [{ url: "https://example.com/c.vtt", ext: "vtt" }, { url: "https://example.com/c.srv3", ext: "srv3" }]), true)
   assert.strictEqual(videoPinTrack("en", [{ url: "https://example.com/c.srv3", ext: "srv3" }]), false)
   assert.strictEqual(videoPinUsable([{ url: "https://example.com/c.vtt", ext: "vtt" }, { url: "https://example.com/c.srv3", ext: "srv3" }]).length, 1)
+  assert.deepStrictEqual(videoPinUsable([{ url: "https://example.com/c.vtt", ext: "vtt" }, { url: "https://example.com/c.vtt", ext: "srt" }]), [{ url: "https://example.com/c.vtt", ext: "vtt" }])
   assert.strictEqual(videoPinValue(" owner "), "owner")
 })
 

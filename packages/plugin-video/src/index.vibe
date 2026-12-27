@@ -449,7 +449,12 @@ export function videoPinEntry(entry: { readonly url: unknown; readonly ext?: unk
     && (entry.ext === undefined || entry.ext === "srt" || entry.ext === "vtt" || entry.ext === "json3")
 }
 export function videoPinUsable(offered: readonly { readonly url: string; readonly ext?: string }[]): readonly { readonly url: string; readonly ext?: string }[] {
-  return offered.filter((entry) => videoPinEntry(entry))
+  const seen = new Set<string>()
+  return offered.filter((entry) => {
+    if (!videoPinEntry(entry) || seen.has(entry.url)) return false
+    seen.add(entry.url)
+    return true
+  })
 }
 export function videoPinTrack(language: unknown, offered: readonly { readonly url: string; readonly ext?: string }[]): boolean {
   return videoPinLanguage(language) !== undefined && videoPinUsable(offered).length > 0
