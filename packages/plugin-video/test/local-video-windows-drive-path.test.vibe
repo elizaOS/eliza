@@ -1,0 +1,16 @@
+// spec/video/index.md, "Story: Read metadata and captions from a video"
+import { assert, describe, it } from "@effect/vitest"
+import { parseLocalVideoPath } from "../src/index.vibe"
+
+describe("parseLocalVideoPath accepts a Windows drive-letter absolute path", () => {
+  it("treats C:\\ and D:/ paths as local files", () => {
+    assert.isDefined(parseLocalVideoPath("C:\\videos\\clip.mp4"))
+    assert.isDefined(parseLocalVideoPath("D:/media/clip.mp4"))
+  })
+
+  it("still rejects real URL schemes other than file://", () => {
+    assert.isUndefined(parseLocalVideoPath("https://example.com/clip.mp4"))
+    assert.isUndefined(parseLocalVideoPath("ftp://example.com/clip.mp4"))
+    assert.isUndefined(parseLocalVideoPath("mailto:someone@example.com"))
+  })
+})
