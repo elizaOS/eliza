@@ -389,7 +389,7 @@ function hookFiles(project: string, remove: boolean, hosts: readonly AgentHost[]
       : claudeHookFile(project) === CLAUDE_LOCAL_SETTINGS ? [[host, CLAUDE_LOCAL_SETTINGS, false]] : [[host, AGENT_HOOKS.claude.file, false], [host, CLAUDE_LOCAL_SETTINGS, true]];
   }).filter(([, file]) => {
     const agent = file.split("/")[0]!;
-    return !GENERATED_AGENT_DIRECTORIES.includes(agent) || agentDirectoryNotOwn(project, agent) === undefined;
+    return !(agent === ".agents" || GENERATED_AGENT_DIRECTORIES.includes(agent)) || agentDirectoryNotOwn(project, agent) === undefined;
   });
 }
 
