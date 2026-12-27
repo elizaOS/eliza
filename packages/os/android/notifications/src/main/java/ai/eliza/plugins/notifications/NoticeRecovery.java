@@ -24,7 +24,7 @@ public final class NoticeRecovery {
   if(!"post_notification".equals(operation.getString("type"))||record.optJSONObject("workflow")==null)throw new IllegalArgumentException("Not a workflow notification");
   if(!binding(entry,scope,proposalId).equals(binding))throw new IllegalStateException("Notification recovery binding changed");
   if("terminal".equals(entry.optString("phase"))&&!"unknown".equals(entry.optString("status")))return entry;
-  if(entry.optString("attemptId").isEmpty()||!"applying".equals(entry.optString("phase"))&&!("terminal".equals(entry.optString("phase"))&&"unknown".equals(entry.optString("status"))))throw new IllegalStateException("Notification was not admitted");
+  if(entry.isNull("attemptId")||entry.optString("attemptId").isEmpty()||!"applying".equals(entry.optString("phase"))&&!("terminal".equals(entry.optString("phase"))&&"unknown".equals(entry.optString("status"))))throw new IllegalStateException("Notification was not admitted");
   if(!"succeeded".equals(receipt.read(entry.getString("operationId"),binding,operation.getString("title"),operation.getString("body"))))return entry;
   return new JSONObject(entry.toString()).put("phase","terminal").put("status","succeeded").put("summary","Recovered the original notification delivery receipt. Nothing was posted again.").put("finishedAt",System.currentTimeMillis()).put("result",new JSONObject().put("operationId",entry.getString("operationId")));
  }
