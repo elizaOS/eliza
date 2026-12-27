@@ -1,0 +1,34 @@
+// spec/sqlite/index.md, "Story: Reopen my agent's SQLite database in the owning runtime"
+import { assert, describe, it } from "@effect/vitest"
+import { patchRecord } from "../src/adapter.vibe"
+
+describe("patchRecord refuses prototype-polluting path segments", () => {
+  it("does not write onto Object.prototype for a top-level or nested __proto__ segment", () => {
+    const polluted = patchRecord({ profile: { name: "a" } }, [{ op: "set", path: "__proto__.elizaSqlitePolluted", value: "yes" }])
+    const nested = patchRecord({ profile: { name: "a" } }, [{ op: "set", path: "profile.__proto__.elizaSqlitePollutedNested", value: "yes" }])
+    assert.isUndefined(({} as Record<string, unknown>).elizaSqlitePolluted)
+    assert.isUndefined(({} as Record<string, unknown>).elizaSqlitePollutedNested)
+    assert.deepStrictEqual(polluted, { profile: { name: "a" } })
+    assert.deepStrictEqual(nested, { profile: { name: "a" } })
+    assert.isUndefined((nested.profile as Record<string, unknown>).elizaSqlitePollutedNested)
+  })
+
+  it("also refuses constructor and prototype segments", () => {
+    const patched = patchRecord({}, [
+      { op: "set", path: "constructor.prototype.elizaSqlitePolluted", value: "yes" },
+      { op: "set", path: "prototype.elizaSqlitePolluted", value: "yes" },
+    ])
+    assert.deepStrictEqual(patched, {})
+    assert.isUndefined(({} as Record<string, unknown>).elizaSqlitePolluted)
+  })
+
+  it("still applies normal increment, push and nested set patches", () => {
+    const patched = patchRecord({ visits: 1, tags: ["a"], profile: { name: "a" } }, [
+      { op: "increment", path: "visits", value: 2 },
+      { op: "push", path: "tags", value: "b" },
+      { op: "set", path: "profile.city", value: "Bandung" },
+      { op: "remove", path: "profile.name" },
+    ])
+    assert.deepStrictEqual(patched, { visits: 3, tags: ["a", "b"], profile: { city: "Bandung" } })
+  })
+})
