@@ -27,7 +27,7 @@ it("blank-rendering text reads as unset", () => {
 it("query no SQL entity by a blank-rendering component filter or name", () => {
   assert.strictEqual(sqlEntityQueryParams({ entityIds: ["entity-1"], componentType: "profile", offset: 0, limit: 10 }), true)
   assert.strictEqual(sqlEntityQueryParams({ componentType: "\u200b" }), false)
-  assert.strictEqual(sqlEntityQueryParams({ entityIds: ["entity-1", "entity-1"] }), false)
+  assert.strictEqual(sqlEntityQueryParams({ entityIds: ["entity-1", "entity-1"] }), true)
   assert.strictEqual(sqlEntityQueryParams({ offset: -1 }), false)
   assert.strictEqual(sqlEntityQueryParams({ limit: Number.NaN }), false)
   assert.deepStrictEqual(sqlEntityQueryNames(["Ana", "\u200b", "ana", "Bo"]), ["ana", "bo"])

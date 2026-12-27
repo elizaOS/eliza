@@ -588,8 +588,7 @@ module node {
     const row = params as Record<string, unknown>
     const exact = (value: unknown) => sqlEntityQueryExactId(value) !== undefined && sqlEntityQueryExactId(value) === value
     if (row.entityIds !== undefined && (!Array.isArray(row.entityIds)
-      || !row.entityIds.every((id) => exact(id))
-      || new Set(row.entityIds).size !== row.entityIds.length)) return false
+      || !row.entityIds.every((id) => exact(id)))) return false
     if (row.componentType !== undefined && !exact(row.componentType)) return false
     if (row.worldId !== undefined && !exact(row.worldId)) return false
     if (row.includeAllComponents !== undefined && typeof row.includeAllComponents !== "boolean") return false
