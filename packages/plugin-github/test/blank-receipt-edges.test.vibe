@@ -47,6 +47,10 @@ it("confirm no GitHub mutation by a blank-rendering receipt or label", () => {
   assert.strictEqual(githubReceiptMutation({ ...receipt, labels: [] }), true)
   assert.strictEqual(githubReceiptLabels([]), false)
   assert.strictEqual(githubReceiptValue(" owner "), "owner")
+  assert.strictEqual(githubReceiptValue("report\u200b"), undefined)
+  assert.strictEqual(githubReceiptMutation({ ...receipt, labels: [{ name: "bug\u200b" }] }), false)
+  assert.strictEqual(githubReceiptMutation({ ...receipt, assignees: [{ login: "octocat\u200b" }] }), false)
+  assert.strictEqual(githubReceiptLabels([{ id: 1, name: "bug\u200b" }]), false)
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {
