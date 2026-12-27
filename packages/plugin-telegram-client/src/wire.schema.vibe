@@ -96,16 +96,11 @@ export const InlineButtonWire = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("callback"), text: Text, data: Text }),
   Schema.Struct({
     kind: Schema.Literal("url"), text: Text,
-    url: Schema.String.check(Schema.makeFilter((url) =>
-      url.length <= 2048 && !/\s/.test(url)
-      && (/^https?:\/\/[^/?#\s]+/.test(url) || /^(?:tg|mailto):[^\s]+$/.test(url)),
-    )),
+    url: Schema.String.check(Schema.makeFilter(isInlineButtonUrl)),
   }),
   Schema.Struct({
     kind: Schema.Literal("webApp"), text: Text,
-    url: Schema.String.check(Schema.makeFilter((url) =>
-      url.length <= 2048 && !/\s/.test(url) && /^https:\/\/[^/?#\s]+/.test(url),
-    )),
+    url: Schema.String.check(Schema.makeFilter(isInlineWebAppUrl)),
   }),
   Schema.Struct({ kind: Schema.Literal("switchInline"), text: Text, query: Text, samePeer: Schema.optionalKey(Schema.Boolean) }),
 ])
@@ -157,6 +152,22 @@ export function isHttpsUrl(raw: string): boolean {
   if (raw === "" || raw.length > telegramMaxUrlLength || /\s/.test(raw)) return false
   const parsed = parseUrl(raw)
   return parsed !== undefined && parsed.protocol === "https:" && parsed.hostname !== ""
+}
+
+export function isInlineButtonUrl(raw: string): boolean {
+  if (raw === "" || raw.length > telegramMaxUrlLength || /[\s\u0000-\u001f\u007f]/.test(raw)) return false
+  const parsed = parseUrl(raw)
+  if (parsed === undefined) return false
+  if (parsed.protocol === "https:" || parsed.protocol === "http:") return /[a-z0-9]/i.test(parsed.hostname)
+  if (parsed.protocol === "tg:") return parsed.hostname !== "" || parsed.pathname !== ""
+  if (parsed.protocol === "mailto:") return parsed.pathname.includes("@")
+  return false
+}
+
+export function isInlineWebAppUrl(raw: string): boolean {
+  if (raw === "" || raw.length > telegramMaxUrlLength || /[\s\u0000-\u001f\u007f]/.test(raw)) return false
+  const parsed = parseUrl(raw)
+  return parsed !== undefined && parsed.protocol === "https:" && /[a-z0-9]/i.test(parsed.hostname)
 }
 
 export const HttpsUrlWire = Schema.String.check(
