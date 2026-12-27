@@ -34,6 +34,15 @@ it("store no SQL cache by a blank-rendering key or entry", () => {
   assert.strictEqual(sqlCacheEntries([{ key: "a" }, { key: "b" }]), true)
   assert.strictEqual(sqlCacheEntries([{ key: "a" }, { key: "a" }]), true)
   assert.strictEqual(sqlCacheValue(" owner "), "owner")
+  // A blank edge is never stripped into a colliding key: sqlCacheText is
+  // only the visibility helper, while sqlCacheId/sqlCacheKey require the
+  // cleaned spelling to equal the given key exactly, so a blank-edged key
+  // is refused rather than read as its visible neighbour.
+  assert.strictEqual(sqlCacheKey("report\u200b"), undefined)
+  assert.strictEqual(sqlCacheKey("\u200breport"), undefined)
+  assert.strictEqual(sqlCacheKeys(["report", "report\u200b"]), undefined)
+  assert.strictEqual(sqlCacheEntries([{ key: "report" }, { key: "report\u200b" }]), false)
+  assert.strictEqual(sqlCacheValue("owner\u200b"), undefined)
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {
