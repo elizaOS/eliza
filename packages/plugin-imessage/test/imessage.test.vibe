@@ -692,6 +692,8 @@ async function runDeliverySecurityJourney(): Promise<void> {
     assert.strictEqual(messagePreview("a".repeat(160)), "a".repeat(160))
     assert.strictEqual(messagePreview("a".repeat(200)), `${"a".repeat(159)}…`)
     assert.strictEqual(messagePreview("😀".repeat(100)), `${"😀".repeat(79)}…`)
+    // A first cluster larger than the whole budget is dropped whole, not split.
+    assert.strictEqual(messagePreview(`a${"\u0301".repeat(159)}tail`), "…")
     assert.strictEqual(formatPhoneNumber("07123456789"), "07123456789")
     assert.strictEqual(formatPhoneNumber("1 (555) 123-4567"), "+15551234567")
     assert.isTrue(isPhoneNumber("+1 (555) 123-4567"))

@@ -307,7 +307,11 @@ function truncateGraphemeSafe(text: string, maxLength: number): string {
 
 export function messagePreview(text: string): string {
   if (text.length <= MAX_MESSAGE_PREVIEW_CHARS) return text
-  return `${truncateGraphemeSafe(text, MAX_MESSAGE_PREVIEW_CHARS - 1).trimEnd()}…`
+  // A preview need not make progress: if the first cluster alone exceeds the
+  // budget, drop it whole instead of cutting inside it (truncateGraphemeSafe
+  // falls back to a well-formed cut so outbound splitting always advances).
+  const end = splitGraphemePrefix(text, MAX_MESSAGE_PREVIEW_CHARS - 1)
+  return `${text.slice(0, end).trimEnd()}…`
 }
 
 function takeAtLeastOneUnit(text: string, limit: number): string {
