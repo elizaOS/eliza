@@ -1,0 +1,41 @@
+// spec/core/retrieval.md, "Ranking is a total order, so the same candidates always rank the same"
+import { assert, describe, it } from "@effect/vitest"
+import { BM25 } from "../src/retrieval.vibe"
+
+const options = { stopWords: new Set<string>(), stemming: false, minLength: 1 }
+
+async function corpus(): Promise<BM25> {
+  const bm25 = new BM25([], options)
+  await bm25.addDocument({ text: "alpha beta gamma" })
+  await bm25.addDocument({ text: "alpha beta" })
+  await bm25.addDocument({ text: "alpha" })
+  return bm25
+}
+
+describe("BM25 bounds that do not name a whole count", () => {
+  it("returns no hits for a NaN, zero or negative bound", async () => {
+    const bm25 = await corpus()
+    assert.deepStrictEqual(bm25.search("alpha", Number.NaN), [])
+    assert.deepStrictEqual(bm25.search("alpha", 0), [])
+    assert.deepStrictEqual(bm25.search("alpha", -1), [])
+    assert.deepStrictEqual(bm25.searchPhrase("alpha", Number.NaN), [])
+    assert.deepStrictEqual(bm25.searchPhrase("alpha", -1), [])
+  })
+
+  it("floors a fractional bound and keeps the ranking sorted", async () => {
+    const bm25 = await corpus()
+    const hits = bm25.search("alpha", 2.5)
+    assert.strictEqual(hits.length, 2)
+    assert.strictEqual(hits[0].score >= hits[1].score, true)
+    assert.strictEqual(bm25.searchPhrase("alpha", 2.5).length, 2)
+  })
+
+  it("keeps every ranked hit for an unbounded bound", async () => {
+    const bm25 = await corpus()
+    const hits = bm25.search("alpha", Number.POSITIVE_INFINITY)
+    assert.strictEqual(hits.length, 3)
+    for (let i = 1; i < hits.length; i++) {
+      assert.strictEqual(hits[i - 1].score >= hits[i].score, true)
+    }
+  })
+})
