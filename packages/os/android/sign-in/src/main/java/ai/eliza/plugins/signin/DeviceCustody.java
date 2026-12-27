@@ -55,14 +55,14 @@ public final class DeviceCustody implements SignInCustody {
     return authority(context, apiOrigin).agent();
   }
 
-  public static LegacyCredentialAuthority legacyCredentials(Context context, String apiOrigin) {
-    return new LegacyCredentialAuthority(authority(context, apiOrigin).client());
+  public static StoredCredentialAuthority storedCredentials(Context context, String apiOrigin) {
+    return new StoredCredentialAuthority(authority(context, apiOrigin).client());
   }
 
-  public static final class LegacyCredentialAuthority {
+  public static final class StoredCredentialAuthority {
     private final DeviceKeyClient client;
 
-    private LegacyCredentialAuthority(DeviceKeyClient client) {
+    private StoredCredentialAuthority(DeviceKeyClient client) {
       this.client = client;
     }
 

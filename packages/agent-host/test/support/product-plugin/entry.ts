@@ -3,7 +3,7 @@ import { Layer } from "effect";
 import { runAgentCli } from "../../../src/cli.vibe";
 import { FixtureSocket, hostedFixtureModule, hostedFixtureName } from "hosted-fixture";
 import productPlugin from "./index.ts";
-import { legacyCharsets } from "./legacy-charsets.ts";
+import { nonUtf8Charsets } from "./non-utf8-charsets.ts";
 
 if (process.argv[2] === "smoke") {
   const state = process.argv[4];
@@ -11,7 +11,7 @@ if (process.argv[2] === "smoke") {
   if (!state || process.env.HOME !== state || process.env.TMPDIR !== state) throw new Error("Bundle smoke did not use its scratch state directory.");
 }
 
-await legacyCharsets();
+await nonUtf8Charsets();
 
 runAgentCli({
   bundled: [{ packageName: productPlugin.name, plugin: productPlugin }, { packageName: hostedFixtureName, plugin: undefined }],

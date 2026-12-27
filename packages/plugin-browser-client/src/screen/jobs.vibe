@@ -164,16 +164,16 @@ effect function written(write: number): TabsEvent!!(BrowserTabHost | BrowserWebS
     const history = (try pages.history()).filter((row) => !edit?.stamps.has(row.stamp))
     const visits = history.map((row) => row.url)
     const visitTimes = Object.fromEntries(history.flatMap(({ url, at }) => at === undefined ? [] : [[url, at]]))
-    const normalTabsV1 = host.web === undefined ? Tabs.nativeTabsOfWrite(s, s.carried[0] ?? 0) : undefined
-    const tabs = normalTabsV1 === undefined ? s.open.map((tab) => ({ id: browserTabId(tab), priv: s.privates.includes(tab) }))
-      : normalTabsV1.members.map((tab) => ({ id: browserTabId(tab) }))
-    const cur = browserTabId(normalTabsV1?.chosen ?? s.selected)
+    const normalTabs = host.web === undefined ? Tabs.nativeTabsOfWrite(s, s.carried[0] ?? 0) : undefined
+    const tabs = normalTabs === undefined ? s.open.map((tab) => ({ id: browserTabId(tab), priv: s.privates.includes(tab) }))
+      : normalTabs.members.map((tab) => ({ id: browserTabId(tab) }))
+    const cur = browserTabId(normalTabs?.chosen ?? s.selected)
     const snapshot = browsingSnapshot(
       { tabs, visits, visitTimes, cur },
       (id) => host.web === undefined ? host.session.info(hostedTabId(host, browserTabNumber(id))) : host.web.info(id),
     )
-    if (normalTabsV1 === undefined) try (try BrowserWebStore).saveBrowsing(snapshot)
-    else try hosted("saveBrowsingState", (plugin, session) => plugin.saveBrowsingState({ session, ...snapshot, normalTabsV1 }))
+    if (normalTabs === undefined) try (try BrowserWebStore).saveBrowsing(snapshot)
+    else try hosted("saveBrowsingState", (plugin, session) => plugin.saveBrowsingState({ session, ...snapshot, normalTabs }))
   })
   if (edit !== undefined) try pages.finishHistory(edit, result)
   return { type: "saved", ticket: write, ok: result, now: 0 }

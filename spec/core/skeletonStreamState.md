@@ -2,7 +2,7 @@
 
 `ResponseSkeletonStreamExtractor` in `utils/streaming.ts` owns complete UTF-16 buffers, ordered span position, selected field and parts-array position, pending JSON escape, gate prefix, format decision and per-field reasoning-filter carries. This model specifies all of those retained values with [exact unit operations](./streamUnits.md); observers read them directly.
 
-JSON value classification and strict decoding of property names and part-kind strings are pure decoder boundaries: each consumes exactly the supplied prefix and returns its actual decoded value. The [decoder contracts](./baseline/stream-decoder-contracts.json) and [source fixtures](./baseline/stream-decoder-fixtures.json) fix their inputs, outputs and refusals, including malformed or partial JSON, denied envelope prefixes and ordered part shapes. Quoted-string end scanning, escape decoding, reasoning-tag matching, retained suffixes and emitted Unicode are the pure rules below.
+JSON value classification and strict decoding of property names and part-kind strings are pure decoder boundaries: each consumes exactly the supplied prefix and returns its actual decoded value. Core tests check their inputs, outputs and refusals, including malformed or partial JSON, denied envelope prefixes and ordered part shapes. Quoted-string end scanning, escape decoding, reasoning-tag matching, retained suffixes and emitted Unicode are the pure rules below.
 
 ## Story: Stream exact visible text without losing partial parser state
 

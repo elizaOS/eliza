@@ -254,7 +254,7 @@ pure def sometimesLinkCapturedBesideWaitingSignIn(s: BrowserReturns): bool = isW
 
 ## Story: Reconnect a signed-in device for mail and calendar
 
-> As a device owner signed in before mail leases existed, I want to sign in
+> As a device owner signed in without a mail lease, I want to sign in
 > again for mail and calendar without losing my current device account.
 
 `CloudDeviceAccount` exposes the upgrade state to its consumer host. The host
@@ -275,12 +275,12 @@ uses the native Google challenge, nonce, and PKCE checks and belongs to the
 same pending attempt. The native shell accepts a replacement
 only for the same account and organization and with a mail lease. A
 cancellation affects only the active upgrade. A stale return,
-a different owner, or a response without a lease leaves the old credential
+a different owner, or a response without a lease leaves the current credential
 in place.
 
 ```quint
 type UpgradeKey = { owner: C::Account, version: int }
-type StandaloneUpgrade = StandaloneSignedOut | LegacyDeviceKey(UpgradeKey)
+type StandaloneUpgrade = StandaloneSignedOut | UnleasedDeviceKey(UpgradeKey)
   | UpgradeAuthenticating({ prior: UpgradeKey, attempt: int })
   | UpgradeAcknowledging({ prior: UpgradeKey, replacement: UpgradeKey })
   | UpgradedDeviceKey({ active: UpgradeKey, retired: UpgradeKey })
@@ -293,45 +293,45 @@ pure val priorValues: Set[UpgradeKey] = Set(
   { owner: { userId: "second", organizationId: "home" }, version: 2 })
 pure val replacementValues = priorValues
 pure val keyValues = priorValues
-pure def legacyDeviceKey(key: UpgradeKey): StandaloneUpgrade =
-  LegacyDeviceKey({ owner: key.owner, version: key.version })
+pure def unleasedDeviceKey(key: UpgradeKey): StandaloneUpgrade =
+  UnleasedDeviceKey({ owner: key.owner, version: key.version })
 pure def upgradePrompt(s: StandaloneUpgrade): UpgradePrompt = match s {
-  | LegacyDeviceKey(_) => UpgradeRequired
+  | UnleasedDeviceKey(_) => UpgradeRequired
   | UpgradeAuthenticating(_) => UpgradeSignInPending
   | UpgradeAcknowledging(_) => UpgradeAcknowledgmentPending
   | _ => NoUpgradePrompt
 }
 pure def beginStandaloneUpgrade(s: StandaloneUpgrade, attempt: int): StandaloneUpgrade = match s {
-  | LegacyDeviceKey(k) => UpgradeAuthenticating({ prior: { owner: k.owner, version: k.version }, attempt: attempt })
+  | UnleasedDeviceKey(k) => UpgradeAuthenticating({ prior: { owner: k.owner, version: k.version }, attempt: attempt })
   | _ => s
 }
 pure def cancelStandaloneUpgrade(s: StandaloneUpgrade, attempt: int): StandaloneUpgrade = match s {
-  | UpgradeAuthenticating(p) => if (p.attempt == attempt) legacyDeviceKey(p.prior) else s
+  | UpgradeAuthenticating(p) => if (p.attempt == attempt) unleasedDeviceKey(p.prior) else s
   | _ => s
 }
 pure def stageStandaloneUpgrade(s: StandaloneUpgrade, attempt: int, response: UpgradeExchange): StandaloneUpgrade = match s {
   | UpgradeAuthenticating(p) => if (p.attempt != attempt) s else match response {
-      | NoLeaseReply => legacyDeviceKey(p.prior)
+      | NoLeaseReply => unleasedDeviceKey(p.prior)
       | LeaseReply(k) => if (k.owner == p.prior.owner and k.version != p.prior.version)
-          UpgradeAcknowledging({ prior: p.prior, replacement: { owner: k.owner, version: k.version } }) else legacyDeviceKey(p.prior)
+          UpgradeAcknowledging({ prior: p.prior, replacement: { owner: k.owner, version: k.version } }) else unleasedDeviceKey(p.prior)
     }
   | _ => s
 }
 pure def lawCancelingAnUpgradeKeepsTheCurrentKey(prior: UpgradeKey, attempt: int): bool =
-  cancelStandaloneUpgrade(beginStandaloneUpgrade(legacyDeviceKey(prior), attempt), attempt) == legacyDeviceKey(prior)
+  cancelStandaloneUpgrade(beginStandaloneUpgrade(unleasedDeviceKey(prior), attempt), attempt) == unleasedDeviceKey(prior)
 pure def lawAnUpgradeRequiresAReplacementKeyForTheSameOwner(prior: UpgradeKey, replacement: UpgradeKey, attempt: int): bool =
   (upgradePrompt(stageStandaloneUpgrade(UpgradeAuthenticating({ prior: prior, attempt: attempt }), attempt,
     LeaseReply({ owner: replacement.owner, version: replacement.version })))
     == UpgradeAcknowledgmentPending) iff (replacement.owner == prior.owner and replacement.version != prior.version)
 ```
 
-### The old key retires after the replacement is acknowledged and saved
+### The replaced key retires after the replacement is acknowledged and saved
 
 A lease-bearing key is staged in the native acknowledgment record. A
-refusal leaves the old key in place. If the reply is lost or the replacement
+refusal leaves the unleased key in place. If the reply is lost or the replacement
 write cannot be confirmed, the shell keeps enough information to resume.
 After the replacement is saved, the shell records its duty to revoke the
-old key before it clears the acknowledgment record. Recovering after that
+replaced key before it clears the acknowledgment record. Recovering after that
 save only completes the retirement duty.
 
 ```quint
@@ -339,12 +339,12 @@ type UpgradeAck = UpgradeAckPending | UpgradeAckRefused | UpgradeAckSaved
 pure def finishStandaloneUpgrade(s: StandaloneUpgrade, ackResult: UpgradeAck): StandaloneUpgrade = match s {
   | UpgradeAcknowledging(p) => match ackResult {
       | UpgradeAckPending => s
-      | UpgradeAckRefused => legacyDeviceKey(p.prior)
+      | UpgradeAckRefused => unleasedDeviceKey(p.prior)
       | UpgradeAckSaved => UpgradedDeviceKey({ active: p.replacement, retired: p.prior })
     }
   | _ => s
 }
-pure def lawStandaloneUpgradeRetiresTheOldKeyOnlyAfterSaving(prior: UpgradeKey, replacement: UpgradeKey, ackResult: UpgradeAck): bool =
+pure def lawStandaloneUpgradeRetiresTheReplacedKeyOnlyAfterSaving(prior: UpgradeKey, replacement: UpgradeKey, ackResult: UpgradeAck): bool =
   (finishStandaloneUpgrade(UpgradeAcknowledging({ prior: prior, replacement: replacement }), ackResult)
     == UpgradedDeviceKey({ active: replacement, retired: prior })) iff (ackResult == UpgradeAckSaved)
 ```

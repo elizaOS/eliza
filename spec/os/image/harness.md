@@ -2,10 +2,7 @@
 
 The part of an Android test campaign the os package owns: the single-device
 lease, the instrumentation result, the runners a test APK may declare and
-the isolated test user. Sources: develop's `packages/app/scripts/lib/`
-`device-lease.ts`, `instrumentation-result.mjs`, `isolated-android-test.mjs`
-and `isolated-android-user.mjs`, with `artifact-inspection/android-tools.ts`
-for the runner evidence. The shell is `src/image/device.vibe`, exported from
+the isolated test user. The shell is `src/image/device.vibe`, exported from
 `@elizaos/os`: `acquireDeviceLease`, `readDeviceLease`, `leaseStateDirectory`,
 `requireInstrumentationSuccess`, `requireInstrumentationInterruption`,
 `runIsolatedAndroidTest` and `withIsolatedAndroidUser`. A consumer keeps

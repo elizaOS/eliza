@@ -75,7 +75,7 @@ public class ElizaPasswordAutofillService extends AutofillService {
     if (target.isCard()) {
       RemoteViews presentation = presentation(context, context.getString(R.string.eliza_passwords_fill_card_offer));
       Dataset.Builder dataset = new Dataset.Builder(presentation);
-      for (Object id : target.autofillIds()) dataset.setValue((AutofillId) id, null);
+      for (Object id : CardFill.offeredIds(target, access.config.keepCardSecurityCode)) dataset.setValue((AutofillId) id, null);
       dataset.setAuthentication(sender(context, PasswordFillActivity.class, access.config.tokenScheme, token));
       return new FillResponse.Builder().addDataset(dataset.build()).build();
     }

@@ -485,7 +485,7 @@ lease. Acknowledgment or expiry clears the saved response. An installation
 without that optional binding can continue to issue its original device keys.
 The existing native configuration response advertises `mailLease` for the
 registered standalone browser sign-in client when that binding is valid.
-The canonical mobile endpoints use the deployment's existing sealing keyring.
+The mobile endpoints use the deployment's sealing keyring.
 
 ### A mail or calendar route admits a session or a device lease, and refuses the device key
 
@@ -508,7 +508,7 @@ billing, app sign-in, keys and password backup keep their device-key
 admission. A lease view is live when its family accepts the presented
 generation at the person's epoch, the account is active, and its bound grant
 is not ended and of the person's current device epoch; the key's expiry does
-not end the lease. On the Grace Google mount (`deployment`), which answers before the
+not end the lease. On the Google mount (`deployment`), which answers before the
 server table, the recorded device key may also disconnect its own owner's
 connection, and never another account's.
 

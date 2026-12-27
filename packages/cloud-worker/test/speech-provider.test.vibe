@@ -47,6 +47,10 @@ describe("WP6 Speech provider (spec/cloud/services/speechRelay.md)", () => {
           const ttsClosed = try sync(() => fake.closeIdle("tts", 0))
           const ttsCode = try tts.closeCode()
           const ttsAfterClose = try failureTag(tts.speak("u2", "Do not send", true))
+          const failing = try openTts()
+          const providerErrors = try sync(() => fake.fail("tts"))
+          const failure = try failureTag(Stream.runDrain(failing.edges))
+          const afterFailure = try failureTag(failing.speak("u3", "Do not send", true))
           try sync(() => fake.scriptRealtime({ kind: "refuse", status: 401 }))
           const badOpen = try failureTag(openStt())
           return {
@@ -58,6 +62,7 @@ describe("WP6 Speech provider (spec/cloud/services/speechRelay.md)", () => {
             edges: edges.map((edge) => [edge.kind, edge.transcript]),
             drained,
             closedWrites: [sttAfterClose, ttsClosed, ttsCode, ttsAfterClose],
+            failed: [providerErrors, failure, afterFailure],
             spoken: spoken.map((edge) => edge.kind === "audio" ? `audio:${edge.pcm.byteLength}` : edge.kind)
           }
         })
@@ -82,11 +87,13 @@ describe("WP6 Speech provider (spec/cloud/services/speechRelay.md)", () => {
           edges: [["SttConnected", ""], ["StartOfTurn", ""], ["TranscriptUpdate", spokenTranscript.slice(0, 7)], ["EndOfTurn", spokenTranscript]],
           drained: true,
           closedWrites: ["ProviderClosedBeforeWrite", 1, 1000, "ProviderClosedBeforeWrite"],
+          failed: [1, "ProviderUnreachable", "ProviderClosedBeforeWrite"],
           spoken: [`audio:${pcmChunkBytes}`, "flushed", "completed"]
         },
         transcribed: [["audio/wav", "ink-whisper", "en", 4], ["audio/wav", "ink-whisper", null, 2]],
         connections: [
           ["/stt/turns/websocket", "ink-2", "16000", secrets.SPEECH_API_KEY],
+          ["/tts/websocket", null, null, secrets.SPEECH_API_KEY],
           ["/tts/websocket", null, null, secrets.SPEECH_API_KEY],
           ["/stt/turns/websocket", "ink-2", "16000", secrets.SPEECH_API_KEY],
           ["/stt/turns/websocket", "ink-2", "16000", secrets.SPEECH_API_KEY]

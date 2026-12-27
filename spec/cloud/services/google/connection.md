@@ -1,8 +1,6 @@
 # Managed Google connection
 
-The owner's Google grant, held by the cloud. Sources: develop
-`agent-google-connector/shared.ts`, `oauth/{oauth2.ts,token-cache.ts}`,
-`api/v1/oauth/app-oauth-return.ts`. Routes under `/api/v1/eliza/google/`
+The owner's Google grant, held by the cloud. Routes under `/api/v1/eliza/google/`
 (`Mail` for `POST connect/initiate {side, capabilities, redirectUrl?, emailBinding?}`,
 `GET status`, and `GET accounts`, every connection's status; `KeyOrSession` for
 `POST disconnect {side, connectionId?}` and `POST connect/native {serverAuthCode}`); Google calls
@@ -28,14 +26,14 @@ adding Drive keeps already-granted Gmail and Calendar scopes intact. Triage asks
 `gmail.modify`, and send for `gmail.send` (a granted `gmail.compose`
 scope also reports `google.gmail.triage` in `capabilitiesOf`, while triage
 reads themselves check `mailRead`'s surface scopes). A granted scope outside this
-list is kept as text in `grantedScopes` and grants nothing. Older stored grants
-keep their recorded scopes and encrypted credential. The service uses an old
+list is kept as text in `grantedScopes` and grants nothing. Direct stored grants
+keep their recorded scopes and encrypted credential. The service uses a direct
 active grant only after the credential opens and matches the stored expiry.
 A refreshable grant must contain a refresh token. A grant whose credential
 cannot be verified requires reconnection. `calendar.calendarlist.readonly`
 lets the cloud list a user's calendars and look up their access roles.
-Calendar list access alone grants no event read or write capability. Older
-`calendar.readonly` and `calendar` grants still supply list access. A grant
+Calendar list access alone grants no event read or write capability. Grants with
+`calendar.readonly` and `calendar` still supply list access. A grant
 holding only `calendar.events` keeps its primary-calendar access.
 
 ```quint

@@ -1,4 +1,4 @@
-// spec/os/index.md, "Only the person can fill an exact field in the current website"
+// spec/os/index.md, "Only the person can fill an exact field in the current website"; spec/os/android/passwords/autofill.md, "A form with a card box is never a sign-in"
 package ai.eliza.plugins.browsersurface;
 
 import android.content.Context;
@@ -85,8 +85,23 @@ public final class BrowserLoginFields {
 
       const tokens = el => String(el.getAttribute('autocomplete') || '').toLowerCase().split(/\\s+/).filter(Boolean);
       const named = el => tokens(el).some(t => t === 'username' || t === 'email');
+      const cardBox = el => tokens(el).some(t => /^(cc-|creditcard|credit-card-)/.test(t));
       const isPassword = el => el instanceof HTMLInputElement && (el.type === 'password' || passwordFields.has(el));
       const textual = el => el instanceof HTMLInputElement && !passwordFields.has(el) && (el.type === 'text' || el.type === 'email' || el.type === 'tel');
+      const takesTypedText = el => isPassword(el) || el instanceof HTMLTextAreaElement
+        || el instanceof HTMLInputElement && ['text', 'search', 'url', 'tel', 'email', 'number'].includes(el.type);
+      const holdsCardNumber = el => {
+        if (!takesTypedText(el)) return false;
+        if (!/^[0-9 \\u00a0-]+$/.test(el.value)) return false;
+        const digits = el.value.replace(/[^0-9]/g, '');
+        if (digits.length < 12 || digits.length > 19) return false;
+        let sum = 0;
+        for (let i = 0; i < digits.length; i++) {
+          const digit = Number(digits[digits.length - 1 - i]) * (i % 2 ? 2 : 1);
+          sum += digit > 9 ? digit - 9 : digit;
+        }
+        return sum % 10 === 0;
+      };
       const usable = el => el instanceof HTMLInputElement && el.isConnected && !el.disabled && !el.readOnly && el.getClientRects().length > 0;
       // May be read for Save but is never filled: a shown read-only or disabled username, or a
       // hidden input the page marks as the username.
@@ -109,7 +124,7 @@ public final class BrowserLoginFields {
 
       /** Inputs of the form that owns {@code el}, or of its root that belong to no form. */
       const scopeOf = el => el.form ? Array.from(el.form.elements)
-        : Array.from(el.getRootNode().querySelectorAll('input')).filter(input => input.form === null);
+        : Array.from(el.getRootNode().querySelectorAll('input, select')).filter(input => input.form === null);
       const preceding = (inputs, el, accept) => {
         for (let i = inputs.indexOf(el) - 1; i >= 0; i--) if (accept(inputs[i])) return inputs[i];
         return null;
@@ -123,6 +138,7 @@ public final class BrowserLoginFields {
       function login(target) {
         if (!(target instanceof HTMLInputElement)) return null;
         const scope = scopeOf(target);
+        if (scope.some(cardBox)) return null;
         const inputs = scope.filter(usable);
         const passwords = inputs.filter(isPassword);
         if (passwords.length !== 1) return null;
@@ -204,12 +220,12 @@ public final class BrowserLoginFields {
       document.addEventListener('submit', event => {
         if (!event.isTrusted) return;
         const form = event.target;
-        if (!(form instanceof HTMLFormElement)) return;
+        if (!(form instanceof HTMLFormElement) || Array.from(form.elements).some(holdsCardNumber)) return;
         const inputs = Array.from(form.elements).filter(usable);
         const password = inputs.find(el => isPassword(el) && keys.has(el) && el.value);
         if (!password) {
           // Step one of an identifier-first sign-in: keep the identifier for the password step.
-          if (inputs.some(isPassword)) return;
+          if (inputs.some(isPassword) || Array.from(form.elements).some(cardBox)) return;
           const marked = inputs.filter(el => textual(el) && named(el));
           const only = inputs.filter(textual);
           const el = marked.length === 1 ? marked[0] : only.length === 1 ? only[0] : null;

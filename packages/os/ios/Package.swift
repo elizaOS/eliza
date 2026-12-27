@@ -24,7 +24,7 @@ var packageTargets: [Target] = [
         name: "CElizaVoice",
         dependencies: [],
         path: "Sources/CElizaVoice",
-        exclude: ["shim"],
+        exclude: ["bridge"],
         publicHeadersPath: "include"
     ),
     .target(

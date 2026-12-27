@@ -1,6 +1,6 @@
 # Notes list filter
 
-The agent can propose a filter for the owner's canonical Notes list. A
+The agent can propose a filter for the owner's Notes list. A
 filter only changes what the list shows: it never moves, edits or
 deletes a note. It applies only to the exact list the owner reviewed it
 on, and only when the agent advertised the capability. The editor, Trash and private views are never filtered this way. The
@@ -11,21 +11,21 @@ proposal travels as a [device action](../agent/deviceActions/capabilities.md).
 > As the owner, I want the agent's suggested filter to change only the
 > Notes list I reviewed it on, and to be refused anywhere else.
 
-### A filter proposal is admitted only for the canonical list with the capability and a valid filter
+### A filter proposal is admitted only for the Notes list with the capability and a valid filter
 
 A proposal is admitted only while the owner is current, the open view
-is the canonical Notes list, the agent advertised the filter capability
+is the Notes list, the agent advertised the filter capability
 and the filter is valid. A filter that would choose a folder or change
 a note is not valid. Anything else ends the proposal without a review.
 
 ```quint
-type NotesScope = CanonicalList | EditorOrTrash | PrivateView
+type NotesScope = NotesList | EditorOrTrash | PrivateView
 type FilterPhase = FilterProposed | FilterReviewed | FilterEnded
 type ListFilter = { phase: FilterPhase, started: bool, scope: NotesScope, epoch: int, reviewedEpoch: int, currentOwner: bool,
   capable: bool, validFilter: bool, proposalAdmitted: bool, applied: bool }
-pure val initial: ListFilter = { phase: FilterProposed, started: false, scope: CanonicalList, epoch: 0, reviewedEpoch: -1,
+pure val initial: ListFilter = { phase: FilterProposed, started: false, scope: NotesList, epoch: 0, reviewedEpoch: -1,
   currentOwner: true, capable: true, validFilter: true, proposalAdmitted: false, applied: false }
-pure def filterAllowed(s: ListFilter): bool = s.currentOwner and s.scope == CanonicalList and s.capable and s.validFilter
+pure def filterAllowed(s: ListFilter): bool = s.currentOwner and s.scope == NotesList and s.capable and s.validFilter
 pure def canPropose(s: ListFilter): bool = s.phase == FilterProposed and not(s.started)
 pure def propose(s: ListFilter, scope: NotesScope, capable: bool, validFilter: bool): ListFilter = {
   val asked = { ...s, started: true, scope: scope, capable: capable, validFilter: validFilter }
@@ -58,7 +58,7 @@ pure def retireOwner(s: ListFilter): ListFilter = { ...s, currentOwner: false }
 pure def canDowngrade(s: ListFilter): bool = s.capable
 pure def downgrade(s: ListFilter): ListFilter = { ...s, capable: false }
 pure def alwaysOnlyExactListApplies(s: ListFilter): bool =
-  s.applied implies s.proposalAdmitted and s.phase == FilterEnded and s.reviewedEpoch == s.epoch and s.scope == CanonicalList
+  s.applied implies s.proposalAdmitted and s.phase == FilterEnded and s.reviewedEpoch == s.epoch and s.scope == NotesList
 pure def stepEndedNeverReapplies(before: ListFilter, after: ListFilter): bool =
   before.phase == FilterEnded implies after.phase == FilterEnded and after.applied == before.applied
 pure def sometimesApplied(s: ListFilter): bool = s.applied

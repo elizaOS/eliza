@@ -159,7 +159,7 @@ export function createStreamingContext(
 
 module edge {
   import { allocate, initial, type StreamRevision } from "../../gen/core__streamRevisions.ts"
-  import { asLegacy, runDetachedSync } from "../edge.vibe"
+  import { toError, runDetachedSync } from "../edge.vibe"
   import type { ResponseSkeleton, StructuredStreamGate } from "../types/model.vibe"
   import type { StreamEvent } from "../types/state.vibe"
   import type { IStreamExtractor } from "../types/streaming.vibe"
@@ -177,7 +177,7 @@ module edge {
 
   /** @throws {TypeError | StreamError} */
   function checkChunk(chunk: string): void {
-    runDetachedSync(asLegacy(TypeError, validateChunkSize(chunk), StreamError))
+    runDetachedSync(toError(TypeError, validateChunkSize(chunk), StreamError))
   }
 
   let streamRevisionSequence: StreamRevision = initial
@@ -798,7 +798,7 @@ module edge {
         gate?: StructuredStreamGate
       },
     ) {
-      runDetachedSync(asLegacy(TypeError, requireUnorderedGate(config)))
+      runDetachedSync(toError(TypeError, requireUnorderedGate(config)))
       this.streamFieldSet = new Set(config.streamFields)
       this.streamFieldKeys = Array.from(
         this.streamFieldSet,

@@ -4,6 +4,7 @@ import ai.eliza.plugins.securestore.nativeonly.PasswordVaultFrame;
 import ai.eliza.plugins.securestore.nativeonly.PaymentCardRecords;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.YearMonth;
 import java.util.Collections;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
@@ -110,6 +111,54 @@ public final class PaymentCardVaultStoreTest {
     } catch (IOException expected) {
       assertEquals("Card vault is full", expected.getMessage());
     }
+  }
+
+  private static PaymentCardRecords.CardInput billed(String cvv, String address, String city, String region, String country, int month, int year) {
+    return new PaymentCardRecords.CardInput("Visa", "4532148803436464", "Ada", month, year, "94105",
+      cvv, null, address, city, region, country, null, null, null, null);
+  }
+
+  // spec/os/android/passwords/vault.md, "A card security code is kept, asked for and filled only when the host opts in"
+  @Test public void dropsEverySecurityCodeWhetherSuppliedNowOrSavedBefore() throws Exception {
+    JSONArray records = new JSONArray();
+    PaymentCardRecords.putCardRecord(records, null, billed("737", "1 Main St", "", "", "", 5, 2029), 100L);
+    records.put(new JSONObject(records.getJSONObject(0).toString()).put("id", "older").put("cvc", "9041"));
+
+    assertTrue(PaymentCardRecords.dropSecurityCodes(records));
+    for (int i = 0; i < records.length(); i++) {
+      JSONObject stored = records.getJSONObject(i);
+      assertFalse(stored.has("cvv"));
+      assertFalse(stored.has("cvc"));
+      assertEquals("4532148803436464", stored.getString("cardNumber"));
+      assertEquals("1 Main St", stored.getString("billingAddress"));
+    }
+    assertFalse(PaymentCardRecords.dropSecurityCodes(records));
+  }
+
+  // spec/os/android/passwords/vault.md, "An edited card keeps the billing address left in the editor, and an expired card is kept and marked"
+  @Test public void editsShowTheBillingAddressKeepItEmptyOnceClearedAndMarkExpiredCards() throws Exception {
+    JSONArray records = new JSONArray();
+    String id = PaymentCardRecords.putCardRecord(records, null, billed("737", "1 Main St", "Oakland", "CA", "US", 1, 2020), 100L);
+    JSONObject stored = records.getJSONObject(0);
+    assertEquals(2020, stored.getInt("expiryYear"));
+
+    JSONObject editable = PaymentCardRecords.editableOf(stored);
+    assertEquals("1 Main St", editable.getString("billingAddress"));
+    assertEquals("Oakland", editable.getString("billingCity"));
+    assertEquals("CA", editable.getString("billingRegion"));
+    assertEquals("US", editable.getString("billingCountry"));
+    assertFalse(editable.has("cardNumber"));
+    assertFalse(editable.has("cvv"));
+    assertFalse(editable.has("pin"));
+
+    PaymentCardRecords.putCardRecord(records, id, billed(null, "", "", "", "", 1, 2020), 200L);
+    PaymentCardRecords.putCardRecord(records, id, PaymentCardRecords.CardInput.basic("Renamed", null, "Ada", 1, 2020, "94105"), 300L);
+    JSONObject cleared = PaymentCardRecords.editableOf(records.getJSONObject(0));
+    for (String part : new String[]{"billingAddress", "billingCity", "billingRegion", "billingCountry"}) assertEquals("", cleared.getString(part));
+
+    assertTrue(PaymentCardRecords.expired(12, 2029, YearMonth.of(2030, 1)));
+    assertFalse(PaymentCardRecords.expired(1, 2030, YearMonth.of(2030, 1)));
+    assertFalse(PaymentCardRecords.expired(2, 2030, YearMonth.of(2030, 1)));
   }
 
   @Test public void cardFrameUsesAesGcmWithDistinctAad() throws Exception {

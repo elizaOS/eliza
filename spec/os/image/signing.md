@@ -7,9 +7,7 @@ its manifest to the key ceremony (`eliza-os keys generate`, then
 update channel to `signRelease` (`eliza-os sign-release --request FILE`, a
 JSON request of `signRelease`'s options, with `--dry-run` for the plan).
 `eliza-os release-record --request FILE` writes the compatibility record of
-outputs signed elsewhere into a new owner-only file. Sources: `generate-release-keys.ts`,
-`decrypt-release-keys.ts`, `aosp-release-signing.mjs`,
-`aosp-release-record.mjs` and `pixel10a-release.mjs` on develop.
+outputs signed elsewhere into a new owner-only file.
 
 The shell (`src/image/signing.vibe`) reads the manifest, the key directory,
 the target files and the signed outputs, runs `openssl` and the platform

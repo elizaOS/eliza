@@ -30,7 +30,7 @@ it.effect(`The send journal binds an operation to its content, keeps its evidenc
   try Effect.try(() => assert.deepStrictEqual(passed, [
     "passed SmsSendJournalTest.journalBindingEvidenceDurabilityAndMapping",
     "passed SmsSendJournalTest.ownOutboxRowsSettleFromSentCallbacksOnly",
-    "passed SmsSendJournalTest.retiredFilterNamespaceIsMigrationSensitive",
+    "passed SmsSendJournalTest.retiredFilterNamespaceIsStable",
     "passed MmsSendJournalTest.mmsBindingValidationAndEvidence",
     "passed ReviewedSmsSendCoreTest.interruptedDispatchAndRestartReadUnknown",
     "passed ReviewedSmsSendCoreTest.receiptsDecideSentOrFailedAndTimeoutIsUnknown",

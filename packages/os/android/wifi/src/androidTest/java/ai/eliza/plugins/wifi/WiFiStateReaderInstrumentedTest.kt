@@ -68,9 +68,7 @@ class WiFiStateReaderInstrumentedTest {
 
     // The scan-result parsers WiFiPlugin's list/connected-network paths rely on.
     // They are pure + permission-free, so they run on-device here (the path that
-    // populates them needs ACCESS_FINE_LOCATION and stays in the plugin) — this
-    // is the "secured / display SSID" logic the Wi-Fi view renders, previously
-    // private + untested (issue #9967).
+    // populates them needs ACCESS_FINE_LOCATION and stays in the plugin).
 
     @Test
     fun isSecured_classifiesRealScanCapabilityStrings() {

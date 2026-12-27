@@ -25,7 +25,7 @@ import {
   GoalDirectory,
   GoalDirectoryFailed,
   createMemoryGoalCache,
-  importLegacyGoal,
+  importGoal,
   inMemoryGoalDirectory,
   inMemoryGoalDirectoryLayer,
   listGoalHistory,
@@ -43,7 +43,7 @@ export {
   GoalDirectoryFailed,
   createMemoryGoalCache,
   goalRoutes,
-  importLegacyGoal,
+  importGoal,
   inMemoryGoalDirectory,
   inMemoryGoalDirectoryLayer,
   listGoalHistory,
@@ -140,7 +140,7 @@ export const goalViewsAction: Action = defineAction(goalViewsActionInstance, {
       const directory = await runtimeGoalDirectoryFor(runtime)
       const imported = await runPromise(Effect.orElseSucceed(effect {
         provide GoalDirectory = directory {
-          return try importLegacyGoal(ownerId, row)
+          return try importGoal(ownerId, row)
         }
       }, () => undefined))
       if (imported === undefined) return { refused: "Could not persist the imported goal record." }

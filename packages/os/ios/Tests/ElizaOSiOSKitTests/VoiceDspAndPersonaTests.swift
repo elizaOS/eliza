@@ -541,18 +541,18 @@ final class VoiceDspAndPersonaTests: XCTestCase {
         XCTAssertFalse(cleared.configured)
         XCTAssertNil(try secrets.readSecret(slot: ElizaSecureStoreCore.directVoiceApiKeySlot))
 
-        let legacyVoice = "legacy-untagged-voice-credential"
-        try secrets.writeSecret(legacyVoice, slot: ElizaSecureStoreCore.directVoiceApiKeySlot)
+        let untaggedVoice = "untagged-voice-credential"
+        try secrets.writeSecret(untaggedVoice, slot: ElizaSecureStoreCore.directVoiceApiKeySlot)
         try secrets.writeSecret(rawOpenAiLlmKey, slot: ElizaSecureStoreCore.directLlmApiKeySlot)
-        XCTAssertThrowsError(try reopened.saveVoiceConfig(apiKey: legacyVoice, preferredProvider: "auto"))
+        XCTAssertThrowsError(try reopened.saveVoiceConfig(apiKey: untaggedVoice, preferredProvider: "auto"))
         let dormantLlm = await llm.getConfig()
         XCTAssertFalse(dormantLlm.configured)
         let dormant = try reopened.saveVoiceConfig(enabled: true, preferredProvider: "openai")
         XCTAssertFalse(dormant.configured)
         XCTAssertFalse(dormant.openAiFallbackKeyAvailable)
-        XCTAssertEqual(try secrets.readSecret(slot: ElizaSecureStoreCore.directVoiceApiKeySlot), legacyVoice)
+        XCTAssertEqual(try secrets.readSecret(slot: ElizaSecureStoreCore.directVoiceApiKeySlot), untaggedVoice)
         XCTAssertEqual(try secrets.readSecret(slot: ElizaSecureStoreCore.directLlmApiKeySlot), rawOpenAiLlmKey)
-        XCTAssertEqual(try reopened.saveVoiceConfig(apiKey: legacyVoice).provider, "openai")
+        XCTAssertEqual(try reopened.saveVoiceConfig(apiKey: untaggedVoice).provider, "openai")
     }
 
     // MARK: - 4. Chunked Fast Synthesis, Apple Voice Quality, Silero VAD & STT 1110 Recovery

@@ -79,7 +79,7 @@ public final class CalendarCreationStore {
  /**
   * Removes the oldest acknowledged rows (saved, failed or dismissed) beyond
   * {@link #RETAINED_SETTLED}. Unknown or unacknowledged rows are never removed. Rows order by
-  * {@code seq}; legacy rows without one are oldest, in stored order. Returns the next {@code seq}.
+  * {@code seq}; rows without one are oldest, in stored order. Returns the next {@code seq}.
   */
  static long retire(JSONObject all)throws Exception {
   ArrayList<String> settled=new ArrayList<>();long next=0;

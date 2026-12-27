@@ -1,4 +1,4 @@
-// spec/notes/records.md, "Story: Keep my notes as one collection the agent edits only as I asked"; spec/notes/records.md, "A calendar draft made from a note is admitted only while that exact note is unchanged"; spec/notes/records.md, "Story: Keep the notes I saved before this version"; spec/notes/trash.md, "Story: Recover a deleted note"; spec/notes/trash.md, "Story: Let deleted notes expire after three days when I choose that"; spec/notes/trash.md, "A recording's cleanup is acknowledged only with the device's proof that the audio is gone"; spec/notes/trash.md, "The proof of erase comes from the service's own verifier, else the host's verifier found when the cleanup is acknowledged, and only a literal true is proof"; spec/notes/trash.md, "A pending cleanup reserves the note and recording until its exact receipt is acknowledged"
+// spec/notes/records.md, "Story: Keep my notes as one collection the agent edits only as I asked"; spec/notes/records.md, "A calendar draft made from a note is admitted only while that exact note is unchanged"; spec/notes/records.md, "Story: Import saved Notes documents into the collection"; spec/notes/trash.md, "Story: Recover a deleted note"; spec/notes/trash.md, "Story: Let deleted notes expire after three days when I choose that"; spec/notes/trash.md, "A recording's cleanup is acknowledged only with the device's proof that the audio is gone"; spec/notes/trash.md, "The proof of erase comes from the service's own verifier, else the host's verifier found when the cleanup is acknowledged, and only a literal true is proof"; spec/notes/trash.md, "A pending cleanup reserves the note and recording until its exact receipt is acknowledged"
 import { Service, serviceKey, serviceOf, type IAgentRuntime, type ServiceClass } from "@elizaos/core"
 import { notesRecordingCleanupVerifierService, notesService } from "../gen/notes__audioCustody.effect.vibe"
 import { sourceStillExact } from "../gen/notes__records.effect.vibe"
@@ -8,7 +8,7 @@ import {
   type DeleteTarget, type Instant, type ModelPick, type NoteTarget, type NotesQuery,
 } from "./collection.vibe"
 import { CleanupReceipt, CreateRequest, RestoreRequest, Revision, TrashErase, UpdateRequest } from "@elizaos/plugin-notes-client"
-import type { PriorDocumentText } from "./prior.vibe"
+import type { NoteDocumentText } from "./import.vibe"
 import { cacheStorage, notesStore, NotesUnavailable, type Committed, type NotesStorage } from "./store.vibe"
 import type { NotesSnapshot, NotesTrashRecordingCleanup, StickyNote } from "@elizaos/plugin-notes-client"
 
@@ -21,11 +21,11 @@ module edge {
     return createHash("sha256").update(JSON.stringify(parts)).digest("hex")
   }
   /** @throws {never} */
-  export function priorNotesFile(stateDirectory: string, agentId: string): string | undefined {
+  export function savedNotesFile(stateDirectory: string, agentId: string): string | undefined {
     return /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(agentId) ? join(stateDirectory, "notes", "agents", agentId, "state.json") : undefined
   }
   /** @throws {never} */
-  export async function readPriorNotes(file: string): Promise<{ raw: string; digest: string } | undefined> {
+  export async function readSavedNotes(file: string): Promise<{ raw: string; digest: string } | undefined> {
     let raw: string
     try {
       raw = await readFile(file, "utf8")
@@ -45,7 +45,7 @@ module edge {
     return Number.isNaN(at.getTime()) ? undefined : at.toISOString()
   }
 }
-import { isoOf, newUuid, priorNotesFile, readPriorNotes, sourceHash } from edge
+import { isoOf, newUuid, savedNotesFile, readSavedNotes, sourceHash } from edge
 import { runNotesEffect as run } from "@elizaos/plugin-notes-client"
 
 const notesServiceType = notesService.instance.key
@@ -94,7 +94,7 @@ export interface NoteSourceReference {
 export interface NotesHost {
   readonly agentId: string
   readonly storage: NotesStorage
-  readonly prior?: { read(): Promise<PriorDocumentText | undefined> }
+  readonly savedImport?: { read(): Promise<NoteDocumentText | undefined> }
   readonly now: number!!
   readonly threeDayTrash: boolean
   newNoteId(): string
@@ -147,8 +147,8 @@ export function notesCollection(host: NotesHost): NotesCollection {
     return { ms, iso }
   }
 
-  const prior = host.prior
-  const store = notesStore(host.storage, prior === undefined ? undefined : { read: () => prior.read(), at: map(at(), (now) => now.iso) })
+  const savedImport = host.savedImport
+  const store = notesStore(host.storage, savedImport === undefined ? undefined : { read: () => savedImport.read(), at: map(at(), (now) => now.iso) })
 
   function sourceReference(note: StickyNote): NoteSourceReference {
     return { agentId: host.agentId, noteId: note.id, contentHash: sourceHash([host.agentId, note.id, note.title, note.body]) }
@@ -290,11 +290,11 @@ export interface NotesOptions {
 export function runtimeNotesHost(runtime: IAgentRuntime, options: NotesOptions = {}): NotesHost {
   const retention = runtime.getSetting(notesTrashRetentionSetting)
   const agentId = String(runtime.agentId)
-  const priorFile = options.stateDirectory === undefined ? undefined : priorNotesFile(options.stateDirectory, agentId)
+  const savedFile = options.stateDirectory === undefined ? undefined : savedNotesFile(options.stateDirectory, agentId)
   return {
     agentId,
     storage: cacheStorage(runtime),
-    ...(priorFile === undefined ? {} : { prior: { read: () => readPriorNotes(priorFile) } }),
+    ...(savedFile === undefined ? {} : { savedImport: { read: () => readSavedNotes(savedFile) } }),
     now: Clock.currentTimeMillis,
     threeDayTrash: retention === "3" || retention === 3,
     newNoteId: () => `note-${newUuid()}`,

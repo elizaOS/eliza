@@ -204,81 +204,81 @@ public final class RecordingStoreTest {
     check(!store.finishPermanent("rec7", "note7", B, now.get()), "a restored receipt is final");
     check(!store.finishPermanent("rec7", "other", A, now.get()), "owner fence");
 
-    File legacyClip = new File(dir, "old1.audio");
-    Files.write(legacyClip.toPath(), new byte[8]);
-    JSONObject legacy =
+    File plaintextClip = new File(dir, "recOld1.audio");
+    Files.write(plaintextClip.toPath(), new byte[8]);
+    JSONObject plaintextRecord =
         new JSONObject()
-            .put("audioId", "old1")
-            .put("noteId", "noteOld")
+            .put("audioId", "recOld1")
+            .put("noteId", "notePlain")
             .put("durationMs", 5)
-            .put("transcript", "Old");
+            .put("transcript", "Plain");
     Files.write(
-        new File(dir, "old1.json").toPath(), legacy.toString().getBytes(StandardCharsets.UTF_8));
-    check(store.describe("old1").getString("transcript").equals("Old"), "legacy record read");
+        new File(dir, "recOld1.json").toPath(), plaintextRecord.toString().getBytes(StandardCharsets.UTF_8));
+    check(store.describe("recOld1").getString("transcript").equals("Plain"), "plaintext record read");
     check(
-        slots.values.get("note-audio-metadata:v1:old1").equals(legacy.toString()),
-        "legacy record migrated into the slot");
+        slots.values.get("note-audio-metadata:v1:recOld1").equals(plaintextRecord.toString()),
+        "plaintext record imported into the slot");
     check(
-        new String(Files.readAllBytes(new File(dir, "old1.json").toPath()), StandardCharsets.UTF_8)
+        new String(Files.readAllBytes(new File(dir, "recOld1.json").toPath()), StandardCharsets.UTF_8)
             .equals("{\"encrypted\":1}"),
         "plaintext replaced only after read-back");
     Files.write(
-        new File(dir, "old2.json").toPath(),
-        "{\"audioId\":\"old2\",\"noteId\":\"n\",\"transcript\":\"a\"}".getBytes(StandardCharsets.UTF_8));
-    slots.values.put("note-audio-metadata:v1:old2", "{\"audioId\":\"old2\",\"noteId\":\"n\",\"transcript\":\"b\"}");
-    rejects(() -> store.describe("old2"), "disagreeing copies are kept and refused");
-    check(new File(dir, "old2.json").length() > 20, "plaintext original retained");
+        new File(dir, "recOld2.json").toPath(),
+        "{\"audioId\":\"recOld2\",\"noteId\":\"n\",\"transcript\":\"a\"}".getBytes(StandardCharsets.UTF_8));
+    slots.values.put("note-audio-metadata:v1:recOld2", "{\"audioId\":\"recOld2\",\"noteId\":\"n\",\"transcript\":\"b\"}");
+    rejects(() -> store.describe("recOld2"), "disagreeing copies are kept and refused");
+    check(new File(dir, "recOld2.json").length() > 20, "plaintext original retained");
     Files.write(
-        new File(dir, "old3.json.bak").toPath(),
-        "{\"audioId\":\"old3\",\"noteId\":\"n3\",\"transcript\":\"bak\"}".getBytes(StandardCharsets.UTF_8));
-    check(store.describe("old3").getString("transcript").equals("bak"), "legacy backup read");
+        new File(dir, "recOld3.json.bak").toPath(),
+        "{\"audioId\":\"recOld3\",\"noteId\":\"n3\",\"transcript\":\"bak\"}".getBytes(StandardCharsets.UTF_8));
+    check(store.describe("recOld3").getString("transcript").equals("bak"), "backup record read");
 
-    File legacyTrash = new File(dir, "old4.audio");
-    Files.write(legacyTrash.toPath(), new byte[8]);
+    File importedTrash = new File(dir, "recOld4.audio");
+    Files.write(importedTrash.toPath(), new byte[8]);
     slots.values.put(
-        "note-audio-metadata:v1:old4",
+        "note-audio-metadata:v1:recOld4",
         new JSONObject()
-            .put("audioId", "old4")
+            .put("audioId", "recOld4")
             .put("noteId", "n4")
             .put("transcript", "x")
             .put("deletedAt", now.get() - DAY)
             .toString());
-    check(store.restore("old4", "n4", A, null).getString("status").equals("restored"), "legacy restore");
+    check(store.restore("recOld4", "n4", A, null).getString("status").equals("restored"), "imported restore");
 
-    File expired = new File(dir, "old5.audio");
+    File expired = new File(dir, "recOld5.audio");
     Files.write(expired.toPath(), new byte[8]);
     slots.values.put(
-        "note-audio-metadata:v1:old5",
+        "note-audio-metadata:v1:recOld5",
         new JSONObject()
-            .put("audioId", "old5")
+            .put("audioId", "recOld5")
             .put("noteId", "n5")
             .put("transcript", "gone")
             .put("deletedAt", now.get() - RecordingStore.RESTORE_WINDOW_MS - DAY)
             .toString());
-    Files.write(new File(dir, "old5.json").toPath(), "{\"encrypted\":1}".getBytes(StandardCharsets.UTF_8));
-    File receipted = new File(dir, "old6.audio");
+    Files.write(new File(dir, "recOld5.json").toPath(), "{\"encrypted\":1}".getBytes(StandardCharsets.UTF_8));
+    File receipted = new File(dir, "recOld6.audio");
     Files.write(receipted.toPath(), new byte[8]);
     slots.values.put(
-        "note-audio-metadata:v1:old6",
+        "note-audio-metadata:v1:recOld6",
         new JSONObject()
-            .put("audioId", "old6")
+            .put("audioId", "recOld6")
             .put("noteId", "n6")
             .put("transcript", "kept receipts")
             .put("deletedAt", now.get() - RecordingStore.RESTORE_WINDOW_MS - DAY)
             .put("activeDeletionOperation", A)
             .put("deletionOperations", new JSONObject().put(A, "removed"))
             .toString());
-    Files.write(new File(dir, "old6.json").toPath(), "{\"encrypted\":1}".getBytes(StandardCharsets.UTF_8));
+    Files.write(new File(dir, "recOld6.json").toPath(), "{\"encrypted\":1}".getBytes(StandardCharsets.UTF_8));
     Files.write(new File(dir, "bad name.json").toPath(), "{}".getBytes(StandardCharsets.UTF_8));
-    int failures = store.migrateLegacy(() -> false);
+    int failures = store.importRecordings(() -> false);
     check(failures == 2, "the disagreeing pair and the malformed name are kept for recovery");
-    check(!expired.exists(), "expired legacy clip erased");
-    check(!slots.values.containsKey("note-audio-metadata:v1:old5"), "receipt-less metadata removed");
-    check(!new File(dir, "old5.json").exists(), "and its marker");
+    check(!expired.exists(), "expired clip erased");
+    check(!slots.values.containsKey("note-audio-metadata:v1:recOld5"), "receipt-less metadata removed");
+    check(!new File(dir, "recOld5.json").exists(), "and its marker");
     check(!receipted.exists(), "expired clip with receipts erased");
-    JSONObject kept = new JSONObject(slots.values.get("note-audio-metadata:v1:old6"));
+    JSONObject kept = new JSONObject(slots.values.get("note-audio-metadata:v1:recOld6"));
     check(kept.getString("transcript").isEmpty(), "transcript cleared");
     check(kept.getJSONObject("deletionOperations").getString(A).equals("removed"), "receipts kept");
-    check(store.migrateLegacy(() -> true) == 0, "a stopped pass returns at once");
+    check(store.importRecordings(() -> true) == 0, "a stopped pass returns at once");
   }
 }

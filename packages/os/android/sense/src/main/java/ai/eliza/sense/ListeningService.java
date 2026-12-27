@@ -255,7 +255,7 @@ public class ListeningService extends Service {
  }
 
  /**
-  * HOTWORD is accepted only by the legacy constructor (AudioRecord.Builder limits sources to the
+  * HOTWORD is accepted only by the direct AudioRecord constructor (AudioRecord.Builder limits sources to the
   * public set). Without CAPTURE_AUDIO_HOTWORD (a developer install outside the image) the listener
   * uses VOICE_RECOGNITION and relies on {@link #updateRecordings} to release the microphone
   * whenever another app records.
