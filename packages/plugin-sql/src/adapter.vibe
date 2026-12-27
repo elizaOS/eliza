@@ -294,7 +294,13 @@ module node {
     return kept
   }
   export function sqlCacheEntries(entries: readonly { readonly key: unknown }[]): boolean {
-    return sqlCacheKeys(entries.map((entry) => entry.key)) !== undefined
+    const seen = new Set<string>()
+    for (const entry of entries) {
+      const exact = sqlCacheKey(entry.key)
+      if (exact === undefined || seen.has(exact)) return false
+      seen.add(exact)
+    }
+    return true
   }
   export interface SqlQueryResult<T = Record<string, unknown>> {
     readonly rows: readonly T[]
