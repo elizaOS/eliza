@@ -264,8 +264,10 @@ module node {
     if (typeof source !== "string" || workflowsCompilerText(source) === undefined) return false
     if (typeof declaration !== "string" || workflowsCompilerText(declaration) === undefined) return false
     if (!Array.isArray(methods)) return false
+    const seen = new Set<string>()
     for (const method of methods) {
-      if (workflowsCompilerExactId(method) === undefined || workflowsCompilerExactId(method) !== method) return false
+      if (workflowsCompilerExactId(method) === undefined || workflowsCompilerExactId(method) !== method || seen.has(method as string)) return false
+      seen.add(method as string)
     }
     return typeof engineRevision === "string" && workflowsCompilerText(engineRevision) !== undefined
       && typeof maximum === "number" && Number.isFinite(maximum) && maximum > 0
