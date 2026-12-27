@@ -484,7 +484,7 @@ public final class DocumentFolderTree {
       JSONObject request = items.optJSONObject(i);
       String id = ids[i];
       String expected = opt(request, "expectedRevision");
-      if (!seen.add(id)) {
+      if (!id.isEmpty() && !seen.add(id)) {
         outcomes.put(outcome(id, "unsupported", "Duplicate selection."));
         continue;
       }
