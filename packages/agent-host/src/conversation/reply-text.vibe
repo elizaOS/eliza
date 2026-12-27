@@ -525,7 +525,78 @@ function partialTagAt(text: string): number {
   return !tail.includes("]") && !tail.includes(">") && tagHeads.some((head) => head.startsWith(tail)) ? open : -1
 }
 
-export function streamable(streamed: string): string {
+const jsonString = /"(?:[ !#-[\]-\uffff]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"/y
+const jsonStringStart = /"((?:[ !#-[\]-\uffff]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*)/y
+const jsonScalar = /[^\s",:[\]{}]+(?=[\s,}\]])/y
+const jsonGap = /\s*/y
+
+function matchAt(pattern: RegExp, text: string, at: number): RegExpExecArray | undefined {
+  pattern.lastIndex = at
+  return pattern.exec(text) ?? undefined
+}
+
+function pastGap(text: string, at: number): number {
+  return at + (matchAt(jsonGap, text, at)?.[0].length ?? 0)
+}
+
+function parsedJson(text: string): unknown {
+  try { return JSON.parse(text) as unknown } catch { return undefined }
+}
+
+function jsonValueEnd(text: string, from: number): number {
+  let depth = 0
+  let at = from
+  while (at < text.length) {
+    const char = text[at] ?? ""
+    if (char === "{" || char === "[") {
+      depth += 1
+      at += 1
+    } else if (char === "}" || char === "]") {
+      depth -= 1
+      at += 1
+    } else if (depth > 0 && /[\s,:]/u.test(char)) {
+      at += 1
+      continue
+    } else {
+      const whole = matchAt(char === "\"" ? jsonString : jsonScalar, text, at)
+      if (whole === undefined) return -1
+      at += whole[0].length
+    }
+    if (depth <= 0) return depth === 0 && parsedJson(text.slice(from, at)) !== undefined ? at : -1
+  }
+  return -1
+}
+
+function jsonFieldStart(text: string, field: string): string {
+  let at = pastGap(text, 1)
+  while (at < text.length) {
+    const key = matchAt(jsonString, text, at)
+    if (key === undefined) return ""
+    at = pastGap(text, at + key[0].length)
+    if (text[at] !== ":") return ""
+    at = pastGap(text, at + 1)
+    if (parsedJson(key[0]) === field) {
+      const said = parsedJson(`"${matchAt(jsonStringStart, text, at)?.[1] ?? ""}"`)
+      return typeof said === "string" ? said.replace(/[\ud800-\udbff]$/, "") : ""
+    }
+    const end = jsonValueEnd(text, at)
+    if (end < 0) return ""
+    at = pastGap(text, end)
+    if (text[at] !== ",") return ""
+    at = pastGap(text, at + 1)
+  }
+  return ""
+}
+
+function beforeWrittenCall(text: string): string {
+  const at = text.search(writtenCallMarker)
+  if (at >= 0) return text.slice(0, at)
+  const open = text.lastIndexOf("<")
+  const tail = open < 0 ? "" : text.slice(open).replace(/\s+/gu, "").toLowerCase()
+  return tail !== "" && writtenCallHeads.some((head) => head.startsWith(tail)) ? text.slice(0, open) : text
+}
+
+function shownOf(streamed: string, field: string | undefined): string {
   const reportAt = hasReported.test(streamed) ? streamed.search(reportLineAt) : -1
   const written = reportAt < 0 ? streamed : streamed.slice(0, reportAt)
   const tagless = written.endsWith("]") && trailingTag.test(written) ? written.slice(0, written.lastIndexOf("[")).trimEnd() : written
@@ -535,14 +606,19 @@ export function streamable(streamed: string): string {
   if (lead !== "" && lead.length <= maxTagHead && tagHeads.some((head) => head.startsWith(lead.toLowerCase()))) return ""
   const { declared, text: whole } = declaredOf(said)
   const head = declared === "Undeclared" ? lead : whole.trimStart()
-  if (head.startsWith("{") || mayBeCallLine(head)) return ""
+  if (field === undefined ? head.startsWith("{") || mayBeCallLine(head) : !head.startsWith("{")) return ""
   const partial = partialTagAt(whole)
   const text = (partial < 0 ? whole : whole.slice(0, partial)).trimEnd()
-  const at = text.search(writtenCallMarker)
-  if (at >= 0) return text.slice(0, at)
-  const open = text.lastIndexOf("<")
-  const tail = open < 0 ? "" : text.slice(open).replace(/\s+/gu, "").toLowerCase()
-  return tail !== "" && writtenCallHeads.some((head) => head.startsWith(tail)) ? text.slice(0, open) : text
+  const shown = beforeWrittenCall(text)
+  return field === undefined ? shown : jsonFieldStart(shown.trimStart(), field)
+}
+
+export function streamable(streamed: string): string {
+  return shownOf(streamed, undefined)
+}
+
+export function streamableField(streamed: string, field: string): string {
+  return shownOf(streamed, field)
 }
 
 const cardBlock = /(?:^|\n)[ \t]*\[(MAPSCARD|CHECKLIST|WORKFLOW)\][ \t]*\r?\n[ \t]*(\{[^\n]*\})[ \t]*\r?\n[ \t]*\[\/\1\][ \t]*(?=\r?\n|$)/g

@@ -157,7 +157,7 @@ public enum LocalInferenceCoordinatorError: Error, LocalizedError, Sendable, Equ
     }
 }
 
-/// Unified `@MainActor` facade coordinating the SHA-256 GGUF catalog, resumable downloads,
+/// `@MainActor` facade coordinating the SHA-256 GGUF catalog, resumable downloads,
 /// Apple Metal `llama.cpp` inference, streaming cancellation, embeddings, and memory-pressure unloading.
 @MainActor
 public final class LocalInferenceCoordinator {

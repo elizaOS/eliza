@@ -382,16 +382,16 @@ pure def alwaysAnUnseenUnknownIsOfThisSession(s: Operations): bool =
 ### A draft already sent, or whose send is unknown, is never sent again without the owner choosing to
 
 Discovered by the proof: the owner's choice holds for the whole
-operation, through a refusal and a review again. So does a draft the
-earlier version sent, or whose send it could not confirm.
+operation, through a refusal and a review again. So does an imported
+draft already sent, or whose send could not be confirmed.
 
 ```quint
 pure def alwaysASendAgainIsChosen(s: Operations): bool =
   (s.kind == Send and s.repeat) implies s.again
 
-pure def lawAnEarlierSendIsSentAgainOnlyByChoice(access: Access, before: L::Before): bool =
+pure def lawAnImportedSendIsSentAgainOnlyByChoice(access: Access, before: L::Before): bool =
   before != L::NotSent implies
-    not(canPrepare(initial, Send, access, L::earlier(1, 0, L::Fresh, 1, 1, 0, 0, 0, false, 0, before), true, false, Owner))
+    not(canPrepare(initial, Send, access, L::imported(1, 0, L::Fresh, 1, 1, 0, 0, 0, false, 0, before), true, false, Owner))
 ```
 
 ### Only the operation in flight tells how it ended, once: the draft is cleared only after a fresh confirmation of its send, and a stopped operation tells its draft nothing went out
@@ -436,26 +436,24 @@ pure def sometimesASentDraftIsSentAgainKnowingly(s: Operations): bool =
   s.kind == Send and s.again and s.repeat and s.review.showing
 ```
 
-### What the earlier version sent, or never heard the answer to, is taken in as the operation in flight, is never sent again, and ends as Gmail's record of it says
+### An imported in-flight operation is taken in, is never sent again, and ends as Gmail's record of it says
 
-The earlier version kept the one operation of each account on the phone.
-When the accounts are read and nothing is under way here, a send or a
-change to a Gmail draft it had sent, or whose outcome it never learned,
-is taken in as the operation in flight of its account and kind, for a
-draft numbered below 0, so that it is never one of this composer's, and
-every other operation waits for it. It is never requested again: Gmail's
-record of it is read once, under the earlier version's own request, and
-that answer ends it as any answer does, so an outcome still unknown is
-told until the owner has seen it. One the earlier version was still
-preparing or reviewing never left the phone, and is cleared instead of
-taken in; so is one already settled. The earlier record is cleared only
-once this one is kept.
+When the accounts are read and nothing is under way here, a stored send
+or change to a Gmail draft whose outcome was not confirmed is taken in
+as the operation in flight of its account and kind, for a draft numbered
+below 0, so that it is never one of this composer's, and every other
+operation waits for it. It is never requested again: Gmail's record of
+it is read once, under the stored request identity, and that answer ends
+it as any answer does, so an outcome still unknown is told until the
+owner has seen it. One that was still preparing or reviewing never left
+the phone, and is cleared instead of taken in; so is one already
+settled. The stored record is cleared only once this one is kept.
 
 ```quint
-pure def canEarlierFound(s: Operations, kind: Kind, account: int, draft: int, by: Actor): bool =
+pure def canImportedFound(s: Operations, kind: Kind, account: int, draft: int, by: Actor): bool =
   by == World and free(s) and not(s.review.showing) and account != 0 and ofDraft(kind) and draft < 0
 
-pure def earlierFound(s: Operations, kind: Kind, account: int, draft: int, by: Actor): Done =
+pure def importedFound(s: Operations, kind: Kind, account: int, draft: int, by: Actor): Done =
   val taken = A::dispatch(A::record(A::plan(s.attempts + 1)))
   {
     state: {
@@ -469,15 +467,15 @@ pure def earlierFound(s: Operations, kind: Kind, account: int, draft: int, by: A
 
 pure val draftValues = Set(-1, -2, 1, 2)
 
-pure def stepAnEarlierOperationIsNeverRequestedAgain(before: Operations, via: str, after: Operations, out: List[Effect]): bool =
-  via == "earlierFound" implies (
+pure def stepAnImportedOperationIsNeverRequestedAgain(before: Operations, via: str, after: Operations, out: List[Effect]): bool =
+  via == "importedFound" implies (
     after.requests == 0 and after.confirmations == 0 and after.attempt.outcome == A::Sent and after.draft < 0
       and out.every(e => match e { | ReadRecord(r) => r.attempt == after.attempt.id and r.account == after.account | _ => false })
   )
 
-pure def sometimesAnEarlierSendIsTakenIn(s: Operations): bool = s.kind == Send and s.draft < 0 and s.attempt.outcome == A::Sent
+pure def sometimesAnImportedSendIsTakenIn(s: Operations): bool = s.kind == Send and s.draft < 0 and s.attempt.outcome == A::Sent
 
-pure def sometimesAnEarlierSendStaysUnknown(s: Operations): bool = s.kind == Send and s.draft < 0 and s.attempt.outcome == A::Unknown and not(s.noticed)
+pure def sometimesAnImportedSendStaysUnknown(s: Operations): bool = s.kind == Send and s.draft < 0 and s.attempt.outcome == A::Unknown and not(s.noticed)
 ```
 
 ## Story: Save my draft to Gmail, or delete it there, knowingly

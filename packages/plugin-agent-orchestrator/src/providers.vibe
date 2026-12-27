@@ -220,8 +220,8 @@ export const activeWorkspaceContextProvider = defineProvider(activeWorkspaceCont
 })
 
 export const codingAgentExamplesProvider = defineProvider(codingAgentExamplesProviderInstance, {
-  description: "Canonical compact examples for delegating coding tasks, parallel lanes, and workspace submissions.",
-  descriptionCompressed: "Canonical TASKS delegation examples (cache-stable).",
+  description: "Compact examples for delegating coding tasks, parallel lanes, and workspace submissions.",
+  descriptionCompressed: "TASKS delegation examples (cache-stable).",
   position: -1,
   dynamic: false,
   cacheStable: true,
@@ -230,7 +230,7 @@ export const codingAgentExamplesProvider = defineProvider(codingAgentExamplesPro
     const text = [
       "task_agent_action_examples:",
       "  Use only actions granted for this turn and installed adapters listed in coding_adapters.",
-      "  canonicalActions: [TASKS_CREATE, TASKS_SPAWN_AGENT, TASKS_SEND, TASKS_LIST_AGENTS, TASKS_CONTROL, TASKS_HISTORY]",
+      "  actions: [TASKS_CREATE, TASKS_SPAWN_AGENT, TASKS_SEND, TASKS_LIST_AGENTS, TASKS_CONTROL, TASKS_HISTORY]",
       "  examples:",
       '    - user: "Fix auth tests using Pi agent on Cerebras" -> TASKS_SPAWN_AGENT { requestedBackend: "pi-agent", providerRoute: "cerebras-fast", task: "Fix auth tests" }',
       '    - user: "Run backend and frontend refactors in parallel" -> TASKS_CREATE { agents: "Refactor src/api | Refactor src/ui", maxParallel: 2 }',

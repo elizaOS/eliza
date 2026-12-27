@@ -2,7 +2,7 @@
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import * as Voice from "../../gen/localInference__screen.effect.vibe"
 
-module earlier {
+module imported {
   /** @throws {never} */
   export function rememberedVoice(raw: string): { readonly permission: unknown; readonly route: unknown } | undefined {
     try {
@@ -14,7 +14,7 @@ module earlier {
     }
   }
 }
-import { rememberedVoice } from earlier
+import { rememberedVoice } from imported
 
 effect function firstFound(keys: ReadonlyArray<string>): (string | undefined)!!KeyValueStore.KeyValueStore {
   const store = try KeyValueStore.KeyValueStore
@@ -25,10 +25,10 @@ effect function firstFound(keys: ReadonlyArray<string>): (string | undefined)!!K
   return undefined
 }
 
-export function storedVoice(key: string, earlierKeys: ReadonlyArray<string> = []) {
+export function storedVoice(key: string, fallbackKeys: ReadonlyArray<string> = []) {
   return Layer.unwrap(effect {
     if ((try firstFound([key])) !== undefined) return Voice.stored(key)
-    const raw = try firstFound(earlierKeys)
+    const raw = try firstFound(fallbackKeys)
     const kept = raw === undefined ? undefined : rememberedVoice(raw)
     const recovered = kept === undefined ? undefined : (Voice.decodeState({ ...Voice.initial, ...kept }) catch () => undefined)
     return Voice.stored(key, recovered === undefined ? undefined : Voice.restart(recovered))

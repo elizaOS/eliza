@@ -1,6 +1,6 @@
 # Adapter registration rollback and migration ownership
 
-Sources are `packages/core/src/runtime.ts:1924-1943,5478-5489`, `plugin-lifecycle.ts:807-826` and `provisioning.ts:33-96` at `72fed7e4069ecd35d61d886ab6eec5c02c137517`. Ordinary registration is first-wins. Plugin registration captures its previous adapter, and rollback closes or stops the currently installed replacement before restoring that captured reference. Migrations retain the exact adapter reference selected at invocation.
+Sources are `packages/core/src/runtime.ts:1924-1943,5478-5489`, `plugin-lifecycle.ts:807-826` and `provisioning.ts:33-96`. Ordinary registration is first-wins. Plugin registration captures its previous adapter, and rollback closes or stops the currently installed replacement before restoring that captured reference. Migrations retain the exact adapter reference selected at invocation.
 
 ## Story: Preserve adapter identity through plugin failure and migrations
 

@@ -1,4 +1,4 @@
-// spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths"; spec/cloud/services/maps.md, "On a Worker with the deployment's cache, a tile is admitted on one cached decision and settled after its answer"; spec/cloud/deployment.md, "A scheduled tick runs each sweep whose period ends within the tick"
+// spec/cloud/deployment.md, "A Worker routes the declared Google mount, then the server table, then direct Worker paths"; spec/cloud/services/maps.md, "On a Worker with the deployment's cache, a tile is admitted on one cached decision and settled after its answer"; spec/cloud/deployment.md, "A scheduled tick runs each sweep whose period ends within the tick"
 import { sweepDue, workerAnswer, type WorkerAnswer } from "../../gen/cloud__deployment.effect.vibe"
 import { matchRoute, type Area, type Route, type Sweep } from "../http/routes.vibe"
 import { area as billing } from "../http/routes/billing.vibe"
@@ -33,8 +33,8 @@ export function matchRelay(method: string, pathname: string) {
 
 const workerSweeps: ReadonlyArray<Sweep> = workerAreas.flatMap((each) => each.sweeps)
 
-export function answerOf(method: string, pathname: string, workerOnly: boolean, graceGoogle: boolean): WorkerAnswer {
-  return workerAnswer(matchRoute(workerRoutes, method, pathname).kind !== "none", workerOnly, graceGoogle)
+export function answerOf(method: string, pathname: string, directRoute: boolean, googleMount: boolean): WorkerAnswer {
+  return workerAnswer(matchRoute(workerRoutes, method, pathname).kind !== "none", directRoute, googleMount)
 }
 
 export function dueSweeps(scheduledAt: number): ReadonlyArray<Sweep> {

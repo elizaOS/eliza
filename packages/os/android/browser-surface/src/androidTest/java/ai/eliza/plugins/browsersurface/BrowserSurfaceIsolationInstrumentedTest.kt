@@ -47,7 +47,7 @@ class BrowserSurfaceIsolationInstrumentedTest {
 
     // spec/os/browser/tabHost/storage.md, "Story: Keep my bookmarks whole"
     @Test
-    fun sealedBookmarkTitlesSurviveReopenAndRemainCompatibleWithAnEarlierWriter() {
+    fun sealedBookmarkTitlesSurviveReopenAndReadPlainUrlEntries() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "browser-bookmark-storage-${UUID.randomUUID()}"
         val preferences = context.getSharedPreferences(name, Context.MODE_PRIVATE)
@@ -76,34 +76,34 @@ class BrowserSurfaceIsolationInstrumentedTest {
             }
         }
         try {
-            val legacy = JSONArray().put(urlA).toString()
-            assertTrue(preferences.edit().putString(BrowserBookmarkStore.KEY, sealer().seal(legacy)).commit())
+            val plainUrls = JSONArray().put(urlA).toString()
+            assertTrue(preferences.edit().putString(BrowserBookmarkStore.KEY, sealer().seal(plainUrls)).commit())
             val store = BrowserBookmarkStore(preferences, sealer())
             assertNull(store.entries().single().title)
             store.change(urlA, true, "  Title\u0007for this page  ")
             val reopened = BrowserBookmarkStore(preferences, sealer())
             assertEquals(listOf(urlA to "Title for this page"), reopened.entries().map { it.url to it.title })
-            assertEquals(legacy, sealer().open(preferences.getString(BrowserBookmarkStore.KEY, null)!!))
+            assertEquals(plainUrls, sealer().open(preferences.getString(BrowserBookmarkStore.KEY, null)!!))
             assertFalse(preferences.all.values.any { it.toString().contains("Title for this page") })
             reopened.change(urlA, true)
             assertEquals("Title for this page", store.entries().single().title)
             reopened.change(urlA, true, "   ")
             assertNull(store.entries().single().title)
 
-            reopened.change(urlA, true, "old title")
-            assertTrue(preferences.edit().putString(BrowserBookmarkStore.KEY, sealer().seal(legacy)).commit())
+            reopened.change(urlA, true, "first title")
+            assertTrue(preferences.edit().putString(BrowserBookmarkStore.KEY, sealer().seal(plainUrls)).commit())
             assertEquals(listOf(urlA to null), reopened.entries().map { it.url to it.title })
 
-            val titled = JSONArray().put(JSONObject().put("url", urlA).put("title", "saved on Develop")).toString()
+            val titled = JSONArray().put(JSONObject().put("url", urlA).put("title", "saved bookmark title")).toString()
             val sealedTitled = sealer().seal(titled)
             assertTrue(preferences.edit().putString(BrowserBookmarkStore.KEY, sealedTitled).commit())
-            assertEquals(listOf(urlA to "saved on Develop"), reopened.entries().map { it.url to it.title })
+            assertEquals(listOf(urlA to "saved bookmark title"), reopened.entries().map { it.url to it.title })
             assertEquals(sealedTitled, preferences.getString(BrowserBookmarkStore.KEY, null))
             reopened.change(urlA, true)
-            assertEquals(legacy, sealer().open(preferences.getString(BrowserBookmarkStore.KEY, null)!!))
-            assertEquals(listOf(urlA to "saved on Develop"), reopened.entries().map { it.url to it.title })
+            assertEquals(plainUrls, sealer().open(preferences.getString(BrowserBookmarkStore.KEY, null)!!))
+            assertEquals(listOf(urlA to "saved bookmark title"), reopened.entries().map { it.url to it.title })
 
-            reopened.change(urlA, true, "new title")
+            reopened.change(urlA, true, "updated title")
             assertTrue(preferences.edit().putString(BrowserBookmarkStore.KEY, "damaged").commit())
             val damaged = preferences.all
             assertThrows(Exception::class.java) { reopened.change(urlShared, true, "unexpected") }

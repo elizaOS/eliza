@@ -1,9 +1,9 @@
-// spec/notes/records.md, "The earlier document is imported once, exactly, and never over the collection"; spec/notes/trash.md, "An erase that may or may not have committed never reports success"; spec/notes/trash.md, "Canonical Trash restores the exact deleted ID against the current revision"; spec/notes/records.md, "Every commit advances the revision once, and a replacement needs the revision it was read at"; spec/notes/trash.md, "A pending cleanup reserves the note and recording until its exact receipt is acknowledged"
+// spec/notes/records.md, "A saved Notes document is imported once, exactly, and never over the collection"; spec/notes/trash.md, "An erase that may or may not have committed never reports success"; spec/notes/trash.md, "Trash restores the exact deleted ID against the current revision"; spec/notes/records.md, "Every commit advances the revision once, and a replacement needs the revision it was read at"; spec/notes/trash.md, "A pending cleanup reserves the note and recording until its exact receipt is acknowledged"
 import { sameJson } from "@elizaos/plugin-notes-client"
-import { canonicalDocument, eraseOutcome, notesSchemaVersion, type EraseCommit } from "../gen/notes__trash.effect.vibe"
+import { validNotesDocument, eraseOutcome, notesSchemaVersion, type EraseCommit } from "../gen/notes__trash.effect.vibe"
 import { committedRevision, importSettled, importStep } from "../gen/notes__records.effect.vibe"
 import { emptyNotesDocument, NotesRefused, recordingReservationsAdmit, snapshotOf, type Change, type NotesDocument } from "./collection.vibe"
-import { importPriorDocument, type PriorDocumentText } from "./prior.vibe"
+import { importNoteDocument, type NoteDocumentText } from "./import.vibe"
 import { noteLimits, StoredDocument } from "@elizaos/plugin-notes-client"
 import type { NotesSnapshot } from "@elizaos/plugin-notes-client"
 
@@ -50,7 +50,7 @@ effect function decode(raw: unknown): NotesDocument!NotesUnavailable {
   const stored = decodeStored(raw)
   if (Option.isNone(stored)) throw new NotesUnavailable({ code: "NOTES_STORE_UNAVAILABLE", reason: "The stored Notes document needs review; nothing was read." })
   const value = stored.value
-  if (!canonicalDocument(value.schemaVersion, true, true, true, value.trash.length) || value.schemaVersion !== notesSchemaVersion) {
+  if (!validNotesDocument(value.schemaVersion, true, true, true, value.trash.length) || value.schemaVersion !== notesSchemaVersion) {
     throw new NotesUnavailable({ code: "NOTES_STORE_UNAVAILABLE", reason: "The stored Notes document has another schema; nothing was read." })
   }
   return {
@@ -64,31 +64,31 @@ effect function decode(raw: unknown): NotesDocument!NotesUnavailable {
   }
 }
 
-export interface PriorImport {
-  read(): Promise<PriorDocumentText | undefined>
+export interface NoteImport {
+  read(): Promise<NoteDocumentText | undefined>
   readonly at: string!NotesUnavailable
 }
 
-export function notesStore(storage: NotesStorage, prior?: PriorImport): NotesStore {
+export function notesStore(storage: NotesStorage, sourceImport?: NoteImport): NotesStore {
   const lock = Semaphore.makeUnsafe(1)
   let storeReady = true
 
-  effect function imported(source: PriorImport): NotesDocument!NotesUnavailable {
-    const found = try foreign("read the earlier Notes document", () => source.read())
+  effect function imported(source: NoteImport): NotesDocument!NotesUnavailable {
+    const found = try foreign("read the saved Notes document", () => source.read())
     const document = found === undefined ? undefined
-      : (importPriorDocument(found, try source.at) catch () => undefined)
-    switch (importStep("NothingSaved", found === undefined ? "PriorAbsent" : document === undefined ? "PriorInvalid" : "PriorValid")) {
+      : (importNoteDocument(found, try source.at) catch () => undefined)
+    switch (importStep("NothingSaved", found === undefined ? "SourceAbsent" : document === undefined ? "SourceInvalid" : "SourceValid")) {
       case "KeepCollection":
       case "StartEmpty":
         return emptyNotesDocument
       case "ImportNeedsReview":
-        throw new NotesUnavailable({ code: "NOTES_STORE_UNAVAILABLE", reason: "The earlier Notes document needs review; nothing was imported and Notes did not start empty." })
-      case "ImportPrior": {
+        throw new NotesUnavailable({ code: "NOTES_STORE_UNAVAILABLE", reason: "The saved Notes document needs review; nothing was imported and Notes did not start empty." })
+      case "ImportSource": {
         if (document === undefined) return emptyNotesDocument
         const outcome = try commit(plain(document))
         if (!importSettled(outcome === "CommitSaved", outcome === "CommitUnknownApplied")) {
           storeReady = false
-          throw new NotesUnavailable({ code: "NOTES_COMMIT_UNCONFIRMED", reason: "The earlier Notes could not be confirmed as imported. Read Notes again." })
+          throw new NotesUnavailable({ code: "NOTES_COMMIT_UNCONFIRMED", reason: "The saved Notes could not be confirmed as imported. Read Notes again." })
         }
         return document
       }
@@ -97,7 +97,7 @@ export function notesStore(storage: NotesStorage, prior?: PriorImport): NotesSto
 
   effect function read(): NotesDocument!NotesUnavailable {
     const raw = try foreign("read the Notes document", () => storage.get())
-    const document = (raw === undefined || raw === null) && prior !== undefined ? try imported(prior) : try decode(raw)
+    const document = (raw === undefined || raw === null) && sourceImport !== undefined ? try imported(sourceImport) : try decode(raw)
     storeReady = true
     return document
   }

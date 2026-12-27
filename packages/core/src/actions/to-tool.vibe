@@ -1,5 +1,5 @@
-// spec/core/actionPlanning.md, "Story: Plan and execute tool calls"; spec/core/index.md, "Compatibility translates asynchronous results without losing failures"
-import { asLegacy, failingAs, foreignSync, thrown, thrownValue } from "../edge.vibe"
+// spec/core/actionPlanning.md, "Story: Plan and execute tool calls"; spec/core/index.md, "Promise entry points translate asynchronous results without losing failures"
+import { toError, failingAs, foreignSync, thrown, thrownValue } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
 import { COMPLETION_CONTEXT_SCHEMA } from "../runtime/completion-context.vibe"
 import type { Action } from "../types/components.vibe"
@@ -399,7 +399,7 @@ effect function buildPlannerToolsFromTieredActions(
         )
         continue
       }
-      try Effect.catchCause(asLegacy(Error, emit(child), ElizaError), (failure) => {
+      try Effect.catchCause(toError(Error, emit(child), ElizaError), (failure) => {
         const error = Cause.squash(failure)
         return Effect.fail(new ElizaError("Failed to expand planner sub-action", {
           code: "INVALID_SUB_ACTION_TOOL",

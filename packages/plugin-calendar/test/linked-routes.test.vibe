@@ -52,7 +52,7 @@ it.effect('Link my resident calendar to a verified provider destination, then ke
   try host.bindAccount(owner)
   const routes = linkedCalendarRoutes(async () => ({ host, cache, agentId: "agent" }))
   const call = (method: string, path: string, input: CalendarRouteInput) => {
-    const found = routes.find((candidate) => candidate.method === method && candidate.path === `/api/lifeops/calendar${path}`)
+    const found = routes.find((candidate) => candidate.method === method && candidate.path === `/api/calendar${path}`)
     return tryPromise(() => found === undefined ? Promise.resolve({ status: 404, body: { code: "NO_ROUTE" } }) : found.handler(input))
   }
   const primary = { connectorAccountId: owner.accountId, providerCalendarId: "primary" }
@@ -115,7 +115,7 @@ it.effect('Choose and resume a verified linked destination across two connected 
   try host.bindAccount(owner)
   const routes = linkedCalendarRoutes(async () => ({ host, cache, agentId: "agent" }))
   const call = (method: string, path: string, input: CalendarRouteInput) => {
-    const found = routes.find((candidate) => candidate.method === method && candidate.path === `/api/lifeops/calendar${path}`)
+    const found = routes.find((candidate) => candidate.method === method && candidate.path === `/api/calendar${path}`)
     return tryPromise(() => found === undefined ? Promise.resolve({ status: 404, body: { code: "NO_ROUTE" } }) : found.handler(input))
   }
 
@@ -139,13 +139,13 @@ it.effect('Choose and resume a verified linked destination across two connected 
     [200, "ResumeDestination", workDestination],
   )
 
-  const legacySaved = { connectorAccountId: owner.accountId, providerCalendarId: "primary" }
+  const savedDestination = { connectorAccountId: owner.accountId, providerCalendarId: "primary" }
   const twoPrimaryCandidates = [
     { connectorAccountId: owner.accountId, providerCalendarId: "primary", grantId: "grant-personal", side: "owner" as const, accessRole: "owner", primary: true, accountEmail: "personal@example.com", summary: "Personal" },
     { connectorAccountId: owner.accountId, providerCalendarId: "primary", grantId: "grant-work", side: "owner" as const, accessRole: "owner", primary: true, accountEmail: "work@example.com", summary: "Work" },
   ]
-  assert.equal(chooseLinkDestination(legacySaved, [twoPrimaryCandidates[0]], ["personal@example.com"]).choice, "ResumeDestination")
-  assert.equal(chooseLinkDestination(legacySaved, twoPrimaryCandidates, ["personal@example.com", "work@example.com"]).choice, "RefuseDestination")
+  assert.equal(chooseLinkDestination(savedDestination, [twoPrimaryCandidates[0]], ["personal@example.com"]).choice, "ResumeDestination")
+  assert.equal(chooseLinkDestination(savedDestination, twoPrimaryCandidates, ["personal@example.com", "work@example.com"]).choice, "RefuseDestination")
 
   const wrongGrantLink = try call("POST", "/links", ask({ localEventId: standup.id, connectorAccountId: owner.accountId, providerCalendarId: "primary", grantId: "grant-personal", expectedLocalRevision: "local-1", idempotencyKey: "link-wrong" }))
   assert.equal(wrongGrantLink.status, 409)

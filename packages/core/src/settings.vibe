@@ -141,10 +141,10 @@ function isEncryptedV2(value: string): boolean {
   )
 }
 
-export function envelopeKind(value: string, legacyFirst = false): EnvelopeKind {
-  if (legacyFirst && isEncryptedV1(value)) return "LegacyCbc"
+export function envelopeKind(value: string, preferCbc = false): EnvelopeKind {
+  if (preferCbc && isEncryptedV1(value)) return "AesCbc"
   if (isEncryptedV2(value)) return "AuthenticatedGcm"
-  return !legacyFirst && isEncryptedV1(value) ? "LegacyCbc" : "Plaintext"
+  return !preferCbc && isEncryptedV1(value) ? "AesCbc" : "Plaintext"
 }
 
 function settingsKey(salt: string) {

@@ -1,6 +1,6 @@
 // spec/cloud/identity/deletion.md, "Each provider call of a step is one receipt of that step's kind, owned by the account, under a provider key never used before"; spec/cloud/identity/deletion.md, "A step is finished when its call took effect, the provider no longer holds the thing, or nothing was left to do"
 import { providerTimeout as stripeTimeout } from "../billing/commands.vibe"
-import { openLegacyRefreshToken, type LegacyGoogleCustody } from "../google.vibe"
+import { openDirectRefreshToken, type DirectGoogleCustody } from "../google.vibe"
 import { Deployment } from "@elizaos/cloud"
 import { openTokens, refreshAccess, refreshWith, revokeToken, type GoogleContext, type GoogleFailure } from "../providers/google.vibe"
 import { cancelSubscriptionNow, listSubscriptions, providerReply, retrieveSubscription, StripeInvalidResponse, type StripeContext, type StripeFailure, type StripeRead, type StripeSubscription } from "../providers/stripe.vibe"
@@ -21,17 +21,17 @@ schema LayeredTarget {
   readonly kind: "google-layered"
   readonly key: ConnectionKey
 }
-schema LegacyTarget {
+schema DirectTarget {
   readonly kind: "google-worker"
   readonly key: ConnectionKey
 }
-const GoogleTargetSchema = Schema.Union([LayeredTarget, LegacyTarget])
+const GoogleTargetSchema = Schema.Union([LayeredTarget, DirectTarget])
 export type GoogleTarget = typeof GoogleTargetSchema.Type
 
 export const ProviderTargetSchema = Schema.Union([BillingTargetSchema, GoogleTargetSchema])
 export type ProviderTarget = typeof ProviderTargetSchema.Type
 
-schema LegacyCustody {
+schema DirectCustody {
   readonly account_id: ConnectionKey
   readonly subject: ConnectionKey
   readonly refresh_cipher: ConnectionKey
@@ -50,7 +50,7 @@ export interface BillingSource {
 
 type GoogleConnection =
   | { readonly kind: "layered"; readonly sealed: string }
-  | { readonly kind: "worker"; readonly custody: LegacyGoogleCustody }
+  | { readonly kind: "worker"; readonly custody: DirectGoogleCustody }
 
 const notFound: ProviderReply<LookupResult> = { kind: "applied", value: { tag: "RefusalSeen", cause: "NotFoundAtProvider" } }
 const missingGoogle: ProviderReply<never> = { kind: "unknown", cause: "the recorded Google connection is unavailable" }
@@ -169,29 +169,29 @@ export effect function heldGoogle(tx: Tx, organizationId: string, userId: string
     FROM cloud_google_connections g JOIN accounts a ON a.key = g.account_id
     WHERE g.id::text = $1 AND g.account_id = $2 AND a.organization_id = $3`, [target.key, userId, organizationId]))[0]
   if (row === undefined) return undefined
-  const data = Schema.decodeUnknownOption(LegacyCustody)(row)
+  const data = Schema.decodeUnknownOption(DirectCustody)(row)
   if (Option.isNone(data)) throw new RowCorrupt({ table: "cloud_google_connections", key: target.key, cause: "invalid Worker token custody" })
   return { kind: "worker", custody: data.value }
 }
 
-effect function legacySecret(name: string) {
+effect function directSecret(name: string) {
   return (try Deployment).secret(name) catch () => undefined
 }
 
-effect function openWorkerRefresh(custody: LegacyGoogleCustody) {
+effect function openWorkerRefresh(custody: DirectGoogleCustody) {
   const deployment = try Deployment
-  const origin = (try legacySecret("PUBLIC_API_ORIGIN")) ?? deployment.settings.api
-  return try openLegacyRefreshToken(origin, try legacySecret("GOOGLE_CONNECT_TOKEN_KEY"), custody)
+  const origin = (try directSecret("PUBLIC_API_ORIGIN")) ?? deployment.settings.api
+  return try openDirectRefreshToken(origin, try directSecret("GOOGLE_CONNECT_TOKEN_KEY"), custody)
 }
 
-effect function workerGrantStillHeld(custody: LegacyGoogleCustody) {
+effect function workerGrantStillHeld(custody: DirectGoogleCustody) {
   const refresh = try openWorkerRefresh(custody)
-  const connector = try legacySecret("GOOGLE_CONNECT_CLIENT_ID")
-  const connectorSecret = try legacySecret("GOOGLE_CONNECT_CLIENT_SECRET")
+  const connector = try directSecret("GOOGLE_CONNECT_CLIENT_ID")
+  const connectorSecret = try directSecret("GOOGLE_CONNECT_CLIENT_SECRET")
   const configured = connector !== undefined || connectorSecret !== undefined
-  const id = configured ? connector : try legacySecret("GOOGLE_CLIENT_ID")
-  const secret = configured ? connectorSecret : try legacySecret("GOOGLE_CLIENT_SECRET")
-  if (!id || !secret) throw new RowCorrupt({ table: "cloud_google_connections", key: custody.account_id, cause: "the legacy OAuth client is unavailable" })
+  const id = configured ? connector : try directSecret("GOOGLE_CLIENT_ID")
+  const secret = configured ? connectorSecret : try directSecret("GOOGLE_CLIENT_SECRET")
+  if (!id || !secret) throw new RowCorrupt({ table: "cloud_google_connections", key: custody.account_id, cause: "the direct OAuth client is unavailable" })
   return try refreshWith(refresh, id, secret)
 }
 

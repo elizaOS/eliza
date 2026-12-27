@@ -354,12 +354,12 @@ pure def sometimesKeyRenewedByTheLease(s: DeviceCredential): bool =
 A duty names the key's version, whether its lease left with it, and when
 the later of the two lapses. If an acknowledged key replaced it, the duty
 also names the acknowledged key's credential id. The shell retains a
-successor already stored before the mail-lease upgrade. It saves the duty
+successor already stored for an unleased key. It saves the duty
 before removing the key and lease from their slots, under one lock. It
 sends `DELETE /api/v1/app-auth/mobile/lease` with the owed lease's refresh
 secret and `DELETE /api/v1/api-keys/current` with the owed key. The key request
 carries `X-Renewed-Credential-Id` when the duty names a successor. The cloud
-uses it for a pre-lease renewal chain only. Sign-out, reset and cancellation
+uses it for an unleased renewal chain only. Sign-out, reset and cancellation
 duties name no successor. Sign-out and reset end the active key and its lease.
 They also end a key awaiting acknowledgement and the lease offered with it,
 so the device can owe several duties. A key the cloud said is expired, revoked or unknown is owed

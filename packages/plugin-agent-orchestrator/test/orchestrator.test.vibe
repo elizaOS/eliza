@@ -262,7 +262,7 @@ import {
   generateDefaultAcceptanceCriteria,
   laneReadiness,
   listBuiltApps,
-  looksLikePersonalLifeOpsTask,
+  looksLikePersonalAssistantTask,
   mineCandidatePaths,
   orderAdmissionQueue,
   parseCompletionEnvelope,
@@ -1636,7 +1636,7 @@ it.effect('Backend routing, Pi credential isolation, multi-lane waves, real git 
     assert.strictEqual(stopRes.success, true)
     assert.ok((historyAfterCancelRes.text ?? "").includes(`${cancelledLabel}:cancelled`))
     assert.strictEqual((historyAfterCancelRes.data as { tasks: { activeSessionCount: number }[] }).tasks[0]?.activeSessionCount, 0)
-    assert.strictEqual(looksLikePersonalLifeOpsTask("create a task to buy groceries"), true)
+    assert.strictEqual(looksLikePersonalAssistantTask("create a task to buy groceries"), true)
     assert.strictEqual(pAvail1.text, pAvail2.text)
     assert.ok(pAvail1.referenceBodyDeferred === true)
     assert.ok(typeof pActive.text === "string")

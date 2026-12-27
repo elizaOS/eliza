@@ -600,7 +600,7 @@ it.live(`WebPage link previews with thumbnail refresh and all four bot replyMark
     url: "https://news.example.test/post",
     displayUrl: "news.example.test/post",
     siteName: "Example News",
-    title: "Stage 3A Preview",
+    title: "Link Card Preview",
     description: "Rich Telegram link card",
   }
   const previewMsg = fake.deliver("user:2001", "Check https://news.example.test/post", {

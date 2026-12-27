@@ -4,8 +4,8 @@ Bookmarks and history, shown together from the Browser's menu. The device
 keeps both in its [tab host storage](../../os/browser/tabHost/storage.md),
 or in the web app's local storage. The library reads
 them, changes them one write at a time, and says when the saved bookmark
-list is damaged, which the device keeps as it is. The web app keeps the saved addresses readable by earlier
-versions. It uses saved titles when their ordered addresses match the list. A page enters
+list is damaged, which the device keeps as it is. The web app keeps the saved addresses
+in its address list and uses saved titles when their ordered addresses match the list. A page enters
 history when it commits in a normal tab ([Address](./address.md)), and
 clearing all browsing data ([Browser](./index.md)) empties history too.
 

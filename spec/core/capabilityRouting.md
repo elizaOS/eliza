@@ -1,6 +1,6 @@
 # Capability routing
 
-The compatibility baseline is `elizaOS/eliza@72fed7e4069ecd35d61d886ab6eec5c02c137517`. Sources are `packages/core/src/capabilities/router.ts`, `account-selection.ts`, `remote-runner.ts`, `protocol.ts` and `decoder.ts`, `packages/core/src/capability-catalog.ts`, `packages/core/src/services/runtime-capability-service.ts` and `packages/core/src/types/provider-integrations.ts`. A capability request names what it needs, not who serves it; the runtime, never the model, chooses the connected account and the runner. The authority a dispatched request consumes is [capability authority](./capabilityAuthority.md) and [capability reservations](./capabilityCoordinator.md); which implementation backs a capability is [capability strategies](./capabilityStrategies.md).
+Sources are `packages/core/src/capabilities/router.ts`, `account-selection.ts`, `remote-runner.ts`, `protocol.ts` and `decoder.ts`, `packages/core/src/capability-catalog.ts`, `packages/core/src/services/runtime-capability-service.ts` and `packages/core/src/types/provider-integrations.ts`. A capability request names what it needs, not who serves it; the runtime, never the model, chooses the connected account and the runner. The authority a dispatched request consumes is [capability authority](./capabilityAuthority.md) and [capability reservations](./capabilityCoordinator.md); which implementation backs a capability is [capability strategies](./capabilityStrategies.md).
 
 ## Story: Route to a local or remote runner
 

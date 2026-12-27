@@ -832,7 +832,7 @@ export effect function documentAt(documents: Array<Record<string, unknown>>, ind
 }
 
 module edge {
-  import { asLegacy, runDetachedSync } from "./edge.vibe"
+  import { toError, runDetachedSync } from "./edge.vibe"
   import { documentAt, Tokenizer, type TokenizerOptions } from "./retrieval.vibe"
 
   const DEFAULT_OPTIONS = {
@@ -1116,7 +1116,7 @@ module edge {
 
     /** @throws {Error} */
     getDocument(index: number): Record<string, unknown> {
-      return runDetachedSync(asLegacy(Error, documentAt(this.documents, index)))
+      return runDetachedSync(toError(Error, documentAt(this.documents, index)))
     }
 
     /** @throws {never} */
