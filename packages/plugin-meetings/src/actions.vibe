@@ -402,6 +402,10 @@ export function normalizeMeetingOp(options: unknown, message?: Memory): MeetingO
   const raw = meetingsActionsOp(givenOp)
   if (raw !== undefined) return raw as MeetingOp
   if (givenOp !== null) return "status"
+  // An operation was supplied but did not survive blank-rendering
+  // validation ("join\u200b" reads as no operation at all): fail safe to
+  // the read-only status instead of falling through to the join default.
+  if (rawParam(options, "action") != null || rawParam(options, "subaction") != null) return "status"
   if (meetingsActionsExactId(optionString(options, "meetingId") ?? undefined)) return "import_zoom"
   const text = message ? messageText(message) : ""
   if (/\b(leave|exit|stop|end|drop)\b/i.test(text)) return "leave"

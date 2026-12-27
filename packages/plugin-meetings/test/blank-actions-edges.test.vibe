@@ -38,7 +38,9 @@ it("run no meeting action by a blank-rendering option or operation", () => {
   assert.strictEqual(meetingsActionsValue(" owner "), "owner")
   assert.strictEqual(normalizeMeetingOp({ action: "join" }), "join")
   assert.strictEqual(normalizeMeetingOp({ action: "dance" }), "status")
-  assert.strictEqual(normalizeMeetingOp({ action: "join\u200b" }), "join")
+  assert.strictEqual(normalizeMeetingOp({ action: "join\u200b" }), "status")
+  assert.strictEqual(normalizeMeetingOp({ action: "\u200b" }), "status")
+  assert.strictEqual(normalizeMeetingOp({ subaction: "leave\u200b" }), "status")
   assert.strictEqual(optionString({ sessionId: "session-1\u200b" }, "sessionId"), null)
   assert.strictEqual(optionString({ sessionId: "session-1" }, "sessionId"), "session-1")
   const stored = [{ id: "session-1", platform: "\u200b", nativeMeetingId: "123" }]
