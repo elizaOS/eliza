@@ -1,0 +1,31 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  getActiveRoutingContexts,
+  isPageScopedRoutingContext,
+  parseContextList,
+  routingContextsOverlap,
+  shouldIncludeByContext,
+} from "../src/utils/context-routing.vibe"
+
+describe("routing contexts canonicalize separators like context ids", () => {
+  it("turns hyphens and spaces into the canonical underscore id", () => {
+    assert.deepStrictEqual(parseContextList("social-posting, Screen Time"), ["social_posting", "screen_time"])
+    assert.isTrue(shouldIncludeByContext(["social_posting"], ["social-posting"]))
+    assert.isTrue(routingContextsOverlap(["Screen Time"], ["screen_time"]))
+  })
+
+  it("keeps the page-scoped form and its page- prefix", () => {
+    assert.deepStrictEqual(parseContextList(["page-checkout", "page"]), ["page-checkout", "page"])
+    assert.isTrue(isPageScopedRoutingContext("page-checkout"))
+    assert.isTrue(shouldIncludeByContext(["page-checkout"], ["page-checkout"]))
+  })
+
+  it("does not duplicate spelling variants in parsed and active lists", () => {
+    assert.deepStrictEqual(parseContextList(["social-posting", "social_posting", "social posting"]), ["social_posting"])
+    assert.deepStrictEqual(
+      getActiveRoutingContexts({ primaryContext: "Screen Time", secondaryContexts: ["screen_time", "screen-time"] }),
+      ["screen_time", "general"],
+    )
+  })
+})

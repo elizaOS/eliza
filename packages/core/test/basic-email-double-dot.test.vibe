@@ -1,0 +1,18 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, describe, it } from "@effect/vitest"
+import { findBasicEmailSpans, redactBasicEmails } from "../src/security/basic-email.vibe"
+
+describe("a double dot in the local part keeps the valid suffix address", () => {
+  it("redacts the suffix after the last double dot", () => {
+    assert.strictEqual(redactBasicEmails("mail contact..alice@example.com end"), "mail [EMAIL] end")
+    assert.deepStrictEqual(findBasicEmailSpans("contact..alice@example.com"), [
+      { value: "alice@example.com", start: 9, end: 26 },
+    ])
+    assert.strictEqual(redactBasicEmails("a..b@example.com"), "[EMAIL]")
+  })
+
+  it("leaves a double dot with nothing after it, or in the domain, unmatched", () => {
+    assert.strictEqual(redactBasicEmails("a..@example.com"), "a..@example.com")
+    assert.strictEqual(redactBasicEmails("alice@a..b"), "alice@a..b")
+  })
+})
