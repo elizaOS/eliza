@@ -294,15 +294,37 @@ module node {
     }
     return end
   }
+
+  // End of the last whole cluster that is not all whitespace, so trimming
+  // trailing whitespace never cuts a cluster like "\u0600 " in half.
+  export function graphemePreviewEnd(text: string, maxLength: number): number {
+    let end = 0
+    let lastNonWhitespace = 0
+    for (const part of graphemeSegmenter.segment(text)) {
+      if (end + part.segment.length > maxLength) break
+      end += part.segment.length
+      if (part.segment.trim() !== "") lastNonWhitespace = end
+    }
+    return lastNonWhitespace
+  }
 }
 
-import { splitGraphemePrefix } from node
+import { graphemePreviewEnd, splitGraphemePrefix } from node
 
 function truncateGraphemeSafe(text: string, maxLength: number): string {
   if (text.length <= maxLength) return text
   const end = splitGraphemePrefix(text, maxLength)
   if (end > 0) return text.slice(0, end)
   return truncateWellFormed(text, maxLength)
+}
+
+export function messagePreview(text: string): string {
+  if (text.length <= MAX_MESSAGE_PREVIEW_CHARS) return text
+  // A preview need not make progress: if the first cluster alone exceeds the
+  // budget, drop it whole instead of cutting inside it (truncateGraphemeSafe
+  // falls back to a well-formed cut so outbound splitting always advances).
+  const end = graphemePreviewEnd(text, MAX_MESSAGE_PREVIEW_CHARS - 1)
+  return `${text.slice(0, end)}…`
 }
 
 function takeAtLeastOneUnit(text: string, limit: number): string {
