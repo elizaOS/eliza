@@ -104,6 +104,18 @@ public final class MailCountTest {
     engine.accept(page("100", "102", null, arrival(101, "p0")), 2);
     engine.publish();
     check(posted.size() == 1, "a host that shows no count still posts through the default");
+
+    // A stored notice whose history id is explicitly null is treated as having none, not the word "null".
+    Mailbox nullHistory = new Mailbox();
+    JSONObject held = new JSONObject(nullHistory.memory.raw);
+    JSONObject notices = held.getJSONObject("notices");
+    for (int i = 0; i < 2; i++) notices.put("null-" + i, new JSONObject().put("messageId", "n" + i).put("threadId", "thread")
+        .put("phase", "pending").put("historyId", JSONObject.NULL).put("createdAt", 1));
+    nullHistory.memory.raw = held.toString();
+    nullHistory.engine.accept(page("100", "102", null), 2);
+    nullHistory.publishAll();
+    check(nullHistory.poster.posts == 2, "an explicit null history id neither throws on retirement nor on ordering: " + nullHistory.poster.posts);
+
     System.out.println("MailCountTest checks: " + checks);
   }
 }
