@@ -80,7 +80,7 @@ const rows: readonly Row[] = [
   [66, "Athens", "Greece", "Europe/Athens"],
   [67, "Bucharest", "Romania", "Europe/Bucharest"],
   [68, "Sofia", "Bulgaria", "Europe/Sofia"],
-  [69, "Kyiv", "Ukraine", "Europe/Kyiv"],
+  [69, "Kyiv", "Ukraine", "Europe/Kyiv", ["kiev", "europe/kiev"]],
   [70, "Istanbul", "Turkey", "Europe/Istanbul"],
   [71, "Moscow", "Russia", "Europe/Moscow"],
   [72, "Casablanca", "Morocco", "Africa/Casablanca"],

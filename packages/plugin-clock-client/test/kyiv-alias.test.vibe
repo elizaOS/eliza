@@ -1,0 +1,16 @@
+// spec/clock/world.md, "Story: Track times around the world"
+import { assert, describe, it } from "@effect/vitest"
+import { findCity, searchCities } from "../src/index.vibe"
+
+describe("Kyiv answers to its alternate spelling and IANA link name", () => {
+  it("finds the Kyiv entry by Kiev and Europe/Kiev", () => {
+    assert.strictEqual(findCity("Kiev")?.id, 69)
+    assert.strictEqual(findCity("Europe/Kiev")?.id, 69)
+    assert.strictEqual(searchCities("kiev")[0]?.id, 69)
+  })
+
+  it("keeps Kyiv and Europe/Kyiv working", () => {
+    assert.strictEqual(findCity("Kyiv")?.id, 69)
+    assert.strictEqual(findCity("Europe/Kyiv")?.id, 69)
+  })
+})
