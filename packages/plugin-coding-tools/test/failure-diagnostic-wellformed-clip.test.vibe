@@ -1,0 +1,21 @@
+// spec/codingTools/index.md, "A shell action reports a bounded, well-formed result"
+import { assert, describe, it } from "@effect/vitest"
+import { extractCompactFailureDiagnostics } from "../src/lib/security.vibe"
+
+describe("extractCompactFailureDiagnostics keeps a clipped line well-formed", () => {
+  it("does not leave a lone high surrogate at the 177-unit clip boundary", () => {
+    // "😀" is two UTF-16 code units; 176 ASCII chars put the emoji at units 176-177.
+    const line = "Error: " + "a".repeat(169) + "😀" + "b".repeat(20)
+    const [diagnostic] = extractCompactFailureDiagnostics(line)
+    assert.isDefined(diagnostic)
+    assert.isTrue(diagnostic!.isWellFormed(), "clipped diagnostic contains a lone surrogate")
+    assert.isTrue(diagnostic!.endsWith("..."))
+    assert.isTrue(diagnostic!.length <= 180)
+  })
+
+  it("clips an all-ASCII long line at the same 177 units", () => {
+    const line = "Error: " + "a".repeat(200)
+    const [diagnostic] = extractCompactFailureDiagnostics(line)
+    assert.strictEqual(diagnostic, "Error: " + "a".repeat(170) + "...")
+  })
+})
