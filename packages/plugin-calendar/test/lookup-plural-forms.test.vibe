@@ -1,0 +1,49 @@
+// spec/calendar/actions.md, "A lookup finds the events that hold the most asked words, preferring their titles"
+import { assert, describe, it } from "@effect/vitest"
+import type { CalendarEvent } from "@elizaos/plugin-calendar-client"
+import { lookupMatches } from "../src/plugin/lookup.vibe"
+
+const event = (title: string): CalendarEvent => ({
+  id: title,
+  externalId: title,
+  agentId: "agent-1",
+  provider: "google",
+  side: "owner",
+  calendarId: "work",
+  title,
+  description: "",
+  location: "",
+  status: "confirmed",
+  startAt: "2026-12-01T09:00:00.000Z",
+  endAt: "2026-12-01T10:00:00.000Z",
+  isAllDay: false,
+  timezone: null,
+  htmlLink: null,
+  conferenceLink: null,
+  organizer: null,
+  attendees: [],
+  metadata: {},
+  syncedAt: "2026-12-01T08:00:00.000Z",
+  updatedAt: "2026-12-01T08:00:00.000Z",
+})
+
+const titles = (events: readonly CalendarEvent[]) => events.map((row) => row.title)
+
+describe("a lookup does not stem an invariant -s noun", () => {
+  it("finds only the event that holds news, not one that holds new", () => {
+    const events = [event("News briefing"), event("New York flight")]
+    assert.deepStrictEqual(titles(lookupMatches(events, "news")), ["News briefing"])
+  })
+
+  it("finds only the event that holds lens, not one that holds len", () => {
+    const events = [event("Lens fitting"), event("Lunch with Len")]
+    assert.deepStrictEqual(titles(lookupMatches(events, "lens")), ["Lens fitting"])
+  })
+
+  it("still matches a true plural of a sibilant or -y noun", () => {
+    const meetings = [event("Weekly meeting"), event("Lunch")]
+    assert.deepStrictEqual(titles(lookupMatches(meetings, "meetings")), ["Weekly meeting"])
+    const babies = [event("Baby class"), event("Lunch")]
+    assert.deepStrictEqual(titles(lookupMatches(babies, "babies")), ["Baby class"])
+  })
+})
