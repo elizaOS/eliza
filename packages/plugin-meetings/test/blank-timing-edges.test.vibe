@@ -30,8 +30,9 @@ it("schedule no meeting timer by a blank-rendering window or callback", () => {
   assert.strictEqual(meetingsTimingWindow(0, true), 1)
   assert.strictEqual(meetingsTimingWindow(Number.NaN), undefined)
   assert.strictEqual(meetingsTimingWindow(Number.POSITIVE_INFINITY), undefined)
-  assert.strictEqual(meetingsTimingWindow(-1), 0)
-  assert.strictEqual(meetingsTimingWindow(-5000, true), 1)
+  assert.strictEqual(meetingsTimingWindow(-1), undefined)
+  assert.strictEqual(meetingsTimingWindow(-5000, true), undefined)
+  assert.strictEqual(meetingsTimingWindow(0.5, true), 1)
   assert.strictEqual(meetingsTimingWindow(1e15), 2147483647)
   let fired = 0
   scheduleOnce(Number.NaN, () => { fired += 1 })
