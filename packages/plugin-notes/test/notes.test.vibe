@@ -437,6 +437,12 @@ it.effect(`Keep notes as one collection edited only on the owner's words (spec/n
   assert.deepEqual(
     [lone.value.note.title, lone.value.note.body, retitled.value.title, literalLone.value.body, titled.value.note.title, (try notes.create({ title: "Hike \uDC00", body: "boots" })).value.note.id],
     ["Trip �", "\nTent � poles 🏕", "Camp � trip", "\nTent � pegs � 🏕", "Hike �", titled.value.note.id])
+
+  const blankLines = try notes.create({ content: "\n\nGroceries\n- milk", forceNew: true })
+  const padded = try notes.create({ content: " ".repeat(300) + "Trip\npack the tent", forceNew: true })
+  assert.deepEqual(
+    [blankLines.value.note.title, blankLines.value.note.body, padded.value.note.title, padded.value.note.body],
+    ["Groceries", "\n- milk", "Trip", "\npack the tent"])
 })
 
 it.effect('Search notes by their written text (spec/notes/records.md, "A read by a title no saved note has reads nothing and offers the one note whose title holds it")', effect () => {
