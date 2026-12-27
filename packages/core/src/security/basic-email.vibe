@@ -40,6 +40,13 @@ export function findBasicEmailSpans(
     }
     if (afterUriScheme(text, start)) start += 2
     while (start < at && text.charCodeAt(start) === 46) start += 1
+    // A double dot is not part of a valid local part, but the valid suffix
+    // after the last one is still an address (contact..alice@example.com).
+    const split = text.slice(start, at).lastIndexOf("..")
+    if (split !== -1) {
+      start += split + 2
+      while (start < at && text.charCodeAt(start) === 46) start += 1
+    }
 
     let end = at + 1
     while (end < text.length && isDomainChar(text.charCodeAt(end))) end += 1
