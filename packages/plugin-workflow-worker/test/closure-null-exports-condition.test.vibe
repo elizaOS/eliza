@@ -1,0 +1,65 @@
+// spec/workflow/worker.md, "Story: Run workflows from the reviewed source and signed device assets"
+import { assert, it } from "@effect/vitest"
+import { workerArtifactClosure, WorkerArtifactRefused } from "../src/index.vibe"
+
+module node {
+  import { chmod, mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+
+  export async function scratchDir(): Promise<{ readonly path: string; remove(): Promise<void> }> {
+    const path = await mkdtemp(join(await realpath(tmpdir()), "workflow-worker-pkg-"))
+    await chmod(path, 0o700)
+    return { path, remove: () => rm(path, { recursive: true, force: true }) }
+  }
+
+  export async function writeFiles(root: string, files: Readonly<Record<string, string>>): Promise<void> {
+    for (const [rel, text] of Object.entries(files)) {
+      await mkdir(join(root, rel, ".."), { recursive: true })
+      await writeFile(join(root, rel), text)
+    }
+  }
+}
+import { scratchDir, writeFiles } from node
+
+const baseWorkerFiles = (mainJs: string): Record<string, string> => ({
+  "package.json": JSON.stringify({ name: "fake-worker", type: "module" }),
+  "dist/src/worker/main.js": mainJs,
+  "dist/src/worker/protocol.js": 'import "./compiler.js"\nimport "./engine.js"\nexport const p = 1\n',
+  "dist/src/worker/compiler.js": 'export const load = () => import("typescript")\n',
+  "dist/src/worker/engine.js": 'import "./guest.js"\nexport const e = 1\n',
+  "dist/src/worker/guest.js": "export const g = 1\n",
+  "node_modules/typescript/package.json": JSON.stringify({ name: "typescript", version: "6.0.3", main: "./lib/typescript.js" }),
+  "node_modules/typescript/lib/typescript.js": 'const host = { tryEnableSourceMapsForHost() { try { require("source-map-support").install() } catch {} } }\nmodule.exports = host\n',
+  "node_modules/typescript/lib/lib.es2022.d.ts": "interface Array<T> {}\n",
+})
+
+it.live('Closure refuses a dependency whose matching exports condition is null (spec/workflow/worker.md, "Story: Run workflows from the reviewed source and signed device assets")', effect () => {
+  const dir = try acquireRelease(promise(() => scratchDir()), (made) => promise(() => made.remove()))
+  try promise(() => writeFiles(dir.path, {
+    ...baseWorkerFiles('import "blocked-dep"\n'),
+    "node_modules/blocked-dep/package.json": JSON.stringify({
+      name: "blocked-dep",
+      version: "1.0.0",
+      exports: { ".": { node: null, default: "./index.js" } },
+    }),
+    "node_modules/blocked-dep/index.js": "export const x = 1\n",
+  }))
+  const refused = try Effect.flip(workerArtifactClosure(dir.path))
+  try Effect.try(() => assert.isTrue(refused instanceof WorkerArtifactRefused, "a null matching condition must block the subpath"))
+})
+
+it.live('Closure still resolves an array target that falls back past a null entry (spec/workflow/worker.md, "Story: Run workflows from the reviewed source and signed device assets")', effect () => {
+  const dir = try acquireRelease(promise(() => scratchDir()), (made) => promise(() => made.remove()))
+  try promise(() => writeFiles(dir.path, {
+    ...baseWorkerFiles('import "array-dep"\n'),
+    "node_modules/array-dep/package.json": JSON.stringify({
+      name: "array-dep",
+      version: "1.0.0",
+      exports: { ".": [null, "./index.js"] },
+    }),
+    "node_modules/array-dep/index.js": "export const x = 1\n",
+  }))
+  const closure = try workerArtifactClosure(dir.path)
+  try Effect.try(() => assert.isDefined(closure.dependencies["array-dep"]))
+})
