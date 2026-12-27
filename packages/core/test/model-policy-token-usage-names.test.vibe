@@ -1,0 +1,27 @@
+// spec/core/models.md, "A model-call log row records the request parts its prompt omits and only the token counts the provider reported"
+import { assert, describe, it } from "@effect/vitest"
+import { readTokenUsageFromResponse } from "../src/runtime/model-policy.vibe"
+
+describe("readTokenUsageFromResponse accepts the reported-count names", () => {
+  it("reads inputTokens, outputTokens and cachedInputTokens", () => {
+    assert.deepStrictEqual(
+      readTokenUsageFromResponse({ usage: { inputTokens: 120, outputTokens: 30, cachedInputTokens: 80 } }),
+      { promptTokens: 120, completionTokens: 30, cacheReadInputTokens: 80 },
+    )
+  })
+
+  it("prefers the canonical names when both are reported", () => {
+    assert.deepStrictEqual(
+      readTokenUsageFromResponse({
+        usage: { promptTokens: 5, inputTokens: 120, completionTokens: 7, outputTokens: 30 },
+      }),
+      { promptTokens: 5, completionTokens: 7 },
+    )
+  })
+
+  it("still requires a reported prompt count and omits counts that were not reported", () => {
+    assert.deepStrictEqual(readTokenUsageFromResponse({ usage: { promptTokens: 11 } }), { promptTokens: 11 })
+    assert.strictEqual(readTokenUsageFromResponse({ usage: { outputTokens: 30 } }), undefined)
+    assert.strictEqual(readTokenUsageFromResponse({ usage: { inputTokens: Number.NaN } }), undefined)
+  })
+})

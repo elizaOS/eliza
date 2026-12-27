@@ -164,10 +164,10 @@ export function readTokenUsageFromResponse(response: unknown): ModelLogUsage | u
   const record = response as Record<string, unknown>
   const usage = isPlainObject(record.usage) ? record.usage : undefined
   const count = (value: unknown) => typeof value === "number" ? finiteNonNegative(value) : undefined
-  const promptTokens = count(usage?.promptTokens)
+  const promptTokens = count(usage?.promptTokens) ?? count(usage?.inputTokens) ?? count(usage?.input)
   if (promptTokens === undefined) return undefined
-  const completionTokens = count(usage?.completionTokens)
-  const cacheReadInputTokens = count(usage?.cacheReadInputTokens)
+  const completionTokens = count(usage?.completionTokens) ?? count(usage?.outputTokens) ?? count(usage?.output)
+  const cacheReadInputTokens = count(usage?.cacheReadInputTokens) ?? count(usage?.cachedInputTokens)
   const reasoningTokens = readReasoningTokensFromResponse(response)
   return {
     promptTokens,
