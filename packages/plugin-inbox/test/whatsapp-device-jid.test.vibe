@@ -1,0 +1,21 @@
+// spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
+import { assert, describe, it } from "@effect/vitest"
+import { buildDeepLink } from "../src/index.vibe"
+
+describe("a WhatsApp individual JID with a device suffix keeps its phone link", () => {
+  it("drops the device suffix from the number", () => {
+    assert.strictEqual(
+      buildDeepLink({ source: "whatsapp", room: { jid: "6281234567890:3@s.whatsapp.net" } }),
+      "https://wa.me/6281234567890",
+    )
+    assert.strictEqual(
+      buildDeepLink({ source: "whatsapp", room: { jid: "6281234567890@s.whatsapp.net" } }),
+      "https://wa.me/6281234567890",
+    )
+  })
+
+  it("keeps refusing group and LID JIDs", () => {
+    assert.isNull(buildDeepLink({ source: "whatsapp", room: { jid: "120363000000000000@g.us" } }))
+    assert.isNull(buildDeepLink({ source: "whatsapp", room: { jid: "6281234567890@lid" } }))
+  })
+})
