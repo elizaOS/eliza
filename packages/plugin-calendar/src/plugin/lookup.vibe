@@ -9,11 +9,16 @@ const folded = (text: string) => text.normalize("NFKC").toLowerCase().trim()
 const latinFolded = (text: string) => text.normalize("NFKC").normalize("NFD").replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, "$1").normalize("NFKC").toLowerCase().trim()
 const words = (text: string, norm: (s: string) => string) => norm(text).split(/[^\p{L}\p{N}'’]+/u).map((word) => word.replace(/^['’]+|['’]+$/gu, "")).filter((word) => word !== "")
 
+// Nouns that end in -s but are not plurals of the word without it; stemming
+// them would fold an unrelated word (news -> new, lens -> len) onto them.
+const invariant = new Set(["news", "lens", "series", "species", "means", "physics", "mathematics", "economics", "ethics", "politics", "analytics", "chassis", "corps", "headquarters", "billiards", "crossroads", "kudos", "apparatus"])
+
 function forms(word: string): readonly string[] {
   const found = new Set([word])
+  if (invariant.has(word)) return [word]
   if (word.length > 3 && word.endsWith("ies")) found.add(`${word.slice(0, -3)}y`)
-  if (word.length > 4 && word.endsWith("es")) found.add(word.slice(0, -2))
-  if (word.length > 3 && word.endsWith("s") && !word.endsWith("ss")) found.add(word.slice(0, -1))
+  if (word.length > 4 && /(?:s|x|z|ch|sh)es$/u.test(word)) found.add(word.slice(0, -2))
+  if (word.length > 3 && word.endsWith("s") && !word.endsWith("ss") && !word.endsWith("us") && !word.endsWith("is")) found.add(word.slice(0, -1))
   return [...found]
 }
 
