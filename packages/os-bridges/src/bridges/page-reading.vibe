@@ -37,13 +37,14 @@ const CREDENTIAL_FIELD =
   /(?:^|[^a-z0-9])(?:otp|totp|mfa|2fa)(?:$|[^a-z0-9])|password|passcode|one[\s_-]*time|verification[\s_-]*code|security[\s_-]*code|auth(?:entication)?[\s_-]*code/i
 const INVISIBLE = /[\u200b-\u200d\ufeff]/g
 const SKIPPED = ["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"]
-const CHROME = ["NAV", "HEADER", "FOOTER", "A"]
+const CHROME = ["NAV", "HEADER", "FOOTER"]
 const INPUT_LABELS = ["autocomplete", "id", "name", "aria-label", "placeholder"]
 const ARTICLE_LABELS = ["type", "autocomplete", "id", "name", "class", "aria-label", "title", "placeholder"]
 const NODE_BUDGET = 12000
 const ATTRIBUTE_UNITS = 1024
 const TEXT_NODE_UNITS = 20000
 const ARTICLE_UNITS = 65536
+const BLOCK = /^(P|DIV|SECTION|ARTICLE|MAIN|H[1-6]|LI|BR|TR|BLOCKQUOTE|PRE)$/
 const ELEMENT_NODE = 1
 const TEXT_NODE = 3
 
@@ -123,12 +124,16 @@ function articleRoot(root: ReadableNode): ReadableNode | undefined {
 export function sensitiveReadingDocument(root: ReadableNode): boolean {
   const article = articleRoot(root)
   if (article === undefined) return true
-  const pending: ReadableNode[] = [article]
+  const pending: (ReadableNode | " ")[] = [article]
   let units = 0
   let text = ""
   while (pending.length > 0) {
     const node = pending.pop()
     if (node === undefined) break
+    if (node === " ") {
+      text += " "
+      continue
+    }
     if (node.nodeType === ELEMENT_NODE) {
       const tag = (node.tagName ?? "").toUpperCase()
       if (SKIPPED.includes(tag) || CHROME.includes(tag) || attribute(node, "role") === "navigation") continue
@@ -137,11 +142,15 @@ export function sensitiveReadingDocument(root: ReadableNode): boolean {
         units += value.length
         if (value.length > ATTRIBUTE_UNITS || units > ARTICLE_UNITS || sensitiveWords(normalized(value))) return true
       }
+      if (BLOCK.test(tag)) {
+        text += " "
+        pending.push(" ")
+      }
     } else if (node.nodeType === TEXT_NODE) {
       const value = node.nodeValue ?? ""
       units += value.length
       if (value.length > TEXT_NODE_UNITS || units > ARTICLE_UNITS) return true
-      text += ` ${normalized(value)}`
+      text += normalized(value)
     }
     for (let at = node.childNodes.length - 1; at >= 0; at--) pending.push(node.childNodes[at])
   }

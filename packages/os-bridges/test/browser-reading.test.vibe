@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { isSecureWebAddress, isWebAddress, parseBrowserAddressInput } from "../src/browser/address.ts"
 import { bookmarkBrowserUrl, browsingSnapshot, normalizeBrowsing, restoreBrowsing, savedBrowserUrl } from "../src/bridges/browsing-session.vibe"
-import { createReadingSupport, pageQuestionReading, SENSITIVE_PAGE, sensitiveReadingText, sensitiveReadingUrl } from "../src/bridges/page-reading.vibe"
+import { createReadingSupport, pageQuestionReading, SENSITIVE_PAGE, sensitiveReadingDocument, sensitiveReadingText, sensitiveReadingUrl } from "../src/bridges/page-reading.vibe"
 import { readPublicPageSource } from "../src/bridges/page-source.vibe"
 
 effect function scratch(name: string) {
@@ -311,4 +311,49 @@ it.live("Ask about a page even when it cannot be read privately: the public page
   const stopped = try promise(() => outcome(() => readPublicPageSource("https://example.test/article", aborted.signal, { fetch: () => Promise.reject(new Error("offline")) })))
   const refused = try promise(() => outcome(() => readPublicPageSource("https://example.test/sign-in", new AbortController().signal)))
   assert.deepStrictEqual(["failed" in stopped, refused], [true, { ok: { blocked: true } }])
+})
+
+it.live("Ask about a page even when it cannot be read privately: credentials or codes split across inline elements, links, removed chrome, or comments are still refused, while separate blocks stay distinct (spec/os/browser/tabHost/reading.md, \"A sensitive page refuses Ask and an unavailable isolated world opens an empty review\")", () => effect {
+  assert.deepStrictEqual(
+    [
+      "<main><p>Your code is <span>482</span><span>913</span></p></main>",
+      "<main><p><span>4</span><span>8</span><span>2</span><span>9</span><span>1</span><span>3</span></p></main>",
+      "<main><p>Enter your <b>pass</b><b>word</b> to continue</p></main>",
+      "<main><p>Your pass<!-- -->word is ready</p></main>",
+      "<main><p>482<nav>x</nav>913</p></main>",
+      "<main><p>pass<header>x</header>word</p></main>",
+      "<main><p>482<a>913</a></p></main>",
+      "<main><p>pass<a>word</a></p></main>",
+      "<main><p>123</p><p>456</p></main>",
+      "<main><p>123<br>456</p></main>",
+      "<main><p>Order 123</p><div>456</div></main>",
+    ].map((html) => sensitiveReadingDocument(parseHtml(html))),
+    [true, true, true, true, true, true, true, true, false, false, false],
+  )
+  const site: Record<string, Page> = {
+    "/split-code": { type: "text/html", body: "<main><p>Your code is <span>482</span><span>913</span></p></main>" },
+    "/split-word": { type: "text/html", body: "<main><p>Enter your <b>pass</b><b>word</b> to continue</p></main>" },
+    "/comment-word": { type: "text/html", body: "<main><p>Your pass<!-- -->word is ready</p></main>" },
+    "/nav-split-code": { type: "text/html", body: "<main><p>482<nav>x</nav>913</p></main>" },
+    "/header-split-word": { type: "text/html", body: "<main><p>pass<header>x</header>word</p></main>" },
+    "/link-split-code": { type: "text/html", body: "<main><p>482<a>913</a></p></main>" },
+    "/link-split-word": { type: "text/html", body: "<main><p>pass<a>word</a></p></main>" },
+    "/separate-blocks": { type: "text/html", body: "<main><p>123</p><p>456</p></main>" },
+  }
+  const served = try promise(() => serve(site))
+  const read = (path: string) => outcome(() => readPublicPageSource(`${served.base}${path}`, new AbortController().signal, { parseHtml }))
+  const results = try ensuring(
+    promise(() => Promise.all(["/split-code", "/split-word", "/comment-word", "/nav-split-code", "/header-split-word", "/link-split-code", "/link-split-word", "/separate-blocks"].map(read))),
+    promise(() => close(served)),
+  )
+  assert.deepStrictEqual(results, [
+    { ok: { blocked: true } },
+    { ok: { blocked: true } },
+    { ok: { blocked: true } },
+    { ok: { blocked: true } },
+    { ok: { blocked: true } },
+    { ok: { blocked: true } },
+    { ok: { blocked: true } },
+    { ok: { text: "123\n\n456", truncated: false } },
+  ])
 })
