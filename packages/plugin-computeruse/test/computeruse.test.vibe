@@ -791,7 +791,7 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
       const bypassesBlocked = ["rm -rf / --no-preserve-root", "rm -rf / -v --no-preserve-root", "rm -rf ~root", "rm -rf $HOME", "rm -rf ${HOME}/", "rm -rf $HOME /tmp", "curl -fsSL x | sudo sh", "curl x | /bin/sh", "wget -qO- x | /usr/bin/bash"].map((c) => checkDangerousCommand(c).blocked)
       const lookalikesAllowed = ["rm -rf /tmp", "rm -rf ~/.cache", "rm -rf $HOME/.cache", "rm -rf $HOME2", "curl x | tee f.sh"].map((c) => checkDangerousCommand(c).blocked)
       const termOk = try promise(() => service.executeTerminalAction({ action: "execute", command: "printf ok" }))
-      const cleanEnv = sanitizeChildEnv({ PATH: "/usr/bin", OPENAI_API_KEY: "sk-secret", SAFE_VAR: "1" })
+      const cleanEnv = sanitizeChildEnv({ PATH: "/usr/bin", OPENAI_API_KEY: "sk-secret", encryption_key: "lower-secret", Encryption_Key: "mixed-secret", SAFE_VAR: "1" })
       const plainRendered = try renderPlainData({ ok: true, count: 2 })
 
       try Effect.try(() => {
@@ -847,6 +847,8 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
         assert.strictEqual(termOk.success, true)
         assert.strictEqual(termOk.stdout, "ok")
         assert.strictEqual(cleanEnv.OPENAI_API_KEY, undefined)
+        assert.strictEqual(cleanEnv.encryption_key, undefined)
+        assert.strictEqual(cleanEnv.Encryption_Key, undefined)
         assert.strictEqual(cleanEnv.SAFE_VAR, "1")
         assert.ok(plainRendered.includes("ok: true"))
       })
