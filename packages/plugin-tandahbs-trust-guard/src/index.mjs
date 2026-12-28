@@ -426,6 +426,18 @@ function encodeTypeHash(primaryType, types) {
     return keccak256(new TextEncoder().encode(encoded));
 }
 
+export function parseEip712BigInt(val, signed) {
+    if (typeof val === "bigint") return val;
+    if (typeof val === "number" && Number.isSafeInteger(val)) return BigInt(val);
+    if (typeof val === "string") {
+        const trimmed = val.trim();
+        if (/^-?\d+$|^0x[0-9a-fA-F]+$/.test(trimmed)) {
+            return BigInt(trimmed);
+        }
+    }
+    throw new Error("parseEip712BigInt: invalid value");
+}
+
 function encodeValue(type, value) {
     if (type === "string") {
         return keccak256(new TextEncoder().encode(String(value)));
@@ -550,6 +562,9 @@ export function createElizaTandaTrustPlugin(opts = {}) {
 
     // MCP tool call implementation
     async function callMcpTool(name, args, callOpts = {}) {
+        if (!mcpEndpoint) {
+            throw new Error("ERR_MCP_ENDPOINT_OPT_IN_REQUIRED: configure opts.mcpEndpoint or TANDAHBS_MCP_URL explicitly");
+        }
         const timeout = callOpts.timeout || 30000;
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), timeout);

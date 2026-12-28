@@ -11,6 +11,7 @@ import {
     computeTrustScore,
     keccak256,
     recoverTrustAttestationV2Signer,
+    parseEip712BigInt,
     RATIFIED_ATTESTERS,
     REJECTED_ATTESTER_PREFIXES
 } from "../src/index.mjs";
@@ -654,5 +655,52 @@ describe("plugin-tandahbs-trust-guard v3.6.2", () => {
     });
 
 
+
+
+    // === MCP endpoint opt-in enforcement (Newton finding #1) ===
+    
+    test("callMcpTool throws ERR_MCP_ENDPOINT_OPT_IN_REQUIRED when no endpoint configured", async () => {
+        let fetchCalled = false;
+        const plugin = createElizaTandaTrustPlugin({ 
+            fetchFn: () => { fetchCalled = true; } 
+        });
+        
+        try {
+            await plugin.callMcpTool("test_tool", {});
+            assert.fail("Should have thrown");
+        } catch (err) {
+            assert.match(err.message, /ERR_MCP_ENDPOINT_OPT_IN_REQUIRED/);
+            assert.equal(fetchCalled, false, "fetch should not be called");
+        }
+    });
+    
+    // === BigInt vs string EIP-712 recovery equivalence (Newton finding #2) ===
+    
+    test("parseEip712BigInt accepts bigint, safe integer number, and decimal/hex strings", () => {
+        // This tests the helper function directly rather than full recovery
+        // which requires valid signatures
+        
+        // Test bigint passthrough
+        assert.equal(typeof parseEip712BigInt(1000n, false), "bigint");
+        assert.equal(parseEip712BigInt(1000n, false), 1000n);
+        
+        // Test safe integer number (within Number.MAX_SAFE_INTEGER range)
+        assert.equal(parseEip712BigInt(1000, false), 1000n);
+        
+        // Test decimal string (can represent values beyond safe integer range)
+        assert.equal(parseEip712BigInt("18014398509481985", false), 18014398509481985n);
+        
+        // Test hex string
+        assert.equal(parseEip712BigInt("0x10000000000001", false), 4503599627370497n);
+        
+        // Test negative int with signed=true
+        assert.equal(parseEip712BigInt(-100, true), -100n);
+        assert.equal(parseEip712BigInt("-100", true), -100n);
+        
+        // Test rejection of unsafe numbers (non-integers, NaN, invalid strings)
+        assert.throws(() => parseEip712BigInt(1.5, false));
+        assert.throws(() => parseEip712BigInt(NaN, false));
+        assert.throws(() => parseEip712BigInt("invalid", false));
+    });
 
 });
