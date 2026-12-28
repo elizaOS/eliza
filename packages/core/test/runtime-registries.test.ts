@@ -58,6 +58,29 @@ it("preserves all members when two identity groups join", () => {
   expect(identities.groups().size).toBe(2);
 });
 
+// spec/core/identityGroups.md, "Every registered identity belongs to one registered canonical root"
+it("matches Map key equality for NaN, null, and undefined roots without looping", () => {
+  const nanGroup = new UnionFind<number>();
+  expect(Number.isNaN(nanGroup.find(Number.NaN))).toBe(true);
+  expect(nanGroup.connected(Number.NaN, Number.NaN)).toBe(true);
+  nanGroup.union(Number.NaN, 1);
+  expect(nanGroup.connected(Number.NaN, 1)).toBe(true);
+  expect(nanGroup.connected(1, Number.NaN)).toBe(true);
+  expect(nanGroup.componentOf(Number.NaN)).toHaveLength(2);
+  expect(nanGroup.groups().size).toBe(1);
+
+  const nullableGroup = new UnionFind<string | null | undefined>();
+  nullableGroup.union(null, "a");
+  expect(nullableGroup.find("a")).toBeNull();
+  expect(nullableGroup.connected(null, "a")).toBe(true);
+  expect(nullableGroup.componentOf("a")).toEqual([null, "a"]);
+  nullableGroup.union(undefined, "b");
+  expect(nullableGroup.find("b")).toBeUndefined();
+  expect(nullableGroup.connected(undefined, "b")).toBe(true);
+  expect(nullableGroup.componentOf("b")).toEqual([undefined, "b"]);
+  expect(nullableGroup.groups().size).toBe(2);
+});
+
 // spec/core/environment.md, "Story: Cache environment reads with explicit invalidation"
 it("retains a cached absence but uses each caller's fallback until invalidation", () => {
   const key = "ELIZA_TEST_RUNTIME_REGISTRY_VALUE";
