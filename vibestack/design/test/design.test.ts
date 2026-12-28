@@ -273,3 +273,10 @@ test("a build rewrites only what changed and returns those files, and the ESLint
   expect(escapedDoc).toContain("| `keyframes.fade` | 0% { opacity: 0; } 100% { opacity: 1; } |")
   expect(check(special, escapedDoc)).toEqual([])
 }, 60_000)
+
+test("a dotted token key is refused instead of flattening into the nested path", () => {
+  const input = JSON.parse(JSON.stringify(tokens)) as { color: Record<string, unknown> & { light: Record<string, string> } }
+  input.color["light.primary"] = input.color.light.primary!
+  delete input.color.light.primary
+  expect(() => parseTokens(input)).toThrow("dotted token key: color.light.primary")
+})
