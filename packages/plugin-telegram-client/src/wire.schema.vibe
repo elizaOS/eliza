@@ -223,7 +223,7 @@ export const MessageWire = Schema.Struct({
 }).check(Schema.makeFilter((message) =>
   message.from === undefined
   || (message.chat.startsWith("channel:")
-    ? !message.from.startsWith("chat:")
+    ? message.from === message.chat || message.from.startsWith("user:")
     : message.from.startsWith("user:")),
 ))
 
