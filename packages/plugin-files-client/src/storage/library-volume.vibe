@@ -119,11 +119,19 @@ effect function archiveOf(all: readonly LibraryRow[], selected: readonly string[
     const path = visiblePath(raw)
     const row = path === undefined ? undefined : rowAt(all, path)
     if (row === undefined) throw refused("missing", "A selected item changed. Refresh and select again.")
-    const hidden = new Set<string>()
     for (const id of subtreeOf(all, row.id)) {
       const item = all.find((candidate) => candidate.id === id)
       if (item === undefined) continue
-      if (item.id !== row.id && (item.name.startsWith(".") || hidden.has(item.parentId))) { hidden.add(item.id); continue }
+      if (item.id !== row.id) {
+        let hidden = item.name.startsWith(".")
+        for (let parent = item.parentId; !hidden && parent !== row.id && parent !== LIBRARY_ROOT;) {
+          const above = all.find((candidate) => candidate.id === parent)
+          if (above === undefined) break
+          hidden = above.name.startsWith(".")
+          parent = above.parentId
+        }
+        if (hidden) continue
+      }
       let name = item.name
       for (let parent = item.parentId; parent !== row.parentId && parent !== LIBRARY_ROOT;) {
         const above = all.find((candidate) => candidate.id === parent)
