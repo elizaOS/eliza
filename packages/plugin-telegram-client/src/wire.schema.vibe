@@ -330,8 +330,10 @@ export const PeerProfileWire = Schema.Struct({
   canViewMembers: Schema.optionalKey(Schema.Boolean),
 }).check(Schema.makeFilter((profile) =>
   profile.memberCount === undefined
-  || profile.members === undefined
-  || profile.memberCount >= (profile.membersOffset ?? 0) + profile.members.length,
+  || ((profile.members === undefined
+      || profile.memberCount >= (profile.membersOffset ?? 0) + profile.members.length)
+    && (profile.membersOffset === undefined || profile.membersOffset <= profile.memberCount)
+    && (profile.nextMembersOffset === undefined || profile.nextMembersOffset <= profile.memberCount)),
 ))
 
 export const MeProfileWire = Schema.Struct({
