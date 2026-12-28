@@ -187,6 +187,7 @@ describe("Managed Google Drive (spec/cloud/services/google/drive.md)", () => {
     const abuseConfirmed = try cloud.call(`${driveBase}/files/bin_1/content?acknowledgeAbuse=true`, { headers })
     drive.abuseFileId = null
 
+    const protoPreview = try cloud.call(`${driveBase}/files/bin_1/content?previewKind=toString`, { headers })
     const badExport = try cloud.call(`${driveBase}/files/bin_1/export?mimeType=application/pdf`, { headers })
     const goodExport = try cloud.call(`${driveBase}/files/doc_1/export?mimeType=application/pdf`, { headers })
     drive.exportTooLarge = "provider"
@@ -226,6 +227,7 @@ describe("Managed Google Drive (spec/cloud/services/google/drive.md)", () => {
       assert.strictEqual(abuseBlocked.status, 403)
       assert.strictEqual((abuseBlocked.body as { readonly reason?: string }).reason, "abuse_confirmation_required")
       assert.strictEqual(abuseConfirmed.status, 200)
+      assert.strictEqual(protoPreview.status, 400)
       assert.strictEqual(badExport.status, 400)
       assert.strictEqual(goodExport.status, 200)
       assert.deepStrictEqual([bigExport.status, (bigExport.body as { readonly reason?: string }).reason], [413, "export_size_limit_exceeded"])
