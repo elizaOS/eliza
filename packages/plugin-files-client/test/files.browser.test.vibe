@@ -28,6 +28,16 @@ module browser {
   export function emptyPng(): Blob {
     return new Blob([], { type: "image/png" })
   }
+
+  export function captureSharedFile(): { restore: () => void; text: () => Promise<string> } {
+    let shared: File | undefined
+    Object.defineProperty(navigator, "canShare", { configurable: true, value: () => true })
+    Object.defineProperty(navigator, "share", { configurable: true, value: async (data: ShareData) => { shared = data.files?.[0] } })
+    return {
+      restore: () => { Reflect.deleteProperty(navigator, "share"); Reflect.deleteProperty(navigator, "canShare") },
+      text: async () => shared === undefined ? "" : shared.text(),
+    }
+  }
 }
 import { assert, it } from "@effect/vitest"
 import { FilesVolume } from "../src/storage/volume.vibe"
@@ -36,7 +46,7 @@ import { importLibraryFile, libraryVolume, librarySelections } from "../src/stor
 import { importLibraryFolder, saveWorkflowAttachment, workflowFiles } from "../src/storage/library-workflow.vibe"
 import { recognizeLocalText, type OcrProgress } from "../src/documents/local-ocr.vibe"
 import { decodedImage, encoded, fittedSize, imageAdmitted, pageSetAdmitted, rasterOf } from "../src/documents/images.vibe"
-import { emptyPng, engineUrl, unsupportedImage } from browser
+import { captureSharedFile, emptyPng, engineUrl, unsupportedImage } from browser
 
 const bytes = (text: string) => new TextEncoder().encode(text) as Uint8Array<ArrayBuffer>
 const reason = <A, E extends { readonly reason: string }>(plan: A!E) => map(Effect.flip(plan), (error) => error.reason)
@@ -271,6 +281,7 @@ it.effect('Copy a browser folder whole and only its visible rows (spec/files/lib
     const store = try LibraryStore
     assert.equal(try importLibraryFolder("Trip", [
       { path: ".env", mimeType: "text/plain", bytes: bytes("secret") },
+      { path: ".private/plan.txt", mimeType: "text/plain", bytes: bytes("hidden secret") },
       { path: "plan.txt", mimeType: "text/plain", bytes: bytes("day one") },
       { path: "photos/beach.jpg", mimeType: "image/jpeg", bytes: bytes("jpeg") },
     ]), "Trip")
@@ -279,6 +290,14 @@ it.effect('Copy a browser folder whole and only its visible rows (spec/files/lib
     assert.deepEqual(try volume.transfer({ paths: ["Trip"], dest: "Dest", copy: true }), [{ path: "Trip", status: "copied", to: "Dest/Trip" }])
     assert.equal((try store.rows()).filter((row) => row.name === ".env").length, 1)
     assert.deepEqual((try volume.list("Dest/Trip")).entries.map((entry) => entry.name).sort(), ["photos", "plan.txt"])
+    const capture = captureSharedFile()
+    assert.equal(try volume.share(["Trip"]), 1)
+    const archive = try promise(() => capture.text())
+    capture.restore()
+    assert.equal(archive.includes("Trip/plan.txt"), true)
+    assert.equal(archive.includes(".env"), false)
+    assert.equal(archive.includes(".private"), false)
+    assert.equal(archive.includes("hidden secret"), false)
 
     assert.equal(try importLibraryFolder("Voyage", [
       { path: "plan.txt", mimeType: "text/plain", bytes: bytes("day one") },
