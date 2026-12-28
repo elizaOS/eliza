@@ -2308,17 +2308,21 @@ it.live(`Workflow search holds a word only where a word starts (spec/workflow/li
   const rig = try harness()
   try saved(rig, manual("Concatenate reports", greeting.steps))
   try saved(rig, manual("Cat feeder", greeting.steps))
+  try saved(rig, manual("ガス点検", greeting.steps))
   const runtime = chatRuntime()
   workflowInstances.set(runtime, { service: rig.service, digests: rig.digests, generated: rig.generated })
   const askContext = (text: string) => promise(() => activeWorkflowsProvider.get(runtime, { content: { text } } as Memory, {} as Parameters<Provider["get"]>[2]))
   const pickNames = (result: { readonly data?: unknown }) => ((result.data as { readonly workflows?: readonly { readonly name: string }[] } | undefined)?.workflows ?? []).map(({ name }) => name)
   const cat = try askContext("pause my cat workflow")
   const repo = try askContext("pause my repo workflow")
+  const inspection = try askContext("find 点検 workflow")
   try check(() => assert.deepStrictEqual({
     cat: pickNames(cat),
     repo: pickNames(repo),
+    inspection: pickNames(inspection),
   }, {
     cat: ["Cat feeder"],
     repo: ["Concatenate reports"],
+    inspection: ["ガス点検"],
   }))
 })

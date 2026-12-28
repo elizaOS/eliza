@@ -113,6 +113,12 @@ export effect function ownerWords(message: Memory): string!! {
 }
 
 function termHeld(haystack: string, term: string): boolean {
+  // Scripts written without spaces between words have no word-start to anchor
+  // on: a term can legitimately start mid-run (e.g. 点検 in ガス点検), so
+  // keep the plain substring check for those terms.
+  if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u.test(term)) {
+    return haystack.includes(term)
+  }
   const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
   try {
     return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}`, "u").test(haystack)
