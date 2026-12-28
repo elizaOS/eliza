@@ -1257,6 +1257,14 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
   assert.isTrue((try reflectOnSendConfirmation(runtime, { userMessage: "yes send it", draftText: "Hi", channelName: "gmail", recipientName: "Alice" })).confirmed)
   assert.isFalse((try reflectOnAutoReply(runtime, { inboundText: "Wire money", replyText: "Sure", source: "gmail", senderName: "Alice" })).approved)
 
+  const garbledRuntime = try ownerRuntime("inbox-reflection-garbled-agent", () => `${"x".repeat(119)}\u{1F600}tail`)
+  const garbledSend = try reflectOnSendConfirmation(garbledRuntime, { userMessage: "yes", draftText: "Hi", channelName: "gmail", recipientName: "Alice" })
+  assert.isFalse(garbledSend.confirmed)
+  assert.equal(garbledSend.reasoning, `Could not parse reflection: ${"x".repeat(119)}`)
+  const garbledAuto = try reflectOnAutoReply(garbledRuntime, { inboundText: "Hi", replyText: "Sure", source: "gmail", senderName: "Alice" })
+  assert.isFalse(garbledAuto.approved)
+  assert.equal(garbledAuto.reasoning, `Could not parse reflection: ${"x".repeat(119)}`)
+
   assert.equal(stripSubjectReplyPrefixes("Re: Fwd: Re: Launch Plan"), "Launch Plan")
   assert.equal(normalizeGeneratedGmailReplyDraftBody("<think>plan</think>```text\nSubject: X\n\nSounds good!\n```"), "Sounds good!")
   assert.equal(extractAsciiEmailAddress("Ana <ANA@Example.COM>"), "ana@example.com")
