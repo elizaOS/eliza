@@ -486,9 +486,11 @@ function resolvePathText(value: string): string {
 function normalizePositional(arg: string): string {
   const lower = arg.toLowerCase()
   if (lower === "") return lower
-  if (/^\/+(?:\.|\*)?\/*$/.test(lower)) return "/"
   const eq = lower.indexOf("=")
-  const resolved = eq === -1 ? resolvePathText(lower) : `${lower.slice(0, eq + 1)}${resolvePathText(lower.slice(eq + 1))}`
+  const rawPath = eq === -1 ? lower : lower.slice(eq + 1)
+  const resolvedPath = resolvePathText(rawPath)
+  const canonicalPath = /^\/+(?:\.|\*)?\/*$/.test(resolvedPath) ? "/" : resolvedPath
+  const resolved = eq === -1 ? canonicalPath : `${lower.slice(0, eq + 1)}${canonicalPath}`
   return /^0[0-7]+$/.test(resolved) ? resolved.replace(/^0+(?=\d)/, "") : resolved
 }
 

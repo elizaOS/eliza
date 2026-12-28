@@ -1,0 +1,32 @@
+// spec/codingTools/shellSession.md, "Destructive commands require a bound, unexpired, single-use confirmation challenge"
+import { assert, it } from "@effect/vitest"
+import { isForbiddenCommand } from "../src/index.vibe"
+
+it("Forbidden root-path rules catch root wildcards reached through dot segments", () => {
+  const forbiddenRootWildcards = [
+    ["rm -rf /./*", "rm -rf /"],
+    ["rm -rf /../*", "rm -rf /"],
+    ["rm -rf /tmp/../*", "rm -rf /"],
+    ["rm -rf /a/b/../../*", "rm -rf /"],
+    ["rm -rf /./*/", "rm -rf /"],
+    ["chmod -R 777 /./*", "chmod -R 777 /"],
+    ["chmod -R 777 /tmp/../*", "chmod -R 777 /"],
+    ["sudo rm -rf /./*", "rm -rf /"],
+    ["bash -c 'rm -rf /tmp/../*'", "rm -rf /"],
+  ] as const
+
+  for (const [command, expected] of forbiddenRootWildcards) {
+    assert.strictEqual(isForbiddenCommand(command), expected, command)
+  }
+
+  for (const safe of [
+    "rm -rf /tmp/*",
+    "rm -rf /var/log/*",
+    "rm -rf ./*",
+    "rm -rf ../*",
+    "chmod -R 777 /tmp/*",
+    "ls /./*",
+  ]) {
+    assert.strictEqual(isForbiddenCommand(safe), undefined, safe)
+  }
+})
