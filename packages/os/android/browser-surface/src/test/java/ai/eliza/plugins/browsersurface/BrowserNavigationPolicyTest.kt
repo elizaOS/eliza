@@ -145,6 +145,21 @@ class BrowserNavigationPolicyTest {
 
     // spec/os/browser/surface/commands.md, "A page on an intercepting surface reaches another origin only through a load the app asked for, and a held navigation is reported and changes nothing"
     @Test
+    fun internationalizedDomainsKeepSameOriginAndStopUpgradeLoops() {
+        assertEquals(Decision.ALLOW, decide("https://m\u00fcller.test/a", "https://m\u00fcller.test/b"))
+        assertEquals(Decision.ALLOW, decide("https://m\u00fcller.test/a", "https://xn--mller-kva.test/b"))
+        assertEquals(Decision.REQUEST, decide("https://m\u00fcller.test/a", "https://other.test/b"))
+        assertEquals(true, BrowserNavigationPolicy.sameAddress("https://m\u00fcller.test", "https://m\u00fcller.test/"))
+        assertEquals(true, BrowserNavigationPolicy.sameAddress("https://m\u00fcller.test/", "https://M\u00dcLLER.TEST/"))
+        assertEquals(true, BrowserNavigationPolicy.sameAddress("https://m\u00fcller.test/", "https://xn--mller-kva.test/"))
+        val upgrades = SecureUpgrades()
+        val first = upgrades.next("http://m\u00fcller.test") { false } as HttpLoad.Securely
+        upgrades.started(first)
+        for (same in listOf("http://m\u00fcller.test/", "http://M\u00dcLLER.TEST/", "http://xn--mller-kva.test/"))
+            assertEquals(same, HttpLoad.StopInsecure, upgrades.next(same) { false })
+    }
+
+    @Test
     fun aGuardedPageIsCheckedAtTheSecureVersionOfTheAddressItMovesTo() {
         fun moves(target: String) = decide("https://a.test/", SecureUpgrades.secureVersion(target) { false } ?: target)
         assertEquals(Decision.ALLOW, moves("http://a.test/next"))

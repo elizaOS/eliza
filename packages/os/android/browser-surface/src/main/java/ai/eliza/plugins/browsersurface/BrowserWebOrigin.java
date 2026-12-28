@@ -1,5 +1,6 @@
 package ai.eliza.plugins.browsersurface;
 
+import java.net.IDN;
 import java.net.URI;
 import java.util.Locale;
 
@@ -25,6 +26,26 @@ public final class BrowserWebOrigin {
         return true;
     }
     return false;
+  }
+
+  private static boolean hasNonAscii(String value) {
+    for (int i = 0; i < value.length(); i++) {
+      if (value.charAt(i) > 0x7f)
+        return true;
+    }
+    return false;
+  }
+
+  /** Converts non-ASCII host labels to Punycode with STD3 ASCII rules, or null when invalid. */
+  private static String toAsciiHost(String host) {
+    if (host.startsWith("[") || !hasNonAscii(host))
+      return host;
+    try {
+      String ascii = IDN.toASCII(host, IDN.USE_STD3_ASCII_RULES);
+      return ascii.isEmpty() ? null : ascii;
+    } catch (IllegalArgumentException invalid) {
+      return null;
+    }
   }
 
   /**
@@ -70,9 +91,12 @@ public final class BrowserWebOrigin {
     int port = digits.isEmpty() ? -1 : Integer.parseInt(digits);
     if (port > 65535)
       return null;
+    String asciiHost = toAsciiHost(host);
+    if (asciiHost == null)
+      return null;
     try {
       // Validates the host (and IPv6 literal) as a server authority; nothing else is parsed.
-      host = new URI(scheme, null, host, port, null, null, null).getHost();
+      host = new URI(scheme, null, asciiHost, port, null, null, null).getHost();
     } catch (Exception invalid) {
       return null;
     }
@@ -113,9 +137,12 @@ public final class BrowserWebOrigin {
    * subdomains. {@code site} is a host name supplied by the host's own clearing UI.
    */
   public static boolean withinSite(String origin, String site) {
-    if (site == null || site.isEmpty())
+    if (site == null || site.isEmpty() || unsafe(site))
       return false;
-    String host = host(origin), domain = site.toLowerCase(Locale.ROOT);
+    String asciiSite = toAsciiHost(site);
+    if (asciiSite == null)
+      return false;
+    String host = host(origin), domain = asciiSite.toLowerCase(Locale.ROOT);
     return host != null && (host.equals(domain) || host.endsWith("." + domain));
   }
 }
