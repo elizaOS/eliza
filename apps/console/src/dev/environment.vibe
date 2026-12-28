@@ -79,9 +79,24 @@ module node {
     }
   }
 
-  function hostName(host: string | undefined): string {
+  function validPort(port: string): boolean {
+    if (!/^\d{1,5}$/.test(port)) return false
+    const value = Number(port)
+    return value >= 1 && value <= 65535
+  }
+
+  export function hostName(host: string | undefined): string {
     if (host === undefined) return ""
-    return host.startsWith("[") ? host.slice(0, host.indexOf("]") + 1) : host.split(":")[0]
+    if (host.startsWith("[")) {
+      const end = host.indexOf("]")
+      if (end < 0) return ""
+      const rest = host.slice(end + 1)
+      if (rest !== "" && (!rest.startsWith(":") || !validPort(rest.slice(1)))) return ""
+      return host.slice(0, end + 1)
+    }
+    const colon = host.indexOf(":")
+    if (colon < 0) return host
+    return validPort(host.slice(colon + 1)) ? host.slice(0, colon) : ""
   }
 
   function cookieOf(request: IncomingMessage): string {
@@ -341,4 +356,4 @@ module node {
   }
 }
 
-export { serveConsole, type ConsoleOptions, type ConsoleServer } from node
+export { hostName, serveConsole, type ConsoleOptions, type ConsoleServer } from node
