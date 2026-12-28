@@ -33,6 +33,10 @@ const DEFAULT_SECRET_PATTERNS: readonly RegExp[] = [
 
 const MAX_WALK_DEPTH = 32
 
+export function boundedWalkDepth(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 export function redactTextValue(text: string, context: RedactionContext = {}): string {
   let out = text
   const remembered = (context.rememberedTexts ?? []).filter((entry) => entry.length > 0).toSorted((a, b) => b.length - a.length)
@@ -100,7 +104,7 @@ export function prepareInferenceContent(role: "system" | "user" | "assistant" | 
     return { ok: true, contentKind: "PlainText", redaction: classifyContentRedaction("PlainText"), value: redactTextValue(value, context) }
   }
   if (typeof value === "object") {
-    const walked = walkStructured(value, context, new Set(), 0, context.maxDepth ?? MAX_WALK_DEPTH)
+    const walked = walkStructured(value, context, new Set(), 0, boundedWalkDepth(context.maxDepth, MAX_WALK_DEPTH))
     if (!walked.ok) return { ok: false, contentKind: "UnwalkableStructure", redaction: "StructureRefused", reason: walked.reason }
     return { ok: true, contentKind: "StructuredText", redaction: classifyContentRedaction("StructuredText"), value: walked.value }
   }
