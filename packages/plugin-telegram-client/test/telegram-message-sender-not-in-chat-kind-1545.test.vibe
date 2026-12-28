@@ -12,6 +12,7 @@ it("no Telegram message is shown whose sender cannot post in its chat", () => {
   assert.isTrue(Option.isNone(decode({ ...message, from: "channel:4001" })))
   assert.isTrue(Option.isNone(decode({ ...message, chat: "chat:3001", from: "channel:4001" })))
   assert.isTrue(Option.isNone(decode({ ...message, chat: "channel:4001", from: "chat:3001" })))
+  assert.isTrue(Option.isNone(decode({ ...message, chat: "channel:4001", from: "channel:9999" })))
   assert.isTrue(Option.isSome(decode(message)))
   assert.isTrue(Option.isSome(decode({ ...message, chat: "chat:3001", from: "user:2002" })))
   assert.isTrue(Option.isSome(decode({ ...message, chat: "channel:4001", from: "user:2002" })))
