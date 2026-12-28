@@ -9,6 +9,7 @@ import { Aead, Digest, SecureRandom } from "effect/crypto"
 import { Base64 } from "effect/encoding"
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpServerResponse, HttpServerRequest, HttpIncomingMessage } from "effect/http"
 import { attachmentSelection, gmailSearchInput, googleCalendarFeed, googleCalendarItem, googleGmailAttachment, googleGmailMessage, googleGmailSearch, googleGmailTriage, googleReplyTarget, hasControlCharacter, mailAddress, GoogleAttachmentMissing, GoogleAttachmentStale, GoogleAttachmentUnsupported, GoogleReadInput, GoogleReadTooLarge, GoogleMailboxResponse, type GoogleReadApi } from "./google-read.vibe"
+import { parseCalendarTime } from "./services/google/calendar-time.vibe"
 
 import { boundedText, ProviderBodyTooLarge } from "./providers/bounded-body.vibe"
 import { linkIdentity, lockIdentity, provenGoogleEmail, type Identity } from "./identity/accounts.vibe"
@@ -577,10 +578,10 @@ effect function changeCalendar(request: Request, env: GoogleEnv, db: Client, acc
   const repeat = draft?.repeat
   const creationZone = calendarZone(repeat?.timeZone)
   if (repeat && (!creating || (allDay ? repeat.timeZone !== undefined : !creationZone))) throw new BadRequest()
-  const timePattern = allDay ? /^\d{4}-\d{2}-\d{2}$/ : /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
+  const startMs = draft ? parseCalendarTime(draft.startAt, allDay, "utcMillis") : undefined
+  const endMs = draft ? parseCalendarTime(draft.endAt, allDay, "utcMillis") : undefined
   if (deleting ? Boolean(draft) : (!draft || !draft.title.trim() || draft.title.length > 160 || draft.location.length > 320 ||
-    !timePattern.test(draft.startAt) || !timePattern.test(draft.endAt) ||
-    !(Date.parse(draft.startAt) < Date.parse(draft.endAt)))) throw new BadRequest()
+    startMs === undefined || endMs === undefined || !(startMs < endMs))) throw new BadRequest()
   const access = try accessFor(env, db, account, "write_calendar", action.grantId)
   const base = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
   const eventId = creating ? action.operationId.replaceAll("-", "") : action.id

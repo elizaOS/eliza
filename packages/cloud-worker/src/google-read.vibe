@@ -2,7 +2,7 @@
 // spec/cloud/services/google/mailRead.md, "Story: Read my mail through the grant I chose"; spec/cloud/services/google/mailRead.md, "A message row hints at attachments from the outer MIME part"
 import { Result } from "effect"
 import { Base64Url } from "effect/encoding"
-import { parseCalendarWindowBound } from "./services/google/calendar-time.vibe"
+import { parseCalendarTime, parseCalendarWindowBound } from "./services/google/calendar-time.vibe"
 import { attachmentHint, htmlMaxBytes, htmlViewOf, listCount, mailMaxBytes, needsReply, searchOutcome, triageImportant, triageReasons, triageScore, type Continuation, type MailList, type TriageReason } from "../gen/cloud__services__google__mailRead.effect.vibe"
 
 export type GoogleReadApi<E, R> = (url: string, maxBytes?: number) => unknown!E!R
@@ -60,8 +60,6 @@ export const mailMaxParts = 200
 const encoder = new TextEncoder()
 const encodedAttachmentBound = Math.ceil(attachmentMaxBytes / 3) * 4
 const fullMessageBound = encodedAttachmentBound + 65536
-const isoDateTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/
-const isoDate = /^\d{4}-\d{2}-\d{2}$/
 const safeContent = "Content-Type"
 export const mailMetadataHeaders = ["From", "To", "Cc", "Subject", "Reply-To", "Message-ID", safeContent, "Precedence", "List-Id", "Auto-Submitted"]
 const automatedSender = /(?:^|\b)(?:no-?reply|donotreply|notifications?|mailer-daemon)(?:\b|@)/i
@@ -468,9 +466,9 @@ function eventCard(event: CalendarEvent, timezone: string | null) {
   const allDay = Boolean(event.start?.date && event.end?.date)
   const start = allDay ? event.start?.date : event.start?.dateTime
   const end = allDay ? event.end?.date : event.end?.dateTime
-  const pattern = allDay ? isoDate : isoDateTime
-  if (!start || !end || !pattern.test(start) || !pattern.test(end) ||
-      !(Date.parse(start) < Date.parse(end))) return null
+  const startMs = start ? parseCalendarTime(start, allDay, 3) : undefined
+  const endMs = end ? parseCalendarTime(end, allDay, 3) : undefined
+  if (startMs === undefined || endMs === undefined || !(startMs < endMs)) return null
   const attendees = (event.attendees ?? []).map((who) => ({
     email: who.email ?? null, displayName: who.displayName ?? null, responseStatus: who.responseStatus ?? null,
     self: who.self ?? false, organizer: who.organizer ?? false, optional: who.optional ?? false

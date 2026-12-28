@@ -1,14 +1,37 @@
 // spec/cloud/services/google/calendar.md, "A feed is served only for a window that ends after it starts, in a known time zone, and whole or not at all"
+const calendarDate = /^(\d{4})-(\d{2})-(\d{2})$/
 const calendarWindowTime = /^(\d{4})-(\d{2})-(\d{2})T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.(\d{1,9}))?|24:00:00(?:\.(0{1,9}))?)(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/
+const calendarDateTime = /^(\d{4})-(\d{2})-(\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.(\d{1,9}))?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/
+const calendarUtcMillis = /^(\d{4})-(\d{2})-(\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\.\d{3}Z$/
+
+function validGregorianDate(yearText: string, monthText: string, dayText: string): boolean {
+  const yearInGregorianCycle = 2000 + Number(yearText) % 400
+  const month = Number(monthText) - 1
+  const day = Number(dayText)
+  const writtenDay = new Date(Date.UTC(yearInGregorianCycle, month, day))
+  return writtenDay.getUTCMonth() === month && writtenDay.getUTCDate() === day
+}
 
 export function parseCalendarWindowBound(value: string, fractionLimit: 3 | 9): number | undefined {
   const fields = calendarWindowTime.exec(value)
   if (fields === null || (fields[4] ?? fields[5] ?? "").length > fractionLimit) return undefined
-  const yearInGregorianCycle = 2000 + Number(fields[1]) % 400
-  const month = Number(fields[2]) - 1
-  const day = Number(fields[3])
-  const writtenDay = new Date(Date.UTC(yearInGregorianCycle, month, day))
-  if (writtenDay.getUTCMonth() !== month || writtenDay.getUTCDate() !== day) return undefined
+  if (!validGregorianDate(fields[1], fields[2], fields[3])) return undefined
+  const instant = Date.parse(value)
+  return Number.isFinite(instant) ? instant : undefined
+}
+
+export function parseCalendarDate(value: string): number | undefined {
+  const fields = calendarDate.exec(value)
+  if (fields === null || !validGregorianDate(fields[1], fields[2], fields[3])) return undefined
+  const instant = Date.parse(value)
+  return Number.isFinite(instant) ? instant : undefined
+}
+
+export function parseCalendarTime(value: string, allDay: boolean, format: "utcMillis" | 3 | 9): number | undefined {
+  if (allDay) return parseCalendarDate(value)
+  const fields = format === "utcMillis" ? calendarUtcMillis.exec(value) : calendarDateTime.exec(value)
+  if (fields === null || (format !== "utcMillis" && (fields[4] ?? "").length > format)) return undefined
+  if (!validGregorianDate(fields[1], fields[2], fields[3])) return undefined
   const instant = Date.parse(value)
   return Number.isFinite(instant) ? instant : undefined
 }
