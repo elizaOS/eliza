@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedSnippetChars } from "../src/mailbox/preview.vibe"
+
+it("NaN snippet maximum falls back to the default", () => {
+  assert.strictEqual(boundedSnippetChars(Number.NaN, 180), 180)
+  assert.strictEqual(boundedSnippetChars(Number.POSITIVE_INFINITY, 180), 180)
+  assert.strictEqual(boundedSnippetChars(undefined, 180), 180)
+  assert.strictEqual(boundedSnippetChars(24, 180), 24)
+})
