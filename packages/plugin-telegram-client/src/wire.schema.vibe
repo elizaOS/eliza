@@ -305,7 +305,7 @@ export const SendMediaMimeWire = Schema.Literals([
 export const MemberRoleWire = Schema.Literals(["creator", "admin", "member", "restricted", "banned", "left"])
 
 export const ProfileMemberWire = Schema.Struct({
-  id: PeerKeyWire,
+  id: Schema.String.check(Schema.isPattern(/^user:[1-9][0-9]{0,15}$/)),
   name: Text,
   username: Schema.optionalKey(Text),
   photoVersion: Schema.optionalKey(PhotoVersionWire),
