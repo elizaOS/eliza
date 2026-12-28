@@ -193,8 +193,12 @@ export effect function slackUserAccounts(ports: SlackAccountsPorts): SlackUserAc
   effect function drop(account: SlackAccount, kind: "ended" | "signedOut", code: string) {
     const now = try Ref.get(stored)
     const saved = try persist({ ...now, accounts: now.accounts.filter((kept) => kept.teamId !== account.teamId), muted: now.muted.filter((key) => !key.startsWith(`${account.teamId}:`)) })
+    if (!saved) {
+      try Ref.set(stored, now)
+      return false
+    }
     try ports.changed({ kind, account, code })
-    return saved
+    return true
   }
 
   effect function ended(account: SlackAccount, code: string) {
