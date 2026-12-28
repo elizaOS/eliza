@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedUnicodeDepth } from "../src/utils/unicode.vibe"
+
+it("NaN depth maximum falls back to the default", () => {
+  assert.strictEqual(boundedUnicodeDepth(Number.NaN, 64), 64)
+  assert.strictEqual(boundedUnicodeDepth(Number.POSITIVE_INFINITY, 64), 64)
+  assert.strictEqual(boundedUnicodeDepth(undefined, 64), 64)
+  assert.strictEqual(boundedUnicodeDepth(8, 64), 8)
+})
