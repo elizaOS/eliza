@@ -328,7 +328,13 @@ export const PeerProfileWire = Schema.Struct({
   membersOffset: Schema.optionalKey(Count),
   nextMembersOffset: Schema.optionalKey(Count),
   canViewMembers: Schema.optionalKey(Schema.Boolean),
-})
+}).check(Schema.makeFilter((profile) =>
+  profile.kind === "DirectMessage"
+    ? profile.chat.startsWith("user:")
+    : profile.kind === "GroupChat"
+      ? profile.chat.startsWith("chat:")
+      : profile.chat.startsWith("channel:"),
+))
 
 export const MeProfileWire = Schema.Struct({
   user: PersonWire,
