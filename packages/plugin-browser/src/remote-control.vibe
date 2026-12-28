@@ -69,7 +69,7 @@ export effect function makePairedRemoteBrowserController(start: RemoteBrowserSta
     const parsed = parsePairedResultBody(envelope.rawBody)
     const next = try step({ type: "observeResult", reported: envelope.status, envelopeVerified, httpOk, bodyParsed: parsed.ok })
     const after = next ?? (try machine.get())
-    if (after.phase === "RemoteSucceeded" && parsed.ok) {
+    if (next !== undefined && next.phase === "RemoteSucceeded" && parsed.ok) {
       return { ok: true, commandId: after.commandId, body: parsed.body, state: after }
     }
     return { ok: false, state: after }
