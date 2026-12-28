@@ -648,6 +648,23 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
         try Effect.try(() => assert.strictEqual(escapedVoice[0]?.text, "Hello"))
         try Effect.try(() => assert.strictEqual(escapedVoice[1]?.speakerLabel, "Alice"))
         try Effect.try(() => assert.strictEqual(escapedVoice[1]?.text, "Hello again."))
+        const classedVoice = parseWebVtt(
+          [
+            "WEBVTT",
+            "",
+            "1",
+            "00:00:01.000 --> 00:00:03.500",
+            "<v.loud Alice>Welcome.</v>",
+            "",
+            "2",
+            "00:00:04.000 --> 00:00:07.000",
+            "<v.loud>Unattributed.</v>",
+          ].join("\n"),
+        )
+        try Effect.try(() => assert.strictEqual(classedVoice[0]?.speakerLabel, "Alice"))
+        try Effect.try(() => assert.strictEqual(classedVoice[0]?.text, "Welcome."))
+        try Effect.try(() => assert.strictEqual(classedVoice[1]?.speakerLabel, undefined))
+        try Effect.try(() => assert.strictEqual(classedVoice[1]?.text, "Unattributed."))
         const botArtifact = try Effect.try(() =>
           buildZoomBotMeetingArtifact({
             artifactId: "zoom-bot:1",
