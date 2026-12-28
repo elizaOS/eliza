@@ -158,7 +158,10 @@ export function isUncPath(p: string): boolean {
 }
 
 export function isProtectedSegment(segment: string): boolean {
-  const folded = segment.toLowerCase()
+  // Windows resolves a trailing dot/space away and opens the default NTFS
+  // stream for a "::$DATA" suffix, so fold those spellings before comparing:
+  // ".env ", ".git." and ".env::$DATA" name the protected file too.
+  const folded = segment.toLowerCase().split(":")[0].replace(/[. ]+$/, "")
   return folded === ".git" || folded === ".ssh" || folded === ".env" || folded.startsWith(".env.")
 }
 
