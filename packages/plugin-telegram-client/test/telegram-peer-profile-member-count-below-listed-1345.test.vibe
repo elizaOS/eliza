@@ -12,6 +12,11 @@ it("no Telegram peer profile is shown counting fewer members than the page it li
   ]
   assert.isTrue(Option.isNone(decode({ ...profile, memberCount: 2, members })))
   assert.isTrue(Option.isNone(decode({ ...profile, memberCount: 52, membersOffset: 50, members })))
+  assert.isTrue(Option.isNone(decode({ ...profile, memberCount: 3, members, membersOffset: 0, nextMembersOffset: 99 })))
+  assert.isTrue(Option.isNone(decode({ ...profile, memberCount: 3, membersOffset: 50 })))
+  assert.isTrue(Option.isNone(decode({ ...profile, memberCount: 3, nextMembersOffset: 4 })))
+  assert.isTrue(Option.isSome(decode({ ...profile, memberCount: 3, members, membersOffset: 0, nextMembersOffset: 3 })))
+  assert.isTrue(Option.isSome(decode({ ...profile, memberCount: 3, membersOffset: 3 })))
   assert.isTrue(Option.isSome(decode({ ...profile, memberCount: 3, members })))
   assert.isTrue(Option.isSome(decode({ ...profile, memberCount: 53, membersOffset: 50, members })))
   assert.isTrue(Option.isSome(decode({ ...profile, members })))
