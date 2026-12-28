@@ -71,3 +71,40 @@ it.effect(`A JSON answer split at every character streams only the start of its 
     whole: answers.map(() => said), prefixes: answers.map(() => true), silent: [], stops: "Good", echoes: "Here: ", off: "",
   }))
 })
+
+it.effect(`A JSON field sanitizes decoded prose rather than raw JSON, blocking escaped tool-call markup and report lines while preserving replies after other fields (${planning}, "A tool call the model wrote as text never reaches the owner, and its step is asked again once")`, effect () => {
+  const escapedCall = jsonStream('{"text":"Let me check.\\n\\n\\u003ctool_call>\\n\\u003cfunction=phone_use>"}')
+  const escapedReport = jsonStream('{"text":"I could not send it.\\n\\n[reported #1: \\"I could not send it.\\"]"}')
+  const innerTag = jsonStream('{"text":"[answer] Ready."}')
+  const trailingTag = jsonStream('{"text":"Ready. [answer]"}')
+  const escapedNewlineTag = jsonStream('{"text":"Line 1\\n[answer] Line 2"}')
+  const afterToolCallField = jsonStream('{"actions":[{"note":"avoid <tool_call>"}],"text":"Tea is ready."}')
+  const afterBacktickField = jsonStream('{"actions":[{"note":"use `foo"}],"text":"Tea is ready."}')
+  const closedCode = jsonStream('{"text":"Run `git status`"}')
+  try Effect.try(() => assert.deepStrictEqual({
+    escapedCall: escapedCall.at(-1),
+    escapedCallNoLeak: escapedCall.every((shown) => !shown.includes("<tool_call") && !shown.includes("<function=")),
+    escapedReport: escapedReport.at(-1),
+    escapedReportNoLeak: escapedReport.every((shown) => !shown.includes("[reported")),
+    innerTag: innerTag.at(-1),
+    trailingTag: trailingTag.at(-1),
+    escapedNewlineTag: escapedNewlineTag.at(-1),
+    afterToolCallField: afterToolCallField.at(-1),
+    afterBacktickField: afterBacktickField.at(-1),
+    closedCode: closedCode.at(-1),
+    allMonotonic: [escapedCall, escapedReport, innerTag, trailingTag, escapedNewlineTag, afterToolCallField, afterBacktickField, closedCode]
+      .every((series) => series.every((shown, at, all) => shown.startsWith(all[at - 1] ?? ""))),
+  }, {
+    escapedCall: "Let me check.\n\n",
+    escapedCallNoLeak: true,
+    escapedReport: "I could not send it.",
+    escapedReportNoLeak: true,
+    innerTag: "Ready.",
+    trailingTag: "Ready.",
+    escapedNewlineTag: "Line 1\nLine 2",
+    afterToolCallField: "Tea is ready.",
+    afterBacktickField: "Tea is ready.",
+    closedCode: "Run `git status`",
+    allMonotonic: true,
+  }))
+})

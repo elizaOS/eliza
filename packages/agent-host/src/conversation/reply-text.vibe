@@ -567,58 +567,77 @@ function jsonValueEnd(text: string, from: number): number {
   return -1
 }
 
-function jsonFieldStart(text: string, field: string): string {
+function jsonFieldStart(text: string, field: string): { readonly text: string; readonly closed: boolean } | undefined {
   let at = pastGap(text, 1)
   while (at < text.length) {
     const key = matchAt(jsonString, text, at)
-    if (key === undefined) return ""
+    if (key === undefined) return undefined
     at = pastGap(text, at + key[0].length)
-    if (text[at] !== ":") return ""
+    if (text[at] !== ":") return undefined
     at = pastGap(text, at + 1)
     if (parsedJson(key[0]) === field) {
-      const said = parsedJson(`"${matchAt(jsonStringStart, text, at)?.[1] ?? ""}"`)
-      return typeof said === "string" ? said.replace(/[\ud800-\udbff]$/, "") : ""
+      const value = matchAt(jsonStringStart, text, at)
+      if (value === undefined) return undefined
+      const said = parsedJson(`"${value[1] ?? ""}"`)
+      if (typeof said !== "string") return undefined
+      return { text: said.replace(/[\ud800-\udbff]$/, ""), closed: text[at + value[0].length] === "\"" }
     }
     const end = jsonValueEnd(text, at)
-    if (end < 0) return ""
+    if (end < 0) return undefined
     at = pastGap(text, end)
-    if (text[at] !== ",") return ""
+    if (text[at] !== ",") return undefined
     at = pastGap(text, at + 1)
   }
-  return ""
+  return undefined
 }
 
-function beforeWrittenCall(text: string): string {
+function jsonEnvelope(streamed: string): string | undefined {
+  const lead = streamed.trimStart()
+  if (lead === "" || (lead.length <= maxTagHead && tagHeads.some((head) => head.startsWith(lead.toLowerCase())))) return undefined
+  const run = leadingTags.exec(lead)
+  if (run !== null) {
+    const rest = lead.slice(run[0].length).trimStart()
+    return rest.startsWith("{") ? rest : undefined
+  }
+  const tag = declaredTag.exec(lead)
+  const rest = tag !== null && tag.index === 0 ? lead.slice(tag[0].length).trimStart() : lead
+  return rest.startsWith("{") ? rest : undefined
+}
+
+function beforeWrittenCall(text: string, closed = false): string {
   const at = text.search(writtenCallMarker)
   if (at >= 0) return text.slice(0, at)
+  if (closed) return text
   const open = text.lastIndexOf("<")
   const tail = open < 0 ? "" : text.slice(open).replace(/\s+/gu, "").toLowerCase()
   return tail !== "" && writtenCallHeads.some((head) => head.startsWith(tail)) ? text.slice(0, open) : text
 }
 
-function shownOf(streamed: string, field: string | undefined): string {
+function shownText(streamed: string, rejectStructuredLead: boolean, closed: boolean): string {
   const reportAt = hasReported.test(streamed) ? streamed.search(reportLineAt) : -1
   const written = reportAt < 0 ? streamed : streamed.slice(0, reportAt)
   const tagless = written.endsWith("]") && trailingTag.test(written) ? written.slice(0, written.lastIndexOf("[")).trimEnd() : written
-  const code = openCodeAt(tagless)
+  const code = closed ? -1 : openCodeAt(tagless)
   const said = code < 0 ? tagless : tagless.slice(0, code)
   const lead = said.trimStart()
-  if (lead !== "" && lead.length <= maxTagHead && tagHeads.some((head) => head.startsWith(lead.toLowerCase()))) return ""
+  if (!closed && lead !== "" && lead.length <= maxTagHead && tagHeads.some((head) => head.startsWith(lead.toLowerCase()))) return ""
   const { declared, text: whole } = declaredOf(said)
   const head = declared === "Undeclared" ? lead : whole.trimStart()
-  if (field === undefined ? head.startsWith("{") || mayBeCallLine(head) : !head.startsWith("{")) return ""
-  const partial = partialTagAt(whole)
+  if (rejectStructuredLead && (head.startsWith("{") || mayBeCallLine(head))) return ""
+  const partial = closed ? -1 : partialTagAt(whole)
   const text = (partial < 0 ? whole : whole.slice(0, partial)).trimEnd()
-  const shown = beforeWrittenCall(text)
-  return field === undefined ? shown : jsonFieldStart(shown.trimStart(), field)
+  return beforeWrittenCall(text, closed)
 }
 
 export function streamable(streamed: string): string {
-  return shownOf(streamed, undefined)
+  return shownText(streamed, true, false)
 }
 
 export function streamableField(streamed: string, field: string): string {
-  return shownOf(streamed, field)
+  const envelope = jsonEnvelope(streamed)
+  if (envelope === undefined) return ""
+  const extracted = jsonFieldStart(envelope, field)
+  return extracted === undefined ? "" : shownText(extracted.text, false, extracted.closed)
 }
 
 const cardBlock = /(?:^|\n)[ \t]*\[(MAPSCARD|CHECKLIST|WORKFLOW)\][ \t]*\r?\n[ \t]*(\{[^\n]*\})[ \t]*\r?\n[ \t]*\[\/\1\][ \t]*(?=\r?\n|$)/g
