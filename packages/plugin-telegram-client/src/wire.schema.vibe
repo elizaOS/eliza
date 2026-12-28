@@ -35,6 +35,18 @@ const MediaBase64 = Schema.String.check(
   Schema.isTrimmed(),
   Schema.makeFilter((data) => base64Bytes(data) <= telegramMediaMaxBytes),
 )
+// Base64 prefixes of the magic bytes each binary mime claims; text mimes have no magic.
+const mediaMagic: Record<string, RegExp> = {
+  "image/jpeg": /^\/9j\//,
+  "image/png": /^iVBORw0KGgo/,
+  "image/gif": /^R0lGOD[ld]h/,
+  "image/webp": /^UklGR[A-Za-z0-9+/]{6}XRUJQ/,
+  "application/pdf": /^JVBERi/,
+}
+export function mediaBytesMatchMime(mime: string, base64: string): boolean {
+  const magic = mediaMagic[mime]
+  return magic === undefined || magic.test(base64)
+}
 export const MessageMediaWire = Schema.Struct({
   kind: MediaKindWire,
   id: PhotoVersionWire,
@@ -293,7 +305,7 @@ export const ProfilePhotoMimeWire = Schema.Literals(["image/jpeg", "image/png", 
 export const ProfilePhotoUploadWire = Schema.Struct({
   mime: ProfilePhotoMimeWire,
   base64: MediaBase64,
-})
+}).check(Schema.makeFilter((photo) => mediaBytesMatchMime(photo.mime, photo.base64)))
 
 export const SendMediaKindWire = Schema.Literals(["photo", "file", "voice"])
 export const SendMediaMimeWire = Schema.Literals([
