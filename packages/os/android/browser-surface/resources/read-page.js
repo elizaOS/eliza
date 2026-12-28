@@ -36,7 +36,7 @@ function readPage(selector) {
         ancestor;
         ancestor = parentAcrossRoots(ancestor)
       ) {
-        if (ancestor.matches && ancestor.matches(excluded)) return false;
+        if ((ancestor.matches && ancestor.matches(excluded)) || ancestor.isContentEditable) return false;
         const style = styleOf(ancestor);
         if (style.display === "none" || style.opacity === "0") return false;
       }
@@ -68,21 +68,24 @@ function readPage(selector) {
       return {
         error: "The requested element is not readable visible page text.",
       };
-    const secrets = [];
+    const secretSet = new Set();
     const keepSecrets = (scope) => {
       for (const node of scope.querySelectorAll("*")) {
         if (
           node.matches("input[type=password],input[autocomplete*=password i],input[autocomplete~=one-time-code i]") &&
           node.value.length >= 4
-        )
-          secrets.push(node.value);
+        ) {
+          secretSet.add(node.value);
+          const normalized = node.value.replace(/\s+/g, " ").trim();
+          if (normalized.length >= 4) secretSet.add(normalized);
+        }
         if (node.shadowRoot) keepSecrets(node.shadowRoot);
         const inner = /^i?frame$/.test(node.localName) && sameOriginDocument(node);
         if (inner) keepSecrets(inner);
       }
     };
     keepSecrets(document);
-    secrets.sort((left, right) => right.length - left.length);
+    const secrets = [...secretSet].sort((left, right) => right.length - left.length);
     const parts = [];
     const seen = new WeakSet();
     const collect = (node) => {

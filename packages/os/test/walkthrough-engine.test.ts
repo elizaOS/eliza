@@ -295,6 +295,16 @@ const fixtures: Record<string, string> = {
 
   [`${untrusted}/secret`]: `<!doctype html><body><p>Cross-origin secret text</p></body>`,
 
+  [`${portal}/read-page-secret-edge`]: `<!doctype html><html lang="en"><head><title>Secret Edge Read</title></head><body>
+    <main>
+      <input type="password" value="  correct  horse  ">
+      <input autocomplete="one-time-code" value=" 847291 ">
+      <p>Pass:   correct  horse  </p>
+      <p>Code: 847291</p>
+      <div id="editable-plain" contenteditable="plaintext-only">private draft</div>
+    </main>
+  </body></html>`,
+
   [`${portal}/walkthrough-flow`]: `<!doctype html><html lang="en"><head><title>Walkthrough Flow</title></head><body>
     <main id="app">
       <h1>Bill Payment Portal</h1>
@@ -918,6 +928,28 @@ describe("Tiered consequence classifier and upgraded page-command.mjs primitives
     expect(result.text).toContain("Your password is [hidden]");
     expect(result.text).not.toContain("SuperSecret999");
     expect(result.text).not.toContain("Cross-origin secret text");
+  });
+
+  it("Android read-page.js redacts whitespace-normalized secrets and rejects contenteditable plaintext-only targets", async () => {
+    const p = await ensureBrowser();
+    await p.goto(`${portal}/read-page-secret-edge`);
+
+    const full = await p.evaluate<{
+      url: string;
+      title: string;
+      text: string;
+      truncated: boolean;
+    }>(`(${readPageSource})()`);
+    expect(full.text).toContain("Pass: [hidden]");
+    expect(full.text).toContain("Code: [hidden]");
+    expect(full.text).not.toContain("correct horse");
+    expect(full.text).not.toContain("847291");
+    expect(full.text).not.toContain("private draft");
+
+    const targeted = await p.evaluate<{ error?: string }>(
+      `(${readPageSource})("#editable-plain")`,
+    );
+    expect(targeted.error).toBe("The requested element is not readable visible page text.");
   });
 });
 
