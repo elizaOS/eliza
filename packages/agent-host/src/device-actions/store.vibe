@@ -1,6 +1,6 @@
 // spec/agent/deviceActions/index.md, "A device enrolls under its own key as the agent's installation"; spec/agent/deviceActions/index.md, "A revoked enrollment retires every open offer, and nothing offered under it is served again"; spec/agent/deviceActions/index.md, "An offer goes only to the enrolled device, for a capability it declared"; spec/agent/deviceActions/index.md, "An unclaimed offer retires at its deadline or at the end of its turn"; spec/agent/deviceActions/index.md, "A settled request never changes again"; spec/agent/deviceActions/index.md, "A receipt from the claimed attempt settles a dispatched request once"; spec/agent/deviceActions/index.md, "The claim commits the dispatch once, before the deadline"; spec/agent/deviceActions/index.md, "Only the exact binding decides an open offer before its deadline"; spec/agent/deviceActions/index.md, "An unclaimed offer retires at its deadline or at the end of its turn"; spec/agent/deviceActions/index.md, "A proposal's identity is its request message and its operation, so a repeat returns the same request"; spec/agent/deviceActions/index.md, "A later turn of the same conversation learns at most six outcomes of its own requests: what changed, and what ended without running"; spec/agent/deviceActions/operations.md, "A proposal is valid only when its shape, its need and its binding all hold"; spec/workflow/approvals.md, "Device steps require the exact reviewed scope and enrolled device"; spec/agent/deviceActions/capabilities.md, "The enabled-view profile changes only against the revision the device read"; spec/agent/storage/database.md, "Queries run only while the store is open, and close waits for every one in flight"; spec/agent/deviceActions/index.md, "Only a confirmed review settles an uncertain request"
 import type { IDatabaseAdapter } from "@elizaos/core"
-import { apply, enrollmentKeyMatches, initial, machineOver, noOwner, replacesEnrollment, step, type DeviceRequest, type Rejected } from "../../gen/agent__deviceActions.effect.vibe"
+import { apply, bridgeForOffer, enrollmentKeyMatches, initial, machineOver, noOwner, replacesEnrollment, step, type DeviceRequest, type Rejected } from "../../gen/agent__deviceActions.effect.vibe"
 import type { SessionOwner } from "../../gen/core__sessions.effect.vibe"
 import type { DeviceView, RevisionRead, ViewProfile } from "../../gen/agent__deviceActions__capabilities.effect.vibe"
 import { currentFiber, readFirst } from "../storage/transaction.vibe"
@@ -18,7 +18,7 @@ module node {
   import { validateUuid, type IDatabaseAdapter, type UUID } from "@elizaos/core"
   import { canClaim, canClaimCompletion, canDecide, canDeliverCompletion, canEndTurn, canExpire, canReceipt, canReconcile, enrolledKey, enrolledOwner, enrollmentKeyMatches, exactBinding, isEnrolled, noOwner, parseState, requestSettled, step, type CompletionHint, type DeviceRequest, type Event, type ReviewOutcome } from "../../gen/agent__deviceActions.ts"
   import type { SessionOwner } from "../../gen/core__sessions.ts"
-  import { allCapabilities, canSetViewProfile, setViewProfile, type DeviceView, type Need, type RevisionRead, type ViewProfile } from "../../gen/agent__deviceActions__capabilities.ts"
+  import { allCapabilities, canSetViewProfile, distinctNames, ownerControl, setViewProfile, type DeviceView, type Need, type RevisionRead, type ViewProfile } from "../../gen/agent__deviceActions__capabilities.ts"
   import type { ReadBinding } from "../../gen/agent__deviceActions__operations.ts"
   import { Schemas as OperationSchemas } from "../../gen/agent__deviceActions__operations.effect.vibe"
   import { Schemas as CapabilitySchemas } from "../../gen/agent__deviceActions__capabilities.effect.vibe"
@@ -76,6 +76,7 @@ module node {
     readonly revision: number
     readonly state: DeviceRequest
     readonly incarnation: UUID | undefined
+    readonly ownerControls: string[]
   }
 
   export interface EnrollmentIncarnation {
@@ -146,13 +147,18 @@ module node {
     return id
   }
 
+  const ownerControls = Schema.decodeUnknownSync(Schema.Array(Schema.String).check(
+    Schema.isMaxLength(2), Schema.makeFilter((names) => names.every(ownerControl) && distinctNames([...names])),
+  ))
+
   async function enrollmentIn(sql: Sql, lock = false): Promise<EnrollmentRow | undefined> {
-    const found = await sql.query<{ revision: number; state: unknown; incarnation: unknown }>(
-      `SELECT revision, state, incarnation FROM device_enrollment WHERE singleton${lock ? " FOR UPDATE" : ""}`,
+    const found = await sql.query<{ revision: number; state: unknown; incarnation: unknown; owner_controls: unknown }>(
+      `SELECT revision, state, incarnation, owner_controls FROM device_enrollment WHERE singleton${lock ? " FOR UPDATE" : ""}`,
     )
     const row = found.rows[0]
     return row === undefined ? undefined : {
       revision: row.revision, state: parsed("enrollment", row.state), incarnation: validateUuid(row.incarnation) ?? undefined,
+      ownerControls: [...ownerControls(row.owner_controls)],
     }
   }
 
@@ -167,6 +173,24 @@ module node {
     return within(adapter, enrollmentIn)
   }
 
+  export function writeOwnerControls(adapter: IDatabaseAdapter, read: EnrollmentRow, by: SessionOwner, keyHash: string,
+    added: string[], signal: AbortSignal): Promise<Written | "busy"> {
+    return within(adapter, async (sql) => {
+      const row = await enrollmentIn(sql, true)
+      if (!row?.incarnation || row.revision !== read.revision || row.incarnation !== read.incarnation ||
+          !enrollmentKeyMatches(row.state, by, keyHash) || row.state.phase.tag !== "Unoffered") return "stale"
+      const pending = await lockedUnsettled(sql, "")
+      if (pending.some(({ state }) => enrollmentKeyMatches(state, by, keyHash) && !canExpire(state))) return "busy"
+      if (signal.aborted) return "stale"
+      const next = ownerControls([...row.ownerControls, ...added])
+      const result = await sql.query(
+        "UPDATE device_enrollment SET revision = revision + 1, owner_controls = $3::jsonb WHERE singleton AND revision = $1 AND incarnation = $2",
+        [row.revision, row.incarnation, JSON.stringify(next)],
+      )
+      return result.affectedRows === 1 ? "written" : "stale"
+    })
+  }
+
   export function writeEnrollment(adapter: IDatabaseAdapter, read: EnrollmentRow, next: DeviceRequest, event: EnrollmentEvent, by: SessionOwner): Promise<Written> {
     return within(adapter, async (sql) => {
       const state = JSON.stringify(next)
@@ -174,7 +198,8 @@ module node {
       const incarnation = isEnrolled(next.enrollment) ? held ?? randomUUID() : null
       const kept = read.revision === 0
         ? await sql.query("INSERT INTO device_enrollment (singleton, revision, state, incarnation) VALUES (true, 1, $1::jsonb, $2) ON CONFLICT (singleton) DO NOTHING", [state, incarnation])
-        : await sql.query("UPDATE device_enrollment SET revision = revision + 1, state = $2::jsonb, incarnation = $3 WHERE singleton AND revision = $1", [read.revision, state, incarnation])
+        : await sql.query("UPDATE device_enrollment SET revision = revision + 1, state = $2::jsonb, incarnation = $3, owner_controls = $4::jsonb WHERE singleton AND revision = $1",
+          [read.revision, state, incarnation, JSON.stringify(held === undefined ? [] : read.ownerControls)])
       if (kept.affectedRows !== 1) return "stale"
       const found = await sql.query<{ proposal_id: string; state: unknown }>("SELECT proposal_id, state FROM device_requests ORDER BY proposal_id FOR UPDATE")
       for (const row of found.rows) {
@@ -494,7 +519,7 @@ module node {
   }
 }
 import {
-  conversationRows, readEnrollment, readRequest, readViewProfile, requestRows, retireAbandonedAgendaRows, retireTurnRequest, reviewRows, seedRequest, writeClaim, writeDecision, writeEnrollment, writeReceipt, writeRequest, writeReview, writeViewProfile,
+  conversationRows, readEnrollment, readRequest, readViewProfile, requestRows, retireAbandonedAgendaRows, retireTurnRequest, reviewRows, seedRequest, writeClaim, writeDecision, writeEnrollment, writeOwnerControls, writeReceipt, writeRequest, writeReview, writeViewProfile,
   type AdmittedRequestReceipt, type ClaimBinding, type ClaimCommit, type DecisionCommit, type EnrollmentEvent, type EnrollmentRow, type OfferEvent, type ProfileChange, type ProposalReviewScope,
   type ReceiptCommit, type RequestClaim, type RequestDecision, type RequestEvent, type RequestReview, type RequestRow, type RequestTerms, type RetainedRequestTerms, type ReviewCommit, type Settled,
 } from node
@@ -525,9 +550,14 @@ effect function caughtUp(state: DeviceRequest) {
   return now > state.session.now ? step(state, { type: "elapse", elapsed: now - state.session.now }, noOwner) : state
 }
 
-effect function currentEnrollment(adapter: IDatabaseAdapter): EnrollmentRow!DeviceStoreUnavailable {
+export effect function currentEnrollment(adapter: IDatabaseAdapter): EnrollmentRow!DeviceStoreUnavailable {
   const row = try stored("read the enrollment", () => readEnrollment(adapter))
-  return { revision: row?.revision ?? 0, state: try caughtUp(row?.state ?? initial), incarnation: row?.incarnation }
+  return { revision: row?.revision ?? 0, state: try caughtUp(row?.state ?? initial), incarnation: row?.incarnation, ownerControls: row?.ownerControls ?? [] }
+}
+
+export effect function addOwnerControls(adapter: IDatabaseAdapter, read: EnrollmentRow, by: Sender<SessionOwner>, keyHash: string,
+    added: string[], signal: AbortSignal) {
+  return try stored("update owner controls", () => writeOwnerControls(adapter, read, by, keyHash, added, signal))
 }
 
 export effect function enrollment(adapter: IDatabaseAdapter): DeviceRequest!DeviceStoreUnavailable {
@@ -579,12 +609,15 @@ export effect function openRequest(adapter: IDatabaseAdapter, proposalId: string
   return { proposalId, machine, result: row.result, claim: row.claim, providerReceipt: row.providerReceipt, terms: row.terms, createdAt: row.createdAt }
 }
 
-export effect function offerRequest(adapter: IDatabaseAdapter, offer: OfferEvent, by: Sender<SessionOwner>, terms: RequestTerms): DeviceRequestRecord!(DeviceStoreUnavailable | Rejected | ProposalIdTaken) {
+export effect function offerRequest(adapter: IDatabaseAdapter, offer: OfferEvent, by: Sender<SessionOwner>, terms: RequestTerms, ownerRevision?: number): DeviceRequestRecord!(DeviceStoreUnavailable | Rejected | ProposalIdTaken) {
   const enrolled = try currentEnrollment(adapter)
-  const offered = try apply(enrolled.state, offer, by)
+  const privateTurn = ownerRevision === enrolled.revision && terms.binding === "NoBinding" &&
+    offer.origin.conversationId !== "" && offer.origin.requestId !== "" && offer.origin.inReplyTo !== ""
+  const bridge = bridgeForOffer(enrolled.state, offer.capability, enrolled.ownerControls, privateTurn)
+  const offered = try apply({ ...enrolled.state, bridge }, offer, by)
   const seeded = try stored("seed a device request", () => seedRequest(adapter, enrolled.revision, offered, terms))
   if (seeded === "taken") throw new ProposalIdTaken({ proposalId: offer.proposalId })
-  if (seeded === "stale") return try offerRequest(adapter, offer, by, terms)
+  if (seeded === "stale") return try offerRequest(adapter, offer, by, terms, ownerRevision)
   const record = try openRequest(adapter, offer.proposalId)
   return record ?? try die(new Error(`The seeded device request ${offer.proposalId} is gone`))
 }

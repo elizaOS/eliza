@@ -1,3 +1,4 @@
+// spec/os/build/sourceIntegrity.md, "The host profile chooses native modules and names their source roots"
 /** Generates an owned external Android host without copying another product's app tree. */
 
 import { createHash } from "node:crypto";

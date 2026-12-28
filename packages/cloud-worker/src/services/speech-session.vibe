@@ -1,7 +1,7 @@
 // spec/cloud/services/speechRelay.md, "Story: Start speech only from a consent I gave"; spec/cloud/services/speechSession.md, "Story: Start speech only from a consent I gave"; spec/cloud/services/speechRelay.md, "Story: Keep a live session funded and close it with receipts"; spec/cloud/services/speechSession.md, "Story: Keep a live session funded and close it with receipts"; spec/cloud/billing/plans.md, "Story: Share realtime speech fairly"; spec/cloud/index.md, "Story: Use a cloud speech session"; spec/cloud/index.md, "Speech requires consent and the applicable daily allowance"
 import { apply, canClose, canSettleWindow, consentLifetime, decodeState, firstSessionDeadline, initial, nextWindowDeadline, Rejected, retryWindowAdmitted, windowLength, windowTtsChars, windowRequestAdmitted, type Event, type Session, type NotAState } from "../../gen/cloud__services__speechRelay.effect.vibe"
 import { realtimeSpeechAdmits, realtimeSpeechPerDay, realtimeSpeechResetsAt, utcDayStart } from "../../gen/cloud__billing__plans.effect.vibe"
-import { apply as applySpeechLifecycle, decodeState as decodeSpeechLifecycle, initial as initialSpeechLifecycle, providerUseOf, settlementOf, type Event as SpeechLifecycleEvent, type NotAState as SpeechLifecycleNotAState, type Rejected as SpeechLifecycleRejected, type Session as SpeechLifecycleSession, type SessionPhase as SpeechLifecyclePhase } from "../../gen/cloud__services__speechSession.effect.vibe"
+import { apply as applySpeechLifecycle, decodeState as decodeSpeechLifecycle, initial as initialSpeechLifecycle, providerUseOf, settlementOf, windowSttMillis, type Event as SpeechLifecycleEvent, type NotAState as SpeechLifecycleNotAState, type Rejected as SpeechLifecycleRejected, type Session as SpeechLifecycleSession, type SessionPhase as SpeechLifecyclePhase } from "../../gen/cloud__services__speechSession.effect.vibe"
 import { relayChannels, relaySampleRate } from "../../gen/cloud__services__speechRelay.effect.vibe"
 import type { HoldKey, SpeechDirection } from "../../gen/cloud__shared__types.ts"
 import { refused, Refused, wireName } from "../http/refusal.vibe"
@@ -10,7 +10,7 @@ import { json, jsonBody, type Route, type RouteContext, type Sweep } from "../ht
 import type { RelaySession, SessionEnd, WindowAdmission, WindowUsage } from "./speech-relay.vibe"
 import { Deployment } from "@elizaos/cloud"
 import { computeIncludedFor } from "../billing/policy.vibe"
-import { activateSpeechDay, applySpeechDayReceipt, claimSpeechDay, holdRows, lockLegacySpeechDay, markDispatchedIn, releaseSpeechDay, reserveIn, settleIn, type HoldOwner, type MeteringFailure, type Settlement } from "../shared/metering.vibe"
+import { activateSpeechDay, applySpeechDayReceipt, claimSpeechDay, holdRows, lockDirectSpeechDay, markDispatchedIn, releaseSpeechDay, reserveIn, settleIn, type HoldOwner, type MeteringFailure, type Settlement } from "../shared/metering.vibe"
 import { newId, sameText, secretText, tokenDigest } from "../shared/sealing.vibe"
 import { loadRow, machineRows, stepRow, type RowConflict, type RowCorrupt } from "../store/rows.vibe"
 import { Store, type StoreFailure, toInt, toText, type Tx } from "../store/connection.vibe"
@@ -114,9 +114,9 @@ function holdKey(userId: string, sessionId: string, direction: SpeechDirection, 
   return { service: "MeteredSpeech", caller: userId, requestId: sessionId, part: { tag: "SpeechWindow", direction, window } }
 }
 
-function quoteOf(direction: SpeechDirection, rates: Rates): number {
+function quoteOf(direction: SpeechDirection, window: number, rates: Rates): number {
   return direction === "Transcribe"
-    ? Math.max(1, Math.ceil(windowLength / 1000) * rates.microsPerSecond)
+    ? Math.max(1, Math.ceil(windowSttMillis(window) / 1000) * rates.microsPerSecond)
     : Math.max(1, windowTtsChars * rates.microsPerCharacter)
 }
 
@@ -233,8 +233,8 @@ export effect function openSocket(id: string): OpenedSession!SessionFailure!Stor
 }
 
 effect function reserveWindow(tx: Tx, owner: HoldOwner, id: string, window: number, rates: Rates, now: number): WindowReservation!MeteringFailure {
-  const transcribe = try reserveIn(tx, owner, holdKey(owner.organizationId, id, "Transcribe", window), quoteOf("Transcribe", rates), now)
-  const synthesize = try reserveIn(tx, owner, holdKey(owner.organizationId, id, "Synthesize", window), quoteOf("Synthesize", rates), now)
+  const transcribe = try reserveIn(tx, owner, holdKey(owner.organizationId, id, "Transcribe", window), quoteOf("Transcribe", window, rates), now)
+  const synthesize = try reserveIn(tx, owner, holdKey(owner.organizationId, id, "Synthesize", window), quoteOf("Synthesize", window, rates), now)
   return { transcribe: transcribe.key, synthesize: synthesize.key, funded: transcribe.hold.phase === "Reserved" && synthesize.hold.phase === "Reserved" }
 }
 
@@ -265,7 +265,7 @@ effect function admitIn(tx: Tx, id: string, window: number, rates: Rates): Admit
   }
   const expiresAt = nextWindowDeadline(current.state, window, now)
   if (!windowRequestAdmitted(current.state, window, expiresAt, now)) throw refused("SessionClosed")
-  const used = try lockLegacySpeechDay(tx, { userId: current.userId, day, now })
+  const used = try lockDirectSpeechDay(tx, { userId: current.userId, day, now })
   const allowanceAvailable = realtimeSpeechAdmits(used, windowLength, try computeIncludedFor(tx, current, now))
   if (!allowanceAvailable) return { admission: { kind: "short", shortfall: "AllowanceShort" }, reserved: [] }
   const holds = try reserveWindow(tx, { organizationId: current.organizationId, userId: current.userId }, id, window, rates, now)
@@ -601,8 +601,8 @@ return total`
 const revokeTicket = `
 if redis.call('HGET', KEYS[1], 'owner') ~= ARGV[1] then return 0 end
 local status = redis.call('HGET', KEYS[1], 'status')
-if status == 'legacy' or status == 'legacy-retiring' then
-  redis.call('HSET', KEYS[1], 'status', 'legacy-retiring')
+if status == 'direct' or status == 'direct-retiring' then
+  redis.call('HSET', KEYS[1], 'status', 'direct-retiring')
   return 2
 end
 redis.call('HSET', KEYS[1], 'status', 'retired')
@@ -738,15 +738,15 @@ redis.call('HSET', KEYS[1], 'ticket', ARGV[1], 'owner', ARGV[2], 'status', 'mint
 redis.call('PEXPIREAT', KEYS[1], ARGV[4])
 return 1`
 
-const watchOldSocket = `
+const watchDirectSocket = `
 local existing = redis.call('HMGET', KEYS[1], 'owner', 'status')
 if existing[1] and existing[1] ~= ARGV[1] then return 'conflict' end
 if redis.call('EXISTS', KEYS[2]) == 1 then return existing[2] end
-if not existing[1] then redis.call('HSET', KEYS[1], 'owner', ARGV[1], 'status', 'legacy') end
+if not existing[1] then redis.call('HSET', KEYS[1], 'owner', ARGV[1], 'status', 'direct') end
 redis.call('PEXPIREAT', KEYS[1], ARGV[2])
 return redis.call('HGET', KEYS[1], 'status')`
 
-export effect function migrateSpeechTickets(cache: InferenceCache) {
+export effect function transferSpeechTickets(cache: InferenceCache) {
   const store = try Store
   const now = try Clock.currentTimeMillis
   const after: Record<"consent" | "minted" | "active", string | null> = { consent: "", minted: "", active: "" }
@@ -787,9 +787,9 @@ export effect function migrateSpeechTickets(cache: InferenceCache) {
         const id = toText(row.key)
         const owner = toText(row.user_id)
         if (!id || !owner) continue
-        const status = try cacheCommand(cache, ["EVAL", watchOldSocket, 2, socketKey(cache, id), inferenceDrainKey(cache), owner, toInt(row.expires_at) + consentLifetime])
+        const status = try cacheCommand(cache, ["EVAL", watchDirectSocket, 2, socketKey(cache, id), inferenceDrainKey(cache), owner, toInt(row.expires_at) + consentLifetime])
         if (status === "conflict") throw refused("ServiceUnavailable")
-        if (status === "legacy-retiring") {
+        if (status === "direct-retiring") {
           try stepSession(tx, id, { type: "retire" }, now)
           try closeIfSettled(tx, id, now)
         }
@@ -867,7 +867,7 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
       if (!realtimeSpeechAdmits(used, windowLength, grant.complimentaryCompute === true || grant.includedPlanUsage === true)) {
         return { kind: "short", shortfall: "AllowanceShort" } satisfies WindowAdmission
       }
-      const quote = quoteOf("Transcribe", rates) + quoteOf("Synthesize", rates)
+      const quote = quoteOf("Transcribe", window, rates) + quoteOf("Synthesize", window, rates)
       const funding = admission(emptyHold, true, access.grant.speech, quote, grant.allowanceAvailable, grant.creditAvailable)
       if (funding.tag === "RefuseHold") {
         if (funding.code === "InsufficientCredits") return { kind: "short", shortfall: "CreditsShort" } satisfies WindowAdmission
@@ -878,7 +878,7 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
       localUsage = { day, used: used + windowLength }
       const finishes = new Map<SpeechDirection, (outcome: Settlement) => void!{ readonly _tag: string }>()
       for (const direction of directions) {
-        const result = try readOnlyDispatch(access, holdKey(opened.organizationId, id, direction, window), quoteOf(direction, rates), now, false)
+        const result = try readOnlyDispatch(access, holdKey(opened.organizationId, id, direction, window), quoteOf(direction, window, rates), now, false)
         finishes.set(direction, result.finish)
       }
       windows.set(window, { access, rates, expiresAt, dispatched: opening === "first", receipt: { kind: "observed", finishes } })
@@ -905,8 +905,8 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
       socket: socketKey(cache, id), daily: { key: usageKey, pending: pendingDailyUse(cache), due: dueDailyUse(cache) },
       terms: { number: window, now, expiresAt, retainUntil: expiresAt + consentLifetime, day, dayOwnerId,
         duration: windowLength, limit: realtimeSpeechPerDay, opening },
-      transcribe: { key: holdKey(opened.organizationId, id, "Transcribe", window), quote: quoteOf("Transcribe", rates) },
-      synthesize: { key: holdKey(opened.organizationId, id, "Synthesize", window), quote: quoteOf("Synthesize", rates) }
+      transcribe: { key: holdKey(opened.organizationId, id, "Transcribe", window), quote: quoteOf("Transcribe", window, rates) },
+      synthesize: { key: holdKey(opened.organizationId, id, "Synthesize", window), quote: quoteOf("Synthesize", window, rates) }
     }, supplier)
     if (funding.kind === "short") return funding
     state = try apply(state, { type: "admitWindow", window, expiresAt, now, funded: true, allowanceAvailable: true })

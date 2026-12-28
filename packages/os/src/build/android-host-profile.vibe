@@ -194,7 +194,7 @@ export interface AndroidHostProfile {
 
 const REASONS: Record<HostRefusal, string> = {
   ProfileMalformed: "The Android host profile does not have the schema-2 shape",
-  FieldDropped: "The schema-1 profile sets a field that has no schema-2 successor",
+  FieldDropped: "The schema-1 profile sets a field that is not supported in schema 2",
   UpstreamUnmapped: "The schema-1 upstream source lies in no os module",
   SchemaUnsupported: "The Android host profile schema must be 2, or 1 through the schema-1 map",
   CompanionDeclared: "The agent service runs exactly one Node child, so a profile names no companion",

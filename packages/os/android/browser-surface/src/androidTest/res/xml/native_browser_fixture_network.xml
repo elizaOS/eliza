@@ -5,4 +5,10 @@
         <domain>127.0.0.1</domain>
         <domain>localhost</domain>
     </domain-config>
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">site.test</domain>
+        <trust-anchors>
+            <certificates src="@raw/native_browser_fixture_site_certificate" />
+        </trust-anchors>
+    </domain-config>
 </network-security-config>

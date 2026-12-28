@@ -442,8 +442,10 @@ function emitVariantExpr(ctx: EmitCtx, st: ExprState, emitExpr: (e: Json) => str
 function emitMatchVariantExpr(ctx: EmitCtx, st: ExprState, emitExpr: (e: Json) => string, a: Json[]): string {
   if (a[0].kind !== "name") fail("`match` must be on a name; bind the value with `val` first");
   const subject = emitExpr(a[0]);
-  const subjectType = ctx.ir.typeOf(a[0].id);
-  const sumDecl = ctx.ir.types.tagged(ctx.ir.types.resolve(subjectType)) ? ctx.ir.types.named(subjectType, "sum") : undefined;
+  const subjType = ctx.ir.typeOf(a[0].id);
+  const sumDecl = ctx.ir.types.tagged(ctx.ir.types.resolve(subjType))
+    ? (subjType.kind === "const" ? ctx.ir.types.typedef(subjType.name) : ctx.ir.types.named(subjType, "sum"))
+    : undefined;
   const ownerName = sumDecl ? ctx.dafnyTypeName(sumDecl) : "";
   const arms: { test?: string; body: string }[] = [];
   for (let i = 1; i < a.length; i += 2) {

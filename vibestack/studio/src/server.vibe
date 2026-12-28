@@ -9,12 +9,13 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse"
 import { ChildProcess } from "effect/process"
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 import { Machine, enabled, machine } from "../gen/index.effect.vibe"
-import type { Event, Session } from "../gen/index.ts"
+import type { Event, Session, Verdict } from "../gen/index.ts"
 import { deviceView } from "./device.ts"
 import { promptFor } from "./doc.ts"
+import { Simulator } from "./graph.ts"
 import {
-  PUBLIC, buildCommand, buildPage, cachedAppMeta, checkCommand, closePreview, closeSimWorker, closeTreeMeta, createServer, devCommand, finder, graphOfDraft, interactive, manifestFile, markTreeCitationsDirty, openBrowser, ownedFiles,
-  planPublish, projectName, readManifest, readTree, servedAt, servingFile, signsOff, simulateModule, specCommand, specDirOf, specStamp, stateFile, studioPreview, studioRoot, treeComponents, verdictOf, watchSpecTree, writeServingFile, type Check, type JobView, type ProjectTree, type Publish, type Snapshot, type SpecTreeWatcher,
+  PUBLIC, buildCommand, buildPage, cachedAppMeta, checkCommand, checkRunCommand, closePreview, closeTreeMeta, createServer, devCommand, finder, graphOfDraft, interactive, manifestFile, markTreeCitationsDirty, openBrowser, ownedFiles,
+  planPublish, projectName, readManifest, readTree, servedAt, servingFile, signsOff, specCommand, specDirOf, specStamp, stateFile, studioPreview, studioRoot, treeComponents, verdictOf, watchSpecTree, writeServingFile, type Check, type JobView, type ParsedCommand, type ProjectTree, type Publish, type Snapshot, type SpecTreeWatcher,
 } from "./project.ts"
 import {
   PROTO_NOTES_MAX_BYTES, PrototypeError, listPrototypes, makeProtoToken, matchesProtoToken, mutateProtoNotes, resolvePrototypeAsset, watchPrototypeTree,
@@ -156,13 +157,18 @@ effect function watchPrototypes(root: string, scope: Scope.Scope, protoTouched: 
   }, scope)
 }
 
+type SpawnCommand = [string, string[]] | ParsedCommand
+const normalizeCommand = (spec: SpawnCommand): ParsedCommand =>
+  Array.isArray(spec) ? { command: spec[0], args: spec[1], env: {} } : spec
+
 /** A runner bound to `root` and the current `ChildProcessSpawner`, colours off. */
 effect function makeSpawner(root: string) {
   const spawner = try ChildProcessSpawner
-  return effect ([program, args]: [string, string[]], each: (line: string, out: boolean) => void!!, options: { input?: string; env?: Record<string, string> } = {}) =>
+  return effect (spec: SpawnCommand, each: (line: string, out: boolean) => void!!, options: { input?: string; env?: Record<string, string> } = {}) =>
     try scoped(effect {
+      const { command: program, args, env: cmdEnv } = normalizeCommand(spec)
       const child = try spawner.spawn(ChildProcess.make(program, args, {
-        cwd: root, extendEnv: true, env: { FORCE_COLOR: "0", NO_COLOR: "1", ...options.env },
+        cwd: root, extendEnv: true, env: { FORCE_COLOR: "0", NO_COLOR: "1", ...options.env, ...cmdEnv },
         stdin: options.input === undefined ? "ignore" : Stream.encodeText(Stream.make(options.input)),
       }))
       const lines = (stream: Stream.Stream<Uint8Array, unknown>, out: boolean) => Stream.runForEach(Stream.splitLines(Stream.decodeText(stream)), (line) => each(line, out))
@@ -172,7 +178,7 @@ effect function makeSpawner(root: string) {
 }
 
 /** Handle read-only POST endpoints that do not mutate session state. */
-effect function handleReadOnlyPost(tree: ProjectTree, route: string, body: any) {
+effect function handleReadOnlyPost(tree: ProjectTree, simulator: Simulator, route: string, body: any) {
   if (route === "/api/graph") {
     if (typeof body.file !== "string" || typeof body.text !== "string") throw new Refused({ status: 400, message: "file and text are required" })
     return json(200, graphOfDraft(tree, body.file, body.text))
@@ -180,7 +186,7 @@ effect function handleReadOnlyPost(tree: ProjectTree, route: string, body: any) 
   if (route === "/api/sim") {
     if (typeof body.module !== "string") throw new Refused({ status: 400, message: "module is required" })
     const result = try tryPromise({
-      try: () => simulateModule(tree.root, body.module, { state: body.state, event: body.event, by: body.by }),
+      try: () => simulator.simulate(tree.root, body.module, { state: body.state, event: body.event, by: body.by }),
       catch: (e) => new Refused({ status: 500, message: messageOf(e) }),
     })
     return json(200, result)
@@ -218,6 +224,32 @@ const sseFrame = (event: string, data: unknown) => `event: ${event}\ndata: ${JSO
 const viewJobs = (jobs: Partial<Record<Kind, Job>>): Partial<Record<Kind, JobView>> =>
   Object.fromEntries(Object.entries(jobs).map(([kind, { fiber: _fiber, ...j }]) => [kind, { ...j, log: [...j.log] }]))
 const parseJsonLine = (text: string): any => { try { return JSON.parse(text) } catch { return undefined } }
+
+function finishCheckResult(found: Check | undefined, custom: boolean, now: Check, job: Job, signOff: boolean): { check?: Check; verdict: Verdict } {
+  if (found?.next !== undefined) {
+    const finished: Check = { results: found.results, ok: found.ok, next: found.next, finished: Date.now() }
+    appendLog(job, found.next)
+    const verdict = verdictOf(finished.results, { signOff })
+    job.status = verdict === "Failing" ? "failed" : "passed"
+    return { check: finished, verdict }
+  }
+  if (custom) {
+    const passed = job.status === "passed"
+    const summary = passed ? "passed" : "failed"
+    return {
+      check: {
+        results: now.results.length ? now.results : [{ stage: "tests", ok: passed, summary, detail: "" }],
+        ok: passed,
+        next: summary,
+        finished: Date.now(),
+      },
+      verdict: passed ? "Green" : "Failing",
+    }
+  }
+  appendLog(job, "the check did not finish")
+  job.status = "failed"
+  return { verdict: "Failing" }
+}
 
 effect function restoreOwnedFiles(files: FileSystem.FileSystem, path: Path.Path, root: string, owned: Record<string, string>, now: Record<string, string>) {
   const changedFiles = [...new Set([...Object.keys(owned), ...Object.keys(now)])].filter((f) => owned[f] !== now[f])
@@ -350,7 +382,7 @@ function makeTrackedEventStream(
 }
 
 /** One project's studio: its session, its jobs, and the HTTP handler its page talks to. Lives as long as the scope. */
-effect function studio(project: Project, slot: number, agents: Record<string, Agent>, tree: ProjectTree, protoToken: string) {
+effect function studio(project: Project, slot: number, agents: Record<string, Agent>, tree: ProjectTree, protoToken: string, simulator: Simulator) {
   const { root } = project
   const files = try FileSystem.FileSystem
   const path = try Path.Path
@@ -399,7 +431,7 @@ effect function studio(project: Project, slot: number, agents: Record<string, Ag
   const refreshAppMeta = () => { appMeta = cachedAppMeta(root) }
 
   /** Run the program behind the job the session has just started; `done` hears how it ended, unless it was stopped. */
-  effect function run(kind: Kind, label: string, command: [string, string[]], input: string | undefined, read: (line: string) => string | undefined, done: (job: Job, out: string) => void!unknown) {
+  effect function run(kind: Kind, label: string, command: SpawnCommand, input: string | undefined, read: (line: string) => string | undefined, done: (job: Job, out: string) => void!unknown) {
     const job: Job = { label, status: "running", started: Date.now(), log: [] }
     jobs[kind] = job
     let lastOut = ""
@@ -468,18 +500,16 @@ effect function studio(project: Project, slot: number, agents: Record<string, Ag
     lastHeard = specStamp(root)
     lastNotified = lastHeard
     specWatcher?.sync()
-    try run("check", "check", specCommand(root, ["check", "--json"]), undefined, (text) => {
+    const { command: checkCmd, custom } = checkRunCommand(root)
+    try run("check", "check", checkCmd, undefined, (text) => {
       const result = parseJsonLine(text)
       if (!result?.stage) return result ? undefined : text
       now.results.push(result)
       return `${result.stage === "skipped" ? "-" : result.ok ? "✓" : "✗"} ${result.stage} ${result.summary}`
     }, (job, out) => effect {
-      const found: Check | undefined = parseJsonLine(out)
-      if (found?.next !== undefined) check = { results: found.results, ok: found.ok, next: found.next, finished: Date.now() }
-      appendLog(job, found?.next ?? "the check did not finish")
-      const verdict = check?.finished ? verdictOf(check.results, { signOff: signsOff(root) }) : "Failing"
-      job.status = verdict === "Failing" ? "failed" : "passed"
-      try act({ type: "checked", verdict })
+      const done = finishCheckResult(parseJsonLine(out), custom, now, job, signsOff(root))
+      if (done.check) check = done.check
+      try act({ type: "checked", verdict: done.verdict })
     })
   }
 
@@ -636,7 +666,7 @@ effect function studio(project: Project, slot: number, agents: Record<string, Ag
         return try protoLock.withPermits(1)(handlePrototypeNotePost(root, slot, protoToken, body, protoTouched))
       }
       const body = try parseJsonBody(request)
-      const direct = try handleReadOnlyPost(tree, route, body)
+      const direct = try handleReadOnlyPost(tree, simulator, route, body)
       if (direct) return direct
       return json(200, try lock.withPermits(1)(post(route, body)))
     },
@@ -649,9 +679,9 @@ const LOOPBACK_HOST = /^(?:localhost|127\.0\.0\.1|\[::1\]):\d+$/
 /** The studio's HTTP server on 127.0.0.1, at `port` or the next free one after it. `open` is the project shown first. */
 export effect function startStudio({ projects, open = projects[0].id, port = 4321, agents = AGENTS }: { projects: Project[]; open?: string; port?: number; agents?: Record<string, Agent> }) {
   const protoToken = makeProtoToken()
-  try Scope.addFinalizer(try Scope.Scope, Effect.sync(() => closeSimWorker()))
+  const simulator = try acquireRelease(sync(() => new Simulator()), (simulator) => promise(() => simulator.close()))
   const lives = new Map<string, Effect.Success<ReturnType<typeof studio>>>()
-  for (const [slot, p] of projects.entries()) lives.set(p.id, try studio(p, slot, agents, { root: p.root }, protoToken))
+  for (const [slot, p] of projects.entries()) lives.set(p.id, try studio(p, slot, agents, { root: p.root }, protoToken, simulator))
   const files = try FileSystem.FileSystem
   const path = try Path.Path
   try tryPromise({ try: () => buildPage(), catch: (e) => new Refused({ status: 500, message: `the page did not build: ${messageOf(e)}` }) })

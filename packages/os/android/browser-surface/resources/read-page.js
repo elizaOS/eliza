@@ -68,6 +68,21 @@ function readPage(selector) {
       return {
         error: "The requested element is not readable visible page text.",
       };
+    const secrets = [];
+    const keepSecrets = (scope) => {
+      for (const node of scope.querySelectorAll("*")) {
+        if (
+          node.matches("input[type=password],input[autocomplete*=password i],input[autocomplete~=one-time-code i]") &&
+          node.value.length >= 4
+        )
+          secrets.push(node.value);
+        if (node.shadowRoot) keepSecrets(node.shadowRoot);
+        const inner = /^i?frame$/.test(node.localName) && sameOriginDocument(node);
+        if (inner) keepSecrets(inner);
+      }
+    };
+    keepSecrets(document);
+    secrets.sort((left, right) => right.length - left.length);
     const parts = [];
     const seen = new WeakSet();
     const collect = (node) => {
@@ -109,10 +124,12 @@ function readPage(selector) {
       for (const child of children) collect(child);
     };
     collect(root);
+    const withoutSecrets = (value) =>
+      secrets.reduce((text, secret) => text.split(secret).join("[hidden]"), value);
     return {
       url: location.href,
-      title: document.title,
-      text: parts.join("\n"),
+      title: withoutSecrets(document.title),
+      text: withoutSecrets(parts.join("\n")),
       truncated: false,
     };
   } catch (error) {

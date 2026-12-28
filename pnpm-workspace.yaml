@@ -80,3 +80,4 @@ ignoredBuiltDependencies:
 patchedDependencies:
   "@alchemy.run/cloudflare@2.0.0-beta.85": vibestack/patches/@alchemy.run__cloudflare@2.0.0-beta.85.patch
   vibelang@0.0.13: vibestack/patches/vibelang@0.0.13.patch
+  vibelang-vite@0.0.13: vibestack/patches/vibelang-vite@0.0.13.patch

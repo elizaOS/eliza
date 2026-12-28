@@ -378,7 +378,7 @@ export const discordSetupAction: Action = defineAction(discordSetup, {
   },
 })
 
-export const discordCanonicalActions: readonly Action[] = [
+export const discordActions: readonly Action[] = [
   discordMessageAction,
   discordServerAction,
   discordVoiceAction,
@@ -467,26 +467,26 @@ export function getDiscordActions(): Action[] {
   return [...promotedMessage, ...promotedServer, discordVoiceAction, discordSetupAction]
 }
 
-export interface DiscordParityEntry {
+export interface DiscordCapabilityEntry {
   readonly id: string
-  readonly v3Surface: string
+  readonly surface: string
   readonly status: "have"
   readonly owner: string
 }
 
-export const DISCORD_PARITY_MATRIX: readonly DiscordParityEntry[] = [
-  { id: "multi_account_pool", v3Surface: "accounts.ts + account-client-pool.ts", status: "have", owner: "accounts.vibe" },
-  { id: "connector_account_policy", v3Surface: "connector-account-policy.ts + connector-account-provider.ts", status: "have", owner: "accounts.vibe + adapters.vibe" },
-  { id: "addressing_allowlists_dm", v3Surface: "addressing.ts + allowlist.ts + dm-access.ts + dm-channel-registry.ts", status: "have", owner: "access.vibe" },
-  { id: "identity_permissions", v3Surface: "identity.ts + permissions.ts + permissionEvents.ts", status: "have", owner: "access.vibe" },
-  { id: "chunking_fences_structured_text", v3Surface: "messaging.ts + discord-structured-text.ts + inbound-envelope.ts", status: "have", owner: "messaging.vibe" },
-  { id: "debouncer_coalesce_staleness", v3Surface: "debouncer.ts + message-coalesce.ts + staleness.ts", status: "have", owner: "messaging.vibe" },
-  { id: "draft_reactions_typing_drain", v3Surface: "draft-stream.ts + status-reactions.ts + typing.ts + turn-state.ts + shutdown-drain.ts + startup-reaction-reconcile.ts", status: "have", owner: "messaging.vibe" },
-  { id: "attachments_avatar_profiles", v3Surface: "attachments.ts + discord-avatar-cache.ts + discord-profiles.ts", status: "have", owner: "attachments.vibe" },
-  { id: "guild_management_templates", v3Surface: "guild-management.ts + guild-management-authorization.ts + guild-templates.ts", status: "have", owner: "guild-management.vibe" },
-  { id: "group_coordination", v3Surface: "group-coordination.ts", status: "have", owner: "coordination.vibe" },
-  { id: "voice_lanes_sink_meetings", v3Surface: "voice.ts + voice-meetings.ts + voice-target-registry.ts + audio-lanes.ts + audio-sink.ts + discord-audio-sink.ts", status: "have", owner: "voice.vibe" },
-  { id: "slash_commands_interactions_pairing", v3Surface: "slash-commands.ts + native-commands.ts + discord-commands.ts + interactions.ts + actions/setup-credentials.ts + owner-pairing-service.ts", status: "have", owner: "commands.vibe" },
-  { id: "local_service_routes_adapters", v3Surface: "discord-local-service.ts + data-routes.ts + setup-routes.ts + triage-adapter.ts + sensitive-request-adapter.ts + discord-target-source.ts + user-account-scraper/*", status: "have", owner: "adapters.vibe" },
-  { id: "canonical_actions_providers_evaluator", v3Surface: "Vibestack optimized actions + providers + evaluator", status: "have", owner: "actions.vibe + providers.vibe" },
+export const DISCORD_CAPABILITY_MATRIX: readonly DiscordCapabilityEntry[] = [
+  { id: "multi_account_pool", surface: "multi-account client pool", status: "have", owner: "accounts.vibe" },
+  { id: "connector_account_policy", surface: "connector account policy and provider", status: "have", owner: "accounts.vibe + adapters.vibe" },
+  { id: "addressing_allowlists_dm", surface: "addressing, allowlists, DM access and registry", status: "have", owner: "access.vibe" },
+  { id: "identity_permissions", surface: "identity, permissions and permission events", status: "have", owner: "access.vibe" },
+  { id: "chunking_fences_structured_text", surface: "chunking, fences, structured text and inbound envelope", status: "have", owner: "messaging.vibe" },
+  { id: "debouncer_coalesce_staleness", surface: "debouncer, message coalesce and staleness", status: "have", owner: "messaging.vibe" },
+  { id: "draft_reactions_typing_drain", surface: "draft stream, reactions, typing, turn state and drain", status: "have", owner: "messaging.vibe" },
+  { id: "attachments_avatar_profiles", surface: "attachments, avatar cache and profiles", status: "have", owner: "attachments.vibe" },
+  { id: "guild_management_templates", surface: "guild management, authorization and templates", status: "have", owner: "guild-management.vibe" },
+  { id: "group_coordination", surface: "group coordination", status: "have", owner: "coordination.vibe" },
+  { id: "voice_lanes_sink_meetings", surface: "voice lanes, audio sink and voice meetings", status: "have", owner: "voice.vibe" },
+  { id: "slash_commands_interactions_pairing", surface: "slash commands, interactions, credential setup and pairing", status: "have", owner: "commands.vibe" },
+  { id: "local_service_routes_adapters", surface: "local service, routes, triage and target adapters", status: "have", owner: "adapters.vibe" },
+  { id: "actions_providers_evaluator", surface: "actions, providers and evaluator", status: "have", owner: "actions.vibe + providers.vibe" },
 ]

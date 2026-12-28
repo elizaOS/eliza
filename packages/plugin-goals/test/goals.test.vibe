@@ -8,7 +8,7 @@ import {
   goalViewsAction,
   goalsOverviewProvider,
   goalsPlugin,
-  importLegacyGoal,
+  importGoal,
   inMemoryGoalDirectoryLayer,
   listGoalHistory,
   listGoals,
@@ -79,35 +79,35 @@ describe("Goals directory views and check-in history (spec/goals/index.md, \"Sto
     const cache = createMemoryGoalCache()
     const layer = runtimeGoalDirectoryLayer(cache)
     provide layer {
-      const imported = try importLegacyGoal(ownerId, {
+      const imported = try importGoal(ownerId, {
         ownerId,
-        goalId: "goal-legacy-1",
+        goalId: "goal-imported-1",
         title: "Write technical book",
         goalStatus: "GoalActive",
         goalReview: "OnTrack",
       })
-      const duplicate = try importLegacyGoal(ownerId, {
+      const duplicate = try importGoal(ownerId, {
         ownerId,
-        goalId: "goal-legacy-1",
+        goalId: "goal-imported-1",
         title: "Duplicate id",
         goalStatus: "GoalActive",
         goalReview: "ReviewIdle",
       })
-      const wrongOwner = try importLegacyGoal(ownerId, {
+      const wrongOwner = try importGoal(ownerId, {
         ownerId: otherId,
         goalId: "goal-other-import",
         title: "Cross-owner import",
         goalStatus: "GoalActive",
         goalReview: "ReviewIdle",
       })
-      const blankTitle = try importLegacyGoal(ownerId, {
+      const blankTitle = try importGoal(ownerId, {
         ownerId,
         goalId: "goal-blank",
         title: "",
         goalStatus: "GoalActive",
         goalReview: "ReviewIdle",
       })
-      const deletedStatus = try importLegacyGoal(ownerId, {
+      const deletedStatus = try importGoal(ownerId, {
         ownerId,
         goalId: "goal-del",
         title: "Deleted goal",
@@ -121,7 +121,7 @@ describe("Goals directory views and check-in history (spec/goals/index.md, \"Sto
         assert.strictEqual(wrongOwner, false)
         assert.strictEqual(blankTitle, false)
         assert.strictEqual(deletedStatus, false)
-        assert.deepStrictEqual(visible.map((row) => row.goalId), ["goal-legacy-1"])
+        assert.deepStrictEqual(visible.map((row) => row.goalId), ["goal-imported-1"])
       })
     }
 

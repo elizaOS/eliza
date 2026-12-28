@@ -768,7 +768,7 @@ export function buildTypeOf(tree: string): ApkBuildType {
 
 function signerReport(output: string): SignerReport {
   return {
-    legacy: [...output.matchAll(/Signer #([0-9]+) certificate SHA-256 digest:\s*([a-fA-F0-9]{64})/g)].map((row) => ({ number: Number(row[1]), certificate: parseDigest(row[2]?.toLowerCase()) })),
+    unrotated: [...output.matchAll(/Signer #([0-9]+) certificate SHA-256 digest:\s*([a-fA-F0-9]{64})/g)].map((row) => ({ number: Number(row[1]), certificate: parseDigest(row[2]?.toLowerCase()) })),
     ranged: [...output.matchAll(/Signer \(minSdkVersion=([0-9]+), maxSdkVersion=([0-9]+)\) certificate SHA-256 digest:\s*([a-fA-F0-9]{64})/g)].map((row) => ({
       minApi: Number(row[1]),
       maxApi: Number(row[2]),

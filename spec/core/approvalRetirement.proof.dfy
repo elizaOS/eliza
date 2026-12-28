@@ -290,16 +290,16 @@ lemma deleteResult_ensures(s: ApprovalRetirement, id: string, succeeded: bool)
   }
 }
 
-lemma legacyCancel_ensures(s: ApprovalRetirement, id: string)
-  ensures (inv(s) ==> canLegacyCancel(s, id) ==> alwaysRetiredHasNoReadOwner(legacyCancel(s, id)))
-  ensures (inv(s) ==> canLegacyCancel(s, id) ==> alwaysReadIdentitiesAreUnique(legacyCancel(s, id)))
-  ensures (inv(s) ==> canLegacyCancel(s, id) ==> alwaysReadPromisesStayAccounted(legacyCancel(s, id)))
-  ensures (inv(s) ==> canLegacyCancel(s, id) ==> alwaysApprovalComponentIsConsistent(legacyCancel(s, id)))
-  ensures (inv(s) ==> canLegacyCancel(s, id) ==> alwaysStopClosesAdmission(legacyCancel(s, id)))
+lemma directCancel_ensures(s: ApprovalRetirement, id: string)
+  ensures (inv(s) ==> canDirectCancel(s, id) ==> alwaysRetiredHasNoReadOwner(directCancel(s, id)))
+  ensures (inv(s) ==> canDirectCancel(s, id) ==> alwaysReadIdentitiesAreUnique(directCancel(s, id)))
+  ensures (inv(s) ==> canDirectCancel(s, id) ==> alwaysReadPromisesStayAccounted(directCancel(s, id)))
+  ensures (inv(s) ==> canDirectCancel(s, id) ==> alwaysApprovalComponentIsConsistent(directCancel(s, id)))
+  ensures (inv(s) ==> canDirectCancel(s, id) ==> alwaysStopClosesAdmission(directCancel(s, id)))
 {
-  if inv(s) && canLegacyCancel(s, id) {
-    var t := legacyCancel(s, id);
-    core__approvalService_legacyCancel_ensures(s.approvals, id);
+  if inv(s) && canDirectCancel(s, id) {
+    var t := directCancel(s, id);
+    core__approvalService_directCancel_ensures(s.approvals, id);
   }
 }
 

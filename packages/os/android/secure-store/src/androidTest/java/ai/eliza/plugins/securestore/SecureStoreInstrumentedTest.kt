@@ -33,7 +33,7 @@ class SecureStoreInstrumentedTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val first = "test.secure-store.first"
     private val second = "test.secure-store.second"
-    private val legacy = "session.device_auth"
+    private val nativeSlot = "session.device_auth"
     private val scratch = mutableListOf<Pair<File, String>>()
 
     @Before fun prepare() {
@@ -54,10 +54,10 @@ class SecureStoreInstrumentedTest {
     private fun clearFixtures() {
         val host = SecureSlots.forHost(context)
         for (key in listOf(first, second)) host.remove(Caller.NativeCaller, key)
-        for (key in listOf(legacy, "native.clock_device")) AtomicFile(legacyFile(key)).delete()
+        for (key in listOf(nativeSlot, "native.clock_device")) AtomicFile(nativeSlotFile(key)).delete()
     }
 
-    private fun legacyFile(key: String) = File(context.noBackupFilesDir, "eliza-secure-store/" + key.replace('.', '_') + ".enc")
+    private fun nativeSlotFile(key: String) = File(context.noBackupFilesDir, "eliza-secure-store/" + key.replace('.', '_') + ".enc")
 
     private fun slotFile(directory: File, name: String): File {
         val digest = MessageDigest.getInstance("SHA-256").digest(name.toByteArray(Charsets.UTF_8))
@@ -302,21 +302,21 @@ class SecureStoreInstrumentedTest {
 
     @Test fun nativeSnapshotsFenceMutationAcrossInstances() {
         val native = NativeSecureStore(context)
-        native.set(legacy, "test-only initial owner")
+        native.set(nativeSlot, "test-only initial owner")
         val original = native.snapshot()
-        assertEquals("test-only initial owner", original.require(legacy))
+        assertEquals("test-only initial owner", original.require(nativeSlot))
         native.assertCurrent(original)
-        native.set(legacy, "test-only replacement session")
+        native.set(nativeSlot, "test-only replacement session")
         assertTrue(NativeSecureStore(context).generation > original.generation)
         try { native.assertCurrent(original); fail("Mutation retained stale snapshot") }
         catch (_: SecurityException) {}
         val current = native.snapshot()
-        assertTrue(NativeSecureStore(context).remove(legacy))
+        assertTrue(NativeSecureStore(context).remove(nativeSlot))
         var dispatched = false
         try { native.withSnapshot(current) { dispatched = true; null }; fail("Stale effect dispatched") }
         catch (_: SecurityException) {}
         assertFalse(dispatched)
-        assertNull(native.snapshot().get(legacy))
+        assertNull(native.snapshot().get(nativeSlot))
     }
 
     @Test fun clockIdentityIsStableNativeOnlyAndNeverRotatesMalformedExistingState() {
@@ -327,16 +327,16 @@ class SecureStoreInstrumentedTest {
         val reopened = NativeSecureStore(context).ensureClockDevice()
         assertEquals(identity.installationId, reopened.installationId)
         assertEquals(identity.deviceKey, reopened.deviceKey)
-        assertFalse(legacyFile("native.clock_device").readText().contains(identity.deviceKey))
+        assertFalse(nativeSlotFile("native.clock_device").readText().contains(identity.deviceKey))
         for (method in listOf("get", "set", "remove"))
             assertEquals("denied", call(method, "native.clock_device", "{\"replacement\":true}").getString("error"))
-        val pending = File(legacyFile("native.clock_device").path + ".new")
-        AtomicFile(legacyFile("native.clock_device")).delete()
+        val pending = File(nativeSlotFile("native.clock_device").path + ".new")
+        AtomicFile(nativeSlotFile("native.clock_device")).delete()
         pending.writeText("test-only interrupted ciphertext")
         try { native.ensureClockDevice(); fail("Interrupted identity replaced silently") }
         catch (_: IllegalStateException) {}
         assertTrue(pending.exists())
-        assertFalse(legacyFile("native.clock_device").exists())
+        assertFalse(nativeSlotFile("native.clock_device").exists())
         pending.delete()
     }
 }

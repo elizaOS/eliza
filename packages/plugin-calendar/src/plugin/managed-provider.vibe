@@ -116,6 +116,9 @@ export effect function managedGoogleCalendar(options: ManagedCalendarOptions): C
       return event === undefined ? undefined : owned(account, event, row)
     },
     effect create(account, source, fields, recurrence, idempotencyKey) {
+      if (!mine(account) || source.connectorAccountId !== owner.accountId) {
+        throw notAccepted("CALENDAR_SOURCE_NOT_WRITABLE", "That calendar is not one this account can write.", false)
+      }
       const { target, row } = try writable(source)
       if (!managedChangeAllowed("ManagedCreate", recurrence === null, target.recurrenceLines)) {
         throw notAccepted("CALENDAR_RECURRENCE_UNSUPPORTED", "That calendar's provider can't save a repeating event, so it was not created.", false)
@@ -128,6 +131,9 @@ export effect function managedGoogleCalendar(options: ManagedCalendarOptions): C
       }
       const externalId = managedExternalId(source, eventId)
       if (externalId === undefined) throw notAccepted("CALENDAR_EVENT_NOT_FOUND", "That event is no longer in the calendar.", false)
+      if (!mine(account) || source.connectorAccountId !== owner.accountId) {
+        throw notAccepted("CALENDAR_SOURCE_NOT_WRITABLE", "That calendar is not one this account can write.", false)
+      }
       const { target, row } = try writable(source)
       return owned(account, try broker.change(target, externalId, expectedVersion, fields, account.agentId), row)
     },

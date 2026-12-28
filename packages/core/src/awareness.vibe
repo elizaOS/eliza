@@ -160,7 +160,7 @@ effect function readDetail(
 }
 
 module edge {
-  import { asLegacy, runDetached, runDetachedSync } from "./edge.vibe"
+  import { toError, runDetached, runDetachedSync } from "./edge.vibe"
   import type { IAgentRuntime } from "./types/runtime.vibe"
   import {
     type AwarenessContributor,
@@ -176,7 +176,7 @@ module edge {
 
     /** @throws {Error} */
     register(contributor: AwarenessContributor): void {
-      runDetachedSync(asLegacy(Error, registerAwarenessContributor(this.#contributors, contributor)))
+      runDetachedSync(toError(Error, registerAwarenessContributor(this.#contributors, contributor)))
     }
 
     /** @throws {never} */

@@ -116,9 +116,9 @@ export function mapsService(link: MapsCloudLink) {
     return try mapError(Schema.decodeUnknownEffect(schema)(reply.body), unusable)
   }
 
-  effect function offer(): (MapsOffer | undefined)!MapsFailure {
+  effect function offer(refresh?: boolean): (MapsOffer | undefined)!MapsFailure {
     const now = try Clock.currentTimeMillis
-    const cached = offerCache.get(link)
+    const cached = refresh ? undefined : offerCache.get(link)
     if (cached !== undefined && now < cached.expiresAt) return cached.offer
     const answer = call({ method: "GET", path: "/api/v1/maps/capabilities" }, Capabilities, false) catch effect (failure) => {
       offerCache.delete(link)

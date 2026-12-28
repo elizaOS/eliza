@@ -267,17 +267,17 @@ lemma callback_ensures(s: ApprovalServiceState, id: string, succeeded: bool)
  }
 }
 
-lemma legacyCancel_ensures(s: ApprovalServiceState, id: string)
-  ensures (inv(s) ==> canLegacyCancel(s, id) ==> alwaysPendingMapOwnsExactlyPending(legacyCancel(s, id)))
-  ensures (inv(s) ==> canLegacyCancel(s, id) ==> alwaysArmedTimersBelongToPending(legacyCancel(s, id)))
-  ensures (inv(s) ==> canLegacyCancel(s, id) ==> alwaysCancellableRecordsKeepDeadline(legacyCancel(s, id)))
-  ensures (inv(s) ==> canLegacyCancel(s, id) ==> alwaysApprovalRecordsAreUnique(legacyCancel(s, id)))
-  ensures (inv(s) ==> canLegacyCancel(s, id) ==> alwaysAllComponentsRetainSafety(legacyCancel(s, id)))
-  ensures (inv(s) ==> canLegacyCancel(s, id) ==> alwaysRetirementDrainsEveryApproval(legacyCancel(s, id)))
-  ensures (inv(s) ==> canLegacyCancel(s, id) ==> stepWorkerNamesAreRetained(s, legacyCancel(s, id)))
+lemma directCancel_ensures(s: ApprovalServiceState, id: string)
+  ensures (inv(s) ==> canDirectCancel(s, id) ==> alwaysPendingMapOwnsExactlyPending(directCancel(s, id)))
+  ensures (inv(s) ==> canDirectCancel(s, id) ==> alwaysArmedTimersBelongToPending(directCancel(s, id)))
+  ensures (inv(s) ==> canDirectCancel(s, id) ==> alwaysCancellableRecordsKeepDeadline(directCancel(s, id)))
+  ensures (inv(s) ==> canDirectCancel(s, id) ==> alwaysApprovalRecordsAreUnique(directCancel(s, id)))
+  ensures (inv(s) ==> canDirectCancel(s, id) ==> alwaysAllComponentsRetainSafety(directCancel(s, id)))
+  ensures (inv(s) ==> canDirectCancel(s, id) ==> alwaysRetirementDrainsEveryApproval(directCancel(s, id)))
+  ensures (inv(s) ==> canDirectCancel(s, id) ==> stepWorkerNamesAreRetained(s, directCancel(s, id)))
 {
- if inv(s) && canLegacyCancel(s, id) {
-  var t := legacyCancel(s, id);
+ if inv(s) && canDirectCancel(s, id) {
+  var t := directCancel(s, id);
   ApprovalLookup(s, id);
   var own := approvalAt(s, id);
   assert own in s.records && own.id == id;
@@ -299,7 +299,7 @@ lemma legacyCancel_ensures(s: ApprovalServiceState, id: string)
     assert r in s.records;
     if r.id == id {
       ApprovalAtRecord(s, r, i);
-      core__approvals_legacyCancel_ensures(r.approval);
+      core__approvals_directCancel_ensures(r.approval);
     }
   }
   forall key | key in t.pendingIds ensures exists r :: r in t.records && r.id == key {

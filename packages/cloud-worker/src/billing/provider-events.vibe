@@ -17,7 +17,7 @@ import { observeSubscription, reconcileSubscription } from "./subscriptions.vibe
 
 export const webhookPath = "/api/stripe/webhook"
 const maxWebhookBytes = 256 * 1024
-const legacyOwner: SessionOwner = { agentId: "cloud", actorId: "payment-provider", connector: "provider-events" }
+const unscopedOwner: SessionOwner = { agentId: "cloud", actorId: "payment-provider", connector: "provider-events" }
 const stripeTypes: ReadonlyMap<string, ProviderEventType> = new Map<string, ProviderEventType>([
   ["checkout.session.completed", "CheckoutSessionCompleted"],
   ["checkout.session.expired", "CheckoutSessionExpired"],
@@ -83,7 +83,7 @@ export function providerEventAt(state: ProviderEvent, now: number): ProviderEven
 }
 
 function storedClaim(state: ProviderEvent): string {
-  return JSON.stringify({ ...state.lease, owner: legacyOwner })
+  return JSON.stringify({ ...state.lease, owner: unscopedOwner })
 }
 
 export function queuedState(row: Row): ProviderEvent | undefined {
@@ -91,8 +91,8 @@ export function queuedState(row: Row): ProviderEvent | undefined {
   const type = toText(row.type)
   const leaseUntil = row.lease_until === null ? null : toInt(row.lease_until)
   if (claim === undefined || type === undefined || !claim.rowPresent || !claim.authorized ||
-    claim.owner.agentId !== legacyOwner.agentId || claim.owner.actorId !== legacyOwner.actorId ||
-    claim.owner.connector !== legacyOwner.connector ||
+    claim.owner.agentId !== unscopedOwner.agentId || claim.owner.actorId !== unscopedOwner.actorId ||
+    claim.owner.connector !== unscopedOwner.connector ||
     (claim.phase === "Claimed" && claim.digest !== row.payload_digest) ||
     (row.state === "Leased" ? leaseUntil !== claim.leaseUntil : leaseUntil !== null)) return undefined
   const phase = row.state === "DeadLettered"
@@ -127,6 +127,7 @@ export effect function advanceProviderEvent(tx: Tx, state: ProviderEvent, event:
 
 export effect function appendProviderEvent(tx: Tx, event: Extract<Event, { readonly type: "receive" }>,
   envelope: { readonly type: string; readonly payload: string; readonly now: number }) {
+  // spec/cloud/billing/providerEvents.md, "Story: Keep an event that cannot be applied until the provider sends it again"
   const received = try apply(providerEventAt(initial, envelope.now), event)
   const inserted = try tx.query(
     `INSERT INTO provider_events (id, type, livemode, payload, payload_digest, state, attempts, next_attempt_at, claim, created_at, updated_at)

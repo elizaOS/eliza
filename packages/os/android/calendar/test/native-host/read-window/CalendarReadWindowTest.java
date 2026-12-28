@@ -3,6 +3,7 @@ import ai.eliza.plugins.calendar.CalendarConfiguration;
 
 import android.content.ContentResolver;
 import android.database.Cursor;
+import android.database.Rows;
 import android.net.Uri;
 import java.util.Arrays;
 import org.json.JSONArray;
@@ -25,6 +26,7 @@ public final class CalendarReadWindowTest {
    return new Cursor(){
     int at=-1;
     public boolean moveToFirst(){at=0;return held>0;}
+    public int getCount(){return held;}
     public boolean moveToNext(){if(at+1>=held){at=held;return false;}at++;taken=Math.max(taken,at+1);return true;}
     public boolean isNull(int column){return column==3||(column==8&&at%3!=0);}
     public int getType(int column){return FIELD_TYPE_INTEGER;}
@@ -38,11 +40,11 @@ public final class CalendarReadWindowTest {
  static JSONObject read(Provider provider)throws Exception{return new CalendarReadAccess(provider).window(provider.base,provider.base+90L*86400000L,2000);}
  public static void main(String[] arguments)throws Exception{
   long base=1790000000000L;
-  CalendarConfiguration legacy=new CalendarConfiguration("Host","local","Calendar","journal","host://creation/",0);
+  CalendarConfiguration unbounded=new CalendarConfiguration("Host","local","Calendar","journal","host://creation/",0);
   CalendarConfiguration configured=new CalendarConfiguration("Host","local","Calendar","journal","host://creation/",0,2000);
-  same(0,legacy.maximumReadEvents,"The legacy configuration retains complete reads");same(2000,configured.maximumReadEvents,"The host selects its explicit bound");same(legacy.journalName,configured.journalName,"Read policy does not alter installed journal identity");
+  same(0,unbounded.maximumReadEvents,"The unbounded configuration retains complete reads");same(2000,configured.maximumReadEvents,"The host selects its explicit bound");same(unbounded.journalName,configured.journalName,"Read policy does not alter installed journal identity");
   try{new CalendarConfiguration("Host","local","Calendar","journal","host://creation/",0,-1);throw new AssertionError("Negative bound accepted");}catch(IllegalArgumentException expected){}
-  Provider complete=new Provider(2101,base);same(2101,new CalendarReadAccess(complete).events(base,base+90L*86400000L).length(),"Legacy reads remain complete above the host bound");
+  Provider complete=new Provider(2101,base);same(2101,new CalendarReadAccess(complete).events(base,base+90L*86400000L).length(),"Unbounded reads remain complete above the host bound");
 
   Provider empty=new Provider(0,base);JSONObject none=read(empty);
   same(0,none.getJSONArray("events").length(),"No instances");require(!none.getBoolean("truncated"),"An empty range is complete");require(empty.closed,"The cursor is closed");
@@ -84,7 +86,10 @@ public final class CalendarReadWindowTest {
    if(!uri.value.equals("events"))return linkedInstances.query(uri,fields,where,values,order);
    require(where.contains("_id IN ("),"Bounded metadata query is restricted to returned IDs");require(!where.matches(".*\\b3000\\b.*"),"Unreturned event metadata excluded");
    same("owned.host",values[0],"Metadata is confined to the host package");
-   return new Cursor(){int at=-1;public boolean moveToFirst(){at=0;return true;}public boolean moveToNext(){return ++at<3;}public boolean isNull(int c){return false;}public int getType(int c){return 1;}public long getLong(int c){return 1000+at;}public String getString(int c){return at==0?"host://creation/afc732b3-416e-4dd3-98ce-0bd854106c46":at==1?"host://creation/invalid":"host://creation/options/afc732b3-416e-4dd3-98ce-0bd854106c47";}public int getInt(int c){return 0;}public void close(){}};
+   return new Rows(java.util.List.of(
+    new Object[]{1000L,"host://creation/afc732b3-416e-4dd3-98ce-0bd854106c46"},
+    new Object[]{1001L,"host://creation/invalid"},
+    new Object[]{1002L,"host://creation/options/afc732b3-416e-4dd3-98ce-0bd854106c47"}));
   }};
   JSONArray linkedRows=new CalendarReadAccess(linked,"owned.host","host://creation/").window(base,base+90L*86400000L,2000).getJSONArray("events");
   same("afc732b3-416e-4dd3-98ce-0bd854106c46",linkedRows.getJSONObject(0).getString("creationId"),"Creation identity survives bounded reads");require(!linkedRows.getJSONObject(1).has("creationId"),"Malformed metadata is not an identity");

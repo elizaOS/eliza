@@ -5,7 +5,7 @@ import { jvmDriver } from "./jvm-adapter.ts";
 
 type Observed = Omit<IndicatorLease, "ended"> & { readonly ended: EndCause | null };
 
-export const driver: Driver<Observed> = jvmDriver("com.android.systemui.privacy.IndicatorLeaseReplay");
+export const driver: Driver<Observed> & AsyncDisposable = jvmDriver("com.android.systemui.privacy.IndicatorLeaseReplay");
 
 export const options: Options<Observed> = {
   keys: ["lease"],

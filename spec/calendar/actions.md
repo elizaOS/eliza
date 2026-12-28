@@ -398,7 +398,7 @@ In a room anyone else can read, or with no attested audience, the owner's
 events stay out of the prompt and the action does not run. Within that,
 core's catalog gives the Calendar action the general context every owner
 turn is planned in, beside its calendar and automation contexts, so the owner can ask about
-or change their calendar from any chat, as on the phone before VibeStack;
+or change their calendar from any chat;
 its owner role gate and this audience gate are unchanged.
 
 ```quint

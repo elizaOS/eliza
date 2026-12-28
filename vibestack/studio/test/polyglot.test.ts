@@ -1,19 +1,24 @@
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { deviceView } from "../src/device.ts";
-import { closeSimWorker, locateGenModule, simulateModule } from "../src/graph.ts";
+import { candidatePortsFor, deviceView, parseAppDirResponse } from "../src/device.ts";
+import { Simulator, locateGenModule } from "../src/graph.ts";
+import { formatAppCommand, markComponentsUnavailable, shouldFetchComponents } from "../src/page/projectView.ts";
 import { ensurePreview } from "../src/preview.ts";
 import {
   appScript,
   buildCommand,
   checkCommand,
+  checkRunCommand,
   componentsOf,
   devCommand,
   hasReactOwner,
   parseCommandString,
   projectName,
+  specCommand,
+  type Snapshot,
 } from "../src/project.ts";
 
 const tmpDirs: string[] = [];
@@ -32,8 +37,7 @@ function makeTempDir(prefix: string): string {
   return dir;
 }
 
-afterEach(async () => {
-  await closeSimWorker();
+afterEach(() => {
   for (const dir of tmpDirs.splice(0)) {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -64,37 +68,83 @@ describe('polyglot Studio project metadata (spec/index.md, "Story: Preview the a
     expect(projectName(foundryDir)).toBe(path.basename(foundryDir));
   });
 
-  it('supports vibestack.json#studio.{dev,build,check} and polyglot build/check fallbacks (spec/index.md, "Story: Build the app"; spec/index.md, "Story: Check")', () => {
-    expect(parseCommandString('uv run uvicorn "app:app" --reload')).toEqual(["uv", ["run", "uvicorn", "app:app", "--reload"]]);
+  it('supports vibestack.json#studio.{dev,build,check}, inline ENV=VAL prefixes, and polyglot build/check/spec fallbacks (spec/index.md, "Story: Build the app"; spec/index.md, "Story: Check")', () => {
+    expect(parseCommandString('uv run uvicorn "app:app" --reload')).toEqual({
+      command: "uv",
+      args: ["run", "uvicorn", "app:app", "--reload"],
+      env: {},
+    });
+    expect(
+      parseCommandString('PYTHONPATH=.:src APP_ENV="dev mode" FLAG=\'a=b\' uv run --no-sync python -m mini_llm.server --port=8000'),
+    ).toEqual({
+      command: "uv",
+      args: ["run", "--no-sync", "python", "-m", "mini_llm.server", "--port=8000"],
+      env: { PYTHONPATH: ".:src", APP_ENV: "dev mode", FLAG: "a=b" },
+    });
+    expect(parseCommandString("ONLY_ENV=1")).toBeUndefined();
 
     const configuredDir = makeTempDir("studio-cfg-");
     writeFiles(configuredDir, {
       "vibestack.json": JSON.stringify({
         studio: {
-          dev: "cargo run --bin server",
-          build: "cargo build --release",
-          check: "vibestack check --strict",
+          dev: "PYTHONPATH=.:src uv run uvicorn app:app",
+          build: "RUSTFLAGS=-Dwarnings cargo build --release",
+          check: "MODE=ci vibestack check --strict",
         },
       }),
     });
-    expect(appScript(configuredDir)).toBe("cargo run --bin server");
-    expect(devCommand(configuredDir)).toEqual(["cargo", ["run", "--bin", "server"]]);
-    expect(buildCommand(configuredDir)).toEqual(["cargo", ["build", "--release"]]);
-    expect(checkCommand(configuredDir)).toBe("vibestack check --strict");
+    expect(appScript(configuredDir)).toBe("PYTHONPATH=.:src uv run uvicorn app:app");
+    expect(devCommand(configuredDir)).toEqual({
+      command: "uv",
+      args: ["run", "uvicorn", "app:app"],
+      env: { PYTHONPATH: ".:src" },
+    });
+    expect(buildCommand(configuredDir)).toEqual({
+      command: "cargo",
+      args: ["build", "--release"],
+      env: { RUSTFLAGS: "-Dwarnings" },
+    });
+    expect(checkCommand(configuredDir)).toBe("MODE=ci vibestack check --strict");
+    expect(checkRunCommand(configuredDir)).toEqual({
+      command: { command: "vibestack", args: ["check", "--strict"], env: { MODE: "ci" } },
+      custom: true,
+    });
 
     const rustDir = makeTempDir("studio-rust-auto-");
     writeFiles(rustDir, {
       "Cargo.toml": '[package]\nname = "engine"\nversion = "0.1.0"\n',
     });
-    expect(buildCommand(rustDir)).toEqual(["cargo", ["build"]]);
+    expect(buildCommand(rustDir)).toEqual({ command: "cargo", args: ["build"], env: {} });
     expect(checkCommand(rustDir)).toBe("vibestack check");
+    expect(checkRunCommand(rustDir).custom).toBe(false);
+
+    // specCommand falls back to global vibestack on PATH for standalone non-Node repos before pnpm dlx
+    expect(
+      specCommand(rustDir, ["check", "--json"], {
+        includeMonorepoSibling: false,
+        resolveOnPath: (name) => (name === "vibestack" ? "/usr/local/bin/vibestack" : undefined),
+      }),
+    ).toEqual(["/usr/local/bin/vibestack", ["check", "--json"]]);
+    expect(
+      specCommand(rustDir, ["check", "--json"], {
+        includeMonorepoSibling: false,
+        resolveOnPath: () => undefined,
+      })[0],
+    ).toBe("pnpm");
 
     const foundryDir = makeTempDir("studio-foundry-auto-");
     writeFiles(foundryDir, {
       "foundry.toml": '[profile.default]\nsrc = "src"\n',
     });
-    expect(buildCommand(foundryDir)).toEqual(["forge", ["build"]]);
+    expect(buildCommand(foundryDir)).toEqual({ command: "forge", args: ["build"], env: {} });
     expect(checkCommand(foundryDir)).toBe("vibestack check");
+
+    const pyDir = makeTempDir("studio-python-auto-");
+    writeFiles(pyDir, {
+      "pyproject.toml": '[project]\nname = "mini-llm"\nversion = "0.1.0"\n',
+    });
+    expect(buildCommand(pyDir)).toEqual({ command: "uv", args: ["build"], env: {} });
+    expect(checkCommand(pyDir)).toBe("vibestack check");
   });
 
   it("hides Components and returns mode 'none' preview when no React owner exists or studio.components is false", async () => {
@@ -185,10 +235,128 @@ describe('polyglot Studio deviceView (spec/index.md, "Story: Preview the app")',
       { device: "android", command: "vibestack device --uniffi --android" },
     ]);
   });
+
+  it("parses both legacy plain-text and JSON /__vibestack/app-dir responses", () => {
+    expect(parseAppDirResponse("/tmp/my-app\n")).toEqual({ root: "/tmp/my-app" });
+    expect(parseAppDirResponse('{"root":"/tmp/vault","name":"vaultbound","lang":"rust"}')).toEqual({
+      root: "/tmp/vault",
+      name: "vaultbound",
+      lang: "rust",
+    });
+    expect(parseAppDirResponse("   ")).toBeUndefined();
+    expect(parseAppDirResponse("{not json")).toBeUndefined();
+    expect(parseAppDirResponse('{"name":"missing-root"}')).toBeUndefined();
+  });
+
+  it("scans configured studio.dev port, parses JSON app-dir, and emits vibestack device commands when !hasCli", async () => {
+    const root = makeTempDir("studio-polyglot-web-");
+    const server = http.createServer((req, res) => {
+      if (req.url === "/__vibestack/app-dir") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ root, name: "mini-llm", lang: "python" }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    const port = await new Promise<number>((resolve) => {
+      server.listen(0, "127.0.0.1", () => {
+        const address = server.address();
+        resolve(address && typeof address === "object" ? address.port : 0);
+      });
+    });
+
+    try {
+      writeFiles(root, {
+        "pyproject.toml": '[project]\nname = "mini-llm"\nversion = "0.1.0"\n',
+        "vibestack.json": JSON.stringify({
+          defaults: { lang: "python" },
+          studio: { dev: `PYTHONPATH=.:src uv run --no-sync python -m mini_llm.server --port ${port}` },
+        }),
+      });
+
+      const macView = await deviceView(root, undefined, { platform: "darwin" });
+      expect(macView.local).toBe(`http://localhost:${port}/`);
+      expect(macView.commands).toEqual([
+        { device: "phone", command: "vibestack device" },
+        { device: "ios", command: "vibestack device --ios --host 127.0.0.1" },
+        { device: "android", command: "vibestack device --android --host 127.0.0.1" },
+      ]);
+
+      const linuxView = await deviceView(root, undefined, { platform: "linux" });
+      expect(linuxView.local).toBe(`http://localhost:${port}/`);
+      expect(linuxView.commands).toEqual([
+        { device: "phone", command: "vibestack device" },
+        { device: "android", command: "vibestack device --android --host 127.0.0.1" },
+      ]);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+
+    const emptyRoot = makeTempDir("studio-empty-nocli-");
+    const emptyView = await deviceView(emptyRoot, undefined, { platform: "darwin" });
+    expect(emptyView.commands).toEqual([]);
+  });
+
+  it("scopes candidatePortsFor by ecosystem, skips /api/components on non-React repos, and formats non-Node app commands without pnpm", () => {
+    const pyDir = makeTempDir("studio-ports-py-");
+    writeFiles(pyDir, { "pyproject.toml": '[project]\nname = "demo"\n' });
+    expect(candidatePortsFor(pyDir)).toEqual([8000]);
+
+    const rustDir = makeTempDir("studio-ports-rust-");
+    writeFiles(rustDir, { "Cargo.toml": '[package]\nname = "demo"\n' });
+    expect(candidatePortsFor(rustDir)).toEqual([3000, 8080]);
+
+    const viteDir = makeTempDir("studio-ports-vite-");
+    writeFiles(viteDir, {
+      "package.json": JSON.stringify({ name: "web", devDependencies: { vite: "8.3.5" } }),
+      "vite.config.ts": "export default {};\n",
+    });
+    expect(candidatePortsFor(viteDir)).toEqual([5173, 5174, 5175, 5176, 5177, 5178, 5179, 5180]);
+
+    const configuredDir = makeTempDir("studio-ports-cfg-");
+    writeFiles(configuredDir, {
+      "Cargo.toml": '[package]\nname = "game"\n',
+      "vibestack.json": JSON.stringify({ studio: { dev: "cargo run -p game -- serve --port 4123" } }),
+    });
+    expect(candidatePortsFor(configuredDir)).toEqual([4123]);
+
+    const solDir = makeTempDir("studio-ports-sol-");
+    writeFiles(solDir, { "foundry.toml": "[profile.default]\n" });
+    expect(candidatePortsFor(solDir)).toEqual([]);
+
+    const makeSnap = (overrides: Partial<Snapshot>): Snapshot => ({
+      project: { id: "p", name: "p", root: "/tmp/p" },
+      specDir: "spec",
+      session: { unpublished: false, waiting: 0, job: "Idle", verdict: "Unknown", previewing: false },
+      heard: true,
+      specs: [],
+      graphs: {},
+      review: [],
+      signOff: false,
+      prompt: "Run `pnpm check`",
+      jobs: {},
+      agents: [],
+      app: { log: [], buildable: false },
+      ...overrides,
+    });
+    expect(shouldFetchComponents(makeSnap({ project: { id: "rust", name: "rust", root: "/tmp/r" }, prompt: "Run `vibestack check`", app: { script: "cargo run -p game -- serve --port 5173", log: [], buildable: true } }))).toBe(false);
+    expect(shouldFetchComponents(makeSnap({ project: { id: "py", name: "py", root: "/tmp/py" }, prompt: "Run `vibestack check`", app: { script: "PYTHONPATH=.:src uv run uvicorn app:app --port 8000", log: [], buildable: true } }))).toBe(false);
+    expect(shouldFetchComponents(makeSnap({ project: { id: "react", name: "react", root: "/tmp/web" }, prompt: "Run `pnpm check`", app: { script: "dev", log: [], buildable: true } }))).toBe(true);
+    const headlessSnap = makeSnap({ project: { id: "headless", name: "headless", root: "/tmp/h" } });
+    expect(shouldFetchComponents(headlessSnap)).toBe(true);
+    markComponentsUnavailable("headless");
+    expect(shouldFetchComponents(headlessSnap)).toBe(false);
+
+    expect(formatAppCommand("dev")).toBe("pnpm dev");
+    expect(formatAppCommand("start")).toBe("pnpm start");
+    expect(formatAppCommand("cargo run -p vaultbound --bin vaultbound -- serve --port 5173")).toBe("cargo run -p vaultbound --bin vaultbound -- serve --port 5173");
+    expect(formatAppCommand("PYTHONPATH=.:src uv run --no-sync python -m mini_llm.server --port 8000")).toBe("PYTHONPATH=.:src uv run --no-sync python -m mini_llm.server --port 8000");
+  });
 });
 
 describe('polyglot Studio model simulation (spec/index.md, "Story: Preview the app")', () => {
-  it("prefers the oracle, keeps model files inside the project, and preserves wide integers", async () => {
+  it("prefers the oracle, keeps model files inside the project, and preserves wide integers", async ({ onTestFinished }) => {
     const root = makeTempDir("studio-oracle-");
     const outside = makeTempDir("studio-outside-");
     writeFiles(outside, { "secret.ts": "export const secret = 42;\n" });
@@ -225,12 +393,14 @@ describe('polyglot Studio model simulation (spec/index.md, "Story: Preview the a
     fs.symlinkSync(path.join(outside, "secret.ts"), path.join(oracleDir, "escaped.ts"));
     expect(locateGenModule(root, "escaped")).toBeUndefined();
 
-    const simInit = await simulateModule(root, "vault", {});
+    const simulator = new Simulator();
+    onTestFinished(() => simulator.close());
+    const simInit = await simulator.simulate(root, "vault", {});
     expect(simInit.available).toBe(true);
     expect(simInit.state).toEqual({ balance: "115792089237316195423570985008687907853269984665640564039457584007913129639930" });
     expect(() => JSON.stringify(simInit)).not.toThrow();
 
-    const simStep = await simulateModule(root, "vault", {
+    const simStep = await simulator.simulate(root, "vault", {
       state: simInit.state,
       event: { type: "bump", delta: "5" },
     });

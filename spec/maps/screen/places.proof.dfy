@@ -8,7 +8,7 @@ lemma ForgottenFilter(saved: seq<Saved>, place: int)
 {
 }
 
-lemma AdoptedStep(acc: seq<Saved>, s: Saved)
+lemma ImportedStep(acc: seq<Saved>, s: Saved)
   requires distinctAndNamed(acc)
   requires |acc| < maxSaved
   requires s.place > 0 && s.name != "" && !isSaved(acc, s.place)
@@ -41,7 +41,7 @@ lemma AdoptedStep(acc: seq<Saved>, s: Saved)
   }
 }
 
-lemma AdoptedFold(acc: seq<Saved>, rest: seq<Saved>)
+lemma ImportedFold(acc: seq<Saved>, rest: seq<Saved>)
   requires distinctAndNamed(acc)
   requires |acc| <= maxSaved
   ensures distinctAndNamed(Std.Collections.Seq.FoldLeft((taken: seq<Saved>, s: Saved) => (if ((((s.place > 0) && (s.name != "")) && !(isSaved(taken, s.place))) && (|taken| < maxSaved)) then (taken + [s]) else taken), acc, rest))
@@ -56,9 +56,9 @@ lemma AdoptedFold(acc: seq<Saved>, rest: seq<Saved>)
     var s := rest[0];
     var next := f(acc, s);
     if s.place > 0 && s.name != "" && !isSaved(acc, s.place) && |acc| < maxSaved {
-      AdoptedStep(acc, s);
+      ImportedStep(acc, s);
     }
-    AdoptedFold(next, rest[1..]);
+    ImportedFold(next, rest[1..]);
     if |acc| + |rest| <= maxSaved {
       forall x | x in rest && x.place > 0 && x.name != ""
         ensures isSaved(Std.Collections.Seq.FoldLeft(f, acc, rest), x.place)
@@ -73,18 +73,18 @@ lemma AdoptedFold(acc: seq<Saved>, rest: seq<Saved>)
   }
 }
 
-lemma lawAnAdoptedListIsSavedOncePerPlaceUnderAName_ensures(saved: seq<Saved>)
-  ensures (lawAnAdoptedListIsSavedOncePerPlaceUnderAName(saved) == true)
+lemma lawAnImportedListIsSavedOncePerPlaceUnderAName_ensures(saved: seq<Saved>)
+  ensures (lawAnImportedListIsSavedOncePerPlaceUnderAName(saved) == true)
 {
   SavedFilter([]);
-  AdoptedFold([], saved);
+  ImportedFold([], saved);
 }
 
-lemma lawAnAdoptedListKeepsTheFirstOfEachPlace_ensures(saved: seq<Saved>)
-  ensures (lawAnAdoptedListKeepsTheFirstOfEachPlace(saved) == true)
+lemma lawAnImportedListKeepsTheFirstOfEachPlace_ensures(saved: seq<Saved>)
+  ensures (lawAnImportedListKeepsTheFirstOfEachPlace(saved) == true)
 {
   SavedFilter([]);
-  AdoptedFold([], saved);
+  ImportedFold([], saved);
 }
 
 lemma lawNamingSavesOnce_ensures(saved: seq<Saved>, place: int, name: string)

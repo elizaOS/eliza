@@ -34,6 +34,12 @@ module node {
     return realpath(target)
   }
 
+  export async function resolveRootPath(raw: string): Promise<string> {
+    const pathText = raw.startsWith("~/") ? path.join(os.homedir(), raw.slice(2)) : raw
+    if (!path.isAbsolute(pathText) || pathText.includes("\0")) throw new Error("Workspace roots must be absolute paths.")
+    return resolveCandidatePath(pathText)
+  }
+
   export async function resolveCandidatePath(target: string): Promise<string> {
     const missing: string[] = []
     let current = path.resolve(target)
@@ -98,10 +104,12 @@ import {
   readEnvMap,
   resolveCandidatePath,
   resolveRealPath,
+  resolveRootPath,
   runFetch,
   safeHashEqual,
   sha256Hex,
 } from node
+import { AgentRuntime, type IAgentRuntime } from "@elizaos/core"
 import {
   isAttendanceAuthValid,
 } from "../gen/agentOrchestrator__sessionAdmission.effect.vibe"
@@ -114,6 +122,8 @@ import {
   WorkspaceOperationError,
   type SubscriptionExecutionAuthorization,
 } from "./types.vibe"
+
+export { randomHex }
 
 export const CREDENTIAL_BRIDGE_TOKEN_ENV = "ELIZA_SESSION_BRIDGE_TOKEN"
 export const CREDENTIAL_BRIDGE_TOKEN_HASH_METADATA = "credentialBridgeTokenHash"
@@ -131,6 +141,9 @@ export const MODEL_GATEWAY_EXCLUDED_PROVIDER_KEYS: readonly string[] = [
   "XAI_API_KEY",
   "CEREBRAS_API_KEY",
   "OPENROUTER_API_KEY",
+  "MOONSHOT_API_KEY",
+  "KIMI_API_KEY",
+  "ZAI_API_KEY",
 ]
 
 export const SUB_AGENT_SYSTEM_ENV_KEYS: readonly string[] = [
@@ -160,6 +173,7 @@ export const SUB_AGENT_PROVIDER_ENV_KEYS: readonly string[] = [
   "MOONSHOT_API_KEY",
   "ZAI_API_KEY",
   "XAI_API_KEY",
+  "KIMI_API_KEY",
   "KIMI_CODE_HOME",
   "GROK_HOME",
 ]
@@ -172,7 +186,7 @@ const DENIED_ENV_PATTERNS: readonly RegExp[] = [
   /^ELIZA_SESSION_SECRET$/i,
   /^AWS_SECRET_ACCESS_KEY$/i,
   /^AWS_SESSION_TOKEN$/i,
-  /^GITHUB_TOKEN$/i,
+  /^GITHUB_(?:TOKEN|USER_PAT|AGENT_PAT)$/i,
   /^GH_TOKEN$/i,
   /^GITLAB_TOKEN$/i,
 ]
@@ -644,6 +658,36 @@ export function subscriptionExecutionAuthorizationFromMetadata(
   }
 }
 
+type LaunchKey = "ELIZA_BACKEND_ROUTING" | "ELIZA_ALLOWED_WORKDIR_ROOTS" | "CODING_TOOLS_WORKSPACE_ROOTS" | `ELIZA_${string}_ACP_COMMAND`
+
+export function launchSetting(runtime: IAgentRuntime | undefined, key: LaunchKey): string | undefined {
+  const value = runtime instanceof AgentRuntime ? runtime.settings[key] : undefined
+  return typeof value === "string" && value.trim() ? value.trim() : undefined
+}
+
+export effect function workspaceRoots(runtime: IAgentRuntime): readonly string[]!WorkspaceOperationError {
+  const split = (value: string | undefined, separator: string) => value?.split(separator).map((part) => part.trim()).filter(Boolean)
+  const separator = hostPlatform() === "win32" ? ";" : ":"
+  const constraints = [
+    readEnvMap().ELIZA_ALLOWED_WORKDIR_ROOTS?.trim() ? resolveServerAllowedWorkdirRoots() : undefined,
+    split(launchSetting(runtime, "ELIZA_ALLOWED_WORKDIR_ROOTS"), separator),
+    split(launchSetting(runtime, "CODING_TOOLS_WORKSPACE_ROOTS"), ","),
+  ].filter((roots) => roots !== undefined)
+  if (!constraints.length) return [defaultWorkspacesRoot()]
+  const sep = pathSep()
+  const within = (root: string, path: string) => root === path || path.startsWith(root.endsWith(sep) ? root : root + sep)
+  let allowed: string[] | undefined
+  for (const roots of constraints) {
+    const paths = try tryPromise({
+      try: () => Promise.all(roots.map(resolveRootPath)),
+      catch: () => new WorkspaceOperationError({ workspaceId: "", code: "INVALID_WORKSPACE_ROOT", reason: "Workspace roots must be absolute, resolvable paths." }),
+    })
+    allowed = allowed === undefined ? paths : allowed.flatMap((a) => paths.flatMap((b) => within(a, b) ? [b] : within(b, a) ? [a] : []))
+  }
+  if (!allowed?.length) throw new WorkspaceOperationError({ workspaceId: "", code: "NO_WORKSPACE_ROOT", reason: "The configured workspace roots do not overlap." })
+  return [...new Set(allowed)]
+}
+
 export function resolveServerAllowedWorkdirRoots(
   env: Readonly<Record<string, string | undefined>> = readEnvMap(),
 ): readonly string[] {
@@ -651,7 +695,7 @@ export function resolveServerAllowedWorkdirRoots(
     .split(hostPlatform() === "win32" ? ";" : ":")
     .map((entry) => entry.trim())
     .filter(Boolean)
-  return [...new Set([defaultWorkspacesRoot(), ...extra])]
+  return env.ELIZA_ALLOWED_WORKDIR_ROOTS?.trim() ? [...new Set(extra)] : [defaultWorkspacesRoot()]
 }
 
 

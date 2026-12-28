@@ -33,6 +33,7 @@ module node {
   import productPlugin, { umbrellaProductPlugin } from "./support/product-plugin/index.ts"
 
   export async function bundleSmoke(root: string, state: string): Promise<{ code: number | null; stdout: string }> {
+    await mkdir(state, { mode: 0o700 })
     const fixture = path.join(agentDir, "test/support/product-plugin/index.ts")
     for (const [name, exported] of [[umbrellaProductPlugin.name, "umbrellaProductPlugin"], [productPlugin.name, "default"]]) {
       const directory = path.join(root, "node_modules", name)
@@ -44,7 +45,7 @@ module node {
     await writeFile(entry, bundleEntrySource({ plugins: [umbrellaProductPlugin.name], productPlugin: productPlugin.name, cli: path.join(agentDir, "src/cli.vibe") }))
     const child = spawn(process.execPath,
       ["--no-warnings", "--conditions", "eliza-source", "--import", "vibelang/register", entry, "smoke", "--state", state],
-      { cwd: agentDir, env: { ...process.env, VIBELANG_CACHE_DIR: path.join(agentDir, ".cache", "vibelang") }, stdio: ["ignore", "pipe", "inherit"], timeout: 150_000 })
+      { cwd: agentDir, env: { ...process.env, TMPDIR: state, HOME: state, VIBELANG_CACHE_DIR: path.join(agentDir, ".cache", "vibelang") }, stdio: ["ignore", "pipe", "inherit"], timeout: 150_000 })
     let stdout = ""
     child.stdout.setEncoding("utf8").on("data", (data: string) => { stdout += data })
     const [code] = await once(child, "close") as [number | null]
@@ -77,7 +78,7 @@ it.effect('A product plugin that fails init fails the load smoke (spec/agent/plu
 it.effect('The bundle entry runs the smoke command over the plugin packages and prints one JSON line of the registry (spec/agent/plugins/bundle.md, "A bundle is built only when every listed plugin and the product plugin ship as packages and the load smoke loaded them")', effect () => {
   const root = try scratch("smoke-entry")
   const state = try scratch("smoke-cli")
-  const ran = try host("smoke command", () => bundleSmoke(root.path, state.path))
+  const ran = try host("smoke command", () => bundleSmoke(root.path, state.file("界".repeat(38))))
   const lines = ran.stdout.split("\n").filter((line) => line !== "")
   const report = try Effect.try(() => JSON.parse(lines[0] ?? "") as SmokeLine)
   try Effect.try(() => {

@@ -100,6 +100,7 @@ export effect function openTelegramAgent(account: TelegramAccount, publish: (eve
           const sent = account.send(effect.chat, effect.text, `telegram-proposal:${effect.id}`, 0, (message) => { observed.message = message }) catch () => ({ outcome: "unknown" as const })
           if (sent.outcome === "delivered") fileReceipt("telegram__agent", effect.tag, acted)
           if (observed.message !== undefined) try Ref.set(lastReceipt, { proposal: effect.id, message: observed.message })
+          // spec/telegram/outside.md, "Story: Do something outside, once"
           const answer = agent.send({ type: "answered", id: effect.id, ok: sent.outcome === "delivered", known: sent.outcome !== "unknown" }, From.network) catch () => undefined
           if (answer !== undefined) last = try carry(answer)
           break
@@ -113,6 +114,7 @@ export effect function openTelegramAgent(account: TelegramAccount, publish: (eve
             ? { tag: "ExactSendReceipt" as const, message: recorded.message }
             : { tag: "NoExactSendReceipt" as const }
           fileReceipt("telegram__agent", effect.tag, acted)
+          // spec/telegram/outside.md, "Story: Read from outside"
           const answer = agent.send({ type: "readBackAnswered", ticket: effect.ticket, evidence }, From.network) catch () => undefined
           if (answer !== undefined) last = try carry(answer)
           break
@@ -131,6 +133,7 @@ export effect function openTelegramAgent(account: TelegramAccount, publish: (eve
   }
 
   effect function decide(event: { readonly type: "approve"; readonly id: number; readonly revision: number } | { readonly type: "decline"; readonly id: number }): Decision!ProposalRefused {
+    // spec/telegram/outside.md, "Story: Confirm what was shown"
     const acted = (agent.send(event, From.owner) catch effect () => {
       throw new ProposalRefused({ status: 409, code: "TELEGRAM_PROPOSAL_STALE", message: "That Telegram send is no longer waiting for approval." })
     })

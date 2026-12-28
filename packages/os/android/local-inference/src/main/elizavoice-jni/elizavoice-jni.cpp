@@ -201,14 +201,10 @@ constexpr size_t kSpeakerEmbeddingDim = 256;
 constexpr size_t kDiarizWindow = 80000;  // pyannote 5 s window @ 16 kHz
 constexpr size_t kDiarizLabelCap = 2048;
 
-// --- Native turn-segmentation state machine (ports VadDetector core) ------
+// --- Native turn-segmentation state machine ------------------------------
 //
 // Phases mirror vad.ts: idle → speaking → paused → (end) → idle. Thresholds
-// are the LiveDiarizationSession defaults (onset 0.5, pause hangover 120 ms,
-// end hangover 500 ms, min speech 250 ms). The adaptive-hangover (V4) and
-// fast-endpoint (V1) refinements are intentionally NOT ported — this native
-// loop only needs robust turn boundaries; the JS layer no longer runs the
-// per-window detector when the native pipeline owns segmentation.
+// are onset 0.5, pause hangover 120 ms, end hangover 500 ms, min speech 250 ms.
 struct VadSegmenter {
     float onsetThreshold = 0.5f;
     float offsetThreshold = 0.35f;     // onset - 0.15
@@ -523,16 +519,15 @@ int bionic_int_env_or_default(const char* name, int fallback) {
 //
 // KV-quant stays OFF by default. The shipped Eliza-1 tiers are Gemma 4, whose
 // KV is already minimal by construction (MQA + windowed-SWA + shared-KV, dual
-// head dims 512 global / 256 SWA) and runs on stock f16/q8_0 KV. The legacy
+// head dims 512 global / 256 SWA) and runs on stock f16/q8_0 KV. The
 // QJL1_256 / fused QJL-TBQ kernels are head_dim=128 and dimensionally
 // inapplicable to Gemma, so cache_type_k=qjl1_256/cache_type_v=tbq3_0 is not a
 // shipping path; F16 KV is correct. ELIZA_BIONIC_KV_QUANT=1 is left as an
 // explicit lab override for head_dim=128 test bundles only.
 //
-// MTP is enabled only when the caller supplies a Gemma separate-drafter GGUF.
-// Omitting cfg.mtp_drafter_path would select the retired same-file NextN path,
-// so shipped Gemma bundles without a staged drafter run plain decode even if
-// ELIZA_BIONIC_MTP is set in the app process.
+// MTP is enabled only when the caller supplies a Gemma separate-drafter GGUF;
+// bundles without a staged drafter run plain decode even if ELIZA_BIONIC_MTP
+// is set in the app process.
 //
 // The two static names below outlive the cfg they're attached to (cfg is a
 // stack struct consumed synchronously by eliza_inference_llm_stream_open).
@@ -570,7 +565,7 @@ void arm_bionic_text_cfg(eliza_llm_stream_config_t& cfg,
 
 #endif  // ELIZA_VOICE_JNI_FULL
 
-// ── ABI / capability probes (Phase 3a, retained) ─────────────────────────
+// ── ABI / capability probes ──────────────────────────────────────────────
 
 jstring nativeVoiceAbiVersion(JNIEnv* env, jclass) {
     const char* abi = eliza_inference_abi_version();
@@ -1186,7 +1181,7 @@ jstring nativeWakewordSelfTest(JNIEnv* env, jclass,
     return to_jstring(env, j);
 }
 
-// ── VAD self-test (Phase 3a, retained for the existing harness) ──────────
+// ── VAD self-test ────────────────────────────────────────────────────────
 
 jstring nativeVadSelfTest(JNIEnv* env, jclass,
                                                        jstring jBundleDir) {
@@ -1364,9 +1359,9 @@ static jfloatArray embed_utf8(JNIEnv* env, jlong handle, jbyteArray input, jint 
     char* error = nullptr;
     int rc;
     if (with_options) {
-        // This additive entrypoint is absent in older externally supplied fused
-        // libraries. Never substitute legacy embedding: its token semantics
-        // differ and it cannot uphold complete-input admission.
+        // Probe eliza_inference_embed_with_options at runtime. Never substitute
+        // eliza_inference_embed: its token semantics differ and it cannot
+        // uphold complete-input admission.
         using EmbedWithOptions = int (*)(EliInferenceContext*, const char*, size_t,
             int, int, float*, size_t, int*, char**);
         auto embed = reinterpret_cast<EmbedWithOptions>(
@@ -2306,6 +2301,8 @@ using PiiLoadFn = int (*)(EliInferenceContext *, const char *, const char *, int
 using PiiUnloadFn = void (*)(EliInferenceContext *);
 using PiiScanFn = int (*)(EliInferenceContext *, const char *, size_t, const ElizaPiiScanConfigAbi *, ElizaPiiScanResultAbi *, char **);
 using PiiFreeScanResultFn = void (*)(ElizaPiiScanResultAbi *);
+using PiiScanBatchFn = int (*)(EliInferenceContext *, const char * const *, const size_t *, size_t, const ElizaPiiScanConfigAbi *, ElizaPiiScanResultAbi **, char **);
+using PiiFreeScanResultsFn = void (*)(ElizaPiiScanResultAbi *, size_t);
 
 void append_json_escaped(std::string& out, const char* raw) {
     out.push_back('"');
@@ -2444,6 +2441,130 @@ jstring nativePiiScanUtf8(
     return utf8_to_jstring(env, json.data(), json.size());
 }
 
+void append_scan_result_json(std::string& json, const ElizaPiiScanResultAbi& res, bool includeOk) {
+    json += includeOk ? "{\"ok\":true,\"routed\":" : "{\"routed\":";
+    json += res.routed_to_detector ? "true" : "false";
+    if (res.route_scores && res.n_route_scores > 0) {
+        json += ",\"routeScores\":[";
+        for (size_t i = 0; i < res.n_route_scores; ++i) {
+            if (i > 0) json.push_back(',');
+            char num[32];
+            const float score = std::isfinite(res.route_scores[i]) ? res.route_scores[i] : 0.0f;
+            std::snprintf(num, sizeof(num), "%.6f", score);
+            json += num;
+        }
+        json.push_back(']');
+    }
+    json += ",\"spans\":[";
+    for (size_t i = 0; i < res.n_spans; ++i) {
+        if (i > 0) json.push_back(',');
+        const auto& s = res.spans[i];
+        json += "{\"kind\":";
+        append_json_escaped(json, s.label);
+        json += ",\"value\":";
+        append_json_escaped(json, s.text);
+        json += ",\"startByte\":" + std::to_string(s.start_byte);
+        json += ",\"endByte\":" + std::to_string(s.end_byte);
+        char scoreBuf[32];
+        const float spanScore = std::isfinite(s.score) ? s.score : 0.0f;
+        std::snprintf(scoreBuf, sizeof(scoreBuf), "%.6f", spanScore);
+        json += ",\"score\":";
+        json += scoreBuf;
+        json.push_back('}');
+    }
+    json += "]}";
+}
+
+jstring nativePiiScanBatchUtf8(
+    JNIEnv* env,
+    jclass,
+    jlong handle,
+    jobjectArray jUtf8Texts,
+    jfloat routeThreshold,
+    jfloat nerThreshold,
+    jboolean recallFirst) {
+    auto batchFn = reinterpret_cast<PiiScanBatchFn>(dlsym(RTLD_DEFAULT, "eliza_inference_pii_scan_batch"));
+    auto freeBatchFn = reinterpret_cast<PiiFreeScanResultsFn>(dlsym(RTLD_DEFAULT, "eliza_inference_pii_free_scan_results"));
+    auto scanFn = reinterpret_cast<PiiScanFn>(dlsym(RTLD_DEFAULT, "eliza_inference_pii_scan"));
+    auto freeFn = reinterpret_cast<PiiFreeScanResultFn>(dlsym(RTLD_DEFAULT, "eliza_inference_pii_free_scan_result"));
+    if ((!batchFn || !freeBatchFn) && (!scanFn || !freeFn)) {
+        return nullptr;
+    }
+    auto* ctx = reinterpret_cast<EliInferenceContext*>(handle);
+    if (!ctx) {
+        throw_runtime(env, "pii_scan_batch: null context", nullptr);
+        return nullptr;
+    }
+    if (!jUtf8Texts) {
+        return utf8_to_jstring(env, "{\"ok\":true,\"results\":[]}", 24);
+    }
+    const jsize count = env->GetArrayLength(jUtf8Texts);
+    if (count == 0) {
+        return utf8_to_jstring(env, "{\"ok\":true,\"results\":[]}", 24);
+    }
+
+    std::vector<std::string> texts;
+    texts.reserve(static_cast<size_t>(count));
+    for (jsize idx = 0; idx < count; ++idx) {
+        auto jUtf8 = reinterpret_cast<jbyteArray>(env->GetObjectArrayElement(jUtf8Texts, idx));
+        std::string text;
+        const bool okRead = read_utf8(env, jUtf8, "pii_scan_batch", text);
+        if (jUtf8) env->DeleteLocalRef(jUtf8);
+        if (!okRead) return nullptr;
+        texts.push_back(std::move(text));
+    }
+
+    ElizaPiiScanConfigAbi cfg{};
+    cfg.route_threshold = static_cast<float>(routeThreshold);
+    cfg.route_window_tokens = 128;
+    cfg.route_window_overlap = 32;
+    cfg.bypass_non_latin = 1;
+    cfg.force_detect = cfg.route_threshold <= 0.0f ? 1 : 0;
+    cfg.detect.threshold = static_cast<float>(nerThreshold);
+    cfg.detect.recall_first = recallFirst ? 1 : 0;
+    cfg.detect.window_tokens = 480;
+    cfg.detect.window_overlap = 64;
+    cfg.detect.merge_fragments = 1;
+    cfg.detect.clean_spans = 1;
+
+    std::string json = "{\"ok\":true,\"results\":[";
+    if (batchFn && freeBatchFn) {
+        std::vector<const char*> ptrs(texts.size());
+        std::vector<size_t> lens(texts.size());
+        for (size_t i = 0; i < texts.size(); ++i) {
+            ptrs[i] = texts[i].data();
+            lens[i] = texts[i].size();
+        }
+        ElizaPiiScanResultAbi* results = nullptr;
+        char* err = nullptr;
+        const int rc = batchFn(ctx, ptrs.data(), lens.data(), texts.size(), &cfg, &results, &err);
+        if (rc < 0) {
+            throw_runtime(env, "pii_scan_batch", err);
+            return nullptr;
+        }
+        for (size_t i = 0; i < texts.size(); ++i) {
+            if (i > 0) json.push_back(',');
+            append_scan_result_json(json, results[i], false);
+        }
+        freeBatchFn(results, texts.size());
+    } else {
+        for (size_t i = 0; i < texts.size(); ++i) {
+            if (i > 0) json.push_back(',');
+            ElizaPiiScanResultAbi res{};
+            char* err = nullptr;
+            const int rc = scanFn(ctx, texts[i].data(), texts[i].size(), &cfg, &res, &err);
+            if (rc < 0) {
+                throw_runtime(env, "pii_scan_batch", err);
+                return nullptr;
+            }
+            append_scan_result_json(json, res, false);
+            freeFn(&res);
+        }
+    }
+    json += "]}";
+    return utf8_to_jstring(env, json.data(), json.size());
+}
+
 #endif  // ELIZA_VOICE_JNI_FULL
 
 // ── Registration ─────────────────────────────────────────────────────────
@@ -2543,6 +2664,7 @@ const JNINativeMethod kHostMethods[] = {
     ELIZA_NATIVE(nativePiiLoad, "(JLjava/lang/String;Ljava/lang/String;I)I"),
     ELIZA_NATIVE(nativePiiUnload, "(J)V"),
     ELIZA_NATIVE(nativePiiScanUtf8, "(J[BFFZ)Ljava/lang/String;"),
+    ELIZA_NATIVE(nativePiiScanBatchUtf8, "(J[[BFFZ)Ljava/lang/String;"),
 };
 #endif  // ELIZA_VOICE_JNI_FULL
 

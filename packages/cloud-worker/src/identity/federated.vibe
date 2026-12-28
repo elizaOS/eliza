@@ -17,7 +17,7 @@ import { admitCheck } from "../shared/rate-limit.vibe"
 import { newId, sameText, secretText, tokenDigest } from "../shared/sealing.vibe"
 import { loadRow, stepRow, type Columns, type MachineRows } from "../store/rows.vibe"
 import { Store, toText, type Row, type Tx } from "../store/connection.vibe"
-import { domainOfEmail, landAccount, type Identity } from "./accounts.vibe"
+import { landAccount, provenGoogleEmail, type Identity } from "./accounts.vibe"
 import { clientAddress } from "./code-challenges.vibe"
 import { afterFirstFactor } from "./second-factor.vibe"
 
@@ -381,6 +381,7 @@ export effect function spendNativeBackupChallenge(tx: Tx, attempt: NativeBackupA
     nonceMatches: sameText(tokenDigest(attempt.nonce), toText(row.nonce_digest) ?? "")
   }
   const presenter: NativeBackupPresenter = { binding: attempt.binding, deviceCurrent: true, confirmed: true }
+  // spec/cloud/identity/federatedSignIn.md, "Story: Confirm a shared password backup with the device’s Google account"
   if (nativeBackupVerdict(before.native, before.now, proof, presenter) !== "NativeAccepted") return false
   const next = try step(tx, attempt.challengeId, { type: "presentNativeBackup", proof, presenter }, now)
   return next.state.native.tag === "ChallengeUsed" && next.state.native.usedAs === "GoogleProofYield"
@@ -471,9 +472,8 @@ export effect function googleLinkProof(input: { readonly userId: string; readonl
     const verified = try verifyNativeGoogle(tx, { challengeId: input.challengeId, idToken: input.idToken, presenter: { kind: "link", userId: input.userId, codeVerifier: input.codeVerifier } })
     fileSpent((try spendNativeGoogle(tx, verified, "SessionStarts")).step)
     const domain = (try Deployment).settings.billing?.lifetimeProEmailDomain
-    const email = verified.verifiedEmail
-    const outsideAuthority = domain !== undefined && domainOfEmail(email) === domain && verified.hostedDomain !== domain
-    return { subject: verified.identity.subject, provenEmail: outsideAuthority ? undefined : email }
+    const offer = domain === undefined ? undefined : { emailDomain: domain, googleHostedDomain: verified.hostedDomain }
+    return { subject: verified.identity.subject, provenEmail: provenGoogleEmail(verified.verifiedEmail, offer) }
   })
 }
 

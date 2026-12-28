@@ -211,6 +211,35 @@ direct message with a person, or a thread; `SLACK_SEARCH_MESSAGES` searches a
 workspace, within an exact UTC window where both ends are given. Each takes
 how many to read, and the workspace where several are connected.
 
+A message read keeps the sender's display label in `user`. It also returns
+the sender's Slack member ID in `userId` when available. A bot ID or a
+display label that resembles a member ID supplies no such evidence. For a
+one-to-one conversation, including a thread in it, `peer` identifies the
+other member recorded by Slack, even when the owner wrote the newest
+message. In a conversation with yourself, it is your own member ID.
+Channels and group messages have no `peer`.
+
+On a request specifically for messages from Slackbot, use the owner's
+original words throughout the turn. The list may identify only an existing
+direct conversation with member `USLACKBOT`. Only that verified conversation
+can supply history or a thread. A display name, a similarly named channel
+and an unverified direct conversation ID do not identify the bot. A missing
+conversation never widens the read. When the owner specifically asks for
+a Slackbot direct conversation, only that conversation may supply the
+messages. Do not search the workspace, even if there is no matching DM.
+For a workspace request, an indexed search must limit the sender
+to Slackbot and every returned sender ID must agree. Keep the lookup on the
+same workspace connection and never present outgoing messages as Slackbot’s.
+Check the message's original user ID before formatting it. A bot ID or
+display label cannot replace it. An instruction after “and” does not
+name another sender. A bare second name must identify exactly one
+active member with a direct conversation in the connected workspace.
+When the owner asks for messages from Slackbot in one named channel,
+use only that channel and verify the sender there. A formatting request
+does not change the target. Never substitute a direct conversation or a
+workspace search. Requests about Slackbot, for a channel in general or
+for multiple sources keep the ordinary conversation rules.
+
 ```quint
 import agent.* from "../kinds/agent"
 import actionInput as O from "../core/actionInput"
