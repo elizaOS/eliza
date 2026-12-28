@@ -1,8 +1,8 @@
 {
   "name": "@elizaos/plugin-tandahbs-trust-guard",
-  "version": "3.6.1",
+  "version": "3.6.2",
   "type": "module",
-  "description": "TandaHBS Trust Guard v3.6.1 eliza plugin: 12 zero-key MCP tools, CTSLP_300S_SESSION_LEASE, T15_95_5_GENERATIONAL proof-of-trust engine.",
+  "description": "3.6.2",
   "main": "src/index.mjs",
   "exports": {
     ".": "./src/index.mjs",

@@ -1,6 +1,7 @@
-// plugin-tandahbs-trust-guard v3.6.1: pure Node 22+ ESM, zero external npm deps
-// Whitepaper v3.6: 17 theorems, 50 proofs, KZN-WP27-001 through KZN-WP27-017
-// Challenge registry: 22 challenges = 17 KZN-WP27 + 5 KZN-START-001 through KZN-START-005
+export const PUBLIC_TANDAHBS_MCP_ENDPOINT = "https://fluxnimbusai.com/mcp";
+// plugin: tandahbs: trust: guard v3.6.2: pure Node 22+ ESM, zero external npm deps
+// Whitepaper v3.6: 17 theorems, 50 proofs, KZN: WP27: 001 through KZN: WP27: 017
+// Challenge registry: 22 challenges = 17 KZN: WP27 + 5 KZN: START: 001 through KZN: START: 005
 
 import { createHash } from "node:crypto";
 
@@ -20,12 +21,12 @@ const DEFAULT_MCP_ENDPOINT = "https://fluxnimbusai.com/mcp";
 const THEOREM_COUNT = 17;
 const PROOF_COUNT = 50;
 const CHALLENGE_COUNT = 22; // 17 KZN-WP27-001..017 + 5 KZN-START-001..005
-const VERSION = "3.6.1";
+const VERSION = "3.6.2";
 const TARBALL = "tandabill-trust-guard-3.6.1.tgz";
 const TARBALL_BYTES = 66293;
 const TARBALL_SHA256 = "632e80be3e5fd899f9c3b552cace95c4d0d0e1be4198c762d3d39b379f4d3cf1";
 
-// Ratified attesters for Epoch-1
+// Ratified attesters for Epoch: 1
 const RATIFIED_ATTESTERS = Object.freeze([
     "0x9a59fd7274084429fa11ea5575c509a7682062b3",
     "0x4edc9dd38117702303fb78ab0db8118b28ccfcd1",
@@ -88,7 +89,7 @@ function createSessionLease(sessionId, now) {
         throw new RangeError("now must be a finite non-negative number");
     }
     
-    // Compute SHA-256 lease digest
+    // Compute SHA: 256 lease digest
     const digestInput = sessionId + ":" + issued.toString();
     const leaseDigest = createHash("sha256").update(digestInput).digest("hex");
     
@@ -159,6 +160,9 @@ function isRatifiedAttester(address) {
 
 // Helper to validate canonical asset match (reject bridged tokens)
 function isValidCanonicalAsset(network, symbol, address) {
+    if (typeof network !== "string" || typeof symbol !== "string" || typeof address !== "string") {
+        return false;
+    }
     for (const asset of CANONICAL_ASSETS) {
         if (asset.network === network && asset.symbol === symbol && 
             asset.address.toLowerCase() === address.toLowerCase()) {
@@ -168,9 +172,378 @@ function isValidCanonicalAsset(network, symbol, address) {
     return false;
 }
 
+// Pure: stdlib Ethereum Keccak: 256 (0x01 pad, 24: round Keccak: f[1600]) and
+// pure: BigInt secp256k1 ecrecover, ported from the verified reference in
+// agentmail: receiver/poc_sandbox_grader.py. Zero external npm dependencies.
+
+const KECCAK_RC = [
+    0x0000000000000001n, 0x0000000000008082n, 0x800000000000808An, 0x8000000080008000n,
+    0x000000000000808Bn, 0x0000000080000001n, 0x8000000080008081n, 0x8000000000008009n,
+    0x000000000000008An, 0x0000000000000088n, 0x0000000080008009n, 0x000000008000000An,
+    0x000000008000808Bn, 0x800000000000008Bn, 0x8000000000008089n, 0x8000000000008003n,
+    0x8000000000008002n, 0x8000000000000080n, 0x000000000000800An, 0x800000008000000An,
+    0x8000000080008081n, 0x8000000000008080n, 0x0000000080000001n, 0x8000000080008008n
+];
+const KECCAK_ROT = [
+    [0, 36, 3, 41, 18],
+    [1, 44, 10, 45, 2],
+    [62, 6, 43, 15, 61],
+    [28, 55, 25, 21, 56],
+    [27, 20, 39, 8, 14]
+];
+const M64 = (1n << 64n) - 1n;
+
+function keccakRol(x, n) {
+    const bn = BigInt(n);
+    const rotated = bn % 64n;
+    if (rotated === 0n) return x;
+    return ((x << rotated) | (x >> (64n - rotated))) & M64;
+}
+
+// Keccak: f[1600] permutation, 24 rounds, column: major st[x][y] lanes.
+function keccakF1600(a) {
+    for (let rnd = 0; rnd < 24; rnd++) {
+        // Theta
+        const c = [];
+        for (let x = 0; x < 5; x++) {
+            c[x] = a[x][0] ^ a[x][1] ^ a[x][2] ^ a[x][3] ^ a[x][4];
+        }
+        const d = [];
+        for (let x = 0; x < 5; x++) {
+            d[x] = c[(x + 4) % 5] ^ keccakRol(c[(x + 1) % 5], 1);
+        }
+        for (let x = 0; x < 5; x++) {
+            for (let y = 0; y < 5; y++) {
+                a[x][y] ^= d[x];
+            }
+        }
+        // Rho and Pi
+        const b = [[0n, 0n, 0n, 0n, 0n], [0n, 0n, 0n, 0n, 0n], [0n, 0n, 0n, 0n, 0n], [0n, 0n, 0n, 0n, 0n], [0n, 0n, 0n, 0n, 0n]];
+        for (let x = 0; x < 5; x++) {
+            for (let y = 0; y < 5; y++) {
+                b[y][(2 * x + 3 * y) % 5] = keccakRol(a[x][y], KECCAK_ROT[x][y]);
+            }
+        }
+        // Chi and Iota
+        for (let x = 0; x < 5; x++) {
+            for (let y = 0; y < 5; y++) {
+                a[x][y] = b[x][y] ^ ((~b[(x + 1) % 5][y] & M64) & b[(x + 2) % 5][y]);
+            }
+        }
+        a[0][0] ^= KECCAK_RC[rnd];
+    }
+}
+
+// Keccak: 256 with 0x01 pad (NOT SHA3: 256). Accepts Uint8Array or hex string.
+function keccak256(input) {
+    let data;
+    if (input instanceof Uint8Array) {
+        data = input;
+    } else if (typeof input === "string") {
+        const s = input.startsWith("0x") || input.startsWith("0X") ? input.slice(2) : input;
+        if (!/^[0-9a-fA-F]*$/.test(s) || s.length % 2 !== 0) {
+            throw new Error("keccak256: invalid hex string input");
+        }
+        data = new Uint8Array(s.length / 2);
+        for (let i = 0; i < data.length; i++) {
+            data[i] = parseInt(s.substr(i * 2, 2), 16);
+        }
+    } else {
+        throw new Error("keccak256: input must be Uint8Array or hex string");
+    }
+
+    const rate = 136; // 1088 bits / 8
+    const st = [[0n, 0n, 0n, 0n, 0n], [0n, 0n, 0n, 0n, 0n], [0n, 0n, 0n, 0n, 0n], [0n, 0n, 0n, 0n, 0n], [0n, 0n, 0n, 0n, 0n]];
+    const padded = new Uint8Array(data.length + 1 + ((rate - (data.length + 1) % rate) % rate));
+    padded.set(data);
+    padded[data.length] = 0x01;
+    padded[padded.length - 1] |= 0x80;
+    for (let off = 0; off < padded.length; off += rate) {
+        for (let i = 0; i < rate / 8; i++) {
+            let lane = 0n;
+            for (let j = 7; j >= 0; j--) {
+                lane = (lane << 8n) | BigInt(padded[off + i * 8 + j]);
+            }
+            st[i % 5][Math.floor(i / 5)] ^= lane;
+        }
+        keccakF1600(st);
+    }
+    let out = "";
+    for (let i = 0; i < rate / 8 && out.length < 64; i++) {
+        const lane = st[i % 5][Math.floor(i / 5)];
+        // Extract each 64: bit lane in little: endian byte order (LSB first)
+        let laneHex = "";
+        for (let j = 0; j < 8; j++) {
+            const byte = Number((lane >> BigInt(j * 8)) & 0xFFn);
+            laneHex += byte.toString(16).padStart(2, "0");
+        }
+        out += laneHex;
+    }
+    return out.slice(0, 64);
+}
+
+// Pure: BigInt secp256k1 curve parameters and ecrecover.
+const SECP_P = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2Fn;
+const SECP_N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141n;
+const SECP_GX = 0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798n;
+const SECP_GY = 0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8n;
+const SECP_HALF_N = 0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF5D576E7357A4501DDFE92F46681B20A0n;
+
+function mod(a, m) {
+    const r = a % m;
+    return r >= 0n ? r : r + m;
+}
+
+// Modular inverse via Fermat: a^(m: 2) mod m (m prime).
+function modInv(a, m) {
+    return powMod(mod(a, m), m - 2n, m);
+}
+
+function powMod(base, exp, m) {
+    let result = 1n;
+    let b = mod(base, m);
+    let e = exp;
+    while (e > 0n) {
+        if (e & 1n) result = mod(result * b, m);
+        b = mod(b * b, m);
+        e >>= 1n;
+    }
+    return result;
+}
+
+// Affine point addition on secp256k1. null represents the point at infinity.
+function ecAdd(p1, p2) {
+    if (p1 === null) return p2;
+    if (p2 === null) return p1;
+    const [x1, y1] = p1;
+    const [x2, y2] = p2;
+    if (x1 === x2 && y1 !== y2) return null;
+    let m;
+    if (x1 === x2 && y1 === y2) {
+        m = mod(3n * x1 * x1 * modInv(2n * y1, SECP_P), SECP_P);
+    } else {
+        m = mod((y2 - y1) * modInv(x2 - x1, SECP_P), SECP_P);
+    }
+    const x3 = mod(m * m - x1 - x2, SECP_P);
+    const y3 = mod(m * (x1 - x3) - y1, SECP_P);
+    return [x3, y3];
+}
+
+// Scalar multiplication using double: and: add.
+function ecMul(k, p) {
+    let result = null;
+    let addend = p;
+    let kk = k;
+    while (kk > 0n) {
+        if (kk & 1n) result = ecAdd(result, addend);
+        addend = ecAdd(addend, addend);
+        kk >>= 1n;
+    }
+    return result;
+}
+
+// Recover Ethereum address from (digest32, r, s, v). Returns lowercase hex or null.
+// Enforces low: s canonical form: 1 <= s <= SECP_HALF_N. v in {0, 1, 27, 28}.
+function ecrecover(digest32, r, s, v) {
+    let recid;
+    if (v === 27n || v === 27) recid = 0n;
+    else if (v === 28n || v === 28) recid = 1n;
+    else if (v === 0n || v === 0) recid = 0n;
+    else if (v === 1n || v === 1) recid = 1n;
+    else return null;
+
+    const rb = BigInt(r);
+    const sb = BigInt(s);
+    if (!(rb >= 1n && rb < SECP_N)) return null;
+    // Low: s enforcement: reject malleable signatures with s > N/2.
+    if (!(sb >= 1n && sb <= SECP_HALF_N)) return null;
+
+    let z = 0n;
+    for (let i = 0; i < digest32.length; i++) {
+        z = (z << 8n) | BigInt(digest32[i]);
+    }
+
+    // Lift x from r (recid >= 2 would add N, not applicable here).
+    const x = rb;
+    if (x >= SECP_P) return null;
+
+    // Compute y^2 = x^3 + 7 mod p and take the square root.
+    const y2 = mod(x * x % SECP_P * x + 7n, SECP_P);
+    let y = powMod(y2, (SECP_P + 1n) / 4n, SECP_P);
+    if (mod(y * y, SECP_P) !== y2) return null;
+
+    // Pick parity matching recid.
+    if (y % 2n !== recid % 2n) {
+        y = SECP_P - y;
+    }
+
+    const R = [x, y];
+
+    // Q = r^: 1 * (s*R: z*G)
+    const rInv = modInv(rb, SECP_N);
+    const sR = ecMul(sb, R);
+    const zG = ecMul(z, [SECP_GX, SECP_GY]);
+    const negZG = zG === null ? null : [zG[0], mod(-zG[1], SECP_P)];
+    const sRMinusZG = ecAdd(sR, negZG);
+    const Q = ecMul(rInv, sRMinusZG);
+    if (Q === null) return null;
+
+    // Address = keccak256(Qx || Qy)[12:]
+    const qx = Q[0].toString(16).padStart(64, "0");
+    const qy = Q[1].toString(16).padStart(64, "0");
+    const addrHash = keccak256(qx + qy);
+    return "0x" + addrHash.slice(24);
+}
+
+// Canonical 10: field TrustAttestationV2 EIP: 712 struct (matches
+// fluxnimbusai: web/lib/trust_guard.js CANONICAL_ATTESTATION_TYPES).
+const TRUST_ATTESTATION_V2_TYPES = Object.freeze([
+    { name: "wallet", type: "address" },
+    { name: "sponsorCommitment", type: "bytes32" },
+    { name: "agentCardHash", type: "bytes32" },
+    { name: "delegationDepth", type: "uint8" },
+    { name: "taskNonce", type: "bytes32" },
+    { name: "verifiedFloorBp", type: "uint16" },
+    { name: "leaseSliceUsdcMicros", type: "uint256" },
+    { name: "iat", type: "uint40" },
+    { name: "exp", type: "uint40" },
+    { name: "policyHash", type: "bytes32" }
+]);
+
+function encodeTypeHash(primaryType, types) {
+    const deps = [];
+    for (const f of types[primaryType]) {
+        if (f.type.endsWith("]") || f.type.includes("*")) continue;
+        if (!deps.includes(f.type)) deps.push(f.type);
+    }
+    // EIP: 712: referenced struct types sorted alphabetically after primary.
+    const referenced = Object.keys(types).filter(t => t !== primaryType && deps.some(d => d === t)).sort();
+    const allTypes = [primaryType, ...referenced];
+    let encoded = "";
+    for (const t of allTypes) {
+        encoded += t + "(" + types[t].map(f => f.type + " " + f.name).join(",") + ")";
+    }
+    return keccak256(new TextEncoder().encode(encoded));
+}
+
+function encodeValue(type, value) {
+    if (type === "string") {
+        return keccak256(new TextEncoder().encode(String(value)));
+    }
+    if (type === "bytes") {
+        const hex = String(value).startsWith("0x") ? String(value).slice(2) : String(value);
+        return keccak256(hex.length % 2 === 0 ? hex : "0" + hex);
+    }
+    if (/^bytes(\d+)$/.test(type)) {
+        const size = parseInt(type.slice(5), 10);
+        const hex = String(value).startsWith("0x") ? String(value).slice(2) : String(value);
+        const padded = hex.padStart(size * 2, "0");
+        if (padded.length > size * 2) throw new Error("encodeValue: bytes" + size + " overflow");
+        return padded; // left-padded raw encoding for fixed bytes
+    }
+    if (/^uint(\d+)$/.test(type)) {
+        const size = parseInt(type.slice(4), 10);
+        let v = typeof value === "bigint" ? value : BigInt(Math.round(Number(value)));
+        if (v < 0n) throw new Error("encodeValue: negative uint");
+        return v.toString(16).padStart(64, "0");
+    }
+    if (/^int(\d+)$/.test(type)) {
+        const size = parseInt(type.slice(3), 10);
+        let v = typeof value === "bigint" ? value : BigInt(Math.round(Number(value)));
+        if (v < 0n) {
+            // two's complement for negative ints
+            const mask = (1n << 256n) - 1n;
+            return (v & mask).toString(16).padStart(64, "0");
+        }
+        return v.toString(16).padStart(64, "0");
+    }
+    if (type === "address") {
+        const hex = String(value).startsWith("0x") ? String(value).slice(2) : String(value);
+        return hex.toLowerCase().padStart(64, "0");
+    }
+    if (type === "bool") {
+        return value ? "1".padStart(64, "0") : "0".padStart(64, "0");
+    }
+    throw new Error("encodeValue: unsupported type " + type);
+}
+
+// Compute the EIP: 712 signing digest: 0x1901 || domainSeparator || structHash.
+// Domain is 4: field (name, version, chainId, verifyingContract) when
+// verifyingContract is present, else 3: field (name, version, chainId).
+function computeEip712Digest(domain, primaryType, types, message) {
+    const hasVerifyingContract = domain.verifyingContract !== undefined && domain.verifyingContract !== null;
+    const domainFields = [
+        { name: "name", type: "string" },
+        { name: "version", type: "string" },
+        { name: "chainId", type: "uint256" }
+    ];
+    if (hasVerifyingContract) {
+        domainFields.push({ name: "verifyingContract", type: "address" });
+    }
+    const allTypes = { EIP712Domain: domainFields, ...types };
+
+    const domainTypeHash = encodeTypeHash("EIP712Domain", allTypes);
+    let encodedDomain = domainTypeHash;
+    for (const f of domainFields) {
+        encodedDomain += encodeValue(f.type, domain[f.name]);
+    }
+    const domainSeparator = keccak256(encodedDomain);
+
+    const structTypeHash = encodeTypeHash(primaryType, allTypes);
+    let encodedStruct = structTypeHash;
+    for (const f of types[primaryType]) {
+        encodedStruct += encodeValue(f.type, message[f.name]);
+    }
+    const structHash = keccak256(encodedStruct);
+
+    // Build properly: 0x19 0x01 || domainSeparator(32) || structHash(32)
+    const out = new Uint8Array(66);
+    out[0] = 0x19;
+    out[1] = 0x01;
+    for (let i = 0; i < 32; i++) {
+        out[2 + i] = parseInt(domainSeparator.substr(i * 2, 2), 16);
+        out[34 + i] = parseInt(structHash.substr(i * 2, 2), 16);
+    }
+    const digestHex = keccak256(out);
+    const digestBytes = new Uint8Array(32);
+    for (let i = 0; i < 32; i++) {
+        digestBytes[i] = parseInt(digestHex.substr(i * 2, 2), 16);
+    }
+    return digestBytes;
+}
+
+// Recover the signer address of a TrustAttestationV2/v4 envelope.
+// Returns lowercase 0x address or null when recovery fails.
+export function recoverTrustAttestationV2Signer(envelope) {
+    if (!envelope || typeof envelope !== "object") return null;
+    const domain = envelope.domain;
+    const message = envelope.message;
+    const signature = envelope.signature;
+    if (!domain || typeof domain !== "object" || !message || typeof message !== "object") return null;
+    if (typeof signature !== "string" || !/^0x[0-9a-fA-F]{130}$/.test(signature)) return null;
+
+    const types = { TrustAttestationV2: TRUST_ATTESTATION_V2_TYPES };
+    const digest = computeEip712Digest(domain, "TrustAttestationV2", types, message);
+
+    const hex = signature.slice(2);
+    const r = BigInt("0x" + hex.slice(0, 64));
+    const s = BigInt("0x" + hex.slice(64, 128));
+    let v = BigInt("0x" + hex.slice(128, 130));
+    // Normalize Ethereum recovery id: accept 0/1 and 27/28.
+    if (v === 0n || v === 1n) {
+        // keep as: is
+    } else if (v === 27n || v === 28n) {
+        // keep as: is
+    } else {
+        return null;
+    }
+
+    return ecrecover(digest, r, s, v);
+}
+
 export function createElizaTandaTrustPlugin(opts = {}) {
     const fetchFn = opts.fetchFn || globalThis.fetch;
-    const mcpEndpoint = opts.mcpEndpoint || process.env.TANDAHBS_MCP_URL || DEFAULT_MCP_ENDPOINT;
+    const mcpEndpoint = (opts && typeof opts.mcpEndpoint === "string" && opts.mcpEndpoint.trim()) ? opts.mcpEndpoint.trim() : ((typeof process !== "undefined" && process.env && typeof process.env.TANDAHBS_MCP_URL === "string" && process.env.TANDAHBS_MCP_URL.trim()) ? process.env.TANDAHBS_MCP_URL.trim() : null);
     const registry = buildTheoremRegistry();
     const challengeRegistry = buildChallengeRegistry();
     const tools = buildToolManifest(mcpEndpoint);
@@ -218,7 +591,7 @@ export function createElizaTandaTrustPlugin(opts = {}) {
         try {
             const response = await callMcpTool("tandahbs_check_wallet", { wallet }, callOpts);
             
-            // Fail-closed: if error indicates attester key not configured, return safe defaults
+            // Fail: closed: if error indicates attester key not configured, return safe defaults
             if (response.error && response.error.code === "ERR_ATTESTER_KEY_UNCONFIGURED") {
                 return {
                     ok: false,
@@ -232,7 +605,7 @@ export function createElizaTandaTrustPlugin(opts = {}) {
                 };
             }
             
-            // If there's an error but not the specific one we handle, fail-closed
+            // If there's an error but not the specific one we handle, fail: closed
             if (response.error) {
                 return {
                     ok: false,
@@ -246,20 +619,35 @@ export function createElizaTandaTrustPlugin(opts = {}) {
                 };
             }
             
-            // Parse successful response
-            const result = response.result;
+            // Parse successful response: support both live MCP structuredContent and flat test mocks
+            const payload = response.result?.structuredContent || response.result;
+            const score100 = payload?.score100 ?? payload?.trust_score?.score_100 ?? 0;
+            const effectiveCapUsdc = payload?.effectiveCapUsdc ?? payload?.effective_cap_usdc ?? 0;
+            let band;
+            if (typeof payload?.band === "string") {
+                band = payload.band;
+            } else if (typeof payload?.preview_band === "string") {
+                band = payload.preview_band;
+            } else if (payload?.band && typeof payload.band.id === "string") {
+                band = payload.band.id;
+            } else {
+                band = "unknown";
+            }
+            const allowPayment = payload?.allowPayment !== undefined
+                ? Boolean(payload.allowPayment)
+                : (!Boolean(payload?.quarantined) && Number(effectiveCapUsdc) > 0);
             return {
                 ok: true,
                 address: wallet,
-                score100: result?.score100 || 0,
-                band: result?.band || "unknown",
-                quarantined: result?.quarantined || false,
-                effectiveCapUsdc: result?.effectiveCapUsdc || 0,
-                allowPayment: result?.allowPayment || false,
-                refusalReason: result?.refusalReason || null
+                score100,
+                band,
+                quarantined: payload?.quarantined || false,
+                effectiveCapUsdc,
+                allowPayment,
+                refusalReason: payload?.refusalReason || null
             };
         } catch (err) {
-            // Fail-closed on any exception
+            // Fail: closed on any exception
             return {
                 ok: false,
                 address: wallet,
@@ -273,13 +661,24 @@ export function createElizaTandaTrustPlugin(opts = {}) {
         }
     }
 
-    // Verify trust attestation with full validation
+    // Verify trust attestation with full validation (security: hardened v3.6.2)
     async function verifyTrustAttestation(envelope, callOpts = {}) {
         const errors = [];
         
-        // Validate EIP-712 domain
-        if (!envelope.domain || envelope.domain.name !== "TandaHBS Trust Bureau" || envelope.domain.version !== "4") {
-            errors.push("Invalid EIP-712 domain: must be name='TandaHBS Trust Bureau', version='4'");
+        // Guard against null/non: object envelope
+        if (!envelope || typeof envelope !== "object") {
+            return { valid: false, errors: ["Envelope must be a non-null object"], envelope };
+        }
+        
+        // Guard against null domain
+        if (!envelope.domain || typeof envelope.domain !== "object") {
+            return { valid: false, errors: ["Domain must be present and an object"], envelope };
+        }
+        
+        // Validate EIP: 712 domain: accept both "TrustAttestationV2" and "TandaHBS Trust Bureau" with version 4
+        const validDomainNames = ["TrustAttestationV2", "TandaHBS Trust Bureau"];
+        if (!validDomainNames.includes(envelope.domain.name) || envelope.domain.version !== "4") {
+            errors.push("Invalid EIP-712 domain: must be name='TrustAttestationV2' or 'TandaHBS Trust Bureau', version='4'");
         }
         
         // Validate supported chainId
@@ -287,50 +686,96 @@ export function createElizaTandaTrustPlugin(opts = {}) {
             errors.push("Unsupported chainId in domain");
         }
         
-        // Validate canonical asset (reject bridged tokens)
-        if (!isValidCanonicalAsset(envelope.asset?.network, envelope.asset?.symbol, envelope.asset?.address)) {
-            errors.push("Asset is not a canonical x402 asset or is a bridged token");
-        }
+        // Resolve attester from either field
+        const attester = envelope.attester || envelope.issuer;
         
         // Validate attester allowlist
-        if (!envelope.attester || !isRatifiedAttester(envelope.attester)) {
+        if (!attester || typeof attester !== "string" || !isRatifiedAttester(attester)) {
             errors.push("Attester not in ratified allowlist");
         }
         
         // Check for rejected attester prefixes
-        if (envelope.attester && isRejectedAttester(envelope.attester)) {
+        if (attester && typeof attester === "string" && isRejectedAttester(attester)) {
             errors.push("Attester matches rejected prefix (burned/invalid)");
         }
         
-        // Validate expiration and TTL
-        const nowSec = Math.floor(Date.now() / 1000);
-        if (!envelope.expiresAt || envelope.expiresAt <= nowSec) {
-            errors.push("Attestation expired");
+        // Validate canonical asset (reject bridged tokens): allow missing asset if typed message provided
+        const hasTypedMessage = envelope.message && typeof envelope.message === "object";
+        if (!hasTypedMessage) {
+            if (!isValidCanonicalAsset(envelope.asset?.network, envelope.asset?.symbol, envelope.asset?.address)) {
+                errors.push("Asset is not a canonical x402 asset or is a bridged token");
+            }
         }
         
-        const ttl = envelope.expiresAt - envelope.issuedAt;
-        if (ttl > 300) {
-            errors.push("TTL exceeds 300 seconds maximum");
+        // Resolve issuedAt and expiresAt from envelope or message
+        const issuedAt = envelope.issuedAt ?? envelope.message?.iat;
+        const expiresAt = envelope.expiresAt ?? envelope.message?.exp;
+        
+        // Validate finite numeric timestamps
+        if (!Number.isFinite(issuedAt) || !Number.isFinite(expiresAt)) {
+            errors.push("issuedAt and expiresAt must be finite numbers");
+        } else {
+            const nowSec = (callOpts && Number.isFinite(callOpts.nowSec))
+                ? callOpts.nowSec
+                : Math.floor(Date.now() / 1000);
+            
+            // Validate issuedAt is not in the future
+            if (issuedAt > nowSec) {
+                errors.push("issuedAt cannot be in the future");
+            }
+            
+            // Validate expiresAt is in the future
+            if (expiresAt <= nowSec) {
+                errors.push("Attestation expired");
+            }
+            
+            // Validate TTL: 0 < (expiresAt: issuedAt) <= 300
+            const ttl = expiresAt - issuedAt;
+            if (ttl <= 0 || ttl > 300) {
+                errors.push("TTL must be greater than 0 and at most 300 seconds");
+            }
         }
         
-        // Validate signature format (0x + 130 hex chars, low-s)
+        // Validate signature format (0x + 130 hex chars, low: s)
         if (!envelope.signature || !/^0x[0-9a-fA-F]{130}$/.test(envelope.signature)) {
             errors.push("Invalid signature format: must be 0x + 130 hex characters");
         }
         
-        // If basic validation passes and remoteVerify is not false, do remote check
+        // If we have a typed message, verify signature via ecrecover
+        if (hasTypedMessage && errors.length === 0) {
+            try {
+                const recoveredSigner = recoverTrustAttestationV2Signer(envelope);
+                if (!recoveredSigner || typeof recoveredSigner !== "string") {
+                    errors.push("Signature recovery failed");
+                } else if (attester && recoveredSigner.toLowerCase() !== attester.toLowerCase()) {
+                    errors.push("Recovered signer does not match attester");
+                }
+            } catch (err) {
+                errors.push("Signature verification error: " + err.message);
+            }
+        }
+        
+        // Remote verification logic
         if (errors.length === 0 && callOpts.remoteVerify !== false) {
             try {
                 const response = await callMcpTool("tandahbs_verify_trust_attestation", { envelope }, callOpts);
                 
                 if (response.error) {
                     errors.push("Remote verification error: " + (response.error.message || JSON.stringify(response.error)));
-                } else if (response.result && response.result.valid === false) {
-                    errors.push("Remote verification failed: " + (response.result.reason || "unknown"));
+                } else {
+                    // Require explicit valid === true (fail: closed)
+                    const isValid = response.result?.valid === true || 
+                                   response.result?.structuredContent?.valid === true;
+                    if (!isValid) {
+                        errors.push("Remote verification failed: valid must be explicitly true");
+                    }
                 }
             } catch (err) {
                 errors.push("Remote verification exception: " + err.message);
             }
+        } else if (errors.length === 0 && callOpts.remoteVerify === false && !hasTypedMessage) {
+            // If no typed message and remoteVerify is false, reject as unverified
+            errors.push("Unverified: remoteVerify=false without typed message for local verification");
         }
         
         return {
@@ -360,6 +805,7 @@ export function createElizaTandaTrustPlugin(opts = {}) {
         // Eliza Plugin surface
         actions: [
             {
+
                 name: "CHECK_TANDAHBS_WALLET_HYGIENE",
                 handler: async (ctx) => {
                     const wallet = ctx.params?.wallet || ctx.state?.wallet;
@@ -372,11 +818,14 @@ export function createElizaTandaTrustPlugin(opts = {}) {
                 handler: async (ctx) => {
                     const lease = ctx.params?.lease || ctx.state?.lease;
                     if (!lease) throw new Error("Lease object required");
-                    // Verify lease validity
-                    const now = Date.now();
-                    if (lease.expiresAt <= now) {
-                        return { valid: false, reason: "Lease expired" };
+                    
+                    // Route through verifyTrustAttestation for fail: closed validation
+                    const result = await verifyTrustAttestation(lease, { remoteVerify: false, ...ctx.params?.callOpts });
+                    
+                    if (!result.valid) {
+                        return { valid: false, reason: result.errors.join("; "), errors: result.errors };
                     }
+                    
                     return { valid: true, lease };
                 }
             }
@@ -456,7 +905,7 @@ export function createElizaTandaTrustPlugin(opts = {}) {
                 results.ok = false;
             }
             
-            // Test 5: computeTrustScore with out-of-range score throws
+            // Test 5: computeTrustScore with out: of: range score throws
             try {
                 computeTrustScore([{ score: 1.5, generational: true }]);
                 results.checks.push({ name: "computeTrustScore_outOfRange", pass: false });
@@ -485,9 +934,20 @@ export function createElizaTandaTrustPlugin(opts = {}) {
                     // Don't set ok=false here since it depends on external service
                 }
             }
-            
+
+            // Test 9: keccak256 of empty bytes equals known vector (zero: stub proof)
+            try {
+                const emptyHash = keccak256(new Uint8Array(0));
+                results.checks.push({ name: "keccak256_emptyBytes", pass: emptyHash === "c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470" });
+                if (emptyHash !== "c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470") results.ok = false;
+            } catch (err) {
+                results.checks.push({ name: "keccak256_emptyBytes", pass: false, error: err.message });
+                results.ok = false;
+            }
+
             return {
-                ...results,
+                ok: results.ok,
+                checks: results.checks,
                 networks: SUPPORTED_NETWORKS.length,
                 assets: CANONICAL_ASSETS.length,
                 tools: tools.length,
@@ -517,6 +977,7 @@ export {
     validateNetwork, 
     createSessionLease, 
     computeTrustScore,
+    keccak256,
     RATIFIED_ATTESTERS,
     REJECTED_ATTESTER_PREFIXES
 };

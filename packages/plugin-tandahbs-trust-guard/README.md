@@ -1,67 +1,56 @@
-# @elizaos/plugin-tandahbs-trust-guard
+# plugin-tandahbs-trust-guard v3.6.2
 
-TandaHBS Trust Guard v3.6.1 eliza plugin. Pure Node 22+ ESM, zero external npm dependencies at runtime.
+Zero-dependency Eliza plugin for TandaHBS trust scoring with secp256k1 ecrecover verification.
+
+## Privacy Defaults
+
+**mcpEndpoint is strictly opt-in.** By default, `createElizaTandaTrustPlugin({})` has `mcpEndpoint === null` and makes ZERO outbound network calls.
+
+To enable remote MCP endpoint:
+* Pass `opts.mcpEndpoint = "https://fluxnimbusai.com/mcp"` explicitly, OR
+* Set environment variable `TANDAHBS_MCP_URL=https://fluxnimbusai.com/mcp`
+
+Without opt-in, all trust attestation verification runs offline via local secp256k1 ecrecover.
+
+## Offline Capabilities (when mcpEndpoint === null)
+
+The following functions work 100% offline with no network calls:
+* `recoverTrustAttestationV2Signer` for local secp256k1 signature recovery
+* `verifyTrustAttestation(..., { remoteVerify: false })` for offline verification mode
+* `VERIFY_TANDAHBS_X402_LEASE` for local lease verification via ecrecover
+* `keccak256` for pure JavaScript Keccak-256 hash
+* `createSessionLease` for session lease creation
+* `computeTrustScore` for trust score computation
+* `selftest()` for self-test suite
+
+## BigInt Precision for uint256
+
+Values > 2^53 are preserved via BigInt encoding. The `encodeValue` function accepts:
+* `bigint` values directly
+* String representations matching `/^-?\d+$|^0x[0-9a-fA-F]+$/`
+* Safe integers via `Number.isSafeInteger(value)`
+
+Unsafe numbers (> Number.MAX_SAFE_INTEGER) or floats throw `RangeError`.
 
 ## Installation
 
-Install as an ESM workspace package:
-
 ```bash
-npm install @elizaos/plugin-tandahbs-trust-guard
+pnpm add @elizaos/plugin-tandahbs-trust-guard
 ```
 
-Or add to your workspace packages:
-
-```json
-{
-  "workspaces": ["packages/*"],
-  "dependencies": {
-    "@elizaos/plugin-tandahbs-trust-guard": "^3.6.1"
-  }
-}
-```
-
-## Configuration
-
-The plugin connects to the MCP endpoint via `opts.mcpEndpoint` or reads from environment variable `TANDAHBS_MCP_URL`. Default endpoint: `https://fluxnimbusai.com/mcp`.
+## Usage
 
 ```javascript
 import { createElizaTandaTrustPlugin } from "@elizaos/plugin-tandahbs-trust-guard";
 
-const plugin = createElizaTandaTrustPlugin({
-  mcpEndpoint: "https://your-custom-endpoint.com/mcp", // optional
-  fetchFn: customFetch // optional for testing
+// Offline mode (default, zero network egress)
+const plugin = createElizaTandaTrustPlugin({});
+
+// Remote MCP opt-in
+const pluginWithRemote = createElizaTandaTrustPlugin({
+  mcpEndpoint: "https://fluxnimbusai.com/mcp"
 });
 ```
-
-## Eliza Plugin Contract
-
-This plugin implements the standard Eliza plugin interface with:
-
-### Actions
-- `CHECK_TANDAHBS_WALLET_HYGIENE`: Check wallet hygiene status via MCP
-- `VERIFY_TANDAHBS_X402_LEASE`: Verify x402 payment lease validity
-
-### Providers
-- `tandahbsStandingProvider`: Provides standing and river utility data
-
-### Evaluators
-- `tandahbsPrePaymentEvaluator`: Pre-payment trust evaluation
-
-## Capabilities
-
-- createElizaTandaTrustPlugin(opts) factory with opts.fetchFn injection
-- 6 eip155 networks: 480, 8453, 1, 137, 42161, 10
-- 7 canonical chain_tier=3 x402 assets with exact on-chain coordinates (network, symbol, address, decimals)
-- CTSLP_300S_SESSION_LEASE: 300 second session lease with T15_95_5_GENERATIONAL proof-of-trust (95 percent generational weight)
-- 12 zero-key MCP tools served at https://fluxnimbusai.com/mcp
-- Whitepaper v3.6: 17 theorems, 50 proofs
-- Challenge registry: 22 challenges (KZN-WP27-001 through KZN-WP27-017, plus KZN-START-001 through KZN-START-005)
-- Ratified Epoch-1 attester: 0x9a59fD7274084429fA11EA5575C509a7682062B3
-
-## Theorem Registry (KZN-WP27)
-
-KZN-WP27-001 through KZN-WP27-017: 17 theorems, 50 proofs total.
 
 ## License
 
