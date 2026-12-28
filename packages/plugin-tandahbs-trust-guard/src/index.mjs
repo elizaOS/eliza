@@ -427,11 +427,21 @@ function encodeTypeHash(primaryType, types) {
 }
 
 export function parseEip712BigInt(val, signed) {
-    if (typeof val === "bigint") return val;
-    if (typeof val === "number" && Number.isSafeInteger(val)) return BigInt(val);
+    if (typeof val === "bigint") {
+        if (!signed && val < 0n) throw new Error("parseEip712BigInt: negative unsigned value");
+        return val;
+    }
+    if (typeof val === "number" && Number.isSafeInteger(val)) {
+        if (!signed && val < 0) throw new Error("parseEip712BigInt: negative unsigned value");
+        return BigInt(val);
+    }
     if (typeof val === "string") {
         const trimmed = val.trim();
-        if (/^-?\d+$|^0x[0-9a-fA-F]+$/.test(trimmed)) {
+        if (/^-?\d+$/.test(trimmed)) {
+            if (!signed && trimmed.startsWith("-")) throw new Error("parseEip712BigInt: negative unsigned value");
+            return BigInt(trimmed);
+        }
+        if (/^0x[0-9a-fA-F]+$/.test(trimmed)) {
             return BigInt(trimmed);
         }
     }
@@ -455,16 +465,19 @@ function encodeValue(type, value) {
     }
     if (/^uint(\d+)$/.test(type)) {
         const size = parseInt(type.slice(4), 10);
-        let v = typeof value === "bigint" ? value : BigInt(Math.round(Number(value)));
-        if (v < 0n) throw new Error("encodeValue: negative uint");
+        const v = parseEip712BigInt(value, false);
+        const max = (1n << BigInt(size)) - 1n;
+        if (v < 0n || v > max) throw new Error("encodeValue: uint" + size + " overflow");
         return v.toString(16).padStart(64, "0");
     }
     if (/^int(\d+)$/.test(type)) {
         const size = parseInt(type.slice(3), 10);
-        let v = typeof value === "bigint" ? value : BigInt(Math.round(Number(value)));
+        const v = parseEip712BigInt(value, true);
+        const min = -(1n << BigInt(size - 1));
+        const max = (1n << BigInt(size - 1)) - 1n;
+        if (v < min || v > max) throw new Error("encodeValue: int" + size + " overflow");
         if (v < 0n) {
-            // two's complement for negative ints
-            const mask = (1n << 256n) - 1n;
+            const mask = (1n << BigInt(size)) - 1n;
             return (v & mask).toString(16).padStart(64, "0");
         }
         return v.toString(16).padStart(64, "0");

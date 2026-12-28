@@ -703,4 +703,47 @@ describe("plugin-tandahbs-trust-guard v3.6.2", () => {
         assert.throws(() => parseEip712BigInt("invalid", false));
     });
 
+    test("recoverTrustAttestationV2Signer recovers same address for bigint, decimal string, and hex leaseSliceUsdcMicros", () => {
+        const baseEnvelope = {
+            domain: {
+                name: "TrustAttestationV2",
+                version: "4",
+                chainId: 480,
+                verifyingContract: "0x0000000000000000000000000000000000000480"
+            },
+            message: {
+                wallet: "0xd8da6bf26964af9d7eed9e03e53415d37aa96045",
+                sponsorCommitment: "0x" + "4".repeat(64),
+                agentCardHash: "0x" + "0".repeat(64),
+                delegationDepth: 1,
+                taskNonce: "0x" + "5".repeat(64),
+                verifiedFloorBp: 5970,
+                leaseSliceUsdcMicros: "1000000",
+                iat: 1798477377,
+                exp: 1798477437,
+                policyHash: "0x1a36eef1bbff87463f9853de058ff32b586ba5e9c02a386cf9f45507d2f07992"
+            },
+            signature: "0x9e402503161ab5b4469e3b597dd1a4cbdaa3fda6837edcd8e1c96a9578d04b4e58fc0f4e9f4a1fed3b1fa34e892ca5dd4d35e5cd278e16985b60db2c4fe346d41c"
+        };
+
+        const envBigint = { ...baseEnvelope, message: { ...baseEnvelope.message, leaseSliceUsdcMicros: 18014398509481985n } };
+        const envDecimal = { ...baseEnvelope, message: { ...baseEnvelope.message, leaseSliceUsdcMicros: "18014398509481985" } };
+        const envHex = { ...baseEnvelope, message: { ...baseEnvelope.message, leaseSliceUsdcMicros: "0x40000000000001" } };
+
+        const addrBigint = recoverTrustAttestationV2Signer(envBigint);
+        const addrDecimal = recoverTrustAttestationV2Signer(envDecimal);
+        const addrHex = recoverTrustAttestationV2Signer(envHex);
+
+        assert.equal(addrBigint, addrDecimal);
+        assert.equal(addrDecimal, addrHex);
+        assert.ok(addrBigint && /^0x[0-9a-fA-F]{40}$/.test(addrBigint));
+
+        const envOffByOne = { ...baseEnvelope, message: { ...baseEnvelope.message, leaseSliceUsdcMicros: "18014398509481984" } };
+        const addrOffByOne = recoverTrustAttestationV2Signer(envOffByOne);
+        assert.notEqual(addrBigint, addrOffByOne);
+
+        const envOverflow = { ...baseEnvelope, message: { ...baseEnvelope.message, leaseSliceUsdcMicros: (1n << 256n) } };
+        assert.throws(() => recoverTrustAttestationV2Signer(envOverflow));
+    });
+
 });
