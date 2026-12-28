@@ -592,13 +592,16 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
   it.live("does not revoke the token when the sign-out removal could not be saved (spec/slack/accounts.md, \"Signing out revokes the token, and a revoked or expired token ends its account\")", () => scoped(effect {
     const slack = try acquireRelease(promise(() => startFakeSlack()), (started) => sync(() => started.close()))
     const seeded = seededSlackAccounts()
-    const ports = { web: { api: slack.api, authorize: slack.authorize, http: FetchHttpClient.layer }, file: seeded.file, signInRedirects: new Map<string, string>(), settings: () => ({}), changed: () => Effect.void }
+    const changedKinds: string[] = []
+    const ports = { web: { api: slack.api, authorize: slack.authorize, http: FetchHttpClient.layer }, file: seeded.file, signInRedirects: new Map<string, string>(), settings: () => ({}), changed: (event: { readonly kind: string }) => sync(() => { changedKinds.push(event.kind) }) }
     const accounts = try slackUserAccounts(ports)
     assert.deepEqual((try accounts.list()).map((account) => account.accountId), ["T1"])
     setSlackDirWritable(seeded.dir, false)
     const signedOut = try accounts.signOut("T1") catch effect (failure) => { setSlackDirWritable(seeded.dir, true); throw failure }
     setSlackDirWritable(seeded.dir, true)
     assert.deepEqual({ signedOut, revoked: slack.revoked("xoxp-seeded") }, { signedOut: false, revoked: false })
+    assert.deepEqual((try accounts.list()).map((account) => account.accountId), ["T1"])
+    assert.deepEqual(changedKinds, [])
     const restarted = try slackUserAccounts(ports)
     assert.deepEqual((try restarted.list()).map((account) => account.accountId), ["T1"])
   }))
