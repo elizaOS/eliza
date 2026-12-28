@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedOsPiiThreshold } from "../src/inference/index.vibe"
+
+it("NaN PII thresholds are omitted", () => {
+  assert.strictEqual(boundedOsPiiThreshold(Number.NaN), undefined)
+  assert.strictEqual(boundedOsPiiThreshold(Number.POSITIVE_INFINITY), undefined)
+  assert.strictEqual(boundedOsPiiThreshold(undefined), undefined)
+  assert.strictEqual(boundedOsPiiThreshold(0.5), 0.5)
+})
