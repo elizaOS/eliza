@@ -1,18 +1,37 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { createElizaTandaTrustPlugin, SUPPORTED_NETWORKS, CANONICAL_ASSETS, buildTheoremRegistry, buildChallengeRegistry, validateNetwork, createSessionLease, computeTrustScore } from "../src/index.mjs";
+import { 
+    createElizaTandaTrustPlugin, 
+    SUPPORTED_NETWORKS, 
+    CANONICAL_ASSETS, 
+    buildTheoremRegistry, 
+    buildChallengeRegistry, 
+    validateNetwork, 
+    createSessionLease, 
+    computeTrustScore,
+    RATIFIED_ATTESTERS,
+    REJECTED_ATTESTER_PREFIXES
+} from "../src/index.mjs";
+import { readFileSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
 
 describe("plugin-tandahbs-trust-guard v3.6.1", () => {
+    
+    // === Basic exports and structure ===
+    
     test("exports createElizaTandaTrustPlugin factory", () => {
         const plugin = createElizaTandaTrustPlugin({});
         assert.equal(plugin.name, "plugin-tandahbs-trust-guard");
         assert.equal(plugin.version, "3.6.1");
     });
-
+    
     test("supports 6 eip155 networks", () => {
         assert.deepEqual(SUPPORTED_NETWORKS, [480, 8453, 1, 137, 42161, 10]);
     });
-
+    
     test("tracks 7 canonical chain_tier=3 x402 assets with exact coordinates", () => {
         assert.equal(CANONICAL_ASSETS.length, 7);
         const expected = [
@@ -33,19 +52,88 @@ describe("plugin-tandahbs-trust-guard v3.6.1", () => {
             assert.equal(CANONICAL_ASSETS[i].chainTier, 3);
         }
     });
-
-    test("CTSLP_300S_SESSION_LEASE expires at 300s", () => {
-        const lease = createSessionLease("test-session", 1000);
+    
+    // === Session lease tests ===
+    
+    test("createSessionLease works with now=0", () => {
+        const lease = createSessionLease("test-session", 0);
+        assert.equal(lease.issuedAt, 0);
+        assert.equal(lease.expiresAt, 300000);
         assert.equal(lease.leaseType, "CTSLP_300S_SESSION_LEASE");
-        assert.equal(lease.expiresAt - lease.issuedAt, 300000);
+        assert.ok(lease.leaseDigest);
     });
-
-    test("T15_95_5_GENERATIONAL trust score computation", () => {
+    
+    test("createSessionLease throws RangeError on empty sessionId", () => {
+        assert.throws(() => createSessionLease("", Date.now()), RangeError);
+    });
+    
+    test("createSessionLease throws RangeError on negative now", () => {
+        assert.throws(() => createSessionLease("test", -1), RangeError);
+    });
+    
+    test("createSessionLease throws RangeError on NaN now", () => {
+        assert.throws(() => createSessionLease("test", NaN), RangeError);
+    });
+    
+    test("createSessionLease computes SHA-256 leaseDigest", () => {
+        const lease = createSessionLease("digest-test", 1000);
+        assert.equal(lease.leaseDigest.length, 64); // hex string
+        assert.ok(/^[0-9a-f]{64}$/.test(lease.leaseDigest));
+    });
+    
+    // === Trust score tests ===
+    
+    test("computeTrustScore T15_95_5_GENERATIONAL computation", () => {
         const events = [{ score: 1.0, generational: true }, { score: 0.0, generational: false }];
         const score = computeTrustScore(events);
         assert.ok(score > 0 && score <= 1.0);
     });
-
+    
+    test("computeTrustScore throws RangeError on non-array input", () => {
+        assert.throws(() => computeTrustScore("not an array"), RangeError);
+    });
+    
+    test("computeTrustScore throws RangeError on out-of-range score", () => {
+        assert.throws(() => computeTrustScore([{ score: 1.5, generational: true }]), RangeError);
+        assert.throws(() => computeTrustScore([{ score: -0.1, generational: false }]), RangeError);
+    });
+    
+    test("computeTrustScore throws RangeError on NaN score", () => {
+        assert.throws(() => computeTrustScore([{ score: NaN, generational: true }]), RangeError);
+    });
+    
+    // === Registry tests ===
+    
+    test("theorem registry KZN-WP27-001 through KZN-WP27-017", () => {
+        const reg = buildTheoremRegistry();
+        assert.equal(Object.keys(reg).length, 17);
+        assert.ok(reg["KZN-WP27-001"]);
+        assert.ok(reg["KZN-WP27-017"]);
+    });
+    
+    test("proof counts sum to exactly 50", () => {
+        const reg = buildTheoremRegistry();
+        const proofSum = Object.values(reg).reduce((sum, t) => sum + t.proofs, 0);
+        assert.equal(proofSum, 50);
+    });
+    
+    test("challenge registry has 22 challenges: 17 KZN-WP27 plus 5 KZN-START", () => {
+        const reg = buildChallengeRegistry();
+        assert.equal(Object.keys(reg).length, 22);
+        assert.ok(reg["KZN-WP27-001"]);
+        assert.ok(reg["KZN-WP27-017"]);
+        assert.ok(reg["KZN-START-001"]);
+        assert.ok(reg["KZN-START-005"]);
+        assert.equal(!reg["KZN-START-006"], true);
+        assert.equal(!reg["KZN-WP27-018"], true);
+    });
+    
+    test("validateNetwork rejects unsupported chain", () => {
+        assert.throws(() => validateNetwork(999));
+    });
+    
+    // === MCP tool manifest ===
+    
     test("12 zero-key MCP tools with the exact real tool names", () => {
         const plugin = createElizaTandaTrustPlugin({});
         assert.equal(plugin.tools.length, 12);
@@ -61,29 +149,244 @@ describe("plugin-tandahbs-trust-guard v3.6.1", () => {
             assert.equal(t.endpoint, "https://fluxnimbusai.com/mcp");
         }
     });
-
-    test("theorem registry KZN-WP27-001 through KZN-WP27-017", () => {
-        const reg = buildTheoremRegistry();
-        assert.equal(Object.keys(reg).length, 17);
-        assert.ok(reg["KZN-WP27-001"]);
-        assert.ok(reg["KZN-WP27-017"]);
+    
+    // === Mocked fetch tests for checkWalletHygiene ===
+    
+    test("checkWalletHygiene healthy wallet returns ok=true", async () => {
+        const mockFetch = async (url, options) => ({
+            ok: true,
+            status: 200,
+            json: async () => ({
+                result: {
+                    score100: 85,
+                    band: "healthy",
+                    quarantined: false,
+                    effectiveCapUsdc: 1000,
+                    allowPayment: true,
+                    refusalReason: null
+                }
+            })
+        });
+        
+        const plugin = createElizaTandaTrustPlugin({ fetchFn: mockFetch });
+        const result = await plugin.checkWalletHygiene("0x1234567890abcdef1234567890abcdef12345678");
+        
+        assert.equal(result.ok, true);
+        assert.equal(result.score100, 85);
+        assert.equal(result.band, "healthy");
+        assert.equal(result.quarantined, false);
+        assert.equal(result.allowPayment, true);
     });
-
-    test("challenge registry has 22 challenges: 17 KZN-WP27 plus 5 KZN-START", () => {
-        const reg = buildChallengeRegistry();
-        assert.equal(Object.keys(reg).length, 22);
-        assert.ok(reg["KZN-WP27-001"]);
-        assert.ok(reg["KZN-WP27-017"]);
-        assert.ok(reg["KZN-START-001"]);
-        assert.ok(reg["KZN-START-005"]);
-        assert.equal(!reg["KZN-START-006"], true);
-        assert.equal(!reg["KZN-WP27-018"], true);
+    
+    test("checkWalletHygiene quarantined wallet returns fail-closed", async () => {
+        const mockFetch = async (url, options) => ({
+            ok: true,
+            status: 200,
+            json: async () => ({
+                result: {
+                    score100: 20,
+                    band: "quarantined",
+                    quarantined: true,
+                    effectiveCapUsdc: 0,
+                    allowPayment: false,
+                    refusalReason: "LOW_TRUST_SCORE"
+                }
+            })
+        });
+        
+        const plugin = createElizaTandaTrustPlugin({ fetchFn: mockFetch });
+        const result = await plugin.checkWalletHygiene("0xquarantined");
+        
+        assert.equal(result.ok, true);
+        assert.equal(result.quarantined, true);
+        assert.equal(result.allowPayment, false);
+        assert.equal(result.refusalReason, "LOW_TRUST_SCORE");
     });
-
-    test("validateNetwork rejects unsupported chain", () => {
-        assert.throws(() => validateNetwork(999));
+    
+    test("checkWalletHygiene HTTP failure returns fail-closed", async () => {
+        const mockFetch = async (url, options) => ({
+            ok: false,
+            status: 500,
+            json: async () => ({ error: "Internal server error" })
+        });
+        
+        const plugin = createElizaTandaTrustPlugin({ fetchFn: mockFetch });
+        const result = await plugin.checkWalletHygiene("0xtest");
+        
+        assert.equal(result.ok, false);
+        assert.equal(result.quarantined, true);
+        assert.equal(result.allowPayment, false);
+        assert.ok(result.refusalReason.includes("MCP_CALL_FAILED"));
     });
-
+    
+    test("checkWalletHygiene ERR_ATTESTER_KEY_UNCONFIGURED returns safe defaults", async () => {
+        const mockFetch = async (url, options) => ({
+            ok: true,
+            status: 200,
+            json: async () => ({
+                error: { code: "ERR_ATTESTER_KEY_UNCONFIGURED", message: "Attester key not configured" }
+            })
+        });
+        
+        const plugin = createElizaTandaTrustPlugin({ fetchFn: mockFetch });
+        const result = await plugin.checkWalletHygiene("0xtest");
+        
+        assert.equal(result.ok, false);
+        assert.equal(result.quarantined, true);
+        assert.equal(result.allowPayment, false);
+        assert.equal(result.refusalReason, "ERR_ATTESTER_KEY_UNCONFIGURED");
+    });
+    
+    // === verifyTrustAttestation tests ===
+    
+    test("verifyTrustAttestation valid envelope passes local validation", async () => {
+        const nowSec = Math.floor(Date.now() / 1000);
+        const validEnvelope = {
+            domain: { name: "TandaHBS Trust Bureau", version: "4", chainId: 480 },
+            asset: { network: "eip155:480", symbol: "USDC", address: "0x79A02482A880bCE3F13e09Da970dC34db4CD24d1" },
+            attester: "0x9a59fd7274084429fa11ea5575c509a7682062b3",
+            issuedAt: nowSec - 100,
+            expiresAt: nowSec + 200,
+            signature: "0x" + "a".repeat(130)
+        };
+        
+        const mockFetch = async (url, options) => ({
+            ok: true,
+            status: 200,
+            json: async () => ({ result: { valid: true } })
+        });
+        
+        const plugin = createElizaTandaTrustPlugin({ fetchFn: mockFetch });
+        const result = await plugin.verifyTrustAttestation(validEnvelope);
+        
+        assert.equal(result.valid, true);
+        assert.equal(result.errors.length, 0);
+    });
+    
+    test("verifyTrustAttestation rejects burned 0x3da1fe attester", async () => {
+        const nowSec = Math.floor(Date.now() / 1000);
+        const badEnvelope = {
+            domain: { name: "TandaHBS Trust Bureau", version: "4", chainId: 480 },
+            asset: { network: "eip155:480", symbol: "USDC", address: "0x79A02482A880bCE3F13e09Da970dC34db4CD24d1" },
+            attester: "0x3da1fe1234567890abcdef1234567890abcdef12",
+            issuedAt: nowSec - 100,
+            expiresAt: nowSec + 200,
+            signature: "0x" + "a".repeat(130)
+        };
+        
+        const plugin = createElizaTandaTrustPlugin({});
+        const result = await plugin.verifyTrustAttestation(badEnvelope, { remoteVerify: false });
+        
+        assert.equal(result.valid, false);
+        assert.ok(result.errors.some(e => e.includes("rejected prefix")));
+    });
+    
+    test("verifyTrustAttestation rejects bridged/non-canonical asset", async () => {
+        const nowSec = Math.floor(Date.now() / 1000);
+        const badEnvelope = {
+            domain: { name: "TandaHBS Trust Bureau", version: "4", chainId: 480 },
+            asset: { network: "eip155:1", symbol: "DAI", address: "0x6B175474E89094C44Da98b954EedeAC495271d0F" },
+            attester: "0x9a59fd7274084429fa11ea5575c509a7682062b3",
+            issuedAt: nowSec - 100,
+            expiresAt: nowSec + 200,
+            signature: "0x" + "a".repeat(130)
+        };
+        
+        const plugin = createElizaTandaTrustPlugin({});
+        const result = await plugin.verifyTrustAttestation(badEnvelope, { remoteVerify: false });
+        
+        assert.equal(result.valid, false);
+        assert.ok(result.errors.some(e => e.includes("canonical") || e.includes("bridged")));
+    });
+    
+    test("verifyTrustAttestation rejects expired attestation", async () => {
+        const nowSec = Math.floor(Date.now() / 1000);
+        const expiredEnvelope = {
+            domain: { name: "TandaHBS Trust Bureau", version: "4", chainId: 480 },
+            asset: { network: "eip155:480", symbol: "USDC", address: "0x79A02482A880bCE3F13e09Da970dC34db4CD24d1" },
+            attester: "0x9a59fd7274084429fa11ea5575c509a7682062b3",
+            issuedAt: nowSec - 400,
+            expiresAt: nowSec - 100, // Already expired
+            signature: "0x" + "a".repeat(130)
+        };
+        
+        const plugin = createElizaTandaTrustPlugin({});
+        const result = await plugin.verifyTrustAttestation(expiredEnvelope, { remoteVerify: false });
+        
+        assert.equal(result.valid, false);
+        assert.ok(result.errors.some(e => e.includes("expired")));
+    });
+    
+    test("verifyTrustAttestation rejects TTL > 300s", async () => {
+        const nowSec = Math.floor(Date.now() / 1000);
+        const longTtlEnvelope = {
+            domain: { name: "TandaHBS Trust Bureau", version: "4", chainId: 480 },
+            asset: { network: "eip155:480", symbol: "USDC", address: "0x79A02482A880bCE3F13e09Da970dC34db4CD24d1" },
+            attester: "0x9a59fd7274084429fa11ea5575c509a7682062b3",
+            issuedAt: nowSec - 100,
+            expiresAt: nowSec + 400, // TTL = 500s > 300s
+            signature: "0x" + "a".repeat(130)
+        };
+        
+        const plugin = createElizaTandaTrustPlugin({});
+        const result = await plugin.verifyTrustAttestation(longTtlEnvelope, { remoteVerify: false });
+        
+        assert.equal(result.valid, false);
+        assert.ok(result.errors.some(e => e.includes("TTL")));
+    });
+    
+    test("verifyTrustAttestation rejects malformed signature", async () => {
+        const nowSec = Math.floor(Date.now() / 1000);
+        const badSigEnvelope = {
+            domain: { name: "TandaHBS Trust Bureau", version: "4", chainId: 480 },
+            asset: { network: "eip155:480", symbol: "USDC", address: "0x79A02482A880bCE3F13e09Da970dC34db4CD24d1" },
+            attester: "0x9a59fd7274084429fa11ea5575c509a7682062b3",
+            issuedAt: nowSec - 100,
+            expiresAt: nowSec + 200,
+            signature: "0xinvalid" // Not 130 hex chars
+        };
+        
+        const plugin = createElizaTandaTrustPlugin({});
+        const result = await plugin.verifyTrustAttestation(badSigEnvelope, { remoteVerify: false });
+        
+        assert.equal(result.valid, false);
+        assert.ok(result.errors.some(e => e.includes("signature format")));
+    });
+    
+    // === Eliza Plugin surface tests ===
+    
+    test("plugin has actions array with CHECK_TANDAHBS_WALLET_HYGIENE and VERIFY_TANDAHBS_X402_LEASE", () => {
+        const plugin = createElizaTandaTrustPlugin({});
+        assert.ok(Array.isArray(plugin.actions));
+        assert.equal(plugin.actions.length, 2);
+        
+        const actionNames = plugin.actions.map(a => a.name);
+        assert.ok(actionNames.includes("CHECK_TANDAHBS_WALLET_HYGIENE"));
+        assert.ok(actionNames.includes("VERIFY_TANDAHBS_X402_LEASE"));
+    });
+    
+    test("plugin has providers array with tandahbsStandingProvider", () => {
+        const plugin = createElizaTandaTrustPlugin({});
+        assert.ok(Array.isArray(plugin.providers));
+        assert.equal(plugin.providers.length, 1);
+        assert.equal(plugin.providers[0].name, "tandahbsStandingProvider");
+    });
+    
+    test("plugin has evaluators array with tandahbsPrePaymentEvaluator", () => {
+        const plugin = createElizaTandaTrustPlugin({});
+        assert.ok(Array.isArray(plugin.evaluators));
+        assert.equal(plugin.evaluators.length, 1);
+        assert.equal(plugin.evaluators[0].name, "tandahbsPrePaymentEvaluator");
+    });
+    
+    test("plugin services is empty array", () => {
+        const plugin = createElizaTandaTrustPlugin({});
+        assert.ok(Array.isArray(plugin.services));
+        assert.equal(plugin.services.length, 0);
+    });
+    
+    // === Selftest ===
+    
     test("selftest returns ok with correct counts", async () => {
         const plugin = createElizaTandaTrustPlugin({});
         const result = await plugin.selftest();
@@ -95,10 +398,39 @@ describe("plugin-tandahbs-trust-guard v3.6.1", () => {
         assert.equal(result.proofs, 50);
         assert.equal(result.challenges, 22);
     });
-
+    
     test("accepts injected fetchFn without error", () => {
         const mockFetch = async (url) => ({ status: 200, ok: true });
         const plugin = createElizaTandaTrustPlugin({ fetchFn: mockFetch });
         assert.equal(plugin.version, "3.6.1");
+    });
+    
+    // === Law S0 dash check ===
+    
+    test("Law S0: zero em/en dashes or spaced hyphens in README.md prose", () => {
+        const readmePath = join(__dirname, "..", "README.md");
+        const content = readFileSync(readmePath, "utf-8");
+        
+        // Check for em dash (U+2014), en dash (U+2013), and spaced hyphen (- )
+        // Note: double hyphens are allowed in code blocks and CLI commands like --flag
+        const bannedInProse = [/\u2014/, /\u2013/, / - /];
+        
+        for (const pattern of bannedInProse) {
+            const matches = content.match(pattern);
+            assert.equal(matches, null, `Found banned pattern ${pattern} in README.md`);
+        }
+        
+        // Also verify no double hyphens outside of code blocks
+        const lines = content.split("\n");
+        let inCodeBlock = false;
+        for (const line of lines) {
+            if (line.trim().startsWith("```")) {
+                inCodeBlock = !inCodeBlock;
+                continue;
+            }
+            if (!inCodeBlock && line.includes("--")) {
+                assert.fail(`Found double hyphen '--' outside code block in README.md: ${line}`);
+            }
+        }
     });
 });
