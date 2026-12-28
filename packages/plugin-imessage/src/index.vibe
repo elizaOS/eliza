@@ -197,6 +197,7 @@ export {
   MAX_IMESSAGE_MESSAGE_LENGTH,
   MAX_MESSAGE_PREVIEW_CHARS,
   MAX_ROUTE_MESSAGES_LIMIT,
+  messagePreview,
   normalizeContactHandle,
   normalizeIMessageConnectorHandle,
   normalizeIMessageTarget,

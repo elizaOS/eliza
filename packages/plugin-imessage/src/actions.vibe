@@ -4,7 +4,6 @@ import {
   OWNER_EXCLUSIVE_DISCLOSURE_GATE,
   promoteSubactionsToActions,
   serviceOf,
-  truncateWellFormed,
   type Action,
   type ActionResult,
   type Handled,
@@ -20,7 +19,7 @@ import {
 import {
   isValidIMessageContactId,
   MAX_ACTION_PAGE_LIMIT,
-  MAX_MESSAGE_PREVIEW_CHARS,
+  messagePreview,
   normalizeContactHandle,
 } from "./types.vibe"
 import { imessageServiceKey } from "./service.vibe"
@@ -53,8 +52,7 @@ function readTexts(value: MaybeTexts): string[] | undefined {
 }
 
 function previewText(text: string): string {
-  if (text.length <= MAX_MESSAGE_PREVIEW_CHARS) return text
-  return `${truncateWellFormed(text, MAX_MESSAGE_PREVIEW_CHARS - 1).trimEnd()}…`
+  return messagePreview(text)
 }
 
 function refused(op: string, code: string, message: string): Refused {

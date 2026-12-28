@@ -47,6 +47,7 @@ import {
   MAX_CONTEXT_CHATS,
   MAX_CONTEXT_MESSAGES,
   MAX_MESSAGE_PREVIEW_CHARS,
+  messagePreview,
   normalizeContactHandle,
   openChatDb,
   parseChatsFromAppleScript,
@@ -670,6 +671,27 @@ async function runDeliverySecurityJourney(): Promise<void> {
     assert.strictEqual(dnsRebindSsrfSend.success, false)
     assert.strictEqual(oversizedSend.success, false)
     assert.strictEqual(emojiChunks.join(""), emojiText)
+    for (const [grapheme, prefix] of [
+      ["🇺🇸", 157],
+      ["👨‍👩‍👧‍👦", 154],
+      ["e\u0301", 158],
+      ["👍🏽", 157],
+      ["1️⃣", 158],
+    ] as const) {
+      assert.strictEqual(
+        messagePreview(`${"a".repeat(prefix)}${grapheme}${"b".repeat(50)}`),
+        `${"a".repeat(prefix)}…`,
+      )
+      assert.strictEqual(
+        messagePreview(`${"a".repeat(159 - grapheme.length)}${grapheme}${"b".repeat(50)}`),
+        `${"a".repeat(159 - grapheme.length)}${grapheme}…`,
+      )
+    }
+    assert.strictEqual(messagePreview("hello"), "hello")
+    assert.strictEqual(messagePreview(""), "")
+    assert.strictEqual(messagePreview("a".repeat(160)), "a".repeat(160))
+    assert.strictEqual(messagePreview("a".repeat(200)), `${"a".repeat(159)}…`)
+    assert.strictEqual(messagePreview("😀".repeat(100)), `${"😀".repeat(79)}…`)
     assert.strictEqual(formatPhoneNumber("07123456789"), "07123456789")
     assert.strictEqual(formatPhoneNumber("1 (555) 123-4567"), "+15551234567")
     assert.isTrue(isPhoneNumber("+1 (555) 123-4567"))
