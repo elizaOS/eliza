@@ -289,11 +289,30 @@ export type { ChatKind, Told }
 export const telegramUploadMaxBodyBytes = 6 * 1024 * 1024
 export const MediaBase64Wire = MediaBase64
 
+module profilePhotoBytes {
+  /** @throws {never} */
+  export function riffFormType(base64: string): string | undefined {
+    try {
+      const head = atob(base64.slice(0, 16))
+      return head.slice(0, 4) === "RIFF" ? head.slice(8, 12) : undefined
+    } catch {
+      return undefined
+    }
+  }
+}
+import { riffFormType } from profilePhotoBytes
+
 export const ProfilePhotoMimeWire = Schema.Literals(["image/jpeg", "image/png", "image/webp"])
 export const ProfilePhotoUploadWire = Schema.Struct({
   mime: ProfilePhotoMimeWire,
   base64: MediaBase64,
-})
+}).check(Schema.makeFilter((upload) =>
+  upload.mime === "image/jpeg"
+    ? upload.base64.startsWith("/9j/")
+    : upload.mime === "image/png"
+      ? upload.base64.startsWith("iVBORw0KGgo")
+      : riffFormType(upload.base64) === "WEBP",
+))
 
 export const SendMediaKindWire = Schema.Literals(["photo", "file", "voice"])
 export const SendMediaMimeWire = Schema.Literals([
