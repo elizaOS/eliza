@@ -334,6 +334,11 @@ describe('Name and track an observed subject with current evidence (spec/vision/
     const winCamPrefixed = resolveCaptureCommand("win32", "CameraSource", "video=USB Cam", "C:\\tmp\\cap.png")
     assert.deepStrictEqual(winCamPrefixed, { bin: "ffmpeg", args: ["-nostdin", "-f", "dshow", "-i", "video=USB Cam", "-frames:v", "1", "C:\\tmp\\cap.png"] })
 
+    for (const spelled of ["Video=USB Cam", "VIDEO=USB Cam"]) {
+      const winCamCased = resolveCaptureCommand("win32", "CameraSource", spelled, "C:\\tmp\\cap.png")
+      assert.deepStrictEqual(winCamCased, { bin: "ffmpeg", args: ["-nostdin", "-f", "dshow", "-i", "video=USB Cam", "-frames:v", "1", "C:\\tmp\\cap.png"] })
+    }
+
     for (const source of ["ScreenSource", "CameraSource"] as const) {
       let thrown: unknown
       try {
