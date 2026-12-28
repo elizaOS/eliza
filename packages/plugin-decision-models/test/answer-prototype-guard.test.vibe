@@ -1,0 +1,37 @@
+// spec/core/models.md, "Admission checks the complete request without changing its source bytes"
+import { assert, it } from "@effect/vitest"
+import type { DecisionQuestion } from "@elizaos/core"
+import { createTypeSafeJevAdapter } from "../src/index.vibe"
+
+it("parseSystemOneResult rejects missing __proto__ answers instead of reading Object.prototype", async () => {
+  const requested = JSON.parse(
+    '{"__proto__":{"type":"noul","instructions":"Decide yes or no"}}',
+  ) as Record<string, DecisionQuestion>
+
+  const missingAdapter = createTypeSafeJevAdapter({
+    apiKey: "test-key",
+    fetchFn: async () => new Response('{"answers":{}}', {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    }),
+  })
+  let missingDetail = ""
+  try {
+    await missingAdapter.decide({ state: { ok: true }, questions: requested })
+  } catch (err) {
+    if (typeof err === "object" && err !== null && "detail" in err && typeof (err as { detail: unknown }).detail === "string") {
+      missingDetail = (err as { detail: string }).detail
+    }
+  }
+  assert.include(missingDetail, 'missing answer for question "__proto__"')
+
+  const presentAdapter = createTypeSafeJevAdapter({
+    apiKey: "test-key",
+    fetchFn: async () => new Response('{"answers":{"__proto__":{"type":"noul","noul":0.75}}}', {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    }),
+  })
+  const present = await presentAdapter.decide({ state: { ok: true }, questions: requested })
+  assert.deepStrictEqual(present.answers["__proto__"], { type: "noul", noul: 0.75 })
+})

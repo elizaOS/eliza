@@ -380,7 +380,7 @@ export effect function parseSystemOneResult(
 
   const answers: Record<string, DecisionAnswer> = Object.create(null)
   for (const [id, question] of Object.entries(requestedQuestions)) {
-    const entry = rawAnswers[id]
+    const entry = Object.hasOwn(rawAnswers, id) ? rawAnswers[id] : undefined
     if (!isPlainRecord(entry)) {
       throw new DecisionModelFailed({
         provider,
