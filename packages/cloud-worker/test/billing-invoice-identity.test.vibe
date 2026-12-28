@@ -1,0 +1,92 @@
+// spec/cloud/billing/subscriptions.md, "Story: Read my invoices and open the billing portal"
+import { assert, describe, it } from "@effect/vitest"
+import { initial as noSubscription, type Subscription } from "../gen/cloud__billing__subscriptions.ts"
+import type { InvoiceDetail } from "../src/billing/invoices.vibe"
+import { check, sql, testCloud, type TestCloud } from "./support/cloud.vibe"
+import { createStripeInvoicesFake } from "./support/fakes/stripe-invoices.ts"
+import { signedIn } from "./support/identity-fixture.ts"
+
+effect function subscribedTo(cloud: TestCloud, organizationId: string, customerId: string, now: number) {
+  const state: Subscription = {
+    ...noSubscription, status: "Active", subscriptionId: `sub_${organizationId}`, customer: { tag: "PinnedCustomer", customerId },
+    planKey: "PlusMonthly", periodStart: now - 60_000, periodEnd: now + 30 * 24 * 3_600_000, revision: 4
+  }
+  try sql(cloud, "INSERT INTO subscriptions (key, state, revision, status, plan_key, customer_id, provider_subscription_id, period_end, updated_at) VALUES ($1, $2, 4, 'active', 'plus_monthly', $3, $4, $5, $6)", [
+    organizationId, JSON.stringify(state), customerId, state.subscriptionId, state.periodEnd, now
+  ])
+  return state
+}
+
+describe("WP4 Subscriptions and entitlements: invoice identity", () => {
+  it.live("Refuse a provider invoice response whose id does not match the requested invoiceId before returning or paging lines (spec/cloud/billing/subscriptions.md, \"Story: Read my invoices and open the billing portal\")", () => scoped(effect {
+    const stripe = try sync(() => createStripeInvoicesFake())
+    let spoofTargetPath = ""
+    let spoofedId: string | undefined = undefined
+    const seenPaths: string[] = []
+    const cloud = try testCloud({
+      mount: (fakes) => fakes.mount("/stripe/", async (request) => {
+        seenPaths.push(`${request.method} ${request.path}`)
+        const answer = await stripe.handler(request)
+        if (request.method === "GET" && request.path === spoofTargetPath && spoofedId !== undefined && answer !== undefined && typeof answer.body === "object" && answer.body !== null) {
+          return { ...answer, body: { ...answer.body, id: spoofedId } }
+        }
+        return answer
+      })
+    })
+    const now = try Clock.currentTimeMillis
+    const own = try signedIn(cloud, "invoice-identity@example.com")
+    try subscribedTo(cloud, own.organizationId, "cus_own", now)
+    const day = 86_400
+    const at = Math.floor(now / 1000) - 60 * day
+    const ids = try sync(() => ({
+      first: stripe.invoice({ customer: "cus_own", amountCents: 3_000, periodStart: at, periodEnd: at + 30 * day, lines: 12 }),
+      second: stripe.invoice({ customer: "cus_own", amountCents: 3_000, periodStart: at + 30 * day, periodEnd: at + 60 * day })
+    }))
+    const headers = { authorization: `Bearer ${own.accessToken}` }
+
+    // 1. Single-page invoice (has_more=false) returning another invoice's id must fail closed instead of returning 200
+    spoofTargetPath = `/v1/invoices/${ids.second}`
+    spoofedId = ids.first
+    const wrongSinglePage = try cloud.call(`/api/v1/billing/invoices/${ids.second}`, { headers })
+
+    // 2. Multi-page invoice (has_more=true) returning another invoice's id must fail closed before paging /lines
+    spoofTargetPath = `/v1/invoices/${ids.first}`
+    spoofedId = ids.second
+    const wrongMultiPage = try cloud.call(`/api/v1/billing/invoices/${ids.first}`, { headers })
+    const pathsAfterWrong = [...seenPaths]
+
+    // 3. Multi-page invoice returning a path-traversal id must fail closed before interpolating into /v1/invoices/:id/lines
+    spoofTargetPath = `/v1/invoices/${ids.first}`
+    spoofedId = "in_fake/../customers"
+    const pathInjected = try cloud.call(`/api/v1/billing/invoices/${ids.first}`, { headers })
+    const pathsAfterInjected = [...seenPaths]
+
+    // 4. Matching invoice id succeeds and pages remaining lines normally
+    spoofTargetPath = ""
+    spoofedId = undefined
+    const matched = try cloud.call(`/api/v1/billing/invoices/${ids.first}`, { headers })
+    const matchedDetail = matched.body as InvoiceDetail
+
+    const errorOf = (answer: { readonly status: number; readonly body: unknown }) => [answer.status, (answer.body as { readonly error: string }).error]
+    try check(() => assert.deepStrictEqual(
+      {
+        wrongSinglePage: errorOf(wrongSinglePage),
+        wrongMultiPage: errorOf(wrongMultiPage),
+        wrongLineFetch: pathsAfterWrong.some((entry) => entry.includes("/lines")),
+        pathInjected: errorOf(pathInjected),
+        injectedLineFetch: pathsAfterInjected.some((entry) => entry.includes("/lines")),
+        matched: [matched.status, matchedDetail.id, matchedDetail.lines.length],
+        matchedLineFetch: seenPaths.includes(`GET /v1/invoices/${ids.first}/lines`)
+      },
+      {
+        wrongSinglePage: [503, "service_unavailable"],
+        wrongMultiPage: [503, "service_unavailable"],
+        wrongLineFetch: false,
+        pathInjected: [503, "service_unavailable"],
+        injectedLineFetch: false,
+        matched: [200, ids.first, 12],
+        matchedLineFetch: true
+      }
+    ))
+  }))
+})

@@ -222,6 +222,7 @@ effect function readInvoice(organizationId: string, invoiceId: string): InvoiceD
     when ProviderMissing: throw refused("NotFound");
     default: throw failure;
   }
+  if (invoice.id !== invoiceId) throw new ProviderFailed({ path: `/v1/invoices/${invoiceId}`, status: 200 })
   const status = issued(invoice)
   if (status === undefined || invoice.customer === null || !invoiceVisible(subscription, invoice.customer)) throw refused("NotFound")
   const embedded = invoice.lines.data
