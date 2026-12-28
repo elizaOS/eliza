@@ -1,0 +1,13 @@
+// spec/telegram/chats.md, "Story: Browse and search my Telegram chats"
+import { assert, it } from "@effect/vitest"
+import { PeerProfileWire } from "../src/wire.schema.vibe"
+
+it("no Telegram peer profile is shown carrying a present about with surrounding whitespace", () => {
+  const decode = Schema.decodeUnknownOption(PeerProfileWire)
+  const profile = { chat: "user:42", kind: "DirectMessage", title: "Ada Lovelace" }
+  assert.isTrue(Option.isNone(decode({ ...profile, about: " Mathematician" })))
+  assert.isTrue(Option.isNone(decode({ ...profile, about: "Mathematician " })))
+  assert.isTrue(Option.isNone(decode({ ...profile, about: "" })))
+  assert.isTrue(Option.isSome(decode({ ...profile, about: "Mathematician" })))
+  assert.isTrue(Option.isSome(decode(profile)))
+})
