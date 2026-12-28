@@ -1,7 +1,7 @@
 // spec/core/pairing/index.md, "Each request lookup selects the exact oldest live row for the normalized code"; spec/core/pairing/index.md, "A retained grant is captured before deletion of that request's ID"; spec/core/pairing/admission.md, "One read-check-write admission owns the captured row and exact payload"; spec/core/pairing/replies.md, "A live retained claim suppresses a reply and expired claims can rearm it"; spec/core/pairing/grants.md, "Both owner and grant-key indexes identify the same complete row"
 import { randomUuid } from "../utils/uuid.vibe"
 import { compareMemoryIds } from "../database.vibe"
-import { asLegacy, foreign, foreignSync, runDetached } from "../edge.vibe"
+import { toError, foreign, foreignSync, runDetached } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
 import {
   type ApprovePairingParams,
@@ -288,7 +288,7 @@ export class PairingService extends Service {
     channel: PairingChannel,
     options: PairingPageOptions = {},
   ): Promise<PairingPage<PairingRequest>> {
-    return runDetached(asLegacy(RangeError, listPendingRequestsPage(this.runtime, this.pairing, channel, options)))
+    return runDetached(toError(RangeError, listPendingRequestsPage(this.runtime, this.pairing, channel, options)))
   }
 
   claimPairingReply(channel: PairingChannel, senderId: string): boolean {
@@ -313,7 +313,7 @@ export class PairingService extends Service {
   }
 
   async upsertRequest(params: UpsertPairingRequestParams): Promise<UpsertPairingRequestResult> {
-    return runDetached(asLegacy(Error, upsertRequest(this.runtime, this.pairing, params), ElizaError))
+    return runDetached(toError(Error, upsertRequest(this.runtime, this.pairing, params), ElizaError))
   }
 
   async approveCode(params: ApprovePairingParams): Promise<ApprovePairingResult | null> {
@@ -328,7 +328,7 @@ export class PairingService extends Service {
     channel: PairingChannel,
     options: PairingPageOptions = {},
   ): Promise<PairingPage<PairingAllowlistEntry>> {
-    return runDetached(asLegacy(RangeError, getAllowlistPage(this.runtime, channel, options)))
+    return runDetached(toError(RangeError, getAllowlistPage(this.runtime, channel, options)))
   }
 
   async isAllowed(channel: PairingChannel, senderId: string): Promise<boolean> {

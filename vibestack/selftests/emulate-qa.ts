@@ -39,12 +39,13 @@ function startResponsesFixture(response: { id: string; output_text: string }) {
   });
 }
 
-export async function verifyEmulateAndQaCli() {
+export async function verifyEmulateAndQaCli(modules: string) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "vibestack-emulate-qa-selftest-")));
   let liveStub: Awaited<ReturnType<typeof startResponsesFixture>> | undefined;
   let localEmulator: Awaited<ReturnType<typeof startResponsesFixture>> | undefined;
 
   try {
+    fs.symlinkSync(modules, path.join(root, "node_modules"), "dir");
     [liveStub, localEmulator] = await Promise.all([
       startResponsesFixture({ id: "resp_live_001", output_text: "hello from live api" }),
       startResponsesFixture({ id: "resp_emu_001", output_text: "hello from emulator" }),
@@ -70,11 +71,19 @@ export async function verifyEmulateAndQaCli() {
         `// ${cite("spec/index.md", "Story: Ask the assistant")}`,
         'export const endpoint = process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1/responses";',
         "export const apiKey = process.env.OPENAI_API_KEY;",
+        "export const ask = (input: string, url = endpoint) => fetch(url, {",
+        '  method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ input }),',
+        "});",
         "",
       ].join("\n"),
       "test/assistant.test.ts": [
-        `// ${cite("spec/index.md", "Story: Ask the assistant")}`,
-        "export const ok = true;",
+        'import { expect, it } from "vitest";',
+        'import { ask } from "../src/openai.ts";',
+        `it('receives a reply (${cite("spec/index.md", "Story: Ask the assistant")})', async () => {`,
+        `  const response = await ask("hi", "${localEmulator.origin}/v1/responses");`,
+        "  expect(response.status).toBe(200);",
+        '  expect(await response.json()).toMatchObject({ output_text: "hello from emulator" });',
+        "});",
         "",
       ].join("\n"),
       "emulators/openai.ts": "export const version = 1;\n",
@@ -176,6 +185,17 @@ export async function verifyEmulateAndQaCli() {
 
     const qaRecord = await runCli(root, "qa", "record", "--story", "Ask the assistant", "--status", "pass", "--note", "verified in selftest", "--json");
     assert.equal(qaRecord.status, 0, qaRecord.stdout + qaRecord.stderr);
+    assert.partialDeepStrictEqual(JSON.parse(qaRecord.stdout), { receipt: { status: "pass", manual: true } });
+
+    const qaManual = await runCli(root, "qa", "status", "--json");
+    assert.equal(qaManual.status, 0, qaManual.stdout + qaManual.stderr);
+    assert.partialDeepStrictEqual(JSON.parse(qaManual.stdout), { summary: { stale: 1, cached: 0 } });
+
+    const qaRun = await runCli(root, "qa", "run", "--all", "--json");
+    assert.equal(qaRun.status, 0, qaRun.stdout + qaRun.stderr);
+    const runJson = JSON.parse(qaRun.stdout);
+    assert.deepEqual(runJson.ranTestFiles, ["test/assistant.test.ts"]);
+    assert.partialDeepStrictEqual(runJson.recorded, [{ storyId: planJson.stories[0].id, status: "pass" }]);
 
     const qaCached = await runCli(root, "qa", "status", "--json");
     assert.equal(qaCached.status, 0, qaCached.stdout + qaCached.stderr);

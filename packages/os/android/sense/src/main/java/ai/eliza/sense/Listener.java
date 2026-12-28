@@ -1,3 +1,4 @@
+// spec/os/voice/listener.md, "Capture continues only under a fresh, attributed indicator lease"
 package ai.eliza.sense;
 
 import android.Manifest;

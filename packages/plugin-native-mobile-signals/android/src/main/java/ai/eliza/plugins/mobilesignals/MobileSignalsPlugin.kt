@@ -904,7 +904,7 @@ class MobileSignalsPlugin : Plugin() {
                 if (runtimeState == PermissionState.DENIED) "denied" else "not-determined",
                 canRequest,
                 if (canRequest) {
-                    "Allow notifications when LifeOps needs to remind or prompt you."
+                    "Allow notifications when Eliza needs to remind or prompt you."
                 } else {
                     "Notifications are denied for Eliza. Open Android settings to enable reminders and prompts."
                 },
@@ -971,7 +971,7 @@ class MobileSignalsPlugin : Plugin() {
                 when {
                     !usagePermissionDeclared -> "PACKAGE_USAGE_STATS is missing from the Android manifest."
                     usageGranted -> JSONObject.NULL
-                    else -> "Enable Usage Access so LifeOps can summarize foreground app usage for wake and bed inference."
+                    else -> "Enable Usage Access so Eliza can summarize foreground app usage for wake and bed inference."
                 },
             )
         })
@@ -1037,8 +1037,8 @@ class MobileSignalsPlugin : Plugin() {
         return Pair(actualTarget, intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
-    // Health Connect is a platform module from Android 14, where the old
-    // com.google.android.apps.healthdata app page no longer exists. Returns
+    // Health Connect is a platform module from Android 14, where
+    // com.google.android.apps.healthdata is absent. Returns
     // null when no activity on this device handles either screen.
     private fun healthConnectSettingsIntent(): Intent? {
         val candidates = buildList {

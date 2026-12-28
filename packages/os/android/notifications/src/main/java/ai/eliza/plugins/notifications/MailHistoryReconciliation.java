@@ -12,7 +12,7 @@ import org.json.*;
  * no message contents, token, send, archive or read-state mutation.
  *
  * <p>Android-free so its ordering is testable on a JVM. The host supplies encrypted durable storage for one
- * state slot (its name is migration-sensitive; a host keeps the name it already used), an owner fence that
+ * state slot (keep the slot name stable), an owner fence that
  * throws once the selection, credential or owner changed, and a poster backed by its notification channel.
  * The state format (version 1) is stable across hosts: installed state keeps its meaning.
  */

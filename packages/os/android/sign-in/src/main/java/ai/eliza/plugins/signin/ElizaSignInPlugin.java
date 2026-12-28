@@ -53,6 +53,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -296,22 +297,33 @@ public class ElizaSignInPlugin extends Plugin {
     return changed;
   }
 
+  // spec/os/signIn/credential.md, "Story: Sign out or reset cleanly"
   @PluginMethod public void signOut(PluginCall call) {
     SignInRegistration.Environment environment = environment(call);
     if (environment == null) return;
-    int current;
-    synchronized (lock) { current = state.attempt(); }
-    if (current > 0) dispatch(new Event.Cancel(current));
     try {
+      BooleanSupplier remove;
+      if (call.getData().has("expectedCredentialId")) {
+        if (!(call.getData().opt("expectedCredentialId") instanceof String credentialId) || credentialId.isBlank()) {
+          reject(call, Failure.INVALID_INPUT);
+          return;
+        }
+        remove = custody.reviewedSignOut(environment, credentialId);
+      } else {
+        int current;
+        synchronized (lock) { current = state.attempt(); }
+        if (current > 0) dispatch(new Event.Cancel(current));
+        remove = () -> { custody.signOut(environment); return true; };
+      }
       worker.execute(() -> {
         try {
-          custody.signOut(environment);
+          if (!remove.getAsBoolean()) { reject(call, Failure.WRONG_ACCOUNT); return; }
           call.resolve(new JSObject().put("account", account(environment)));
         } catch (RuntimeException notSettled) {
           reject(call, Failure.UNAVAILABLE);
         }
       });
-    } catch (RejectedExecutionException closed) {
+    } catch (RuntimeException unavailable) {
       reject(call, Failure.UNAVAILABLE);
     }
   }

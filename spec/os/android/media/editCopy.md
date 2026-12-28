@@ -5,9 +5,7 @@ changes the original. One copy journal serves both kinds: a save reserves
 an edit identity under the editor's session token, inserts one owned
 pending MediaStore row, publishes it, and recovers by an exact lookup of
 the app's own row (owner package and the display name derived from the
-token). Sources: `OwnedPhotoEdits.java` (`save`, `result`) and
-`VideoCopyEdits.java` (`saveVideoEdit`, `reconcile`) in
-`plugins/plugin-native-media/android`, and `PhotoCopyRecovery.qnt`. Bitmap
+token). Bitmap
 and encoder work, file digests and provider calls stay in the shell; this
 machine follows one save token and decides what each provider result means.
 Replacing the original in place is [photoReplace](./photoReplace.md); the

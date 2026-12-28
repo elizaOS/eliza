@@ -53,6 +53,7 @@ export function plan(c: Found, cap: number): Plan {
   const meta = c.meta;
   const args = meta?.args ?? {};
   const covered = new Set(meta?.schema);
+  const linkProblems = c.unlinked ? [`${c.name}: ${c.unlinked}`] : [];
   const diagnostics: string[] = [];
 
   // What the type alone gives: a spy for a function, a label for text, the first option. Data is never invented.
@@ -74,8 +75,9 @@ export function plan(c: Found, cap: number): Plan {
   const result = { id, title, samples: meta?.schema ? SAMPLES : 0, base: `{ ${[...fields(base), ...(meta?.schema ? ["...samples[0]"] : []), ...(meta ? ["...given.args"] : [])].join(", ")} }` };
   const baseUsesFn = Object.values(base).some((value) => value instanceof Code && value.text === "fn()");
   // A part is shown by the stories of the component it belongs to, unless it describes itself.
-  if (c.part && !meta && !c.manual) return { ...result, usesFn: false, stories: [], catalog: [], diagnostics: [] };
-  if (diagnostics.length) return { ...result, usesFn: false, stories: [], catalog: [], diagnostics };
+  if (c.part && !meta && !c.manual) return { ...result, usesFn: false, stories: [], catalog: [], diagnostics: linkProblems };
+  if (diagnostics.length) return { ...result, usesFn: false, stories: [], catalog: [], diagnostics: [...linkProblems, ...diagnostics] };
+  diagnostics.push(...linkProblems);
 
   const all: { name: string; kind: Story["kind"]; code: string; shown: Record<string, unknown>; refuses: boolean; usesFn: boolean }[] = [];
   const add = (label: string, kind: Story["kind"], set: Record<string, unknown>, from = ["base"], shown: Record<string, unknown> = { ...plain, ...set }) => {
@@ -123,7 +125,6 @@ export function plan(c: Found, cap: number): Plan {
     for (let i = 0; varied.some((options) => i < options.length); i++) for (const options of varied) if (options[i]) add(options[i][0], "prop", options[i][1]);
   }
 
-  if (c.unlinked) diagnostics.push(`${c.name}: ${c.unlinked}`);
   for (const key of meta?.extra ?? []) diagnostics.push(`${c.name}: \`${key}\` is no field of ComponentMeta (vibestack/stories/meta.ts) and is not read; remove it from ${basename(meta!.file)}`);
   const manual = c.manual;
   const kept = all.filter((s) => !manual?.exports.includes(s.name)).slice(0, cap);

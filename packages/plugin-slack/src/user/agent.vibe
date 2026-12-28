@@ -1,12 +1,13 @@
 // spec/slack/accounts.md, "Slack requests explain a missing connection and act only while a workspace is connected"; spec/slack/accounts.md, "Slack search reports partial coverage when matching rows or message text are missing"; spec/slack/reviewedSend.md, "Only the revision the owner approved is posted, and only once"; spec/slack/accounts.md, "The Slack actions read a connected workspace for the owner"; spec/slack/reviewedSend.md, "SLACK_SEND_MESSAGE writes a draft and posts nothing"; spec/slack/activity.md, "Each section lists the conversations it names"; spec/slack/accounts.md, "The owner's connected workspaces are offered to the owner alone, and only where the owner alone hears them"
-import { defineAction, defineProvider, MESSAGE_SOURCE_TRIGGER_PROMPT, OWNER_EXCLUSIVE_DISCLOSURE_GATE, parseIsoInstant, redactSensitiveLogText, truncateWellFormed, type Action, type ActionResult, type ContextDefinition, type FiledOn, type Handled, type IAgentRuntime, type Provider, type ProviderResult, type Refused } from "@elizaos/core"
+import { deviceTurnFor } from "@elizaos/agent-host"
+import { defineAction, defineProvider, extractUserText, unwrapUserMessageText, type Memory, MESSAGE_SOURCE_TRIGGER_PROMPT, OWNER_EXCLUSIVE_DISCLOSURE_GATE, parseIsoInstant, redactSensitiveLogText, truncateWellFormed, type Action, type ActionResult, type ContextDefinition, type FiledOn, type Handled, type IAgentRuntime, type Provider, type ProviderResult, type Refused } from "@elizaos/core"
 import type { SlackMessageView, SlackSearchPage, SlackSectionName as Section } from "@elizaos/plugin-slack-client"
 import { slackAccessProvider as slackAccessInstance, slackList, slackRead, slackRecapComplete, slackRecapEvidencePerWorkspace, slackRecapReadAllowed, slackRecapWorkspaceLimit, slackSearch, slackSearchComplete, slackSearchInWindow, slackSearchOmitted, slackSearchWindow } from "../../gen/slack__accounts.effect.vibe"
 import { slackSend } from "../../gen/slack__reviewedSend.effect.vibe"
 import type { SlackAccount, SlackNoAccount, SlackUserAccounts } from "./accounts.vibe"
 import { slackMessageTooLong, type SlackDrafts } from "./drafts.vibe"
 import { slackTsMicros, type SlackFailure } from "./web.vibe"
-import type { SlackWorkspaces } from "./workspace.vibe"
+import { slackMemberId, type SlackWorkspaces } from "./workspace.vibe"
 
 export const slackAccessProviderName = slackAccessInstance.instance.name
 
@@ -51,8 +52,94 @@ effect function workspaceOf(accounts: SlackUserAccounts, workspace: Optional): S
   return one
 }
 
-interface Destination { readonly channel: string; readonly label: string; readonly threadTs?: string }
+interface Destination { readonly channel: string; readonly label: string; readonly peer?: string; readonly threadTs?: string }
 interface Named { readonly channel: Optional; readonly person: Optional; readonly thread: Optional }
+
+const slackbotId = "USLACKBOT"
+const slackbotName = /^(?:@?(?:slackbot|USLACKBOT)|<@USLACKBOT(?:\|slackbot)?>)$/iu
+
+effect function sameConnection(accounts: SlackUserAccounts, account: SlackAccount): void!(SlackAsked | SlackNoAccount) {
+  if ((try accounts.get(account.accountId)).connection !== account.connection) {
+    throw new SlackAsked({ text: "The Slack connection changed. Please ask again.", reason: "connection-changed" })
+  }
+}
+
+function originalRequest(runtime: IAgentRuntime, message: Memory): string {
+  return (deviceTurnFor(runtime, message)?.ownerText ?? extractUserText(unwrapUserMessageText(message))).normalize("NFKC").replace(/\s+/gu, " ")
+}
+
+type SlackbotScope = "direct" | "sender" | { readonly channel: string } | undefined
+
+function slackbotChannel(before: string, after: string): { readonly channel: string } | "several" | undefined {
+  const qualifier = /^(?:[’']s )?(?:(?:latest|last|recent|newest|most recent|unread|new) )?(?:(?:messages?|posts?|say|said|wrote|posted) )?(?:in|on|from) (?=#)/iu.exec(after)
+  const leading = /^(?:(?:in|on|from) )?(?=#)/iu.exec(before)
+  const preceding = /\b(?:in|on|from) (?=#[\p{L}\p{N}_.-]+ (?:by|from)$)/iu.exec(before)
+  const start = leading ?? preceding
+  const source = qualifier ? after.slice(qualifier[0].length) : start ? before.slice(start.index + start[0].length) : ""
+  const named = /^#([\p{L}\p{N}_.-]+?)(?=[.!?]*(?:[,:;\s]|$))/u.exec(source)
+  if (!named) return undefined
+  if (/^(?:,? (?:and |or |& |plus )(?:in )?|, *)#[\p{L}_-]/iu.test(source.slice(named[0].length))) return "several"
+  return { channel: named[1] }
+}
+
+effect function slackbotScope(runtime: IAgentRuntime, message: Memory, { workspaces, accounts }: SlackAgentPorts, account: SlackAccount): SlackbotScope!(SlackAsked | SlackFailure | SlackNoAccount) {
+  const words = originalRequest(runtime, message)
+  const target = /(?<![#\p{L}\p{N}_.-])(?:<@USLACKBOT(?:\|[^>]+)?>|@?(?:slackbot|USLACKBOT))(?![\p{L}\p{N}_-]|\.[\p{L}\p{N}])/iu.exec(words)
+  if (!target) return undefined
+  const before = words.slice(0, target.index).trimEnd()
+  const after = words.slice(target.index + target[0].length).trimStart()
+  if (/(?:^|\s)#[\p{L}\p{N}_.-]+\b.*\b(?:about|regarding|for)$/iu.test(before)) return undefined
+  if (/\b(?:mentions? of|mentioning|containing|called|named|(?:messages?|threads?|posts?|chats?|dms?) (?:about|regarding))$/iu.test(before)) return undefined
+  const scope = /\b(?:dms?|(?:private|direct) (?:messages?|chats?|conversations?)) (?:with|from)$/iu.test(before) ||
+    /^(?:[’']s )?(?:(?:(?:messages?|posts?) )?in (?:my |our )?)?(?:(?:latest|last|recent|newest|most recent|unread|new) )?(?:dms?|(?:private|direct) (?:messages?|chats?|conversations?))\b/iu.test(after) ? "direct" : "sender"
+  if (scope !== "direct") {
+    const source = slackbotChannel(before, after)
+    if (source) return source === "several" ? undefined : source
+  }
+  const previous = /(?:^| )(\S+) (?:and|plus|as well as|&)(?: (?:messages? from|from|with))?$/iu.exec(before)?.[1]
+  const next = /^(?:[’']s )?(?:(?:messages?|dms?) )?(?:and|plus|as well as|&) (?:from )?(.+?)$/iu.exec(after)?.[1]
+  const other = (previous ?? next)?.replace(/[?!.]+$/u, "").replace(/ (?:messages?|dms?|today|yesterday|said|say)$/iu, "").replace(/[’']s$/iu, "")
+  if (!other || slackbotName.test(other) || /^<@USLACKBOT(?:\|[^>]+)?>$/iu.test(other)) return scope
+  if (/^(?:#[\p{L}\p{N}_.-]+|<[@#][A-Z0-9]+(?:\|[^>]+)?>)$/u.test(other)) return undefined
+  if (!/^(?:@[\p{L}\p{N}_.-]+|\p{Lu}[\p{L}\p{M}.'’-]*(?: \p{Lu}[\p{L}\p{M}.'’-]*)?)$/u.test(other)) return scope
+  const name = other.replace(/^@/u, "").toLowerCase()
+  const matches = (try workspaces.users(account.accountId, name)).filter(user =>
+    !user.deactivated && user.id !== slackbotId && (user.name.toLowerCase() === name || user.realName.toLowerCase() === name || user.id === other))
+  const [peer, duplicate] = matches
+  if (!peer || duplicate) return scope
+  const direct = (try workspaces.allConversations(account.accountId)).some(row => row.kind === "direct" && row.peer === peer.id)
+  try sameConnection(accounts, account)
+  return direct ? undefined : scope
+}
+
+function slackbotSearch(query: string): boolean {
+  const plain = query.replace(slackQuotedPhrase, '""')
+  if (/[|()\\\p{C}]|\bor\b/iu.test(plain)) return false
+  const [sender, extra] = plain.split(/\s+/u).filter(word => /from:/iu.test(word))
+  return sender !== undefined && extra === undefined && /^from:/iu.test(sender) && slackbotName.test(sender.slice(5))
+}
+
+const wrongSender = () => new SlackAsked({ text: "I can only check messages from Slackbot for this request.", reason: "slackbot-scope" })
+
+effect function slackbotDestination(workspaces: SlackWorkspaces, account: SlackAccount, scope: SlackbotScope, named?: Named): Destination!(SlackAsked | SlackFailure | SlackNoAccount) {
+  const channel = named ? textOf(named.channel) : ""
+  const person = named ? textOf(named.person) : ""
+  const thread = named ? textOf(named.thread) : ""
+  if (typeof scope === "object") {
+    const selection = try workspaces.selectConversation(account, scope.channel)
+    if (selection.kind !== "matched") throw wrongSender()
+    const row = selection.conversation
+    if ((row.kind !== "channel" && row.kind !== "private") || row.name.toLowerCase() !== scope.channel.toLowerCase()) throw wrongSender()
+    if (named && (person !== "" || (channel !== row.id && channel.replace(/^#/, "").toLowerCase() !== row.name.toLowerCase()))) throw wrongSender()
+    return { channel: row.id, label: "#" + row.name, ...(thread === "" ? {} : { threadTs: thread }) }
+  }
+  if (named && ((channel === "" && person === "") || (person !== "" && !slackbotName.test(person)))) throw wrongSender()
+  const direct = (try workspaces.allConversations(account.accountId)).filter(row => row.kind === "direct" && row.peer === slackbotId)
+  const [one, another] = direct
+  if (!one || another) throw new SlackAsked({ text: "I couldn’t verify a direct conversation with Slackbot in that workspace.", reason: "no-direct" })
+  if (channel !== "" && channel !== one.id) throw wrongSender()
+  return { channel: one.id, label: "Slackbot", peer: slackbotId, ...(thread === "" ? {} : { threadTs: thread }) }
+}
 
 effect function destinationOf(workspaces: SlackWorkspaces, account: SlackAccount, named: Named, opening: boolean): Destination!(SlackAsked | SlackFailure | SlackNoAccount) {
   const channel = textOf(named.channel).replace(/^#/, "")
@@ -64,7 +151,7 @@ effect function destinationOf(workspaces: SlackWorkspaces, account: SlackAccount
     if (selection.kind === "matched") {
       const { conversation, title } = selection
       const label = conversation.kind === "channel" || conversation.kind === "private" ? `#${conversation.name}` : title
-      return { channel: conversation.id, label, ...threaded }
+      return { channel: conversation.id, label, ...(conversation.kind === "direct" && conversation.peer ? { peer: conversation.peer } : {}), ...threaded }
     }
     if (selection.kind === "ambiguous") throw new SlackAsked({ text: `Several Slack conversations match "${channel}" in ${account.teamName}. Say which conversation ID.`, reason: "several-conversations" })
     if (selection.kind === "unresolved") throw new SlackAsked({ text: `Slack could not verify "${channel}" in ${account.teamName}. Give its conversation ID or try again.`, reason: "unresolved-conversation" })
@@ -79,7 +166,7 @@ effect function destinationOf(workspaces: SlackWorkspaces, account: SlackAccount
     if (others.length > 0) throw new SlackAsked({ text: `Several people match "${person}": ${matches.slice(0, 5).map((user) => user.realName || user.name).join(", ")}. Say which.`, reason: "several-people" })
     const direct = (try workspaces.allConversations(account.accountId)).find((conversation) => conversation.kind === "direct" && conversation.peer === one.id)
     if (direct === undefined && !opening) throw new SlackAsked({ text: `You have no direct messages with ${one.realName || one.name} in ${account.teamName}.`, reason: "no-direct" })
-    return { channel: direct?.id ?? (try workspaces.openDirect(account.accountId, one.id)), label: one.realName || one.name, ...threaded }
+    return { channel: direct?.id ?? (try workspaces.openDirect(account.accountId, one.id)), label: one.realName || one.name, peer: one.id, ...threaded }
   }
   throw new SlackAsked({ text: "Say which Slack channel or person.", reason: "no-destination" })
 }
@@ -266,9 +353,20 @@ export function slackActions(ports: SlackAgentPorts): Action[] {
     describe: { limit: "Max conversations (1-50).", section: "Which conversations; default unread.", workspace: workspaceDescription },
     bounds: limitBounds,
     handle: {
-      ListSlackConversations: (given, { signal }) => settle(effect {
+      ListSlackConversations: (given, { runtime, message, signal }) => settle(effect {
         const limit = try boundedLimit(given.limit)
         const account = try workspaceOf(accounts, given.workspace)
+        const scoped = try slackbotScope(runtime, message, ports, account)
+        if (scoped) {
+          const target = try slackbotDestination(workspaces, account, scoped)
+          const row = try workspaces.info(account.accountId, target.channel)
+          try sameConnection(accounts, account)
+          if (row.id !== target.channel) throw wrongSender()
+          if (typeof scoped === "object") {
+            if ((row.kind !== "channel" && row.kind !== "private") || row.name.toLowerCase() !== scoped.channel.toLowerCase()) throw wrongSender()
+          } else if (row.kind !== "direct" || row.peer !== slackbotId) throw wrongSender()
+          return { account, conversations: [row], uncounted: 0 }
+        }
         const chosen: Section = given.section.tag === "SomeSlackSection" ? sections[given.section.given] : "unread"
         Effect.timeoutOption(workspaces.countSome(account.accountId, 20), "5 seconds") catch () => undefined
         const page = try workspaces.conversations(account.accountId, chosen, "")
@@ -287,23 +385,34 @@ export function slackActions(ports: SlackAgentPorts): Action[] {
   })
   const read = defineAction(slackRead, {
     disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
-    description: `Read the newest messages of a Slack channel, a direct message with a person, or a thread, as the owner. Read-only. ${untrusted}`,
+    description: `Read the newest messages of a Slack channel, a direct message with a person, or a thread, as the owner. For Slackbot use the requested channel, otherwise person Slackbot or its verified DM ID. Never try nearby conversations. Read-only. ${untrusted}`,
     similes: ["READ_SLACK", "SLACK_HISTORY", "READ_SLACK_THREAD"],
     tags: ["capability:read"],
     describe: { limit: "Max messages (1-50).", channel: channelDescription, person: personDescription, thread: "Thread's parent ts, with channel or person.", workspace: workspaceDescription },
     bounds: limitBounds,
     handle: {
-      ReadSlackMessages: (given, { signal }) => settle(effect {
+      ReadSlackMessages: (given, { runtime, message, signal }) => settle(effect {
         const limit = try boundedLimit(given.limit)
         const account = try workspaceOf(accounts, given.workspace)
-        const destination = try destinationOf(workspaces, account, given, false)
-        const page = destination.threadTs === undefined
-          ? try workspaces.history(account.accountId, destination.channel, undefined, limit)
-          : try workspaces.replies(account.accountId, destination.channel, destination.threadTs, undefined, limit)
-        return { account, destination, messages: page.messages.slice(0, limit) }
+        const scoped = try slackbotScope(runtime, message, ports, account)
+        const destination = scoped ? try slackbotDestination(workspaces, account, scoped, given) : try destinationOf(workspaces, account, given, false)
+        const scope = scoped ? { connection: account.connection, sender: slackbotId } : undefined
+        const { messages } = destination.threadTs === undefined
+          ? try workspaces.history(account.accountId, destination.channel, undefined, limit, scope)
+          : try workspaces.replies(account.accountId, destination.channel, destination.threadTs, undefined, limit, scope)
+        if (scoped) try sameConnection(accounts, account)
+        if (scoped && messages.length === 0) throw new SlackAsked({ text: "I couldn’t verify a Slackbot message in those results.", reason: "no-slackbot-message" })
+        return { account, destination, messages: messages.slice(0, limit) }
       }, ({ account, destination, messages }) => ({
         text: messages.length === 0 ? "No messages there." : [`${untrusted}`, `${account.teamName} ${destination.label}${destination.threadTs === undefined ? "" : " thread"}:`, ...[...messages].sort((a, b) => slackTsMicros(a.ts) - slackTsMicros(b.ts)).map(line)].join("\n"),
-        data: { workspace: account.teamName, channel: destination.channel, messages: messages.map((message) => ({ ts: message.ts, user: message.userName, text: redactSensitiveLogText(message.text), replies: message.replyCount })) },
+        data: {
+          workspace: account.teamName, channel: destination.channel,
+          ...(destination.peer !== undefined && slackMemberId.test(destination.peer) ? { peer: destination.peer } : {}),
+          messages: messages.map((message) => ({
+            ts: message.ts, user: message.userName, ...(slackMemberId.test(message.user) ? { userId: message.user } : {}),
+            text: redactSensitiveLogText(message.text), replies: message.replyCount,
+          })),
+        },
         filed: [],
       }) satisfies Handled<readonly []>, signal),
     },
@@ -314,7 +423,7 @@ export function slackActions(ports: SlackAgentPorts): Action[] {
     similes: ["FIND_IN_SLACK", "SLACK_FIND"],
     tags: ["capability:read"],
     describe: {
-      query: "Slack search, e.g. 'budget in:#finance from:@ana'. Use from:me for messages the owner wrote, to:me for messages to the owner, or Slack's date filters. A recap with both UTC bounds can use a date-filter search without additional terms.",
+      query: "Slack search, e.g. 'budget in:#finance from:@ana'. For a Slackbot DM use SLACK_READ_MESSAGES with person Slackbot. For workspace-wide results from Slackbot use from:@slackbot. Use from:me for messages the owner wrote, to:me for messages to the owner, or Slack's date filters. A recap with both UTC bounds can use a date-filter search without additional terms.",
       startAt: "Recap start inclusive, an exact UTC ISO timestamp, used together with endAt.",
       endAt: "Recap end exclusive, an exact UTC ISO timestamp at or before now. The interval is at most 26 hours.",
       limit: "Max matches (1-50).",
@@ -322,7 +431,7 @@ export function slackActions(ports: SlackAgentPorts): Action[] {
     },
     bounds: limitBounds,
     handle: {
-      SearchSlackMessages: (given, { message, purpose, signal }) => purpose === "scheduled-communications-recap"
+      SearchSlackMessages: (given, { runtime, message, purpose, signal }) => purpose === "scheduled-communications-recap"
         ? settle(recapSearch(ports, given, message.content.source === MESSAGE_SOURCE_TRIGGER_PROMPT), (answer) => answer, signal)
         : settle(effect {
           const limit = try boundedLimit(given.limit)
@@ -330,7 +439,17 @@ export function slackActions(ports: SlackAgentPorts): Action[] {
           const query = textOf(given.query)
           if (query === "" && window === undefined) throw new SlackAsked({ text: "Say what to search for.", reason: "no-query" })
           const account = try workspaceOf(accounts, given.workspace)
-          const found = try workspaces.search(account.accountId, candidateQuery(query, window))
+          const scoped = try slackbotScope(runtime, message, ports, account)
+          if (typeof scoped === "object") throw wrongSender()
+          if (scoped === "direct") {
+            try slackbotDestination(workspaces, account, scoped)
+            try sameConnection(accounts, account)
+            throw new SlackAsked({ text: "A workspace search can include other conversations. Read the verified Slackbot direct conversation instead.", reason: "slackbot-direct" })
+          }
+          if (scoped && !slackbotSearch(query)) throw wrongSender()
+          const found = try workspaces.search(account.accountId, candidateQuery(query, window), undefined, scoped ? account.connection : undefined)
+          if (scoped) try sameConnection(accounts, account)
+          if (scoped && found.matches.some(row => row.user !== slackbotId)) throw wrongSender()
           return { account, found, limit, window }
         }, ({ account, found, limit, window }) => {
           const { text, data } = searchReply(account.teamName, found, limit, window)

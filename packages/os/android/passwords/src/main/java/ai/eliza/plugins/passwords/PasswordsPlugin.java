@@ -1,7 +1,9 @@
 package ai.eliza.plugins.passwords;
 
+import ai.eliza.plugins.securestore.nativeonly.KnownSecretRedactor;
 import ai.eliza.plugins.securestore.nativeonly.PasswordFacets;
 import ai.eliza.plugins.securestore.nativeonly.PasswordVaultStore;
+import ai.eliza.plugins.securestore.nativeonly.PaymentCardVaultStore;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
@@ -21,6 +23,7 @@ import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -34,6 +37,7 @@ import org.json.JSONObject;
 @CapacitorPlugin(name = "ElizaPasswords")
 public class PasswordsPlugin extends Plugin {
   private static final SecureRandom RANDOM = new SecureRandom();
+  private static final int MAX_PASSAGES = 200;
   private long unlockTicket;
   private View clipboardView;
   private final ViewTreeObserver.OnWindowFocusChangeListener clipboardFocus = focused -> {
@@ -67,7 +71,9 @@ public class PasswordsPlugin extends Plugin {
   /** Store validation messages are fixed strings; anything else is reported generically. */
   private static final List<String> SAFE_MESSAGES = java.util.Arrays.asList("Enter a name", "Enter a shorter username", "Enter a password",
     "Add at least one website or app", "Password no longer exists", "Password vault is full", "Use an HTTPS website address without a path", "Invalid binding",
-    "Invalid app package", "Invalid app signing certificate", "Saved passwords are not damaged");
+    "Invalid app package", "Invalid app signing certificate", "Saved passwords are not damaged",
+    "Enter a valid card number", "Enter a valid expiry date", "Card no longer exists", "Card vault is full",
+    "Enter a valid security code", "Enter a valid PIN", "Enter a shorter cardholder name", "Enter a shorter billing ZIP");
 
   @PluginMethod public void status(PluginCall call) {
     PasswordVaultAccess access = access(call); if (access == null) return;
@@ -83,7 +89,7 @@ public class PasswordsPlugin extends Plugin {
       if (reason != null) result.put("reason", reason);
     } else if (!secure) result.put("reason", "no-screen-lock");
     long remaining = access.remainingMillis();
-    result.put("locked", deviceCustody ? !ownerForeground || access.needsLegacyAuthorization() : remaining <= 0);
+    result.put("locked", deviceCustody ? !ownerForeground || access.needsKeyAuthorization() : remaining <= 0);
     result.put("unlockRemainingMs", deviceCustody ? JSObject.NULL : remaining);
     if (!deviceCustody) {
       result.put("unlockSeconds", access.config.unlockSeconds);
@@ -110,15 +116,14 @@ public class PasswordsPlugin extends Plugin {
     if (activity == null) { call.reject("Saved passwords are unavailable", "unavailable"); return; }
     activity.runOnUiThread(() -> PasswordUnlock.prompt(activity, new PasswordUnlock.Result() {
       @Override public void unlocked(long ticket) { unlockTicket = ticket; JSObject result = new JSObject(); result.put("unlocked", true); result.put("unlockRemainingMs", access.deviceUnlockedCustody() ? JSObject.NULL : access.remainingMillis()); call.resolve(result); }
-      @Override public void failed(String code) { call.reject("cancelled".equals(code) ? "Unlock was cancelled" : "no-screen-lock".equals(code) ? "Set a screen lock to use saved passwords" : "legacy-authorization-required".equals(code) ? "Your old saved passwords need their original Android authorization" : "legacy-key-unavailable".equals(code) ? "Your old saved passwords can no longer be read on this device" : "Unlock is unavailable", code); }
+      @Override public void failed(String code) { call.reject("cancelled".equals(code) ? "Unlock was cancelled" : "no-screen-lock".equals(code) ? "Set a screen lock to use saved passwords" : "key-authorization-required".equals(code) ? "Your saved passwords need their original Android authorization" : "stored-key-unavailable".equals(code) ? "Your saved passwords can no longer be read on this device" : "Unlock is unavailable", code); }
     }));
   }
 
   @PluginMethod public void lock(PluginCall call) {
     PasswordVaultAccess access = access(call); if (access == null) return;
     if (!access.deviceUnlockedCustody() || (access.activityCurrent(getActivity()) && !PasswordSurfaces.visible())) {
-      access.lock();
-      PasswordVaultAccess.closeSurfaces();
+      access.lockAndDismiss(false);
     }
     JSObject result = new JSObject(); result.put("locked", true); call.resolve(result);
   }
@@ -139,6 +144,148 @@ public class PasswordsPlugin extends Plugin {
       boolean saved = access.use(store -> store.entries().length() > 0);
       JSObject result = new JSObject(); result.put("saved", saved); call.resolve(result);
     } catch (Exception failure) { fail(call, failure); }
+  }
+
+  /** Strictly 1-bit answer for whether any saved login binds this exact HTTPS origin. */
+  @PluginMethod public void matchingLogin(PluginCall call) {
+    PasswordVaultAccess access = vault(call); if (access == null) return;
+    String rawOrigin = call.getString("origin");
+    String exactOrigin;
+    try { exactOrigin = PasswordFacets.web(rawOrigin); }
+    catch (Exception invalid) { call.reject("Use an HTTPS website address without a path", "invalid"); return; }
+    try {
+      boolean matched = access.use(store -> {
+        JSONArray entries = store.entries();
+        for (int i = 0; i < entries.length(); i++) {
+          if (PasswordVaultStore.bindings(entries.getJSONObject(i)).contains(exactOrigin)) return true;
+        }
+        return false;
+      });
+      JSObject result = new JSObject(); result.put("matched", matched); call.resolve(result);
+    } catch (Exception failure) { fail(call, failure); }
+  }
+
+  /** Allowlisted payment card metadata only; PAN, CVV, PIN, and notes never leave native code. */
+  @PluginMethod public void listCards(PluginCall call) {
+    PasswordVaultAccess access = vault(call); if (access == null) return;
+    try {
+      JSONArray cards = access.useCards(PaymentCardVaultStore::entries);
+      JSArray out = new JSArray();
+      for (int i = 0; i < cards.length(); i++) out.put(cardSummary(cards.getJSONObject(i)));
+      JSObject result = new JSObject(); result.put("cards", out); call.resolve(result);
+    } catch (Exception failure) { fail(call, failure); }
+  }
+
+  private static JSObject cardSummary(JSONObject card) throws Exception {
+    JSObject item = new JSObject();
+    item.put("id", card.getString("id"));
+    item.put("label", card.getString("label"));
+    item.put("brand", card.optString("brand", "other"));
+    item.put("last4", card.getString("last4"));
+    item.put("cardholderName", card.optString("cardholderName", ""));
+    item.put("expiryMonth", card.getInt("expiryMonth"));
+    item.put("expiryYear", card.getInt("expiryYear"));
+    item.put("billingZip", card.optString("billingZip", ""));
+    item.put("updatedAt", card.optLong("updatedAt", 0));
+    item.put("revision", card.optLong("revision", 0));
+    return item;
+  }
+
+  @PluginMethod public void openCardEditor(PluginCall call) {
+    showCardEditor(call, 0, null, () -> true);
+  }
+
+  // spec/os/android/passwords/vault.md, "A native card editor saves only for its original unlock and owner"
+  public final void openCardEditorForOwner(PluginCall call, long originalTicket, Object ownerMonitor,
+      BooleanSupplier stillCurrent) {
+    if (originalTicket <= 0 || ownerMonitor == null || stillCurrent == null) {
+      fail(call, new PasswordVaultAccess.Locked());
+      return;
+    }
+    showCardEditor(call, originalTicket, ownerMonitor, stillCurrent);
+  }
+
+  private void showCardEditor(PluginCall call, long originalTicket, Object ownerMonitor,
+      BooleanSupplier stillCurrent) {
+    PasswordEditorPolicy.Request request;
+    try { request = PasswordEditorPolicy.admit(call.getData().keys(), call.getData().opt("entryId"), call.getData().opt("expectedRevision"), call.getData().opt("draft")); }
+    catch (IllegalArgumentException invalid) { call.reject("Editor does not accept draft fields", "invalid"); return; }
+    PasswordVaultAccess access = vault(call); if (access == null) return;
+    Activity activity = getActivity();
+    if (activity == null) { call.reject("Saved passwords are unavailable", "unavailable"); return; }
+    long ticket = ownerMonitor == null ? access.ticket() : originalTicket;
+    activity.runOnUiThread(() -> {
+      try {
+        CardEditor.open(activity, access, ticket, request, ownerMonitor == null ? access : ownerMonitor, stillCurrent, new CardEditor.Result() {
+          public void saved(String id, long revision) { JSObject result = new JSObject(); result.put("status", "saved"); result.put("id", id); result.put("revision", revision); call.resolve(result); }
+          public void cancelled() { JSObject result = new JSObject(); result.put("status", "cancelled"); call.resolve(result); }
+        });
+      } catch (CardEditor.Busy busy) { call.reject("Finish the current editor first", "busy"); }
+      catch (Exception failure) { fail(call, failure); }
+    });
+  }
+
+  @PluginMethod public void removeCard(PluginCall call) {
+    PasswordVaultAccess access = vault(call); if (access == null) return;
+    String id = call.getString("id");
+    if (id == null) { call.reject("Choose a saved card", "invalid"); return; }
+    try {
+      Long revision = expectedRevision(call);
+      access.useCardsForOwner(getContext(), access.ticket(), store -> { store.removeExisting(id, revision); return true; });
+      JSObject result = new JSObject(); result.put("removed", true); call.resolve(result);
+    } catch (IllegalArgumentException invalid) { call.reject("Invalid revision", "invalid"); }
+    catch (Exception failure) { fail(call, failure); }
+  }
+
+  /**
+   * Native O(N) redaction over all stored vault secrets. Returns only redacted text and count;
+   * raw secrets never cross the WebView/Capacitor boundary.
+   */
+  @PluginMethod public void redactKnownSecrets(PluginCall call) {
+    PasswordVaultAccess access = vault(call); if (access == null) return;
+    if (!call.getData().has("text") || !(call.getData().opt("text") instanceof String)) {
+      call.reject("Text is required", "invalid"); return;
+    }
+    String text = call.getString("text", "");
+    try {
+      KnownSecretRedactor.RedactionResult redacted = access.redactKnownSecrets(access.ticket(), text);
+      JSObject result = new JSObject();
+      result.put("redacted", redacted.redacted());
+      result.put("replacementCount", redacted.replacementCount());
+      call.resolve(result);
+    } catch (Exception failure) { fail(call, failure); }
+  }
+
+  // spec/os/android/passwords/vault.md, "Page text matches a saved secret exactly, and my own words also match it loosely near a password cue"
+  @PluginMethod public void redactKnownSecretsIn(PluginCall call) {
+    PasswordVaultAccess access = vault(call); if (access == null) return;
+    List<KnownSecretRedactor.Passage> passages = passages(call.getData().optJSONArray("passages"));
+    if (passages == null) { call.reject("Text is required", "invalid"); return; }
+    try {
+      JSArray out = new JSArray();
+      for (KnownSecretRedactor.RedactionResult redacted : access.redactKnownSecrets(access.ticket(), passages)) {
+        JSObject item = new JSObject();
+        item.put("redacted", redacted.redacted());
+        item.put("replacementCount", redacted.replacementCount());
+        out.put(item);
+      }
+      JSObject result = new JSObject();
+      result.put("passages", out);
+      call.resolve(result);
+    } catch (Exception failure) { fail(call, failure); }
+  }
+
+  private static List<KnownSecretRedactor.Passage> passages(JSONArray asked) {
+    if (asked == null || asked.length() == 0 || asked.length() > MAX_PASSAGES) return null;
+    List<KnownSecretRedactor.Passage> passages = new ArrayList<>();
+    for (int i = 0; i < asked.length(); i++) {
+      JSONObject item = asked.optJSONObject(i);
+      Object text = item == null ? null : item.opt("text"), source = item == null ? null : item.opt("source");
+      boolean ownWords = "own-words".equals(source);
+      if (!(text instanceof String) || !(ownWords || "page".equals(source))) return null;
+      passages.add(new KnownSecretRedactor.Passage((String) text, ownWords));
+    }
+    return passages;
   }
 
   /** Allowlisted metadata only; built field by field so a stored secret can never be copied out. */
@@ -206,7 +353,7 @@ public class PasswordsPlugin extends Plugin {
    */
   @PluginMethod public void openEditor(PluginCall call) {
     PasswordEditorPolicy.Request request;
-    try { request = PasswordEditorPolicy.admit(call.getData().keys(), call.getData().opt("entryId"), call.getData().opt("expectedRevision")); }
+    try { request = PasswordEditorPolicy.admit(call.getData().keys(), call.getData().opt("entryId"), call.getData().opt("expectedRevision"), call.getData().opt("draft")); }
     catch (IllegalArgumentException invalid) { call.reject("Editor does not accept draft fields", "invalid"); return; }
     PasswordVaultAccess access = vault(call); if (access == null) return;
     Activity activity = getActivity();
@@ -335,6 +482,7 @@ public class PasswordsPlugin extends Plugin {
       if (!access.pending()) access.lock(unlockTicket);
     } catch (Exception ignored) { /* Nothing to lock. */ }
     PasswordEditor.dismiss(activity);
+    CardEditor.dismiss(activity);
     SecretSurfaces.dismiss(activity);
   }
 
@@ -364,6 +512,7 @@ public class PasswordsPlugin extends Plugin {
     }
     catch (Exception ignored) { /* Nothing to lock. */ }
     PasswordEditor.dismiss(activity);
+    CardEditor.dismiss(activity);
     SecretSurfaces.dismiss(activity);
     super.handleOnDestroy();
   }

@@ -1,12 +1,11 @@
 // spec/assistant/reminders.md, "Story: Create the reminder I asked for, and only that"; spec/assistant/goals.md, "Story: Keep my goals and check in on them when I asked"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/routines.md, "Story: Keep my habits on their cadence"; spec/assistant/routines.md, "Story: Keep my habits from the conversation"; spec/assistant/checkin.md, "Story: Summarize my day only from a real answer"; spec/assistant/timezone.md, "Story: Run my day on my own clock"; spec/assistant/travel.md, "Story: Keep my trip to the day I said I am back"; spec/assistant/travel.md, "Story: Tell the assistant my zone and my trips in conversation"; spec/assistant/reminderEscalation.md, "Story: Nudge me again about a reminder I did not answer, never in my quiet hours"; spec/assistant/reminders.md, "Story: Propose a reminder or alarm on my phone only as I asked"; spec/assistant/checkin.md, "Story: Check in on me at the times I chose"; spec/assistant/checkin.md, "Story: Brief me on my morning, evening or week when I ask"
-import { defineEvaluator, defineProvider, loadService, Service, serviceContractKey, type EvaluatorRunResult, type IAgentRuntime } from "@elizaos/core"
+import { defineEvaluator, defineProvider, loadService, Service, serviceContractKey, type IAgentRuntime } from "@elizaos/core"
 import { type AgentPlugin, registerDeviceProposalFamily } from "@elizaos/agent-host"
 import { briefAction } from "./brief.vibe"
 import { checkinKind, checkinRoutes, deliverCheckin, followOwnerClock } from "./checkin.vibe"
 import { reminderProposalFamily } from "./device-proposals.vibe"
 import { dossierRoutes } from "./dossier.vibe"
 import { deliverEscalation, escalationKind } from "./escalation.vibe"
-import { runEvaluators, type EvaluatorRun } from "./evaluators/runner.vibe"
 import { deliverFollowupTick, followupTickCron, followupTickKind } from "./followups.vibe"
 import { deliverGoalCheckin, goalCheckinKind, ownerGoalsAction, ownerGoalsProvider } from "./goals.vibe"
 import { Facts, Scheduler, onAgent, scheduledTasksServiceKey, type AssistantPorts, type DeliveryAnswer, type TaskRow } from "./host.vibe"
@@ -103,23 +102,6 @@ export const assistantServiceKey = serviceContractKey(
   (found): found is PersonalAssistantService => found instanceof PersonalAssistantService,
 )
 
-export class PersonalAssistantEvaluators extends Service {
-  static override serviceType = "personal-assistant-evaluators"
-  override capabilityDescription = "Runs registered evaluators in batches by input route, with durable incremental progress"
-
-  static override async start(runtime: IAgentRuntime): Promise<Service> {
-    return new PersonalAssistantEvaluators(runtime)
-  }
-
-  run(run: Omit<EvaluatorRun, "runtime">): Promise<EvaluatorRunResult> {
-    return onAgent(this.runtime, runEvaluators({ ...run, runtime: this.runtime }))
-  }
-
-  override stop(): Promise<void> {
-    return Promise.resolve()
-  }
-}
-
 const ownerClockProvider = defineProvider(ownerClockInstance, {
   description: "The zone the owner's reminders and check-ins follow now.",
   dynamic: true,
@@ -138,7 +120,7 @@ function zonePrompt(text: string): string {
   ].join("\n")
 }
 
-const timezoneCuePattern = /\b(?:time\s*zone|timezone|tz|utc|gmt|zulu|pst|pdt|est|edt|cst|cdt|mst|mdt|bst|cet|cest|jst|ist|aest|pacific|eastern|central|mountain|atlantic|alaska|hawaii|local\s+time)\b|\b(?:set|switch|change|use|my)\s+(?:the\s+)?clock\b|\bclock\s+(?:to|zone|time)\b|\b(?:pt|et|ct|mt)\s+(?:time|zone|timezone)\b|\b(?:time\s*zone|timezone|tz)\s+(?:is\s+|to\s+)?(?:pt|et|ct|mt)\b|(?:america|europe|asia|africa|australia|pacific|atlantic|indian)\/[a-z0-9_+-]+|[+-]\d{1,2}:\d{2}/iu
+const timezoneCuePattern = /\b(?:time\s*zone|timezone|tz|utc|gmt|zulu|pst|pdt|est|edt|cst|cdt|mst|mdt|bst|cet|cest|jst|ist|aest|local\s+time)\b|\b(?:pacific|eastern|central|mountain|atlantic|alaska|hawaii)\s+(?:(?:standard|daylight)\s+)?(?:time|zone|timezone|clock)\b|\b(?:set|switch|change|use|my)\s+(?:the\s+)?clock\b|\bclock\s+(?:to|zone|time)\b|\b(?:pt|et|ct|mt)\s+(?:time|zone|timezone)\b|\b(?:time\s*zone|timezone|tz)\s+(?:is\s+|to\s+)?(?:pt|et|ct|mt)\b|(?:america|europe|asia|africa|australia|pacific|atlantic|indian)\/[a-z0-9_+-]+|[+-]\d{1,2}:\d{2}/iu
 
 const ownerTimezoneEvaluator = defineEvaluator(ownerTimezoneInstance, {
   description: "Keeps the time zone the owner states, such as \"my timezone is America/New_York\", for reminders, check-ins, routines and the calendar, and reschedules them on it.",
@@ -176,7 +158,7 @@ export const personalAssistantPlugin = {
   actions: [ownerRemindersAction, ownerGoalsAction, todosAction, ownerRoutinesAction, briefAction],
   providers: [ownerRemindersProvider, ownerGoalsProvider, currentTodosProvider, ownerRoutinesProvider, ownerClockProvider],
   evaluators: [ownerTimezoneEvaluator, ownerTravelEvaluator],
-  services: [PersonalAssistantService, PersonalAssistantEvaluators],
+  services: [PersonalAssistantService],
   routes: [...routineRoutes(() => running), ...dossierRoutes(() => running), ...checkinRoutes(() => running)],
 } satisfies AgentPlugin
 

@@ -1,4 +1,4 @@
-// spec/agent/host/process.md, "Story: Boot from a launch and serve only when ready"; spec/agent/host/process.md, "Story: Tell the host whether the agent can answer"; spec/agent/host/process.md, "Story: Stop on a signal and exit with an honest code"
+// spec/agent/host/process.md, "Story: Boot from a launch and serve only when ready"
 module node {
   import { chmod } from "node:fs/promises"
   import { join } from "node:path"
@@ -16,6 +16,7 @@ import type { LocalAnswer, Refusal } from "./support/socket-client.ts"
 
 const healthOf = (answer: LocalAnswer | Refusal) => "status" in answer ? [answer.status, answer.json] : answer
 
+// spec/agent/host/process.md, "Story: Tell the host whether the agent can answer"
 it.effect(`A cloud launch with no plugins reaches Ready, echoes its epoch on health and exits 0 on SIGTERM (spec/agent/host/process.md, "A cloud launch becomes ready with no plugin loaded"; spec/agent/host/process.md, "Health is 200 only when boot is done and no stop began, and it echoes this launch's epoch")`, effect () => {
   const booted = try boot({ cloud: true, frame: { epoch: 7 } })
   try ready(booted)
@@ -27,6 +28,7 @@ it.effect(`A cloud launch with no plugins reaches Ready, echoes its epoch on hea
   }))
 }, 180_000)
 
+// spec/agent/host/process.md, "Story: Stop on a signal and exit with an honest code"
 it.effect('A repeated SIGTERM joins the stop already running and the process still exits 0 (spec/agent/host/process.md, "The first signal stops the runtime at once, and a repeated signal joins that stop")', effect () => {
   const booted = try boot()
   try ready(booted)

@@ -28,7 +28,7 @@ function outcome<Op extends WireOperation, Result>(
   operation: Schema.Decoder<Op>, result: Schema.Decoder<Result>, opType: OperationType | ((operation: Op) => Classification),
   evidence: (result: Result, operation: Op, context: ReceiptContext) => Evidence | undefined
 ): OperationSchema<Op, Result> {
-  return { operation, result, classify: typeof opType === "function" ? opType : () => ({ opType, versionTwo: false }), evidence }
+  return { operation, result, classify: typeof opType === "function" ? opType : () => ({ opType, extendedForm: false }), evidence }
 }
 
 const appliedWhen = (status: string) => (result: { readonly status: string }): Evidence => result.status === status ? applied : failed
@@ -203,8 +203,8 @@ export function opensConversation(operation: SmsComposeOperation): boolean {
 
 function composeKind(operation: SmsComposeOperation): Classification {
   return "target" in operation && operation.draft === true
-    ? { opType: "SmsDraft", versionTwo: operation.replyThreadId !== undefined }
-    : { opType: "SmsCompose", versionTwo: "target" in operation }
+    ? { opType: "SmsDraft", extendedForm: operation.replyThreadId !== undefined }
+    : { opType: "SmsCompose", extendedForm: "target" in operation }
 }
 const SmsComposed = Schema.Struct({
   kind: Schema.Literal("sms-compose"),
@@ -363,14 +363,14 @@ schema VoicemailDeleted {
 export const telephonyOperations = {
   sms_send: outcome(SmsSend, SmsSent, "SmsSend", smsEvidence),
   mms_send: outcome(MmsSend, MmsSent, "MmsSend", mmsEvidence),
-  phone_dial: outcome(PhoneDial, Dialed, (operation) => ({ opType: "PhoneDial", versionTwo: operation.target.kind === "contact" }), (result, operation) =>
+  phone_dial: outcome(PhoneDial, Dialed, (operation) => ({ opType: "PhoneDial", extendedForm: operation.target.kind === "contact" }), (result, operation) =>
     result.contact && operation.target.kind !== "contact" ? undefined : result.status === "handed-off" ? applied : failed),
   phone_call: outcome(PhoneCall, Called, "PhoneCall", (result, operation) =>
     operation.target.kind !== "contact" && (result.contact || result.status === "not-found") ? undefined :
     result.status === "placed" || result.status === "emergency-handoff" ? applied : failed),
   contact_create: outcome(ContactCreate, ContactDrafted, "ContactCreate", (result) => result.status === "unavailable" ? failed : applied),
   contact_update: outcome(ContactUpdate, ContactWritten, (operation) => ({
-    opType: "ContactUpdate", versionTwo: operation.add !== undefined || operation.remove !== undefined,
+    opType: "ContactUpdate", extendedForm: operation.add !== undefined || operation.remove !== undefined,
   }), contactEvidence),
   contact_delete: outcome(ContactDelete, ContactWritten, "ContactDelete", contactEvidence),
   contact_show: outcome(ContactShow, ContactShown, "ContactShow", appliedWhen("shown")),
@@ -385,6 +385,6 @@ export const telephonyOperations = {
   calls_read_recent: outcome(CallsReadRecent, CallsRecent, "CallsReadRecent", callsEvidence),
   sms_latest_sender: {
     operation: SmsLatestSender, result: LatestSender, evidence: senderEvidence,
-    classify: (operation: typeof SmsLatestSender.Type) => ({ opType: "SmsLatestSender", versionTwo: "includeAddress" in operation }),
+    classify: (operation: typeof SmsLatestSender.Type) => ({ opType: "SmsLatestSender", extendedForm: "includeAddress" in operation }),
   }
 } satisfies FamilySchemas

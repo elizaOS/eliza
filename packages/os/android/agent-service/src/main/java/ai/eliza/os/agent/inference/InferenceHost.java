@@ -22,9 +22,11 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Phaser;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -76,6 +78,8 @@ public final class InferenceHost {
   private final LongSupplier clock;
   private final Consumer<String> infoLog;
   private final AtomicBoolean running = new AtomicBoolean(false);
+  private final Set<LocalSocket> clients = ConcurrentHashMap.newKeySet();
+  private final Phaser workers = new Phaser(1);
   private final Object residentLock = new Object();
   private final Object embeddingLock = new Object();
   private final Object piiLock = new Object();
@@ -138,9 +142,7 @@ public final class InferenceHost {
       throw new IllegalStateException("cannot bind the inference socket", e);
     }
     running.set(true);
-    Thread accept = new Thread(this::acceptLoop, "eliza-inference-accept");
-    accept.setDaemon(true);
-    accept.start();
+    startWorker("eliza-inference-accept", this::acceptLoop);
     if (idleUnloadMs > 0) {
       ScheduledExecutorService ticks = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "eliza-inference-idle");
@@ -173,6 +175,8 @@ public final class InferenceHost {
         Log.i(TAG, "inference socket closed with an error");
       }
     }
+    clients.forEach(InferenceHost::disconnect);
+    workers.arriveAndAwaitAdvance();
     release("stopped");
   }
 
@@ -209,6 +213,33 @@ public final class InferenceHost {
     }
   }
 
+  private static void disconnect(LocalSocket client) {
+    try (client) {
+      client.shutdownInput();
+      client.shutdownOutput();
+    } catch (IOException closed) {
+      Log.i(TAG, "inference client already closed");
+    }
+  }
+
+  private void startWorker(String name, Runnable run) {
+    Thread worker = new Thread(() -> {
+      try {
+        run.run();
+      } finally {
+        workers.arriveAndDeregister();
+      }
+    }, name);
+    worker.setDaemon(true);
+    workers.register();
+    try {
+      worker.start();
+    } catch (RuntimeException | Error e) {
+      workers.arriveAndDeregister();
+      throw e;
+    }
+  }
+
   private void acceptLoop() {
     while (running.get()) {
       LocalServerSocket bound = server;
@@ -220,13 +251,12 @@ public final class InferenceHost {
         if (running.get()) Log.w(TAG, "accept failed", e);
         continue;
       }
-      Thread worker = new Thread(() -> serve(client), "eliza-inference-conn");
-      worker.setDaemon(true);
-      worker.start();
+      startWorker("eliza-inference-conn", () -> serve(client));
     }
   }
 
   private void serve(LocalSocket client) {
+    clients.add(client);
     try (LocalSocket socket = client;
          DataInputStream in = new DataInputStream(socket.getInputStream());
          DataOutputStream out = new DataOutputStream(socket.getOutputStream())) {
@@ -248,6 +278,7 @@ public final class InferenceHost {
         }
         byte[] frame = new byte[length];
         in.readFully(frame);
+        if (!running.get()) return;
         JSONObject request;
         try {
           request = new JSONObject(new String(frame, StandardCharsets.UTF_8));
@@ -271,9 +302,11 @@ public final class InferenceHost {
         write(out, answer(op, request, null));
       }
     } catch (IOException e) {
-      Log.w(TAG, "connection error", e);
+      if (running.get()) Log.w(TAG, "connection error", e);
     } catch (RuntimeException e) {
       Log.e(TAG, "unexpected host failure", e);
+    } finally {
+      clients.remove(client);
     }
   }
 
@@ -311,6 +344,7 @@ public final class InferenceHost {
         case WARM_PII: return warmPii(request);
         case UNLOAD_PII: return unloadPii();
         case SCAN_PII: return scanPii(request);
+        case SCAN_PII_BATCH: return scanPiiBatch(request);
         case SYNTHESIZE: return synthesize(request.optString("text", ""), speech);
         case TRANSCRIBE: return transcribe(request.optString("pcmBase64", ""), request.optInt("sampleRate", 0), speech);
         case CANCEL_SPEECH: return ok().put("signalled", signalCancel(null)).toString();
@@ -597,6 +631,70 @@ public final class InferenceHost {
           throw new Refusal("FAILED", "the PII model returned an invalid scan result");
         }
         return parsed.toString();
+      } catch (IllegalArgumentException rejected) {
+        throw new Refusal("FAILED", "the PII model rejected the input");
+      } catch (JSONException malformed) {
+        closePiiLocked();
+        throw new Refusal("FAILED", "the PII model returned malformed JSON");
+      } catch (RuntimeException | LinkageError failure) {
+        closePiiLocked();
+        throw new Refusal("UNAVAILABLE", "the PII model failed");
+      } finally {
+        lastPiiPassAt = clock.getAsLong();
+      }
+    }
+  }
+
+  private String scanPiiBatch(JSONObject request) throws JSONException, Refusal {
+    String file = request.getString("file");
+    String sha256 = request.optString("sha256", "");
+    String routerFile = request.has("routerFile") ? request.optString("routerFile", "") : null;
+    String routerSha256 = request.has("routerSha256") ? request.optString("routerSha256", "") : "";
+    JSONArray texts = request.getJSONArray("texts");
+    int count = texts.length();
+    if (count == 0) {
+      return ok().put("results", new JSONArray()).toString();
+    }
+    byte[][] utf8Texts = new byte[count][];
+    for (int i = 0; i < count; i++) {
+      utf8Texts[i] = wellFormed(texts.getString(i));
+    }
+    double defaultRouteThreshold = (routerFile != null && !routerFile.isEmpty()) ? 0.35 : 0.0;
+    float routeThreshold = (float) request.optDouble("routeThreshold", defaultRouteThreshold);
+    float nerThreshold = (float) request.optDouble("nerThreshold", 0.35);
+    boolean recallFirst = !"argmax".equals(request.optString("mode", "recall_first"));
+    synchronized (piiLock) {
+      openPiiLocked(file, sha256, routerFile, routerSha256);
+      try {
+        String batchRaw = engine.scanPiiBatch(pii, utf8Texts, routeThreshold, nerThreshold, recallFirst);
+        if (batchRaw != null) {
+          JSONObject parsed = new JSONObject(batchRaw);
+          JSONArray batchResults = parsed.optJSONArray("results");
+          if (!parsed.optBoolean("ok", false) || batchResults == null || batchResults.length() != count) {
+            closePiiLocked();
+            throw new Refusal("FAILED", "the PII model returned an invalid batch scan result");
+          }
+          return parsed.toString();
+        }
+        JSONArray results = new JSONArray();
+        for (int i = 0; i < count; i++) {
+          String raw = engine.scanPii(pii, utf8Texts[i], routeThreshold, nerThreshold, recallFirst);
+          if (raw == null) {
+            closePiiLocked();
+            throw new Refusal("FAILED", "the PII model returned no scan result");
+          }
+          JSONObject parsed = new JSONObject(raw);
+          if (!parsed.optBoolean("ok", false)) {
+            closePiiLocked();
+            throw new Refusal("FAILED", "the PII model returned an invalid scan result");
+          }
+          JSONObject item = new JSONObject();
+          item.put("routed", parsed.optBoolean("routed", false));
+          if (parsed.has("routeScores")) item.put("routeScores", parsed.get("routeScores"));
+          item.put("spans", parsed.optJSONArray("spans") != null ? parsed.getJSONArray("spans") : new JSONArray());
+          results.put(item);
+        }
+        return ok().put("results", results).toString();
       } catch (IllegalArgumentException rejected) {
         throw new Refusal("FAILED", "the PII model rejected the input");
       } catch (JSONException malformed) {

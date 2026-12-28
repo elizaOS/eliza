@@ -19,14 +19,23 @@ function skipWhitespace(text: string, from: number): number {
   return i
 }
 
-const tagRegexCache = new Map<string, { open: RegExp; close: RegExp }>()
+interface TagPatterns {
+  open: RegExp
+  close: RegExp
+  outsideHead: RegExp
+}
 
-function tagRegexes(tagAlternation: string): { open: RegExp; close: RegExp } {
+const tagRegexCache = new Map<string, TagPatterns>()
+
+function tagRegexes(tagAlternation: string): TagPatterns {
   let cached = tagRegexCache.get(tagAlternation)
   if (!cached) {
+    const open = `<\\s*(${tagAlternation})(?=[\\s/>])`
+    const close = `<\\s*\\/\\s*(${tagAlternation})(?=[\\s>])`
     cached = {
-      open: new RegExp(`<\\s*(${tagAlternation})(?=[\\s/>])`, "gi"),
-      close: new RegExp(`<\\s*\\/\\s*(${tagAlternation})(?=[\\s>])`, "gi"),
+      open: new RegExp(open, "gi"),
+      close: new RegExp(close, "gi"),
+      outsideHead: new RegExp(`${close}|${open}[^>]*(?:>|$)`, "gi"),
     }
     tagRegexCache.set(tagAlternation, cached)
   }
@@ -131,14 +140,11 @@ export function stripSelfClosingTags(
 function findNextCloseTagNamed(
   text: string,
   from: number,
-  tagAlternation: string,
+  closeRe: RegExp,
 ): NamedTagMatch | null {
-  const closeRe = tagRegexes(tagAlternation).close
-  let pos = from
-  while (pos <= text.length) {
-    closeRe.lastIndex = pos
-    const match = closeRe.exec(text)
-    if (!match) return null
+  closeRe.lastIndex = from
+  for (let match = closeRe.exec(text); match; match = closeRe.exec(text)) {
+    if (match[1] === undefined) continue
     const headEnd = match.index + match[0].length
     const afterWs = skipWhitespace(text, headEnd)
     if (text[afterWs] === ">") {
@@ -150,7 +156,7 @@ function findNextCloseTagNamed(
       }
     }
 
-    pos = afterWs
+    closeRe.lastIndex = afterWs
   }
   return null
 }
@@ -169,7 +175,7 @@ export function findNextCloseTag(
   from: number,
   tagAlternation: string,
 ): TagMatch | null {
-  const match = findNextCloseTagNamed(text, from, tagAlternation)
+  const match = findNextCloseTagNamed(text, from, tagRegexes(tagAlternation).close)
   return match ? { start: match.start, end: match.end, closing: true } : null
 }
 
@@ -183,8 +189,10 @@ function tagBlocks(text: string, tagAlternation: string): readonly TagBlock[] {
   const blocks: TagBlock[] = []
   const pending = new Map<string, TagBlock[]>()
   let previousOpen: TagBlock | undefined
+  const { outsideHead } = tagRegexes(tagAlternation)
+  let close = findNextCloseTagNamed(text, 0, outsideHead)
+  if (!close) return blocks
   let open = findNextOpenTagNamed(text, 0, tagAlternation)
-  let close = findNextCloseTagNamed(text, 0, tagAlternation)
   while (close !== null) {
     if (open !== null && open.start < close.start) {
       const block: TagBlock = { start: open.start }
@@ -195,14 +203,14 @@ function tagBlocks(text: string, tagAlternation: string): readonly TagBlock[] {
       pending.set(open.name, stack)
       const afterOpen = open.end
       open = findNextOpenTagNamed(text, afterOpen, tagAlternation)
-      if (close.start < afterOpen) close = findNextCloseTagNamed(text, afterOpen, tagAlternation)
+      if (close.start < afterOpen) close = findNextCloseTagNamed(text, afterOpen, outsideHead)
       continue
     }
     const exact = pending.get(close.name)?.pop()
     if (exact !== undefined) exact.exactEnd = close.end
     else if (previousOpen !== undefined) previousOpen.aliasEnd = close.end
     previousOpen = undefined
-    close = findNextCloseTagNamed(text, close.end, tagAlternation)
+    close = findNextCloseTagNamed(text, close.end, outsideHead)
   }
   return blocks
 }

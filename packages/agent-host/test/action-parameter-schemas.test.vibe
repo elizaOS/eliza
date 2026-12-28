@@ -6,8 +6,8 @@ import { cloudFake, deviceKey, startInProcess } from "./support/kernel.vibe"
 
 module node {
   import { readdirSync, readFileSync, statSync } from "node:fs"
+  import { createRequire } from "node:module"
   import { join } from "node:path"
-  import { pathToFileURL } from "node:url"
   import { actionToJsonSchema, validateToolArgs, type Action } from "@elizaos/core"
 
   let packages = ""
@@ -120,13 +120,15 @@ module node {
 
   /** @throws {never} */
   export async function audit(registered: readonly Action[], testDirectory: string): Promise<Audit> {
+    const load = createRequire(join(testDirectory, "..", "package.json"))
+    load("vibelang/register")
     packages = join(testDirectory, "..", "..")
     const found = new Map<string, [string, Action]>()
     const unloaded: string[] = []
     for (const path of candidateFiles()) {
       const where = path.slice(packages.length + 1)
       try {
-        const loaded = await import(pathToFileURL(path).href) as Record<string, unknown>
+        const loaded: Record<string, unknown> = load(path)
         for (const [name, value] of Object.entries(loaded)) {
           for (const action of [...actionsIn(value), ...await built(name, value, unloaded)]) found.set(`${where} ${action.name}`, [where, action])
         }

@@ -42,7 +42,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 @CapacitorPlugin(name = "ElizaFiles", permissions = {
-    @Permission(alias = "legacyStorage", strings = {
+    @Permission(alias = "externalStoragePermissions", strings = {
         android.Manifest.permission.READ_EXTERNAL_STORAGE, android.Manifest.permission.WRITE_EXTERNAL_STORAGE })
 })
 public class FilesPlugin extends Plugin {
@@ -75,9 +75,9 @@ public class FilesPlugin extends Plugin {
     }
 
     private JSObject denied() {
-        JSObject out = result("denied", StorageCatalog.legacy() ? "Allow storage access to browse files." : "Allow all-files access to browse storage.");
+        JSObject out = result("denied", StorageCatalog.externalStoragePermissions() ? "Allow storage access to browse files." : "Allow all-files access to browse storage.");
         out.put("access", StorageCatalog.access(getContext()));
-        out.put("legacy", StorageCatalog.legacy());
+        out.put("externalStoragePermissions", StorageCatalog.externalStoragePermissions());
         return out;
     }
 
@@ -204,7 +204,7 @@ public class FilesPlugin extends Plugin {
     private JSObject access() {
         JSObject out = result("ready", "");
         out.put("access", StorageCatalog.access(getContext()));
-        out.put("legacy", StorageCatalog.legacy());
+        out.put("externalStoragePermissions", StorageCatalog.externalStoragePermissions());
         return out;
     }
 
@@ -223,12 +223,12 @@ public class FilesPlugin extends Plugin {
         String access = StorageCatalog.access(getContext());
         if ("unsupported".equals(access)) { call.resolve(access()); return; }
         if (getActivity() == null) { call.resolve(result("unavailable", "Open the app to change file access.")); return; }
-        if (StorageCatalog.legacy() && !Boolean.TRUE.equals(call.getBoolean("settings")) && !"granted".equals(access)) {
-            requestPermissionForAlias("legacyStorage", call, "legacyStorageReturned");
+        if (StorageCatalog.externalStoragePermissions() && !Boolean.TRUE.equals(call.getBoolean("settings")) && !"granted".equals(access)) {
+            requestPermissionForAlias("externalStoragePermissions", call, "externalStoragePermissionsReturned");
             return;
         }
         Uri app = Uri.parse("package:" + getContext().getPackageName());
-        Intent page = StorageCatalog.legacy()
+        Intent page = StorageCatalog.externalStoragePermissions()
             ? new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, app)
             : new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, app);
         try {
@@ -242,7 +242,7 @@ public class FilesPlugin extends Plugin {
         }
     }
 
-    @PermissionCallback private void legacyStorageReturned(PluginCall call) { call.resolve(access()); }
+    @PermissionCallback private void externalStoragePermissionsReturned(PluginCall call) { call.resolve(access()); }
 
     @ActivityCallback private void storageAccessReturned(PluginCall call, ActivityResult response) {
         if (call != null) call.resolve(access());

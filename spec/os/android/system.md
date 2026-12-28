@@ -160,6 +160,12 @@ pure def lawSetupOpensOnlyListedApps(target: SetupTarget, listing: PackageListin
 
 Switches, interruption filter, transport, validation, captive portal and battery: a
 missing, refused or unrecognized answer is unknown. Wi-Fi is on for 1 and 2, off for 0 and 3.
+The full report runs in the background. The active Wi-Fi transport,
+Wi-Fi switch, Bluetooth, mobile data, location switch, interruption filter
+and battery can each be read separately. Each asks only its own source,
+independent of the other readings and any pending full report. A busy
+source supplies no answer to the next request. Role, volume, build and
+locale checks leave the bridge free for other calls, including app changes.
 
 ```quint
 type SwitchFact = FactOn | FactOff | FactUnknown
@@ -189,6 +195,11 @@ pure def lawOnlyTheRequestedNetworkSettlesAJoin(approved: bool, observed: WifiJo
 
 Without a grant the read fails with `PERMISSION_DENIED`. A cached fix's monotonic age
 is at most the asked maximum (zero reads afresh). Approximate is never reported precise.
+Android checks permission, finds a provider, reads the cache and starts or
+removes a listener off the UI thread. A one-time request's deadline includes
+the provider lookup and registration. Navigation continues during those
+calls. Cancellation and timeout stop delivery immediately, even if Android
+finishes registration later.
 
 ```quint
 type LocationAccess = PreciseAccess | ApproximateAccess | NoAccess

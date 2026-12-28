@@ -251,37 +251,38 @@ pure val remindersManage: Action = { name: "REMINDERS_MANAGE", contexts: Set(C::
   { name: "reminders.delete_list", on: "DeleteList", resource: "reminders.list", binding: Unmodeled(storeKeepsNoProof), commit: Durable } ] }
 ```
 
-## Story: Keep the reminders I saved before this version
+## Story: Import saved reminder lists into the agent
 
 > As the owner, when the agent first keeps my Reminders app's lists itself,
-> I keep every list and reminder my device saved before, exactly.
+> I want every list and reminder from my saved document imported once,
+> exactly.
 
-### The earlier document is adopted once, exactly, and never over the current lists
+### The saved document is imported once, exactly, and never over the current lists
 
-A host names the document its earlier version kept. When the agent has no
-lists of its own yet, a readable earlier document becomes them as it was
-saved, and no earlier document starts the default list alone. An earlier
+A host names a saved reminders document to import. When the agent has no
+lists of its own yet, a readable document becomes them as it was
+saved, and no document starts the default list alone. A saved
 document that cannot be read is not dropped: nothing starts empty over it,
 and Reminders answers that it needs review. Once the agent keeps lists, the
-earlier document is never read again.
+source document is never read again.
 
 ```quint
-type Earlier = EarlierAbsent | EarlierUnreadable | EarlierReadable
-type Adoption = KeepCurrent | StartEmpty | AdoptEarlier | EarlierNeedsReview
+type ImportDocument = ImportAbsent | ImportUnreadable | ImportReadable
+type ImportDecision = KeepCurrent | StartEmpty | ImportSaved | ImportNeedsReview
 
-pure def adoption(saved: bool, earlier: Earlier): Adoption =
+pure def importDecision(saved: bool, source: ImportDocument): ImportDecision =
   if (saved) KeepCurrent
-  else match earlier {
-    | EarlierAbsent => StartEmpty
-    | EarlierUnreadable => EarlierNeedsReview
-    | EarlierReadable => AdoptEarlier
+  else match source {
+    | ImportAbsent => StartEmpty
+    | ImportUnreadable => ImportNeedsReview
+    | ImportReadable => ImportSaved
   }
 
-pure def lawCurrentListsAreNeverReplaced(earlier: Earlier): bool =
-  adoption(true, earlier) == KeepCurrent
+pure def lawCurrentListsAreNeverReplaced(source: ImportDocument): bool =
+  importDecision(true, source) == KeepCurrent
 
-pure def lawAnUnreadableEarlierDocumentNeverStartsEmpty(saved: bool): bool =
-  adoption(saved, EarlierUnreadable) != StartEmpty
+pure def lawAnUnreadableImportDocumentNeverStartsEmpty(saved: bool): bool =
+  importDecision(saved, ImportUnreadable) != StartEmpty
 ```
 
 ### The owner's reminders are offered to the owner in the general and Reminders contexts

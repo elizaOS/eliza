@@ -45,22 +45,39 @@ interface SurfaceCreateBase extends SurfaceOwnerOptions {
   storage: SurfaceStorageSharing;
   interceptNavigation?: boolean;
   answersRequests?: boolean;
+  loginFields?: boolean;
+  childWindows?: boolean;
   profileKey?: string;
   layer?: SurfaceLayer;
+  textZoom?: number;
 }
 
-export type CreateSurfaceOptions = SurfaceCreateBase &
-  (
-    | { purpose?: undefined }
-    | {
-        purpose: "manual-sign-in";
-        process: "isolated";
-        storage: "isolated";
-        profileKey?: never;
-        interceptNavigation?: false;
-        answersRequests?: false;
-      }
-  );
+export interface ClaimWindowOptions extends SurfaceOwnerOptions {
+  id: string;
+  windowId: string;
+  url?: string;
+  textZoom?: number;
+}
+
+export type CreateSurfaceOptions =
+  | ClaimWindowOptions
+  | (SurfaceCreateBase & { windowId?: never } & (
+        | { purpose?: undefined }
+        | {
+            purpose: "manual-sign-in";
+            process: "isolated";
+            storage: "isolated";
+            profileKey?: never;
+            interceptNavigation?: false;
+            answersRequests?: false;
+            loginFields?: false;
+            childWindows?: false;
+          }
+      ));
+
+export interface CreatedSurface {
+  loginFields: boolean;
+}
 
 export interface NavigationRequestedEvent extends SurfaceIdOptions {
   url: string;
@@ -68,6 +85,11 @@ export interface NavigationRequestedEvent extends SurfaceIdOptions {
   userGesture: boolean;
   method?: string;
   newWindow?: boolean;
+}
+
+export interface WindowRequestedEvent extends SurfaceIdOptions {
+  windowId: string;
+  url: string | null;
 }
 
 export interface DialogRequestedEvent extends SurfaceIdOptions {
@@ -144,6 +166,19 @@ export interface IdentityProviderRequestedEvent extends SurfaceIdOptions {
   requestId: string;
   provider: "google" | "facebook";
   url: string;
+  openUrl: string | null;
+  userGesture: boolean;
+  browserAvailable: boolean;
+}
+
+export type BrowserClosedEvent = SurfaceIdOptions;
+
+export interface SurfaceEngineState {
+  packageName: string | null;
+  version: string | null;
+  multiProfile: boolean;
+  isolatedWorlds: boolean;
+  mute: boolean;
 }
 
 export interface SurfaceCrashedEvent extends SurfaceIdOptions {
@@ -156,7 +191,7 @@ export interface NavigationChangedEvent
     Partial<Omit<SurfaceState, keyof SurfaceOwnerOptions>> {}
 
 export interface SurfaceClosedEvent extends SurfaceIdOptions {
-  reason: "profile-purged";
+  reason: "profile-purged" | "page-closed" | "handed-back";
 }
 
 export interface KeyboardChangedEvent {
@@ -229,6 +264,9 @@ export interface SurfaceState {
   progress?: number;
   pageError?: string | null;
   securityBlocked?: boolean;
+  insecureOnly?: boolean;
+  textZoom?: number | null;
+  muted?: boolean;
   pageScale?: number | null;
 }
 
@@ -252,6 +290,11 @@ export interface BrowserDockState {
   embedded: boolean;
   bounds: { x: number; y: number; width: number; height: number };
 }
+
+export type OpenedBrowser = {
+  readonly status: "dispatched";
+  readonly reportsClosing: boolean;
+};
 
 export interface ElizaSurfaceManagerPlugin {
   getBrowserHelperEntryState(): Promise<{
@@ -284,7 +327,7 @@ export interface ElizaSurfaceManagerPlugin {
     engine: "chromium";
     surface: "custom-tab";
   }>;
-  createSurface(options: CreateSurfaceOptions): Promise<void>;
+  createSurface(options: CreateSurfaceOptions): Promise<CreatedSurface>;
   setBounds(options: SetBoundsOptions): Promise<void>;
   setOcclusionRects(options: SetOcclusionRectsOptions): Promise<void>;
   navigate(options: NavigateOptions): Promise<void>;
@@ -310,7 +353,8 @@ export interface ElizaSurfaceManagerPlugin {
   ): Promise<void>;
   openIdentityProvider(
     options: SurfaceIdOptions & { requestId: string },
-  ): Promise<{ status: "dispatched" }>;
+  ): Promise<OpenedBrowser>;
+  openPageInBrowser(options: SurfaceIdOptions): Promise<OpenedBrowser>;
   openExternalLink(
     options: SurfaceIdOptions & { url: string },
   ): Promise<{ status: "dispatched" }>;
@@ -418,6 +462,10 @@ export interface ElizaSurfaceManagerPlugin {
     listener: (event: NavigationRequestedEvent) => void,
   ): Promise<PluginListenerHandle>;
   addListener(
+    eventName: "windowRequested",
+    listener: (event: WindowRequestedEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
     eventName: "dialogRequested",
     listener: (event: DialogRequestedEvent) => void,
   ): Promise<PluginListenerHandle>;
@@ -458,6 +506,10 @@ export interface ElizaSurfaceManagerPlugin {
     listener: (event: IdentityProviderRequestedEvent) => void,
   ): Promise<PluginListenerHandle>;
   addListener(
+    eventName: "browserClosed",
+    listener: (event: BrowserClosedEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
     eventName: "surfaceCrashed",
     listener: (event: SurfaceCrashedEvent) => void,
   ): Promise<PluginListenerHandle>;
@@ -472,6 +524,10 @@ export interface ElizaSurfaceManagerPlugin {
   presentSurface(options: PresentSurfaceOptions): Promise<void>;
   pauseSurface(options: SurfaceIdOptions): Promise<void>;
   resumeSurface(options: SurfaceIdOptions): Promise<void>;
+  exitFullscreen(options: SurfaceIdOptions): Promise<void>;
+  setTextZoom(options: SurfaceIdOptions & { percent: number }): Promise<void>;
+  setMuted(options: SurfaceIdOptions & { muted: boolean }): Promise<void>;
+  getEngineState(): Promise<SurfaceEngineState>;
   destroySurface(options: SurfaceIdOptions): Promise<void>;
   getSurfaceState(options: SurfaceIdOptions): Promise<SurfaceState>;
   listSurfaceStates(options: SurfaceOwnerOptions): Promise<SurfaceStateList>;

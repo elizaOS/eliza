@@ -2,6 +2,6 @@
 import type { Driver, Options } from "../../gen/os__voice__speechOutput.conformance.ts";
 import { jvmDriver } from "./jvm-adapter.ts";
 
-export const driver: Driver = jvmDriver("ai.eliza.voice.SpeechOutputReplay");
+export const driver: Driver & AsyncDisposable = jvmDriver("ai.eliza.voice.SpeechOutputReplay");
 
 export const options: Options = { keys: ["output"] };

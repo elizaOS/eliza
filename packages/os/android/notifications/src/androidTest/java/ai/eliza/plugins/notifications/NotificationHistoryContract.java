@@ -12,7 +12,7 @@ import org.json.JSONObject;
 
 public final class NotificationHistoryContract {
   private static final String SELECTED = "com.android.settings";
-  private static final String OLD_RECORD = "fixtureOldHistoryId";
+  private static final String PRIOR_RECORD = "fixturePriorHistoryId";
 
   private NotificationHistoryContract() {}
 
@@ -30,9 +30,9 @@ public final class NotificationHistoryContract {
       NotificationMirrorListenerService listener) throws Exception {
     check(mirror.granted(host), "Listener access must be granted");
     observed(host, mirror, listener, 1, mirror.eventGeneration());
-    JSONArray old = mirror.history(host);
-    check(old.length() == 1, "Expected the existing encrypted history");
-    check(mirror.prefs(host).edit().putString(OLD_RECORD, old.getJSONObject(0).getString("id")).commit(),
+    JSONArray saved = mirror.history(host);
+    check(saved.length() == 1, "Expected the existing encrypted history");
+    check(mirror.prefs(host).edit().putString(PRIOR_RECORD, saved.getJSONObject(0).getString("id")).commit(),
         "Fixture record was not durable");
 
     String revision = mirror.status(host).getString("revision");
@@ -81,18 +81,18 @@ public final class NotificationHistoryContract {
         "A successful retry did not restore the original history consent");
     check(!base.exists() && !retained.getParentFile().exists()
         && !new File(base.getPath() + ".bak").exists(), "History artifacts survived a successful retry");
-    check(mirror.history(host).length() == 0, "Recovery restored old history");
+    check(mirror.history(host).length() == 0, "Recovery restored cleared history");
 
     observed(host, mirror, listener, 3, mirror.eventGeneration());
     JSONArray fresh = mirror.history(host);
     check(fresh.length() == 1, "Fresh history did not resume");
-    check(!fresh.getJSONObject(0).getString("id").equals(mirror.prefs(host).getString(OLD_RECORD, "")),
+    check(!fresh.getJSONObject(0).getString("id").equals(mirror.prefs(host).getString(PRIOR_RECORD, "")),
         "A pre-clear record returned");
   }
 
   private static void assertWithheld(Context host, NotificationMirror mirror,
       NotificationMirrorListenerService listener, byte[] ciphertext) throws Exception {
-    check(mirror.history(host).length() == 0, "Old history escaped while cleanup was pending");
+    check(mirror.history(host).length() == 0, "Cleared history escaped while cleanup was pending");
     observed(host, mirror, listener, 2, mirror.eventGeneration());
     check(Arrays.equals(ciphertext, Files.readAllBytes(base(host, mirror).toPath())),
         "A callback wrote history while cleanup was pending");

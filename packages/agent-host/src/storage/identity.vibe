@@ -7,7 +7,7 @@ module node {
   import { logger, validateUuid, type UUID } from "@elizaos/core"
   import { StoreFailed } from "./fault.vibe"
 
-  async function privateDirectory(directory: string): Promise<void> {
+  export async function privateDirectory(directory: string): Promise<void> {
     await mkdir(directory, { mode: 0o700, recursive: true })
     const status = await lstat(directory)
     if (!status.isDirectory() || (status.mode & 0o077) !== 0 || status.uid !== processOwnerUid()) {
@@ -111,4 +111,4 @@ module node {
     }
   }
 }
-export { claimDeviceState } from node
+export { claimDeviceState, privateDirectory } from node

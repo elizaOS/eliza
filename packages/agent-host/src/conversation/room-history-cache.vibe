@@ -1,0 +1,127 @@
+// spec/agent/conversation/planning.md, "The model reads what was said in the conversation, in a window taken once for the whole turn"
+import type { Content, IDatabaseAdapter, Memory, UUID } from "@elizaos/core"
+
+const maxCachedRooms = 64
+
+export interface CachedRoomHistory {
+  readonly recent: readonly Memory[]
+  readonly totalCount: number | undefined
+  readonly limit: number
+}
+
+interface MutableRoomHistory {
+  recent: Memory[]
+  totalCount: number | undefined
+  readonly limit: number
+}
+
+function compareDesc(left: Memory, right: Memory): number {
+  const createdDiff = (right.createdAt ?? 0) - (left.createdAt ?? 0)
+  if (createdDiff !== 0) return createdDiff
+  const leftId = left.id ?? ""
+  const rightId = right.id ?? ""
+  return leftId === rightId ? 0 : rightId > leftId ? 1 : -1
+}
+
+export class AdapterRoomHistoryCache {
+  private readonly rooms = new Map<string, MutableRoomHistory>()
+
+  get(roomId: UUID, limit: number): CachedRoomHistory | undefined {
+    const key = String(roomId)
+    const entry = this.rooms.get(key)
+    if (entry === undefined || entry.limit < limit) return undefined
+    this.rooms.delete(key)
+    this.rooms.set(key, entry)
+    return {
+      recent: entry.recent.slice(0, limit),
+      totalCount: entry.totalCount,
+      limit,
+    }
+  }
+
+  put(roomId: UUID, limit: number, recent: readonly Memory[], totalCount: number | undefined): void {
+    const key = String(roomId)
+    this.rooms.delete(key)
+    if (this.rooms.size >= maxCachedRooms) {
+      const oldest = this.rooms.keys().next().value
+      if (oldest !== undefined) this.rooms.delete(oldest)
+    }
+    this.rooms.set(key, {
+      recent: [...recent],
+      totalCount: totalCount ?? (recent.length < limit ? recent.length : undefined),
+      limit,
+    })
+  }
+
+  appendInserted(memories: readonly Memory[]): void {
+    for (const memory of memories) {
+      if (memory.roomId === undefined) continue
+      const entry = this.rooms.get(String(memory.roomId))
+      if (entry === undefined) continue
+      if (memory.id !== undefined && entry.recent.some((existing) => existing.id === memory.id)) continue
+      if (entry.totalCount !== undefined) entry.totalCount += 1
+      if (entry.recent.length < entry.limit) {
+        entry.recent.push(memory)
+        entry.recent.sort(compareDesc)
+        continue
+      }
+      const oldest = entry.recent[entry.recent.length - 1]
+      if (oldest !== undefined && compareDesc(memory, oldest) < 0) {
+        entry.recent.push(memory)
+        entry.recent.sort(compareDesc)
+        entry.recent.length = entry.limit
+      }
+    }
+  }
+
+  patchUpdated(memories: readonly Memory[]): void {
+    for (const memory of memories) {
+      if (memory.id === undefined) continue
+      const roomKey = memory.roomId === undefined ? undefined : String(memory.roomId)
+      if (roomKey !== undefined) {
+        const entry = this.rooms.get(roomKey)
+        if (entry === undefined) continue
+        const at = entry.recent.findIndex((existing) => existing.id === memory.id)
+        if (at >= 0) {
+          entry.recent[at] = memory
+          entry.recent.sort(compareDesc)
+        } else {
+          this.rooms.delete(roomKey)
+        }
+        continue
+      }
+      this.rooms.clear()
+      return
+    }
+  }
+
+  invalidateRooms(rooms: readonly UUID[]): void {
+    for (const roomId of rooms) this.rooms.delete(String(roomId))
+  }
+
+  invalidateAll(): void {
+    this.rooms.clear()
+  }
+}
+
+export type AdapterContentPatcher = (id: UUID, fields: Partial<Content>) => Promise<void>
+
+const adapterCaches = new WeakMap<IDatabaseAdapter, AdapterRoomHistoryCache>()
+const adapterContentPatchers = new WeakMap<IDatabaseAdapter, AdapterContentPatcher>()
+
+export function registerAdapterRoomHistoryCache(
+  adapter: IDatabaseAdapter,
+  cache: AdapterRoomHistoryCache,
+  patchContentFields?: AdapterContentPatcher,
+): void {
+  adapterCaches.set(adapter, cache)
+  if (patchContentFields !== undefined) adapterContentPatchers.set(adapter, patchContentFields)
+}
+
+export function adapterRoomHistoryCache(adapter: IDatabaseAdapter | undefined): AdapterRoomHistoryCache | undefined {
+  return adapter === undefined ? undefined : adapterCaches.get(adapter)
+}
+
+export function adapterContentPatcher(adapter: IDatabaseAdapter | undefined): AdapterContentPatcher | undefined {
+  return adapter === undefined ? undefined : adapterContentPatchers.get(adapter)
+}

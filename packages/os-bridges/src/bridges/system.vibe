@@ -483,6 +483,8 @@ effect function recordRenderer(plugin: string, system: SystemHostPlugin, kind: R
 }
 
 export function systemClient(plugin: SystemPlugin & SystemHostPlugin = systemPlugin(), name = "ElizaSystem"): SystemClient {
+  const getSystemFacts: SystemClient["getSystemFacts"] = async (options) =>
+    parseSystemFacts(await settled(nativeCall(name, "getSystemFacts", () => plugin.getSystemFacts(options))))
   return {
     listLauncherApps: async (options) => ({ apps: (await settled(nativeReply(name, "listLauncherApps", Listed, () => plugin.listLauncherApps(options)))).apps.flatMap((app) => {
       const parsed = installedApp(app)
@@ -506,8 +508,8 @@ export function systemClient(plugin: SystemPlugin & SystemHostPlugin = systemPlu
     mute: ({ stream }) => settled(changeVolume(name, plugin, stream, volumeTarget({ tag: "Mute" }, 0), undefined)),
     setScreenBrightness: ({ brightness }) => settled(changeBrightness(name, plugin, brightness)),
     setFlashlight: (options) => settled(nativeReply(name, "setFlashlight", Flashlight, () => plugin.setFlashlight(options))),
-    getSystemFacts: async () => parseSystemFacts(await settled(nativeCall(name, "getSystemFacts", () => plugin.getSystemFacts()))),
-    switchStates: async () => switchStatesOf(parseSystemFacts(await settled(nativeCall(name, "getSystemFacts", () => plugin.getSystemFacts())))),
+    getSystemFacts,
+    switchStates: async () => switchStatesOf(await getSystemFacts()),
     getBuildInfo: () => settled(nativeReply(name, "getBuildInfo", BuildInfo, () => plugin.getBuildInfo())),
     getLaunchInfo: () => settled(nativeReply(name, "getLaunchInfo", LaunchInfo, () => plugin.getLaunchInfo())),
     getLocaleInfo: () => settled(nativeReply(name, "getLocaleInfo", LocaleInfo, () => plugin.getLocaleInfo())),

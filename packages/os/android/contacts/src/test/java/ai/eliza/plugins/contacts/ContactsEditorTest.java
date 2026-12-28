@@ -286,7 +286,7 @@ public final class ContactsEditorTest {
     require(renamed.getString("status").equals("saved") && get("101").getString("displayName").equals("Ada King") && writes == 1 && data.containsKey(name), "the name changes in place");
   }
 
-  @Test public void aLegacyRenameClearsTheOldNamePartsSoTheProviderReDerivesThem() throws Exception {
+  @Test public void aDisplayNameRenameClearsPriorNamePartsSoTheProviderReDerivesThem() throws Exception {
     long raw = addRaw(0);
     long name = addData(raw, NAME, "Ada Lovelace", null, null);
     Map<String, Object> row = data.get(name);
@@ -298,7 +298,7 @@ public final class ContactsEditorTest {
     require(renamed.getString("status").equals("saved") && writes == 1, "one in-place name write");
     require("Ada King".equals(row.get("data1")), "the new label is written");
     for (String part : new String[] { "data2", "data3", "data4", "data5", "data6" })
-      require(row.get(part) == null, "the old " + part + " is cleared so the provider splits the new label");
+      require(row.get(part) == null, "the prior " + part + " is cleared so the provider splits the new label");
     // The provider's integer column reads back as a long; the value, not the Java box type, is kept.
     require("AY-da".equals(row.get("data7")) && Long.valueOf(1).equals(row.get("data10")), "phonetic and style columns are kept");
   }
@@ -520,7 +520,7 @@ public final class ContactsEditorTest {
     invalid("a new label with empty structured names", () -> ContactsEditor.draft(request("Ada").put("givenName", "").put("familyName", "")));
     invalid("a new label with one empty structured name", () -> ContactsEditor.draft(request("Ada").put("givenName", "")));
     invalid("the native save", () -> off(() -> editor.save(null, null, structured("Ada", "", "", null, new JSONArray(), new JSONArray()))));
-    require(ContactsEditor.draft(request("").put("givenName", "Ada")).named() && ContactsEditor.draft(request("Ada")).named(), "a structured or legacy name");
+    require(ContactsEditor.draft(request("").put("givenName", "Ada")).named() && ContactsEditor.draft(request("Ada")).named(), "a structured or display name");
     require(ContactsEditor.draft(request("Ada").put("givenName", "").put("phoneNumbers", list("number", "5550100", "mobile"))).phones.size() == 1, "a number is content");
     require(ContactsEditor.draft(request("Ada").put("id", "101").put("version", "a".repeat(64)).put("givenName", "")).givenName.isEmpty(), "an edit clearing one component keeps the omitted one");
   }

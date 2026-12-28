@@ -10,7 +10,7 @@ Sources are `views/{declarations,surface-manifest,host-external-contract,view-in
 
 ### Completion requires matching request renderer installation and view identities
 
-Prepared navigation binds the request id, completed-action handoff id, client id, installation id, view id and GUI view type. The parser accepts successful qualifying VIEWS, APP-browser and BROWSER-workspace actions according to the source rules, scanning newest first. Only VIEWS-family actions may carry prepared bindings, with request id equal to handoff id and exact raw GUI/view identity (stated with Quint under "Eligible actions retain legacy paths and derive canonical prepared identity"). Invalid prepared bindings are skipped. Duplicate handoffs remain suppressed while retained by the bounded source cache. A changed navigation epoch invalidates the captured navigation permission even if the path later returns to its original value.
+Prepared navigation binds the request id, completed-action handoff id, client id, installation id, view id and GUI view type. The parser accepts successful qualifying VIEWS, APP-browser and BROWSER-workspace actions according to the source rules, scanning newest first. Only VIEWS-family actions may carry prepared bindings, with request id equal to handoff id and exact raw GUI/view identity (stated with Quint under "Eligible actions support direct paths and derive prepared identity"). Invalid prepared bindings are skipped. Duplicate handoffs remain suppressed while retained by the bounded source cache. A changed navigation epoch invalidates the captured navigation permission even if the path later returns to its original value.
 
 ```quint
 type ViewPhase = Available | Pending | Delivered | Retired
@@ -41,11 +41,11 @@ type HandoffStage = NoFault | ArrayCheck | ArrayLengthRead | CandidateIndex | Su
 type HandoffCandidate = { faults: Set[HandoffStage], successLiteralTrue: bool, actionName: str, mode: str, subaction: str, targetId: str, viewId: str, url: str, encodedUrl: str, declaredViewPath: str, subview: str, normalizedHandoffId: str, preparedLiteralTrue: bool, normalizedRequestId: str, parsedClientId: str, parsedInstallationId: str, rawBindingViewId: str, rawBindingViewType: str, deliveredLiteralTrue: bool }
 type HandoffPath = AbsentViewPath | DeclaredViewPath({path: str}) | BrowserUrlPath({encodedUrl: str})
 type HandoffTarget = {viewId: str, viewPath: HandoffPath, subview: str}
-type LegacyHandoff = {target: HandoffTarget, handoffId: str, delivered: bool}
+type DirectHandoff = {target: HandoffTarget, handoffId: str, delivered: bool}
 type PreparedHandoff = {target: HandoffTarget, handoffId: str, clientId: str, installationId: str, delivered: bool}
 type GuiViewType = | Gui
 type PreparedBinding = {requestId: str, clientId: str, installationId: str, viewId: str, viewType: GuiViewType}
-type HandoffResult = NoHandoff | HandoffFailed({stage: HandoffStage}) | LegacySelected({handoff: LegacyHandoff}) | PreparedSelected({handoff: PreparedHandoff})
+type HandoffResult = NoHandoff | HandoffFailed({stage: HandoffStage}) | DirectSelected({handoff: DirectHandoff}) | PreparedSelected({handoff: PreparedHandoff})
 type ActionResultsObservation = NotAnArray | ArrayCheckFailed | ArrayLengthFailed | ActionResults({candidates: List[HandoffCandidate]})
 pure val emptyCandidate: HandoffCandidate = {faults: Set(), successLiteralTrue: false, actionName: "", mode: "", subaction: "", targetId: "", viewId: "", url: "", encodedUrl: "", declaredViewPath: "", subview: "", normalizedHandoffId: "", preparedLiteralTrue: false, normalizedRequestId: "", parsedClientId: "", parsedInstallationId: "", rawBindingViewId: "", rawBindingViewType: "", deliveredLiteralTrue: false}
 pure val noReadFault: HandoffStage = NoFault
@@ -56,11 +56,11 @@ pure val uriEncodeStage: HandoffStage = UriEncode
 pure def firstFault(candidate: HandoffCandidate, stages: List[HandoffStage]): HandoffStage = stages.foldl(noReadFault, (found, stage) => if (found == NoFault and candidate.faults.contains(stage)) stage else found)
 ```
 
-### Eligible actions retain legacy paths and derive canonical prepared identity
+### Eligible actions support direct paths and derive prepared identity
 
-Success must be literal true and the selected trimmed view id must be nonempty. VIEWS permits mode show/open; VIEWS_SHOW permits show. APP permits launch of browser. BROWSER, BROWSER_OPEN, BROWSER_NAVIGATE and BROWSER_SHOW require workspace, subaction open/navigate/show and browser. Unprepared legacy results retain optional path, subview, handoff and delivered observations and ignore binding fields.
+Success must be literal true and the selected trimmed view id must be nonempty. VIEWS permits mode show/open; VIEWS_SHOW permits show. APP permits launch of browser. BROWSER, BROWSER_OPEN, BROWSER_NAVIGATE and BROWSER_SHOW require workspace, subaction open/navigate/show and browser. Unprepared direct results retain optional path, subview, handoff and delivered observations and ignore binding fields.
 
-Every eligible action reads URL then declared path. A browser-workspace URL is encoded before reading subview, handoff id or prepared fields; URI failure therefore precedes prepared rejection. For literal prepared true the parser reads binding/request/client/installation before checking eligibility and identities. It then reads raw binding view id, and only on equality raw view type. Prepared navigation requires VIEWS-family, a valid nonempty handoff id, the same normalized request id, valid client/installation ids, raw binding view id equal to the selected trimmed id, and raw view type exactly gui. Delivered is read only after this succeeds or the legacy path is chosen.
+Every eligible action reads URL then declared path. A browser-workspace URL is encoded before reading subview, handoff id or prepared fields; URI failure therefore precedes prepared rejection. For literal prepared true the parser reads binding/request/client/installation before checking eligibility and identities. It then reads raw binding view id, and only on equality raw view type. Prepared navigation requires VIEWS-family, a valid nonempty handoff id, the same normalized request id, valid client/installation ids, raw binding view id equal to the selected trimmed id, and raw view type exactly gui. Delivered is read only after this succeeds or the direct path is chosen.
 
 The prepared result stores each identity once. Its request id and GUI binding are derived, so neither can disagree with the handoff. Matching that tuple uses the existing request guard; the authoritative renderer fence is still a host obligation of the navigation owner.
 
@@ -75,7 +75,7 @@ pure def matchesPreparedHandoff(v: ViewRequest, handoff: PreparedHandoff): bool 
 pure def finishCandidate(candidate: HandoffCandidate, prepared: bool): HandoffResult =
   if (candidate.faults.contains(deliveredReadStage)) HandoffFailed({stage: DeliveredRead})
   else if (prepared) PreparedSelected({handoff: {target: candidateTarget(candidate), handoffId: candidate.normalizedHandoffId, clientId: candidate.parsedClientId, installationId: candidate.parsedInstallationId, delivered: candidate.deliveredLiteralTrue}})
-  else LegacySelected({handoff: {target: candidateTarget(candidate), handoffId: candidate.normalizedHandoffId, delivered: candidate.deliveredLiteralTrue}})
+  else DirectSelected({handoff: {target: candidateTarget(candidate), handoffId: candidate.normalizedHandoffId, delivered: candidate.deliveredLiteralTrue}})
 pure def parsePreparedCandidate(candidate: HandoffCandidate): HandoffResult = {
   val bindingFault = firstFault(candidate, List(BindingRead, RequestIdRead, ClientIdRead, InstallationIdRead))
   if (bindingFault != NoFault) HandoffFailed({stage: bindingFault})
@@ -102,12 +102,12 @@ pure def parseCandidate(candidate: HandoffCandidate): HandoffResult = {
   else finishCandidate(candidate, false)
 }
 pure def selectedPrepared(result: HandoffResult): bool = match result { | PreparedSelected(_) => true | _ => false }
-pure def selectedLegacy(result: HandoffResult): bool = match result { | LegacySelected(_) => true | _ => false }
+pure def selectedDirect(result: HandoffResult): bool = match result { | DirectSelected(_) => true | _ => false }
 pure def lawPreparedBindingIsDerived(handoff: PreparedHandoff): bool = preparedBinding(handoff).requestId == handoff.handoffId and preparedBinding(handoff).viewType == Gui and preparedBinding(handoff).viewId == handoff.target.viewId
-pure def lawSelectedCandidatesQualify(candidate: HandoffCandidate): bool = (selectedPrepared(parseCandidate(candidate)) or selectedLegacy(parseCandidate(candidate))) implies candidate.successLiteralTrue and qualifiesCandidate(candidate)
+pure def lawSelectedCandidatesQualify(candidate: HandoffCandidate): bool = (selectedPrepared(parseCandidate(candidate)) or selectedDirect(parseCandidate(candidate))) implies candidate.successLiteralTrue and qualifiesCandidate(candidate)
 pure def lawPreparedCandidatesHaveExactBinding(candidate: HandoffCandidate): bool = selectedPrepared(parseCandidate(candidate)) implies (candidate.preparedLiteralTrue and isViewsCandidate(candidate) and candidate.normalizedHandoffId != "" and candidate.normalizedRequestId == candidate.normalizedHandoffId and candidate.parsedClientId != "" and candidate.parsedInstallationId != "" and candidate.rawBindingViewId == candidate.viewId and candidate.rawBindingViewType == "gui")
-pure def lawLegacyCandidatesAreUnprepared(candidate: HandoffCandidate): bool = selectedLegacy(parseCandidate(candidate)) implies not(candidate.preparedLiteralTrue)
-pure def lawUnpreparedEligibleCandidateIsLegacy(candidate: HandoffCandidate): bool = (candidate.faults.size() == 0 and candidate.successLiteralTrue and qualifiesCandidate(candidate) and not(candidate.preparedLiteralTrue)) implies selectedLegacy(parseCandidate(candidate))
+pure def lawDirectCandidatesAreUnprepared(candidate: HandoffCandidate): bool = selectedDirect(parseCandidate(candidate)) implies not(candidate.preparedLiteralTrue)
+pure def lawUnpreparedEligibleCandidateIsDirect(candidate: HandoffCandidate): bool = (candidate.faults.size() == 0 and candidate.successLiteralTrue and qualifiesCandidate(candidate) and not(candidate.preparedLiteralTrue)) implies selectedDirect(parseCandidate(candidate))
 pure def lawUriFailurePrecedesPreparedCheck(candidate: HandoffCandidate): bool = {
   val parsed = parseCandidate({...candidate, faults: Set(UriEncode), successLiteralTrue: true, actionName: "BROWSER", targetId: "workspace", subaction: "open", viewId: "browser", url: "url", preparedLiteralTrue: true})
   match parsed { | HandoffFailed(failure) => failure.stage == UriEncode | _ => false }
@@ -131,12 +131,12 @@ pure def lawNewestCandidateHasPriority(candidates: List[HandoffCandidate], candi
   val selected = scanCandidates(candidates.append(candidate))
   match parsed { | NoHandoff => selected == scanCandidates(candidates) | _ => selected == parsed }
 }
-pure val legacyBrowserCandidate: HandoffCandidate = {...emptyCandidate, successLiteralTrue: true, actionName: "APP", mode: "launch", viewId: "browser"}
+pure val directBrowserCandidate: HandoffCandidate = {...emptyCandidate, successLiteralTrue: true, actionName: "APP", mode: "launch", viewId: "browser"}
 pure val preparedViewsCandidate: HandoffCandidate = {...emptyCandidate, successLiteralTrue: true, actionName: "VIEWS", mode: "show", viewId: "files", normalizedHandoffId: "handoff:1", preparedLiteralTrue: true, normalizedRequestId: "handoff:1", parsedClientId: "client-1", parsedInstallationId: "install-1", rawBindingViewId: "files", rawBindingViewType: "gui"}
-pure val candidateValues = Set(emptyCandidate, legacyBrowserCandidate, preparedViewsCandidate, {...preparedViewsCandidate, normalizedRequestId: "wrong"}, {...emptyCandidate, faults: Set(SuccessRead)})
-pure val candidatesValues = Set(List(), List(legacyBrowserCandidate), List({...preparedViewsCandidate, normalizedRequestId: "wrong"}, preparedViewsCandidate), List({...emptyCandidate, faults: Set(SuccessRead)}, preparedViewsCandidate))
+pure val candidateValues = Set(emptyCandidate, directBrowserCandidate, preparedViewsCandidate, {...preparedViewsCandidate, normalizedRequestId: "wrong"}, {...emptyCandidate, faults: Set(SuccessRead)})
+pure val candidatesValues = Set(List(), List(directBrowserCandidate), List({...preparedViewsCandidate, normalizedRequestId: "wrong"}, preparedViewsCandidate), List({...emptyCandidate, faults: Set(SuccessRead)}, preparedViewsCandidate))
 pure val handoffValues = Set({target: {viewId: "files", viewPath: AbsentViewPath, subview: ""}, handoffId: "handoff:1", clientId: "client-1", installationId: "install-1", delivered: false})
-pure val foundValues = Set(NoHandoff, parseCandidate(legacyBrowserCandidate), parseCandidate(preparedViewsCandidate), HandoffFailed({stage: SuccessRead}))
+pure val foundValues = Set(NoHandoff, parseCandidate(directBrowserCandidate), parseCandidate(preparedViewsCandidate), HandoffFailed({stage: SuccessRead}))
 ```
 
 ## Story: Offer a caller only the actions its view allows

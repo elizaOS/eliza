@@ -248,6 +248,16 @@ public final class InferenceHostTest {
       assertTrue(scannedAfterUnload.getBoolean("ok"));
       assertEquals(1, scannedAfterUnload.getJSONArray("spans").length());
 
+      JSONObject batchReply = new JSONObject(host.answer(InferencePolicy.Op.SCAN_PII_BATCH,
+          new JSONObject()
+              .put("op", "scanPiiBatch")
+              .put("file", detector.getAbsolutePath())
+              .put("sha256", digest)
+              .put("texts", new org.json.JSONArray().put("Alice").put("Bob")),
+          null));
+      assertTrue(batchReply.getBoolean("ok"));
+      assertEquals(2, batchReply.getJSONArray("results").length());
+
       host.release("test");
       assertEquals(1, contextCloses.get());
     } finally {

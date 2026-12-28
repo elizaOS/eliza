@@ -1,0 +1,185 @@
+name: Outside contributor PR limit
+
+on:
+  workflow_run:
+    workflows: ["PR intake signal"]
+    types: [requested]
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+    inputs:
+      number:
+        description: "Read-only check of one PR number, or leave blank to inspect recent PRs"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: outside-pr-limit-${{ github.event.workflow_run.head_sha || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  intake:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Count older open PRs using trusted GitHub metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: python
+        run: |
+          import json
+          import os
+          from datetime import datetime
+          from urllib.parse import quote, urlencode
+          from urllib.request import build_opener, HTTPRedirectHandler, Request
+
+          READY_LIMIT = None
+          LIMIT = 50
+          REPO = os.environ["GITHUB_REPOSITORY"]
+          EVENT = os.environ["GITHUB_EVENT_NAME"]
+          with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as source:
+              payload = json.load(source)
+          REPO_ID = payload["repository"]["id"]
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, *args):
+                  return None
+
+          def api(path, method="GET", data=None):
+              request = Request(
+                  f"https://api.github.com/repos/{REPO}/{path}",
+                  method=method,
+                  headers={"Authorization": "Bearer " + os.environ["GH_TOKEN"],
+                           "Accept": "application/vnd.github+json", "Content-Type": "application/json"},
+                  data=json.dumps(data).encode() if data is not None else None)
+              with build_opener(NoRedirect).open(request, timeout=15) as response:
+                  return json.load(response)
+
+          def number(value):
+              if type(value) is not int or value <= 0:
+                  raise ValueError("Invalid GitHub identifier")
+              return value
+
+          def candidates(since):
+              if EVENT == "workflow_run":
+                  run = payload["workflow_run"]
+                  if run["event"] != "pull_request" or run["repository"]["id"] != REPO_ID:
+                      return []
+                  head = run.get("head_repository")
+                  if not head or not run.get("head_branch"):
+                      return []
+                  query = urlencode({"state": "open", "head": head["owner"]["login"] + ":" + run["head_branch"], "per_page": 100})
+                  return [pr for pr in api("pulls?" + query)
+                          if (pr["head"].get("repo") or {}).get("id") == head["id"]
+                          and pr["head"]["ref"] == run["head_branch"] and pr["head"]["sha"] == run["head_sha"]]
+              if EVENT == "workflow_dispatch" and payload.get("inputs", {}).get("number"):
+                  return [api(f"pulls/{number(int(payload['inputs']['number']))}")]
+              results = []
+              for page in range(1, 11):
+                  batch = api(f"pulls?state=open&sort=created&direction=desc&per_page=100&page={page}")
+                  results.extend(batch)
+                  if len(batch) < 100 or since is None or datetime.fromisoformat(batch[-1]["created_at"]) <= since:
+                      break
+              return results
+
+          def outside(pr):
+              if pr["base"]["repo"]["id"] != REPO_ID or pr["state"] != "open":
+                  return False
+              if pr["user"]["id"] == payload["repository"]["owner"]["id"] or pr["author_association"] in ("OWNER", "MEMBER"):
+                  return False
+              if pr["author_association"] not in ("CONTRIBUTOR", "FIRST_TIMER", "FIRST_TIME_CONTRIBUTOR", "COLLABORATOR", "NONE", "MANNEQUIN"):
+                  raise ValueError("Unknown association")
+              return True
+
+          def team(pr):
+              user = pr["user"]
+              response = api("collaborators/" + quote(user["login"], safe="") + "/permission")
+              if response["user"]["id"] != user["id"] or response["permission"] not in ("admin", "maintain", "write", "triage", "read", "none"):
+                  raise ValueError("Cannot verify current access")
+              return response["permission"] in ("admin", "maintain", "write")
+
+          def overflow(pr):
+              user = pr["user"]
+              target = number(pr["number"])
+              seen = set()
+              ready = 0
+              total = 0
+              for page in range(1, 11):
+                  query = urlencode({"creator": user["login"], "state": "open", "sort": "created",
+                                     "direction": "asc", "per_page": 100, "page": page})
+                  batch = api("issues?" + query)
+                  for item in batch:
+                      n = number(item["number"])
+                      if n in seen or item["state"] != "open" or item["user"]["id"] != user["id"]:
+                          raise ValueError("Author queue changed")
+                      seen.add(n)
+                      if "pull_request" not in item or n >= target:
+                          continue
+                      if item["html_url"].lower() != f"https://github.com/{REPO}/pull/{n}".lower():
+                          raise ValueError("Repository mismatch")
+                      total += 1
+                      if item.get("draft") is False:
+                          ready += 1
+                      if total >= LIMIT:
+                          return "50 open PRs, including drafts"
+                      if READY_LIMIT and pr["draft"] is False and ready >= READY_LIMIT:
+                          return f"{READY_LIMIT} open non-draft PRs"
+                  if target in seen or len(batch) < 100:
+                      return None
+              raise ValueError("Author inventory incomplete")
+
+          def check(pr, since):
+              if not outside(pr):
+                  return
+              n = number(pr["number"])
+              if EVENT != "workflow_dispatch" and datetime.fromisoformat(pr["created_at"]) <= since:
+                  return
+              reason = overflow(pr)
+              if not reason or team(pr):
+                  print(f"#{n} retained")
+                  return
+              if EVENT == "workflow_dispatch":
+                  print(f"#{n} would exceed {reason}. No write in manual mode.")
+                  return
+              events = api(f"issues/{n}/events?per_page=100")
+              if len(events) == 100 or any(e["event"] == "reopened" and (e.get("actor") or {}).get("id") != pr["user"]["id"] for e in events):
+                  return
+              live = api(f"pulls/{n}")
+              if (not outside(live) or live["id"] != pr["id"] or live["user"]["id"] != pr["user"]["id"]
+                      or live["head"]["sha"] != pr["head"]["sha"] or live["draft"] != pr["draft"]
+                      or team(live) or overflow(live) != reason):
+                  return
+              message = (f"This repository allows {reason} per outside contributor, including regular contributors. "
+                         "Please add related fixes and tests to an existing PR, or withdraw work you cannot finish. "
+                         "This limit carries no Points debit. If the count or your role is wrong, reply here for maintainer review.")
+              api(f"issues/{n}/comments", "POST", {"body": message})
+              updated = api(f"pulls/{n}", "PATCH", {"state": "closed"})
+              if updated["state"] != "closed" or updated["id"] != live["id"]:
+                  raise ValueError("Closure unconfirmed")
+              print(f"Closed new overflow #{n}")
+
+          def main():
+              if REPO != payload["repository"]["full_name"]:
+                  raise ValueError("Repository changed")
+              if EVENT == "workflow_dispatch":
+                  since = None
+              else:
+                  history = api("commits?path=.github%2Fworkflows%2Fpr-open-limit.yml&per_page=1")
+                  since = datetime.fromisoformat(history[0]["commit"]["committer"]["date"])
+              queue = candidates(since)
+              if since is not None:
+                  queue = [pr for pr in queue if datetime.fromisoformat(pr["created_at"]) > since]
+              if EVENT == "schedule" and len(queue) > 80:
+                  offset = (int(os.environ["GITHUB_RUN_NUMBER"]) * 79) % len(queue)
+                  queue = (queue[offset:] + queue[:offset])[:80]
+              for pr in queue:
+                  check(pr, since)
+
+          if __name__ == "__main__":
+              main()

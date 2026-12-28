@@ -1,0 +1,135 @@
+// spec/core/models.md, "Admission checks the complete request without changing its source bytes"; spec/core/models.md, "An aborted active dispatch eventually settles as cancelled"
+// spec/core/settings.md, "A key declared secret never reads as text"; spec/core/settings.md, "A sealed key reaches its owner only through the owner's Schema"
+import { processEnv, readSecretSetting, resolveSetting, type IAgentRuntime, type SecretSettingInstance } from "@elizaos/core"
+import { DecisionModelFailed } from "./validation.vibe"
+
+export const cloudflareToken = { key: "CLOUDFLARE_API_TOKEN", aliases: ["CLOUDFLARE_AUTH_TOKEN"], secret: true, fromProcess: true } as const
+export const typeSafeKey = { key: "TYPESAFE_API_KEY", aliases: ["JEV_API_KEY"], secret: true, fromProcess: true } as const
+const DecisionCredential = Schema.String.pipe(Schema.brand("DecisionCredential"))
+
+export function decisionCredential(runtime: IAgentRuntime | undefined, setting: SecretSettingInstance): Redacted.Redacted<string> | undefined {
+  if (runtime) return runtime.getSecret(setting, DecisionCredential)
+  for (const key of [setting.key, ...setting.aliases]) {
+    const value = readSecretSetting(DecisionCredential, processEnv()[key])
+    if (value) return value
+  }
+  return undefined
+}
+
+export function readRuntimeOrEnvString(runtime: IAgentRuntime | undefined, key: string): string {
+  return resolveSetting(runtime, key)?.trim() ?? ""
+}
+
+module node {
+  import { Redacted } from "effect"
+  import { fetchWithConfidentialInference } from "@elizaos/core"
+
+  export type DecisionFetch = typeof globalThis.fetch
+
+  /** @throws {unknown} */
+  export function postDecisionJson(
+    url: string,
+    bearerToken: Redacted.Redacted<string>,
+    extraHeaders: Readonly<Record<string, string>>,
+    body: string,
+    timeoutMs: number,
+    signal: AbortSignal | undefined,
+    fetchFn: DecisionFetch | undefined,
+  ): Promise<Response> {
+    const timeoutSignal = AbortSignal.timeout(Math.trunc(timeoutMs))
+    const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal
+    const init: RequestInit = {
+      method: "POST",
+      redirect: "error",
+      signal: combinedSignal,
+      headers: {
+        "Content-Type": "application/json",
+        ...extraHeaders,
+        Authorization: `Bearer ${Redacted.value(bearerToken).trim()}`,
+      },
+      body,
+    }
+    return fetchWithConfidentialInference(url, init, fetchFn ?? globalThis.fetch)
+  }
+
+  export async function readDecisionResponse(response: Response): Promise<unknown> {
+    const reader = response.body?.getReader()
+    if (!reader) throw new Error("Missing decision response")
+    const decoder = new TextDecoder()
+    let bytes = 0
+    let text = ""
+    try {
+      for (;;) {
+        const chunk = await reader.read()
+        if (chunk.done) return JSON.parse(text + decoder.decode())
+        bytes += chunk.value.byteLength
+        if (bytes > 2 * 1024 * 1024) {
+          await reader.cancel()
+          throw new Error("Decision response too large")
+        }
+        text += decoder.decode(chunk.value, { stream: true })
+      }
+    } finally {
+      reader.releaseLock()
+    }
+  }
+
+  /** @throws {never} */
+  export function isAbortOrTimeout(cause: unknown): boolean {
+    try {
+      if (typeof cause !== "object" || cause === null || !("name" in cause)) return false
+      return cause.name === "AbortError" || cause.name === "TimeoutError"
+    } catch {
+      return false
+    }
+  }
+}
+
+import { isAbortOrTimeout, postDecisionJson, readDecisionResponse, type DecisionFetch } from node
+export type { DecisionFetch }
+
+export effect function requestDecision(input: {
+  readonly provider: string
+  readonly endpoint: string
+  readonly token: Redacted.Redacted<string>
+  readonly extraHeaders?: Readonly<Record<string, string>>
+  readonly payload: Record<string, unknown>
+  readonly timeoutMs: number
+  readonly signal?: AbortSignal
+  readonly fetchFn?: DecisionFetch
+}) {
+  const { provider, endpoint, token, extraHeaders, payload, timeoutMs, signal, fetchFn } = input
+  const failure = (cause: unknown) => new DecisionModelFailed({
+    provider,
+    stage: isAbortOrTimeout(cause) ? "timeout" : "network",
+    status: 0,
+    detail: isAbortOrTimeout(cause) ? "Decision request aborted or timed out." : "Decision network request failed.",
+    retryable: true,
+  })
+  const startedAt = Date.now()
+  const response = try Effect.tryPromise({
+    try: () => postDecisionJson(endpoint, token, extraHeaders ?? {}, JSON.stringify(payload), timeoutMs, signal, fetchFn),
+    catch: failure,
+  })
+  if (!response.ok) {
+    try Effect.ignore(tryPromise(() => response.body?.cancel() ?? Promise.resolve()))
+    throw new DecisionModelFailed({
+      provider,
+      stage: "http",
+      status: response.status,
+      detail: `Decision model HTTP ${response.status}`,
+      retryable: response.status === 429 || response.status >= 500,
+    })
+  }
+  const parsed = try Effect.tryPromise({
+    try: () => readDecisionResponse(response),
+    catch: (cause) => isAbortOrTimeout(cause) ? failure(cause) : new DecisionModelFailed({
+      provider,
+      stage: "response",
+      status: 502,
+      detail: "Decision model returned invalid JSON or an oversized response.",
+      retryable: false,
+    }),
+  })
+  return { parsed, latencyMs: Math.max(0, Date.now() - startedAt) }
+}

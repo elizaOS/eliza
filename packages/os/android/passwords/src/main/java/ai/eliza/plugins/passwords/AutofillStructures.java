@@ -22,7 +22,7 @@ final class AutofillStructures {
     for (int i = 0; i < structure.getWindowNodeCount(); i++) root.add(convert(structure.getWindowNodeAt(i).getRootViewNode(), forSave, 0));
     // The package is the framework-reported Activity owner, never a value from the structure.
     return PasswordFormPolicy.evaluate(structure.getActivityComponent().getPackageName(), config.hostPackage, config.hostIsBrowser, root,
-      packageName -> config.trustedBrowser(context, packageName), forSave);
+      packageName -> config.trustedBrowser(context, packageName), forSave, config.autofillCards);
   }
 
   private static PasswordFormPolicy.Node convert(AssistStructure.ViewNode view, boolean forSave, int depth) throws PasswordFormPolicy.Rejected {
