@@ -112,6 +112,21 @@ export effect function ownerWords(message: Memory): string!! {
   return bound === null ? "" : unwrapUserMessageText(bound ?? message)
 }
 
+function termHeld(haystack: string, term: string): boolean {
+  // Scripts written without spaces between words have no word-start to anchor
+  // on: a term can legitimately start mid-run (e.g. 点検 in ガス点検), so
+  // keep the plain substring check for those terms.
+  if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u.test(term)) {
+    return haystack.includes(term)
+  }
+  const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  try {
+    return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}`, "u").test(haystack)
+  } catch {
+    return haystack.includes(term)
+  }
+}
+
 export function searchWorkflows<View extends WorkflowView>(workflows: readonly View[], query: string): View[] {
   const terms = normalizeWorkflowName(foldLatinMarks(query))
     .split(/\s+/)
@@ -120,7 +135,7 @@ export function searchWorkflows<View extends WorkflowView>(workflows: readonly V
   return workflows
     .map((workflow) => {
       const haystack = normalizeWorkflowName(foldLatinMarks(`${workflow.name} ${workflow.description}`))
-      return { workflow, score: searchScore(terms.map((term) => haystack.includes(term))) }
+      return { workflow, score: searchScore(terms.map((term) => termHeld(haystack, term))) }
     })
     .filter(({ score }) => searchKeeps(score))
     .sort((a, b) => b.score - a.score || a.workflow.id.localeCompare(b.workflow.id))
