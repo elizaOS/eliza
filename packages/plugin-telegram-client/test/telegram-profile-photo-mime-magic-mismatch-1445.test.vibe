@@ -1,0 +1,21 @@
+// spec/telegram/account.md, "Story: Sign in to my Telegram user account"
+import { assert, it } from "@effect/vitest"
+import { ProfilePhotoUploadWire } from "../src/wire.schema.vibe"
+
+it("no Telegram profile photo is uploaded whose bytes are not the kind it claims", () => {
+  const decode = Schema.decodeUnknownOption(ProfilePhotoUploadWire)
+  const jpeg = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwcJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q=="
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII="
+  const webp = "UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA"
+  assert.isTrue(Option.isNone(decode({ mime: "image/png", base64: jpeg })))
+  assert.isTrue(Option.isNone(decode({ mime: "image/jpeg", base64: png })))
+  assert.isTrue(Option.isNone(decode({ mime: "image/webp", base64: jpeg })))
+  assert.isTrue(Option.isNone(decode({ mime: "image/png", base64: webp })))
+  assert.isTrue(Option.isNone(decode({ mime: "image/webp", base64: "UklGRgQAAABXQVZF" })))
+  assert.isTrue(Option.isNone(decode({ mime: "image/png", base64: "iVBORw0KGgo=" })))
+  assert.isTrue(Option.isNone(decode({ mime: "image/webp", base64: "UklGRgQAAABXRUJQ" })))
+  assert.isTrue(Option.isNone(decode({ mime: "image/jpeg", base64: "/9j/AAAAAAAAAAA=" })))
+  assert.isTrue(Option.isSome(decode({ mime: "image/jpeg", base64: jpeg })))
+  assert.isTrue(Option.isSome(decode({ mime: "image/png", base64: png })))
+  assert.isTrue(Option.isSome(decode({ mime: "image/webp", base64: webp })))
+})

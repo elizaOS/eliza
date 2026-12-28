@@ -289,11 +289,46 @@ export type { ChatKind, Told }
 export const telegramUploadMaxBodyBytes = 6 * 1024 * 1024
 export const MediaBase64Wire = MediaBase64
 
+module profilePhotoBytes {
+  /** @throws {never} */
+  export function hasStructure(mime: string, base64: string): boolean {
+    try {
+      const head = atob(base64.slice(0, 32))
+      const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0
+      const bytes = Math.floor((base64.length - padding) * 6 / 8)
+      if (mime === "image/jpeg") {
+        const tailLength = 8 + (base64.length % 4)
+        const tail = atob(base64.slice(-tailLength))
+        return head.charCodeAt(0) === 0xff && head.charCodeAt(1) === 0xd8 && head.charCodeAt(2) === 0xff
+          && tail.length >= 2
+          && tail.charCodeAt(tail.length - 2) === 0xff && tail.charCodeAt(tail.length - 1) === 0xd9
+      }
+      if (mime === "image/png") {
+        return head.length >= 16
+          && head.charCodeAt(0) === 0x89 && head.slice(1, 4) === "PNG"
+          && head.charCodeAt(4) === 0x0d && head.charCodeAt(5) === 0x0a
+          && head.charCodeAt(6) === 0x1a && head.charCodeAt(7) === 0x0a
+          && head.charCodeAt(8) === 0 && head.charCodeAt(9) === 0
+          && head.charCodeAt(10) === 0 && head.charCodeAt(11) === 13
+          && head.slice(12, 16) === "IHDR"
+      }
+      const riffSize = head.charCodeAt(4) + head.charCodeAt(5) * 256
+        + head.charCodeAt(6) * 65536 + head.charCodeAt(7) * 16777216
+      const tag = head.slice(12, 16)
+      return head.length >= 16 && head.slice(0, 4) === "RIFF" && head.slice(8, 12) === "WEBP"
+        && riffSize === bytes - 8 && (tag === "VP8 " || tag === "VP8L" || tag === "VP8X")
+    } catch {
+      return false
+    }
+  }
+}
+import { hasStructure } from profilePhotoBytes
+
 export const ProfilePhotoMimeWire = Schema.Literals(["image/jpeg", "image/png", "image/webp"])
 export const ProfilePhotoUploadWire = Schema.Struct({
   mime: ProfilePhotoMimeWire,
   base64: MediaBase64,
-})
+}).check(Schema.makeFilter((upload) => hasStructure(upload.mime, upload.base64)))
 
 export const SendMediaKindWire = Schema.Literals(["photo", "file", "voice"])
 export const SendMediaMimeWire = Schema.Literals([
