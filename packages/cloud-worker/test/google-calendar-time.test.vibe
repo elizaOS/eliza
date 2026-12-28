@@ -1,0 +1,57 @@
+// spec/cloud/services/google/calendar.md, "Story: Change an event only at the revision I read"
+import { assert, describe, it } from "@effect/vitest"
+import { parseCalendarDate, parseCalendarTime, parseCalendarWindowBound } from "../src/services/google/calendar-time.vibe"
+
+describe("shared Google calendar-time parser", () => {
+  it("rejects impossible Gregorian dates that Date.parse silently rolls forward", () => {
+    for (const bad of ["2026-02-29", "2026-02-30", "2026-04-31", "2026-00-10", "2026-13-01", "2026-01-00", "2100-02-29"]) {
+      assert.strictEqual(parseCalendarDate(bad), undefined)
+      assert.strictEqual(parseCalendarTime(bad, true, "utcMillis"), undefined)
+      assert.strictEqual(parseCalendarTime(bad, true, 3), undefined)
+      assert.strictEqual(parseCalendarTime(bad, true, 9), undefined)
+    }
+    assert.strictEqual(parseCalendarDate("2028-02-29"), Date.UTC(2028, 1, 29))
+    assert.strictEqual(parseCalendarDate("2000-02-29"), Date.UTC(2000, 1, 29))
+    assert.strictEqual(parseCalendarTime("2026-05-10", true, "utcMillis"), Date.UTC(2026, 4, 10))
+  })
+
+  it("rejects out-of-range clocks, offsets, and rolled-over dates for timed drafts and events", () => {
+    for (const bad of [
+      "2026-02-29T10:00:00.000Z",
+      "2026-02-30T10:00:00.000Z",
+      "2026-04-31T09:00:00.000Z",
+      "2026-05-10T24:00:00.000Z",
+      "2026-05-10T25:00:00.000Z",
+      "2026-05-10T10:60:00.000Z",
+      "2026-05-10T10:00:60.000Z",
+      "2026-05-10T10:00:00Z",
+      "2026-05-10T10:00:00.000+02:00",
+    ]) {
+      assert.strictEqual(parseCalendarTime(bad, false, "utcMillis"), undefined)
+    }
+    assert.strictEqual(parseCalendarTime("2026-05-10T00:00:00.000Z", false, "utcMillis"), Date.UTC(2026, 4, 10, 0, 0, 0, 0))
+    assert.strictEqual(parseCalendarTime("2028-02-29T23:59:59.999Z", false, "utcMillis"), Date.UTC(2028, 1, 29, 23, 59, 59, 999))
+
+    for (const bad of [
+      "2026-02-30T10:00:00Z",
+      "2026-05-10T24:00:00Z",
+      "2026-05-10T10:00:00+24:00",
+      "2026-05-10T10:00:00+05:60",
+      "2026-05-10T10:00:00.1234Z",
+    ]) {
+      assert.strictEqual(parseCalendarTime(bad, false, 3), undefined)
+    }
+    assert.strictEqual(parseCalendarTime("2026-05-10T10:00:00.123456789+02:00", false, 9), Date.parse("2026-05-10T10:00:00.123456789+02:00"))
+    assert.strictEqual(parseCalendarTime("2026-05-10T10:00:00.123Z", false, 3), Date.UTC(2026, 4, 10, 10, 0, 0, 123))
+    assert.strictEqual(parseCalendarTime("2026-05-10T10:00:00Z", false, 3), Date.UTC(2026, 4, 10, 10, 0, 0))
+    assert.strictEqual(parseCalendarTime("2026-05-10T10:00:00.123456789+25:00", false, 9), undefined)
+    assert.strictEqual(parseCalendarTime("2026-02-29T10:00:00Z", false, 9), undefined)
+  })
+
+  it("keeps parseCalendarWindowBound behavior unchanged", () => {
+    assert.strictEqual(parseCalendarWindowBound("2026-05-10T24:00:00Z", 3), Date.UTC(2026, 4, 11, 0, 0, 0))
+    assert.strictEqual(parseCalendarWindowBound("2026-02-30T00:00:00Z", 3), undefined)
+    assert.strictEqual(parseCalendarWindowBound("2028-02-29T12:00:00.123456Z", 9), Date.parse("2028-02-29T12:00:00.123456Z"))
+    assert.strictEqual(parseCalendarWindowBound("2028-02-29T12:00:00.123456Z", 3), undefined)
+  })
+})
