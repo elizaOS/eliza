@@ -628,3 +628,68 @@ it.effect(`Read managed calendars through the device's loopback broker when name
     assert.strictEqual(fake.sent.length, sentBeforeWrite)
   })
 })
+
+it.effect(`Keep managed feed permits balanced across concurrent grants and drain an in-flight post-purge read before resetting the slot machine (spec/calendar/managedFeed.md, "A purge drains preexisting writes for its grant before acknowledging local removal")`, effect () => {
+  const grant3 = "33333333-3333-4333-8333-333333333333"
+  const grant4 = "44444444-4444-4444-8444-444444444444"
+  const gate = try Deferred.make<void>()
+  const held = { on: false }
+  const cloud = cloudFake(effect (call) => {
+    if (call.path === `${api}/accounts`) return answered(accounts([grant, otherGrant, grant3, grant4]))
+    if (call.path.startsWith(`${api}/calendar/calendars?`)) return answered([calendarRow("work")])
+    const asked = param(call, "grantId")
+    if (asked === grant && held.on) try Deferred.await(gate)
+    return answered(feedBody("work", [card("work", `e-${asked}`, {}, { etag: "\"1\"" })]))
+  })
+  const feedCallsFor = (id: string) => cloud.calls.filter((call) => call.path.startsWith(`${api}/calendar/feed?`) && param(call, "grantId") === id).length
+  const { rows, store } = memoryStore([])
+  try scoped(effect {
+    const client = cloudCalendar(cloud.link)
+    try client.sources()
+    const feed = try managedFeed({ agentId: "agent", broker: client, store })
+    const scope = { provider: "google", side: "owner", grantId: grant, connectorAccountId: grant } as const
+
+    // Concurrent reads across four distinct grants must not underflow the shared registered counter.
+    const batch = try Effect.all([
+      feed.read(work, window),
+      feed.read(sourceOf(otherGrant, "work"), window),
+      feed.read(sourceOf(grant3, "work"), window),
+      feed.read(sourceOf(grant4, "work"), window),
+    ], { concurrency: "unbounded" })
+    assert.deepEqual(batch.map((item) => item.events.length), [1, 1, 1, 1])
+    assert.equal((try feed.read(work, window)).events.length, 1)
+
+    // First purge moves the slot machine to ManagedPurgeCommitted.
+    const firstPurge = try feed.purge({ ...scope, confirmAction: true })
+    assert.equal(firstPurge.events, 1)
+
+    // Start a post-purge read and issue a second purge while that read is still awaiting the broker.
+    const beforeCalls = feedCallsFor(grant)
+    held.on = true
+    const reading = fork feed.read(work, window)
+    while (feedCallsFor(grant) === beforeCalls) try Effect.yieldNow
+    const purging = fork feed.purge({ ...scope, confirmAction: true })
+    for (let i = 0; i < 4; i++) try Effect.yieldNow
+
+    // Interrupting reads queued on the purging grant's fence must release their service permits so other grants proceed.
+    const queued = [
+      fork feed.read(sourceOf(grant, "cal2"), window),
+      fork feed.read(sourceOf(grant, "cal3"), window),
+      fork feed.read(sourceOf(grant, "cal4"), window),
+    ]
+    for (let i = 0; i < 4; i++) try Effect.yieldNow
+    const unblocked = fork feed.read(sourceOf(otherGrant, "work"), window)
+    try Effect.yieldNow
+    for (const fiber of queued) try Fiber.interrupt(fiber)
+    assert.equal((try join unblocked).events.length, 1)
+
+    try Deferred.succeed(gate, undefined)
+    assert.equal((try join reading).events.length, 1)
+    const secondPurge = try join purging
+    assert.equal(secondPurge.events, 1)
+    assert.isFalse([...rows.values()].some((event) => event.grantId === grant))
+
+    held.on = false
+    assert.equal((try feed.read(work, window)).events.length, 1)
+  })
+})
