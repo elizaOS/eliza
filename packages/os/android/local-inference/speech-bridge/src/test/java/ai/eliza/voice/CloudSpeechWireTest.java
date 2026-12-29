@@ -49,6 +49,8 @@ public final class CloudSpeechWireTest {
     require(parts.size() == 3 && String.join("", parts).equals(text.toString()), "whole text kept");
     for (String part : parts) require(part.length() <= CloudSpeechWire.MAX_PHRASE && !part.trim().isEmpty(), "bounded, not blank");
     require(refused(() -> CloudSpeechWire.phrases(" ")), "blank text");
+    require(refused(() -> CloudSpeechWire.phrases("\u00A0\u2009")), "unicode-space-only text is blank");
+    require(CloudSpeechWire.phrases("hi\n\u00A0\u2009").size() == 1, "unicode-space-only phrase dropped");
     require(refused(() -> CloudSpeechWire.phrases("a".repeat(4097))), "text limit");
     require(refused(() -> CloudSpeechWire.phrases("a".repeat(2000))), "a word longer than a phrase");
     // Newlines and tabs are word boundaries too: a reply formatted with them
