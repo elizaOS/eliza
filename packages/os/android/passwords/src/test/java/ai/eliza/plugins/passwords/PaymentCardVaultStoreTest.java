@@ -18,6 +18,8 @@ public final class PaymentCardVaultStoreTest {
   @Test public void validatesLuhnAndDetectsBrands() throws Exception {
     assertEquals("4532148803436464", PaymentCardRecords.normalizeAndValidatePan("4532 1488 0343 6464"));
     assertEquals("4532148803436464", PaymentCardRecords.normalizeAndValidatePan("4532-1488-0343-6464"));
+    assertEquals("4532148803436464", PaymentCardRecords.normalizeAndValidatePan("4532\u202F1488\u202F0343\u202F6464"));
+    assertEquals("4532148803436464", PaymentCardRecords.normalizeAndValidatePan("4532\u20091488\u20090343\u20096464"));
     assertEquals("visa", PaymentCardRecords.detectBrand("4532148803436464"));
     assertEquals("mastercard", PaymentCardRecords.detectBrand("5425233430109903"));
     assertEquals("mastercard", PaymentCardRecords.detectBrand("2221000000000009"));
