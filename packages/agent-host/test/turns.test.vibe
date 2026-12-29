@@ -7,7 +7,7 @@ import { wrapExternalContent } from "@elizaos/core"
 import { answerJson, cutOff, held, insufficientCredits, rateLimited, refusal, requestFault, text, toolCalls, unavailable, type CloudFake, type CloudReply } from "./support/cloud-fake.ts"
 import { cutOffReply, unavailableNotice } from "../gen/agent__conversation__planning.ts"
 import { repeatedPhoneAnswer, turnClock, ungroundedEventReply, ungroundedTimeReply } from "../src/conversation/clock.vibe"
-import { reportNote } from "../src/conversation/planning.vibe"
+import { failureNote, reportNote } from "../src/conversation/planning.vibe"
 import { composeReply } from "../src/conversation/reply-text.vibe"
 import { groundTelephonyTarget } from "../src/device-actions/proposal/telephony/grounding.vibe"
 import { ownerWords } from "../src/device-actions/proposal/turn.vibe"
@@ -2834,3 +2834,13 @@ it.live(`A promise that asks the person something is the answer, a leading [ques
     ownData: ['Your config reads {"theme": "dark", "fontSize": 14}.', 1],
   }))
 }, 120_000)
+
+it.effect("failureNote never splits a surrogate pair at the tool-message bound", effect () => {
+  const note = failureNote({
+    words: `${"a".repeat(3999)}\u{1F600}tail`, owner: undefined, safetyCopy: false,
+    verified: true, answerableLater: false, failedActions: ["ACT"], laterActions: [],
+    steps: [], toTheModel: [],
+  })
+  assert.isTrue(note.isWellFormed())
+  assert.isFalse(note.includes("\\ud83d"))
+})
