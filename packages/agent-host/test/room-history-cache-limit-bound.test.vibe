@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedRoomHistoryCacheLimit } from "../src/conversation/room-history-cache.vibe"
+
+it("NaN room history cache limit falls back to the default", () => {
+  assert.strictEqual(boundedRoomHistoryCacheLimit(Number.NaN, 20), 20)
+  assert.strictEqual(boundedRoomHistoryCacheLimit(Number.POSITIVE_INFINITY, 20), 20)
+  assert.strictEqual(boundedRoomHistoryCacheLimit(undefined, 20), 20)
+  assert.strictEqual(boundedRoomHistoryCacheLimit(5, 20), 5)
+})
