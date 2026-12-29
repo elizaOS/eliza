@@ -203,14 +203,22 @@ function captionUrl(offered: readonly { readonly url: string; readonly ext?: str
   return offered.find((entry) => entry.url !== "" && entry.ext === type)?.url ?? ""
 }
 
+function englishCaptionLanguage(language: string): boolean {
+  return /^(?:en|eng)(?:[-_]|$)/i.test(language)
+}
+
+function primaryEnglishCaptionLanguage(language: string): boolean {
+  return language === "en" || language === "eng"
+}
+
 function manualCaptionTrack(language: string, offered: readonly { readonly url: string; readonly ext?: string }[]): ManualCaptionTrack {
-  return { primaryEnglish: language === "en", srtUrl: captionUrl(offered, "srt"), vttUrl: captionUrl(offered, "vtt"), untypedUrl: captionUrl(offered) }
+  return { primaryEnglish: primaryEnglishCaptionLanguage(language), srtUrl: captionUrl(offered, "srt"), vttUrl: captionUrl(offered, "vtt"), untypedUrl: captionUrl(offered) }
 }
 
 export function pinVideoCaption(metadata: typeof videoMetadata.Type): PinnedCaption {
-  const manual = selectManualCaptionTrack(Object.entries(metadata.subtitles ?? {}).filter(([language]) => /^en(?:-|$)/i.test(language)).map(([language, offered]) => manualCaptionTrack(language, offered)))
-  const automaticTracks = Object.entries(metadata.automatic_captions ?? {}).filter(([language]) => /^en(?:-|$)/i.test(language))
-  const automatic = [...automaticTracks.filter(([language]) => language.toLowerCase() === "en"), ...automaticTracks.filter(([language]) => language.toLowerCase() !== "en")]
+  const manual = selectManualCaptionTrack(Object.entries(metadata.subtitles ?? {}).filter(([language]) => englishCaptionLanguage(language)).map(([language, offered]) => manualCaptionTrack(language, offered)))
+  const automaticTracks = Object.entries(metadata.automatic_captions ?? {}).filter(([language]) => englishCaptionLanguage(language))
+  const automatic = [...automaticTracks.filter(([language]) => primaryEnglishCaptionLanguage(language.toLowerCase())), ...automaticTracks.filter(([language]) => !primaryEnglishCaptionLanguage(language.toLowerCase()))]
     .map(([, offered]) => offered)
     .find((offered) => captionUrl(offered, "json3") !== "" || captionUrl(offered) !== "") ?? []
   return selectVideoCaption(manual.srtUrl, manual.vttUrl, manual.untypedUrl, captionUrl(automatic, "json3"), captionUrl(automatic))
