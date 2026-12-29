@@ -12,7 +12,7 @@ import org.json.*;
  *   <li>An in-memory Aho-Corasick automaton (flat 128-entry ASCII transition table + Map fallback
  *       for non-ASCII characters) with a word-boundary guard for short secrets (4-7 chars).</li>
  *   <li>A single-pass normalized digit-sequence Aho-Corasick automaton matching credit card and
- *       account numbers (&gt;= 8 digits) regardless of spaces, dashes, dots, or NBSP separators.</li>
+ *       account numbers (&gt;= 8 digits) regardless of Unicode space, dash, or dot separators.</li>
  * </ul>
  *
  * <p>No Android framework dependencies: compiles and runs directly on a JVM as well as inside
@@ -220,7 +220,7 @@ public final class KnownSecretRedactor {
   }
 
   private static boolean isDigitSeparator(char c) {
-    return c == ' ' || c == '-' || c == '.' || c == '\u00A0';
+    return c == '-' || c == '.' || Character.isSpaceChar(c);
   }
 
   private static List<AcNode> buildTextAutomaton(Set<String> secrets) {

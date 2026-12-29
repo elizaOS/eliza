@@ -61,6 +61,15 @@ public final class KnownSecretRedactorTest {
     assertEquals("[REDACTED_SECRET]", r3.redacted());
     assertEquals(1, r3.replacementCount());
 
+    // Locale number grouping uses narrow, thin and ideographic spaces too: a card
+    // spelled with them is the same secret and must not leak unredacted.
+    for (String separator : new String[] {"\u202F", "\u2009", "\u3000"}) {
+      String grouped = String.join(separator, "4532", "1488", "0343", "6467");
+      KnownSecretRedactor.RedactionResult groupedResult = redactor.redact("Card " + grouped + " end");
+      assertEquals("Card [REDACTED_SECRET] end", groupedResult.redacted());
+      assertEquals(1, groupedResult.replacementCount());
+    }
+
     // Non-separator words between digits must not falsely match.
     String splitByWords = "4532 hello 1488 world 0343 6467";
     KnownSecretRedactor.RedactionResult r4 = redactor.redact(splitByWords);
