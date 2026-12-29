@@ -197,7 +197,11 @@ export class GoogleCalendarReader {
         this.invalidate()
         return account as GoogleCalendarSources
       }
-      const calendars = (try this.#call(current, (signal) => this.#client.googleCalendars(binding.connectionId, signal))).filter(readable)
+      const listedCalendars = try this.#call(current, (signal) => this.#client.googleCalendars(binding.connectionId, signal))
+      if (listedCalendars.length > 1000 || new Set(listedCalendars.map((calendar) => calendar.calendarId)).size !== listedCalendars.length) {
+        throw new GoogleCalendarInvalidResponse()
+      }
+      const calendars = listedCalendars.filter(readable)
       const latest = try this.#account(binding, current)
       if ("status" in latest) {
         this.invalidate()
@@ -212,6 +216,7 @@ export class GoogleCalendarReader {
       this.#offered = offered
       return { status: "ready", calendars: calendars.map((calendar) => source(binding, latest, calendar)) } as GoogleCalendarSources
     } catch effect (error) => {
+      if (error._tag === "GoogleCalendarInvalidResponse") return unavailable() as GoogleCalendarSources
       if (error._tag !== "GoogleCalendarFailureError") throw error
       const failure = this.#failure(error.kind)
       if (failure === undefined) throw new GoogleCalendarChanged()
@@ -234,8 +239,11 @@ export class GoogleCalendarReader {
     try Effect.try({ try: () => new Intl.DateTimeFormat("en", { timeZone: range.timeZone }), catch: () => new GoogleCalendarInvalidRange() })
     const window = { ...range }
     const listed = (current: () => boolean) => effect {
-      return (try this.#call(current, (signal) => this.#client.googleCalendars(binding.connectionId, signal)))
-        .find((calendar) => calendar.calendarId === chosen.calendarId && readable(calendar))
+      const calendars = try this.#call(current, (signal) => this.#client.googleCalendars(binding.connectionId, signal))
+      if (calendars.length > 1000 || new Set(calendars.map((calendar) => calendar.calendarId)).size !== calendars.length) {
+        throw new GoogleCalendarInvalidResponse()
+      }
+      return calendars.find((calendar) => calendar.calendarId === chosen.calendarId && readable(calendar))
     }
     return effect {
       const account = try this.#account(binding, current)
@@ -264,9 +272,12 @@ export class GoogleCalendarReader {
       const seen = new Set<string>()
       const events: GoogleCalendarReadEvent[] = []
       for (const event of feed.events) {
-        if (event.status === "cancelled") continue
         if (event.calendarId !== chosen.calendarId || seen.has(event.externalId)) throw new GoogleCalendarInvalidResponse()
         seen.add(event.externalId)
+        const eventStart = Date.parse(event.startAt)
+        const eventEnd = Date.parse(event.endAt)
+        if (!Number.isFinite(eventStart) || !Number.isFinite(eventEnd) || eventEnd < eventStart) throw new GoogleCalendarInvalidResponse()
+        if (event.status === "cancelled") continue
         const row = try googleCalendarReadEvent(event, calendar)
         if (row.begin < end && row.end > start) events.push(row)
       }
