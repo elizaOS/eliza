@@ -352,15 +352,18 @@ export effect function createCalendarSyncHost(options: CalendarSyncHostOptions) 
     if (running || !options.foreground()) return
     const state = try foreground.get()
     if (!canReadOptIn(state)) return
-    const issued = foreground.send({ type: "readOptIn" }) catch () => state
+    const issued = foreground.send({ type: "readOptIn" }) catch () => undefined
+    if (issued === undefined) return
     const generation = issued.foreground.generation
     const result: OptInResult = effect {
       const config = try saved()
       return config !== null && config.enabled && calendarSyncTargetMatches(config.binding, options.target()) ? "OptInEnabled" as OptInResult : "OptInDisabled" as OptInResult
     } catch () => "OptInFailed" as OptInResult
-    const returned = foreground.send({ type: "returnOptIn", g: generation, result }) catch () => issued
+    const returned = foreground.send({ type: "returnOptIn", g: generation, result }) catch () => undefined
+    if (returned === undefined) return
     if (returned.foreground.running !== generation) {
-      if (returned.foreground.status === "SyncFailed" && returned.foreground.lastReturned === generation) {
+      const current = returned.foreground.active && returned.foreground.visible && returned.foreground.generation === generation
+      if (result === "OptInFailed" && current && returned.foreground.status === "SyncFailed" && returned.foreground.lastReturned === generation) {
         status = "Calendar sync settings could not be read. Saved events are retained."
         changed()
       }

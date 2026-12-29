@@ -306,3 +306,60 @@ it.effect('Resume sync in the foreground only from a current opt-in read (spec/c
   assert.equal(resident.rows.get("lunch")?.event.location, "Park")
   try following.stop()
 })
+
+it.effect('Keep stale and disabled opt-in reads from overwriting foreground status after a prior read failure (spec/calendar/syncSettlement.md, "Story: Resume sync in the foreground only from a current opt-in read"; spec/calendar/syncSettlement.md, "Only a current enabled opt-in starts a pass, and a stale read changes nothing visible")', effect () => {
+  const google = fakeGoogle()
+  const resident = residentCalendar()
+  const storage = memoryStorage()
+  let visible = true
+  let owner = "owner-a"
+  let mode: "fail" | "defer-fail" | "disabled" = "fail"
+  let releaseDeferred: (() => void) | undefined
+  const host = try createCalendarSyncHost({
+    prepare: async () => ({ reviewIdentity: owner, binding, client: google.client, local: resident.local, storage, current: () => true,
+      events: async () => [...resident.rows].map(([id, row]) => ({ id, revision: String(row.revision) })) }),
+    settings: {
+      read: () => {
+        if (mode === "fail") return Promise.reject(new Error("storage offline"))
+        if (mode === "defer-fail") {
+          return new Promise((_, reject) => { releaseDeferred = () => reject(new Error("stale storage offline")) })
+        }
+        return Promise.resolve(null)
+      },
+      edit: async () => {},
+    },
+    target: () => ({ environment: binding.environment, userId: binding.userId, organizationId: binding.organizationId,
+      connectionId: binding.connectionId, calendarId: binding.calendarId, agentId: binding.agentId }),
+    identity: () => owner,
+    foreground: () => visible,
+    source: async () => ({ revision: binding.localSourceRevision }),
+    storage,
+  })
+
+  // Generation 1 fails settings read and surfaces the failure message.
+  const following = try host.start()
+  assert.equal(host.snapshot().status, "Calendar sync settings could not be read. Saved events are retained.")
+
+  // Generation 2 starts a read that becomes stale when the owner changes before it rejects.
+  mode = "defer-fail"
+  visible = false
+  try following.visibilityChanged()
+  visible = true
+  const staleFiber = fork.detached(following.visibilityChanged())
+  try yieldNow()
+  owner = "owner-b"
+  mode = "disabled"
+  let notifications = 0
+  const unsubscribe = host.subscribe(() => { notifications++ })
+  // Owner change retires generation 2, resets status, and generation 3 succeeds with OptInDisabled.
+  try following.ownerChanged()
+  assert.equal(host.snapshot().status, "Sync is off.")
+  const afterOwnerChange = notifications
+  // Resolving the retired generation 2 failure must leave visible status untouched and emit no change.
+  releaseDeferred?.()
+  try Fiber.join(staleFiber)
+  assert.equal(host.snapshot().status, "Sync is off.")
+  assert.equal(notifications, afterOwnerChange)
+  unsubscribe()
+  try following.stop()
+})
