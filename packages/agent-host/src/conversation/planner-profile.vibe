@@ -1,7 +1,7 @@
 // spec/agent/conversation/planning.md, "Only a private device turn of the launch owner may use coding tools"
 // spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"; spec/agent/conversation/planning.md, "A turn offers the model only registered actions the launch allows, and plans at most eight steps"
 import {
-  authorizeOwnerExclusiveDisclosure, buildPlannerToolsFromActions, getTrustedDeliveryAudience, resolveProviderContexts, satisfiesRoleGate, validateSchema, wrapExternalContent,
+  authorizeOwnerExclusiveDisclosure, buildPlannerToolsFromActions, truncateWellFormed, getTrustedDeliveryAudience, resolveProviderContexts, satisfiesRoleGate, validateSchema, wrapExternalContent,
   type Action, type ActionResult, type AgentRuntime, type IAgentRuntime, type JsonSchema, type Memory, type Provider, type ProviderValue, type RoleGateRole, type State, type ToolDefinition,
 } from "@elizaos/core"
 import { withoutCodingTokens } from "../models/chat.vibe"
@@ -758,7 +758,7 @@ export function toolSearchResult(
   })
   let text = JSON.stringify(payload())
   if (text.length > limit && echo.length > 128) {
-    echo = echo.slice(0, 128) + "…"
+    echo = truncateWellFormed(echo, 128) + "…"
     text = JSON.stringify(payload())
   }
   while (text.length > limit && results.length > 1) {
@@ -779,7 +779,7 @@ export function toolSearchResult(
         const value = hit[key]
         if (typeof value !== "string") continue
         const safe = withoutCodingTokens(value)
-        preview[key] = safe.length > 256 ? safe.slice(0, 256) + "…" : safe
+        preview[key] = safe.length > 256 ? truncateWellFormed(safe, 256) + "…" : safe
         if (JSON.stringify(payload()).length > limit) delete preview[key]
       }
     }
