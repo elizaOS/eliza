@@ -23,7 +23,7 @@ public final class ChannelPolicy {
   private static final Pattern HEADER_NAME = Pattern.compile("^[A-Za-z0-9-]+$");
   private static final Pattern DEVICE_HEADER = Pattern.compile("^x-eliza-device-(?:[a-z0-9]+-)*([a-z0-9]+)$");
   private static final Pattern PRINTABLE = Pattern.compile("^[\\x20-\\x7e]*$");
-  private static final Set<String> CREDENTIAL_WORDS = Set.of("key", "token", "secret", "password", "signature");
+  private static final Set<String> CREDENTIAL_WORDS = Set.of("key", "keypair", "apikey", "token", "secret", "password", "passphrase", "passcode", "credential", "credentials", "signature");
   private static final Pattern ENROLLMENT_KEY = Pattern.compile("^[a-f0-9]{64}$");
 
   /** Whether the agent socket's peer may be written to. {@code peerUid} is the user id the kernel reports, or null when it could not be read. */
@@ -168,7 +168,11 @@ public final class ChannelPolicy {
     if (key.equals("x-eliza-device-key") && value != null && ENROLLMENT_KEY.matcher(value).matches()) return HeaderName.ENROLLMENT_KEY;
     Matcher device = DEVICE_HEADER.matcher(key);
     if (!device.matches()) return HeaderName.OTHER_HEADER;
-    return CREDENTIAL_WORDS.contains(device.group(1)) ? HeaderName.DEVICE_CREDENTIAL : HeaderName.DEVICE_FACT;
+    // A credential word anywhere in the name (secret-answer, token-value, keypair) is a
+    // credential, not only when it is the last segment.
+    for (String segment : key.substring("x-eliza-device-".length()).split("-"))
+      if (CREDENTIAL_WORDS.contains(segment)) return HeaderName.DEVICE_CREDENTIAL;
+    return HeaderName.DEVICE_FACT;
   }
 
   private static FailCode headerRefusal(List<Header> headers) {
