@@ -1,4 +1,4 @@
-# plugin-tandahbs-trust-guard v3.6.2
+# plugin-tandahbs-trust-guard v3.6.3
 
 Zero-dependency Eliza plugin for TandaHBS trust scoring with secp256k1 ecrecover verification.
 
@@ -55,3 +55,6 @@ const pluginWithRemote = createElizaTandaTrustPlugin({
 ## License
 
 MIT
+
+
+Note: Version 3.6.3 introduces strict integer parsing via `parseStrictUint256` and covenant binding verification via `verifyCovenantPayToBinding`. The optional `mcpEndpoint` configuration remains unchanged.
