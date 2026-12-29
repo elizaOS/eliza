@@ -71,3 +71,33 @@ it.effect(`A JSON answer split at every character streams only the start of its 
     whole: answers.map(() => said), prefixes: answers.map(() => true), silent: [], stops: "Good", echoes: "Here: ", off: "",
   }))
 })
+
+it.effect(`A line that starts with the word "reported" streams once it can no longer be a report line, and a report line is still held (${planning}, "A reply that leaves a failure unreported is written again once, and the delivered reply still reports open failures and attachment omissions")`, effect () => {
+  const prose = (said: string) => {
+    let streamed = ""
+    let prefixes = true
+    for (let end = 1; end <= said.length; end += 1) {
+      const shown = streamable(said.slice(0, end))
+      if (shown.length <= streamed.length) continue
+      prefixes &&= shown.startsWith(streamed)
+      streamed = shown
+    }
+    return { streamed, prefixes }
+  }
+  const ticket = "Here is the ticket:\n- **Reported by:** Sam\n- **Status:** open"
+  const landlord = "Reported it to your landlord. They will fix the heater on Friday."
+  const failed = "I couldn't add two plus two."
+  try Effect.try(() => assert.deepStrictEqual({
+    ticket: prose(ticket),
+    landlord: prose(landlord),
+    bare: prose(`${failed}\nreported 1: "${failed}"`),
+    bold: prose(`${failed}\n**Reported 1**: "${failed}"`),
+    bracketed: prose(`${failed}\n[reported 1: "${failed}"]`),
+  }, {
+    ticket: { streamed: ticket, prefixes: true },
+    landlord: { streamed: landlord, prefixes: true },
+    bare: { streamed: failed, prefixes: true },
+    bold: { streamed: failed, prefixes: true },
+    bracketed: { streamed: failed, prefixes: true },
+  }))
+})
