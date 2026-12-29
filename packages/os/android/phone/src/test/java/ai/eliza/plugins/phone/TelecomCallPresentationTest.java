@@ -42,6 +42,8 @@ public class TelecomCallPresentationTest {
     @Test public void initialsAreTheFirstAndLastWordsLetters() {
         assertEquals("AL", TelecomCallPresentation.initials("Ada Lovelace", true));
         assertEquals("AL", TelecomCallPresentation.initials("  ada   king  lovelace ", true));
+        assertEquals("AL", TelecomCallPresentation.initials("Ada\u00A0Lovelace", true));
+        assertEquals("AL", TelecomCallPresentation.initials("Ada\u202FKing\u2003Lovelace", true));
         assertEquals("A", TelecomCallPresentation.initials("Ada", false));
         assertEquals("DL", TelecomCallPresentation.initials("Dr. Ada M. Lovelace", true));
         assertEquals("ÉM", TelecomCallPresentation.initials("émilie (work) martin", true));
