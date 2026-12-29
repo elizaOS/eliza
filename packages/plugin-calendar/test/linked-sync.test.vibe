@@ -1,7 +1,7 @@
 // spec/calendar/linkedSync.md, "Story: Link my resident calendar to a verified provider destination"; spec/calendar/linkedReconcile.md, "Story: Bring the two versions together without overwriting an independent edit"; spec/calendar/syncSettlement.md, "Story: Resume sync in the foreground only from a current opt-in read"
 import { assert, it } from "@effect/vitest"
 import {
-  CalendarLinkedStore, CalendarSyncController, LinkedCalendarReconciler, calendarSyncSettingsSlot, chooseLinkDestination, createCalendarSyncHost,
+  CalendarLinkedStore, CalendarSyncController, LinkedCalendarReconciler, calendarSyncHttp, calendarSyncSettingsSlot, chooseLinkDestination, createCalendarSyncHost,
   googleCalendarSyncPort, linkedCalendarControl,
   readGoogleCalendarSyncDestination, type LinkedControlRefused, type LinkedControlUncertain, type CalendarLinkStorage, type CalendarSyncBinding, type CalendarSyncClient, type CalendarSyncRequest,
   type LinkedCalendarLocalPort, type LinkedCalendarSemanticEvent,
@@ -305,4 +305,41 @@ it.effect('Resume sync in the foreground only from a current opt-in read (spec/c
   try following.visibilityChanged()
   assert.equal(resident.rows.get("lunch")?.event.location, "Park")
   try following.stop()
+})
+
+it.effect('Encode only exact destination selection and eventId/idempotencyKey reference in calendarSyncHttp (spec/calendar/linkedSync.md, "A link writes only to a verified owner destination, and a saved destination never switches")', effect () => {
+  const otherGrant = "22222222-2222-4222-8222-222222222222"
+  const sel = { grantId: grant, calendarId: "primary", accountId: "google-account" }
+  const okEvent = try calendarSyncHttp({ kind: "get", selection: sel, reference: { eventId: "g1" } })
+  assert.deepEqual(okEvent, {
+    path: `/api/v1/eliza/google/calendar/sync-v1/event?grantId=${grant}&calendarId=primary&accountId=google-account&eventId=g1`,
+    method: "GET",
+  })
+  const okKey = try calendarSyncHttp({ kind: "get", selection: sel, reference: { idempotencyKey: "k1" } })
+  assert.deepEqual(okKey, {
+    path: `/api/v1/eliza/google/calendar/sync-v1/event?grantId=${grant}&calendarId=primary&accountId=google-account&idempotencyKey=k1`,
+    method: "GET",
+  })
+
+  // Reference keys other than eventId / idempotencyKey must be refused rather than overwriting selection params.
+  for (const badRef of [
+    { grantId: otherGrant },
+    { calendarId: "other" },
+    { accountId: "attacker" },
+    { extra: "value" },
+    { eventId: "e".repeat(1025) },
+  ]) {
+    const failed = try Effect.flip(calendarSyncHttp({ kind: "get", selection: sel, reference: badRef as unknown as { readonly eventId: string } }))
+    assert.equal(failed._tag, "CalendarSyncRefused")
+  }
+
+  // Extra fields on selection must not leak into capabilities query or mutation payloads.
+  const caps = try calendarSyncHttp({ kind: "capabilities", selection: { ...sel, extra: "ignored" } as unknown as { readonly grantId: string; readonly calendarId: string } })
+  assert.deepEqual(caps, {
+    path: `/api/v1/eliza/google/calendar/sync-v1/capabilities?grantId=${grant}&calendarId=primary`,
+    method: "GET",
+  })
+  const created = try calendarSyncHttp({ kind: "create", selection: { ...sel, extra: "ignored" } as typeof sel, idempotencyKey: "k1", event: lunch })
+  assert.equal(created.method, "POST")
+  assert.deepEqual(Object.keys(created.body).sort(), ["accountId", "calendarId", "event", "grantId", "idempotencyKey"])
 })
