@@ -460,8 +460,8 @@ const modelTag = /[ \t]*(?:\[(?:answer|promise)\](?![([])|<\/?(?:answer|promise)
 const codeSpan = /(`{3,}|~{3,})[\s\S]*?(?:\1|$)|(?<!`)(`+)(?!`)[^\n]*?(?<!`)\2(?!`)/gu
 const trailingTag = /\[(?:answer|promise)\]$/u
 const tagHeads = ["[answer]", "[promise]", "[question]", "<answer>", "<promise>", "</answer>", "</promise>", "[reported", "(reported"]
-const reportLineAt = /(?:^|\n)[ \t]*(?:[-*•][ \t]+)?(?:[*_]+[ \t]*)?(?:[[(][ \t]*reported\b|reported\b(?=[ \t]*(?:(?:#\d*|\d+)[ \t]*)?(?:[*_]+[ \t]*)?(?::[ \t]*(?:[*_]+[ \t]*)?(?:["“]|$)|$))|(?:r(?:e(?:p(?:o(?:r(?:te?)?)?)?)?)?)?$)/iu
-const hasReported = /reported\b|(?:^|\n)[^\n]{0,16}$/i
+const reportLineAt = /(?:^|\n)[ \t]*(?:[-*•](?:[ \t]+|$))?(?:[*_]+[ \t]*)?(?:[[(][ \t]*(?:reported\b|(?:r(?:e(?:p(?:o(?:r(?:te?)?)?)?)?)?)?$)|reported\b(?=[ \t]*(?:(?:#\d*|\d+)[ \t]*)?(?:[*_]+[ \t]*)?(?::[ \t]*(?:[*_]+[ \t]*)?(?:["“]|$)|$))|(?:r(?:e(?:p(?:o(?:r(?:te?)?)?)?)?)?)?$)/iu
+const hasReported = /reported\b|(?:^|\n)[-*•_[( \t]*(?:r(?:e(?:p(?:o(?:r(?:te?)?)?)?)?)?)?$/i
 const hasModelTag = /\[(?:answer|promise)\]|<\/?(?:answer|promise)>/
 const hasAnyCaseClosing = /<\/(?:answer|promise)>/i
 
