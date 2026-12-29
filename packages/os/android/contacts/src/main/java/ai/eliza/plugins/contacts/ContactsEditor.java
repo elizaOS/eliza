@@ -84,9 +84,16 @@ public final class ContactsEditor {
     for (int i = 1; i < names.length; i++) if (names[i].equals(name)) return i;
     return -1;
   }
+  static boolean blank(String value) {
+    for (int i = 0; i < value.length(); i++) {
+      char c = value.charAt(i);
+      if (!Character.isWhitespace(c) && !Character.isSpaceChar(c)) return false;
+    }
+    return true;
+  }
   /** Non-blank, within the bound and free of control characters. */
   static boolean clean(String value, int max) {
-    if (value == null || value.length() > max || value.trim().isEmpty()) return false;
+    if (value == null || value.length() > max || blank(value)) return false;
     for (int i = 0; i < value.length(); i++) if (Character.isISOControl(value.charAt(i))) return false;
     return true;
   }
@@ -111,7 +118,7 @@ public final class ContactsEditor {
     /** The name a new contact stores: the structured components when supplied, otherwise the display label. */
     boolean named() { return structured() ? (givenName != null && !givenName.isEmpty()) || (familyName != null && !familyName.isEmpty()) : !displayName.isEmpty(); }
     /** contactDraftProblem(draft, { create: true }) in the renderer contract applies this same rule. */
-    boolean newContactHasContent() { return named() || !phones.isEmpty() || !emails.isEmpty() || (notes != null && !notes.trim().isEmpty()); }
+    boolean newContactHasContent() { return named() || !phones.isEmpty() || !emails.isEmpty() || (notes != null && !blank(notes)); }
   }
   /** Display-name overload when structured name fields and notes are omitted. */
   public static Draft draft(String displayName, JSONArray phones, JSONArray emails) {
@@ -126,7 +133,7 @@ public final class ContactsEditor {
     List<Field> numbers = fields(phones, "number", MAX_NUMBER, PHONE_TYPES), addresses = fields(emails, "address", MAX_ADDRESS, EMAIL_TYPES);
     // An edit's omitted structured component keeps its stored value, so only a new contact can judge its name from the draft.
     if (displayName.isEmpty() && (givenName == null || givenName.isEmpty()) && (familyName == null || familyName.isEmpty())
-        && (notes == null || notes.trim().isEmpty()) && numbers.isEmpty() && addresses.isEmpty()) throw new IllegalArgumentException("Empty contact");
+        && (notes == null || blank(notes)) && numbers.isEmpty() && addresses.isEmpty()) throw new IllegalArgumentException("Empty contact");
     return new Draft(displayName, numbers, addresses, givenName, familyName, notes);
   }
   static boolean notesText(String value) {

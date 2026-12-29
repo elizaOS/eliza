@@ -233,6 +233,9 @@ public final class ContactsEditorTest {
     invalid("an empty contact", () -> draft("", new JSONArray(), new JSONArray()));
     invalid("a missing name", () -> draft(null, list("number", "5550101", "home"), new JSONArray()));
     invalid("a blank name", () -> draft("  ", list("number", "5550101", "home"), new JSONArray()));
+    invalid("a unicode-space-only name", () -> draft("\u00A0\u2009", list("number", "5550101", "home"), new JSONArray()));
+    invalid("unicode-space-only notes are no contact", () -> ContactsEditor.draft("", new JSONArray(), new JSONArray(), null, null, "\u00A0\u2009"));
+    require(ContactsEditor.typeValue(ContactsEditor.PHONE_TYPES, "custom:\u00A0") == -1, "a unicode-space-only custom label is refused");
     invalid("a name over the bound", () -> draft("x".repeat(257), new JSONArray(), new JSONArray()));
     invalid("a control character", () -> draft("Ada\u0000", new JSONArray(), new JSONArray()));
     invalid("a blank number", () -> draft("Ada", list("number", " ", "home"), new JSONArray()));
