@@ -15,6 +15,8 @@ public final class CallLogRowsTest {
   require(CallLogRows.type(99).equals("unknown"), "unknown stays unknown, never a placed call");
 
   require(CallLogRows.number("+1 (555) 555-0100").equals("+15555550100"), "separators removed");
+  require(CallLogRows.number("+33\u202F6\u00A012\u200934 56 78").equals("+33612345678"), "unicode group spaces removed");
+  require(CallLogRows.number("\u00A0+1 (555) 555-0100\u202F").equals("+15555550100"), "unicode spaces around a number");
   require(CallLogRows.number("5550101").equals("5550101"), "local number");
   require(CallLogRows.number(null).isEmpty(), "withheld");
   require(CallLogRows.number("").isEmpty(), "empty");
