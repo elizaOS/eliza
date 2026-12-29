@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedWorkflowTimingPart } from "../src/screen/builder.vibe"
+
+it("NaN workflow timing parts fall back to the defaults", () => {
+  assert.strictEqual(boundedWorkflowTimingPart(Number.NaN, 8), 8)
+  assert.strictEqual(boundedWorkflowTimingPart(Number.POSITIVE_INFINITY, 0), 0)
+  assert.strictEqual(boundedWorkflowTimingPart(undefined, 8), 8)
+  assert.strictEqual(boundedWorkflowTimingPart(9, 8), 9)
+})
