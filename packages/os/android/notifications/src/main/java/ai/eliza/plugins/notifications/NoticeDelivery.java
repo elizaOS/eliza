@@ -144,14 +144,16 @@ public final class NoticeDelivery {
  }}
  /** Rechecks an applying or unknown receipt against the notice Android shows now (a tap proves it was
   * delivered): the exact shown title and text promote it to succeeded. Returns the receipt status. */
+ /** An explicit null status is no status: recheck reports unknown, never the word null. */
+ private static String statusOrUnknown(JSONObject record){return record.isNull("status")?"unknown":record.optString("status");}
  public String recheck(String id)throws Exception{synchronized(LOCK){
   if(approvalId(id)){
-   JSONObject ledger=approvals(),record=ledger.optJSONObject(id);if(record==null||record.length()!=4)return record==null?"unknown":record.optString("status");
+   JSONObject ledger=approvals(),record=ledger.optJSONObject(id);if(record==null||record.length()!=4)return record==null?"unknown":statusOrUnknown(record);
    if(Set.of("applying","unknown").contains(record.getString("status"))&&approvalShown(id,record)){record.put("status","succeeded");storage.write(config.approvalSlot,ledger.toString());}
    return record.getString("status");
   }
   JSONObject ledger=ledger(),record=ledger.optJSONObject(id);if(record==null)return "unknown";
-  if(!stepReceipt(record))return record.optString("status");
+  if(!stepReceipt(record))return statusOrUnknown(record);
   if(Set.of("applying","unknown").contains(record.getString("status"))){
    String[] shown=poster.shownText(id);
    if(shown!=null&&shown.length==2&&shown[0]!=null&&shown[1]!=null&&hash(new JSONArray().put(shown[0]).put(shown[1]).toString()).equals(record.getString("digest"))){record.put("status","succeeded");storage.write(config.noticeSlot,ledger.toString());}
