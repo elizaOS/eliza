@@ -1,8 +1,8 @@
 {
   "name": "@elizaos/plugin-tandahbs-trust-guard",
-  "version": "3.6.2",
+  "version": "3.6.3",
   "type": "module",
-  "description": "3.6.2",
+  "description": "3.6.3",
   "main": "src/index.mjs",
   "exports": {
     ".": "./src/index.mjs",
