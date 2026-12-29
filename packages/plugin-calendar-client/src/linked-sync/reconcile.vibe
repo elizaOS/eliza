@@ -232,7 +232,8 @@ export class LinkedCalendarReconciler {
   }
 
   effect resolveConflict(record: LinkedCalendarEventRecord, choice: LinkedCalendarConflictChoice): LinkedCalendarReconcileOutcome!(Failure | ProviderUncertain) {
-    const local = try this.#read(record.localEventId)
+    const rawLocal = try this.#read(record.localEventId)
+    const local = rawLocal !== null && rawLocal.event.deleted !== true ? rawLocal : null
     const current = try this.#providerRead(record)
     const provider = current !== null && current.event.deleted !== true ? current : null
     const resolution = linkConflictResolution(record.state === "conflicted", local !== null, provider !== null, this.#local.restore !== undefined,
@@ -246,11 +247,12 @@ export class LinkedCalendarReconciler {
         return "paused"
       case "StageReviewedProviderDelete":
         return provider === null ? "conflicted" : try this.reconcile(try this.#store.save(record, { state: "dirty", pendingOperation: "delete",
-          providerEventId: provider.eventId, providerEtag: provider.etag, ...cleared }))
+          providerEventId: provider.eventId, providerEtag: provider.etag,
+          ...(rawLocal === null ? {} : { localRevision: rawLocal.revision, lastCommonSemanticHash: try linkedCalendarSemanticDigest(provider.event) }), ...cleared }))
       case "RestoreLocalCalendar": {
         const restore = this.#local.restore
         if (restore === undefined || provider === null) return try this.#quarantine(record, "LINKED_LOCAL_EVENT_MISSING", "The linked Eliza event no longer exists.")
-        const restored = this.#localWrite(() => restore.call(this.#local, record.localEventId, provider.event, record.localRevision)) catch () => null
+        const restored = this.#localWrite(() => restore.call(this.#local, record.localEventId, provider.event, rawLocal?.revision ?? record.localRevision)) catch () => null
         if (restored === null) return try this.#quarantine(record, "LINKED_CALENDAR_LOCAL_RESTORE_REJECTED", "The Eliza event could not be restored.")
         try this.#store.save(record, { localRevision: restored.revision, providerEventId: provider.eventId, providerEtag: provider.etag,
           lastCommonSemanticHash: try linkedCalendarSemanticDigest(provider.event), state: "clean", pendingOperation: null, ...cleared })
