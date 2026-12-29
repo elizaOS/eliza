@@ -28,6 +28,8 @@ public final class HealthWorkJourney {
     equal(HealthWork.agentHalf(HealthWork.Probe.BUSY, 0, 0), HealthWork.Agent.WAITING);
     equal(HealthWork.agentHalf(HealthWork.Probe.DEAD, 2, 0), HealthWork.Agent.FAILING);
     equal(HealthWork.agentHalf(HealthWork.Probe.BUSY, 0, 2), HealthWork.Agent.FAILING);
+    equal(HealthWork.agentHalf(HealthWork.Probe.DEAD, Integer.MAX_VALUE, 0), HealthWork.Agent.FAILING);
+    equal(HealthWork.agentHalf(HealthWork.Probe.BUSY, 0, Integer.MAX_VALUE), HealthWork.Agent.FAILING);
 
     equal(HealthWork.storage(HealthWork.Agent.HEALTHY, HealthWork.Storage.OK), HealthWork.Storage.OK);
     equal(HealthWork.storage(HealthWork.Agent.HEALTHY, HealthWork.Storage.NOT_LOADED), HealthWork.Storage.NOT_LOADED);

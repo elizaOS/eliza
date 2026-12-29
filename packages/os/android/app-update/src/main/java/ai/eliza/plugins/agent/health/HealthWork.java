@@ -26,7 +26,7 @@ public final class HealthWork {
 
   public static Agent agentHalf(Probe probe, int strikes, int busyTicks) {
     if (probe == Probe.OK) return Agent.HEALTHY;
-    boolean restart = probe == Probe.BUSY ? busyTicks + 1 >= BUSY_RESTART_TICKS : strikes + 1 >= RESTART_STRIKES;
+    boolean restart = probe == Probe.BUSY ? busyTicks >= BUSY_RESTART_TICKS - 1 : strikes >= RESTART_STRIKES - 1;
     return restart ? Agent.FAILING : Agent.WAITING;
   }
 
