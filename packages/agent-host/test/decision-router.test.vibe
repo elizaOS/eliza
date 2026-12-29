@@ -8,7 +8,7 @@ import {
 } from "@elizaos/core"
 import { configurePlannerProfile } from "../src/index.vibe"
 import {
-  classifyPreTurn, domainForActionName, evaluateScoreAnswer, executeToolSearchWithDecision, isScoreRelevant, selectPlannerModel, shouldSuppressPhoneReadNudge,
+  classifyPreTurn, domainForActionName, evaluateScoreAnswer, executeToolSearchWithDecision, formatDecisionPreamble, isScoreRelevant, selectPlannerModel, shouldSuppressPhoneReadNudge,
 } from "../src/conversation/decision-router.vibe"
 import { executeToolSearch } from "../src/conversation/planner-profile.vibe"
 import { deviceJourney } from "./support/device-agent.vibe"
@@ -889,4 +889,30 @@ it.effect("does not apply domainBoost to unscored zero-lexical actions outside t
   }))
   assert.isDefined(tightDecision)
   assert.deepStrictEqual(tightDecision!.shortlistedActions.map((item) => item.name), ["NOTES_READ_UPDATES"])
+})
+
+it.effect("formatDecisionPreamble never splits a surrogate pair at a truncation bound", effect () => {
+  const astral = "\u{1F600}"
+  const preamble = formatDecisionPreamble({
+    usedDecisionModel: true, latencyMs: 1, timedOut: false, turnRoute: "general_chat",
+    turnRouteConfidence: 1, modelTier: "standard_large", modelTierConfidence: 1,
+    selectedDomains: [], domainScores: {}, requestedSources: [],
+    sourceProbabilities: { sms: 0, slack: 0, telegram: 0, signal: 0, email: 0 },
+    shortlistedActions: [{
+      name: "ACT", domain: "general", score: 1,
+      description: `${"a".repeat(159)}${astral}tail`,
+      parameters: { type: "object", properties: { field: { type: "string", description: `${"b".repeat(119)}${astral}tail` } } },
+    }],
+    shortlistedDeviceOps: [{
+      type: "op", family: "fam", schema: {},
+      guidance: `${"c".repeat(139)}${astral}tail`,
+    }],
+    shortlistedGuides: [{
+      id: "guide", title: "Guide", score: 1,
+      content: `${"d".repeat(419)}${astral}tail`,
+    }],
+  })
+  assert.isDefined(preamble)
+  assert.isTrue(preamble!.isWellFormed())
+  assert.isFalse(preamble!.includes("\\ud83d"))
 })
