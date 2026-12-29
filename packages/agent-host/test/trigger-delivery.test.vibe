@@ -10,7 +10,7 @@ module node {
   import { EventType, stringToUuid, validateUuid, type Memory, type UUID } from "@elizaos/core"
   import { apply, initial, type Event, type Trigger } from "../gen/agent__schedule__triggers.effect.vibe"
   import type { RunningAgent } from "../src/host/process.vibe"
-  import { runError, triggerDelivery, type Delivery } from "../src/schedule/trigger-delivery.vibe"
+  import { runError, triggerDelivery, triggerNoticeBody, type Delivery } from "../src/schedule/trigger-delivery.vibe"
   import { conversationStore } from "../src/conversation/conversations.vibe"
   import { processTurn } from "../src/conversation/turns.vibe"
   import { startTriggerEvents } from "../src/schedule/trigger-events.vibe"
@@ -80,6 +80,8 @@ module node {
     }
   }
 
+  export function noticeBody(text: string): string { return triggerNoticeBody(text) }
+
   export async function runOnEvents(running: RunningAgent, cloud: CloudFake) {
     const runtime = running.runtime
     const owner = ownerOf(running)
@@ -127,7 +129,7 @@ module node {
   }
 }
 
-import { deliverToChosen, runOnEvents } from node
+import { deliverToChosen, noticeBody, runOnEvents } from node
 
 effect function owned() {
   const state = try scratch("trigger-delivery")
@@ -174,3 +176,9 @@ it.effect(`An owner turn runs each event trigger once, and no trigger run starts
   ]))
   try Effect.try(() => assert.deepStrictEqual(observed.seen, { "on-received": [observed.said], "on-sent": [observed.reply] }))
 }, 180_000)
+
+it.effect("triggerNoticeBody never splits a surrogate pair at the notice bound", effect () => {
+  const body = noticeBody(`${"b".repeat(398)}\u{1F600}tail`)
+  assert.isTrue(body.isWellFormed())
+  assert.strictEqual(body, `${"b".repeat(398)}…`)
+})
