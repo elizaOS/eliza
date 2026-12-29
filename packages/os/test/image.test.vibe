@@ -7,8 +7,8 @@ import { commitTree, git, pinnedCheckout, readTree, scratch, writeTree } from ".
 import { composeProduct } from "../src/image/compose-product.vibe"
 import { reviewedPrivilegedPermissions } from "../gen/os__image__staging.effect.vibe"
 import { loadProfile, verifySource, verifyDeviceSource, admitPatchEnvelope } from "../src/image/source-lock.vibe"
-import { main as qualify, qualifyDevice } from "../src/image/device-qualification.vibe"
-import { readOnlyCommands } from "../src/image/device-qualification-facts.vibe"
+import { evaluate, main as qualify, qualifyDevice, validateRequirements } from "../src/image/device-qualification.vibe"
+import { deriveFacts, readOnlyCommands } from "../src/image/device-qualification-facts.vibe"
 import { verifyImage } from "../src/image/verify-device.vibe"
 import { listenerPermissions, prepareListenerSystemui, verifyListenerSystemui } from "../src/image/listener.vibe"
 import { AdbFailed, captureCommand, rebootAndroidFixture } from "../src/image/device.vibe"
@@ -1218,4 +1218,36 @@ it.live('Run a scenario in a fresh Android user and keep the user when the scena
       }))
     })
   }
+})
+
+it.effect('Qualify exact hundredth-GiB RAM and storage readings without binary-float ceiling overshoot (spec/os/image/qualification.md, "Story: Read the verdict against my requirements"; spec/os/image/qualification.md, "A fact that was not read makes its requirement Unknown, never Met or Unmet")', effect () => {
+  const checkGiB = (check: "ramGiB" | "dataGiB", observed: number, min: number) => effect {
+    const reqs = try validateRequirements({
+      schemaVersion: 1,
+      requirements: [{ id: check === "ramGiB" ? "ram" : "storage", level: "required", check, min }],
+    })
+    return evaluate(check === "ramGiB" ? { ramGiB: observed } : { dataGiB: observed }, reqs)
+  }
+  for (const exact of [0.07, 1.1, 2.2, 4.4, 8.8, 17.6]) {
+    assert.strictEqual((try checkGiB("ramGiB", exact, exact)).verdict, "pass", `ramGiB ${exact}`)
+    assert.strictEqual((try checkGiB("dataGiB", exact, exact)).verdict, "pass", `dataGiB ${exact}`)
+    assert.strictEqual((try checkGiB("ramGiB", Number((exact - 0.01).toFixed(2)), exact)).verdict, "fail", `below ${exact}`)
+  }
+  assert.strictEqual((try checkGiB("ramGiB", 3.7, 3.701)).verdict, "fail")
+  assert.strictEqual((try checkGiB("ramGiB", 3.71, 3.701)).verdict, "pass")
+  assert.strictEqual((try checkGiB("dataGiB", 0, 0.001)).verdict, "fail")
+  assert.strictEqual((try checkGiB("dataGiB", 0, 0)).verdict, "pass")
+  const facts = deriveFacts({
+    meminfo: "MemTotal: 4613735 kB\n",
+    dfData: "Filesystem 1K-blocks Used Available Use% Mounted on\n/dev/block/dm-0 4613735 0 4613735 0% /data\n",
+  })
+  const combined = try validateRequirements({
+    schemaVersion: 1,
+    requirements: [
+      { id: "ram", level: "required", check: "ramGiB", min: 4.4 },
+      { id: "storage", level: "required", check: "dataGiB", min: 4.4 },
+    ],
+  })
+  const assessed = evaluate(facts, combined)
+  assert.deepStrictEqual([facts.ramGiB, facts.dataGiB, assessed.verdict], [4.4, 4.4, "pass"])
 })
