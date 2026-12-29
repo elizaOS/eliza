@@ -117,6 +117,9 @@ class ApprovedJoinTrackerTest {
         assertEquals("open", WiFiConnectionRequests.security(null, null))
         assertEquals("owe", WiFiConnectionRequests.security(null, "owe"))
         assertEquals("wpa3", WiFiConnectionRequests.security("short", "wpa3"))
+        assertEquals("wpa2", WiFiConnectionRequests.security("cafe-secret", "WPA2"))
+        assertEquals("wpa3", WiFiConnectionRequests.security("short", "Wpa3"))
+        assertEquals("open", WiFiConnectionRequests.security(null, " OPEN "))
         rejects { WiFiConnectionRequests.security("short", null) }
         rejects { WiFiConnectionRequests.security("cafe-secret", "open") }
         rejects { WiFiConnectionRequests.security("cafe-secret", "owe") }

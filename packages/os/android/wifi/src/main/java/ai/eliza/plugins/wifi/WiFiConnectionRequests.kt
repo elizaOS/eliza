@@ -18,7 +18,7 @@ internal object WiFiConnectionRequests {
      */
     fun security(password: String?, requested: String?): String {
         val hasPassword = !password.isNullOrEmpty()
-        val security = requested ?: if (hasPassword) WiFiStateReader.SECURITY_WPA2 else WiFiStateReader.SECURITY_OPEN
+        val security = requested?.trim()?.lowercase() ?: if (hasPassword) WiFiStateReader.SECURITY_WPA2 else WiFiStateReader.SECURITY_OPEN
         when (security) {
             WiFiStateReader.SECURITY_OPEN, WiFiStateReader.SECURITY_OWE ->
                 require(!hasPassword) { "An open network takes no password" }
