@@ -40,16 +40,28 @@ public final class BrowserPageHandoffs {
     }
   }
 
-  /** Website text as plain bounded text: control characters become spaces, never markup. */
+  /**
+   * Website text as plain bounded text: control characters and bidirectional formatting
+   * characters become spaces, never markup, so a page cannot reorder how its dialog reads; the
+   * bound never splits a surrogate pair.
+   */
   public static String text(String raw) {
     if (raw == null)
       return "";
     StringBuilder out = new StringBuilder(Math.min(raw.length(), MAX_TEXT));
     for (int i = 0; i < raw.length() && out.length() < MAX_TEXT; i++) {
       char c = raw.charAt(i);
-      out.append(c == '\n' || (c >= 0x20 && c != 0x7f) ? c : ' ');
+      out.append(c == '\n' || (c >= 0x20 && c != 0x7f && !bidiFormatting(c)) ? c : ' ');
     }
+    if (out.length() > 0 && Character.isHighSurrogate(out.charAt(out.length() - 1)))
+      out.setLength(out.length() - 1);
     return out.toString();
+  }
+
+  /** Directional marks, embeddings, overrides and isolates: text that reorders what follows it. */
+  private static boolean bidiFormatting(char c) {
+    return c == 0x061c || c == 0x200e || c == 0x200f || (c >= 0x202a && c <= 0x202e)
+        || (c >= 0x2066 && c <= 0x2069);
   }
 
   /**
