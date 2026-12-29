@@ -104,9 +104,22 @@ function numberReading(value: number | null | undefined): Reading {
   return value == null ? { tag: "NotRead" } : { tag: "ReadValue", value }
 }
 
-function threshold(value: number | null | undefined, minimum: number, units = 1): Check {
+function ceilScaled(value: number, decimals: number): number {
+  if (decimals === 0 || !Number.isFinite(value)) return Math.ceil(value)
+  if (value === 0) return 0
+  const [mantissa, rawExponent = "0"] = Math.abs(value).toExponential().split("e")
+  const digits = (mantissa ?? "0").replace(".", "")
+  const split = Number(rawExponent) + decimals + 1
+  if (split <= 0) return value < 0 ? 0 : 1
+  const whole = Number(split >= digits.length ? digits + "0".repeat(split - digits.length) : digits.slice(0, split))
+  const hasRemainder = split < digits.length && /[1-9]/.test(digits.slice(split))
+  return value < 0 ? -whole : whole + (hasRemainder ? 1 : 0)
+}
+
+function threshold(value: number | null | undefined, minimum: number, decimals = 0): Check {
+  const units = 10 ** decimals
   const reading = numberReading(value == null ? null : Math.round(value * units))
-  return { checkOutcome: outcomeOf(atLeast(reading, Math.ceil(minimum * units))), observed: value ?? null }
+  return { checkOutcome: outcomeOf(atLeast(reading, ceilScaled(minimum, decimals))), observed: value ?? null }
 }
 
 function matches(value: string | null | undefined, expected: string): Check {
@@ -129,8 +142,8 @@ function check(facts: DeviceFacts, rule: Requirement): Check {
     case "displayLongEdgePx": return threshold(facts.display?.longEdge, rule.min)
     case "displayShortEdgePx": return threshold(facts.display?.shortEdge, rule.min)
     case "microphoneCount": return facts.microphoneCount === 0 ? observed(null, 0) : threshold(facts.microphoneCount, rule.min)
-    case "ramGiB": return threshold(facts.ramGiB, rule.min, 100)
-    case "dataGiB": return threshold(facts.dataGiB, rule.min, 100)
+    case "ramGiB": return threshold(facts.ramGiB, rule.min, 2)
+    case "dataGiB": return threshold(facts.dataGiB, rule.min, 2)
     case "camera": {
       if (!facts.cameras?.length) return observed(null, [])
       const cameras = facts.cameras.filter((camera) => camera.facing === rule.facing)
