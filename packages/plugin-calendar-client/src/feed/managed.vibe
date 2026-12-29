@@ -129,14 +129,17 @@ export effect function managedFeed(options: ManagedFeedOptions): ManagedFeed!!Sc
 
   effect function register(slot: Slot): Deferred.Deferred<void>!! {
     const fence = try grantLock(slot.grantId)
-    return try fence.withPermits(1)(effect {
-      const held = try Ref.get(registered)
-      try orDie(slot.machine.send({ type: "registerManagedRead", permitAvailable: managedReadPermit(held) }))
-      try Ref.set(registered, held + 1)
+    return try fence.withPermits(1)(Effect.uninterruptible(effect {
+      const held = try Ref.getAndUpdate(registered, (count) => count + 1)
+      const sent = try exit(slot.machine.send({ type: "registerManagedRead", permitAvailable: managedReadPermit(held) }))
+      if (Exit.isFailure(sent)) {
+        try Ref.update(registered, (count) => count - 1)
+        return try orDie(Effect.failCause(sent.cause))
+      }
       const settled = try Deferred.make<void>()
       slot.active = settled
       return settled
-    })
+    }))
   }
 
   effect function release(slot: Slot, settled: Deferred.Deferred<void>): void!! {
@@ -171,10 +174,11 @@ export effect function managedFeed(options: ManagedFeedOptions): ManagedFeed!!Sc
   effect function read(source: CalendarSummary, window: FeedWindow, signal?: AbortSignal) {
     if (!options.broker.acceptsGrant(source.grantId)) throw new ManagedCalendarUnavailable({ operation: "feed", stage: "scope", httpStatus: null })
     const slot = try slotFor(source.grantId, source.calendarId)
-    return try slot.lock.withPermits(1)(permits.withPermits(1)(effect {
-      const settled = try register(slot)
-      return try ensuring(readRegistered(slot, source, window, signal), release(slot, settled))
-    }))
+    return try slot.lock.withPermits(1)(permits.withPermits(1)(acquireUseRelease(
+      register(slot),
+      (settled) => readRegistered(slot, source, window, signal),
+      (settled) => release(slot, settled),
+    )))
   }
 
   effect function removeImported(request: PurgeRequest): number!CacheStoreFailed {
@@ -190,7 +194,11 @@ export effect function managedFeed(options: ManagedFeedOptions): ManagedFeed!!Sc
     return try fence.withPermits(1)(effect {
       const owned = [...slots.values()].filter((slot) => slot.grantId === request.grantId)
       for (const slot of owned) {
-        if (!canRequestManagedPurge(try slot.machine.get(), true)) slot.machine = try freshMachine()
+        if (!canRequestManagedPurge(try slot.machine.get(), true)) {
+          const active = slot.active
+          if (active !== undefined) try Deferred.await(active)
+          slot.machine = try freshMachine()
+        }
         try orDie(slot.machine.send({ type: "requestManagedPurge", confirmed: true }))
       }
       for (const slot of owned) {
