@@ -109,6 +109,9 @@ public final class SessionSpeech implements LocalSpeechEngine.Backend {
    while(rest.length()>SEGMENT_CHARS){
     int cut=SEGMENT_CHARS;
     for(int i=SEGMENT_CHARS;i>0;i--)if(Character.isWhitespace(rest.charAt(i))){cut=i;break;}
+    // Never split a surrogate pair across segments: each half alone synthesizes as a
+    // replacement character instead of the character the person wrote.
+    if(Character.isHighSurrogate(rest.charAt(cut-1))&&Character.isLowSurrogate(rest.charAt(cut)))cut--;
     pieces.add(rest.substring(0,cut).strip());rest=rest.substring(cut).strip();
    }
    if(!rest.isEmpty())pieces.add(rest);
