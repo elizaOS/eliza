@@ -205,3 +205,19 @@ it.effect(`Keep symbols significant in to-do text matching (spec/assistant/todos
     assert.strictEqual(normalizeTodoText("Upgrade to C#11"), normalizeTodoText("Upgrade to C 11"))
   })
 })
+
+it.effect(`Create or rename no to-do whose text carries control characters (spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent")`, effect () => {
+  provide makeMemoryTodoStoreLayer() {
+    const bellErr = try Effect.flip(createTodoItem("owner-a", "kc1", "Buy milk\u0007"))
+    const escapeErr = try Effect.flip(createTodoItem("owner-a", "kc2", "Buy eggs\u001b[31m"))
+    try createTodoItem("owner-a", "kc3", "Buy milk")
+    const renameErr = try Effect.flip(renameTodoItem("owner-a", "kc4", "Buy milk", 1, "Buy oat milk\u0007"))
+    const rows = try listTodos("owner-a", { tag: "EveryTodo" })
+    try Effect.try(() => {
+      assert.strictEqual(bellErr._tag, "TodoMutationRejected")
+      assert.strictEqual(escapeErr._tag, "TodoMutationRejected")
+      assert.strictEqual(renameErr._tag, "TodoMutationRejected")
+      assert.deepStrictEqual(rows.map((r) => r.value.content), ["Buy milk"])
+    })
+  }
+})
