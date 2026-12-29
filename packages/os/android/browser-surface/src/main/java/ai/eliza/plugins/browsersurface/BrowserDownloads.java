@@ -203,7 +203,8 @@ public final class BrowserDownloads {
   }
 
   public static String safeName(String raw, String disposition, String mime) {
-    return BrowserDownloadPolicy.sanitizeName(URLUtil.guessFileName(raw, disposition, mime));
+    return BrowserDownloadPolicy.sanitizeName(
+        URLUtil.guessFileName(raw, disposition, BrowserDownloadPolicy.mimeEssence(mime)));
   }
 
   public static boolean validMime(String mime) {
@@ -371,8 +372,9 @@ public final class BrowserDownloads {
         DownloadManager.Request request = new DownloadManager.Request(uri).setTitle(name).setDescription(origin)
             .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, destination)
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-        if (validMime(mime))
-          request.setMimeType(mime);
+        String essence = BrowserDownloadPolicy.mimeEssence(mime);
+        if (essence != null)
+          request.setMimeType(essence);
         if (source.userAgent != null && !source.userAgent.isEmpty() && source.userAgent.length() < 1024)
           request.addRequestHeader("User-Agent", source.userAgent);
         // Read again now, from the still-open requesting tab's own profile. A closed tab supplies nothing.
@@ -453,7 +455,8 @@ public final class BrowserDownloads {
       refuse(source, "This embedded file is invalid or larger than " + (BrowserDownloadPolicy.MAX_CAPTURE / 1048576) + " MB.");
       return;
     }
-    String type = validMime(mime) ? mime : BrowserDownloadPolicy.dataMime(raw);
+    String essence = BrowserDownloadPolicy.mimeEssence(mime);
+    String type = essence != null ? essence : BrowserDownloadPolicy.dataMime(raw);
     File file;
     try {
       file = captureFile();
@@ -632,11 +635,10 @@ public final class BrowserDownloads {
         }
         if (code < 200 || code >= 300)
           throw new Refused("The site did not provide the file (HTTP " + code + ").");
-        String type = connection.getContentType();
-        if (type != null)
-          type = type.split(";", 2)[0].trim();
+        String type = BrowserDownloadPolicy.mimeEssence(connection.getContentType());
+        String essence = BrowserDownloadPolicy.mimeEssence(mime);
         try (InputStream in = connection.getInputStream()) {
-          return publish(in, name, validMime(mime) ? mime : validMime(type) ? type : null, id);
+          return publish(in, name, essence != null ? essence : type, id);
         }
       } finally {
         connection.disconnect();
@@ -655,7 +657,9 @@ public final class BrowserDownloads {
     ContentResolver resolver = context.getContentResolver();
     ContentValues values = new ContentValues();
     values.put(MediaStore.MediaColumns.DISPLAY_NAME, UUID.randomUUID().toString().substring(0, 8) + "-" + name);
-    values.put(MediaStore.MediaColumns.MIME_TYPE, validMime(mime) ? mime : "application/octet-stream");
+    String essence = BrowserDownloadPolicy.mimeEssence(mime);
+    values.put(MediaStore.MediaColumns.MIME_TYPE,
+        essence == null ? "application/octet-stream" : essence);
     values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
     values.put(MediaStore.MediaColumns.IS_PENDING, 1);
     Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);

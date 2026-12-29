@@ -92,6 +92,18 @@ public final class BrowserDownloadPolicy {
         && mime.matches("[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+");
   }
 
+  /**
+   * The media type essence of a declared type, lower case, or null: parameters such as a blob's
+   * {@code text/csv;charset=utf-8} or a response's {@code application/pdf; charset=binary} name
+   * the same type as their essence, so they are read as it instead of as no type at all.
+   */
+  public static String mimeEssence(String mime) {
+    if (mime == null)
+      return null;
+    String essence = mime.split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
+    return validMime(essence) ? essence : null;
+  }
+
   private static boolean isData(String raw) {
     return raw != null && raw.regionMatches(true, 0, "data:", 0, 5);
   }
@@ -118,8 +130,7 @@ public final class BrowserDownloadPolicy {
     int comma = raw.indexOf(',');
     if (comma < 5)
       return null;
-    String type = raw.substring(5, comma).split(";", -1)[0].trim();
-    return validMime(type) ? type.toLowerCase(Locale.ROOT) : null;
+    return mimeEssence(raw.substring(5, comma));
   }
 
   /** RFC 3986 percent-decoding to bytes; '+' stays '+', malformed escapes stay literal. */

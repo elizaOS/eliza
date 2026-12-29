@@ -188,8 +188,8 @@ public final class BrowserPageHandoffs {
     public Download(String url, String fileName, String mimeType, long contentLength) {
       this.url = BrowserWebOrigin.of(url) == null ? null : url;
       this.fileName = BrowserDownloadPolicy.sanitizeName(fileName);
-      String mime = mimeType == null ? "" : mimeType.toLowerCase(Locale.ROOT).trim();
-      this.mimeType = BrowserDownloadPolicy.validMime(mime) ? mime : "application/octet-stream";
+      String mime = BrowserDownloadPolicy.mimeEssence(mimeType);
+      this.mimeType = mime == null ? "application/octet-stream" : mime;
       this.contentLength = contentLength >= 0 ? contentLength : -1;
       this.pdf = this.mimeType.equals("application/pdf")
           || this.fileName.toLowerCase(Locale.ROOT).endsWith(".pdf");

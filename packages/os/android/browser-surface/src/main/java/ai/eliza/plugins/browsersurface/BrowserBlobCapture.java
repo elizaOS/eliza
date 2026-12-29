@@ -13,7 +13,6 @@ import androidx.webkit.WebViewFeature;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
-import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -138,7 +137,7 @@ public final class BrowserBlobCapture {
         out = null;
         File result = file;
         Done callback = done;
-        String mime = BrowserDownloadPolicy.validMime(parts[3]) ? parts[3].toLowerCase(Locale.ROOT) : null;
+        String mime = BrowserDownloadPolicy.mimeEssence(parts[3]);
         reset(false);
         if (callback != null)
           callback.accept(result, mime);

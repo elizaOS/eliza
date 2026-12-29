@@ -12,6 +12,17 @@ public class BrowserDownloadPolicyTest {
         assertEquals(30000, BrowserDownloadPolicy.decodeData(raw).length);
     }
 
+    @Test public void aDeclaredTypeWithParametersReadsAsItsEssence() {
+        assertEquals("text/csv", BrowserDownloadPolicy.mimeEssence("text/csv;charset=utf-8"));
+        assertEquals("application/pdf",
+            BrowserDownloadPolicy.mimeEssence("application/pdf; charset=binary"));
+        assertEquals("text/csv", BrowserDownloadPolicy.mimeEssence(" Text/CSV ; Charset=UTF-8"));
+        assertEquals("text/csv", BrowserDownloadPolicy.mimeEssence("text/csv"));
+        assertNull(BrowserDownloadPolicy.mimeEssence("not a mime; x=1"));
+        assertNull(BrowserDownloadPolicy.mimeEssence(null));
+        assertNull(BrowserDownloadPolicy.mimeEssence(""));
+    }
+
     @Test public void onlyPlainDataAddressesAreWithinCapture() {
         assertTrue(BrowserDownloadPolicy.dataWithinCapture("data:text/plain,hello"));
         assertFalse(BrowserDownloadPolicy.dataWithinCapture(null));
