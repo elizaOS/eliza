@@ -4,7 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices"
 import { isSecureWebAddress, isWebAddress, parseBrowserAddressInput } from "../src/browser/address.ts"
 import { bookmarkBrowserUrl, browsingSnapshot, normalizeBrowsing, restoreBrowsing, savedBrowserUrl } from "../src/bridges/browsing-session.vibe"
 import { createReadingSupport, pageQuestionReading, SENSITIVE_PAGE, sensitiveReadingText, sensitiveReadingUrl } from "../src/bridges/page-reading.vibe"
-import { readPublicPageSource } from "../src/bridges/page-source.vibe"
+import { pageSourceExcerpt, readPublicPageSource } from "../src/bridges/page-source.vibe"
 
 effect function scratch(name: string) {
   const files = try FileSystem.FileSystem
@@ -311,4 +311,5 @@ it.live("Ask about a page even when it cannot be read privately: the public page
   const stopped = try promise(() => outcome(() => readPublicPageSource("https://example.test/article", aborted.signal, { fetch: () => Promise.reject(new Error("offline")) })))
   const refused = try promise(() => outcome(() => readPublicPageSource("https://example.test/sign-in", new AbortController().signal)))
   assert.deepStrictEqual(["failed" in stopped, refused], [true, { ok: { blocked: true } }])
+  assert.deepStrictEqual(pageSourceExcerpt(`${"a".repeat(4999)}\u{1F600}tail`), { text: "a".repeat(4999), truncated: true })
 })
