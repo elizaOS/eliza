@@ -1,0 +1,23 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { MessageMediaDataWire } from "../src/wire.schema.vibe"
+
+it("no Telegram media data is shown whose bytes are not the kind it claims", () => {
+  const decode = Schema.decodeUnknownOption(MessageMediaDataWire)
+  const jpeg = "/9j/4AAQSkZJRgAB"
+  const png = "iVBORw0KGgo="
+  const webp = "UklGRgQAAABXRUJQ"
+  const gif = "R0lGODlhAQABAAAAADs="
+  const pdf = "JVBERi0xLjQK"
+  assert.isTrue(Option.isNone(decode({ mime: "image/png", base64: jpeg })))
+  assert.isTrue(Option.isNone(decode({ mime: "image/jpeg", base64: png })))
+  assert.isTrue(Option.isNone(decode({ mime: "image/gif", base64: webp })))
+  assert.isTrue(Option.isNone(decode({ mime: "application/pdf", base64: gif })))
+  assert.isTrue(Option.isNone(decode({ mime: "image/webp", base64: pdf })))
+  assert.isTrue(Option.isSome(decode({ mime: "image/jpeg", base64: jpeg })))
+  assert.isTrue(Option.isSome(decode({ mime: "image/png", base64: png })))
+  assert.isTrue(Option.isSome(decode({ mime: "image/webp", base64: webp })))
+  assert.isTrue(Option.isSome(decode({ mime: "image/gif", base64: gif })))
+  assert.isTrue(Option.isSome(decode({ mime: "application/pdf", base64: pdf })))
+  assert.isTrue(Option.isSome(decode({ mime: "text/plain", base64: "aGVsbG8=" })))
+})
