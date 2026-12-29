@@ -220,7 +220,7 @@ export const MessageWire = Schema.Struct({
   entities: Schema.optionalKey(Schema.Array(MessageEntityWire)),
   webPage: Schema.optionalKey(WebPageWire),
   replyMarkup: Schema.optionalKey(ReplyMarkupWire),
-})
+}).check(Schema.makeFilter((message) => !message.out || !message.mentioned))
 
 export const ChatWire = Schema.Struct({
   chat: PeerKeyWire, title: Text, kind: ConversationSchemas.ChatKind, username: Schema.optionalKey(Text),
