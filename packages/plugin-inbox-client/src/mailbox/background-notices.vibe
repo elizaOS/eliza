@@ -249,9 +249,9 @@ export effect function openNoticeTap(ports: NoticeTapPorts): NoticeTapOutcome!! 
       if (closed.releaseRequested) ports.background.releaseQuestion(live.token) catch () => undefined
       return try finish()
     }
-    confirming = true
     const confirmed = try send({ type: "confirmAsk", scopeCurrent: ports.scopeCurrent(live), safeDraft: answer.question.trim() !== "" && ports.safeQuestion(answer.question) })
     if (confirmed.phase !== "RecheckingAsk") continue
+    confirming = true
     const again = try ports.readMessage(live)
     const pendingAgain = ports.background.pending() catch () => null
     if (ports.cancelled()) try send({ type: "cancelAsk", explicitDismissal: false })

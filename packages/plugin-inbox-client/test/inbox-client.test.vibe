@@ -1,4 +1,4 @@
-// spec/inbox/display.md, "Story: Read mail without its links or pages acting on their own"; spec/inbox/handoff.md, "Story: Hand one email I chose to the agent, and only as I reviewed it"; spec/inbox/handoff.md, "Story: Put the agent's words into an email draft without sending it"; spec/inbox/outgoing.md, "Story: Attach files and send exactly the email I reviewed"; spec/inbox/readState.md, "Story: Change a message's read state once, and never repeat a change I did not ask for"; spec/inbox/drafts.md, "Story: Keep drafts recoverable across account switches and provider failures"; spec/inbox/screen/access.md, "Story: Do only what the grant allows"; spec/inbox/screen/access.md, "Story: Tell who acts"; spec/inbox/screen/adding.md, "Story: Add files and people to my draft"; spec/inbox/screen/drafts.md, "Story: Keep my draft on the phone"; spec/inbox/screen/drafts.md, "Story: Hand a draft to an operation and hear how it ended"; spec/inbox/screen/drafts.md, "Story: Find out whether a send went"; spec/inbox/screen/drafts.md, "Story: Save my draft to Gmail and recover from a clash"; spec/inbox/screen/drafts.md, "Story: Edit a draft saved in Gmail"; spec/inbox/screen/drafts.md, "Story: Set a draft aside or discard it"; spec/inbox/screen/drafts.md, "Story: Keep imported drafts"; spec/inbox/screen/index.md, "Story: See my mail"; spec/inbox/screen/index.md, "Story: See my last list when offline"; spec/inbox/screen/index.md, "Story: Read further back"; spec/inbox/screen/index.md, "Story: Choose messages"; spec/inbox/screen/index.md, "Story: Connect Gmail and keep to its grant"; spec/inbox/screen/index.md, "Story: Tell Home what needs attention"; spec/inbox/screen/letter.md, "Story: Begin a draft"; spec/inbox/screen/letter.md, "Story: Change a draft"; spec/inbox/screen/letter.md, "Story: Save a draft to Gmail"; spec/inbox/screen/letter.md, "Story: Know what was sent"; spec/inbox/screen/marking.md, "Story: Mark mail read or unread"; spec/inbox/screen/message.md, "Story: Read a message"; spec/inbox/screen/message.md, "Story: Read a saved message offline"; spec/inbox/screen/message.md, "Story: Stay safe with what a message carries"; spec/inbox/screen/message.md, "Story: Ask the agent about a message"; spec/inbox/screen/notices.md, "Story: Open my message from a notice"; spec/inbox/screen/sending.md, "Story: Send a draft I reviewed"; spec/inbox/screen/sending.md, "Story: Save my draft to Gmail, or delete it there, knowingly"; spec/inbox/screen/sending.md, "Story: Archive or trash mail, with Undo"; spec/inbox/screen/sending.md, "Story: Restore mail I archived or trashed"; spec/inbox/screen/sending.md, "Story: Change the stars or read state of selected mail"; spec/inbox/screen/sending.md, "Story: Start over"; spec/inbox/screen/shelf.md, "Story: Keep drafts set aside"; spec/inbox/screen/suggestion.md, "Story: Review what is offered into my email"
+// spec/inbox/display.md, "Story: Read mail without its links or pages acting on their own"; spec/inbox/handoff.md, "Story: Hand one email I chose to the agent, and only as I reviewed it"; spec/inbox/handoff.md, "Story: Put the agent's words into an email draft without sending it"; spec/inbox/outgoing.md, "Story: Attach files and send exactly the email I reviewed"; spec/inbox/readState.md, "Story: Change a message's read state once, and never repeat a change I did not ask for"; spec/inbox/drafts.md, "Story: Keep drafts recoverable across account switches and provider failures"; spec/inbox/screen/access.md, "Story: Do only what the grant allows"; spec/inbox/screen/access.md, "Story: Tell who acts"; spec/inbox/screen/adding.md, "Story: Add files and people to my draft"; spec/inbox/screen/drafts.md, "Story: Keep my draft on the phone"; spec/inbox/screen/drafts.md, "Story: Hand a draft to an operation and hear how it ended"; spec/inbox/screen/drafts.md, "Story: Find out whether a send went"; spec/inbox/screen/drafts.md, "Story: Save my draft to Gmail and recover from a clash"; spec/inbox/screen/drafts.md, "Story: Edit a draft saved in Gmail"; spec/inbox/screen/drafts.md, "Story: Set a draft aside or discard it"; spec/inbox/screen/drafts.md, "Story: Keep imported drafts"; spec/inbox/screen/index.md, "Story: See my mail"; spec/inbox/screen/index.md, "Story: See my last list when offline"; spec/inbox/screen/index.md, "Story: Read further back"; spec/inbox/screen/index.md, "Story: Choose messages"; spec/inbox/screen/index.md, "Story: Connect Gmail and keep to its grant"; spec/inbox/screen/index.md, "Story: Tell Home what needs attention"; spec/inbox/screen/letter.md, "Story: Begin a draft"; spec/inbox/screen/letter.md, "Story: Change a draft"; spec/inbox/screen/letter.md, "Story: Save a draft to Gmail"; spec/inbox/screen/letter.md, "Story: Know what was sent"; spec/inbox/screen/marking.md, "Story: Mark mail read or unread"; spec/inbox/screen/message.md, "Story: Read a message"; spec/inbox/screen/message.md, "Story: Read a saved message offline"; spec/inbox/screen/message.md, "Story: Stay safe with what a message carries"; spec/inbox/screen/message.md, "Story: Ask the agent about a message"; spec/inbox/screen/notices.md, "Story: Open my message from a notice"; spec/inbox/screen/sending.md, "Story: Send a draft I reviewed"; spec/inbox/screen/sending.md, "Story: Save my draft to Gmail, or delete it there, knowingly"; spec/inbox/screen/sending.md, "Story: Archive or trash mail, with Undo"; spec/inbox/screen/sending.md, "Story: Restore mail I archived or trashed"; spec/inbox/screen/sending.md, "Story: Change the stars or read state of selected mail"; spec/inbox/screen/sending.md, "Story: Start over"; spec/inbox/screen/shelf.md, "Story: Keep drafts set aside"; spec/inbox/screen/suggestion.md, "Story: Review what is offered into my email"; spec/inbox/backgroundNotices.md, "Ask rechecks the exact reviewed subject and snippet before consumption"
 import { assert, it } from "@effect/vitest"
 import { KeyValueStore } from "effect/persistence"
 import {
@@ -33,6 +33,7 @@ import {
   linkifyMailText,
   mailReadAhead,
   mailReadStateGuard,
+  openNoticeTap,
   mibOf,
   nothing,
   readDraftIds,
@@ -49,6 +50,10 @@ import {
   stripHtmlToPlainText,
   validateMailContext,
   type GmailReadStateClient,
+  type MailBackground,
+  type MailBackgroundStatus,
+  type MailNoticeTap,
+  type NoticeReview,
 } from "../src/index.vibe"
 
 const story = {
@@ -362,4 +367,94 @@ it.effect("Exercise InboxAccess, InboxAdding, InboxMarking, InboxShelf, InboxSug
     try suggestion.send({ type: "dismiss" }, InboxSenders.owner)
     assert.equal((try suggestion.get()).text, 0)
   }
+})
+
+it.effect('Do not report ChangedNotice when cancelling an ask tap after an unaccepted confirm attempt (spec/inbox/backgroundNotices.md, "Ask rechecks the exact reviewed subject and snippet before consumption")', effect () => {
+  const tap: MailNoticeTap = {
+    token: "tok-1",
+    grantId: "grant-a",
+    credentialId: "cred-1",
+    userId: "user-1",
+    generation: "gen-1",
+    question: true,
+    messageId: "msg-1",
+    threadId: "thr-1",
+  }
+  const excerpt = {
+    messageId: "msg-1",
+    threadId: "thr-1",
+    historyId: "hist-1",
+    subject: "Invoice",
+    snippet: "Please review",
+  }
+  const runCase = (answers: NoticeReview[], opts: { readonly safe?: boolean; readonly confirmScope?: boolean; readonly changed?: boolean } = {}) => effect {
+    let released = 0
+    let readCalls = 0
+    let scopeCalls = 0
+    const queue = [...answers]
+    const background: MailBackground = {
+      effect configure() {},
+      effect withdraw() {},
+      effect retire() { return { settled: Effect.void } },
+      effect status() { return { status: "watching-new-mail" } satisfies MailBackgroundStatus },
+      effect notificationSettings() {},
+      effect pending() { return tap },
+      effect consume() {},
+      effect releaseQuestion() { released += 1 },
+      notices: Stream.empty,
+    }
+    const outcome = try openNoticeTap({
+      background,
+      foregroundUnlocked: () => true,
+      ownerMatches: () => true,
+      scopeCurrent: () => {
+        scopeCalls += 1
+        return opts.confirmScope === false && scopeCalls === 4 ? false : true
+      },
+      askReady: () => true,
+      effect readableGrant() { return true },
+      effect readMessage() {
+        readCalls += 1
+        return readCalls > 1 && opts.changed === true
+          ? { kind: "exact" as const, excerpt: { ...excerpt, snippet: "Changed" } }
+          : { kind: "exact" as const, excerpt }
+      },
+      effect review() { return queue.shift() ?? { kind: "cancelled" as const, explicitDismissal: true } },
+      safeQuestion: () => opts.safe !== false,
+      cancelled: () => false,
+      effect openInbox() {},
+      effect compose() { return true },
+    })
+    return { outcome, released }
+  }
+
+  const blankThenCancel = try runCase([
+    { kind: "confirmed", question: "   " },
+    { kind: "cancelled", explicitDismissal: true },
+  ])
+  assert.deepEqual(blankThenCancel, { outcome: { phase: "ClosedAsk", failure: "NoAskFailure" }, released: 1 })
+
+  const unsafeThenCancel = try runCase(
+    [
+      { kind: "confirmed", question: "unsafe draft" },
+      { kind: "cancelled", explicitDismissal: false },
+    ],
+    { safe: false },
+  )
+  assert.deepEqual(unsafeThenCancel, { outcome: { phase: "ClosedAsk", failure: "NoAskFailure" }, released: 0 })
+
+  const staleScopeThenCancel = try runCase(
+    [
+      { kind: "confirmed", question: "Summarize this?" },
+      { kind: "cancelled", explicitDismissal: true },
+    ],
+    { confirmScope: false },
+  )
+  assert.deepEqual(staleScopeThenCancel, { outcome: { phase: "ClosedAsk", failure: "NoAskFailure" }, released: 1 })
+
+  const changedDuringRecheck = try runCase(
+    [{ kind: "confirmed", question: "Summarize this?" }],
+    { changed: true },
+  )
+  assert.deepEqual(changedDuringRecheck, { outcome: { phase: "ClosedAsk", failure: "ChangedNotice" }, released: 0 })
 })
