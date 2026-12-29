@@ -8,6 +8,9 @@ it("Forbidden root-path rules catch root wildcards reached through dot segments"
     ["rm -rf /../*", "rm -rf /"],
     ["rm -rf /tmp/../*", "rm -rf /"],
     ["rm -rf /a/b/../../*", "rm -rf /"],
+    ["rm -rf /tmp/a=b/../../*", "rm -rf /"],
+    ["rm -rf /a=b/../*", "rm -rf /"],
+    ["chmod -R 777 /tmp/a=b/../../*", "chmod -R 777 /"],
     ["rm -rf /./*/", "rm -rf /"],
     ["chmod -R 777 /./*", "chmod -R 777 /"],
     ["chmod -R 777 /tmp/../*", "chmod -R 777 /"],
@@ -21,6 +24,8 @@ it("Forbidden root-path rules catch root wildcards reached through dot segments"
 
   for (const safe of [
     "rm -rf /tmp/*",
+    "rm -rf /tmp/a=b/*",
+    "chmod -R 777 /tmp/a=b/*",
     "rm -rf /var/log/*",
     "rm -rf ./*",
     "rm -rf ../*",

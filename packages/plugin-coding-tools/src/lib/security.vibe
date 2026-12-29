@@ -487,10 +487,11 @@ function normalizePositional(arg: string): string {
   const lower = arg.toLowerCase()
   if (lower === "") return lower
   const eq = lower.indexOf("=")
-  const rawPath = eq === -1 ? lower : lower.slice(eq + 1)
+  const hasPrefix = eq > 0 && !lower.slice(0, eq).includes("/")
+  const rawPath = hasPrefix ? lower.slice(eq + 1) : lower
   const resolvedPath = resolvePathText(rawPath)
   const canonicalPath = /^\/+(?:\.|\*)?\/*$/.test(resolvedPath) ? "/" : resolvedPath
-  const resolved = eq === -1 ? canonicalPath : `${lower.slice(0, eq + 1)}${canonicalPath}`
+  const resolved = hasPrefix ? `${lower.slice(0, eq + 1)}${canonicalPath}` : canonicalPath
   return /^0[0-7]+$/.test(resolved) ? resolved.replace(/^0+(?=\d)/, "") : resolved
 }
 
