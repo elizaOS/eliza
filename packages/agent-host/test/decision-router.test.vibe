@@ -10,7 +10,7 @@ import { configurePlannerProfile } from "../src/index.vibe"
 import {
   classifyPreTurn, domainForActionName, evaluateScoreAnswer, executeToolSearchWithDecision, isScoreRelevant, selectPlannerModel, shouldSuppressPhoneReadNudge,
 } from "../src/conversation/decision-router.vibe"
-import { executeToolSearch } from "../src/conversation/planner-profile.vibe"
+import { executeToolSearch, toolSearchResult } from "../src/conversation/planner-profile.vibe"
 import { deviceJourney } from "./support/device-agent.vibe"
 import { deviceClient, openConversation as openDeviceConversation } from "./support/device.ts"
 import { deviceOwner } from "../src/device-actions/device-owner.auth.vibe"
@@ -889,4 +889,15 @@ it.effect("does not apply domainBoost to unscored zero-lexical actions outside t
   }))
   assert.isDefined(tightDecision)
   assert.deepStrictEqual(tightDecision!.shortlistedActions.map((item) => item.name), ["NOTES_READ_UPDATES"])
+})
+
+it.effect("toolSearchResult never splits a surrogate pair at the echo or preview bound", effect () => {
+  const astral = "\u{1F600}"
+  const result = toolSearchResult(`${"a".repeat(127)}${astral}tail`, "action", [{
+    kind: "action", name: "ACT",
+    description: `${"b".repeat(255)}${astral}${"c".repeat(3_000)}`,
+  }])
+  assert.isTrue(String(result.text).isWellFormed())
+  assert.isFalse(String(result.text).includes("\\ud83d"))
+  assert.strictEqual(result.data?.query, `${"a".repeat(127)}\u2026`)
 })
