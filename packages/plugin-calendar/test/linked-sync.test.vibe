@@ -306,3 +306,67 @@ it.effect('Resume sync in the foreground only from a current opt-in read (spec/c
   assert.equal(resident.rows.get("lunch")?.event.location, "Park")
   try following.stop()
 })
+
+it.effect('Treat a deleted local tombstone as missing in resolveConflict (spec/calendar/linkedReconcile.md, "An explicit conflict choice rereads each side and uses the observed revision")', effect () => {
+  const storage = memoryStorage()
+  const store = try CalendarLinkedStore.open(binding, () => true, storage)
+
+  // Case 1: Both local tombstone and absent provider -> PauseEmptyLink under both choices.
+  const googleEmpty = fakeGoogle()
+  const localTombstone = residentCalendar()
+  localTombstone.write("both-gone", { ...lunch, deleted: true })
+  const portEmpty = try googleCalendarSyncPort(googleEmpty.client, binding, () => true)
+  const recEmpty = new LinkedCalendarReconciler(store, localTombstone.local, portEmpty)
+  const linked1 = try store.link("both-gone", "1")
+  const conflicted1 = try store.save(linked1, { state: "conflicted", pendingOperation: null, providerEventId: "g-gone", providerEtag: "\"1\"" })
+  assert.equal(try recEmpty.resolveConflict(conflicted1, "keep_eliza"), "paused")
+  const paused1 = (try store.list()).find((r) => r.id === linked1.id)
+  assert.deepEqual([paused1?.state, paused1?.lastErrorCode], ["paused", "LINKED_CALENDAR_BOTH_EVENTS_DELETED"])
+
+  const linked2 = try store.link("both-gone-2", "1")
+  localTombstone.write("both-gone-2", { ...lunch, deleted: true })
+  const conflicted2 = try store.save(linked2, { state: "conflicted", pendingOperation: null, providerEventId: "g-gone-2", providerEtag: "\"1\"" })
+  assert.equal(try recEmpty.resolveConflict(conflicted2, "keep_google"), "paused")
+  const paused2 = (try store.list()).find((r) => r.id === linked2.id)
+  assert.deepEqual([paused2?.state, paused2?.lastErrorCode], ["paused", "LINKED_CALENDAR_BOTH_EVENTS_DELETED"])
+
+  // Case 2: Local tombstone + live provider -> keep_google restores via local.restore (or quarantines when unsupported), and keep_eliza stages provider delete.
+  const googleLive = fakeGoogle()
+  const portLive = try googleCalendarSyncPort(googleLive.client, binding, () => true)
+  const localLive = residentCalendar()
+  localLive.write("tombstone-keep-google", lunch)
+  const recLive = new LinkedCalendarReconciler(store, localLive.local, portLive)
+  const rowA = try store.link("tombstone-keep-google", "1")
+  assert.equal(try recLive.reconcile(rowA), "pushed")
+  const createdA = (try store.list()).find((r) => r.id === rowA.id)!
+  localLive.write("tombstone-keep-google", { ...lunch, deleted: true })
+  googleLive.edit(createdA.providerEventId!, { title: "Google updated" })
+  assert.equal(try recLive.reconcile(createdA), "conflicted")
+  const conflictedA = (try store.list()).find((r) => r.id === rowA.id)!
+  let restoredCalls = 0
+  const localWithRestore: LinkedCalendarLocalPort = {
+    ...localLive.local,
+    async restore(eventId, event, previousRevision) {
+      restoredCalls += 1
+      assert.equal(previousRevision, String(localLive.rows.get(eventId)?.revision))
+      localLive.write(eventId, { ...event, deleted: false })
+      return { eventId, revision: String(localLive.rows.get(eventId)!.revision), event: { ...event, deleted: false } }
+    },
+  }
+  const recWithRestore = new LinkedCalendarReconciler(store, localWithRestore, portLive)
+  assert.equal(try recWithRestore.resolveConflict(conflictedA, "keep_google"), "pulled")
+  assert.equal(restoredCalls, 1)
+  assert.equal(localLive.rows.get("tombstone-keep-google")?.event.title, "Google updated")
+
+  // Case 3: Local tombstone + live provider, keep_eliza -> deletes provider copy rather than re-conflicting or staging update.
+  localLive.write("tombstone-keep-eliza", lunch)
+  const rowB = try store.link("tombstone-keep-eliza", "1")
+  assert.equal(try recLive.reconcile(rowB), "pushed")
+  const createdB = (try store.list()).find((r) => r.id === rowB.id)!
+  localLive.write("tombstone-keep-eliza", { ...lunch, deleted: true })
+  googleLive.edit(createdB.providerEventId!, { title: "Google diverged" })
+  assert.equal(try recLive.reconcile(createdB), "conflicted")
+  const conflictedB = (try store.list()).find((r) => r.id === rowB.id)!
+  assert.equal(try recLive.resolveConflict(conflictedB, "keep_eliza"), "pushed")
+  assert.isFalse(googleLive.events.has(createdB.providerEventId!))
+})
