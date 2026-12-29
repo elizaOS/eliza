@@ -1,0 +1,22 @@
+// spec/telegram/chats.md, "Story: Browse and search my Telegram chats"
+import { assert, it } from "@effect/vitest"
+import { PeerProfileWire } from "../src/wire.schema.vibe"
+
+it("no Telegram profile is shown listing two creators", () => {
+  const decode = Schema.decodeUnknownOption(PeerProfileWire)
+  const creator = { id: "user:1001", name: "Ana Silva", role: "creator" }
+  const member = { id: "user:2001", name: "Bo Chen", role: "member" }
+  const group = {
+    chat: "chat:3001", kind: "GroupChat", title: "Family",
+    memberCount: 3, members: [creator, member], membersOffset: 0, canViewMembers: true,
+  }
+  assert.isTrue(Option.isNone(decode({ ...group, members: [creator, { ...member, role: "creator" }] })))
+  assert.isTrue(Option.isNone(decode({
+    ...group, chat: "channel:4001", kind: "BroadcastChannel",
+    members: [creator, member, { id: "user:2002", name: "Cy Park", role: "creator" }],
+  })))
+  assert.isTrue(Option.isSome(decode(group)))
+  assert.isTrue(Option.isSome(decode({ ...group, members: [member, { ...creator, role: "admin" }] })))
+  assert.isTrue(Option.isSome(decode({ ...group, members: [] })))
+  assert.isTrue(Option.isSome(decode({ chat: "user:2001", kind: "DirectMessage", title: "Bo Chen", commonChatsCount: 3 })))
+})
