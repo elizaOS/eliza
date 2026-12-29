@@ -278,6 +278,12 @@ public final class BrowserEffectWatch {
         return false;
     }
 
+    private static int effectivePort(URI uri) {
+        if (uri.getPort() >= 0) return uri.getPort();
+        return "https".equalsIgnoreCase(uri.getScheme()) ? 443
+                : "http".equalsIgnoreCase(uri.getScheme()) ? 80 : -1;
+    }
+
     private static String resolve(String origin, String url) {
         try {
             return new URI(origin).resolve(url).toString();
@@ -302,7 +308,7 @@ public final class BrowserEffectWatch {
             URI b = new URI(other);
             return a.getScheme() != null && a.getScheme().equalsIgnoreCase(b.getScheme())
                     && a.getHost() != null && a.getHost().equalsIgnoreCase(b.getHost())
-                    && a.getPort() == b.getPort() && String.valueOf(a.getPath()).equals(String.valueOf(b.getPath()));
+                    && effectivePort(a) == effectivePort(b) && String.valueOf(a.getPath()).equals(String.valueOf(b.getPath()));
         } catch (Exception error) {
             return false;
         }

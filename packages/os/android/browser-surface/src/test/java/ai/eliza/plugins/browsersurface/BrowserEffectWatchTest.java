@@ -29,4 +29,19 @@ public class BrowserEffectWatchTest {
     @Test public void crossSiteGetAfterClickIsStillAViolation() {
         assertEquals("request", verdict("https://bank.example", "https://tracker.other.example/collect"));
     }
+    @Test public void grantedCommitSpelledWithTheDefaultPortIsTheSameAddress() {
+        BrowserEffectWatch watch = new BrowserEffectWatch();
+        watch.arm("https://bank.example", "scope", "click", 1000, 100000, true,
+                "https://bank.example:443/commit", "POST");
+        watch.observe("https://bank.example/commit", "POST", false, 2000);
+        assertNull(watch.read("scope", BrowserEffectWatch.Handoff.NONE));
+    }
+
+    @Test public void grantedCommitAtAnotherPortIsNotTheSameAddress() {
+        BrowserEffectWatch watch = new BrowserEffectWatch();
+        watch.arm("https://bank.example", "scope", "click", 1000, 100000, true,
+                "https://bank.example:8443/commit", "POST");
+        watch.observe("https://bank.example/commit", "POST", false, 2000);
+        assertEquals("request", watch.read("scope", BrowserEffectWatch.Handoff.NONE));
+    }
 }
