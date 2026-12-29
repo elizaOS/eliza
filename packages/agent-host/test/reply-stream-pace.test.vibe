@@ -71,3 +71,43 @@ it.effect(`A JSON answer split at every character streams only the start of its 
     whole: answers.map(() => said), prefixes: answers.map(() => true), silent: [], stops: "Good", echoes: "Here: ", off: "",
   }))
 })
+
+it.effect(`A line that starts with the word "reported" streams once it can no longer be a report line, and a report line is still held (${planning}, "A reply that leaves a failure unreported is written again once, and the delivered reply still reports open failures and attachment omissions")`, effect () => {
+  const prose = (said: string, delivered: string = said) => {
+    let streamed = ""
+    let prefixes = true
+    for (let end = 1; end <= said.length; end += 1) {
+      const shown = streamable(said.slice(0, end))
+      prefixes &&= delivered.startsWith(shown)
+      if (shown.length > streamed.length) streamed = shown
+    }
+    return { streamed, prefixes }
+  }
+  const ticket = "Here is the ticket:\n- **Reported by:** Sam\n- **Status:** open"
+  const landlord = "Reported it to your landlord. They will fix the heater on Friday."
+  const ordinary = "Steps:\n- open the box\n• remove the panel\n(a) wait a day\n[ note ] keep the screws\n         - **Important:** measure twice\n\t\t- repaint the door"
+  const failed = "I couldn't add two plus two."
+  const reports = {
+    bare: `${failed}\nreported 1: "${failed}"`,
+    bold: `${failed}\n**Reported 1**: "${failed}"`,
+    bracketed: `${failed}\n[reported 1: "${failed}"]`,
+    dashed: `${failed}\n- reported 1: "${failed}"`,
+    bulleted: `${failed}\n• reported 1: "${failed}"`,
+    dashedBracket: `${failed}\n- [reported 1: "${failed}"]`,
+    parenthesized: `${failed}\n(reported 1: "${failed}")`,
+    spacedBracket: `${failed}\n[ reported 1: "${failed}"]`,
+    indented: `${failed}\n         - **reported 1: "${failed}"`,
+    indentedLabel: `${failed}\n\t\t**Reported 1**: "${failed}"`,
+  }
+  try Effect.try(() => assert.deepStrictEqual({
+    ticket: prose(ticket),
+    landlord: prose(landlord),
+    ordinary: prose(ordinary),
+    reports: Object.values(reports).map((said) => prose(said, failed)),
+  }, {
+    ticket: { streamed: ticket, prefixes: true },
+    landlord: { streamed: landlord, prefixes: true },
+    ordinary: { streamed: ordinary, prefixes: true },
+    reports: Object.values(reports).map(() => ({ streamed: failed, prefixes: true })),
+  }))
+})
