@@ -23,12 +23,19 @@ public final class CalendarEventOptions {
  private CalendarEventOptions(String title, String description, String location, long begin, long end, boolean allDay, String timeZone, String rrule) {
   this.title = title; this.description = description; this.location = location; this.begin = begin; this.end = end; this.allDay = allDay; this.timeZone = timeZone; this.rrule = rrule;
  }
+ private static boolean isSpace(char c) { return Character.isWhitespace(c) || Character.isSpaceChar(c); }
+ private static String trimSpaces(String value) {
+  int start = 0, end = value.length();
+  while (start < end && isSpace(value.charAt(start))) start++;
+  while (end > start && isSpace(value.charAt(end - 1))) end--;
+  return value.substring(start, end);
+ }
  private static String text(JSONObject input, String key, int maximum, boolean empty) {
   Object raw = input.opt(key);
   if (raw == null && empty) return "";
   if (!(raw instanceof String)) throw new IllegalArgumentException("Invalid " + key);
   String value = (String) raw;
-  if (value.length() > maximum || value.indexOf(0) >= 0 || (!empty && value.trim().isEmpty())) throw new IllegalArgumentException("Invalid " + key);
+  if (value.length() > maximum || value.indexOf(0) >= 0 || (!empty && trimSpaces(value).isEmpty())) throw new IllegalArgumentException("Invalid " + key);
   return value;
  }
  private static long instant(JSONObject input, String key) {
@@ -82,7 +89,7 @@ public final class CalendarEventOptions {
   if (input == null) throw new IllegalArgumentException("Invalid calendar event");
   Set<String> allowed = Set.of("title", "body", "location", "begin", "end", "allDay", "timeZone", "rrule");
   for (java.util.Iterator<String> keys = input.keys(); keys.hasNext();) if (!allowed.contains(keys.next())) throw new IllegalArgumentException("Unexpected calendar field");
-  String title = text(input, "title", 500, false).trim(), body = text(input, "body", 16000, true), location = text(input, "location", 2000, true);
+  String title = trimSpaces(text(input, "title", 500, false)), body = text(input, "body", 16000, true), location = text(input, "location", 2000, true);
   long begin = instant(input, "begin"), end = instant(input, "end");
   Object rawAllDay = input.opt("allDay");
   if (!(rawAllDay instanceof Boolean)) throw new IllegalArgumentException("Invalid allDay");
