@@ -42,7 +42,7 @@ public final class TelecomCallPresentation {
     public static String initials(String name, boolean hasNumber) {
         int first = -1, last = -1;
         if (name != null) {
-            for (String word : name.trim().split("\\s+")) {
+            for (String word : name.split("[\\s\\p{Z}]+")) {
                 int letter = initial(word);
                 if (letter < 0) continue;
                 if (first < 0) first = letter;
