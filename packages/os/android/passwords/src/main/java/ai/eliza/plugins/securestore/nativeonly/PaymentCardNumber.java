@@ -12,7 +12,7 @@ public final class PaymentCardNumber {
     for (int i = 0; i < input.length(); i++) {
       char c = input.charAt(i);
       if (c >= '0' && c <= '9') digits.append(c);
-      else if (c != ' ' && c != '-' && c != '\u00A0') return null;
+      else if (c != '-' && !Character.isSpaceChar(c)) return null;
     }
     return digits.toString();
   }
