@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import type { CloudLinkReply, CloudLinkRequest } from "@elizaos/agent-host"
 import { readSecretSetting } from "@elizaos/core"
-import { type CalendarEvent, type CalendarSummary, cloudCalendar, managedEventId, managedFeed, mergeFeedEvents, parseManagedGoogleCalendarFeed, type PurgeRefused, type AggregatePorts, type CalendarLinkRecord, type FeedComponent, type ImportedSourceScope, type ManagedCacheStore } from "@elizaos/plugin-calendar-client"
+import { GOOGLE_CALENDAR_READ_CAPABILITY, GoogleCalendarReader, type CalendarEvent, type CalendarSummary, type GoogleCalendarClient, type GoogleCalendarEvent, type GoogleCalendarSummary, cloudCalendar, managedEventId, managedFeed, mergeFeedEvents, parseManagedGoogleCalendarFeed, type PurgeRefused, type AggregatePorts, type CalendarLinkRecord, type FeedComponent, type ImportedSourceScope, type ManagedCacheStore } from "@elizaos/plugin-calendar-client"
 import { calendarBrokerLink, calendarHost, calendarLinkOf, runCalendarAction, type CalendarApprovalRow } from "../src/index.vibe"
 import { Schemas as ManagedFeedSchemas } from "../gen/calendar__managedFeed.effect.vibe"
 import { memoryCache } from "./support/memory-cache.ts"
@@ -627,4 +627,62 @@ it.effect(`Read managed calendars through the device's loopback broker when name
     assert.deepEqual(escapedPath, { kind: "refused", status: 400, body: { reason: "not-brokered" } })
     assert.strictEqual(fake.sent.length, sentBeforeWrite)
   })
+})
+
+it.effect('Refuse foreign, duplicate, or reversed cancelled events and duplicate or oversized catalogs in GoogleCalendarReader (spec/calendar/managedFeed.md, "Story: Read the connected Calendar and keep its source information intact"; spec/calendar/managedFeed.md, "The resident accepts only a whole Cloud answer for the exact selected calendar")', effect () => {
+  const readerBinding = {
+    environment: "staging" as const,
+    userId: "owner",
+    organizationId: "org",
+    credentialId: "cred-1",
+    sessionId: "sess-1",
+    connectionId: grant,
+  }
+  const summary = (calendarId: string): GoogleCalendarSummary => ({
+    calendarId, summary: calendarId, description: null, primary: calendarId === "work",
+    accessRole: "owner", backgroundColor: null, foregroundColor: null, timeZone: window.timeZone, selected: true,
+  })
+  const makeEvent = (patch: Partial<GoogleCalendarEvent>): GoogleCalendarEvent => ({
+    externalId: "ev-1", calendarId: "work", title: "Standup", description: "", location: "",
+    status: "confirmed", startAt: "2026-11-23T10:00:00.000Z", endAt: "2026-11-23T11:00:00.000Z",
+    isAllDay: false, timezone: window.timeZone, htmlLink: null, conferenceLink: null,
+    organizer: null, metadata: {}, attendees: [], ...patch,
+  })
+  let calendars: GoogleCalendarSummary[] = [summary("work")]
+  let feedEvents: GoogleCalendarEvent[] = [makeEvent({})]
+  const client: GoogleCalendarClient = {
+    gmailAccounts: async () => [{ connectionId: grant, connected: true, grantedCapabilities: [GOOGLE_CALENDAR_READ_CAPABILITY], label: "owner@example.com" }],
+    googleCalendars: async () => calendars,
+    googleCalendarFeed: async () => ({ calendarId: "work", events: feedEvents, syncedAt }),
+  }
+  const reader = new GoogleCalendarReader(client, () => readerBinding, () => "unavailable")
+
+  // Duplicate calendarId and >1000-row catalogs are refused.
+  calendars = [summary("work"), summary("work")]
+  assert.equal((try reader.listSources()).status, "unavailable")
+  calendars = Array.from({ length: 1001 }, (_, i) => summary(`cal-${i}`))
+  assert.equal((try reader.listSources()).status, "unavailable")
+
+  // Valid catalog lists and selects cleanly.
+  calendars = [summary("work")]
+  const sources = try reader.listSources()
+  assert.equal(sources.status, "ready")
+  if (sources.status !== "ready") return
+  try reader.selectSource(sources.calendars[0].id)
+
+  // Valid cancelled row for the exact selected calendar is skipped without failing.
+  feedEvents = [makeEvent({}), makeEvent({ externalId: "ev-cancelled", status: "cancelled", startAt: "2026-11-23T12:00:00.000Z", endAt: "2026-11-23T12:00:00.000Z" })]
+  const clean = try reader.read(window)
+  assert.equal(clean.status, "ready")
+  if (clean.status === "ready") assert.deepEqual(clean.events.map((row) => row.providerEventId), ["ev-1"])
+
+  // Foreign-calendar cancelled row, duplicate-id cancelled row, and reversed cancelled row must fail closed.
+  for (const bad of [
+    [makeEvent({}), makeEvent({ externalId: "ev-foreign", calendarId: "other", status: "cancelled" })],
+    [makeEvent({}), makeEvent({ externalId: "ev-1", status: "cancelled" })],
+    [makeEvent({}), makeEvent({ externalId: "ev-rev", status: "cancelled", startAt: "2026-11-23T12:00:00.000Z", endAt: "2026-11-23T11:00:00.000Z" })],
+  ]) {
+    feedEvents = bad
+    assert.equal((try reader.read(window)).status, "unavailable")
+  }
 })
