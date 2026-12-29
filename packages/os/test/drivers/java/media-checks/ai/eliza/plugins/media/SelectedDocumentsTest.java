@@ -289,6 +289,10 @@ public final class SelectedDocumentsTest {
     check(refused && List.copyOf(picks.entrySet()).equals(pickedBefore)
             && List.copyOf(grants.entrySet()).equals(grantedBefore),
         "a failed save leaves neither the insert nor the eviction");
+    check(SelectedDocuments.renameName("\u00A0\u2009") == null, "unicode-space-only rename refused");
+    check(SelectedDocuments.renameName("\u00A0..\u2009") == null, "unicode-padded dot rename refused");
+    check("Reports.pdf".equals(SelectedDocuments.renameName("\u202FReports.pdf\u00A0")), "unicode-padded rename trimmed");
+    check("Reports.pdf".equals(SelectedDocuments.renameName("  Reports.pdf  ")), "ascii-padded rename trimmed");
     System.out.println(checks + " assertions passed");
   }
 }

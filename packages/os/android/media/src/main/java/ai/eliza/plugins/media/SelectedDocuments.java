@@ -346,15 +346,35 @@ public final class SelectedDocuments {
       return null;
     }
   }
+  static String renameName(String name) {
+    if (name == null) return null;
+    String trimmed = trim(name);
+    if (trimmed.isEmpty() || trimmed.equals(".") || trimmed.equals("..")
+        || name.length() > 255 || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0
+        || name.chars().anyMatch(c -> Character.isISOControl(c)))
+      return null;
+    return trimmed;
+  }
+
+  private static String trim(String value) {
+    int start = 0, end = value.length();
+    while (start < end && isSpace(value.charAt(start))) start++;
+    while (end > start && isSpace(value.charAt(end - 1))) end--;
+    return value.substring(start, end);
+  }
+
+  private static boolean isSpace(char c) {
+    return Character.isWhitespace(c) || Character.isSpaceChar(c);
+  }
+
   // spec/os/android/files/documentGrants.md, "A rename rebinds the same selection to the provider's returned document only while access allows"
   public synchronized JSObject rename(String id, String name) {
     Context context = owner;
     Uri uri = resolve(id);
     if (uri == null)
       return result("unavailable", "Select this document again.");
-    if (name == null || name.trim().isEmpty() || name.trim().equals(".") || name.trim().equals("..")
-        || name.length() > 255 || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0
-        || name.chars().anyMatch(c -> Character.isISOControl(c)))
+    String trimmed = renameName(name);
+    if (trimmed == null)
       return result("failed", "Enter a valid file name.");
     try {
       if (!describe(id).optBoolean("canRename"))
@@ -362,7 +382,7 @@ public final class SelectedDocuments {
             "This provider did not grant rename access. Select the file again or rename it in its "
             + "document app.");
       Uri renamed = android.provider.DocumentsContract.renameDocument(
-          context.getContentResolver(), uri, name.trim());
+          context.getContentResolver(), uri, trimmed);
       if (renamed == null)
         return result("failed", "The provider did not rename the document.");
       Integer flags = retained.get(id);
