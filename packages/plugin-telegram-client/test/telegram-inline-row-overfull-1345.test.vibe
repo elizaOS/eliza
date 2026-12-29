@@ -1,0 +1,13 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { ReplyMarkupWire } from "../src/wire.schema.vibe"
+
+it("no Telegram inline keyboard row is shown carrying more buttons than Telegram holds", () => {
+  const decode = Schema.decodeUnknownOption(ReplyMarkupWire)
+  const button = (at: number) => ({ kind: "callback", text: `Vote ${at}`, data: `vote:${at}` })
+  const row = (count: number) => Array.from({ length: count }, (_, at) => button(at + 1))
+  assert.isTrue(Option.isNone(decode({ kind: "inline", rows: [row(9)] })))
+  assert.isTrue(Option.isSome(decode({ kind: "inline", rows: [row(8)] })))
+  assert.isTrue(Option.isSome(decode({ kind: "inline", rows: [row(2), row(1)] })))
+  assert.isTrue(Option.isSome(decode({ kind: "keyboard", rows: [["1", "2", "3", "4", "5", "6", "7", "8", "9"]] })))
+})
