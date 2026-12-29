@@ -1603,7 +1603,13 @@ public actor DirectLlmCoordinator {
             )
         }
         activeStreams[streamId] = ActiveStream(abortFlag: abortFlag, task: streamTask)
-        defer { activeStreams.removeValue(forKey: streamId) }
+        defer {
+            // Only remove our own entry: abort()+restart with the same id
+            // during the await must not lose the newer stream's registration.
+            if activeStreams[streamId]?.abortFlag === abortFlag {
+                activeStreams.removeValue(forKey: streamId)
+            }
+        }
 
         return try await withTaskCancellationHandler {
             try await streamTask.value

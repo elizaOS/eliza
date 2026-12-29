@@ -851,6 +851,62 @@ final class DirectKeyAndCartesiaTests: XCTestCase {
         XCTAssertEqual(result.finishReason, "aborted")
     }
 
+    func testFinishingStreamDoesNotUnregisterSameIdReplacement() async throws {
+        let secretStore = InMemoryDirectSecretStore()
+        let coordinator = DirectLlmCoordinator(
+            session: MockDirectURLProtocol.makeSession(),
+            defaults: ephemeralDefaults,
+            secretStore: secretStore
+        )
+        _ = try await coordinator.saveConfig(
+            enabled: true,
+            provider: .cerebras,
+            model: "qwen-3.8-27b",
+            apiKey: "test-key-12345678"
+        )
+
+        MockDirectURLProtocol.reset { _ in
+            let slowChunks = (0..<50).map { i in
+                Data("data: {\"choices\":[{\"delta\":{\"content\":\"tok\(i) \"}}]}\n\n".utf8)
+            }
+            return MockDirectURLProtocol.ResponsePlan(
+                statusCode: 200,
+                headers: ["Content-Type": "text/event-stream"],
+                chunks: slowChunks,
+                chunkDelayNs: 40_000_000
+            )
+        }
+
+        let first = Task {
+            try await coordinator.generateStream(
+                streamId: "restart-me-1",
+                messages: [DirectLlmMessage(role: "user", content: "Count slowly")]
+            )
+        }
+        try await Task.sleep(nanoseconds: 80_000_000)
+
+        // Restarting with the same id aborts the first stream and registers
+        // the replacement while the first call is still unwinding.
+        let second = Task {
+            try await coordinator.generateStream(
+                streamId: "restart-me-1",
+                messages: [DirectLlmMessage(role: "user", content: "Count slowly again")]
+            )
+        }
+
+        // Give the first call time to finish; its cleanup must not remove
+        // the replacement's registration.
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let abortedReplacement = await coordinator.abort(streamId: "restart-me-1")
+        XCTAssertTrue(abortedReplacement)
+
+        let firstResult = try await first.value
+        XCTAssertTrue(firstResult.aborted)
+        let secondResult = try await second.value
+        XCTAssertTrue(secondResult.aborted)
+        XCTAssertEqual(secondResult.finishReason, "aborted")
+    }
+
     func testCerebras400ToolCallParserErrorClassifiesAsProviderToolCallParseFailed() async throws {
         let secretStore = InMemoryDirectSecretStore()
         let coordinator = DirectLlmCoordinator(
