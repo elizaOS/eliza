@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedReminderAskedAt } from "../src/reminders.vibe"
+
+it("NaN reminder asked-at falls back to now", () => {
+  assert.strictEqual(boundedReminderAskedAt(Number.NaN, 1000), 1000)
+  assert.strictEqual(boundedReminderAskedAt(Number.POSITIVE_INFINITY, 1000), 1000)
+  assert.strictEqual(boundedReminderAskedAt(undefined, 1000), 1000)
+  assert.strictEqual(boundedReminderAskedAt(500, 1000), 500)
+})
