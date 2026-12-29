@@ -233,9 +233,9 @@ export effect function cancelReading(): boolean!!ReadingNeeds {
   if (!Reader.canCancel(state)) return false
   const holder = (try PageReading).review
   const review = holder.held
-  holder.held = undefined
   const cancelled = try contained(reader.send({ type: "cancel" }))
   if (cancelled) {
+    if (holder.held === review) holder.held = undefined
     if (state.phase === "Sent" && review?.purpose !== "Ask") try (try BrowserReadingHost).stopPageSpeech(state.extract.ticket)
     if (review !== undefined && !("load" in review.page)) try cancelNative()
     try uncover()
@@ -353,7 +353,11 @@ effect function retired(): void!!ReadingNeeds {
   try Stream.runForEach(changes, effect () => {
     const question = holder.held
     if (question === undefined || (try current(question))) return
-    try cancelReading()
+    if (try cancelReading()) return
+    const reader = try Reader.Machine
+    if ((try reader.get()).phase === "Blocked" && (try contained(reader.send({ type: "pageChanged" }))) && holder.held === question) {
+      holder.held = undefined
+    }
   })
 }
 

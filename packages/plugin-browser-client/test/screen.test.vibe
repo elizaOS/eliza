@@ -1164,3 +1164,22 @@ it.effect(`Drive client-side browser screen kinds, page load/private/reading hel
     ],
   )
 })
+
+it.live(`Clear Blocked Ask reading state when navigating away from a sensitive page (spec/browser/screen/reading.md, "A page found sensitive does not stop the next page from being read")`, effect () => {
+  const device = deviceOf()
+  provide Layer.provideMerge(running(device), KeyValueStore.layerMemory) {
+    const first = (try until((s) => s.hydrated)).selected
+    try shown(first, "https://bank.example/login")
+    try covered("Menu")
+    try reviewPage(first, "Ask")
+    const reader = try BrowserReader.Machine
+    const blocked = try reached(reader.changes, (state) => state.phase === "Blocked")
+    try checked([blocked.phase, blocked.purpose], ["Blocked", "Ask"])
+    try checked((try PageReading).review.held !== undefined, true)
+
+    try shown(first, "https://example.com/")
+    const reset = try reached(reader.changes, (state) => state.phase === "Idle")
+    try checked(reset.phase, "Idle")
+    try checked((try PageReading).review.held, undefined)
+  }
+}, 30_000)
