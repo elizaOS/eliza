@@ -217,9 +217,9 @@ effect function checked(ticket: number, id: number): Event!!WorkflowNeeds {
       return { found, current }
     }
     if (kept.mutation === "") return undefined
+    const current = try workflow.detail(kept.workflowId)
     const expected = kept.change === "Rename" ? try workflow.reconcileMetadata(kept.workflowId, kept.version, kept.mutation)
       : try workflow.reconcileLifecycle(kept.workflowId, kept.version, kept.mutation, kept.change === "Remove" ? "remove" : "restore")
-    const current = try workflow.detail(kept.workflowId)
     return { found: expected !== null, current }
   } catch () => undefined
   const confirmed = try host.owner()

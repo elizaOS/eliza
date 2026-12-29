@@ -141,9 +141,10 @@ effect function check(ticket: number, id: number): Event!!RunsNeeds {
   const held = try retained(store, retainedKey(host.keyPrefix, scope, current.workflow.id))
   if (held === undefined || held.id !== id || held.workflow !== current.workflow.id) return failed
   const workflow = workflowClient(host.request)
-  const answer = (workflow.reconcile(held.workflow, held.version, held.submission) catch () => undefined)
   const refreshed = (workflow.detail(held.workflow) catch () => undefined)
-  if (answer === undefined || refreshed === undefined || (try host.owner()) !== scope) return failed
+  if (refreshed === undefined || (try host.owner()) !== scope) return failed
+  const answer = (workflow.reconcile(held.workflow, held.version, held.submission) catch () => undefined)
+  if (answer === undefined || (try host.owner()) !== scope) return failed
   const version = refreshed.versionId === held.version ? state.named : state.named + 1
   if (answer === null) return { ...failed, ok: true, version }
   try ignore(store.remove(retainedKey(host.keyPrefix, scope, current.workflow.id)))
