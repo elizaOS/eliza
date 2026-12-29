@@ -316,10 +316,15 @@ effect function capabilities(context: RouteContext): HttpServerResponse.HttpServ
   return json(describeMaps(settings.maps, settings.name))
 }
 
+function limitedPlaces(found: MapsPlacesResponse, limit: number): MapsPlacesResponse {
+  return found.places.length <= limit ? found : { ...found, places: found.places.slice(0, limit) }
+}
+
 effect function geocode(context: RouteContext) {
   const entered = try enter(context, "Geocode")
   const body = try jsonBody(context, TextSearchRequest)
-  return respondWith(try metered(context, entered, { op: "Geocode", request: body, preferPlace: false, mode: "Drive", run: asJson(entered.provider.geocode(body)) }))
+  const run = Effect.map(entered.provider.geocode(body), (reply): MapsReply<MapsPlacesResponse> => reply.kind === "answered" ? { ...reply, value: limitedPlaces(reply.value, body.limit ?? searchLimitDefault) } : reply)
+  return respondWith(try metered(context, entered, { op: "Geocode", request: body, preferPlace: false, mode: "Drive", run: asJson(run) }))
 }
 
 effect function reverse(context: RouteContext) {
@@ -343,7 +348,9 @@ function rankedSearch(provider: MapsProvider, body: PlacesSearchRequest, rank: S
   const limit = body.limit ?? searchLimitDefault
   const near = body.near
   const asked = { query: body.query, limit: searchPageSize(rank, limit) }
-  if (rank === "RankByRelevance" || near === undefined) return provider.search({ ...asked, rank: "RankByRelevance", ...(near === undefined ? {} : { near }) })
+  if (rank === "RankByRelevance" || near === undefined) {
+    return Effect.map(provider.search({ ...asked, rank: "RankByRelevance", ...(near === undefined ? {} : { near }) }), (reply): MapsReply<MapsPlacesResponse> => reply.kind === "answered" ? { ...reply, value: limitedPlaces(reply.value, limit) } : reply)
+  }
   return Effect.map(provider.search({ ...asked, rank, near }), (reply): MapsReply<MapsPlacesResponse> => reply.kind === "answered" ? { ...reply, value: nearestFirst(reply.value, near, limit) } : reply)
 }
 
