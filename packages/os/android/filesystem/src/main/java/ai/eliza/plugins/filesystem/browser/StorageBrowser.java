@@ -65,8 +65,9 @@ public final class StorageBrowser {
  static boolean isLink(File file){return Files.isSymbolicLink(file.toPath());}
  static boolean exists(File file){return Files.exists(file.toPath(),LinkOption.NOFOLLOW_LINKS);}
  static boolean isDirectory(File file){return Files.isDirectory(file.toPath(),LinkOption.NOFOLLOW_LINKS);}
+ private static boolean isSpace(char c){return Character.isWhitespace(c)||Character.isSpaceChar(c);}
  static String validName(String value){
-  if(value==null)throw new IllegalArgumentException("Invalid name");String name=value.trim();
+  if(value==null||value.isEmpty()||isSpace(value.charAt(0))||isSpace(value.charAt(value.length()-1)))throw new IllegalArgumentException("Invalid name");String name=value.trim();
   if(name.isEmpty()||!name.equals(value)||name.length()>255||name.equals(".")||name.equals("..")||name.indexOf('/')>=0||name.indexOf('\\')>=0||name.chars().anyMatch(c->c<0x20||c==0x7f))throw new IllegalArgumentException("Invalid name");
   return name;
  }
