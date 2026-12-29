@@ -733,9 +733,11 @@ public final class CloudDeviceAccount {
   return true;
  }
 
- /** The token an acknowledged credential replaces, or null when it replaces none. An explicit JSON null is no token, not a token named "null" (Android org.json would read it as that word, sending promotion down the replace-match branch to fail and owe a revocation). */
+ /** The token an acknowledged credential replaces, or null when it replaces none. An explicit JSON null is no token, not a token named "null" (Android org.json would read it as that word, sending promotion down the replace-match branch to fail and owe a revocation); a blank or non-string value names no token either. */
  static String replaces(JSONObject acknowledged) {
-  return acknowledged.isNull("replaces") ? null : acknowledged.optString("replaces", null);
+  Object value = acknowledged.opt("replaces");
+  if (!(value instanceof String) || ((String) value).trim().isEmpty()) return null;
+  return (String) value;
  }
 
  private boolean promote(JSONObject acknowledged) throws Exception {
