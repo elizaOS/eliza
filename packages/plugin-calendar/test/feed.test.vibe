@@ -669,7 +669,20 @@ it.effect(`Keep managed feed permits balanced across concurrent grants and drain
     const reading = fork feed.read(work, window)
     while (feedCallsFor(grant) === beforeCalls) try Effect.yieldNow
     const purging = fork feed.purge({ ...scope, confirmAction: true })
+    for (let i = 0; i < 4; i++) try Effect.yieldNow
+
+    // Interrupting reads queued on the purging grant's fence must release their service permits so other grants proceed.
+    const queued = [
+      fork feed.read(sourceOf(grant, "cal2"), window),
+      fork feed.read(sourceOf(grant, "cal3"), window),
+      fork feed.read(sourceOf(grant, "cal4"), window),
+    ]
+    for (let i = 0; i < 4; i++) try Effect.yieldNow
+    const unblocked = fork feed.read(sourceOf(otherGrant, "work"), window)
     try Effect.yieldNow
+    for (const fiber of queued) try Fiber.interrupt(fiber)
+    assert.equal((try join unblocked).events.length, 1)
+
     try Deferred.succeed(gate, undefined)
     assert.equal((try join reading).events.length, 1)
     const secondPurge = try join purging
