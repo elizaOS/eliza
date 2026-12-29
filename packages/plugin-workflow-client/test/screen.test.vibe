@@ -754,6 +754,10 @@ it.effect(`A schedule with an impossible clock field is shown as written, not as
     ["99 9 * * *", "30 9 * * 8", "30 9 * * 1 extra"].map((expression) => nextClock(expression, "UTC", now)),
     [undefined, undefined, undefined],
   ))
+  try Effect.try(() => assert.deepStrictEqual(
+    nextClock("30 2 * * *", "America/New_York", Date.parse("2026-03-07T12:00:00Z")),
+    Date.parse("2026-03-09T06:30:00Z"),
+  ))
 })
 
 it.effect(`Choose when a workflow runs, adopt a generated draft on its baseline, close the prompt, and keep the builder to its owner across a restart (spec/workflow/screen/builder.md, "Story: Choose when a workflow runs"; spec/workflow/screen/builder.md, "Story: Use a draft the agent wrote"; spec/workflow/screen/builder.md, "Story: Keep the builder to its owner and through a restart"; spec/workflow/screen/generate.md, "Story: Close the prompt")`, effect () => {
