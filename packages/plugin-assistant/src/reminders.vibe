@@ -36,6 +36,10 @@ type DueTrigger =
   | { readonly kind: "unreadable" }
   | { readonly kind: "uneven" }
 
+export function boundedReminderAskedAt(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 function dueTrigger(due: ReminderDue, now: number, zone: string): DueTrigger {
   const once = (at: number | undefined): DueTrigger => at === undefined ? { kind: "unreadable" } : { kind: "once", at }
   switch (due.kind) {
@@ -239,7 +243,7 @@ export effect function createReminder(request: ReminderRequest) {
     const alert = alertWhenUnstated(recoveredChoice(checked.plannedAlert, checked.extractedAlert))
     const statedDestination = recoveredChoice(checked.plannedDestination, checked.extractedDestination)
     const due = plan.due
-    const when = dueTrigger(due, request.askedAt ?? now, zone)
+    const when = dueTrigger(due, boundedReminderAskedAt(request.askedAt, now), zone)
     if (when.kind === "unreadable" || when.kind === "uneven" || (when.kind === "once" && when.at <= now)) {
       if (request.roomId !== undefined) {
         try writeRecord(keptKey(request.roomId), {
@@ -530,7 +534,7 @@ export effect function moveReminder(move: MoveRequest, request: OwnerRequest) {
   let change: { readonly trigger: TaskTrigger; readonly told: string }
   if (stated(move.due)) {
     const due = decodeDue(move.due)
-    const when = Option.isNone(due) ? { kind: "unreadable" } as const : dueTrigger(due.value, request.askedAt ?? now, zone)
+    const when = Option.isNone(due) ? { kind: "unreadable" } as const : dueTrigger(due.value, boundedReminderAskedAt(request.askedAt, now), zone)
     if (!waiting) return refuse("REMINDER_ALREADY_FIRED", `"${title}" already went off, so nothing changed. Snooze it to hear it again later.`)
     if (when.kind === "unreadable") return refuse("REMINDER_TIME_INVALID", `I couldn't read that time, so nothing changed on "${title}". When should it go off?`)
     if (when.kind === "uneven") return refuse("REMINDER_INTERVAL_UNSUPPORTED", `${unevenInterval} Nothing changed on "${title}".`)
@@ -539,7 +543,7 @@ export effect function moveReminder(move: MoveRequest, request: OwnerRequest) {
       : { trigger: when.trigger, told: repeatWords(when.repeat) }
   } else {
     const delayMs = moveDelayMs(move.delaySeconds, move.delayMinutes)
-    const askedAt = request.askedAt ?? now
+    const askedAt = boundedReminderAskedAt(request.askedAt, now)
     if (!moveAdmitted(waiting, delayMs, askedAt, now)) {
       return !waiting ? refuse("REMINDER_ALREADY_FIRED", `"${title}" already went off, so nothing changed. Snooze it to hear it again later.`)
         : delayMs <= 0 || delayMs > maxMoveDelayMs ? refuse("REMINDER_DELAY_INVALID", `Nothing changed on "${title}". How many minutes from now should it go off?`)
