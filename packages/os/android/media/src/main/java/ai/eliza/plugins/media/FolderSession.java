@@ -241,7 +241,7 @@ public final class FolderSession<U> {
    * path separator or control character. Throws IllegalArgumentException otherwise.
    */
   public static String childName(String raw) {
-    String name = raw == null ? "" : raw.trim();
+    String name = raw == null ? "" : trim(raw);
     if (name.isEmpty()
         || name.length() > 255
         || name.equals(".")
@@ -251,5 +251,16 @@ public final class FolderSession<U> {
         || name.chars().anyMatch(Character::isISOControl))
       throw new IllegalArgumentException("Invalid name");
     return name;
+  }
+
+  private static String trim(String value) {
+    int start = 0, end = value.length();
+    while (start < end && isSpace(value.charAt(start))) start++;
+    while (end > start && isSpace(value.charAt(end - 1))) end--;
+    return value.substring(start, end);
+  }
+
+  private static boolean isSpace(char c) {
+    return Character.isWhitespace(c) || Character.isSpaceChar(c);
   }
 }

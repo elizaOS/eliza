@@ -168,6 +168,9 @@ public final class FolderSessionTest {
     check(!added.get(at).equals(FolderSession.cursorLast(page)), "an insertion is a conflict");
 
     check(FolderSession.childName("  Reports  ").equals("Reports"), "trimmed");
+    check(FolderSession.childName("\u202FReports\u00A0").equals("Reports"), "unicode-padded name trimmed");
+    rejects(() -> FolderSession.childName("\u00A0\u2009"), "unicode-space-only name");
+    rejects(() -> FolderSession.childName("\u00A0.\u2009"), "unicode-padded dot name");
     for (String bad :
         new String[] {"", " ", ".", "..", "a/b", "Q3/Q4 receipts", "a\\b", "a\nb", "x".repeat(256)})
       rejects(() -> FolderSession.childName(bad), "name " + bad.length());
