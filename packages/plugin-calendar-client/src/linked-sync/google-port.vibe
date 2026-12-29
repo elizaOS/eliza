@@ -46,29 +46,33 @@ const refuse = (message: string) => new CalendarSyncRefused({ message })
 const query = (values: Record<string, string>) => new URLSearchParams(values).toString()
 
 export effect function calendarSyncHttp(input: CalendarSyncRequest): CalendarSyncHttp!CalendarSyncRefused {
-  const selection = { ...input.selection }
-  if (!grantPattern.test(selection.grantId) || !text(selection.calendarId, 1024)
+  if (!grantPattern.test(input.selection.grantId) || !text(input.selection.calendarId, 1024)
     || (input.kind !== "capabilities" && !text(input.selection.accountId))) throw refuse("Review the selected Google account and calendar.")
+  const target = { grantId: input.selection.grantId, calendarId: input.selection.calendarId }
+  if (input.kind === "capabilities") {
+    return { path: `${syncPath}capabilities?${query(target)}`, method: "GET" }
+  }
+  const selection = { ...target, accountId: input.selection.accountId }
   switch (input.kind) {
-    case "capabilities":
-      return { path: `${syncPath}capabilities?${query(selection)}`, method: "GET" }
     case "get": {
-      const reference: Record<string, string> = { ...input.reference }
-      if (Object.keys(reference).length !== 1 || !Object.values(reference).every((value) => text(value))) {
+      const entries = Object.entries(input.reference)
+      if (entries.length !== 1) throw refuse("An exact Calendar event reference is required.")
+      const [key, value] = entries[0]
+      if ((key !== "eventId" || !text(value, 1024)) && (key !== "idempotencyKey" || !text(value))) {
         throw refuse("An exact Calendar event reference is required.")
       }
-      return { path: `${syncPath}event?${query({ ...input.selection, ...reference })}`, method: "GET" }
+      return { path: `${syncPath}event?${query({ ...selection, [key]: value })}`, method: "GET" }
     }
     case "create":
       if (!text(input.idempotencyKey)) throw refuse("A stable Calendar operation key is required.")
-      return { path: `${syncPath}event`, method: "POST", body: { ...input.selection, idempotencyKey: input.idempotencyKey, event: structuredClone(input.event) } }
+      return { path: `${syncPath}event`, method: "POST", body: { ...selection, idempotencyKey: input.idempotencyKey, event: structuredClone(input.event) } }
     case "update":
     case "delete": {
       if (!text(input.eventId, 1024) || !text(input.expectedEtag, 1024) || input.expectedEtag === "*") throw refuse("An exact Google event revision is required.")
       if (input.kind === "update") {
-        return { path: `${syncPath}event`, method: "PATCH", body: { ...input.selection, eventId: input.eventId, expectedEtag: input.expectedEtag, event: structuredClone(input.event) } }
+        return { path: `${syncPath}event`, method: "PATCH", body: { ...selection, eventId: input.eventId, expectedEtag: input.expectedEtag, event: structuredClone(input.event) } }
       }
-      return { path: `${syncPath}event?${query({ ...input.selection, eventId: input.eventId, expectedEtag: input.expectedEtag })}`, method: "DELETE" }
+      return { path: `${syncPath}event?${query({ ...selection, eventId: input.eventId, expectedEtag: input.expectedEtag })}`, method: "DELETE" }
     }
   }
 }
