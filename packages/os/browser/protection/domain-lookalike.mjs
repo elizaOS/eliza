@@ -45,30 +45,33 @@ const skeleton = (value) =>
     .replace(/[\s\S]/gu, (c) => confusables[c] ?? c);
 function oneEdit(a, b) {
   if (a === b) return false;
-  if (a.length === b.length) {
-    const changed = [...a]
-      .map((c, i) => (c === b[i] ? -1 : i))
+  const left = [...a],
+    right = [...b];
+  if (left.length === right.length) {
+    const changed = left
+      .map((c, i) => (c === right[i] ? -1 : i))
       .filter((i) => i >= 0);
     if (changed.length === 2) {
       const [i, j] = changed;
-      if (j === i + 1 && a[i] === b[j] && a[j] === b[i]) return true;
+      if (j === i + 1 && left[i] === right[j] && left[j] === right[i])
+        return true;
     }
   }
-  if (Math.abs(a.length - b.length) > 1) return false;
+  if (Math.abs(left.length - right.length) > 1) return false;
   let i = 0,
     j = 0,
     n = 0;
-  while (i < a.length && j < b.length) {
-    if (a[i] === b[j]) {
+  while (i < left.length && j < right.length) {
+    if (left[i] === right[j]) {
       i++;
       j++;
       continue;
     }
     if (++n > 1) return false;
-    if (a.length <= b.length) j++;
-    if (a.length >= b.length) i++;
+    if (left.length <= right.length) j++;
+    if (left.length >= right.length) i++;
   }
-  return n + (a.length - i) + (b.length - j) === 1;
+  return n + (left.length - i) + (right.length - j) === 1;
 }
 /** Local suspicion signal, not a safety verdict. Reference roots are host policy.
  * @param {string} address

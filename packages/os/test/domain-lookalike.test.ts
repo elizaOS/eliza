@@ -21,6 +21,15 @@ describe('domain-lookalike detection (spec/os/browser/protection.md, "Story: Blo
     });
   });
 
+  it("flags a one-character substitution spelled with an astral-plane letter like a BMP one", () => {
+    expect(detectDomainLookalike("https://paypa\u{10428}.com/", ["paypal.com"])).toEqual({
+      status: "lookalike",
+      suggested: "https://paypal.com/",
+      reason: "similar-domain",
+    });
+    expect(detectDomainLookalike("https://paypa\u{10428}\u{10428}.com/", ["paypal.com"])).toBeNull();
+  });
+
   it("returns null instead of throwing TypeError for malformed or empty addresses", () => {
     expect(detectDomainLookalike("not-a-valid-url", ["paypal.com"])).toBeNull();
     expect(detectDomainLookalike("", ["paypal.com"])).toBeNull();
