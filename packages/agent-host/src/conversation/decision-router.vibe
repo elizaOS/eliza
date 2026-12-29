@@ -1,7 +1,7 @@
 // spec/agent/conversation/planning.md, "Only a private device turn of the launch owner may use coding tools"
 // spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"
 import {
-  ModelType,
+  ModelType, truncateWellFormed,
   type Action, type ActionResult, type AgentRuntime, type DecisionAnswer, type DecisionParams, type DecisionQuestion,
   type IAgentRuntime, type Memory, type RoleGateRole,
 } from "@elizaos/core"
@@ -399,7 +399,7 @@ function compactParameters(parameters: Record<string, unknown>): Record<string, 
       compactProps[key] = {
         ...(field.type === undefined ? {} : { type: field.type }),
         ...(field.enum === undefined ? {} : { enum: field.enum }),
-        ...(typeof field.description === "string" ? { description: field.description.slice(0, 120) } : {}),
+        ...(typeof field.description === "string" ? { description: truncateWellFormed(field.description, 120) } : {}),
       }
     } else {
       compactProps[key] = value
@@ -424,7 +424,7 @@ export function formatDecisionPreamble(decision: Omit<PreTurnDecisionResult, "pr
   if (decision.shortlistedActions.length > 0) {
     const compact = decision.shortlistedActions.map((item) => ({
       action: item.name,
-      description: item.description.slice(0, 160),
+      description: truncateWellFormed(item.description, 160),
       parameters: compactParameters(item.parameters),
     }))
     lines.push(`Shortlisted deferred actions for run_action (advisory; tool_search remains available): ${JSON.stringify(compact)}`)
@@ -433,7 +433,7 @@ export function formatDecisionPreamble(decision: Omit<PreTurnDecisionResult, "pr
     const compact = decision.shortlistedDeviceOps.map((item) => ({
       type: item.type,
       family: item.family,
-      guidance: item.guidance.slice(0, 140),
+      guidance: truncateWellFormed(item.guidance, 140),
     }))
     lines.push(`Shortlisted available device operations (advisory): ${JSON.stringify(compact)}`)
   }
@@ -441,13 +441,13 @@ export function formatDecisionPreamble(decision: Omit<PreTurnDecisionResult, "pr
     const compact = decision.shortlistedGuides.map((item) => ({
       id: item.id,
       title: item.title,
-      content: item.content.slice(0, 420),
+      content: truncateWellFormed(item.content, 420),
     }))
     lines.push(`Relevant Alpha App Guide (advisory): ${JSON.stringify(compact)}`)
   }
   if (lines.length === 0) return undefined
   const body = `Advisory pre-turn routing shortlist:\n${lines.join("\n")}`
-  return body.length > MAX_PREAMBLE_CHARS ? `${body.slice(0, MAX_PREAMBLE_CHARS - 3)}...` : body
+  return body.length > MAX_PREAMBLE_CHARS ? `${truncateWellFormed(body, MAX_PREAMBLE_CHARS - 3)}...` : body
 }
 
 function emptyDecision(latencyMs: number, timedOut: boolean): PreTurnDecisionResult {
