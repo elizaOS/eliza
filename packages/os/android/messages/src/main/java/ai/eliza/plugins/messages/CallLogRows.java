@@ -32,18 +32,26 @@ public final class CallLogRows {
  /** Digits with an optional leading +, or "" for a withheld, unknown, MMI or otherwise undialable entry. */
  public static String number(String raw) {
   if (raw == null) return "";
-  String trimmed = raw.trim();
+  // Numbers are also grouped with non-breaking, narrow non-breaking and thin spaces, which
+  // trim() leaves behind; strip those at the ends as well as the ASCII whitespace trim() took.
+  int start = 0, end = raw.length();
+  while (start < end && (raw.charAt(start) <= ' ' || isGroupSpace(raw.charAt(start)))) start++;
+  while (end > start && (raw.charAt(end - 1) <= ' ' || isGroupSpace(raw.charAt(end - 1)))) end--;
+  String trimmed = raw.substring(start, end);
   StringBuilder digits = new StringBuilder(trimmed.length());
   for (int i = 0; i < trimmed.length(); i++) {
    char c = trimmed.charAt(i);
    if (c >= '0' && c <= '9') digits.append(c);
    else if (c == '+' && i == 0) digits.append(c);
-   else if (c == ' ' || c == '-' || c == '(' || c == ')' || c == '.') continue;
+   else if (c == ' ' || c == '-' || c == '(' || c == ')' || c == '.' || isGroupSpace(c)) continue;
    else return "";
   }
   String value = digits.toString();
   return DIALABLE.matcher(value).matches() ? value : "";
  }
+
+ /** The spaces phone numbers are grouped with besides the plain space. */
+ private static boolean isGroupSpace(char c) { return c == '\u00A0' || c == '\u202F' || c == '\u2009'; }
 
  /** A clamped page size: 1..{@link #MAX_CALLS}, or -1 when the request is outside it. */
  public static int limit(Integer requested) {
