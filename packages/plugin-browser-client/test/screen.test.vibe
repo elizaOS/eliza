@@ -9,7 +9,7 @@ import {
 import {
   BrowserLibrary, BrowserPage, BrowserPages, BrowserReader, BrowserReadingHost, BrowserScreenHost, BrowserShare, BrowserSite, BrowserTabHost, BrowserTabs, BrowserWebStore, LibraryRows, PageReading, Reviewing,
   WebBrowsingStoreFailed, approve, browserScreenRunning, browserTabId, clearSiteShown, confirmExternal, confirmQuestion, decline, deviceTabHost, markPage,
-  offerNativeHandoff, offerShare, openAgentPage, openApproved, openFindFromMenu, pageInFront, pageOf, readingLabelOf, reviewPage, setMark, siteShown, submitTyped, tellPage, toggleDesktopSite,
+  offerNativeHandoff, offerShare, openAgentPage, openApproved, openExternalUrl, openFindFromMenu, pageInFront, pageOf, readingLabelOf, reviewPage, setMark, siteShown, submitTyped, tellPage, toggleDesktopSite,
   truncateCodePoints, webTabHost, type PagePlace, type PageStage, type ViewIntentDetail,
 } from "../src/screen/index.vibe"
 
@@ -1164,3 +1164,28 @@ it.effect(`Drive client-side browser screen kinds, page load/private/reading hel
     ],
   )
 })
+
+it.live(`openExternalUrl succeeds on an uncovered blank normal tab and never hijacks a blank private tab (spec/browser/screen/index.md, "A new tab, normal or private, opens on top while fewer than eight are open"; spec/browser/screen/index.md, "One layer at a time covers the page, and Back uncovers it")`, effect () => {
+  const device = deviceOf()
+  provide Layer.provideMerge(running(device), KeyValueStore.layerMemory) {
+    const initial = try until((s) => s.hydrated)
+    try checked(initial.layer, "Uncovered")
+    const openedOnBlank = try openExternalUrl({ url: "https://blank-reuse.example/" })
+    try checked(openedOnBlank, true)
+    try eventually(() => navigated(device).includes("https://blank-reuse.example/"))
+
+    const tabs = try BrowserTabs.Machine
+    try Effect.orDie(tabs.send({ type: "openTab", kind: "Private" }))
+    try Effect.orDie(tabs.send({ type: "uncover" }))
+    const privateBlank = (try tabs.get()).selected
+    try checked((try tabs.get()).privates.includes(privateBlank), true)
+
+    const openedOutsidePrivate = try openExternalUrl({ url: "https://normal-only.example/" })
+    try checked(openedOutsidePrivate, true)
+    const after = try tabs.get()
+    try checked(after.selected !== privateBlank, true)
+    try checked(after.privates.includes(after.selected), false)
+    try checked(after.layer, "Uncovered")
+    try eventually(() => navigated(device).includes("https://normal-only.example/"))
+  }
+}, 30_000)

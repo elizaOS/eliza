@@ -681,7 +681,7 @@ export effect function openExternalUrl(detail: ViewIntentDetail): boolean!!(Tabs
   const before = try tabs.get()
   const currentPage = try pageOf(before.selected)
   let targetTab = before.selected
-  if (currentPage.phase !== "Blank" || !Page.canSubmit(currentPage, facts)) {
+  if (before.privates.includes(before.selected) || currentPage.phase !== "Blank" || !Page.canSubmit(currentPage, facts)) {
     if (!Tabs.canOpenTab(before, "Normal") || !(try tellTabs({ type: "openTab", kind: "Normal" }))) return false
     targetTab = before.issued + 1
     if ((try tabs.get()).selected !== targetTab) return false
@@ -689,7 +689,7 @@ export effect function openExternalUrl(detail: ViewIntentDetail): boolean!!(Tabs
   }
   try (try BrowserPages).aim(targetTab, facts.href)
   if (!(try tellPage(targetTab, { type: "submit", facts }))) return false
-  return try tellTabs({ type: "uncover" })
+  return Tabs.canUncover(try tabs.get()) ? try tellTabs({ type: "uncover" }) : true
 }
 
 effect function viewIntents(): void!!(Tabs.Machine | BrowserPages | BrowserScreenHost | BrowserTabHost) {
