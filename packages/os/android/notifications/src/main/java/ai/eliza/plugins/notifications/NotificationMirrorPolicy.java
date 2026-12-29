@@ -114,7 +114,38 @@ public final class NotificationMirrorPolicy {
       return text;
     if (max < 1)
       return "";
-    // Do not split a surrogate pair at the bound.
-    return text.substring(0, Character.isHighSurrogate(text.charAt(max - 1)) ? max - 1 : max);
+    // Do not split a surrogate pair, a combining sequence, a ZWJ sequence or a
+    // regional-indicator pair at the bound: drop the whole trailing cluster.
+    int end = Character.isHighSurrogate(text.charAt(max - 1)) ? max - 1 : max;
+    while (end > 0) {
+      if (text.charAt(end - 1) == '\u200D') {
+        end--;
+        continue;
+      }
+      if (end < text.length()) {
+        int type = Character.getType(text.charAt(end));
+        if (type == Character.NON_SPACING_MARK || type == Character.COMBINING_SPACING_MARK
+            || type == Character.ENCLOSING_MARK) {
+          end--;
+          continue;
+        }
+      }
+      if (end >= 2 && isRegionalIndicator(text.codePointBefore(end))) {
+        int indicators = 0, at = end;
+        while (at >= 2 && isRegionalIndicator(text.codePointBefore(at))) {
+          indicators++;
+          at -= 2;
+        }
+        if (indicators % 2 == 1) {
+          end -= 2;
+          continue;
+        }
+      }
+      break;
+    }
+    return text.substring(0, end);
+  }
+  private static boolean isRegionalIndicator(int codePoint) {
+    return codePoint >= 0x1F1E6 && codePoint <= 0x1F1FF;
   }
 }
