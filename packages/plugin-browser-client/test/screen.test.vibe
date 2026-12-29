@@ -8,7 +8,7 @@ import {
 } from "../src/index.vibe"
 import {
   BrowserLibrary, BrowserPage, BrowserPages, BrowserReader, BrowserReadingHost, BrowserScreenHost, BrowserShare, BrowserSite, BrowserTabHost, BrowserTabs, BrowserWebStore, LibraryRows, PageReading, Reviewing,
-  WebBrowsingStoreFailed, approve, browserScreenRunning, browserTabId, clearSiteShown, confirmExternal, confirmQuestion, decline, deviceTabHost, markPage,
+  WebBrowsingStoreFailed, approve, browserScreenRunning, browserTabId, cancelReading, clearSiteShown, confirmExternal, confirmQuestion, decline, deviceTabHost, markPage,
   offerNativeHandoff, offerShare, openAgentPage, openApproved, openFindFromMenu, pageInFront, pageOf, readingLabelOf, reviewPage, setMark, siteShown, submitTyped, tellPage, toggleDesktopSite,
   truncateCodePoints, webTabHost, type PagePlace, type PageStage, type ViewIntentDetail,
 } from "../src/screen/index.vibe"
@@ -1181,5 +1181,72 @@ it.live(`Clear Blocked Ask reading state when navigating away from a sensitive p
     const reset = try reached(reader.changes, (state) => state.phase === "Idle")
     try checked(reset.phase, "Idle")
     try checked((try PageReading).review.held, undefined)
+
+    // Blocked OnPhone on a sensitive page also clears on navigation so the next page can start a fresh Ask.
+    try shown(first, "https://bank.example/login")
+    try covered("Menu")
+    try reviewPage(first, "OnPhone")
+    const blockedOnPhone = try reached(reader.changes, (state) => state.phase === "Blocked")
+    try checked([blockedOnPhone.phase, blockedOnPhone.purpose], ["Blocked", "OnPhone"])
+
+    device.questions = [{ text: "Fresh words" }]
+    try shown(first, "https://example.com/")
+    try reached(reader.changes, (state) => state.phase === "Idle")
+    try covered("Menu")
+    try reviewPage(first, "Ask")
+    const nextAsk = try reached(reader.changes, (state) => state.phase === "Reviewing")
+    try checked([nextAsk.phase, nextAsk.purpose], ["Reviewing", "Ask"])
+  }
+}, 30_000)
+
+it.live(`Retain held review when cancelReading fails and preserve a replacement review installed during cancel (spec/browser/screen/reading.md, "Cancel, Back, the app going to the background and the page loading something else all end the reading, and sending nothing")`, effect () => {
+  const device = deviceOf()
+  device.questions = [{ text: "Page words" }, { text: "Second page words" }]
+  provide Layer.provideMerge(running(device), KeyValueStore.layerMemory) {
+    const first = (try until((s) => s.hydrated)).selected
+    try shown(first, "example.com")
+    try eventually(() => presented(device)?.id === browserTabId(first))
+    try covered("Menu")
+    try reviewPage(first, "Ask")
+    try until((s) => s.layer === "ReadingReview")
+    const reader = try BrowserReader.Machine
+    try reached(reader.changes, (state) => state.phase === "Reviewing")
+    const holder = (try PageReading).review
+    const held = holder.held
+    try checked(held?.purpose, "Ask")
+
+    const failingReader: BrowserReader.Machine.Shape = {
+      changes: reader.changes,
+      get: () => reader.get(),
+      send<E extends BrowserReader.Event>(event: E, isCurrent?: (state: BrowserReader.Reader) => boolean) {
+        return reader.send(event, event.type === "cancel" ? () => false : isCurrent)
+      },
+      receive: (input) => reader.receive(input),
+    }
+    const failed = try Effect.provideService(cancelReading(), BrowserReader.Machine, failingReader)
+    try checked([failed, (try reader.get()).phase, holder.held === held], [false, "Reviewing", true])
+
+    const retried = try cancelReading()
+    try checked([retried, (try reader.get()).phase, holder.held], [true, "Idle", undefined])
+
+    try covered("Menu")
+    try reviewPage(first, "Ask")
+    try until((s) => s.layer === "ReadingReview")
+    try reached(reader.changes, (state) => state.phase === "Reviewing")
+    const secondHeld = holder.held
+    try checked(secondHeld !== undefined, true)
+    if (secondHeld === undefined) return
+    const replacement = { ...secondHeld }
+    const replacingReader: BrowserReader.Machine.Shape = {
+      changes: reader.changes,
+      get: () => reader.get(),
+      send<E extends BrowserReader.Event>(event: E, isCurrent?: (state: BrowserReader.Reader) => boolean) {
+        if (event.type === "cancel") holder.held = replacement
+        return reader.send(event, isCurrent)
+      },
+      receive: (input) => reader.receive(input),
+    }
+    const replaced = try Effect.provideService(cancelReading(), BrowserReader.Machine, replacingReader)
+    try checked([replaced, (try reader.get()).phase, holder.held === replacement], [true, "Idle", true])
   }
 }, 30_000)
