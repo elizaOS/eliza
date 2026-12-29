@@ -78,10 +78,17 @@ public final class ContactNames {
   return result;
  }
 
- private static String displayName(String value) {
+ static String displayName(String value) {
   if (value == null) return null;
-  String trimmed = value.trim();
+  int start = 0, end = value.length();
+  while (start < end && isSpace(value.charAt(start))) start++;
+  while (end > start && isSpace(value.charAt(end - 1))) end--;
+  String trimmed = value.substring(start, end);
   return trimmed.isEmpty() || trimmed.length() > MAX_NAME ? null : trimmed;
+ }
+
+ private static boolean isSpace(char c) {
+  return Character.isWhitespace(c) || Character.isSpaceChar(c);
  }
 
  /** The Contacts thumbnail as a {@code data:image/jpeg;base64,} URI of at most {@link #MAX_PHOTO_BYTES}, or null. */
