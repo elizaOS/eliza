@@ -200,7 +200,7 @@ export function resolveDiscordAccount(
     actions: { ...(multi.actions ?? {}), ...(perAccount?.actions ?? {}) },
   }
   const tokenRes = resolveDiscordToken(runtime, normalizedId)
-  const enabled = mergedConfig.enabled !== false && (tokenRes.token.length > 0 || tokenRes.secretToken !== undefined)
+  const enabled = parseBoolSetting(mergedConfig.enabled, true) && (tokenRes.token.length > 0 || tokenRes.secretToken !== undefined)
   return {
     accountId: normalizedId,
     enabled,
@@ -253,22 +253,24 @@ export function getDiscordSettings(
     ...(allowedChannelIds ? { allowedChannelIds } : {}),
     ...(listenChannelIds ? { listenChannelIds } : {}),
     ...(guildIds ? { guildIds } : {}),
-    shouldIgnoreBotMessages: multi.shouldIgnoreBotMessages ?? parseBoolSetting(
-      runtime.getSetting("DISCORD_SHOULD_IGNORE_BOT_MESSAGES"),
-      true,
-    ),
-    shouldIgnoreDirectMessages: multi.shouldIgnoreDirectMessages ?? parseBoolSetting(
-      runtime.getSetting("DISCORD_SHOULD_IGNORE_DIRECT_MESSAGES"),
-      false,
-    ),
-    shouldRespondOnlyToMentions: multi.shouldRespondOnlyToMentions ?? parseBoolSetting(
-      runtime.getSetting("DISCORD_SHOULD_RESPOND_ONLY_TO_MENTIONS") ?? runtime.getSetting("DISCORD_REQUIRE_MENTION"),
-      true,
-    ),
+    shouldIgnoreBotMessages: multi.shouldIgnoreBotMessages === undefined
+      ? parseBoolSetting(runtime.getSetting("DISCORD_SHOULD_IGNORE_BOT_MESSAGES"), true)
+      : parseBoolSetting(multi.shouldIgnoreBotMessages, true),
+    shouldIgnoreDirectMessages: multi.shouldIgnoreDirectMessages === undefined
+      ? parseBoolSetting(runtime.getSetting("DISCORD_SHOULD_IGNORE_DIRECT_MESSAGES"), false)
+      : parseBoolSetting(multi.shouldIgnoreDirectMessages, false),
+    shouldRespondOnlyToMentions: multi.shouldRespondOnlyToMentions === undefined
+      ? parseBoolSetting(
+          runtime.getSetting("DISCORD_SHOULD_RESPOND_ONLY_TO_MENTIONS") ?? runtime.getSetting("DISCORD_REQUIRE_MENTION"),
+          true,
+        )
+      : parseBoolSetting(multi.shouldRespondOnlyToMentions, true),
     dmPolicy: resolveDiscordDmPolicy(multi.dm?.policy ?? runtime.getSetting("DISCORD_DM_POLICY")),
     groupPolicy: resolveDiscordGroupPolicy(multi.groupPolicy ?? runtime.getSetting("DISCORD_GROUP_POLICY")),
     dmAllowFrom: dmAllowRaw,
-    allowAutoThreads: multi.allowAutoThreads ?? parseBoolSetting(runtime.getSetting("DISCORD_ALLOW_AUTO_THREADS"), false),
+    allowAutoThreads: multi.allowAutoThreads === undefined
+      ? parseBoolSetting(runtime.getSetting("DISCORD_ALLOW_AUTO_THREADS"), false)
+      : parseBoolSetting(multi.allowAutoThreads, false),
     textChunkLimit: parseIntSetting(multi.textChunkLimit, DISCORD_DEFAULTS.TEXT_CHUNK_LIMIT, 200, 2000),
     maxLinesPerMessage: parseIntSetting(multi.maxLinesPerMessage, DISCORD_DEFAULTS.MAX_LINES_PER_MESSAGE, 5, 100),
     mediaMaxMb: parseIntSetting(multi.mediaMaxMb, DISCORD_DEFAULTS.MEDIA_MAX_MB, 1, 25),
