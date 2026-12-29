@@ -936,3 +936,182 @@ it.effect('Describe an alarm, review and hand it over to Clock, and record what 
     assert.equal(finalState.minute, 30)
   }
 })
+
+it.effect('Reconcile retained workflow runs and mutations by reading definition before submission or mutation receipt (spec/workflow/intents.md, "Reconciliation reads the definition before the retained submission receipt")', effect () => {
+  const calls: string[] = []
+  let currentVersion = versionId
+  let admittedRun: Record<string, unknown> | null = null
+  const submissionId = "11111111-1111-4111-8111-111111111111"
+  const metadataMutationId = "22222222-2222-4222-8222-222222222222"
+  const lifecycleMutationId = "33333333-3333-4333-8333-333333333333"
+  let advanceOnDetail = true
+
+  const hostLayer = Layer.succeed(WorkflowsScreenHost, {
+    owner: () => succeed("owner-a"),
+    verifiedOwner: () => succeed(""),
+    request: effect (path: string) => {
+      calls.push(path)
+      if (path === "/api/workflow/status") {
+        return {
+          engine: WORKFLOW_ENGINE, status: "ready", manualSubmissionProtocol: 1, approvalReceiptProtocol: 1,
+          metadataMutationProtocol: 1, lifecycleMutationProtocol: 1, typedAuthoringProtocol: 1, typedScheduleProtocol: 1,
+        }
+      }
+      if (path === `/api/workflow/workflows/${workflowId}`) {
+        const reply = { id: workflowId, name: "Morning brief", description: "Read my day", active: false, removed: false, versionId: currentVersion, steps: [] }
+        if (advanceOnDetail) {
+          advanceOnDetail = false
+          admittedRun = runOf("run-late-1", "finished")
+          currentVersion = "version-2"
+        }
+        return reply
+      }
+      if (path === `/api/workflow/workflows/${workflowId}/submissions/${submissionId}`) {
+        return { submissionId, execution: admittedRun }
+      }
+      if (path === `/api/workflow/workflows/${workflowId}/metadata-mutations/${metadataMutationId}`) {
+        return {
+          mutationId: metadataMutationId,
+          receipt: {
+            workflowId, previousVersionId: versionId, mutationId: metadataMutationId, versionId: "version-2",
+            name: "Renamed", description: "Read my day", active: false, appliedAt: startedAt,
+          },
+        }
+      }
+      if (path === `/api/workflow/workflows/${workflowId}/lifecycle-mutations/${lifecycleMutationId}`) {
+        return { mutationId: lifecycleMutationId, receipt: null }
+      }
+      throw workflowHttpError(404, { error: "not_found" })
+    },
+    call: () => Effect.fail(workflowHttpError(404, { error: "not_found" })),
+    keyPrefix: "device/workflows",
+    attemptKey: (id: number) => succeed(`attempt-${id}`),
+    refresh: () => Effect.void,
+    showing: () => succeed(true),
+    uncovered: () => succeed(true),
+    tappedRun: () => succeed(undefined),
+  })
+
+  const runsMachine = Layer.effect(WorkflowsRuns.Machine, effect {
+    const state = try Ref.make(WorkflowsRuns.initial)
+    return try WorkflowsRuns.machineOver(() => Ref.get(state), (next) => Ref.set(state, next))
+  })
+  const screenMachine = Layer.effect(WorkflowsScreen.Machine, effect {
+    const state = try Ref.make(WorkflowsScreen.initial)
+    return try WorkflowsScreen.machineOver(() => Ref.get(state), (next) => Ref.set(state, next))
+  })
+  const sheetMachine = Layer.effect(WorkflowsSheet.Machine, effect {
+    const state = try Ref.make(WorkflowsSheet.initial)
+    return try WorkflowsSheet.machineOver(() => Ref.get(state), (next) => Ref.set(state, next))
+  })
+  const listMachine = Layer.effect(WorkflowsList.Machine, effect {
+    const state = try Ref.make(WorkflowsList.initial)
+    return try WorkflowsList.machineOver(() => Ref.get(state), (next) => Ref.set(state, next))
+  })
+
+  provide Layer.mergeAll(
+    hostLayer, workflowRows, workflowDefinitions, workflowRunRefs,
+    runsMachine, screenMachine, sheetMachine, listMachine, KeyValueStore.layerMemory,
+  ) {
+    const rows = try WorkflowRows
+    const defs = try WorkflowDefinitions
+    const store = try KeyValueStore.KeyValueStore
+    const runs = try WorkflowsRuns.Machine
+    const screen = try WorkflowsScreen.Machine
+    const owner = try rows.owner("owner-a", "")
+    try defs.store(1, { id: workflowId, name: "Morning brief", description: "Read my day", active: false, removed: false, versionId, steps: [] })
+
+    // 1. Run reconciliation reads definition before submission receipt
+    try runs.send({ type: "ownerChanged", owner })
+    try runs.send({ type: "selectRuns", workflow: 1 })
+    try runs.send({ type: "reviewRun", version: 1, removed: false })
+    try runs.send({ type: "confirmRun", version: 1, removed: false })
+    try runs.send({ type: "sendRun" })
+    try runs.send({ type: "runUnanswered" })
+    const runCheckMoved = try runs.send({ type: "checkRun" })
+    const runFx = runCheckMoved.out[0]
+    assert.isDefined(runFx)
+    if (runFx === undefined) return
+    try store.set(`device/workflows/run/owner-a/${workflowId}`, JSON.stringify({ id: 1, submission: submissionId, workflow: workflowId, version: versionId }))
+
+    calls.length = 0
+    const runJobItem = runsJob(runFx)
+    assert.equal(runJobItem.kind, "answer")
+    if (runJobItem.kind !== "answer") return
+    const runEvent = try runJobItem.answered
+    const runDetailIdx = calls.indexOf(`/api/workflow/workflows/${workflowId}`)
+    const runReconcileIdx = calls.indexOf(`/api/workflow/workflows/${workflowId}/submissions/${submissionId}`)
+    assert.isAtLeast(runDetailIdx, 0)
+    assert.isAbove(runReconcileIdx, runDetailIdx)
+    assert.equal(runEvent.type, "runChecked")
+    if (runEvent.type === "runChecked") {
+      assert.isTrue(runEvent.ok)
+      assert.isTrue(runEvent.found)
+      assert.equal(runEvent.status, "Done")
+    }
+
+    // 2. Rename reconciliation reads definition before metadata receipt
+    try screen.send({ type: "ownerChanged", owner })
+    try screen.send({ type: "selectWorkflow", row: 1 })
+    const wfReadMoved = try screen.send({ type: "readWorkflow" })
+    const wfReadTicket = wfReadMoved.state.detail.ticket
+    try screen.send({ type: "workflowRead", ticket: wfReadTicket, ok: true, version: 1, name: 13, active: false, removed: false, scheduled: false })
+    try screen.send({ type: "editName", chars: 7 })
+    try screen.send({ type: "reviewChange", wanted: "Rename", unfinished: false, interrupted: false })
+    try screen.send({ type: "confirmChange", unfinished: false })
+    try screen.send({ type: "sendChange" })
+    try screen.send({ type: "changeUnanswered" })
+    const renameCheckMoved = try screen.send({ type: "checkChange" })
+    const renameFx = renameCheckMoved.out[0]
+    assert.isDefined(renameFx)
+    if (renameFx === undefined) return
+    try store.set(`device/workflows/change/owner-a/${workflowId}`, JSON.stringify({
+      id: 1, mutation: metadataMutationId, workflowId, version: versionId, change: "Rename",
+    }))
+
+    calls.length = 0
+    const renameJobItem = workflowJob(renameFx)
+    assert.equal(renameJobItem.kind, "answer")
+    if (renameJobItem.kind !== "answer") return
+    const renameEvent = try renameJobItem.answered
+    const renameDetailIdx = calls.indexOf(`/api/workflow/workflows/${workflowId}`)
+    const renameReconcileIdx = calls.indexOf(`/api/workflow/workflows/${workflowId}/metadata-mutations/${metadataMutationId}`)
+    assert.isAtLeast(renameDetailIdx, 0)
+    assert.isAbove(renameReconcileIdx, renameDetailIdx)
+    assert.equal(renameEvent.type, "changeChecked")
+    if (renameEvent.type === "changeChecked") {
+      assert.isTrue(renameEvent.ok)
+      assert.isTrue(renameEvent.found)
+    }
+
+    // 3. Lifecycle reconciliation reads definition before lifecycle receipt
+    try screen.send(renameEvent)
+    try screen.send({ type: "reviewChange", wanted: "Remove", unfinished: false, interrupted: false })
+    try screen.send({ type: "confirmChange", unfinished: false })
+    try screen.send({ type: "sendChange" })
+    try screen.send({ type: "changeUnanswered" })
+    const removeCheckMoved = try screen.send({ type: "checkChange" })
+    const removeFx = removeCheckMoved.out[0]
+    assert.isDefined(removeFx)
+    if (removeFx === undefined) return
+    const removeAttemptId = removeCheckMoved.state.change.attempt.id
+    try store.set(`device/workflows/change/owner-a/${workflowId}`, JSON.stringify({
+      id: removeAttemptId, mutation: lifecycleMutationId, workflowId, version: versionId, change: "Remove",
+    }))
+
+    calls.length = 0
+    const removeJobItem = workflowJob(removeFx)
+    assert.equal(removeJobItem.kind, "answer")
+    if (removeJobItem.kind !== "answer") return
+    const removeEvent = try removeJobItem.answered
+    const removeDetailIdx = calls.indexOf(`/api/workflow/workflows/${workflowId}`)
+    const removeReconcileIdx = calls.indexOf(`/api/workflow/workflows/${workflowId}/lifecycle-mutations/${lifecycleMutationId}`)
+    assert.isAtLeast(removeDetailIdx, 0)
+    assert.isAbove(removeReconcileIdx, removeDetailIdx)
+    assert.equal(removeEvent.type, "changeChecked")
+    if (removeEvent.type === "changeChecked") {
+      assert.isTrue(removeEvent.ok)
+      assert.isFalse(removeEvent.found)
+    }
+  }
+})
