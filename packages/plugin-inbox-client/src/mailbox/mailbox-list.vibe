@@ -339,26 +339,27 @@ export effect function savedMailboxName(owner: string, organization: string, cre
   return `inbox-mailbox:v1:${try sha256Hex(JSON.stringify([owner, organization, credential]))}`
 }
 
-effect function exchange(store: SavedMailboxStore, name: string, next: string | undefined, launchEpoch: number, currentEpoch: () => number): boolean!MailStoreFailed {
+effect function exchange(store: SavedMailboxStore, name: string, next: string | undefined, launchEpoch: number, currentEpoch: () => number): { readonly saved: boolean; readonly attempt: number }!MailStoreFailed {
   let attempt = 1
   for (;;) {
-    if (currentEpoch() !== launchEpoch) return false
+    if (currentEpoch() !== launchEpoch) return { saved: false, attempt }
     const expected = try store.read(name)
+    if (currentEpoch() !== launchEpoch) return { saved: false, attempt }
     const result = try store.compareExchange(name, expected, next)
-    if (result === "saved") return true
-    if (!casRetry(attempt, true, launchEpoch, currentEpoch())) return false
+    if (result === "saved") return { saved: true, attempt }
+    if (!casRetry(attempt, true, launchEpoch, currentEpoch())) return { saved: false, attempt }
     attempt += 1
   }
 }
 
 export effect function saveMailbox(store: SavedMailboxStore, name: string, saved: SavedMailbox, launchEpoch: number, currentEpoch: () => number): boolean!MailStoreFailed {
   if (saved.lists.length + saved.bodies.length > 24) return false
-  return try exchange(store, name, JSON.stringify(saved), launchEpoch, currentEpoch)
+  return (try exchange(store, name, JSON.stringify(saved), launchEpoch, currentEpoch)).saved
 }
 
 export effect function clearMailbox(store: SavedMailboxStore, name: string, launchEpoch: number, currentEpoch: () => number): boolean!MailStoreFailed {
-  const written = try exchange(store, name, undefined, launchEpoch, currentEpoch)
-  return clearProvesDeletion(written ? 1 : 0, written)
+  const outcome = try exchange(store, name, undefined, launchEpoch, currentEpoch)
+  return clearProvesDeletion(outcome.attempt, outcome.saved)
 }
 
 export interface InboxAttention {
