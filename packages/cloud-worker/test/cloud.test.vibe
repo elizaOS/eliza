@@ -3214,7 +3214,7 @@ describe("WP7 Maps (spec/cloud/services/maps.md)", () => {
     }
   }), 60_000)
 
-  it.live("Answer maps requests from the operator's own OpenStreetMap stack at no charge, with no tiles, nearby lookup or transit (spec/cloud/services/maps.md, \"Story: Answer a maps request once and pay for it once\")", () => scoped(effect {
+  it.live("Answer maps requests from the operator's own OpenStreetMap stack at no charge, with no tiles, nearby lookup or transit (spec/cloud/services/maps.md, \"Story: Answer a maps request once and pay for it once\"; spec/cloud/services/maps.md, \"A search ranked by distance reads the provider's largest page and answers its nearest places first\")", () => scoped(effect {
     const osm = try sync(() => osmFake())
     const cloud = try testCloud({
       mount: (fakes) => fakes.mount("/maps/", osm.handler),
@@ -3296,6 +3296,13 @@ describe("WP7 Maps (spec/cloud/services/maps.md)", () => {
     try check(() => assert.deepStrictEqual(
       [nearest.status, placesOf(nearest), osm.calls.length - callsBeforeDistance, distanceCall?.query.get("limit"), distanceCall?.query.get("viewbox"), distanceCall?.query.has("rankPreference")],
       [200, [["W4031000", "1 Pariser Platz"]], 1, "20", osm.calls[1]?.query.get("viewbox"), false]
+    ))
+    const callsBeforeRelevance = osm.calls.length
+    const relevant = try post("places/search", "osm-relevance-1", { query: "Brandenburger Tor", near: to, limit: 1 })
+    const relevanceCall = osm.calls[callsBeforeRelevance]
+    try check(() => assert.deepStrictEqual(
+      [relevant.status, placesOf(relevant), osm.calls.length - callsBeforeRelevance, relevanceCall?.query.get("limit")],
+      [200, [["N240109189", "Brandenburger Tor"]], 1, "1"]
     ))
   }), 60_000)
 
