@@ -737,7 +737,7 @@ public final class CloudDeviceAccount {
  static String replaces(JSONObject acknowledged) {
   Object value = acknowledged.opt("replaces");
   if (!(value instanceof String) || ((String) value).trim().isEmpty()) return null;
-  return (String) value;
+  return ((String) value).trim();
  }
 
  private boolean promote(JSONObject acknowledged) throws Exception {
