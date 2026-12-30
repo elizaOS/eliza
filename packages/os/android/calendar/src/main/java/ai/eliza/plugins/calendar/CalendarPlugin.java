@@ -47,6 +47,9 @@ public abstract class CalendarPlugin extends Plugin {
   }catch(android.content.OperationApplicationException conflict){result.put("status","conflict");}catch(Exception failure){result.put("status",dispatched?"unknown":"conflict");}
   return result;
  }
+ private static boolean isSpace(char c){return c<=' '||Character.isWhitespace(c)||Character.isSpaceChar(c);}
+ private static boolean blank(String value){for(int i=0;i<value.length();i++)if(!isSpace(value.charAt(i)))return false;return true;}
+ private static String trimSpaces(String value){int start=0,end=value.length();while(start<end&&isSpace(value.charAt(start)))start++;while(end>start&&isSpace(value.charAt(end-1)))end--;return value.substring(start,end);}
  private boolean allowed(){return getPermissionState("calendar")==PermissionState.GRANTED;}
  private JSObject statusValue(String status){JSObject v=new JSObject();v.put("status",status);return v;}
  private void status(PluginCall c,String status){c.resolve(statusValue(status));}
@@ -184,7 +187,7 @@ public abstract class CalendarPlugin extends Plugin {
   return format.format(new java.util.Date(start))+" — "+format.format(new java.util.Date(end))+"\nTime zone: "+zone;
  }
  private static void agentKeys(org.json.JSONObject value,String... keys)throws Exception{if(value==null||value.length()!=keys.length)throw new IllegalArgumentException();for(String key:keys)if(!value.has(key))throw new IllegalArgumentException();}
- private static String agentText(org.json.JSONObject value,String key,int maximum,boolean empty)throws Exception{Object raw=value.get(key);if(!(raw instanceof String))throw new IllegalArgumentException();String text=(String)raw;if(text.length()>maximum||(!empty&&text.trim().isEmpty())||text.indexOf(0)>=0)throw new IllegalArgumentException();return text;}
+ private static String agentText(org.json.JSONObject value,String key,int maximum,boolean empty)throws Exception{Object raw=value.get(key);if(!(raw instanceof String))throw new IllegalArgumentException();String text=(String)raw;if(text.length()>maximum||(!empty&&blank(text))||text.indexOf(0)>=0)throw new IllegalArgumentException();return text;}
  private static long agentInstant(org.json.JSONObject value,String key)throws Exception{String text=agentText(value,key,24,false);long at=java.time.Instant.parse(text).toEpochMilli();String canonical=new java.time.format.DateTimeFormatterBuilder().appendInstant(3).toFormatter().format(java.time.Instant.ofEpochMilli(at));if(!text.equals(canonical)||at<0)throw new IllegalArgumentException();return at;}
  private static org.json.JSONObject agentFields(CalendarEventGuard.Snapshot snapshot)throws Exception{return new org.json.JSONObject().put("title",snapshot.event.getAsString("title")).put("description",snapshot.event.getAsString("description")==null?"":snapshot.event.getAsString("description")).put("location",snapshot.event.getAsString("eventLocation")==null?"":snapshot.event.getAsString("eventLocation")).put("start",new java.time.format.DateTimeFormatterBuilder().appendInstant(3).toFormatter().format(java.time.Instant.ofEpochMilli(snapshot.event.getAsLong("dtstart")))).put("end",new java.time.format.DateTimeFormatterBuilder().appendInstant(3).toFormatter().format(java.time.Instant.ofEpochMilli(snapshot.event.getAsLong("dtend")))).put("timeZone",snapshot.event.getAsString("eventTimezone"));}
  JSObject selectedReadReceipt(ContentResolver resolver,CalendarEventGuard.Snapshot reviewed)throws Exception{
@@ -258,8 +261,8 @@ public abstract class CalendarPlugin extends Plugin {
     String action=create?"Create":update?"Update":remove?"Delete":"Share selected";
     String message=calendarIdentity()+"\n"+reviewed.optString("title")+"\n"+eventTimeDescription(agentInstant(reviewed,"start"),agentInstant(reviewed,"end"),reviewed.optString("timeZone"));
     String location=reviewed.optString("location"),description=reviewed.optString("description");
-    if(!location.trim().isEmpty())message+="\nLocation: "+location;
-    if(!description.trim().isEmpty())message+="\n\n"+description;
+    if(!blank(location))message+="\nLocation: "+location;
+    if(!blank(description))message+="\n\n"+description;
     if(!read)message+="\n\n"+NO_ATTENDEES;
     message+=read?"\n\nShare this event with the connected agent?":remove?(deferReviewedDeletion()?"\n\nDelete this event after 10 seconds? You can Undo during that time.":"\n\nDelete this event from this phone? This cannot be undone."):"\n\nSave this event on this phone?";
     android.widget.TextView text=new android.widget.TextView(getActivity());text.setText(message);text.setPadding(32,16,32,16);android.widget.ScrollView scroll=new android.widget.ScrollView(getActivity());scroll.addView(text);
@@ -342,13 +345,13 @@ public abstract class CalendarPlugin extends Plugin {
   if(!allowed()){status(c,"permission-required");return;}
   String title=c.getString("title",""),body=c.getString("body",""),location=c.getString("location",""),calendar=c.getString("calendarId","local"),id=c.getString("id","");
   Long begin=c.getLong("begin"),end=c.getLong("end");
-  if(title.trim().isEmpty()||title.length()>500||body.length()>16000||location.length()>2000||begin==null||end==null||begin<0||end<=begin||end-begin>370L*86400000){c.reject("Invalid calendar event");return;}
+  if(blank(title)||title.length()>500||body.length()>16000||location.length()>2000||begin==null||end==null||begin<0||end<=begin||end-begin>370L*86400000){c.reject("Invalid calendar event");return;}
   boolean dispatched=false;
   try{
    if(id.isEmpty()&&optionCreations.owns(getContext(),c.getString("creationId"))){c.reject("Creation identity already belongs to an option event");return;}
    long calendarId=calendar.equals("local")?localCalendar():Long.parseLong(calendar);
    if(!writable(calendarId)){c.reject("Calendar is read-only");return;}
-   ContentValues values=new ContentValues();values.put(CalendarContract.Events.TITLE,title.trim());values.put(CalendarContract.Events.DESCRIPTION,body);values.put(CalendarContract.Events.EVENT_LOCATION,location);values.put(CalendarContract.Events.DTSTART,begin);values.put(CalendarContract.Events.DTEND,end);values.put(CalendarContract.Events.EVENT_TIMEZONE,TimeZone.getDefault().getID());
+   ContentValues values=new ContentValues();values.put(CalendarContract.Events.TITLE,trimSpaces(title));values.put(CalendarContract.Events.DESCRIPTION,body);values.put(CalendarContract.Events.EVENT_LOCATION,location);values.put(CalendarContract.Events.DTSTART,begin);values.put(CalendarContract.Events.DTEND,end);values.put(CalendarContract.Events.EVENT_TIMEZONE,TimeZone.getDefault().getID());
    values.put(CalendarContract.Events.CALENDAR_ID,calendarId);
    Uri uri;
    // The journal raises identity refusals (IllegalArgumentException) before its insert.
@@ -368,7 +371,7 @@ public abstract class CalendarPlugin extends Plugin {
    }
    if(uri==null)throw new IllegalStateException("No event URI");
    try(Cursor row=getContext().getContentResolver().query(uri,new String[]{CalendarContract.Events.TITLE,CalendarContract.Events.DTSTART,CalendarContract.Events.DTEND,CalendarContract.Events.DESCRIPTION,CalendarContract.Events.EVENT_LOCATION,CalendarContract.Events.CALENDAR_ID},null,null,null)){
-    if(row==null||!row.moveToFirst()||!title.trim().equals(row.getString(0))||begin!=row.getLong(1)||end!=row.getLong(2)||!body.equals(row.getString(3))||!location.equals(row.getString(4))||calendarId!=row.getLong(5))throw new IllegalStateException("Readback mismatch");
+    if(row==null||!row.moveToFirst()||!trimSpaces(title).equals(row.getString(0))||begin!=row.getLong(1)||end!=row.getLong(2)||!body.equals(row.getString(3))||!location.equals(row.getString(4))||calendarId!=row.getLong(5))throw new IllegalStateException("Readback mismatch");
    }
    JSObject value=new JSObject();value.put("status","saved");value.put("id",Long.toString(ContentUris.parseId(uri)));value.put("calendarId",Long.toString(calendarId));c.resolve(value);
   }catch(CalendarCreationStore.Full full){c.reject(full.getMessage());}

@@ -125,12 +125,16 @@ public final class CalendarReadAccess {
     return new JSONObject().put("events", result).put("truncated", truncated);
   }
 
+  private static boolean isSpace(char c) { return c <= ' ' || Character.isWhitespace(c) || Character.isSpaceChar(c); }
+  private static boolean blank(String value) { for (int i = 0; i < value.length(); i++) if (!isSpace(value.charAt(i))) return false; return true; }
+  private static String trimSpaces(String value) { int start = 0, end = value.length(); while (start < end && isSpace(value.charAt(start))) start++; while (end > start && isSpace(value.charAt(end - 1))) end--; return value.substring(start, end); }
+
   /** Constructs an editor request only. Dispatch and any eventual save remain user/host decisions. */
   public static Intent reviewNewEvent(String title, long start, long end, String location) {
-    if (title == null || title.trim().isEmpty() || title.length() > 500 || start < 0 || end <= start)
+    if (title == null || blank(title) || title.length() > 500 || start < 0 || end <= start)
       throw new IllegalArgumentException("Supply an event title and valid start/end times");
     return new Intent(Intent.ACTION_INSERT).setData(CalendarContract.Events.CONTENT_URI)
-      .putExtra(CalendarContract.Events.TITLE, title.trim())
+      .putExtra(CalendarContract.Events.TITLE, trimSpaces(title))
       .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, start).putExtra(CalendarContract.EXTRA_EVENT_END_TIME, end)
       .putExtra(CalendarContract.Events.EVENT_LOCATION, location == null ? "" : location);
   }
