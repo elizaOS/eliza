@@ -173,7 +173,7 @@ module edge {
       const label = /^time\s*zone\s*:\s*(.+)$/i.exec(line)
       if (label !== null) {
         const zone = parseZone(label[1] ?? "")
-        if (zone === undefined) ambiguous.push((label[1] ?? "").trim().slice(0, 40))
+        if (zone === undefined) ambiguous.push(truncateWellFormed((label[1] ?? "").trim(), 40))
         else explicit.push(zone)
         continue
       }
