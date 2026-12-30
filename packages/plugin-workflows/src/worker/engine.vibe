@@ -62,6 +62,12 @@ module node {
     return JSON.parse(JSON.stringify(value ?? null)) as unknown
   }
 
+  function boundedWellFormed(text: string, maximum: number): string {
+    const bounded = text.slice(0, maximum)
+    const last = bounded.charCodeAt(bounded.length - 1)
+    return last >= 0xd800 && last <= 0xdbff ? bounded.slice(0, -1) : bounded
+  }
+
   export async function runProgram(source: Uint8Array, input: unknown, journal: readonly GeneratedEntry[], io: EngineIo): Promise<void> {
     const recorded = new Map(journal.map((entry) => [entry.call, entry]))
     const seen = new Set<string>()
@@ -130,7 +136,7 @@ module node {
             return answer.type === "effect" ? value(answer.text) : { kind: "failed", message: "The effect answer did not match its call" }
           }
           case "approval": {
-            const shown = { title: request.title.slice(0, 500), summary: request.summary.slice(0, 4000), operation: request.operation.slice(0, 500), target: request.target.slice(0, 1000), account: request.account.slice(0, 500) }
+            const shown = { title: boundedWellFormed(request.title, 500), summary: boundedWellFormed(request.summary, 4000), operation: boundedWellFormed(request.operation, 500), target: boundedWellFormed(request.target, 1000), account: boundedWellFormed(request.account, 500) }
             const { digest, entry } = await enter(call, ["approval", call, shown])
             if (entry !== undefined) return value(entry.value === true)
             return park(call, digest, { kind: "approval", request: shown })
@@ -139,7 +145,7 @@ module node {
             const timeoutMs = request.timeoutMs !== undefined && Number.isFinite(request.timeoutMs) && request.timeoutMs > 0 ? Math.min(request.timeoutMs, 30 * 86_400_000) : undefined
             const { digest, entry } = await enter(call, ["signal", call, request.name, timeoutMs ?? null])
             if (entry !== undefined) return value(json(entry.value))
-            return park(call, digest, { kind: "signal", name: request.name.slice(0, 200), ...(timeoutMs === undefined ? {} : { timeoutMs }) })
+            return park(call, digest, { kind: "signal", name: boundedWellFormed(request.name, 200), ...(timeoutMs === undefined ? {} : { timeoutMs }) })
           }
           case "sleep": {
             const ms = Number.isFinite(request.ms) && request.ms > 0 ? Math.min(request.ms, 30 * 86_400_000) : 0
@@ -156,7 +162,7 @@ module node {
         if (stopped.reason === "cancelled") await io.send({ type: "failed", message: "The run was cancelled", cancelled: true })
         return
       }
-      await io.send({ type: "failed", message: error instanceof Error ? error.message.slice(0, 2000) : "The workflow code failed", cancelled: false })
+      await io.send({ type: "failed", message: error instanceof Error ? boundedWellFormed(error.message, 2000) : "The workflow code failed", cancelled: false })
     }
   }
 }

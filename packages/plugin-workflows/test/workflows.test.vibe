@@ -2303,3 +2303,25 @@ it.live(`Workflow search strips edge punctuation and NoMatches instructs listing
     unfiltered: [true, ["Taco Night Prep"]],
   }))
 })
+
+it.live("Generated approval fields never split a surrogate pair at their bounds", effect () => {
+  const rig = try harness({ draft: () => "Your summary" })
+  const source = `import type { WorkflowContext } from "eliza-workflow"
+export default async function (ctx: WorkflowContext) {
+  const approved = await ctx.approval("review", { title: "a".repeat(499) + "\\u{1F600}tail", summary: "Ask", operation: "Draft", target: "Run history", account: "This agent" })
+  return approved ? "done" : "skipped"
+}
+`
+  const created = try rig.request("/api/workflow/workflows", { name: "Long title", description: "", source, mutationId: "66666666-6666-4666-8666-666666666666" })
+  const receipt = (created as { readonly receipt: { readonly workflowId: string; readonly versionId: string; readonly sourceDigest: string } }).receipt
+  try rig.request(`/api/workflow/workflows/${receipt.workflowId}/review`, { expectedVersionId: receipt.versionId, sourceDigest: receipt.sourceDigest })
+  const on = try rig.client.activate(receipt.workflowId, receipt.versionId)
+  const run = try rig.client.run(receipt.workflowId, on.versionId, () => succeed(undefined))
+  const asking = try settled(rig.client, run, (found) => found.status === "waiting-approval")
+  const approval = (try rig.client.approvals(asking))?.approvals[0]
+  if (approval === undefined) return try die(new Error("The generated approval was not requested"))
+  try check(() => {
+    assert.isTrue(approval.title.isWellFormed())
+    assert.strictEqual(approval.title, "a".repeat(499))
+  })
+})
