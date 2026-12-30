@@ -1,0 +1,14 @@
+// spec/telegram/chats.md, "Story: Browse and search my Telegram chats"
+import { assert, it } from "@effect/vitest"
+import { PeerProfileWire } from "../src/wire.schema.vibe"
+
+it("no Telegram peer profile is shown listing one member twice", () => {
+  const decode = Schema.decodeUnknownOption(PeerProfileWire)
+  const profile = { chat: "chat:42", kind: "GroupChat", title: "Crew" }
+  const ada = { id: "user:1", name: "Ada", role: "member" }
+  const bo = { id: "user:2", name: "Bo", role: "admin" }
+  assert.isTrue(Option.isNone(decode({ ...profile, members: [ada, bo, { ...ada, role: "admin" }] })))
+  assert.isTrue(Option.isSome(decode({ ...profile, members: [ada, bo] })))
+  assert.isTrue(Option.isSome(decode({ ...profile, members: [] })))
+  assert.isTrue(Option.isSome(decode(profile)))
+})
