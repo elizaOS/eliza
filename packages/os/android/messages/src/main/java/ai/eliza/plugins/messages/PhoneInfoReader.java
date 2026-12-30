@@ -43,8 +43,8 @@ public final class PhoneInfoReader {
 
  private static String stripped(String raw) {
   int start = 0, end = raw.length();
-  while (start < end && (Character.isWhitespace(raw.charAt(start)) || Character.isSpaceChar(raw.charAt(start)))) start++;
-  while (end > start && (Character.isWhitespace(raw.charAt(end - 1)) || Character.isSpaceChar(raw.charAt(end - 1)))) end--;
+  while (start < end && (raw.charAt(start) <= ' ' || Character.isWhitespace(raw.charAt(start)) || Character.isSpaceChar(raw.charAt(start)))) start++;
+  while (end > start && (raw.charAt(end - 1) <= ' ' || Character.isWhitespace(raw.charAt(end - 1)) || Character.isSpaceChar(raw.charAt(end - 1)))) end--;
   return raw.substring(start, end);
  }
 
@@ -85,7 +85,7 @@ public final class PhoneInfoReader {
    char c = trimmed.charAt(i);
    if (c >= '0' && c <= '9') digits.append(c);
    else if (c == '+' && i == 0) digits.append(c);
-   else if (c == ' ' || c == '-' || c == '(' || c == ')' || c == '.' || Character.isWhitespace(c) || Character.isSpaceChar(c)) continue;
+   else if (c == ' ' || c == '-' || c == '(' || c == ')' || c == '.' || c <= ' ' || Character.isWhitespace(c) || Character.isSpaceChar(c)) continue;
    else return null;
   }
   String value = digits.toString();
