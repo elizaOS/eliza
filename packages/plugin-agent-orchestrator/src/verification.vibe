@@ -56,7 +56,7 @@ import {
   statPathMtime,
   writeFileIfMissing,
 } from node
-import type { IAgentRuntime } from "@elizaos/core"
+import { truncateWellFormed, type IAgentRuntime } from "@elizaos/core"
 import {
   evaluateTask,
   type AcceptanceDecision,
@@ -338,7 +338,7 @@ export effect function parseJudgeResponse(raw: string): JudgeVerdict!Verificatio
   const cleaned = raw.trim().replace(/^```(?:json)?\s*|\s*```$/gu, "")
   const parsed = try Effect.try({
     try: () => JSON.parse(cleaned) as unknown,
-    catch: () => new VerificationUnavailable({ reason: `Verifier returned a non-JSON verdict: ${sanitizeCompletionRelay(cleaned).slice(0, 200)}` }),
+    catch: () => new VerificationUnavailable({ reason: `Verifier returned a non-JSON verdict: ${truncateWellFormed(sanitizeCompletionRelay(cleaned), 200)}` }),
   })
   if (!Schema.is(JudgeVerdict)(parsed) || !parsed.summary.trim()) {
     throw new VerificationUnavailable({ reason: "Verifier verdict requires a boolean result, summary, satisfied and missing criteria." })
