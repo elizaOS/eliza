@@ -18,5 +18,6 @@ public final class CalendarConfiguration {
   if(uri.getScheme()==null||uri.getAuthority()==null||uri.getQuery()!=null||uri.getFragment()!=null||!creationUriPrefix.endsWith("/"))throw new IllegalArgumentException("Invalid calendar creation URI prefix");
   this.journalName=journalName;this.creationUriPrefix=creationUriPrefix;this.color=color;
  }
- private static String text(String value){if(value==null||value.trim().isEmpty()||value.length()>256||value.indexOf(0)>=0)throw new IllegalArgumentException("Invalid calendar configuration");return value;}
+ private static String text(String value){if(value==null||blank(value)||value.length()>256||value.indexOf(0)>=0)throw new IllegalArgumentException("Invalid calendar configuration");return value;}
+ private static boolean blank(String value){for(int i=0;i<value.length();i++){char c=value.charAt(i);if(!Character.isWhitespace(c)&&!Character.isSpaceChar(c))return false;}return true;}
 }
