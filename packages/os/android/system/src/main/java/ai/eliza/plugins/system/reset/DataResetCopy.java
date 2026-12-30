@@ -127,8 +127,20 @@ public final class DataResetCopy {
         private String recoveryRemoteNote;
 
         private Builder(String product) {
-            if (product == null || product.trim().isEmpty() || product.length() > 60) throw new IllegalArgumentException("Invalid product name");
-            this.product = product.trim();
+            String trimmed = product == null ? "" : trim(product);
+            if (product == null || trimmed.isEmpty() || product.length() > 60) throw new IllegalArgumentException("Invalid product name");
+            this.product = trimmed;
+        }
+
+        private static String trim(String value) {
+            int start = 0, end = value.length();
+            while (start < end && isSpace(value.charAt(start))) start++;
+            while (end > start && isSpace(value.charAt(end - 1))) end--;
+            return value.substring(start, end);
+        }
+
+        private static boolean isSpace(char c) {
+            return c <= ' ' || Character.isWhitespace(c) || Character.isSpaceChar(c);
         }
 
         /** Replaces the default disclosure; it must keep the no-backup, no-undo and scope statements. */
