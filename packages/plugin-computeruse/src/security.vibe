@@ -1,4 +1,5 @@
 // spec/computerUse/index.md, "A command is scoped to one session generation, surface and authorized operation"; spec/computerUse/index.md, "A session grants only the operations its bound target can carry out, and each command is its own operation"; spec/computerUse/observation.md, "Change detection, image attachment policy, pixel budgets, and coordinate bounds obey pure safety laws"
+import { tailWellFormed, truncateWellFormed } from "@elizaos/core"
 import { pointInDisplayBounds } from "../gen/computerUse__observation.effect.vibe"
 
 export const BROWSER_EXECUTE_DISABLED_MESSAGE =
@@ -494,7 +495,7 @@ export function truncateOutputText(
   const slicedLines = mode === "tail" ? lines.slice(-maxLines) : lines.slice(0, maxLines)
   let joined = slicedLines.join("\n")
   if (joined.length > maxChars) {
-    joined = mode === "tail" ? joined.slice(-maxChars) : joined.slice(0, maxChars)
+    joined = mode === "tail" ? tailWellFormed(joined, maxChars) : truncateWellFormed(joined, maxChars)
   }
   const refSuffix = options.refId ? ` Ref: ${options.refId}` : ""
   const shownLines = joined.split("\n").length
