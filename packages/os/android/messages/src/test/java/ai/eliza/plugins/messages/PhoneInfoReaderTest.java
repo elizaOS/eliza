@@ -51,6 +51,8 @@ public final class PhoneInfoReaderTest {
   require(PhoneInfoReader.number(null) == null && PhoneInfoReader.number("") == null && PhoneInfoReader.number("  ") == null, "empty is unknown");
   require(PhoneInfoReader.number("+") == null && PhoneInfoReader.number("1+555") == null && PhoneInfoReader.number("555,1") == null, "not a number");
   require(PhoneInfoReader.number("+12345678901234567890123456789012") == null, "too long");
+  require("+15555550100".equals(PhoneInfoReader.number("+1\u00a0(555)\u2003555-0100")), "unicode space separators removed");
+  require("+15555550100".equals(PhoneInfoReader.number("\u00a0+15555550100\u3000")), "unicode space padding removed");
 
   require("8901260123456789012F".equals(PhoneInfoReader.iccid("8901260123456789012f")), "filler kept, upper case");
   require("89012601234567890123".equals(PhoneInfoReader.iccid(" 89012601234567890123 ")), "digits");
@@ -61,6 +63,9 @@ public final class PhoneInfoReaderTest {
   require(PhoneInfoReader.imei("3569380356438") == null && PhoneInfoReader.imei("A0000000000000") == null && PhoneInfoReader.imei(null) == null, "not an IMEI");
 
   require("us".equals(PhoneInfoReader.countryIso("US")), "lower case");
+  require("89012601234567890123".equals(PhoneInfoReader.iccid("\u00a089012601234567890123\u2003")), "iccid unicode padding");
+  require("356938035643809".equals(PhoneInfoReader.imei("\u3000356938035643809\u00a0")), "imei unicode padding");
+  require("us".equals(PhoneInfoReader.countryIso("\u2003US\u00a0")), "country unicode padding");
   require(PhoneInfoReader.countryIso("") == null && PhoneInfoReader.countryIso("usa") == null && PhoneInfoReader.countryIso(null) == null, "not a country");
 
   require(PhoneInfoReader.signalLevel(-1) == 0 && PhoneInfoReader.signalLevel(3) == 3 && PhoneInfoReader.signalLevel(9) == 4, "signal clamped");
