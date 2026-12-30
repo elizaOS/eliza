@@ -182,11 +182,17 @@ effect function runOccurrence(execution: Bag): (WorkflowRunOccurrence | undefine
   return { scheduledAt: admitted.scheduledAt, status: settled?.status ?? admitted.status }
 }
 
+function boundedText(value: string, limit: number): string {
+  const bounded = value.slice(0, limit)
+  const last = bounded.charCodeAt(bounded.length - 1)
+  return last >= 0xd800 && last <= 0xdbff ? bounded.slice(0, -1) : bounded
+}
+
 effect function reconciliation(value: unknown): (WorkflowRunReconciliation | undefined)!WorkflowResponseInvalid {
   if (value === undefined || value === null) return undefined
   const r = try obj(value)
   if ((r.state !== "worker-running" && r.state !== "outcome-unknown") || typeof r.message !== "string") return try invalid("Invalid execution reconciliation")
-  return { state: r.state, message: r.message.slice(0, 2000) }
+  return { state: r.state, message: boundedText(r.message, 2000) }
 }
 
 export function typedStepsText(value: unknown, runId: string): string | undefined {
@@ -197,10 +203,10 @@ export function typedStepsText(value: unknown, runId: string): string | undefine
 }
 
 function workflowOutput(value: unknown, runId: string, hostedDigest: boolean): string {
-  if (typeof value === "string") return value.slice(0, 4000)
+  if (typeof value === "string") return boundedText(value, 4000)
   const settled = workflowOccurrenceNotRun(value, hostedDigest)
   if (settled !== undefined) return settled.text
-  return (typedStepsText(value, runId) ?? JSON.stringify(value) ?? "").slice(0, 4000)
+  return boundedText(typedStepsText(value, runId) ?? JSON.stringify(value) ?? "", 4000)
 }
 
 function storedPhoneSpec(value: unknown): { readonly phoneSpec?: unknown } {
@@ -248,12 +254,12 @@ export effect function parseWorkflowRun(value: unknown): WorkflowRun!WorkflowCli
   for (const raw of events.slice(-100)) {
     const e = try obj(raw)
     if (e.runId !== id || e.workflowId !== workflowId) return try invalid("Execution event identity mismatch")
-    parsedEvents.push({ type: (try str(e.type)).slice(0, 120), at: try str(e.timestamp), ...(typeof e.nodeId === "string" ? { node: e.nodeId.slice(0, 200) } : {}) })
+    parsedEvents.push({ type: boundedText(try str(e.type), 120), at: try str(e.timestamp), ...(typeof e.nodeId === "string" ? { node: boundedText(e.nodeId, 200) } : {}) })
   }
   return {
     id, workflowId, status: try str(p.status), startedAt: try str(p.startedAt), finished: p.finished, versionId: try str(p.workflowVersionId),
     ...(typeof p.stoppedAt === "string" ? { stoppedAt: p.stoppedAt } : {}),
-    ...(typeof error?.message === "string" ? { error: error.message.slice(0, 2000) } : {}),
+    ...(typeof error?.message === "string" ? { error: boundedText(error.message, 2000) } : {}),
     ...(p.output === undefined ? {} : { output: workflowOutput(p.output, id, hostedDigestInput(p.input)) }),
     ...(settled === undefined ? {} : { reconciliation: settled }),
     ...(occurrence === undefined ? {} : { occurrence }),
