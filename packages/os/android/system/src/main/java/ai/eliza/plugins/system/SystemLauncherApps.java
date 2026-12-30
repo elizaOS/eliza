@@ -209,7 +209,7 @@ public final class SystemLauncherApps {
     }
 
     private static boolean isSpace(char c) {
-        return Character.isWhitespace(c) || Character.isSpaceChar(c);
+        return c <= ' ' || Character.isWhitespace(c) || Character.isSpaceChar(c);
     }
 
     /** A profile in quiet mode ("work apps paused") or not yet unlocked cannot run its apps. */
