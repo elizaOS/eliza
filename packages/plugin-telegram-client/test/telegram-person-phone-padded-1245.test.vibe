@@ -1,0 +1,12 @@
+// spec/telegram/account.md, "Story: Sign in to a Telegram account"
+import { assert, it } from "@effect/vitest"
+import { PersonWire } from "../src/wire.schema.vibe"
+
+it("no Telegram person is shown carrying a present phone with surrounding whitespace", () => {
+  const decode = Schema.decodeUnknownOption(PersonWire)
+  assert.isTrue(Option.isNone(decode({ id: 123, firstName: "Ada", phone: " +6281234567890" })))
+  assert.isTrue(Option.isNone(decode({ id: 123, firstName: "Ada", phone: "+6281234567890 " })))
+  assert.isTrue(Option.isNone(decode({ id: 123, firstName: "Ada", phone: "" })))
+  assert.isTrue(Option.isSome(decode({ id: 123, firstName: "Ada", phone: "+6281234567890" })))
+  assert.isTrue(Option.isSome(decode({ id: 123, firstName: "Ada" })))
+})
