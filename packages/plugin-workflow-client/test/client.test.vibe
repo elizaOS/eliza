@@ -373,3 +373,15 @@ it.effect('Exercise workflow-client HTTP protocol, intent store custody, and ope
     }))
   }
 })
+
+it.effect("compactStepOutput never splits a surrogate pair at its head or tail bound", effect () => {
+  const astral = "\u{1F600}"
+  const text = `${"a".repeat(85)}${astral}${"c".repeat(855)}${astral}${"b".repeat(56)}`
+  const compacted = compactStepOutput(text, 180)
+  try Effect.try(() => {
+    assert.isTrue(compacted.text.isWellFormed())
+    assert.isTrue(compacted.text.startsWith(`${"a".repeat(85)}\n...[compacted 820 chars of 1000]...\n`))
+    assert.isTrue(compacted.text.endsWith("b".repeat(56)))
+    assert.isFalse(compacted.text.includes(astral))
+  })
+})
