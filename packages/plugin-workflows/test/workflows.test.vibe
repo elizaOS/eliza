@@ -2303,3 +2303,10 @@ it.live(`Workflow search strips edge punctuation and NoMatches instructs listing
     unfiltered: [true, ["Taco Night Prep"]],
   }))
 })
+
+
+it.live(`A generated-draft clarification refusal never splits a surrogate pair at its bound (spec/workflow/generated.md, "Story: Turn on generated code only after I review exactly what it does")`, effect () => {
+  const rig = try harness({ draft: () => JSON.stringify({ unsupported: `${"a".repeat(999)}\u{1F600}tail` }) })
+  const refusal = try Effect.flip(rig.generated.draft({ prompt: "Summarize my notes" }))
+  try check(() => assert.equal(refusal.message, `Workflow needs clarification: ${"a".repeat(999)}`))
+})

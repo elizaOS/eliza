@@ -2,6 +2,7 @@
 import * as A from "../../gen/workflow__admission.effect.vibe"
 import * as L from "../../gen/workflow__lifecycle.effect.vibe"
 import { draftStep } from "../../gen/workflow__generated.effect.vibe"
+import { truncateWellFormed } from "@elizaos/core"
 import { phoneTimeTriggerCron, validatePhoneWorkflowTrigger, workflowSha, workflowUuid, type PhoneWorkflowSpec, type PhoneWorkflowTrigger } from "@elizaos/plugin-workflow-client"
 import { GENERATED_ENGINE_DECLARATION } from "../worker/compiler.vibe"
 import type { DefinitionRow, GeneratedDefinition } from "./store.vibe"
@@ -30,7 +31,7 @@ export function generatedWorkflows(service: WorkflowService) {
 
   effect function checked(source: string) {
     const result = try service.checkSource(source)
-    if (!result.ok) throw new WorkflowRefused({ status: 422, message: `Workflow code failed its check: ${result.diagnostics.join("; ")}`.slice(0, 1100), code: "WORKFLOW_CODE_REFUSED" })
+    if (!result.ok) throw new WorkflowRefused({ status: 422, message: truncateWellFormed(`Workflow code failed its check: ${result.diagnostics.join("; ")}`, 1100), code: "WORKFLOW_CODE_REFUSED" })
     return result
   }
 
@@ -42,7 +43,7 @@ export function generatedWorkflows(service: WorkflowService) {
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new WorkflowRefused({ status: 502, message: "The model did not return a workflow draft" })
     const draftBag = parsed as Bag
     if (typeof draftBag.unsupported === "string" && draftBag.unsupported.trim() !== "") {
-      throw new WorkflowRefused({ status: 422, code: "WORKFLOW_NEEDS_CLARIFICATION", message: "Workflow needs clarification: " + draftBag.unsupported.trim().slice(0, 1000) })
+      throw new WorkflowRefused({ status: 422, code: "WORKFLOW_NEEDS_CLARIFICATION", message: "Workflow needs clarification: " + truncateWellFormed(draftBag.unsupported.trim(), 1000) })
     }
     const source = try text(draftBag.source, 65_536)
     return { name: try text(draftBag.name ?? fallbackName, 200), description: try text(draftBag.description ?? "", 4000, true), source, result: try service.checkSource(source) }
