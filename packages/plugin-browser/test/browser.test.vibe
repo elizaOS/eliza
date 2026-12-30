@@ -1044,6 +1044,11 @@ it.effect('Dispatch paired-device browser commands once under the current grant,
     verifier,
   )
 
+  const staleSuccess = try controller.handleResultEnvelope(
+    { commandId: 999, status: "StatusFailed", httpStatus: 500, rawBody: '{"pwned":true}', signature: "bad-sig", envelopeVerified: false },
+    verifier,
+  )
+
   persistOk = false
   const unpersisted = try controller.dispatch({ subaction: "reload" }, 1, transport)
   const blockedPending = try controller.dispatch({ subaction: "forward" }, 1, transport)
@@ -1065,6 +1070,8 @@ it.effect('Dispatch paired-device browser commands once under the current grant,
     assert.strictEqual(started1?.phase, "RemoteStarted")
     assert.strictEqual(done1.ok, true)
     assert.deepStrictEqual(done1.ok ? done1.body : undefined, { ok: true })
+    assert.strictEqual(staleSuccess.ok, false)
+    assert.strictEqual(staleSuccess.state.phase, "RemoteSucceeded")
     assert.strictEqual(unpersisted.ok, false)
     assert.strictEqual(unpersisted.state.pendingEnqueue, true)
     assert.strictEqual(blockedPending.ok, false)
