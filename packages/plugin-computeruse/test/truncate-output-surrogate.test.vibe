@@ -1,0 +1,11 @@
+// spec/computerUse/observation.md, "Change detection, image attachment policy, pixel budgets, and coordinate bounds obey pure safety laws"
+import { assert, it } from "@effect/vitest"
+import { truncateOutputText } from "../src/security.vibe"
+
+it("truncated computer-use output never splits a surrogate pair at either bound (spec/computerUse/observation.md, \"Change detection, image attachment policy, pixel budgets, and coordinate bounds obey pure safety laws\")", () => {
+  const head = truncateOutputText(`${"a".repeat(9)}\u{1F600}tail`, { maxChars: 10 })
+  const tail = truncateOutputText(`head\u{1F600}${"b".repeat(9)}`, { maxChars: 10, mode: "tail" })
+  assert.isTrue(head.text.startsWith(`${"a".repeat(9)}\n[Showing first`))
+  assert.isTrue(tail.text.endsWith(`\n${"b".repeat(9)}`))
+  assert.isTrue(head.text.isWellFormed() && tail.text.isWellFormed())
+})
