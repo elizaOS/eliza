@@ -297,6 +297,21 @@ public final class SmsProviderReaderTest {
   require(rows.getJSONObject(1).getString("kind").equals("mms") && rows.getJSONObject(1).getLong("date") == 7000, "keeps kind and date");
  }
 
+ @Test public void anMmsTextPartIsReadWhateverCaseItsContentTypeUses() throws Exception {
+  add("mms", row("_id", 9L, "thread_id", 6L, "date", 9L, "msg_box", SmsRecords.INBOX, "read", 1, "sub_id", 1));
+  add("part:9", row("_id", 50L, "ct", "Text/Plain; Charset=UTF-8", "text", "cased text"));
+  add("part:9", row("_id", 51L, "ct", "Application/SMIL"));
+  add("part:9", row("_id", 52L, "ct", "IMAGE/JPEG"));
+  add("part:9", row("_id", 53L, "ct", "  "));
+  add("part:9", row("_id", 54L, "ct", "; charset=utf-8"));
+  add("addr:9", row("address", "+15555550101", "type", 137));
+  JSObject page = SmsProviderReader.messages(RuntimeEnvironment.getApplication(), 6, 50, 0, null, new CancellationSignal());
+  JSONArray rows = page.getJSONArray("messages");
+  require(rows.length() == 1, "one message reported");
+  JSONObject row = rows.getJSONObject(0);
+  require(row.getString("body").equals("cased text") && row.getInt("attachments") == 1, "text part read, SMIL not an attachment, image counted");
+ }
+
  @Test public void anUnavailableProviderStillFailsTheRead() {
   var app = RuntimeEnvironment.getApplication();
   shadowOf(app).grantPermissions(Manifest.permission.READ_SMS);

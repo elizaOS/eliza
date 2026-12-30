@@ -235,8 +235,9 @@ public final class SmsProviderReader {
     cancel.throwIfCanceled();
     if (++seen > 32) throw new Incomplete(TOO_MANY_PARTS);
     String type = textAt(c, "ct");
-    if ("text/plain".equals(type)) { String text = textAt(c, "text"); if (text == null) throw new Incomplete(TEXT_AS_ATTACHMENT); complete(text, SmsRecords.MAX_BODY, BODY_TOO_LONG); body.append(body.length() == 0 ? "" : "\n").append(text); }
-    else if (type != null && !"application/smil".equals(type)) attachments++;
+    String essence = type == null ? null : type.split(";", 2)[0].trim().toLowerCase(java.util.Locale.ROOT);
+    if ("text/plain".equals(essence)) { String text = textAt(c, "text"); if (text == null) throw new Incomplete(TEXT_AS_ATTACHMENT); complete(text, SmsRecords.MAX_BODY, BODY_TOO_LONG); body.append(body.length() == 0 ? "" : "\n").append(text); }
+    else if (essence != null && !essence.isEmpty() && !"application/smil".equals(essence)) attachments++;
    }
   }
   return new MmsText(body.toString(), attachments);
