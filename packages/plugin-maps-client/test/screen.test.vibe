@@ -755,7 +755,7 @@ it.live(`See the map, show the right copyright for the view, keep only saved pla
 
 it.effect('Drop a pin for coordinates typed with their hemispheres (spec/maps/screen/index.md, "Coordinates typed into Search drop a pin")', effect () => {
   assert.deepStrictEqual(
-    [pointIn("37.7955, -122.3937"), pointIn("37.7955 N, 122.3937 W"), pointIn("33.8688S, 151.2093E"), pointIn("-37.7955 N, 122.3937 W"), pointIn("37.7955 E, 122.3937 N"), pointIn("91 N, 10 E")],
-    [{ lat: 37_795_500, lng: -122_393_700 }, { lat: 37_795_500, lng: -122_393_700 }, { lat: -33_868_800, lng: 151_209_300 }, undefined, undefined, undefined],
+    [pointIn("37.7955, -122.3937"), pointIn("37.7955 N, 122.3937 W"), pointIn("33.8688S, 151.2093E"), pointIn("N 37.7955, W 122.3937"), pointIn("37.7955° N, 122.3937° W"), pointIn("37.7955 n, 122.3937 w"), pointIn("-37.7955 N, 122.3937 W"), pointIn("N -37.7955, W 122.3937"), pointIn("N 37.7955 S, W 122.3937"), pointIn("37.7955 E, 122.3937 N"), pointIn("91 N, 10 E")],
+    [{ lat: 37_795_500, lng: -122_393_700 }, { lat: 37_795_500, lng: -122_393_700 }, { lat: -33_868_800, lng: 151_209_300 }, { lat: 37_795_500, lng: -122_393_700 }, { lat: 37_795_500, lng: -122_393_700 }, { lat: 37_795_500, lng: -122_393_700 }, undefined, undefined, undefined, undefined, undefined],
   )
 })
