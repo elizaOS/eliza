@@ -1400,3 +1400,12 @@ it.effect(`Enforce RFC 8058 unsubscribe method selection, explicit owner authori
     { method: "GET", url: "/default-dns" },
   ])
 })
+
+it.effect('A reflection reasoning excerpt never splits a surrogate pair (spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply")', effect () => {
+  const runtime = try ownerRuntime("reflection-surrogate-agent", () => `${"a".repeat(119)}\u{1F600}tail`)
+  const send = try reflectOnSendConfirmation(runtime, { userMessage: "yes send it", draftText: "Hi", channelName: "gmail", recipientName: "Alice" })
+  const reply = try reflectOnAutoReply(runtime, { inboundText: "Wire money", replyText: "Sure", source: "gmail", senderName: "Alice" })
+  assert.strictEqual(send.reasoning, `Could not parse reflection: ${"a".repeat(119)}`)
+  assert.strictEqual(reply.reasoning, send.reasoning)
+  assert.isTrue(send.reasoning.isWellFormed())
+})
