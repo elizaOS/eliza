@@ -32,7 +32,15 @@ public final class DeepLinkCapture {
   }
 
   public static boolean admissible(String url) {
-    return url != null && !url.isEmpty() && url.indexOf('\n') < 0 && url.indexOf('\r') < 0 && url.equals(url.trim());
+    if (url == null || url.isEmpty()) return false;
+    for (int i = 0; i < url.length();) {
+      int c = url.codePointAt(i);
+      if (c <= 0x20 || Character.isISOControl(c) || Character.isWhitespace(c)
+          || Character.isSpaceChar(c) || c == 0xFEFF || c == 0x200B
+          || (c >= 0xD800 && c <= 0xDFFF)) return false;
+      i += Character.charCount(c);
+    }
+    return true;
   }
 
   public long capture(String url) throws Exception {
