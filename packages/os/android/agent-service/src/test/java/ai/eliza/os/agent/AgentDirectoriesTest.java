@@ -12,6 +12,7 @@ public final class AgentDirectoriesTest {
         expectRefused("\u00A0\u2003", "org-1");
         expectRefused("user-1", "\u202F\u2009");
         expectRefused("   ", "org-1");
+        expectRefused("\u0007", "org-1");
         expectRefused(null, "org-1");
         expectRefused("user\n1", "org-1");
     }
