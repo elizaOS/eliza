@@ -1,6 +1,6 @@
 // spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"; spec/inbox/triage.md, "Each source message has at most one triage entry and a reply send claims once"
 import type { LocalRoute, RouteInput } from "@elizaos/agent-host"
-import type { IAgentRuntime } from "@elizaos/core"
+import { truncateWellFormed, type IAgentRuntime } from "@elizaos/core"
 import { InboxService } from "../inbox/service.vibe"
 import type { InboundMessage, TriageClassification } from "../inbox/types.vibe"
 import { executeInboxQueueOperation, type InboxActionParameters } from "./inbox-action.vibe"
@@ -12,7 +12,7 @@ type InboxRouteOperation = "reply" | "snooze" | "archive" | "approve"
 const TRIAGE_CLASSIFICATIONS = new Set<TriageClassification>(["ignore", "info", "notify", "needs_reply", "urgent"])
 const MAX_TRIAGE_ROUTE_MESSAGES = 200
 
-function parseInboundMessages(raw: unknown): readonly InboundMessage[] | null {
+export function parseInboundMessages(raw: unknown): readonly InboundMessage[] | null {
   if (!Array.isArray(raw) || raw.length > MAX_TRIAGE_ROUTE_MESSAGES) return null
   const out: InboundMessage[] = []
   for (const item of raw) {
@@ -34,7 +34,7 @@ function parseInboundMessages(raw: unknown): readonly InboundMessage[] | null {
       channelName,
       channelType,
       text,
-      snippet: typeof rec.snippet === "string" && rec.snippet.trim() !== "" ? rec.snippet.trim() : text.slice(0, 180),
+      snippet: typeof rec.snippet === "string" && rec.snippet.trim() !== "" ? rec.snippet.trim() : truncateWellFormed(text, 180),
       timestamp: typeof rec.timestamp === "number" && Number.isFinite(rec.timestamp) ? rec.timestamp : Date.now(),
       ...(typeof rec.roomId === "string" ? { roomId: rec.roomId } : {}),
       ...(typeof rec.entityId === "string" ? { entityId: rec.entityId } : {}),
