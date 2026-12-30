@@ -33,9 +33,12 @@ public final class DeepLinkCapture {
 
   public static boolean admissible(String url) {
     if (url == null || url.isEmpty()) return false;
-    for (int i = 0; i < url.length(); i++) {
-      char c = url.charAt(i);
-      if (c <= 0x20 || c == 0x7f || Character.isWhitespace(c) || Character.isSpaceChar(c)) return false;
+    for (int i = 0; i < url.length();) {
+      int c = url.codePointAt(i);
+      if (c <= 0x20 || Character.isISOControl(c) || Character.isWhitespace(c)
+          || Character.isSpaceChar(c) || c == 0xFEFF || c == 0x200B
+          || (c >= 0xD800 && c <= 0xDFFF)) return false;
+      i += Character.charCount(c);
     }
     return true;
   }
