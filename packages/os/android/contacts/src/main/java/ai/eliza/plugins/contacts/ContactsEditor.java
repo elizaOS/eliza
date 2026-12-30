@@ -74,7 +74,7 @@ public final class ContactsEditor {
 
   /** The contract name of a stored type. A custom type without a label, or a type newer than this table, reads "other". */
   static String typeName(String[] names, int type, String label) {
-    if (type == 0 && label != null && !label.trim().isEmpty() && label.length() <= MAX_LABEL) return CUSTOM + label;
+    if (type == 0 && label != null && !blank(label) && label.length() <= MAX_LABEL) return CUSTOM + label;
     return type > 0 && type < names.length ? names[type] : "other";
   }
   /** The stored type of a contract name: its table index, 0 for {@code custom:<label>}, or -1 when it is neither. */
@@ -87,7 +87,7 @@ public final class ContactsEditor {
   static boolean blank(String value) {
     for (int i = 0; i < value.length(); i++) {
       char c = value.charAt(i);
-      if (!Character.isWhitespace(c) && !Character.isSpaceChar(c)) return false;
+      if (c > ' ' && !Character.isWhitespace(c) && !Character.isSpaceChar(c)) return false;
     }
     return true;
   }
