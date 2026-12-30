@@ -14,6 +14,7 @@ import { Refused, refusalBody, refused } from "../src/http/refusal.vibe"
 import { claimSpeechDay, dispatchWhileStanding, issueFundingLease, markDispatched, reserve, settle } from "../src/shared/metering.vibe"
 import { migrate, observeIdentity, Store, StoreFailure, storeLayer, type StoreLocation, type Tx } from "../src/store/store.vibe"
 import { migrateDeployment } from "../src/operator/admin.vibe"
+import { reminderDisplayTitle } from "../src/google.vibe"
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem"
 import { serveDatabase, serveInferenceCache } from "./support/database.ts"
 import { workerBindings } from "./support/worker.ts"
@@ -6939,3 +6940,9 @@ it.live('Read complete mail text, open the selected named attachment, watch for 
     },
   ))
 }, 120_000)
+
+it.effect("reminderDisplayTitle never splits a surrogate pair at the title bound", effect () => {
+  const title = reminderDisplayTitle(`${"a".repeat(159)}\u{1F600}tail`)
+  assert.strictEqual(title, "a".repeat(159))
+  assert.isTrue(title.isWellFormed())
+})
