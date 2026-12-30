@@ -112,7 +112,7 @@ final class CloudSpeechWire {
   private static boolean blank(String value) {
     for (int i = 0; i < value.length(); i++) {
       char c = value.charAt(i);
-      if (!Character.isWhitespace(c) && !Character.isSpaceChar(c)) return false;
+      if (c > ' ' && !Character.isWhitespace(c) && !Character.isSpaceChar(c)) return false;
     }
     return true;
   }
