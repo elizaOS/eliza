@@ -107,6 +107,7 @@
       "env": [
         "ANDROID_HOME",
         "ANDROID_SDK_ROOT",
+        "ANDROID_SERIAL",
         "CI",
         "JAVA_HOME",
         "VIBESTACK_QUINT_EVALUATOR"
@@ -248,6 +249,7 @@
     },
     "//#test": {
       "dependsOn": [
+        "//#build",
         "//#gen",
         "^build"
       ],
@@ -571,6 +573,9 @@
         "@elizaos/plugin-coding-tools#typecheck",
         "@elizaos/plugin-computeruse#build",
         "@elizaos/plugin-computeruse#typecheck",
+        "@elizaos/plugin-decision-models#build",
+        "@elizaos/plugin-decision-models#typecheck",
+        "@elizaos/plugin-decision-models#test",
         "@elizaos/plugin-discord#build",
         "@elizaos/plugin-discord#typecheck",
         "@elizaos/plugin-elizacloud#build",
@@ -730,6 +735,7 @@
       "passThroughEnv": [
         "ANDROID_HOME",
         "ANDROID_SDK_ROOT",
+        "ANDROID_SERIAL",
         "CHROME",
         "CI",
         "JAVA_HOME"
@@ -775,6 +781,7 @@
         "@elizaos/plugin-blocker#typecheck",
         "@elizaos/plugin-coding-tools#typecheck",
         "@elizaos/plugin-computeruse#typecheck",
+        "@elizaos/plugin-decision-models#typecheck",
         "@elizaos/plugin-discord#typecheck",
         "@elizaos/plugin-elizacloud#typecheck",
         "@elizaos/plugin-embeddings#typecheck",

@@ -1,4 +1,5 @@
 // spec/os/signIn/flow.md, "Story: Sign in with a code, Google or a second factor"; spec/os/signIn/flow.md, "Story: Cancel or resend exactly the request I mean"; spec/os/signIn/flow.md, "Story: Re-authenticate the signed-in account"; spec/os/signIn/readiness.md, "Story: Show only the methods the cloud is ready for"; spec/os/signIn/readiness.md, "Story: Read the service's own terms"
+// spec/os/signIn/browserReturn.md, "Story: Reconnect a signed-in device for mail and calendar"; spec/os/signIn/flow.md, "A Google refusal never fails the sign-in, and a scoped picker sign-in always says what became of Google"
 import type { PluginListenerHandle } from "@capacitor/core"
 import { MalformedReply, NativeRejection, nativeCall, settled } from "./bridge.vibe"
 import type {
@@ -33,16 +34,39 @@ import {
 export type * from "./definitions/sign-in.ts"
 export { signInCode }
 
+// spec/os/signIn/credential.md, "Story: Sign out or reset cleanly"
 module capacitor {
-  import { registerPlugin } from "@capacitor/core"
-  import type { ElizaSignInPlugin } from "./definitions/sign-in.ts"
+  import { CapacitorException, registerPlugin } from "@capacitor/core"
+  import type { ElizaSignInPlugin, SignOutOptions } from "./definitions/sign-in.ts"
+
+  /** @throws {never} */
+  export function checkedSignOut(plugin: ElizaSignInPlugin) {
+    return async (options: SignOutOptions) => {
+      const { environment } = options
+      if (!("expectedCredentialId" in options)) return plugin.signOut({ environment })
+      const { expectedCredentialId } = options
+      if (typeof expectedCredentialId !== "string" || !expectedCredentialId.trim()) {
+        throw Object.assign(new CapacitorException("Invalid reviewed credential"), { code: "invalid-input" })
+      }
+      return plugin.signOut({ environment, expectedCredentialId })
+    }
+  }
+
+  /** @throws {never} */
+  export function nativeSignIn(name = "ElizaSignIn"): ElizaSignInPlugin {
+    return registerPlugin<ElizaSignInPlugin>(name)
+  }
 
   /** @throws {never} */
   export function signInPlugin(name = "ElizaSignIn"): ElizaSignInPlugin {
-    return registerPlugin<ElizaSignInPlugin>(name)
+    const plugin = nativeSignIn(name)
+    const signOut = checkedSignOut(plugin)
+    return new Proxy(plugin, {
+      get: (target, method, receiver) => method === "signOut" ? signOut : Reflect.get(target, method, receiver),
+    })
   }
 }
-import { signInPlugin } from capacitor
+import { checkedSignOut, nativeSignIn, signInPlugin } from capacitor
 export { signInPlugin }
 
 export error SignInRefused { method: string; code: FailureCode }
@@ -175,7 +199,8 @@ effect function readinessAnswer(plugin: ElizaSignInPlugin, environment: Environm
   return { readiness: readinessOf(status), account: accountOf(status.account) }
 }
 
-export function signInClient(plugin: ElizaSignInPlugin = signInPlugin()): SignInClient {
+export function signInClient(plugin: ElizaSignInPlugin = nativeSignIn()): SignInClient {
+  const signOut = checkedSignOut(plugin)
   return {
     start: (options) => settled(started(plugin, options)),
     upgradeMailLease: (options) => settled(receipt("upgradeMailLease", () => plugin.upgradeMailLease(options))),
@@ -186,7 +211,7 @@ export function signInClient(plugin: ElizaSignInPlugin = signInPlugin()): SignIn
       settled(receipt("verify", () => plugin.verify(factor === undefined ? { attempt, code } : { attempt, code, method: factor }))),
     sendFactorCode: ({ attempt }) => settled(map(answer("sendFactorCode", FactorCodeSent, () => plugin.sendFactorCode({ attempt })), (reply) => reply.attempt)),
     cancel: ({ attempt }) => settled(map(answer("cancel", Cancelled, () => plugin.cancel({ attempt })), (reply) => reply.cancelled)),
-    signOut: ({ environment }) => settled(map(answer("signOut", SignedOut, () => plugin.signOut({ environment })), (reply) => accountOf(reply.account))),
+    signOut: (options) => settled(map(answer("signOut", SignedOut, () => signOut(options)), (reply) => accountOf(reply.account))),
     status: ({ environment, retry }) => settled(readinessAnswer(plugin, environment, retry)),
     readiness: ({ environment, retry }) => settled(map(readinessAnswer(plugin, environment, retry), (status) => status.readiness)),
     serviceDocument: ({ environment }) =>

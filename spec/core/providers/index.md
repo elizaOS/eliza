@@ -12,7 +12,7 @@ Explicit refresh and missing message identity always create independent work. Th
 
 ### Structural key equality includes every coalescing dimension
 
-Public providers use a public audience marker. Owner-exclusive providers retain the attestation ID, provenance and audience kind, or the explicit unattested marker. The selection is a duplicate-free set of provider names; source serialization sorts that set, so input ordering does not distinguish equivalent selections.
+At the shell boundary the message identity binds the message ID, room, sender and current text. Editing the text or changing the sender starts independent work even when the host reuses a message ID. Public providers use a public audience marker. Owner-exclusive providers retain the attestation ID, provenance and audience kind, or the explicit unattested marker. The selection is a duplicate-free set of provider names; source serialization sorts that set, so input ordering does not distinguish equivalent selections.
 
 ```quint
 import work as P from "./work"

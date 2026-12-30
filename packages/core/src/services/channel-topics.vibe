@@ -1,3 +1,4 @@
+// spec/core/topicService.md, "Story: Read the cached topics of one room or of every room"
 // spec/core/channelTopics.md, "Retirement rejects new work and joins admitted operations before clearing local state"; spec/core/topicService.md, "Stop blocks every new room admission and joins the complete room snapshot"
 import { refreshTopic } from "../../gen/core__channelTopics.effect.vibe"
 import { compareMemoryIds } from "../database.vibe"

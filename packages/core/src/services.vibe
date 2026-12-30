@@ -1,5 +1,5 @@
 // spec/core/serviceBuilder.md, "Story: Build independent service classes from a mutable builder"; spec/core/serviceBuilder.md, "Building captures all current closures and description"
-import { asLegacy, foreign, runDetached } from "./edge.vibe"
+import { toError, foreign, runDetached } from "./edge.vibe"
 import type { IAgentRuntime } from "./types/runtime.vibe"
 import type { ServiceTypeName } from "./types/service.vibe"
 import { Service } from "./types/service.vibe"
@@ -73,7 +73,7 @@ export class ServiceBuilder<TService extends Service = Service> {
     })
 
     const startMethod = (runtime: IAgentRuntime): Promise<TService> =>
-      runDetached(asLegacy(Error, startBuiltService(serviceType, startFn, runtime)))
+      runDetached(toError(Error, startBuiltService(serviceType, startFn, runtime)))
 
     Object.defineProperty(ServiceClassImpl, "start", {
       value: startMethod,

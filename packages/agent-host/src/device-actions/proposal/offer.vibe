@@ -66,13 +66,18 @@ module node {
         reviewed,
       }, turn.by, enrollmentId(enrolled), turn.message.id)
       const digest = hashStableJson({ id, subjectUserId: turn.by.actorId, payload, expiresAt: new Date(expiresAt).toISOString() })
+      const channel = turn.message.content.channelType
+      const privateOwner = current !== undefined && turn === current && agenda === undefined && turn.message.content.source === "device" &&
+        (channel === undefined || channel === "DM" || channel === "VOICE_DM") && current.ownerText.trim() !== "" &&
+        (checked.opType === "NotesFolderCreate" || checked.opType === "SystemAppearance" ||
+          checked.opType === "SystemVolume" || checked.opType === "SystemTextSize")
       const offered = yield* Effect.result(offerRequest(adapter, {
         type: "offer", proposalId: id, digest, capability, expiresAt, readBack,
         origin: { requestId: turn.requestId, conversationId: turn.conversationId, inReplyTo: turn.message.id },
       }, turn.by, {
         operation: checked.operation, binding: agenda === undefined ? "NoBinding" : { kind: "AgendaBinding", ...agenda },
         boundProfile, need: checked.need, reviewed,
-      }))
+      }, privateOwner ? current?.ownerRevision : undefined))
       if (Result.isSuccess(offered)) return { kind: "offered", record: offered.success, digest } satisfies ProposalOffer
       switch (offered.failure._tag) {
         case "Rejected": return { kind: "refused" } satisfies ProposalOffer

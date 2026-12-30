@@ -12,7 +12,7 @@
   ],
   "PreToolUse": [
     {
-      "matcher": "Edit|Write|MultiEdit|NotebookEdit|Create|Bash|Execute",
+      "matcher": "Edit|Write|MultiEdit|NotebookEdit|Create|Bash|Execute|Monitor|PowerShell",
       "hooks": [
         {
           "type": "command",

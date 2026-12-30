@@ -364,7 +364,7 @@ function decideScreen(input: unknown, observation: Observation | undefined): Dec
 function noteBindingOf(observation: Observation | undefined): NoteBinding {
   if (observation === undefined) return "NoNoteObservation"
   if (observation.sensitive) return "SensitiveNote"
-  return observation.selectedObject?.kind === "canonical-note" ? "SelectedCanonicalNote" : "OtherSelectedObject"
+  return observation.selectedObject?.kind === "saved-note" ? "SelectedSavedNote" : "OtherSelectedObject"
 }
 
 function decideSelectedVoiceNoteTranscript(input: unknown, observation: Observation | undefined): Decided<true, VoiceNoteTranscriptFacts> {

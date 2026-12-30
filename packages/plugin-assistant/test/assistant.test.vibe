@@ -24,7 +24,9 @@ import { ownerCalendarZone, ownerClockAt, ownerFacts, recordTravel, stateOwnerZo
 import { normalizeClockTimeZone } from "../src/clock.vibe"
 import { changeTodos, currentTodos } from "../src/todos.vibe"
 import { stateTravel } from "../src/travel.vibe"
-import { personalAssistantPlugin } from "../src/index.vibe"
+import { BillEvidencePort, findBillReceipt, keepObservedBill, personalAssistantPlugin } from "../src/index.vibe"
+import type { BillLookup } from "../src/bill-evidence.vibe"
+import { Schemas as BillSchemas } from "../gen/assistant__billEvidence.effect.vibe"
 import { civilDate, dayStart, longDate, nextDate } from "../src/time.vibe"
 import { ports, portsLayer, rowsOf } from "./support/ports.vibe"
 
@@ -34,6 +36,62 @@ const asked = (messageId: string) => ({ plan, messageId, text: "remind me in 20 
 const outcomeOf = (result: ActionResult) => ({ success: result.success, text: result.text, outcome: result.data?.outcome })
 const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
 const heard = (id: string, text: string) => ({ id: id as UUID, entityId: "owner-1" as UUID, roomId: "room-1" as UUID, content: { text } }) satisfies Memory
+
+it.effect('Recover an uncertain bill submission and check only its own receipt (spec/assistant/billEvidence.md, "Story: Keep the evidence of an owner-submitted bill payment")', effect () => {
+  provide NodeServices.layer {
+    const files = try FileSystem.FileSystem
+    const dir = try files.makeTempDirectoryScoped({ prefix: "bill-evidence-" })
+    const record = `${dir}/submission.json`
+    const receipt = `${dir}/receipt.txt`
+    const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Struct({
+      evidence: BillSchemas.BillEvidence, revision: Schema.Int, attempts: Schema.Int, lastAttemptAt: Schema.Int,
+    })))
+    const read = () => orDie(Effect.flatMap(files.readFileString(record), decode))
+    const write = (row: BillLookup) => orDie(files.writeFileString(record, JSON.stringify(row)))
+    try write({ evidence: { billOwner: "ana", billKey: "water", sourceRef: "statement", progress: "SubmissionUnknown", outcomeRef: "" }, revision: 1, attempts: 0, lastAttemptAt: 0 })
+    try files.writeFileString(receipt, "payment-7")
+    const storage = Layer.succeed(BillEvidencePort, {
+      get: read,
+      effect replace(_owner, _bill, revision, evidence) {
+        const row = try read()
+        if (revision !== row.revision) return false
+        try write({ ...row, revision: revision + 1, evidence })
+        return true
+      },
+      effect reserveReceiptAttempt(_owner, _bill, revision, at) {
+        const row = try read()
+        if (revision !== row.revision) return false
+        try write({ ...row, revision: revision + 1, attempts: row.attempts + 1, lastAttemptAt: at })
+        return true
+      },
+      effect matchingReceipts(_owner, reference) {
+        return (try orDie(files.readFileString(receipt))) === reference ? [receipt] : []
+      },
+    })
+    const bill = { observedOwner: "ana", observedBill: "water", observedSource: "statement", observedReference: "payment-7" }
+    provide storage {
+      try equal(try keepObservedBill({ ...bill, observedSource: "other" }), false)
+      try equal(try keepObservedBill(bill), true)
+    }
+    provide storage {
+      try equal(try keepObservedBill({ ...bill, observedReference: "replacement" }), false)
+      try equal(try findBillReceipt("bo", "water"), undefined)
+      try equal(try findBillReceipt("ana", "water"), receipt)
+      try equal(try findBillReceipt("ana", "water"), undefined)
+      try equal((try read()).attempts, 1)
+      try TestClock.adjust("1 minute")
+      try files.writeFileString(receipt, "different-payment")
+      try equal(try findBillReceipt("ana", "water"), undefined)
+      try files.writeFileString(receipt, "payment-7")
+      try equal(try findBillReceipt("ana", "water"), undefined)
+      try TestClock.adjust("1 minute")
+      try equal(try findBillReceipt("ana", "water"), receipt)
+      try TestClock.adjust("1 minute")
+      try equal(try findBillReceipt("ana", "water"), undefined)
+      try equal((try read()).attempts, 3)
+    }
+  }
+})
 
 it.effect('Create each reminder I asked for, once, at the planned time with the delivery the message chose, and with an alert when nobody stated one, from a plan in the shape the model is told (spec/assistant/reminders.md, "Story: Create the reminder I asked for, and only that"; spec/assistant/reminders.md, "A reminder intent is proposed with a plan and what the original message asked"; spec/assistant/reminders.md, "A known delivery choice is kept, and only an unknown one is taken from the message"; spec/assistant/reminders.md, "An alert nobody stated is an alert")', effect () => {
   const seen = ports()
@@ -1038,7 +1096,14 @@ it.effect(`The model reads a trip, a return and the owner's own zone from the me
     const ordinary = try said("t8", "Set a timer for 5 minutes", { signal: "none", until: "" }, { zone: "" })
     try said("t9", "Open the clock", { signal: "none", until: "" }, { zone: "" })
     try said("t10", "Use 5 pt font for Smith et al", { signal: "none", until: "" }, { zone: "" })
+    try said("t11", "go back home", { signal: "none", until: "" }, { zone: "" })
+    try said("t12", "take me back home", { signal: "none", until: "" }, { zone: "" })
+    try said("t13", "head back home", { signal: "none", until: "" }, { zone: "" })
+    try said("t14", "directions to Central Park", { signal: "none", until: "" }, { zone: "" })
+    try said("t15", "flights to Hawaii", { signal: "none", until: "" }, { zone: "" })
+    try said("t16", "Pacific Coffee", { signal: "none", until: "" }, { zone: "" })
     const ordinaryModelCalls = owner.prompts.length - promptsBeforeOrdinary
+    const registeredServices = personalAssistantPlugin.services.map((service) => service.serviceType)
     const tripDay = (facts: typeof away.facts) => facts.travel === undefined || facts.travel.endAt === 0 ? undefined : isoDay(facts.travel.endAt)
     try equal({
       prompt: [asked.includes(JSON.stringify("I'm traveling until Friday")), asked.includes(`${today} (today)`), asked.includes(`is ${inThreeDays};`), asked.includes("someone else's trip")],
@@ -1047,6 +1112,7 @@ it.effect(`The model reads a trip, a return and the owner's own zone from the me
       wrongShape: [wrongShape.invalid, tripDay(wrongShape.facts), wrongShape.facts.zone, wrongShape.receipts],
       guest: [guest.activeEvaluators, guest.results, guestPrompted], back: [tripDay(back.facts), back.facts.travel?.endAt],
       ordinary: [ordinaryModelCalls, ordinary.facts.zone],
+      registeredServices,
     }, {
       prompt: [true, true, true, true],
       away: inThreeDays, someoneElse: inThreeDays, unread: [["PERSONAL_ASSISTANT_OWNER_TRAVEL"], inThreeDays, ""],
@@ -1054,6 +1120,7 @@ it.effect(`The model reads a trip, a return and the owner's own zone from the me
       wrongShape: [["PERSONAL_ASSISTANT_OWNER_TIMEZONE", "PERSONAL_ASSISTANT_OWNER_TRAVEL"].sort(), inThreeDays, "America/Los_Angeles", 0],
       guest: [[], [], false], back: [undefined, 0],
       ordinary: [0, "America/Los_Angeles"],
+      registeredServices: ["personal-assistant"],
     })
   }
 })

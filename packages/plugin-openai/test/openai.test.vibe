@@ -310,7 +310,7 @@ it('OpenAI & Cerebras prompt-cache usage, omitted content on tool_calls, normali
       return
     }
     res.end(JSON.stringify({
-      choices: [{ message: { content: "legacy" }, finish_reason: "stop" }],
+      choices: [{ message: { content: "plain" }, finish_reason: "stop" }],
       usage: { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 },
     }))
   })
@@ -351,7 +351,7 @@ it('OpenAI & Cerebras prompt-cache usage, omitted content on tool_calls, normali
       prompt: "Search web",
       tools: [strictRead, strictSearch],
     }) as GenerateTextResult
-    const plainText = await handler(runtime, { prompt: "Legacy provider" })
+    const plainText = await handler(runtime, { prompt: "Basic provider" })
     const streamed = await handler(runtime, { prompt: "Stream cached", stream: true }) as TextStreamResult
 
     const mixedTools = srv.requests[0]?.json?.tools as Array<{ function: { name: string; strict?: boolean } }>
@@ -378,7 +378,7 @@ it('OpenAI & Cerebras prompt-cache usage, omitted content on tool_calls, normali
       totalTokens: 272,
       cacheReadInputTokens: 0,
     })
-    assert.strictEqual(plainText, "legacy")
+    assert.strictEqual(plainText, "plain")
     assert.strictEqual(await streamed.text, "cerebras-hit")
     assert.deepStrictEqual(await streamed.usage, {
       promptTokens: 1024,
@@ -459,7 +459,7 @@ it('Streaming tool call deltas, tool-message pairing repair, lone surrogate sani
   }
 })
 
-it('Cerebras routing, base URL isolation, capability gating, reasoning replay, schema compat, root union wrapping, and stall guard work end to end (spec/openai/index.md, "Confidential and capability requirements are routing constraints"; spec/openai/index.md, "An API key leaves only in the Authorization header of the endpoint it was configured for")', async () => {
+it('Cerebras routing, base URL isolation, capability gating, reasoning replay, schema shaping, root union wrapping, and stall guard work end to end (spec/openai/index.md, "Confidential and capability requirements are routing constraints"; spec/openai/index.md, "An API key leaves only in the Authorization header of the endpoint it was configured for")', async () => {
   assert.strictEqual(shouldEnable({}), false)
   assert.strictEqual(shouldEnable({ OPENAI_API_KEY: "  " }), false)
   assert.strictEqual(shouldEnable({ CEREBRAS_API_KEY: "csk-1" }), true)
@@ -1115,7 +1115,7 @@ it('Embeddings, images, audio transcription/TTS, deep research, and lazy BPE tok
     assert.deepStrictEqual(queued, { id: "resp_queued", status: "queued", text: "", annotations: [], outputItems: [] })
 
     assert.strictEqual(resolveTokenizerEncodingName("gpt-4o-mini"), "o200k_base")
-    assert.strictEqual(resolveTokenizerEncodingName("custom-legacy-model"), "cl100k_base")
+    assert.strictEqual(resolveTokenizerEncodingName("custom-cl100k-model"), "cl100k_base")
     assert.strictEqual(resolveTokenizerEncodingName("gpt-5.6-luna"), "o200k_base")
 
     const encode = plugin.models?.[ModelType.TEXT_TOKENIZER_ENCODE] as (runtime: IAgentRuntime, params: unknown) => Promise<number[]>

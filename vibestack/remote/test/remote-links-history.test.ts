@@ -10,7 +10,7 @@ import { boxFor, dirs, git, jobKey, laptopWith, lines, read, registerCleanup, ru
 registerCleanup();
 
 describe("run links: env and history", () => {
-  it("sets what remote.env sets over the shell's, leaves lazy outputs on the box until vsr pull brings them, never over a file edited here, and asks GitHub for a token only when the box fetches origin", async () => {
+  it.concurrent("sets what remote.env sets over the shell's, leaves lazy outputs on the box until vsr pull brings them, never over a file edited here, and asks GitHub for a token only when the box fetches origin", async () => {
     const { laptop, home, dir, tool, vsr } = laptopWith({ env: ["PINNED=from the project", "PASSED", "CI=project", "NODE_OPTIONS=--no-warnings"] }, { ".gitignore": "gen/\n" });
     // The box fetches github.com/acme/app from a repository beside it; this machine only reads the URL and its own record of origin's branch.
     const origin = path.join(home, "origin.git");
@@ -42,13 +42,18 @@ describe("run links: env and history", () => {
 
     // Other worktrees of the repository hold hundreds of commits the box never saw: a fetch still agrees with it at once
     // on what it holds, instead of offering every one of them first.
-    execFileSync("sh", ["-c", "git checkout -q -b elsewhere && for i in $(seq 300); do git commit -q --allow-empty -m \"elsewhere $i\"; done && git checkout -q -"], { cwd: dir });
+    const baseHead = git(dir, "rev-parse", "HEAD");
+    const fastImport = Array.from({ length: 300 }, (_, i) => {
+      const msg = `elsewhere ${i + 1}`;
+      return `commit refs/heads/elsewhere\ncommitter t <t@example.com> ${1_700_000_000 + i} +0000\ndata ${msg.length}\n${msg}${i === 0 ? `\nfrom ${baseHead}` : ""}\n`;
+    }).join("");
+    execFileSync("git", ["fast-import", "--quiet"], { cwd: dir, input: fastImport, stdio: ["pipe", "pipe", "pipe"] });
     await vsr(["sh", "-c", "echo latest > gen/traces/v.json"]);
     expect((await vsr(["pull", "gen/traces/v.json"], { GIT_TRACE_PACKET: path.join(laptop, "packets") })).code).toBe(0);
     expect(read(laptop, "packets").split("\n").filter((line) => / have [0-9a-f]{40}/.test(line)).length).toBeLessThan(40);
   }, 300_000);
 
-  it("answers runs and cancel from what this machine knows when the worktree has no sandbox or a stopped one, resumes one only to attach, and never creates one", async () => {
+  it.concurrent("answers runs and cancel from what this machine knows when the worktree has no sandbox or a stopped one, resumes one only to attach, and never creates one", async () => {
     const { laptop, dir, tool, cli, vsr } = laptopWith({}, {}, { defaultProvider: "boat", providers: { boat: { kind: "boat" } }, homeFiles: [] }, "bx_test");
     tool("boat", `echo "$*" >> "$HOME/boat-calls"
 case "$1" in
@@ -82,7 +87,7 @@ esac
     expect(await cli(["runs"])).toMatchObject({ code: 1, err: expect.stringContaining("remote is not enabled for this repository") });
   }, 300_000);
 
-  it("refuses to upload a large history the box lacks, running nothing, until VSR_UPLOAD_HISTORY=1 asks for it, also to a box that holds the history before it", async () => {
+  it.concurrent("refuses to upload a large history the box lacks, running nothing, until VSR_UPLOAD_HISTORY=1 asks for it, also to a box that holds the history before it", async () => {
     const { home, dir, vsr } = laptopWith({});
     const commitLarge = (message: string) => {
       for (const name of ["one.bin", "two.bin"]) fs.writeFileSync(path.join(dir, name), randomBytes(26 * 1024 * 1024));
@@ -113,7 +118,7 @@ esac
     expect(untracked.err).toMatch(/not uploading \d+ MB to the box, and nothing has run: \d+ MB of this worktree's untracked files, most under artifacts\/: ignore build outputs in \.gitignore\./);
   }, 300_000);
 
-  it("sends only this machine's own commits to a box that fetched a large history from origin, though origin moved past what this machine last fetched, and has the box fetch what origin gained since", async () => {
+  it.concurrent("sends only this machine's own commits to a box that fetched a large history from origin, though origin moved past what this machine last fetched, and has the box fetch what origin gained since", async () => {
     const { laptop, home, dir, tool, vsr } = laptopWith({});
     const origin = path.join(home, "origin.git");
     execFileSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
@@ -149,7 +154,7 @@ esac
     expect({ code: again.code, out: again.out, asked: lines(path.join(laptop, "gh-calls")).length - asked }).toEqual({ code: 0, out: "later\n", asked: 1 });
   }, 300_000);
 
-  it.runIf(process.platform === "linux")("forwards a watched port immediately and skips short-lived non-watch ports", async () => {
+  it.runIf(process.platform === "linux").concurrent("forwards a watched port immediately and skips short-lived non-watch ports", async () => {
     const { home, request } = boxFor(`${process.execPath} -e "const server = require('node:net').createServer().listen(0, '127.0.0.1', () => console.log('up')); setTimeout(() => server.close(), 2500)"`);
     const check = await startRun(home, "port-1", request);
     await until(() => check.find("exit"), "the check to end");

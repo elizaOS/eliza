@@ -1,0 +1,33 @@
+{
+  "origin": "journey \"Story: Connect my Slack account in each of my workspaces\" / \"Only a user token connects a workspace, as one account per team\"",
+  "seed": 1,
+  "trace": [
+    [
+      "a",
+      {
+        "type": "beginSignIn",
+        "nonce": 2,
+        "at": 1,
+        "callback": "compact"
+      }
+    ],
+    [
+      "a",
+      {
+        "type": "codeReturned",
+        "nonce": 2,
+        "at": 1
+      }
+    ],
+    [
+      "a",
+      {
+        "type": "granted",
+        "nonce": 2,
+        "team": 2,
+        "user": 1,
+        "kind": "SlackUserToken"
+      }
+    ]
+  ]
+}

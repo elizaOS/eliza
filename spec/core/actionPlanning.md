@@ -1,6 +1,6 @@
 # Action planning and tool calls
 
-The compatibility baseline is `elizaOS/eliza@72fed7e4069ecd35d61d886ab6eec5c02c137517`. Sources are `packages/core/src/actions.ts`, `actions/action-schema.ts`, `actions/to-tool.ts`, `actions/validate-tool-args.ts`, `actions/validation.ts`, `actions/resolve-action-args.ts`, `actions/subaction-dispatch.ts`, `actions/promote-subactions.ts`, and `packages/core/src/runtime/execute-planned-tool-call.ts`, `planner-types.ts`, `tool-arg-aliases.ts`, `action-gate.ts` and `action-role-policy.ts`. The planner proposes tool calls; this machine decides which of them run. How a running handler's result and callbacks settle is [action settlement](./execution.md), and the receipts its callbacks bind are [action receipts](./actionReceipts.md).
+Sources are `packages/core/src/actions.ts`, `actions/action-schema.ts`, `actions/to-tool.ts`, `actions/validate-tool-args.ts`, `actions/validation.ts`, `actions/resolve-action-args.ts`, `actions/subaction-dispatch.ts`, `actions/promote-subactions.ts`, and `packages/core/src/runtime/execute-planned-tool-call.ts`, `planner-types.ts`, `tool-arg-aliases.ts`, `action-gate.ts` and `action-role-policy.ts`. The planner proposes tool calls; this machine decides which of them run. How a running handler's result and callbacks settle is [action settlement](./execution.md), and the receipts its callbacks bind are [action receipts](./actionReceipts.md).
 
 ## Story: Plan and execute tool calls
 
@@ -221,12 +221,14 @@ pure def allowlistBoot(setting: AllowlistSetting, registeredNames: Set[str]): Al
 pure val settingValues = Set(
   { present: false, blank: false, parses: false, names: Set() },
   { present: true, blank: true, parses: false, names: Set() },
+  { present: true, blank: false, parses: false, names: Set() },
+  { present: true, blank: false, parses: true, names: Set() },
   { present: true, blank: false, parses: true, names: Set("reply") },
   { present: true, blank: false, parses: true, names: Set("reply", "renamed") }
 )
 pure val registeredNamesValues = Set(Set("reply"), Set("reply", "manage"))
 pure def lawBrokenOrStaleAllowlistStopsBoot(setting: AllowlistSetting, registeredNames: Set[str]): bool =
-  (setting.present and (setting.blank or not(setting.parses) or not(setting.names.subseteq(registeredNames)))) implies
+  (setting.present and (setting.blank or not(setting.parses) or setting.names.size() == 0 or not(setting.names.subseteq(registeredNames)))) implies
     allowlistBoot(setting, registeredNames) == AllowlistRefused
 pure def lawAdmittedAllowlistNamesOnlyRegisteredActions(setting: AllowlistSetting, registeredNames: Set[str]): bool =
   allowlistBoot(setting, registeredNames) == AllowlistAdmitted implies (setting.names.size() > 0 and setting.names.subseteq(registeredNames))

@@ -19,7 +19,7 @@ import org.robolectric.annotation.GraphicsMode;
 @Config(sdk = 35, manifest = Config.NONE)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public final class PhotoCropJournalTest {
-  @Test public void malformedRectangleCannotFallBackToADifferentLegacyCrop() throws Exception {
+  @Test public void malformedRectangleCannotFallBackToCenterCrop() throws Exception {
     Method crop = PhotosPlugin.class.getDeclaredMethod("crop", com.getcapacitor.PluginCall.class); crop.setAccessible(true);
     for (Object malformed : new Object[] {"not a rectangle", JSONObject.NULL, new org.json.JSONArray(),
         new JSONObject().put("x", "0.25").put("y", 0).put("width", .5).put("height", .5)}) {
@@ -27,8 +27,8 @@ public final class PhotoCropJournalTest {
       try { crop.invoke(null, call); fail("Malformed rectangle silently changed the selected edit"); }
       catch (java.lang.reflect.InvocationTargetException refused) { assertTrue(refused.getCause() instanceof IllegalArgumentException); }
     }
-    com.getcapacitor.PluginCall legacy = new com.getcapacitor.PluginCall(null, "Photos", "review", "saveEdit", new com.getcapacitor.JSObject().put("crop", true));
-    assertSame(PhotoCrop.CENTER, crop.invoke(null, legacy));
+    com.getcapacitor.PluginCall centerOnly = new com.getcapacitor.PluginCall(null, "Photos", "review", "saveEdit", new com.getcapacitor.JSObject().put("crop", true));
+    assertSame(PhotoCrop.CENTER, crop.invoke(null, centerOnly));
   }
   @Test public void invalidEdgeCropNeverBecomesASelection() {
     for (double[] rect : new double[][] {{1, 0, 1e-12, .5}, {0, 1, .5, 1e-12},
@@ -47,7 +47,7 @@ public final class PhotoCropJournalTest {
     try { assertEquals(2, cropped.getWidth()); assertEquals(4, cropped.getHeight()); assertEquals(Color.RED, cropped.getPixel(0, 0)); }
     finally { if (cropped != source) cropped.recycle(); source.recycle(); edits.close(); }
   }
-  @Test public void durableCropReceiptBindsTheExactSelectionAndKeepsLegacyFlags() throws Exception {
+  @Test public void durableCropReceiptBindsTheExactSelectionAndKeepsBooleanFlags() throws Exception {
     Context context = RuntimeEnvironment.getApplication();
     Method put = OwnedPhotoEdits.class.getDeclaredMethod("putCrop", JSONObject.class, PhotoCrop.class); put.setAccessible(true);
     Method same = OwnedPhotoEdits.class.getDeclaredMethod("sameCrop", JSONObject.class, PhotoCrop.class); same.setAccessible(true);

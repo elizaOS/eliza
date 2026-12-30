@@ -6,9 +6,7 @@ Checkout (`spec/cloud/billing/checkout.md`), the commands
 (`spec/cloud/billing/subscriptionCommands.md`) and the event drain
 (`spec/cloud/billing/providerEvents.md`) all end in `reconcile`, which applies
 the provider's live subscription and latest invoice in one transaction.
-Sources are develop `packages/cloud/shared/src/lib/services/subscription-*.ts`,
-`stripe-paid-renewal.ts`, `stripe-customer-authority.ts` and the Quint model
-`SubscriptionTerminalReceipt`. Provider calls, identity checks against the
+Provider calls, identity checks against the
 provider and answer shapes stay in the shell; a lost reply is recovered by
 reading the live subscription again. Wire statuses are `pending`,
 `incomplete`, `active`, `dunning`, `past_due`, `unpaid`, `canceled` and

@@ -2,15 +2,17 @@
 import { cpSync, existsSync, readdirSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { createServer as createNetServer, type AddressInfo } from "node:net";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Duration, Effect } from "effect";
-import { chromium } from "playwright";
+import { chromium, type Page } from "playwright";
 import { expect, it } from "vitest";
 import { serveConsole } from "../src/dev/environment.vibe";
 
 const consoleRoot = fileURLToPath(new URL("..", import.meta.url));
 const fixtureName = "console-fixture";
+const consoleStory = `[data-story='spec/console/index.md, "Story: See each saved change reach my running agent"']`;
+const changes = (page: Page) => page.getByRole("list", { name: "Changes", exact: true }).and(page.locator(`${consoleStory}[data-quint="logged"]`));
 
 interface HmrMessage {
   readonly type: string;
@@ -43,7 +45,7 @@ function verdictOf(data: unknown) {
 function scratchConsole(): string {
   mkdirSync(join(consoleRoot, ".cache"), { recursive: true });
   const scratch = mkdtempSync(join(consoleRoot, ".cache", "console-"));
-  for (const entry of ["index.html", "vite.config.ts", "src", "gen"]) cpSync(join(consoleRoot, entry), join(scratch, entry), { recursive: true });
+  for (const entry of ["package.json", "index.html", "vite.config.ts", "src", "gen"]) cpSync(join(consoleRoot, entry), join(scratch, entry), { recursive: true });
   const tsconfig = JSON.parse(readFileSync(join(consoleRoot, "tsconfig.json"), "utf8")) as Record<string, unknown>;
   writeFileSync(join(scratch, "tsconfig.json"), JSON.stringify({ ...tsconfig, extends: join(consoleRoot, "../../tsconfig.base.json") }));
   for (const entry of ["package.json", "tokens.json", "generated"]) cpSync(join(consoleRoot, "../../packages/design-system", entry), join(scratch, "packages/design-system", entry), { recursive: true });
@@ -127,13 +129,17 @@ it("A saved plugin swaps inside the running agent, keeping its conversations, an
     const [cookie] = await page.context().cookies();
     const session = { cookie: `${cookie.name}=${cookie.value}`, "sec-fetch-site": "same-origin" };
     const write = { ...session, origin: `http://localhost:${port}`, "content-type": "application/json" };
-    await page.getByRole("button", { name: fixtureName }).click();
+    const plugins = page.getByRole("navigation", { name: "Plugins", exact: true }).and(page.locator(`${consoleStory}[data-quint="servedPlugins"]`));
+    const plugin = plugins.getByRole("button", { name: fixtureName, exact: true }).and(page.locator(`${consoleStory}[data-quint="focusOn"]`));
+    expect(await plugin.getAttribute("aria-pressed")).toBe("false");
+    await plugin.click();
+    await expect.poll(() => plugin.getAttribute("aria-pressed")).toBe("true");
     await page.getByLabel("Filter").fill("fixture");
     await page.evaluate(() => Object.assign(window, { consoleLoaded: "first" }));
     const kept = async () => ({
       loaded: await page.evaluate(() => Reflect.get(window, "consoleLoaded") as string | undefined),
       filter: await page.getByLabel("Filter").inputValue(),
-      focused: await page.getByRole("button", { name: fixtureName }).getAttribute("aria-pressed"),
+      focused: await plugin.getAttribute("aria-pressed"),
     });
 
     const conversation = await call(port, "/agent/api/conversations", write, "POST", { title: "Kept across swaps" });
@@ -153,6 +159,10 @@ it("A saved plugin swaps inside the running agent, keeping its conversations, an
       call(port, `/@fs${join(directory, "state", readdirSync(join(directory, "state"), { recursive: true, withFileTypes: true }).find((entry) => entry.isFile())?.name ?? "")}`, session),
     ]);
 
+    expect(resolve(server.config.cacheDir)).toBe(join(scratch, "node_modules", ".vite"));
+    const other = join(scratch, ".cache", "console-peer");
+    mkdirSync(other, { recursive: true });
+    for (const entry of ["index.html", "tsconfig.json"]) cpSync(join(scratch, entry), join(other, entry));
     writeFileSync(join(scratch, "src/Console.tsx"), readFileSync(join(scratch, "src/Console.tsx"), "utf8").replace("`Epoch ${link.epoch}`", "`Agent epoch ${link.epoch}`"));
     await page.getByRole("heading", { level: 1, name: "Agent epoch 1" }).waitFor();
     const afterComponent = await kept();
@@ -173,7 +183,7 @@ it("A saved plugin swaps inside the running agent, keeping its conversations, an
     const swapped = hmr.next(hmr.agent("swapDone"));
     writeFileSync(join(scratch, "fixture/index.js"), fixturePlugin(2));
     const v2 = verdictOf((await swapped).data);
-    await page.getByRole("list", { name: "Changes" }).getByText(/generation 2/).waitFor({ timeout: 60_000 });
+    await changes(page).getByText(/generation 2/).waitFor({ timeout: 60_000 });
     const after = {
       ping: (await call(port, "/agent/api/fixture/ping", session)).json,
       instance: ((await call(port, "/agent/api/status", session)).json as { serverInstanceId: string }).serverInstanceId,
@@ -183,6 +193,7 @@ it("A saved plugin swaps inside the running agent, keeping its conversations, an
     const unloaded = hmr.next(hmr.agent("notLoaded"));
     writeFileSync(join(scratch, "fixture/index.js"), "export default {");
     const broken = (await unloaded).data;
+    await changes(page).getByRole("img", { name: "NotLoaded", exact: true }).first().waitFor();
     const claimed = hmr.next(hmr.agent("swapDone"));
     writeFileSync(join(scratch, "fixture/index.js"), fixturePlugin(3, "/api/conversations/fixture"));
     const claim = verdictOf((await claimed).data);
@@ -190,7 +201,7 @@ it("A saved plugin swaps inside the running agent, keeping its conversations, an
 
     const returning = await browser.newPage();
     await returning.goto(url);
-    const history = returning.getByRole("list", { name: "Changes" });
+    const history = changes(returning);
     await history.getByText("RouteClaimed").waitFor();
     expect(await history.getByText(/generation 2/).count()).toBe(1);
     await returning.reload();
@@ -265,7 +276,8 @@ it(`Fresh and returning console tabs show all five failed boots and the stopped 
     await returning.reload();
     for (const tab of [fresh, returning]) {
       await tab.getByRole("heading", { name: "Down" }).waitFor({ timeout: 15_000 });
-      expect(await tab.getByRole("list", { name: "Changes" }).getByRole("listitem").count()).toBe(5);
+      expect(await changes(tab).getByRole("listitem").count()).toBe(5);
+      expect(await tab.getByRole("navigation", { name: "Plugins", exact: true }).count()).toBe(0);
     }
   } finally {
     hmr.close();
@@ -275,22 +287,31 @@ it(`Fresh and returning console tabs show all five failed boots and the stopped 
   }
 }, 180_000);
 
-it("Closing the console still removes the agent directory when its agent ignores SIGTERM (spec/console/index.md, \"Story: See each saved change reach my running agent\"; spec/console/index.md, \"Restarting leads to Serving or Down\")", async () => {
+it("Closing the console and restarting an agent stop replies even if it ignores SIGTERM (spec/console/index.md, \"Story: See each saved change reach my running agent\"; spec/console/index.md, \"Restarting leads to Serving or Down\")", async () => {
   const scratch = scratchConsole();
+  const restarting = join(scratch, "restarting");
   const ready = join(scratch, "runner-ready");
   const marker = join(scratch, "marker.txt");
+  const lateReply = join(scratch, "late-reply");
   writeFileSync(join(scratch, "src/dev/runner.vibe"), 'import "./shutdown-fixture.ts"\n');
-  writeFileSync(join(scratch, "src/dev/shutdown-fixture.ts"), `import { writeFileSync } from "node:fs"
+  writeFileSync(join(scratch, "src/dev/shutdown-fixture.ts"), `import { existsSync, writeFileSync } from "node:fs"
 import { Duration, Effect } from "effect"
 process.on("SIGTERM", () => {
+  process.send?.({ kind: "invoke", id: "closing", payload: { type: "custom", event: "vite:invoke", data: { name: "getBuiltins", data: [] } } })
   void Effect.runPromise(Effect.sleep(Duration.seconds(15))).then(() => {
     writeFileSync(${JSON.stringify(marker)}, "")
     process.exit(0)
   })
 })
-process.on("message", () => {})
+process.on("message", (message: { kind: string }) => {
+  if (message.kind === "invoked") writeFileSync(${JSON.stringify(lateReply)}, "")
+})
 process.stdin.resume()
-writeFileSync(${JSON.stringify(ready)}, "")
+if (existsSync(${JSON.stringify(restarting)})) writeFileSync(${JSON.stringify(ready)}, "")
+else {
+  writeFileSync(${JSON.stringify(restarting)}, "")
+  process.send?.({ kind: "restart", cause: "AdapterChanged" })
+}
 `);
   const port = await freePort();
   const { server, directory } = await serveConsole({ root: pathToFileURL(`${scratch}/`), launch: pathToFileURL(join(scratch, "launch.json")), port });
@@ -302,6 +323,7 @@ writeFileSync(${JSON.stringify(ready)}, "")
     await Effect.runPromise(Effect.timeout(Effect.promise(() => closing), Duration.seconds(60)));
     expect(existsSync(directory)).toBe(false);
     expect(existsSync(marker)).toBe(false);
+    expect(existsSync(lateReply)).toBe(false);
   } finally {
     const closing = shutdown ?? server.close();
     await Effect.runPromise(Effect.timeoutOption(Effect.promise(() => closing.catch(() => undefined)), Duration.seconds(65)));

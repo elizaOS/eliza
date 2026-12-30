@@ -1,6 +1,6 @@
 // spec/inbox/grants.md, "Story: Grant Gmail access one step at a time"; spec/inbox/reads.md, "Story: Read my mailbox without mixing account pages or endlessly reusing a cursor"; spec/inbox/drafts.md, "Story: Keep drafts recoverable across account switches and provider failures"; spec/inbox/drafts.md, "Story: Open a provider draft without losing my saved draft"; spec/inbox/readState.md, "Story: Change a message's read state once, and never repeat a change I did not ask for"; spec/inbox/backgroundNotices.md, "Story: Open the Inbox or ask about the exact notification I tapped"; spec/inbox/managedRead.md, "Story: Read my managed inbox fresh, and only for me"; spec/inbox/handoff.md, "Story: Put the agent's words into an email draft without sending it"; spec/inbox/failures.md, "Story: Know what happened when Gmail fails"; spec/inbox/outgoing.md, "Story: Attach files and send exactly the email I reviewed"; spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"; spec/inbox/unsubscribe.md, "Story: Unsubscribe safely without SSRF or unauthorized actions"
 import { assert, it } from "@effect/vitest"
-import { activityLabel, defineRoutes, type CloudLinkReply, type CloudLinkRequest, type CloudLinkService } from "@elizaos/agent-host"
+import { activityLabel, defineRoutes, turnNotes, type CloudLinkReply, type CloudLinkRequest, type CloudLinkService } from "@elizaos/agent-host"
 import { AgentRuntime, Service, stringToUuid, readSecretSetting, type IAgentRuntime, type Memory, type ServiceTypeName, type State, type UUID } from "@elizaos/core"
 import { TestClock } from "effect/testing"
 import {
@@ -125,9 +125,6 @@ import { brokerHttp, startLoopbackUnsubServer } from node
 
 const story = {
   grants: 'spec/inbox/grants.md, "Story: Grant Gmail access one step at a time"',
-  reads: 'spec/inbox/reads.md, "Story: Read my mailbox without mixing account pages or endlessly reusing a cursor"',
-  resume: 'spec/inbox/reads.md, "Story: Resume my own mailbox from what was saved, and recheck its access"',
-  plain: 'spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"',
   drafts: 'spec/inbox/drafts.md, "Story: Keep drafts recoverable across account switches and provider failures"',
   outgoing: 'spec/inbox/outgoing.md, "Story: Attach files and send exactly the email I reviewed"',
   readState: `spec/inbox/readState.md, "Story: Change a message's read state once, and never repeat a change I did not ask for"`,
@@ -362,7 +359,7 @@ it.effect(`Connect read first, upgrade once for a change, and keep cached mail w
   assert.equal((try disconnectGmailAccount({ ...cloud.client, disconnectGmail: () => Effect.void }, "grant-a")).outcome, "still-connected")
 })
 
-it.effect(`Page a folder once per message, notice a changed mailbox, and keep caches with their owner (${story.reads}; ${story.resume}; ${story.plain})`, effect () => {
+it.effect(`Page a folder once per message, notice a changed mailbox, and keep caches with their owner (spec/inbox/reads.md, "Story: Read my mailbox without mixing account pages or endlessly reusing a cursor"; spec/inbox/reads.md, "Story: Resume my own mailbox from what was saved, and recheck its access"; spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain")`, effect () => {
   const cloud = fakeCloud()
   const feed = try mailboxFeed()
   const request = { connectionId: "grant-a", folder: "inbox", search: "in:inbox" } as const
@@ -825,11 +822,58 @@ it.effect(`Read the managed inbox fresh for the current account, and hand a new 
     receivedAt: "2026-11-20T10:00:00.000Z", unread: true, account: "ana@work.example",
   }]])
   multiCloud.state.paths.splice(0)
+  const open = { ...request, content: { text: "Open the email from Bo", source: "device" } }
+  const readSender = (text: string, query = "from:Bo", limit = 25) => inboxReadAction.handler(multiRuntime,
+    { ...open, content: { ...open.content, text } }, undefined, { parameters: { query, limit } })
+  const firstMail = { ...card("first-private-id", "Private subject"), from: "Bo Chen <bo@example.com>", snippet: "Private snippet" }
+  const secondMail = { ...firstMail, id: "second-private-id" }
+  multiCloud.state.pagesByGrant.set("grant-a", [firstMail, secondMail])
+  multiCloud.state.pagesByGrant.set("grant-b", [])
+  assert.include(turnNotes.get(inboxReadAction)?.(multiRuntime, open) ?? "", "INBOX_READ alone")
+  assert.isUndefined(turnNotes.get(inboxReadAction)?.(multiRuntime, request))
+  const choice = try promise(() => readSender(open.content.text))
+  assert.deepEqual([choice.success, choice.turnComplete, choice.verifiedUserFacing, choice.text, choice.userFacingText,
+    choice.data, choice.values, choice.effectReceipts], [true, true, true,
+    "I found more than one email from Bo. Which one should I open? You can give me the subject or date.",
+    choice.text, undefined, undefined, undefined])
+  assert.deepEqual(multiCloud.state.paths.splice(0), [accounts,
+    "/api/v1/eliza/google/gmail/search?side=owner&grantId=grant-a&query=from%3ABo&maxResults=25",
+    "/api/v1/eliza/google/gmail/search?side=owner&grantId=grant-b&query=from%3ABo&maxResults=25", accounts])
+  const singular = try promise(() => readSender("Could you open the email from Bo Chen?", 'from:"Bo Chen"', 1))
+  assert.isTrue(singular.turnComplete)
+  for (const text of ["Open my inbox", "List emails from Bo", "Open the latest email from Bo", "Open the email from Bo about lunch"]) {
+    const normal = try promise(() => readSender(text))
+    assert.isUndefined(normal.turnComplete)
+    assert.isTrue(Array.isArray(normal.data?.messages) && normal.data.messages.length === 2)
+  }
+  assert.isUndefined((try promise(() => readSender(open.content.text, "from:Someone"))).turnComplete)
+  multiCloud.state.pagesByGrant.set("grant-a", [firstMail, firstMail, { ...secondMail, from: "Bob <bob@example.com>" }])
+  assert.isUndefined((try promise(() => readSender(open.content.text))).turnComplete)
+  multiCloud.state.pagesByGrant.set("grant-a", [firstMail, secondMail])
+  const originalAccounts = multiCloud.state.connections
+  multiCloud.state.afterSearch = () => { multiCloud.state.connections = [] }
+  const lostAccess = try promise(() => readSender(open.content.text))
+  assert.deepEqual([lostAccess.success, lostAccess.turnComplete, lostAccess.data?.refusal], [false, undefined, "not-connected"])
+  multiCloud.state.connections = originalAccounts
+  multiCloud.state.afterSearch = () => {}
+  multiCloud.state.pagesByGrant.clear()
+  multiCloud.state.paths.splice(0)
   const compose = inboxPlugin.actions?.find((action) => action.name === inboxComposeActionName) ?? assert.fail("Inbox registers its compose action")
   const openDraft = () => compose.handler(multiRuntime, request, undefined, composeRequest)
   const withTwoAccounts = try promise(openDraft)
   multiCloud.state.connections.splice(1)
   const withOneAccount = try promise(openDraft)
+  const namedOnly = { parameters: { toContacts: ["Bo Lee"] } }
+  const contactDraft = try promise(() => compose.handler(multiRuntime, request, undefined, namedOnly))
+  const withFile = { ...request, content: { ...request.content, attachments: [{ id: "fixture", url: "https://fixture.invalid/document" }] } }
+  const attachedDraft = try promise(() => compose.handler(multiRuntime, withFile, undefined, namedOnly))
+  assert.deepEqual([contactDraft?.success, contactDraft?.verifiedUserFacing, contactDraft?.turnComplete, contactDraft?.userFacingText],
+    [true, true, true, "Opening a new email in Inbox."])
+  const contactOffers = [{ action: inboxComposeActionName, data: contactDraft?.data }]
+  assert.deepEqual(emailDraftIn(contactOffers, request.id), { version: 1, requestMessageId: requestId, contacts: ["Bo Lee"], to: [], subject: "", body: "" })
+  assert.isUndefined(emailDraftIn(contactOffers, "another-turn"))
+  assert.isUndefined(withOneAccount?.turnComplete)
+  assert.isUndefined(attachedDraft?.turnComplete)
   multiCloud.state.connections = []
   const unconnected = try promise(openDraft)
   multiCloud.state.refuse = { status: 503, error: "temporarily_unavailable" }
@@ -843,7 +887,7 @@ it.effect(`Read the managed inbox fresh for the current account, and hand a new 
   assert.equal(unconnected?.userFacingText, "Gmail isn't connected on this phone, so no draft opened. Connect Gmail in Inbox first.")
   assert.equal(unknown?.userFacingText, "Opening a new email in Inbox.")
   assert.match(unknown?.text ?? "", /opens it only while Gmail is connected there/u)
-  assert.deepEqual([multiCloud.state.paths, multiCloud.state.operations.size, multiCloud.state.dispatches], [[accounts, accounts, accounts, accounts], 0, 0])
+  assert.deepEqual([multiCloud.state.paths, multiCloud.state.operations.size, multiCloud.state.dispatches], [[accounts, accounts, accounts, accounts, accounts, accounts], 0, 0])
 })
 
 it.effect(`Read managed mail through the device's broker when the host names one, and through the cloud link otherwise (${story.managed}; ${story.broker}; ${story.bearer}; ${story.brokerRefusals}; spec/inbox/managedRead.md, "A day recap reads a bounded Gmail page per selected account and reports omissions"; ${story.today})`, effect () => {
@@ -890,8 +934,8 @@ it.effect(`Read managed mail through the device's broker when the host names one
   assert.deepEqual(fake.sent.map((sent) => [sent.method, sent.url, sent.authorization]),
     [accounts, search, accounts].map((target) => ["GET", `${endpoint}${target}`, `Bearer ${bearer}`]))
   fake.sent.splice(0)
-  const legacy = try managedInboxRead(client, { limit: 1, query: "in:sent" })
-  assert.deepEqual(legacy.kind === "mail" && legacy.messages.map(({ id }) => id), ["m1"])
+  const sent = try managedInboxRead(client, { limit: 1, query: "in:sent" })
+  assert.deepEqual(sent.kind === "mail" && sent.messages.map(({ id }) => id), ["m1"])
   assert.deepEqual(fake.sent.splice(0).map(({ url }) => url),
     [accounts, search.replace("in%3Ainbox", "in%3Asent"), accounts].map((target) => `${endpoint}${target}`))
 
@@ -1138,7 +1182,7 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
   const gate = defineRoutes(pluginRoutes.map(({ method, path }) => ({ method, path })))
   assert.strictEqual(gate.admit({
     method: "GET",
-    target: "/api/lifeops/inbox/triage",
+    target: "/api/inbox/triage",
     streamed: false,
     body: undefined,
   }).tag, "Admitted")
@@ -1146,14 +1190,14 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
   for (const action of ["reply", "snooze", "archive", "approve"]) {
     assert.strictEqual(gate.admit({
       method: "POST",
-      target: `/api/lifeops/inbox/${entryId}/${action}`,
+      target: `/api/inbox/${entryId}/${action}`,
       streamed: false,
       body,
     }).tag, "Admitted", action)
   }
   assert.equal(sentCount, 1)
-  const getTriage = pluginRoutes.find((r) => r.method === "GET" && r.path === "/api/lifeops/inbox/triage")
-  const postTriage = pluginRoutes.find((r) => r.method === "POST" && r.path === "/api/lifeops/inbox/triage")
+  const getTriage = pluginRoutes.find((r) => r.method === "GET" && r.path === "/api/inbox/triage")
+  const postTriage = pluginRoutes.find((r) => r.method === "POST" && r.path === "/api/inbox/triage")
   assert.isDefined(getTriage)
   assert.isDefined(postTriage)
   const routeInput = (body: unknown, parameters: ReadonlyMap<string, string> = new Map()) => ({
@@ -1186,10 +1230,10 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
   assert.isTrue(repo.claimReplySend(reinserted.id, "On it"))
   assert.isTrue(repo.confirmReplySent(reinserted.id))
   const second = repo.storeTriage({ source: "slack", sourceMessageId: "s-1", channelName: "ops", channelType: "group", classification: "needs_reply", urgency: "medium", confidence: 0.8, snippet: "Deploy check?" })
-  const snoozeRoute = pluginRoutes.find((r) => r.path === "/api/lifeops/inbox/{id}/snooze")!
+  const snoozeRoute = pluginRoutes.find((r) => r.path === "/api/inbox/{id}/snooze")!
   const snoozed = try promise(() => Promise.resolve(snoozeRoute.handler(routeInput({ until: "2027-01-01T00:00:00.000Z" }, new Map([["id", second.id]])))))
   assert.equal(snoozed.status, 200)
-  const archiveRoute = pluginRoutes.find((r) => r.path === "/api/lifeops/inbox/{id}/archive")!
+  const archiveRoute = pluginRoutes.find((r) => r.path === "/api/inbox/{id}/archive")!
   const archived = try promise(() => Promise.resolve(archiveRoute.handler(routeInput({}, new Map([["id", second.id]])))))
   assert.equal(archived.status, 200)
 

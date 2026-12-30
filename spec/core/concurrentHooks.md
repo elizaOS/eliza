@@ -1,6 +1,6 @@
 # Concurrent pipeline hook dispatches
 
-This composes [hook dispatch](./hooks.md) with one shared runtime registry. The source is `packages/core/src/runtime/pipeline-hooks.ts` at `72fed7e4069ecd35d61d886ab6eec5c02c137517`. Each invocation owns its snapshot and handler progress while all invocations use the same phase memo owner. A miss selects and sorts from the current registry. A hit reuses the published phase-array identity, including an empty result. The registry component leaves its standalone dispatch idle. Each call owns an independent continuation initialized with the captured immutable array and no live memo.
+This composes [hook dispatch](./hooks.md) with one shared runtime registry. The source is `packages/core/src/runtime/pipeline-hooks.vibe`. Each invocation owns its snapshot and handler progress while all invocations use the same phase memo owner. A miss selects and sorts from the current registry. A hit reuses the published phase-array identity, including an empty result. The registry component leaves its standalone dispatch idle. Each call owns an independent continuation initialized with the captured immutable array and no live memo.
 
 ## Story: Replace hooks while independent phase calls are in flight
 

@@ -1,6 +1,6 @@
 # Owner-scoped connector source metadata
 
-The process-level source registry retains owner insertion order, merges aliases, and rebuilds canonical lookup after every registration change. This state model consumes canonical lowercase trimmed tokens from the source normalization contract. Source [connectors.ts](https://github.com/elizaOS/eliza/blob/72fed7e4069ecd35d61d886ab6eec5c02c137517/packages/core/src/connectors.ts).
+The process-level source registry retains owner insertion order, merges aliases, and rebuilds canonical lookup after every registration change. This state model consumes canonical lowercase trimmed tokens from the source normalization contract. Source: `packages/core/src/connectors.vibe`.
 
 ## Story: Register connector aliases without clobbering other owners
 

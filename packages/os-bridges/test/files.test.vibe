@@ -47,8 +47,8 @@ module android {
       return reviewed !== undefined && reviewed[at] !== token(path, file) ? { path, status: "changed" } : file
     }
     return {
-      storageState: async () => (phone.malformed ? { status: "fine" } as never : { status: "ready", access: "granted", legacy: false, volumes: [{ id: "primary", name: "Internal storage", primary: true, free: 100, total: 200 }] }),
-      storageRequestAccess: async () => ({ status: "ready", access: "granted", legacy: false }),
+      storageState: async () => (phone.malformed ? { status: "fine" } as never : { status: "ready", access: "granted", externalStoragePermissions: false, volumes: [{ id: "primary", name: "Internal storage", primary: true, free: 100, total: 200 }] }),
+      storageRequestAccess: async () => ({ status: "ready", access: "granted", externalStoragePermissions: false }),
       storageList: async ({ path }) => ({ status: "ready", truncated: false, entries: [...phone.files].filter(([at]) => parent(at) === path).map(([at, file]) => ({ path: at, name: base(at), directory: false, mimeType: "text/plain", size: file.size, modified: file.version })) }),
       storageCategory: async () => ({ status: "ready", count: 0, entries: [], truncated: false, folders: [] }),
       storageQuery: async () => ({ status: "ready", entries: [] }),
@@ -177,7 +177,7 @@ it.live("Move only what I reviewed, trash and restore it, erase Trash only when 
   try Effect.try(() => assert.deepStrictEqual(
     { state, reviewedTokens: review.reviewed?.map((value) => value.length), moved, inPlace, unacknowledged, docs: docs.entries?.map((entry) => entry.path), trashed: trashed.outcomes?.map((row) => row.status), listed: listedRows, restored, afterRestore, unconfirmed, keptUnconfirmed: keptUnconfirmed.items?.length, erasuresBeforeConfirm, erased, afterErase, shared, opened, goneOpen, selected, watched, heardWatching, unwatched, heardAfterUnwatch, listeners: phone.listeners.size, malformed, absent },
     {
-      state: { status: "ready", access: "granted", legacy: false, volumes: [{ id: "primary", name: "Internal storage", primary: true, free: 100, total: 200 }] },
+      state: { status: "ready", access: "granted", externalStoragePermissions: false, volumes: [{ id: "primary", name: "Internal storage", primary: true, free: 100, total: 200 }] },
       reviewedTokens: [43, 43],
       moved: { status: "ready", outcomes: [{ path: "a.txt", status: "moved", to: "Docs/a.txt" }, { path: "b.txt", status: "changed" }] },
       inPlace: { status: "ready", outcomes: [{ path: "Docs/d.txt", status: "unchanged", to: "Docs/d.txt" }] },

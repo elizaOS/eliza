@@ -6,10 +6,7 @@ register|update|apply|disable`, `grants mint|assign|complimentary-compute|disabl
 `credits add --organization <id> --amount <µUSD> --request <id>` and
 `account delete|devices|revoke-devices --user <id>`; `serve` belongs to
 `deployment`. The organization or user named resolves to its one account
-before the command is decided. Sources are develop
-`packages/cloud/scripts/admin/` (`preflight-database-identity.ts`,
-`mint-subscription-grant-codes.ts`, `revoke-subscription-grants.ts`) and the
-products' registration and seeding scripts, which this replaces.
+before the command is decided.
 
 This library decides whether a command may run. The spec that owns each
 record checks the command's content, and a command answers what it changed by
