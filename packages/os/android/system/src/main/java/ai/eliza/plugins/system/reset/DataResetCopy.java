@@ -140,7 +140,7 @@ public final class DataResetCopy {
         }
 
         private static boolean isSpace(char c) {
-            return Character.isWhitespace(c) || Character.isSpaceChar(c);
+            return c <= ' ' || Character.isWhitespace(c) || Character.isSpaceChar(c);
         }
 
         /** Replaces the default disclosure; it must keep the no-backup, no-undo and scope statements. */
