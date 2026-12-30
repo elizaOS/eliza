@@ -54,4 +54,13 @@ public class ClockScheduleTest {
         assertTrue(ClockSchedule.canPost(true, 4));
         assertTrue(ClockSchedule.canPost(true, 1));
     }
+
+    @Test public void aTitleOfOnlyUnicodeSpacesFallsBackToTheKindName() {
+        assertEquals("Alarm", ClockSchedule.title("alarm", "\u00A0\u202F"));
+        assertEquals("Timer", ClockSchedule.title("timer", "\u2003"));
+        assertEquals("Wake up", ClockSchedule.title("alarm", "Wake up"));
+        assertEquals("Alarm", ClockSchedule.title("alarm", "\u0000\u0007"));
+        assertEquals("Timer", ClockSchedule.title("timer", "\u0085"));
+        assertEquals("Alarm", ClockSchedule.title("alarm", null));
+    }
 }

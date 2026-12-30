@@ -295,7 +295,7 @@ final class ClockAlerts {
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm).setCategory(Notification.CATEGORY_ALARM)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setOnlyAlertOnce(true).setAutoCancel(true)
             .setWhen(row.posted).setShowWhen(true).setContentIntent(open)
-            .setContentTitle(alert.title.trim().isEmpty() ? ("timer".equals(alert.kind) ? "Timer" : "Alarm") : alert.title)
+            .setContentTitle(ClockSchedule.title(alert.kind, alert.title))
             .setContentText("timer".equals(alert.kind) ? "Timer finished" : "Alarm ringing");
         if (alert.kind.equals("alarm")) {
             long now = System.currentTimeMillis();

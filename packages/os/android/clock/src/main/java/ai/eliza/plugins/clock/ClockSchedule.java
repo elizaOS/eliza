@@ -30,6 +30,18 @@ final class ClockSchedule {
         throw new IllegalStateException("No matching Clock weekday");
     }
 
+    /** The notification title: the alert's own, or the kind's name when it is only spaces (unicode spaces included). */
+    static String title(String kind, String title) {
+        if (title != null) {
+            for (int i = 0; i < title.length(); i++) {
+                char c = title.charAt(i);
+                if (c > 0x20 && !Character.isISOControl(c) && !Character.isWhitespace(c)
+                        && !Character.isSpaceChar(c)) return title;
+            }
+        }
+        return "timer".equals(kind) ? "Timer" : "Alarm";
+    }
+
     /** Whether a ringing alert can actually be posted: {@code notify} silently drops the notification when notifications are off for the app or its channel importance is none (0), so such an alert has not been delivered yet. */
     static boolean canPost(boolean notificationsEnabled, int channelImportance) {
         return notificationsEnabled && channelImportance > 0;
