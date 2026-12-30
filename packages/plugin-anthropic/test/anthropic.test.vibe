@@ -95,6 +95,19 @@ const run = async () => {
     await delta("x".repeat(1_048_576))
     return
   }
+  if (prompt === "event after stop") {
+    await delta("visible")
+    await event({ type: "message_stop" })
+    await delta("late")
+    await write({ type: "result", subtype: "success", result: "visible", stop_reason: "end_turn", modelUsage: { "claude-sonnet-5-5": { inputTokens: 12, outputTokens: 5 } } })
+    return
+  }
+  if (prompt === "failed result") {
+    await delta("visible")
+    await event({ type: "message_stop" })
+    await write({ type: "result", subtype: "error_during_execution", is_error: true, result: "failed", stop_reason: "end_turn", modelUsage: { "claude-sonnet-5-5": { inputTokens: 12, outputTokens: 5 } } })
+    return
+  }
   if (prompt === "oversized terminal") {
     await delta("visible reply")
     await event({ type: "message_stop" })
@@ -415,6 +428,12 @@ describe('Anthropic model tiers, output caps, thinking/effort, and sampling (spe
       const terminal = await handleTextSmall(runtime, { prompt: "oversized terminal", stream: true, maxTokens: 90_000 }) as TextStreamResult
       const refused = await Promise.allSettled([terminal.text, terminal.usage, terminal.finishReason])
       assert.deepEqual(refused.map((part) => part.status), ["rejected", "rejected", "rejected"])
+      const afterStop = await handleTextSmall(runtime, { prompt: "event after stop", stream: true, maxTokens: 90_000 }) as TextStreamResult
+      assert.strictEqual(await afterStop.text, "visible")
+      assert.deepStrictEqual([await afterStop.finishReason, (await afterStop.usage)?.promptTokens, (await afterStop.usage)?.completionTokens], ["end_turn", 12, 5])
+      const failed = await handleTextSmall(runtime, { prompt: "failed result", stream: true, maxTokens: 90_000 }) as TextStreamResult
+      const failedParts = await Promise.allSettled([failed.text, failed.usage, failed.finishReason])
+      assert.deepEqual(failedParts.map((part) => part.status), ["rejected", "rejected", "rejected"])
     })
   }, 30_000)
 
