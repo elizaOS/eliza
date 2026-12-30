@@ -183,7 +183,7 @@ public final class PaymentCardVaultStoreTest {
     JSONArray records = new JSONArray();
     try {
       PaymentCardRecords.putCardRecord(records, null,
-        PaymentCardRecords.CardInput.basic("\u2003\u2003", "4532148803436464", "Ada", 5, 2029, "94105"), 100L);
+        PaymentCardRecords.CardInput.basic("\u00a0\u202f", "4532148803436464", "Ada", 5, 2029, "94105"), 100L);
       fail("Expected a label of only unicode spaces to throw");
     } catch (IOException expected) {
       assertEquals("Enter a name", expected.getMessage());
