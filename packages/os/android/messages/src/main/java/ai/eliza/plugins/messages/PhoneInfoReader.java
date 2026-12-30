@@ -41,6 +41,13 @@ public final class PhoneInfoReader {
 
  // ---- Pure mapping (JVM-tested without a radio) -------------------------------------------------
 
+ private static String stripped(String raw) {
+  int start = 0, end = raw.length();
+  while (start < end && (raw.charAt(start) <= ' ' || Character.isWhitespace(raw.charAt(start)) || Character.isSpaceChar(raw.charAt(start)))) start++;
+  while (end > start && (raw.charAt(end - 1) <= ' ' || Character.isWhitespace(raw.charAt(end - 1)) || Character.isSpaceChar(raw.charAt(end - 1)))) end--;
+  return raw.substring(start, end);
+ }
+
  /** One TelephonyManager NETWORK_TYPE_* value as a generation, or null for UNKNOWN (0). */
  private static String generation(int type) {
   switch (type) {
@@ -72,13 +79,13 @@ public final class PhoneInfoReader {
  /** The line's own number as digits with an optional leading +, or null when empty or not a number. */
  public static String number(String raw) {
   if (raw == null) return null;
-  String trimmed = raw.trim();
+  String trimmed = stripped(raw);
   StringBuilder digits = new StringBuilder(trimmed.length());
   for (int i = 0; i < trimmed.length(); i++) {
    char c = trimmed.charAt(i);
    if (c >= '0' && c <= '9') digits.append(c);
    else if (c == '+' && i == 0) digits.append(c);
-   else if (c == ' ' || c == '-' || c == '(' || c == ')' || c == '.') continue;
+   else if (c == ' ' || c == '-' || c == '(' || c == ')' || c == '.' || c <= ' ' || Character.isWhitespace(c) || Character.isSpaceChar(c)) continue;
    else return null;
   }
   String value = digits.toString();
@@ -87,19 +94,19 @@ public final class PhoneInfoReader {
  /** Digits with an optional trailing F (the odd-length filler), at most 22 characters; otherwise null. */
  public static String iccid(String raw) {
   if (raw == null) return null;
-  String value = raw.trim().toUpperCase(java.util.Locale.ROOT);
+  String value = stripped(raw).toUpperCase(java.util.Locale.ROOT);
   return ICCID.matcher(value).matches() ? value : null;
  }
  /** 14 to 16 digits; otherwise null. */
  public static String imei(String raw) {
   if (raw == null) return null;
-  String value = raw.trim();
+  String value = stripped(raw);
   return IMEI.matcher(value).matches() ? value : null;
  }
  /** Two lower-case letters; otherwise null. */
  public static String countryIso(String raw) {
   if (raw == null) return null;
-  String value = raw.trim().toLowerCase(java.util.Locale.ROOT);
+  String value = stripped(raw).toLowerCase(java.util.Locale.ROOT);
   return COUNTRY.matcher(value).matches() ? value : null;
  }
  public static int signalLevel(int level) { return Math.max(0, Math.min(4, level)); }
