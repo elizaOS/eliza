@@ -5,6 +5,7 @@ import {
   getTrustedDeliveryAudience,
   hasOwnerAccess,
   serviceOf,
+  truncateWellFormed,
   type Action,
   type ActionResult,
   type HandlerCallback,
@@ -324,7 +325,7 @@ async function runCommand(
     cwd: redactedCwd,
     exitCode: proc.exitCode,
     timestamp: Date.now(),
-    stdoutPreview: redactedOut.slice(0, 200),
+    stdoutPreview: truncateWellFormed(redactedOut, 200),
   })
 
   const outTail = truncateTail(redactedOut, DEFAULT_OUTPUT_MAX_LINES, DEFAULT_OUTPUT_MAX_BYTES)
