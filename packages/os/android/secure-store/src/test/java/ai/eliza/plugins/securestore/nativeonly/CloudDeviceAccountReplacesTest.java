@@ -16,5 +16,7 @@ public final class CloudDeviceAccountReplacesTest {
     assertNull(CloudDeviceAccount.replaces(new JSONObject("{\"replaces\":\"  \"}")));
     assertNull(CloudDeviceAccount.replaces(new JSONObject("{\"replaces\":123}")));
     assertEquals("tok-old", CloudDeviceAccount.replaces(new JSONObject().put("replaces", " tok-old ")));
+    assertEquals("tok-old", CloudDeviceAccount.replaces(new JSONObject().put("replaces", "\u00A0tok-old\u00A0")));
+    assertNull(CloudDeviceAccount.replaces(new JSONObject().put("replaces", "\u00A0")));
   }
 }
