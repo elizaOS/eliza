@@ -45,4 +45,13 @@ describe("model-errors transient status boundaries and HTTP status fallback", ()
     assert.strictEqual(detail?.responseBodyExcerpt, "Bad Gateway")
     assert.strictEqual(detail?.providerMessage, "Quota exceeded for model")
   })
+
+  it("never splits a surrogate pair in the response body excerpt", () => {
+    const error = Object.assign(new Error("provider wrapper"), {
+      responseBody: `${"a".repeat(399)}\u{1F600}tail`,
+    })
+    const detail = modelProviderErrorDetail(error)
+    assert.strictEqual(detail?.responseBodyExcerpt, "a".repeat(399))
+    assert.isTrue(detail?.responseBodyExcerpt?.isWellFormed())
+  })
 })

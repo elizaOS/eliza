@@ -3,6 +3,7 @@ import { thrown } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
 import type { TokenUsage } from "../types/model.vibe"
 import { formatError } from "./errors.vibe"
+import { truncateWellFormed } from "./unicode.vibe"
 
 const TRANSIENT_MODEL_ERROR_PATTERNS = [
   "service temporarily unavailable",
@@ -299,10 +300,10 @@ export function modelProviderErrorDetail(
     const body = (node as { responseBody?: unknown }).responseBody
     if (typeof body === "string" && body.trim().length > 0) {
       if (responseBodyExcerpt === undefined) {
-        responseBodyExcerpt = body
-          .replace(/\s+/g, " ")
-          .trim()
-          .slice(0, RESPONSE_BODY_EXCERPT_MAX_CHARS)
+        responseBodyExcerpt = truncateWellFormed(
+          body.replace(/\s+/g, " ").trim(),
+          RESPONSE_BODY_EXCERPT_MAX_CHARS,
+        )
       }
       if (providerMessage === undefined) {
         providerMessage = providerMessageFromBody(body)
