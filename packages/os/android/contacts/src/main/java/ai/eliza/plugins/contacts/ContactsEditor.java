@@ -72,9 +72,13 @@ public final class ContactsEditor {
 
   // ---- Types -------------------------------------------------------------------------------------
 
+  /** Blank like ASCII blank, plus unicode space separators {@code trim()} misses (NBSP, narrow NBSP). */
+  private static boolean blank(String value) {
+    return value.codePoints().allMatch(c -> c <= ' ' || Character.isSpaceChar(c));
+  }
   /** The contract name of a stored type. A custom type without a label, or a type newer than this table, reads "other". */
   static String typeName(String[] names, int type, String label) {
-    if (type == 0 && label != null && !label.trim().isEmpty() && label.length() <= MAX_LABEL) return CUSTOM + label;
+    if (type == 0 && label != null && !blank(label) && label.length() <= MAX_LABEL) return CUSTOM + label;
     return type > 0 && type < names.length ? names[type] : "other";
   }
   /** The stored type of a contract name: its table index, 0 for {@code custom:<label>}, or -1 when it is neither. */
@@ -86,7 +90,7 @@ public final class ContactsEditor {
   }
   /** Non-blank, within the bound and free of control characters. */
   static boolean clean(String value, int max) {
-    if (value == null || value.length() > max || value.trim().isEmpty()) return false;
+    if (value == null || value.length() > max || blank(value)) return false;
     for (int i = 0; i < value.length(); i++) if (Character.isISOControl(value.charAt(i))) return false;
     return true;
   }
@@ -111,7 +115,7 @@ public final class ContactsEditor {
     /** The name a new contact stores: the structured components when supplied, otherwise the display label. */
     boolean named() { return structured() ? (givenName != null && !givenName.isEmpty()) || (familyName != null && !familyName.isEmpty()) : !displayName.isEmpty(); }
     /** contactDraftProblem(draft, { create: true }) in the renderer contract applies this same rule. */
-    boolean newContactHasContent() { return named() || !phones.isEmpty() || !emails.isEmpty() || (notes != null && !notes.trim().isEmpty()); }
+    boolean newContactHasContent() { return named() || !phones.isEmpty() || !emails.isEmpty() || (notes != null && !blank(notes)); }
   }
   /** Display-name overload when structured name fields and notes are omitted. */
   public static Draft draft(String displayName, JSONArray phones, JSONArray emails) {
@@ -126,7 +130,7 @@ public final class ContactsEditor {
     List<Field> numbers = fields(phones, "number", MAX_NUMBER, PHONE_TYPES), addresses = fields(emails, "address", MAX_ADDRESS, EMAIL_TYPES);
     // An edit's omitted structured component keeps its stored value, so only a new contact can judge its name from the draft.
     if (displayName.isEmpty() && (givenName == null || givenName.isEmpty()) && (familyName == null || familyName.isEmpty())
-        && (notes == null || notes.trim().isEmpty()) && numbers.isEmpty() && addresses.isEmpty()) throw new IllegalArgumentException("Empty contact");
+        && (notes == null || blank(notes)) && numbers.isEmpty() && addresses.isEmpty()) throw new IllegalArgumentException("Empty contact");
     return new Draft(displayName, numbers, addresses, givenName, familyName, notes);
   }
   static boolean notesText(String value) {
