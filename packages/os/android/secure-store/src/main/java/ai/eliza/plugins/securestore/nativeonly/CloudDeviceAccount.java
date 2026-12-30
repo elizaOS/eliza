@@ -741,7 +741,7 @@ public final class CloudDeviceAccount {
   // or other Unicode space, BOM (U+FEFF), zero-width space (U+200B), ZWNJ (U+200C), word joiner (U+2060) or soft hyphen (U+00AD)
   // would be looked up padded; strip those too, and a
   // value of only such spaces names no token.
-  String token = ((String) value).replaceAll("^[\\s\\p{Z}\\uFEFF\\u200B]+|[\\s\\p{Z}\\uFEFF\\u200B]+$", "");
+  String token = ((String) value).replaceAll("^[\\s\\p{Z}\\uFEFF\\u200B\\u200C\\u2060\\u00AD]+|[\\s\\p{Z}\\uFEFF\\u200B\\u200C\\u2060\\u00AD]+$", "");
   return token.isEmpty() ? null : token;
  }
 
