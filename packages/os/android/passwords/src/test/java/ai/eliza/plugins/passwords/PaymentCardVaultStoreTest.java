@@ -178,4 +178,26 @@ public final class PaymentCardVaultStoreTest {
       assertNotNull(expected);
     }
   }
+
+  @Test public void unicodeBlankCardFieldsAreBlank() throws Exception {
+    JSONArray records = new JSONArray();
+    try {
+      PaymentCardRecords.putCardRecord(records, null,
+        PaymentCardRecords.CardInput.basic("\u2003\u2003", "4532148803436464", "Ada", 5, 2029, "94105"), 100L);
+      fail("Expected a label of only unicode spaces to throw");
+    } catch (IOException expected) {
+      assertEquals("Enter a name", expected.getMessage());
+    }
+    String id = PaymentCardRecords.putCardRecord(records, null,
+      PaymentCardRecords.CardInput.basic("Visa", "4532148803436464", "Ada", 5, 2029, "94105"), 100L);
+    PaymentCardRecords.putCardRecord(records, id, new PaymentCardRecords.CardInput(
+      "Visa", "\u2003", "Ada", 5, 2029, "94105", "\u2003", "\u2003", "", "", "", "", null,
+      java.util.Arrays.asList("\u2003", "REC-9"), null, null), 200L);
+    JSONObject stored = records.getJSONObject(0);
+    assertEquals("4532148803436464", stored.getString("cardNumber"));
+    assertEquals("", stored.getString("cvv"));
+    assertEquals("", stored.getString("pin"));
+    assertEquals(1, stored.getJSONArray("recoveryCodes").length());
+    assertEquals("REC-9", stored.getJSONArray("recoveryCodes").getString(0));
+  }
 }

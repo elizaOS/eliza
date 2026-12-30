@@ -165,17 +165,17 @@ public final class PaymentCardRecords {
   /** Pure-Java record mutation for tests and persistent writes. */
   public static String putCardRecord(JSONArray records, String id, CardInput input, long now) throws Exception {
     if (input == null) throw new IOException("Enter a name");
-    String name = input.label == null ? "" : input.label.trim();
+    String name = input.label == null ? "" : input.label.strip();
     if (name.isEmpty() || name.length() > MAX_LABEL) throw new IOException("Enter a name");
-    String holder = input.cardholderName == null ? "" : input.cardholderName.trim();
+    String holder = input.cardholderName == null ? "" : input.cardholderName.strip();
     if (holder.length() > MAX_CARDHOLDER) throw new IOException("Enter a shorter cardholder name");
     int month = validateExpiryMonth(input.expiryMonth);
     int year = normalizeExpiryYear(input.expiryYear);
-    String zip = input.billingZip == null ? "" : input.billingZip.trim();
+    String zip = input.billingZip == null ? "" : input.billingZip.strip();
     if (zip.length() > MAX_ZIP) throw new IOException("Enter a shorter billing ZIP");
-    String cvv = input.cvv == null ? null : input.cvv.trim();
+    String cvv = input.cvv == null ? null : input.cvv.strip();
     if (cvv != null && !cvv.isEmpty() && !cvv.matches("\\d{3,4}")) throw new IOException("Enter a valid security code");
-    String pin = input.pin == null ? null : input.pin.trim();
+    String pin = input.pin == null ? null : input.pin.strip();
     if (pin != null && !pin.isEmpty() && !pin.matches("\\d{4,12}")) throw new IOException("Enter a valid PIN");
     String address = optionalTrimmed(input.billingAddress, MAX_ADDRESS, "Invalid billing address");
     String city = optionalTrimmed(input.billingCity, MAX_CITY, "Invalid billing address");
@@ -189,7 +189,7 @@ public final class PaymentCardRecords {
     JSONObject previous = found >= 0 ? records.getJSONObject(found) : null;
 
     String pan;
-    if (input.cardNumber != null && !input.cardNumber.trim().isEmpty()) {
+    if (input.cardNumber != null && !input.cardNumber.isBlank()) {
       pan = normalizeAndValidatePan(input.cardNumber);
     } else if (previous != null) {
       pan = previous.getString("cardNumber");
@@ -254,7 +254,7 @@ public final class PaymentCardRecords {
 
   private static String optionalTrimmed(String value, int max, String message) throws IOException {
     if (value == null) return "";
-    String trimmed = value.trim();
+    String trimmed = value.strip();
     if (trimmed.length() > max) throw new IOException(message);
     return trimmed;
   }
@@ -264,7 +264,7 @@ public final class PaymentCardRecords {
     JSONArray out = new JSONArray();
     for (String item : items) {
       if (item == null) continue;
-      String trimmed = item.trim();
+      String trimmed = item.strip();
       if (trimmed.isEmpty()) continue;
       if (trimmed.length() > MAX_EXTRA_ITEM_LEN) throw new IOException("Entry too long");
       out.put(trimmed);
