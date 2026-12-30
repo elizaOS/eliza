@@ -1,4 +1,5 @@
 // spec/agentOrchestrator/lanesAndRouting.md, "Output truncation and shift-handoff compaction keep context within token budgets"
+import { toWellFormedUnicode, truncateWellFormed } from "@elizaos/core"
 import {
   boundedOutputBytes,
   needsCompaction,
@@ -283,14 +284,14 @@ export function sanitizeCompletionRelay(text: string): string {
 export function cleanForChat(text: string, maxChars = 4_000): string {
   const cleaned = sanitizeCompletionRelay(text).replace(/\n{3,}/gu, "\n\n")
   if (cleaned.length <= maxChars) return cleaned
-  return `${cleaned.slice(0, maxChars - 3).trimEnd()}...`
+  return `${truncateWellFormed(toWellFormedUnicode(cleaned), maxChars - 3).trimEnd()}...`
 }
 
 export function extractCompletionSummary(text: string, maxChars = 400): string {
   const cleaned = sanitizeCompletionRelay(text)
   if (!cleaned) return ""
   const firstParagraph = cleaned.split(/\n\s*\n/u)[0] ?? cleaned
-  return firstParagraph.length <= maxChars ? firstParagraph : `${firstParagraph.slice(0, maxChars - 3).trimEnd()}...`
+  return firstParagraph.length <= maxChars ? firstParagraph : `${truncateWellFormed(toWellFormedUnicode(firstParagraph), maxChars - 3).trimEnd()}...`
 }
 
 export function sanitizePlannerText(text: string): string {
@@ -303,7 +304,7 @@ export function sanitizePlannerText(text: string): string {
 export function compactProgressText(text: string, maxChars = 160): string {
   const single = stripAnsi(text).replace(/\s+/gu, " ").trim()
   if (single.length <= maxChars) return single
-  return `${single.slice(0, maxChars - 3).trimEnd()}...`
+  return `${truncateWellFormed(toWellFormedUnicode(single), maxChars - 3).trimEnd()}...`
 }
 
 export function stripProgressLabelPrefix(text: string, label: string): string {
