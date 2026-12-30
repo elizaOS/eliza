@@ -76,15 +76,16 @@ public final class LocalRuntimeSocket {
   }
 
   private static boolean isEventStream(JSONObject headers) {
+    boolean eventStream = false;
     for (var keys = headers.keys(); keys.hasNext();) {
       String key = keys.next();
       if (!key.equalsIgnoreCase("content-type")) continue;
       String value = headers.optString(key);
       int parameters = value.indexOf(';');
       String essence = (parameters < 0 ? value : value.substring(0, parameters)).trim();
-      return essence.equalsIgnoreCase("text/event-stream");
+      eventStream = essence.equalsIgnoreCase("text/event-stream");
     }
-    return false;
+    return eventStream;
   }
 
   private static String send(LocalSocket socket, Path path, String token, String method, String route, String body, int timeout, String mode) throws Exception {
