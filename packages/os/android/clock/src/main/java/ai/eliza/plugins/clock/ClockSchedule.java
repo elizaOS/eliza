@@ -32,9 +32,12 @@ final class ClockSchedule {
 
     /** The notification title: the alert's own, or the kind's name when it is only spaces (unicode spaces included). */
     static String title(String kind, String title) {
-        for (int i = 0; i < title.length(); i++) {
-            char c = title.charAt(i);
-            if (!Character.isWhitespace(c) && !Character.isSpaceChar(c)) return title;
+        if (title != null) {
+            for (int i = 0; i < title.length(); i++) {
+                char c = title.charAt(i);
+                if (c > 0x20 && !Character.isISOControl(c) && !Character.isWhitespace(c)
+                        && !Character.isSpaceChar(c)) return title;
+            }
         }
         return "timer".equals(kind) ? "Timer" : "Alarm";
     }
