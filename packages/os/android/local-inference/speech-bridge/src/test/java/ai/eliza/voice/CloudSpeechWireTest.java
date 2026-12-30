@@ -66,7 +66,7 @@ public final class CloudSpeechWireTest {
       public void check() { throw new AssertionError("guard reached for blank text"); }
       public void opened(java.net.HttpURLConnection connection) { throw new AssertionError("connection opened for blank text"); }
     };
-    for (String blank : new String[] {"\u00A0\u2003", "\u202F\u2009", "  "}) {
+    for (String blank : new String[] {"\u00A0\u2003", "\u202F\u2009", "  ", "\u0007", "\uFEFF", "\u200B\u2003"}) {
       boolean refused = false;
       try {
         CartesiaSpeech.synthesize("test-key-123", blank, guard, url -> { throw new AssertionError("connection attempted for blank text"); });
