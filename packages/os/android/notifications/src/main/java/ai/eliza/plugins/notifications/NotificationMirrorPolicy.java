@@ -114,8 +114,8 @@ public final class NotificationMirrorPolicy {
       return text;
     if (max < 1)
       return "";
-    // Do not split a surrogate pair, a combining sequence, a ZWJ sequence or a
-    // regional-indicator pair at the bound: drop the whole trailing cluster.
+    // Do not split a surrogate pair, a combining sequence, an emoji modifier,
+    // a ZWJ sequence or a regional-indicator pair at the bound: drop the cluster.
     int end = Character.isHighSurrogate(text.charAt(max - 1)) ? max - 1 : max;
     while (end > 0) {
       if (Character.isHighSurrogate(text.charAt(end - 1))) {
@@ -131,7 +131,8 @@ public final class NotificationMirrorPolicy {
       if (end < text.length()) {
         int next = text.codePointAt(end);
         int type = Character.getType(next);
-        if (next == 0x200D || type == Character.NON_SPACING_MARK
+        if (next == 0x200D || (next >= 0x1F3FB && next <= 0x1F3FF)
+            || type == Character.NON_SPACING_MARK
             || type == Character.COMBINING_SPACING_MARK || type == Character.ENCLOSING_MARK) {
           // Cut inside a cluster: step back over the whole preceding code point,
           // so an astral base is never split from its mark.
