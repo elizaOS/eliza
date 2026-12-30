@@ -1,5 +1,5 @@
 // spec/assistant/reminders.md, "Story: Create the reminder I asked for, and only that"; spec/assistant/goals.md, "Story: Keep my goals and check in on them when I asked"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/routines.md, "Story: Keep my habits on their cadence"; spec/assistant/routines.md, "Story: Keep my habits from the conversation"; spec/assistant/checkin.md, "Story: Summarize my day only from a real answer"; spec/assistant/timezone.md, "Story: Run my day on my own clock"; spec/assistant/travel.md, "Story: Keep my trip to the day I said I am back"; spec/assistant/travel.md, "Story: Tell the assistant my zone and my trips in conversation"; spec/assistant/reminderEscalation.md, "Story: Nudge me again about a reminder I did not answer, never in my quiet hours"; spec/assistant/reminders.md, "Story: Propose a reminder or alarm on my phone only as I asked"; spec/assistant/checkin.md, "Story: Check in on me at the times I chose"; spec/assistant/checkin.md, "Story: Brief me on my morning, evening or week when I ask"
-import { defineEvaluator, defineProvider, loadService, Service, serviceContractKey, type IAgentRuntime } from "@elizaos/core"
+import { defineEvaluator, defineProvider, loadService, Service, serviceContractKey, truncateWellFormed, type IAgentRuntime } from "@elizaos/core"
 import { type AgentPlugin, registerDeviceProposalFamily } from "@elizaos/agent-host"
 import { briefAction } from "./brief.vibe"
 import { checkinKind, checkinRoutes, deliverCheckin, followOwnerClock } from "./checkin.vibe"
@@ -130,7 +130,7 @@ const ownerTimezoneEvaluator = defineEvaluator(ownerTimezoneInstance, {
   keep: {
     ReadsZone: async ({ zone }, context) => {
       const { runtime, message } = context
-      const named = zone.trim().slice(0, 64)
+      const named = truncateWellFormed(zone.trim(), 64)
       if (named === "" || !(await isOwnerFactTurn(context))) return undefined
       const kept = await onAgent(runtime, stateOwnerZone(named))
       if (!kept.changed) return undefined
