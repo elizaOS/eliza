@@ -1,0 +1,15 @@
+// spec/computerUse/observation.md, "Bounded observation window enforces history and retained-image ceilings while tracking saved tokens"
+import { assert, it } from "@effect/vitest"
+import { createTrajectoryMiddleware } from "../src/actor.vibe"
+
+it.effect('trajectory fallback never splits a surrogate pair in the goal or rationale (spec/computerUse/observation.md, "Bounded observation window enforces history and retained-image ceilings while tracking saved tokens")', effect () => {
+  const astral = "\u{1F600}"
+  const sink: Array<Record<string, unknown>> = []
+  createTrajectoryMiddleware(sink).afterStep?.({
+    step: 1,
+    goal: `${"a".repeat(255)}${astral}${"x".repeat(9000)}`,
+    proposed: { proposed: { kind: "click", rationale: `${"b".repeat(255)}${astral}tail` } } as never,
+    dispatchSuccess: false,
+  })
+  try Effect.try(() => assert.deepStrictEqual([sink[0]?.goal, sink[0]?.rationale], ["a".repeat(255), "b".repeat(255)]))
+})
