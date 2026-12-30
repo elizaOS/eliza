@@ -197,7 +197,7 @@ export const PersonWire = Schema.Struct({
   photoVersion: Schema.optionalKey(PhotoVersionWire),
 })
 
-export const CodeWire = Schema.Struct({ delivery: Text, length: Count, phone: Text })
+export const CodeWire = Schema.Struct({ delivery: Schema.String.check(Schema.isMinLength(1), Schema.isTrimmed()), length: Count, phone: Schema.String.check(Schema.isMinLength(1), Schema.isTrimmed()) })
 
 export const StatusWire = Schema.Struct({
   configured: Schema.Boolean,
