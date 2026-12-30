@@ -44,7 +44,7 @@ final class ReminderStore {
  private void cancelAlarm(Context context,String id,String occurrence){effect(()->context.getSystemService(AlarmManager.class).cancel(pending(context,id,occurrence)));}
  private void cancelNotification(Context context,String id){effect(()->context.getSystemService(NotificationManager.class).cancel(configuration.notificationTag(id),0));}
  static boolean validId(String id) { return id != null && id.matches("[A-Za-z0-9_-]{1,100}"); }
- private static boolean isSpace(char c) { return Character.isWhitespace(c) || Character.isSpaceChar(c); }
+ private static boolean isSpace(char c) { return c <= ' ' || Character.isWhitespace(c) || Character.isSpaceChar(c); }
  /** A title of only unicode spaces is blank, like an ASCII-blank title. */
  static boolean blankTitle(String title) { for (int i = 0; i < title.length(); i++) if (!isSpace(title.charAt(i))) return false; return true; }
  /** Title with unicode-space padding removed like ASCII padding. */
