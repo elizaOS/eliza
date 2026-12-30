@@ -19,5 +19,5 @@ public final class CalendarConfiguration {
   this.journalName=journalName;this.creationUriPrefix=creationUriPrefix;this.color=color;
  }
  private static String text(String value){if(value==null||blank(value)||value.length()>256||value.indexOf(0)>=0)throw new IllegalArgumentException("Invalid calendar configuration");return value;}
- private static boolean blank(String value){for(int i=0;i<value.length();i++){char c=value.charAt(i);if(!Character.isWhitespace(c)&&!Character.isSpaceChar(c))return false;}return true;}
+ private static boolean blank(String value){for(int i=0;i<value.length();i++){char c=value.charAt(i);if(c>' '&&!Character.isWhitespace(c)&&!Character.isSpaceChar(c)&&Character.getType(c)!=Character.FORMAT)return false;}return true;}
 }
