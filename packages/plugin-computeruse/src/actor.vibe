@@ -1,5 +1,5 @@
 // spec/computerUse/observation.md, "Change detection, image attachment policy, pixel budgets, and coordinate bounds obey pure safety laws"; spec/computerUse/observation.md, "Bounded observation window enforces history and retained-image ceilings while tracking saved tokens"
-import { ModelType, type IAgentRuntime } from "@elizaos/core"
+import { ModelType, truncateWellFormed, type IAgentRuntime } from "@elizaos/core"
 import {
   estimateImageTokens,
   pointInDisplayBounds,
@@ -650,9 +650,9 @@ export function createTrajectoryMiddleware(sink: Array<Record<string, unknown>>)
         ? res.success
         : {
             step: ctx.step,
-            goal: ctx.goal.slice(0, 256),
+            goal: truncateWellFormed(ctx.goal, 256),
             actionKind: ctx.proposed.proposed.kind,
-            rationale: ctx.proposed.proposed.rationale.slice(0, 256),
+            rationale: truncateWellFormed(ctx.proposed.proposed.rationale, 256),
             success: ctx.dispatchSuccess,
           }
       sink.push(Object.fromEntries(Object.entries(payload)))
