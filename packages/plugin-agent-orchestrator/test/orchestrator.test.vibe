@@ -2162,3 +2162,16 @@ it.effect('Detail lookup by task id shows an archived task while plain history s
     assert.ok(!(plain.promptData as { tasks: { id: string }[] }).tasks.some((t) => t.id === taskId), "plain history still hides archived tasks")
   })
 })
+
+it.effect("spawn_agent task title never splits a surrogate pair at its bound", effect () => {
+  const { runtime, tasks } = makeFakeTaskHarness(false)
+  const workdir = try ensureTaskWorkdir("orch-test-surrogate-title")
+  const task = `${"a".repeat(79)}\u{1F600}tail`
+  const result = try tryPromise(() => tasksAction.handler(runtime, makeMessage("spawn"), undefined, {
+    parameters: { action: "spawn_agent", task, requestedBackend: "pi-agent", providerRoute: "cerebras-fast", workdir },
+  }))
+  assert.isTrue(result.success)
+  const title = tasks.listTasks()[0]?.task.title ?? ""
+  assert.isTrue(title.isWellFormed())
+  assert.strictEqual(title, "a".repeat(79))
+})
