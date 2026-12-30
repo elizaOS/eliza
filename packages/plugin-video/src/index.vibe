@@ -299,7 +299,10 @@ export function normalizeCaptionText(text: string): string {
         .replace(/<\/?[A-Za-z][^>]*>/g, "")
         .replace(/<\d{2}:\d{2}:\d{2}\.\d{3}>/g, "")
         .replace(/\{\\[^}]*\}/g, "")
-        .replace(/&#(?:[xX][0-9a-fA-F]+|\d+);/g, (reference) => {
+        .replace(/&(?:#(?:[xX][0-9a-fA-F]+|\d+)|nbsp|lt|gt|quot|apos|amp);/g, (reference) => {
+          if (reference[1] !== "#") {
+            return { nbsp: " ", lt: "<", gt: ">", quot: "\"", apos: "'", amp: "&" }[reference.slice(1, -1)]!
+          }
           const codePoint = reference[2] === "x" || reference[2] === "X"
             ? Number.parseInt(reference.slice(3, -1), 16)
             : Number.parseInt(reference.slice(2, -1), 10)
@@ -307,12 +310,6 @@ export function normalizeCaptionText(text: string): string {
             ? String.fromCodePoint(codePoint)
             : reference
         })
-        .replace(/&nbsp;/g, " ")
-        .replace(/&lt;/g, "<")
-        .replace(/&gt;/g, ">")
-        .replace(/&quot;/g, "\"")
-        .replace(/&(?:apos|#39);/g, "'")
-        .replace(/&amp;/g, "&")
         .trim()
       if (clean !== "") spoken.push(clean)
     }
