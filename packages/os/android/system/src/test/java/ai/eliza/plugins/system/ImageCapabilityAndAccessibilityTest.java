@@ -43,6 +43,7 @@ public final class ImageCapabilityAndAccessibilityTest {
         String other = "com.example.other/.OtherService";
         assertEquals(grace, FirstBootAccessibility.appendComponent(null, grace));
         assertEquals(grace, FirstBootAccessibility.appendComponent("   ", grace));
+        assertEquals(grace, FirstBootAccessibility.appendComponent("\u00a0\u202f", grace));
         assertEquals(other + ":" + grace, FirstBootAccessibility.appendComponent(other, grace));
         assertEquals(other + ":" + grace, FirstBootAccessibility.appendComponent(other + ":" + grace, grace));
         assertTrue(FirstBootAccessibility.isValidComponent("ai.eliza.grace/.GraceAccessibilityService"));

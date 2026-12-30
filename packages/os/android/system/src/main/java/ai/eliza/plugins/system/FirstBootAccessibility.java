@@ -51,7 +51,7 @@ public final class FirstBootAccessibility {
         if (!isValidComponent(component)) {
             throw new IllegalArgumentException("Invalid accessibility component: " + component);
         }
-        if (existing == null || existing.isBlank()) return component;
+        if (existing == null || existing.codePoints().allMatch(c -> Character.isWhitespace(c) || Character.isSpaceChar(c))) return component;
         String[] parts = existing.split(":");
         for (String part : parts) {
             if (component.equals(part.trim())) return existing;
