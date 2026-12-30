@@ -1,0 +1,12 @@
+// spec/files/scan/event.md, "Story: Turn a scanned poster into a Calendar draft I review"; spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"
+import { assert, it } from "@effect/vitest"
+import { suggestScanEventDetails } from "../src/documents/scan-event.vibe"
+
+it("an ambiguous scanned time-zone label never splits a surrogate pair at its bound", () => {
+  const suggestion = suggestScanEventDetails(
+    `Party\nJanuary 5, 2027\n7 pm\nTime zone: ${"a".repeat(39)}\u{1F600}tail`,
+    { now: new Date("2026-12-30T00:00:00.000Z"), timeZone: "UTC" },
+  )
+  assert.isTrue(suggestion.disclosures.some((note) => note.includes(`\u201c${"a".repeat(39)}\u201d`)))
+  assert.isTrue(suggestion.disclosures.every((note) => note.isWellFormed()))
+})
