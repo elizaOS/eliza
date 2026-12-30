@@ -306,7 +306,7 @@ export function formatCompactEditDiff(
 ): string {
   const perSide = Math.floor(maxLines / 2)
   const splitLines = (text: string) => {
-    const lines = text.split("\n")
+    const lines = text.split("\n").map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line))
     if (lines[lines.length - 1] === "") lines.pop()
     return lines
   }
