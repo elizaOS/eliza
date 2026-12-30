@@ -373,3 +373,9 @@ it.effect('Exercise workflow-client HTTP protocol, intent store custody, and ope
     }))
   }
 })
+
+it.effect('workflowOccurrenceNotRun never splits a surrogate pair at the text bound (spec/workflow/lifecycle.md, "A retained mutation has the same receipt after later definition changes")', effect () => {
+  const missed = workflowOccurrenceNotRun({ status: "missed", scheduledAt: "2026-12-01T08:00:00.000Z", text: `${"a".repeat(999)}\u{1F600}tail` })
+  assert.strictEqual(missed?.text, "a".repeat(999))
+  assert.isTrue(missed!.text.isWellFormed())
+})
