@@ -63,7 +63,7 @@ public final class DocumentExport {
     String value = (title == null ? fallback : title).replaceAll("[\\\\/\\p{Cntrl}]", "_");
     if (value.length() > TITLE_LIMIT)
       value = value.substring(0, TITLE_LIMIT);
-    return value.isBlank() ? fallback : value;
+    return value.codePoints().allMatch(c -> Character.isWhitespace(c) || Character.isSpaceChar(c)) ? fallback : value;
   }
 
   /** Reads at most {@code limit} bytes and requires them to equal {@code expected} exactly. */
