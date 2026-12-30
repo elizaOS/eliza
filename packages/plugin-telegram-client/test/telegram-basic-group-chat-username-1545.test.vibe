@@ -1,0 +1,17 @@
+// spec/telegram/chats.md, "Story: Browse and search my Telegram chats"
+import { assert, it } from "@effect/vitest"
+import { ChatWire } from "../src/wire.schema.vibe"
+
+it("no Telegram basic group chat is listed carrying a username", () => {
+  const decode = Schema.decodeUnknownOption(ChatWire)
+  const group = {
+    chat: "chat:3001", title: "Family", kind: "GroupChat",
+    unread: 1, mentions: 1, pinned: false, archived: false, muteUntil: 0,
+    canPost: true, readInboxMaxId: 20,
+  }
+  assert.isTrue(Option.isNone(decode({ ...group, username: "family" })))
+  assert.isTrue(Option.isSome(decode(group)))
+  assert.isTrue(Option.isSome(decode({ ...group, chat: "user:2001", kind: "DirectMessage", username: "bochen" })))
+  assert.isTrue(Option.isSome(decode({ ...group, chat: "channel:4001", kind: "Supergroup", username: "builders" })))
+  assert.isTrue(Option.isSome(decode({ ...group, chat: "channel:4001", kind: "BroadcastChannel", username: "releases" })))
+})
