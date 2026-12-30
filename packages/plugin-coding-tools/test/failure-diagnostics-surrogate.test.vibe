@@ -1,0 +1,9 @@
+// spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs"
+import { assert, it } from "@effect/vitest"
+import { extractCompactFailureDiagnostics } from "../src/lib/security.vibe"
+
+it('extractCompactFailureDiagnostics never splits a surrogate pair at the line bound (spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs")', () => {
+  const diagnostics = extractCompactFailureDiagnostics(`Error: ${"a".repeat(169)}\u{1F600}tail`)
+  assert.deepStrictEqual(diagnostics, [`Error: ${"a".repeat(169)}...`])
+  assert.isTrue(diagnostics[0].isWellFormed())
+})
