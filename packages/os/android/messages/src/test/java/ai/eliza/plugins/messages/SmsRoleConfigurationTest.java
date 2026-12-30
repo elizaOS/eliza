@@ -19,6 +19,7 @@ public final class SmsRoleConfigurationTest {
         expectRefused("\u00A0\u2003");
         expectRefused("\u202F\u2009");
         expectRefused("   ");
+        expectRefused("\u0007");
         expectRefused(null);
     }
 
