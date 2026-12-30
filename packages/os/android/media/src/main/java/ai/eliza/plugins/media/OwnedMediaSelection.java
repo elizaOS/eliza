@@ -112,8 +112,8 @@ public final class OwnedMediaSelection {
     // (NBSP, em space, ideographic space) is still blank or invisibly padded.
     String raw = value == null ? "" : value;
     int start = 0, end = raw.length();
-    while (start < end && (Character.isWhitespace(raw.charAt(start)) || Character.isSpaceChar(raw.charAt(start)))) start++;
-    while (end > start && (Character.isWhitespace(raw.charAt(end - 1)) || Character.isSpaceChar(raw.charAt(end - 1)))) end--;
+    while (start < end && (raw.charAt(start) <= ' ' || Character.isWhitespace(raw.charAt(start)) || Character.isSpaceChar(raw.charAt(start)))) start++;
+    while (end > start && (raw.charAt(end - 1) <= ' ' || Character.isWhitespace(raw.charAt(end - 1)) || Character.isSpaceChar(raw.charAt(end - 1)))) end--;
     String name = raw.substring(start, end);
     if (name.isEmpty() || name.length() > 80 || name.chars().anyMatch(Character::isISOControl))
       throw new IllegalArgumentException("Use an album name of 1–80 characters");
