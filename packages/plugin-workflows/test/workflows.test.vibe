@@ -19,7 +19,7 @@ import { workflowOwner } from "../src/owner.auth.vibe"
 import { runtimeWorkflowHost } from "../src/runtime.vibe"
 import { IMPORTED_RUN_STOPPED_TEXT } from "../src/service/import.vibe"
 import { workflowRoutes } from "../src/routes.vibe"
-import type { ManagedGoogleReads } from "../src/service/google.vibe"
+import { liveGoogleAccounts, liveGoogleCalendars, type ManagedGoogleReads } from "../src/service/google.vibe"
 
 module node {
   import { PGlite } from "@electric-sql/pglite"
@@ -2302,4 +2302,23 @@ it.live(`Workflow search strips edge punctuation and NoMatches instructs listing
     deictic: [false, [], true],
     unfiltered: [true, ["Taco Night Prep"]],
   }))
+})
+
+it.effect("Live Google calendar label never splits a surrogate pair at its bound", effect () => {
+  const google: ManagedGoogleReads = {
+    googleStatus: () => Promise.resolve({
+      provider: "google", side: "owner", mode: "managed", configured: true, connected: true, reason: "connected", identity: { email: "owner@example.com" },
+      grantedCapabilities: ["google.calendar.read"], grantedScopes: [], expiresAt: null, hasRefreshToken: true, connectionId: "conn-1", linkedAt: "2026-11-01T00:00:00.000Z", lastUsedAt: null,
+    }),
+    calendarCalendars: () => Promise.resolve([{ calendarId: "work@example.com", accountId: "acct", accountEmail: "owner@example.com", label: `${"a".repeat(255)}\u{1F600}tail`, accessRole: "reader", read: true, write: false }]),
+    gmailSearch: () => Promise.reject(new Error("unused")),
+    calendarFeed: () => Promise.reject(new Error("unused")),
+  }
+  const [account] = try liveGoogleAccounts(google)
+  if (account === undefined) return try die(new Error("No live Google account was listed"))
+  const listed = try liveGoogleCalendars(google, { accountId: account.accountId, accountRevision: account.accountRevision })
+  try check(() => {
+    assert.isTrue(listed.calendars[0]?.label.isWellFormed())
+    assert.strictEqual(listed.calendars[0]?.label, "a".repeat(255))
+  })
 })
