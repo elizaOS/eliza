@@ -7,6 +7,7 @@ import {
   promoteSubactionsToActions,
   serviceContractKey,
   serviceOf,
+  truncateWellFormed,
   type Action,
   type ActionParameter,
   type ActionResult,
@@ -417,7 +418,7 @@ async function handleCreate(
   if (bag.budgetCents !== undefined && (requestedBudget === undefined || !Number.isSafeInteger(requestedBudget) || requestedBudget < 0)) {
     return failResult("create", "LANE_BUDGET_INVALID", "Specify a nonnegative integer budget in cents.")
   }
-  const title = strParam(bag, "title") ?? rawTask.slice(0, 80)
+  const title = strParam(bag, "title") ?? truncateWellFormed(rawTask, 80)
   const workdir = await resolveActionWorkdir(runtime, bag, title)
   if (!workdir) return failResult("create", "WORKDIR_FORBIDDEN", "Requested workdir is outside allowed workspace roots.")
   signal?.throwIfAborted()
@@ -658,7 +659,7 @@ async function handleSpawnAgent(
   const label = strParam(bag, "label") ?? pickSubAgentName(acp.listSessions().map((s) => s.label))
   const doc = existing
     ? tasks?.getTask(existing.task.id)
-    : tasks?.createTask({ title: taskText.slice(0, 80), goal: taskText, workdir, roomId: message.roomId, ownerUserId: message.entityId })
+    : tasks?.createTask({ title: truncateWellFormed(taskText, 80), goal: taskText, workdir, roomId: message.roomId, ownerUserId: message.entityId })
   if (existing && doc?.task.lifecycle.generation !== existing.task.lifecycle.generation) {
     return failResult("spawn_agent", "TASK_CHANGED", "The task changed while opening its workspace. Review the current task before retrying.")
   }
