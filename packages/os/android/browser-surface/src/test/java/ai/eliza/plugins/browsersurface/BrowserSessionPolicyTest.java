@@ -7,6 +7,7 @@ import org.junit.Test;
 public class BrowserSessionPolicyTest {
     @Test public void aTitlePaddedWithUnicodeSpacesIsTrimmedLikeAsciiPadding() {
         assertEquals("Hello", BrowserSessionPolicy.title("\u00A0Hello\u202F"));
+        assertEquals("Hello", BrowserSessionPolicy.title("\u0001Hello\u0001"));
         assertEquals("Hello", BrowserSessionPolicy.title("  Hello  "));
         assertEquals("", BrowserSessionPolicy.title("\u00A0\u2009"));
     }
