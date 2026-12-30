@@ -1,7 +1,7 @@
 // spec/agent/conversation/planning.md, "Only a private device turn of the launch owner may use coding tools"
 // spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"; spec/agent/conversation/planning.md, "A turn offers the model only registered actions the launch allows, and plans at most eight steps"
 import {
-  authorizeOwnerExclusiveDisclosure, buildPlannerToolsFromActions, getTrustedDeliveryAudience, resolveProviderContexts, satisfiesRoleGate, validateSchema, wrapExternalContent,
+  authorizeOwnerExclusiveDisclosure, buildPlannerToolsFromActions, getTrustedDeliveryAudience, resolveProviderContexts, satisfiesRoleGate, truncateWellFormed, validateSchema, wrapExternalContent,
   type Action, type ActionResult, type AgentRuntime, type IAgentRuntime, type JsonSchema, type Memory, type Provider, type ProviderValue, type RoleGateRole, type State, type ToolDefinition,
 } from "@elizaos/core"
 import { withoutCodingTokens } from "../models/chat.vibe"
@@ -562,7 +562,7 @@ function indexedActionsFor(runtime: IAgentRuntime, allActions: readonly Action[]
       action,
       description,
       parameters: def?.parameters ?? { type: "object", properties: {} },
-      summary: withoutCodingTokens(description).slice(0, 220),
+      summary: truncateWellFormed(withoutCodingTokens(description), 220),
       nameTokens: new Set(tokenize(action.name)),
       doc: indexSearchDocument(action.name, `${action.description ?? ""} ${schemaText}`, keywords),
     }
@@ -590,7 +590,7 @@ function indexedDeviceOpsFor(runtime: IAgentRuntime): readonly IndexedDeviceOpEn
         opType,
         familyName: family.name,
         guideText,
-        summary: withoutCodingTokens(`${family.name}: ${guideText}`).slice(0, 220),
+        summary: truncateWellFormed(withoutCodingTokens(`${family.name}: ${guideText}`), 220),
         opAndFamilyTokens: new Set([...tokenize(opType), ...tokenize(family.name)]),
         doc: indexSearchDocument(opType, `${family.name} ${guideText} ${schemaText}`, family.types),
       })
@@ -607,7 +607,7 @@ function indexedGuidesFor(runtime: IAgentRuntime, sections: readonly AppGuideSec
   if (cache.guideEntries !== undefined && cache.guideRef === sections) return cache.guideEntries
   const entries: IndexedGuideEntry[] = sections.map((section) => ({
     section,
-    summary: withoutCodingTokens(section.content).slice(0, 220),
+    summary: truncateWellFormed(withoutCodingTokens(section.content), 220),
     doc: indexSearchDocument(`${section.title} ${section.heading ?? ""}`, section.content, section.keywords ?? []),
   }))
   cache.guideRef = sections
