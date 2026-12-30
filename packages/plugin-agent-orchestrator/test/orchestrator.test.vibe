@@ -2162,3 +2162,9 @@ it.effect('Detail lookup by task id shows an archived task while plain history s
     assert.ok(!(plain.promptData as { tasks: { id: string }[] }).tasks.some((t) => t.id === taskId), "plain history still hides archived tasks")
   })
 })
+
+it.effect('CuratedCodingMemoryStore never splits a surrogate pair at the lesson bound (spec/agentOrchestrator/verification.md, "Story: Verify subagent deliverables against concrete evidence and route fast evaluations cleanly")', effect () => {
+  const note = new CuratedCodingMemoryStore().harvestVerifiedTask("elizaos/eliza", "task-2", `${"a".repeat(399)}\u{1F600}tail`)
+  assert.strictEqual(note.lesson, "a".repeat(399))
+  assert.isTrue(note.lesson.isWellFormed())
+})

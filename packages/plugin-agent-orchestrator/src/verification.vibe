@@ -427,9 +427,11 @@ export class CuratedCodingMemoryStore {
   readonly notes: CuratedCodingMemoryNote[] = []
 
   harvestVerifiedTask(repoKey: string, taskId: string, lesson: string): CuratedCodingMemoryNote {
+    const bounded = redactCodingMemoryText(lesson).slice(0, 400)
+    const last = bounded.charCodeAt(bounded.length - 1)
     const note: CuratedCodingMemoryNote = {
       repoKey: repoKey.trim().toLowerCase(),
-      lesson: redactCodingMemoryText(lesson).slice(0, 400),
+      lesson: last >= 0xd800 && last <= 0xdbff ? bounded.slice(0, -1) : bounded,
       verifiedTaskId: taskId,
       createdAt: new Date().toISOString(),
     }
