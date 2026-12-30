@@ -1,4 +1,5 @@
 // spec/workflow/hostedDigest.md, "Source freshness and newer results determine whether a retry offer is visible"; spec/cloud/services/google/connection.md, "Story: Connect my Google account with the access I chose"
+import { truncateWellFormed } from "@elizaos/core"
 import type { CloudClient } from "@elizaos/cloud"
 import type { HostedLiveSelection } from "@elizaos/plugin-workflow-client"
 import { phoneWorkflowBytes, workflowSha } from "@elizaos/plugin-workflow-client"
@@ -66,7 +67,7 @@ export effect function liveGoogleCalendars(google: ManagedGoogleReads, input: un
   try assertHostedGoogleSource(google, selection)
   const rows = (try call(() => google.calendarCalendars())).filter((row) => row.read && identity(row.calendarId) && row.calendarId !== "primary")
   try assertHostedGoogleSource(google, selection)
-  return { truncated: rows.length > 50, calendars: rows.slice(0, 50).map((row) => ({ calendarId: row.calendarId, label: row.label.slice(0, 256) || "Calendar", timeZone: "" })) }
+  return { truncated: rows.length > 50, calendars: rows.slice(0, 50).map((row) => ({ calendarId: row.calendarId, label: truncateWellFormed(row.label, 256) || "Calendar", timeZone: "" })) }
 }
 
 effect function field(value: unknown, maximum: number): string!WorkflowRefused {
