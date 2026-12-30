@@ -1,6 +1,6 @@
 // spec/core/context.md, "Story: Keep a long conversation within reach on a host with no reviewer"; spec/core/context.md, "A host with no reviewer defers old history by position, in fixed steps from a user message"
 import { assert, it } from "@effect/vitest"
-import { renderContextObject, searchHistory, segmentBlock, windowHistory, type ContextEvent } from "../src/index.vibe"
+import { compactHistory, renderContextObject, searchHistory, segmentBlock, windowHistory, type ContextEvent } from "../src/index.vibe"
 
 interface Row {
   readonly id: string
@@ -107,4 +107,20 @@ it(`An earlier message is read with its local date and minute, its year when tha
       "[message_at=11-01 01:30-04:00] user: First 1:30.", "[message_at=11-01 01:30-05:00] user: Second 1:30.", "[message_at=11-01 02:30] user: 2:30.", "[message_at=03-08 03:30] user: 3:30.",
     ],
   })
+})
+
+it("compactHistory highlights never split a surrogate pair at the highlight bound", () => {
+  const rows: Row[] = []
+  for (let index = 0; index < 10; index++) {
+    rows.push({
+      id: `m${index}`,
+      fromUser: index % 2 === 0,
+      text: index === 2 ? `${"a".repeat(179)}\u{1F600}tail` : `message ${index} ${"x".repeat(200)}`,
+    })
+  }
+  const result = compactHistory(rows, { compactThresholdTokens: 10, keepRecentTokens: 1 })
+  assert.isTrue(result.compacted)
+  assert.isDefined(result.summary)
+  assert.isTrue(result.summary!.isWellFormed())
+  assert.isTrue(result.summary!.includes(`user: ${"a".repeat(179)}\n`))
 })
