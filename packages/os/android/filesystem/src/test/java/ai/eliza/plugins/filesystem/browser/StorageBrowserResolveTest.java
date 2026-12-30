@@ -32,4 +32,10 @@ public final class StorageBrowserResolveTest {
   @Test public void aSiblingWhoseNameMerelyStartsWithTheTrashNameResolves() throws Exception {
     assertEquals(".Trash-test2", browser().resolve(".Trash-test2", false).getName());
   }
+
+  @Test public void aNamePaddedWithUnicodeSpacesIsRefusedLikeAsciiPadding() {
+    for (String path : new String[] {"\u00A0report.pdf", "report.pdf\u2003", "\u00A0\u202F", "\u0085report.pdf", "\u0085", "\uFEFF", "\u200B", "report\uD83D.pdf"}) {
+      assertThrows(path, IllegalArgumentException.class, () -> browser().resolve(path, false));
+    }
+  }
 }
