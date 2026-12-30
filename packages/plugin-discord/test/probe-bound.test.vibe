@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedProbeBound } from "../src/native.vibe"
+
+it("NaN probe bounds fall back to the defaults", () => {
+  assert.strictEqual(boundedProbeBound(Number.NaN, 15_000), 15_000)
+  assert.strictEqual(boundedProbeBound(Number.NaN, 64 * 1024), 64 * 1024)
+  assert.strictEqual(boundedProbeBound(undefined, 15_000), 15_000)
+  assert.strictEqual(boundedProbeBound(5_000, 15_000), 5_000)
+})
