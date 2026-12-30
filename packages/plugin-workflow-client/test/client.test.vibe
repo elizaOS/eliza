@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import {
   WORKFLOW_ENGINE, WORKFLOW_OPERATION_LABELS, compactStepOutput, digestInbox, digestZoneNote, estimateWorkflowCostMicros, estimateWorkflowTokens,
-  hostedDigestProtocol, keyValueIntentBackend, nextParallelWaveIndices, openWorkflowNotice, parseWorkflowRunDeepLink, revalidateWorkflowApprovalNotice,
+  hostedDigestProtocol, keyValueIntentBackend, nextParallelWaveIndices, openWorkflowNotice, parseWorkflowRun, parseWorkflowRunDeepLink, revalidateWorkflowApprovalNotice,
   revalidateWorkflowResultNotice, selectWorkflowModelTier, workflowApprovalNoticeIdentity, workflowApprovalProposalId, workflowClient, workflowHttpError,
   workflowIntentKey, workflowIntentOwnerPrefix, workflowIntentStore, workflowNoticeOffers, workflowNoticeReads, workflowOccurrenceNotRun,
   workflowRecovery, workflowResultNoticeIdentity, workflowRunDeepLink, workflowSpecDigest,
@@ -372,4 +372,13 @@ it.effect('Exercise workflow-client HTTP protocol, intent store custody, and ope
       helpers: ["missed", "Workflow needs clarification: add a step", true],
     }))
   }
+})
+
+it.effect('A bounded workflow run output never splits a surrogate pair (spec/workflow/index.md, "A saved request and an admitted execution preserve their separate identities")', effect () => {
+  const run = try parseWorkflowRun({
+    id: "run-1", workflowId: "wf-1", status: "finished", startedAt: "2026-12-01T08:00:00.000Z",
+    finished: true, versionId: "v1", output: `${"a".repeat(3999)}\u{1F600}tail`,
+  })
+  assert.strictEqual(run.output, "a".repeat(3999))
+  assert.isTrue(run.output?.isWellFormed())
 })

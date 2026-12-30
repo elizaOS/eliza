@@ -196,11 +196,17 @@ export function typedStepsText(value: unknown, runId: string): string | undefine
     && "text" in item && typeof item.text === "string" ? item.text : undefined
 }
 
+function boundedRunOutput(text: string): string {
+  const bounded = text.slice(0, 4000)
+  const last = bounded.charCodeAt(bounded.length - 1)
+  return last >= 0xd800 && last <= 0xdbff ? bounded.slice(0, -1) : bounded
+}
+
 function workflowOutput(value: unknown, runId: string, hostedDigest: boolean): string {
-  if (typeof value === "string") return value.slice(0, 4000)
+  if (typeof value === "string") return boundedRunOutput(value)
   const settled = workflowOccurrenceNotRun(value, hostedDigest)
   if (settled !== undefined) return settled.text
-  return (typedStepsText(value, runId) ?? JSON.stringify(value) ?? "").slice(0, 4000)
+  return boundedRunOutput(typedStepsText(value, runId) ?? JSON.stringify(value) ?? "")
 }
 
 function storedPhoneSpec(value: unknown): { readonly phoneSpec?: unknown } {
