@@ -25,6 +25,7 @@ import {
   type NotesSnapshot,
   type StickyNote,
 } from "../src/index.vibe"
+import { noteOriginTitle } from "../src/client.vibe"
 
 const sampleNote = (id: string, title: string, body: string): StickyNote => ({
   id,
@@ -249,4 +250,10 @@ it.effect('Notes audio custody governs retention plans, operation receipts, tran
     assert.isFalse(mayUploadWindow(emptyWin.result, true, true, false))
     assert.isTrue(mayPublishSilence(emptyWin.result, true, true, false))
   })
+})
+
+it.effect("noteOriginTitle never splits a surrogate pair at the title bound", effect () => {
+  const title = noteOriginTitle({ title: `${"a".repeat(119)}\u{1F600}tail` })
+  assert.strictEqual(title, "a".repeat(119))
+  assert.isTrue(title.isWellFormed())
 })
