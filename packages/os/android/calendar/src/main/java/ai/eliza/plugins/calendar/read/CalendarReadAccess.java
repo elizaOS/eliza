@@ -125,7 +125,7 @@ public final class CalendarReadAccess {
     return new JSONObject().put("events", result).put("truncated", truncated);
   }
 
-  private static boolean isSpace(char c) { return Character.isWhitespace(c) || Character.isSpaceChar(c); }
+  private static boolean isSpace(char c) { return c <= ' ' || Character.isWhitespace(c) || Character.isSpaceChar(c); }
   private static boolean blank(String value) { for (int i = 0; i < value.length(); i++) if (!isSpace(value.charAt(i))) return false; return true; }
   private static String trimSpaces(String value) { int start = 0, end = value.length(); while (start < end && isSpace(value.charAt(start))) start++; while (end > start && isSpace(value.charAt(end - 1))) end--; return value.substring(start, end); }
 
