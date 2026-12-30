@@ -20,7 +20,7 @@ import type { ReminderDue } from "../src/requests.schema.vibe"
 import { Calendar, CalendarUnavailable, Model, Scheduler, issueReminderPresentation, onAgent, writeRecord } from "../src/host.vibe"
 import { deliverEscalation, escalationKind } from "../src/escalation.vibe"
 import { changeRoutine, createRoutine, deleteRoutine, deliverRoutine, deliverRoutineNudge, listRoutines, routineKind, routineNudgeKind, routineRoutes, updateRoutine } from "../src/routines.vibe"
-import { ownerCalendarZone, ownerClockAt, ownerFacts, recordTravel, stateOwnerZone } from "../src/timezone.vibe"
+import { ownerCalendarZone, ownerClockAt, ownerFacts, recordTravel, stateOwnerZone, statedName } from "../src/timezone.vibe"
 import { normalizeClockTimeZone } from "../src/clock.vibe"
 import { changeTodos, currentTodos } from "../src/todos.vibe"
 import { stateTravel } from "../src/travel.vibe"
@@ -1940,4 +1940,10 @@ it.effect('Stale evaluator evidence prepares an audit and retires affected reduc
     try equal([staged.kind, committed.kind, reconciled.kind, retiredIds, issued?.title, issued?.chatText, mismatch, blank],
       ["kept", "kept", "kept", [turn.id], "Reminder", "Check passport — reply done", undefined, undefined])
   }
+})
+
+it.effect('A stated zone name bound never splits a surrogate pair (spec/assistant/timezone.md, "Story: Run my day on my own clock")', effect () => {
+  const name = statedName(`${"a".repeat(63)}\u{1F600}tail`)
+  assert.strictEqual(name, "a".repeat(63))
+  assert.isTrue(name?.isWellFormed())
 })
