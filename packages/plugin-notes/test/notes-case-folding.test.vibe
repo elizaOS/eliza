@@ -1,0 +1,9 @@
+// spec/notes/read.md, "Story: Ask about or change a phone note in my own words"
+import { assert, it } from "@effect/vitest"
+import { sameTitle } from "../src/lookup.vibe"
+
+it("matches a note title by the full case folding of its text", () => {
+  assert.isTrue(sameTitle("Straße", "STRASSE"))
+  assert.isTrue(sameTitle("ΟΔΟΣ", "οδοσ"))
+  assert.isFalse(sameTitle("Straße", "Strasse maps"))
+})
