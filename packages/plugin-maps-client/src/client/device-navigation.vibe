@@ -18,6 +18,12 @@ module browser {
 }
 import { offerId, sessionId } from browser
 
+export function boundedFailureMessage(message: string): string {
+  const bounded = message.trim().slice(0, 300)
+  const last = bounded.charCodeAt(bounded.length - 1)
+  return last >= 0xd800 && last <= 0xdbff ? bounded.slice(0, -1) : bounded
+}
+
 export type MapsDeviceNavigationState = "selected" | "navigating" | "stopped" | "awaiting-location" | "awaiting-confirmation"
 
 export interface MapsDeviceRouteSummary {
@@ -526,7 +532,7 @@ export effect function withMapsNavigationRelay<A, E, R, Owner extends object>(ho
       if (status._tag === "None") throw unavailable("The Maps request timed out on the phone.")
       if (host.current() !== navigation) throw new DeviceNavigationFailure({ code: "MAPS_PROVIDER_CHANGED", message: "The Maps account on the phone changed." })
       return { status: status.value }
-    } catch (failure) => ({ failed: { code: failure.code, message: failure.message.trim().slice(0, 300) } })
+    } catch (failure) => ({ failed: { code: failure.code, message: boundedFailureMessage(failure.message) } })
     try request({ phase: "result", conversationId, offerId: offer, id, ...result })
   }
 

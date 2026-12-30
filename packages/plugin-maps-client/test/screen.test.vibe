@@ -4,7 +4,7 @@ import { NOT_DISPATCHED } from "@elizaos/agent"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { TestClock } from "effect/testing"
 import { savedPlaces } from "../src/client/saved-places.vibe"
-import { withMapsNavigationRelay } from "../src/client/device-navigation.vibe"
+import { boundedFailureMessage, withMapsNavigationRelay } from "../src/client/device-navigation.vibe"
 import {
   Atlas, type GuidanceEnded, type Heard, type LocationGrant, MapsConnection, MapsCredits, MapsReads, cameraSettled, mapTile, MapsGuidance, MapsScreenLocation, MapsScreen, MapsScreenHost,
   atlasLayer, enteredFromEvent, mapsHandoff, MapsHandoff, mapsReadSelected, mapsReads, mapsScreenRelay, mapsScreenRunning, mapsSelected, openedFromChat, restoredSavedPlaces,
@@ -751,4 +751,9 @@ it.live(`See the map, show the right copyright for the view, keep only saved pla
       accountReset: ["Stopped", 0, 0],
     })
   }
+})
+
+it('A relayed navigation failure message never splits a surrogate pair at its bound (spec/maps/relay.md, "A lapsed lease redelivers the same command a bounded number of times, and the phone runs it at most once")', () => {
+  assert.strictEqual(boundedFailureMessage(`${"a".repeat(299)}\u{1F600}tail`), "a".repeat(299))
+  assert.strictEqual(boundedFailureMessage("  short  "), "short")
 })
