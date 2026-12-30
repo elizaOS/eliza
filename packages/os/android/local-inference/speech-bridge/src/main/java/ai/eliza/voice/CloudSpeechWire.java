@@ -109,9 +109,17 @@ final class CloudSpeechWire {
     return out;
   }
 
+  private static boolean blank(String value) {
+    for (int i = 0; i < value.length(); i++) {
+      char c = value.charAt(i);
+      if (c > ' ' && !Character.isWhitespace(c) && !Character.isSpaceChar(c)) return false;
+    }
+    return true;
+  }
+
   /** The reply's text in phrases of at most 1024 characters, split at whitespace. */
   static List<String> phrases(String text) {
-    if (text == null || text.trim().isEmpty() || text.length() > MAX_TEXT) throw new IllegalArgumentException("Invalid speech text");
+    if (text == null || blank(text) || text.length() > MAX_TEXT) throw new IllegalArgumentException("Invalid speech text");
     ArrayList<String> parts = new ArrayList<>();
     int start = 0;
     while (start < text.length()) {
@@ -123,7 +131,7 @@ final class CloudSpeechWire {
         end = space + 1;
       }
       String part = text.substring(start, end);
-      if (!part.trim().isEmpty()) parts.add(part);
+      if (!blank(part)) parts.add(part);
       start = end;
     }
     return parts;
