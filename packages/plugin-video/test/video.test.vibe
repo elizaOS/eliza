@@ -190,6 +190,18 @@ describe("Read metadata and captions from a video (spec/video/index.md, \"Story:
     assert.strictEqual(normalizeCaptionText(vtt.split("\n").join("\r")), "Hello & welcome 42 Turn left --> then right")
     assert.strictEqual(normalizeCaptionText(srt), "First line 42")
     assert.strictEqual(normalizeCaptionText("WEBVTT\nKind: captions\nLanguage: en\n"), "")
+    assert.strictEqual(
+      normalizeCaptionText("1\n00:00:01,000 --> 00:00:03,000\nIt&#8217;s &#8220;fine&#8221; &#8212; caf&#xE9; &#x1F600;\n"),
+      "It\u2019s \u201Cfine\u201D \u2014 caf\u00E9 \u{1F600}",
+    )
+    assert.strictEqual(
+      normalizeCaptionText("1\n00:00:01,000 --> 00:00:03,000\nliteral &amp;#8217; and bad &#0; &#xD800; refs\n"),
+      "literal &#8217; and bad &#0; &#xD800; refs",
+    )
+    assert.strictEqual(
+      normalizeCaptionText("1\n00:00:01,000 --> 00:00:03,000\nliteral &#38;lt; and &#x26;nbsp; stay\n"),
+      "literal &lt; and &nbsp; stay",
+    )
   })
 
   it('Read captionless audio through the bounded media guard and transition to VideoJobFailed on error (spec/video/index.md, "Media and caption sources have separate byte limits"; spec/video/index.md, "Manual English captions outrank automatic English captions and audio"; spec/video/index.md, "A stable source and format own the metadata download or conversion result")', async () => {
