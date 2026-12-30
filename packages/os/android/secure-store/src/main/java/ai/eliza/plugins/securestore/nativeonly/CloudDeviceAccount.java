@@ -738,9 +738,10 @@ public final class CloudDeviceAccount {
   Object value = acknowledged.opt("replaces");
   if (!(value instanceof String)) return null;
   // trim() strips only chars <= U+0020, so a token padded with a non-breaking
-  // or other Unicode space would be looked up padded; strip those too, and a
+  // or other Unicode space, BOM (U+FEFF) or zero-width space (U+200B)
+  // would be looked up padded; strip those too, and a
   // value of only such spaces names no token.
-  String token = ((String) value).replaceAll("^[\\s\\p{Z}]+|[\\s\\p{Z}]+$", "");
+  String token = ((String) value).replaceAll("^[\\s\\p{Z}\\uFEFF\\u200B]+|[\\s\\p{Z}\\uFEFF\\u200B]+$", "");
   return token.isEmpty() ? null : token;
  }
 
