@@ -8,7 +8,7 @@ import {
 } from "@elizaos/core"
 import { configurePlannerProfile } from "../src/index.vibe"
 import {
-  classifyPreTurn, domainForActionName, evaluateScoreAnswer, executeToolSearchWithDecision, isScoreRelevant, selectPlannerModel, shouldSuppressPhoneReadNudge,
+  classifyPreTurn, domainForActionName, formatDecisionPreamble, evaluateScoreAnswer, executeToolSearchWithDecision, isScoreRelevant, selectPlannerModel, shouldSuppressPhoneReadNudge,
 } from "../src/conversation/decision-router.vibe"
 import { executeToolSearch } from "../src/conversation/planner-profile.vibe"
 import { deviceJourney } from "./support/device-agent.vibe"
@@ -889,4 +889,17 @@ it.effect("does not apply domainBoost to unscored zero-lexical actions outside t
   }))
   assert.isDefined(tightDecision)
   assert.deepStrictEqual(tightDecision!.shortlistedActions.map((item) => item.name), ["NOTES_READ_UPDATES"])
+})
+
+it.effect('A decision preamble never splits a surrogate pair in a shortlist entry (spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history")', effect () => {
+  const preamble = formatDecisionPreamble({
+    usedDecisionModel: true, latencyMs: 1, timedOut: false, turnRoute: "general_chat", turnRouteConfidence: 1,
+    modelTier: "fast_small", modelTierConfidence: 1, selectedDomains: [], domainScores: {}, requestedSources: [], sourceProbabilities: { sms: 0, slack: 0, telegram: 0, signal: 0, email: 0 },
+    shortlistedActions: [{ name: "X", domain: "x", description: `${"a".repeat(159)}\u{1F600}tail`, parameters: { properties: { q: { type: "string", description: `${"b".repeat(119)}\u{1F600}tail` } } }, score: 1 }],
+    shortlistedDeviceOps: [{ type: "t", family: "f", guidance: `${"c".repeat(139)}\u{1F600}tail`, schema: {}, score: 1 }],
+    shortlistedGuides: [{ id: "g", title: "G", content: `${"d".repeat(419)}\u{1F600}tail`, score: 1 }],
+  })
+  assert.isDefined(preamble)
+  assert.isFalse(preamble!.includes("\\ud83d"))
+  assert.isTrue(preamble!.includes("a".repeat(159)))
 })
