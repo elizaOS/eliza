@@ -18,6 +18,7 @@ export {
   signalAccountModuleName,
   signalAccountModuleWith,
   signalAccountServiceType,
+  signalProposalNoticeBody,
   SignalService,
   type SignalAccountOptions,
 } from "./account/module.vibe"
