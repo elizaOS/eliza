@@ -98,11 +98,18 @@ public final class OwnedMediaSelection {
    * video/*} when they share a family, else any type.
    */
   public static String shareType(String current, String next) {
-    if (current == null || current.equals(next))
-      return next;
-    if (current.startsWith("image/") && next.startsWith("image/"))
+    // MIME types are case-insensitive; a provider spelling IMAGE/JPEG shares the
+    // image family with image/png instead of widening the share to any type.
+    if (next == null) return null;
+    String type = next.toLowerCase(java.util.Locale.ROOT);
+    if (current == null)
+      return type;
+    String held = current.toLowerCase(java.util.Locale.ROOT);
+    if (held.equals(type))
+      return type;
+    if (held.startsWith("image/") && type.startsWith("image/"))
       return "image/*";
-    if (current.startsWith("video/") && next.startsWith("video/"))
+    if (held.startsWith("video/") && type.startsWith("video/"))
       return "video/*";
     return "*/*";
   }
