@@ -156,7 +156,10 @@ export function workflowOccurrenceNotRun(value: unknown, hostedDigest = false): 
   if (!(status === "missed" || status === "overlap" || (hostedDigest && status === "unavailable")) || typeof p.text !== "string"
     || typeof p.scheduledAt !== "string" || !Number.isFinite(Date.parse(p.scheduledAt))) return undefined
   const skipped = status === "missed" && typeof p.skippedLocalTime === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(p.skippedLocalTime) ? { skippedLocalTime: p.skippedLocalTime } : {}
-  return { status, scheduledAt: p.scheduledAt, text: p.text.slice(0, 1000), ...skipped }
+  const bounded = p.text.slice(0, 1000)
+  const last = bounded.charCodeAt(bounded.length - 1)
+  const text = last >= 0xd800 && last <= 0xdbff ? bounded.slice(0, -1) : bounded
+  return { status, scheduledAt: p.scheduledAt, text, ...skipped }
 }
 
 export function isRecordedMissedExecution(value: unknown): boolean {
