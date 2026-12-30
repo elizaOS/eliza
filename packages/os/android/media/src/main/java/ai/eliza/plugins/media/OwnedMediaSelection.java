@@ -100,6 +100,7 @@ public final class OwnedMediaSelection {
   public static String shareType(String current, String next) {
     // MIME types are case-insensitive; a provider spelling IMAGE/JPEG shares the
     // image family with image/png instead of widening the share to any type.
+    if (next == null) return null;
     String type = next.toLowerCase(java.util.Locale.ROOT);
     if (current == null)
       return type;
