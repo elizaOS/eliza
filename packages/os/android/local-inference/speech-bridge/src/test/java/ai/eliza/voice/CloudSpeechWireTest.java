@@ -61,6 +61,22 @@ public final class CloudSpeechWireTest {
     }
   }
 
+  @Test public void cartesiaRefusesUnicodeSpaceOnlyTextBeforeConnecting() throws Exception {
+    CartesiaSpeech.Guard guard = new CartesiaSpeech.Guard() {
+      public void check() { throw new AssertionError("guard reached for blank text"); }
+      public void opened(java.net.HttpURLConnection connection) { throw new AssertionError("connection opened for blank text"); }
+    };
+    for (String blank : new String[] {"\u00A0\u2003", "\u202F\u2009", "  "}) {
+      boolean refused = false;
+      try {
+        CartesiaSpeech.synthesize("test-key-123", blank, guard, url -> { throw new AssertionError("connection attempted for blank text"); });
+      } catch (IllegalArgumentException expected) {
+        refused = true;
+      }
+      require(refused, "unicode-space-only speech text was admitted");
+    }
+  }
+
   @Test public void paceIsAPercentFromFiftyToTwoHundred() {
     require(CloudSpeechWire.pace(1.0) == 100 && CloudSpeechWire.pace(0.5) == 50 && CloudSpeechWire.pace(2.0) == 200, "in range");
     require(CloudSpeechWire.pace(0.49) == -1 && CloudSpeechWire.pace(2.5) == -1 && CloudSpeechWire.pace(null) == -1 && CloudSpeechWire.pace(Double.NaN) == -1, "out of range");

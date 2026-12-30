@@ -112,8 +112,16 @@ public final class CartesiaSpeech {
     }
   }
 
+  private static boolean blank(String value) {
+    for (int i = 0; i < value.length(); i++) {
+      char c = value.charAt(i);
+      if (!Character.isWhitespace(c) && !Character.isSpaceChar(c)) return false;
+    }
+    return true;
+  }
+
   public static byte[] synthesize(String key, String text, Guard guard, Connections connections) throws Exception {
-    if (text == null || text.trim().isEmpty() || text.length() > TEXT_LIMIT) throw new IllegalArgumentException("Invalid speech text");
+    if (text == null || blank(text) || text.length() > TEXT_LIMIT) throw new IllegalArgumentException("Invalid speech text");
     byte[] body = new JSONObject()
         .put("model_id", "sonic-3.5")
         .put("transcript", text)
