@@ -6,6 +6,7 @@
  * call screen and notification channel in {@link #configuration()}. Telecom keeps emergency calls
  * working through the system dialer if this service fails.
  */
+// spec/os/android/phone.md, "Story: Show my calls truthfully"; spec/os/android/contacts.md, "A caller's name is shown only while the call service, the call and the read grant are all current"
 package ai.eliza.plugins.phone;
 
 import android.content.Intent;

@@ -100,6 +100,8 @@ pure def routesAdmitted(d: AgentData): bool = Routes::validList(rendererRoutes(d
 
 ### The character, policy and launch settings are admitted exactly as the agent admits them
 
+The build and the service preserve both required privacy switches and the
+optional `localPiiRedaction` boolean in the agent's launch format.
 The service applies the agent's own checks, so a file it admits is never
 refused by the agent as a configuration error (exit 78). The backend's shape
 is checked here, as the agent would judge it with some named account signed
@@ -172,8 +174,8 @@ pure def lawLaunchNamesOnlyTheActiveKeysAccount(d: AgentData, cred: C::DeviceCre
 
 ### A launch carries the Google consent the owner saved, else the host file's
 
-The host file's `google` is what the agent may change in the owner's Gmail
-and Calendar until the owner chooses. A service subclass that keeps the
+The host file's `google` sets what the agent may change in the owner's Gmail,
+Calendar and Drive until the owner chooses. A service subclass that keeps the
 owner's own choice gives it once per launch, after the launch hook, and that
 launch carries it whole in place of the host file's; the rest of the
 document is unchanged. A subclass that keeps none leaves the host file's.
@@ -216,9 +218,8 @@ carries the provider key the consumer's credential source holds for the
 owner, and with none it carries no credential, so the agent refuses it as
 a credential error (`Launch::needsCredential`); a launch with no backend
 carries none. A newer device key is pushed only to a running cloud launch.
-Sources: develop's `NativeProviderSlot.java` and
-`NativeProviderAdmission.java`, which keep the provider key apart from the
-Cloud credential.
+`NativeProviderSlot.java` and `NativeProviderAdmission.java` keep the
+provider key apart from the Cloud credential.
 
 ```quint
 type FramedKey = DeviceKey({ version: int }) | ProviderKey({ version: int }) | NoFramedKey
@@ -245,10 +246,11 @@ pure val providerVersionValues = Set(0, 1, 2)
 When the consumer has registered the device's mail broker
 ([cloud requests](../signIn/cloudRequests.md)) and it opens for the launch's
 account, a cloud launch's process environment names the broker's loopback
-endpoint as `ELIZA_MANAGED_GMAIL_READ_BROKER` and
-`ELIZA_MANAGED_CALENDAR_READ_BROKER`, and a bearer made for this launch as
-`ELIZA_MANAGED_GMAIL_READ_BROKER_TOKEN` and
-`ELIZA_MANAGED_CALENDAR_READ_BROKER_TOKEN`. The launch document never
+endpoint as `ELIZA_MANAGED_GMAIL_READ_BROKER`,
+`ELIZA_MANAGED_CALENDAR_READ_BROKER` and `ELIZA_MANAGED_DRIVE_READ_BROKER`, and a
+bearer made for this launch as `ELIZA_MANAGED_GMAIL_READ_BROKER_TOKEN`,
+`ELIZA_MANAGED_CALENDAR_READ_BROKER_TOKEN` and
+`ELIZA_MANAGED_DRIVE_READ_BROKER_TOKEN`. The launch document never
 names any of them. An own-key or keyless launch, or a broker that is not
 registered or could not open, is handed none, and the agent then reads mail
 as it would without a device; no earlier launch's bearer is admitted from
@@ -264,8 +266,7 @@ starting or running agent is then restarted so that its next launch is
 handed the new broker, and a stopping agent's exit decides what follows
 as before ([lifecycle](./lifecycle.md)). The bearer admits only the
 broker's reads for that account; the device key, the account session and
-the lease stay in the app. Source: the old line's
-`native-managed-google-host.ts`, which published the broker the same way.
+the lease stay in the app.
 
 ```quint
 type BrokerHandoff = BrokerNamed | NoBroker

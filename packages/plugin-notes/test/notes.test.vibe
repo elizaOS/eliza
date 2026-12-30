@@ -1,9 +1,9 @@
-// spec/notes/records.md, "Story: Keep my notes as one collection the agent edits only as I asked"; spec/notes/records.md, "Story: Keep the notes I saved before this version"; spec/notes/read.md, "Story: Search private notes and share only what I select"; spec/notes/trash.md, "Story: Recover a deleted note"; spec/notes/trash.md, "Story: Let deleted notes expire after three days when I choose that"; spec/notes/organize.md, "Story: Organize my notes only where I can see it"; spec/notes/client.md, "Story: Read and save a note under the current connection"; spec/notes/read.md, "Story: Ask about or change a phone note in my own words"; spec/notes/trash.md, "Story: Delete the phone note I asked to delete"; spec/notes/listFilter.md, "Story: Let the agent narrow my Notes list only after I review it"
+// spec/notes/records.md, "Story: Keep my notes as one collection the agent edits only as I asked"; spec/notes/records.md, "Story: Import saved Notes documents into the collection"; spec/notes/read.md, "Story: Search private notes and share only what I select"; spec/notes/trash.md, "Story: Recover a deleted note"; spec/notes/trash.md, "Story: Let deleted notes expire after three days when I choose that"; spec/notes/organize.md, "Story: Organize my notes only where I can see it"; spec/notes/client.md, "Story: Read and save a note under the current connection"; spec/notes/read.md, "Story: Ask about or change a phone note in my own words"; spec/notes/trash.md, "Story: Delete the phone note I asked to delete"; spec/notes/listFilter.md, "Story: Let the agent narrow my Notes list only after I review it"
 import { assert, it } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { negotiation, validate, type DeviceOperation, type LocalRoute } from "@elizaos/agent"
-import type { DeviceTurn, EarlierRequest } from "@elizaos/agent-host"
-import { satisfiesContextGate, stringToUuid, validateToolArgs, type Content, type IAgentRuntime, type Memory } from "@elizaos/core"
+import { turnReadsFirst, type DeviceTurn, type EarlierRequest } from "@elizaos/agent-host"
+import { ChannelType, satisfiesContextGate, stringToUuid, validateToolArgs, type Content, type IAgentRuntime, type Memory } from "@elizaos/core"
 import { noteChangeResult, notesInteract, notesPlugin, notesRefusalResult, notesRoutes } from "../src/agent.vibe"
 import { notesDeviceFamily } from "../src/device-proposals.vibe"
 import {
@@ -21,7 +21,7 @@ interface Fixture {
   readonly kept: { value: unknown; refuseNext: boolean; loseNext: boolean }
   readonly hostVerifier: { verify: VerifyRecordingCleanup | undefined }
   readonly published: string[]
-  readonly prior: { raw: string | undefined; reads: number }
+  readonly savedImport: { raw: string | undefined; reads: number }
 }
 
 function fixture(): Fixture {
@@ -31,7 +31,7 @@ function fixture(): Fixture {
     clock: { ms: start },
     hostVerifier: { verify: undefined },
     published: [],
-    prior: { raw: undefined, reads: 0 },
+    savedImport: { raw: undefined, reads: 0 },
     storage: {
       get: async () => kept.value === undefined ? undefined : structuredClone(kept.value),
       set: async (document) => {
@@ -50,14 +50,14 @@ function fixture(): Fixture {
   }
 }
 
-function notesOver(f: Fixture, options: { threeDayTrash?: boolean; verify?: VerifyRecordingCleanup; prior?: boolean } = {}) {
+function notesOver(f: Fixture, options: { threeDayTrash?: boolean; verify?: VerifyRecordingCleanup; savedImport?: boolean } = {}) {
   let created = 0
   const host: NotesHost = {
     agentId: "agent-1",
     storage: f.storage,
-    ...(options.prior === true ? { prior: { read: async () => {
-      f.prior.reads++
-      return f.prior.raw === undefined ? undefined : { raw: f.prior.raw, digest: "a".repeat(64) }
+    ...(options.savedImport === true ? { savedImport: { read: async () => {
+      f.savedImport.reads++
+      return f.savedImport.raw === undefined ? undefined : { raw: f.savedImport.raw, digest: "a".repeat(64) }
     } } } : {}),
     now: sync(() => f.clock.ms),
     threeDayTrash: options.threeDayTrash ?? false,
@@ -106,6 +106,46 @@ function action(plugin: ReturnType<typeof notesPlugin>, name: string, runtime?: 
 }
 
 const voice = (id: string, audioId: string) => ({ kind: "voice", data: { recordingId: audioId, audio: { audioId }, lines: [{ s: "speaker-1", t: `Said in ${id}` }] } })
+
+it.effect(`A saved-notes inventory requires this turn's successful unfiltered read (spec/notes/records.md, "The agent reads and changes Notes only for the owner, and changes the note the model picked")`, effect () => {
+  const notes = notesOver(fixture())
+  const plugin = notesPlugin(notes, owner.entityId)
+  const list = plugin.actions?.find((candidate) => candidate.name === "NOTES_LIST")
+  assert.isDefined(list)
+  const { runtime } = phoneModel([])
+  const ask = (words: string): Memory => ({ ...message(words), content: { text: words, source: "device" } })
+  const guard = (turn: Memory) => turnReadsFirst.get(list!)?.(runtime, turn)[0]
+  const current = ask("What notes do I have?")
+  const read = guard(current)
+  assert.isTrue(read?.requiresSuccess)
+  assert.deepEqual([{}, { content: "  " }, { content: "travel" }, { noteId: "note-1" }, { latestBy: "updatedAt" },
+    { dateRange: { field: "createdAt" } }].map((params) => read?.reads(params)), [true, true, false, false, false, false])
+  assert.isDefined(guard(ask("Which notes have I saved?")))
+  assert.isDefined(guard(ask("What notes do I have right now?")))
+  assert.isDefined(guard(ask("List all my saved notes now.")))
+  assert.isDefined(guard(ask("Could you please list all my saved notes?")))
+  const other: Memory[] = [
+    ...["Open Notes", "Show my notes", "Search my notes", "What notes do I have about travel?",
+      "Remind me to list my notes", "List my notes and reminders", "List my notes then delete the first one",
+      "Approve deleting my notes", "What notes did I have yesterday?"].map(ask),
+    { ...current, entityId: owner.agentId },
+    { ...current, content: { ...current.content, source: "trigger" } },
+    { ...current, content: { ...current.content, task: {} } },
+    { ...current, content: { ...current.content, metadata: { observation: { view: "notes", revision: 1, sensitive: true } } } },
+    { ...current, content: { ...current.content, channelType: ChannelType.GROUP } },
+    { ...current, content: { ...current.content, inReplyTo: owner.id } },
+  ]
+  assert.isTrue(other.every((turn) => guard(turn) === undefined))
+  const listNow = action(plugin, "NOTES_LIST")
+  const old = try notes.create({ content: "Old entry" })
+  const prior = try listNow({ ...ask("List my notes"), id: "00000000-0000-4000-8000-000000000007" }, {})
+  try notes.delete({ id: old.value.note.id })
+  const empty = try listNow(current, {})
+  assert.isTrue(read?.unverifiedClaim?.(prior.text ?? ""))
+  assert.include(prior.text ?? "", "Old entry")
+  assert.deepEqual([empty.success, empty.emptyTrackedState?.count, empty.effectReceipts], [true, 0, undefined])
+  assert.notInclude(empty.text ?? "", "Old entry")
+})
 
 it.effect(`Keep notes as one collection edited only on the owner's words (spec/notes/records.md, "Story: Keep my notes as one collection the agent edits only as I asked"; spec/notes/records.md, "A checklist the owner asks for is a new note holding the owner's items"; spec/notes/records.md, "A read by a title no saved note has reads nothing and offers the one note whose title holds it"; spec/notes/records.md, "A search whose words no note holds offers the newest notes for the model to judge by meaning"; spec/notes/records.md, "A Notes write runs when the model calls a write action, and a read action never writes"; spec/notes/records.md, "A calendar draft made from a note is admitted only while that exact note is unchanged"; spec/notes/records.md, "A move by name takes the identical copies of the note along"; spec/notes/records.md, "A delete or an edit by name leaves no identical copy behind"; spec/notes/records.md, "A Notes change answers with a receipt of the note and the revision it committed, and a refusal says what it waits on"; spec/notes/records.md, "A read tells a note's times in the owner's zone when the turn knows it"; spec/notes/records.md, "The agent reads and changes Notes only for the owner, and changes the note the model picked"; spec/notes/records.md, "A note's title and body are saved as well-formed text")`, effect () => {
   const f = fixture()
@@ -451,16 +491,16 @@ it.effect('Restore a deleted note exactly, at the revision the owner saw (spec/n
   assert.equal(try code(notes.snapshot()), "NOTES_STORE_UNAVAILABLE")
 })
 
-it.effect('Import the earlier notes once, exactly, and never over the collection (spec/notes/records.md, "Story: Keep the notes I saved before this version"; spec/notes/records.md, "The earlier document is imported once, exactly, and never over the collection")', effect () => {
+it.effect('Import saved Notes documents once, exactly, and never over the collection (spec/notes/records.md, "Story: Import saved Notes documents into the collection"; spec/notes/records.md, "A saved Notes document is imported once, exactly, and never over the collection")', effect () => {
   const saved: StickyNote = { id: "trip-plan", title: "Trip", body: "\npack the tent", color: "green", createdAt: "2026-10-01T08:00:00.000Z", updatedAt: "2026-10-02T08:00:00.000Z" }
-  const gone: StickyNote = { id: "old-list", title: "Old list", body: "", color: "yellow", createdAt: "2026-09-01T08:00:00.000Z", updatedAt: "2026-09-01T08:00:00.000Z" }
-  const earlier = {
+  const gone: StickyNote = { id: "removed-list", title: "Removed list", body: "", color: "yellow", createdAt: "2026-09-01T08:00:00.000Z", updatedAt: "2026-09-01T08:00:00.000Z" }
+  const sourceDoc = {
     schemaVersion: 3, revision: 7, persistedAt: "2026-10-02T08:00:00.000Z", notes: [saved],
     trash: [{ note: gone, deletedAt: "2026-10-03T08:00:00.000Z" }], noteRevisions: { "trip-plan": 7 }, noteCreations: { "workflow-step": "trip-plan" },
   }
   const f = fixture()
-  f.prior.raw = JSON.stringify(earlier)
-  const notes = notesOver(f, { prior: true })
+  f.savedImport.raw = JSON.stringify(sourceDoc)
+  const notes = notesOver(f, { savedImport: true })
   f.kept.loseNext = true
   assert.equal(try code(notes.snapshot()), "NOTES_COMMIT_UNCONFIRMED")
   assert.isUndefined(f.kept.value)
@@ -473,28 +513,28 @@ it.effect('Import the earlier notes once, exactly, and never over the collection
   })
   const replay = try notes.create({ content: "Trip\npack the tent", creationId: "workflow-step" })
   assert.deepEqual([replay.value.replayed, replay.value.note.id], [true, "trip-plan"])
-  try notes.create({ content: "New since the update" })
-  f.prior.raw = JSON.stringify({ ...earlier, notes: [] })
+  try notes.create({ content: "Added after import" })
+  f.savedImport.raw = JSON.stringify({ ...sourceDoc, notes: [] })
   assert.deepEqual((try notes.snapshot()).notes.map((note) => note.id), ["note-2", "trip-plan"])
-  assert.equal(f.prior.reads, 2)
+  assert.equal(f.savedImport.reads, 2)
 
-  const legacy = fixture()
-  legacy.prior.raw = JSON.stringify({ schemaVersion: 1, revision: 0, persistedAt: "2026-01-01T00:00:00.000Z", notes: [{ ...saved, body: "pack the tent" }] })
-  assert.equal((try notesOver(legacy, { prior: true }).snapshot()).notes[0]?.body, "\npack the tent")
+  const schemaOne = fixture()
+  schemaOne.savedImport.raw = JSON.stringify({ schemaVersion: 1, revision: 0, persistedAt: "2026-01-01T00:00:00.000Z", notes: [{ ...saved, body: "pack the tent" }] })
+  assert.equal((try notesOver(schemaOne, { savedImport: true }).snapshot()).notes[0]?.body, "\npack the tent")
   const broken = fixture()
-  broken.prior.raw = JSON.stringify({ ...earlier, notes: [saved, saved] })
-  assert.equal(try code(notesOver(broken, { prior: true }).snapshot()), "NOTES_STORE_UNAVAILABLE")
-  broken.prior.raw = JSON.stringify({
-    ...earlier,
+  broken.savedImport.raw = JSON.stringify({ ...sourceDoc, notes: [saved, saved] })
+  assert.equal(try code(notesOver(broken, { savedImport: true }).snapshot()), "NOTES_STORE_UNAVAILABLE")
+  broken.savedImport.raw = JSON.stringify({
+    ...sourceDoc,
     notes: [{ ...saved, format: { kind: "voice", data: { audioId: "audio-retained", durationMs: 1000 } } }],
-    trashRecordingCleanup: [{ operationId: turnId(1), noteId: "erased-voice", audioId: "audio-retained", deletedAt: earlier.persistedAt }],
+    trashRecordingCleanup: [{ operationId: turnId(1), noteId: "erased-voice", audioId: "audio-retained", deletedAt: sourceDoc.persistedAt }],
   })
-  assert.equal(try code(notesOver(broken, { prior: true }).snapshot()), "NOTES_STORE_UNAVAILABLE")
-  broken.prior.raw = "{"
-  assert.equal(try code(notesOver(broken, { prior: true }).snapshot()), "NOTES_STORE_UNAVAILABLE")
+  assert.equal(try code(notesOver(broken, { savedImport: true }).snapshot()), "NOTES_STORE_UNAVAILABLE")
+  broken.savedImport.raw = "{"
+  assert.equal(try code(notesOver(broken, { savedImport: true }).snapshot()), "NOTES_STORE_UNAVAILABLE")
   assert.isUndefined(broken.kept.value)
   const absent = fixture()
-  assert.deepEqual(try notesOver(absent, { prior: true }).snapshot(), { notes: [], revision: 0, trash: [] })
+  assert.deepEqual(try notesOver(absent, { savedImport: true }).snapshot(), { notes: [], revision: 0, trash: [] })
 })
 
 it.effect(`Erase only a reviewed, unshared deletion, sweep after three days and retire a recording only on the device's literal proof (spec/notes/trash.md, "Story: Let deleted notes expire after three days when I choose that"; spec/notes/trash.md, "Story: Erase or recover only the recording of my reviewed note"; spec/notes/trash.md, "The proof of erase comes from the service's own verifier, else the host's verifier found when the cleanup is acknowledged, and only a literal true is proof"; spec/notes/trash.md, "A pending cleanup reserves the note and recording until its exact receipt is acknowledged")`, effect () => {
@@ -590,12 +630,12 @@ it.effect(`Erase only a reviewed, unshared deletion, sweep after three days and 
 
 it.effect('Offer organizing and recording only where the device advertised and can review it (spec/notes/organize.md, "Story: Organize my notes only where I can see it")', effect () => {
   const recordOnly = ["notes.record.v1"]
-  const legacyPair = ["notes.organize.v1", "notes.local-record.v1"]
+  const standardPair = ["notes.organize.v1", "notes.local-record.v1"]
   assert.deepEqual(["notes_move", "constructor"].map(isNotesOrganizeType), [true, false])
   const recordFirst: NotesOrganizeType[] = ["notes_record", "notes_move", "notes_folder_create", "notes_restore", "notes_filter"]
   assert.deepEqual(recordFirst.map((type) => notesOrganizeOffered(type, recordOnly)), [true, false, false, false, false])
-  const legacyTypes: NotesOrganizeType[] = ["notes_record", "notes_move", "notes_list_filter"]
-  assert.deepEqual(legacyTypes.map((type) => notesOrganizeOffered(type, legacyPair)), [true, true, false])
+  const pairTypes: NotesOrganizeType[] = ["notes_record", "notes_move", "notes_list_filter"]
+  assert.deepEqual(pairTypes.map((type) => notesOrganizeOffered(type, standardPair)), [true, true, false])
   assert.isFalse(notesOrganizeOffered("notes_move", ["notes.organize.v1"]))
   assert.isTrue(notesOrganizeOffered("notes_list_filter", ["notes.list-filter.v1"]))
   assert.deepEqual([
@@ -605,7 +645,7 @@ it.effect('Offer organizing and recording only where the device advertised and c
     notesOrganizeContextAllowed({ view: "notes" }, "notes_record"),
     notesOrganizeContextAllowed({ view: "notes", sensitive: true }, "notes_record"),
     notesOrganizeContextAllowed({ view: "calendar" }, "notes_filter"),
-    notesOrganizeContextAllowed({ view: "notes", selectedObject: { kind: "canonical-note-source", id: "notes", revision: "4" } }, "notes_list_filter"),
+    notesOrganizeContextAllowed({ view: "notes", selectedObject: { kind: "saved-note-source", id: "notes", revision: "4" } }, "notes_list_filter"),
     notesOrganizeContextAllowed({ view: "notes" }, "notes_list_filter"),
   ], [true, true, false, true, false, false, true, false])
   assert.deepEqual([notesOrganizeRunsDirectly("notes_record", true, false), notesOrganizeRunsDirectly("notes_move", true, false), notesOrganizeRunsDirectly("notes_filter", true, true)], [true, false, false])
@@ -825,7 +865,7 @@ it.effect('Select and review a current local note and share its exact receipt (s
     const updated = { type: "notes_query", query: { kind: "latest", by: "updated" } } as const
     assert.deepEqual(try (try local.prepare(updated, proposal)).execute(claim),
       { version: 1, kind: "notes_query", query: updated.query, basis: "latest-updated", target, record })
-    try write("legacy-dates", [two, { ...one, createdAt: "2026-02-31T10:12:30Z" }])
+    try write("invalid-dates", [two, { ...one, createdAt: "2026-02-31T10:12:30Z" }])
     const uncertain = try (try local.prepare(latest, proposal)).execute(claim)
     assert.equal(uncertain.kind === "notes_query" && uncertain.basis, "owner-choice-uncertain")
     try write("sole-note", [one])
@@ -922,6 +962,46 @@ const patch = (textEdit: unknown, changes: unknown[] = []) => JSON.stringify({ r
 const question = "What should the note say instead?"
 const deletedRequestId = stringToUuid("Delete this note")
 
+it.effect(`Offer review for a named Notes folder from Home with no folders yet (spec/notes/organize.md, "A proposed folder is one the device sent, or a new name the owner said")`, effect () => {
+  const { runtime } = phoneModel([])
+  const family = notesDeviceFamily(runtime)
+  const home = { view: "home", revision: 1, sensitive: false }
+  const operation = { type: "notes_folder_create", name: "field notes folder" } as const
+  const request = `Create a new Notes folder named ${operation.name}`
+  const atHome = (words: string, capability = "notes.organize.v1"): DeviceTurn => {
+    const turn = phoneTurn(runtime, words, home, { notesFolders: [] })
+    const negotiated = negotiation(true, capability)
+    return { ...turn, negotiation: negotiated, capabilities: [capability], admit: (op) => validate(op, negotiated, "NoBinding"),
+      message: { ...turn.message, content: { ...turn.message.content, source: "device" } } }
+  }
+  const turn = atHome(request)
+  const note = family.now?.(turn)
+  assert.include(note ?? "", "notes_folder_create")
+  assert.include(note ?? "", "review from Home")
+  assert.notInclude(note ?? "", operation.name)
+  assert.strictEqual(family.now?.(atHome("Please make a Notes folder called “Travel”")), note)
+  const checked = turn.admit(operation)
+  assert.isDefined(checked)
+  assert.deepEqual(try family.ground(checked!, turn), { kind: "Grounded", operation })
+  assert.strictEqual(family.proposedText(operation, { direct: true, timeZone: undefined, ownerText: request })?.forOwner,
+    `Review the new folder “${operation.name}” on your phone.`)
+  assert.isFalse(notesOrganizeRunsDirectly(operation.type, true, false))
+  const silent: DeviceTurn[] = [
+    atHome(request, "notes.local-record.v1"),
+    { ...turn, observation: { ...home, sensitive: true } },
+    { ...turn, observation: { ...home, view: "calendar" } },
+    { ...turn, observation: undefined },
+    { ...turn, message: { ...turn.message, content: { ...turn.message.content, source: "external" } } },
+    { ...turn, message: { ...turn.message, content: { ...turn.message.content, task: {} } } },
+    atHome(`Move my note to the ${operation.name}`),
+    atHome(`Create a note in the ${operation.name}`),
+    atHome("Don't create a Notes folder named Project"),
+    atHome("Make a folder called Project in Files"),
+    atHome("Create a Notes folder named " + "x".repeat(41)),
+  ]
+  assert.deepEqual(silent.map((one) => family.now?.(one)), silent.map(() => undefined))
+})
+
 it.effect(`Ask about, delete or change a phone note only as the owner said it (spec/notes/read.md, "Story: Ask about or change a phone note in my own words"; spec/notes/read.md, "A phone Notes operation is offered only where the turn's own screen selects the phone's Notes"; spec/notes/read.md, "A phone note proposal names only words the owner said and only the note the owner has open"; spec/notes/read.md, "A phone note is edited only from the note the owner shared, in a review of its own"; spec/notes/trash.md, "Story: Delete the phone note I asked to delete"; spec/notes/trash.md, "A phone note a lookup found is offered for deletion only when the model read the request as a deletion"; spec/notes/organize.md, "A proposed folder is one the device sent, or a new name the owner said"; spec/notes/organize.md, "A proposal is reviewed or run only on the unlocked phone in Home or Notes, and recording only in Notes"; spec/notes/organize.md, "Moving, creating a folder or restoring is reviewed first; filtering and recording may run directly")`, effect () => {
   const eggs = patch({ action: "append", field: "item", text: "eggs" })
   const model = phoneModel([eggs, eggs, eggs, JSON.stringify({ requiresInput: true, clarification: question, changes: [], textEdit: null })])
@@ -933,14 +1013,14 @@ it.effect(`Ask about, delete or change a phone note only as the owner said it (s
   assert.deepEqual({
     home: offered(home),
     opened: offered(opened),
-    canonical: offered({ view: "notes", revision: 3, sensitive: false, selectedObject: { kind: "canonical-note", id: "note-1", revision: "1" } }),
+    appNote: offered({ view: "notes", revision: 3, sensitive: false, selectedObject: { kind: "saved-note", id: "note-1", revision: "1" } }),
     sensitive: offered({ ...opened, sensitive: true }),
     elsewhere: offered({ view: "calendar", revision: 4, sensitive: false }),
     unobserved: offered(undefined),
   }, {
     home: ["notes_query", "notes_search", "notes_named", "notes_named", "notes_filter", "notes_folder_create", "notes_restore"],
     opened: ["notes_query", "notes_search", "notes_named", "notes_named", "notes_read_selected", "notes_update", "notes_delete", "notes_move", "notes_filter", "notes_folder_create", "notes_restore", "notes_record"],
-    canonical: ["notes_filter", "notes_folder_create", "notes_restore", "notes_record"],
+    appNote: ["notes_filter", "notes_folder_create", "notes_restore", "notes_record"],
     sensitive: [],
     elsewhere: [],
     unobserved: ["notes_filter", "notes_folder_create", "notes_restore", "notes_record"],
@@ -967,6 +1047,11 @@ it.effect(`Ask about, delete or change a phone note only as the owner said it (s
     try grounding("Add eggs to that other note", opened, { type: "notes_update", target: { ...phoneNote, noteId: "note-8" }, fields: noFields }),
     try grounding("Move this note to errands", opened, { type: "notes_move", target: phoneNote, folder: "errands" }, folders),
     try grounding("Move this note to Work", opened, { type: "notes_move", target: phoneNote, folder: "Work" }, folders),
+    try grounding("Put the packing list note into the Holiday folder", home, { type: "notes_folder_create", name: "Holiday" }, folders),
+    try grounding("Move this note to Errands", opened, { type: "notes_folder_create", name: "Errands" }, folders),
+    try grounding("Don't make a folder called Errands", home, { type: "notes_folder_create", name: "Errands" }, folders),
+    try grounding("Create a note in the Errands folder", home, { type: "notes_folder_create", name: "Errands" }, folders),
+    try grounding("Could you create a new Notes folder named “Trip plans”?", home, { type: "notes_folder_create", name: "Trip plans" }),
     try grounding("Make a folder called Recipes", home, { type: "notes_folder_create", name: "Recipes" }),
     try grounding("Make a folder for my taxes", home, { type: "notes_folder_create", name: "Finance" }),
     try grounding("Bring back the note I deleted", home, { type: "notes_restore", noteId: phoneNote.noteId }, {}, [deletedHere]),
@@ -988,6 +1073,11 @@ it.effect(`Ask about, delete or change a phone note only as the owner said it (s
     "NOTES_TARGET_NOT_SELECTED",
     { type: "notes_move", target: phoneNote, folder: "Errands" },
     "NOTES_FOLDER_UNKNOWN",
+    "NOTES_FOLDER_UNKNOWN",
+    "NOTES_FOLDER_NOT_REQUESTED",
+    "NOTES_FOLDER_NOT_REQUESTED",
+    "NOTES_FOLDER_NOT_REQUESTED",
+    { type: "notes_folder_create", name: "Trip plans" },
     { type: "notes_folder_create", name: "Recipes" },
     "NOTES_FOLDER_NOT_REQUESTED",
     { type: "notes_restore", noteId: phoneNote.noteId },

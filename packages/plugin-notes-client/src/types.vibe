@@ -1,4 +1,4 @@
-// spec/notes/records.md, "A creation the client names is made once, and every record is one bounded note"; spec/notes/trash.md, "Canonical Trash restores the exact deleted ID against the current revision"
+// spec/notes/records.md, "A creation the client names is made once, and every record is one bounded note"; spec/notes/trash.md, "Trash restores the exact deleted ID against the current revision"
 import type { ContextDefinition } from "@elizaos/core"
 import { projectAuthoredNoteContent, type AuthoredNoteContent, type AuthoredNoteEdit } from "./format.vibe"
 

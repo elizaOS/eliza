@@ -3,7 +3,7 @@
 [Service instances](./serviceInstances.md) owns class attempts, type aggregate
 identities and the live service array. This model follows one acquisition's
 public result and the retained startup error from
-[service-lifecycle.ts](https://github.com/elizaOS/eliza/blob/72fed7e4069ecd35d61d886ab6eec5c02c137517/packages/core/src/runtime/service-lifecycle.ts).
+`packages/core/src/runtime/service-lifecycle.vibe`.
 The shell supplies the slot-ordered results of that exact aggregate and the
 service array's first instance when the acquiring caller resumes.
 The caller enters this model once it has captured an aggregate. Earlier

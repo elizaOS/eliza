@@ -21,9 +21,9 @@ import org.json.JSONObject;
  * by id.
  *
  * <p>Each recording is {@code <id>.audio} in a host directory that is excluded from backup. Its
- * metadata lives in the host's encrypted slot store under {@code <slotPrefix><id>}; an older
- * plaintext {@code <id>.json} file is migrated into the slot (only after the slot reads back) and
- * replaced by a marker, and a disagreeing pair keeps both copies and refuses.
+ * metadata lives in the host's encrypted slot store under {@code <slotPrefix><id>}; any plaintext
+ * {@code <id>.json} file is imported into the slot (only after the slot reads back) and replaced
+ * by a marker, and a disagreeing pair keeps both copies and refuses.
  *
  * <p>Deletion is two-step and owner-fenced. {@code remove} moves a recording to the store's trash
  * under one operation identity; only that operation may {@code restore} it or {@code purge} its
@@ -60,12 +60,12 @@ public final class RecordingStore {
   /** Receipts kept per recording; a new operation beyond this is refused, never evicted. */
   public static final int MAX_OPERATIONS = 128;
   /**
-   * A trashed recording can be restored for this long; older trash from before operation receipts
-   * existed is erased by {@link #migrateLegacy}.
+   * A trashed recording can be restored for this long; trashed recordings without operation
+   * receipts are erased by {@link #importRecordings}.
    */
   public static final long RESTORE_WINDOW_MS = 30L * 24 * 60 * 60 * 1000;
 
-  private static final int LEGACY_METADATA_BYTES = 512 * 1024;
+  private static final int PLAIN_METADATA_BYTES = 512 * 1024;
   private static final byte[] MARKER = "{\"encrypted\":1}".getBytes(StandardCharsets.UTF_8);
   private static final Object LOCK = new Object();
   private static final Pattern ID = Pattern.compile("[A-Za-z0-9_-]{1,100}");
@@ -192,27 +192,27 @@ public final class RecordingStore {
     slots.write(slot(value), serialized);
     if (!serialized.equals(slots.read(slot(value))))
       throw new IOException("Recording metadata commit unconfirmed");
-    // Only replace the legacy file after durable encrypted storage has been read back.
+    // Only replace the plaintext file after durable encrypted storage has been read back.
     atomic(metadata(value), MARKER);
   }
 
   private JSONObject read(String value) throws Exception {
     String encrypted = slots.read(slot(value));
-    JSONObject legacy = null;
+    JSONObject plain = null;
     AtomicFile metadata = metadata(value);
     if (metadata.getBaseFile().exists() || new File(metadata.getBaseFile() + ".bak").exists()) {
       try (InputStream in = metadata.openRead()) {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        copyBounded(in, bytes, LEGACY_METADATA_BYTES);
-        legacy = new JSONObject(new String(bytes.toByteArray(), StandardCharsets.UTF_8));
+        copyBounded(in, bytes, PLAIN_METADATA_BYTES);
+        plain = new JSONObject(new String(bytes.toByteArray(), StandardCharsets.UTF_8));
       }
     }
-    if (legacy != null && !legacy.has("encrypted")) {
-      String original = legacy.toString();
+    if (plain != null && !plain.has("encrypted")) {
+      String original = plain.toString();
       if (encrypted != null && !encrypted.equals(original))
         throw new IOException("Recording metadata copies disagree; originals retained");
-      write(value, legacy);
-      return legacy;
+      write(value, plain);
+      return plain;
     }
     if (encrypted == null) throw new IOException("Recording metadata unavailable");
     return new JSONObject(encrypted);
@@ -364,7 +364,7 @@ public final class RecordingStore {
     return changeDeleted(value, ownerId, operation, true, beforeEffect);
   }
 
-  /** Brings back a recording this operation trashed (or legacy trash with no receipts). */
+  /** Brings back a recording this operation trashed (or unreceipted trash). */
   public JSONObject restore(String value, String ownerId, String operation, Runnable beforeEffect)
       throws Exception {
     return changeDeleted(value, ownerId, operation, false, beforeEffect);
@@ -390,14 +390,14 @@ public final class RecordingStore {
       if (prior.equals(PURGED)) throw new IOException("Recording erased");
       if (!receipts.has(operation) && receipts.length() >= MAX_OPERATIONS)
         throw new IOException("Recording operation history full");
-      boolean legacyRestore =
+      boolean unreceiptedRestore =
           !deleted
               && record.optLong("deletedAt", 0) > 0
               && !record.has("activeDeletionOperation")
               && !record.has("deletionOperations");
       if (record.has("deletedAt")
           && !operation.equals(record.optString("activeDeletionOperation"))
-          && !legacyRestore) throw new IOException("Another deletion owns recording");
+          && !unreceiptedRestore) throw new IOException("Another deletion owns recording");
       long now = clock.getAsLong();
       if (!deleted
           && record.optLong("deletedAt", 0) > 0
@@ -521,17 +521,17 @@ public final class RecordingStore {
   }
 
   /**
-   * One startup pass over stored metadata: migrates each legacy plaintext record into the
-   * encrypted store and erases legacy trash older than the restore window. A legacy
-   * recording with no receipts loses its metadata too; one with receipts keeps them and only its
-   * transcript is cleared. Each record is handled under the lock on its own, so the pass never
-   * holds the lock across the collection, and an unreadable record is kept for recovery.
+   * One startup pass over stored metadata: imports each plaintext record into the encrypted store
+   * and erases expired trash past the restore window. A recording with no receipts loses its
+   * metadata too; one with receipts keeps them and only its transcript is cleared. Each record is
+   * handled under the lock on its own, so the pass never holds the lock across the collection, and
+   * an unreadable record is kept for recovery.
    *
    * @param stopped polled between records; the pass returns early once it is true
    * @return the number of records that could not be handled
    * @throws IOException when the directory cannot be listed
    */
-  public int migrateLegacy(BooleanSupplier stopped) throws IOException {
+  public int importRecordings(BooleanSupplier stopped) throws IOException {
     File[] records = directory().listFiles((dir, name) -> name.endsWith(".json"));
     if (records == null) throw new IOException("Recording directory unavailable");
     int failures = 0;

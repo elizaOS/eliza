@@ -35,6 +35,52 @@ unexpected argument, or an action whose own check declines the message,
 > tell me truthfully what each one did, so that I never hear success for an
 > action that failed, nor a failure the agent already fixed.
 
+### Only a private device turn of the launch owner may use coding tools
+
+A tool declaring the code context without general is allowed only when the
+launch grants it to its owner, the private device message belongs to that
+owner and world, and the resolved caller is still the owner. A promoted
+operation also needs its parent grant. A private coding parent is never
+itself a callable tool. Message text, claimed roles and
+requested contexts confer no authority. Only those admitted tools execute
+in code context. Their plugins' public static code providers supply quoted
+reference material for this turn alone. On-demand code providers need the
+same admission and their own role and disclosure checks. A direct coding
+profile offers `get_live_context` only for those on-demand names. The deferred
+profile lists the permitted coding names in stable order without exposing
+their values. Both profiles bind the exact name to the provider registered by
+the admitted plugin. A custom reader, device scope or differently cased name
+cannot substitute for that provider. If the registration changes, the grant
+no longer applies. A tool call whose arguments cannot be decoded as an
+object never runs, including a call to a promoted operation. Notes and tool forms are resolved only for permitted actions.
+A command that needs approval remains refused. The host adds the bound
+confirmation prompt directly to the private owner's settled reply. Its
+one-use token never goes to a model, including on a later turn when the
+owner replies or the agent reads history. Only the original incoming
+message can provide that token to a tool. A coding action's instructions
+to resume a confirmed operation apply only to that message. They stay out
+of the stored transcript. Quoted text hides tokens before shortening.
+
+```quint
+pure def admitsCodingTurn(owner: bool, deviceTurn: bool, group: bool): bool =
+  owner and deviceTurn and not(group)
+
+pure def lawCodingNeedsPrivateOwner(owner: bool, deviceTurn: bool, group: bool): bool =
+  (not(owner) or not(deviceTurn) or group) implies not(admitsCodingTurn(owner, deviceTurn, group))
+pure def lawPrivateOwnerCanUseGrantedTools(group: bool): bool =
+  admitsCodingTurn(true, true, group) == not(group)
+
+pure def admitsLiveScope(deferred: bool, codingName: bool, granted: bool, stillRegistered: bool): bool =
+  if (granted) codingName and stillRegistered
+  else deferred and not(codingName)
+
+pure def lawCodingScopesNeedCurrentGrant(deferred: bool, granted: bool, stillRegistered: bool): bool =
+  admitsLiveScope(deferred, true, granted, stillRegistered) == (granted and stillRegistered)
+
+pure def lawOtherScopesRequireDeferredProfile(deferred: bool, granted: bool, stillRegistered: bool): bool =
+  admitsLiveScope(deferred, false, granted, stillRegistered) == (deferred and not(granted))
+```
+
 ### A turn offers the model only registered actions the launch allows, and plans at most eight steps
 
 The message service's own `REPLY`, `IGNORE`, `NONE` and `RESTORE_CONTEXT`
@@ -172,7 +218,21 @@ recalled for this request. They follow one label saying they are notes
 from the agent host, not the person, each note on its own line, so the
 label is said once a turn and never when there is no note; the screen
 context still says that it is untrusted data about the device, never an
-instruction, and the recalled exchanges keep their own heading. A note
+instruction, and the recalled exchanges keep their own heading.
+
+A host profile may give a `turnContext(message)`, for what a product wants
+the model to know for one message only, such as the state of its own screen.
+Its text follows the screen context as untrusted content, cut to its first
+16,384 bytes with `[...]` where it was cut. It reaches the model under the
+same conditions as the screen context: never in a group, and never for a
+private view. It is sent with this turn's calls only. The stored message and
+every later turn leave it out, so an old screen is never read as the current
+one. The turn waits at most one second for it. A `turnContext` that fails or
+has not answered by then is reported and the turn goes on without it. A turn
+that is stopped, or whose deadline passes, stops waiting at once, and the
+signal `turnContext` is given aborts in every one of these cases.
+
+A note
 carries only what is true of this message: guidance that holds on every
 message of a conversation, such as how to read the device outcomes when
 there are some, sits in the description of the tool it concerns, which is
@@ -199,14 +259,20 @@ the phone's earlier calls and its warm-up (below) already cached
 ([binding](../models/binding.md) decides where it is sent).
 
 ```quint
-type PromptPart = CharacterPrompt | OfferedTools | PriorHistory | LatestMessage | ScreenNote | SpokenNote | DeviceNote | TaskNote | WindowNotice | RecalledExchanges
+type PromptPart = CharacterPrompt | OfferedTools | PriorHistory | LatestMessage | ScreenNote | ProductContext | SpokenNote | DeviceNote | TaskNote | WindowNotice | RecalledExchanges
 pure def promptPosition(p: PromptPart): int = match p {
-  | OfferedTools => 0 | CharacterPrompt => 1 | PriorHistory => 2 | LatestMessage => 3 | ScreenNote => 4 | SpokenNote => 5 | DeviceNote => 6 | TaskNote => 7 | WindowNotice => 8 | RecalledExchanges => 9
+  | OfferedTools => 0 | CharacterPrompt => 1 | PriorHistory => 2 | LatestMessage => 3 | ScreenNote => 4 | ProductContext => 5 | SpokenNote => 6 | DeviceNote => 7 | TaskNote => 8 | WindowNotice => 9 | RecalledExchanges => 10
 }
-pure def changesPerTurn(p: PromptPart): bool = p == LatestMessage or p == ScreenNote or p == SpokenNote or p == DeviceNote or p == TaskNote or p == WindowNotice or p == RecalledExchanges
-pure val pValues = Set(CharacterPrompt, OfferedTools, PriorHistory, LatestMessage, ScreenNote, SpokenNote, DeviceNote, TaskNote, WindowNotice, RecalledExchanges)
+pure def changesPerTurn(p: PromptPart): bool = p == LatestMessage or p == ScreenNote or p == ProductContext or p == SpokenNote or p == DeviceNote or p == TaskNote or p == WindowNotice or p == RecalledExchanges
+pure val pValues = Set(CharacterPrompt, OfferedTools, PriorHistory, LatestMessage, ScreenNote, ProductContext, SpokenNote, DeviceNote, TaskNote, WindowNotice, RecalledExchanges)
 pure def lawNothingPerTurnPrecedesTheHistory(p: PromptPart): bool = changesPerTurn(p) implies promptPosition(p) > promptPosition(PriorHistory)
 pure def lawTheConstantPartsLead(p: PromptPart): bool = not(changesPerTurn(p)) implies promptPosition(p) <= promptPosition(PriorHistory)
+pure val turnContextBytes = 16384
+pure val turnContextWaitMillis = 1000
+pure def turnContextSent(given: bool, inGroup: bool, privateView: bool): bool = given and not(inGroup) and not(privateView)
+pure def lawAPrivateViewSendsNoTurnContext(given: bool, inGroup: bool): bool = not(turnContextSent(given, inGroup, true))
+pure def lawAGroupIsSentNoTurnContext(given: bool, privateView: bool): bool = not(turnContextSent(given, true, privateView))
+pure def lawTurnContextFollowsTheWords(p: PromptPart): bool = p == ProductContext implies (changesPerTurn(p) and promptPosition(p) > promptPosition(LatestMessage))
 pure def hostNoteLabels(hostNotes: int): int = if (hostNotes > 0) 1 else 0
 pure def lawTheHostNotesShareOneLabel(hostNotes: int): bool = hostNoteLabels(hostNotes) <= 1
 pure def lawTheLabelComesExactlyWithANote(hostNotes: int): bool = (hostNoteLabels(hostNotes) == 1) == (hostNotes > 0)
@@ -369,6 +435,12 @@ note on how views open; it is sent after the person's latest message
 only while that action is offered, so it never tells the model of a tool
 or a refusal the turn does not have.
 
+When the owner asks to open a named Messages conversation, filter
+Contacts or check Maps coverage, opening the app alone cannot complete
+the request. If the requested operation is available on this turn, the
+planner receives guidance for that operation before a direct or deferred
+view call can open the app.
+
 ```quint
 type CallAdmission = Dispatched | ServedElsewhere
 pure def callAdmission(servedElsewhere: bool): CallAdmission = if (servedElsewhere) ServedElsewhere else Dispatched
@@ -446,12 +518,20 @@ reads, a reply whose turn ran at least one step comes after that record,
 written as the model writes a turn's work: when the stored record carries the
 verbatim wire tool exchange (`transcript`) from that turn, it replays those
 exact assistant tool-call and tool-result messages byte-for-byte until
-compaction so the prompt prefix stays cached across turns; for legacy records
+compaction so the prompt prefix stays cached across turns. The transcript
+is kept only if the entire JSON array fits in 16,384 UTF-8 bytes, including
+arguments. Tool results substitute the tool's prompt data when it requests
+replacement, keep verification evidence and mark shortened JSON results
+as truncated. For large exchanges and uncompacted records
 without a verbatim transcript, it replays one assistant message calling each
 recorded step's tool with its arguments, under ids that are the reply's own
 (`history_<reply id>_<index>`), then one tool message for each call that says
 how it ended, then the reply's words. Redacting a message scrubs both the
-compact step record and any stored verbatim transcript. The model reads its
+compact step record and any stored verbatim transcript. Before keeping or replaying the transcript,
+the host replaces a settled phone read containing a sender, texts, calls,
+voicemail or a contact with its outcome alone. A cut-off result for such
+a read carries no evidence into another turn. This leaves the assistant's
+visible answer and unrelated tools intact. The model reads its
 earlier work as it reads the work of the turn it is in, so an earlier
 reply is never the only evidence of what was done, and it never takes the
 record for words of a reply: a text mark before or after a reply was
@@ -491,6 +571,7 @@ decides.
 
 ```quint
 type RecordedOutcome = RecordedDone | RecordedUnchanged | RecordedProposed | RecordedFailed | RecordedPartly | RecordedRefused
+pure val maxTranscriptBytes = 16384
 pure val maxRecordedSteps = 6
 pure val maxRecordedValueChars = 40
 pure val maxRecordedArguments = 6
@@ -644,7 +725,8 @@ pure def lawATerminalRepairUsesOneRemainingStep(terminalDecisions: int, terminal
 
 ### An identical call runs at most once per model response, and a settled effect is never repeated in the turn
 
-Two calls with the same tool name and canonical arguments in one response
+Direct calls and calls through `run_action` use the resolved tool name
+and its arguments. Two calls with the same tool name and canonical arguments in one response
 are one operation even when the model gave them different ids. The second
 receives a tool result saying that it did not run. A later response can
 repeat an observation without effect-capable tags when it declares itself
@@ -654,6 +736,16 @@ operation that succeeded, applied an effect, or has a non-retryable
 failure from its provenance, typed data or effect receipts. A receipt
 with unknown acceptance also prevents repeating the operation. A different operation or
 corrected arguments still go through the usual admission checks.
+
+A direct coding check also depends on the revision of its working directory.
+After a fresh, versioned local write or edit commits under that directory,
+a later response can explicitly request the check on the new revision.
+The earlier call must have one fresh applied foreground shell receipt,
+a successful exit and a test, build, lint or typecheck result. An owner
+confirmation cannot be reused. Other commands stay settled. A device write,
+a failed or replayed edit and a write outside the directory leave the check
+settled. Every new request goes through normal admission. Nothing reruns
+automatically and duplicate calls within the same response still count once.
 
 ```quint
 type ToolSettlement = ToolOpen | ToolSucceeded | ToolNonretryable
@@ -966,9 +1058,10 @@ A call that only reads, by the same test that lets calls run together
 connected, a source not set up on this phone, a search the service refused.
 Its tool result tells the model that this place could not be looked in, and
 that before its reply says nothing was found it looks with the other
-actions the turn offers that hold the same kind of thing, such as the
-phone's own messages when Slack is not connected. Whatever it finds there,
-the failure is still reported as above. A call that may change something is
+actions the turn offers within the sources the owner asked for. If a Slack
+lookup fails, another Slack lookup can still help. Phone texts cannot
+stand in for a Slack conversation. Whenever another source was also
+requested, the failure of the first is still reported as above. A call that may change something is
 never told to look elsewhere, since trying another place could make the
 change twice, and a call that ran is told nothing of this, even when it
 found nothing.
@@ -1176,7 +1269,8 @@ person whole; while streaming it holds back a partial tag at the tail
 no link, and an inline code span until it closes, so what it streams is
 always the start of what it delivers, and
 streams nothing while the text so far, after a leading tag, begins with an
-object or may still be a call line (below). Only a
+object or may still be a call line (below), except the words of a
+`replyTextField` (below). Only a
 tag that leads the text, in any letter case (`[ANSWER]Sure, Bob.`), after nothing but JSON objects or bracketed calls,
 says what the response is; it may be followed at once by a link or another
 bracket (`[answer][Docs](https://…)` is delivered as `[Docs](https://…)`),
@@ -1252,6 +1346,23 @@ response after the note is that kind of draft again, or steps run out, it is
 delivered: only a repeated cue or blank, or a repeated object that looks
 like a call, ends on the failure fallback.
 
+A product whose answers are JSON objects may name one top-level field in its
+host profile as `replyTextField`. It is off unless the profile names it. The
+stream then carries only the decoded text of that field, the first of that
+name, while the model writes it, and nothing else the model writes: no other field, no
+nested field of the same name, no text around the object and no answer that is
+not an object. The text stops where the JSON stops being valid, and an escape
+or a character that has not arrived whole is held back. Text that repeats the
+agent host's notes is held back as in prose, whether the object or the decoded
+field repeats it. The answer itself is unchanged: the settled reply is the
+whole JSON the model wrote.
+
+The words of a JSON answer are always marked provisional while it is written,
+with or without an `[answer]` tag ([replyStream](./replyStream.md)). What
+follows the field can still take them back: a tool call, a later field that
+makes the object a control envelope, or an end that is not valid JSON. The
+settled frame is the first one without the mark.
+
 ```quint
 type Draft = Cue | Answer | Silent | MaybeAnswer
 type PlanMove = RunTools | Deliver | AskAgain | GiveUp
@@ -1262,6 +1373,12 @@ pure def nextMove(draft: Draft, calls: int, stepsLeft: int, askedAgain: bool): P
   else if (stepsLeft > 0 and not(askedAgain)) AskAgain
   else if (draft == MaybeAnswer) Deliver
   else GiveUp
+pure def shownUnmarked(clean: bool, namedField: bool, toolsOffered: bool, declared: Declared): bool =
+  clean and not(namedField) and (not(toolsOffered) or declared == DeclaredAnswer)
+pure def lawAToolTurnShowsOnlyADeclaredAnswerUnmarked(clean: bool, namedField: bool, declared: Declared): bool =
+  shownUnmarked(clean, namedField, true, declared) implies declared == DeclaredAnswer
+pure def lawAJsonAnswerIsMarkedUntilItSettles(clean: bool, toolsOffered: bool, declared: Declared): bool = not(shownUnmarked(clean, true, toolsOffered, declared))
+pure def lawAGuardedStepIsNeverShownUnmarked(namedField: bool, toolsOffered: bool, declared: Declared): bool = not(shownUnmarked(false, namedField, toolsOffered, declared))
 pure val stepsLeftValues = Set(0, 1, 3)
 pure def lawAnAnswerIsDeliveredWhole(stepsLeft: int, askedAgain: bool): bool = nextMove(Answer, 0, stepsLeft, askedAgain) == Deliver
 pure def lawACueIsNeverTheReply(calls: int, stepsLeft: int, askedAgain: bool): bool = nextMove(Cue, calls, stepsLeft, askedAgain) != Deliver
@@ -1290,8 +1407,7 @@ the admitted action using its configured intent, a registered app label,
 tool discovery or work in general. A refused sibling’s words
 never describe the admitted call. An unavailable tool returns its lookup failure
 to the planner without showing or narrating a step. The model tags its cue `[promise]`. The tag
-is the model's own word that the text only promises what it will do and claims no effect, as the v119
-build's `pending` effect status did for its acknowledgment: the tag is taken
+is the model's own word that the text only promises what it will do and claims no effect: the tag is taken
 off as anywhere else, and a cue with no tag (`Sent.`) or tagged `[answer]`
 (`[answer] Opening that page.`) is never spoken, so a claim written in the
 field without the tag is never heard before the work runs. The shell keeps
@@ -1465,7 +1581,10 @@ nothing else, or one call line and nothing else:
   it has at least two keys unless that object has only one; only the keys
   are compared, never their values. So a lone key another object shares
   (`{"text": "milk"}`, or `{"observation": {…}}` while the screen context
-  holds `observation` and `voiceUi`) is no copy.
+  holds `observation` and `voiceUi`) is no copy. An object in the text of a
+  profile's `turnContext` (above) is the product's, not the host's, so an answer
+  that shares its keys is no copy of the host's data. That text is untrusted, so
+  a call copied from it never runs.
 - A response copies text the model was given when it copies the host's
   data, or when that text holds it word for word, ignoring spacing and
   letter case. The text the model was given is every message of the
@@ -1527,7 +1646,8 @@ a tool result given again after the re-ask, is delivered whole, unless it
 holds the host's words (below), which are never delivered however they
 were asked for. While streaming, a response
 whose text after a leading tag begins with `{` streams nothing until it is
-read, and one whose text after a leading tag is or may still become a call
+read, unless the profile names a `replyTextField` (above): then only that
+field's decoded text streams, always marked provisional. One whose text after a leading tag is or may still become a call
 line, a name of capitals, digits and underscores (`VIEWS`, `VIEWS ca`,
 `VIEWS call: view "ho`), streams nothing until it is read or the text shows
 it can be no call line (`VIEWS call: it switches`, or a second line), and
@@ -2065,7 +2185,7 @@ texts or calls when, after optional `hey`, `ok`, `okay`, `so`, `and`,
 `messages`, `call` or `calls` with a word that makes them the owner's (`my`,
 `me`, `I`, `received`, `unread`, `new`, `missed`, `recent`, `latest`,
 `last`, `today`, `yesterday`, `tonight`, `this morning`, `this week` or
-`from`). A message that names another channel (Slack, Telegram, email,
+`from`). A message that names another channel (Slack or Slackbot, Telegram, email,
 mail, Gmail, inbox, Discord, WhatsApp, Signal, a DM or channel, a
 voicemail or a note), that asks whether something was sent or delivered or
 went through (it starts with `did`, `was`, `were`, `has`, `have`, `is` or
@@ -2073,7 +2193,18 @@ went through (it starts with `did`, `was`, `were`, `has`, `have`, `is` or
 `delivery`, `went through` or `go through`, so `Who did I send messages to
 yesterday?` still asks about texts), or that asks what the agent itself did (`did you`, `have
 you`), names no read, and one that names a next, upcoming or scheduled
-call, a meeting, Zoom or the calendar names no read of the call log. When the model gives its answer, as text or through
+call, a meeting, Zoom or the calendar names no read of the call log.
+
+The phone's recent texts, selected conversation and latest text sender
+are separate from other messaging services. When the owner names another
+inbox, a proposed phone read is handed back to the model before the phone
+receives it, even when the other service is unavailable. Slack member IDs
+`USLACK` and `USLACKBOT` and their mentions name Slack too. Recognize
+the same Unicode spellings as Slack when excluding a phone read. The owner may
+explicitly request both sources together. Mentioning SMS as the subject
+of a Slack message does not request a second source.
+
+When the model gives its answer, as text or through
 `REPLY`, while no call of the turn asked for a named read and a tool can
 still be called, the answer is not delivered: the model is asked once
 more with that read's host note, which says the message asks about the
@@ -2086,7 +2217,20 @@ again comes without the read, or with no tool left to call, gives way to
 that read's sentence that the texts or calls were not read in this turn
 and that the owner can ask again.
 
+A read may instead be required only for a claim in the answer, as for
+[a nearby listing](../../maps/phonePosition.md). Until that read is requested,
+wait for the whole answer before showing it. Discard an unsupported
+claim, even in a short draft, before the retry. The model receives
+the read's note without the unverified draft. A clarification or refusal
+that makes no such claim does not require a read.
+
 ```quint
+pure def phoneTextsInScope(anotherInbox: bool, bothRequested: bool): bool =
+  not(anotherInbox) or bothRequested
+pure def lawAnotherInboxAloneCannotAuthorizePhoneTexts(anotherInbox: bool): bool =
+  phoneTextsInScope(anotherInbox, false) iff not(anotherInbox)
+pure def lawBothSourcesKeepTheRequestedPhoneRead(anotherInbox: bool): bool =
+  phoneTextsInScope(anotherInbox, true)
 pure def phoneReadMatches(required: str, proposed: str): bool =
   (required == "messages_read_recent" and (proposed == required or proposed == "sms_latest_sender")) or
   (required == "calls_read_recent" and proposed == required)

@@ -187,7 +187,7 @@ public final class UpdateJournal {
                 intentBoot, targetTimestamp, retained, withdrawn, spentFinishNonce);
     }
 
-    UpdateJournal retainLegacyWithdrawal(String installed, String boot) {
+    UpdateJournal retainUnscopedWithdrawal(String installed, String boot) {
         UpdateJournal held = ownerWithdrawal(intentBoot);
         return sourceBuild.equals(installed) && !intentBoot.equals(boot)
                 ? held.move(Phase.UNKNOWN) : held.reconcile(installed, boot);

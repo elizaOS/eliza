@@ -1,3 +1,4 @@
+// spec/os/browser/surface/commands.md, "Story: Keep a guarded page on the sites the app approved"
 package ai.eliza.plugins.browsersurface;
 
 import java.util.HashSet;
@@ -74,6 +75,10 @@ public final class BrowserMainFrameGate {
     String origin = BrowserWebOrigin.of(url);
     if (origin != null)
       committed = origin;
+  }
+
+  public synchronized String committed() {
+    return committed;
   }
 
   /** Whether a main-frame redirect to {@code url} continues the host's in-flight navigation. */

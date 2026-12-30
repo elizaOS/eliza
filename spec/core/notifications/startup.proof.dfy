@@ -1,9 +1,9 @@
 lemma HydrationIndexedCoordinates(rows: seq<string>)
-  ensures migrateLegacy(rows).rowIds == rows
-  ensures migrateLegacy(rows).watermark == |rows|
-  ensures |migrateLegacy(rows).coordinates| == |rows|
+  ensures indexRows(rows).rowIds == rows
+  ensures indexRows(rows).watermark == |rows|
+  ensures |indexRows(rows).coordinates| == |rows|
   ensures forall i :: 0 <= i < |rows| ==>
-    migrateLegacy(rows).coordinates[i] == Coordinate(rows[i], i + 1)
+    indexRows(rows).coordinates[i] == Coordinate(rows[i], i + 1)
   decreases |rows|
 {
   if |rows| > 0 {
@@ -11,13 +11,13 @@ lemma HydrationIndexedCoordinates(rows: seq<string>)
     var last := rows[|rows|-1];
     assert rows == prior + [last];
     HydrationIndexedCoordinates(prior);
-    var build := (accumulated: MigrationBuild, id: string) => MigrationBuild(accumulated.coordinates + [Coordinate(id, accumulated.watermark + 1)], accumulated.watermark + 1);
-    ProofLib.FoldLeftAppend(build, MigrationBuild([], 0), prior, last);
+    var build := (accumulated: IndexBuild, id: string) => IndexBuild(accumulated.coordinates + [Coordinate(id, accumulated.watermark + 1)], accumulated.watermark + 1);
+    ProofLib.FoldLeftAppend(build, IndexBuild([], 0), prior, last);
   }
 }
 
-lemma HydrationLegacyDistinct(rows: seq<string>)
-  requires uniqueLegacy(rows)
+lemma HydrationUnindexedDistinct(rows: seq<string>)
+  requires uniqueRows(rows)
   ensures ProofLib.Distinct(rows)
 {
   assert forall id :: id in rows ==> |ProofLib.Filter((other: string) => other == id, rows)| == 1;
@@ -60,13 +60,13 @@ lemma HydrationCheckPrefix(snapshot: Snapshot, length: int)
   }
 }
 
-lemma HydrationMigratedSnapshotValid(rows: seq<string>)
-  requires uniqueLegacy(rows)
-  ensures validSnapshot(migrateLegacy(rows))
+lemma HydrationIndexedSnapshotValid(rows: seq<string>)
+  requires uniqueRows(rows)
+  ensures validSnapshot(indexRows(rows))
 {
   HydrationIndexedCoordinates(rows);
-  HydrationLegacyDistinct(rows);
-  var snapshot := migrateLegacy(rows);
+  HydrationUnindexedDistinct(rows);
+  var snapshot := indexRows(rows);
   HydrationCheckPrefix(snapshot, |snapshot.rowIds|);
   assert snapshot.rowIds[..|snapshot.rowIds|] == snapshot.rowIds;
   assert Std.Collections.Seq.FoldLeft((checked: CoordinateCheck, id: string) => checkCoordinate(snapshot, checked, id), CoordinateCheck(true, 0), snapshot.rowIds).valid;
@@ -75,14 +75,14 @@ lemma HydrationMigratedSnapshotValid(rows: seq<string>)
 lemma readLoaded_ensures(s: Hydration)
   ensures (inv(s) ==> canReadLoaded(s) ==> alwaysReadyHasDurableCoordinates(readLoaded(s)))
   ensures (inv(s) ==> canReadLoaded(s) ==> alwaysReadinessMatchesPhase(readLoaded(s)))
-  ensures (inv(s) ==> canReadLoaded(s) ==> alwaysMigrationKeepsInsertionOrder(readLoaded(s)))
-  ensures (inv(s) ==> canReadLoaded(s) ==> alwaysPendingMigrationIsValid(readLoaded(s)))
+  ensures (inv(s) ==> canReadLoaded(s) ==> alwaysIndexingKeepsInsertionOrder(readLoaded(s)))
+  ensures (inv(s) ==> canReadLoaded(s) ==> alwaysPendingIndexIsValid(readLoaded(s)))
   ensures (inv(s) ==> canReadLoaded(s) ==> alwaysReadingStartsFresh(readLoaded(s)))
   ensures (inv(s) ==> canReadLoaded(s) ==> alwaysStartupAccounting(readLoaded(s)))
   ensures (inv(s) ==> canReadLoaded(s) ==> stepInvalidCurrentSnapshotNeverWrites(s, "readLoaded", readLoaded(s)))
   ensures (inv(s) ==> canReadLoaded(s) ==> stepCurrentSnapshotLoadRetainsEpoch(s, "readLoaded", readLoaded(s)))
 {
-  if inv(s) && canReadLoaded(s) && s.store.format.LegacyInbox? && uniqueLegacy(s.store.snapshot.rowIds) {
-    HydrationMigratedSnapshotValid(s.store.snapshot.rowIds);
+  if inv(s) && canReadLoaded(s) && s.store.format.UnindexedInbox? && uniqueRows(s.store.snapshot.rowIds) {
+    HydrationIndexedSnapshotValid(s.store.snapshot.rowIds);
   }
 }

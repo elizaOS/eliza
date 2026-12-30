@@ -13,4 +13,7 @@ import { serveConsole } from "./dev/environment.vibe"
 const root = new URL("..", import.meta.url)
 const { server } = await serveConsole({ root, launch: new URL("launch.json", root) })
 closeOnInterrupt(server)
+const client = server.environments.client
+await client.warmupRequest("/src/main.tsx")
+await client.waitForRequestsIdle()
 server.printUrls()

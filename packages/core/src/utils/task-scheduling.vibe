@@ -3,7 +3,7 @@ import * as EffectSemaphore from "effect/Semaphore"
 import type { UUID } from "../types/primitives.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
 import type { Task } from "../types/task.vibe"
-import { asLegacy, Foreign, foreign, runDetached } from "../edge.vibe"
+import { toError, Foreign, foreign, runDetached } from "../edge.vibe"
 import { whenAborted } from "./retry.vibe"
 
 export function createSerialise(): <T>(fn: () => Promise<T>) => Promise<T> {
@@ -241,7 +241,7 @@ export class TaskDrain {
   }
 
   async start(runtime: IAgentRuntime): Promise<void> {
-    return runDetached(asLegacy(Error, startTaskDrain(this, runtime)))
+    return runDetached(toError(Error, startTaskDrain(this, runtime)))
   }
 
   async updateInterval(runtime: IAgentRuntime, newIntervalMs: number): Promise<void> {

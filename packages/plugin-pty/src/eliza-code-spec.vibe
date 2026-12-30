@@ -168,13 +168,14 @@ module node {
     if (!baseUrl) {
       throw new Error("eliza-code interactive session requires an Eliza Cloud base URL.")
     }
-    const fastModel = (opts.fastModel ?? DEFAULT_MODEL).trim()
-    const smartModel = (opts.smartModel ?? DEFAULT_MODEL).trim()
+    const fastModel = trimmed(opts.fastModel) ?? DEFAULT_MODEL
+    const smartModel = trimmed(opts.smartModel) ?? DEFAULT_MODEL
     const tier = opts.tier ?? "fast"
-    const runner = (opts.runner ?? "bun").trim()
+    const runner = trimmed(opts.runner) ?? "node"
     const cwd = path.resolve(opts.cwd)
     const smallModel = tier === "smart" ? smartModel : fastModel
     const env: Record<string, string | undefined> = {
+      ...Object.fromEntries(Object.entries(opts.extraEnv ?? {}).filter(([key]) => !isAuthorityControlledChildEnvKey(key))),
       ELIZA_CODE_PROVIDER: "openai",
       ELIZA_CODE_CODING_ONLY: "1",
       OPENAI_BASE_URL: baseUrl,
@@ -183,13 +184,6 @@ module node {
       OPENAI_LARGE_MODEL: smartModel,
       CODING_TOOLS_WORKSPACE_ROOTS: cwd,
       SHELL_ALLOWED_DIRECTORY: cwd,
-      ...(opts.extraEnv ?? {}),
-    }
-    if (cloud.authority) {
-      for (const key of Object.keys(env)) {
-        if (isAuthorityControlledChildEnvKey(key)) delete env[key]
-      }
-      env.OPENAI_BASE_URL = baseUrl
     }
     return {
       command: runner,

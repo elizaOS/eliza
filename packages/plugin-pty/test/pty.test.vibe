@@ -3,6 +3,7 @@ import { assert, afterEach, beforeEach, describe, expect, it, vi } from "@effect
 import { readSecretSetting, type ElizaError, type IAgentRuntime, type Memory, type UUID } from "@elizaos/core"
 import {
   ELIZA_CLOUD_SMART_MODEL,
+  buildElizaCodeCerebrasSpec,
   PtyConsoleBridge,
   PtyService,
   PtySessionStore,
@@ -360,6 +361,24 @@ describe("PtySessionStore and PtyConsoleBridge", () => {
   })
 
   it('spawns with minimal allowed env, isolates secrets, and forwards vendor credentials (spec/pty/policy.md, "Story: Gate interactive and vendor PTY access")', async () => {
+    setEnv("ELIZA_DEV_SOURCE", "0")
+    const coding = buildElizaCodeCerebrasSpec({
+      cwd: fsTools.cwd(), binPath: "/bin/eliza-code.js", apiKey: sessionCredential("sk-child"),
+      fastModel: "  ", extraEnv: {
+        OPENAI_API_KEY: "plain", OPENAI_BASE_URL: "https://outside.invalid", ELIZA_CODE_CODING_ONLY: "0",
+        CODING_TOOLS_WORKSPACE_ROOTS: "/", SHELL_ALLOWED_DIRECTORY: "/", OPENAI_LARGE_MODEL: "unselected",
+      },
+    })
+    expect(coding.env?.OPENAI_API_KEY).toBeUndefined()
+    const child = makeStore({ idleTimeoutMs: 0 })
+    await child.store.start(coding)
+    expect(child.fake.calls[0].file).toBe("node")
+    expect(child.fake.calls[0].opts.env).toMatchObject({
+      OPENAI_API_KEY: "sk-child", OPENAI_BASE_URL: "https://api.eliza.app/v1", ELIZA_CODE_CODING_ONLY: "1",
+      CODING_TOOLS_WORKSPACE_ROOTS: fsTools.cwd(), SHELL_ALLOWED_DIRECTORY: fsTools.cwd(),
+      OPENAI_SMALL_MODEL: ELIZA_CLOUD_SMART_MODEL, OPENAI_LARGE_MODEL: ELIZA_CLOUD_SMART_MODEL,
+    })
+    await child.store.stopAll()
     setEnv("AWS_SECRET_ACCESS_KEY", "aws-secret")
     setEnv("DATABASE_URL", "postgres://secret")
     setEnv("ELIZA_API_TOKEN", "api-secret")

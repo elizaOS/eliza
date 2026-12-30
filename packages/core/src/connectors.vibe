@@ -241,9 +241,9 @@ export function expandConnectorSourceFilter(
   return expanded
 }
 
-export const LEGACY_DISCORD_CONNECTOR_SOURCE_OWNER = "core:legacy-discord-metadata"
+export const DEFAULT_DISCORD_CONNECTOR_SOURCE_OWNER = "core:discord-metadata"
 
-export const LEGACY_DISCORD_CONNECTOR_SOURCE_METADATA: ConnectorSourceMetadata = {
+export const DEFAULT_DISCORD_CONNECTOR_SOURCE_METADATA: ConnectorSourceMetadata = {
   identityMetadataMapping: {
     userIdField: "fromId",
     nameField: "entityName",
@@ -253,6 +253,6 @@ export const LEGACY_DISCORD_CONNECTOR_SOURCE_METADATA: ConnectorSourceMetadata =
 
 registerConnectorSourceMetadata(
   "discord",
-  LEGACY_DISCORD_CONNECTOR_SOURCE_METADATA,
-  LEGACY_DISCORD_CONNECTOR_SOURCE_OWNER,
+  DEFAULT_DISCORD_CONNECTOR_SOURCE_METADATA,
+  DEFAULT_DISCORD_CONNECTOR_SOURCE_OWNER,
 )

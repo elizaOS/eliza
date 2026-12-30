@@ -164,8 +164,8 @@ effect function lastCall(tx: Tx, userId: string, deletion: Deletion, now: number
   const key = toText(row.provider_key) ?? ""
   const receipt = decodeReceipt(row.state) catch effect (cause) => { throw new RowCorrupt({ table: "deletion_receipts", key, cause }) }
   const shown = noCall(deletion.receipt) ? receipt : advanced(deletion, now).receipt
-  const legacy = step === "CancelBilling" && row.target === deletion.organizationId && !callSucceeded(step, shown)
-  return `last call ${key} ${wireName(receiptStatus(shown).slice("Status".length))}${legacy ? ", provider target unresolved" : ""}`
+  const unresolvedTarget = step === "CancelBilling" && row.target === deletion.organizationId && !callSucceeded(step, shown)
+  return `last call ${key} ${wireName(receiptStatus(shown).slice("Status".length))}${unresolvedTarget ? ", provider target unresolved" : ""}`
 }
 
 effect function deletionLine(tx: Tx, userId: string, deletion: Deletion, now: number, opening: string) {

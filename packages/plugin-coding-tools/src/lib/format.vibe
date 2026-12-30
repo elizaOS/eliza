@@ -1,6 +1,6 @@
 // spec/codingTools/index.md, "Bounded output projection never exceeds line or byte ceilings and spills to an artifact when truncated"
 import type { ActionResult, Handled, IAgentRuntime, ProviderDataRecord, Refused } from "@elizaos/core"
-import { toWellFormedUnicode } from "@elizaos/core"
+import { tailWellFormed, toWellFormedUnicode, truncateWellFormed } from "@elizaos/core"
 import { projectOutput } from "../../gen/codingTools.effect.vibe"
 import { FAILURE_TEXT_PREFIX, type ActionResultData, type ToolFailure } from "../types.vibe"
 
@@ -20,8 +20,14 @@ export interface TruncationResult {
   readonly endLine: number
 }
 
-function utf8ByteLength(value: string): number {
+export function utf8ByteLength(value: string): number {
   return new TextEncoder().encode(value).byteLength
+}
+
+export function lineCount(text: string, trimFinalNewline = false): number {
+  let lines = text.length === 0 || (trimFinalNewline && text.endsWith("\n")) ? 0 : 1
+  for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", at + 1)) lines++
+  return lines
 }
 
 function sliceUtf8Head(value: string, maxBytes: number): string {
@@ -50,26 +56,26 @@ function truncateWindow(
 ): TruncationResult {
   const effectiveMaxLines = Math.min(Math.max(1, maxLines), HARD_OUTPUT_MAX_LINES)
   const effectiveMaxBytes = Math.min(Math.max(64, maxBytes), HARD_OUTPUT_MAX_BYTES)
-  const lines = input.length === 0 ? [] : input.split("\n")
   const totalBytes = utf8ByteLength(input)
   const terminalNewline = direction === "tail" && input.endsWith("\n") ? 1 : 0
-  const lineCount = lines.length - terminalNewline
-  const projection = projectOutput(lineCount, totalBytes, effectiveMaxLines, effectiveMaxBytes)
+  const totalLines = lineCount(input, direction === "tail")
+  const projection = projectOutput(totalLines, totalBytes, effectiveMaxLines, effectiveMaxBytes)
   if (!projection.truncated) {
     return {
       text: input,
       truncated: false,
-      totalLines: lineCount,
+      totalLines,
       totalBytes,
-      shownLines: lineCount,
+      shownLines: totalLines,
       shownBytes: totalBytes,
-      startLine: lineCount === 0 ? 0 : 1,
-      endLine: lineCount,
+      startLine: totalLines === 0 ? 0 : 1,
+      endLine: totalLines,
     }
   }
   const kept: string[] = []
   let bytesUsed = 0
   if (direction === "head") {
+    const lines = truncateWellFormed(input, effectiveMaxBytes + 2).split("\n", effectiveMaxLines)
     for (let i = 0; i < Math.min(lines.length, effectiveMaxLines); i += 1) {
       const piece = (i === 0 ? "" : "\n") + lines[i]
       const pieceBytes = utf8ByteLength(piece)
@@ -84,7 +90,7 @@ function truncateWindow(
     return {
       text,
       truncated: true,
-      totalLines: lineCount,
+      totalLines,
       totalBytes,
       shownLines: kept.length,
       shownBytes: utf8ByteLength(text),
@@ -92,9 +98,11 @@ function truncateWindow(
       endLine: kept.length,
     }
   }
-  const floor = Math.max(0, lineCount - effectiveMaxLines)
+  const lines = tailWellFormed(input, effectiveMaxBytes + 2).split("\n")
+  const end = lines.length - terminalNewline
+  const floor = Math.max(0, end - effectiveMaxLines)
   const lineBudget = effectiveMaxBytes - terminalNewline
-  for (let i = lineCount - 1; i >= floor; i -= 1) {
+  for (let i = end - 1; i >= floor; i -= 1) {
     const piece = (kept.length === 0 ? "" : "\n") + lines[i]
     const pieceBytes = utf8ByteLength(piece)
     if (bytesUsed + pieceBytes > lineBudget) {
@@ -106,12 +114,12 @@ function truncateWindow(
   }
   kept.reverse()
   const text = kept.join("\n") + (terminalNewline === 1 && kept.length > 0 ? "\n" : "")
-  const endLine = lineCount
+  const endLine = totalLines
   const shownLines = kept.length
   return {
     text,
     truncated: true,
-    totalLines: lineCount,
+    totalLines,
     totalBytes,
     shownLines,
     shownBytes: utf8ByteLength(text),
@@ -137,6 +145,16 @@ export function truncateHeadWithFooter(input: string): TruncationResult {
   return { ...reserved, text }
 }
 
+export function outputPage(content: string, offset: number, total: number, footer: (next: number) => string, quantum = 1) {
+  if (offset + content.length === total && !truncateHead(content).truncated) return { text: content, nextOffset: total }
+  const reserve = footer(total).length + 1
+  const page = truncateHead(content, DEFAULT_OUTPUT_MAX_LINES - 1, DEFAULT_OUTPUT_MAX_BYTES - reserve)
+  const end = page.text.length - (page.text.length % quantum)
+  const shown = end === 0 && content.startsWith("\n") ? "\n" : page.text.slice(0, end)
+  const nextOffset = offset + shown.length
+  return { text: `${shown}\n${footer(nextOffset)}`, nextOffset }
+}
+
 export function truncateTail(
   input: string,
   maxLines = DEFAULT_OUTPUT_MAX_LINES,
@@ -160,10 +178,12 @@ export function fencePreformatted(text: string): string {
 
 export function capTranscriptForChat(text: string, maxChars = 1500): string {
   if (text.length <= maxChars) return text
-  const headBudget = Math.floor(maxChars * 0.65)
-  const tailBudget = maxChars - headBudget
-  const head = text.slice(0, headBudget)
-  const tail = text.slice(-tailBudget)
+  const reserve = `\n... [${text.length + 1} lines omitted] ...\n`.length
+  if (maxChars <= reserve) return truncateWellFormed(text, maxChars)
+  const headBudget = Math.floor((maxChars - reserve) * 0.65)
+  const tailBudget = maxChars - reserve - headBudget
+  const head = truncateWellFormed(text, headBudget)
+  const tail = tailWellFormed(text, tailBudget)
   const headEnd = head.lastIndexOf("\n")
   const tailStart = tail.indexOf("\n")
   const headPart = headEnd > 0 ? head.slice(0, headEnd) : head
@@ -172,7 +192,7 @@ export function capTranscriptForChat(text: string, maxChars = 1500): string {
     .slice(headPart.length, text.length - tailPart.length)
     .replace(/^\n/, "")
     .replace(/\n$/, "")
-  const omitted = middle.length === 0 ? 0 : middle.split("\n").length
+  const omitted = lineCount(middle)
   return `${headPart}\n... [${omitted} lines omitted] ...\n${tailPart}`
 }
 
@@ -194,7 +214,7 @@ export function filedBy<R>(result: ActionResult, resourceId: string, receipt: ()
 export function settled(result: ActionResult): Handled<readonly []> | Refused {
   if (result.success === false) return refusedBy(result)
   const { success: _success, error: _error, effectReceipts: _receipts, userFacingEffectReceiptIds: _ids, ...told } = result
-  return { ...told, filed: [] }
+  return { ...told, data: { ...told.data, readOnlyOperation: true }, filed: [] }
 }
 
 export function readPositiveIntSetting(runtime: IAgentRuntime, key: string): number | undefined {

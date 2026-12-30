@@ -1,5 +1,5 @@
 // spec/core/embeddingService.md, "Initialization has one shared promise and a failed activation can retry"; spec/core/embeddingService.md, "Queue outcomes release exact pending keys and shutdown waits for activation"; spec/core/batchQueue.md, "A batched call settles successful items before retrying failures"; spec/core/embeddingService.md, "A request waits for the activation it captured and queues each exact source once"; spec/core/embeddingService.md, "Stopping detaches every handler and admits no further work"
-import { asLegacy, Foreign, foreign, foreignSync, runDetached, thrownValue } from "../edge.vibe"
+import { toError, Foreign, foreign, foreignSync, runDetached, thrownValue } from "../edge.vibe"
 import { shouldSkipResponseMemoryPersistence } from "../memory.vibe"
 import { isProcessingPolicyDenial } from "../security/processing-policy.vibe"
 import type { EmbeddingGenerationPayload, MessagePayload, ModelRegisteredEventPayload } from "../types/events.vibe"
@@ -177,14 +177,14 @@ effect function initializeQueue(embedding: Embedding) {
     maxParallel: 10,
     maxRetriesAfterFailure: 3,
     shouldRetry: (_item, error) => !isModelFundingAuthorityError(error) && !isProcessingPolicyDenial(error),
-    process: (item) => runDetached(asLegacy(Error, generateEmbedding(embedding, item))),
+    process: (item) => runDetached(toError(Error, generateEmbedding(embedding, item))),
     onDrainBatchOutcomes: (outcomes) => {
       for (const { item } of outcomes) {
         if (item.pendingKey) embedding.pending.delete(item.pendingKey)
       }
     },
     canProcessBatch: () => Boolean(runtime.getModel(ModelType.TEXT_EMBEDDING_BATCH)),
-    processBatch: (items) => runDetached(asLegacy(Error, generateEmbeddingsBatch(embedding, items))),
+    processBatch: (items) => runDetached(toError(Error, generateEmbeddingsBatch(embedding, items))),
     onExhausted: (item, error) => runDetached(reportExhausted(embedding, item, error)),
   })
   embedding.batchQueue = queue

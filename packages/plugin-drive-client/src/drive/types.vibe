@@ -31,6 +31,8 @@ export interface GoogleDriveConnection {
 }
 
 export interface DriveAccount extends GoogleDriveConnection {
+  readonly googleAccountId?: string | null
+  readonly linkedAt?: string | null
   readonly label: string
   readonly email: string | null
 }

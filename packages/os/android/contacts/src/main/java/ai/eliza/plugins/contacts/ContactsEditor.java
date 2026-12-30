@@ -39,7 +39,7 @@ import org.json.JSONObject;
  * still names are left untouched (keeping what this class does not model, such as the primary flag),
  * removed rows are deleted, new rows are added to the contact's first raw contact, and name or note values change in place only when the owner edits them.
  * Structured name edits retain middle names, prefixes, suffixes and phonetic/style columns;
- * a legacy display-name edit lets the provider re-derive the name parts from the new label, keeping phonetic/style columns,
+ * a display-name edit lets the provider re-derive the name parts from the new label, keeping phonetic/style columns,
  * without deleting other raw names. On a linked contact the edited name row becomes super-primary so the aggregate shows it. A new contact is stored in the device-local account.
  * Nothing is retried. Call every method off the main thread.
  */
@@ -108,12 +108,12 @@ public final class ContactsEditor {
       this.givenName = givenName; this.familyName = familyName; this.notes = notes;
     }
     boolean structured() { return givenName != null || familyName != null; }
-    /** The name a new contact stores: the structured components when supplied, otherwise the legacy label. */
+    /** The name a new contact stores: the structured components when supplied, otherwise the display label. */
     boolean named() { return structured() ? (givenName != null && !givenName.isEmpty()) || (familyName != null && !familyName.isEmpty()) : !displayName.isEmpty(); }
     /** contactDraftProblem(draft, { create: true }) in the renderer contract applies this same rule. */
     boolean newContactHasContent() { return named() || !phones.isEmpty() || !emails.isEmpty() || (notes != null && !notes.trim().isEmpty()); }
   }
-  /** The source-compatible full-name API used by existing native hosts. */
+  /** Display-name overload when structured name fields and notes are omitted. */
   public static Draft draft(String displayName, JSONArray phones, JSONArray emails) {
     return draft(displayName, phones, emails, null, null, null);
   }
@@ -343,7 +343,7 @@ public final class ContactsEditor {
       ScalarRow note = noteRow(contact, cancel);
       out.put("notes", note == null ? "" : note.text(Note.NOTE));
     } catch (Incomplete unavailable) {
-      // Omitted, as from older hosts: the owner can still edit the name, numbers and addresses.
+      // Omitted when notes are incomplete: the owner can still edit the name, numbers and addresses.
     }
     out.put("phoneNumbers", json(stored(contact, Phone.CONTENT_ITEM_TYPE, PHONE_TYPES, MAX_NUMBER, cancel), "number"));
     out.put("emailAddresses", json(stored(contact, Email.CONTENT_ITEM_TYPE, EMAIL_TYPES, MAX_ADDRESS, cancel), "address"));
@@ -381,10 +381,10 @@ public final class ContactsEditor {
       if (draft.givenName != null) values.put(StructuredName.GIVEN_NAME, draft.givenName);
       if (draft.familyName != null) values.put(StructuredName.FAMILY_NAME, draft.familyName);
     } else {
-      // A legacy edit names only the display label. The provider splits a label into its components only
+      // A display-name edit names only the display label. The provider splits a label into its components only
       // when the update carries none (DataRowHandlerForStructuredName.fixStructuredNameComponents), so the
-      // old given, family, prefix, middle and suffix are cleared and re-derived from the new label. Writing
-      // the old components back would keep the old structured name under a new label; an empty label then
+      // prior given, family, prefix, middle and suffix are cleared and re-derived from the new label. Writing
+      // the prior components back would keep the prior structured name under a new label; an empty label then
       // clears the name. Phonetic and style columns are kept.
       values.put(StructuredName.DISPLAY_NAME, draft.displayName);
       for (String part : new String[] { StructuredName.GIVEN_NAME, StructuredName.FAMILY_NAME, StructuredName.PREFIX,

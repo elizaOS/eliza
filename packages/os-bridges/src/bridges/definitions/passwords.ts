@@ -16,6 +16,29 @@ export interface PasswordEntrySummary {
   revision: number;
 }
 
+export interface PaymentCardSummary {
+  id: string;
+  label: string;
+  brand: string;
+  last4: string;
+  cardholderName: string;
+  expiryMonth: number;
+  expiryYear: number;
+  billingZip: string;
+  updatedAt: number;
+  revision: number;
+}
+
+export interface RedactKnownSecretsResult {
+  redacted: string;
+  replacementCount: number;
+}
+
+export interface RedactionPassage {
+  text: string;
+  source: "own-words" | "page";
+}
+
 export type PasswordAutofillSelection =
   | "this-app"
   | "other"
@@ -24,7 +47,7 @@ export type PasswordAutofillSelection =
 
 export interface PasswordsStatus {
   available: boolean;
-  reason?: "no-screen-lock" | "unsupported" | "not-admitted" | "device-locked" | "legacy-authorization-required" | "legacy-key-unavailable";
+  reason?: "no-screen-lock" | "unsupported" | "not-admitted" | "device-locked" | "key-authorization-required" | "stored-key-unavailable";
   custody?: "device-unlocked";
   locked: boolean;
   unlockRemainingMs: number | null;
@@ -57,10 +80,9 @@ export interface PasswordSaveResult {
   length?: number;
 }
 
-export interface PasswordEditorInput {
-  entryId: string;
-  expectedRevision: number;
-}
+export type PasswordEditorInput =
+  | { entryId: string; expectedRevision: number }
+  | { draft: string };
 
 export type PasswordEditorResult =
   | { status: "saved"; id: string; revision: number }
@@ -75,8 +97,8 @@ export type PasswordsErrorCode =
   | "busy"
   | "conflict"
   | "not-admitted"
-  | "legacy-authorization-required"
-  | "legacy-key-unavailable"
+  | "key-authorization-required"
+  | "stored-key-unavailable"
   | "unavailable";
 
 export interface ElizaPasswordsPlugin {
@@ -92,6 +114,12 @@ export interface ElizaPasswordsPlugin {
   reveal(input: { id: string; expectedRevision?: number }): Promise<{ shown: true; hidesAfterMs: number }>;
   copy(input: { id: string; expectedRevision?: number }): Promise<{ copied: true; clearsAfterMs: number }>;
   openAutofillSettings(): Promise<{ status: "opened"; destination: "autofill-picker" | "system-settings" }>;
+  listCards?(): Promise<{ cards: PaymentCardSummary[] }>;
+  openCardEditor?(input?: PasswordEditorInput): Promise<PasswordEditorResult>;
+  removeCard?(input: { id: string; expectedRevision?: number }): Promise<{ removed: true }>;
+  matchingLogin?(input: { origin: string }): Promise<{ matched: boolean }>;
+  redactKnownSecrets?(input: { text: string }): Promise<RedactKnownSecretsResult>;
+  redactKnownSecretsIn?(input: { passages: RedactionPassage[] }): Promise<{ passages: RedactKnownSecretsResult[] }>;
 }
 
 export interface PasswordExportResult {

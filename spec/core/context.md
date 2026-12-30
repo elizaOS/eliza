@@ -1,6 +1,6 @@
 # Complete source-bound model context
 
-The compatibility baseline is `elizaOS/eliza@72fed7e4069ecd35d61d886ab6eec5c02c137517`. Sources are `packages/core/src/runtime/completion-context.ts`, `provider-context.ts`, `context-object.ts`, `context-hash.ts`, `context-renderer.ts`, and their consumers. A source identity represents the actual stable hash of the turn, room, message, source metadata, complete text and historical evidence. The model uses a monotonically changing revision to represent identity equality. Hashing, tokenization and model judgment remain external boundaries and do not gain correctness merely from this abstraction.
+Sources are `packages/core/src/runtime/completion-context.ts`, `provider-context.ts`, `context-object.ts`, `context-hash.ts`, `context-renderer.ts`, and their consumers. A source identity represents the actual stable hash of the turn, room, message, source metadata, complete text and historical evidence. The model uses a monotonically changing revision to represent identity equality. Hashing, tokenization and model judgment remain external boundaries and do not gain correctness merely from this abstraction.
 
 ## Story: Select relevant history while retaining complete evidence
 
