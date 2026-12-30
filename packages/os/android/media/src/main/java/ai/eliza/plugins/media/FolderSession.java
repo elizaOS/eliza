@@ -261,6 +261,6 @@ public final class FolderSession<U> {
   }
 
   private static boolean isSpace(char c) {
-    return Character.isWhitespace(c) || Character.isSpaceChar(c);
+    return c <= ' ' || Character.isWhitespace(c) || Character.isSpaceChar(c);
   }
 }
