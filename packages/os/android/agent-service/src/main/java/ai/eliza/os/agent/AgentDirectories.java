@@ -80,7 +80,7 @@ public final class AgentDirectories {
     // unicode spaces (NBSP, em space, narrow NBSP) would pass as a real id.
     for (int i = 0; i < value.length(); i++) {
       char c = value.charAt(i);
-      if (!Character.isWhitespace(c) && !Character.isSpaceChar(c)) return true;
+      if (c > ' ' && !Character.isWhitespace(c) && !Character.isSpaceChar(c)) return true;
     }
     return false;
   }
