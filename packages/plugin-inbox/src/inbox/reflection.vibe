@@ -1,5 +1,5 @@
 // spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
-import { ModelType, parseJsonModelRecord, runWithTrajectoryPurpose, toWellFormedUnicode, type IAgentRuntime } from "@elizaos/core"
+import { ModelType, parseJsonModelRecord, runWithTrajectoryPurpose, toWellFormedUnicode, truncateWellFormed, type IAgentRuntime } from "@elizaos/core"
 
 function readBoolean(value: unknown): boolean {
   if (typeof value === "boolean") return value
@@ -44,7 +44,7 @@ export effect function reflectOnSendConfirmation(
   if (parsed) {
     return { confirmed: readBoolean(parsed.confirmed), reasoning: readReasoning(parsed.reasoning) }
   }
-  return { confirmed: false, reasoning: `Could not parse reflection: ${toWellFormedUnicode(raw).slice(0, 120)}` }
+  return { confirmed: false, reasoning: `Could not parse reflection: ${truncateWellFormed(toWellFormedUnicode(raw), 120)}` }
 }
 
 export effect function reflectOnAutoReply(
@@ -76,5 +76,5 @@ export effect function reflectOnAutoReply(
   if (parsed) {
     return { approved: readBoolean(parsed.approved), reasoning: readReasoning(parsed.reasoning) }
   }
-  return { approved: false, reasoning: `Could not parse reflection: ${toWellFormedUnicode(raw).slice(0, 120)}` }
+  return { approved: false, reasoning: `Could not parse reflection: ${truncateWellFormed(toWellFormedUnicode(raw), 120)}` }
 }
