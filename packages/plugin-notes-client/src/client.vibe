@@ -344,7 +344,9 @@ export function resolveNoteLink(value: unknown, notes: readonly unknown[]): Note
 
 export function noteOriginTitle(note: unknown, fallback = "Voice note"): string {
   const title = typeof note === "object" && note !== null && "title" in note && typeof note.title === "string" ? note.title : ""
-  return replaceControlsWithSpace(title).trim().slice(0, 120) || fallback
+  const bounded = replaceControlsWithSpace(title).trim().slice(0, 120)
+  const last = bounded.charCodeAt(bounded.length - 1)
+  return (last >= 0xd800 && last <= 0xdbff ? bounded.slice(0, -1) : bounded) || fallback
 }
 
 export type NoteScheduleKind = "event" | "reminder"
